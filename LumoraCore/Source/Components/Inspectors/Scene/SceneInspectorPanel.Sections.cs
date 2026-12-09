@@ -9,7 +9,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-// One node per component keeps unrelated editors and active typing intact during section updates.
+// one node per component so a section update leaves unrelated editors and active typing alone
 public partial class SceneInspectorPanel
 {
     private const string SectionNodeName = "Section";
@@ -24,7 +24,6 @@ public partial class SceneInspectorPanel
     // built and read on the authority only, it's the machine that builds the pane
     private readonly List<DetailSection> _sections = new();
     private Slot? _sectionsFor;
-    private bool _sectionsSealed;
     private Slot? _componentsRow;
     // a section that should change while a field in it is being typed in, retried from the refresh until the typing
     // ends
@@ -37,7 +36,7 @@ public partial class SceneInspectorPanel
             return false;
         if (TextInput.Focused is { IsDestroyed: false, Slot: { } focused } && (ReferenceEquals(focused, node) || focused.IsDescendantOf(node)))
             return true;
-        foreach (var editor in node.GetComponentsInChildren<MemberEditor>())
+        foreach (var editor in node.GetComponentsInChildren<EditorRow>())
         {
             if (editor.IsBeingEdited)
                 return true;
@@ -49,7 +48,6 @@ public partial class SceneInspectorPanel
     {
         _sections.Clear();
         _sectionsFor = null;
-        _sectionsSealed = false;
         _componentsRow = null;
         _sectionsWaiting = false;
     }
@@ -60,10 +58,8 @@ public partial class SceneInspectorPanel
         var container = _componentsContent.Target;
         var selected = Selected.Target;
         if (container == null || container.IsDestroyed || selected == null || selected.IsDestroyed
-            || !ReferenceEquals(selected, _sectionsFor) || SealedFromViewer(selected, out _) != _sectionsSealed)
+            || !ReferenceEquals(selected, _sectionsFor))
             return false;
-        if (_sectionsSealed)
-            return true;
 
         _sectionsWaiting = false;
         _builtOrder = OrderSignature(selected);
@@ -128,7 +124,7 @@ public partial class SceneInspectorPanel
             row.ActiveSelf.Value = wanted.Count > 0;
         if (changed)
         {
-            ApplyPersonLock();
+            RefreshLocalAccess(scanHierarchy: false);
             container.GetComponent<ScrollContentSizer>()?.Invalidate();
         }
         return true;
@@ -140,8 +136,8 @@ public partial class SceneInspectorPanel
         node.AttachComponent<RectTransform>();
         var nodeLayout = node.AttachComponent<VerticalLayout>();
         nodeLayout.Spacing.Value = SectionSpacing;
-        nodeLayout.ForceExpandWidth.Value = true;
-        nodeLayout.ForceExpandHeight.Value = false;
+        nodeLayout.StretchWidth.Value = true;
+        nodeLayout.StretchHeight.Value = false;
         if (insertIndex >= 0)
             container.MoveChildToIndex(node, insertIndex);
         // code-drawn like every row on the pane, never saved with a copy of the panel
@@ -171,7 +167,7 @@ public partial class SceneInspectorPanel
 
         // only the handle at the left pulls the component's card so a squeeze while pressing anything else on the
         // header never hands one over
-        var headerSource = header.AttachComponent<ReferenceProxySource>();
+        var headerSource = header.AttachComponent<ReferenceGripSource>();
         headerSource.Target.Target = component;
         BuildComponentHandle(ui, component, headerSource);
 
@@ -183,7 +179,7 @@ public partial class SceneInspectorPanel
 
         ui.PushStyle();
         ui.FlexibleWidth(1f);
-        var nameText = ui.Text(component is IInspectorNamed named ? named.InspectorName : SyncMemberEditorBuilder.NiceTypeName(component.GetType()),
+        var nameText = ui.Text(component is IInspectorNamed named ? named.InspectorName : EditorRowBuilder.NiceTypeName(component.GetType()),
             InspectorUI.FontSize + 1f, InspectorUI.TextColor);
         InspectorUI.FillParent(nameText.RectTransform!);
         nameText.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
@@ -200,7 +196,7 @@ public partial class SceneInspectorPanel
             editorHost.AttachComponent<HorizontalLayout>();
             var editorUi = new UIBuilder(editorHost);
             InspectorUI.ApplyTheme(editorUi, Slot);
-            editorHost.AttachComponent<BooleanMemberEditor>().Setup(enabledField, "", editorUi);
+            editorHost.AttachComponent<BoolEditor>().Setup(enabledField, "", editorUi);
             ui.PopStyle();
         }
 
@@ -215,26 +211,48 @@ public partial class SceneInspectorPanel
             light.Label.Target = gizmoButton.Slot.GetComponentInChildren<Text>()!;
         }
 
+        bool stays = component is UI.ContextMenuSystem { IsPersonsMenu: true };
         if (!WorldConfigLock.IsConfigComponent(component))
         {
             InspectorUI.RelayButton(ui, this, $"dupcomp:{componentId}", InspectorLocale.SectionDuplicate, 46f);
 
             ui.PushStyle();
-            ui.TextColor(InspectorUI.DangerColor).FontSize(InspectorUI.FontSize + 3f);
-            InspectorUI.RelayButton(ui, this, $"remove:{componentId}", "×", 30f);
+            if (stays)
+            {
+                ui.MinWidth(46f).PreferredWidth(46f).FlexibleWidth(0f);
+                var kept = ui.Text(InspectorLocale.ComponentStays, InspectorUI.FontSize, InspectorUI.MutedColor);
+                kept.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
+                kept.VerticalAlignment.Value = TextVerticalAlignment.Middle;
+            }
+            else
+            {
+                ui.TextColor(InspectorUI.DangerColor).FontSize(InspectorUI.FontSize + 3f);
+                InspectorUI.RelayButton(ui, this, $"remove:{componentId}", "×", 30f);
+            }
             ui.PopStyle();
         }
 
         if (!expanded)
             return;
 
+        if (stays)
+        {
+            InspectorUI.FixedRow(container, "Stays", 40f, out var why, Slot);
+            why.FlexibleWidth(1f);
+            var line = why.Text(InspectorLocale.OwnMenuStays, InspectorUI.FontSize, InspectorUI.MutedColor);
+            line.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
+            line.VerticalAlignment.Value = TextVerticalAlignment.Middle;
+        }
+
         BuildComponentNote(container, component);
 
         // thumb first so a slot full of textures reads at a glance without scrolling past every field
         if (component is Lumora.Core.Assets.IAssetProvider<Lumora.Core.Assets.TextureAsset> picture)
             TexturePreview.Build(container, picture, Slot);
+        else if (component is Lumora.Core.Assets.IAssetProvider<Lumora.Core.Assets.LightmapAsset> lightmap)
+            LightmapPreview.Build(container, lightmap, Slot);
 
-        if (component is ICustomInspector custom)
+        if (component is ICustomEditorRows custom)
         {
             var customHost = container.AddSlot("Custom");
             customHost.AttachComponent<RectTransform>();
@@ -242,7 +260,7 @@ public partial class SceneInspectorPanel
             hostLE.MinHeight.Value = 60f;
             var customUi = new UIBuilder(customHost);
             InspectorUI.ApplyTheme(customUi, Slot);
-            try { custom.BuildInspectorUI(customUi); }
+            try { custom.BuildEditorRows(customUi); }
             catch { /* the component's own guards log it, leave the host empty */ }
         }
         else
@@ -259,8 +277,8 @@ public partial class SceneInspectorPanel
             bodyHost.AttachComponent<RectTransform>();
             var bodyLayout = bodyHost.AttachComponent<VerticalLayout>();
             bodyLayout.Spacing.Value = 2f;
-            bodyLayout.ForceExpandWidth.Value = true;
-            bodyLayout.ForceExpandHeight.Value = false;
+            bodyLayout.StretchWidth.Value = true;
+            bodyLayout.StretchHeight.Value = false;
             var bodyUi = new UIBuilder(bodyHost);
             InspectorUI.ApplyTheme(bodyUi, Slot);
             try { extra.BuildInspectorBody(bodyUi); }

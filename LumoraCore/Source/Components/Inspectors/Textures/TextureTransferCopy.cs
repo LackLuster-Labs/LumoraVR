@@ -126,9 +126,9 @@ public static class TextureTransferCopy
             gather.Take(source);
         foreach (var (_, old) in blocks)
         {
-            for (int i = 0; i < old.MaterialPropertyBlocks.Count; i++)
+            for (int i = 0; i < old.SurfaceOverrides.Count; i++)
             {
-                if (old.MaterialPropertyBlocks[i] is Component block)
+                if (old.SurfaceOverrides[i] is Component block)
                     gather.Take(block);
             }
         }
@@ -226,7 +226,7 @@ public static class TextureTransferCopy
         var pairs = new List<(MeshRenderer, MeshRenderer)>();
         foreach (var fresh in plan.To)
         {
-            if (fresh.Renderer is not MeshRenderer drawn || fresh.Pair?.Renderer is not MeshRenderer old || old.MaterialPropertyBlocks.Count == 0)
+            if (fresh.Renderer is not MeshRenderer drawn || fresh.Pair?.Renderer is not MeshRenderer old || old.SurfaceOverrides.Count == 0)
                 continue;
             foreach (var row in plan.Rows)
             {
@@ -240,8 +240,8 @@ public static class TextureTransferCopy
         return pairs;
     }
 
-    // retain references to assets that need their own slot hierarchy; this operation does not copy their objects
-    // copy other dependencies under the first material that needs them - xlinka
+    // assets that need their own slot hierarchy keep their reference, this doesnt copy their objects
+    // other dependencies get copied under the first material that needs them - xlinka
     private sealed class Gather
     {
         private readonly Slot _from;
@@ -439,12 +439,12 @@ public static class TextureTransferCopy
     private static void WriteBlocks(MeshRenderer fresh, MeshRenderer old, Dictionary<Component, Component> copies, Gather gather,
         TextureTransferOutcome outcome)
     {
-        var list = fresh.MaterialPropertyBlocks;
+        var list = fresh.SurfaceOverrides;
         try
         {
-            for (int i = 0; i < old.MaterialPropertyBlocks.Count; i++)
+            for (int i = 0; i < old.SurfaceOverrides.Count; i++)
             {
-                if (old.MaterialPropertyBlocks[i] is not Component source)
+                if (old.SurfaceOverrides[i] is not Component source)
                     continue;
                 var wanted = copies.TryGetValue(source, out var copy) ? copy : gather.IsOwn(source) ? source : null;
                 if (wanted == null)

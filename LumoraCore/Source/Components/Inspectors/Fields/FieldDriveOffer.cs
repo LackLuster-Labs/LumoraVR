@@ -16,7 +16,7 @@ namespace Lumora.Core.Components;
 public static class FieldDriveOffer
 {
     public static readonly LocaleText Drive = "Inspector.Member.Drive".AsLocale("Drive");
-    public static readonly LocaleText DriveWriteBack = "Inspector.Member.DriveWriteBack".AsLocale("Drive with write-back");
+    public static readonly LocaleText DriveWriteBack = "Inspector.Member.DriveWriteBack".AsLocale("Drive both ways");
     public static readonly LocaleText Cancel = "Inspector.Member.DriveCancel".AsLocale("Cancel");
     public static readonly LocaleText Self = "Inspector.Member.DriveSelf".AsLocale("a field cannot drive itself");
     public static readonly LocaleText NoFit = "Inspector.Member.DriveNoFit".AsLocale("a {0} field cannot drive a {1} field");
@@ -27,9 +27,9 @@ public static class FieldDriveOffer
     private static readonly float[] ItemFill = { 0.16f, 0.15f, 0.24f, 0.92f };
     private static readonly float[] CancelFill = { 0.30f, 0.30f, 0.32f, 0.92f };
 
-    public static IField? CardField(IGrabbable item, out ReferenceProxy? card)
+    public static IField? CardField(IGrabbable item, out ReferenceGrip? card)
     {
-        card = item is Component { Slot: { IsDestroyed: false } slot } ? slot.GetComponent<ReferenceProxy>() : null;
+        card = item is Component { Slot: { IsDestroyed: false } slot } ? slot.GetComponent<ReferenceGrip>() : null;
         return card?.Target.Target is IField { IsDestroyed: false } field && field is not ISyncRef ? field : null;
     }
 
@@ -50,7 +50,7 @@ public static class FieldDriveOffer
     public static bool Open(Component near, IField source, IField target)
     {
         var world = near.World;
-        var menu = OwnParts.Component<UI.ContextMenuSystem>(world?.LocalUser?.Root?.Slot);
+        var menu = UI.ContextMenuSystem.Of(world?.LocalUser?.Root?.Slot);
         if (menu == null)
             return false;
         if (menu.IsShown)

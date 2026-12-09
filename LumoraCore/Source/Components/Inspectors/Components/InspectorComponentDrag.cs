@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Hidden")]
-public sealed class InspectorComponentDrag : InteractionElement
+public sealed class InspectorComponentDrag : PointerElement
 {
     public readonly SyncRef<SceneInspectorPanel> Panel = new();
     public readonly SyncRef<Component> Target = new();

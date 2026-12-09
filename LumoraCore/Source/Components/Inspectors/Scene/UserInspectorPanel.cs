@@ -38,13 +38,16 @@ public sealed class UserInspectorPanel : Component, IInspectorActionHandler
     private readonly SyncRef<Text> _listTitle;
     private readonly SyncRef<Text> _detailTitle;
 
+    private readonly InspectorAccessView _accessView = new();
+    private float _accessRefresh;
+
     private bool _listDirty = true;
     private bool _detailDirty = true;
     private World? _watched;
     private User? _watchedUser;
     private readonly Dictionary<User, Action<uint>> _streamWatches = new();
 
-    public static readonly LocaleText Title = "UserInspector.Title".AsLocale("User Inspector");
+    public static readonly LocaleText Title = "UserInspector.Heading".AsLocale("Person Inspector");
     public static readonly LocaleText Pick = "UserInspector.Pick".AsLocale("Pick someone on the left.");
     public static readonly LocaleText RecordRow = "UserInspector.Record".AsLocale("User");
     public static readonly LocaleText HostTag = "UserInspector.Host".AsLocale("host");
@@ -91,7 +94,7 @@ public sealed class UserInspectorPanel : Component, IInspectorActionHandler
     {
         if (world?.RootSlot == null)
             return null;
-        var panelSlot = world.AddSpawnSlot(world.RootSlot, "User Inspector");
+        var panelSlot = world.AddSpawnSlot(world.RootSlot, "User Details");
         panelSlot.Persistent.Value = false;
         panelSlot.Tag.Value = "Developer";
         InspectorSpawnPose.PlaceInFront(panelSlot, world, InspectorUI.PanelScale);
@@ -120,6 +123,7 @@ public sealed class UserInspectorPanel : Component, IInspectorActionHandler
         }
         ExpandedUsers.OnChanged += OnExpandedChanged;
         SessionEditConsent.Changed += OnEditConsentChanged;
+        RefreshLocalAccess();
         _listDirty = _detailDirty = true;
         MarkChangeDirty();
     }
@@ -134,6 +138,7 @@ public sealed class UserInspectorPanel : Component, IInspectorActionHandler
         }
         ExpandedUsers.OnChanged -= OnExpandedChanged;
         SessionEditConsent.Changed -= OnEditConsentChanged;
+        _accessView.Dispose();
         WatchUser(null);
         foreach (var (user, watch) in _streamWatches)
             user.streamConfiguration.OnChanged -= watch;
@@ -141,7 +146,7 @@ public sealed class UserInspectorPanel : Component, IInspectorActionHandler
         base.OnDestroy();
     }
 
-    // seal and consent viewer is the panel's bringer. the authority builds all rows so the local user is the wrong viewer
+    // the shared people list labels name the opener, access is resolved locally - xlinka
     private User? Viewer => Security.ItemSeals.BringerOf(Slot);
 
     private void OnRosterChanged(User user)
@@ -158,14 +163,29 @@ public sealed class UserInspectorPanel : Component, IInspectorActionHandler
         MarkChangeDirty();
     }
 
+    private void RefreshLocalAccess(bool force = true)
+    {
+        if (force)
+            _accessView.Invalidate();
+        _accessView.RefreshUser(this, ViewUser.Target, _listContent.Target,
+            _detailContent.Target?.FindChild("ConsentHost", recursive: false),
+            !ViewUser.Value.IsNull && ViewUser.Target == null);
+    }
+
+    public override void OnUpdate(float delta)
+    {
+        base.OnUpdate(delta);
+        if (!_accessView.IsReady || (_accessRefresh += delta) >= 0.25f)
+        {
+            _accessRefresh = 0f;
+            RefreshLocalAccess();
+        }
+    }
+
     private void OnEditConsentChanged(World world, User who)
     {
-        if (IsDestroyed || !ReferenceEquals(world, World) || World?.IsAuthority != true)
-            return;
-        if (!ReferenceEquals(who, ViewUser.Target) && !ReferenceEquals(who, Viewer))
-            return;
-        _detailDirty = true;
-        MarkChangeDirty();
+        if (!IsDestroyed && ReferenceEquals(world, World))
+            RefreshLocalAccess();
     }
 
     private void OnStreamsChanged(uint _)
@@ -211,8 +231,8 @@ public sealed class UserInspectorPanel : Component, IInspectorActionHandler
         column.PaddingRight.Value = 6f;
         column.PaddingTop.Value = 6f;
         column.PaddingBottom.Value = 6f;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
 
         var body = page.AddSlot("Body");
         body.AttachComponent<RectTransform>();
@@ -221,8 +241,8 @@ public sealed class UserInspectorPanel : Component, IInspectorActionHandler
         bodyElement.MinHeight.Value = 400f;
         var bodyLayout = body.AttachComponent<HorizontalLayout>();
         bodyLayout.Spacing.Value = 6f;
-        bodyLayout.ForceExpandHeight.Value = true;
-        bodyLayout.ForceExpandWidth.Value = false;
+        bodyLayout.StretchHeight.Value = true;
+        bodyLayout.StretchWidth.Value = false;
 
         var left = Pane(body, "People", ListWidth, 0f);
         _listTitle.Target = PaneTitle(left);
@@ -251,15 +271,15 @@ public sealed class UserInspectorPanel : Component, IInspectorActionHandler
         var image = pane.AttachComponent<Image>();
         image.Tint.Value = InspectorUI.PaneColor;
         image.CornerRadius.Value = DashTheme.RadiusCard;
-        pane.AttachComponent<GraphicChunkRoot>();
+        pane.AttachComponent<DrawBatchRoot>();
         var layout = pane.AttachComponent<VerticalLayout>();
         layout.Spacing.Value = 3f;
         layout.PaddingLeft.Value = 4f;
         layout.PaddingRight.Value = 4f;
         layout.PaddingTop.Value = 4f;
         layout.PaddingBottom.Value = 4f;
-        layout.ForceExpandWidth.Value = true;
-        layout.ForceExpandHeight.Value = false;
+        layout.StretchWidth.Value = true;
+        layout.StretchHeight.Value = false;
         return pane;
     }
 
@@ -290,14 +310,15 @@ public sealed class UserInspectorPanel : Component, IInspectorActionHandler
         InspectorUI.FillParent(scroll.Slot.GetComponent<RectTransform>()!);
         var layout = content.Slot.AttachComponent<VerticalLayout>();
         layout.Spacing.Value = 2f;
-        layout.ForceExpandWidth.Value = true;
-        layout.ForceExpandHeight.Value = false;
+        layout.StretchWidth.Value = true;
+        layout.StretchHeight.Value = false;
         return content.Slot;
     }
 
     public override void OnChanges()
     {
         base.OnChanges();
+        RefreshLocalAccess();
         if (World?.IsAuthority != true)
             return;
         using var keep = World.DataModelPermissions?.EnterUiUpkeep(this);
@@ -317,6 +338,7 @@ public sealed class UserInspectorPanel : Component, IInspectorActionHandler
             _detailDirty = false;
             RebuildDetail();
         }
+        RefreshLocalAccess();
     }
 
     // groups are added and removed by their owner, it reaches every machine as that user's stream configuration
@@ -515,7 +537,7 @@ public sealed class UserInspectorPanel : Component, IInspectorActionHandler
                 {
                     if (component == null || component.IsDestroyed)
                         continue;
-                    SectionRow(container, SyncMemberEditorBuilder.NiceTypeName(component.GetType()));
+                    SectionRow(container, EditorRowBuilder.NiceTypeName(component.GetType()));
                     BuildMembers(container, component, user);
                 }
                 break;
@@ -530,7 +552,7 @@ public sealed class UserInspectorPanel : Component, IInspectorActionHandler
                         if (each is not Stream stream || stream.IsDestroyed)
                             continue;
                         string name = string.IsNullOrEmpty(stream.Name) ? stream.ReferenceID.ToString() : stream.Name;
-                        SectionRow(container, SyncMemberEditorBuilder.NiceTypeName(stream.GetType()) + " · " + name);
+                        SectionRow(container, EditorRowBuilder.NiceTypeName(stream.GetType()) + " · " + name);
                         BuildMembers(container, stream, user);
                     }
                 }
@@ -551,8 +573,8 @@ public sealed class UserInspectorPanel : Component, IInspectorActionHandler
             if (member == null || member is UserStreamStorage || member is ReplicatedComponentCollection<UserComponent>)
                 continue;
             int before = container.ChildCount;
-            SyncMemberEditorBuilder.Build(member, owner.GetSyncMemberName(i), fieldInfo, container, Slot);
-            if (LockTip(member, owner, person) is not { } tip)
+            EditorRowBuilder.Build(member, owner.GetSyncMemberName(i), fieldInfo, container, Slot);
+            if (IntrinsicLockTip(member) is not { } tip)
                 continue;
             var rows = container.Children;
             for (int row = before; row < rows.Count; row++)
@@ -560,35 +582,21 @@ public sealed class UserInspectorPanel : Component, IInspectorActionHandler
         }
     }
 
-    // why the opener can't change this, null if they can
-    // a press gets checked again for the presser, by the editor on their machine and by the gate
-    private string? LockTip(ISyncMember member, Worker owner, User person)
-    {
-        // identity not behaviour, fields the account or host set are only set there, consent or not
-        if (member is ConflictingSyncElement { IsHostOnly: true })
-            return AccountTip.Resolve();
-        var viewer = Viewer;
-        if (ReferenceEquals(person, viewer))
-            return null;
-        string name = SessionPermissionsPanel.DisplayName(person);
-        bool yes = viewer != null && SessionEditConsent.Allows(person, viewer);
-        if (owner is User or Stream || member is ConflictingSyncElement { IsOwnUserOnly: true })
-            return yes ? OwnMachineTip(name).Resolve() : EditConsentLocale.ReadOnlyTip(name).Resolve();
-        return UserPartProtectionRule.Refusal(owner, viewer) == null ? null : EditConsentLocale.ReadOnlyTip(name).Resolve();
-    }
+    private static string? IntrinsicLockTip(ISyncMember member)
+        => member is ConflictingSyncElement { IsHostOnly: true } ? AccountTip.Resolve() : null;
 
-    // rows rebuild whenever consent is given or withdrawn, so a lock never needs removing
+    // account-controlled fields stay read-only for every viewer - xlinka
     private static void Lock(Slot row, string tip)
     {
-        foreach (var element in row.GetComponentsInChildren<InteractionElement>())
+        foreach (var element in row.GetComponentsInChildren<PointerElement>())
         {
             element.Interactable.Value = false;
             element.Tip.Value = tip;
-            foreach (var driver in element.Slot.GetComponentsInChildren<ColorDriver>())
+            foreach (var driver in element.Slot.GetComponentsInChildren<StateTint>())
             {
                 if (driver.Interaction.Target is { } owner && !ReferenceEquals(owner, element))
                     continue;
-                var normal = driver.NormalColor.Value;
+                var normal = driver.RestColor.Value;
                 if (!driver.DisabledColor.IsDriven)
                     driver.DisabledColor.Value = color.Lerp(normal, InspectorUI.PaneColor, 0.6f) with { a = normal.a };
             }
@@ -601,48 +609,7 @@ public sealed class UserInspectorPanel : Component, IInspectorActionHandler
     }
 
     private void BuildConsentRows(Slot container, User person)
-    {
-        var viewer = Viewer;
-        if (viewer == null || ReferenceEquals(person, viewer))
-            return;
-        string name = SessionPermissionsPanel.DisplayName(person);
-        var state = SessionEditConsent.StateOf(viewer, person);
-        long left = SessionEditConsent.SecondsLeft(viewer, person);
-        color tint = InspectorUI.MutedColor;
-        LocaleText line;
-        if (state == EditAskState.Granted)
-        {
-            line = EditConsentLocale.InspectorGranted(name);
-            tint = DashTheme.Positive;
-        }
-        else
-        {
-            line = state switch
-            {
-                EditAskState.Pending => EditConsentLocale.InspectorPending(name),
-                EditAskState.Denied => EditConsentLocale.InspectorDenied(name, EditConsentLocale.Clock(left)),
-                EditAskState.Waiting => EditConsentLocale.InspectorWaiting(name, EditConsentLocale.Clock(left)),
-                _ => EditConsentLocale.InspectorLocked(name),
-            };
-            if (state == EditAskState.Denied)
-                tint = DashTheme.Warning;
-        }
-        NoteRow(container, line, tint, "Consent");
-        if (state == EditAskState.None)
-        {
-            InspectorUI.FixedRow(container, "ConsentAsk", InspectorUI.RowHeight, out var askUi, Slot);
-            InspectorUI.RelayButton(askUi, this, "askedit", EditConsentLocale.InspectorAsk(name), 0f);
-        }
-        // a refusal or wait can expire without either record changing, recheck then
-        if (left > 0)
-            World?.RunInSeconds(left + 1, () =>
-            {
-                if (IsDestroyed || !ReferenceEquals(ViewUser.Target, person))
-                    return;
-                _detailDirty = true;
-                MarkChangeDirty();
-            });
-    }
+        => InspectorAccessView.BuildStatusHost(container, Slot);
 
     // row height is synced so it goes by the English, with room for a translation running a third longer
     private void NoteRow(Slot container, in LocaleText words, color? tint = null, string name = "Note")

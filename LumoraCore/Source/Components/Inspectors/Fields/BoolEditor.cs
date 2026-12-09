@@ -7,11 +7,11 @@ using Lumora.Core;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Utility/Inspectors")]
-public class BooleanMemberEditor : MemberEditor
+public class BoolEditor : EditorRow
 {
     private readonly SyncRef<Checkbox> _checkbox;
 
-    public BooleanMemberEditor()
+    public BoolEditor()
     {
         _checkbox = new SyncRef<Checkbox>(this);
     }
@@ -23,6 +23,15 @@ public class BooleanMemberEditor : MemberEditor
         var checkbox = ui.Checkbox(GetMemberValue() is true, OnToggled);
         ui.PopStyle();
         _checkbox.Target = checkbox;
+        // driven or linked shows on the box like every other field, the box's own driver holds its colours - xlinka
+        foreach (var driver in checkbox.StateTints)
+        {
+            if (driver.Target.Target is { } box)
+            {
+                BindStateTint(box, driver.RestColor.Value);
+                break;
+            }
+        }
     }
 
     protected override void RefreshDisplay()

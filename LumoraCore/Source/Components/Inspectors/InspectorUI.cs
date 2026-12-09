@@ -88,7 +88,7 @@ public static class InspectorUI
         return normal ?? TextColor;
     }
 
-    // Helio buttons drive Image.Tint from a ColorDriver so a direct write just gets reverted, retune the driver
+    // Helio buttons drive Image.Tint from a StateTint so a direct write just gets reverted, retune the driver
     // instead
     // a plain image has no driver and takes the write -xlinka
     public static void ApplyStateTint(IField<color>? widgetTint, in color value)
@@ -96,12 +96,12 @@ public static class InspectorUI
         if (widgetTint == null || widgetTint.IsDestroyed)
             return;
 
-        // the color field's parent is the graphic, its slot carries any ColorDriver bound to it
-        // every Helio Button adds one on its own backing in OnAttach
+        // the color field's parent is the graphic, its slot carries any StateTint bound to it
+        // every Helio Button adds one on its own backing in OnAttach, a checkbox keeps it one slot up on itself
         var slot = ((widgetTint as SyncElement)?.Parent as Component)?.Slot;
-        if (slot != null)
+        for (int up = 0; slot != null && up < 2; up++, slot = slot.Parent)
         {
-            foreach (var driver in slot.GetComponents<ColorDriver>())
+            foreach (var driver in slot.GetComponents<StateTint>())
             {
                 if (!ReferenceEquals(driver.Target.Target, widgetTint))
                     continue;
@@ -132,7 +132,7 @@ public static class InspectorUI
         TextHorizontalAlignment alignment = TextHorizontalAlignment.Left)
     {
         var slot = ui.Next(name);
-        ui.NestInto(slot);
+        ui.DescendInto(slot);
         var image = slot.AttachComponent<Image>();
         image.Tint.Value = RowColor;
         image.CornerRadius.Value = DashTheme.RadiusControl;
@@ -154,7 +154,7 @@ public static class InspectorUI
         if (theme?.ThemeFont != null)
             text.Font.Target = theme.ThemeFont;
 
-        ui.NestOut();
+        ui.Ascend();
         return input;
     }
 
@@ -229,11 +229,11 @@ public static class InspectorUI
         layout.Spacing.Value = 6f;
         layout.PaddingLeft.Value = 4f;
         layout.PaddingRight.Value = 4f;
-        layout.ForceExpandHeight.Value = true;
-        layout.ForceExpandWidth.Value = false;
+        layout.StretchHeight.Value = true;
+        layout.StretchWidth.Value = false;
         // graphics chunk per row so a hover tint or text change re-tessellates ONE ROW not the whole panel
         // busy panels turn into a bloody slideshow without it
-        row.AttachComponent<GraphicChunkRoot>();
+        row.AttachComponent<DrawBatchRoot>();
         rowUi = new UIBuilder(row);
         ApplyTheme(rowUi, themeContext);
         return row;
@@ -241,7 +241,7 @@ public static class InspectorUI
 
     // color coding = purple ref, blue field, green list, magenta driven, accent for a method
     // press pops the members reference card out when a pull source is wired, else its just a marker
-    public static void MemberChip(UIBuilder ui, color tint, ReferenceProxySource? pullSource)
+    public static void MemberChip(UIBuilder ui, color tint, ReferenceGripSource? pullSource)
         => Chip(ui, tint, pullSource == null ? null : pullSource.OnPullPressed, pullSource?.GrabArea);
 
     // same chip on a method row, its card makes a Call Method in the node tool
@@ -324,8 +324,8 @@ public static class InspectorUI
         var columns = ui.Next(name);
         var layout = columns.AttachComponent<Helio.UI.Layout.HorizontalLayout>();
         layout.Spacing.Value = ColumnSpacing;
-        layout.ForceExpandHeight.Value = true;
-        ui.NestInto(columns);
+        layout.StretchHeight.Value = true;
+        ui.DescendInto(columns);
         ui.PopStyle();
     }
 

@@ -7,7 +7,7 @@ using Lumora.Core;
 
 namespace Lumora.Core.Components;
 
-// Array entries have no sync-member identity and cannot be linked or driven. Shape changes rebuild rows.
+// array entries have no sync member identity so they cant be linked or driven, a shape change rebuilds the rows
 [ComponentCategory("Utility/Inspectors")]
 public class ArrayValueEditor : Component
 {
@@ -94,7 +94,7 @@ public class ArrayValueEditor : Component
         var array = Array;
         if (input == null || input.IsDestroyed || input.IsFocused || array == null || _index.Value >= array.Count)
             return;
-        input.Text.Value = PrimitiveMemberEditor.FormatValue(array.GetBoxed(_index.Value));
+        input.Text.Value = PrimitiveEditor.FormatValue(array.GetBoxed(_index.Value));
     }
 
     [SyncMethod]
@@ -102,7 +102,7 @@ public class ArrayValueEditor : Component
     {
         var array = Array;
         int index = _index.Value;
-        if (array != null && index < array.Count && PrimitiveMemberEditor.TryParse(text, array.ElementType, out object? value))
+        if (array != null && index < array.Count && PrimitiveEditor.TryParse(text, array.ElementType, out object? value))
             array.SetBoxed(index, value);
         Refresh();
     }

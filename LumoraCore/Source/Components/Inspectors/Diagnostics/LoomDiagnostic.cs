@@ -201,8 +201,8 @@ public sealed class LoomDiagnostic : Component, IInspectorActionHandler
         column.PaddingRight.Value = 6f;
         column.PaddingTop.Value = 6f;
         column.PaddingBottom.Value = 6f;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
 
         InspectorUI.FixedRow(page, "Tabs", 36f, out var tabs, Slot);
         _tabLabels.Clear();
@@ -226,8 +226,8 @@ public sealed class LoomDiagnostic : Component, IInspectorActionHandler
 
         var contentLayout = content.Slot.AttachComponent<VerticalLayout>();
         contentLayout.Spacing.Value = 2f;
-        contentLayout.ForceExpandWidth.Value = true;
-        contentLayout.ForceExpandHeight.Value = false;
+        contentLayout.StretchWidth.Value = true;
+        contentLayout.StretchHeight.Value = false;
         _body = content.Slot;
 
         _selected = SelectedNode.Target?.Group;
@@ -446,7 +446,7 @@ public sealed class LoomDiagnostic : Component, IInspectorActionHandler
     {
         Align(text);
         text.AutoSizeHorizontal.Value = true;
-        text.AutoSizeMin.Value = 11f;
+        text.AutoSizeFloor.Value = 11f;
     }
 
     // ------------------------------------------------------------------ overview

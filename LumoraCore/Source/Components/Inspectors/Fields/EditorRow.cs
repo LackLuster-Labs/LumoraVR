@@ -15,8 +15,8 @@ using Lumora.Core.Localization;
 namespace Lumora.Core.Components;
 
 // dotted path addresses one leaf inside the fields value, "x" or "r", "" = the whole value
-// editors read/write the WHOLE boxed value through a StructMemberAccessor so one non-generic component edits any value type
-public abstract class MemberEditor : Component, IProxyReceiver
+// editors read/write the WHOLE boxed value through a StructFieldPath so one non-generic component edits any value type
+public abstract class EditorRow : Component, IGripReceiver
 {
     public readonly SyncRef<IWorldElement> TargetMember;
     public readonly Sync<string> MemberPath;
@@ -27,7 +27,7 @@ public abstract class MemberEditor : Component, IProxyReceiver
     private IChangeable? _watched;
     private readonly List<TextInput> _typedIn = new();
 
-    public MemberEditor()
+    public EditorRow()
     {
         TargetMember = new SyncRef<IWorldElement>(this);
         MemberPath = new Sync<string>(this, "");
@@ -40,12 +40,12 @@ public abstract class MemberEditor : Component, IProxyReceiver
 
     protected IField? Field => TargetMember.Target as IField;
 
-    protected StructMemberAccessor? Accessor
+    protected StructFieldPath? Accessor
     {
         get
         {
             var field = Field;
-            return field == null ? null : StructMemberAccessor.Get(field.ValueType, MemberPath.Value ?? "");
+            return field == null ? null : StructFieldPath.Get(field.ValueType, MemberPath.Value ?? "");
         }
     }
 
@@ -71,7 +71,7 @@ public abstract class MemberEditor : Component, IProxyReceiver
             return;
         foreach (var input in Slot.GetComponentsInChildren<TextInput>())
         {
-            if (_typedIn.Contains(input) || !ReferenceEquals(input.Slot.GetComponentInParents<MemberEditor>(), this))
+            if (_typedIn.Contains(input) || !ReferenceEquals(input.Slot.GetComponentInParents<EditorRow>(), this))
                 continue;
             _typedIn.Add(input);
             input.EditingStarted += OnTypingStarted;
@@ -107,9 +107,10 @@ public abstract class MemberEditor : Component, IProxyReceiver
     // copies the real leaf value at full precision, not the rounded display text -xlinka
     public virtual IGrabbable? CopyValue(TextInput input, in float3 spawnPoint)
     {
-        if (World == null || Field is not { IsDestroyed: false } || LeafType is not { } type)
+        if (World == null || Field is not { IsDestroyed: false } || LeafType is not { } type
+            || InspectorAccessView.Refuses(TargetMember.Target, InspectorAccessView.Actor(World)))
             return null;
-        return ValueProxy.Spawn(World, type, GetMemberValue(), spawnPoint);
+        return ValueGrip.Spawn(World, type, GetMemberValue(), spawnPoint);
     }
 
     protected abstract void BuildUI(UIBuilder ui);
@@ -199,8 +200,8 @@ public abstract class MemberEditor : Component, IProxyReceiver
     private bool IsShutBesidesDrive
         => ImmutableComponent.IsProtected(TargetMember.Target)
            || TargetMember.Target is SyncElement { IsConfigLocked: true }
-           || Networking.Session.SessionEditConsent.Refuses(ObjectBoundary.SlotOf(TargetMember.Target), World?.LocalUser)
-           || UserPartProtectionRule.PartOf(TargetMember.Target) is { } part && UserPartProtectionRule.Refusal(part, World?.LocalUser) != null;
+           || InspectorAccessView.Refuses(TargetMember.Target, InspectorAccessView.Actor(World))
+           || UserPartProtectionRule.PartOf(TargetMember.Target) is { } part && UserPartProtectionRule.Refusal(part, InspectorAccessView.Actor(World)) != null;
 
     protected object? GetMemberValue()
     {
@@ -219,9 +220,8 @@ public abstract class MemberEditor : Component, IProxyReceiver
             return;
 
         object? before = field.BoxedValue;
-        // fresh box cos SetValue changes a leaf IN the box it gets. reusing `before` makes undos before and after one
-        // object
-        // and undoing a vector lane edit does fuck all -xlinka
+        // fresh box cos SetValue changes a leaf IN the box it gets, reusing `before` makes undos before and after one
+        // object and undoing a vector lane edit does fuck all - xlinka
         object? after = accessor.SetValue(field.BoxedValue, leaf);
         FieldEdits.Put(field, after);
         InspectorUndo.RecordEdit(this, field, before, after);
@@ -252,12 +252,18 @@ public abstract class MemberEditor : Component, IProxyReceiver
         var tint = Slot?.GetComponentInParent<MemberStateTint>();
         if (tint == null)
             return;
+        if (tint.StateTint.Target is { IsDestroyed: false } first && !ReferenceEquals(first, widgetTint))
+        {
+            if (!tint.MoreTints.Contains(widgetTint))
+                tint.MoreTints.Add(widgetTint);
+            return;
+        }
         tint.StateTint.Target = widgetTint;
         tint.TintBaseColor.Value = baseColor;
     }
 
     // non value cards go on outward, so a tree row still takes a slot card dropped on its Active box -xlinka
-    bool IProxyReceiver.TryReceiveProxy(IReadOnlyList<IGrabbable> held, Grabber grabber)
+    bool IGripReceiver.TryReceiveProxy(IReadOnlyList<IGrabbable> held, Grabber grabber)
         => ReceiveValue(held, grabber, null);
 
     public bool ReceiveValue(IReadOnlyList<IGrabbable> held, Grabber grabber, TextInput? input)
@@ -266,7 +272,7 @@ public abstract class MemberEditor : Component, IProxyReceiver
         bool sawCard = false;
         for (int i = 0; i < held.Count; i++)
         {
-            if (held[i] is not Component { Slot: { IsDestroyed: false } slot } || slot.GetComponent<ValueProxy>() is not { } card)
+            if (held[i] is not Component { Slot: { IsDestroyed: false } slot } || slot.GetComponent<ValueGrip>() is not { } card)
                 continue;
             sawCard = true;
             if (TryTakeValue(card, input, out var why))
@@ -329,7 +335,7 @@ public abstract class MemberEditor : Component, IProxyReceiver
     {
         for (var current = Slot?.Parent; current != null; current = current.Parent)
         {
-            foreach (var receiver in current.GetComponentsImplementing<IProxyReceiver>())
+            foreach (var receiver in current.GetComponentsImplementing<IGripReceiver>())
             {
                 if (receiver is Component { IsDestroyed: false } component && component.Enabled.Value)
                     return receiver.TryReceiveProxy(held, grabber);
@@ -340,10 +346,10 @@ public abstract class MemberEditor : Component, IProxyReceiver
         return false;
     }
 
-    public bool TryTakeValue(ValueProxy card, out LocaleText refusal)
+    public bool TryTakeValue(ValueGrip card, out LocaleText refusal)
         => TryTakeValue(card, null, out refusal);
 
-    private bool TryTakeValue(ValueProxy card, TextInput? input, out LocaleText refusal)
+    private bool TryTakeValue(ValueGrip card, TextInput? input, out LocaleText refusal)
     {
         refusal = LocaleText.Empty;
         var field = Field;
@@ -368,7 +374,7 @@ public abstract class MemberEditor : Component, IProxyReceiver
         // an accepted drop cancels the pending edit before writing so a later blur can't put stale text back -xlinka
         if (TextInput.Focused is { } focused && (ReferenceEquals(focused.Slot, Slot) || focused.Slot.IsDescendantOf(Slot)))
             focused.Cancel();
-        var accessor = StructMemberAccessor.Get(field.ValueType, path);
+        var accessor = StructFieldPath.Get(field.ValueType, path);
         object? before = field.BoxedValue;
         object? after = accessor.SetValue(field.BoxedValue, fitted);
         if (Equals(before, after))
@@ -411,7 +417,7 @@ public abstract class MemberEditor : Component, IProxyReceiver
         for (int i = 0; i < held.Count; i++)
         {
             if (held[i] is Component { Slot: { IsDestroyed: false } slot }
-                && (slot.GetComponent<ReferenceProxy>() != null || slot.GetComponent<ValueProxy>() != null))
+                && (slot.GetComponent<ReferenceGrip>() != null || slot.GetComponent<ValueGrip>() != null))
                 return true;
         }
         return false;
@@ -444,7 +450,7 @@ public abstract class MemberEditor : Component, IProxyReceiver
         var paths = PathsOutward(MemberPath.Value ?? "");
         foreach (var candidate in paths)
         {
-            if (StructMemberAccessor.Get(field.ValueType, candidate).LeafType == type)
+            if (StructFieldPath.Get(field.ValueType, candidate).LeafType == type)
             {
                 path = candidate;
                 fitted = value;
@@ -453,7 +459,7 @@ public abstract class MemberEditor : Component, IProxyReceiver
         }
         foreach (var candidate in paths)
         {
-            var leafType = StructMemberAccessor.Get(field.ValueType, candidate).LeafType;
+            var leafType = StructFieldPath.Get(field.ValueType, candidate).LeafType;
             if (ValueCardConversion.TryConvert(value, type, leafType, out fitted, out var why))
             {
                 path = candidate;
@@ -489,7 +495,7 @@ public abstract class MemberEditor : Component, IProxyReceiver
     protected void ShowDropRefusal(string reason)
     {
         var input = Slot?.GetComponentInChildren<TextInput>();
-        if (input != null && !input.IsDestroyed && ReferenceEquals(input.Slot.GetComponentInParent<MemberEditor>(), this))
+        if (input != null && !input.IsDestroyed && ReferenceEquals(input.Slot.GetComponentInParent<EditorRow>(), this))
         {
             FieldHint.Show(input, input.Text.Value ?? "", reason, RefreshDisplay);
             return;
@@ -507,7 +513,7 @@ public abstract class MemberEditor : Component, IProxyReceiver
         public int Serial;
         public string Content = "";
         public bool AutoSized;
-        public float AutoSizeMin;
+        public float AutoSizeFloor;
     }
 
     private static readonly ConditionalWeakTable<Text, LabelNote> LabelNotes = new();
@@ -520,14 +526,14 @@ public abstract class MemberEditor : Component, IProxyReceiver
         {
             note.Content = label.Content.Value ?? "";
             note.AutoSized = label.AutoSizeHorizontal.Value;
-            note.AutoSizeMin = label.AutoSizeMin.Value;
+            note.AutoSizeFloor = label.AutoSizeFloor.Value;
         }
         note.Up = true;
         int serial = ++note.Serial;
         label.Content.Value = message;
         label.Color.Value = DashTheme.Negative;
         label.AutoSizeHorizontal.Value = true;
-        label.AutoSizeMin.Value = 8f;
+        label.AutoSizeFloor.Value = 8f;
         label.RunInSeconds(LabelNoteSeconds, () =>
         {
             if (note.Serial != serial || !note.Up || label.IsDestroyed)
@@ -535,7 +541,7 @@ public abstract class MemberEditor : Component, IProxyReceiver
             note.Up = false;
             label.Content.Value = note.Content;
             label.AutoSizeHorizontal.Value = note.AutoSized;
-            label.AutoSizeMin.Value = note.AutoSizeMin;
+            label.AutoSizeFloor.Value = note.AutoSizeFloor;
             label.Color.Value = InspectorUI.FieldStateColor(member, baseColor);
         });
     }

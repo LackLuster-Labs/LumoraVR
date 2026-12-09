@@ -4,9 +4,9 @@ using Helio.UI;
 
 namespace Lumora.Core.Components;
 
-// LocalPoint is canvas space so a moving divider cannot shift the drag origin.
+// LocalPoint is canvas space so a moving divider cant shift the drag origin
 [ComponentCategory("Hidden")]
-public sealed class InspectorDivider : InteractionElement
+public sealed class InspectorDivider : PointerElement
 {
     public readonly SyncRef<SceneInspectorPanel> Panel = new();
     private float _startX, _startWidth;

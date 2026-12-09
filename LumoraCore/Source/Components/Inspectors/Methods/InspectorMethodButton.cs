@@ -30,6 +30,8 @@ public class InspectorMethodButton : Component
         string name = MethodName.Value;
         if (target == null || target.IsDestroyed || string.IsNullOrEmpty(name))
             return;
+        if (InspectorAccessView.Refuses(target, InspectorAccessView.Actor(World, context.Actor)))
+            return;
 
         int count = Arguments.Count;
         var method = FindMethod(target.GetType(), name, count);

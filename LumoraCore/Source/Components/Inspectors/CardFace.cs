@@ -18,22 +18,26 @@ internal static class CardFace
     private const float WordsRight = 10f;
     private const float SwatchSpace = 46f;
     private const int MostCharacters = 40;
+    private const float PictureHeight = 112f;
+    private const float PictureSide = 96f;
+    private const float PictureLeft = 16f;
 
     // a table line shows in each machine's language, a line too long for the card is cut once in English like any name
-    public static void Build(Slot slot, color accent, in LocaleText label, color? swatch = null)
+    public static void Build(Slot slot, color accent, in LocaleText label, color? swatch = null, Lumora.Core.Assets.IAssetProvider<Lumora.Core.Assets.TextureAsset>? picture = null)
     {
-        var text = Build(slot, accent, LocaleManager.ResolveEnglish(in label), swatch);
+        var text = Build(slot, accent, LocaleManager.ResolveEnglish(in label), swatch, picture);
         if (label.IsKey && text.RichText.Value)
             LocaleTextRegistry.Bind(text, in label);
     }
 
-    public static Text Build(Slot slot, color accent, string label, color? swatch = null)
+    public static Text Build(Slot slot, color accent, string label, color? swatch = null, Lumora.Core.Assets.IAssetProvider<Lumora.Core.Assets.TextureAsset>? picture = null)
     {
+        float height = picture != null ? PictureHeight : Height;
         var rect = slot.AttachComponent<RectTransform>();
         rect.AnchorMin.Value = new float2(0.5f, 0.5f);
         rect.AnchorMax.Value = new float2(0.5f, 0.5f);
-        rect.OffsetMin.Value = new float2(-StartWidth * 0.5f, -Height * 0.5f);
-        rect.OffsetMax.Value = new float2(StartWidth * 0.5f, Height * 0.5f);
+        rect.OffsetMin.Value = new float2(-StartWidth * 0.5f, -height * 0.5f);
+        rect.OffsetMax.Value = new float2(StartWidth * 0.5f, height * 0.5f);
 
         var canvas = slot.AttachComponent<Canvas>();
         canvas.SizeCollider.Value = true;
@@ -49,40 +53,54 @@ internal static class CardFace
 
         slot.GetOrAttachComponent<UITheme>();
 
-        var layout = slot.AttachComponent<OverlappingLayout>();
-        layout.PaddingLeft.Value = WordsLeft;
+        var layout = slot.AttachComponent<LayeredLayout>();
+        layout.PaddingLeft.Value = WordsLeft + (picture != null ? PictureLeft + PictureSide : 0f);
         layout.PaddingRight.Value = WordsRight + (swatch.HasValue ? SwatchSpace : 0f);
         layout.HorizontalAlignment.Value = LayoutAlignment.Start;
-        var fit = slot.AttachComponent<ContentSizeFitter>();
-        fit.HorizontalFit.Value = SizeFit.PreferredSize;
+        var fit = slot.AttachComponent<SizeToContent>();
+        fit.Width.Value = ContentFit.Preferred;
 
         var ui = new UIBuilder(slot);
         InspectorUI.ApplyTheme(ui, slot);
 
         var backing = ui.Panel(InspectorUI.HeaderColor);
-        backing.Slot.AttachComponent<IgnoreLayout>();
+        backing.Slot.AttachComponent<SkipLayout>();
         InspectorUI.FillParent(backing.RectTransform!);
         // the backing writes depth like a panels does so held in front of a panel the rows drawn after it fall behind
         // it
         // instead of painting over it. behind one the panels own backing cuts it -xlinka
         var depth = slot.AttachComponent<Lumora.Core.Assets.UIUnlitMaterial>();
-        depth.ZWrite.Value = Lumora.Core.Assets.ZWrite.On;
+        depth.DepthWrite.Value = Lumora.Core.Assets.ZWrite.On;
         if (overlay)
-            depth.ZTest.Value = Lumora.Core.Assets.ZTest.Always;
+            depth.DepthTest.Value = Lumora.Core.Assets.ZTest.Always;
         backing.Material.Target = depth;
 
         var bar = ui.Panel(accent);
-        bar.Slot.AttachComponent<IgnoreLayout>();
+        bar.Slot.AttachComponent<SkipLayout>();
         var barRect = bar.RectTransform!;
         barRect.AnchorMin.Value = float2.Zero;
         barRect.AnchorMax.Value = new float2(0f, 1f);
         barRect.OffsetMin.Value = float2.Zero;
         barRect.OffsetMax.Value = new float2(8f, 0f);
 
+        if (picture != null)
+        {
+            var well = ui.Panel(new color(0.03f, 0.03f, 0.06f, 1f));
+            well.Slot.AttachComponent<SkipLayout>();
+            var wellRect = well.RectTransform!;
+            wellRect.AnchorMin.Value = new float2(0f, 0.5f);
+            wellRect.AnchorMax.Value = new float2(0f, 0.5f);
+            wellRect.OffsetMin.Value = new float2(PictureLeft, -PictureSide * 0.5f);
+            wellRect.OffsetMax.Value = new float2(PictureLeft + PictureSide, PictureSide * 0.5f);
+            var thumb = InspectorUI.TextureWell(well.Slot);
+            thumb.PreserveAspect.Value = true;
+            thumb.Texture.Target = picture;
+        }
+
         if (swatch is { } shown)
         {
             var chip = ui.Panel(shown);
-            chip.Slot.AttachComponent<IgnoreLayout>();
+            chip.Slot.AttachComponent<SkipLayout>();
             var chipRect = chip.RectTransform!;
             chipRect.AnchorMin.Value = new float2(1f, 0.5f);
             chipRect.AnchorMax.Value = new float2(1f, 0.5f);

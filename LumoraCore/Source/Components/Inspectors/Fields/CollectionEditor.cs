@@ -13,7 +13,7 @@ using Lumora.Core.Math;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Utility/Inspectors")]
-public class ListMemberEditor : Component, IInspectorActionHandler
+public class CollectionEditor : Component, IInspectorActionHandler
 {
     public readonly SyncRef<IWorldElement> TargetList;
     public readonly Sync<bool> Expanded;
@@ -33,7 +33,7 @@ public class ListMemberEditor : Component, IInspectorActionHandler
     private bool _lastBuiltExpanded;
     private int _builtCount;
 
-    public ListMemberEditor()
+    public CollectionEditor()
     {
         TargetList = new SyncRef<IWorldElement>(this);
         Expanded = new Sync<bool>(this, false);
@@ -95,19 +95,18 @@ public class ListMemberEditor : Component, IInspectorActionHandler
         wrapper.AttachComponent<RectTransform>();
         var wrapperLayout = wrapper.AttachComponent<VerticalLayout>();
         wrapperLayout.Spacing.Value = 2f;
-        wrapperLayout.ForceExpandWidth.Value = true;
-        wrapperLayout.ForceExpandHeight.Value = false;
+        wrapperLayout.StretchWidth.Value = true;
+        wrapperLayout.StretchHeight.Value = false;
 
-        var editor = wrapper.AttachComponent<ListMemberEditor>();
+        var editor = wrapper.AttachComponent<CollectionEditor>();
         editor.TargetList.Target = listElement;
         editor.MemberName.Value = name;
 
-        // label row, centered name tinted by kind, the chip pulls the list member
         var header = InspectorUI.FixedRow(wrapper, "Header", InspectorUI.RowHeight, out var ui, themeContext);
-        var headerSource = header.AttachComponent<ReferenceProxySource>();
+        var headerSource = header.AttachComponent<ReferenceGripSource>();
         headerSource.Target.Target = listElement;
 
-        InspectorUI.MemberChip(ui, SyncMemberEditorBuilder.MemberKindColor(member, driven: false), headerSource);
+        InspectorUI.MemberChip(ui, EditorRowBuilder.MemberKindColor(member, driven: false), headerSource);
 
         ui.PushStyle();
         ui.FlexibleWidth(1f);
@@ -130,8 +129,8 @@ public class ListMemberEditor : Component, IInspectorActionHandler
         body.AttachComponent<RectTransform>();
         var bodyLayout = body.AttachComponent<VerticalLayout>();
         bodyLayout.Spacing.Value = 2f;
-        bodyLayout.ForceExpandWidth.Value = true;
-        bodyLayout.ForceExpandHeight.Value = false;
+        bodyLayout.StretchWidth.Value = true;
+        bodyLayout.StretchHeight.Value = false;
         editor._body.Target = body;
 
         editor.HookListEvents();
@@ -293,7 +292,7 @@ public class ListMemberEditor : Component, IInspectorActionHandler
             {
                 var element = list.GetElement(shown);
                 BuildElementRow(body, shown, element, locked || fixedShape, fieldInfo, names?.GetMemberName(element));
-                rows += SyncMemberEditorBuilder.RowCount(element);
+                rows += EditorRowBuilder.RowCount(element);
             }
             if (total > shown)
                 BuildNoteRow(body, InspectorLocale.ListMore(total - shown));
@@ -334,16 +333,18 @@ public class ListMemberEditor : Component, IInspectorActionHandler
 
     private void BuildElementRow(Slot body, int index, ISyncMember element, bool fixedControls, FieldInfo? fieldInfo, string? name)
     {
-        if (SyncMemberEditorBuilder.IsComposite(element))
+        if (EditorRowBuilder.IsComposite(element))
         {
             BuildCompositeRow(body, index, element, fixedControls, name);
             return;
         }
 
-        var row = InspectorUI.FixedRow(body, $"E{index}", InspectorUI.RowHeight, out var ui, Slot);
-        // a meshs own shape weight can be held by a face part or a drive so it gets the member rows menu and driven
-        // tint
-        // tint goes on before the editor, the editor binds its box to it while building -xlinka
+        // a shader property with a picture, a matrix or an array needs more than one line
+        float height = element is Lumora.Core.Components.Assets.ShaderUniformParam param
+            ? ShaderUniformParamEditor.Height(param) : InspectorUI.RowHeight;
+        var row = InspectorUI.FixedRow(body, $"E{index}", height, out var ui, Slot);
+        // a meshs own shape weight can be held by a face part or a drive so it gets the member rows menu and driven tint
+        // the tint goes on before the editor, the editor binds its box to it while building - xlinka
         var shape = element is IWorldElement held && TargetList.Target is ISyncMember shapes
             && ResolveNameSource()?.OwnsCollectionShape(shapes) == true ? held : null;
         if (shape != null)
@@ -352,7 +353,7 @@ public class ListMemberEditor : Component, IInspectorActionHandler
         // the label is the element's pull spot, plain text so a press on the editor next to it never pops a card
         if (element is IWorldElement elementRef)
         {
-            var source = row.AttachComponent<ReferenceProxySource>();
+            var source = row.AttachComponent<ReferenceGripSource>();
             source.Target.Target = elementRef;
             source.GrabArea.Target = label;
         }
@@ -369,10 +370,10 @@ public class ListMemberEditor : Component, IInspectorActionHandler
         var editorArea = ui.Next("Editor");
         var areaLayout = editorArea.AttachComponent<HorizontalLayout>();
         areaLayout.Spacing.Value = 4f;
-        areaLayout.ForceExpandHeight.Value = true;
-        ui.NestInto(editorArea);
-        SyncMemberEditorBuilder.BuildEditor(element, fieldInfo, ui, editorArea);
-        ui.NestOut();
+        areaLayout.StretchHeight.Value = true;
+        ui.DescendInto(editorArea);
+        EditorRowBuilder.BuildEditor(element, fieldInfo, ui, editorArea);
+        ui.Ascend();
         ui.PopStyle();
 
         if (!fixedControls)
@@ -398,14 +399,14 @@ public class ListMemberEditor : Component, IInspectorActionHandler
         var label = string.IsNullOrEmpty(name) ? BuildIndexLabel(ui, index) : BuildNameLabel(ui, name);
         if (element is IWorldElement elementRef)
         {
-            var source = row.AttachComponent<ReferenceProxySource>();
+            var source = row.AttachComponent<ReferenceGripSource>();
             source.Target.Target = elementRef;
             source.GrabArea.Target = label;
         }
 
         ui.PushStyle();
         ui.FlexibleWidth(1f);
-        var kind = ui.Text(SyncMemberEditorBuilder.NiceTypeName(element.GetType()), InspectorUI.FontSize, InspectorUI.MutedColor);
+        var kind = ui.Text(EditorRowBuilder.NiceTypeName(element.GetType()), InspectorUI.FontSize, InspectorUI.MutedColor);
         InspectorUI.FillParent(kind.RectTransform!);
         kind.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
         kind.VerticalAlignment.Value = TextVerticalAlignment.Middle;
@@ -414,7 +415,7 @@ public class ListMemberEditor : Component, IInspectorActionHandler
         if (!fixedControls)
             BuildElementControls(ui, index);
 
-        SyncMemberEditorBuilder.BuildCompositeMembers(element, body, Slot);
+        EditorRowBuilder.BuildCompositeMembers(element, body, Slot);
     }
 
     private void BuildArrayRow(Slot body, int index, ISyncArray array, bool fixedControls)
@@ -426,10 +427,10 @@ public class ListMemberEditor : Component, IInspectorActionHandler
         ui.FlexibleWidth(1f);
         var editorArea = ui.Next("Editor");
         var areaLayout = editorArea.AttachComponent<HorizontalLayout>();
-        areaLayout.ForceExpandHeight.Value = true;
-        ui.NestInto(editorArea);
+        areaLayout.StretchHeight.Value = true;
+        ui.DescendInto(editorArea);
         editorArea.AttachComponent<ArrayValueEditor>().Setup(array, index, ui);
-        ui.NestOut();
+        ui.Ascend();
         ui.PopStyle();
 
         if (!fixedControls)
@@ -450,7 +451,6 @@ public class ListMemberEditor : Component, IInspectorActionHandler
         ui.PopStyle();
     }
 
-    // read-only value entry, SyncArray element or dictionary pair
     private void BuildValueRow(Slot body, int index, object? value)
     {
         InspectorUI.FixedRow(body, $"V{index}", InspectorUI.RowHeight, out var ui, Slot);
@@ -459,7 +459,7 @@ public class ListMemberEditor : Component, IInspectorActionHandler
 
         ui.PushStyle();
         ui.FlexibleWidth(1f);
-        var text = ui.Text(PrimitiveMemberEditor.FormatValue(value), InspectorUI.FontSize, InspectorUI.TextColor);
+        var text = ui.Text(PrimitiveEditor.FormatValue(value), InspectorUI.FontSize, InspectorUI.TextColor);
         InspectorUI.FillParent(text.RectTransform!);
         text.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
         text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
@@ -495,7 +495,6 @@ public class ListMemberEditor : Component, IInspectorActionHandler
         return indexLabel.Slot;
     }
 
-    // full-width single action rows, "Add" and the folded "show N items"
     private void BuildActionRow(Slot body, string rowName, in Lumora.Core.Localization.LocaleText label, string action)
     {
         InspectorUI.FixedRow(body, rowName, InspectorUI.RowHeight, out var ui, Slot);
@@ -521,6 +520,8 @@ public class ListMemberEditor : Component, IInspectorActionHandler
     // structural edits are one undo step each, element VALUE edits undo through the normal editor paths
     public void HandleInspectorAction(string argument)
     {
+        if (InspectorAccessView.Refuses(TargetList.Target, InspectorAccessView.Actor(World)))
+            return;
         if (argument == "toggle")
         {
             Expanded.Value = !Expanded.Value;

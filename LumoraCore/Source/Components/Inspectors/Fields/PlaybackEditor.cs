@@ -9,9 +9,9 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-// Display values are driven locally. Only playback edits and seeks replicate.
+// display values are driven locally, only playback edits and seeks replicate
 [ComponentCategory("Utility/Inspectors")]
-public class PlaybackMemberEditor : Component
+public class PlaybackEditor : Component
 {
     public readonly SyncRef<IWorldElement> Target;
     private readonly SyncRef<Slider> _slider;
@@ -27,7 +27,7 @@ public class PlaybackMemberEditor : Component
     private static readonly LocaleText Loop = "Inspector.Playback.Loop".AsLocale("Loop");
     private static readonly LocaleText PingPong = "Inspector.Playback.PingPong".AsLocale("Ping-pong");
 
-    public PlaybackMemberEditor()
+    public PlaybackEditor()
     {
         Target = new SyncRef<IWorldElement>(this);
         _slider = new SyncRef<Slider>(this);

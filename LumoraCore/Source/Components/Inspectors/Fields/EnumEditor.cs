@@ -8,11 +8,11 @@ using Lumora.Core;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Utility/Inspectors")]
-public class EnumMemberEditor : MemberEditor
+public class EnumEditor : EditorRow
 {
     private readonly SyncRef<Text> _valueText;
 
-    public EnumMemberEditor()
+    public EnumEditor()
     {
         _valueText = new SyncRef<Text>(this);
     }

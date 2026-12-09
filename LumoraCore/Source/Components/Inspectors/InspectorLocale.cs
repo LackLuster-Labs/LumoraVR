@@ -17,7 +17,8 @@ public static class InspectorLocale
     public static readonly LocaleText DestroyKeepAssets = "Inspector.Action.DestroyKeepAssets".AsLocale("Destroy Keep Assets");
     public static readonly LocaleText Destroy = "Inspector.Action.Destroy".AsLocale("Destroy");
     public static readonly LocaleText Up = "Inspector.Action.Up".AsLocale("↑ Up");
-    public static readonly LocaleText Attach = "Inspector.Action.Attach".AsLocale("Attach Component...");
+    public static readonly LocaleText ObjectRoot = "Inspector.Action.ObjectRoot".AsLocale("↑ Object");
+    public static readonly LocaleText Attach = "Inspector.Action.Attach".AsLocale("Add Component...");
 
     public static LocaleText Root(string name) => "Inspector.Root".AsLocale("Root: {0}", name);
     public static readonly LocaleText RootNone = "Inspector.Root.None".AsLocale("Root: <none>");
@@ -43,12 +44,12 @@ public static class InspectorLocale
     public static readonly LocaleText ResetRotation = "Inspector.Slot.ResetRotation".AsLocale("Rotation");
     public static readonly LocaleText ResetScale = "Inspector.Slot.ResetScale".AsLocale("Scale");
     public static readonly LocaleText ResetAll = "Inspector.Slot.ResetAll".AsLocale("Reset All");
-    public static readonly LocaleText CreatePivot = "Inspector.Slot.CreatePivot".AsLocale("Create Pivot At Center");
-    public static readonly LocaleText JumpTo = "Inspector.Slot.JumpTo".AsLocale("Jump To");
-    public static readonly LocaleText BringTo = "Inspector.Slot.BringTo".AsLocale("Bring To");
-    public static readonly LocaleText ParentUnder = "Inspector.Slot.ParentUnder".AsLocale("Parent under:");
-    public static readonly LocaleText ParentUser = "Inspector.Slot.ParentUser".AsLocale("Local User Space");
-    public static readonly LocaleText ParentRoot = "Inspector.Slot.ParentRoot".AsLocale("World Root");
+    public static readonly LocaleText CreatePivot = "Inspector.Slot.CreatePivot".AsLocale("Pivot in the middle");
+    public static readonly LocaleText JumpTo = "Inspector.Slot.GoThere".AsLocale("Go there");
+    public static readonly LocaleText BringTo = "Inspector.Slot.BringHere".AsLocale("Bring here");
+    public static readonly LocaleText ParentUnder = "Inspector.Slot.ParentUnder".AsLocale("Put under:");
+    public static readonly LocaleText ParentUser = "Inspector.Slot.ParentUser".AsLocale("My own space");
+    public static readonly LocaleText ParentRoot = "Inspector.Slot.ParentRoot".AsLocale("World top level");
     public static readonly LocaleText Components = "Inspector.Slot.Components".AsLocale("Components:");
     public static readonly LocaleText ExpandAll = "Inspector.Slot.ExpandAll".AsLocale("Expand All");
     public static readonly LocaleText CollapseAll = "Inspector.Slot.CollapseAll".AsLocale("Collapse All");
@@ -58,19 +59,21 @@ public static class InspectorLocale
     public static readonly LocaleText UnnamedSlot = "Inspector.Confirm.UnnamedSlot".AsLocale("slot");
     public static readonly LocaleText UnknownComponent = "Inspector.Confirm.UnknownComponent".AsLocale("component");
 
-    public static readonly LocaleText UndoParentUser = "Undo.Step.ParentUnderUser".AsLocale("Parent Under Local User Space");
-    public static readonly LocaleText UndoParentRoot = "Undo.Step.ParentUnderRoot".AsLocale("Parent Under World Root");
+    public static readonly LocaleText UndoParentUser = "Undo.Step.ParentUnderUser".AsLocale("Put Under My Own Space");
+    public static readonly LocaleText UndoParentRoot = "Undo.Step.ParentUnderRoot".AsLocale("Put At World Top Level");
 
     public static readonly LocaleText SectionGizmo = "Inspector.Section.Gizmo".AsLocale("Giz");
     public static readonly LocaleText SectionDuplicate = "Inspector.Section.Duplicate".AsLocale("Dup");
+    public static readonly LocaleText ComponentStays = "Inspector.Section.Stays".AsLocale("Stays");
+    public static readonly LocaleText OwnMenuStays = "Inspector.Section.OwnMenuStays".AsLocale("This user's own context menu. It stays, their ring and every Destroy question open on it");
 
     public static readonly LocaleText SwapType = "Inspector.Member.SwapType".AsLocale("Swap Type...");
-    public static readonly LocaleText ResetDefault = "Inspector.Member.ResetDefault".AsLocale("Reset Default");
+    public static readonly LocaleText ResetDefault = "Inspector.Member.ResetDefault".AsLocale("Back to default");
     public static readonly LocaleText BreakDrive = "Inspector.Member.BreakDrive".AsLocale("Break Drive");
     public static readonly LocaleText BreakLink = "Inspector.Member.BreakLink".AsLocale("Break Link");
     public static readonly LocaleText MenuCancel = "Inspector.Member.Cancel".AsLocale("Cancel");
-    public static readonly LocaleText Normalize = "Inspector.Member.Normalize".AsLocale("Normalize");
-    public static readonly LocaleText SetAllAverage = "Inspector.Member.SetAllAverage".AsLocale("Set All Avg");
+    public static readonly LocaleText Normalize = "Inspector.Member.Normalise".AsLocale("Normalise");
+    public static readonly LocaleText SetAllAverage = "Inspector.Member.SetAllAverage".AsLocale("Average all");
     public static LocaleText SetAllTo(string axis) => "Inspector.Member.SetAllTo".AsLocale("All = {0}", axis);
     public static readonly LocaleText MemberFallback = "Inspector.Member.Fallback".AsLocale("Member");
 

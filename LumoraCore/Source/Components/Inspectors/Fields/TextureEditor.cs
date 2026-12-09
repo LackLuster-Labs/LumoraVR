@@ -12,13 +12,13 @@ using Lumora.Core.Networking.Sync;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Utility/Inspectors")]
-public class TextureRefMemberEditor : MemberEditor, IProxyReceiver, IProxySource
+public class TextureEditor : EditorRow, IGripReceiver, IGripSource
 {
     private readonly SyncRef<RawImage> _preview;
     private readonly SyncRef<Text> _targetText;
     private readonly SyncRef<IField<color>> _frameTint;
 
-    public TextureRefMemberEditor()
+    public TextureEditor()
     {
         _preview = new SyncRef<RawImage>(this);
         _targetText = new SyncRef<Text>(this);
@@ -50,15 +50,14 @@ public class TextureRefMemberEditor : MemberEditor, IProxyReceiver, IProxySource
         _preview.Target = InspectorUI.TextureWell(previewSlot);
         ui.PopStyle();
 
-        // info column, line 1 = what the texture is, line 2 = dimensions, muted
         ui.PushStyle();
         ui.FlexibleWidth(1f);
         var infoSlot = ui.Next("Info");
         var infoLayout = infoSlot.AttachComponent<Helio.UI.Layout.VerticalLayout>();
         infoLayout.Spacing.Value = 2f;
         infoLayout.PaddingLeft.Value = 6f;
-        infoLayout.ForceExpandWidth.Value = true;
-        infoLayout.ForceExpandHeight.Value = false;
+        infoLayout.StretchWidth.Value = true;
+        infoLayout.StretchHeight.Value = false;
         var infoUi = new UIBuilder(infoSlot);
         InspectorUI.ApplyTheme(infoUi, Slot);
 
@@ -80,7 +79,6 @@ public class TextureRefMemberEditor : MemberEditor, IProxyReceiver, IProxySource
         infoUi.PopStyle();
         ui.PopStyle();
 
-        // pulls the current texture back out as a card
         ui.PushStyle();
         ui.MinWidth(28f);
         ui.PreferredWidth(28f);
@@ -148,7 +146,7 @@ public class TextureRefMemberEditor : MemberEditor, IProxyReceiver, IProxySource
         }
     }
 
-    // nothing held = nothing; use ≡ to pull one out
+    // nothing held does nothing, ≡ pulls one out
     [SyncMethod]
     public void OnPreviewPressed(Button button, UIInteractionContext context)
     {
@@ -166,16 +164,15 @@ public class TextureRefMemberEditor : MemberEditor, IProxyReceiver, IProxySource
         float3 offset = head != null && (head.GlobalPosition - point).LengthSquared > 1e-6f
             ? (head.GlobalPosition - point).Normalized * 0.25f
             : float3.Up * 0.1f;
-        ReferenceProxy.Spawn(World, target, point + offset);
+        ReferenceGrip.Spawn(World, target, point + offset);
     }
 
-    // grip on the preview block hands over a card for the texture currently assigned
     public IGrabbable? TryCreateProxy(Grabber grabber, in float3 spawnPoint)
     {
         var target = Ref?.Target;
         if (target == null || target.IsDestroyed || World == null)
             return null;
-        return ReferenceProxy.Spawn(World, target, spawnPoint);
+        return ReferenceGrip.Spawn(World, target, spawnPoint);
     }
 
     [SyncMethod]
@@ -230,5 +227,5 @@ public class TextureRefMemberEditor : MemberEditor, IProxyReceiver, IProxySource
     // plain ref row assignment for its type check and guard, a texture from another world or local-only fails here
     // with no throw out of the release
     private static bool TryAssign(ISyncRef reference, IWorldElement element)
-        => RefMemberEditor.TryAssign(reference, element);
+        => ReferenceEditor.TryAssign(reference, element);
 }

@@ -17,6 +17,7 @@ internal static class LightBakingLocale
     public static readonly LocaleText Bounces = "LightBaking.Bounces".AsLocale("Light bounces");
     public static readonly LocaleText Directional = "LightBaking.Directional".AsLocale("Support normal maps");
     public static readonly LocaleText Interior = "LightBaking.Interior".AsLocale("Interior");
+    public static readonly LocaleText SkyFromWorld = "LightBaking.SkyFromWorld".AsLocale("Light from the world's sky");
     public static readonly LocaleText LightMode = "LightBaking.LightMode".AsLocale("This light's bake mode");
     public static readonly LocaleText DynamicShadows = "LightBaking.DynamicShadows".AsLocale("Keep live shadows for this light");
     public static readonly LocaleText Draft = "LightBaking.Draft".AsLocale("Quick preview");
@@ -48,6 +49,7 @@ internal static class LightBakingLocale
     public static LocaleText Meshes(int count) => "LightBaking.Meshes".AsLocale("{0} static mesh renderer(s)", count);
     public static LocaleText Lights(int count) => "LightBaking.Lights".AsLocale("{0} light(s) contributing to the bake", count);
     public static LocaleText LeftOut(int count) => "LightBaking.LeftOut".AsLocale("{0} renderer(s) excluded or assigned to another bake", count);
+    public static LocaleText ProbeLit(int count) => "LightBaking.ProbeLit".AsLocale("{0} renderer(s) kept out of the bake by their own settings, lit by its probes", count);
     public static LocaleText ScopeName(string name) => "LightBaking.ScopeName".AsLocale("Bake root: {0}", name);
     public static LocaleText ForLight(string name) => "LightBaking.ForLight".AsLocale("Light: {0}", name);
     public static LocaleText Refused(string message) => "LightBaking.Refused".AsLocale("Could not start the bake: {0}", message);

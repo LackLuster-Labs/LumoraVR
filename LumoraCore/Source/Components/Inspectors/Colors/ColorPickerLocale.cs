@@ -15,6 +15,9 @@ public static class ColorPickerLocale
     public static readonly LocaleText SectionPicker = "ColorPicker.Section.Picker".AsLocale("PICKER");
     public static readonly LocaleText SectionChannels = "ColorPicker.Section.Channels".AsLocale("CHANNELS");
     public static readonly LocaleText SectionSwatches = "ColorPicker.Section.Swatches".AsLocale("SWATCHES");
+    public static readonly LocaleText SectionGain = "ColorPicker.Section.Gain".AsLocale("INTENSITY");
+    public static readonly LocaleText GainHint = "ColorPicker.Gain.Hint".AsLocale("Multiplies RGB without changing alpha. Type a value above 16 for a stronger colour.");
+    public static readonly LocaleText GainInvalid = "ColorPicker.Gain.Invalid".AsLocale("Use a finite value of zero or more that keeps RGB within the supported range.");
 
     public static readonly LocaleText Remove = "ColorPicker.Remove".AsLocale("Remove");
     public static readonly LocaleText Done = "ColorPicker.Done".AsLocale("Done");

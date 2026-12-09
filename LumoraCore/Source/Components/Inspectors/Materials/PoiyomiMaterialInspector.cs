@@ -344,10 +344,10 @@ public sealed class PoiyomiMaterialInspector : Component, IInspectorActionHandle
             ui.PreferredWidth(InspectorUI.RowHeight);
             ui.FlexibleWidth(0f);
             var area = ui.Next(node.Toggle);
-            area.AttachComponent<HorizontalLayout>().ForceExpandHeight.Value = true;
-            ui.NestInto(area);
-            area.AttachComponent<FloatToggleMemberEditor>().Setup(toggle.Value, "x", ui);
-            ui.NestOut();
+            area.AttachComponent<HorizontalLayout>().StretchHeight.Value = true;
+            ui.DescendInto(area);
+            area.AttachComponent<FloatToggleEditor>().Setup(toggle.Value, "x", ui);
+            ui.Ascend();
             ui.PopStyle();
         }
 
@@ -356,8 +356,8 @@ public sealed class PoiyomiMaterialInspector : Component, IInspectorActionHandle
         var layout = body.AttachComponent<VerticalLayout>();
         layout.Spacing.Value = 2f;
         layout.PaddingLeft.Value = node.Depth == 0 ? 0f : NestIndent;
-        layout.ForceExpandWidth.Value = true;
-        layout.ForceExpandHeight.Value = false;
+        layout.StretchWidth.Value = true;
+        layout.StretchHeight.Value = false;
 
         if (node.Condition != null)
         {
@@ -402,10 +402,10 @@ public sealed class PoiyomiMaterialInspector : Component, IInspectorActionHandle
         var area = ui.Next("Editor");
         var areaLayout = area.AttachComponent<HorizontalLayout>();
         areaLayout.Spacing.Value = 4f;
-        areaLayout.ForceExpandHeight.Value = true;
-        ui.NestInto(area);
+        areaLayout.StretchHeight.Value = true;
+        ui.DescendInto(area);
         BuildEditor(area, ui, field, param);
-        ui.NestOut();
+        ui.Ascend();
         ui.PopStyle();
     }
 
@@ -414,28 +414,28 @@ public sealed class PoiyomiMaterialInspector : Component, IInspectorActionHandle
         switch (field.Kind)
         {
             case PoiyomiFieldKind.Texture:
-                area.AttachComponent<TextureRefMemberEditor>().Setup(param.Texture, "", ui);
+                area.AttachComponent<TextureEditor>().Setup(param.Texture, "", ui);
                 return;
             case PoiyomiFieldKind.Cubemap:
-                area.AttachComponent<RefMemberEditor>().Setup(param.Cubemap, "", ui);
+                area.AttachComponent<ReferenceEditor>().Setup(param.Cubemap, "", ui);
                 return;
             case PoiyomiFieldKind.Toggle:
-                area.AttachComponent<FloatToggleMemberEditor>().Setup(param.Value, "x", ui);
+                area.AttachComponent<FloatToggleEditor>().Setup(param.Value, "x", ui);
                 return;
             case PoiyomiFieldKind.Choice:
-                var choice = area.AttachComponent<FloatChoiceMemberEditor>();
+                var choice = area.AttachComponent<FloatChoiceEditor>();
                 choice.Options.Value = field.Options;
                 choice.Setup(param.Value, "x", ui);
                 return;
             case PoiyomiFieldKind.Range:
-                var slider = area.AttachComponent<SliderMemberEditor>();
+                var slider = area.AttachComponent<SliderEditor>();
                 slider.Min.Value = field.Min;
                 slider.Max.Value = field.Max;
                 slider.WholeNumbers.Value = field.Whole;
                 slider.Setup(param.Value, "x", ui);
                 return;
             case PoiyomiFieldKind.Color:
-                area.AttachComponent<ColorMemberEditor>().Setup(param.Value, "", ui);
+                area.AttachComponent<ColorEditor>().Setup(param.Value, "", ui);
                 return;
             case PoiyomiFieldKind.Vector:
                 for (int i = 0; i < field.Components && i < Leaves.Length; i++)
@@ -444,14 +444,14 @@ public sealed class PoiyomiMaterialInspector : Component, IInspectorActionHandle
                     ui.FlexibleWidth(1f);
                     var leaf = ui.Next(Leaves[i]);
                     leaf.AttachComponent<HorizontalLayout>();
-                    ui.NestInto(leaf);
-                    leaf.AttachComponent<PrimitiveMemberEditor>().Setup(param.Value, Leaves[i], ui);
-                    ui.NestOut();
+                    ui.DescendInto(leaf);
+                    leaf.AttachComponent<PrimitiveEditor>().Setup(param.Value, Leaves[i], ui);
+                    ui.Ascend();
                     ui.PopStyle();
                 }
                 return;
             default:
-                area.AttachComponent<PrimitiveMemberEditor>().Setup(param.Value, "x", ui);
+                area.AttachComponent<PrimitiveEditor>().Setup(param.Value, "x", ui);
                 return;
         }
     }

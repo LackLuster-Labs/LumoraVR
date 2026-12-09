@@ -145,26 +145,22 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
 
     private static bool RefuseProtected(Slot? rootTarget, string what)
     {
-        if (Security.ItemSeals.RefusesHere(rootTarget, Security.SealRule.Inspect, inside: true))
-        {
-            Logging.Logger.Log($"SceneInspectorPanel: refusing to {what} on '{rootTarget!.SlotName.Value}': it has Avatar Protection");
-            return true;
-        }
         if (!ImmutableComponent.IsProtected(rootTarget))
             return false;
         Logging.Logger.Log($"SceneInspectorPanel: refusing to {what} on '{rootTarget!.SlotName.Value}' - protected by ImmutableComponent");
         return true;
     }
 
-    // seal gate viewer, pinned user else opener. authority builds all rows so the local user cant be the test
-    private User? Viewer
-        => Slot?.GetComponent<PanelWorkspace>()?.PinnedUser.Target ?? Security.ItemSeals.BringerOf(Slot);
+    private readonly InspectorAccessView _accessView = new();
 
-    private bool SealedFromViewer(Slot? target, out string? reason)
+    private void RefreshLocalAccess(bool scanHierarchy = true)
     {
-        reason = null;
-        return target != null && Security.ItemSeals.JudgeInside(target, Viewer?.AccountId.Value, Security.SealRule.Inspect, out reason, out _)
-            == Security.SealVerdict.Refused;
+        if (scanHierarchy)
+            _accessView.Invalidate();
+        bool pending = (!Selected.Value.IsNull && Selected.Target == null)
+            || (!Root.Value.IsNull && Root.Target == null);
+        _accessView.Refresh(this, Selected.Target, Root.Target, _hierarchyContent.Target,
+            _componentsContent.Target?.FindChild("ConsentHost", recursive: false), pending, scanHierarchy);
     }
 
     // rows are SCENE content, local-only render plumbing slots and protected subtrees never show
@@ -327,6 +323,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         ExpandedComponents.OnChanged += OnExpandedComponentsChanged;
         TreePages.OnChanged += OnTreePagesChanged;
         SessionEditConsent.Changed += OnEditConsentChanged;
+        RefreshLocalAccess();
 
         // spawned from inventory as an object not a favourite so it starts on the world root
         // only the loading machine knows that so it sets it for all peers
@@ -484,8 +481,8 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         vLayout.PaddingRight.Value = 6f;
         vLayout.PaddingTop.Value = 6f;
         vLayout.PaddingBottom.Value = 6f;
-        vLayout.ForceExpandWidth.Value = true;
-        vLayout.ForceExpandHeight.Value = false;
+        vLayout.StretchWidth.Value = true;
+        vLayout.StretchHeight.Value = false;
 
         BuildHeaderBar();
         BuildSelectionRow(page);
@@ -512,8 +509,8 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         bodyLE.MinHeight.Value = 400f;
         var bodyLayout = bodyRow.AttachComponent<HorizontalLayout>();
         bodyLayout.Spacing.Value = 4f;
-        bodyLayout.ForceExpandHeight.Value = true;
-        bodyLayout.ForceExpandWidth.Value = false;
+        bodyLayout.StretchHeight.Value = true;
+        bodyLayout.StretchWidth.Value = false;
 
         var leftCol = bodyRow.AddSlot("Hierarchy");
         leftCol.AttachComponent<RectTransform>();
@@ -525,19 +522,20 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         var leftImage = leftCol.AttachComponent<Image>();
         leftImage.Tint.Value = InspectorUI.PaneColor;
         leftImage.CornerRadius.Value = DashTheme.RadiusCard;
-        leftCol.AttachComponent<GraphicChunkRoot>();
+        leftCol.AttachComponent<DrawBatchRoot>();
         var leftLayout = leftCol.AttachComponent<VerticalLayout>();
         leftLayout.Spacing.Value = 2f;
         leftLayout.PaddingLeft.Value = 4f;
         leftLayout.PaddingRight.Value = 4f;
         leftLayout.PaddingTop.Value = 4f;
         leftLayout.PaddingBottom.Value = 4f;
-        leftLayout.ForceExpandWidth.Value = true;
-        leftLayout.ForceExpandHeight.Value = false;
+        leftLayout.StretchWidth.Value = true;
+        leftLayout.StretchHeight.Value = false;
 
         InspectorUI.FixedRow(leftCol, "RootRow", 30f, out var rootUi, Slot);
         _rootTitle.Target = ClippedLabel(rootUi, "Root", 1f, ChromeFontSize, InspectorUI.MutedColor, TextHorizontalAlignment.Left);
         rootUi.PushStyle().FontSize(ChromeFontSize);
+        InspectorUI.RelayButton(rootUi, this, "rootobject", InspectorLocale.ObjectRoot, 84f);
         InspectorUI.RelayButton(rootUi, this, "rootup", InspectorLocale.Up, 56f);
         rootUi.PopStyle();
 
@@ -553,7 +551,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         var rightImage = rightCol.AttachComponent<Image>();
         rightImage.Tint.Value = InspectorUI.PaneColor;
         rightImage.CornerRadius.Value = DashTheme.RadiusCard;
-        rightCol.AttachComponent<GraphicChunkRoot>();
+        rightCol.AttachComponent<DrawBatchRoot>();
         rightCol.AttachComponent<InspectorComponentReceiver>().Panel.Target = this;
         var rightLayout = rightCol.AttachComponent<VerticalLayout>();
         rightLayout.Spacing.Value = 3f;
@@ -561,8 +559,8 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         rightLayout.PaddingRight.Value = 4f;
         rightLayout.PaddingTop.Value = 4f;
         rightLayout.PaddingBottom.Value = 4f;
-        rightLayout.ForceExpandWidth.Value = true;
-        rightLayout.ForceExpandHeight.Value = false;
+        rightLayout.StretchWidth.Value = true;
+        rightLayout.StretchHeight.Value = false;
 
         _componentsContent.Target = BuildScrollList(rightCol, "Sections", SectionSpacing, tree: false);
 
@@ -596,8 +594,8 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
 
         var contentLayout = content.Slot.AttachComponent<VerticalLayout>();
         contentLayout.Spacing.Value = spacing;
-        contentLayout.ForceExpandWidth.Value = true;
-        contentLayout.ForceExpandHeight.Value = false;
+        contentLayout.StretchWidth.Value = true;
+        contentLayout.StretchHeight.Value = false;
         return content.Slot;
     }
 
@@ -608,6 +606,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         base.OnChanges();
         if (InspectorLock.Holds(this))
             return;
+        RefreshLocalAccess();
         UpdateSelectionGizmo();
         if (World?.IsAuthority != true)
             return;
@@ -685,6 +684,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
             _sectionsWaiting = true;
         RefreshWorkspace();
         LeaveRowsUnsaved();
+        RefreshLocalAccess();
     }
 
     // full rebuild only for a new root, nothing on screen is reusable
@@ -828,6 +828,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
 
     public override void OnDestroy()
     {
+        _accessView.Dispose();
         SessionEditConsent.Changed -= OnEditConsentChanged;
         Selected.OnReferenceChange -= OnSelectionMoved;
         if (_subscribedWorld != null)
@@ -893,6 +894,8 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
     private void UpdateSelectionGizmo()
     {
         var selected = _selectsHere ? Selected.Target : null;
+        if (InspectorAccessView.Refuses(selected, World?.LocalUser))
+            selected = null;
         if (ReferenceEquals(selected, _gizmoTarget))
             return;
 
@@ -1055,8 +1058,8 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         container.AttachComponent<RectTransform>();
         var layout = container.AttachComponent<VerticalLayout>();
         layout.Spacing.Value = TreeSpacing;
-        layout.ForceExpandWidth.Value = true;
-        layout.ForceExpandHeight.Value = false;
+        layout.StretchWidth.Value = true;
+        layout.StretchHeight.Value = false;
         return container;
     }
 
@@ -1083,7 +1086,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         var target = row.Target;
         if (!row.Expanded || target == null || target.IsDestroyed)
             return;
-        if (!HasVisibleChildren(target) || SealedFromViewer(target, out _))
+        if (!HasVisibleChildren(target))
         {
             // expanded with nothing under it means no container, or the node layout spacing opens a gap under the row
             DropChildContainer(row);
@@ -1092,6 +1095,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         if (row.ChildContainer == null || row.ChildContainer.IsDestroyed)
             row.ChildContainer = CreateChildContainer(row.NodeSlot);
         var container = row.ChildContainer;
+        row.RowSlot?.GetComponent<ReferenceGripSource>()?.RefreshLocalRowAccess();
 
         // rows follow scene order, the child list already is that on every machine
         var ordered = new List<Slot>();
@@ -1192,8 +1196,8 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         node.AttachComponent<RectTransform>();
         var nodeLayout = node.AttachComponent<VerticalLayout>();
         nodeLayout.Spacing.Value = TreeSpacing;
-        nodeLayout.ForceExpandWidth.Value = true;
-        nodeLayout.ForceExpandHeight.Value = false;
+        nodeLayout.StretchWidth.Value = true;
+        nodeLayout.StretchHeight.Value = false;
         if (insertIndex >= 0)
             container.MoveChildToIndex(node, insertIndex);
 
@@ -1237,7 +1241,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         rowSlot.GetComponent<HorizontalLayout>()!.PaddingLeft.Value = 4f + IndentFor(row.Depth);
 
         // the ≡ cell at the end of the row pulls the slot's card
-        var rowSource = rowSlot.AttachComponent<ReferenceProxySource>();
+        var rowSource = rowSlot.AttachComponent<ReferenceGripSource>();
         rowSource.Target.Target = target;
 
         // dropping a slot card on the row reparents it under this one, undoable
@@ -1296,12 +1300,12 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         editorHost.AttachComponent<HorizontalLayout>();
         var editorUi = new UIBuilder(editorHost);
         InspectorUI.ApplyTheme(editorUi, Slot);
-        editorHost.AttachComponent<BooleanMemberEditor>().Setup(target.ActiveSelf, "", editorUi);
+        editorHost.AttachComponent<BoolEditor>().Setup(target.ActiveSelf, "", editorUi);
         ui.PopStyle();
 
         ApplyRowTint(row, ancestorsPersistent);
         SubscribeRow(row);
-        LockControls(rowSlot, PersonLockTip(target));
+        rowSource.RefreshLocalRowAccess();
     }
 
     private void ApplyRowTint(HierarchyRow row, bool ancestorsPersistent)
@@ -1531,231 +1535,25 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
             return;
         _sectionsFor = selected;
 
-        if (SealedFromViewer(selected, out var sealedReason))
-        {
-            _sectionsSealed = true;
-            InspectorUI.FixedRow(container, "Sealed", InspectorUI.RowHeight * 2f, out var sealedUi, Slot);
-            sealedUi.PushStyle();
-            sealedUi.FlexibleWidth(1f);
-            var owner = Security.ItemSeals.SealOf(selected)?.Owner;
-            var note = sealedUi.Text(owner != null
-                    ? Security.ProtectionLocale.InspectorHidden(Security.ItemSeals.NameOf(World, owner))
-                    : LocaleText.Plain(sealedReason ?? string.Empty),
-                InspectorUI.FontSize, InspectorUI.MutedColor);
-            InspectorUI.FillParent(note.RectTransform!);
-            note.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
-            note.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-            sealedUi.PopStyle();
-            // unlocked by the owner's consent, so the request rows go right here -xlinka
-            BuildConsentRows(container, selected);
-            return;
-        }
-
         BuildConsentRows(container, selected);
         BuildSlotSection(container, selected);
 
         _builtOrder = OrderSignature(selected);
         foreach (var component in InspectedComponents(selected))
             _sections.Add(BuildSection(container, component, -1));
-        ApplyPersonLock();
+        RefreshLocalAccess(scanHierarchy: false);
     }
 
     private void BuildConsentRows(Slot container, Slot selected)
     {
-        var viewer = Viewer;
-        var person = SessionEditConsent.PersonOf(selected, viewer);
-        if (person == null || viewer == null)
-            return;
-
-        string name = SessionPermissionsPanel.DisplayName(person);
-        var state = SessionEditConsent.StateOf(viewer, person);
-        long left = SessionEditConsent.SecondsLeft(viewer, person);
-        LocaleText line;
-        color tint = InspectorUI.MutedColor;
-        if (state == EditAskState.Granted)
-        {
-            line = EditConsentLocale.InspectorGranted(name);
-            tint = DashTheme.Positive;
-        }
-        else
-        {
-            line = state switch
-            {
-                EditAskState.Pending => EditConsentLocale.InspectorPending(name),
-                EditAskState.Denied => EditConsentLocale.InspectorDenied(name, EditConsentLocale.Clock(left)),
-                EditAskState.Waiting => EditConsentLocale.InspectorWaiting(name, EditConsentLocale.Clock(left)),
-                _ => EditConsentLocale.InspectorLocked(name),
-            };
-            if (state == EditAskState.Denied)
-                tint = DashTheme.Warning;
-        }
-
-        InspectorUI.FixedRow(container, "Consent", InspectorUI.RowHeight, out var noteUi, Slot);
-        noteUi.PushStyle();
-        noteUi.FlexibleWidth(1f);
-        var note = noteUi.Text(in line, InspectorUI.FontSize, tint);
-        InspectorUI.FillParent(note.RectTransform!);
-        note.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
-        note.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-        noteUi.PopStyle();
-
-        if (state == EditAskState.None)
-        {
-            InspectorUI.FixedRow(container, "ConsentAsk", InspectorUI.RowHeight, out var askUi, Slot);
-            InspectorUI.RelayButton(askUi, this, "askedit", EditConsentLocale.InspectorAsk(name), 0f);
-        }
-        // a refusal or wait can expire without either record changing, recheck then
-        if (left > 0)
-            World?.RunInSeconds(left + 1, () =>
-            {
-                if (IsDestroyed || !ReferenceEquals(Selected.Target, selected))
-                    return;
-                _paneSoftRebuild = true;
-                RunApplyChangesSafe();
-            });
-    }
-
-    private readonly HashSet<InteractionElement> _personLocked = new();
-    // faded text on locked controls and their original colour
-    // the stock disabled fill is a light grey that reads louder on this dark panel than the live control
-    private readonly Dictionary<Text, color> _fadedText = new();
-
-    private static readonly string[] SelectionActions = { "addchild", "insertparent", "duplicate", "destroyassets", "destroy", "attach" };
-
-    // tip for every control that would edit the slot for the viewer, null when nothing blocks it
-    private string? PersonLockTip(Slot? slot)
-    {
-        var viewer = Viewer;
-        var person = SessionEditConsent.PersonOf(slot, viewer);
-        if (person == null || viewer == null || !SessionEditConsent.Refuses(slot, viewer))
-            return null;
-        return EditConsentLocale.ReadOnlyTip(SessionPermissionsPanel.DisplayName(person)).Resolve();
-    }
-
-    private void ApplyPersonLock()
-    {
-        if (World?.IsAuthority != true)
-            return;
-
-        foreach (var element in new List<InteractionElement>(_personLocked))
-        {
-            if (element.IsDestroyed || element.Slot == null)
-                _personLocked.Remove(element);
-        }
-        foreach (var text in new List<Text>(_fadedText.Keys))
-        {
-            if (text.IsDestroyed)
-                _fadedText.Remove(text);
-        }
-
-        var selected = Selected.Target;
-        string? tip = PersonLockTip(selected);
-        if (_componentsContent.Target is { IsDestroyed: false } pane)
-            LockControls(pane, tip);
-        foreach (var relay in Slot.GetComponentsInChildren<InspectorButtonRelay>())
-        {
-            if (Array.IndexOf(SelectionActions, relay.Argument.Value ?? "") >= 0 && relay.Slot.GetComponent<InteractionElement>() is { } button)
-                SetLocked(button, tip);
-        }
-        foreach (var row in _rows.Values)
-        {
-            if (row.RowSlot is { IsDestroyed: false } rowSlot && row.Target is { IsDestroyed: false } target)
-                LockControls(rowSlot, PersonLockTip(target));
-        }
-    }
-
-    private void LockControls(Slot root, string? tip)
-    {
-        if (World?.IsAuthority != true)
-            return;
-        foreach (var element in root.GetComponentsInChildren<InteractionElement>())
-        {
-            if (IsViewOnly(element))
-                continue;
-            SetLocked(element, tip);
-        }
-    }
-
-    private void SetLocked(InteractionElement element, string? tip)
-    {
-        if (tip != null)
-        {
-            if (!element.Interactable.Value && !_personLocked.Contains(element))
-                return;
-            if (element.Interactable.Value)
-                element.Interactable.Value = false;
-            if (element.Tip.Value != tip)
-                element.Tip.Value = tip;
-            if (_personLocked.Add(element))
-                Fade(element, true);
-        }
-        else if (_personLocked.Remove(element))
-        {
-            element.Interactable.Value = true;
-            element.Tip.Value = string.Empty;
-            Fade(element, false);
-        }
-    }
-
-    private void Fade(InteractionElement element, bool faded)
-    {
-        var slot = element.Slot;
-        foreach (var driver in slot.GetComponentsInChildren<ColorDriver>())
-        {
-            if (driver.Interaction.Target is { } owner && !ReferenceEquals(owner, element))
-                continue;
-            var normal = driver.NormalColor.Value;
-            var dim = color.Lerp(normal, InspectorUI.PaneColor, 0.6f) with { a = normal.a };
-            if (faded && !driver.DisabledColor.IsDriven && driver.DisabledColor.Value != dim)
-                driver.DisabledColor.Value = dim;
-        }
-        foreach (var text in slot.GetComponentsInChildren<Text>())
-        {
-            if (text.Color.IsDriven)
-                continue;
-            if (faded && !_fadedText.ContainsKey(text))
-            {
-                _fadedText[text] = text.Color.Value;
-                text.Color.Value = color.Lerp(text.Color.Value, InspectorUI.PaneColor, 0.55f) with { a = text.Color.Value.a };
-            }
-            else if (!faded && _fadedText.Remove(text, out var was))
-            {
-                text.Color.Value = was;
-            }
-        }
-    }
-
-    private static bool IsViewOnly(InteractionElement element)
-    {
-        var slot = element.Slot;
-        for (var at = slot; at != null; at = at.Parent)
-        {
-            if (at.Name.Value is "Consent" or "ConsentAsk")
-                return true;
-            if (at.GetComponent<SceneInspectorPanel>() != null)
-                break;
-        }
-        if (slot?.GetComponent<InspectorButtonRelay>() is not { } relay)
-            return false;
-        var argument = relay.Argument.Value ?? "";
-        return argument is "expandall" or "collapseall" or "jumpto" or "focus" or "rootup" or "askedit"
-            || argument.StartsWith("comp:", StringComparison.Ordinal)
-            || argument.StartsWith("expand:", StringComparison.Ordinal)
-            || argument.StartsWith("more:", StringComparison.Ordinal)
-            || argument.StartsWith("select:", StringComparison.Ordinal)
-            || argument.StartsWith("branch:", StringComparison.Ordinal);
+        if (InspectorAccessView.HasBoundary(selected))
+            InspectorAccessView.BuildStatusHost(container, Slot);
     }
 
     private void OnEditConsentChanged(World world, User who)
     {
-        if (IsDestroyed || !ReferenceEquals(world, World) || World?.IsAuthority != true)
-            return;
-        var viewer = Viewer;
-        var person = SessionEditConsent.PersonOf(Selected.Target, viewer);
-        if (person == null || (!ReferenceEquals(who, person) && !ReferenceEquals(who, viewer)))
-            return;
-        _paneSoftRebuild = true;
-        RunApplyChangesSafe();
+        if (!IsDestroyed && ReferenceEquals(world, World))
+            RefreshLocalAccess();
     }
 
     private IEnumerable<Component> InspectedComponents(Slot slot)
@@ -1823,7 +1621,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         InspectorUI.RelayButton(resetUi, this, "resetpos", InspectorLocale.ResetPosition, 0f);
         InspectorUI.RelayButton(resetUi, this, "resetrot", InspectorLocale.ResetRotation, 0f);
         InspectorUI.RelayButton(resetUi, this, "resetscale", InspectorLocale.ResetScale, 0f);
-        resetUi.NestOut();
+        resetUi.Ascend();
 
         InspectorUI.FixedRow(container, "ResetAllRow", InspectorUI.RowHeight, out var resetAllUi, Slot);
         InspectorUI.RelayButton(resetAllUi, this, "resetall", InspectorLocale.ResetAll, 0f);
@@ -1843,7 +1641,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         InspectorUI.Columns(parentUi, "Buttons");
         InspectorUI.RelayButton(parentUi, this, "parentuser", InspectorLocale.ParentUser, 0f);
         InspectorUI.RelayButton(parentUi, this, "parentroot", InspectorLocale.ParentRoot, 0f);
-        parentUi.NestOut();
+        parentUi.Ascend();
 
         // last, right above the sections it opens and closes. built either way and hidden over none so the first
         // component added shows it without a rebuild
@@ -1852,7 +1650,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         InspectorUI.Columns(componentsUi, "Buttons");
         InspectorUI.RelayButton(componentsUi, this, "expandall", InspectorLocale.ExpandAll, 0f);
         InspectorUI.RelayButton(componentsUi, this, "collapseall", InspectorLocale.CollapseAll, 0f);
-        componentsUi.NestOut();
+        componentsUi.Ascend();
         componentsRow.ActiveSelf.Value = HasInspectedComponents(selected);
         _componentsRow = componentsRow;
     }
@@ -1867,7 +1665,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         AddAxisLabel(ui, "X", InspectorUI.AxisXColor);
         AddAxisLabel(ui, "Y", InspectorUI.AxisYColor);
         AddAxisLabel(ui, "Z", InspectorUI.AxisZColor);
-        ui.NestOut();
+        ui.Ascend();
     }
 
     private static void AddAxisLabel(UIBuilder ui, string label, color tint)
@@ -1906,9 +1704,12 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
 
     public void HandleInspectorAction(string argument, UIInteractionContext context)
     {
+        var actor = InspectorAccessView.Actor(World, context.Actor);
+        if (!AllowsInspectorAction(argument, actor))
+            return;
         if (TryConfirmDestructiveAction(argument, context))
             return;
-        _actionActor = context.Actor;
+        _actionActor = actor;
         try
         {
             HandleInspectorAction(argument);
@@ -1917,6 +1718,46 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         {
             _actionActor = null;
         }
+    }
+
+    private bool CanSelectHierarchySlot(Slot? target, User? actor)
+    {
+        var root = Root.Target;
+        var hierarchy = _hierarchyContent.Target;
+        if (target == null || target.IsDestroyed || target.World != World || root == null || hierarchy == null)
+            return false;
+        bool inside = ReferenceEquals(target, root);
+        for (var at = target.Parent; !inside && at != null; at = at.Parent)
+        {
+            if (InspectorAccessView.Refuses(at, actor))
+                return false;
+            inside = ReferenceEquals(at, root);
+        }
+        if (!inside)
+            return false;
+        foreach (var source in hierarchy.GetComponentsInChildren<ReferenceGripSource>())
+            if (source.Slot.IsActive && ReferenceEquals(source.Target.Target, target))
+                return true;
+        return false;
+    }
+
+    private bool AllowsInspectorAction(string argument, User? actor)
+    {
+        if (argument is "askedit" or "rootup")
+            return true;
+        if (argument.StartsWith("select:", StringComparison.Ordinal))
+            return ulong.TryParse(argument[7..], out var selectedId)
+                && CanSelectHierarchySlot(World?.ReferenceController?.GetObjectOrNull(new RefID(selectedId)) as Slot, actor);
+        int prefix = argument.StartsWith("expand:", StringComparison.Ordinal) ? 7
+            : argument.StartsWith("branch:", StringComparison.Ordinal) ? 7
+            : argument.StartsWith("more:", StringComparison.Ordinal) ? 5 : 0;
+        if (prefix != 0)
+        {
+            var target = ulong.TryParse(argument[prefix..], out var targetId)
+                ? World?.ReferenceController?.GetObjectOrNull(new RefID(targetId)) as Slot : null;
+            return CanSelectHierarchySlot(target, actor) && !InspectorAccessView.Refuses(target, actor);
+        }
+        return !InspectorAccessView.Refuses(Selected.Target, actor) && !InspectorAccessView.Refuses(Root.Target, actor);
     }
 
     private static readonly float[] DestroyConfirmFill = { 0.48f, 0.15f, 0.18f, 0.92f };
@@ -1949,13 +1790,14 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         if (title == null)
             return false;
 
-        var menu = OwnParts.Component<UI.ContextMenuSystem>(context.Actor?.Root?.Slot);
+        var actor = InspectorAccessView.Actor(World, context.Actor);
+        var menu = UI.ContextMenuSystem.Of(actor?.Root?.Slot);
         if (menu == null)
             return true;
         if (menu.IsShown)
             menu.Close();
 
-        var ctx = MemberActionsRelay.BuildMenuContext(this, context.Actor);
+        var ctx = MemberActionsRelay.BuildMenuContext(this, actor);
         menu.OpenConfirm(title, InspectorLocale.Destroy.Resolve(), DestroyConfirmFill,
             () => { if (!IsDestroyed) HandleInspectorAction(confirmed); }, ctx);
         return true;
@@ -1978,6 +1820,10 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
     private void HandleInspectorActionCore(string argument)
     {
         if (string.IsNullOrEmpty(argument))
+            return;
+
+        var actor = _actionActor ?? InspectorAccessView.Actor(World);
+        if (!AllowsInspectorAction(argument, actor))
             return;
 
         if (HandleWorkspaceAction(argument, _actionActor ?? World?.LocalUser))
@@ -2018,7 +1864,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         {
             // serialize then destroy so the X is undoable, the batch re-attaches + loads the state back
             if (World?.ReferenceController?.GetObjectOrNull(new RefID(remId)) is Component component
-                && !WorldConfigLock.IsConfigComponent(component))
+                && !WorldConfigLock.IsConfigComponent(component) && component is not UI.ContextMenuSystem { IsPersonsMenu: true })
                 ComponentUndo.RecordDestroy(this, component);
             _componentsDirty = true;
             RunApplyChangesSafe();
@@ -2070,6 +1916,20 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
                 var root = Root.Target;
                 if (root == null || root.IsRootSlot || root.Parent == null) return;
                 Root.Target = root.Parent;
+                break;
+            }
+            case "rootobject":
+            {
+                // straight to the object the selection is part of, the one the selection line names. pressed there it
+                // steps out to the object around it (issue 359) - xlinka
+                var start = Selected.Target is { IsDestroyed: false } picked ? picked : Root.Target;
+                var target = ObjectRootOf(start);
+                if (target != null && ReferenceEquals(target, Root.Target) && ReferenceEquals(target, Selected.Target))
+                    target = ObjectRootOf(target.Parent);
+                if (target == null || target.IsRootSlot || IsHiddenFromTree(target) || InspectorAccessView.Refuses(target, actor))
+                    return;
+                Root.Target = target;
+                Selected.Target = target;
                 break;
             }
             case "focus":
@@ -2248,7 +2108,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
             else
             {
                 // destroyed for real either way, with an undo manager the batch keeps a snapshot to rebuild from
-                var batch = manager != null ? SlotExistenceUndoBatch.Destroy(World, new[] { selected }) : null;
+                var batch = manager != null ? SlotExistenceUndoBatch.DestroyThroughPen(World, new[] { selected }) : null;
                 if (batch != null)
                     manager!.Record(batch);
                 else

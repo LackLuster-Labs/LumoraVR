@@ -41,11 +41,11 @@ public class ComponentSelectorPanel : Component, IInspectorActionHandler
     private const float RowHeight = InspectorUI.RowHeight;
     private const int MaxSearchResults = 120;
 
-    private static readonly LocaleText Title = "Inspector.Selector.Title".AsLocale("Attach Component");
+    private static readonly LocaleText Title = "Inspector.Selector.Title".AsLocale("Add a Component");
     private static LocaleText SwapTitle(string type) => "Inspector.Selector.SwapTitle".AsLocale("Swap {0}", type);
     private static readonly LocaleText SearchHint = "Inspector.Selector.Search".AsLocale("Search components...");
     private static readonly LocaleText SwapHint = "Inspector.Selector.HintSwap".AsLocale("Double press a type to swap to it");
-    private static readonly LocaleText AttachHint = "Inspector.Selector.HintAttach".AsLocale("Double press a component to attach it");
+    private static readonly LocaleText AttachHint = "Inspector.Selector.HintAttach".AsLocale("Double press a component to add it");
     private static readonly LocaleText Back = "Inspector.Selector.Back".AsLocale("< Back");
     private static LocaleText UserspaceOnlyLabel(string type) => "Inspector.Selector.UserspaceOnly".AsLocale("{0} (Userspace only)", type);
     private static readonly LocaleText NoMatchingTypes = "Inspector.Selector.NoMatchingTypes".AsLocale("No matching types");
@@ -91,13 +91,13 @@ public class ComponentSelectorPanel : Component, IInspectorActionHandler
         selector.SwapTarget.Target = swapTarget;
         var shell = selector.Slot.GetComponent<PanelShell>();
         if (shell != null)
-            shell.SetTitle(SwapTitle(SyncMemberEditorBuilder.NiceTypeName(swapTarget.GetType())));
+            shell.SetTitle(SwapTitle(EditorRowBuilder.NiceTypeName(swapTarget.GetType())));
         return selector;
     }
 
     private static ComponentSelectorPanel Create(Slot anchor)
     {
-        var panelSlot = anchor.Parent?.AddSlot("Component Selector") ?? anchor.World.RootSlot.AddSlot("Component Selector");
+        var panelSlot = anchor.Parent?.AddSlot("Component Picker") ?? anchor.World.RootSlot.AddSlot("Component Picker");
         panelSlot.Persistent.Value = false;
         panelSlot.Tag.Value = "Developer";
         // half the inspector, half the picker and a gap, in the anchor's own units so a resized panel is cleared
@@ -130,8 +130,8 @@ public class ComponentSelectorPanel : Component, IInspectorActionHandler
         vLayout.PaddingRight.Value = 6f;
         vLayout.PaddingTop.Value = 6f;
         vLayout.PaddingBottom.Value = 6f;
-        vLayout.ForceExpandWidth.Value = true;
-        vLayout.ForceExpandHeight.Value = false;
+        vLayout.StretchWidth.Value = true;
+        vLayout.StretchHeight.Value = false;
 
         InspectorUI.FixedRow(page, "SearchRow", 38f, out var searchUi, Slot);
         searchUi.PushStyle();
@@ -158,8 +158,8 @@ public class ComponentSelectorPanel : Component, IInspectorActionHandler
         // fixed-height rows stacked from the top, never stretched to share the viewport
         var contentLayout = content.Slot.AttachComponent<VerticalLayout>();
         contentLayout.Spacing.Value = 2f;
-        contentLayout.ForceExpandWidth.Value = true;
-        contentLayout.ForceExpandHeight.Value = false;
+        contentLayout.StretchWidth.Value = true;
+        contentLayout.StretchHeight.Value = false;
         _listContent.Target = content.Slot;
     }
 
@@ -366,19 +366,36 @@ public class ComponentSelectorPanel : Component, IInspectorActionHandler
     {
         int shown = 0;
         int total = 0;
-        CollectMatches(ComponentLibrary.Root, query, container, ref shown, ref total);
+        CollectMatches(ComponentLibrary.Root, query, FormerlyNamed(query), container, ref shown, ref total);
         if (total == 0)
             AddLabelRow(container, NoMatches, InspectorUI.MutedColor);
         else if (total > shown)
             AddLabelRow(container, MoreResults(total - shown), InspectorUI.MutedColor);
     }
 
-    private void CollectMatches(ComponentLibrary.CategoryNode node, string query, Slot container, ref int shown, ref int total)
+    // a renamed component still turns up for the whole name people knew it by, never for part of it -xlinka
+    private static HashSet<Type>? FormerlyNamed(string query)
+    {
+        HashSet<Type>? found = null;
+        foreach (var (old, current) in WorkerManager.RenamedTypeNames())
+        {
+            var stem = old[(old.LastIndexOfAny(new[] { '.', '+' }) + 1)..];
+            int tick = stem.IndexOf('`');
+            if (tick >= 0)
+                stem = stem[..tick];
+            if (string.Equals(stem, query, StringComparison.OrdinalIgnoreCase) && WorkerManager.TryGetType(current, out var type))
+                (found ??= new HashSet<Type>()).Add(type);
+        }
+        return found;
+    }
+
+    private void CollectMatches(ComponentLibrary.CategoryNode node, string query, HashSet<Type>? formerly, Slot container, ref int shown, ref int total)
     {
         bool pathMatches = node.Path.Contains(query, StringComparison.OrdinalIgnoreCase);
         foreach (var type in node.Types)
         {
-            if (!pathMatches && !ComponentLibrary.DisplayName(type).Contains(query, StringComparison.OrdinalIgnoreCase))
+            if (!pathMatches && !ComponentLibrary.DisplayName(type).Contains(query, StringComparison.OrdinalIgnoreCase)
+                && formerly?.Contains(type) != true)
                 continue;
             total++;
             if (shown >= MaxSearchResults)
@@ -387,7 +404,7 @@ public class ComponentSelectorPanel : Component, IInspectorActionHandler
             AddSearchRow(container, type, node.Path);
         }
         foreach (var sub in node.Subcategories.Values)
-            CollectMatches(sub, query, container, ref shown, ref total);
+            CollectMatches(sub, query, formerly, container, ref shown, ref total);
     }
 
     // search hit, type name button plus a muted category path, one 30px row

@@ -54,7 +54,9 @@ public sealed class TransferRow
     public bool Skipped => SlotBy == TextureTransferMatch.Skipped;
 }
 
-// Renderer matches: hierarchy, slot name, mesh name, then vertex/blendshape counts. Material matches: order for equal counts, else name. Synced per-slot picks or skips override matching.
+// renderers match by hierarchy, slot name, mesh name, then vertex and blendshape counts
+// materials match by order when the counts are equal, else by name, and synced per slot picks or skips override
+// all of it
 public sealed class TextureTransferPlan
 {
     public const string SkipPick = "-";
@@ -416,7 +418,7 @@ public sealed class TextureTransferPlan
     public static string MaterialName(IAssetProvider<MaterialAsset>? material)
         => material is Component { Slot: { } slot } ? slot.Name.Value ?? string.Empty : string.Empty;
 
-    // PBS_Metallic -> "PBS Metallic", CustomShaderMaterial -> "Custom Shader"
+    // LitMaterial -> "Lit", CustomShaderMaterial -> "Custom Shader"
     public static string KindName(object? material)
     {
         if (material == null)

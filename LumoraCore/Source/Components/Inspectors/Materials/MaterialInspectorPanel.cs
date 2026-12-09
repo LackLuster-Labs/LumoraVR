@@ -12,6 +12,7 @@ using Lumora.Core.Components.Assets;
 using Lumora.Core.Components.UI;
 using Lumora.Core.Localization;
 using Lumora.Core.Networking.Sync;
+using Lumora.Core.Networking.Session;
 using Lumora.Core.Math;
 using Lumora.Core.Scripting;
 
@@ -33,6 +34,8 @@ public class MaterialInspectorPanel : Component, IInspectorActionHandler
     private bool _graphWasOpen;
     private int _builtShape;
     private CustomShaderMaterial? _hookedMaterial;
+    private readonly InspectorAccessView _accessView = new();
+    private float _accessRefresh;
 
     private static readonly LocaleText Title = "MaterialInspector.Title".AsLocale("Material");
     private static readonly LocaleText NoMaterial = "MaterialInspector.None".AsLocale("<none>");
@@ -58,6 +61,8 @@ public class MaterialInspectorPanel : Component, IInspectorActionHandler
     // action strings: fold/unfold the shader source, destroy the inspected material, undoable
     public void HandleInspectorAction(string argument)
     {
+        if (InspectorAccessView.Refuses(Target.Target, InspectorAccessView.Actor(World)))
+            return;
         if (argument == "togglesource")
         {
             // build the code editor under an active slot, an inactive one skips the layout pass and the bloody text never shapes
@@ -95,7 +100,7 @@ public class MaterialInspectorPanel : Component, IInspectorActionHandler
 
     private static Slot NewSlot(World world)
     {
-        var panelSlot = world.RootSlot.AddSlot("Material Inspector");
+        var panelSlot = world.RootSlot.AddSlot("Material Editor");
         panelSlot.Persistent.Value = false;
         panelSlot.Tag.Value = "Developer";
         return panelSlot;
@@ -134,8 +139,8 @@ public class MaterialInspectorPanel : Component, IInspectorActionHandler
         vLayout.PaddingRight.Value = 8f;
         vLayout.PaddingTop.Value = 8f;
         vLayout.PaddingBottom.Value = 8f;
-        vLayout.ForceExpandWidth.Value = true;
-        vLayout.ForceExpandHeight.Value = false;
+        vLayout.StretchWidth.Value = true;
+        vLayout.StretchHeight.Value = false;
 
         InspectorUI.FixedRow(page, "Header", 40f, out var headerUi, Slot);
         headerUi.PushStyle();
@@ -170,13 +175,18 @@ public class MaterialInspectorPanel : Component, IInspectorActionHandler
 
         var contentLayout = content.Slot.AttachComponent<VerticalLayout>();
         contentLayout.Spacing.Value = 3f;
-        contentLayout.ForceExpandWidth.Value = true;
-        contentLayout.ForceExpandHeight.Value = false;
+        contentLayout.StretchWidth.Value = true;
+        contentLayout.StretchHeight.Value = false;
         _content.Target = content.Slot;
     }
 
     public override void OnUpdate(float delta)
     {
+        if (!_accessView.IsReady || (_accessRefresh += delta) >= 0.25f)
+        {
+            _accessRefresh = 0f;
+            RefreshLocalAccess();
+        }
         if (World?.IsAuthority != true)
             return;
         using var keep = World.DataModelPermissions?.EnterUiUpkeep(this);
@@ -216,6 +226,27 @@ public class MaterialInspectorPanel : Component, IInspectorActionHandler
         NudgeUnregisteredEditor();
     }
 
+    public override void OnStart()
+    {
+        base.OnStart();
+        SessionEditConsent.Changed += OnEditConsentChanged;
+        RefreshLocalAccess();
+    }
+
+    private void RefreshLocalAccess()
+    {
+        _accessView.Invalidate();
+        _accessView.Refresh(this, Target.Target?.Slot,
+            statusHost: _content.Target?.FindChild("ConsentHost", recursive: false),
+            pendingTarget: !Target.Value.IsNull && Target.Target == null, scanHierarchy: false);
+    }
+
+    private void OnEditConsentChanged(World world, User user)
+    {
+        if (!IsDestroyed && ReferenceEquals(world, World))
+            RefreshLocalAccess();
+    }
+
     // scroll content freezes its child list once clean, a late-built host misses enumeration and stays 0-tall, ffs
     // self-heal, force a re-enumerate while expanded and not laid out. afterwards a cheap height check per frame -xlinka
     private void NudgeUnregisteredEditor()
@@ -228,7 +259,7 @@ public class MaterialInspectorPanel : Component, IInspectorActionHandler
         var hostRt = host?.GetComponent<RectTransform>();
         if (hostRt == null)
             return;
-        if (hostRt.LocalComputeRect.height > 1f)
+        if (hostRt.ArrangedRect.height > 1f)
             return; // laid out, nothing to do
 
         var contentRt = content!.GetComponent<RectTransform>();
@@ -239,6 +270,7 @@ public class MaterialInspectorPanel : Component, IInspectorActionHandler
     public override void OnChanges()
     {
         base.OnChanges();
+        RefreshLocalAccess();
         if (World?.IsAuthority != true)
             return;
         using var keep = World.DataModelPermissions?.EnterUiUpkeep(this);
@@ -252,10 +284,13 @@ public class MaterialInspectorPanel : Component, IInspectorActionHandler
 
         HookParameterEvents();
         RebuildRows();
+        RefreshLocalAccess();
     }
 
     public override void OnDestroy()
     {
+        SessionEditConsent.Changed -= OnEditConsentChanged;
+        _accessView.Dispose();
         UnhookParameterEvents();
         base.OnDestroy();
     }
@@ -324,13 +359,16 @@ public class MaterialInspectorPanel : Component, IInspectorActionHandler
         if (material == null || material.IsDestroyed)
             return;
 
+        if (InspectorAccessView.HasBoundary(material.Slot))
+            InspectorAccessView.BuildStatusHost(content, Slot);
+
         // gripping the title pulls the material's card. wired here not in BuildLayout, Target is only set after the
         // shell builds
         // the title is plain text so no press lands there by accident
         if (title != null && !title.IsDestroyed)
         {
-            var headerSource = title.Slot.GetComponent<ReferenceProxySource>()
-                ?? title.Slot.AttachComponent<ReferenceProxySource>();
+            var headerSource = title.Slot.GetComponent<ReferenceGripSource>()
+                ?? title.Slot.AttachComponent<ReferenceGripSource>();
             headerSource.Target.Target = material;
             headerSource.GrabArea.Target = title.Slot;
         }
@@ -358,7 +396,7 @@ public class MaterialInspectorPanel : Component, IInspectorActionHandler
                 InspectorUI.SectionHeader(content, group.Name.ToUpperInvariant(), Slot);
                 currentGroup = group.Name;
             }
-            SyncMemberEditorBuilder.Build(member, material.GetSyncMemberName(i), fieldInfo, content, Slot);
+            EditorRowBuilder.Build(member, material.GetSyncMemberName(i), fieldInfo, content, Slot);
         }
 
         if (custom != null)
@@ -386,8 +424,8 @@ public class MaterialInspectorPanel : Component, IInspectorActionHandler
             bodyHost.AttachComponent<RectTransform>();
             var bodyLayout = bodyHost.AttachComponent<VerticalLayout>();
             bodyLayout.Spacing.Value = 2f;
-            bodyLayout.ForceExpandWidth.Value = true;
-            bodyLayout.ForceExpandHeight.Value = false;
+            bodyLayout.StretchWidth.Value = true;
+            bodyLayout.StretchHeight.Value = false;
             var bodyUi = new UIBuilder(bodyHost);
             InspectorUI.ApplyTheme(bodyUi, Slot);
             try { extra.BuildInspectorBody(bodyUi); }
@@ -443,11 +481,13 @@ public class MaterialInspectorPanel : Component, IInspectorActionHandler
     private void BuildParamRow(Slot content, ShaderUniformParam param)
     {
         string name = string.IsNullOrEmpty(param.Name.Value) ? "uniform" : param.Name.Value;
-        bool isTexture = param.Type.Value == ShaderUniformType.Texture2D;
-        // texture uniforms get the 96px preview block, everything else is a compact row
-        var row = InspectorUI.FixedRow(content, name, isTexture ? 96f : InspectorUI.RowHeight, out var ui, Slot);
+        bool isTexture = param.Type.Value.IsTexture();
+        // texture uniforms get the 96px preview block, matrices and arrays a line per row, everything else is a
+        // compact row
+        float height = ShaderUniformParamEditor.Height(param);
+        var row = InspectorUI.FixedRow(content, name, height, out var ui, Slot);
 
-        var source = row.AttachComponent<ReferenceProxySource>();
+        var source = row.AttachComponent<ReferenceGripSource>();
         source.Target.Target = param;
         InspectorUI.MemberChip(ui, isTexture ? InspectorUI.AccentColor : InspectorUI.AxisZColor, source);
 
@@ -458,7 +498,9 @@ public class MaterialInspectorPanel : Component, IInspectorActionHandler
         var label = ui.Text($"{name}:", InspectorUI.FontSize, InspectorUI.MutedColor);
         InspectorUI.FillParent(label.RectTransform!);
         label.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
-        label.VerticalAlignment.Value = TextVerticalAlignment.Middle;
+        label.VerticalAlignment.Value = height > InspectorUI.RowHeight && height != ShaderUniformParamEditor.TextureRowHeight
+            ? TextVerticalAlignment.Top : TextVerticalAlignment.Middle;
+        ShaderUniformParamEditor.AttachDoc(label, param);
         ui.PopStyle();
 
         ui.PushStyle();
@@ -466,10 +508,10 @@ public class MaterialInspectorPanel : Component, IInspectorActionHandler
         var editorArea = ui.Next("Editor");
         var areaLayout = editorArea.AttachComponent<HorizontalLayout>();
         areaLayout.Spacing.Value = 4f;
-        areaLayout.ForceExpandHeight.Value = true;
-        ui.NestInto(editorArea);
+        areaLayout.StretchHeight.Value = true;
+        ui.DescendInto(editorArea);
         ShaderUniformParamEditor.BuildValueEditor(editorArea, ui, param);
-        ui.NestOut();
+        ui.Ascend();
         ui.PopStyle();
     }
 

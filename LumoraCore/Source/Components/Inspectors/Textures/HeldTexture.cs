@@ -18,7 +18,7 @@ public static class HeldTexture
             if (held[i] is not Component { IsDestroyed: false } component || component.Slot is not { IsDestroyed: false } slot)
                 continue;
             // only look on the held object not its children a panel keeps its theme sprite underneath and dropping the panel mustnt hand that bloody sprite over - xlinka
-            var card = slot.GetComponent<ReferenceProxy>();
+            var card = slot.GetComponent<ReferenceGrip>();
             var texture = card != null ? In(card.Target.Target) : OnSlot(slot);
             if (texture == null || !take(texture))
                 continue;
@@ -30,7 +30,7 @@ public static class HeldTexture
 
     // press on a texture field offers what the presser holds, hand by hand, same as a drop
     // a hand holding on its beam never presses a field, this is for hands that grabbed another way
-    public static bool OfferHeldBy(User? actor, IProxyReceiver receiver)
+    public static bool OfferHeldBy(User? actor, IGripReceiver receiver)
     {
         var root = actor?.Root?.Slot;
         if (root == null)

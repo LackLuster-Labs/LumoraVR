@@ -166,8 +166,8 @@ public sealed class TransferTextureWizard : Component, IInspectorActionHandler
         column.PaddingRight.Value = 8f;
         column.PaddingTop.Value = 8f;
         column.PaddingBottom.Value = 8f;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
 
         var top = page.AddSlot("Top");
         top.AttachComponent<RectTransform>();
@@ -176,8 +176,8 @@ public sealed class TransferTextureWizard : Component, IInspectorActionHandler
         topElement.PreferredHeight.Value = CardHeight;
         var topLayout = top.AttachComponent<VerticalLayout>();
         topLayout.Spacing.Value = Spacing;
-        topLayout.ForceExpandWidth.Value = true;
-        topLayout.ForceExpandHeight.Value = false;
+        topLayout.StretchWidth.Value = true;
+        topLayout.StretchHeight.Value = false;
         _top.Target = top;
 
         var host = page.AddSlot("List");
@@ -195,8 +195,8 @@ public sealed class TransferTextureWizard : Component, IInspectorActionHandler
         contentLayout.PaddingLeft.Value = 4f;
         contentLayout.PaddingRight.Value = 4f;
         contentLayout.PaddingTop.Value = 4f;
-        contentLayout.ForceExpandWidth.Value = true;
-        contentLayout.ForceExpandHeight.Value = false;
+        contentLayout.StretchWidth.Value = true;
+        contentLayout.StretchHeight.Value = false;
         _list.Target = content.Slot;
 
         var foot = page.AddSlot("Foot");
@@ -206,8 +206,8 @@ public sealed class TransferTextureWizard : Component, IInspectorActionHandler
         footElement.PreferredHeight.Value = FootHeight;
         var footLayout = foot.AttachComponent<VerticalLayout>();
         footLayout.Spacing.Value = Spacing;
-        footLayout.ForceExpandWidth.Value = true;
-        footLayout.ForceExpandHeight.Value = false;
+        footLayout.StretchWidth.Value = true;
+        footLayout.StretchHeight.Value = false;
         _foot.Target = foot;
     }
 
@@ -335,8 +335,8 @@ public sealed class TransferTextureWizard : Component, IInspectorActionHandler
         row.PaddingRight.Value = 12f;
         row.PaddingTop.Value = 12f;
         row.PaddingBottom.Value = 12f;
-        row.ForceExpandHeight.Value = true;
-        row.ForceExpandWidth.Value = false;
+        row.StretchHeight.Value = true;
+        row.StretchWidth.Value = false;
         var inner = new UIBuilder(card);
         InspectorUI.ApplyTheme(inner, Slot);
 
@@ -878,8 +878,8 @@ public sealed class TransferTextureWizard : Component, IInspectorActionHandler
         ui.PopStyle();
         var layout = column.AttachComponent<VerticalLayout>();
         layout.Spacing.Value = 0f;
-        layout.ForceExpandWidth.Value = true;
-        layout.ForceExpandHeight.Value = false;
+        layout.StretchWidth.Value = true;
+        layout.StretchHeight.Value = false;
         inner = new UIBuilder(column);
         InspectorUI.ApplyTheme(inner, Slot);
         return column;
@@ -919,8 +919,8 @@ public sealed class TransferTextureWizard : Component, IInspectorActionHandler
         var holder = ui.Next("Buttons");
         ui.PopStyle();
         var across = holder.AttachComponent<HorizontalLayout>();
-        across.ForceExpandWidth.Value = false;
-        across.ForceExpandHeight.Value = true;
+        across.StretchWidth.Value = false;
+        across.StretchHeight.Value = true;
         var row = new UIBuilder(holder);
         InspectorUI.ApplyTheme(row, Slot);
         row.TextColor(tint);

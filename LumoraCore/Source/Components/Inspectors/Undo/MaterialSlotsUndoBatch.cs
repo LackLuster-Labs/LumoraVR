@@ -7,7 +7,7 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components;
 
-// Store member IDs so undo and redo survive renderer reconstruction and material-list growth.
+// member ids are stored so undo and redo survive the renderer being rebuilt and the material list growing
 public sealed class MaterialSlotsUndoBatch : IUndoBatch, IUndoTargetQuery, IUndoRetarget
 {
     public readonly struct State
@@ -57,7 +57,7 @@ public sealed class MaterialSlotsUndoBatch : IUndoBatch, IUndoTargetQuery, IUndo
 
     public static State Capture(Component renderer) => renderer switch
     {
-        MeshRenderer drawn => new State(Ids(drawn.Materials), RefID.Null, Ids(drawn.MaterialPropertyBlocks)),
+        MeshRenderer drawn => new State(Ids(drawn.Materials), RefID.Null, Ids(drawn.SurfaceOverrides)),
         SkinnedMeshRenderer skinned => new State(Ids(skinned.Materials), skinned.Material.Value, Array.Empty<RefID>()),
         _ => new State(Array.Empty<RefID>(), RefID.Null, Array.Empty<RefID>()),
     };
@@ -111,7 +111,7 @@ public sealed class MaterialSlotsUndoBatch : IUndoBatch, IUndoTargetQuery, IUndo
         switch (_renderer)
         {
             case MeshRenderer drawn:
-                return Write(drawn.Materials, state.Materials) & Write(drawn.MaterialPropertyBlocks, state.Blocks);
+                return Write(drawn.Materials, state.Materials) & Write(drawn.SurfaceOverrides, state.Blocks);
             case SkinnedMeshRenderer skinned:
                 bool listed = Write(skinned.Materials, state.Materials);
                 if (skinned.Material is { IsDestroyed: false, IsConfigLocked: false } whole)

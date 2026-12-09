@@ -18,7 +18,7 @@ using Lumora.Core.Assets;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Utility/Inspectors")]
-public sealed class ReflectionProbeWizard : Component, IInspectorActionHandler
+public sealed class ReflectionWizard : Component, IInspectorActionHandler
 {
     public readonly SyncRef<Slot> Root;
     public readonly Sync<bool> IncludeDisabled;
@@ -38,7 +38,7 @@ public sealed class ReflectionProbeWizard : Component, IInspectorActionHandler
     private readonly List<ReflectionProbe> _probes = new();
     private readonly List<LocaleText> _audit = new();
 
-    public ReflectionProbeWizard()
+    public ReflectionWizard()
     {
         Root = new SyncRef<Slot>(this);
         IncludeDisabled = new Sync<bool>(this, false);
@@ -49,7 +49,7 @@ public sealed class ReflectionProbeWizard : Component, IInspectorActionHandler
         _auditAsked = new Sync<int>(this, 0);
     }
 
-    public static ReflectionProbeWizard Spawn(World world)
+    public static ReflectionWizard Spawn(World world)
     {
         if (world?.RootSlot == null)
             return null!;
@@ -60,7 +60,7 @@ public sealed class ReflectionProbeWizard : Component, IInspectorActionHandler
         // canvas units are slot units, at scale 1 this panel is hundreds of metres across -xlinka
         InspectorSpawnPose.PlaceInFront(panelSlot, world, InspectorUI.PanelScale);
 
-        var wizard = panelSlot.AttachComponent<ReflectionProbeWizard>();
+        var wizard = panelSlot.AttachComponent<ReflectionWizard>();
         wizard.Root.Target = world.RootSlot;
         return wizard;
     }
@@ -89,8 +89,8 @@ public sealed class ReflectionProbeWizard : Component, IInspectorActionHandler
         vLayout.PaddingRight.Value = 6f;
         vLayout.PaddingTop.Value = 6f;
         vLayout.PaddingBottom.Value = 6f;
-        vLayout.ForceExpandWidth.Value = true;
-        vLayout.ForceExpandHeight.Value = false;
+        vLayout.StretchWidth.Value = true;
+        vLayout.StretchHeight.Value = false;
 
         var host = page.AddSlot("List");
         host.AttachComponent<RectTransform>();
@@ -106,8 +106,8 @@ public sealed class ReflectionProbeWizard : Component, IInspectorActionHandler
 
         var contentLayout = content.Slot.AttachComponent<VerticalLayout>();
         contentLayout.Spacing.Value = 2f;
-        contentLayout.ForceExpandWidth.Value = true;
-        contentLayout.ForceExpandHeight.Value = false;
+        contentLayout.StretchWidth.Value = true;
+        contentLayout.StretchHeight.Value = false;
         _listContent.Target = content.Slot;
     }
 
@@ -124,8 +124,6 @@ public sealed class ReflectionProbeWizard : Component, IInspectorActionHandler
     }
 
     private void Dirty() => _revision.Value++;
-
-    // BUILD
 
     private void Rebuild()
     {
@@ -281,8 +279,6 @@ public sealed class ReflectionProbeWizard : Component, IInspectorActionHandler
             AddInfo(container, null, line, InspectorUI.DangerColor);
     }
 
-    // ROWS
-
     private void AddButton(Slot container, in LocaleText label, string action, color tint)
     {
         InspectorUI.FixedRow(container, LocaleManager.ResolveEnglish(in label), RowHeight, out var ui, Slot);
@@ -312,8 +308,6 @@ public sealed class ReflectionProbeWizard : Component, IInspectorActionHandler
         var probe = _probes[index];
         return probe is { IsDestroyed: false } ? probe : null;
     }
-
-    // ACTIONS
 
     public void HandleInspectorAction(string action)
     {
@@ -436,8 +430,8 @@ public sealed class ReflectionProbeWizard : Component, IInspectorActionHandler
         slot.Tag.Value = "Developer";
         slot.GlobalPosition = probe.Slot.LocalPointToGlobal(probe.OriginOffset.Value);
 
-        var material = slot.AttachComponent<PBS_Metallic>();
-        material.AlbedoColor.Value = new colorHDR(1f, 1f, 1f, 1f);
+        var material = slot.AttachComponent<LitMaterial>();
+        material.BaseColor.Value = new colorHDR(1f, 1f, 1f, 1f);
         material.Metallic.Value = 1f;
         material.Smoothness.Value = 0.95f;
 
@@ -507,7 +501,6 @@ public sealed class ReflectionProbeWizard : Component, IInspectorActionHandler
         userRoot.GlobalPosition = target + new float3(0f, 0f, 0.8f);
     }
 
-    // THE AUDIT
     private void RunAudit()
     {
         _audit.Clear();

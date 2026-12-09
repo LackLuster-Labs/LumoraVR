@@ -13,13 +13,13 @@ using Lumora.Core.Networking.Sync;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Utility/Inspectors")]
-public class RefMemberEditor : MemberEditor, IProxyReceiver, IProxySource
+public class ReferenceEditor : EditorRow, IGripReceiver, IGripSource
 {
     private readonly SyncRef<Text> _targetText;
     private readonly SyncRef<IField<color>> _targetTint;
     private readonly SyncRef<Slot> _pullArea = new();
 
-    public RefMemberEditor()
+    public ReferenceEditor()
     {
         _targetText = new SyncRef<Text>(this);
         _targetTint = new SyncRef<IField<color>>(this);
@@ -29,7 +29,6 @@ public class RefMemberEditor : MemberEditor, IProxyReceiver, IProxySource
 
     protected override void BuildUI(UIBuilder ui)
     {
-        // small square glyph buttons, text glyphs only, no icon art
         ui.PushStyle();
         ui.MinWidth(26f);
         ui.PreferredWidth(26f);
@@ -41,7 +40,6 @@ public class RefMemberEditor : MemberEditor, IProxyReceiver, IProxySource
         ui.PopStyle();
         ui.PopStyle();
 
-        // the target readout is the assign/select button, stretched across the row
         ui.PushStyle();
         ui.FlexibleWidth(1f);
         var targetButton = ui.Button("", OnTargetPressed);
@@ -72,6 +70,8 @@ public class RefMemberEditor : MemberEditor, IProxyReceiver, IProxySource
     [SyncMethod]
     public void OnPullPressed(Button button, UIInteractionContext context)
     {
+        if (InspectorAccessView.Refuses(TargetMember.Target, InspectorAccessView.Actor(World, context.Actor)))
+            return;
         var target = Ref?.Target;
         if (target == null || target.IsDestroyed || World == null)
             return;
@@ -80,20 +80,22 @@ public class RefMemberEditor : MemberEditor, IProxyReceiver, IProxySource
         float3 offset = head != null && (head.GlobalPosition - point).LengthSquared > 1e-6f
             ? (head.GlobalPosition - point).Normalized * 0.25f
             : float3.Up * 0.1f;
-        ReferenceProxy.Spawn(World, target, point + offset, BoundMethod());
+        ReferenceGrip.Spawn(World, target, point + offset, BoundMethod());
     }
 
     // grip on the handle or the readout hands over a card for the reference's CURRENT TARGET, the open and clear
     // buttons hand over nothing. an action hands over a method card so it can be dropped on another action
     public IGrabbable? TryCreateProxy(Grabber grabber, in float3 spawnPoint)
     {
+        if (InspectorAccessView.Refuses(TargetMember.Target, InspectorAccessView.Actor(World)))
+            return null;
         var target = Ref?.Target;
         if (target == null || target.IsDestroyed || World == null)
             return null;
-        if (!ReferenceProxySource.ContainsPoint(_pullArea.Target, spawnPoint)
-            && !ReferenceProxySource.ContainsPoint(_targetText.Target?.Slot?.Parent, spawnPoint))
+        if (!ReferenceGripSource.ContainsPoint(_pullArea.Target, spawnPoint)
+            && !ReferenceGripSource.ContainsPoint(_targetText.Target?.Slot?.Parent, spawnPoint))
             return null;
-        return ReferenceProxy.Spawn(World, target, spawnPoint, BoundMethod());
+        return ReferenceGrip.Spawn(World, target, spawnPoint, BoundMethod());
     }
 
     private string? BoundMethod()
@@ -104,6 +106,8 @@ public class RefMemberEditor : MemberEditor, IProxyReceiver, IProxySource
     [SyncMethod]
     public void OnOpenPressed(Button button, UIInteractionContext context)
     {
+        if (InspectorAccessView.Refuses(TargetMember.Target, InspectorAccessView.Actor(World, context.Actor)))
+            return;
         var panel = Slot.GetComponentInParent<SceneInspectorPanel>();
         if (panel == null)
         {
@@ -124,6 +128,8 @@ public class RefMemberEditor : MemberEditor, IProxyReceiver, IProxySource
     [SyncMethod]
     public void OnTargetPressed(Button button, UIInteractionContext context)
     {
+        if (InspectorAccessView.Refuses(TargetMember.Target, InspectorAccessView.Actor(World, context.Actor)))
+            return;
         _refusedThisPress = false;
         if (TryConsumeHeldProxy(context.Actor) || _refusedThisPress)
             return;
@@ -173,9 +179,9 @@ public class RefMemberEditor : MemberEditor, IProxyReceiver, IProxySource
             InspectorUI.ApplyStateTint(backingTint, FieldStateColor(InspectorUI.RowColor));
     }
 
-    // readout = "<name> on <component> on <slot>". slot = its name, component = type and slot, member = name +
-    // component + slot
-    // empty and gone show as italic states not a blank button -xlinka
+    // readout is <name> on <component> on <slot>, a slot shows its name, a component its type and slot, a member
+    // its name, component and slot
+    // empty and gone show as italic states not a blank button - xlinka
     private static LocaleText Describe(ISyncRef? reference)
     {
         // the reference MEMBER itself is gone, component destroyed under an open panel, not just empty
@@ -306,8 +312,8 @@ public class RefMemberEditor : MemberEditor, IProxyReceiver, IProxySource
         {
             if (held[i] is not Component component || component.Slot == null)
                 continue;
-            var proxy = component.Slot.GetComponent<ReferenceProxy>();
-            var valueCard = proxy == null ? component.Slot.GetComponent<ValueProxy>() : null;
+            var proxy = component.Slot.GetComponent<ReferenceGrip>();
+            var valueCard = proxy == null ? component.Slot.GetComponent<ValueGrip>() : null;
             object? before = Field?.BoxedValue;
             if (valueCard != null)
             {
@@ -391,10 +397,10 @@ public class RefMemberEditor : MemberEditor, IProxyReceiver, IProxySource
         {
             if (held[i] is not Component component || component.Slot == null)
                 continue;
-            var proxy = component.Slot.GetComponent<ReferenceProxy>();
+            var proxy = component.Slot.GetComponent<ReferenceGrip>();
             if (proxy == null)
             {
-                if (component.Slot.GetComponent<ValueProxy>() != null)
+                if (component.Slot.GetComponent<ValueGrip>() != null)
                     Keep(ref refusal, InspectorPartsLocale.ActionNotMethod);
                 continue;
             }
@@ -482,7 +488,7 @@ public class RefMemberEditor : MemberEditor, IProxyReceiver, IProxySource
         }
         catch (System.Exception ex)
         {
-            Logging.Logger.Debug($"RefMemberEditor: cannot bind {method} on {target.GetType().Name} - {ex.Message}");
+            Logging.Logger.Debug($"ReferenceEditor: cannot bind {method} on {target.GetType().Name} - {ex.Message}");
             if (ex.Message.Contains("local", System.StringComparison.OrdinalIgnoreCase))
                 refusal = InspectorPartsLocale.OnlyYours;
             return false;
@@ -657,7 +663,7 @@ public class RefMemberEditor : MemberEditor, IProxyReceiver, IProxySource
         }
         catch (System.Exception ex)
         {
-            Logging.Logger.Debug($"RefMemberEditor: cannot assign {element.GetType().Name} - {ex.Message}");
+            Logging.Logger.Debug($"ReferenceEditor: cannot assign {element.GetType().Name} - {ex.Message}");
             if (ex.Message.Contains("local", System.StringComparison.OrdinalIgnoreCase))
                 refusal = InspectorPartsLocale.OnlyYours;
             return false;

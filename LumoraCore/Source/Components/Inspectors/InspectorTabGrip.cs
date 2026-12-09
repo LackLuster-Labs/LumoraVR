@@ -5,9 +5,9 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-// The last tab cannot detach; grabbing it moves the whole panel.
+// the last tab cant detach, grabbing it moves the whole panel
 [ComponentCategory("Hidden")]
-public sealed class InspectorTabGrip : Component, IProxySource
+public sealed class InspectorTabGrip : Component, IGripSource
 {
     public readonly SyncRef<SceneInspectorPanel> Panel = new();
     public readonly SyncRef<InspectorTab> Tab = new();

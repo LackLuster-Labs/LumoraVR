@@ -2,22 +2,23 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
-using System.Globalization;
 using Helio.UI;
 using Lumora.Core;
 
 namespace Lumora.Core.Components;
 
-// Nonzero reads as on; writes are always 0 or 1.
+// the value's own editor sits beside it at path ".value", typing there gives a null member that value
 [ComponentCategory("Utility/Inspectors")]
-public class FloatToggleMemberEditor : MemberEditor
+public class OptionalEditor : EditorRow
 {
     private readonly SyncRef<Checkbox> _checkbox;
 
-    public FloatToggleMemberEditor()
+    public OptionalEditor()
     {
         _checkbox = new SyncRef<Checkbox>(this);
     }
+
+    private Type? Held => LeafType is { } type ? Nullable.GetUnderlyingType(type) : null;
 
     protected override void BuildUI(UIBuilder ui)
     {
@@ -25,7 +26,7 @@ public class FloatToggleMemberEditor : MemberEditor
         ui.MinWidth(InspectorUI.RowHeight);
         ui.PreferredWidth(InspectorUI.RowHeight);
         ui.FlexibleWidth(0f);
-        _checkbox.Target = ui.Checkbox(IsOn(), OnToggled);
+        _checkbox.Target = ui.Checkbox(GetMemberValue() != null, OnToggled);
         ui.PopStyle();
     }
 
@@ -34,25 +35,19 @@ public class FloatToggleMemberEditor : MemberEditor
         var checkbox = _checkbox.Target;
         if (checkbox == null || checkbox.IsDestroyed)
             return;
-        bool value = IsOn();
-        if (checkbox.IsChecked.Value != value)
-            checkbox.IsChecked.Value = value;
+        bool has = GetMemberValue() != null;
+        if (checkbox.IsChecked.Value != has)
+            checkbox.IsChecked.Value = has;
     }
 
-    private bool IsOn()
-    {
-        var value = GetMemberValue();
-        try { return value != null && Convert.ToSingle(value, CultureInfo.InvariantCulture) != 0f; }
-        catch { return false; }
-    }
-
+    // ticked keeps a value already there else the held types default, unticked is null
+    // a refused write puts the box back
     [SyncMethod]
     public void OnToggled(Checkbox checkbox, bool value)
     {
-        var leafType = LeafType;
-        if (leafType == null)
-            return;
-        try { SetMemberValue(Convert.ChangeType(value ? 1f : 0f, leafType, CultureInfo.InvariantCulture)); }
-        catch { }
+        object? current = GetMemberValue();
+        if (value != (current != null) && Held is { } held)
+            SetMemberValue(value ? Activator.CreateInstance(held) : null);
+        RefreshDisplay();
     }
 }

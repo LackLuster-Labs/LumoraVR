@@ -97,7 +97,7 @@ public static class CreateNewCatalog
         }
     }
 
-    // PBS_Metallic -> "PBS Metallic", XiexeToonMaterial -> "Xiexe Toon", UIUnlitMaterial -> "UI Unlit"
+    // LitMaterial -> "Lit", ToonExtendedMaterial -> "Toon Extended", UIUnlitMaterial -> "UI Unlit"
     private static string KindName(Type type)
     {
         var name = type.Name;
@@ -168,7 +168,7 @@ public static class CreateNewCatalog
             var world = slot.World;
             slot.Destroy();
             if (world != null)
-                ReflectionProbeWizard.Spawn(world);
+                ReflectionWizard.Spawn(world);
         });
 
         Add("Wizards", CreateNewLocale.WizardLightBaking, slot =>
@@ -266,8 +266,8 @@ public static class CreateNewCatalog
     // collided object
     private static void SpawnPrimitive(Slot slot, ToolShape shape)
     {
-        var material = slot.AttachComponent<PBS_Metallic>();
-        material.AlbedoColor.Value = DefaultTint;
+        var material = slot.AttachComponent<LitMaterial>();
+        material.BaseColor.Value = DefaultTint;
         material.Metallic.Value = 0.1f;
         material.Smoothness.Value = 0.35f;
 
@@ -301,8 +301,8 @@ public static class CreateNewCatalog
             case ToolShape.Cone:
             {
                 var mesh = slot.AttachComponent<ConeMesh>();
-                mesh.RadiusBase.Value = size * 0.5f;
-                mesh.RadiusTop.Value = 0f;
+                mesh.BottomRadius.Value = size * 0.5f;
+                mesh.TopRadius.Value = 0f;
                 mesh.Height.Value = size;
                 mesh.Segments.Value = 24;
                 return mesh;
@@ -360,8 +360,8 @@ public static class CreateNewCatalog
 
     private static void SpawnQuad(Slot slot)
     {
-        var material = slot.AttachComponent<PBS_Metallic>();
-        material.AlbedoColor.Value = DefaultTint;
+        var material = slot.AttachComponent<LitMaterial>();
+        material.BaseColor.Value = DefaultTint;
         material.Metallic.Value = 0.1f;
         material.Smoothness.Value = 0.35f;
         material.Culling.Value = Culling.None;
@@ -370,7 +370,7 @@ public static class CreateNewCatalog
         mesh.Size.Value = new float2(DefaultSize, DefaultSize);
         // two-sided comes from the material culling below NOT DualSided, that builds a second quad rotated 180
         // degrees exactly coplanar with this one and the two z-fight like shit
-        mesh.DualSided.Value = false;
+        mesh.DoubleSided.Value = false;
 
         var renderer = slot.AttachComponent<MeshRenderer>();
         renderer.Material.Target = material;
@@ -379,7 +379,7 @@ public static class CreateNewCatalog
         var collider = slot.AttachComponent<BoxCollider>();
         collider.Size.Value = new float3(DefaultSize, DefaultSize, 0.005f);
         // flat and double-sided, so cast from both faces or the shadow vanishes when the light is behind it
-        renderer.ShadowCastMode.Value = Components.ShadowCastMode.DoubleSided;
+        renderer.ShadowCastMode.Value = Components.ShadowCastMode.TwoSided;
         slot.AttachComponent<Grabbable>();
     }
 
@@ -387,8 +387,8 @@ public static class CreateNewCatalog
     {
         slot.SlotName.Value = name;
 
-        var material = slot.AttachComponent<PBS_Metallic>();
-        material.AlbedoColor.Value = DefaultTint;
+        var material = slot.AttachComponent<LitMaterial>();
+        material.BaseColor.Value = DefaultTint;
         material.Metallic.Value = 0.1f;
         material.Smoothness.Value = 0.35f;
         // a disc is one-sided geometry, the material draws both faces or half of every view is empty
@@ -405,14 +405,14 @@ public static class CreateNewCatalog
         var collider = slot.AttachComponent<BoxCollider>();
         collider.Size.Value = new float3(DefaultSize, DefaultSize, 0.005f);
         // flat and double-sided, so cast from both faces or the shadow vanishes when the light is behind it
-        renderer.ShadowCastMode.Value = Components.ShadowCastMode.DoubleSided;
+        renderer.ShadowCastMode.Value = Components.ShadowCastMode.TwoSided;
         slot.AttachComponent<Grabbable>();
     }
 
     private static void SpawnTriangle(Slot slot)
     {
-        var material = slot.AttachComponent<PBS_Metallic>();
-        material.AlbedoColor.Value = DefaultTint;
+        var material = slot.AttachComponent<LitMaterial>();
+        material.BaseColor.Value = DefaultTint;
         material.Metallic.Value = 0.1f;
         material.Smoothness.Value = 0.35f;
         // single sided geometry so the material draws both faces
@@ -427,7 +427,7 @@ public static class CreateNewCatalog
         var renderer = slot.AttachComponent<MeshRenderer>();
         renderer.Material.Target = material;
         renderer.Mesh.Target = mesh;
-        renderer.ShadowCastMode.Value = Components.ShadowCastMode.DoubleSided;
+        renderer.ShadowCastMode.Value = Components.ShadowCastMode.TwoSided;
 
         slot.AttachComponent<BoxCollider>().Size.Value = new float3(DefaultSize, DefaultSize, 0.005f);
         slot.AttachComponent<Grabbable>();
@@ -435,8 +435,8 @@ public static class CreateNewCatalog
 
     private static void SpawnRamp(Slot slot)
     {
-        var material = slot.AttachComponent<PBS_Metallic>();
-        material.AlbedoColor.Value = DefaultTint;
+        var material = slot.AttachComponent<LitMaterial>();
+        material.BaseColor.Value = DefaultTint;
         material.Metallic.Value = 0.1f;
         material.Smoothness.Value = 0.35f;
 
@@ -454,8 +454,8 @@ public static class CreateNewCatalog
 
     private static void SpawnRing(Slot slot)
     {
-        var material = slot.AttachComponent<PBS_Metallic>();
-        material.AlbedoColor.Value = DefaultTint;
+        var material = slot.AttachComponent<LitMaterial>();
+        material.BaseColor.Value = DefaultTint;
         material.Metallic.Value = 0.1f;
         material.Smoothness.Value = 0.35f;
         material.Culling.Value = Culling.None;
@@ -468,7 +468,7 @@ public static class CreateNewCatalog
         var collider = slot.AttachComponent<BoxCollider>();
         collider.Size.Value = new float3(DefaultSize, DefaultSize, 0.01f);
         // flat and double-sided, so cast from both faces or the shadow vanishes when the light is behind it
-        renderer.ShadowCastMode.Value = Components.ShadowCastMode.DoubleSided;
+        renderer.ShadowCastMode.Value = Components.ShadowCastMode.TwoSided;
         slot.AttachComponent<Grabbable>();
     }
 
@@ -478,8 +478,8 @@ public static class CreateNewCatalog
     // shape, the object IS the collider
     private static void SpawnCollider(Slot slot, ColliderKind kind)
     {
-        var material = slot.AttachComponent<PBS_Metallic>();
-        material.AlbedoColor.Value = new colorHDR(0.35f, 0.85f, 0.55f, 0.30f);
+        var material = slot.AttachComponent<LitMaterial>();
+        material.BaseColor.Value = new colorHDR(0.35f, 0.85f, 0.55f, 0.30f);
         material.BlendMode.Value = BlendMode.Alpha;
         material.Culling.Value = Culling.None;
 
@@ -549,9 +549,9 @@ public static class CreateNewCatalog
         }
 
         var bulb = slot.AddSlot("Bulb");
-        var material = bulb.AttachComponent<PBS_Metallic>();
-        material.AlbedoColor.Value = new colorHDR(0.1f, 0.1f, 0.1f, 1f);
-        material.EmissiveColor.Value = new colorHDR(1.6f, 1.5f, 1.15f, 1f);
+        var material = bulb.AttachComponent<LitMaterial>();
+        material.BaseColor.Value = new colorHDR(0.1f, 0.1f, 0.1f, 1f);
+        material.GlowColor.Value = new colorHDR(1.6f, 1.5f, 1.15f, 1f);
 
         var mesh = bulb.AttachComponent<SphereMesh>();
         mesh.Radius.Value = 0.03f;
@@ -605,7 +605,7 @@ public static class CreateNewCatalog
             return provider;
 
         provider = shared.AttachComponent<FontProvider>();
-        var url = ImportDialog.ResolveFontUrl(world);
+        var url = ImportPanel.ResolveFontUrl(world);
         if (url != null)
             provider.URL.Value = url;
         return provider;
@@ -635,8 +635,8 @@ public static class CreateNewCatalog
         // keep a handle for direct grabs, pointing rays pass through the effect
         var handle = slot.AttachComponent<SphereCollider>();
         handle.Radius.Value = 0.1f;
-        handle.IgnoreRaycasts.Value = true;
-        handle.CharacterCollider.Value = false;
+        handle.SkipRaycasts.Value = true;
+        handle.CharacterSolid.Value = false;
         slot.AttachComponent<Grabbable>();
     }
 
@@ -647,8 +647,8 @@ public static class CreateNewCatalog
 
     private static void SpawnSeat(Slot slot)
     {
-        var material = slot.AttachComponent<PBS_Metallic>();
-        material.AlbedoColor.Value = new colorHDR(0.30f, 0.32f, 0.38f, 1f);
+        var material = slot.AttachComponent<LitMaterial>();
+        material.BaseColor.Value = new colorHDR(0.30f, 0.32f, 0.38f, 1f);
         material.Metallic.Value = 0.2f;
         material.Smoothness.Value = 0.4f;
 
@@ -727,6 +727,14 @@ public static class CreateNewCatalog
         if (slot.IsDestroyed || mirror != null)
             return;
         using var own = slot.World.EnterSpawnAllocation();
+        var head = slot.World.LocalUser?.Root?.HeadPosition;
+        if (head.HasValue)
+        {
+            var toward = head.Value - slot.GlobalPosition;
+            toward.y = 0f;
+            if (toward.LengthSquared > 1e-6f)
+                slot.GlobalRotation = floatQ.AxisAngleRad(float3.Up, MathF.Atan2(-toward.x, -toward.z));
+        }
         Mirror.SetUp(slot);
     });
 }

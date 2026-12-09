@@ -8,9 +8,9 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components;
 
-// Slot-only drops preserve world pose and create undo. Other card types must fall through to reference fields.
+// slot only drops keep the world pose and make an undo, other card kinds have to fall through to reference fields
 [ComponentCategory("Utility/Inspectors")]
-public class SlotReparentReceiver : Component, IProxyReceiver
+public class SlotReparentReceiver : Component, IGripReceiver
 {
     public readonly SyncRef<Slot> NewParent;
 
@@ -22,15 +22,19 @@ public class SlotReparentReceiver : Component, IProxyReceiver
     public bool TryReceiveProxy(IReadOnlyList<IGrabbable> held, Grabber grabber)
     {
         var parent = NewParent.Target;
-        if (parent == null || parent.IsDestroyed)
+        if (parent == null || parent.IsDestroyed
+            || InspectorAccessView.Refuses(parent, InspectorAccessView.Actor(World)))
             return false;
 
         for (int i = 0; i < held.Count; i++)
         {
             if (held[i] is not Component component || component.Slot == null)
                 continue;
-            var proxy = component.Slot.GetComponent<ReferenceProxy>();
+            var proxy = component.Slot.GetComponent<ReferenceGrip>();
             if (proxy?.Target.Target is not Slot target || target.IsDestroyed)
+                continue;
+
+            if (InspectorAccessView.Refuses(target, InspectorAccessView.Actor(World)))
                 continue;
 
             if (ReferenceEquals(target.Parent, parent))
@@ -40,6 +44,8 @@ public class SlotReparentReceiver : Component, IProxyReceiver
 
             var undo = SlotTransformUndoBatch.Begin(target, UndoLocale.Reparent(target.SlotName.Value));
             target.SetParent(parent, preserveGlobalTransform: true);
+            if (!ReferenceEquals(target.Parent, parent))
+                continue;
             InspectorUndo.Record(this, undo?.Commit());
 
             proxy.Consume(held[i], grabber);

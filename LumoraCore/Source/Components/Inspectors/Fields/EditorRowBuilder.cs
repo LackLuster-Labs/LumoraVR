@@ -13,17 +13,16 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-// Unknown structs expand into path-addressed fields; dispatch uses member kind, then value type.
-public static class SyncMemberEditorBuilder
+// unknown structs expand into path addressed fields, dispatch goes by member kind then value type
+public static class EditorRowBuilder
 {
     private const int MaxStructDepth = 2;
 
-    // collections get a collapsible section with per-element rows instead of a single row
     public static void Build(ISyncMember member, string name, FieldInfo? fieldInfo, Slot container, Slot themeContext)
     {
-        if (member is ISyncList || ListMemberEditor.IsValueCollection(member))
+        if (member is ISyncList || CollectionEditor.IsValueCollection(member))
         {
-            ListMemberEditor.Build(member, name, container, themeContext);
+            CollectionEditor.Build(member, name, container, themeContext);
             return;
         }
 
@@ -38,17 +37,16 @@ public static class SyncMemberEditorBuilder
         var row = InspectorUI.FixedRow(container, name, rowHeight, out var ui, themeContext);
 
         // the chip pulls a card for the member itself, for drive/ref targets to consume
-        ReferenceProxySource? proxySource = null;
+        ReferenceGripSource? proxySource = null;
         if (member is IWorldElement memberElement)
         {
-            proxySource = row.AttachComponent<ReferenceProxySource>();
+            proxySource = row.AttachComponent<ReferenceGripSource>();
             proxySource.Target.Target = memberElement;
         }
 
         bool driven = IsDriven(member);
         InspectorUI.MemberChip(ui, MemberKindColor(member, driven), proxySource);
 
-        // quick actions like reset default, break drive and vector helpers on a compact button
         if (member is IWorldElement actionTarget)
         {
             var actions = row.AttachComponent<MemberActionsRelay>();
@@ -82,20 +80,33 @@ public static class SyncMemberEditorBuilder
             tint.TargetMember.Target = stateTarget;
             tint.Label.Target = label;
             tint.BaseColor.Value = InspectorUI.MutedColor;
+            if (proxySource?.GrabArea.Target?.GetComponent<Image>() is { } chip)
+            {
+                tint.ChipTint.Target = chip.Tint;
+                tint.ChipBaseColor.Value = MemberKindColor(member, driven: false);
+            }
         }
 
-        if (member is IField valueField && member is not ISyncRef && ValueCardConversion.CanCarry(valueField.ValueType))
-            label.Slot.AttachComponent<ValueProxySource>().Target.Target = valueField;
+        // the address of a texture or lightmap stands for the picture, a grip on its name pulls the picture out as a
+        // card. the chip still pulls the field and the text box its value - xlinka
+        if (PictureAt(member) is { } picture)
+        {
+            var pull = label.Slot.AttachComponent<PictureSource>();
+            pull.Target.Target = picture;
+            pull.Area.Target = label.Slot;
+        }
+        else if (member is IField valueField && member is not ISyncRef && ValueCardConversion.CanCarry(valueField.ValueType))
+            label.Slot.AttachComponent<ValueGripSource>().Target.Target = valueField;
 
         ui.PushStyle();
         ui.FlexibleWidth(1f);
         var editorArea = ui.Next("Editor");
         // single-child containers need a layout or the bloody child sits as a default 100x100 chunk
         var areaLayout = editorArea.AttachComponent<Helio.UI.Layout.HorizontalLayout>();
-        areaLayout.ForceExpandHeight.Value = true;
-        ui.NestInto(editorArea);
+        areaLayout.StretchHeight.Value = true;
+        ui.DescendInto(editorArea);
         BuildEditor(member, fieldInfo, ui, editorArea);
-        ui.NestOut();
+        ui.Ascend();
         ui.PopStyle();
     }
 
@@ -105,7 +116,7 @@ public static class SyncMemberEditorBuilder
 
     internal static bool IsComposite(ISyncMember member)
         => member is not (IField or ISyncRef or ISyncList or Lumora.Core.Components.Assets.ShaderUniformParam)
-           && !ListMemberEditor.IsValueCollection(member)
+           && !CollectionEditor.IsValueCollection(member)
            && CompositeFields(member.GetType()).Length > 0;
 
     private static FieldInfo[] CompositeFields(Type type) => CompositeFieldCache.GetOrAdd(type, static t =>
@@ -119,10 +130,10 @@ public static class SyncMemberEditorBuilder
     private static void BuildComposite(ISyncMember member, string name, Slot container, Slot themeContext)
     {
         var header = InspectorUI.FixedRow(container, name, InspectorUI.RowHeight, out var ui, themeContext);
-        ReferenceProxySource? source = null;
+        ReferenceGripSource? source = null;
         if (member is IWorldElement element)
         {
-            source = header.AttachComponent<ReferenceProxySource>();
+            source = header.AttachComponent<ReferenceGripSource>();
             source.Target.Target = element;
         }
         InspectorUI.MemberChip(ui, MemberKindColor(member, driven: false), source);
@@ -146,8 +157,8 @@ public static class SyncMemberEditorBuilder
         body.AttachComponent<RectTransform>();
         var layout = body.AttachComponent<Helio.UI.Layout.VerticalLayout>();
         layout.Spacing.Value = 2f;
-        layout.ForceExpandWidth.Value = true;
-        layout.ForceExpandHeight.Value = false;
+        layout.StretchWidth.Value = true;
+        layout.StretchHeight.Value = false;
         layout.PaddingLeft.Value = CompositeIndent;
 
         foreach (var field in CompositeFields(composite.GetType()))
@@ -175,6 +186,15 @@ public static class SyncMemberEditorBuilder
         };
     }
 
+    private static Component? PictureAt(ISyncMember member)
+    {
+        if (member is not Sync<Uri> || ElementInspector.OwnerOf(member as IWorldElement).Component is not { } owner
+            || owner is not Lumora.Core.Assets.IUrlAssetProvider
+            || owner is not (Lumora.Core.Assets.IAssetProvider<Lumora.Core.Assets.TextureAsset> or Lumora.Core.Assets.IAssetProvider<Lumora.Core.Assets.LightmapAsset>))
+            return null;
+        return ReferenceEquals(owner.TryGetField("URL"), member) ? owner : null;
+    }
+
     private static bool IsTextureRef(ISyncMember member)
     {
         var type = member.GetType();
@@ -194,15 +214,15 @@ public static class SyncMemberEditorBuilder
                 return;
 
             case SyncPlayback playback:
-                Attach<PlaybackMemberEditor>(editorSlot).Setup(playback, ui);
+                Attach<PlaybackEditor>(editorSlot).Setup(playback, ui);
                 return;
 
             case ISyncRef when member is IField textureField && IsTextureRef(member):
-                Attach<TextureRefMemberEditor>(editorSlot).Setup(textureField, "", ui);
+                Attach<TextureEditor>(editorSlot).Setup(textureField, "", ui);
                 return;
 
             case ISyncRef syncRef when member is IField refField:
-                Attach<RefMemberEditor>(editorSlot).Setup(refField, "", ui);
+                Attach<ReferenceEditor>(editorSlot).Setup(refField, "", ui);
                 return;
 
             case IField field:
@@ -225,22 +245,22 @@ public static class SyncMemberEditorBuilder
     {
         if (type == typeof(bool))
         {
-            Attach<BooleanMemberEditor>(editorSlot).Setup(field, path, ui);
+            Attach<BoolEditor>(editorSlot).Setup(field, path, ui);
             return;
         }
         if (type.IsEnum)
         {
-            Attach<EnumMemberEditor>(editorSlot).Setup(field, path, ui);
+            Attach<EnumEditor>(editorSlot).Setup(field, path, ui);
             return;
         }
         if (type == typeof(color) || type == typeof(colorHDR))
         {
-            Attach<ColorMemberEditor>(editorSlot).Setup(field, path, ui);
+            Attach<ColorEditor>(editorSlot).Setup(field, path, ui);
             return;
         }
         if (type == typeof(floatQ))
         {
-            Attach<QuaternionMemberEditor>(editorSlot).Setup(field, path, ui);
+            Attach<RotationEditor>(editorSlot).Setup(field, path, ui);
             return;
         }
         // a nullable is a has-a-value toggle plus the value's own editor, never the box's hasValue and value as rows
@@ -253,24 +273,24 @@ public static class SyncMemberEditorBuilder
             ui.FlexibleWidth(0f);
             var toggleSlot = ui.Next("HasValue");
             toggleSlot.AttachComponent<Helio.UI.Layout.HorizontalLayout>();
-            ui.NestInto(toggleSlot);
-            Attach<NullableMemberEditor>(toggleSlot).Setup(field, path, ui);
-            ui.NestOut();
+            ui.DescendInto(toggleSlot);
+            Attach<OptionalEditor>(toggleSlot).Setup(field, path, ui);
+            ui.Ascend();
             ui.PopStyle();
             ui.PushStyle();
             ui.FlexibleWidth(1f);
             var valueSlot = ui.Next("Value");
             valueSlot.AttachComponent<Helio.UI.Layout.HorizontalLayout>();
-            ui.NestInto(valueSlot);
+            ui.DescendInto(valueSlot);
             BuildFieldEditor(field, held, string.IsNullOrEmpty(path) ? "value" : path + ".value", fieldInfo, ui, valueSlot, depth);
-            ui.NestOut();
+            ui.Ascend();
             ui.PopStyle();
-            ui.NestOut();
+            ui.Ascend();
             return;
         }
         if (IsNumeric(type) && fieldInfo?.GetCustomAttribute<RangeAttribute>() is { } range)
         {
-            var slider = Attach<SliderMemberEditor>(editorSlot);
+            var slider = Attach<SliderEditor>(editorSlot);
             slider.Min.Value = range.Min;
             slider.Max.Value = range.Max;
             slider.WholeNumbers.Value = IsInteger(type);
@@ -281,7 +301,7 @@ public static class SyncMemberEditorBuilder
         }
         if (IsTextEditable(type))
         {
-            Attach<PrimitiveMemberEditor>(editorSlot).Setup(field, path, ui);
+            Attach<PrimitiveEditor>(editorSlot).Setup(field, path, ui);
             return;
         }
 
@@ -301,13 +321,13 @@ public static class SyncMemberEditorBuilder
                     // the default centered chunk
                     // ballooning way past its 30px row and over the neighbours like shit -xlinka
                     leafSlot.AttachComponent<Helio.UI.Layout.HorizontalLayout>();
-                    ui.NestInto(leafSlot);
+                    ui.DescendInto(leafSlot);
                     string leafPath = string.IsNullOrEmpty(path) ? structField.Name : path + "." + structField.Name;
                     BuildFieldEditor(field, structField.FieldType, leafPath, null, ui, leafSlot, depth + 1);
-                    ui.NestOut();
+                    ui.Ascend();
                     ui.PopStyle();
                 }
-                ui.NestOut();
+                ui.Ascend();
                 return;
             }
         }
@@ -332,9 +352,9 @@ public static class SyncMemberEditorBuilder
     public static string NiceTypeName(Type type) => ComponentLibrary.DisplayName(type);
 }
 
-public interface ICustomInspector
+public interface ICustomEditorRows
 {
-    void BuildInspectorUI(UIBuilder ui);
+    void BuildEditorRows(UIBuilder ui);
 }
 
 public static class WorkerInspectorBuilder
@@ -358,7 +378,7 @@ public static class WorkerInspectorBuilder
             }
             string name = worker.GetSyncMemberName(i);
             beforeRow?.Invoke(name);
-            SyncMemberEditorBuilder.Build(member, name, fieldInfo, container, themeContext);
+            EditorRowBuilder.Build(member, name, fieldInfo, container, themeContext);
         }
     }
 
@@ -388,7 +408,7 @@ public static class WorkerInspectorBuilder
         }
         else
         {
-            InspectorUI.MemberChip(ui, InspectorUI.MutedColor, (ReferenceProxySource?)null);
+            InspectorUI.MemberChip(ui, InspectorUI.MutedColor, (ReferenceGripSource?)null);
         }
         ui.PushStyle();
         ui.FlexibleWidth(1f);
@@ -456,16 +476,16 @@ public static class WorkerInspectorBuilder
     {
         var host = ui.Next(parameter.Name ?? "Argument");
         var layout = host.AttachComponent<Helio.UI.Layout.HorizontalLayout>();
-        layout.ForceExpandHeight.Value = true;
+        layout.StretchHeight.Value = true;
         var argument = host.AttachComponent<InspectorMethodArgument>();
-        ui.NestInto(host);
+        ui.DescendInto(host);
         ui.PushStyle();
         ui.MinWidth(0f);
         ui.PreferredWidth(0f);
         ui.FlexibleWidth(1f);
         argument.Setup(parameter, ui);
         ui.PopStyle();
-        ui.NestOut();
+        ui.Ascend();
         return argument;
     }
 

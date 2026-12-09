@@ -69,11 +69,11 @@ public sealed class CurveGraphGraphic : Graphic
         Graph = new SyncRef<CurveGraph>(this);
     }
 
-    public override bool RequiresPreGraphicsCompute => false;
+    public override bool NeedsMeshPrep => false;
 
-    protected override void FlagChanges(RectTransform rect) => rect.MarkGraphicDirty();
+    protected override void MarkRectDirty(RectTransform rect) => rect.MarkGraphicDirty();
 
-    public override bool IsPointInside(in float2 point) => RectTransform?.LocalComputeRect.Contains(point) ?? false;
+    public override bool HitsPoint(in float2 point) => RectTransform?.ArrangedRect.Contains(point) ?? false;
 
     public override void OnCommonUpdate()
     {
@@ -87,7 +87,7 @@ public sealed class CurveGraphGraphic : Graphic
 
     // MAIN THREAD: snapshot
 
-    public override void PrepareCompute()
+    public override void SnapshotState()
     {
         _valid = false;
         foreach (var line in _lines)
@@ -95,7 +95,7 @@ public sealed class CurveGraphGraphic : Graphic
         _lines.Clear();
 
         var panel = Panel.Target;
-        var rect = RectTransform?.LocalComputeRect;
+        var rect = RectTransform?.ArrangedRect;
         if (panel == null || !rect.HasValue || rect.Value.IsEmpty)
             return;
         _view = new CurveView(rect.Value, panel.TimeView.Value, panel.ValueView.Value);
@@ -181,7 +181,7 @@ public sealed class CurveGraphGraphic : Graphic
 
     // WORKER THREAD: triangles
 
-    public override void ComputeGraphic(GraphicsChunk.RenderData renderData)
+    public override void EmitGeometry(DrawBatch.RenderData renderData)
     {
         if (!_valid)
             return;
@@ -343,7 +343,7 @@ public sealed class CurveGraphGraphic : Graphic
         mesh.SetUV(0, index, uv);
     }
 
-    private static MaterialMap MapMaterial(GraphicsChunk.RenderData renderData,
+    private static SurfaceMap MapMaterial(DrawBatch.RenderData renderData,
         IAssetProvider<MaterialAsset>? baseMaterial, object? key, bool usingDefaultMaterial)
         => new(baseMaterial, key as IAssetProvider<MaterialPropertyBlockAsset>);
 }

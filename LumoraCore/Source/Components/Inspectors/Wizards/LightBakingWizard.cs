@@ -2,9 +2,11 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Helio.UI;
 using Helio.UI.Layout;
+using Lumora.Core.Assets;
 using Lumora.Core.Components.UI;
 using Lumora.Core.Localization;
 using Lumora.Core.Math;
@@ -24,6 +26,7 @@ public sealed class LightBakingWizard : Component, IInspectorActionHandler
     [Range(0, 16)] public readonly Sync<int> Bounces;
     public readonly Sync<bool> Directional;
     public readonly Sync<bool> Interior;
+    public readonly Sync<bool> SkyFromWorld;
     public readonly Sync<BakedLightMode> LightMode;
     public readonly Sync<bool> DynamicShadows;
     public readonly Sync<string> Result;
@@ -39,6 +42,21 @@ public sealed class LightBakingWizard : Component, IInspectorActionHandler
     private Slot? _seenRoot;
     private BakedLighting? _seenLighting;
     private double _nextStatus;
+    private Text? _estimateText;
+    private (Slot?, float, bool, int, int, bool, long) _estimateKey;
+    private BakedLighting.AtlasEstimate? _estimate;
+    private double _estimateAt = double.MinValue;
+
+    private static LocaleText EstimateLine(int megabytes, int limit, int meshes)
+        => "LightBaking.Estimate".AsLocale("Lightmap estimate: about {0} MB of the {1} MB one bake can hold, {2} meshes", megabytes, limit, meshes);
+    private static LocaleText GpuLine(int megabytes, int free)
+        => "LightBaking.EstimateGpu".AsLocale("baking it takes about {0} MB of video memory, {1} MB is free for it", megabytes, free);
+    private static LocaleText TooBig(float fit, float flat)
+        => "LightBaking.TooBig".AsLocale("Too big at this texel size: {0} m per texel or more fits, or {1} m with normal map support off", fit, flat);
+    private static LocaleText TooBigFlatOnly(float flat)
+        => "LightBaking.TooBigFlat".AsLocale("Too big with normal map support on at any texel size; turn it off and use {0} m per texel or more", flat);
+    private static readonly LocaleText TooMany
+        = "LightBaking.TooMany".AsLocale("Too many meshes for one bake at any texel size; bake smaller roots one at a time");
 
     public bool Busy => Lighting.Target is { IsDestroyed: false } bake && (bake.IsBaking || bake.BakeRequested);
 
@@ -46,14 +64,14 @@ public sealed class LightBakingWizard : Component, IInspectorActionHandler
     {
         Root = new(this); Lighting = new(this); SourceLight = new(this);
         Quality = new(this, LightmapQuality.Medium); TexelSize = new(this, 0.2f); Bounces = new(this, 3);
-        Directional = new(this, true); Interior = new(this, false);
+        Directional = new(this, true); Interior = new(this, false); SkyFromWorld = new(this, true);
         LightMode = new(this, BakedLightMode.Static); DynamicShadows = new(this, false);
         Result = new(this, ""); Step = new(this, 0);
         _page = new(this); _status = new(this);
         _bakeButton = new(this); _cancelButton = new(this); _clearButton = new(this);
         _revision = new(this, 0); _builtRevision = new(this, -1);
         Root.MarkUiState(); Lighting.MarkUiState(); SourceLight.MarkUiState();
-        Quality.MarkUiState(); TexelSize.MarkUiState(); Bounces.MarkUiState(); Directional.MarkUiState(); Interior.MarkUiState();
+        Quality.MarkUiState(); TexelSize.MarkUiState(); Bounces.MarkUiState(); Directional.MarkUiState(); Interior.MarkUiState(); SkyFromWorld.MarkUiState();
         LightMode.MarkUiState(); DynamicShadows.MarkUiState(); Result.MarkUiState(); Step.MarkUiState(); _revision.MarkUiState();
     }
 
@@ -108,8 +126,8 @@ public sealed class LightBakingWizard : Component, IInspectorActionHandler
         layout.Spacing.Value = 8f;
         layout.PaddingLeft.Value = layout.PaddingRight.Value = 10f;
         layout.PaddingTop.Value = layout.PaddingBottom.Value = 10f;
-        layout.ForceExpandWidth.Value = true;
-        layout.ForceExpandHeight.Value = false;
+        layout.StretchWidth.Value = true;
+        layout.StretchHeight.Value = false;
         var host = ui.Current.AddSlot("Pages");
         host.AttachComponent<RectTransform>();
         host.AttachComponent<LayoutElement>().FlexibleHeight.Value = 1f;
@@ -120,8 +138,8 @@ public sealed class LightBakingWizard : Component, IInspectorActionHandler
         InspectorUI.FillParent(scroll.Slot.GetComponent<RectTransform>()!);
         var column = content.Slot.AttachComponent<VerticalLayout>();
         column.Spacing.Value = 6f;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
         _page.Target = content.Slot;
         InspectorUI.FixedRow(ui.Current, "Bake status", 84f, out var statusUi, Slot);
         _status.Target = statusUi.Text(LightBakingLocale.Ready, InspectorUI.FontSize, InspectorUI.TextColor);
@@ -172,7 +190,7 @@ public sealed class LightBakingWizard : Component, IInspectorActionHandler
         if (Lighting.Target is { IsDestroyed: false } bake)
         {
             Quality.Value = bake.Quality.Value; TexelSize.Value = bake.TexelSize.Value; Bounces.Value = bake.Bounces.Value;
-            Directional.Value = bake.Directional.Value; Interior.Value = bake.Interior.Value;
+            Directional.Value = bake.Directional.Value; Interior.Value = bake.Interior.Value; SkyFromWorld.Value = bake.SkyFromWorld.Value;
         }
         if (SourceLight.Target is { } light && BakedLight.For(light) is { } existing)
         {
@@ -181,16 +199,54 @@ public sealed class LightBakingWizard : Component, IInspectorActionHandler
         }
     }
 
-    public (int Meshes, int Lights, int Excluded) CountContent()
+    private IEnumerable<MeshRenderer> BakeRenderers(Slot root)
     {
-        if (Root.Target is not { IsDestroyed: false } root || root.World != World) return default;
-        int meshes = 0, lights = 0, excluded = 0;
         foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>())
         {
             var receiver = LightmapReceiver.For(renderer);
             if (BakedLighting.CanMark(renderer) && (receiver == null || receiver.Enabled.Value
-                && (receiver.Lighting.Target == null || receiver.Lighting.Target == Lighting.Target))) meshes++;
-            else excluded++;
+                && (receiver.Lighting.Target == null || receiver.Lighting.Target == Lighting.Target))) yield return renderer;
+        }
+    }
+
+    // same estimate the bake checks, redone on input changes and at most twice a second while dragging - xlinka
+    public BakedLighting.AtlasEstimate? Estimate(bool fresh = false)
+    {
+        if (Root.Target is not { IsDestroyed: false } root || root.World != World) return null;
+        int page = System.Math.Clamp(Lighting.Target?.MaxAtlasSize.Value ?? 2048, 2048, 8192);
+        float texel = System.Math.Clamp(TexelSize.Value, 0.01f, 10f);
+        // free vram wobbles the whole time the wizard is open so it only counts in 64 MB steps - xlinka
+        var key = (root, texel, Directional.Value, page, _revision.Value, LightmapAsset.BlockCompressed, LightmapAsset.BakeVideoMemoryBytes >> 26);
+        double now = World?.Time?.TotalTime ?? 0;
+        if (_estimate != null && (_estimateKey == key || !fresh && now - _estimateAt < 0.5)) return _estimate;
+        _estimateKey = key;
+        _estimateAt = now;
+        _estimate = BakedLighting.EstimateAtlas(root, BakeRenderers(root), texel, Directional.Value, page);
+        return _estimate;
+    }
+
+    private string EstimateText(BakedLighting.AtlasEstimate estimate)
+    {
+        string line = EstimateLine(estimate.Megabytes, BakedLighting.AtlasEstimate.LimitMegabytes, estimate.Meshes).Resolve();
+        if (estimate.GpuBudget > 0) line += "; " + GpuLine(estimate.GpuMegabytes, estimate.GpuBudgetMegabytes).Resolve();
+        if (estimate.Fits) return line;
+        var advice = estimate.FitTexel > 0f ? TooBig(estimate.FitTexel, estimate.FitTexelFlat)
+            : estimate.FitTexelFlat > 0f ? TooBigFlatOnly(estimate.FitTexelFlat) : TooMany;
+        return line + ". " + advice.Resolve();
+    }
+
+    // a renderer with its own receiver off stays out of the atlas and goes to the baked probes - xlinka
+    public (int Meshes, int Lights, int Excluded, int ProbeLit) CountContent()
+    {
+        if (Root.Target is not { IsDestroyed: false } root || root.World != World) return default;
+        int meshes = 0, lights = 0, excluded = 0, probeLit = 0;
+        foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>())
+        {
+            var receiver = LightmapReceiver.For(renderer);
+            bool ours = receiver == null || receiver.Lighting.Target == null || receiver.Lighting.Target == Lighting.Target;
+            if (!BakedLighting.CanMark(renderer) || !ours) excluded++;
+            else if (receiver != null && !receiver.Enabled.Value) probeLit++;
+            else meshes++;
         }
         foreach (var light in root.GetComponentsInChildren<Light>())
         {
@@ -199,7 +255,7 @@ public sealed class LightBakingWizard : Component, IInspectorActionHandler
             if (BakedLighting.CanMark(light) && mode != BakedLightMode.Realtime && (baked == null || baked.Enabled.Value
                 && (baked.Lighting.Target == null || baked.Lighting.Target == Lighting.Target))) lights++;
         }
-        return (meshes, lights, excluded);
+        return (meshes, lights, excluded, probeLit);
     }
 
     private LocaleText? Problem(bool forBake, bool requireMeshes = true)
@@ -231,6 +287,8 @@ public sealed class LightBakingWizard : Component, IInspectorActionHandler
         _bakeButton.Target = null!;
         _cancelButton.Target = null!;
         _clearButton.Target = null!;
+        _estimateText = null;
+        _estimate = null;
         InspectorUI.SectionHeader(page, Step.Value == 0 ? LightBakingLocale.Setup : LightBakingLocale.Review, Slot);
         if (SourceLight.Target is { IsDestroyed: false } light) Info(page, LightBakingLocale.ForLight(light.Slot.Name.Value));
         if (Step.Value == 0)
@@ -247,11 +305,13 @@ public sealed class LightBakingWizard : Component, IInspectorActionHandler
             Field(page, Bounces, LightBakingLocale.Bounces, nameof(Bounces));
             Field(page, Directional, LightBakingLocale.Directional, nameof(Directional));
             Field(page, Interior, LightBakingLocale.Interior, nameof(Interior));
+            Field(page, SkyFromWorld, LightBakingLocale.SkyFromWorld, nameof(SkyFromWorld));
             if (SourceLight.Target != null)
             {
                 Field(page, LightMode, LightBakingLocale.LightMode, nameof(LightMode));
                 Field(page, DynamicShadows, LightBakingLocale.DynamicShadows, nameof(DynamicShadows));
             }
+            _estimateText = Info(page, LightBakingLocale.Ready);
             Button(page, "review", LightBakingLocale.Next);
         }
         else
@@ -261,6 +321,8 @@ public sealed class LightBakingWizard : Component, IInspectorActionHandler
             Info(page, LightBakingLocale.Meshes(counts.Meshes));
             Info(page, LightBakingLocale.Lights(counts.Lights));
             Info(page, LightBakingLocale.LeftOut(counts.Excluded));
+            if (counts.ProbeLit > 0) Info(page, LightBakingLocale.ProbeLit(counts.ProbeLit));
+            _estimateText = Info(page, LightBakingLocale.Ready);
             Info(page, LightBakingLocale.StaticHelp);
             Info(page, LightBakingLocale.Exclusions);
             Info(page, LightBakingLocale.PauseHelp);
@@ -286,11 +348,16 @@ public sealed class LightBakingWizard : Component, IInspectorActionHandler
         if (_cancelButton.Target is { } cancel) cancel.Interactable.Value = Busy;
         if (_clearButton.Target is { } clear) clear.Interactable.Value = !Busy && bake is { IsDestroyed: false }
             && (bake.Data.Target != null || bake.ImportedColor.Target != null || bake.ImportedProbes.Target != null);
+        if (_estimateText is { IsDestroyed: false } shown && Estimate() is { } estimate)
+        {
+            string text = EstimateText(estimate);
+            if (shown.Content.Value != text) shown.Content.Value = text;
+        }
     }
 
     private void Field(Slot page, ISyncMember member, LocaleText label, string name)
     {
-        SyncMemberEditorBuilder.Build(member, LocaleManager.ResolveEnglish(in label), GetType().GetField(name), page, Slot);
+        EditorRowBuilder.Build(member, LocaleManager.ResolveEnglish(in label), GetType().GetField(name), page, Slot);
         var row = page.Children.LastOrDefault();
         LocaleTextRegistry.Bind(row?.FindChild("Text", false)?.GetComponent<Text>(), label);
     }
@@ -303,10 +370,12 @@ public sealed class LightBakingWizard : Component, IInspectorActionHandler
         return button;
     }
 
-    private void Info(Slot page, LocaleText text)
+    private Text Info(Slot page, LocaleText text)
     {
         InspectorUI.FixedRow(page, "Info", 40f, out var ui, Slot);
-        ui.Text(text, InspectorUI.FontSize, InspectorUI.MutedColor).WordWrap.Value = true;
+        var shown = ui.Text(text, InspectorUI.FontSize, InspectorUI.MutedColor);
+        shown.WordWrap.Value = true;
+        return shown;
     }
 
     public void HandleInspectorAction(string action)
@@ -338,6 +407,8 @@ public sealed class LightBakingWizard : Component, IInspectorActionHandler
         Step.Value = 1;
         if (Problem(true) is { } problem) { Result.Value = problem.Resolve(); _revision.Value++; return; }
         if (!float.IsFinite(TexelSize.Value)) { Result.Value = LightBakingLocale.Refused("Invalid texel size").Resolve(); _revision.Value++; return; }
+        // a bake that cannot be saved is refused before any work starts - xlinka
+        if (Estimate(fresh: true) is { Fits: false } tooBig) { Result.Value = LightBakingLocale.Refused(EstimateText(tooBig)).Resolve(); _revision.Value++; return; }
         try
         {
             var bake = Lighting.Target ?? Root.Target!.AttachComponent<BakedLighting>();
@@ -348,7 +419,8 @@ public sealed class LightBakingWizard : Component, IInspectorActionHandler
             bake.Bounces.Value = System.Math.Clamp(Bounces.Value, 0, 16);
             bake.Directional.Value = Directional.Value;
             bake.Interior.Value = Interior.Value;
-            bake.MarkStaticScope();
+            bake.SkyFromWorld.Value = SkyFromWorld.Value;
+            bake.MarkStaticScope(claimUnassigned: false);
             if (SourceLight.Target is { } light && BakedLight.For(light) is { } source)
             {
                 if (source.Lighting.Target == bake)

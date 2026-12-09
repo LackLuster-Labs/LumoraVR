@@ -863,8 +863,8 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         layout.PaddingRight.Value = 10f;
         layout.PaddingTop.Value = 10f;
         layout.PaddingBottom.Value = 10f;
-        layout.ForceExpandWidth.Value = true;
-        layout.ForceExpandHeight.Value = false;
+        layout.StretchWidth.Value = true;
+        layout.StretchHeight.Value = false;
 
         BuildToolbar(page);
         BuildBody(page);
@@ -913,8 +913,8 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         bodyLE.MinHeight.Value = 300f;
         var bodyLayout = body.AttachComponent<HorizontalLayout>();
         bodyLayout.Spacing.Value = 8f;
-        bodyLayout.ForceExpandHeight.Value = true;
-        bodyLayout.ForceExpandWidth.Value = false;
+        bodyLayout.StretchHeight.Value = true;
+        bodyLayout.StretchWidth.Value = false;
 
         BuildRail(body);
         BuildGraphColumn(body);
@@ -930,8 +930,8 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         le.FlexibleWidth.Value = 0f;
         var layout = rail.AttachComponent<VerticalLayout>();
         layout.Spacing.Value = 6f;
-        layout.ForceExpandWidth.Value = true;
-        layout.ForceExpandHeight.Value = false;
+        layout.StretchWidth.Value = true;
+        layout.StretchHeight.Value = false;
 
         InspectorUI.SectionHeader(rail, CurvesLocale.Tracks, Slot);
 
@@ -952,8 +952,8 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         contentLayout.PaddingRight.Value = 4f;
         contentLayout.PaddingTop.Value = 4f;
         contentLayout.PaddingBottom.Value = 4f;
-        contentLayout.ForceExpandWidth.Value = true;
-        contentLayout.ForceExpandHeight.Value = false;
+        contentLayout.StretchWidth.Value = true;
+        contentLayout.StretchHeight.Value = false;
         _trackHost.Target = content.Slot;
     }
 
@@ -965,8 +965,8 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         le.FlexibleWidth.Value = 1f;
         var layout = column.AttachComponent<VerticalLayout>();
         layout.Spacing.Value = 6f;
-        layout.ForceExpandWidth.Value = true;
-        layout.ForceExpandHeight.Value = false;
+        layout.StretchWidth.Value = true;
+        layout.StretchHeight.Value = false;
 
         var chips = InspectorUI.FixedRow(column, "Channels", 34f, out var chipUi, Slot);
         _chipHost.Target = chips;
@@ -997,11 +997,11 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         backdrop.Tint.Value = GraphBackdrop;
         backdrop.CornerRadius.Value = DashTheme.RadiusControl;
         var mask = area.AttachComponent<Mask>();
-        mask.ShowMaskGraphic.Value = true;
+        mask.ShowShape.Value = true;
 
         var plot = area.AddSlot("Plot");
         InspectorUI.FillParent(plot.AttachComponent<RectTransform>());
-        plot.AttachComponent<GraphicChunkRoot>();
+        plot.AttachComponent<DrawBatchRoot>();
         var graphic = plot.AttachComponent<CurveGraphGraphic>();
         var graph = plot.AttachComponent<CurveGraph>();
         graph.Panel.Target = this;
@@ -1014,7 +1014,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         valueRect.AnchorMax.Value = new float2(0f, 1f);
         valueRect.OffsetMin.Value = new float2(0f, CurveView.RulerHeight);
         valueRect.OffsetMax.Value = new float2(GutterWidth - 6f, 0f);
-        valueAxis.AttachComponent<GraphicChunkRoot>();
+        valueAxis.AttachComponent<DrawBatchRoot>();
         BuildLabels(valueAxis, ValueLabelCount, TextHorizontalAlignment.Right);
         _valueAxis.Target = valueAxis;
 
@@ -1024,7 +1024,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         timeRect.AnchorMax.Value = new float2(1f, 0f);
         timeRect.OffsetMin.Value = new float2(GutterWidth, 0f);
         timeRect.OffsetMax.Value = new float2(0f, CurveView.RulerHeight);
-        timeAxis.AttachComponent<GraphicChunkRoot>();
+        timeAxis.AttachComponent<DrawBatchRoot>();
         BuildLabels(timeAxis, TimeLabelCount, TextHorizontalAlignment.Center);
         _timeAxis.Target = timeAxis;
     }

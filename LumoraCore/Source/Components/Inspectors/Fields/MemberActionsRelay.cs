@@ -38,7 +38,7 @@ public class MemberActionsRelay : Component
             return;
 
         var userRoot = context.Actor?.Root?.Slot;
-        var menu = OwnParts.Component<UI.ContextMenuSystem>(userRoot);
+        var menu = UI.ContextMenuSystem.Of(userRoot);
         if (menu == null || menu.IsShown)
             return;
 

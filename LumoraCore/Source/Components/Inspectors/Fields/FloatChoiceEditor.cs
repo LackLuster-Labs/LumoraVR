@@ -8,15 +8,15 @@ using Lumora.Core;
 
 namespace Lumora.Core.Components;
 
-// Choice order follows the declared set, not numeric order.
+// choice order follows the declared set, not numeric order
 [ComponentCategory("Utility/Inspectors")]
-public class FloatChoiceMemberEditor : MemberEditor
+public class FloatChoiceEditor : EditorRow
 {
     public readonly Sync<string> Options;
 
     private readonly SyncRef<Text> _valueText;
 
-    public FloatChoiceMemberEditor()
+    public FloatChoiceEditor()
     {
         Options = new Sync<string>(this, "");
         _valueText = new SyncRef<Text>(this);

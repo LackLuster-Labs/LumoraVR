@@ -8,10 +8,11 @@ using Lumora.Core;
 
 namespace Lumora.Core.Components;
 
-// Typed values support math; Enter or focus loss commits, Escape reverts. Use the range text format and whole values for integer sliders.
-// Clamp to the range unless Soft allows typed values outside it.
+// typed values take math, Enter or focus loss commits and Escape reverts, integer sliders use the range text
+// format and whole values
+// clamped to the range unless Soft lets a typed value past it
 [ComponentCategory("Utility/Inspectors")]
-public class SliderMemberEditor : MemberEditor
+public class SliderEditor : EditorRow
 {
     public readonly Sync<float> Min;
     public readonly Sync<float> Max;
@@ -33,7 +34,7 @@ public class SliderMemberEditor : MemberEditor
     private const float ValueWidth = 64f;
     private const float QuantityValueWidth = 84f;
 
-    public SliderMemberEditor()
+    public SliderEditor()
     {
         Min = new Sync<float>(this, 0f);
         Max = new Sync<float>(this, 1f);
@@ -178,7 +179,7 @@ public class SliderMemberEditor : MemberEditor
         {
             RefreshDisplay();
             if (result.Error != FieldMathError.Empty && !IsReadOnly && input != null && !input.IsDestroyed)
-                FieldHint.Show(input, text ?? "", PrimitiveMemberEditor.HintFor(quantity, result, current), RefreshDisplay);
+                FieldHint.Show(input, text ?? "", PrimitiveEditor.HintFor(quantity, result, current), RefreshDisplay);
             return;
         }
         float value;

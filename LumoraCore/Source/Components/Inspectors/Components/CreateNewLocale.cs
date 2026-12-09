@@ -5,10 +5,10 @@ using Lumora.Core.Localization;
 
 namespace Lumora.Core.Components;
 
-// Shared rows resolve labels in each peer language; created slot names stay English.
+// shared rows resolve labels in each peers language, created slot names stay English
 public static class CreateNewLocale
 {
-    public static readonly LocaleText Title = "CreateNew.Title".AsLocale("Create New");
+    public static readonly LocaleText Title = "CreateNew.Heading".AsLocale("Create");
     public static readonly LocaleText Back = "CreateNew.Back".AsLocale("< Back");
     public static LocaleText Open(in LocaleText group) => "CreateNew.Open".AsLocale("{0} >", group);
 
@@ -40,7 +40,7 @@ public static class CreateNewLocale
     public static readonly LocaleText WizardLightBaking = "LightBaking.Title".AsLocale("Light Baking");
     public static readonly LocaleText WizardProbes = "CreateNew.Wizard.Probes".AsLocale("Reflection Probes");
     public static readonly LocaleText WizardLoom = "CreateNew.Wizard.Loom".AsLocale("Loom Diagnostic");
-    public static readonly LocaleText WizardUser = "UserInspector.Title".AsLocale("User Inspector");
+    public static readonly LocaleText WizardUser = "UserInspector.Heading".AsLocale("Person Inspector");
     public static readonly LocaleText WizardColliders = "ColliderWizard.Title".AsLocale("Collider Management");
     public static readonly LocaleText WizardTextures = "TransferTextureWizard.Title".AsLocale("Transfer Textures");
 
@@ -60,14 +60,14 @@ public static class CreateNewLocale
     public static readonly LocaleText LightDirectional = "CreateNew.Light.Directional".AsLocale("Directional");
 
     public static readonly LocaleText DevTool = "CreateNew.Tool.Dev".AsLocale("Dev Tool");
-    public static readonly LocaleText ShapeTool = "CreateNew.Tool.Shape".AsLocale("Shape Tool");
-    public static readonly LocaleText LightTool = "CreateNew.Tool.Light".AsLocale("Light Tool");
-    public static readonly LocaleText MaterialTool = "CreateNew.Tool.Material".AsLocale("Material Tool");
-    public static readonly LocaleText GlueTool = "CreateNew.Tool.Glue".AsLocale("Glue Tool");
+    public static readonly LocaleText ShapeTool = "CreateNew.Tool.Shape".AsLocale("Shape Maker");
+    public static readonly LocaleText LightTool = "CreateNew.Tool.Light".AsLocale("Light Placer");
+    public static readonly LocaleText MaterialTool = "CreateNew.Tool.Material".AsLocale("Material Brush");
+    public static readonly LocaleText GlueTool = "CreateNew.Tool.Glue".AsLocale("Glue Gun");
     public static readonly LocaleText MeshColliderTool = "CreateNew.Tool.MeshCollider".AsLocale("Mesh Collider Tool");
     public static readonly LocaleText Duplicator = "CreateNew.Tool.Duplicator".AsLocale("Duplicator");
-    public static readonly LocaleText MeterTool = "CreateNew.Tool.Meter".AsLocale("Meter Tool");
-    public static readonly LocaleText MicTool = "CreateNew.Tool.Mic".AsLocale("Microphone Tool");
+    public static readonly LocaleText MeterTool = "CreateNew.Tool.Meter".AsLocale("Tape Measure");
+    public static readonly LocaleText MicTool = "CreateNew.Tool.Mic".AsLocale("Voice Recorder");
     public static readonly LocaleText ScriptNodeTool = "CreateNew.Tool.ScriptNode".AsLocale("Script Node Tool");
     public static readonly LocaleText Camera = "CreateNew.Tool.Camera".AsLocale("Camera");
     public static readonly LocaleText CameraAnchor = "CreateNew.Tool.CameraAnchor".AsLocale("Camera Anchor");

@@ -109,8 +109,8 @@ public partial class SceneInspectorPanel
 
         var layout = bar.GetOrAttachComponent<HorizontalLayout>();
         layout.Spacing.Value = 10f;
-        layout.ForceExpandWidth.Value = false;
-        layout.ForceExpandHeight.Value = true;
+        layout.StretchWidth.Value = false;
+        layout.StretchHeight.Value = true;
         var ui = new UIBuilder(bar);
         InspectorUI.ApplyTheme(ui, Slot);
 
@@ -119,8 +119,8 @@ public partial class SceneInspectorPanel
         ui.PopStyle();
         var stripLayout = strip.AttachComponent<HorizontalLayout>();
         stripLayout.Spacing.Value = 4f;
-        stripLayout.ForceExpandWidth.Value = false;
-        stripLayout.ForceExpandHeight.Value = true;
+        stripLayout.StretchWidth.Value = false;
+        stripLayout.StretchHeight.Value = true;
         _tabStrip.Target = strip;
 
         const int toolCount = 5;
@@ -131,8 +131,8 @@ public partial class SceneInspectorPanel
         ui.PopStyle();
         var toolLayout = tools.AttachComponent<HorizontalLayout>();
         toolLayout.Spacing.Value = toolGap;
-        toolLayout.ForceExpandWidth.Value = false;
-        toolLayout.ForceExpandHeight.Value = true;
+        toolLayout.StretchWidth.Value = false;
+        toolLayout.StretchHeight.Value = true;
         var toolUi = new UIBuilder(tools);
         InspectorUI.ApplyTheme(toolUi, Slot);
         AddToolButton(toolUi, "panel:pin", "pin", InspectorLocale.PinToMe);
@@ -190,7 +190,7 @@ public partial class SceneInspectorPanel
     {
         var tip = host.AddSlot("Tip");
         var rect = tip.AttachComponent<RectTransform>();
-        tip.AttachComponent<IgnoreLayout>();
+        tip.AttachComponent<SkipLayout>();
         rect.AnchorMin.Value = rect.AnchorMax.Value = new float2(0.5f, 1f);
         rect.OffsetMin.Value = new float2(-HintWidth * 0.5f, 8f);
         rect.OffsetMax.Value = new float2(HintWidth * 0.5f, 8f + HintHeight);
@@ -228,8 +228,8 @@ public partial class SceneInspectorPanel
         var layout = group.AttachComponent<HorizontalLayout>();
         layout.PaddingLeft.Value = layout.PaddingRight.Value = 2f;
         layout.PaddingTop.Value = layout.PaddingBottom.Value = 2f;
-        layout.ForceExpandWidth.Value = false;
-        layout.ForceExpandHeight.Value = true;
+        layout.StretchWidth.Value = false;
+        layout.StretchHeight.Value = true;
         var jumpUi = new UIBuilder(group);
         InspectorUI.ApplyTheme(jumpUi, Slot);
         jumpUi.FontSize(ChromeFontSize).TextColor(InspectorUI.MutedColor).BackgroundColor(color.Transparent);
@@ -255,16 +255,19 @@ public partial class SceneInspectorPanel
         return text;
     }
 
-    private Slot? SelectionObjectRoot()
+    private Slot? SelectionObjectRoot() => ObjectRootOf(Selected.Target);
+
+    // the object a slot is part of, the nearest slot above it carrying ObjectRoot, else its top slot under the world
+    // inside the same user's root - xlinka
+    private static Slot? ObjectRootOf(Slot? slot)
     {
-        var selected = Selected.Target;
-        if (selected == null || selected.IsDestroyed)
+        if (slot == null || slot.IsDestroyed)
             return null;
-        var root = selected.ObjectRoot;
+        var root = slot.ObjectRoot;
         if (!root.IsRootSlot)
             return root;
-        root = selected;
-        while (root.Parent != null && !root.Parent.IsRootSlot && root.Parent.ActiveUserRoot == selected.ActiveUserRoot)
+        root = slot;
+        while (root.Parent != null && !root.Parent.IsRootSlot && root.Parent.ActiveUserRoot == slot.ActiveUserRoot)
             root = root.Parent;
         return root;
     }
@@ -295,7 +298,7 @@ public partial class SceneInspectorPanel
         image.CornerRadius.Value = 4f;
         var grip = divider.AttachComponent<InspectorDivider>();
         grip.Panel.Target = this;
-        grip.AddColorDriver(image.Tint);
+        grip.AddStateTint(image.Tint);
     }
 
     public void SetHierarchyWidth(float width)
@@ -334,11 +337,11 @@ public partial class SceneInspectorPanel
         var content = shell?.ContentSlot;
         if (shell == null || content == null)
             return;
-        // RectTransform before IgnoreLayout cos UI components attach their own rect when theres none
+        // RectTransform before SkipLayout cos UI components attach their own rect when theres none
         // and the anchors below would land on a second dead one, ffs
         var corner = content.AddSlot("Resize");
         var rect = corner.AttachComponent<RectTransform>();
-        corner.AttachComponent<IgnoreLayout>();
+        corner.AttachComponent<SkipLayout>();
         rect.AnchorMin.Value = rect.AnchorMax.Value = new float2(1f, 0f);
         rect.OffsetMin.Value = new float2(-30f, 0f);
         rect.OffsetMax.Value = new float2(0f, 30f);
@@ -769,9 +772,12 @@ public partial class SceneInspectorPanel
         base.OnUpdate(delta);
         if (InspectorLock.Holds(this))
             return;
+        if (!_accessView.IsReady)
+            RefreshLocalAccess(scanHierarchy: false);
         if ((_workspaceRefresh += delta) >= WorkspaceRefreshInterval)
         {
             _workspaceRefresh = 0f;
+            RefreshLocalAccess();
             AdoptLocalParts();
             RefreshWorkspace();
             RefreshScrollControls();
@@ -835,7 +841,7 @@ public partial class SceneInspectorPanel
         {
             if (quick.Viewport.IsDestroyed || quick.Content.IsDestroyed)
                 continue;
-            bool overflow = quick.Content.LocalComputeRect.height > quick.Viewport.LocalComputeRect.height + 1f;
+            bool overflow = quick.Content.ArrangedRect.height > quick.Viewport.ArrangedRect.height + 1f;
             SetActive(quick.Top, overflow);
             SetActive(quick.Bottom, overflow);
         }
@@ -859,10 +865,10 @@ public partial class SceneInspectorPanel
             mesh.Radius.Value = 0.5f;
             mesh.Height.Value = 1f;
             mesh.Segments.Value = 8;
-            var material = _compassLine.AttachComponent<OverlayUnlitMaterial>();
+            var material = _compassLine.AttachComponent<UnlitOverlayMaterial>();
             material.BlendMode.Value = BlendMode.Alpha;
-            material.FrontTintColor.Value = new colorHDR(0.3f, 0.8f, 1f, 1f);
-            material.BehindTintColor.Value = new colorHDR(0.3f, 0.8f, 1f, 0.4f);
+            material.BaseColor.Value = new colorHDR(0.3f, 0.8f, 1f, 1f);
+            material.HiddenColor.Value = new colorHDR(0.3f, 0.8f, 1f, 0.4f);
             var renderer = _compassLine.AttachComponent<MeshRenderer>();
             renderer.Mesh.Target = mesh;
             renderer.Material.Target = material;
@@ -913,7 +919,7 @@ public partial class SceneInspectorPanel
     }
 
     // one handle, press and drag reorders, grab pulls the components card
-    private void BuildComponentHandle(UIBuilder ui, Component component, ReferenceProxySource source)
+    private void BuildComponentHandle(UIBuilder ui, Component component, ReferenceGripSource source)
     {
         ui.PushStyle().MinWidth(22f).PreferredWidth(22f).FlexibleWidth(0f);
         var handle = ui.Next("Handle");
@@ -924,9 +930,9 @@ public partial class SceneInspectorPanel
         var drag = handle.AttachComponent<InspectorComponentDrag>();
         drag.Panel.Target = this;
         drag.Target.Target = component;
-        var driver = drag.AddColorDriver(backing.Tint, color.Transparent);
-        driver.HighlightColor.Value = ChipHover;
-        driver.PressedColor.Value = ChipPressed;
+        var driver = drag.AddStateTint(backing.Tint, color.Transparent);
+        driver.HoverColor.Value = ChipHover;
+        driver.PushedColor.Value = ChipPressed;
         source.GrabArea.Target = handle;
         var glyphUi = new UIBuilder(handle);
         InspectorUI.ApplyTheme(glyphUi, Slot);
@@ -954,7 +960,7 @@ public partial class SceneInspectorPanel
         foreach (var child in container.Children)
         {
             var row = SectionHeaderOf(child);
-            if (row.GetComponent<ReferenceProxySource>()?.Target.Target is Component component && !component.IsDestroyed
+            if (row.GetComponent<ReferenceGripSource>()?.Target.Target is Component component && !component.IsDestroyed
                 && row.GetComponentInChildren<InspectorComponentDrag>() != null)
                 yield return (component, row);
         }
@@ -962,13 +968,19 @@ public partial class SceneInspectorPanel
 
     public void PreviewComponentDrop(Component? dragged, UIInteractionContext context)
     {
+        var actor = InspectorAccessView.Actor(World, context.Actor);
+        if (InspectorAccessView.Refuses(Selected.Target, actor) || InspectorAccessView.Refuses(Root.Target, actor))
+        {
+            ClearComponentDropPreview();
+            return;
+        }
         Component? hovered = null;
         foreach (var (component, header) in ComponentHeaders())
         {
             if (ReferenceEquals(component, dragged))
                 continue;
             var rect = header.GetComponent<RectTransform>();
-            if (rect != null && rect.LocalComputeRect.Contains(context.PointIn(header)))
+            if (rect != null && rect.ArrangedRect.Contains(context.PointIn(header)))
             {
                 hovered = component;
                 break;
@@ -1014,6 +1026,8 @@ public partial class SceneInspectorPanel
     {
         if (ReferenceEquals(dragged, target) || dragged.IsDestroyed || target.IsDestroyed || dragged.Slot != target.Slot)
             return;
+        if (InspectorAccessView.Refuses(dragged, InspectorAccessView.Actor(World)))
+            return;
         var items = OrderedComponents(dragged.Slot)
             .Where(c => c.GetType().GetCustomAttribute<HideInInspectorAttribute>() == null).ToList();
         int from = items.IndexOf(dragged);
@@ -1052,15 +1066,15 @@ public partial class SceneInspectorPanel
     // never visibly hovers
     private static void SetChipColors(Button button, in color normal)
     {
-        var driver = button.Slot.GetComponent<ColorDriver>();
+        var driver = button.Slot.GetComponent<StateTint>();
         if (driver == null || driver.IsDestroyed)
             return;
         bool clear = normal.a < 0.01f;
         var hover = clear ? ChipHover : WithAlpha(normal, MathF.Min(1f, normal.a + 0.10f));
         var pressed = clear ? ChipPressed : WithAlpha(normal, MathF.Min(1f, normal.a + 0.20f));
-        bool changed = SetColor(driver.NormalColor, normal);
-        changed |= SetColor(driver.HighlightColor, hover);
-        changed |= SetColor(driver.PressedColor, pressed);
+        bool changed = SetColor(driver.RestColor, normal);
+        changed |= SetColor(driver.HoverColor, hover);
+        changed |= SetColor(driver.PushedColor, pressed);
         changed |= SetColor(driver.DisabledColor, normal);
         if (changed)
             driver.Apply(button);

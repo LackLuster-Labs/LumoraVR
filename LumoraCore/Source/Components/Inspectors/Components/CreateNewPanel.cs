@@ -72,8 +72,8 @@ public sealed class CreateNewPanel : Component, IInspectorActionHandler
         vLayout.PaddingRight.Value = 6f;
         vLayout.PaddingTop.Value = 6f;
         vLayout.PaddingBottom.Value = 6f;
-        vLayout.ForceExpandWidth.Value = true;
-        vLayout.ForceExpandHeight.Value = false;
+        vLayout.StretchWidth.Value = true;
+        vLayout.StretchHeight.Value = false;
 
         var host = page.AddSlot("List");
         host.AttachComponent<RectTransform>();
@@ -89,8 +89,8 @@ public sealed class CreateNewPanel : Component, IInspectorActionHandler
 
         var contentLayout = content.Slot.AttachComponent<VerticalLayout>();
         contentLayout.Spacing.Value = 2f;
-        contentLayout.ForceExpandWidth.Value = true;
-        contentLayout.ForceExpandHeight.Value = false;
+        contentLayout.StretchWidth.Value = true;
+        contentLayout.StretchHeight.Value = false;
         _listContent.Target = content.Slot;
     }
 

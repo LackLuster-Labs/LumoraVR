@@ -10,7 +10,7 @@ using Lumora.Core.Math;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Utility/Inspectors")]
-public sealed class CurveGraph : InteractionElement, IUIAxisActionReceiver
+public sealed class CurveGraph : PointerElement, IUIScrollHandler
 {
     public readonly SyncRef<CurveStudioPanel> Panel;
 
@@ -58,7 +58,7 @@ public sealed class CurveGraph : InteractionElement, IUIAxisActionReceiver
     {
         view = default;
         var panel = Panel.Target;
-        var rect = RectTransform?.LocalComputeRect;
+        var rect = RectTransform?.ArrangedRect;
         if (panel == null || !rect.HasValue || rect.Value.IsEmpty)
             return false;
         view = new CurveView(rect.Value, panel.TimeView.Value, panel.ValueView.Value);
@@ -209,7 +209,7 @@ public sealed class CurveGraph : InteractionElement, IUIAxisActionReceiver
 
         if (_gesture == Gesture.Pan)
         {
-            var start = new CurveView(RectTransform!.LocalComputeRect, _pressTimeView, _pressValueView);
+            var start = new CurveView(RectTransform!.ArrangedRect, _pressTimeView, _pressValueView);
             if (!start.IsValid)
                 return;
             float dt = (point.x - _pressPoint.x) / start.PixelsPerSecond;
@@ -301,7 +301,7 @@ public sealed class CurveGraph : InteractionElement, IUIAxisActionReceiver
     // WHEEL / STICK
 
     // wheel zooms time around the pointer, shift+wheel the value axis. stick up/down zooms time, left/right the value axis
-    public bool ProcessAxis(in UIInteractionContext context, in float2 axis)
+    public bool HandleScroll(in UIInteractionContext context, in float2 axis)
     {
         var panel = Panel.Target;
         if (panel == null || !TryView(out var view))

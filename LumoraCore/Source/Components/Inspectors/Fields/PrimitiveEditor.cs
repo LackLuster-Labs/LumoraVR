@@ -11,7 +11,7 @@ namespace Lumora.Core.Components;
 // partial numeric input like "-" or "1e" never writes, strings write per keystroke, others commit when typing ends
 // undo = one edit per typing session, captured on focus, recorded on focus loss
 [ComponentCategory("Utility/Inspectors")]
-public class PrimitiveMemberEditor : MemberEditor
+public class PrimitiveEditor : EditorRow
 {
     private readonly SyncRef<TextInput> _input;
     // driven on each machine from the field, a driven value is never sent so one machines refresh cant land on
@@ -26,7 +26,7 @@ public class PrimitiveMemberEditor : MemberEditor
     private IField? _quantityOf;
     private FieldQuantity? _quantity;
 
-    public PrimitiveMemberEditor()
+    public PrimitiveEditor()
     {
         _input = new SyncRef<TextInput>(this);
         _text = new FieldDrive<string>(this) { LocalValueOnly = true };
@@ -174,10 +174,9 @@ public class PrimitiveMemberEditor : MemberEditor
         RefreshDisplay(); // snap the text back to the canonical value either way
     }
 
-    // text matching the shown value writes nothing, a units display can round and writing that back would trim the
-    // value
-    // a field marked with a quantity reads units too, 5cm or 2 min. a plain number and math go the usual way in the
-    // unit the field stores
+    // text matching the shown value writes nothing, a units display can round and writing that back trims the value
+    // a field marked with a quantity reads units too, 5cm or 2 min, and a plain number or math goes the usual way in
+    // the unit the field stores
     private void SubmitNumber(TextInput input, string text, Type leafType)
     {
         object? current = GetMemberValue();

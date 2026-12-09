@@ -17,6 +17,12 @@ public class MemberStateTint : Component
     // optional value-widget color field, like a ref rows readout backing, on the same state
     public readonly SyncRef<IField<color>> StateTint;
     public readonly Sync<color> TintBaseColor;
+    // a row with a box per lane, a vector, keeps the first box in StateTint and the rest here so every lane follows
+    // the drive, not just the last one bound - xlinka
+    public readonly SyncRefList<IField<color>> MoreTints = new();
+    // the row's chip, magenta while driven and its kind colour otherwise, it went stale the same way - xlinka
+    public readonly SyncRef<IField<color>> ChipTint = new();
+    public readonly Sync<color> ChipBaseColor = new();
 
     private int _appliedState = -1; // 0 normal, 1 linked, 2 driven, 3 broken
 
@@ -30,7 +36,7 @@ public class MemberStateTint : Component
     }
 
     // the state comes off synced fields so every machine works out the same colour. the authority writes it like the
-    // row text, see MemberEditor.KeepDisplay. a guest writing it too gets every row of a host built panel refused
+    // row text, see EditorRow.KeepDisplay. a guest writing it too gets every row of a host built panel refused
     public override void OnUpdate(float delta)
     {
         if (World is not { IsAuthority: true } world)
@@ -60,10 +66,14 @@ public class MemberStateTint : Component
         using var keep = world.DataModelPermissions?.EnterUiUpkeep(this);
         if (hasLabel)
             label!.Color.Value = StateColor(state, BaseColor.Value);
-        // through ApplyStateTint never a raw write, Helio buttons DRIVE their backing tint from a ColorDriver
+        // through ApplyStateTint never a raw write, Helio buttons DRIVE their backing tint from a StateTint
         // a direct write only lasts till the first hover
         if (hasTint)
             InspectorUI.ApplyStateTint(tint, StateColor(state, TintBaseColor.Value));
+        foreach (var more in MoreTints)
+            InspectorUI.ApplyStateTint(more, StateColor(state, TintBaseColor.Value));
+        if (ChipTint.Target is { IsDestroyed: false } chip)
+            InspectorUI.ApplyStateTint(chip, state == 2 ? InspectorUI.DrivenColor : ChipBaseColor.Value);
     }
 
     private static color StateColor(int state, in color baseColor) => state switch

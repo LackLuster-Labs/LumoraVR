@@ -29,7 +29,7 @@ public sealed class ColliderWizard : Component, IInspectorActionHandler, IInspec
 
     public enum Kind { Any, Box, Sphere, Capsule, Cylinder, Cone, Mesh, ConvexHull, Triangle }
 
-    public enum TypePick { Any, NoCollision, Static, Trigger, Active, CharacterController }
+    public enum TypePick { Any, Passthrough, Static, Trigger, Active, CharacterController }
 
     public enum Flag { Any, On, Off }
 
@@ -140,7 +140,7 @@ public sealed class ColliderWizard : Component, IInspectorActionHandler, IInspec
     private static readonly LocaleText Stopped = "ColliderWizard.Stops.Yes".AsLocale("stopped");
     private static readonly LocaleText PassThrough = "ColliderWizard.Stops.No".AsLocale("pass");
     private static readonly LocaleText NoneText = "ColliderWizard.None".AsLocale("none");
-    private static readonly LocaleText JumpLabel = "ColliderWizard.Jump".AsLocale("Jump to");
+    private static readonly LocaleText JumpLabel = "ColliderWizard.Jump".AsLocale("Go to");
 
     private static LocaleText ScopeUnder(string path) => "ColliderWizard.Scope.Under".AsLocale("Looking under {0}.", path);
 
@@ -208,7 +208,7 @@ public sealed class ColliderWizard : Component, IInspectorActionHandler, IInspec
 
     private static LocaleText TypeName(ColliderType type) => type switch
     {
-        ColliderType.NoCollision => "ColliderWizard.Type.NoCollision".AsLocale("No collision"),
+        ColliderType.Passthrough => "ColliderWizard.Type.NoCollision".AsLocale("No collision"),
         ColliderType.Static => "ColliderWizard.Type.Static".AsLocale("Static"),
         ColliderType.Trigger => "ColliderWizard.Type.Trigger".AsLocale("Trigger"),
         ColliderType.Active => "ColliderWizard.Type.Active".AsLocale("Active"),
@@ -338,8 +338,8 @@ public sealed class ColliderWizard : Component, IInspectorActionHandler, IInspec
         column.PaddingRight.Value = 6f;
         column.PaddingTop.Value = 6f;
         column.PaddingBottom.Value = 6f;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
 
         var top = page.AddSlot("Top");
         top.AttachComponent<RectTransform>();
@@ -348,8 +348,8 @@ public sealed class ColliderWizard : Component, IInspectorActionHandler, IInspec
         topElement.PreferredHeight.Value = 300f;
         var topLayout = top.AttachComponent<VerticalLayout>();
         topLayout.Spacing.Value = TopSpacing;
-        topLayout.ForceExpandWidth.Value = true;
-        topLayout.ForceExpandHeight.Value = false;
+        topLayout.StretchWidth.Value = true;
+        topLayout.StretchHeight.Value = false;
         _top.Target = top;
 
         var host = page.AddSlot("List");
@@ -366,8 +366,8 @@ public sealed class ColliderWizard : Component, IInspectorActionHandler, IInspec
         contentLayout.Spacing.Value = 2f;
         contentLayout.PaddingLeft.Value = 4f;
         contentLayout.PaddingRight.Value = 4f;
-        contentLayout.ForceExpandWidth.Value = true;
-        contentLayout.ForceExpandHeight.Value = false;
+        contentLayout.StretchWidth.Value = true;
+        contentLayout.StretchHeight.Value = false;
         _list.Target = content.Slot;
     }
 
@@ -452,7 +452,7 @@ public sealed class ColliderWizard : Component, IInspectorActionHandler, IInspec
     // the member row is built under its English name, then its label is bound so each machine reads its own words
     private void MemberRow(Slot top, Networking.Sync.ISyncMember member, LocaleText label, string field)
     {
-        SyncMemberEditorBuilder.Build(member, LocaleManager.ResolveEnglish(in label), FieldOf(field), top, Slot);
+        EditorRowBuilder.Build(member, LocaleManager.ResolveEnglish(in label), FieldOf(field), top, Slot);
         var children = top.Children;
         var row = children.Count > 0 ? children[children.Count - 1] : null;
         LocaleTextRegistry.Bind(row?.FindChild("Text", recursive: false)?.GetComponent<Text>(), Labelled(label));
@@ -629,7 +629,7 @@ public sealed class ColliderWizard : Component, IInspectorActionHandler, IInspec
         label.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
         label.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         ui.PopStyle();
-        foreach (var type in new[] { ColliderType.NoCollision, ColliderType.Static, ColliderType.Trigger, ColliderType.Active })
+        foreach (var type in new[] { ColliderType.Passthrough, ColliderType.Static, ColliderType.Trigger, ColliderType.Active })
             InspectorUI.RelayButton(ui, this, "do:type-" + type, TypeName(type), 0f);
     }
 
@@ -663,7 +663,7 @@ public sealed class ColliderWizard : Component, IInspectorActionHandler, IInspec
         Cell(ui, on ? LocaleText.Plain(where) : Off(where), 0f, on ? InspectorUI.TextColor : InspectorUI.MutedColor);
         Cell(ui, KindName(KindOf(collider)), 120f, InspectorUI.MutedColor);
         Cell(ui, TypeName(collider.Type.Value), 170f, InspectorUI.MutedColor);
-        Cell(ui, collider.CharacterCollider.Value ? Stopped : PassThrough, 90f, InspectorUI.MutedColor);
+        Cell(ui, collider.CharacterSolid.Value ? Stopped : PassThrough, 90f, InspectorUI.MutedColor);
         JumpButton(ui, collider);
     }
 
@@ -845,8 +845,8 @@ public sealed class ColliderWizard : Component, IInspectorActionHandler, IInspec
         if (!Passes(EnabledFilter.Value, collider.Enabled.Value && slot.IsActive)
             || (KindFilter.Value != Kind.Any && KindOf(collider) != KindFilter.Value)
             || (TypeFilter.Value != TypePick.Any && collider.Type.Value != TypeOf(TypeFilter.Value))
-            || !Passes(StopsFilter.Value, collider.CharacterCollider.Value)
-            || !Passes(LasersFilter.Value, collider.IgnoreRaycasts.Value))
+            || !Passes(StopsFilter.Value, collider.CharacterSolid.Value)
+            || !Passes(LasersFilter.Value, collider.SkipRaycasts.Value))
             return;
         Add(new Hit { Item = collider }, slot, under, viewer);
     }
@@ -938,11 +938,11 @@ public sealed class ColliderWizard : Component, IInspectorActionHandler, IInspec
 
     private static ColliderType TypeOf(TypePick pick) => pick switch
     {
-        TypePick.NoCollision => ColliderType.NoCollision,
+        TypePick.Passthrough => ColliderType.Passthrough,
         TypePick.Static => ColliderType.Static,
         TypePick.Trigger => ColliderType.Trigger,
         TypePick.Active => ColliderType.Active,
-        _ => ColliderType.CharacterController,
+        _ => ColliderType.CharacterOnly,
     };
 
     // PRESSES
@@ -968,7 +968,7 @@ public sealed class ColliderWizard : Component, IInspectorActionHandler, IInspec
             return;
         }
         var actor = context.Actor ?? world.LocalUser;
-        var menu = OwnParts.Component<ContextMenuSystem>(actor?.Root?.Slot);
+        var menu = ContextMenuSystem.Of(actor?.Root?.Slot);
         if (menu == null || !ReferenceEquals(actor, world.LocalUser))
         {
             Result.Value = NeedsMenu.Resolve();
@@ -1071,7 +1071,7 @@ public sealed class ColliderWizard : Component, IInspectorActionHandler, IInspec
 
     // a character controller collider wants a controller on its slot to own it so its not a bulk choice
     private static bool TryType(string action, out ColliderType type)
-        => Enum.TryParse(action["do:type-".Length..], out type) && type != ColliderType.CharacterController;
+        => Enum.TryParse(action["do:type-".Length..], out type) && type != ColliderType.CharacterOnly;
 
     // how many the change would really change, judged here for the presser
     private int Plan(string action)
@@ -1143,10 +1143,10 @@ public sealed class ColliderWizard : Component, IInspectorActionHandler, IInspec
             return TryType(action, out var type) ? Set(collider.Type, type, apply, undo, step) : Outcome.Refused;
         return action switch
         {
-            "do:stops-on" => Set(collider.CharacterCollider, true, apply, undo, step),
-            "do:stops-off" => Set(collider.CharacterCollider, false, apply, undo, step),
-            "do:lasers-pass" => Set(collider.IgnoreRaycasts, true, apply, undo, step),
-            "do:lasers-hit" => Set(collider.IgnoreRaycasts, false, apply, undo, step),
+            "do:stops-on" => Set(collider.CharacterSolid, true, apply, undo, step),
+            "do:stops-off" => Set(collider.CharacterSolid, false, apply, undo, step),
+            "do:lasers-pass" => Set(collider.SkipRaycasts, true, apply, undo, step),
+            "do:lasers-hit" => Set(collider.SkipRaycasts, false, apply, undo, step),
             "do:enable" => Set(collider.Enabled, true, apply, undo, step),
             "do:disable" => Set(collider.Enabled, false, apply, undo, step),
             "do:remove" => Remove(collider, apply, undo),

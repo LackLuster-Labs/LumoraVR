@@ -15,7 +15,8 @@ using Lumora.Core.Security;
 
 namespace Lumora.Core.Components;
 
-// Authority builds rows; presses run against the pressing peer lights, use the collider wizard permission checks, and create one undo step per press.
+// the authority builds the rows, presses run against the pressing peers lights with the collider wizard permission
+// checks and make one undo step each
 [ComponentCategory("Utility/Inspectors")]
 public sealed class LightingWizard : Component, IInspectorActionHandler
 {
@@ -139,8 +140,8 @@ public sealed class LightingWizard : Component, IInspectorActionHandler
         vLayout.PaddingRight.Value = 6f;
         vLayout.PaddingTop.Value = 6f;
         vLayout.PaddingBottom.Value = 6f;
-        vLayout.ForceExpandWidth.Value = true;
-        vLayout.ForceExpandHeight.Value = false;
+        vLayout.StretchWidth.Value = true;
+        vLayout.StretchHeight.Value = false;
 
         var host = page.AddSlot("List");
         host.AttachComponent<RectTransform>();
@@ -156,8 +157,8 @@ public sealed class LightingWizard : Component, IInspectorActionHandler
 
         var contentLayout = content.Slot.AttachComponent<VerticalLayout>();
         contentLayout.Spacing.Value = 2f;
-        contentLayout.ForceExpandWidth.Value = true;
-        contentLayout.ForceExpandHeight.Value = false;
+        contentLayout.StretchWidth.Value = true;
+        contentLayout.StretchHeight.Value = false;
         _listContent.Target = content.Slot;
     }
 

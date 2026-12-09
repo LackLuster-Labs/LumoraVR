@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
@@ -41,6 +41,12 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
     private readonly SyncRef<TextInput> _inputG;
     private readonly SyncRef<TextInput> _inputB;
     private readonly SyncRef<TextInput> _inputA;
+    private readonly SyncRef<Slider> _sliderH;
+    private readonly SyncRef<Slider> _sliderS;
+    private readonly SyncRef<Slider> _sliderV;
+    private readonly SyncRef<TextInput> _inputH;
+    private readonly SyncRef<TextInput> _inputS;
+    private readonly SyncRef<TextInput> _inputV;
     private readonly SyncRef<Slot> _swatchHost;
     private readonly SyncRef<Text> _modeLabel;
     private readonly SyncRef<Text> _modeHint;
@@ -48,6 +54,16 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
     private readonly SyncRef<CheckerTextureProvider> _checker;
     private readonly SyncRef<Text> _pickLabel;
     private readonly SyncRef<Button> _pickButton;
+    private readonly SyncRef<Slider> _sliderGain;
+    private readonly SyncRef<TextInput> _inputGain;
+    private readonly ColorPickerGain _gain = new();
+    private IField? _gainField;
+    private string? _gainPath;
+    private readonly Sync<color> _gainColor;
+    private readonly Sync<float> _gainAmount;
+    private readonly Sync<color> _gainRaw;
+    private readonly SyncRef<IWorldElement> _gainSource;
+    private readonly Sync<string> _gainSourcePath;
 
     private const float FrameInset = 2f;
     private const float ChipSize = 40f;
@@ -59,6 +75,10 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
     private const float PreviewHeight = 64f;
     private const float CaptionHeight = 20f;
     private const float PickButtonWidth = 110f;
+    // a hue of 360 is red again and the refresh would throw the slider back to 0 under the hand -xlinka
+    private const float MostHue = 359.9f;
+    // three more channel rows, each a row plus the panel gap -xlinka
+    private const float HsvRowsHeight = 3f * (InspectorUI.RowHeight + 8f);
 
     private static readonly color FrameColor = new color(0.52f, 0.46f, 0.82f, 0.55f);
     private static readonly color TrackColor = new color(0.16f, 0.15f, 0.24f, 0.96f);
@@ -106,6 +126,12 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
         _inputG = new SyncRef<TextInput>(this);
         _inputB = new SyncRef<TextInput>(this);
         _inputA = new SyncRef<TextInput>(this);
+        _sliderH = new SyncRef<Slider>(this);
+        _sliderS = new SyncRef<Slider>(this);
+        _sliderV = new SyncRef<Slider>(this);
+        _inputH = new SyncRef<TextInput>(this);
+        _inputS = new SyncRef<TextInput>(this);
+        _inputV = new SyncRef<TextInput>(this);
         _swatchHost = new SyncRef<Slot>(this);
         _modeLabel = new SyncRef<Text>(this);
         _modeHint = new SyncRef<Text>(this);
@@ -113,16 +139,29 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
         _checker = new SyncRef<CheckerTextureProvider>(this);
         _pickLabel = new SyncRef<Text>(this);
         _pickButton = new SyncRef<Button>(this);
+        _sliderGain = new SyncRef<Slider>(this);
+        _inputGain = new SyncRef<TextInput>(this);
+        _gainColor = new Sync<color>(this, color.White);
+        _gainAmount = new Sync<float>(this, -1f);
+        _gainRaw = new Sync<color>(this, color.White);
+        _gainSource = new SyncRef<IWorldElement>(this);
+        _gainSourcePath = new Sync<string>(this, "");
+        _gainColor.MarkUiState();
+        _gainAmount.MarkUiState();
+        _gainRaw.MarkUiState();
+        _gainSource.MarkUiState();
+        _gainSourcePath.MarkUiState();
     }
 
     private IField? Field => TargetMember.Target as IField;
+    private bool HasGain => Accessor?.LeafType == typeof(colorHDR);
 
-    private StructMemberAccessor? Accessor
+    private StructFieldPath? Accessor
     {
         get
         {
             var field = Field;
-            return field == null ? null : StructMemberAccessor.Get(field.ValueType, MemberPath.Value ?? "");
+            return field == null ? null : StructFieldPath.Get(field.ValueType, MemberPath.Value ?? "");
         }
     }
 
@@ -172,10 +211,14 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
 
         var shell = Slot.GetOrAttachComponent<PanelShell>();
         shell.SetTitle(ColorPickerLocale.Title);
-        shell.Size.Value = new float2(440f, 1100f);
+        // every row plus the 52 header and 8 padding top and bottom. it was 60 short, 86 with intensity, so Cancel and
+        // Save hung off the bottom of the panel -xlinka
+        shell.Size.Value = new float2(440f, (HasGain ? 1256f : 1160f) + HsvRowsHeight);
         theme.ApplyTo(shell);
 
-        _original = ReadColor() ?? color.White;
+        _original = ReadPickerColor() ?? color.White;
+        if (HasGain && ReadColor() is { } original)
+            PublishGain(original);
 
         shell.RebuildContent(BuildLayout);
         RefreshFromField();
@@ -196,7 +239,8 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
     {
         if (_blurHooked)
             return;
-        foreach (var input in new[] { _hexInput.Target, _inputR.Target, _inputG.Target, _inputB.Target, _inputA.Target })
+        foreach (var input in new[] { _hexInput.Target, _inputR.Target, _inputG.Target, _inputB.Target, _inputA.Target, _inputGain.Target,
+                     _inputH.Target, _inputS.Target, _inputV.Target })
         {
             if (input == null)
                 continue;
@@ -255,7 +299,10 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
             if (_undoCaptured && Field is { IsDestroyed: false } field)
             {
                 using (UseOpener())
-                    FieldEdits.Put(field, _undoBefore);
+                {
+                    if (CanWrite(field))
+                        FieldEdits.Put(field, _undoBefore);
+                }
             }
             _cancelled = true;
             Slot.Destroy();
@@ -263,7 +310,7 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
         }
         if (argument == "swatchadd")
         {
-            var current = ReadColor();
+            var current = ReadPickerColor();
             if (current == null)
                 return;
             // pinning counts as using the colour, so it heads the recent trail too
@@ -322,8 +369,8 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
     private void ApplySwatch(color value)
     {
         RgbToHsv(value, ref _hue, ref _sat, out _val);
-        WriteColor(value);
-        SyncControls(value);
+        if (!WriteColor(value))
+            return;
         ColorSwatchStore.PushRecent(value);
         MarkSwatchesDirty();
     }
@@ -368,7 +415,13 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
         if (IsDestroyed)
             return;
 
-        ApplySwatch(ToPickerColor(sampled));
+        if (HasGain)
+        {
+            ColorPickerGain.Split(new color(sampled.r, sampled.g, sampled.b, sampled.a), true, out var basis, out var gain);
+            WriteColor(basis, gain);
+        }
+        else
+            ApplySwatch(ToPickerColor(sampled));
         SetSampling(false);
     }
 
@@ -408,12 +461,14 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
         vLayout.PaddingRight.Value = 10f;
         vLayout.PaddingTop.Value = 10f;
         vLayout.PaddingBottom.Value = 10f;
-        vLayout.ForceExpandWidth.Value = true;
-        vLayout.ForceExpandHeight.Value = false;
+        vLayout.StretchWidth.Value = true;
+        vLayout.StretchHeight.Value = false;
 
         BuildPreviewSection(page);
         BuildPickerSection(page);
         BuildChannelsSection(page);
+        if (HasGain)
+            BuildGainSection(page);
         BuildSwatchSection(page);
         BuildFooter(page);
     }
@@ -434,8 +489,8 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
         var frame = Framed(previewUi, "PreviewFrame", 0f);
         var halves = frame.AttachComponent<HorizontalLayout>();
         halves.Spacing.Value = FrameInset;
-        halves.ForceExpandWidth.Value = true;
-        halves.ForceExpandHeight.Value = true;
+        halves.StretchWidth.Value = true;
+        halves.StretchHeight.Value = true;
 
         var halvesUi = new UIBuilder(frame);
         InspectorUI.ApplyTheme(halvesUi, Slot);
@@ -496,6 +551,13 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
         _inputG.Target = inputG;
         _sliderB.Target = BuildChannelRow(page, "B", InspectorUI.AxisZColor, OnBlueChanged, OnBlueSubmitted, out var inputB);
         _inputB.Target = inputB;
+        // hue in degrees, saturation and value in percent. the sliders run the same numbers as the square and strip -xlinka
+        _sliderH.Target = BuildChannelRow(page, "H", InspectorUI.MutedColor, OnHueChanged, OnHueSubmitted, out var inputH, MostHue);
+        _inputH.Target = inputH;
+        _sliderS.Target = BuildChannelRow(page, "S", InspectorUI.MutedColor, OnSaturationChanged, OnSaturationSubmitted, out var inputS);
+        _inputS.Target = inputS;
+        _sliderV.Target = BuildChannelRow(page, "V", InspectorUI.MutedColor, OnValueChanged, OnValueSubmitted, out var inputV);
+        _inputV.Target = inputV;
         _sliderA.Target = BuildChannelRow(page, "A", InspectorUI.MutedColor, OnAlphaChanged, OnAlphaSubmitted, out var inputA);
         _inputA.Target = inputA;
 
@@ -508,6 +570,15 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
         hexInput.SubmitOnBlur.Value = true;
         _hexInput.Target = hexInput;
         hexUi.PopStyle();
+    }
+
+    private void BuildGainSection(Slot page)
+    {
+        InspectorUI.SectionHeader(page, ColorPickerLocale.SectionGain, Slot);
+        _sliderGain.Target = BuildChannelRow(page, "×", InspectorUI.MutedColor,
+            OnGainChanged, OnGainSubmitted, out var input, 16f);
+        _inputGain.Target = input;
+        input.Tip.Value = ColorPickerLocale.GainHint.Resolve() + "\n" + FieldMath.Tip;
     }
 
     private void BuildSwatchSection(Slot page)
@@ -548,8 +619,8 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
         contentLayout.PaddingRight.Value = 6f;
         contentLayout.PaddingTop.Value = 6f;
         contentLayout.PaddingBottom.Value = 6f;
-        contentLayout.ForceExpandWidth.Value = true;
-        contentLayout.ForceExpandHeight.Value = false;
+        contentLayout.StretchWidth.Value = true;
+        contentLayout.StretchHeight.Value = false;
         _swatchHost.Target = content.Slot;
     }
 
@@ -622,10 +693,10 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
             le.FlexibleHeight.Value = 0f;
             var layout = rowSlot.AttachComponent<HorizontalLayout>();
             layout.Spacing.Value = ChipGap;
-            layout.ForceExpandWidth.Value = false;
-            layout.ForceExpandHeight.Value = true;
+            layout.StretchWidth.Value = false;
+            layout.StretchHeight.Value = true;
             layout.MainAlignment.Value = MainAxisAlignment.Start;
-            rowSlot.AttachComponent<GraphicChunkRoot>();
+            rowSlot.AttachComponent<DrawBatchRoot>();
 
             var ui = new UIBuilder(rowSlot);
             InspectorUI.ApplyTheme(ui, Slot);
@@ -797,8 +868,8 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
         {
             // drop the interaction driver first or it keeps writing the dead dots tint. snapshot before destroying
             // cos GetComponents walks the live list
-            var stale = new List<ColorDriver>();
-            foreach (var driver in pad.Slot.GetComponents<ColorDriver>())
+            var stale = new List<StateTint>();
+            foreach (var driver in pad.Slot.GetComponents<StateTint>())
             {
                 if (ReferenceEquals(driver.Target.Target, dot.Tint))
                     stale.Add(driver);
@@ -833,14 +904,14 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
     }
 
     private Slider BuildChannelRow(Slot page, string label, color tint,
-        Action<Slider, float> changed, Action<TextInput, string> submitted, out TextInput input)
+        Action<Slider, float> changed, Action<TextInput, string> submitted, out TextInput input, float maximum = 1f)
     {
         Row(page, label, InspectorUI.RowHeight, out var ui);
         BuildLabelChip(ui, label, tint);
 
         ui.PushStyle();
         ui.FlexibleWidth(1f);
-        var slider = ui.Slider(0f, 0f, 1f, changed, TrackColor);
+        var slider = ui.Slider(0f, 0f, maximum, changed, TrackColor);
         // the slider builder stamps a fixed 96x24 element over the pushed style, ffs, leaving these rows as stubby
         // bars in dead space
         var sliderLE = slider.Slot.GetComponent<LayoutElement>();
@@ -876,12 +947,12 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
         var chip = ui.Next("Chip");
         var backing = chip.AttachComponent<Image>();
         backing.Tint.Value = new color(tint.r, tint.g, tint.b, 0.28f);
-        ui.NestInto(chip);
+        ui.DescendInto(chip);
         var text = ui.Text(label, InspectorUI.FontSize, tint);
         InspectorUI.FillParent(text.RectTransform!);
         text.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
         text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-        ui.NestOut();
+        ui.Ascend();
         ui.PopStyle();
     }
 
@@ -902,6 +973,7 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
     [SyncMethod]
     public void OnSquareChanged(Pad2D pad, float2 value)
     {
+        ReadPickerColor();
         _sat = value.x;
         _val = value.y;
         WriteHsv();
@@ -910,6 +982,7 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
     [SyncMethod]
     public void OnHueStripChanged(Pad2D pad, float2 value)
     {
+        ReadPickerColor();
         _hue = value.y * 360f;
         WriteHsv();
     }
@@ -927,6 +1000,44 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
     public void OnAlphaChanged(Slider slider, float value) => WriteChannel(3, value);
 
     [SyncMethod]
+    public void OnHueChanged(Slider slider, float value) => WriteHsvChannel(0, value);
+    [SyncMethod]
+    public void OnSaturationChanged(Slider slider, float value) => WriteHsvChannel(1, value);
+    [SyncMethod]
+    public void OnValueChanged(Slider slider, float value) => WriteHsvChannel(2, value);
+
+    [SyncMethod]
+    public void OnHueSubmitted(TextInput input, string text) => SubmitHsv(input, 0, text);
+    [SyncMethod]
+    public void OnSaturationSubmitted(TextInput input, string text) => SubmitHsv(input, 1, text);
+    [SyncMethod]
+    public void OnValueSubmitted(TextInput input, string text) => SubmitHsv(input, 2, text);
+
+    [SyncMethod]
+    public void OnGainChanged(Slider slider, float value)
+    {
+        if (HasGain && ReadPickerColor() is { } current)
+            WriteColor(current, value);
+    }
+
+    [SyncMethod]
+    public void OnGainSubmitted(TextInput input, string text)
+    {
+        if (IsDestroyed || !HasGain || ReadPickerColor() is not { } current)
+            return;
+        var result = FieldMath.Evaluate(text, _gain.Gain);
+        float gain = (float)result.Value;
+        if (!result.Ok || !_gain.TryCompose(current, gain, out _))
+        {
+            RefreshFromField();
+            if (result.Error != FieldMathError.Empty && input != null && !input.IsDestroyed)
+                FieldHint.Show(input, text ?? "", result.Ok ? ColorPickerLocale.GainInvalid.Resolve() : result.Hint, RefreshFromField);
+            return;
+        }
+        WriteColor(current, gain);
+    }
+
+    [SyncMethod]
     public void OnRedSubmitted(TextInput input, string text) => SubmitByte(input, 0, text);
     [SyncMethod]
     public void OnGreenSubmitted(TextInput input, string text) => SubmitByte(input, 1, text);
@@ -942,21 +1053,20 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
         if (IsDestroyed || !ColorSwatchStore.TryParseHex(text, out var parsed))
         {
             // snap the box back to the real value, don't leave junk in it
-            var current = ReadColor();
+            var current = ReadPickerColor();
             if (current != null)
                 SyncControls(current.Value);
             return;
         }
         RgbToHsv(parsed, ref _hue, ref _sat, out _val);
         WriteColor(parsed);
-        SyncControls(parsed);
     }
 
     private void SubmitByte(TextInput? input, int channel, string text)
     {
         if (IsDestroyed)
             return;
-        var current = ReadColor();
+        var current = ReadPickerColor();
         if (current == null)
             return;
         var c = current.Value;
@@ -966,7 +1076,7 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
         {
             SyncControls(c);
             if (result.Error != FieldMathError.Empty && input != null && !input.IsDestroyed)
-                FieldHint.Show(input, text ?? "", result.Hint, () => { if (ReadColor() is { } shown) SyncControls(shown); });
+                FieldHint.Show(input, text ?? "", result.Hint, RefreshFromField);
             return;
         }
         float raw = (float)System.Math.Clamp(result.Value, 0d, 255d);
@@ -975,7 +1085,7 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
 
     private void WriteChannel(int channel, float value)
     {
-        var current = ReadColor();
+        var current = ReadPickerColor();
         if (current == null)
             return;
         var c = current.Value;
@@ -989,22 +1099,50 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
         if (channel != 3)
             RgbToHsv(c, ref _hue, ref _sat, out _val); // keep HSV state tracking manual RGB edits
         WriteColor(c);
-        SyncControls(c);
+    }
+
+    // the boxes show hue in degrees and the other two in percent, typed numbers come in the same way -xlinka
+    private void SubmitHsv(TextInput? input, int channel, string text)
+    {
+        if (IsDestroyed || ReadPickerColor() == null)
+            return;
+        float shown = channel == 0 ? _hue : (channel == 1 ? _sat : _val) * 100f;
+        var result = FieldMath.Evaluate(text, MathF.Round(shown));
+        if (!result.Ok)
+        {
+            RefreshFromField();
+            if (result.Error != FieldMathError.Empty && input != null && !input.IsDestroyed)
+                FieldHint.Show(input, text ?? "", result.Hint, RefreshFromField);
+            return;
+        }
+        float typed = (float)result.Value;
+        WriteHsvChannel(channel, channel == 0 ? typed : typed / 100f);
+    }
+
+    private void WriteHsvChannel(int channel, float value)
+    {
+        if (!float.IsFinite(value) || ReadPickerColor() == null)
+            return;
+        switch (channel)
+        {
+            case 0: _hue = System.Math.Clamp(value, 0f, MostHue); break;
+            case 1: _sat = System.Math.Clamp(value, 0f, 1f); break;
+            default: _val = System.Math.Clamp(value, 0f, 1f); break;
+        }
+        WriteHsv();
     }
 
     private void WriteHsv()
     {
-        var current = ReadColor();
+        var current = ReadPickerColor();
         if (current == null)
             return;
         var rgb = HsvToRgb(_hue, _sat, _val);
         rgb.a = current.Value.a;
         WriteColor(rgb);
-        SyncControls(rgb);
     }
 
-    // FIELD I/O: value can be color or colorHDR. edits round-trip through plain color LDR, HDR overbright values keep
-    // editing through the rows text fields
+    // the picker edits a base colour, HDR intensity lives in the existing RGB channels - xlinka
 
     private color? ReadColor()
     {
@@ -1025,46 +1163,110 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
         catch { return null; }
     }
 
-    private void WriteColor(color c)
+    private color? ReadPickerColor()
+    {
+        var current = ReadColor();
+        if (current == null)
+            return null;
+        string path = MemberPath.Value ?? "";
+        bool targetChanged = !ReferenceEquals(Field, _gainField) || !string.Equals(path, _gainPath, StringComparison.Ordinal);
+        if (targetChanged)
+        {
+            _gain.Reset();
+            _gainField = Field;
+            _gainPath = path;
+        }
+        bool changed = _gain.Read(current.Value, HasGain);
+        if (HasGain && ReferenceEquals(Field, _gainSource.Target)
+            && string.Equals(path, _gainSourcePath.Value, StringComparison.Ordinal)
+            && _gainRaw.Value.Equals(current.Value)
+            && (_gain.Gain != _gainAmount.Value || !_gain.Color.Equals(_gainColor.Value))
+            && _gain.TryAdopt(current.Value, _gainColor.Value, _gainAmount.Value))
+            changed = true;
+        if (changed)
+            RgbToHsv(_gain.Color, ref _hue, ref _sat, out _val);
+        return _gain.Color;
+    }
+
+    private void PublishGain(color raw)
+    {
+        _gainColor.Value = _gain.Color;
+        _gainAmount.Value = _gain.Gain;
+        _gainRaw.Value = raw;
+        _gainSource.Target = Field;
+        _gainSourcePath.Value = MemberPath.Value ?? "";
+    }
+
+    private bool CanWrite(IField field)
+    {
+        if (field.IsDestroyed || ImmutableComponent.IsProtected(field)
+            || field is SyncElement { IsHeldAgainstEdits: true } or SyncElement { IsConfigLocked: true })
+            return false;
+        var actor = InspectorAccessView.Actor(World);
+        if (_openedBy == null && (InspectorAccessView.Refuses(field, actor)
+            || UserPartProtectionRule.PartOf(field) is { } part && UserPartProtectionRule.Refusal(part, actor) != null))
+            return false;
+        return field is not SyncElement element || element.IsWriteAllowedQuietly();
+    }
+
+    private bool WriteColor(color c, float? requestedGain = null)
     {
         var field = Field;
         var accessor = Accessor;
         if (field == null || field.IsDestroyed || accessor == null)
-            return;
+            return false;
 
-        // a driven fields value is derived and a write here gets overwritten on the drivers next pass, so the picker
-        // reads it and never authors it
-        // a HOOKED link is the passthrough escape, it intercepts the write instead of rejecting it. matches
-        // MemberEditor.IsReadOnly
-        if (field is Networking.Sync.SyncElement { IsHeldAgainstEdits: true })
-            return;
-
-        // same rule as MemberEditor.IsReadOnly, a config-locked member isnt authored from in-world
-        if (field is SyncElement { IsConfigLocked: true })
-            return;
-
-        if (!_undoCaptured)
+        ReadPickerColor();
+        float gain = requestedGain ?? _gain.Gain;
+        if (!_gain.TryCompose(c, gain, out var value))
         {
-            _undoCaptured = true;
-            _undoBefore = field.BoxedValue;
+            RefreshFromField();
+            return false;
         }
 
         // boxed in two statements on purpose. the fucking ternary picks colorHDR as the common type cos color
         // converts to it implicitly
         // so every write boxes a colorHDR and a plain color member throws InvalidCastException on the first drag -xlinka
-        object leaf = c;
+        object leaf = value;
         if (accessor.LeafType == typeof(colorHDR))
-            leaf = new colorHDR(c.r, c.g, c.b, c.a);
+            leaf = new colorHDR(value.r, value.g, value.b, value.a);
         else if (accessor.LeafType == typeof(float4))
-            leaf = new float4(c.r, c.g, c.b, c.a);
-        object? after = accessor.SetValue(field.BoxedValue, leaf);
+            leaf = new float4(value.r, value.g, value.b, value.a);
+
         using (UseOpener())
-            FieldEdits.Put(field, after);
+        {
+            // gate before FieldEdits: an editable drive can consume the write before the field setter sees it - xlinka
+            if (!CanWrite(field))
+            {
+                RefreshFromField();
+                return false;
+            }
+            object? before = field.BoxedValue;
+            object? after = accessor.SetValue(field.BoxedValue, leaf);
+            if (!Equals(before, after))
+            {
+                if (!_undoCaptured)
+                {
+                    _undoCaptured = true;
+                    _undoBefore = before;
+                }
+                FieldEdits.Put(field, after);
+            }
+        }
+        bool accepted = ReadColor() is { } actual && actual.Equals(value);
+        if (accepted)
+        {
+            _gain.Accept(value, c, gain);
+            if (HasGain)
+                PublishGain(value);
+        }
+        RefreshFromField();
+        return accepted;
     }
 
     private void RefreshFromField()
     {
-        var current = ReadColor();
+        var current = ReadPickerColor();
         if (current == null)
             return;
         RgbToHsv(current.Value, ref _hue, ref _sat, out _val);
@@ -1074,6 +1276,12 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
     // pushes the color into every control + the preview, programmatic so no action re-fire
     private void SyncControls(color c)
     {
+        SetSlider(_sliderGain.Target, System.Math.Clamp(_gain.Gain, 0f, 16f));
+        if (_inputGain.Target is { IsDestroyed: false, IsFocused: false } inputGain)
+        {
+            FieldHint.Clear(inputGain);
+            inputGain.Text.Value = _gain.Gain.ToString("R", CultureInfo.InvariantCulture);
+        }
         SetSlider(_sliderR.Target, c.r);
         SetSlider(_sliderG.Target, c.g);
         SetSlider(_sliderB.Target, c.b);
@@ -1083,6 +1291,13 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
         SetByteField(_inputG.Target, c.g);
         SetByteField(_inputB.Target, c.b);
         SetByteField(_inputA.Target, c.a);
+
+        SetSlider(_sliderH.Target, MathF.Min(_hue, MostHue));
+        SetSlider(_sliderS.Target, _sat);
+        SetSlider(_sliderV.Target, _val);
+        SetWholeField(_inputH.Target, _hue);
+        SetWholeField(_inputS.Target, _sat * 100f);
+        SetWholeField(_inputV.Target, _val * 100f);
 
         var square = _svSquare.Target;
         if (square != null && !square.IsDestroyed)
@@ -1137,6 +1352,14 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
         input.Text.Value = ColorSwatchStore.ToByte(value).ToString(CultureInfo.InvariantCulture);
     }
 
+    private static void SetWholeField(TextInput? input, float value)
+    {
+        if (input == null || input.IsDestroyed || input.IsFocused)
+            return;
+        FieldHint.Clear(input);
+        input.Text.Value = ((int)MathF.Round(value)).ToString(CultureInfo.InvariantCulture);
+    }
+
     private void RecordUndoNow()
     {
         if (!_undoCaptured || _undoRecorded || _cancelled)
@@ -1147,7 +1370,7 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
         if (Equals(_undoBefore, field.BoxedValue))
             return;
         InspectorUndo.RecordEdit(this, field, _undoBefore, field.BoxedValue);
-        var committed = ReadColor();
+        var committed = ReadPickerColor();
         if (committed != null)
             ColorSwatchStore.PushRecent(committed.Value);
     }

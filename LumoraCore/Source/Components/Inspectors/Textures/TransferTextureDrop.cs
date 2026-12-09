@@ -6,10 +6,10 @@ using Lumora.Core.Components.Interaction;
 
 namespace Lumora.Core.Components;
 
-// Drops run on the dropper machine; the selected avatar sides are wizard view state.
+// drops run on the droppers machine, the selected avatar sides are wizard view state
 [HideInInspector]
 [ComponentCategory("Hidden")]
-public sealed class TransferTextureDrop : Component, IProxyReceiver
+public sealed class TransferTextureDrop : Component, IGripReceiver
 {
     public readonly SyncRef<TransferTextureWizard> Wizard = new();
     public readonly Sync<bool> IsTo = new();
@@ -22,9 +22,9 @@ public sealed class TransferTextureDrop : Component, IProxyReceiver
         {
             if (held[i] is not Component { Slot: { IsDestroyed: false } carried })
                 continue;
-            if (carried.GetComponent<ValueProxy>() != null)
+            if (carried.GetComponent<ValueGrip>() != null)
                 continue;
-            var card = carried.GetComponent<ReferenceProxy>();
+            var card = carried.GetComponent<ReferenceGrip>();
             var slot = card != null ? SlotOf(card.Target.Target) : carried;
             if (slot == null)
                 continue;

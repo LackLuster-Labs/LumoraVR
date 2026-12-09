@@ -12,7 +12,7 @@ using Lumora.Core.Networking.Sync;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Utility/Inspectors")]
-public class ValueProxy : Component
+public class ValueGrip : Component
 {
     public readonly SyncVariant Value;
 
@@ -28,7 +28,7 @@ public class ValueProxy : Component
     // a drive or field slot takes the field itself so the name still drives like it always did -xlinka
     internal IField? From { get; private set; }
 
-    public ValueProxy()
+    public ValueGrip()
     {
         Value = new SyncVariant();
     }
@@ -83,7 +83,7 @@ public class ValueProxy : Component
         return true;
     }
 
-    // spent once a field takes the value, release from the hand first then destroy, see ReferenceProxy.Consume
+    // spent once a field takes the value, release from the hand first then destroy, see ReferenceGrip.Consume
     public void Consume(IGrabbable? grabbed, Grabber? grabber)
     {
         if (grabbed != null)
@@ -102,7 +102,7 @@ public class ValueProxy : Component
 
         string name = field is ISyncMember member ? InspectorUI.MemberDisplayName(member) : "";
         var grabbable = Spawn(world, field.ValueType, value, position, name);
-        if (keepsField && grabbable is Component { Slot: { } slot } && slot.GetComponent<ValueProxy>() is { } card)
+        if (keepsField && grabbable is Component { Slot: { } slot } && slot.GetComponent<ValueGrip>() is { } card)
             card.From = field;
         return grabbable;
     }
@@ -112,7 +112,7 @@ public class ValueProxy : Component
         if (world == null || !ValueCardConversion.CanCarry(type))
             return null;
         using var allocation = world.EnterLocalUserAllocation();
-        var slot = world.RootSlot.AddSlot("ValueProxy");
+        var slot = world.RootSlot.AddSlot("ValueGrip");
         slot.Persistent.Value = false;
         slot.Tag.Value = "Developer";
         slot.GlobalPosition = position;
@@ -129,7 +129,7 @@ public class ValueProxy : Component
         userScale = userScale > 0.0001f ? userScale : 1f;
         slot.LocalScale.Value = float3.One * InspectorUI.PanelScale * userScale;
 
-        var card = slot.AttachComponent<ValueProxy>();
+        var card = slot.AttachComponent<ValueGrip>();
         card.Value.ElementType = typeof(Sync<>).MakeGenericType(type);
         if (card.Value.AsGenericField() is { } held)
             held.BoxedValue = value!;

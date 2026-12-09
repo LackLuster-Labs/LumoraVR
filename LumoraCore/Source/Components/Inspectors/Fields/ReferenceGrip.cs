@@ -15,7 +15,7 @@ using Lumora.Core.Physics;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Utility/Inspectors")]
-public class ReferenceProxy : Component, IHeldActivatable
+public class ReferenceGrip : Component, IHeldActivatable
 {
     public readonly SyncRef<IWorldElement> Target;
 
@@ -27,6 +27,10 @@ public class ReferenceProxy : Component, IHeldActivatable
 
     public readonly Sync<string> Method;
 
+    // a card for a texture or a lightmap is something to keep and look at, it stays where it is let go and never times
+    // out. a drop on a field still takes it like any card - xlinka
+    public readonly Sync<bool> Rests;
+
     private const float UnheldLifetime = 10f;
 
     private RayTarget? _rayTarget;
@@ -35,12 +39,13 @@ public class ReferenceProxy : Component, IHeldActivatable
 
     public bool IsCarried => Temporary.Value && _grabbable?.IsGrabbed == true;
 
-    public ReferenceProxy()
+    public ReferenceGrip()
     {
         Target = new SyncRef<IWorldElement>(this);
         SpawnInstanceOnActivate = new Sync<bool>(this, true);
         Temporary = new Sync<bool>(this, true);
         Method = new Sync<string>(this, "");
+        Rests = new Sync<bool>(this, false);
     }
 
     public override void OnStart()
@@ -75,7 +80,7 @@ public class ReferenceProxy : Component, IHeldActivatable
         // let reference receivers and held activation finish the release first
         World.RunInUpdates(1, () =>
         {
-            if (!IsDestroyed && !Slot.IsDestroyed && _grabbable?.IsGrabbed != true && Temporary.Value)
+            if (!IsDestroyed && !Slot.IsDestroyed && _grabbable?.IsGrabbed != true && Temporary.Value && !Rests.Value)
                 Slot.Destroy();
         });
     }
@@ -85,11 +90,11 @@ public class ReferenceProxy : Component, IHeldActivatable
         base.OnUpdate(delta);
         if (!Temporary.Value || _grabbable?.IsGrabbed == true) { _idleTime = 0; return; }
         _idleTime += delta;
-        if (World.IsAuthority && (_idleTime >= UnheldLifetime || Target.Target == null || Target.Target.IsDestroyed))
+        bool emptied = Target.Target == null || Target.Target.IsDestroyed;
+        if (World.IsAuthority && (emptied || (!Rests.Value && _idleTime >= UnheldLifetime)))
             Slot.Destroy();
     }
 
-    // primary press while carried activates the card, releasing it from the hand first
     public bool OnHeldActivate(Grabber grabber)
     {
         if (!ShouldActivate())
@@ -110,10 +115,13 @@ public class ReferenceProxy : Component, IHeldActivatable
             Activate();
     }
 
+    // a card for part of someone else's body opens nothing, what it spawns would put a copy of their things in the
+    // world. one for your own opens, judged for whoever activates it since a card can change hands - xlinka
     private bool ShouldActivate()
     {
         var target = Target.Target;
-        return SpawnInstanceOnActivate.Value && target != null && !target.IsDestroyed && World != null;
+        return SpawnInstanceOnActivate.Value && target != null && !target.IsDestroyed && World != null
+            && !IsSomeoneElses(target, World.LocalUser);
     }
 
     private void Activate()
@@ -160,7 +168,6 @@ public class ReferenceProxy : Component, IHeldActivatable
         return false;
     }
 
-    // grabbable sphere wearing the material, drop it on objects or into a slot
     private void SpawnMaterialOrb(IAssetProvider<MaterialAsset> material, float3 pos, floatQ facing)
     {
         var slot = MakeInstanceSlot("Material Orb", pos, facing);
@@ -181,7 +188,6 @@ public class ReferenceProxy : Component, IHeldActivatable
         slot.AttachComponent<Grabbable>();
     }
 
-    // grabbable double-sided unlit quad with the texture
     private void SpawnTextureQuad(IAssetProvider<TextureAsset> texture, float3 pos, floatQ facing)
     {
         var slot = MakeInstanceSlot("Texture", pos, facing);
@@ -191,12 +197,12 @@ public class ReferenceProxy : Component, IHeldActivatable
         mesh.Size.Value = float2.One;
         // two-sided from the material not DualSided, that builds a second quad flipped 180 at the same depth and it
         // z-fights the first like hell
-        mesh.DualSided.Value = false;
+        mesh.DoubleSided.Value = false;
 
         var material = slot.AttachComponent<UnlitMaterial>();
         material.BlendMode.Value = BlendMode.Transparent;
         material.Culling.Value = Culling.None;
-        material.Texture.Target = texture;
+        material.BaseTexture.Target = texture;
 
         var renderer = slot.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = mesh;
@@ -218,7 +224,7 @@ public class ReferenceProxy : Component, IHeldActivatable
         var slot = MakeInstanceSlot("Mesh", pos, facing);
 
         var material = slot.AttachComponent<UnlitMaterial>();
-        material.TintColor.Value = new colorHDR(0.72f, 0.76f, 0.82f, 1f);
+        material.BaseColor.Value = new colorHDR(0.72f, 0.76f, 0.82f, 1f);
 
         var renderer = slot.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = meshComponent;
@@ -256,10 +262,10 @@ public class ReferenceProxy : Component, IHeldActivatable
     private static (Slot? slot, Component? component) ResolveOwner(IWorldElement? element)
         => ElementInspector.OwnerOf(element);
 
-    private static bool IsProtectedElement(IWorldElement? element)
+    private static bool IsSomeoneElses(IWorldElement? element, User? viewer)
     {
         var (slot, _) = ResolveOwner(element);
-        return slot != null && slot.ActiveUserRoot != null;
+        return slot?.ActiveUserRoot is { } root && !ReferenceEquals(root.ActiveUser, viewer);
     }
 
     // let go first, a destroyed slot still on the grabbers list reaches every drop receiver in the release pass, fun -xlinka
@@ -271,6 +277,16 @@ public class ReferenceProxy : Component, IHeldActivatable
             Slot.Destroy();
     }
 
+    // a card pulled from an inspector row stands for the slot it names, so a save keeps that slot where it stands and
+    // never the card. anything else saves itself, null for a card naming part of someone else's body - xlinka
+    public static Slot? SavedFor(Slot held)
+    {
+        if (held.GetComponent<ReferenceGrip>() is not { IsDestroyed: false, Temporary.Value: true } card || !string.IsNullOrEmpty(card.Method.Value)
+            || card.Target.Target is not Slot { IsDestroyed: false } target || !ReferenceEquals(target.World, held.World))
+            return held;
+        return IsSomeoneElses(target, held.World?.LocalUser) ? null : target;
+    }
+
     public static IGrabbable? Spawn(World world, IWorldElement? target, float3 position, string? method = null)
     {
         if (world == null || target == null || target.IsDestroyed)
@@ -278,7 +294,7 @@ public class ReferenceProxy : Component, IHeldActivatable
         if (Security.ItemSeals.RefusesHere(ObjectBoundary.SlotOf(target), Security.SealRule.Inspect, inside: true))
             return null;
 
-        var slot = world.RootSlot.AddSlot("ReferenceProxy");
+        var slot = world.RootSlot.AddSlot("ReferenceGrip");
         slot.Persistent.Value = false;
         slot.Tag.Value = "Developer";
         slot.GlobalPosition = position;
@@ -295,13 +311,15 @@ public class ReferenceProxy : Component, IHeldActivatable
         userScale = userScale > 0.0001f ? userScale : 1f;
         slot.LocalScale.Value = float3.One * InspectorUI.PanelScale * userScale;
 
-        var proxy = slot.AttachComponent<ReferenceProxy>();
+        var proxy = slot.AttachComponent<ReferenceGrip>();
         proxy.Target.Target = target;
         bool calls = !string.IsNullOrEmpty(method);
         if (calls)
             proxy.Method.Value = method!;
         // a method card is for the node tool, activating it would spawn a preview of the mesh it calls on
-        proxy.SpawnInstanceOnActivate.Value = !calls && !IsProtectedElement(target);
+        proxy.SpawnInstanceOnActivate.Value = !calls;
+        var picture = calls ? null : PictureOf(target, slot);
+        proxy.Rests.Value = picture != null;
 
         var grabbable = slot.AttachComponent<Grabbable>();
         grabbable.Scalable.Value = false;
@@ -316,8 +334,20 @@ public class ReferenceProxy : Component, IHeldActivatable
         ray.HoverRadius.Value = 0.04f * userScale;
         ray.AllowActivation.Value = true;
 
-        CardFace.Build(slot, InspectorUI.AccentColor, calls ? DescribeCall(target, method!) : Describe(target));
+        CardFace.Build(slot, InspectorUI.AccentColor, calls ? DescribeCall(target, method!) : Describe(target), picture: picture);
         return grabbable;
+    }
+
+    // a texture shows itself, a lightmap through a picture made on the card from its file
+    private static IAssetProvider<TextureAsset>? PictureOf(IWorldElement target, Slot card)
+    {
+        if (target is IAssetProvider<TextureAsset> texture)
+            return texture;
+        if (target is not IAssetProvider<LightmapAsset> lightmap)
+            return null;
+        var picture = card.AttachComponent<LightmapTextureProvider>();
+        picture.Lightmap.Target = lightmap;
+        return picture;
     }
 
     public static Localization.LocaleText DescribeCall(IWorldElement element, string method)
@@ -331,8 +361,8 @@ public class ReferenceProxy : Component, IHeldActivatable
         {
             Slot slot => InspectorPartsLocale.CardSlot(slot.SlotName.Value),
             Component component => InspectorPartsLocale.On(component.GetType().Name, component.Slot?.SlotName.Value ?? ""),
-            ISyncMember member => Localization.LocaleText.Plain($"{InspectorUI.MemberDisplayName(member)} ({SyncMemberEditorBuilder.NiceTypeName(element.GetType())})"),
-            _ => Localization.LocaleText.Plain(SyncMemberEditorBuilder.NiceTypeName(element.GetType())),
+            ISyncMember member => Localization.LocaleText.Plain($"{InspectorUI.MemberDisplayName(member)} ({EditorRowBuilder.NiceTypeName(element.GetType())})"),
+            _ => Localization.LocaleText.Plain(EditorRowBuilder.NiceTypeName(element.GetType())),
         };
     }
 }

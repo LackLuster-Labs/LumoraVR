@@ -8,7 +8,7 @@ using Lumora.Core.Networking.Sync;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Utility/Inspectors")]
-public class InspectorContextActions : ContextMenuItemSource
+public class InspectorContextActions : ContextMenuOffer
 {
     public override void PopulateContextMenu(ContextMenuPage page, ContextMenuContext context)
     {
@@ -26,6 +26,7 @@ public class InspectorContextActions : ContextMenuItemSource
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Tool,
+            Colour = ActionColour.Inspector,
             Label = InspectorLocale.Title.Resolve(),
             FillColor = new[] { 0.16f, 0.20f, 0.30f, 0.92f },
             OnPressed = _ => OpenInspector(),
@@ -35,19 +36,12 @@ public class InspectorContextActions : ContextMenuItemSource
     private void OpenInspector()
     {
         var world = World;
-        if (world == null)
-            return;
-
-        // prefer the equipped dev tool's selected slot
-        Slot? target = null;
         var userRoot = Slot?.ActiveUserRoot;
-        if (userRoot != null)
-        {
-            var devTool = OwnParts.Component<Interaction.DevToolItem>(userRoot.Slot);
-            target = devTool?.SelectedSlot.Target;
-        }
-        target ??= world.RootSlot;
-
-        SceneInspectorPanel.Spawn(world, target);
+        if (world != null)
+            Open(world, userRoot != null ? OwnParts.Component<Interaction.DevToolItem>(userRoot.Slot) : null);
     }
+
+    // the dev tool's selected slot, else the world. the menu item and the inspect key both open it here - xlinka
+    internal static void Open(World world, Interaction.DevToolItem? devTool)
+        => SceneInspectorPanel.Spawn(world, devTool?.SelectedSlot.Target ?? world.RootSlot);
 }

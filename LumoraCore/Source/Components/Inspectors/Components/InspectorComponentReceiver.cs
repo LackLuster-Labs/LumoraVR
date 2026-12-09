@@ -8,7 +8,7 @@ namespace Lumora.Core.Components;
 
 [HideInInspector]
 [ComponentCategory("Hidden")]
-public sealed class InspectorComponentReceiver : Component, IProxyReceiver
+public sealed class InspectorComponentReceiver : Component, IGripReceiver
 {
     public readonly SyncRef<SceneInspectorPanel> Panel = new();
 
@@ -18,7 +18,7 @@ public sealed class InspectorComponentReceiver : Component, IProxyReceiver
             return false;
         for (int i = 0; i < held.Count; i++)
         {
-            if (held[i] is not Component { Slot: { IsDestroyed: false } cardSlot } || cardSlot.GetComponent<ReferenceProxy>() is not { } card
+            if (held[i] is not Component { Slot: { IsDestroyed: false } cardSlot } || cardSlot.GetComponent<ReferenceGrip>() is not { } card
                 || card.Target.Target is not Component component || !ComponentTransfer.CanTransfer(component, slot))
                 continue;
             if (!ComponentTransfer.Offer(this, component, slot))

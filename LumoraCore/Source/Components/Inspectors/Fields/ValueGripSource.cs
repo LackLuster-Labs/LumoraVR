@@ -8,11 +8,11 @@ using Lumora.Core.Math;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Utility/Inspectors")]
-public class ValueProxySource : Component, IProxySource
+public class ValueGripSource : Component, IGripSource
 {
     public readonly SyncRef<IWorldElement> Target;
 
-    public ValueProxySource()
+    public ValueGripSource()
     {
         Target = new SyncRef<IWorldElement>(this);
     }
@@ -21,6 +21,6 @@ public class ValueProxySource : Component, IProxySource
     {
         if (World == null || Target.Target is not IField field || field.IsDestroyed)
             return null;
-        return ValueProxy.Spawn(World, field, spawnPoint, keepsField: true);
+        return ValueGrip.Spawn(World, field, spawnPoint, keepsField: true);
     }
 }

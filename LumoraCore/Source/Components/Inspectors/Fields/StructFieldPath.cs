@@ -9,19 +9,19 @@ namespace Lumora.Core.Components;
 
 // dotted paths change one leaf but read and write the whole box empty path means the whole value
 // nullable value paths use the contents boxing gives the value or null theres no bloody wrapper struct to walk - xlinka
-public sealed class StructMemberAccessor
+public sealed class StructFieldPath
 {
-    private static readonly ConcurrentDictionary<(Type, string), StructMemberAccessor> _cache = new();
+    private static readonly ConcurrentDictionary<(Type, string), StructFieldPath> _cache = new();
 
     // null at a step into a nullable, _made is the type that step makes when there's nothing to go into yet
     private readonly FieldInfo?[] _chain;
     private readonly Type?[] _made;
     public Type LeafType { get; }
 
-    public static StructMemberAccessor Get(Type rootType, string path)
-        => _cache.GetOrAdd((rootType, path ?? ""), key => new StructMemberAccessor(key.Item1, key.Item2));
+    public static StructFieldPath Get(Type rootType, string path)
+        => _cache.GetOrAdd((rootType, path ?? ""), key => new StructFieldPath(key.Item1, key.Item2));
 
-    private StructMemberAccessor(Type rootType, string path)
+    private StructFieldPath(Type rootType, string path)
     {
         if (string.IsNullOrEmpty(path))
         {

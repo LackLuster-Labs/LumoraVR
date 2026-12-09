@@ -51,13 +51,13 @@ public class InspectorMethodArgument : Component
     }
 
     public static bool TryParse(string? text, Type type, out object? value)
-        => PrimitiveMemberEditor.TryParse(text ?? "", type, out value);
+        => PrimitiveEditor.TryParse(text ?? "", type, out value);
 
     // builds into the builder's current container, seeded with the parameter's declared default
     public void Setup(ParameterInfo parameter, UIBuilder ui)
     {
         var type = parameter.ParameterType;
-        Value.Value = PrimitiveMemberEditor.FormatValue(DefaultOf(parameter));
+        Value.Value = PrimitiveEditor.FormatValue(DefaultOf(parameter));
 
         if (type.IsEnum || type == typeof(bool))
         {

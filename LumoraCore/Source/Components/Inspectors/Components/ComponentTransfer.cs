@@ -12,11 +12,12 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components;
 
-// Moves retarget external and internal references, including member references; copies retarget only self-references.
+// a move retargets external and internal references, member references included, a copy only retargets
+// self references
 public static class ComponentTransfer
 {
-    public static readonly LocaleText CopyLabel = "Inspector.Component.Copy".AsLocale("Copy Component");
-    public static readonly LocaleText MoveLabel = "Inspector.Component.Move".AsLocale("Move Component");
+    public static readonly LocaleText CopyLabel = "Inspector.Component.Copy".AsLocale("Copy it here");
+    public static readonly LocaleText MoveLabel = "Inspector.Component.Move".AsLocale("Move it here");
     public static readonly LocaleText CancelLabel = "Inspector.Component.TransferCancel".AsLocale("Cancel");
     public static readonly LocaleText Refused = "Inspector.Component.TransferRefused".AsLocale("not allowed to put that component here");
 
@@ -37,12 +38,12 @@ public static class ComponentTransfer
     public static bool Offer(Component near, Component component, Slot to)
     {
         var world = near.World;
-        var menu = OwnParts.Component<UI.ContextMenuSystem>(world?.LocalUser?.Root?.Slot);
+        var menu = UI.ContextMenuSystem.Of(world?.LocalUser?.Root?.Slot);
         if (menu == null || !CanTransfer(component, to))
             return false;
         if (menu.IsShown)
             menu.Close();
-        var page = new UI.ContextMenuPage(SyncMemberEditorBuilder.NiceTypeName(component.GetType()));
+        var page = new UI.ContextMenuPage(EditorRowBuilder.NiceTypeName(component.GetType()));
         page.AddItem(new UI.ContextMenuItem
         {
             Label = CopyLabel.Resolve(),

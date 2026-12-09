@@ -35,7 +35,7 @@ public static class ValueCardConversion
         && DataTreeCoder.IsSupported(type);
 
     public static string TypeName(Type type)
-        => type == typeof(Uri) ? "URL" : SyncMemberEditorBuilder.NiceTypeName(type);
+        => type == typeof(Uri) ? "URL" : EditorRowBuilder.NiceTypeName(type);
 
     // value as the inspector shows it, numbers rounded like the fields, rotations as yaw/pitch/roll degrees, colors
     // as channel fields

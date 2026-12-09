@@ -13,7 +13,7 @@ namespace Lumora.Core.Components;
 
 // fields are degrees, floatQ.Euler takes radians, so the conversion lives here
 [ComponentCategory("Utility/Inspectors")]
-public class QuaternionMemberEditor : MemberEditor
+public class RotationEditor : EditorRow
 {
     private readonly SyncRef<TextInput> _yaw;
     private readonly SyncRef<TextInput> _pitch;
@@ -24,7 +24,7 @@ public class QuaternionMemberEditor : MemberEditor
     private readonly FieldDrive<string> _rollText;
     private bool _focusHooked;
 
-    public QuaternionMemberEditor()
+    public RotationEditor()
     {
         _yaw = new SyncRef<TextInput>(this);
         _pitch = new SyncRef<TextInput>(this);
@@ -46,13 +46,15 @@ public class QuaternionMemberEditor : MemberEditor
         _pitch.Target = InspectorUI.CreateTextInput(ui, "Pitch", TextHorizontalAlignment.Center);
         _roll.Target = InspectorUI.CreateTextInput(ui, "Roll", TextHorizontalAlignment.Center);
         ui.PopStyle();
-        ui.NestOut();
+        ui.Ascend();
 
         foreach (var input in new[] { _yaw.Target, _pitch.Target, _roll.Target })
         {
             input.SetSubmitAction(OnSubmitted);
             input.SubmitOnBlur.Value = true;
             input.Tip.Value = FieldMath.Tip;
+            // driven reads pink on all three angles like a vector's boxes - xlinka
+            BindStateTint(input.Slot?.GetComponent<Image>()?.Tint, InspectorUI.RowColor);
         }
         _yawText.DriveTarget(_yaw.Target.Text);
         _pitchText.DriveTarget(_pitch.Target.Text);
@@ -115,7 +117,7 @@ public class QuaternionMemberEditor : MemberEditor
             return base.CopyValue(input, spawnPoint);
         var euler = rotation.ToEuler();
         float angle = (axis == 0 ? euler.y : axis == 1 ? euler.x : euler.z) * (180f / MathF.PI);
-        return ValueProxy.Spawn(World, typeof(float), angle, spawnPoint);
+        return ValueGrip.Spawn(World, typeof(float), angle, spawnPoint);
     }
 
     protected override bool TryFit(IField field, object? value, Type type, TextInput? input,

@@ -5,7 +5,7 @@ using Lumora.Core.Localization;
 
 namespace Lumora.Core.Components;
 
-// Each move creates a replacement component; undo retains the current instance and retargets references on the return move.
+// each move makes a replacement component, undo keeps the current instance and retargets references on the way back
 public sealed class ComponentMoveUndo : IUndoBatch, IUndoTargetQuery, IUndoRetarget
 {
     private Component? _live;
@@ -17,7 +17,7 @@ public sealed class ComponentMoveUndo : IUndoBatch, IUndoTargetQuery, IUndoRetar
         _live = moved;
         _from = from;
         _to = to;
-        LocalizedDescription = UndoText.WithArgs(SyncMemberEditorBuilder.NiceTypeName(moved.GetType()));
+        LocalizedDescription = UndoText.WithArgs(EditorRowBuilder.NiceTypeName(moved.GetType()));
     }
 
     private static readonly LocaleText UndoText = "Undo.MoveComponent".AsLocale("Move {0}");

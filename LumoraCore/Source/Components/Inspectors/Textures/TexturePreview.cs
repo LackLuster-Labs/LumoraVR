@@ -48,6 +48,9 @@ public sealed class TexturePreview : Component, IInspectorActionHandler
         ui.PreferredWidth(RowHeight - 4f);
         ui.FlexibleWidth(0f);
         var well = ui.Next("Well");
+        var pull = well.AttachComponent<PictureSource>();
+        pull.Target.Target = (Component)provider;
+        pull.Area.Target = well;
         var frame = well.AttachComponent<BorderedImage>();
         frame.Tint.Value = new color(0.03f, 0.03f, 0.06f, 1f);
         frame.BorderTint.Value = new color(0.45f, 0.38f, 0.80f, 0.6f);
@@ -71,8 +74,8 @@ public sealed class TexturePreview : Component, IInspectorActionHandler
         var layout = column.AttachComponent<VerticalLayout>();
         layout.Spacing.Value = 2f;
         layout.PaddingLeft.Value = 6f;
-        layout.ForceExpandWidth.Value = true;
-        layout.ForceExpandHeight.Value = false;
+        layout.StretchWidth.Value = true;
+        layout.StretchHeight.Value = false;
         var infoUi = new UIBuilder(column);
         InspectorUI.ApplyTheme(infoUi, themeContext);
         preview.Info.Target = Line(infoUi, 0f, InspectorUI.FontSize, InspectorUI.TextColor, wrap: false);
@@ -83,8 +86,8 @@ public sealed class TexturePreview : Component, IInspectorActionHandler
         infoUi.PreferredHeight(28f);
         var actions = infoUi.Next("Actions");
         var actionsLayout = actions.AttachComponent<HorizontalLayout>();
-        actionsLayout.ForceExpandHeight.Value = true;
-        actionsLayout.ForceExpandWidth.Value = false;
+        actionsLayout.StretchHeight.Value = true;
+        actionsLayout.StretchWidth.Value = false;
         infoUi.PopStyle();
         var actionsUi = new UIBuilder(actions);
         InspectorUI.ApplyTheme(actionsUi, themeContext);
@@ -255,7 +258,7 @@ public sealed class TexturePreview : Component, IInspectorActionHandler
             text.Color.Value = wanted;
     }
 
-    // what draws with it, by member name, and how many things do. thumbs on inspector panels dont count
+    // what draws with it, by member name, and how many things do. thumbs on inspector panels and cards dont count
     internal static string? Use(IAssetProvider<TextureAsset> provider, out int count)
     {
         var first = Use(provider, out count, out string? on);
@@ -318,7 +321,7 @@ public sealed class TexturePreview : Component, IInspectorActionHandler
     {
         for (var s = slot; s != null; s = s.Parent)
         {
-            if (s.GetComponent<PanelShell>() != null)
+            if (s.GetComponent<PanelShell>() != null || s.GetComponent<ReferenceGrip>() != null)
                 return true;
         }
         return false;
@@ -356,7 +359,7 @@ public sealed class TexturePreview : Component, IInspectorActionHandler
     // otherwise reads ImageProvider ImageProvider ImageProvider
     internal static string HeaderName(Component component)
     {
-        string type = SyncMemberEditorBuilder.NiceTypeName(component.GetType());
+        string type = EditorRowBuilder.NiceTypeName(component.GetType());
         string? label = InspectorComponentNote.Find(component)?.Note.Value;
         if (string.IsNullOrWhiteSpace(label) && component is IAssetProvider<TextureAsset> picture)
             label = (picture is IUrlAssetProvider { SourceUrl: { IsAbsoluteUri: true } url } ? Readable(url) : null) ?? Use(picture, out _);

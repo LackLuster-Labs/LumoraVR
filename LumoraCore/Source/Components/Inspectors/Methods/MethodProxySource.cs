@@ -8,9 +8,9 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-// Method cards create Call Method nodes. They are not reference rows and cannot anchor reference lines.
+// method cards make Call Method nodes, they arent reference rows and cant anchor reference lines
 [ComponentCategory("Utility/Inspectors")]
-public class MethodProxySource : Component, IProxySource
+public class MethodProxySource : Component, IGripSource
 {
     public readonly SyncRef<Component> Target;
     public readonly Sync<string> Method;
@@ -24,17 +24,22 @@ public class MethodProxySource : Component, IProxySource
 
     public IGrabbable? TryCreateProxy(Grabber grabber, in float3 spawnPoint)
     {
-        if (!ReferenceProxySource.ContainsPoint(GrabArea.Target, spawnPoint))
+        if (!ReferenceGripSource.ContainsPoint(GrabArea.Target, spawnPoint))
             return null;
         return Pull(spawnPoint);
     }
 
     public IGrabbable? Pull(in float3 point)
+        => Pull(point, InspectorAccessView.Actor(World));
+
+    private IGrabbable? Pull(in float3 point, User? actor)
     {
         var target = Target.Target;
         if (target == null || target.IsDestroyed || World == null || string.IsNullOrEmpty(Method.Value))
             return null;
-        return ReferenceProxy.Spawn(World, target, point, Method.Value);
+        if (InspectorAccessView.Refuses(target, actor))
+            return null;
+        return ReferenceGrip.Spawn(World, target, point, Method.Value);
     }
 
     // button path, the card lands just off the pressed point toward the pressers head like a field chips does
@@ -43,11 +48,12 @@ public class MethodProxySource : Component, IProxySource
     {
         if (World == null)
             return;
-        var head = World.LocalUser?.Root?.HeadSlot;
+        var actor = InspectorAccessView.Actor(World, context.Actor);
+        var head = actor?.Root?.HeadSlot;
         float3 point = context.WorldPoint;
         float3 offset = head != null && (head.GlobalPosition - point).LengthSquared > 1e-6f
             ? (head.GlobalPosition - point).Normalized * 0.25f
             : float3.Up * 0.1f;
-        Pull(point + offset);
+        Pull(point + offset, actor);
     }
 }
