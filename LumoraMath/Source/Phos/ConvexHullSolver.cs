@@ -27,20 +27,23 @@ public static class ConvexHullSolver
 
     private const int MaxIterations = 500000;
 
+    // planes in doubles. a thin face's float normal can tilt by more than epsilon, a point lying on a flat side then
+    // reads as outside one face and inside its neighbour, the cap over it comes out flipped and every point the next
+    // rounds hand to that cap is thrown away - xlinka
     private sealed class Face
     {
         public int A;
         public int B;
         public int C;
-        public float3 Normal;
-        public float Offset;
+        public double NormalX, NormalY, NormalZ;
+        public double Offset;
         public bool Dead;
         public int Mark;
         public List<int>? Outside;
         public int Farthest = -1;
         public float FarthestDistance;
 
-        public float DistanceTo(float3 p) => float3.Dot(Normal, p) - Offset;
+        public float DistanceTo(float3 p) => (float)(NormalX * p.x + NormalY * p.y + NormalZ * p.z - Offset);
     }
 
     // Reuse per-thread hull scratch to avoid per-frame allocations; release oversized one-off buffers beyond KeepScratchPoints. - xlinka
@@ -82,8 +85,8 @@ public static class ConvexHullSolver
             if (Spare.Count > 0)
             {
                 face = Spare.Pop();
-                face.Normal = float3.Zero;
-                face.Offset = 0f;
+                face.NormalX = face.NormalY = face.NormalZ = 0;
+                face.Offset = 0;
                 face.Dead = false;
                 face.Mark = 0;
                 face.Outside?.Clear();
@@ -332,13 +335,16 @@ public static class ConvexHullSolver
             edgeOwner.Remove(key);
     }
 
+    // a neighbour the apex lies on goes too. left standing, the new face along their shared edge sits in its plane and
+    // folds over when the apex is past that edge, the hull stops being convex and later rounds lose points that are
+    // still outside it - xlinka
     private static void PushVisibleNeighbour(Dictionary<long, Face> edgeOwner, Stack<Face> walk, int u, int v, float3 apex, float epsilon, int mark)
     {
         if (!edgeOwner.TryGetValue(Key(u, v), out Face? neighbour))
             return;
         if (neighbour.Dead || neighbour.Mark == mark)
             return;
-        if (neighbour.DistanceTo(apex) <= epsilon)
+        if (neighbour.DistanceTo(apex) <= -epsilon)
             return;
 
         neighbour.Mark = mark;
@@ -392,9 +398,21 @@ public static class ConvexHullSolver
 
     private static void ComputeFacePlane(List<float3> points, Face face)
     {
-        float3 n = float3.Cross(points[face.B] - points[face.A], points[face.C] - points[face.A]).Normalized;
-        face.Normal = n;
-        face.Offset = float3.Dot(n, points[face.A]);
+        float3 a = points[face.A], b = points[face.B], c = points[face.C];
+        double ux = (double)b.x - a.x, uy = (double)b.y - a.y, uz = (double)b.z - a.z;
+        double vx = (double)c.x - a.x, vy = (double)c.y - a.y, vz = (double)c.z - a.z;
+        double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        double length = System.Math.Sqrt(nx * nx + ny * ny + nz * nz);
+        if (length > 0)
+        {
+            nx /= length;
+            ny /= length;
+            nz /= length;
+        }
+        face.NormalX = nx;
+        face.NormalY = ny;
+        face.NormalZ = nz;
+        face.Offset = nx * a.x + ny * a.y + nz * a.z;
     }
 
     private static void AssignToFace(List<float3> points, List<Face> faces, int point, float epsilon, int startIndex = 0)

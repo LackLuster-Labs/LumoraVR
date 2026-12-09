@@ -27,13 +27,12 @@ public sealed class ConvexSplitDialog : Component
     private static readonly float2 CanvasSize = new(460f, 575f);
     private const float PhysicalHeight = 0.55f;
 
-    // the cutter takes at most 100000 voxels, 32 hulls and a concavity of 0.001, past that only a finer plane search
-    // is left to give
-    private static readonly (int Resolution, float Concavity, int PlaneStep)[] DetailLevels =
+    // voxels across the mesh and the share of its volume a hull may hold that isnt its part
+    private static readonly (int Resolution, float Concavity)[] DetailLevels =
     {
-        (20000, 0.01f, 4), (50000, 0.0025f, 4), (100000, 0.001f, 4), (100000, 0.001f, 1),
+        (30000, 0.03f), (100000, 0.012f), (300000, 0.005f), (1000000, 0.002f),
     };
-    private static readonly int[] HullCounts = { 4, 8, 16, 24, 32 };
+    private static readonly int[] HullCounts = { 4, 8, 16, 32, 64 };
     private static readonly int[] PointCounts = { 16, 24, 32, 48, 64 };
     private static readonly int[] PartSizes = { 0, 1, 2, 5 };
 
@@ -64,6 +63,7 @@ public sealed class ConvexSplitDialog : Component
     private RoundedPanel? _barPanel;
 
     private CancellationTokenSource? _cancel;
+    private ConvexSplitProgress? _progress;
     private Task<ConvexSplitResult>? _running;
     private ConvexSplitResult? _result;
     private bool _applyWhenDone;
@@ -90,7 +90,6 @@ public sealed class ConvexSplitDialog : Component
     private static readonly LocaleText ReadyText = LocaleText.Keyed("ConvexSplit.Ready", "Preview to see the parts, or Apply straight away.");
     private static readonly LocaleText StoppedText = LocaleText.Keyed("ConvexSplit.Stopped", "Stopped.");
     private static readonly LocaleText NoMeshText = LocaleText.Keyed("ConvexSplit.NoMesh", "The mesh has not loaded yet.");
-    private static readonly LocaleText UnavailableText = LocaleText.Keyed("ConvexSplit.Unavailable", "Splitting is not available on this build.");
     private static readonly LocaleText NothingText = LocaleText.Keyed("ConvexSplit.Nothing", "No parts came out. Try more detail.");
     private static readonly LocaleText RefusedText = LocaleText.Keyed("ConvexSplit.Refused", "You cannot change this object here.");
     private static readonly LocaleText FailedText = LocaleText.Keyed("ConvexSplit.Failed", "The split failed: {0}");
@@ -168,8 +167,7 @@ public sealed class ConvexSplitDialog : Component
     {
         Resolution = DetailLevels[System.Math.Clamp(Detail.Value, 0, DetailLevels.Length - 1)].Resolution,
         MaxConcavity = DetailLevels[System.Math.Clamp(Detail.Value, 0, DetailLevels.Length - 1)].Concavity,
-        PlaneStep = DetailLevels[System.Math.Clamp(Detail.Value, 0, DetailLevels.Length - 1)].PlaneStep,
-        MaxHulls = System.Math.Clamp(MaxHulls.Value, 1, 32),
+        MaxHulls = System.Math.Clamp(MaxHulls.Value, 1, 64),
         MaxPointsPerHull = System.Math.Clamp(MaxPoints.Value, 8, 255),
         SmallestPart = System.Math.Clamp(SmallestPartPercent.Value, 0, 50) / 100f,
     };
@@ -364,7 +362,6 @@ public sealed class ConvexSplitDialog : Component
         }
     }
 
-    // thin progress track, sweeps while running, fills when done, above one status line
     private void BuildStatus(Slot page)
     {
         var block = Block(page, "Status", 46f);
@@ -387,8 +384,7 @@ public sealed class ConvexSplitDialog : Component
         _barPanel.Color.Value = DashTheme.Accent;
         _barPanel.CornerRadius.Value = 3f;
 
-        _status = Line(block, ConvexSplit.Available ? ReadyText : UnavailableText,
-            DashTheme.FontSmall, DashTheme.TextDim, 32f);
+        _status = Line(block, ReadyText, DashTheme.FontSmall, DashTheme.TextDim, 32f);
         _status.WordWrap.Value = true;
     }
 
@@ -480,11 +476,6 @@ public sealed class ConvexSplitDialog : Component
             _applyWhenDone |= thenApply;
             return;
         }
-        if (!ConvexSplit.Available)
-        {
-            SetStatus(UnavailableText, DashTheme.Warning);
-            return;
-        }
         if (!ConvexSplit.TryCapture(Target.Target, out var positions, out var indices))
         {
             SetStatus(NoMeshText, DashTheme.Warning);
@@ -495,8 +486,9 @@ public sealed class ConvexSplitDialog : Component
         _result = null;
         _applyWhenDone = thenApply;
         _cancel = new CancellationTokenSource();
+        _progress = new ConvexSplitProgress();
         _startedAt = _lastTick = World.TotalTime;
-        _running = ConvexSplit.RunAsync(positions, indices, Settings, _cancel.Token);
+        _running = ConvexSplit.RunAsync(positions, indices, Settings, _progress, _cancel.Token);
         if (_stopLabel != null && !_stopLabel.IsDestroyed)
             LocaleTextRegistry.Bind(_stopLabel, StopText);
         SetStatus(Working("0.0"));
@@ -518,8 +510,7 @@ public sealed class ConvexSplitDialog : Component
             {
                 _lastTick = now;
                 double elapsed = now - _startedAt;
-                float head = (float)(elapsed * 0.7 % 1.3) - 0.3f;
-                SetBar(System.Math.Clamp(head, 0f, 1f), System.Math.Clamp(head + 0.3f, 0f, 1f), DashTheme.Accent);
+                SetBar(0f, _progress?.Fraction ?? 0f, DashTheme.Accent);
                 SetStatus(Working(elapsed.ToString("0.0")));
             }
             return;

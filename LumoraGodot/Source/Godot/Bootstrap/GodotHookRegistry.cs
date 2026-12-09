@@ -39,7 +39,6 @@ public static class GodotHookRegistry
         Lumora.Godot.Hooks.MeshLodCache.RegisterSealing();
         Lumora.Godot.Hooks.GpuTextureVariants.Install();
         Lumora.Godot.Hooks.ComputePhysics.Install();
-        Lumora.Godot.Hooks.GodotConvexDecomposer.Install();
 
         LumoraLogger.Log($"GodotHookRegistry: registered {componentHooks} component hooks, {assetHooks} asset hooks via reflection "
             + $"(texture formats: {formats}, cache tag: {Lumora.Core.Assets.TextureGpuCache.CompressionTag})");

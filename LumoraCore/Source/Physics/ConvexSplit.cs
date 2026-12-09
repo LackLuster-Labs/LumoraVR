@@ -17,20 +17,22 @@ public readonly struct ConvexSplitSettings
 {
     // voxels across the whole mesh, more finds thinner parts and costs time
     public int Resolution { get; init; }
-    // 0..1, how far a part may dish in before it gets cut again
+    // 0..1, share of the meshs volume a part's hull may hold that isnt the part before it gets cut again
     public float MaxConcavity { get; init; }
-    // 1 tries every cutting plane, higher skips some for speed
-    public int PlaneStep { get; init; }
     public int MaxHulls { get; init; }
     public int MaxPointsPerHull { get; init; }
     // fraction of the mesh diagonal, a part smaller across than this is dropped
     public float SmallestPart { get; init; }
 }
 
-// cutting runs platform side off the world thread on plain arrays, must not touch the data model
-public interface IConvexDecomposer
+// how far a running split has got, written by the split and read by whoever shows it
+public sealed class ConvexSplitProgress
 {
-    List<float3[]> Decompose(float3[] positions, int[] indices, ConvexSplitSettings settings);
+    private float _fraction;
+
+    public float Fraction => Volatile.Read(ref _fraction);
+
+    internal void Report(float fraction) => Volatile.Write(ref _fraction, System.Math.Clamp(fraction, 0f, 1f));
 }
 
 public sealed class ConvexSplitResult
@@ -55,10 +57,6 @@ public sealed class ConvexSplitResult
 
 public static class ConvexSplit
 {
-    public static IConvexDecomposer? Backend { get; set; }
-
-    public static bool Available => Backend != null;
-
     // mesh a collider or renderer stands on as plain arrays, false if theres none yet
     public static bool TryCapture(Component? source, out float3[] positions, out int[] indices)
     {
@@ -98,19 +96,14 @@ public static class ConvexSplit
     }
 
     public static Task<ConvexSplitResult> RunAsync(float3[] positions, int[] indices, ConvexSplitSettings settings,
-        CancellationToken cancel)
-    {
-        var backend = Backend;
-        if (backend == null)
-            return Task.FromException<ConvexSplitResult>(new InvalidOperationException("No convex split on this build."));
-        return Task.Run(() => Run(backend, positions, indices, settings, cancel), cancel);
-    }
+        ConvexSplitProgress? progress, CancellationToken cancel)
+        => Task.Run(() => Run(positions, indices, settings, progress, cancel), cancel);
 
-    public static ConvexSplitResult Run(IConvexDecomposer backend, float3[] positions, int[] indices,
-        ConvexSplitSettings settings, CancellationToken cancel)
+    public static ConvexSplitResult Run(float3[] positions, int[] indices, ConvexSplitSettings settings,
+        ConvexSplitProgress? progress, CancellationToken cancel)
     {
         var watch = Stopwatch.StartNew();
-        var raw = backend.Decompose(positions, indices, settings);
+        var raw = ConvexDecomposer.Decompose(positions, indices, settings, progress, cancel);
         cancel.ThrowIfCancellationRequested();
 
         var result = new ConvexSplitResult { MeshVolume = MeshVolume(positions, indices) };
@@ -143,20 +136,116 @@ public static class ConvexSplit
         return result;
     }
 
-    // hull of points thinned to at most maxPoints, false for a part with no volume
+    // hull of the points kept to at most maxPoints, false for a part with no volume. the corner sticking out furthest
+    // from the hull kept so far goes in next, so a capped hull stays as close to the whole one as its points allow
+    // thinning on a grid would shrink a round part by a whole cell all over - xlinka
     public static bool SolveCapped(IReadOnlyList<float3> points, int maxPoints, List<float3> hull, List<int> hullIndices)
     {
-        float cell = 0f;
-        float diagonal = Diagonal(points);
-        for (int attempt = 0; attempt < 12; attempt++)
+        if (ConvexHullSolver.Solve(points, 0f, hull, hullIndices) != ConvexHullSolver.Result.Volume)
+            return false;
+        if (hull.Count <= maxPoints)
+            return true;
+
+        var corners = hull.ToArray();
+        var taken = new bool[corners.Length];
+        var kept = new List<float3>(maxPoints);
+        Take(Furthest(corners, corners[0]));
+        Take(Furthest(corners, kept[0]));
+        Take(FurthestFromLine(corners, kept[0], kept[1]));
+        var normal = float3.Cross(kept[1] - kept[0], kept[2] - kept[0]);
+        int apex = 0;
+        float reach = -1f;
+        for (int i = 0; i < corners.Length; i++)
         {
-            if (ConvexHullSolver.Solve(points, cell, hull, hullIndices) != ConvexHullSolver.Result.Volume)
-                return false;
-            if (hull.Count <= maxPoints)
-                return true;
-            cell = cell <= 0f ? diagonal * 0.01f : cell * 1.5f;
+            float d = MathF.Abs(float3.Dot(corners[i] - kept[0], normal));
+            if (!taken[i] && d > reach)
+            {
+                reach = d;
+                apex = i;
+            }
         }
-        return hull.Count <= maxPoints;
+        Take(apex);
+
+        var faceNormals = new List<float3>();
+        var offsets = new List<float>();
+        while (kept.Count < maxPoints)
+        {
+            if (ConvexHullSolver.Solve(kept, 0f, hull, hullIndices) != ConvexHullSolver.Result.Volume)
+                break;
+            faceNormals.Clear();
+            offsets.Clear();
+            for (int t = 0; t + 2 < hullIndices.Count; t += 3)
+            {
+                var a = hull[hullIndices[t]];
+                var n = float3.Cross(hull[hullIndices[t + 1]] - a, hull[hullIndices[t + 2]] - a);
+                float length = n.Length;
+                if (length < 1e-12f)
+                    continue;
+                n /= length;
+                faceNormals.Add(n);
+                offsets.Add(float3.Dot(n, a));
+            }
+            int next = -1;
+            float outside = 0f;
+            for (int i = 0; i < corners.Length; i++)
+            {
+                if (taken[i])
+                    continue;
+                float most = float.MinValue;
+                for (int f = 0; f < faceNormals.Count; f++)
+                    most = MathF.Max(most, float3.Dot(faceNormals[f], corners[i]) - offsets[f]);
+                if (most > outside)
+                {
+                    outside = most;
+                    next = i;
+                }
+            }
+            if (next < 0)
+                break;
+            Take(next);
+        }
+        return ConvexHullSolver.Solve(kept, 0f, hull, hullIndices) == ConvexHullSolver.Result.Volume;
+
+        void Take(int index)
+        {
+            if (taken[index])
+                return;
+            taken[index] = true;
+            kept.Add(corners[index]);
+        }
+    }
+
+    private static int Furthest(float3[] points, float3 from)
+    {
+        int best = 0;
+        float distance = -1f;
+        for (int i = 0; i < points.Length; i++)
+        {
+            float d = (points[i] - from).LengthSquared;
+            if (d > distance)
+            {
+                distance = d;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    private static int FurthestFromLine(float3[] points, float3 a, float3 b)
+    {
+        var direction = b - a;
+        int best = 0;
+        float distance = -1f;
+        for (int i = 0; i < points.Length; i++)
+        {
+            float d = float3.Cross(points[i] - a, direction).LengthSquared;
+            if (d > distance)
+            {
+                distance = d;
+                best = i;
+            }
+        }
+        return best;
     }
 
     public static float Volume(IReadOnlyList<float3> hull, IReadOnlyList<int> triangles)
