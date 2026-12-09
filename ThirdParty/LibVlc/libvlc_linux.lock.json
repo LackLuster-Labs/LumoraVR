@@ -2,6 +2,36 @@
  "suite": "bullseye",
  "packages": [
   {
+   "name": "base-files",
+   "version": "11.1+deb11u11",
+   "filename": "pool/main/b/base-files/base-files_11.1+deb11u11_amd64.deb",
+   "sha256": "a7cc59f25ad7f3b87c000f33baf12678592be2c62776d03cf8f0f935f846acdc",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "fonts-dejavu-core",
+   "version": "2.37-2",
+   "filename": "pool/main/f/fonts-dejavu/fonts-dejavu-core_2.37-2_all.deb",
+   "sha256": "1f67421437b6eb18669d2868e3e02cb88668683d635198142f48aacc5b397118",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "gcc-10-base",
+   "version": "10.2.1-6",
+   "filename": "pool/main/g/gcc-10/gcc-10-base_10.2.1-6_amd64.deb",
+   "sha256": "be65535e94f95fbf04b104e8ab36790476f063374430f7dfc6c516cbe2d2cd1e",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
    "name": "liba52-0.7.4",
    "version": "0.7.4-20",
    "filename": "pool/main/a/a52dec/liba52-0.7.4_0.7.4-20_amd64.deb",
@@ -26,6 +56,16 @@
    "version": "1.0.3-2",
    "filename": "pool/main/a/aribb24/libaribb24-0_1.0.3-2_amd64.deb",
    "sha256": "95ffacd82674152e2255ed45118458fbd86712751de271f3e215ef449b58f4fc",
+   "bases": [
+    "https://deb.debian.org/debian",
+    "https://archive.debian.org/debian"
+   ]
+  },
+  {
+   "name": "libass9",
+   "version": "1:0.15.0-2",
+   "filename": "pool/main/liba/libass/libass9_0.15.0-2_amd64.deb",
+   "sha256": "96d52690cfb7c6ff20bea4dc5b931c2da432fc264a9e87388ce3ce2f83f2fca8",
    "bases": [
     "https://deb.debian.org/debian",
     "https://archive.debian.org/debian"
@@ -931,5 +971,55 @@
     "https://archive.debian.org/debian-security"
    ]
   }
- ]
+ ],
+ "live555": {
+  "suite": "buster",
+  "packages": [
+   {
+    "name": "vlc-plugin-base",
+    "version": "3.0.20-0+deb10u1",
+    "filename": "pool/updates/main/v/vlc/vlc-plugin-base_3.0.20-0+deb10u1_amd64.deb",
+    "sha256": "303fb05dc05cad0741c0f2bddd75c8fceabde7d04d86e510739beb0152e2c71d",
+    "bases": [
+     "https://archive.debian.org/debian-security"
+    ]
+   },
+   {
+    "name": "liblivemedia64",
+    "version": "2018.11.26-1.1",
+    "filename": "pool/main/libl/liblivemedia/liblivemedia64_2018.11.26-1.1_amd64.deb",
+    "sha256": "16c2226ae75d5faa963090b6ffce7d7e9383bb824eab3a9d8b3a168c931e612a",
+    "bases": [
+     "https://archive.debian.org/debian"
+    ]
+   },
+   {
+    "name": "libgroupsock8",
+    "version": "2018.11.26-1.1",
+    "filename": "pool/main/libl/liblivemedia/libgroupsock8_2018.11.26-1.1_amd64.deb",
+    "sha256": "db6bac402e3678c8ce734fd800bb2a984dca89e5fcdebd234ae6648039b5e4cf",
+    "bases": [
+     "https://archive.debian.org/debian"
+    ]
+   },
+   {
+    "name": "libbasicusageenvironment1",
+    "version": "2018.11.26-1.1",
+    "filename": "pool/main/libl/liblivemedia/libbasicusageenvironment1_2018.11.26-1.1_amd64.deb",
+    "sha256": "442e702c7471ea29adf5a69ddc4ae8ddb5daec0e6f3377b3c585dbe0320b38e7",
+    "bases": [
+     "https://archive.debian.org/debian"
+    ]
+   },
+   {
+    "name": "libusageenvironment3",
+    "version": "2018.11.26-1.1",
+    "filename": "pool/main/libl/liblivemedia/libusageenvironment3_2018.11.26-1.1_amd64.deb",
+    "sha256": "54abe225197a1de34be4a6b6cd83a8f158d9265b1871f6e0ee505268ccea548d",
+    "bases": [
+     "https://archive.debian.org/debian"
+    ]
+   }
+  ]
+ }
 }
