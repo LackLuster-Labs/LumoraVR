@@ -50,7 +50,7 @@ public sealed class ConvexSplitDialog : Component
     {
         public required Sync<int> Field;
         public required int Value;
-        public required ColorDriver Driver;
+        public required StateTint Driver;
         public required Text Label;
     }
 
@@ -147,7 +147,7 @@ public sealed class ConvexSplitDialog : Component
         }
     }
 
-    public override void OnUserLeft(User user) => ImportDialog.TakeDownForLeaver(this, Owner, user);
+    public override void OnUserLeft(User user) => ImportPanel.TakeDownForLeaver(this, Owner, user);
 
     public override void OnDestroy()
     {
@@ -186,7 +186,7 @@ public sealed class ConvexSplitDialog : Component
         var panel = Slot.GetOrAttachComponent<PanelShell>();
         panel.SetTitle(TitleText);
         panel.Size.Value = CanvasSize;
-        var fontUrl = ImportDialog.ResolveFontUrl(World);
+        var fontUrl = ImportPanel.ResolveFontUrl(World);
         if (fontUrl != null)
         {
             var fontSlot = Slot.AddSlot("DialogFont");
@@ -196,7 +196,7 @@ public sealed class ConvexSplitDialog : Component
             panel.Font.Target = _font;
         }
         panel.RebuildContent(BuildContent);
-        ImportDialog.ClaimCanvas(panel.ContentSlot, Owner);
+        ImportPanel.ClaimCanvas(panel.ContentSlot, Owner);
     }
 
     private UIBuilder Builder(Slot root)
@@ -216,8 +216,8 @@ public sealed class ConvexSplitDialog : Component
         layout.PaddingRight.Value = 16f;
         layout.PaddingTop.Value = 14f;
         layout.PaddingBottom.Value = 16f;
-        layout.ForceExpandWidth.Value = true;
-        layout.ForceExpandHeight.Value = false;
+        layout.StretchWidth.Value = true;
+        layout.StretchHeight.Value = false;
 
         BuildSourceCard(page);
         BuildChips(page, DetailText, Detail, new[] { 0, 1, 2, 3 }, v => DetailNames[v]);
@@ -274,8 +274,8 @@ public sealed class ConvexSplitDialog : Component
         stack.PaddingTop.Value = 9f;
         stack.PaddingBottom.Value = 9f;
         stack.Spacing.Value = 2f;
-        stack.ForceExpandWidth.Value = true;
-        stack.ForceExpandHeight.Value = false;
+        stack.StretchWidth.Value = true;
+        stack.StretchHeight.Value = false;
 
         var target = Target.Target;
         string name = target?.Slot?.SlotName.Value ?? "";
@@ -301,15 +301,15 @@ public sealed class ConvexSplitDialog : Component
         var row = Block(page, title.Resolve(), 62f);
         var stack = row.AttachComponent<VerticalLayout>();
         stack.Spacing.Value = 6f;
-        stack.ForceExpandWidth.Value = true;
-        stack.ForceExpandHeight.Value = false;
+        stack.StretchWidth.Value = true;
+        stack.StretchHeight.Value = false;
         Line(row, title.Resolve().ToUpperInvariant(), DashTheme.FontLabel, DashTheme.TextDim, 18f);
 
         var strip = Block(row, "Chips", 38f);
         var across = strip.AttachComponent<HorizontalLayout>();
         across.Spacing.Value = 6f;
-        across.ForceExpandWidth.Value = true;
-        across.ForceExpandHeight.Value = true;
+        across.StretchWidth.Value = true;
+        across.StretchHeight.Value = true;
 
         foreach (int value in values)
         {
@@ -333,8 +333,8 @@ public sealed class ConvexSplitDialog : Component
             Fill(text.RectTransform!);
 
             var button = slot.AttachComponent<Button>();
-            var driver = button.AddColorDriver(back.Color, DashTheme.Field, InteractionColorMode.Direct);
-            driver.PressedColor.Value = DashTheme.SurfacePressed;
+            var driver = button.AddStateTint(back.Color, DashTheme.Field, TintBlend.Replace);
+            driver.PushedColor.Value = DashTheme.SurfacePressed;
             driver.DisabledColor.Value = DashTheme.Field;
             button.Clicked += (_, _) => Pick(field, pick);
             _chips.Add(new Chip { Field = field, Value = value, Driver = driver, Label = text });
@@ -358,8 +358,8 @@ public sealed class ConvexSplitDialog : Component
         foreach (var chip in _chips)
         {
             bool on = chip.Field.Value == chip.Value;
-            chip.Driver.NormalColor.Value = on ? DashTheme.Accent : DashTheme.Field;
-            chip.Driver.HighlightColor.Value = on ? DashTheme.AccentHover : DashTheme.SurfaceHover;
+            chip.Driver.RestColor.Value = on ? DashTheme.Accent : DashTheme.Field;
+            chip.Driver.HoverColor.Value = on ? DashTheme.AccentHover : DashTheme.SurfaceHover;
             chip.Label.Color.Value = on ? DashTheme.OnAccent : DashTheme.TextDim;
         }
     }
@@ -370,8 +370,8 @@ public sealed class ConvexSplitDialog : Component
         var block = Block(page, "Status", 46f);
         var stack = block.AttachComponent<VerticalLayout>();
         stack.Spacing.Value = 8f;
-        stack.ForceExpandWidth.Value = true;
-        stack.ForceExpandHeight.Value = false;
+        stack.StretchWidth.Value = true;
+        stack.StretchHeight.Value = false;
 
         var track = Block(block, "Track", 6f);
         var trackPanel = track.AttachComponent<RoundedPanel>();
@@ -397,8 +397,8 @@ public sealed class ConvexSplitDialog : Component
         var row = Block(page, "Actions", 50f);
         var across = row.AttachComponent<HorizontalLayout>();
         across.Spacing.Value = 10f;
-        across.ForceExpandWidth.Value = true;
-        across.ForceExpandHeight.Value = true;
+        across.StretchWidth.Value = true;
+        across.StretchHeight.Value = true;
 
         ActionButton(row, PreviewText, DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.Text, () => Run(thenApply: false));
         ActionButton(row, ApplyText, DashTheme.Accent, DashTheme.AccentHover, DashTheme.OnAccent, ApplyPressed);
@@ -423,9 +423,9 @@ public sealed class ConvexSplitDialog : Component
         text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         Fill(text.RectTransform!);
         var button = slot.AttachComponent<Button>();
-        var driver = button.AddColorDriver(back.Color, fill, InteractionColorMode.Direct);
-        driver.HighlightColor.Value = hover;
-        driver.PressedColor.Value = DashTheme.SurfacePressed;
+        var driver = button.AddStateTint(back.Color, fill, TintBlend.Replace);
+        driver.HoverColor.Value = hover;
+        driver.PushedColor.Value = DashTheme.SurfacePressed;
         button.Clicked += (_, _) =>
         {
             if (MayUse)
@@ -608,8 +608,8 @@ public sealed class ConvexSplitDialog : Component
                 collider.Offset.Value = source.Offset.Value;
                 collider.Type.Value = source.Type.Value;
                 collider.Mass.Value = source.Mass.Value;
-                collider.CharacterCollider.Value = source.CharacterCollider.Value;
-                collider.IgnoreRaycasts.Value = source.IgnoreRaycasts.Value;
+                collider.CharacterSolid.Value = source.CharacterSolid.Value;
+                collider.SkipRaycasts.Value = source.SkipRaycasts.Value;
                 collider.Friction.Value = source.Friction.Value;
                 collider.Bounce.Value = source.Bounce.Value;
                 collider.Enabled.Value = source.Enabled.Value;
@@ -664,9 +664,9 @@ public sealed class ConvexSplitDialog : Component
                     mesh.Points.Add(centre + (p - centre) * 1.015f);
 
                 var tint = color.FromHSV(i * 0.618034f % 1f, 0.7f, 1f);
-                var shell = part.AttachComponent<FresnelMaterial>();
-                shell.NearColor.Value = new colorHDR(tint.r, tint.g, tint.b, 0.22f);
-                shell.FarColor.Value = new colorHDR(tint.r, tint.g, tint.b, 0.85f);
+                var shell = part.AttachComponent<UnlitFresnelMaterial>();
+                shell.FacingColor.Value = new colorHDR(tint.r, tint.g, tint.b, 0.22f);
+                shell.EdgeColor.Value = new colorHDR(tint.r, tint.g, tint.b, 0.85f);
                 shell.BlendMode.Value = BlendMode.Alpha;
                 var renderer = part.AttachComponent<MeshRenderer>();
                 renderer.Mesh.Target = mesh;

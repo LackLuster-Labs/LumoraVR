@@ -15,7 +15,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-// Authority alone destroys on the synced deadline. Crossing tests apply only to the local user.
+// only the authority destroys it on the synced deadline, crossing tests only ever check the local user
 [ComponentCategory("World")]
 public sealed class WorldPortal : WorldLink
 {
@@ -122,7 +122,7 @@ public sealed class WorldPortal : WorldLink
         face.LocalPosition.Value = new float3(0f, FaceCentreHeight, 0f);
         var quad = face.GetComponent<QuadMesh>() ?? face.AttachComponent<QuadMesh>();
         quad.Size.Value = new float2(FaceWidth, FaceHeight);
-        quad.DualSided.Value = false;
+        quad.DoubleSided.Value = false;
         _face = face.GetComponent<PortalMaterial>() ?? face.AttachComponent<PortalMaterial>();
         _face.QuadAspect.Value = FaceWidth / FaceHeight;
         // the procedural quads V is top-origin same as the decoded rows, so no flip
@@ -183,9 +183,9 @@ public sealed class WorldPortal : WorldLink
         emitter.Radius.Value = 1f;
         emitter.Scale.Value = rim;
         emitter.FromShell.Value = true;
-        emitter.Alignment.Value = CircleEmitterAlignment.XY;
-        emitter.DirectionMode.Value = CircleEmitterDirection.RadialUniform;
-        emitter.RandomDirectionWeight.Value = 0.6f;
+        emitter.Alignment.Value = CirclePlane.XY;
+        emitter.DirectionMode.Value = CircleEmitDirection.Outward;
+        emitter.DirectionRandomness.Value = 0.6f;
     }
 
     // text with no font renders NOTHING, brilliant, so the portal carries its own. on the local visual root so its
@@ -196,7 +196,7 @@ public sealed class WorldPortal : WorldLink
         var provider = fontSlot.GetComponent<FontProvider>() ?? fontSlot.AttachComponent<FontProvider>();
         if (provider.URL.Value == null)
         {
-            var url = ImportDialog.ResolveFontUrl(visual.World);
+            var url = ImportPanel.ResolveFontUrl(visual.World);
             if (url != null)
             {
                 provider.URL.Value = url;

@@ -7,6 +7,8 @@ public enum CloudValueWrites
 {
     Ignore,
     // only on the owner's own machine
-    WriteIfOwner,
-    AlwaysWrite,
+    [OldName("WriteIfOwner")]
+    OwnerOnly,
+    [OldName("AlwaysWrite")]
+    Always,
 }

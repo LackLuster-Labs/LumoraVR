@@ -26,6 +26,10 @@ public static class PackageImportLocale
     public static readonly LocaleText CarriedOver = "PackageImport.CarriedOver".AsLocale("CARRIED OVER");
     public static readonly LocaleText NotCarriedOver = "PackageImport.NotCarriedOver".AsLocale("NOT CARRIED OVER");
     public static readonly LocaleText ImportPackage = "PackageImport.ImportPackage".AsLocale("Import Package");
+    public static readonly LocaleText CreateCloudVariables = "PackageImport.CreateCloudVariables".AsLocale("Create cloud variables on import");
+    public static readonly LocaleText CreateCloudVariablesHint = "PackageImport.CreateCloudVariables.Hint".AsLocale("When off, missing variables are not created. Imported components and scripts keep their paths so you can set them up later.");
+    public static readonly LocaleText CreateCloudVariablesOn = "PackageImport.CreateCloudVariables.On".AsLocale("Create cloud variables: On");
+    public static readonly LocaleText CreateCloudVariablesOff = "PackageImport.CreateCloudVariables.Off".AsLocale("Create cloud variables: Off");
     public static readonly LocaleText Untitled = "PackageImport.Untitled".AsLocale("Untitled package");
 
     public static LocaleText SlotsAndComponents(int slots, int components)

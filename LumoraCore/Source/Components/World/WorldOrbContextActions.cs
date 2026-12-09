@@ -18,7 +18,7 @@ using Lumora.Core.Physics;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Hidden")]
-public sealed class WorldOrbContextActions : ContextMenuItemSource
+public sealed class WorldOrbContextActions : ContextMenuOffer
 {
     public readonly SyncRef<WorldOrb> Orb;
 
@@ -52,6 +52,7 @@ public sealed class WorldOrbContextActions : ContextMenuItemSource
             page.AddItem(new ContextMenuItem
             {
                 Group = ContextMenuGroup.Held,
+                Colour = ActionColour.Join,
                 Label = JoinLabel.Resolve(),
                 FillColor = OpenFill,
                 OnPressed = _ => orb.Open(),
@@ -64,6 +65,7 @@ public sealed class WorldOrbContextActions : ContextMenuItemSource
             page.AddItem(new ContextMenuItem
             {
                 Group = ContextMenuGroup.Held,
+                Colour = ActionColour.Host,
                 Label = HostAsPage.MenuLabel.Resolve(),
                 FillColor = OpenFill,
                 OnPressed = _ => orb.OpenHostAs(),
@@ -81,6 +83,7 @@ public sealed class WorldOrbContextActions : ContextMenuItemSource
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Held,
+            Colour = ActionColour.Focus,
             Label = FirstLabel(orb),
             FillColor = OpenFill,
             OnPressed = _ => orb.Open(),
@@ -112,6 +115,7 @@ public sealed class WorldOrbContextActions : ContextMenuItemSource
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Held,
+            Colour = ActionColour.Publish,
             Label = (published ? ManageLabel : PublishLabel).Resolve(),
             FillColor = PublishFill,
             OnPressed = _ => orb.OpenPublishPage(),
@@ -142,6 +146,7 @@ public sealed class WorldOrbContextActions : ContextMenuItemSource
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Held,
+            Colour = ActionColour.Portal,
             Label = allowed ? PortalLabel.Resolve() : reason ?? PortalLabel.Resolve(),
             IsEnabled = allowed,
             FillColor = allowed ? PortalFill : BlockedFill,

@@ -7,9 +7,9 @@ using Lumora.Core.Localization;
 
 namespace Lumora.Core.Components;
 
-// Hidden while the summoning hand holds objects; held-object actions occupy that space.
+// hidden while the summoning hand holds something, the held object actions take that space
 [ComponentCategory("Users")]
-public class UndoContextActions : ContextMenuItemSource
+public class UndoContextActions : ContextMenuOffer
 {
     public override void PopulateContextMenu(ContextMenuPage page, ContextMenuContext context)
     {
@@ -35,6 +35,7 @@ public class UndoContextActions : ContextMenuItemSource
         var undoItem = new ContextMenuItem
         {
             Group = ContextMenuGroup.History,
+            Colour = ActionColour.Undo,
             FillColor = new[] { 0.32f, 0.10f, 0.10f, 0.92f },
             KeepsOpen = true,
             OnPressed = _ => undo.Undo(),
@@ -46,6 +47,7 @@ public class UndoContextActions : ContextMenuItemSource
         var redoItem = new ContextMenuItem
         {
             Group = ContextMenuGroup.History,
+            Colour = ActionColour.Redo,
             FillColor = new[] { 0.10f, 0.16f, 0.32f, 0.92f },
             KeepsOpen = true,
             OnPressed = _ => undo.Redo(),

@@ -35,7 +35,7 @@ public static class UndoLocale
     public static readonly LocaleText ResetRotation = LocaleText.Keyed("Undo.Step.ResetRotation", "Reset Rotation");
     public static readonly LocaleText ResetScale = LocaleText.Keyed("Undo.Step.ResetScale", "Reset Scale");
     public static readonly LocaleText ResetTransform = LocaleText.Keyed("Undo.Step.ResetTransform", "Reset All Transforms");
-    public static readonly LocaleText BringTo = LocaleText.Keyed("Undo.Step.BringTo", "Bring To");
+    public static readonly LocaleText BringTo = LocaleText.Keyed("Undo.Step.BringTo", "Bring Here");
     public static readonly LocaleText InsertParent = LocaleText.Keyed("Undo.Step.InsertParent", "Insert Parent");
     public static readonly LocaleText CreatePivot = LocaleText.Keyed("Undo.Step.CreatePivot", "Create Pivot");
     public static readonly LocaleText Glue = LocaleText.Keyed("Undo.Step.Glue", "Glue");
@@ -65,7 +65,7 @@ public static class UndoLocale
     public static LocaleText EditField(string member) => LocaleText.Keyed("Undo.Step.EditField", "Edit {0}", member);
 
     public static LocaleText AttachComponent(string type)
-        => LocaleText.Keyed("Undo.Step.AttachComponent", "Attach {0}", type);
+        => LocaleText.Keyed("Undo.Step.AttachComponent", "Add {0}", type);
 
     public static LocaleText DestroyComponent(string type)
         => LocaleText.Keyed("Undo.Step.DestroyComponent", "Destroy {0}", type);

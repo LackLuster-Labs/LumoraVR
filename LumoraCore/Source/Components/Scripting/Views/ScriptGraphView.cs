@@ -77,7 +77,7 @@ public sealed class ScriptGraphView
     private readonly Dictionary<(string Node, string Exit), int> _localTraces = new();
     private object? _localTracesFor;
     private Slot? _wireSlot;
-    private FresnelMaterial? _wireMaterial;
+    private UnlitFresnelMaterial? _wireMaterial;
     private readonly List<ScriptWireMesh> _wireParts = new();
     private readonly ScriptMeshChunks<ScriptWireKey, ScriptWireCurve> _wireChunks = new(WiresPerMesh);
     private readonly List<int> _curveHashes = new();
@@ -113,7 +113,7 @@ public sealed class ScriptGraphView
     private bool _streamsDirty;
     private Slot? _streamSlot;
     private ScriptWireMesh? _streamMesh;
-    private FresnelMaterial? _streamMaterial;
+    private UnlitFresnelMaterial? _streamMaterial;
     private readonly List<ScriptCardSlab> _slabs = new();
     private readonly List<ScriptGraphNode> _slabNodes = new();
     private readonly List<int> _slabHashes = new();
@@ -218,6 +218,12 @@ public sealed class ScriptGraphView
             }
             if (hasCard)
             {
+                // lifted for a delete that never went through, see ScriptCardWork.Lift, so a fresh one is built
+                if (!ReferenceEquals(card!.Root.Parent, slot))
+                {
+                    _due.Add((node, Stamp(node, fault), fault, true, 0f));
+                    continue;
+                }
                 // the stamp is only worked out again when something it reads changed, hashing every card's problem
                 // lists each frame was a sixth of a big open graph's view -xlinka
                 var inputs = shader ? default : InputsOf(node, fault);
@@ -265,6 +271,8 @@ public sealed class ScriptGraphView
             foreach (var node in _gone)
             {
                 UngroupGrab(node);
+                if (!node.IsDestroyed)
+                    node.Slot.OnPrepareDestroy -= LiftOnDestroy;
                 _batches.Remove(_cards[node]);
                 Retire(_cards[node]);
                 _cards.Remove(node);
@@ -438,6 +446,8 @@ public sealed class ScriptGraphView
             if (ScriptNodeSelection.Of(_space.World)?.Highlight(node) is > 0f and var amount)
                 built.SetHighlight(amount);
             _cards[node] = built;
+            if (old == null)
+                node.Slot.OnPrepareDestroy += LiftOnDestroy;
             SeenCard(node, built);
             _batches.Add(node, built, PlaceKey(node, built));
             _waitingCards--;
@@ -544,8 +554,12 @@ public sealed class ScriptGraphView
         _unplaced.Clear();
         _unplacedSet.Clear();
         _batches.Dispose();
-        foreach (var card in _cards.Values)
+        foreach (var (node, card) in _cards)
+        {
+            if (!node.IsDestroyed)
+                node.Slot.OnPrepareDestroy -= LiftOnDestroy;
             Retire(card);
+        }
         _cards.Clear();
         foreach (var preview in _previews.Values)
             preview.Destroy();
@@ -575,6 +589,18 @@ public sealed class ScriptGraphView
         _streams.Clear();
         _hovers.Clear();
     }
+
+    // the node's slot is going, its card comes out before the slot takes its children with it - xlinka
+    private Action<Slot>? _liftOnDestroy;
+
+    private Action<Slot> LiftOnDestroy => _liftOnDestroy ??= slot =>
+    {
+        // once only, left on the gone slot it held this whole view for anything still holding that slot
+        slot.OnPrepareDestroy -= LiftOnDestroy;
+        if (slot.GetComponent<ScriptGraphNode>() is { } node && _cards.TryGetValue(node, out var card)
+            && _space.World?.ScriptsIfAny is { } scripts)
+            scripts.Groups.Cards.Lift(card);
+    };
 
     // hide immediately and release card resources over multiple frames - xlinka
     private void Retire(ScriptNodeCard card)
@@ -874,7 +900,6 @@ public sealed class ScriptGraphView
     private static float Side(in float3 from, in float3 to, in float3 point)
         => (to.x - from.x) * (point.y - from.y) - (to.y - from.y) * (point.x - from.x);
 
-    // Stamp includes content, diagnostics, fault, refused signature, overview and stale state; equal inputs must produce equal stamps.
     internal readonly record struct StampInputs(int Content, int Check, string? Fault, string? Refusal, bool Overview, bool Stale);
 
     private StampInputs InputsOf(ScriptGraphNode node, string? fault)
@@ -1387,7 +1412,7 @@ public sealed class ScriptGraphView
             }
         }
         if (_streams.Count > 0 && _streamMaterial != null)
-            _streamMaterial.MaskOffset.Value = new float2(-(float)(now * StreamSpeed / ScriptWireMesh.StreamSpacing % 1.0), 0f);
+            _streamMaterial.MaskTilingOffset.Value = new float2(-(float)(now * StreamSpeed / ScriptWireMesh.StreamSpacing % 1.0), 0f);
     }
 
     private void EnsureStreamMesh()
@@ -1398,7 +1423,7 @@ public sealed class ScriptGraphView
         _streamMesh = _streamSlot.AttachComponent<ScriptWireMesh>();
         _streamMesh.Lengthwise = true;
         DrawPipe(_streamSlot, _streamMesh, true);
-        _streamMaterial = _streamSlot.GetComponent<FresnelMaterial>();
+        _streamMaterial = _streamSlot.GetComponent<UnlitFresnelMaterial>();
         // two texels lit and clear, filtered and tiled for a soft glow every StreamSpacing
         var pattern = _streamSlot.AttachComponent<CheckerTextureProvider>();
         pattern.Width.Value = 2;
@@ -1483,21 +1508,21 @@ public sealed class ScriptGraphView
     internal static void DrawPipe(Slot slot, Component mesh, bool pulse = false)
         => Pipe(slot, mesh, PipeMaterial(slot, pulse));
 
-    private static FresnelMaterial PipeMaterial(Slot slot, bool pulse)
+    private static UnlitFresnelMaterial PipeMaterial(Slot slot, bool pulse)
     {
-        var material = slot.AttachComponent<FresnelMaterial>();
+        var material = slot.AttachComponent<UnlitFresnelMaterial>();
         material.UseVertexColor.Value = true;
         // solid type colours stay readable over the world, the dark rim gives the tube contrast and roundness on
         // bright
         // backgrounds without scene lights. only flow glows blend
-        material.Exponent.Value = pulse ? 1.4f : 0.5f;
-        material.NearColor.Value = pulse ? new colorHDR(1.8f, 1.8f, 1.8f, 1f) : colorHDR.White;
-        material.FarColor.Value = pulse ? new colorHDR(1.3f, 1.3f, 1.3f, 0.8f) : new colorHDR(0.06f, 0.06f, 0.06f, 1f);
+        material.FresnelExponent.Value = pulse ? 1.4f : 0.5f;
+        material.FacingColor.Value = pulse ? new colorHDR(1.8f, 1.8f, 1.8f, 1f) : colorHDR.White;
+        material.EdgeColor.Value = pulse ? new colorHDR(1.3f, 1.3f, 1.3f, 0.8f) : new colorHDR(0.06f, 0.06f, 0.06f, 1f);
         material.BlendMode.Value = pulse ? BlendMode.Additive : BlendMode.Opaque;
         return material;
     }
 
-    private static void Pipe(Slot slot, Component mesh, FresnelMaterial material)
+    private static void Pipe(Slot slot, Component mesh, UnlitFresnelMaterial material)
     {
         var renderer = slot.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = mesh;
@@ -1510,7 +1535,7 @@ public sealed class ScriptGraphView
     {
         var material = slot.AttachComponent<UnlitMaterial>();
         material.UseVertexColor.Value = true;
-        material.TintColor.Value = colorHDR.White;
+        material.BaseColor.Value = colorHDR.White;
         var renderer = slot.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = mesh;
         renderer.Material.Target = material;

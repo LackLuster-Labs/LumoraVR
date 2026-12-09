@@ -76,12 +76,12 @@ public static class LinkImporter
     }
 
     // the most a link brings down for each kind, the same ceiling that kind already has once its on the disk
-    public static long CapFor(AssetClass kind) => kind switch
+    public static long CapFor(AssetKind kind) => kind switch
     {
         // a picture is held to what one texture under a model may be
-        AssetClass.Texture => ModelFileAccess.MaxFileBytes,
-        AssetClass.Model => ModelFileAccess.MaxTotalBytes,
-        AssetClass.Audio => Lumora.Audio.AudioDecoders.MaxSourceBytes,
+        AssetKind.Texture => ModelFileAccess.MaxFileBytes,
+        AssetKind.Model => ModelFileAccess.MaxTotalBytes,
+        AssetKind.Audio => Lumora.Audio.AudioDecoders.MaxSourceBytes,
         // text past a sheet still goes in whole as a raw file, so its ceiling is the raw ones
         _ => StoredFiles.MaxFileBytes,
     };
@@ -93,13 +93,13 @@ public static class LinkImporter
             return;
 
         if (AssetHelper.IsStreamingProtocol(url) || AssetHelper.IsVideoStreamingService(url)
-            || LinkSorting.ClassOfAddress(url) == AssetClass.Video)
+            || LinkSorting.ClassOfAddress(url) == AssetKind.Video)
         {
             var address = url.OriginalString;
             world.RunSynchronously(() =>
             {
                 if (!world.IsDestroyed)
-                    UniversalImporter.Import(AssetClass.Video, new[] { address }, world, position, rotation);
+                    ImportDispatcher.Import(AssetKind.Video, new[] { address }, world, position, rotation);
             });
             return;
         }
@@ -119,7 +119,7 @@ public static class LinkImporter
         {
             if (world.IsDestroyed)
                 return;
-            if (ImportDialog.SpawnRefusal(world) is { } spawn)
+            if (ImportPanel.SpawnRefusal(world) is { } spawn)
             {
                 ToolNotice.Say(world, NotFetched.Resolve(), spawn);
                 return;
@@ -137,7 +137,7 @@ public static class LinkImporter
                 return;
             // only the name in the address, a link that names a file and doesnt give one is a failure, one that
             // names nothing is a page that may only open in a real browser
-            bool namesFile = LinkSorting.ClassOfAddress(url) != AssetClass.Unknown;
+            bool namesFile = LinkSorting.ClassOfAddress(url) != AssetKind.Unknown;
             using var answer = await LinkFetcher.Shared.OpenAsync(url, CancellationToken.None).ConfigureAwait(false);
             if (!answer.IsOpen)
             {
@@ -193,7 +193,7 @@ public static class LinkImporter
                     world.RunSynchronously(() =>
                     {
                         if (!world.IsDestroyed)
-                            UniversalImporter.Import(AssetClass.Video, new[] { address }, world, position, rotation);
+                            ImportDispatcher.Import(AssetKind.Video, new[] { address }, world, position, rotation);
                     });
                     return;
             }
@@ -347,7 +347,7 @@ public static class LinkImporter
                 Discard(folder);
                 return;
             }
-            UniversalImporter.Import(sort.Kind, new[] { target }, world, position, rotation);
+            ImportDispatcher.Import(sort.Kind, new[] { target }, world, position, rotation);
         });
     }
 
@@ -357,12 +357,12 @@ public static class LinkImporter
         {
             if (world.IsDestroyed)
                 return;
-            if (ImportDialog.SpawnRefusal(world) is { } refusal)
+            if (ImportPanel.SpawnRefusal(world) is { } refusal)
             {
                 ToolNotice.Say(world, NotFetched.Resolve(), refusal);
                 return;
             }
-            UniversalImporter.SpawnLinkCard(world, url, title, position, rotation);
+            ImportDispatcher.SpawnLinkCard(world, url, title, position, rotation);
         });
     }
 

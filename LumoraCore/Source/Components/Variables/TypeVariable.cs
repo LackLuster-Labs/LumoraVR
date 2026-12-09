@@ -76,6 +76,9 @@ public class TypeVariable : VariableBase<Type>
                     break;
             }
         }
+        // a type renamed since still resolves from the name saved before it -xlinka
+        if (_resolvedType == null && WorkerManager.TryGetType(name!, out var renamed))
+            _resolvedType = renamed;
         return _resolvedType;
     }
 }

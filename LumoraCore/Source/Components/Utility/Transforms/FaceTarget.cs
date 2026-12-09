@@ -11,8 +11,10 @@ public class FaceTarget : Component
     // empty = face TargetPoint
     public readonly SyncRef<Slot> Target;
 
-    // global point
+    // used when Target is empty, in TargetSpace
     public readonly Sync<float3> TargetPoint;
+
+    public readonly PointSpace TargetSpace;
 
     // up reference for the roll
     public readonly Sync<float3> Up;
@@ -23,6 +25,11 @@ public class FaceTarget : Component
     // applied after facing, for content whose front isn't local +Z
     public readonly Sync<floatQ> RotationOffset;
 
+    public readonly Sync<float3> SwingAxis;
+    public readonly Sync<float3> TwistAxis;
+    public readonly Sync<float> MaxSwingDegrees;
+    public readonly Sync<float> MaxTwistDegrees;
+
     // defaults to this slot's local rotation
     public readonly FieldDrive<floatQ> Rotation;
 
@@ -30,9 +37,14 @@ public class FaceTarget : Component
     {
         Target = new SyncRef<Slot>(this);
         TargetPoint = new Sync<float3>(this, float3.Zero);
+        TargetSpace = new PointSpace();
         Up = new Sync<float3>(this, float3.Up);
         YawOnly = new Sync<bool>(this, false);
         RotationOffset = new Sync<floatQ>(this, floatQ.Identity);
+        SwingAxis = new Sync<float3>(this, new float3(0f, 0f, 1f));
+        TwistAxis = new Sync<float3>(this, float3.Right);
+        MaxSwingDegrees = new Sync<float>(this, 180f);
+        MaxTwistDegrees = new Sync<float>(this, 180f);
         Rotation = new FieldDrive<floatQ>(this) { LocalValueOnly = true };
     }
 
@@ -55,10 +67,16 @@ public class FaceTarget : Component
             return;
 
         var target = Target.Target;
-        var point = target != null && !target.IsDestroyed ? target.GlobalPosition : TargetPoint.Value;
-        if (!UserFacing.TryLookRotation(Slot!.GlobalPosition, point, Up.Value, YawOnly.Value, out var global))
+        var point = target != null && !target.IsDestroyed ? target.GlobalPosition : TargetSpace.ToGlobal(TargetPoint.Value);
+        var from = Slot!.GlobalPosition;
+        if (!FacingLimits.Finite(from) || !FacingLimits.Finite(point) || !FacingLimits.Finite(point - from)
+            || !FacingLimits.Finite(Up.Value)
+            || !UserFacing.TryLookRotation(from, point, Up.Value, YawOnly.Value, out var global))
             return;
 
-        Rotation.SetValue(parent.GlobalRotationToLocal(global) * RotationOffset.Value);
+        var local = parent.GlobalRotationToLocal(global) * RotationOffset.Value;
+        if (FacingLimits.TryLimit(local, SwingAxis.Value, TwistAxis.Value,
+            MaxSwingDegrees.Value, MaxTwistDegrees.Value, out var limited))
+            Rotation.SetValue(limited);
     }
 }

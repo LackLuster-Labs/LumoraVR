@@ -52,6 +52,10 @@ public class TransformConstraint : Component, IRigStep
     // set up on another object than the one it moves, it only runs while that one is active
     public readonly SyncRef<Slot> Holder;
 
+    // how fully it holds, under its weight. an animated on and off switch lands here, so off hands the bone back to
+    // its rest, which an animation may be moving, instead of leaving it where the constraint last put it - xlinka
+    public readonly Sync<float> Active;
+
     // axes left out go to the rest pose, off they keep the slots own value so two constraints can share a slot
     public readonly Sync<bool> RestOtherAxes;
 
@@ -92,6 +96,7 @@ public class TransformConstraint : Component, IRigStep
         UpObject = new SyncRef<Slot>(this);
         Roll = new Sync<float>(this, 0f);
         Holder = new SyncRef<Slot>(this);
+        Active = new Sync<float>(this, 1f);
         RestOtherAxes = new Sync<bool>(this, true);
         _position = new FieldDrive<float3>(this) { LocalValueOnly = true };
         _rotation = new FieldDrive<floatQ>(this) { LocalValueOnly = true };
@@ -336,7 +341,7 @@ public class TransformConstraint : Component, IRigStep
         }
 
         var kind = Kind.Value;
-        float master = System.Math.Clamp(Weight.Value, 0f, 1f);
+        float master = System.Math.Clamp(Weight.Value, 0f, 1f) * System.Math.Clamp(Active.Value, 0f, 1f);
         bool local = LocalSpace.Value;
 
         float total = 0f;

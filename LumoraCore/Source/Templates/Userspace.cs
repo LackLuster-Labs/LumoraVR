@@ -44,7 +44,7 @@ namespace Lumora.Core.Templates
                 userspaceRoot.AddSlot("Height Step").AttachComponent<HeightStep>();
 
                 // radial context menu lives per user in the game world, built by AvatarAssembler and opened by
-                // HandTool, items come from ContextMenuItemSource components at open time
+                // HandTool, items come from ContextMenuOffer components at open time
                 Logger.Debug("Userspace: Userspace world initialized");
             });
 
@@ -105,15 +105,15 @@ namespace Lumora.Core.Templates
             // just not fire -xlinka
             world.LocalUser.Root = userRoot;
 
-            var bodyNodes = rigSlot.AddSlot("Body Nodes");
+            var bodyNodes = rigSlot.AddSlot("Tracking Space");
 
             // head node tracks the HMD so the cursor billboards toward the viewer in VR and the rig has a head to sit
             // relative to
             // no HeadOutput here so it never spawns a camera -xlinka
             var head = bodyNodes.AddSlot("Head");
             head.LocalPosition.Value = new float3(0f, 1.6f, 0f);
-            var headPositioner = head.AttachComponent<TrackedDevicePositioner>();
-            headPositioner.AutoBodyNode.Value = BodyNode.Head;
+            var headPositioner = head.AttachComponent<TrackedDeviceDriver>();
+            headPositioner.PreferredNode.Value = BodyNode.Head;
 
             BuildPointerHand(bodyNodes, Chirality.Left);
             BuildPointerHand(bodyNodes, Chirality.Right);
@@ -129,8 +129,8 @@ namespace Lumora.Core.Templates
             bool isLeft = side == Chirality.Left;
 
             var controller = bodyNodes.AddSlot(isLeft ? "LeftController" : "RightController");
-            var positioner = controller.AttachComponent<TrackedDevicePositioner>();
-            positioner.AutoBodyNode.Value = isLeft ? BodyNode.LeftController : BodyNode.RightController;
+            var positioner = controller.AttachComponent<TrackedDeviceDriver>();
+            positioner.PreferredNode.Value = isLeft ? BodyNode.LeftController : BodyNode.RightController;
 
             var pointer = controller.AttachComponent<UserspacePointer>();
             pointer.Side.Value = side;

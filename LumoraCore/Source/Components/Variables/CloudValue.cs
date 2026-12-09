@@ -5,7 +5,8 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components.Variables;
 
-// Owner machine publishes the cloud value. If absent, the host reads as its own account and can publish only what that account may read.
+// the owners machine publishes the cloud value, with no owner the host reads as its own account and can only
+// publish what that account may read
 [ComponentCategory("Data/Variables")]
 [ComponentGenericTypes(GenericTypeGroup.Values)]
 public class CloudValue<T> : CloudValueBase<T>
@@ -53,8 +54,8 @@ public class CloudValue<T> : CloudValueBase<T>
 
     protected override bool WritesBack => Writes.Value switch
     {
-        CloudValueWrites.AlwaysWrite => true,
-        CloudValueWrites.WriteIfOwner => OwnerId != null && OwnerId == CloudVariables.Account,
+        CloudValueWrites.Always => true,
+        CloudValueWrites.OwnerOnly => OwnerId != null && OwnerId == CloudVariables.Account,
         _ => false,
     };
 

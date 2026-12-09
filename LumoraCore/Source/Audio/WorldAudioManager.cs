@@ -232,7 +232,8 @@ public sealed class WorldAudioManager : IDisposable
             if (isLocal)
                 ApplyLocalMicrophoneSetting(user);
 
-            // only the speaker or host can write this mode; host caps use system scope so social freeze cannot reject policy - xlinka
+            // only the speaker or host writes this mode, host caps go through system scope so the social freeze cant reject
+            // policy - xlinka
             if ((authority || isLocal) && user.VoiceMode > cap)
             {
                 using (authority && !isLocal ? _world.DataModelPermissions?.EnterSystemBypass() : null)
@@ -287,7 +288,7 @@ public sealed class WorldAudioManager : IDisposable
             var permission = _voicePermissions[i];
             if (permission == null || !permission.AppliesTo(user))
                 continue;
-            var allowed = permission.MaxAllowedVoiceMode.Value;
+            var allowed = permission.LoudestVoiceMode.Value;
             if (allowed < cap)
                 cap = allowed;
         }
@@ -305,7 +306,7 @@ public sealed class WorldAudioManager : IDisposable
                 _voicePermissions.RemoveAt(i);
                 continue;
             }
-            if (permission.Enabled.Value && !permission.AllowChangeOtherUsers.Value)
+            if (permission.Enabled.Value && !permission.MayChangeOthers.Value)
                 allowChange = false;
         }
         VoicePermissionsAllowChangingOtherUsers = allowChange;
@@ -425,9 +426,9 @@ public sealed class WorldAudioManager : IDisposable
         HasPrimaryEar = sawEar;
     }
 
-    // claim each room-state filter once per frame: this machine's ear, other ears, then outputs
-    // skip already claimed effects; self-referencing blends or blends with a claimed nested effect run dry
-    // reset unused filters only after every chain is built - xlinka
+    // claim each room state filter once a frame, this machines ear first, then other ears, then outputs
+    // already claimed effects get skipped and a self referencing blend or one with a claimed nested effect runs dry
+    // unused filters only reset after every chain is built - xlinka
     private void UpdateEffectChains(AudioSpace space)
     {
         PruneZones();
@@ -1004,7 +1005,8 @@ public sealed class WorldAudioManager : IDisposable
         pairs = null;
     }
 
-    // keep velocity through teleports and long frames; measure the next move over the whole gap, then clear it at the stop timeout - xlinka
+    // velocity holds through teleports and long frames, the next move gets measured over the whole gap and it clears at
+    // the stop timeout - xlinka
     internal static float3 TrackVelocity(ref float3 velocity, ref float stillFor, float3 last, float3 now, float seconds, bool hasLast)
     {
         if (!hasLast)

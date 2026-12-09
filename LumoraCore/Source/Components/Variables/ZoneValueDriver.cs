@@ -49,7 +49,7 @@ public class ZoneValueDriver<T> : Component
         Target = new FieldDrive<T>(this) { LocalValueOnly = true };
         ZoneName = new Sync<string>(this, string.Empty);
         DefaultValue = new Sync<T>(this, Networking.Sync.SyncCoder.GetDefault<T>());
-        Mode = new Sync<ZoneValueMode>(this, ZoneValueMode.HighestPriority);
+        Mode = new Sync<ZoneValueMode>(this, ZoneValueMode.TopPriority);
     }
 
     public override void OnUpdate(float delta)
@@ -74,8 +74,8 @@ public class ZoneValueDriver<T> : Component
             return fallback;
 
         var mode = Mode.Value;
-        if (mode != ZoneValueMode.HighestPriority && ValueOps<T>.Blend == null)
-            mode = ZoneValueMode.HighestPriority;
+        if (mode != ZoneValueMode.TopPriority && ValueOps<T>.Blend == null)
+            mode = ZoneValueMode.TopPriority;
 
         bool found = false;
         Hit best = default;
@@ -85,7 +85,7 @@ public class ZoneValueDriver<T> : Component
             if (zones[i] is not IValueZone<T> zone || !zone.TrySample(in point, out var value, out float weight))
                 continue;
             var hit = new Hit { Value = value, Weight = weight, Priority = zone.Priority, Id = zone.ReferenceID };
-            if (mode == ZoneValueMode.HighestPriority)
+            if (mode == ZoneValueMode.TopPriority)
             {
                 if (!found || Ascending(hit, best) > 0)
                     best = hit;
@@ -97,7 +97,7 @@ public class ZoneValueDriver<T> : Component
             }
         }
 
-        if (mode == ZoneValueMode.HighestPriority)
+        if (mode == ZoneValueMode.TopPriority)
             return found ? best.Value : fallback;
         if (_hits.Count == 0)
             return fallback;
@@ -121,7 +121,7 @@ public class ZoneValueDriver<T> : Component
                     result = total < 1f ? blend(fallback, mean, total) : mean;
                 break;
             }
-            case ZoneValueMode.PrioritySortedBlend:
+            case ZoneValueMode.BlendByPriority:
                 _hits.Sort(Ascending);
                 foreach (var hit in _hits)
                     result = blend(result, hit.Value, hit.Weight);

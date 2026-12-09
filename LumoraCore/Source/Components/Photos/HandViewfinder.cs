@@ -39,7 +39,8 @@ public class HandViewfinder : Component
     private const double AskOverlap = 1.0;
     private const double AskStale = 2.0;
 
-    // Screen frame uses eye origin and screen FOV; hand frame uses its own origin and the angle it subtends at the eye.
+    // the screen frame uses the eye origin and screen FOV
+    // the hand frame uses its own origin and the angle it covers at the eye
     private readonly record struct Frame(float3 Eye, float3 Center, float3 Up, float3 Side, float Width, float Height, float ScreenFov = 0f)
     {
         public float3 Looking => (Center - Eye).Normalized;
@@ -403,7 +404,7 @@ public class HandViewfinder : Component
         _view.GlobalScale = float3.One * scale;
         _pictureQuad.Size.Value = new float2(frame.Width, frame.Height);
         _rimQuad.Size.Value = new float2(frame.Width * 1.04f, frame.Height * 1.06f);
-        _rim.TintColor.Value = new colorHDR(rimColor.r, rimColor.g, rimColor.b, 1f);
+        _rim.BaseColor.Value = new colorHDR(rimColor.r, rimColor.g, rimColor.b, 1f);
         Line(_hint, in hint, frame.Height, 0f);
         Line(_hintBack, in othersHint, frame.Height, BackOffset);
         var cameraSlot = _camera.Slot;
@@ -488,7 +489,7 @@ public class HandViewfinder : Component
         var renderer = _picture.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = _pictureQuad;
         var material = _picture.AttachComponent<UnlitMaterial>();
-        material.Texture.Target = feed;
+        material.BaseTexture.Target = feed;
         // a quad reads from +Z, the renderer thinks thats its back, so Front culls the side that reads mirrored -xlinka
         material.Culling.Value = Culling.Front;
         renderer.Material.Target = material;

@@ -16,6 +16,8 @@ public class WorldLoadingOperation
     public Uri Address { get; set; } = null!;
     // every address the session is reachable at, Address is the first, kept for display
     public IReadOnlyList<Uri> Addresses { get; set; } = Array.Empty<Uri>();
+    // the session directory's world id for the session, null when the join didn't come from its listing
+    public string? JoinedWorldId { get; internal set; }
     public World World { get; internal set; } = null!;
     public WorldLoadingPhase Phase { get; internal set; }
     public float Progress { get; internal set; }
@@ -101,7 +103,9 @@ public class WorldLoadingService
     public WorldLoadingOperation JoinSessionAsync(string name, Uri uri, bool focusWhenReady = true)
         => JoinSessionAsync(name, new[] { uri }, focusWhenReady);
 
-    public WorldLoadingOperation JoinSessionAsync(string name, IReadOnlyList<Uri> uris, bool focusWhenReady = true)
+    // listedWorldId only from SessionListEntry.ListedWorldId, it keys what a guest keeps per world
+    public WorldLoadingOperation JoinSessionAsync(string name, IReadOnlyList<Uri> uris, bool focusWhenReady = true,
+        string? listedWorldId = null)
     {
         if (IsLoading)
         {
@@ -119,6 +123,7 @@ public class WorldLoadingService
             WorldName = name,
             Address = uris[0],
             Addresses = uris,
+            JoinedWorldId = string.IsNullOrEmpty(listedWorldId) ? null : listedWorldId,
             Phase = WorldLoadingPhase.Connecting,
             Progress = 0f,
             StatusMessage = "Connecting...",
@@ -225,6 +230,7 @@ public class WorldLoadingService
             world.SessionID.Value = "Unknown"; // server sets this
             world.AuthorityID = 0; // 0 is the server
             world.LocalID = -1; // server assigns this
+            world.JoinedWorldId = operation.JoinedWorldId;
             operation.World = world;
 
             world.Initialize(isAuthority: false);
@@ -369,7 +375,7 @@ public class WorldLoadingService
         switch (newState)
         {
             case World.WorldState.WaitingForJoinGrant:
-                UpdateProgress(operation, WorldLoadingPhase.WaitingForJoinGrant, 0.30f, "Waiting for access grant...");
+                UpdateProgress(operation, WorldLoadingPhase.WaitingForJoinGrant, 0.30f, "Waiting for the host to let you in...");
                 break;
 
             case World.WorldState.InitializingDataModel:

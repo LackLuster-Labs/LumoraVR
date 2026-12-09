@@ -47,13 +47,78 @@ public sealed class TextShaper
         public PositionedGlyph WithDrawX(float drawX) => new(Font, Codepoint, Metrics, UV, X, SourceIndex, drawX);
     }
 
+    // a space or tab, no glyph of its own. kept so a caret after one moves past it instead of waiting for the next
+    // letter - xlinka
+    public readonly struct Space
+    {
+        public readonly int SourceIndex;
+        public readonly float X;
+        public readonly float Width;
+
+        public Space(int sourceIndex, float x, float width)
+        {
+            SourceIndex = sourceIndex;
+            X = x;
+            Width = width;
+        }
+    }
+
     public sealed class Line
     {
         public readonly List<PositionedGlyph> Glyphs = new();
+        public readonly List<Space> Spaces = new();
         public float Width;
         public float MaxSizeScale = 1f;   // largest per-glyph size multiplier on this line
         public bool HardBreak;            // ended at an explicit newline not a wrap so justify leaves it alone
+        public int BreakIndex = -1;       // source index of that newline
         public float FontHeightScale = 1f;
+
+        // spaces at the end hang past Width, a caret after them still goes there
+        public float CaretEnd
+        {
+            get
+            {
+                if (Spaces.Count == 0)
+                    return Width;
+                var last = Spaces[^1];
+                return System.Math.Max(Width, last.X + last.Width);
+            }
+        }
+
+        // x of a caret in front of source index, false when the index lies past this line
+        public bool CaretAt(int sourceIndex, out float x)
+        {
+            int best = int.MaxValue;
+            x = 0f;
+            for (int i = 0; i < Glyphs.Count; i++)
+            {
+                if (Glyphs[i].SourceIndex < sourceIndex)
+                    continue;
+                best = Glyphs[i].SourceIndex;
+                x = Glyphs[i].X;
+                break;
+            }
+            for (int i = 0; i < Spaces.Count; i++)
+            {
+                if (Spaces[i].SourceIndex < sourceIndex)
+                    continue;
+                if (Spaces[i].SourceIndex < best)
+                {
+                    best = Spaces[i].SourceIndex;
+                    x = Spaces[i].X;
+                }
+                break;
+            }
+            if (best != int.MaxValue)
+                return true;
+            // right before the newline is the end of this line, not the start of the next one
+            if (HardBreak && sourceIndex <= BreakIndex)
+            {
+                x = CaretEnd;
+                return true;
+            }
+            return false;
+        }
     }
 
     private readonly List<Line> _lines = new();
@@ -76,11 +141,25 @@ public sealed class TextShaper
     // off by default, only a caller that replays them pays for keeping them
     public bool KeepLookups { get; set; }
 
+    // on, a word wider than the line stays whole and runs past the edge instead of breaking there. a fit that would
+    // rather shrink than cut a word measures with it on - xlinka
+    public bool KeepWords { get; set; }
+
+    // on, spaces at the start of the text or after a newline take their room instead of collapsing. a field being
+    // typed in wants them or a caret after them never moves - xlinka
+    public bool KeepLeadingSpaces { get; set; }
+
     private bool _valid;
     private string? _shapedContent;
     private FontSet? _shapedFont;
     private float _shapedSize;
     private bool _shapedWrap;
+    private bool _shapedKeepWords;
+    // a word ran wider than the line last shape, only then does KeepWords change the lines
+    private bool _wordTooWide;
+    private bool _shapedKeepLeading;
+    // a line started on a space last shape, only then does KeepLeadingSpaces change the lines
+    private bool _leadingSpace;
     private float _shapedMaxWidth;
     private int _shapedGeneration;
     private IReadOnlyList<float>? _shapedScales;
@@ -134,6 +213,8 @@ public sealed class TextShaper
             && _shapedContent == content
             && _shapedSize == size
             && _shapedWrap == wrap
+            && (_shapedKeepWords == KeepWords || !_wordTooWide)
+            && (_shapedKeepLeading == KeepLeadingSpaces || !_leadingSpace)
             && _shapedMaxWidth == maxWidth
             && _shapedGeneration == generation)
         {
@@ -154,6 +235,8 @@ public sealed class TextShaper
         _shapedContent = content;
         _shapedSize = size;
         _shapedWrap = wrap;
+        _shapedKeepWords = KeepWords;
+        _shapedKeepLeading = KeepLeadingSpaces;
         _shapedMaxWidth = maxWidth;
         _shapedGeneration = generation;
         _shapedScales = sizeScales;
@@ -178,11 +261,21 @@ public sealed class TextShaper
         content = ArabicForms.Shape(content);
         for (int i = 0; i < content.Length; i++)
         {
-            int cp = char.ConvertToUtf32(content, i);
-            if (char.IsHighSurrogate(content[i])) i++;
+            int cp = CodepointAt(content, i);
+            if (cp > 0xFFFF) i++;
             if (cp == '\r' || cp == '\n' || cp == '\t' || cp == SpriteGlyph) continue;
             ResolveFont(fontMarks, i, font).RequestGlyph(cp, size);
         }
+    }
+
+    // a half pair, a name cut through the middle of an emoji, reads as the replacement mark. ConvertToUtf32 throws on
+    // one and that took the whole canvas drawing it down - xlinka
+    private static int CodepointAt(string content, int index)
+    {
+        char c = content[index];
+        if (char.IsHighSurrogate(c) && index + 1 < content.Length && char.IsLowSurrogate(content[index + 1]))
+            return char.ConvertToUtf32(c, content[index + 1]);
+        return char.IsSurrogate(c) ? 0xFFFD : c;
     }
 
     // shared by RequestGlyphs and the instance path. a char uses the last marker at or before it, null Font = default -xlinka
@@ -278,6 +371,8 @@ public sealed class TextShaper
         _lookups.Clear();
         _probes.Clear();
         _missed = false;
+        _wordTooWide = false;
+        _leadingSpace = false;
         if (string.IsNullOrEmpty(content))
             return;
 
@@ -290,14 +385,15 @@ public sealed class TextShaper
         for (int i = 0; i < content.Length; i++)
         {
             int start = i;
-            int cp = char.ConvertToUtf32(content, i);
-            if (char.IsHighSurrogate(content[i])) i++;
+            int cp = CodepointAt(content, i);
+            if (cp > 0xFFFF) i++;
             if (cp == '\r') continue;
 
             if (cp == '\n')
             {
                 FlushWord(ref line, ref word, ref pendingWhitespace, maxWidth);
                 line.HardBreak = true;
+                line.BreakIndex = start;
                 _lines.Add(line);
                 line = new Line();
                 pendingWhitespace = 0f;
@@ -319,7 +415,17 @@ public sealed class TextShaper
                 FlushWord(ref line, ref word, ref pendingWhitespace, maxWidth);
                 if (line.Width > 0f)
                 {
-                    pendingWhitespace += MeasureWhitespace(font, cp);
+                    float advance = MeasureWhitespace(font, cp);
+                    line.Spaces.Add(new Space(start, line.Width + pendingWhitespace, advance));
+                    pendingWhitespace += advance;
+                }
+                else
+                {
+                    // only the start of the text or a line after a newline gets here, a wrapped line starts on its word
+                    _leadingSpace = true;
+                    float advance = KeepLeadingSpaces ? MeasureWhitespace(font, cp) : 0f;
+                    line.Spaces.Add(new Space(start, line.Width, advance));
+                    line.Width += advance;
                 }
 
                 prevWordCodepoint = 0;
@@ -331,9 +437,13 @@ public sealed class TextShaper
             if (_wrap && maxWidth > 0f && word.Glyphs.Count > 0 && !IsNoBreak(start)
                 && word.Width + AdvanceOf(font, cp, start) > maxWidth)
             {
-                FlushWord(ref line, ref word, ref pendingWhitespace, maxWidth);
-                prevWordCodepoint = 0;
-                prevWordFont = null;
+                _wordTooWide = true;
+                if (!KeepWords)
+                {
+                    FlushWord(ref line, ref word, ref pendingWhitespace, maxWidth);
+                    prevWordCodepoint = 0;
+                    prevWordFont = null;
+                }
             }
 
             AppendCodepoint(font, word, cp, start, ref prevWordCodepoint, ref prevWordFont);

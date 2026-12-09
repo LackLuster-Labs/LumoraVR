@@ -63,10 +63,10 @@ public sealed class AudioClipOrb : Component
         bead.Radius.Value = Radius;
         bead.Segments.Value = 32;
         bead.Rings.Value = 16;
-        var glass = beadSlot.AttachComponent<FresnelMaterial>();
+        var glass = beadSlot.AttachComponent<UnlitFresnelMaterial>();
         var rim = DashTheme.MeshTint(DashTheme.IconTeal);
-        glass.FarColor.Value = new colorHDR(rim.r, rim.g, rim.b, 0.95f);
-        glass.NearColor.Value = new colorHDR(rim.r, rim.g, rim.b, 0.08f);
+        glass.EdgeColor.Value = new colorHDR(rim.r, rim.g, rim.b, 0.95f);
+        glass.FacingColor.Value = new colorHDR(rim.r, rim.g, rim.b, 0.08f);
         glass.BlendMode.Value = BlendMode.Alpha;
         var renderer = beadSlot.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = bead;
@@ -87,7 +87,7 @@ public sealed class AudioClipOrb : Component
         core.Segments.Value = 16;
         core.Rings.Value = 8;
         var glow = coreSlot.AttachComponent<UnlitMaterial>();
-        glow.TintColor.Value = DashTheme.MeshTint(DashTheme.IconTeal);
+        glow.BaseColor.Value = DashTheme.MeshTint(DashTheme.IconTeal);
         var coreRenderer = coreSlot.AttachComponent<MeshRenderer>();
         coreRenderer.Mesh.Target = core;
         coreRenderer.Material.Target = glow;

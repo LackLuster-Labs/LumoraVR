@@ -20,11 +20,11 @@ internal sealed class GridSpaceWorldTemplate : WorldTemplateDefinition
         // ground top is y=0, same surface its collider stops things on
         spawnSlot.LocalPosition.Value = new float3(0f, 0.01f, 0f);
         spawnSlot.Tag.Value = "spawn";
-        spawnSlot.AttachComponent<SimpleUserSpawn>();
-        var spawnArea = spawnSlot.AttachComponent<CommonSpawnArea>();
-        var spawnPoints = spawnSlot.AttachComponent<CirclePointGenerator>();
+        spawnSlot.AttachComponent<UserSpawnPoint>();
+        var spawnArea = spawnSlot.AttachComponent<SpawnZone>();
+        var spawnPoints = spawnSlot.AttachComponent<RingPointSource>();
         spawnPoints.Radius.Value = 4f;
-        spawnArea.SpawnPointGenerator.Target = spawnPoints;
+        spawnArea.Points.Target = spawnPoints;
         // disc and ring are additive, alpha is the strength -xlinka
         spawnSlot.AddSlot("Visual").AttachComponent<GlowCircle>()
             .Setup(4f, 0.08f,
@@ -91,11 +91,11 @@ internal sealed class GridSpaceWorldTemplate : WorldTemplateDefinition
         groundRenderer.ShadowCastMode.Value = ShadowCastMode.Off;
 
         var groundCollider = groundSlot.AttachComponent<BoxCollider>();
-        groundCollider.CharacterCollider.Value = true;
+        groundCollider.CharacterSolid.Value = true;
         groundCollider.Type.Value = ColliderType.Static;
         groundCollider.Size.Value = groundMesh.Size.Value;
 
-        // satin dielectric on PBS so the preview ball shows sky and sun with the shader's own fresnel, not the
+        // satin dielectric on the lit material so the preview ball shows sky and sun with the shader's own fresnel, not the
         // floor's planar grid with a seam -xlinka
         var orbSlot = world.RootSlot.AddSlot("MaterialOrb");
         orbSlot.LocalPosition.Value = new float3(0.95f, 1.25f, -1.05f);
@@ -106,8 +106,8 @@ internal sealed class GridSpaceWorldTemplate : WorldTemplateDefinition
         orbMesh.Segments.Value = 32;
         orbMesh.Rings.Value = 20;
 
-        var orbMaterial = orbSlot.AttachComponent<PBS_Metallic>();
-        orbMaterial.AlbedoColor.Value = new colorHDR(0.66f, 0.70f, 0.76f, 1f);
+        var orbMaterial = orbSlot.AttachComponent<LitMaterial>();
+        orbMaterial.BaseColor.Value = new colorHDR(0.66f, 0.70f, 0.76f, 1f);
         orbMaterial.Metallic.Value = 0f;
         orbMaterial.Smoothness.Value = 0.6f;
 

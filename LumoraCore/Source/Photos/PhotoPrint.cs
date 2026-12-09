@@ -61,7 +61,11 @@ public static class PhotoPrint
         Describe(slot, world, facts);
 
         if (EngineSettings.PhotosToInventory && Inventory.IsSignedIn)
+        {
             await KeepAsync(slot, image);
+            // its finish can hand the rest to main between frames, back in before the slot goes - xlinka
+            await WorldContext.ToWorld();
+        }
         else if (aside)
             LumoraLogger.Log("Photos: no world or inventory copy was kept; the local photo save was handled separately");
         if (aside && !slot.IsDestroyed)
@@ -73,7 +77,7 @@ public static class PhotoPrint
     {
         var quad = slot.AttachComponent<QuadMesh>();
         quad.Size.Value = new float2(width, width * 9f / 16f);
-        quad.DualSided.Value = false;
+        quad.DoubleSided.Value = false;
         var renderer = slot.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = quad;
         var picture = slot.AttachComponent<ImageProvider>();
@@ -88,7 +92,7 @@ public static class PhotoPrint
         size.ColliderTarget.Target = collider;
         size.MaxSide.Value = width;
         var material = slot.AttachComponent<UnlitMaterial>();
-        material.Texture.Target = picture;
+        material.BaseTexture.Target = picture;
         material.BlendMode.Value = clear ? BlendMode.Alpha : BlendMode.Opaque;
         material.Culling.Value = clear ? Culling.None : Culling.Front;
         renderer.Material.Target = material;
@@ -124,13 +128,13 @@ public static class PhotoPrint
         var grab = slot.AttachComponent<Grabbable>();
         grab.Scalable.Value = true;
         var material = slot.AttachComponent<UnlitMaterial>();
-        material.Texture.Target = picture;
+        material.BaseTexture.Target = picture;
         material.Culling.Value = Culling.Front;
-        material.StereoTextureTransform.Value = true;
-        material.LeftEyeTextureScale.Value = new float2(0.5f, 1f);
-        material.LeftEyeTextureOffset.Value = float2.Zero;
-        material.RightEyeTextureScale.Value = new float2(0.5f, 1f);
-        material.RightEyeTextureOffset.Value = new float2(0.5f, 0f);
+        material.SeparateRightEye.Value = true;
+        material.LeftEyeTiling.Value = new float2(0.5f, 1f);
+        material.LeftEyeTilingOffset.Value = float2.Zero;
+        material.RightEyeTiling.Value = new float2(0.5f, 1f);
+        material.RightEyeTilingOffset.Value = new float2(0.5f, 0f);
         renderer.Material.Target = material;
         OtherFace(slot, quad, material);
     }
@@ -152,7 +156,7 @@ public static class PhotoPrint
         var grab = slot.AttachComponent<Grabbable>();
         grab.Scalable.Value = true;
         var material = slot.AttachComponent<UnlitMaterial>();
-        material.Texture.Target = picture;
+        material.BaseTexture.Target = picture;
         material.Culling.Value = Culling.None;
         renderer.Material.Target = material;
     }

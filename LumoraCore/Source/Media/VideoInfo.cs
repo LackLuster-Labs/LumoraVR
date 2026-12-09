@@ -14,7 +14,7 @@ public sealed record VideoReadyInfo(
     int Width,
     int Height,
     bool HasAlpha,
-    string PlaybackEngine,
+    string Backend,
     IReadOnlyList<VideoAudioTrack> AudioTracks,
     bool IsLive);
 

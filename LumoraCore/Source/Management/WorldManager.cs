@@ -576,7 +576,7 @@ public class WorldManager : IDisposable
 
         if (world.IsDestroyed)
         {
-            LumoraLogger.Warn($"WorldManager: Cannot focus destroyed world '{world.WorldName.Value}'");
+            LumoraLogger.Warn($"WorldManager: '{world.WorldName.Value}' is destroyed already, focus stays where it is");
             return;
         }
 

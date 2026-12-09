@@ -9,7 +9,7 @@ using Lumora.Core.Phos;
 
 namespace Lumora.Core.Components.Scripting;
 
-// Built locally, never synced. Lines use four-sided rods; triangles are double-sided.
+// built locally and never synced, lines are four sided rods and triangles are double sided
 [ComponentCategory("Hidden")]
 public sealed class ScriptDrawingMesh : ProceduralMesh
 {
@@ -64,10 +64,10 @@ public sealed class ScriptDrawingMesh : ProceduralMesh
                 BuildFace(mesh, submesh, shape, ref vertex, ref triangle);
         }
 
-        uploadHint[MeshUploadHint.Flag.Geometry] = true;
-        uploadHint[MeshUploadHint.Flag.Dynamic] = true;
-        uploadHint[MeshUploadHint.Flag.Normals] = true;
-        uploadHint[MeshUploadHint.Flag.Colors] = true;
+        meshChanges[MeshChanges.Part.Geometry] = true;
+        meshChanges[MeshChanges.Part.Dynamic] = true;
+        meshChanges[MeshChanges.Part.Normals] = true;
+        meshChanges[MeshChanges.Part.Colors] = true;
     }
 
     protected override void ClearMeshData()

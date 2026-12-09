@@ -11,7 +11,7 @@ using Lumora.Script;
 namespace Lumora.Core.Components.Scripting;
 
 [ComponentCategory("Hidden")]
-public sealed class ScriptPortDrop : Component, IProxyReceiver
+public sealed class ScriptPortDrop : Component, IGripReceiver
 {
     public ScriptGraphNode? Node { get; set; }
     public string Port { get; set; } = string.Empty;
@@ -29,7 +29,7 @@ public sealed class ScriptPortDrop : Component, IProxyReceiver
         {
             if (held[i] is not Component component || component.Slot == null)
                 continue;
-            var proxy = component.Slot.GetComponent<ReferenceProxy>();
+            var proxy = component.Slot.GetComponent<ReferenceGrip>();
             IWorldElement? element = proxy?.Target.Target;
             // no card, an asset input takes what the held thing carries like a sound orbs clip as an inspector field
             // does
@@ -120,6 +120,9 @@ public sealed class ScriptPortDrop : Component, IProxyReceiver
         var wanted = type.ClrType;
         if (wanted.IsInstanceOfType(element) || ShaderPropertyFields.Accepts(element, wanted))
             return element;
+        // a picture property card stands for its texture reference
+        if (ScriptFieldNodes.Backing(element) is { } backing && !ReferenceEquals(backing, element))
+            return Pick(type, backing);
         if (element is ISyncRef reference && reference.Target is { } target && wanted.IsInstanceOfType(target))
             return target;
         if (element is Slot slot)

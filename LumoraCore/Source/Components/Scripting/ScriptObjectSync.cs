@@ -14,7 +14,7 @@ namespace Lumora.Core.Components.Scripting;
 [ComponentCategory("Hidden")]
 public sealed class ScriptObjectSync : Component
 {
-    // who an event goes to: everyone but its sender, or the user whose id it carries
+    // everyone but the sender, otherwise the user whose id the event carries - xlinka
     public const string Everyone = "*";
     public const string NamedEventFunction = "NamedEvent";
 
@@ -83,7 +83,7 @@ public sealed class ScriptObjectSync : Component
             Owner.Target = local;
     }
 
-    // the owner as every machine reads it: the one set while they are here, else the host
+    // the set owner while theyre here, else the host, same answer on every machine - xlinka
     public User? CurrentOwner
     {
         get
@@ -105,8 +105,8 @@ public sealed class ScriptObjectSync : Component
 
     public static string IdOf(User user) => user.ReferenceID.ToHexString();
 
-    // an event for the graph on receiver to every other machine (0), to the owner (1) or to every other machine but this
-    // one (2), the same as 0 here: the sender runs its own copy itself. false when there was nobody to send it to
+    // who 0 = every other machine, 1 = the owner, 2 = every other but this one, which is just 0 here since the sender
+    // runs its own copy. false when nobody was there to send it to - xlinka
     [SyncMethod]
     public bool Send(Slot? receiver, string? named, int who)
     {
@@ -191,8 +191,10 @@ public sealed class ScriptObjectSync : Component
 
     private static bool Answers(ScriptGroupRuntime runtime)
     {
-        foreach (var entry in runtime.Runner.Compiled.Functions)
+        var functions = runtime.Runner.Compiled.Functions;
+        for (int i = 0; i < functions.Count; i++)
         {
+            var entry = functions[i];
             if (entry.Name == NamedEventFunction && entry.Signature.Inputs.Count == 1 && entry.Signature.Outputs.Count == 0)
                 return true;
         }

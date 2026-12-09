@@ -193,6 +193,27 @@ internal sealed unsafe class DBusConnection : IDisposable
         }
     }
 
+    // false when no answer came within wait, the late answer is dropped when it lands - xlinka
+    public bool CallAndWait(TimeSpan wait, string destination, string path, string iface, string member, string signature, params object[] args)
+    {
+        uint serial = (uint)Interlocked.Increment(ref _serial);
+        using var done = new ManualResetEventSlim(false);
+        lock (_gate)
+            _pending[serial] = (done, null);
+        bool answered;
+        try
+        {
+            Send(Build(DBusMessage.MethodCall, serial, destination, path, iface, member, signature, args));
+            answered = done.Wait(wait);
+        }
+        finally
+        {
+            lock (_gate)
+                _pending.Remove(serial);
+        }
+        return answered;
+    }
+
     public void CallNoReply(string destination, string path, string iface, string member, string signature, params object[] args)
     {
         uint serial = (uint)Interlocked.Increment(ref _serial);

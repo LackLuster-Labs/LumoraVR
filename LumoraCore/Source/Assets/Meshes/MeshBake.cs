@@ -149,36 +149,13 @@ internal static class MeshBake
             var bones = new float4x4[mesh.BoneCount];
             for (int b = 0; b < bones.Length; b++)
             {
-                var bone = BoneSlot(renderer, mesh, b);
-                bones[b] = bone is { IsDestroyed: false } ? worldToSpace * bone.LocalToWorld * mesh.GetBoneBindPose(b) : piece.Matrix;
+                var bone = renderer.ResolveBone(mesh, b);
+                bones[b] = bone is { IsDestroyed: false } ? worldToSpace * bone.LocalToWorld * renderer.BoneBindPose(mesh, b) : piece.Matrix;
             }
             piece.Bones = bones;
             piece.Bindings = mesh.RawBoneBindings.AsSpan(0, count).ToArray();
         }
         return AddParts(piece, mesh, renderer.MaterialFor);
-    }
-
-    // same order the renderer hook maps a mesh bone, by name then the bone list then skeleton order
-    private static Slot? BoneSlot(SkinnedMeshRenderer renderer, PhosMesh mesh, int index)
-    {
-        var skeleton = renderer.Skeleton.Target;
-        if (index < renderer.BoneNames.Count)
-            return Named(skeleton, renderer.BoneNames[index]);
-        if (index < renderer.Bones.Count)
-            return renderer.Bones[index];
-        return Named(skeleton, mesh.GetBoneName(index)) ?? (skeleton != null && index < skeleton.BoneSlots.Count ? skeleton.BoneSlots[index] : null);
-    }
-
-    private static Slot? Named(SkeletonBuilder? skeleton, string? name)
-    {
-        if (skeleton == null || string.IsNullOrEmpty(name))
-            return null;
-        for (int i = 0; i < skeleton.BoneNames.Count && i < skeleton.BoneSlots.Count; i++)
-        {
-            if (string.Equals(skeleton.BoneNames[i], name, StringComparison.Ordinal))
-                return skeleton.BoneSlots[i];
-        }
-        return null;
     }
 
     private static Piece? CopyArrays(PhosMesh mesh)

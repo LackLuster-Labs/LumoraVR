@@ -119,7 +119,7 @@ public class ClipboardImporter : Component
         }
         if (selected == null || selected.IsDestroyed || selected == world!.RootSlot
             || selected.GetComponent<UserRoot>() != null || selected.GetComponent<ToolItem>() is { IsEquipped: true }
-            || DuplicateBlock.Blocks(selected)) return;
+            || DuplicateGuard.Blocks(selected)) return;
         // a clipboard copy is a copy, an accounts seal keeps it to its owner
         if (Lumora.Core.Security.ItemSeals.RefusesHere(selected, Lumora.Core.Security.SealRule.SaveCopy)) return;
         if (PublishedWorldCopies.RefusesObject(selected, null, out var copyRefusal))
@@ -154,7 +154,7 @@ public class ClipboardImporter : Component
         if (_copiedObject == null || _copyToken == null
             || Engine.Current?.InputInterface?.ClipboardText?.GetText() != _copyToken) return false;
         var world = Engine.Current?.WorldManager?.FocusedWorld;
-        if (ImportDialog.SpawnRefusal(world) is { } refusal) { Tell(world, NotPasted, refusal); return true; }
+        if (ImportPanel.SpawnRefusal(world) is { } refusal) { Tell(world, NotPasted, refusal); return true; }
         // this runs in userspace, the paste goes in on the focused worlds own update or its sync thread can be
         // holding it and the write gets refused -xlinka
         var into = world!;

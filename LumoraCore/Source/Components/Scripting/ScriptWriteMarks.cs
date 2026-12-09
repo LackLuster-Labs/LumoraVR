@@ -27,7 +27,7 @@ public sealed class ScriptWriteMarks : Component
     private readonly List<ScriptWireCurve> _curves = new();
     private readonly List<(float3 Center, float Radius, color Tint)> _beads = new();
     private readonly HashSet<IWorldElement> _beaded = new();
-    private readonly Dictionary<IWorldElement, List<ReferenceProxySource>> _rows = new();
+    private readonly Dictionary<IWorldElement, List<ReferenceGripSource>> _rows = new();
     private Slot? _lineSlot;
     private Slot? _beadSlot;
     private ScriptWireMesh? _lines;
@@ -133,8 +133,8 @@ public sealed class ScriptWriteMarks : Component
                 _colours[target.Target] = Hue(_colours.Count);
             if (target.Target is not ScriptGraphNode && !_rows.ContainsKey(target.Target))
             {
-                var rows = new List<ReferenceProxySource>();
-                ReferenceProxySource.RowsOf(World, target.Target, rows);
+                var rows = new List<ReferenceGripSource>();
+                ReferenceGripSource.RowsOf(World, target.Target, rows);
                 _rows[target.Target] = rows;
             }
         }

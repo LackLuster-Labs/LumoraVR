@@ -1,14 +1,17 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Lumora.Core.Localization;
 using Lumora.Core.Math;
 using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Components;
 
-// Script undo parks slots here; delete undo uses snapshots instead.
+// script undo parks slots here, and a big delete waits here while its snapshot is written. see SlotSnapshot.Pen - xlinka
 public static class UndoGraveyard
 {
     private const string SlotName = "UndoGraveyard";
@@ -63,7 +66,8 @@ public static class UndoGraveyard
     }
 }
 
-// Restore creates fresh IDs and requires the original parent. Falling back to world root would resurrect deleted content.
+// restore makes fresh IDs and needs the original parent, falling back to world root would bring deleted stuff back
+// from the dead
 public sealed class SlotExistenceUndoBatch : IUndoBatch, IUndoTargetQuery, IUndoRetarget
 {
     private sealed class Entry
@@ -71,6 +75,12 @@ public sealed class SlotExistenceUndoBatch : IUndoBatch, IUndoTargetQuery, IUndo
         public Slot? Live;
         public Slot? Parent;
         public SlotSnapshot? Saved;
+        // in the undo pen. Parked sits whole in the graveyard while Taking writes its snapshot, then Razing takes it
+        // down. Loading is an undo coming back through the pen
+        public Slot? Parked;
+        public SlotSnapshot.Taking? Taking;
+        public SlotSnapshot.Razing? Razing;
+        public SlotSnapshot.Loading? Loading;
     }
 
     private readonly List<Entry> _entries = new();
@@ -78,6 +88,21 @@ public sealed class SlotExistenceUndoBatch : IUndoBatch, IUndoTargetQuery, IUndo
     private readonly bool _isDestroy;
     private Slot? _assetsInto;
     private readonly ReferenceTranslator _translator = new();
+
+    // steps with pen work still going in each world, so an undo or redo can finish those loads first
+    private static readonly ConditionalWeakTable<World, List<SlotExistenceUndoBatch>> Working = new();
+    private static readonly long SliceTicks = Stopwatch.Frequency * 4 / 1000;
+    // a take down slice is half that, each destroy leaves about as much again for the frame end
+    private static readonly long RazeSliceTicks = Stopwatch.Frequency * 2 / 1000;
+    private readonly List<IUpdatable> _held = new();
+    private Dictionary<RefID, RefID> _rebuilt = new();
+    private Action? _work;
+    private bool _queued;
+    private bool _evicted;
+
+    // set by the undo manager while it plays this step on its own. inside a composite the steps after this one need
+    // its objects there when it returns, so only then may it use the pen
+    internal bool Alone;
 
     public LocaleText LocalizedDescription { get; }
 
@@ -114,6 +139,16 @@ public sealed class SlotExistenceUndoBatch : IUndoBatch, IUndoTargetQuery, IUndo
         if (batch == null)
             return null;
         return batch.TakeOut() ? batch : null;
+    }
+
+    // the hand and inspector deletes. a big object only moves into the undo pen in this frame, the rest follows over
+    // the next ones
+    public static SlotExistenceUndoBatch? DestroyThroughPen(World? world, IEnumerable<Slot> slots)
+    {
+        var batch = Create(world, DestroyOpenPanels(slots), UndoLocale.Destroy, isDestroy: true, assetsInto: null);
+        if (batch == null)
+            return null;
+        return batch.TakeOut(pen: true) ? batch : null;
     }
 
     // assets still in use outside the object stay, under assetsInto or a new holder at the world root
@@ -191,9 +226,9 @@ public sealed class SlotExistenceUndoBatch : IUndoBatch, IUndoTargetQuery, IUndo
         return false;
     }
 
-    public bool Undo() => _isDestroy ? PutBack() : TakeOut();
+    public bool Undo() => _isDestroy ? PutBack() : TakeOut(pen: Alone);
 
-    public bool Redo() => _isDestroy ? TakeOut() : PutBack();
+    public bool Redo() => _isDestroy ? TakeOut(pen: Alone) : PutBack();
 
     public bool ReferencesElement(IWorldElement element)
     {
@@ -218,15 +253,30 @@ public sealed class SlotExistenceUndoBatch : IUndoBatch, IUndoTargetQuery, IUndo
     }
 
     // a worn avatar stays, wearing changes what the object means and an old step cant take the body away
-    private bool TakeOut()
+    private bool TakeOut(bool pen = false)
     {
-        bool any = false;
+        // an undo still loading comes in whole first, those are the parts this takes out
+        FinishLoading();
+        bool any = false, parked = false;
         foreach (var entry in _entries)
         {
             var slot = entry.Live;
-            if (slot == null || slot.IsDestroyed || entry.Saved != null || UndoTargets.ContainsWornAvatar(slot) || !slot.MayDestroy())
+            if (slot == null || slot.IsDestroyed || entry.Saved != null)
+                continue;
+            // open loom cards out first, the walks below and the destroy then never see them - xlinka
+            Lumora.Core.Scripting.ScriptCardWork.LiftUnder(slot);
+            if (UndoTargets.ContainsWornAvatar(slot) || !slot.MayDestroy())
                 continue;
             var parent = slot.Parent;
+            if (pen && Park(slot))
+            {
+                entry.Parent = parent;
+                entry.Parked = slot;
+                entry.Taking = new SlotSnapshot.Taking(slot, _translator);
+                entry.Live = null;
+                any = parked = true;
+                continue;
+            }
             var into = _assetsInto is { IsDestroyed: false } holder ? holder : null;
             var saved = SlotSnapshot.TakeOut(slot, _translator, keepAssets: true, into);
             if (saved == null)
@@ -236,17 +286,52 @@ public sealed class SlotExistenceUndoBatch : IUndoBatch, IUndoTargetQuery, IUndo
             entry.Live = null;
             any = true;
         }
+        if (parked)
+            Queue();
         return any;
+    }
+
+    // one move into the graveyard. too small, refused, or something of it would stay behind or stay in use and the
+    // frame does the lot as before
+    private bool Park(Slot slot)
+    {
+        if (!SlotSnapshot.WorthPenning(slot) || !slot.ParentSlotRef.IsWriteAllowedQuietly())
+            return false;
+        var survivors = new List<Slot>();
+        slot.CollectSurvivors(survivors);
+        if (survivors.Count > 0 || slot.HasAssetsReferencedOutside())
+            return false;
+        try
+        {
+            if (UndoGraveyard.Acquire(_world) is not { } graveyard)
+                return false;
+            slot.SetParent(graveyard, preserveGlobalTransform: false);
+            if (!ReferenceEquals(slot.Parent, graveyard))
+                return false;
+            Regroup(slot);
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private bool PutBack()
     {
+        // a take down under way ends first, its snapshot is what comes back
+        foreach (var entry in _entries)
+        {
+            if (entry.Razing != null)
+                FinishRazing(entry);
+        }
+
         // all or nothing on the destination, a parent destroyed since means this step has nowhere valid to put its
         // slots back
         bool anySaved = false;
         foreach (var entry in _entries)
         {
-            if (entry.Saved == null)
+            if (entry.Saved == null && entry.Parked == null)
                 continue;
             anySaved = true;
             if (!UndoTargets.CanRestoreUnder(entry.Parent))
@@ -255,12 +340,28 @@ public sealed class SlotExistenceUndoBatch : IUndoBatch, IUndoTargetQuery, IUndo
         if (!anySaved)
             return false;
 
+        // still whole in the pen, it goes back with its own ids and nothing is rebuilt
+        bool any = false;
+        foreach (var entry in _entries)
+        {
+            if (entry.Parked is not { } parked)
+                continue;
+            entry.Parked = null;
+            entry.Taking = null;
+            MoveBack(parked, entry.Parent ?? _world.RootSlot);
+            Regroup(parked);
+            entry.Live = parked;
+            any = true;
+        }
+
         foreach (var entry in _entries)
             entry.Saved?.Forget();
 
+        if (Alone && Stage())
+            return true;
+
         var rebuilt = new Dictionary<RefID, RefID>();
         var back = new List<SlotSnapshot>();
-        bool any = false;
         // the snapshots share one translator, the first load finishing would write off a wire into a later one as
         // never resolved. a copy and the loom card it brought along off the object wire both ways ffs
         int last = _entries.FindLastIndex(entry => entry.Saved != null);
@@ -284,11 +385,262 @@ public sealed class SlotExistenceUndoBatch : IUndoBatch, IUndoTargetQuery, IUndo
         return any;
     }
 
-    // the snapshots go with the step, their objects are already destroyed
+    // the snapshots go with the step. what is still in the pen goes now since nothing can bring it back, a load under
+    // way still lands since the step had already put it back
     public void OnEvicted()
     {
+        _evicted = true;
         foreach (var entry in _entries)
+        {
+            if (entry.Parked != null)
+            {
+                entry.Taking = null;
+                FinishRazing(entry);
+            }
+            if (entry.Loading == null)
+                entry.Saved = null;
+        }
+        if (!HasLoading())
+            Done();
+    }
+
+    // THE UNDO PEN
+    // see SlotSnapshot.Pen. the world update plays a slice a frame till nothing is left in the pen
+
+    // an undo or redo finishes the loads under way in its world first, the step it plays may point into one
+    internal static void FinishLoads(World? world)
+    {
+        if (world == null || !Working.TryGetValue(world, out var working) || working.Count == 0)
+            return;
+        foreach (var batch in new List<SlotExistenceUndoBatch>(working))
+            batch.FinishLoading();
+    }
+
+    // a big undo loads into the pen over the next frames and moves out whole, the step reads as done now
+    private bool Stage()
+    {
+        int last = _entries.FindLastIndex(entry => entry.Saved != null);
+        if (last < 0)
+            return false;
+        int counted = 0;
+        bool worth = false;
+        var gate = _world.DataModelPermissions;
+        foreach (var entry in _entries)
+        {
+            if (entry.Saved is not { } saved)
+                continue;
+            // the move out of the pen would be refused where a load in place is not, under another user's body
+            if (gate != null && !gate.AllowsPlacingUnder(null, entry.Parent ?? _world.RootSlot))
+                return false;
+            if (!worth)
+                worth = saved.WorthStaging(counted, out counted);
+        }
+        if (!worth || Pen() == null)
+            return false;
+        for (int i = 0; i <= last; i++)
+        {
+            if (_entries[i].Saved is { } saved)
+                _entries[i].Loading = new SlotSnapshot.Loading(saved, more: i < last);
+        }
+        _rebuilt = new Dictionary<RefID, RefID>();
+        Queue();
+        return true;
+    }
+
+    private Slot? Pen()
+    {
+        try
+        {
+            return UndoGraveyard.Acquire(_world);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private void Queue()
+    {
+        var working = Working.GetValue(_world, _ => new List<SlotExistenceUndoBatch>());
+        if (!working.Contains(this))
+            working.Add(this);
+        if (_queued)
+            return;
+        _queued = true;
+        _world.RunOnNextUpdate(_work ??= Work);
+    }
+
+    private void Done()
+    {
+        if (Working.TryGetValue(_world, out var working))
+            working.Remove(this);
+    }
+
+    private bool HasLoading() => _entries.Exists(entry => entry.Loading != null);
+
+    private void Work()
+    {
+        _queued = false;
+        if (_world.IsDisposed || _world.IsDestroyed)
+            return;
+        if (Step(Stopwatch.GetTimestamp() + SliceTicks))
+            Queue();
+        else
+            Done();
+    }
+
+    // true while anything is left
+    private bool Step(long until)
+    {
+        bool pending = false;
+        foreach (var entry in _entries)
+        {
+            if (entry.Parked is not { } parked)
+                continue;
+            if (parked.IsDestroyed)
+            {
+                // taken down by someone else first, nothing of it can come back
+                entry.Parked = null;
+                entry.Taking = null;
+                entry.Razing = null;
+                continue;
+            }
+            if (!UndoGraveyard.Holds(parked))
+            {
+                // moved back out by someone, it goes now as it would have without the pen
+                FinishTaking(entry);
+                continue;
+            }
+            if (entry.Taking is { } taking)
+            {
+                if (taking.Step(until))
+                {
+                    entry.Saved = taking.Snapshot;
+                    entry.Taking = null;
+                    entry.Razing = new SlotSnapshot.Razing(parked);
+                }
+                pending = true;
+                continue;
+            }
+            if (entry.Razing is { } razing && !razing.Step(System.Math.Min(until, Stopwatch.GetTimestamp() + RazeSliceTicks)))
+            {
+                pending = true;
+                continue;
+            }
+            entry.Razing = null;
+            entry.Parked = null;
+        }
+        if (HasLoading() && StepLoads(until))
+            pending = true;
+        return pending;
+    }
+
+    // true while parts are still to load. startups and hooks are held like a staged spawn's and let go on landing
+    private bool StepLoads(long until)
+    {
+        var pen = Pen();
+        var updates = _world.UpdateManager;
+        _world.BeginDeferredHookCreation();
+        updates?.HoldStartups(_held);
+        try
+        {
+            foreach (var entry in _entries)
+            {
+                if (entry.Loading is { Done: false } loading
+                    && !loading.Step(pen ?? entry.Parent ?? _world.RootSlot, until, _rebuilt))
+                    return true;
+            }
+        }
+        finally
+        {
+            updates?.EndStartupHold();
+            _world.EndDeferredHookCreation();
+        }
+        Land();
+        return false;
+    }
+
+    // every part is in, the objects move out of the pen together and the rest of a put back follows as before
+    private void Land()
+    {
+        var back = new List<SlotSnapshot>();
+        foreach (var entry in _entries)
+        {
+            if (entry.Loading is not { } loading)
+                continue;
+            entry.Loading = null;
+            if (loading.Slot is not { IsDestroyed: false } slot || entry.Saved is not { } saved)
+                continue;
+            MoveBack(slot, entry.Parent ?? _world.RootSlot);
+            Regroup(slot);
+            saved.Landed(_rebuilt);
+            entry.Live = slot;
             entry.Saved = null;
+            back.Add(saved);
+        }
+        UndoForward.Rebuilt(_world, _rebuilt);
+        foreach (var saved in back)
+            saved.DropKeptAssets();
+        _world.UpdateManager?.ReleaseStartups(_held);
+        _held.Clear();
+        _rebuilt = new Dictionary<RefID, RefID>();
+        if (_evicted)
+        {
+            foreach (var entry in _entries)
+                entry.Saved = null;
+        }
+    }
+
+    // as system on the authority, the way a survivor hangs back. on any other machine a plain move, and where that is
+    // refused the move a load in place would have made anyway
+    private void MoveBack(Slot slot, Slot parent)
+    {
+        bool authority = _world.IsAuthority;
+        try
+        {
+            using (authority ? _world.DataModelPermissions?.EnterSystemBypass() : default)
+                slot.SetParent(parent, preserveGlobalTransform: false);
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+        if (authority || ReferenceEquals(slot.Parent, parent))
+            return;
+        using (_world.DataModelPermissions?.EnterSystemBypass())
+            slot.SetParent(parent, preserveGlobalTransform: false);
+    }
+
+    // loom nodes deep in an object that moved in or out of the pen, see ScriptNodeGroups.MovedUnder
+    private void Regroup(Slot slot) => _world.ScriptsIfAny?.Groups.MovedUnder(slot);
+
+    private void FinishLoading()
+    {
+        if (!HasLoading())
+            return;
+        while (StepLoads(0))
+        {
+        }
+        if (!_entries.Exists(entry => entry.Parked != null))
+            Done();
+    }
+
+    private static void FinishTaking(Entry entry)
+    {
+        if (entry.Taking is { } taking)
+        {
+            taking.Step(0);
+            entry.Saved = taking.Snapshot;
+            entry.Taking = null;
+        }
+        FinishRazing(entry);
+    }
+
+    private static void FinishRazing(Entry entry)
+    {
+        if (entry.Parked is { } parked)
+            (entry.Razing ??= new SlotSnapshot.Razing(parked)).Step(0);
+        entry.Razing = null;
+        entry.Parked = null;
     }
 }
 

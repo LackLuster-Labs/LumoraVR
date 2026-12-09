@@ -36,7 +36,7 @@ public sealed class DataTreeValue : DataTreeNode
         Type type = typeof(T);
 
         if (type.IsEnum)
-            return (T)Enum.Parse(type, Extract<string>());
+            return (T)DataTreeCoder.ParseEnum(type, Extract<string>());
 
         if (type == typeof(string))
         {
@@ -47,7 +47,7 @@ public sealed class DataTreeValue : DataTreeNode
             {
                 if (text[1] == '@')
                     return (T)(object)text.Substring(1);
-                throw new InvalidOperationException("DataTreeValue holds a URL, not a raw string.");
+                throw new InvalidOperationException("This value is a URL, read it with ExtractUrl");
             }
             return (T)(object)text;
         }

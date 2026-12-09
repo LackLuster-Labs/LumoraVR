@@ -47,8 +47,8 @@ public sealed class WorldPhysics
         }
     }
 
-    // refresh colliders moved this frame before casting, or attached objects lag behind the user root.
-    // only world-thread update casts can refresh them; other callers use the last placed poses - xlinka
+    // colliders moved this frame get refreshed before casting or attached objects lag behind the user root
+    // only world thread update casts can refresh them, anything else uses the last placed poses - xlinka
     private readonly List<Slot> _movedColliders = new();
 
     private void PlaceMoved()
@@ -292,8 +292,8 @@ public sealed class WorldPhysics
         return hook.ResolveSphere(in center, radius, exclude, out correctedCenter, out normal);
     }
 
-    // world-thread contacts report locally simulated bodies and notify opposite-side watchers with flipped normals
-    // ReportTouch is one-sided; the other watched side performs its own query - xlinka
+    // world thread contacts report locally simulated bodies and tell watchers on the other side with flipped normals
+    // ReportTouch is one sided, the other watched side runs its own query - xlinka
 
     private sealed class ContactWatch
     {
@@ -399,7 +399,7 @@ public sealed class WorldPhysics
         radius = DefaultBodyRadius * size;
         foreach (var capsule in slot.GetComponents<CapsuleCollider>())
         {
-            if (capsule.Type.Value == ColliderType.CharacterController && capsule.Radius.Value > 0f)
+            if (capsule.Type.Value == ColliderType.CharacterOnly && capsule.Radius.Value > 0f)
             {
                 radius = capsule.Radius.Value * size;
                 break;

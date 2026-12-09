@@ -106,12 +106,16 @@ public sealed class VariableBinding<T> : IDisposable
         }
 
         // local value changed while bound, publish it. the LastValue guard stops a just-received broadcast echoing
-        // back into the manager
+        // back into the manager. what was published is remembered here too, a holder its drive keeps never gets the
+        // broadcast that would note it - xlinka
         if (_manager != null && hasLocalValue)
         {
             var local = _readLocal();
             if (!EqualityComparer<T>.Default.Equals(local, _lastValue))
+            {
+                _lastValue = local;
                 _manager.SetValue(local);
+            }
         }
 
         return rebound;

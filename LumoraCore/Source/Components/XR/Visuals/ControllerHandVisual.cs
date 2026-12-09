@@ -12,7 +12,7 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components;
 
-// attach to the same slot as a TrackedDevicePositioner and set HandSide before the component reaches OnStart
+// attach to the same slot as a TrackedDeviceDriver and set HandSide before the component reaches OnStart
 [ComponentCategory("Users")]
 public sealed class ControllerHandVisual : Component
 {
@@ -50,7 +50,7 @@ public sealed class ControllerHandVisual : Component
     // PRIVATE STATE
 
     private Slot         _handSkeletonRoot = null!;
-    private PBS_Metallic _handMaterial = null!;
+    private LitMaterial _handMaterial = null!;
     private HandSkeletonMesh _skeletonMesh = null!;
     private List<JointEntry> _joints = null!;
     private List<BoneEntry>  _bones = null!;
@@ -161,9 +161,9 @@ public sealed class ControllerHandVisual : Component
 
         // one material shared by every joint sphere and bone cylinder
         var matSlot = _handSkeletonRoot.AddSlot("HandSkeletonMaterial");
-        _handMaterial = matSlot.AttachComponent<PBS_Metallic>();
-        _handMaterial.AlbedoColor.Value   = new colorHDR(0.82f, 0.82f, 0.86f, 1f);
-        _handMaterial.EmissiveColor.Value = new colorHDR(0.06f, 0.06f, 0.10f, 1f);
+        _handMaterial = matSlot.AttachComponent<LitMaterial>();
+        _handMaterial.BaseColor.Value   = new colorHDR(0.82f, 0.82f, 0.86f, 1f);
+        _handMaterial.GlowColor.Value = new colorHDR(0.06f, 0.06f, 0.10f, 1f);
         _handMaterial.Metallic.Value      = 0.25f;
         _handMaterial.Smoothness.Value    = 0.55f;
         _handMaterial.RenderQueue.Value   = 60;

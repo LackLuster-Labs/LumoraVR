@@ -29,8 +29,10 @@ public enum PlaybackAction : byte
     Resume,
     Pause,
     Stop,
-    ToggleResumePause,
-    TogglePlayStop,
+    [OldName("ToggleResumePause")]
+    PauseOrResume,
+    [OldName("TogglePlayStop")]
+    PlayOrStop,
     // toggles loop without moving the playhead
     ToggleLoop,
     EnableLoop,

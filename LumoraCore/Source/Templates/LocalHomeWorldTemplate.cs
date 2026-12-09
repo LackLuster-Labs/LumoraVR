@@ -23,11 +23,11 @@ internal sealed class LocalHomeWorldTemplate : WorldTemplateDefinition
         var spawnSlot = world.RootSlot.AddSlot("SpawnArea");
         spawnSlot.LocalPosition.Value = new float3(0f, 0.01f, 0f);
         spawnSlot.Tag.Value = "spawn";
-        spawnSlot.AttachComponent<SimpleUserSpawn>();
-        var spawnArea = spawnSlot.AttachComponent<CommonSpawnArea>();
-        var spawnPoints = spawnSlot.AttachComponent<CirclePointGenerator>();
+        spawnSlot.AttachComponent<UserSpawnPoint>();
+        var spawnArea = spawnSlot.AttachComponent<SpawnZone>();
+        var spawnPoints = spawnSlot.AttachComponent<RingPointSource>();
         spawnPoints.Radius.Value = 2f;
-        spawnArea.SpawnPointGenerator.Target = spawnPoints;
+        spawnArea.Points.Target = spawnPoints;
         spawnSlot.AddSlot("Visual").AttachComponent<GlowCircle>()
             .Setup(2f, 0.15f,
                 new colorHDR(0.85f, 0.83f, 0.78f, 0.3f), // faint white pool, alpha scales additive strength
@@ -170,7 +170,7 @@ internal sealed class LocalHomeWorldTemplate : WorldTemplateDefinition
         dropletParticles.Seed.Value = 1771;
 
         var groundCollider = groundSlot.AttachComponent<CylinderCollider>();
-        groundCollider.CharacterCollider.Value = true;
+        groundCollider.CharacterSolid.Value = true;
         groundCollider.Type.Value = ColliderType.Static;
         groundCollider.Radius.Value = groundMesh.Radius.Value;
         groundCollider.Height.Value = groundMesh.Height.Value;

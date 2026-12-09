@@ -8,10 +8,10 @@ using Lumora.Core.Media;
 
 namespace Lumora.Core.Components.Audio;
 
-// Cue state and transport are local. Position uses the local clock since cue start.
-// The world thread copies fields under a lock; the audio thread never accesses sync members.
+// cue state and transport are local, Position runs on the local clock from cue start
+// the world thread copies fields across under a lock, the audio thread never touches sync members
 [ComponentCategory("Audio")]
-public sealed class AudioCuePlayer : Component, IWorldAudioDataSource, IPlayable
+public sealed class AudioCuePlayer : Component, IWorldAudioFeed, IPlayable
 {
     public readonly AssetRef<AudioClip> Clip;
 

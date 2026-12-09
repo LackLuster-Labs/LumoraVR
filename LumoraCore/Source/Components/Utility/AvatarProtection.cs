@@ -159,7 +159,7 @@ public sealed class AvatarProtection : Component, ICustomInspectorUI, IInspector
             }
             catch (Exception ex)
             {
-                LumoraLogger.Warn($"Avatar Protection: checking one failed: {ex.Message}");
+                LumoraLogger.Warn($"Avatar Seal: checking one failed: {ex.Message}");
                 verdict = ProtectionDirectory.Verdict.Unreachable;
             }
             world.RunSynchronously(() => Settle(generation, verdict));
@@ -179,7 +179,7 @@ public sealed class AvatarProtection : Component, ICustomInspectorUI, IInspector
                 break;
             case ProtectionDirectory.Verdict.Broken:
                 _retries = 0;
-                LumoraLogger.Warn($"Avatar Protection: the one on '{Slot?.Name.Value}' does not check out against {Owner}'s keys");
+                LumoraLogger.Warn($"Avatar Seal: the one on '{Slot?.Name.Value}' does not check out against {Owner}'s keys");
                 SetState(SealState.Broken);
                 break;
             default:
@@ -221,7 +221,7 @@ public sealed class AvatarProtection : Component, ICustomInspectorUI, IInspector
         }
         catch (Exception ex)
         {
-            LumoraLogger.Warn($"Avatar Protection: a state listener failed: {ex.Message}");
+            LumoraLogger.Warn($"Avatar Seal: a state listener failed: {ex.Message}");
         }
         ItemSeals.NoteState(this);
     }

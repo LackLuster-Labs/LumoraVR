@@ -32,11 +32,11 @@ public static class OneShotBuilder
         var output = slot.AttachComponent<AudioOutput>();
         output.Source.Target = player;
         output.Volume.Value = volume;
-        output.AudioTypeGroup.Value = AudioTypeGroup.SoundEffect;
+        output.MixGroup.Value = AudioMixGroup.Effects;
         output.MinDistance.Value = minDistance;
         output.MaxDistance.Value = maxDistance;
         output.RolloffMode.Value = AudioRolloffCurve.LogarithmicFadeOff;
-        output.DistanceSpace.Value = AudioDistanceSpace.Global;
+        output.RangeSpace.Value = AudioRangeSpace.Global;
         output.DopplerLevel.Value = 0f;
         slot.AttachComponent<OneShotSound>();
         player.Play();

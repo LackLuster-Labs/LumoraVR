@@ -32,7 +32,7 @@ public sealed class ReferenceTranslator
     public Guid Fetch(RefID local)
     {
         if (local == RefID.Null)
-            throw new InvalidOperationException("Cannot fetch a null reference.");
+            throw new InvalidOperationException("A null reference has nothing to look up");
         if (_localToGlobal.TryGetValue(local, out var existing))
             return existing;
         var global = _numbered ? FromRefID(local) : Guid.NewGuid();
@@ -50,7 +50,7 @@ public sealed class ReferenceTranslator
     public void Associate(RefID local, Guid global)
     {
         if (local == RefID.Null)
-            throw new InvalidOperationException("Cannot associate a null reference.");
+            throw new InvalidOperationException("A null reference cannot be paired");
         _globalToLocal[global] = local;
         _localToGlobal[local] = global;
 

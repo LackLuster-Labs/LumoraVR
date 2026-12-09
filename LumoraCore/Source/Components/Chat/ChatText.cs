@@ -9,9 +9,7 @@ using Lumora.Core.Assets;
 
 namespace Lumora.Core.Components.Chat;
 
-// sanitise typing and received records because remote clients can send arbitrary text
-// wire rows are number then space then text with optional w after the number for world posts
-// strip newlines and cap each row in UTF-16 units - xlinka
+// one wire row per message, even when its text has line breaks. sanitise received rows too - xlinka
 public static class ChatText
 {
     public const int MaxLength = 300;
@@ -26,8 +24,13 @@ public static class ChatText
     private const string Ellipsis = "...";
 
     private const char WorldMark = 'w';
+    private const char WireBreak = '\u2028';
 
-    public static string Clean(string? raw)
+    public static string Clean(string? raw) => Clean(raw, multiline: true);
+
+    public static string CleanName(string? raw) => Clean(raw, multiline: false);
+
+    private static string Clean(string? raw, bool multiline)
     {
         if (string.IsNullOrEmpty(raw))
             return string.Empty;
@@ -51,7 +54,17 @@ public static class ChatText
 
             if (IsBreak(codepoint))
             {
-                space = builder.Length > 0;
+                if (multiline && IsLineBreak(codepoint))
+                {
+                    builder.Append('\n');
+                    space = false;
+                    if (c == '\r' && i + 1 < raw.Length && raw[i + 1] == '\n')
+                        i++;
+                }
+                else
+                {
+                    space = builder.Length > 0 && builder[builder.Length - 1] != '\n';
+                }
                 continue;
             }
             if (Dropped(codepoint))
@@ -74,6 +87,7 @@ public static class ChatText
         string text = StripMarkup(builder.ToString()).Trim();
         while (text.Contains("  ", StringComparison.Ordinal))
             text = text.Replace("  ", " ", StringComparison.Ordinal);
+        text = text.Replace(" \n", "\n", StringComparison.Ordinal).Replace("\n ", "\n", StringComparison.Ordinal);
         if (text.Length > MaxLength)
         {
             int cut = MaxLength;
@@ -84,9 +98,11 @@ public static class ChatText
         return text;
     }
 
-    // spaces, tabs and every line break become one space
     private static bool IsBreak(int codepoint)
         => codepoint is ' ' or '\t' or '\n' or '\r' or '\v' or '\f' or 0x85 or 0x2028 or 0x2029 or 0x3000;
+
+    private static bool IsLineBreak(int codepoint)
+        => codepoint is '\n' or '\r' or 0x85 or 0x2028 or 0x2029;
 
     // control chars, the marks that reverse or hide text, and the shapers inline picture placeholder
     private static bool Dropped(int codepoint)
@@ -164,7 +180,8 @@ public static class ChatText
             builder.Append(lines[i].Seq.ToString(CultureInfo.InvariantCulture));
             if (lines[i].World)
                 builder.Append(WorldMark);
-            builder.Append(' ').Append(Clean(lines[i].Text));
+            // old clients flatten this separator, a literal LF would start another record - xlinka
+            builder.Append(' ').Append(Clean(lines[i].Text).Replace('\n', WireBreak));
         }
         return builder.ToString();
     }
@@ -246,7 +263,11 @@ public static class ChatText
         {
             var line = shaped[i];
             if (line.Glyphs.Count == 0)
+            {
+                rows.Add(string.Empty);
+                widths.Add(0f);
                 continue;
+            }
             int from = line.Glyphs[0].SourceIndex;
             int last = line.Glyphs[line.Glyphs.Count - 1].SourceIndex;
             int to = last + (char.IsHighSurrogate(text[last]) && last + 1 < text.Length ? 2 : 1);
@@ -262,7 +283,7 @@ public static class ChatText
         widths.RemoveRange(maxLines, widths.Count - maxLines);
         string tail = rows[maxLines - 1];
         float tailWidth = 0f;
-        for (int attempt = 0; attempt < 64; attempt++)
+        while (true)
         {
             string candidate = tail.TrimEnd() + Ellipsis;
             shaper.Shape(font, candidate, size, wrap: false, maxWidth: 0f);
@@ -286,25 +307,35 @@ public static class ChatText
         widths.Clear();
         float glyph = size * 0.5f;
         int perRow = System.Math.Max(4, (int)(maxWidth / glyph));
-        int index = 0;
-        while (index < text.Length)
+        foreach (string paragraph in text.Split('\n'))
         {
-            int take = System.Math.Min(perRow, text.Length - index);
-            if (index + take < text.Length)
+            string content = paragraph.Trim();
+            if (content.Length == 0)
             {
-                int space = text.LastIndexOf(' ', index + take, take);
-                if (space > index)
-                    take = space - index;
+                rows.Add(string.Empty);
+                widths.Add(0f);
+                continue;
             }
-            string row = text.Substring(index, take).Trim();
-            if (row.Length > 0)
+
+            int index = 0;
+            while (index < content.Length)
             {
+                int take = System.Math.Min(perRow, content.Length - index);
+                if (index + take < content.Length)
+                {
+                    int space = content.LastIndexOf(' ', index + take, take);
+                    if (space > index)
+                        take = space - index;
+                    else if (char.IsHighSurrogate(content[index + take - 1]))
+                        take--;
+                }
+                string row = content.Substring(index, take).TrimEnd();
                 rows.Add(row);
                 widths.Add(row.Length * glyph);
+                index += take;
+                while (index < content.Length && content[index] == ' ')
+                    index++;
             }
-            index += take;
-            while (index < text.Length && text[index] == ' ')
-                index++;
         }
         if (rows.Count <= maxLines)
             return;
@@ -312,6 +343,8 @@ public static class ChatText
         widths.RemoveRange(maxLines, widths.Count - maxLines);
         string tail = rows[maxLines - 1];
         int keep = System.Math.Max(0, System.Math.Min(tail.Length, perRow - Ellipsis.Length));
+        if (keep > 0 && char.IsHighSurrogate(tail[keep - 1]))
+            keep--;
         rows[maxLines - 1] = tail.Substring(0, keep).TrimEnd() + Ellipsis;
         widths[maxLines - 1] = rows[maxLines - 1].Length * glyph;
     }

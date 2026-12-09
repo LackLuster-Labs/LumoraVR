@@ -150,12 +150,18 @@ public class VariableManager<T> : VariableManager
         for (int i = 0; i < _broadcastBuffer.Count; i++)
         {
             var participant = _broadcastBuffer[i];
-            if (participant.IsDestroyed)
+            if (participant.IsDestroyed || HeldByDrive(participant))
                 continue;
             participant.VariableValue = value;
         }
         _broadcastBuffer.Clear();
     }
+
+    // a holder whose field a drive owns keeps what the drive gives it, a write over it would only bounce back as a
+    // change on the drive's next pass and undo the value everyone else was given. its own changes still come in.
+    // drivers take every value, that is all they are for - xlinka
+    private static bool HeldByDrive(IVariableParticipant<T> participant)
+        => !participant.IsWriteOnly && !participant.AcceptsWrites;
 
     internal void Register(IVariableParticipant<T> participant)
     {
@@ -165,7 +171,8 @@ public class VariableManager<T> : VariableManager
 
         if (hadValue && !participant.OverridesOnBind)
         {
-            participant.VariableValue = Value;
+            if (!HeldByDrive(participant))
+                participant.VariableValue = Value;
         }
         else if (!participant.IsWriteOnly)
         {

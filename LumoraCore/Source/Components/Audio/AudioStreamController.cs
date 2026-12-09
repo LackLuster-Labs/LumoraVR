@@ -16,7 +16,7 @@ using Lumora.Core.Math;
 using Lumora.Core.Networking.Streams;
 using Lumora.Script;
 using EndpointKind = Lumora.Audio.AudioEndpointKind;
-using GroupKind = Lumora.Core.Audio.AudioTypeGroup;
+using GroupKind = Lumora.Core.Audio.AudioMixGroup;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 using WorldAudioOutput = Lumora.Core.Components.Audio.AudioOutput;
 
@@ -106,8 +106,8 @@ public sealed class AudioStreamController : Component
     private Slot? _cover;
     private Slot? _coverPicture;
     private ImageProvider? _coverArt;
-    private ColorDriver? _shadeDriver;
-    private readonly List<ColorDriver> _holdDrivers = new(2);
+    private StateTint? _shadeDriver;
+    private readonly List<StateTint> _holdDrivers = new(2);
     private Text? _track;
     private Text? _artist;
     private Slot? _transport;
@@ -153,7 +153,7 @@ public sealed class AudioStreamController : Component
         public Slot Slot = null!;
         public RoundedPanel Plate = null!;
         public Button Button = null!;
-        public ColorDriver Driver = null!;
+        public StateTint Driver = null!;
         public Text? Text;
         public Image? Icon;
     }
@@ -258,7 +258,7 @@ public sealed class AudioStreamController : Component
         }
 
         output.Source.Target = source;
-        output.AudioTypeGroup.Value = GroupKind.Multimedia;
+        output.MixGroup.Value = GroupKind.Media;
         ApplyHeard(output, everywhere: false);
         output.MinDistance.Value = 1f;
         output.MaxDistance.Value = DefaultReach;
@@ -731,7 +731,7 @@ public sealed class AudioStreamController : Component
         _built = true;
 
         var fonts = Slot.AddLocalSlot("Stream Fonts");
-        _font = Font(fonts, ImportDialog.ResolveFontUrl(World) ?? DashTheme.FontRegular);
+        _font = Font(fonts, ImportPanel.ResolveFontUrl(World) ?? DashTheme.FontRegular);
         _strong = Font(fonts, DashTheme.FontSemibold);
         _glyphs = Font(fonts, DashTheme.FontMono);
 
@@ -740,7 +740,7 @@ public sealed class AudioStreamController : Component
         _backingMesh = _backing.AttachComponent<RoundedQuadMesh>();
         _backingMesh.CornerRadius.Value = 0.02f;
         _backingMesh.CornerSegments.Value = 4;
-        _backingMesh.DualSided.Value = false;
+        _backingMesh.DoubleSided.Value = false;
         var glass = DashGlass.Attach(_backing);
         var renderer = _backing.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = _backingMesh;
@@ -760,7 +760,7 @@ public sealed class AudioStreamController : Component
 
         // own chunk, or the content batches into the root's and draws under the backdrop
         var content = SettingsUI.Fill(_panel, "Content");
-        content.AttachComponent<GraphicChunkRoot>();
+        content.AttachComponent<DrawBatchRoot>();
 
         BuildDeck(content);
         BuildHeader(content);
@@ -794,7 +794,7 @@ public sealed class AudioStreamController : Component
         track.ArcLength.Value = GaugeSweep;
         // own chunk cos it moves every frame with the music, that should cost one ring not the whole panel
         var levelSlot = SettingsUI.Fill(dial, "Gauge");
-        levelSlot.AttachComponent<GraphicChunkRoot>();
+        levelSlot.AttachComponent<DrawBatchRoot>();
         _gaugeLevel = levelSlot.AttachComponent<ArcSegment>();
         Gauge(_gaugeLevel, DashTheme.Positive);
         _gaugeLevel.ArcLength.Value = 1f;
@@ -856,7 +856,7 @@ public sealed class AudioStreamController : Component
 
         var shade = SettingsUI.Fill(_cover, "Shade");
         var shadePanel = SettingsUI.Panel(shade, color.Transparent, color.Transparent, DashTheme.RadiusChip);
-        _shadeDriver = control.Button.AddColorDriver(shadePanel.Color, color.Transparent, InteractionColorMode.Direct);
+        _shadeDriver = control.Button.AddStateTint(shadePanel.Color, color.Transparent, TintBlend.Replace);
         HoldBar(shade, control, -10f);
         HoldBar(shade, control, 4f);
         _cover.ActiveSelf.Value = false;
@@ -867,7 +867,7 @@ public sealed class AudioStreamController : Component
         var bar = SettingsUI.Child(parent, "Bar", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f),
             new float2(x, -14f), new float2(x + 6f, 14f));
         var panel = SettingsUI.Panel(bar, color.Transparent, color.Transparent, 3f);
-        _holdDrivers.Add(control.Button.AddColorDriver(panel.Color, color.Transparent, InteractionColorMode.Direct));
+        _holdDrivers.Add(control.Button.AddStateTint(panel.Color, color.Transparent, TintBlend.Replace));
     }
 
     private Control TransportButton(Slot parent, string name, float x, float width, string? icon, MediaCommand command)
@@ -980,7 +980,7 @@ public sealed class AudioStreamController : Component
             if (context.Actor == null || ReferenceEquals(context.Actor, World?.LocalUser))
                 onClick();
         };
-        var driver = button.AddColorDriver(plate.Color, DashTheme.Surface, InteractionColorMode.Direct);
+        var driver = button.AddStateTint(plate.Color, DashTheme.Surface, TintBlend.Replace);
         return new Control { Slot = slot, Plate = plate, Button = button, Driver = driver };
     }
 
@@ -1219,7 +1219,7 @@ public sealed class AudioStreamController : Component
         if (slider == null || slider.IsDestroyed)
             return;
         Interactable(slider, enabled);
-        if (!slider.IsPressed.Value && MathF.Abs(slider.Value.Value - travel) > 0.005f)
+        if (!slider.Pushed.Value && MathF.Abs(slider.Value.Value - travel) > 0.005f)
         {
             slider.Value.Value = travel;
             slider.UpdateHandleDrives();
@@ -1229,21 +1229,21 @@ public sealed class AudioStreamController : Component
             SettingsUI.SetTint(fill, enabled ? DashTheme.Accent : DashTheme.TextMuted.WithAlpha(0.7f));
     }
 
-    private static void Drive(ColorDriver? driver, in color normal, in color hover, in color pressed, in color disabled)
+    private static void Drive(StateTint? driver, in color normal, in color hover, in color pressed, in color disabled)
     {
         if (driver == null || driver.IsDestroyed)
             return;
-        if (driver.NormalColor.Value.Equals(normal) && driver.HighlightColor.Value.Equals(hover)
-            && driver.PressedColor.Value.Equals(pressed) && driver.DisabledColor.Value.Equals(disabled))
+        if (driver.RestColor.Value.Equals(normal) && driver.HoverColor.Value.Equals(hover)
+            && driver.PushedColor.Value.Equals(pressed) && driver.DisabledColor.Value.Equals(disabled))
             return;
-        driver.NormalColor.Value = normal;
-        driver.HighlightColor.Value = hover;
-        driver.PressedColor.Value = pressed;
+        driver.RestColor.Value = normal;
+        driver.HoverColor.Value = hover;
+        driver.PushedColor.Value = pressed;
         driver.DisabledColor.Value = disabled;
         driver.Apply();
     }
 
-    private static void Interactable(InteractionElement element, bool value)
+    private static void Interactable(PointerElement element, bool value)
     {
         if (element.Interactable.Value != value)
             element.Interactable.Value = value;

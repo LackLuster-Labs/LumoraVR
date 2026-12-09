@@ -9,7 +9,7 @@ using Lumora.Core.Logging;
 
 namespace Lumora.Core.Components.Rig;
 
-// dependency-order rig constraints after body pose and before dynamic bones
+// dependency-order rig constraints after body pose and before spring chains
 // write local solved poses silently so remote-avatar solving cannot replicate them - xlinka
 internal sealed class RigSchedule
 {
@@ -74,8 +74,8 @@ internal sealed class RigSchedule
             group.Dirty = true;
     }
 
-    // a members own update. the group runs once a frame, at the first member at the rig order, or at the first member
-    // at all when none is, an object saved before the rig order existed keeps running where it did
+    // the group runs once a frame at the first member on the rig order, or the first member at all when none is, so an
+    // object saved before the rig order existed keeps running where it did - xlinka
     public void Pulse(IRigStep step, int order)
     {
         if (!_of.TryGetValue(step, out var group))
@@ -224,7 +224,7 @@ internal sealed class RigSchedule
         int n = members.Count;
         group.Late = 0;
         var keys = new long[n];
-        var place = TreeOrder(group.Root);
+        var place = TreeOrder(group.Root, members);
         for (int i = 0; i < n; i++)
         {
             var step = members[i];
@@ -343,7 +343,7 @@ internal sealed class RigSchedule
                         if (!self)
                             break;
                         // reading a slot it poses itself, it still waits on another piece moving that slot as long
-                        // as that one doesnt read it back, an aim placed by a position on the same slot
+                        // as that one doesnt read it back, an aim placed by a position on the same slot - xlinka
                         if (writers.TryGetValue(at, out var mates))
                             foreach (var (a, wp, wr) in mates)
                                 if (a != b && !seen[a].Contains(at) && (position && wp || rotation && wr))
@@ -485,20 +485,57 @@ internal sealed class RigSchedule
         return 0;
     }
 
-    private static Dictionary<Slot, long> TreeOrder(Slot root)
+    // ordered from each member's own path of child places, walking everything under root filed every slot of a whole
+    // imported world on every rebuild, a frame spike and a pile of garbage each time - xlinka
+    private static Dictionary<Slot, long> TreeOrder(Slot root, List<IRigStep> members)
     {
-        var place = new Dictionary<Slot, long>();
-        var pending = new Stack<Slot>();
-        pending.Push(root);
-        long next = 0;
-        while (pending.Count > 0)
+        var paths = new List<(Slot Slot, int[] Path)>();
+        var seen = new HashSet<Slot>();
+        var scratch = new List<int>();
+        for (int i = 0; i < members.Count; i++)
         {
-            var slot = pending.Pop();
-            place[slot] = next++;
-            var children = slot.Children;
-            for (int i = children.Count - 1; i >= 0; i--)
-                pending.Push(children[i]);
+            var slot = members[i].Slot;
+            if (slot == null || !seen.Add(slot))
+                continue;
+            if (PathOf(slot, root, scratch) is { } path)
+                paths.Add((slot, path));
         }
+        paths.Sort(static (a, b) => ComparePaths(a.Path, b.Path));
+        var place = new Dictionary<Slot, long>(paths.Count);
+        for (int i = 0; i < paths.Count; i++)
+            place[paths[i].Slot] = i;
         return place;
+    }
+
+    // child places from root down, null when the slot is not under root through its children
+    private static int[]? PathOf(Slot slot, Slot root, List<int> scratch)
+    {
+        scratch.Clear();
+        for (var at = slot; !ReferenceEquals(at, root); at = at.Parent)
+        {
+            var parent = at.Parent;
+            if (parent == null)
+                return null;
+            int place = parent.Children.IndexOf(at);
+            if (place < 0)
+                return null;
+            scratch.Add(place);
+        }
+        var path = new int[scratch.Count];
+        for (int i = 0; i < path.Length; i++)
+            path[i] = scratch[scratch.Count - 1 - i];
+        return path;
+    }
+
+    // a parent comes before everything under it, siblings in their order
+    private static int ComparePaths(int[] a, int[] b)
+    {
+        int shared = System.Math.Min(a.Length, b.Length);
+        for (int i = 0; i < shared; i++)
+        {
+            if (a[i] != b[i])
+                return a[i].CompareTo(b[i]);
+        }
+        return a.Length.CompareTo(b.Length);
     }
 }

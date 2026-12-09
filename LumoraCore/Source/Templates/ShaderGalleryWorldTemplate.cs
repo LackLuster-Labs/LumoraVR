@@ -15,7 +15,7 @@ using Lumora.Core.Scripting;
 
 namespace Lumora.Core.Templates;
 
-// open only the planet graph initially; each visible node creates a card and compiles a preview - xlinka
+// only the planet graph starts open, every visible node makes a card and compiles a preview - xlinka
 internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
 {
     private const string FontPath = "res://Assets/Fonts/FiraCode/FiraCode-SemiBold.ttf";
@@ -76,11 +76,11 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
     {
         var spawn = world.RootSlot.AddSlot("SpawnArea");
         spawn.Tag.Value = "spawn";
-        spawn.AttachComponent<SimpleUserSpawn>();
-        var area = spawn.AttachComponent<CommonSpawnArea>();
-        var points = spawn.AttachComponent<CirclePointGenerator>();
+        spawn.AttachComponent<UserSpawnPoint>();
+        var area = spawn.AttachComponent<SpawnZone>();
+        var points = spawn.AttachComponent<RingPointSource>();
         points.Radius.Value = 1.2f;
-        area.SpawnPointGenerator.Target = points;
+        area.Points.Target = points;
         spawn.AddSlot("Visual").AttachComponent<GlowCircle>()
             .Setup(1.5f, 0.05f, new colorHDR(0.35f, 0.45f, 0.75f, 0.08f), new colorHDR(0.45f, 0.6f, 1f, 0.4f));
 
@@ -148,7 +148,7 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
         renderer.ShadowCastMode.Value = ShadowCastMode.Off;
 
         var collider = ground.AttachComponent<BoxCollider>();
-        collider.CharacterCollider.Value = true;
+        collider.CharacterSolid.Value = true;
         collider.Type.Value = ColliderType.Static;
         collider.Size.Value = mesh.Size.Value;
     }
@@ -242,8 +242,8 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
         var cone = root.AddSlot("Beam");
         cone.LocalPosition.Value = new float3(0f, lensTop + beamHeight * 0.5f, 0f);
         var coneMesh = cone.AttachComponent<ConeMesh>();
-        coneMesh.RadiusBase.Value = 0.2f;
-        coneMesh.RadiusTop.Value = 0.5f;
+        coneMesh.BottomRadius.Value = 0.2f;
+        coneMesh.TopRadius.Value = 0.5f;
         coneMesh.Height.Value = beamHeight;
         coneMesh.Segments.Value = 48;
         Render(cone, coneMesh, beam, shadows: false);
@@ -406,12 +406,12 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
     private sealed class Shared
     {
         public readonly FontProvider Font;
-        public readonly PBS_Metallic Plinth;
-        public readonly PBS_Metallic Stone;
-        public readonly PBS_Metallic Iron;
-        public readonly PBS_Metallic Wood;
-        public readonly PBS_Metallic Lens;
-        public readonly PBS_Metallic Crystal;
+        public readonly LitMaterial Plinth;
+        public readonly LitMaterial Stone;
+        public readonly LitMaterial Iron;
+        public readonly LitMaterial Wood;
+        public readonly LitMaterial Lens;
+        public readonly LitMaterial Crystal;
 
         public Shared(World world)
         {
@@ -427,19 +427,19 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
             Crystal = Pbs(slot, new colorHDR(0.5f, 0.75f, 1f, 1f), 0.2f, 0.9f, new colorHDR(0.25f, 0.55f, 1f, 1f));
         }
 
-        private static PBS_Metallic Pbs(Slot slot, colorHDR albedo, float metallic, float smoothness, colorHDR? emissive = null)
+        private static LitMaterial Pbs(Slot slot, colorHDR albedo, float metallic, float smoothness, colorHDR? emissive = null)
         {
-            var material = slot.AttachComponent<PBS_Metallic>();
-            material.AlbedoColor.Value = albedo;
+            var material = slot.AttachComponent<LitMaterial>();
+            material.BaseColor.Value = albedo;
             material.Metallic.Value = metallic;
             material.Smoothness.Value = smoothness;
             if (emissive is { } glow)
-                material.EmissiveColor.Value = glow;
+                material.GlowColor.Value = glow;
             return material;
         }
     }
 
-    // exhibit-local +Z faces the ring center; +X is right when viewed from the center - xlinka
+    // exhibit local +Z faces the ring centre, +X is right seen from the centre - xlinka
     private sealed class Exhibit
     {
         public readonly Slot Root;
@@ -630,7 +630,7 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
     private static void SolidBox(Slot slot, float3 size)
     {
         var collider = slot.AttachComponent<BoxCollider>();
-        collider.CharacterCollider.Value = true;
+        collider.CharacterSolid.Value = true;
         collider.Size.Value = size;
         collider.Type.Value = ColliderType.Static;
     }
@@ -638,7 +638,7 @@ internal sealed class ShaderGalleryWorldTemplate : WorldTemplateDefinition
     private static void SolidCylinder(Slot slot, float radius, float height)
     {
         var collider = slot.AttachComponent<CylinderCollider>();
-        collider.CharacterCollider.Value = true;
+        collider.CharacterSolid.Value = true;
         collider.Radius.Value = radius;
         collider.Height.Value = height;
         collider.Type.Value = ColliderType.Static;

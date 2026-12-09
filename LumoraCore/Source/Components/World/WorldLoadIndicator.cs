@@ -18,6 +18,8 @@ public sealed class WorldLoadIndicator : Component
 {
     private const float Width = 0.64f;
     private const float Height = 0.25f;
+    private const float ViewDistance = 1.1f;
+    private const float BelowView = 0.32f;
     private const float Inset = 0.032f;
     private const float BarWidth = Width - 2f * Inset;
     private const float BarHeight = 0.008f;
@@ -59,7 +61,10 @@ public sealed class WorldLoadIndicator : Component
     private static readonly LocaleText LoadingHeading = "WorldLoad.Title".AsLocale("Loading world");
     private static readonly LocaleText RefusedHeading = "WorldLoad.Refused".AsLocale("Couldn't join");
 
-    private static WorldLoadIndicator? _shown;
+    private static volatile WorldLoadIndicator? _shown;
+    private volatile LoadingReadout? _desktopReadout;
+
+    public static LoadingReadout? DesktopReadout => _shown?._desktopReadout;
 
     // the card covers the view, world pictures wait until it's gone -xlinka
     public static bool Showing => _shown != null;
@@ -191,6 +196,7 @@ public sealed class WorldLoadIndicator : Component
     public override void OnUpdate(float delta)
     {
         base.OnUpdate(delta);
+        SetVisible(_visible);
         var manager = Engine.Current?.WorldManager;
         if (manager == null)
             return;
@@ -212,7 +218,7 @@ public sealed class WorldLoadIndicator : Component
             }
             EndRefusal();
         }
-        // join held on email verification, swap the card for JoinHoldPanel in the same spot
+        // join held on email verification, swap the card for JoinHoldPanel
         if (operation is { IsHeld: true, IsCancelled: false })
         {
             JoinHoldPanel.Show(operation);
@@ -361,7 +367,9 @@ public sealed class WorldLoadIndicator : Component
         float overall = busy ? MathF.Min(StageStart[at] + (StageStart[at + 1] - StageStart[at]) * within, 0.99f) : 1f;
         _progress = MathF.Max(_progress, overall);
 
-        _title!.Text.Value = FitName(Management.WorldManager.DisplayName(target));
+        string name = Management.WorldManager.DisplayName(target);
+        _desktopReadout = new LoadingReadout(LoadingHeading.Resolve(), name, detail, _progress, Complete: !busy);
+        _title!.Text.Value = FitName(name);
         _percent!.Text.Value = $"{(int)MathF.Floor(_progress * 100f)}%";
         _detail!.Text.Value = detail;
         for (int i = 0; i < _stages.Length; i++)
@@ -407,6 +415,8 @@ public sealed class WorldLoadIndicator : Component
         _title!.Text.Value = FitName(operation.WorldName);
         // TextRenderer still doesnt wrap, one sentence per line
         _detail!.Text.Value = (operation.ErrorMessage ?? string.Empty).Replace(". ", ".\n");
+        _desktopReadout = new LoadingReadout(RefusedHeading.Resolve(), operation.WorldName,
+            operation.ErrorMessage ?? string.Empty, 0f, Failed: true);
         SetVisible(true);
     }
 
@@ -442,7 +452,8 @@ public sealed class WorldLoadIndicator : Component
 
     private void SetVisible(bool visible)
     {
-        if (_visible == visible && _plate?.ActiveSelf.Value == visible)
+        bool inWorld = visible && Engine.Current?.InputInterface?.IsVRActive == true;
+        if (_visible == visible && _plate?.ActiveSelf.Value == inWorld)
             return;
         _visible = visible;
         if (visible)
@@ -450,9 +461,12 @@ public sealed class WorldLoadIndicator : Component
         else if (ReferenceEquals(_shown, this))
             _shown = null;
         if (_plate != null && !_plate.IsDestroyed)
-            _plate.ActiveSelf.Value = visible;
+            _plate.ActiveSelf.Value = inWorld;
         if (!visible)
+        {
             _placed = false;
+            _desktopReadout = null;
+        }
     }
 
     private void UpdatePosition(float delta)
@@ -461,7 +475,7 @@ public sealed class WorldLoadIndicator : Component
             ?? World?.LocalUser?.Root?.HeadSlot;
         if (head == null || head.IsDestroyed)
             return;
-        var target = head.GlobalPosition + (head.GlobalRotation * float3.Backward) * 1.1f - float3.Up * 0.14f;
+        var target = head.GlobalPosition + head.GlobalRotation * new float3(0f, -BelowView, -ViewDistance);
         Slot.GlobalPosition = _placed
             ? float3.Lerp(Slot.GlobalPosition, target, 1f - MathF.Exp(-5f * delta)) : target;
         if (_plate != null && Utility.UserFacing.TryLookRotation(Slot.GlobalPosition, head.GlobalPosition,

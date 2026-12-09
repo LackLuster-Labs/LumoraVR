@@ -13,13 +13,14 @@ namespace Lumora.Core.Components;
 
 // early order so it steps before the component pass and world-space bakes like laser, IK and nameplates get the moved
 // root
-// order 0 input lands next frame. stay after TrackedDevicePositioner (-1000000) so rebase reads a fresh head pose,
+// order 0 input lands next frame. stay after TrackedDeviceDriver (-1000000) so rebase reads a fresh head pose,
 // ordering here is a right mess -xlinka
 [ComponentCategory("Physics")]
 [DefaultUpdateOrder(-500000)]
 public class CharacterController : ImplementableComponent, IColliderOwner
 {
-    public readonly SyncRef<Slot> HeadReference = new();
+    [OldName("HeadReference")]
+    public readonly SyncRef<Slot> HeadSlot = new();
 
     // gravity on this user, m/s^2 at scale 1, read by every machine so the body solves the same everywhere
     // in the space of the roots parent slot, the world for most, so it tips with a ridden platform. Pull is it in
@@ -32,28 +33,37 @@ public class CharacterController : ImplementableComponent, IColliderOwner
     // GROUND
     // metres and degrees at a size of one, against their own up. old saves have none of these and load on the defaults -xlinka
 
-    // a ledge walked into is walked onto when the body lifted this far could go StepUpCheckDistance further on -xlinka
+    // a ledge walked into is walked onto when the body lifted this far could go StepReach further on -xlinka
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float> StepUpHeight = new(0.5f);
+    [OldName("StepUpHeight")]
+    public readonly Sync<float> StepHeight = new(0.5f);
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float> StepUpCheckDistance = new(0.25f);
+    [OldName("StepUpCheckDistance")]
+    public readonly Sync<float> StepReach = new(0.25f);
     // what the step-up lift was doing when it ends goes on into the walk instead of being dropped -xlinka
-    public readonly Sync<bool> KillVerticalVelocityAfterStepUp = new();
+    [OldName("KillVerticalVelocityAfterStepUp")]
+    public readonly Sync<bool> StopRiseAfterStep = new();
     // walking off ground's tilt with nothing this far under the feet lets go instead of holding on round the edge -xlinka
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float> EdgeDetectionDepth = new(0.25f);
+    [OldName("EdgeDetectionDepth")]
+    public readonly Sync<float> LedgeDepth = new(0.25f);
     // holds the body to what it walks on, over bumps and downhill, zero lets every drop lift it off -xlinka
-    public readonly Sync<float> MaximumGlueForce = new(5000f);
+    [OldName("MaximumGlueForce")]
+    public readonly Sync<float> GroundHoldForce = new(5000f);
     // walked on up to traction, stood against and slid down up to support, a wall past it -xlinka
     [Quantity(typeof(AngleKind), "°", Stored = "deg")]
-    public readonly Sync<float> MaximumTractionSlope = new(45f);
+    [OldName("MaximumTractionSlope")]
+    public readonly Sync<float> WalkableSlope = new(45f);
     [Quantity(typeof(AngleKind), "°", Stored = "deg")]
-    public readonly Sync<float> MaximumSupportSlope = new(75f);
+    [OldName("MaximumSupportSlope")]
+    public readonly Sync<float> StandableSlope = new(75f);
     // pace and jump on ground too steep to walk and not too steep to stand against -xlinka
     [Quantity(typeof(SpeedKind))]
-    public readonly Sync<float> SlidingSpeed = new(3f);
+    [OldName("SlidingSpeed")]
+    public readonly Sync<float> SlideSpeed = new(3f);
     [Quantity(typeof(SpeedKind))]
-    public readonly Sync<float> SlidingJumpSpeed = new(3f);
+    [OldName("SlidingJumpSpeed")]
+    public readonly Sync<float> SlideJumpSpeed = new(3f);
 
     // MOVEMENT PARAMETERS
 
@@ -143,7 +153,7 @@ public class CharacterController : ImplementableComponent, IColliderOwner
         {
             if (component is Collider collider &&
                 collider.Enabled &&
-                collider.Type.Value == ColliderType.CharacterController)
+                collider.Type.Value == ColliderType.CharacterOnly)
             {
                 _colliders.Add(collider);
                 LumoraLogger.Debug($"CharacterController: Found {collider.GetType().Name} with Type=CharacterController");

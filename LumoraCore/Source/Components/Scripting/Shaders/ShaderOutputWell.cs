@@ -16,7 +16,7 @@ using Lumora.Core.Scripting;
 namespace Lumora.Core.Components.Scripting;
 
 [ComponentCategory("Hidden")]
-public sealed class ShaderOutputWell : Component, IProxyReceiver, IButtonPressReceiver
+public sealed class ShaderOutputWell : Component, IGripReceiver, IButtonPressReceiver
 {
     private const float StatusSeconds = 8f;
     private const int RefreshFrames = 12;
@@ -25,7 +25,7 @@ public sealed class ShaderOutputWell : Component, IProxyReceiver, IButtonPressRe
     public Slot? Sphere { get; set; }
     public MeshRenderer? SphereRenderer { get; set; }
     public Text? Empty { get; set; }
-    public ReferenceProxySource? Pull { get; set; }
+    public ReferenceGripSource? Pull { get; set; }
     public List<(Slot Row, Image Chip, Text Label)> Rows { get; } = new();
     public Text? More { get; set; }
     public Text? None { get; set; }
@@ -226,7 +226,7 @@ public sealed class ShaderOutputWell : Component, IProxyReceiver, IButtonPressRe
         {
             if (held[i] is not Component { IsDestroyed: false } component || component.Slot is not { IsDestroyed: false } slot)
                 continue;
-            var card = slot.GetComponent<ReferenceProxy>();
+            var card = slot.GetComponent<ReferenceGrip>();
             bool done;
             LocaleText message;
             if (card != null)

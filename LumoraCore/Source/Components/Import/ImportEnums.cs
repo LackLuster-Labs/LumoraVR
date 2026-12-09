@@ -4,7 +4,7 @@
 namespace Lumora.Core.Components.Import;
 
 // Lit first cos its the default. Lit and Unlit numbers stay fixed
-// other kinds start as the PBS build and take the look across in ModelImporter.ConvertMaterial
+// other kinds start as the lit build and take the look across in ModelImporter.ConvertMaterial
 public enum ModelMaterialType
 {
     Lit,
@@ -20,10 +20,14 @@ public enum ModelMaterialType
 public enum StereoLayout
 {
     None,
-    Horizontal_LR,
-    Vertical_LR,
-    Horizontal_RL,
-    Vertical_RL,
+    [OldName("Horizontal_LR")]
+    SideBySideLR,
+    [OldName("Vertical_LR")]
+    TopBottomLR,
+    [OldName("Horizontal_RL")]
+    SideBySideRL,
+    [OldName("Vertical_RL")]
+    TopBottomRL,
     Custom,
 }
 
@@ -35,7 +39,7 @@ public enum VideoProjection
     Sphere180,
 }
 
-// Stream sources remain URLs; the decoder reads them without a preliminary download.
+// stream sources stay URLs, the decoder reads them without downloading first
 public sealed record VideoImportOptions(bool Stream, StereoLayout Layout, VideoProjection Projection);
 
 public enum AudioImportForm

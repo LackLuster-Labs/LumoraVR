@@ -150,7 +150,7 @@ public class RandomSpawner : Component
         var slot = Slot;
         if (slot == null)
             return float3.Zero;
-        if (PointGenerator.Target is IPointGenerator generator)
+        if (PointGenerator.Target is IPointSource generator)
             return slot.LocalPointToGlobal(generator.GeneratePoint(slot));
         return slot.GlobalPosition;
     }

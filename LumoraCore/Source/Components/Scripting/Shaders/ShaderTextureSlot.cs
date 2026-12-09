@@ -15,7 +15,7 @@ using Lumora.Core.Scripting;
 namespace Lumora.Core.Components.Scripting;
 
 [ComponentCategory("Hidden")]
-public sealed class ShaderTextureSlot : Component, IProxyReceiver, IButtonPressReceiver
+public sealed class ShaderTextureSlot : Component, IGripReceiver, IButtonPressReceiver
 {
     // a loose graph gets its material later through its output well, the slot finds it there without a card rebuild
     public ScriptGraphSpace? Space { get; set; }

@@ -13,7 +13,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Files;
 
-// Page and scroll are local. Rich text stays off; only one page is drawn at a time.
+// page and scroll are local, rich text stays off and only one page gets drawn at a time
 [ComponentCategory("Assets/Files")]
 public sealed class TextSheet : CarriedFile
 {
@@ -98,14 +98,14 @@ public sealed class TextSheet : CarriedFile
         _contentRect.OffsetMin.Value = new float2(0f, -100f);
         _contentRect.OffsetMax.Value = float2.Zero;
         contentSlot.AttachComponent<ScrollContentSizer>();
-        contentSlot.AttachComponent<GraphicChunkRoot>().ScrollContent = true;
+        contentSlot.AttachComponent<DrawBatchRoot>().ScrollContent = true;
         var column = contentSlot.AttachComponent<VerticalLayout>();
         column.PaddingLeft.Value = 14f;
         column.PaddingRight.Value = 10f;
         column.PaddingTop.Value = 12f;
         column.PaddingBottom.Value = 16f;
-        column.ForceExpandHeight.Value = false;
-        column.ForceExpandWidth.Value = true;
+        column.StretchHeight.Value = false;
+        column.StretchWidth.Value = true;
         _scroll.Content.Target = _contentRect;
 
         _mono = WantsMono(SafeName);
@@ -119,7 +119,7 @@ public sealed class TextSheet : CarriedFile
         _body.VerticalAlignment.Value = TextVerticalAlignment.Top;
         _body.WordWrap.Value = true;
         _body.RichText.Value = false;
-        _body.InteractionTarget.Value = false;
+        _body.HitTarget.Value = false;
 
         _scrollbar = DashScrollbar.OnRightEdge(well, 4f, 4f, 4f);
         _scrollbar.Bind(_scroll, _viewport, _contentRect);

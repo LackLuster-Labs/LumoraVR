@@ -183,8 +183,8 @@ public sealed class ScriptNodeBrowser : Component
         column.PaddingRight.Value = 6f;
         column.PaddingTop.Value = 6f;
         column.PaddingBottom.Value = 6f;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
 
         InspectorUI.FixedRow(page, "Lists", 38f, out var tabsUi, Slot);
         Tab(tabsUi, BrowserTitle(GraphKind.Script, tab: true), GraphKind.Script);
@@ -215,8 +215,8 @@ public sealed class ScriptNodeBrowser : Component
         InspectorUI.FillParent(scroll.Slot.GetComponent<RectTransform>()!);
         var rows = content.Slot.AttachComponent<VerticalLayout>();
         rows.Spacing.Value = 2f;
-        rows.ForceExpandWidth.Value = true;
-        rows.ForceExpandHeight.Value = false;
+        rows.StretchWidth.Value = true;
+        rows.StretchHeight.Value = false;
         _list = content.Slot;
 
         InspectorUI.FixedRow(page, "Hint", 30f, out var hintUi, Slot);

@@ -31,7 +31,7 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
     private static readonly float3 RigWorldPosition = new float3(0f, 1100f, 0f);
 
     private const float Inset = 10f;
-    private const float FieldHeight = 36f;
+    private const float FieldHeight = 72f;
     private const float FieldGap = 8f;
     private const float RowSpacing = 4f;
     private const float RowPadX = 10f;
@@ -375,37 +375,37 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
 
         // separate chunks, within one chunk a rounded panel can land over whatever follows
         var feed = SettingsUI.Fill(_canvasSlot, "Feed", Inset, Inset + FieldHeight + FieldGap, Inset, Inset);
-        feed.AttachComponent<GraphicChunkRoot>();
-        feed.AttachComponent<Mask>().ShowMaskGraphic.Value = false;
+        feed.AttachComponent<DrawBatchRoot>();
+        feed.AttachComponent<Mask>().ShowShape.Value = false;
         _rowsSlot = SettingsUI.Fill(feed, "Rows");
         var column = _rowsSlot.AttachComponent<VerticalLayout>();
         column.Spacing.Value = RowSpacing;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
         column.MainAlignment.Value = MainAxisAlignment.End;
 
         _fieldSlot = SettingsUI.Child(_canvasSlot, "Field", new float2(0f, 0f), new float2(1f, 0f),
             new float2(Inset, Inset), new float2(-Inset, Inset + FieldHeight));
-        _fieldSlot.AttachComponent<GraphicChunkRoot>();
-        _input = DashTextField.Attach(_fieldSlot, _font, FontSize, string.Empty, ChatText.MaxLength);
+        _fieldSlot.AttachComponent<DrawBatchRoot>();
+        _input = DashTextField.AttachChat(_fieldSlot, _font, FontSize, string.Empty, ChatText.MaxLength);
         _input.FocusLost += OnFocusLost;
         _input.EditingFinished += OnSubmitted;
         _hint = SettingsUI.Label(_fieldSlot, "Hint", _font, DashTheme.FontSmall, DashTheme.TextMuted, TextHorizontalAlignment.Left,
             float2.Zero, float2.One, new float2(DashTextField.TextInset, 0f), new float2(-DashTextField.TextInset, 0f));
         _hint.Content.Value = ChatLocale.Hint.Resolve();
-        _hint.InteractionTarget.Value = false;
+        _hint.HitTarget.Value = false;
         _fieldSlot.ActiveSelf.Value = false;
 
         // solid not glass over the rows, through glass the line under it ghosts behind the words
         // own band since two nested chunks on one band draw in no set bloody order
         _tipSlot = SettingsUI.Child(_canvasSlot, "Tip", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f), float2.Zero, float2.Zero);
         _tipRect = _tipSlot.GetComponent<RectTransform>();
-        _tipSlot.AttachComponent<GraphicChunkRoot>().OverlayLevel = 1;
+        _tipSlot.AttachComponent<DrawBatchRoot>().OverlayLevel = 1;
         SettingsUI.Panel(_tipSlot, DashTheme.Panel, DashTheme.OutlineStrong, DashTheme.RadiusChip);
         _tipText = SettingsUI.Label(_tipSlot, "Text", _font, DashTheme.FontSmall, DashTheme.Text, TextHorizontalAlignment.Center,
             float2.Zero, float2.One, float2.Zero, float2.Zero);
         _tipText.Ellipsis.Value = false;
-        _tipText.InteractionTarget.Value = false;
+        _tipText.HitTarget.Value = false;
         _tipSlot.ActiveSelf.Value = false;
 
         Slot.AddSlot("Pointer").AttachComponent<ChatBoxPortal>();
@@ -463,7 +463,11 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
         HoldPointer(_open && _freesCursor);
 
         if (_open)
+        {
             Scroll(input);
+            // open is reading, the session tab stops counting these as unread - xlinka
+            ChatSeen.Read(_chat);
+        }
         UpdateTyping(now);
 
         int fontGeneration = _font?.Asset?.CacheGeneration ?? -1;
@@ -612,6 +616,9 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
         {
             if (newest != null && !newest.IsBlocked && _shownVersion >= 0)
                 _lastActivity = now;
+            // scrolled back counts from the newest, so lines landing under it would walk the view down - xlinka
+            if (_scrollBack > 0)
+                _scrollBack += ShownAfter(history, _newest);
             _newest = newest;
         }
         _shownVersion = _chat.Version;
@@ -666,6 +673,22 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
         }
     }
 
+    // shown lines newer than this one, none when it has left the history
+    private static int ShownAfter(IReadOnlyList<WorldChatLine> history, WorldChatLine? line)
+    {
+        if (line == null)
+            return 0;
+        int count = 0;
+        for (int i = history.Count - 1; i >= 0; i--)
+        {
+            if (ReferenceEquals(history[i], line))
+                return count;
+            if (!history[i].IsBlocked)
+                count++;
+        }
+        return 0;
+    }
+
     private Row RowAt(int index)
     {
         while (_rows.Count <= index)
@@ -684,13 +707,13 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
             text.Ellipsis.Value = false;
             text.WordWrap.Value = true;
             text.RichText.Value = true;
-            text.InteractionTarget.Value = false;
+            text.HitTarget.Value = false;
             var name = SettingsUI.Label(slot, "Name", _font, FontSize, DashTheme.Text, TextHorizontalAlignment.Left,
                 new float2(0f, 1f), new float2(0f, 1f), new float2(RowPadX, -RowPadY - 1f - FontSize), new float2(RowPadX + 1f, -RowPadY - 1f));
             name.VerticalAlignment.Value = TextVerticalAlignment.Top;
             name.Ellipsis.Value = false;
             name.RichText.Value = true;
-            name.InteractionTarget.Value = false;
+            name.HitTarget.Value = false;
             _rows.Add(new Row
             {
                 Slot = slot, Element = element, Panel = panel, Text = text,
@@ -729,7 +752,7 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
 
     // world lines take the label in the current language, slanted and in their own tint so no name can pass for it
     private static string NameOf(WorldChatLine line)
-        => line.FromWorld ? ChatText.Clean(ChatLocale.World.Resolve()) : ChatText.Clean(line.Name);
+        => line.FromWorld ? ChatText.CleanName(ChatLocale.World.Resolve()) : ChatText.CleanName(line.Name);
 
     // the line with a gap held for the name. the name is its own text over the gap so it can highlight and take
     // presses
@@ -772,7 +795,7 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
                     continue;
                 foreach (var button in row.Link.Buttons)
                 {
-                    if (!button.IsDestroyed && button.CanInteract && button.IsHovering.Value)
+                    if (!button.IsDestroyed && button.CanInteract && button.Hovered.Value)
                     {
                         hovered = row;
                         break;
@@ -794,7 +817,7 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
         }
         foreach (var button in hovered.Link.Buttons)
         {
-            if (!button.IsDestroyed && button.IsPressed.Value)
+            if (!button.IsDestroyed && button.Pushed.Value)
                 _tipDismissed = true;
         }
         string tip = hovered.Link.Buttons.Count > 0 ? hovered.Link.Buttons[0].Tip.Value ?? string.Empty : string.Empty;
@@ -814,9 +837,9 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
         var root = _canvasSlot?.GetComponent<RectTransform>();
         if (slot == null || rect == null || text == null || root == null)
             return;
-        var name = row.NameRect.LocalComputeRect;
-        var card = SettingsUI.Rect(row.Slot).LocalComputeRect;
-        var canvas = root.LocalComputeRect;
+        var name = row.NameRect.ArrangedRect;
+        var card = SettingsUI.Rect(row.Slot).ArrangedRect;
+        var canvas = root.ArrangedRect;
         if (name.IsEmpty || card.IsEmpty || canvas.IsEmpty)
         {
             HideTip();
@@ -877,7 +900,9 @@ public sealed class DesktopChatBox : Component, IKeepsTextFocus
         else
         {
             int perLine = System.Math.Max(8, (int)(RowTextWidth / (FontSize * 0.5f)));
-            lines = System.Math.Max(1, (plain.Length + perLine - 1) / perLine);
+            lines = 0;
+            foreach (var paragraph in plain.Split('\n'))
+                lines += System.Math.Max(1, (paragraph.Length + perLine - 1) / perLine);
             lineHeight = FontSize * 1.3f;
         }
         return lines * lineHeight + RowPadY * 2f + 2f;

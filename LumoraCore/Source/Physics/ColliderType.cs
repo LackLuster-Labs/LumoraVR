@@ -5,7 +5,8 @@ namespace Lumora.Core.Physics;
 
 public enum ColliderType
 {
-    NoCollision,
+    [OldName("NoCollision")]
+    Passthrough,
 
     Static,
 
@@ -13,5 +14,6 @@ public enum ColliderType
 
     Active,
 
-    CharacterController
+    [OldName("CharacterController")]
+    CharacterOnly
 }

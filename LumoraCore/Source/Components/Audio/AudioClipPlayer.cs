@@ -12,7 +12,7 @@ namespace Lumora.Core.Components.Audio;
 // THE CLOCK IS NOT HERE, SyncPlayback is it. audio cursor chases it and jumps with a crossfade past 0.1 s drift
 // NOTHING ON THE AUDIO THREAD TOUCHES A SYNC MEMBER, transport is sampled per world frame with its DSP time -xlinka
 [ComponentCategory("Audio")]
-public sealed class AudioClipPlayer : Component, IWorldAudioDataSource, IPlayable
+public sealed class AudioClipPlayer : Component, IWorldAudioFeed, IPlayable
 {
     public readonly AssetRef<AudioClip> Clip;
 

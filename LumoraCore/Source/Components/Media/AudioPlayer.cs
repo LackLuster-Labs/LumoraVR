@@ -33,7 +33,7 @@ public sealed class AudioPlayer : Component, IPlayable
     [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> PanelWidth;
 
-    public readonly Sync<Lumora.Core.Audio.AudioTypeGroup> TypeGroup;
+    public readonly Sync<Lumora.Core.Audio.AudioMixGroup> TypeGroup;
 
     // false until the clip is seen once. replicated so a late joiner won't re-classify a corrected group
     public readonly Sync<bool> TypeClassified;
@@ -88,7 +88,7 @@ public sealed class AudioPlayer : Component, IPlayable
         Player = new SyncRef<ClipPlayer>(this);
         AudioOutput = new SyncRef<WorldAudioOutput>(this);
         PanelWidth = new Sync<float>(this, 0.6f);
-        TypeGroup = new Sync<Lumora.Core.Audio.AudioTypeGroup>(this, Lumora.Core.Audio.AudioTypeGroup.SoundEffect);
+        TypeGroup = new Sync<Lumora.Core.Audio.AudioMixGroup>(this, Lumora.Core.Audio.AudioMixGroup.Effects);
         TypeClassified = new Sync<bool>(this, false);
     }
 
@@ -247,7 +247,7 @@ public sealed class AudioPlayer : Component, IPlayable
             AudioOutput.Target = audio;
         }
         audio.Source.Target = player;
-        audio.AudioTypeGroup.Value = TypeGroup.Value;
+        audio.MixGroup.Value = TypeGroup.Value;
         audio.Spatialize.Value = true;
         audio.SpatialBlend.Value = 1f;
         audio.MinDistance.Value = 1f;
@@ -269,7 +269,7 @@ public sealed class AudioPlayer : Component, IPlayable
         var fontSlot = Slot.FindChildOrAdd("Font");
         _font = fontSlot.GetOrAttachComponent<FontProvider>();
         // text with no font draws fuck all so set a face here, dont trust whatever the world registered
-        var url = ImportDialog.ResolveFontUrl(World) ?? DashTheme.FontRegular;
+        var url = ImportPanel.ResolveFontUrl(World) ?? DashTheme.FontRegular;
         _font.URL.Value = url;
         if (_font.FallbackURLs.Count == 0)
             _font.FallbackURLs.Add(DashTheme.FontRegular);
@@ -282,7 +282,7 @@ public sealed class AudioPlayer : Component, IPlayable
         _plateMesh = _plateSlot.GetOrAttachComponent<RoundedQuadMesh>();
         _plateMesh.CornerRadius.Value = 0.02f;
         _plateMesh.CornerSegments.Value = 4;
-        _plateMesh.DualSided.Value = false;
+        _plateMesh.DoubleSided.Value = false;
 
         var material = DashGlass.Attach(_plateSlot);
 
@@ -308,7 +308,7 @@ public sealed class AudioPlayer : Component, IPlayable
         _waveformMesh.Smoothing.Value = 0.35f;
 
         var material = _waveformSlot.GetOrAttachComponent<UnlitMaterial>();
-        material.TintColor.Value = ToHDR(DashTheme.Accent);
+        material.BaseColor.Value = ToHDR(DashTheme.Accent);
         material.Culling.Value = Culling.None;
         material.BlendMode.Value = BlendMode.Alpha;
 
@@ -338,7 +338,7 @@ public sealed class AudioPlayer : Component, IPlayable
         var content = _controlsSlot.FindChildOrAdd("Content");
         FillRect(content);
         // own chunk, the canvas root carries the backdrop and content batched into its chunk draws underneath -xlinka
-        content.GetOrAttachComponent<GraphicChunkRoot>();
+        content.GetOrAttachComponent<DrawBatchRoot>();
         if (content.ChildCount > 0)
             return;
 
@@ -350,8 +350,8 @@ public sealed class AudioPlayer : Component, IPlayable
         ui.BackgroundColor(DashTheme.Surface);
 
         var column = ui.VerticalLayout(6f, 10f);
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
         column.MainAlignment.Value = MainAxisAlignment.Center;
         FillRect(ui.Current);
 
@@ -360,7 +360,7 @@ public sealed class AudioPlayer : Component, IPlayable
         BuildTimelineRow(ui, player);
         BuildTransportRow(ui, audio);
 
-        ui.NestOut();
+        ui.Ascend();
     }
 
     private void BuildTitleRow(UIBuilder ui)
@@ -377,7 +377,7 @@ public sealed class AudioPlayer : Component, IPlayable
         _statusLabel = Label(ui, "StatusLabel", string.Empty, 14f, DashTheme.TextDim, TextHorizontalAlignment.Right);
         ui.PopStyle();
 
-        ui.NestOut();
+        ui.Ascend();
         ui.PopStyle();
         Contain(_titleLabel);
         Contain(_statusLabel);
@@ -416,9 +416,9 @@ public sealed class AudioPlayer : Component, IPlayable
         _timeline.Slot.Name.Value = "Timeline";
         Metrics(_timeline.Slot, 0f, 0f, 1f, 22f, 22f, 0f);
 
-        var driver = _timeline.Slot.GetOrAttachComponent<PlaybackPositionDriver>();
-        driver.Source.Target = player;
-        driver.UseNormalizedPosition.Value = true;
+        var driver = _timeline.Slot.GetOrAttachComponent<PlaybackTimeDriver>();
+        driver.Player.Target = player;
+        driver.ByFraction.Value = true;
         driver.WriteBack.Value = true;
         driver.Target.DriveTarget(_timeline.Value);
 
@@ -426,7 +426,7 @@ public sealed class AudioPlayer : Component, IPlayable
         _timeLabel = Label(ui, "TimeLabel", "0:00 / 0:00", 15f, DashTheme.TextDim, TextHorizontalAlignment.Right);
         ui.PopStyle();
 
-        ui.NestOut();
+        ui.Ascend();
         ui.PopStyle();
     }
 
@@ -465,7 +465,7 @@ public sealed class AudioPlayer : Component, IPlayable
         ui.Button("+5s", OnSeekForwardPressed, DashTheme.Surface);
         ui.PopStyle();
 
-        ui.NestOut();
+        ui.Ascend();
         ui.PopStyle();
     }
 
@@ -527,8 +527,8 @@ public sealed class AudioPlayer : Component, IPlayable
     private const float MultimediaDistance = 120f;
     private const double MultimediaSeconds = 10.0;
 
-    private static float DistanceFor(Lumora.Core.Audio.AudioTypeGroup group)
-        => group == Lumora.Core.Audio.AudioTypeGroup.Multimedia ? MultimediaDistance : SoundEffectDistance;
+    private static float DistanceFor(Lumora.Core.Audio.AudioMixGroup group)
+        => group == Lumora.Core.Audio.AudioMixGroup.Media ? MultimediaDistance : SoundEffectDistance;
 
     private void ClassifyClip()
     {
@@ -541,8 +541,8 @@ public sealed class AudioPlayer : Component, IPlayable
 
         bool wav = (Clip.Target?.URL.Value?.AbsolutePath ?? "").EndsWith(".wav", System.StringComparison.OrdinalIgnoreCase);
         var group = !wav && clip.Duration >= MultimediaSeconds
-            ? Lumora.Core.Audio.AudioTypeGroup.Multimedia
-            : Lumora.Core.Audio.AudioTypeGroup.SoundEffect;
+            ? Lumora.Core.Audio.AudioMixGroup.Media
+            : Lumora.Core.Audio.AudioMixGroup.Effects;
 
         TypeClassified.Value = true;
         if (TypeGroup.Value != group)
@@ -550,7 +550,7 @@ public sealed class AudioPlayer : Component, IPlayable
         ApplyTypeGroup();
     }
 
-    public void SetKind(Lumora.Core.Audio.AudioTypeGroup group)
+    public void SetKind(Lumora.Core.Audio.AudioMixGroup group)
     {
         TypeClassified.Value = true;
         TypeGroup.Value = group;
@@ -563,7 +563,7 @@ public sealed class AudioPlayer : Component, IPlayable
         if (audio == null || audio.IsDestroyed)
             return;
         var group = TypeGroup.Value;
-        audio.AudioTypeGroup.Value = group;
+        audio.MixGroup.Value = group;
         audio.MaxDistance.Value = DistanceFor(group);
     }
 
@@ -881,13 +881,13 @@ public sealed class AudioPlayer : Component, IPlayable
         color hover = on ? DashTheme.AccentHover : DashTheme.SurfaceHover;
         color pressed = on ? DashTheme.AccentPressed : DashTheme.SurfacePressed;
         bool held = true;
-        foreach (var driver in button.ColorDrivers)
+        foreach (var driver in button.StateTints)
         {
             if (driver == null || driver.IsDestroyed)
                 continue;
-            held &= Shown.Set(driver.NormalColor, normal);
-            held &= Shown.Set(driver.HighlightColor, hover);
-            held &= Shown.Set(driver.PressedColor, pressed);
+            held &= Shown.Set(driver.RestColor, normal);
+            held &= Shown.Set(driver.HoverColor, hover);
+            held &= Shown.Set(driver.PushedColor, pressed);
             held &= Shown.Set(driver.DisabledColor, DashTheme.Field);
             driver.Apply();
         }

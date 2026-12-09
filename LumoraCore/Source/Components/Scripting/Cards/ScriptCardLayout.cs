@@ -78,7 +78,8 @@ public sealed class ScriptCardLayout
             layout.OptionsRows = 1;
         else
             layout.OptionsRows = (overload.Definition.IsGeneric || ScriptGraphEditing.SignatureChoices(node).Count > 1 ? 1 : 0)
-                + (overload.Definition.IsVariadic || overload.Definition.GrowsPicks ? 1 : 0) + (overload.Definition.GrowsExits ? 1 : 0);
+                + (overload.Definition.IsVariadic || overload.Definition.GrowsPicks || overload.Definition.GrowsRepeats ? 1 : 0)
+                + (overload.Definition.GrowsExits ? 1 : 0);
         layout.NoteLine = !layout.Compact && ScriptNodeCard.NoteOf(node).Length > 0;
         return layout;
     }

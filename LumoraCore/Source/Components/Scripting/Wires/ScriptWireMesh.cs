@@ -12,7 +12,7 @@ namespace Lumora.Core.Components.Scripting;
 [ComponentCategory("Hidden")]
 public sealed class ScriptWireMesh : ProceduralMesh
 {
-    public const float Radius = 0.004f;
+    public const float Radius = 0.002f;
     private const int Sides = 10;
     public const int Rings = 32;
 
@@ -83,11 +83,11 @@ public sealed class ScriptWireMesh : ProceduralMesh
             BuildWire(mesh, _submesh!, wire, Lengthwise, ref vertex, ref triangle);
 
         // positions change when a card moves or a pulse advances, even with the same topology
-        uploadHint[MeshUploadHint.Flag.Geometry] = true;
-        uploadHint[MeshUploadHint.Flag.Dynamic] = true;
-        uploadHint[MeshUploadHint.Flag.Normals] = true;
-        uploadHint[MeshUploadHint.Flag.Colors] = true;
-        uploadHint[MeshUploadHint.Flag.UV0] = Lengthwise;
+        meshChanges[MeshChanges.Part.Geometry] = true;
+        meshChanges[MeshChanges.Part.Dynamic] = true;
+        meshChanges[MeshChanges.Part.Normals] = true;
+        meshChanges[MeshChanges.Part.Colors] = true;
+        meshChanges[MeshChanges.Part.UV0] = Lengthwise;
     }
 
     protected override void ClearMeshData()

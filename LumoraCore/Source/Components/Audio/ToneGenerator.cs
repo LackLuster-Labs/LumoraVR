@@ -9,7 +9,7 @@ using Lumora.Script;
 namespace Lumora.Core.Components.Audio;
 
 [ComponentCategory("Audio")]
-public sealed class ToneGenerator : Component, IWorldAudioDataSource
+public sealed class ToneGenerator : Component, IWorldAudioFeed
 {
     [Range(0f, 24000f, "0.00")]
     [Quantity(typeof(FrequencyKind))]

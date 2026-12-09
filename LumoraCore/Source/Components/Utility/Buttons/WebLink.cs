@@ -80,7 +80,7 @@ public sealed class WebLink : Component, IPressReceiver
     }
 
     // through the platforms own browser hook, a phone has no shell to hand an address to
-    private static void Launch(Uri url)
+    internal static void Launch(Uri url)
     {
         if (!url.IsAbsoluteUri || (url.Scheme != Uri.UriSchemeHttp && url.Scheme != Uri.UriSchemeHttps))
             return;

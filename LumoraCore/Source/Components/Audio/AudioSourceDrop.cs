@@ -8,7 +8,7 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components.Audio;
 
-// Only audio sources play. A dropped slot or component resolves to its audio source; a dropped clip gets its own player.
+// only audio sources play, a dropped slot or component resolves to its audio source, a dropped clip gets its own player
 public static class AudioSourceDrop
 {
     public static bool IsSourceField(ISyncRef? reference)
@@ -19,7 +19,7 @@ public static class AudioSourceDrop
         refusal = null;
         if (element is ISyncRef inner && inner.Target != null)
             element = inner.Target;
-        if (element is Component { IsDestroyed: false } direct && direct is IWorldAudioDataSource)
+        if (element is Component { IsDestroyed: false } direct && direct is IWorldAudioFeed)
             return direct;
 
         var slot = element switch
@@ -35,7 +35,7 @@ public static class AudioSourceDrop
         }
         foreach (var component in slot.Components)
         {
-            if (component is IWorldAudioDataSource && !component.IsDestroyed)
+            if (component is IWorldAudioFeed && !component.IsDestroyed)
                 return component;
         }
 

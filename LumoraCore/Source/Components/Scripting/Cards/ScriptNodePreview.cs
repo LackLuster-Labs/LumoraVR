@@ -9,7 +9,7 @@ using Lumora.Shading;
 
 namespace Lumora.Core.Components.Scripting;
 
-// Preview is a local sibling slot so rebuilding the card canvas cannot recreate its shader.
+// the preview is a local sibling slot so a card canvas rebuild cant recreate its shader
 public sealed class ScriptNodePreview
 {
     private const float Inset = 8f;
@@ -36,7 +36,7 @@ public sealed class ScriptNodePreview
         // a quad faces away from the card reader till turned, from behind every preview is mirrored with U running
         // right to left
         quad.Rotation.Value = floatQ.AxisAngleRad(float3.Up, MathF.PI);
-        quad.DualSided.Value = true;
+        quad.DoubleSided.Value = true;
         var material = slot.AttachComponent<ShaderPreviewMaterial>();
         var renderer = slot.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = quad;

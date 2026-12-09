@@ -10,8 +10,9 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Security;
 
-// On the authority, remove protected objects with broken or improperly stripped seals, or sealed avatars worn by non-owners.
-// When an owner's last session leaves, remove the protected content they brought; retain world-authored content for that departure cleanup. - xlinka
+// authority only, removes protected objects with a broken or badly stripped seal and sealed avatars worn by
+// someone else
+// when an owners last session leaves their protected content goes too, world authored content stays - xlinka
 public sealed class SealKeeper
 {
     private const double Interval = 0.5;
@@ -133,7 +134,7 @@ public sealed class SealKeeper
         var slot = intruder.Slot;
         if (intruder.IsDestroyed || slot == null || slot.IsDestroyed)
             return;
-        LumoraLogger.Log($"Protection: took {intruder.Owner}'s Avatar Protection off '{slot.Name.Value}', which already had someone else's");
+        LumoraLogger.Log($"Protection: took {intruder.Owner}'s Avatar Seal off '{slot.Name.Value}', which already had someone else's");
         ItemSeals.Strike(intruder);
         try
         {
@@ -142,7 +143,7 @@ public sealed class SealKeeper
         }
         catch (Exception ex)
         {
-            LumoraLogger.Warn($"Protection: could not take the stacked Avatar Protection off '{slot.Name.Value}': {ex.Message}");
+            LumoraLogger.Warn($"Protection: could not take the stacked Avatar Seal off '{slot.Name.Value}': {ex.Message}");
         }
     }
 
@@ -153,12 +154,13 @@ public sealed class SealKeeper
             return;
         if (remover != null && !string.IsNullOrEmpty(owner) && string.Equals(remover.AccountId.Value, owner, StringComparison.Ordinal))
             return;
-        LumoraLogger.Log($"Protection: {remover?.UserName.Value ?? "someone"} took the Avatar Protection off '{root.Name.Value}', which is {owner}'s");
+        LumoraLogger.Log($"Protection: {remover?.UserName.Value ?? "someone"} took the Avatar Seal off '{root.Name.Value}', which is {owner}'s");
         Remove(root, KindStripped, owner);
     }
 
-    // After the owner's last session leaves, remove protected content only when both seal and object came from bytes granted to that account's visits.
-    // Include pending signatures, verify the byte's current holder, and retain world-authored content. - xlinka
+    // after the owners last session leaves, protected content only goes when both the seal and the object came
+    // from bytes granted to that accounts visits
+    // pending signatures count, the bytes current holder gets checked and world authored content stays - xlinka
     private void OnUserRemoved(User user)
     {
         if (_world.IsDisposed || !_world.IsAuthority || user == null)

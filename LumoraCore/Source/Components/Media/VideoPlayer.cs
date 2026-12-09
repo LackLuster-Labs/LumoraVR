@@ -27,7 +27,7 @@ namespace Lumora.Core.Components.Media;
 [ComponentCategory("Media")]
 public sealed class VideoPlayer : Component, IPlayable
 {
-    public readonly SyncRef<VideoTextureProvider> Video;
+    public readonly SyncRef<VideoProvider> Video;
 
     public readonly Sync<StereoLayoutMode> StereoLayout;
 
@@ -56,7 +56,7 @@ public sealed class VideoPlayer : Component, IPlayable
     public readonly SyncRef<VideoPlayerPart> OrbPart;
 
     public readonly Sync<int> ControlsVersion;
-    private const int CurrentControlsVersion = 3;
+    private const int CurrentControlsVersion = 4;
 
     // controls canvas is in pixels, scaled to the screen width like the import dialogs, keeps layout numbers readable
     private const float CanvasWidth = 1280f;
@@ -91,6 +91,11 @@ public sealed class VideoPlayer : Component, IPlayable
 
     private const float DefaultAspect = 9f / 16f;
 
+    // failure text on the screen, as a share of the screen width, wrapped since a text mesh never wraps itself
+    private const float NoticeTextScale = 0.035f;
+    private const int NoticeLineLength = 38;
+    private const int NoticeMaxLines = 4;
+
     private const float SeekStep = 10f;
 
     private Slot? _displaySlot;
@@ -98,8 +103,11 @@ public sealed class VideoPlayer : Component, IPlayable
     private Slot? _controlsSlot;
     private Slot? _controlsFrameSlot;
     private Slot? _audioOnlySlot;
+    private Slot? _noticeSlot;
+    private TextRenderer? _noticeText;
 
     private QuadMesh? _displayMesh;
+    private MeshRenderer? _displayRenderer;
     private RoundedQuadMesh? _frameMesh;
     private BoxCollider? _displayCollider;
     private UnlitMaterial? _displayMaterial;
@@ -141,7 +149,7 @@ public sealed class VideoPlayer : Component, IPlayable
 
     public VideoPlayer()
     {
-        Video = new SyncRef<VideoTextureProvider>(this);
+        Video = new SyncRef<VideoProvider>(this);
         StereoLayout = new Sync<StereoLayoutMode>(this, StereoLayoutMode.None);
         Projection = new Sync<VideoProjectionMode>(this, VideoProjectionMode.Flat);
         SizeCompensation = new Sync<float2>(this, float2.One);
@@ -155,7 +163,7 @@ public sealed class VideoPlayer : Component, IPlayable
         ControlsVersion = new Sync<int>(this, 0);
     }
 
-    public VideoTextureProvider? Provider => Video.Target;
+    public VideoProvider? Provider => Video.Target;
 
     // SOURCE
 
@@ -189,7 +197,7 @@ public sealed class VideoPlayer : Component, IPlayable
 
     // authority only. slots replicate, each peer reads the chat channel and decoder itself
     // called from the poll so a source from any path (paste, save, guest edit) gets the right parts
-    private void SyncParts(VideoTextureProvider video)
+    private void SyncParts(VideoProvider video)
     {
         if (Slot == null || Slot.IsDestroyed || World is not { IsAuthority: true })
             return;
@@ -287,7 +295,7 @@ public sealed class VideoPlayer : Component, IPlayable
     }
 
     // slot is synced and placed like chat and orb, the panel under it builds a local canvas on every peer
-    private VideoPlayerPart? MakeStats(VideoTextureProvider video)
+    private VideoPlayerPart? MakeStats(VideoProvider video)
     {
         try
         {
@@ -304,7 +312,7 @@ public sealed class VideoPlayer : Component, IPlayable
 
     // material orb showing the 360/180 picture. mesh is normal orb size and the player scales it up
     // seated in a material tool it's a regular small orb that paints the live video
-    private VideoPlayerPart? MakeOrb(VideoTextureProvider video)
+    private VideoPlayerPart? MakeOrb(VideoProvider video)
     {
         try
         {
@@ -316,12 +324,12 @@ public sealed class VideoPlayer : Component, IPlayable
             mesh.Rings.Value = 32;
 
             var material = slot.AttachComponent<UnlitMaterial>();
-            material.Texture.Target = video;
+            material.BaseTexture.Target = video;
             material.BlendMode.Value = BlendMode.Opaque;
             // unlit shader compiles with culling off anyway, this is intent only
             // from inside a sphere a ray exits through one face, so no doubled picture
             material.Culling.Value = Culling.None;
-            material.TintColor.Value = colorHDR.White;
+            material.BaseColor.Value = colorHDR.White;
 
             var renderer = slot.AttachComponent<MeshRenderer>();
             renderer.Mesh.Target = mesh;
@@ -488,14 +496,14 @@ public sealed class VideoPlayer : Component, IPlayable
 
     // BUILD
 
-    private VideoTextureProvider? EnsureProvider()
+    private VideoProvider? EnsureProvider()
     {
         var video = Video.Target;
         if (video != null && !video.IsDestroyed)
             return video;
         if (Slot == null || Slot.IsDestroyed)
             return null;
-        video = Slot.GetComponent<VideoTextureProvider>() ?? Slot.AttachComponent<VideoTextureProvider>();
+        video = Slot.GetComponent<VideoProvider>() ?? Slot.AttachComponent<VideoProvider>();
         Video.Target = video;
         return video;
     }
@@ -525,7 +533,7 @@ public sealed class VideoPlayer : Component, IPlayable
             AudioOutput.Target = audio;
         }
         audio.Source.Target = video;
-        audio.AudioTypeGroup.Value = Lumora.Core.Audio.AudioTypeGroup.Multimedia;
+        audio.MixGroup.Value = Lumora.Core.Audio.AudioMixGroup.Media;
         audio.Spatialize.Value = true;
         audio.SpatialBlend.Value = 1f;
         // a screen is heard across the room it's watched in, as recorded, no reverb zone or listener effect on it
@@ -533,7 +541,7 @@ public sealed class VideoPlayer : Component, IPlayable
         audio.MaxDistance.Value = 500f;
         audio.RolloffMode.Value = Lumora.Audio.AudioRolloffCurve.LogarithmicFadeOff;
         audio.DopplerLevel.Value = 0f;
-        audio.IgnoreAudioEffects.Value = true;
+        audio.BypassEffects.Value = true;
 
         BuildFont();
         BuildDisplay(video);
@@ -555,7 +563,7 @@ public sealed class VideoPlayer : Component, IPlayable
         var fontSlot = Slot.FindChildOrAdd("Font");
         _font = fontSlot.GetOrAttachComponent<FontProvider>();
         // text with no font draws fuck all so set a face here, dont trust whatever the world registered
-        var url = ImportDialog.ResolveFontUrl(World) ?? DashTheme.FontRegular;
+        var url = ImportPanel.ResolveFontUrl(World) ?? DashTheme.FontRegular;
         _font.URL.Value = url;
         if (_font.FallbackURLs.Count == 0)
             _font.FallbackURLs.Add(DashTheme.FontRegular);
@@ -567,22 +575,23 @@ public sealed class VideoPlayer : Component, IPlayable
             _titleFont.FallbackURLs.Add(DashTheme.FontRegular);
     }
 
-    private void BuildDisplay(VideoTextureProvider video)
+    private void BuildDisplay(VideoProvider video)
     {
         _displaySlot = Slot.FindChildOrAdd("Display");
         _displayMesh = _displaySlot.GetOrAttachComponent<QuadMesh>();
-        _displayMesh.DualSided.Value = false;
+        _displayMesh.DoubleSided.Value = false;
 
         _displayMaterial = _displaySlot.GetOrAttachComponent<UnlitMaterial>();
-        _displayMaterial.Texture.Target = video;
+        _displayMaterial.BaseTexture.Target = video;
         _displayMaterial.BlendMode.Value = BlendMode.Opaque;
         _displayMaterial.Culling.Value = Culling.None;
-        _displayMaterial.TintColor.Value = colorHDR.White;
+        _displayMaterial.BaseColor.Value = colorHDR.White;
 
         var renderer = _displaySlot.GetOrAttachComponent<MeshRenderer>();
         renderer.Mesh.Target = _displayMesh;
         renderer.Material.Target = _displayMaterial;
         renderer.ShadowCastMode.Value = ShadowCastMode.Off;
+        _displayRenderer = renderer;
 
         _displayCollider = _displaySlot.GetOrAttachComponent<BoxCollider>();
 
@@ -598,6 +607,25 @@ public sealed class VideoPlayer : Component, IPlayable
         audioOnlyText.HorizontalAlign.Value = TextHorizontalAlignment.Center;
         audioOnlyText.VerticalAlign.Value = TextVerticalAlignment.Middle;
         _audioOnlySlot.ActiveSelf.Value = false;
+
+        BuildNotice();
+    }
+
+    // why a source wont play, in front of the screen where its picture would be
+    private void BuildNotice()
+    {
+        if (_displaySlot == null || _displaySlot.IsDestroyed)
+            return;
+        _noticeSlot = _displaySlot.FindChildOrAdd("Notice");
+        _noticeSlot.LocalPosition.Value = new float3(0f, 0f, 0.002f);
+        _noticeText = _noticeSlot.GetOrAttachComponent<TextRenderer>();
+        _noticeText.Size.Value = NoticeTextScale;
+        _noticeText.Color.Value = DashTheme.Negative;
+        if (_font != null)
+            _noticeText.Font.Target = _font;
+        _noticeText.HorizontalAlign.Value = TextHorizontalAlignment.Center;
+        _noticeText.VerticalAlign.Value = TextVerticalAlignment.Middle;
+        _noticeSlot.ActiveSelf.Value = false;
     }
 
     private void BuildLiveBadge()
@@ -640,7 +668,7 @@ public sealed class VideoPlayer : Component, IPlayable
         _frameMesh = _frameSlot.GetOrAttachComponent<RoundedQuadMesh>();
         _frameMesh.CornerRadius.Value = 0.02f;
         _frameMesh.CornerSegments.Value = 4;
-        _frameMesh.DualSided.Value = false;
+        _frameMesh.DoubleSided.Value = false;
 
         var frameMaterial = DashGlass.Attach(_frameSlot);
 
@@ -652,7 +680,7 @@ public sealed class VideoPlayer : Component, IPlayable
 
     // CONTROLS
 
-    private void BuildControls(VideoTextureProvider video, WorldAudioOutput audio)
+    private void BuildControls(VideoProvider video, WorldAudioOutput audio)
     {
         _controlsSlot = Slot.FindChildOrAdd("Controls");
         var rect = _controlsSlot.GetOrAttachComponent<RectTransform>();
@@ -674,7 +702,7 @@ public sealed class VideoPlayer : Component, IPlayable
         frameMesh.Size.Value = new float2(CanvasWidth + ControlsFrameMargin * 2f, CanvasHeight + ControlsFrameMargin * 2f);
         frameMesh.CornerRadius.Value = ControlsFrameMargin;
         frameMesh.CornerSegments.Value = 4;
-        frameMesh.DualSided.Value = false;
+        frameMesh.DoubleSided.Value = false;
         var frameMaterial = DashGlass.Attach(_controlsFrameSlot);
         var frameRenderer = _controlsFrameSlot.GetOrAttachComponent<MeshRenderer>();
         frameRenderer.Mesh.Target = frameMesh;
@@ -684,12 +712,12 @@ public sealed class VideoPlayer : Component, IPlayable
         var content = _controlsSlot.FindChildOrAdd("Content");
         FillRect(content);
         // own chunk so buttons draw above the backdrop on the canvas root
-        content.GetOrAttachComponent<GraphicChunkRoot>();
+        content.GetOrAttachComponent<DrawBatchRoot>();
         if (content.ChildCount == 0)
             BuildControlRows(content, video, audio);
     }
 
-    private void BuildControlRows(Slot content, VideoTextureProvider video, WorldAudioOutput audio)
+    private void BuildControlRows(Slot content, VideoProvider video, WorldAudioOutput audio)
     {
         var ui = new UIBuilder(content);
         ui.Font(_font);
@@ -699,8 +727,8 @@ public sealed class VideoPlayer : Component, IPlayable
         ui.BackgroundColor(DashTheme.Surface);
 
         var column = ui.VerticalLayout(6f, 10f);
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
         column.MainAlignment.Value = MainAxisAlignment.Center;
         FillRect(ui.Current);
 
@@ -709,7 +737,7 @@ public sealed class VideoPlayer : Component, IPlayable
         BuildTransportRow(ui, audio);
         BuildSourceRow(ui);
 
-        ui.NestOut();
+        ui.Ascend();
     }
 
     private void BuildTitleRow(UIBuilder ui)
@@ -736,11 +764,11 @@ public sealed class VideoPlayer : Component, IPlayable
         _statusLabel = Label(ui, "StatusLabel", string.Empty, 14f, DashTheme.TextDim, TextHorizontalAlignment.Right);
         ui.PopStyle();
 
-        ui.NestOut();
+        ui.Ascend();
         ui.PopStyle();
     }
 
-    private void BuildTimelineRow(UIBuilder ui, VideoTextureProvider video)
+    private void BuildTimelineRow(UIBuilder ui, VideoProvider video)
     {
         ui.PushStyle();
         RowHeight(ui, 30f);
@@ -753,9 +781,9 @@ public sealed class VideoPlayer : Component, IPlayable
         // playhead drives the slider and the slider seeks back through the same link
         // only a hand write moves the value off last frame's drive, that diff is the scrub. a drive reading its own
         // output would seek every frame
-        var driver = _timeline.Slot.GetOrAttachComponent<PlaybackPositionDriver>();
-        driver.Source.Target = video;
-        driver.UseNormalizedPosition.Value = true;
+        var driver = _timeline.Slot.GetOrAttachComponent<PlaybackTimeDriver>();
+        driver.Player.Target = video;
+        driver.ByFraction.Value = true;
         driver.WriteBack.Value = true;
         driver.Target.DriveTarget(_timeline.Value);
 
@@ -763,7 +791,7 @@ public sealed class VideoPlayer : Component, IPlayable
         _timeLabel = Label(ui, "TimeLabel", "0:00 / 0:00", 15f, DashTheme.TextDim, TextHorizontalAlignment.Right);
         ui.PopStyle();
 
-        ui.NestOut();
+        ui.Ascend();
         ui.PopStyle();
     }
 
@@ -813,7 +841,7 @@ public sealed class VideoPlayer : Component, IPlayable
         _volumeValue = Label(ui, "VolumeValue", VolumeText(initial), 15f, DashTheme.TextDim, TextHorizontalAlignment.Left);
         ui.PopStyle();
 
-        ui.NestOut();
+        ui.Ascend();
         ui.PopStyle();
     }
 
@@ -851,7 +879,7 @@ public sealed class VideoPlayer : Component, IPlayable
         _chatButton.Slot.Name.Value = "ChatToggle";
         ui.PopStyle();
 
-        ui.NestOut();
+        ui.Ascend();
         ui.PopStyle();
     }
 
@@ -922,10 +950,10 @@ public sealed class VideoPlayer : Component, IPlayable
     {
         StereoLayout.Value = StereoLayout.Value switch
         {
-            StereoLayoutMode.None => StereoLayoutMode.Horizontal_LR,
-            StereoLayoutMode.Horizontal_LR => StereoLayoutMode.Horizontal_RL,
-            StereoLayoutMode.Horizontal_RL => StereoLayoutMode.Vertical_LR,
-            StereoLayoutMode.Vertical_LR => StereoLayoutMode.Vertical_RL,
+            StereoLayoutMode.None => StereoLayoutMode.SideBySideLR,
+            StereoLayoutMode.SideBySideLR => StereoLayoutMode.SideBySideRL,
+            StereoLayoutMode.SideBySideRL => StereoLayoutMode.TopBottomLR,
+            StereoLayoutMode.TopBottomLR => StereoLayoutMode.TopBottomRL,
             _ => StereoLayoutMode.None,
         };
     }
@@ -975,7 +1003,7 @@ public sealed class VideoPlayer : Component, IPlayable
 
     // left of the screen in the plane the chat column sits in, and past the chat when thats docked so the two never
     // overlap. stats and the orb only ever go right
-    private void PlaceOptions(VideoTextureProvider video)
+    private void PlaceOptions(VideoProvider video)
     {
         var slot = _optionsSlot;
         if (slot == null || slot.IsDestroyed || !slot.ActiveSelf.Value)
@@ -1019,7 +1047,7 @@ public sealed class VideoPlayer : Component, IPlayable
 
     // STEREO
 
-    // V=0 is texture row 0 the quads top edge, so left eye of Vertical_LR is the top half, offset 0 -xlinka
+    // V=0 is texture row 0 the quads top edge, so left eye of TopBottomLR is the top half, offset 0 -xlinka
     public static void ApplyStereoLayout(UnlitMaterial material, StereoLayoutMode layout)
         => ApplyStereoLayout(material, layout, float2.One, float2.Zero);
 
@@ -1030,8 +1058,8 @@ public sealed class VideoPlayer : Component, IPlayable
         if (material == null || material.IsDestroyed)
             return;
 
-        material.TextureScale.Value = baseScale;
-        material.TextureOffset.Value = baseOffset;
+        material.Tiling.Value = baseScale;
+        material.TilingOffset.Value = baseOffset;
 
         if (layout == StereoLayoutMode.Custom)
             return;
@@ -1043,22 +1071,22 @@ public sealed class VideoPlayer : Component, IPlayable
 
         switch (layout)
         {
-            case StereoLayoutMode.Horizontal_LR:
+            case StereoLayoutMode.SideBySideLR:
                 eyeScale = new float2(0.5f, 1f);
                 leftOffset = float2.Zero;
                 rightOffset = new float2(0.5f, 0f);
                 break;
-            case StereoLayoutMode.Horizontal_RL:
+            case StereoLayoutMode.SideBySideRL:
                 eyeScale = new float2(0.5f, 1f);
                 leftOffset = new float2(0.5f, 0f);
                 rightOffset = float2.Zero;
                 break;
-            case StereoLayoutMode.Vertical_LR:
+            case StereoLayoutMode.TopBottomLR:
                 eyeScale = new float2(1f, 0.5f);
                 leftOffset = float2.Zero;
                 rightOffset = new float2(0f, 0.5f);
                 break;
-            case StereoLayoutMode.Vertical_RL:
+            case StereoLayoutMode.TopBottomRL:
                 eyeScale = new float2(1f, 0.5f);
                 leftOffset = new float2(0f, 0.5f);
                 rightOffset = float2.Zero;
@@ -1068,11 +1096,11 @@ public sealed class VideoPlayer : Component, IPlayable
                 break;
         }
 
-        material.StereoTextureTransform.Value = stereo;
-        material.LeftEyeTextureScale.Value = baseScale * eyeScale;
-        material.LeftEyeTextureOffset.Value = baseOffset * eyeScale + leftOffset;
-        material.RightEyeTextureScale.Value = baseScale * eyeScale;
-        material.RightEyeTextureOffset.Value = baseOffset * eyeScale + rightOffset;
+        material.SeparateRightEye.Value = stereo;
+        material.LeftEyeTiling.Value = baseScale * eyeScale;
+        material.LeftEyeTilingOffset.Value = baseOffset * eyeScale + leftOffset;
+        material.RightEyeTiling.Value = baseScale * eyeScale;
+        material.RightEyeTilingOffset.Value = baseOffset * eyeScale + rightOffset;
     }
 
     private void ApplyStereo()
@@ -1156,30 +1184,37 @@ public sealed class VideoPlayer : Component, IPlayable
     // older saves keep companions inside under fixed names and the rows have no volume readout, chat toggle or options
     // companions rebuild from the players state so settings survive, rows rebuild in place, every peer looks its
     // controls up again
-    private void Upgrade(VideoTextureProvider video)
+    // version 3 rows are current and only lack the failure notice on the screen, so they stay - xlinka
+    private void Upgrade(VideoProvider video)
     {
         if (Slot == null || Slot.IsDestroyed)
             return;
         var audio = AudioOutput.Target;
         var content = _controlsSlot?.FindChild("Content", recursive: false);
-        if (_subscribed && _sourceInput != null && !_sourceInput.IsDestroyed)
+        bool rebuildRows = ControlsVersion.Value < 3;
+        if (rebuildRows && _subscribed && _sourceInput != null && !_sourceInput.IsDestroyed)
             _sourceInput.EditingFinished -= OnSourceEditingFinished;
-        _subscribed = false;
+        if (rebuildRows)
+            _subscribed = false;
         try
         {
-            foreach (var name in LegacyPartNames)
+            if (rebuildRows)
             {
-                var old = Slot.FindChild(name, recursive: false);
-                if (old != null && !old.IsDestroyed && old.GetComponent<VideoPlayerPart>() == null)
-                    old.Destroy();
+                foreach (var name in LegacyPartNames)
+                {
+                    var old = Slot.FindChild(name, recursive: false);
+                    if (old != null && !old.IsDestroyed && old.GetComponent<VideoPlayerPart>() == null)
+                        old.Destroy();
+                }
+                if (content != null && audio != null && !audio.IsDestroyed)
+                {
+                    var rows = new System.Collections.Generic.List<Slot>(content.Children);
+                    foreach (var row in rows)
+                        row.Destroy();
+                    BuildControlRows(content, video, audio);
+                }
             }
-            if (content != null && audio != null && !audio.IsDestroyed)
-            {
-                var rows = new System.Collections.Generic.List<Slot>(content.Children);
-                foreach (var row in rows)
-                    row.Destroy();
-                BuildControlRows(content, video, audio);
-            }
+            BuildNotice();
             ControlsVersion.Value = CurrentControlsVersion;
         }
         catch (UnauthorizedAccessException)
@@ -1201,7 +1236,7 @@ public sealed class VideoPlayer : Component, IPlayable
     // a replicated size means every machine posting the same bloody value and a silent write gets refused for a
     // viewer who cant edit the player
     // docked companions are placed by the authority -xlinka
-    private void UpdateSurfaces(VideoTextureProvider video)
+    private void UpdateSurfaces(VideoProvider video)
     {
         if (_displayMesh == null || _displayMesh.IsDestroyed)
             return;
@@ -1305,7 +1340,7 @@ public sealed class VideoPlayer : Component, IPlayable
         _lastDocked = docked;
     }
 
-    private float2 DisplaySize(VideoTextureProvider video)
+    private float2 DisplaySize(VideoProvider video)
     {
         var asset = video.Asset;
         bool ready = asset != null && asset.IsReady;
@@ -1331,17 +1366,18 @@ public sealed class VideoPlayer : Component, IPlayable
             field.Value = value;
     }
 
-    private void UpdateLabels(VideoTextureProvider video)
+    private void UpdateLabels(VideoProvider video)
     {
         bool streaming = video.IsStreaming;
         double length = video.ClipLength;
 
         Show(_titleLabel, TitleFor(video));
-        Show(_engineLabel, video.CurrentPlaybackEngine.Value);
+        Show(_engineLabel, video.ActiveBackend.Value);
         Show(_liveBadge, string.Empty);
         ShowActive(_liveBadgeSlot, streaming);
 
         string error = video.LoadError.Value;
+        ShowScreenState(video, error);
         if (!string.IsNullOrEmpty(error))
         {
             Show(_statusLabel, error);
@@ -1390,9 +1426,9 @@ public sealed class VideoPlayer : Component, IPlayable
         }
     }
 
-    private static string TitleFor(VideoTextureProvider video)
+    private static string TitleFor(VideoProvider video)
     {
-        string title = video.VideoTitle.Value;
+        string title = video.Title.Value;
         if (!string.IsNullOrEmpty(title))
             return title;
 
@@ -1404,6 +1440,65 @@ public sealed class VideoPlayer : Component, IPlayable
 
         string name = System.IO.Path.GetFileName(url.IsAbsoluteUri && url.IsFile ? url.LocalPath : url.OriginalString);
         return string.IsNullOrEmpty(name) ? url.OriginalString : name;
+    }
+
+    // the picture quad only draws once there is a picture. before that, or after a failure, its material has no
+    // texture and drew plain white. the frames glass shows instead, with the reason on it when the video failed - xlinka
+    private void ShowScreenState(VideoProvider video, string error)
+    {
+        var asset = video.Asset;
+        bool failed = !string.IsNullOrEmpty(error);
+        bool hasPicture = asset != null && asset.IsReady && asset.VideoWidth > 0 && asset.VideoHeight > 0;
+        if (_displayRenderer != null && !_displayRenderer.IsDestroyed)
+            Shown.Set(_displayRenderer.Enabled, hasPicture && !failed);
+
+        // a peer that wired before the authority added it to an older save picks it up here
+        if (_noticeSlot == null || _noticeSlot.IsDestroyed)
+        {
+            _noticeSlot = _displaySlot?.FindChild("Notice", recursive: false);
+            _noticeText = _noticeSlot?.GetComponent<TextRenderer>();
+        }
+        if (_noticeSlot == null || _noticeText == null || _noticeText.IsDestroyed)
+            return;
+        ShowActive(_noticeSlot, failed);
+        if (!failed)
+            return;
+        Shown.Set(_noticeText.Text, WrapLines(MediaLocale.CantPlay(error).Resolve(), NoticeLineLength, NoticeMaxLines));
+        Shown.Set(_noticeText.Size, DisplaySize(video).x * NoticeTextScale);
+    }
+
+    private static string WrapLines(string text, int width, int maxLines)
+    {
+        var lines = new System.Collections.Generic.List<string>();
+        var line = new System.Text.StringBuilder();
+        foreach (var word in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            string rest = word;
+            while (rest.Length > 0)
+            {
+                if (line.Length > 0 && line.Length + 1 + rest.Length > width)
+                {
+                    lines.Add(line.ToString());
+                    line.Clear();
+                }
+                // a link is one long word, cut it at the width
+                int take = System.Math.Min(rest.Length, width - (line.Length > 0 ? line.Length + 1 : 0));
+                if (take <= 0)
+                    take = System.Math.Min(rest.Length, width);
+                if (line.Length > 0)
+                    line.Append(' ');
+                line.Append(rest, 0, take);
+                rest = rest.Substring(take);
+            }
+        }
+        if (line.Length > 0)
+            lines.Add(line.ToString());
+        if (lines.Count > maxLines)
+        {
+            lines.RemoveRange(maxLines, lines.Count - maxLines);
+            lines[maxLines - 1] = lines[maxLines - 1].TrimEnd() + "...";
+        }
+        return string.Join("\n", lines);
     }
 
     // RECONNECT
@@ -1432,7 +1527,10 @@ public sealed class VideoPlayer : Component, IPlayable
         _displayMesh = _displaySlot.GetComponent<QuadMesh>();
         _displayCollider = _displaySlot.GetComponent<BoxCollider>();
         _displayMaterial = _displaySlot.GetComponent<UnlitMaterial>();
+        _displayRenderer = _displaySlot.GetComponent<MeshRenderer>();
         _audioOnlySlot = _displaySlot.FindChild("AudioOnly", recursive: false);
+        _noticeSlot = _displaySlot.FindChild("Notice", recursive: false);
+        _noticeText = _noticeSlot?.GetComponent<TextRenderer>();
         _liveBadgeSlot = Slot.FindChild("LiveBadge", recursive: false);
         _titleFont = Slot.FindChild("Font", recursive: false)?.FindChild("FontBold", recursive: false)?.GetComponent<FontProvider>();
         _frameMesh = _frameSlot?.GetComponent<RoundedQuadMesh>();
@@ -1542,13 +1640,13 @@ public sealed class VideoPlayer : Component, IPlayable
         color hover = on ? DashTheme.AccentHover : DashTheme.SurfaceHover;
         color pressed = on ? DashTheme.AccentPressed : DashTheme.SurfacePressed;
         bool held = true;
-        foreach (var driver in button.ColorDrivers)
+        foreach (var driver in button.StateTints)
         {
             if (driver == null || driver.IsDestroyed)
                 continue;
-            held &= Shown.Set(driver.NormalColor, normal);
-            held &= Shown.Set(driver.HighlightColor, hover);
-            held &= Shown.Set(driver.PressedColor, pressed);
+            held &= Shown.Set(driver.RestColor, normal);
+            held &= Shown.Set(driver.HoverColor, hover);
+            held &= Shown.Set(driver.PushedColor, pressed);
             held &= Shown.Set(driver.DisabledColor, DashTheme.Field);
             driver.Apply();
         }

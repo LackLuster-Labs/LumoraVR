@@ -76,7 +76,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
     [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> ParticleRadius;
 
-    public readonly SyncRefList<IDynamicBoneCollider> Colliders;
+    public readonly SyncRefList<ISpringCollider> Colliders;
 
     // world Y, NaN disables
     [Quantity(typeof(DistanceKind))]
@@ -211,7 +211,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         Gravity = new Sync<float3>(this, new float3(0f, -9.81f, 0f));
         PinAboveLocalY = new Sync<float>(this, float.PositiveInfinity);
         ParticleRadius = new Sync<float>(this, 0.02f);
-        Colliders = new SyncRefList<IDynamicBoneCollider>(this);
+        Colliders = new SyncRefList<ISpringCollider>(this);
         GroundY = new Sync<float>(this, float.NaN);
         CollideWithWorld = new Sync<bool>(this, false);
         Mass = new Sync<float>(this, 1f);
@@ -625,7 +625,8 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
             _solver.SetPull(null);
     }
 
-    // Snapshot slot matrices before the worker step; workers cannot read slots. Held transform is relative to the pickup hand.
+    // slot matrices get snapshotted before the worker step since workers cant read slots
+    // the held transform is relative to the pickup hand
     private sealed class FrozenAnchor : ISoftBodySpace
     {
         private float4x4 _toWorld = float4x4.Identity;
@@ -1569,8 +1570,8 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         // cloth is one thin layer so it casts shadows from both faces
         // the default shadow pass culls back faces so with a light on the far side the shadow lands on the wrong side
         // or just vanishes, cheers
-        if (renderer.ShadowCastMode.Value != Components.ShadowCastMode.DoubleSided)
-            renderer.ShadowCastMode.Value = Components.ShadowCastMode.DoubleSided;
+        if (renderer.ShadowCastMode.Value != Components.ShadowCastMode.TwoSided)
+            renderer.ShadowCastMode.Value = Components.ShadowCastMode.TwoSided;
         if (!ReferenceEquals(renderer.Mesh.Target, _deformed))
             renderer.Mesh.Target = _deformed;
         _deformedRenderer = renderer;
@@ -2284,7 +2285,7 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
     }
 
     // COLLIDER SNAPSHOT -xlinka
-    private DynamicBoneColliderShape[] _shapes = Array.Empty<DynamicBoneColliderShape>();
+    private SpringColliderShape[] _shapes = Array.Empty<SpringColliderShape>();
     private int _shapeCount;
 
     // culling slack on body bounds in metres, per-step particle travel caps at a couple of edge lengths and colliders get swung
@@ -2299,14 +2300,14 @@ public class SquishyBody : Component, IInputUpdateReceiver, ISoftBodySpace, ISof
         _boundsCentre = centre;
         _boundsSize = size;
 
-        var bones = CollideWithWorld.Value ? DynamicBoneManager.For(World) : null;
+        var bones = CollideWithWorld.Value ? SpringChainManager.For(World) : null;
         bones?.EnsurePlayerColliders();
         int players = bones?.PlayerColliderCount ?? 0;
         int count = Colliders.Count + players;
         if (count == 0)
             return;
         if (_shapes.Length < count)
-            _shapes = new DynamicBoneColliderShape[System.Math.Max(count, 4)];
+            _shapes = new SpringColliderShape[System.Math.Max(count, 4)];
 
         var half = size * 0.5f;
         var min = centre - half;

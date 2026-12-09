@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Lumora.Core;
 using Lumora.Core.Assets;
@@ -42,6 +43,7 @@ public class ModelImportIndicator : Component
     private const float BarHeight = 0.008f;
     private const float BarHalfWidth = BarWidth * 0.5f;
     private const int MaxSubjectChars = 30;
+    private const int OverlayOrder = UserspaceRenderBands.LoadingCard + 10;
 
     private const float StandOff = 0.35f;
     private const float BelowEyes = 0.2f;
@@ -81,6 +83,9 @@ public class ModelImportIndicator : Component
     private LumoraMeshes.RoundedQuadMesh? _panelMesh;
     private LumoraMeshes.RoundedQuadRingMesh? _rimMesh;
     private LumoraMeshes.RoundedQuadMesh? _fillMesh;
+    private readonly List<(MeshRenderer Renderer, int Layer)> _plateRenderers = new();
+    private readonly List<TextRenderer> _unliftedLabels = new();
+    private volatile LoadingReadout? _desktopReadout;
 
     // completion belongs to an import ticket even if a newer import has replaced the shared plate
     // box each phrase so background writers publish its text and arguments atomically - xlinka
@@ -110,6 +115,16 @@ public class ModelImportIndicator : Component
     private static readonly ConditionalWeakTable<World, ModelImportIndicator> Current = new();
     private static volatile ImportTicket? _active;
 
+    public static LoadingReadout? DesktopReadout
+    {
+        get
+        {
+            var world = Engine.Current?.WorldManager?.FocusedWorld;
+            return world != null && Current.TryGetValue(world, out var indicator) && !indicator.IsDestroyed
+                ? indicator._desktopReadout : null;
+        }
+    }
+
     public ModelImportIndicator()
     {
         Anchor = new SyncRef<Slot>(this);
@@ -126,6 +141,7 @@ public class ModelImportIndicator : Component
     {
         base.OnStart();
         Compose();
+        ApplyRenderOrder();
         UpdatePosition();
     }
 
@@ -149,7 +165,7 @@ public class ModelImportIndicator : Component
         _panelMesh.Size.Value = new float2(PanelWidth, PanelHeight);
         _panelMesh.CornerRadius.Value = PanelCornerRadius;
         _panelMesh.Color = PanelColor;
-        AttachRenderer(panel, _panelMesh, theme);
+        AttachRenderer(panel, _panelMesh, theme, 0);
 
         var rim = plate.AddSlot("Rim");
         rim.LocalPosition.Value = new float3(0f, 0f, PanelDepth + 0.0005f);
@@ -158,7 +174,7 @@ public class ModelImportIndicator : Component
         _rimMesh.CornerRadius.Value = PanelCornerRadius;
         _rimMesh.RimWidth.Value = RimWidth;
         _rimMesh.Color = RimColor;
-        AttachRenderer(rim, _rimMesh, theme);
+        AttachRenderer(rim, _rimMesh, theme, 1);
 
         float left = -BarHalfWidth;
         _titleText = AddText(plate, "Title", left, 0.062f, 0.018f, DashTheme.AccentHover, TextHorizontalAlignment.Left, theme);
@@ -172,7 +188,7 @@ public class ModelImportIndicator : Component
         trackMesh.Size.Value = new float2(BarWidth, BarHeight);
         trackMesh.CornerRadius.Value = BarHeight * 0.5f;
         trackMesh.Color = DashTheme.SurfaceHover;
-        AttachRenderer(track, trackMesh, theme);
+        AttachRenderer(track, trackMesh, theme, 2);
 
         // left-anchored fill, centred quad shifted left by half its missing width and x-scaled by the fraction so it
         // grows from the left edge with no re-mesh per update
@@ -183,11 +199,11 @@ public class ModelImportIndicator : Component
         _fillMesh.Size.Value = new float2(BarWidth, BarHeight);
         _fillMesh.CornerRadius.Value = BarHeight * 0.5f;
         _fillMesh.Color = DashTheme.Accent;
-        AttachRenderer(fill, _fillMesh, theme);
+        AttachRenderer(fill, _fillMesh, theme, 3);
         _progressFill = fill;
     }
 
-    private static TextRenderer AddText(Slot plate, string name, float x, float y, float size, color ink,
+    private TextRenderer AddText(Slot plate, string name, float x, float y, float size, color ink,
         TextHorizontalAlignment align, NameplateTheme? theme)
     {
         var slot = plate.AddSlot(name);
@@ -200,10 +216,11 @@ public class ModelImportIndicator : Component
         text.HorizontalAlign.Value = align;
         text.VerticalAlign.Value = TextVerticalAlignment.Middle;
         text.Text.Value = string.Empty;
+        _unliftedLabels.Add(text);
         return text;
     }
 
-    private static void AttachRenderer(Slot slot, LumoraMeshes.ProceduralMesh mesh, NameplateTheme? theme)
+    private void AttachRenderer(Slot slot, LumoraMeshes.ProceduralMesh mesh, NameplateTheme? theme, int layer)
     {
         var renderer = slot.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = mesh;
@@ -211,6 +228,39 @@ public class ModelImportIndicator : Component
             renderer.Material.Target = theme.PlateMaterial;
         // no shadows, a floating readout shouldnt darken the floor
         renderer.ShadowCastMode.Value = ShadowCastMode.Off;
+        _plateRenderers.Add((renderer, layer));
+    }
+
+    private void ApplyRenderOrder()
+    {
+        // text meshes appear on start, after the plate is composed - xlinka
+        for (int i = _unliftedLabels.Count - 1; i >= 0; i--)
+        {
+            var label = _unliftedLabels[i];
+            var renderer = label.IsDestroyed ? null : label.Slot.FindChild("TextRenderer")?.GetComponent<MeshRenderer>();
+            if (renderer == null && !label.IsDestroyed)
+                continue;
+            if (renderer != null)
+                _plateRenderers.Add((renderer, 4));
+            _unliftedLabels.RemoveAt(i);
+        }
+
+        bool local = Importer.Target != null && ReferenceEquals(Importer.Target, World.LocalUser);
+        bool vr = Engine.Current?.InputInterface?.IsVRActive == true;
+        if (_plate is { IsDestroyed: false } plate && plate.ActiveSelf.Value != (!local || vr))
+            plate.ActiveSelf.Value = !local || vr;
+
+        // only the importer needs this over their VR dash, desktop uses the screen overlay - xlinka
+        bool overlay = local && vr;
+        foreach (var (renderer, layer) in _plateRenderers)
+        {
+            if (renderer.IsDestroyed)
+                continue;
+            if (overlay)
+                renderer.SetOverlayOrder(OverlayOrder + layer, depthTest: false);
+            else
+                renderer.ClearOverlayOrder();
+        }
     }
 
     public override void OnUpdate(float delta)
@@ -220,6 +270,7 @@ public class ModelImportIndicator : Component
         if (_ticket != null && !DriveFromTicket(_ticket, delta))
             return;
 
+        ApplyRenderOrder();
         UpdatePosition(delta);
         ApplyState(delta);
     }
@@ -390,6 +441,13 @@ public class ModelImportIndicator : Component
 
         // fraction arrives a few times a second, the bar eases toward it here on each machine
         float target = System.Math.Clamp(Progress.Value, 0f, 1f);
+        if (Importer.Target != null && ReferenceEquals(Importer.Target, World.LocalUser))
+        {
+            var readout = _desktopReadout;
+            if (readout == null || readout.Heading != title || readout.Subject != subject || readout.Detail != status
+                || readout.Progress != target || readout.Failed != (end == 2) || readout.Complete != (end == 1))
+                _desktopReadout = new LoadingReadout(title, subject, status, target, end == 2, end == 1);
+        }
         _shownProgress = delta > 0f && _appliedProgress >= 0f
             ? _shownProgress + (target - _shownProgress) * System.Math.Min(1f, delta * 8f)
             : target;
@@ -462,11 +520,11 @@ public class ModelImportIndicator : Component
 
     private static Slot MakeSlot(World world, out bool local)
     {
-        var refusal = ImportDialog.SpawnRefusal(world);
+        var refusal = ImportPanel.SpawnRefusal(world);
         local = refusal != null;
         if (local)
             LumoraLogger.Warn($"ModelImportIndicator: {refusal} The import readout is shown only on this machine.");
-        var slot = local ? world.RootSlot.AddLocalSlot("Import Indicator") : world.AddSpawnSlot(world.RootSlot, "Import Indicator");
+        var slot = local ? world.RootSlot.AddLocalSlot("Import Progress") : world.AddSpawnSlot(world.RootSlot, "Import Progress");
         slot.Persistent.Value = false;
         return slot;
     }
@@ -615,7 +673,7 @@ public class ModelImportIndicator : Component
         Retire(ticket);
     }
 
-    public override void OnUserLeft(User user) => ImportDialog.TakeDownForLeaver(this, Importer, user);
+    public override void OnUserLeft(User user) => ImportPanel.TakeDownForLeaver(this, Importer, user);
 
     public override void OnDestroy()
     {

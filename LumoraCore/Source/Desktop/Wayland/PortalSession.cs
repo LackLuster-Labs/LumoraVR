@@ -25,6 +25,8 @@ internal sealed class PortalSession : IDisposable
     private const uint AnswerSuccess = 0, AnswerCancelled = 1, AnswerOther = 2;
     private static readonly TimeSpan ApprovalWait = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan RequestWait = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan InputWait = TimeSpan.FromSeconds(1);
+    private const string MotionMember = "NotifyPointerMotionAbsolute";
 
     // Serial = PipeWire object serial the portal names the stream by, 0 when it only gives a node
     public sealed record Stream(uint Node, ulong Serial, DesktopDisplay Display);
@@ -34,6 +36,11 @@ internal sealed class PortalSession : IDisposable
     private string _owner = string.Empty;
     private int _tokens;
     private string _session = string.Empty;
+    private readonly object _inputGate = new();
+    private readonly List<(string Member, string Signature, object[] Args)> _input = new();
+    private Thread? _inputThread;
+    private bool _inputBusy;
+    private bool _inputSlowTold;
 
     private PortalSession(DBusConnection bus)
     {
@@ -116,6 +123,7 @@ internal sealed class PortalSession : IDisposable
         _bus.OnSignal(_session, "org.freedesktop.portal.Session", "Closed", _ =>
         {
             IsOpen = false;
+            WakeInput();
             Closed?.Invoke();
         }, Service, _owner);
 
@@ -209,15 +217,92 @@ internal sealed class PortalSession : IDisposable
             Notify("NotifyKeyboardKeysym", "oa{sv}iu", (int)keysym, down ? 1u : 0u);
     }
 
+    // the portal can work on two calls at once and finish them out of order, so a key release sent straight behind its
+    // press could get there first and leave the key held down, repeating till the next key. bloody brilliant. input
+    // goes out on one thread one call at a time and each waits for its answer before the next - xlinka
     private void Notify(string member, string signature, params object[] rest)
     {
         if (!IsOpen)
             return;
-        var args = new object[rest.Length + 2];
-        args[0] = new DBusObjectPath(_session);
-        args[1] = Options();
-        rest.CopyTo(args, 2);
-        _bus.CallNoReply(Service, ObjectPath, RemoteDesktop, member, signature, args);
+        lock (_inputGate)
+        {
+            // only the newest pointer move matters, a slow portal doesnt get a backlog of old ones - xlinka
+            int last = _input.Count - 1;
+            if (member == MotionMember && last >= 0 && _input[last].Member == MotionMember)
+                _input[last] = (member, signature, rest);
+            else
+                _input.Add((member, signature, rest));
+            if (_inputThread == null)
+            {
+                _inputThread = new Thread(SendInput) { IsBackground = true, Name = "Desktop portal input" };
+                _inputThread.Start();
+            }
+            Monitor.PulseAll(_inputGate);
+        }
+    }
+
+    private void SendInput()
+    {
+        while (true)
+        {
+            (string Member, string Signature, object[] Args) next;
+            lock (_inputGate)
+            {
+                while (_input.Count == 0 && IsOpen)
+                    Monitor.Wait(_inputGate);
+                if (!IsOpen)
+                {
+                    _input.Clear();
+                    return;
+                }
+                next = _input[0];
+                _input.RemoveAt(0);
+                _inputBusy = true;
+            }
+            var args = new object[next.Args.Length + 2];
+            args[0] = new DBusObjectPath(_session);
+            args[1] = Options();
+            next.Args.CopyTo(args, 2);
+            try
+            {
+                if (!_bus.CallAndWait(InputWait, Service, ObjectPath, RemoteDesktop, next.Member, next.Signature, args) && !_inputSlowTold)
+                {
+                    _inputSlowTold = true;
+                    LumoraLogger.Warn($"PortalSession: {next.Member} got no answer within {InputWait.TotalSeconds:0} s, sending on");
+                }
+            }
+            catch (Exception ex)
+            {
+                LumoraLogger.Warn($"PortalSession: {next.Member} failed: {ex.Message}");
+            }
+            lock (_inputGate)
+            {
+                _inputBusy = false;
+                Monitor.PulseAll(_inputGate);
+            }
+        }
+    }
+
+    // a release still queued goes out before the session closes or the key stays down on the desktop - xlinka
+    private void DrainInput(TimeSpan wait)
+    {
+        var until = DateTime.UtcNow + wait;
+        lock (_inputGate)
+        {
+            while ((_input.Count > 0 || _inputBusy) && IsOpen)
+            {
+                var left = until - DateTime.UtcNow;
+                if (left <= TimeSpan.Zero)
+                    break;
+                Monitor.Wait(_inputGate, left);
+            }
+        }
+    }
+
+    private void WakeInput()
+    {
+        lock (_inputGate)
+            Monitor.PulseAll(_inputGate);
     }
 
 
@@ -298,7 +383,9 @@ internal sealed class PortalSession : IDisposable
     {
         if (IsOpen)
         {
+            DrainInput(TimeSpan.FromMilliseconds(250));
             IsOpen = false;
+            WakeInput();
             try
             {
                 _bus.TryCall(Service, _session, "org.freedesktop.portal.Session", "Close", "");

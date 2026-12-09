@@ -138,7 +138,7 @@ public sealed class ScriptNodeCard
         rect.AnchorMin.Value = rect.AnchorMax.Value = new float2(0.5f, 0.5f);
         rect.OffsetMin.Value = new float2(0f, -height);
         rect.OffsetMax.Value = new float2(width, 0f);
-        root.AttachComponent<Canvas>().SharesMaterials = true;
+        AttachCanvas(root);
         // dash's heavier weights throughout, bold title. regular read as hairlines
         var look = LookOf(world);
         var bold = look.Bold;
@@ -146,7 +146,7 @@ public sealed class ScriptNodeCard
 
         var content = root.AddSlot("Content");
         Fill(content);
-        content.AttachComponent<GraphicChunkRoot>();
+        content.AttachComponent<DrawBatchRoot>();
         var background = content.AttachComponent<RoundedPanel>();
         background.Color.Value = ScriptEditorStyle.CardBackground;
         background.CornerRadius.Value = ScriptEditorStyle.CornerRadius;
@@ -184,13 +184,13 @@ public sealed class ScriptNodeCard
         rect.AnchorMin.Value = rect.AnchorMax.Value = new float2(0.5f, 0.5f);
         rect.OffsetMin.Value = new float2(0f, -height);
         rect.OffsetMax.Value = new float2(width, 0f);
-        root.AttachComponent<Canvas>().SharesMaterials = true;
+        AttachCanvas(root);
 
         var carried = layout.Left.Count > 0 ? layout.Left[0].Type : layout.Right.Count > 0 ? layout.Right[0].Type : null;
         var tint = ScriptEditorStyle.Type(carried);
         var content = root.AddSlot("Content");
         Fill(content);
-        content.AttachComponent<GraphicChunkRoot>();
+        content.AttachComponent<DrawBatchRoot>();
         var background = content.AttachComponent<RoundedPanel>();
         background.Color.Value = ScriptEditorStyle.CardBackground;
         background.CornerRadius.Value = ScriptEditorStyle.CornerRadius;
@@ -240,12 +240,12 @@ public sealed class ScriptNodeCard
         rect.AnchorMin.Value = rect.AnchorMax.Value = new float2(0.5f, 0.5f);
         rect.OffsetMin.Value = new float2(0f, -height);
         rect.OffsetMax.Value = new float2(width, 0f);
-        root.AttachComponent<Canvas>().SharesMaterials = true;
+        AttachCanvas(root);
 
         var tint = bad ? ScriptEditorStyle.Problem : ScriptEditorStyle.HeaderTint(node.Category);
         var content = root.AddSlot("Content");
         Fill(content);
-        content.AttachComponent<GraphicChunkRoot>();
+        content.AttachComponent<DrawBatchRoot>();
         var background = content.AttachComponent<RoundedPanel>();
         background.Color.Value = ScriptEditorStyle.CardBackground;
         background.CornerRadius.Value = ScriptEditorStyle.CornerRadius;
@@ -272,7 +272,7 @@ public sealed class ScriptNodeCard
         title.ClipToRect.Value = true;
         title.AutoSizeHorizontal.Value = true;
         title.AutoSizeVertical.Value = true;
-        title.AutoSizeMin.Value = ScriptEditorStyle.TitleSize;
+        title.AutoSizeFloor.Value = ScriptEditorStyle.TitleSize;
         title.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
         title.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         return card;
@@ -294,9 +294,9 @@ public sealed class ScriptNodeCard
         if (Looks.TryGetValue(world, out var look) && !look.IsGone)
             return look;
         var holder = world.RootSlot.AddLocalSlot("Script Card Look");
-        var regular = ImportDialog.ResolveFontUrl(world) ?? DashTheme.FontRegular;
+        var regular = ImportPanel.ResolveFontUrl(world) ?? DashTheme.FontRegular;
         var material = holder.AttachComponent<Lumora.Core.Assets.UnlitMaterial>();
-        material.TintColor.Value = DashTheme.MeshTint(DashTheme.Surface);
+        material.BaseColor.Value = DashTheme.MeshTint(DashTheme.Surface);
         material.Culling.Value = Lumora.Core.Assets.Culling.None;
         look = new CardLook
         {
@@ -309,6 +309,14 @@ public sealed class ScriptNodeCard
     }
 
     public static Lumora.Core.Assets.UnlitMaterial BackingMaterial(World world) => LookOf(world).Backing;
+
+    // the view puts an opaque slab behind every card so the card draws like a solid thing, see Canvas.SortsFirst
+    private static void AttachCanvas(Slot root)
+    {
+        var canvas = root.AttachComponent<Canvas>();
+        canvas.SharesMaterials = true;
+        canvas.OpaqueBehind = true;
+    }
 
     // node space, metres
     public ScriptCardSlab SlabOf()
@@ -353,7 +361,7 @@ public sealed class ScriptNodeCard
         Place(squared, 0f, height * 0.5f, width, height * 0.5f);
         var band = squared.AttachComponent<Image>();
         band.Tint.Value = tint;
-        grab.SetupBackgroundColor(band.Tint);
+        grab.ApplyBackground(band.Tint);
 
         float right = Layout.OptionsRows > 0 ? 86f : 36f;
         // a shader propertys own card like a material panel row gives, gripped here it comes out to drop on a field
@@ -422,7 +430,7 @@ public sealed class ScriptNodeCard
             }
         }
         float top = typeRow ? ScriptEditorStyle.RowHeight : 0f;
-        if (overload?.Definition.IsVariadic == true || overload?.Definition.GrowsPicks == true)
+        if (overload?.Definition.IsVariadic == true || overload?.Definition.GrowsPicks == true || overload?.Definition.GrowsRepeats == true)
         {
             CountRow(ui, font, InputsLabel.Resolve(), width, top, step => ScriptGraphEditing.ChangeInputCount(node, step));
             top += ScriptEditorStyle.RowHeight;
@@ -571,9 +579,9 @@ public sealed class ScriptNodeCard
         image.CornerRadius.Value = 8f;
         var text = Builder(well, font).Text(ReadoutText(node), ScriptEditorStyle.FontSize + 2f, DashTheme.Text);
         Fill(text.Slot);
-        well.AttachComponent<Mask>().ShowMaskGraphic.Value = true;
+        well.AttachComponent<Mask>().ShowShape.Value = true;
         text.AutoSizeHorizontal.Value = text.AutoSizeVertical.Value = true;
-        text.AutoSizeMin.Value = 16f;
+        text.AutoSizeFloor.Value = 16f;
         text.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
         text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         _readout = text;
@@ -730,7 +738,7 @@ public sealed class ScriptNodeCard
         handle.Kind = ScriptCardHandleKind.Material;
         handle.Port = "material";
         _handles.Add(handle);
-        var pull = square.AttachComponent<ReferenceProxySource>();
+        var pull = square.AttachComponent<ReferenceGripSource>();
         pull.GrabArea.Target = square;
         well.Pull = pull;
         var empty = Builder(square, font).Text(NoMaterialLabel.Resolve(), ScriptEditorStyle.FontSize - 5f, DashTheme.TextMuted);
@@ -751,6 +759,10 @@ public sealed class ScriptNodeCard
         var renderer = sphere.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = mesh;
         renderer.ShadowCastMode.Value = ShadowCastMode.Off;
+        // the preview draws above its own card, with the whole card still sorted against the world - xlinka
+        renderer.TransparencySortRoot = Canvas!.TransparencySortRoot;
+        renderer.TransparencySortFirst = Canvas.SortsFirst;
+        renderer.SurfaceOverrides.Add(sphere.AttachComponent<ShaderPreviewOrder>());
         sphere.ActiveSelf.Value = false;
         well.Sphere = sphere;
         well.SphereRenderer = renderer;
@@ -856,16 +868,16 @@ public sealed class ScriptNodeCard
         var plate = strip.AttachComponent<Image>();
         plate.Tint.Value = new color(ScriptTextTints.Comment.r, ScriptTextTints.Comment.g, ScriptTextTints.Comment.b, 0.14f);
         plate.CornerRadius.Value = 8f;
-        plate.InteractionTarget.Value = false;
+        plate.HitTarget.Value = false;
         var mark = strip.AddSlot("Mark");
         Place(mark, 0f, 0f, 5f, ScriptEditorStyle.RowHeight - 8f);
         var bar = mark.AttachComponent<Image>();
         bar.Tint.Value = ScriptTextTints.Comment;
         bar.CornerRadius.Value = 2f;
-        bar.InteractionTarget.Value = false;
+        bar.HitTarget.Value = false;
         var words = Label(strip, font, "// " + Shorten(NoteOf(node), 60), 14f, 0f, Layout.Width - 40f, ScriptEditorStyle.RowHeight - 8f,
             ScriptTextTints.Comment, size: ScriptEditorStyle.FontSize - 4f);
-        words.InteractionTarget.Value = false;
+        words.HitTarget.Value = false;
     }
 
     private void Handle(Slot content, ScriptGraphNode node, in ScriptCardPort port, float dotX, float top, float left, float width)
@@ -885,7 +897,7 @@ public sealed class ScriptNodeCard
         var image = dot.AttachComponent<Image>();
         image.Tint.Value = port.Kind == ScriptCardHandleKind.Variable ? DashTheme.Warning : ScriptEditorStyle.Type(port.Type);
         image.CornerRadius.Value = port.Type == null ? 2f : size * 0.5f;
-        button.SetupBackgroundColor(image.Tint);
+        button.ApplyBackground(image.Tint);
     }
 
     // typed constants get a text field, object inputs get a drop row for reference cards plus a clear button while set
@@ -921,7 +933,7 @@ public sealed class ScriptNodeCard
             var image = drop.AttachComponent<Image>();
             image.Tint.Value = DashTheme.Field;
             image.CornerRadius.Value = 8f;
-            drop.AttachComponent<Mask>().ShowMaskGraphic.Value = true;
+            drop.AttachComponent<Mask>().ShowShape.Value = true;
             drop.AttachComponent<Button>();
             var receiver = drop.AttachComponent<ScriptPortDrop>();
             receiver.Node = node;
@@ -1110,7 +1122,7 @@ public sealed class ScriptNodeCard
         var well = slot.AttachComponent<Image>();
         well.Tint.Value = DashTheme.Field;
         well.CornerRadius.Value = 8f;
-        slot.AttachComponent<Mask>().ShowMaskGraphic.Value = true;
+        slot.AttachComponent<Mask>().ShowShape.Value = true;
         slot.AttachComponent<Button>();
 
         float side = height - 4f;
@@ -1163,7 +1175,7 @@ public sealed class ScriptNodeCard
         shown.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
         shown.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         shown.AutoSizeHorizontal.Value = true;
-        shown.AutoSizeMin.Value = 14f;
+        shown.AutoSizeFloor.Value = 14f;
         var next = ui.Button("\u203a", (_, _) => StepChoice(node, port, type, 1), DashTheme.Field);
         Place(next.Slot, x + EditorWidth - 38f, top + 3f, 38f, height);
     }
@@ -1311,7 +1323,7 @@ public sealed class ScriptNodeCard
         text.ClipToRect.Value = true;
         text.WordWrap.Value = false;
         text.AutoSizeHorizontal.Value = true;
-        text.AutoSizeMin.Value = 16f;
+        text.AutoSizeFloor.Value = 16f;
         text.HorizontalAlignment.Value = alignment;
         text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         return text;
@@ -1319,7 +1331,7 @@ public sealed class ScriptNodeCard
 
     private static void ClipField(TextInput input)
     {
-        input.Slot.AttachComponent<Mask>().ShowMaskGraphic.Value = true;
+        input.Slot.AttachComponent<Mask>().ShowShape.Value = true;
         var text = input.Slot.FindChild("Text")?.GetComponent<Text>();
         if (text != null)
         {

@@ -7,7 +7,9 @@ using Lumora.Core.Components.Interaction;
 
 namespace Lumora.Core.Components;
 
-// Capture parent before grab and final pose after release receivers. Same-release objects share a step; deferred placement updates it without holding a history scope open across frames.
+// parent captured before the grab and the final pose after the release receivers run
+// objects let go together share one step, deferred placement updates it without holding a history scope open
+// across frames
 internal sealed class GrabMoveUndo
 {
     private const float PoseTolerance = 1e-5f;
@@ -30,7 +32,7 @@ internal sealed class GrabMoveUndo
     {
         var world = grab.World;
         if (world?.LocalUser is not { } user || !ReferenceEquals(hand.OwningUser, user)
-            || grab.DestroyOnRelease.Value
+            || grab.DiscardOnRelease.Value
             || OwnParts.Component<UndoManager>(user.Root?.Slot) is not { IsDestroyed: false } history
             || SlotTransformUndoBatch.Begin(grab.Slot, UndoLocale.Move) is not { } pose)
             return null;

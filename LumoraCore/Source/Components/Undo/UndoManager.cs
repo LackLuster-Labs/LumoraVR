@@ -188,6 +188,7 @@ public class UndoManager : Component
     public bool Undo()
     {
         CloseLeakedBatches();
+        SlotExistenceUndoBatch.FinishLoads(World);
         while (_performed > 0)
         {
             var batch = _steps[_performed - 1];
@@ -207,6 +208,7 @@ public class UndoManager : Component
     public bool Redo()
     {
         CloseLeakedBatches();
+        SlotExistenceUndoBatch.FinishLoads(World);
         while (_performed < _steps.Count)
         {
             var batch = _steps[_performed];
@@ -326,6 +328,8 @@ public class UndoManager : Component
     {
         // every step is evicted, snapshots go with the history and anything a step still holds parked is finished
         var world = World;
+        // an undo still loading lands now, on leaving it would stay half built in the pen for everyone else
+        SlotExistenceUndoBatch.FinishLoads(world);
         _open.Clear();
         _scopePool.Clear();
         for (int i = 0; i < _steps.Count; i++)
@@ -376,6 +380,10 @@ public class UndoManager : Component
     // a throwing record is dropped like one returning false, otherwise the press handler and its callers go down with it -xlinka
     private static bool SafeApply(IUndoBatch batch, bool undo)
     {
+        // a delete step played on its own may go through the undo pen, see SlotExistenceUndoBatch.Alone
+        var alone = batch as SlotExistenceUndoBatch;
+        if (alone != null)
+            alone.Alone = true;
         try
         {
             return undo ? batch.Undo() : batch.Redo();
@@ -384,6 +392,11 @@ public class UndoManager : Component
         {
             Logging.Logger.Warn($"UndoManager: '{batch.Description}' threw during {(undo ? "undo" : "redo")}: {ex.Message}");
             return false;
+        }
+        finally
+        {
+            if (alone != null)
+                alone.Alone = false;
         }
     }
 

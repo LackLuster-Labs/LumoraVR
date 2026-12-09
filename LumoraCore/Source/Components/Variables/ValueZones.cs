@@ -10,11 +10,13 @@ namespace Lumora.Core.Components.Variables;
 public enum ZoneValueMode
 {
     // highest priority wins, deeper one breaks a tie
-    HighestPriority,
+    [OldName("HighestPriority")]
+    TopPriority,
     // each zone weighted by depth inside it, fading to the default near the edges
     WeightedAverage,
     // lowest priority first, each blended over the last by its weight
-    PrioritySortedBlend,
+    [OldName("PrioritySortedBlend")]
+    BlendByPriority,
     // each zone's value times its weight, added to the default
     Additive,
 }
@@ -48,7 +50,7 @@ public interface IValueZone<T> : IValueZone
     bool TrySample(in float3 globalPoint, out T value, out float weight);
 }
 
-// Mutate per-name lists in place; drivers retain those lists while zones enter and leave.
+// per name lists get changed in place, drivers hold on to those lists while zones come and go
 public static class ValueZoneRegistry
 {
     private sealed class Table

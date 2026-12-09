@@ -9,7 +9,7 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components;
 
-// Skinned meshes are excluded because a static collider would remain in the rest pose.
+// skinned meshes are left out, a static collider would stay stuck in the rest pose
 public static class MeshColliders
 {
     public static bool CanTake(MeshRenderer? piece)
@@ -29,10 +29,10 @@ public static class MeshColliders
         {
             if (!ReferenceEquals(existing.Mesh.Target, mesh))
                 continue;
-            bool was = existing.CharacterCollider.Value;
-            if (was == stopsPeople || !Guarded(() => existing.CharacterCollider.Value = stopsPeople))
+            bool was = existing.CharacterSolid.Value;
+            if (was == stopsPeople || !Guarded(() => existing.CharacterSolid.Value = stopsPeople))
                 return false;
-            undo = new FieldEditUndoBatch(existing.CharacterCollider, was, stopsPeople, step, mergeable: false);
+            undo = new FieldEditUndoBatch(existing.CharacterSolid, was, stopsPeople, step, mergeable: false);
             return true;
         }
 
@@ -41,7 +41,7 @@ public static class MeshColliders
         {
             made = slot.AttachComponent<MeshCollider>();
             made.Mesh.Target = mesh;
-            made.CharacterCollider.Value = stopsPeople;
+            made.CharacterSolid.Value = stopsPeople;
         });
         if (!attached)
         {

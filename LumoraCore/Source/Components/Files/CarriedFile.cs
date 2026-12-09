@@ -18,8 +18,8 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components.Files;
 
-// Fields sync and save; each peer builds local display slots from cleaned values, never raw peer text.
-// URLs identify stored bytes, never local paths; presses execute on the pressing peer.
+// fields sync and save, each peer builds its local display slots from cleaned values and never raw peer text
+// URLs point at stored bytes never local paths, presses run on the pressing peer
 public abstract class CarriedFile : Component
 {
     public readonly Sync<Uri> URL;
@@ -166,7 +166,7 @@ public abstract class CarriedFile : Component
         mesh.Size.Value = size;
         mesh.CornerRadius.Value = 0.016f;
         mesh.CornerSegments.Value = 4;
-        mesh.DualSided.Value = false;
+        mesh.DoubleSided.Value = false;
         var renderer = _backing.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = mesh;
         var glass = DashGlass.Attach(_backing);
@@ -190,12 +190,12 @@ public abstract class CarriedFile : Component
         var backdrop = SettingsUI.Panel(Face, DashTheme.GlassBackdrop, DashTheme.OutlineStrong, DashTheme.RadiusPanel);
         // writes depth, or another sheets text further back draws over this ones
         var depthWall = Face.AttachComponent<UIUnlitMaterial>();
-        depthWall.ZWrite.Value = ZWrite.On;
+        depthWall.DepthWrite.Value = ZWrite.On;
         backdrop.Material.Target = depthWall;
 
         // its own chunk, or the content batches into the roots and draws under the bloody backdrop
         var content = SettingsUI.Fill(Face, "Content");
-        content.AttachComponent<GraphicChunkRoot>();
+        content.AttachComponent<DrawBatchRoot>();
         BuildFace(content);
         Repaint();
     }
@@ -242,9 +242,9 @@ public abstract class CarriedFile : Component
             if (context.Actor == null || ReferenceEquals(context.Actor, World?.LocalUser))
                 onClick();
         };
-        var driver = button.AddColorDriver(plate.Color, fill, InteractionColorMode.Direct);
-        driver.HighlightColor.Value = primary ? DashTheme.AccentHover : DashTheme.SurfaceHover;
-        driver.PressedColor.Value = primary ? DashTheme.AccentPressed : DashTheme.SurfacePressed;
+        var driver = button.AddStateTint(plate.Color, fill, TintBlend.Replace);
+        driver.HoverColor.Value = primary ? DashTheme.AccentHover : DashTheme.SurfaceHover;
+        driver.PushedColor.Value = primary ? DashTheme.AccentPressed : DashTheme.SurfacePressed;
         var text = SettingsUI.FillLabel(slot, "Label", StrongFont, DashTheme.FontSmall, primary ? DashTheme.OnAccent : DashTheme.Text, TextHorizontalAlignment.Center, shrinkToFit: true);
         text.Content.Value = label.Resolve();
         return button;
@@ -292,7 +292,7 @@ public abstract class CarriedFile : Component
         get
         {
             var kind = AssetHelper.ClassifyName(SafeName);
-            return kind is AssetClass.Model or AssetClass.Texture or AssetClass.Audio or AssetClass.Video or AssetClass.Shader or AssetClass.Package or AssetClass.Text;
+            return kind is AssetKind.Model or AssetKind.Texture or AssetKind.Audio or AssetKind.Video or AssetKind.Shader or AssetKind.Package or AssetKind.Text;
         }
     }
 
@@ -312,7 +312,7 @@ public abstract class CarriedFile : Component
             ToolNotice.Say(World, ImportLabel.Resolve(), NotOpenable.Resolve());
             return;
         }
-        if (ImportDialog.SpawnRefusal(World) is { } worldRefusal)
+        if (ImportPanel.SpawnRefusal(World) is { } worldRefusal)
         {
             ToolNotice.Say(World, ImportLabel.Resolve(), worldRefusal);
             return;
@@ -369,7 +369,7 @@ public abstract class CarriedFile : Component
                 at = Slot.GlobalPosition;
                 facing = Slot.GlobalRotation;
             }
-            UniversalImporter.Import(kind, new[] { temp }, World, at, facing);
+            ImportDispatcher.Import(kind, new[] { temp }, World, at, facing);
         });
     }
 

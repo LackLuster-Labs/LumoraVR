@@ -57,8 +57,8 @@ public sealed class ScriptCardBackings : ProceduralMesh
         foreach (var slab in _building)
             BuildSlab(mesh, _submesh!, slab, ref vertex, ref triangle);
 
-        uploadHint[MeshUploadHint.Flag.Geometry] = true;
-        uploadHint[MeshUploadHint.Flag.Normals] = true;
+        meshChanges[MeshChanges.Part.Geometry] = true;
+        meshChanges[MeshChanges.Part.Normals] = true;
     }
 
     protected override void ClearMeshData()

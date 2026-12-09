@@ -322,10 +322,10 @@ public sealed class ChatBubble : Component
         _label.MaxViewDistance.Value = ViewDistance;
         // alpha blend not clip, a clipped letter vanishes halfway through the fade instead of fading with the glass under it
         _labelStyle = labelSlot.AttachComponent<TextMaterial>();
-        _labelStyle.AlphaClip.Value = false;
+        _labelStyle.UseAlphaCutoff.Value = false;
         _labelStyle.BlendMode.Value = BlendMode.Alpha;
         _labelStyle.Culling.Value = Culling.None;
-        _labelStyle.OutlineThickness.Value = 0f;
+        _labelStyle.OutlineWidth.Value = 0f;
         _label.Style.Target = _labelStyle;
         labelSlot.ActiveSelf.Value = false;
 
@@ -545,7 +545,7 @@ public sealed class ChatBubble : Component
             // +Z at the viewer, +X is the viewer's right
             rotation = floatQ.AxisAngle(float3.Up, System.MathF.Atan2(toViewer.x, toViewer.z));
             size = System.MathF.Max(0.05f, root.GlobalScale);
-            float top = plate?.GetComponent<PositionAtUser>() is { IsDestroyed: false } reader ? reader.HeadTopOf(bone) : anchor.y;
+            float top = plate?.GetComponent<AboveUserHead>() is { IsDestroyed: false } reader ? reader.HeadTopOf(bone) : anchor.y;
             top = System.MathF.Max(top, head.GlobalPosition.y + EyesToCrown * size);
             corner = new float3(anchor.x, top + Lift * size, anchor.z);
         }

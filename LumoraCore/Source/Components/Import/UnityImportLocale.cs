@@ -58,7 +58,7 @@ public static class UnityImportLocale
     public static readonly LocaleText HasDescriptor = "Import.Unity.HasDescriptor".AsLocale("Has an avatar descriptor.");
     public static readonly LocaleText HasRig = "Import.Unity.HasRig".AsLocale("Has a humanoid rig.");
     public static LocaleText FuryLinks(int count)
-        => "Import.Unity.FuryLinks".AsLocale("{0, plural, one {# VRCFury armature link} other {# VRCFury armature links}} (linked as ours)", count);
+        => "Import.Unity.LinksDetected".AsLocale("{0, plural, one {# armature link found} other {# armature links found}}", count);
     public static LocaleText FuryToggles(int count)
         => "Import.Unity.FuryToggles".AsLocale("{0, plural, one {# VRCFury toggle} other {# VRCFury toggles}} (into the avatar's menu)", count);
     public static LocaleText FuryGestures(int count)
@@ -110,9 +110,27 @@ public static class UnityImportLocale
             "{0, plural, one {# bone chain} other {# bone chains}}, {1, plural, one {# collider} other {# colliders}} ({2} could not be placed)",
             chains, colliders, skipped);
     public static readonly LocaleText Visemes = "Import.Unity.Visemes".AsLocale("Lip sync shapes set from the descriptor");
-    public static LocaleText Links(int links) => "Import.Unity.Links".AsLocale("{0, plural, one {# armature link} other {# armature links}}", links);
+    public static LocaleText Links(int links) => "Import.Unity.LinksApplied".AsLocale("{0, plural, one {# armature link applied} other {# armature links applied}}", links);
     public static LocaleText LinksSkipped(int links, int skipped)
-        => "Import.Unity.LinksSkipped".AsLocale("{0, plural, one {# armature link} other {# armature links}} ({1} found no bone)", links, skipped);
+        => "Import.Unity.LinksIncomplete".AsLocale("{0} armature links applied; {1} could not be fully applied", links, skipped);
+    public static LocaleText LinkBones(int matched, int merged, int kept)
+        => "Import.Unity.LinkBones".AsLocale("{0} bone pairs linked; {1} copies merged, {2} retained", matched, merged, kept);
+    public static LocaleText LinkNotApplied(string name)
+        => "Import.Unity.LinkNotApplied".AsLocale("Armature link on {0} could not be fully applied. Check its clothing and target bones.", name);
+    public static LocaleText LinkNoProp(string name, string bone)
+        => "Import.Unity.LinkNoProp".AsLocale("Armature link on {0}: its own bone {1} is not in the import.", name, bone);
+    public static LocaleText LinkNoTarget(string name, string bone)
+        => "Import.Unity.LinkNoTarget".AsLocale("Armature link on {0}: the avatar has no {1} bone to link to.", name, bone);
+    public static LocaleText LinkOntoItself(string name, string bone)
+        => "Import.Unity.LinkOntoItself".AsLocale("Armature link on {0}: its target {1} is inside the clothing itself.", name, bone);
+    public static LocaleText LinkNoMatch(string name, string target)
+        => "Import.Unity.LinkNoMatch".AsLocale("Armature link on {0}: none of its bones match a bone under {1}.", name, target);
+    public static LocaleText LinkBonesLeft(string name, string target, string bones)
+        => "Import.Unity.LinkBonesLeft".AsLocale("Armature link on {0}: these bones could not move onto {1}: {2}", name, target, bones);
+    public static LocaleText SkinBindingInvalid(string mesh, string bone)
+        => "Import.Unity.SkinBindingInvalid".AsLocale("{0}: bone {1} has no valid skin binding. This mesh needs attention.", mesh, bone);
+    public static LocaleText SkinBindingAmbiguous(string mesh, string bone)
+        => "Import.Unity.SkinBindingAmbiguous".AsLocale("{0}: more than one object matches bone {1}. Its skin binding could not be verified.", mesh, bone);
     public static LocaleText Switches(int count)
         => "Import.Unity.Switches".AsLocale("{0, plural, one {# switch in the avatar's menu} other {# switches in the avatar's menu}}", count);
     public static LocaleText Dials(int count)
@@ -140,8 +158,8 @@ public static class UnityImportLocale
     public static readonly LocaleText MToon = "Import.Unity.Family.MToon".AsLocale("MToon as toon");
     public static readonly LocaleText Xiexe = "Import.Unity.Family.Xiexe".AsLocale("Xiexe as toon");
     public static readonly LocaleText Toon = "Import.Unity.Family.Toon".AsLocale("toon");
-    public static readonly LocaleText Standard = "Import.Unity.Family.Standard".AsLocale("Standard as PBS");
-    public static readonly LocaleText StandardSpecular = "Import.Unity.Family.StandardSpecular".AsLocale("Standard Specular as PBS");
+    public static readonly LocaleText Standard = "Import.Unity.Family.Standard".AsLocale("Standard as lit");
+    public static readonly LocaleText StandardSpecular = "Import.Unity.Family.StandardSpecular".AsLocale("Standard Specular as lit specular");
     public static readonly LocaleText Unlit = "Import.Unity.Family.Unlit".AsLocale("unlit");
-    public static readonly LocaleText UnknownShader = "Import.Unity.Family.Unknown".AsLocale("unknown shader as PBS");
+    public static readonly LocaleText UnknownShader = "Import.Unity.Family.Unknown".AsLocale("unknown shader as lit");
 }

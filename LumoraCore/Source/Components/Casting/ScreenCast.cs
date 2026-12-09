@@ -235,7 +235,7 @@ public sealed class ScreenCast : Component
         _built = true;
 
         var fonts = Slot.AddLocalSlot("Cast Fonts");
-        _font = Font(fonts, ImportDialog.ResolveFontUrl(World) ?? DashTheme.FontRegular);
+        _font = Font(fonts, ImportPanel.ResolveFontUrl(World) ?? DashTheme.FontRegular);
         _strong = Font(fonts, DashTheme.FontSemibold);
 
         _backing = Slot.AddLocalSlot("Cast Backing");
@@ -243,7 +243,7 @@ public sealed class ScreenCast : Component
         _backingMesh = _backing.AttachComponent<RoundedQuadMesh>();
         _backingMesh.CornerRadius.Value = 0.02f;
         _backingMesh.CornerSegments.Value = 4;
-        _backingMesh.DualSided.Value = false;
+        _backingMesh.DoubleSided.Value = false;
         var glass = DashGlass.Attach(_backing);
         var renderer = _backing.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = _backingMesh;
@@ -262,7 +262,7 @@ public sealed class ScreenCast : Component
         SettingsUI.Panel(_panel, DashTheme.GlassBackdrop, DashTheme.OutlineStrong, DashTheme.RadiusPanel);
 
         var content = SettingsUI.Fill(_panel, "Content");
-        content.AttachComponent<GraphicChunkRoot>();
+        content.AttachComponent<DrawBatchRoot>();
 
         _title = Label(content, "Title", _strong, DashTheme.FontTitle, DashTheme.Text, TextHorizontalAlignment.Left,
             Pad + 4f, HeaderTop, 700f, HeaderHeight);
@@ -275,7 +275,7 @@ public sealed class ScreenCast : Component
         SettingsUI.Panel(frame, new color(0f, 0f, 0f, 1f), DashTheme.Outline, DashTheme.RadiusCard);
         _notice = SettingsUI.FillLabel(frame, "Notice", _font, DashTheme.FontBody, DashTheme.TextDim);
         var picture = SettingsUI.Fill(frame, "Picture", 4f, 4f, 4f, 4f);
-        picture.AttachComponent<GraphicChunkRoot>();
+        picture.AttachComponent<DrawBatchRoot>();
         _picture = picture.AttachComponent<RawImage>();
         _picture.PreserveAspect.Value = true;
         _picture.Texture.Target = Texture.Target!;
@@ -315,7 +315,7 @@ public sealed class ScreenCast : Component
             if (context.Actor == null || ReferenceEquals(context.Actor, World?.LocalUser))
                 onClick();
         };
-        button.AddColorDriver(plate.Color, DashTheme.Surface, InteractionColorMode.Direct);
+        button.AddStateTint(plate.Color, DashTheme.Surface, TintBlend.Replace);
         return button;
     }
 

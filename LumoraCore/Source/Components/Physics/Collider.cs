@@ -10,7 +10,7 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components;
 
-// Hooks own collision shapes; this side owns synced data and registry membership.
+// the hooks own the collision shapes, this side owns the synced data and registry membership
 [ComponentCategory("Physics/Colliders")]
 public abstract class Collider : ImplementableComponent
 {
@@ -21,8 +21,10 @@ public abstract class Collider : ImplementableComponent
     public readonly Sync<ColliderType> Type;
     [Quantity(typeof(MassKind))]
     public readonly Sync<float> Mass;
-    public readonly Sync<bool> CharacterCollider;
-    public readonly Sync<bool> IgnoreRaycasts;
+    [OldName("CharacterCollider")]
+    public readonly Sync<bool> CharacterSolid;
+    [OldName("IgnoreRaycasts")]
+    public readonly Sync<bool> SkipRaycasts;
 
     // friction 0 is ice. on contact the lower friction holds and bounces add, to 1 at most
     // the engine keeps one of each per body so colliders take lowest friction and highest bounce. walking ignores both -xlinka
@@ -60,6 +62,9 @@ public abstract class Collider : ImplementableComponent
 
     public bool IsSolid => Type.Value is ColliderType.Static or ColliderType.Active;
 
+    // a tool never stands people or pushes them, whatever its colliders say. grabs and beams still find it - xlinka
+    public bool StopsCharacters => CharacterSolid.Value && !Interaction.ToolItem.Carries(Slot);
+
     // local bounds offset after the owner's postprocess
     public float3 LocalBoundsOffset
     {
@@ -78,8 +83,8 @@ public abstract class Collider : ImplementableComponent
         Offset = new Sync<float3>(this, float3.Zero);
         Type = new Sync<ColliderType>(this, ColliderType.Static);
         Mass = new Sync<float>(this, 1.0f);
-        CharacterCollider = new Sync<bool>(this, false);
-        IgnoreRaycasts = new Sync<bool>(this, false);
+        CharacterSolid = new Sync<bool>(this, false);
+        SkipRaycasts = new Sync<bool>(this, false);
         Friction = new Sync<float>(this, 1f);
         Bounce = new Sync<float>(this, 0f);
     }
@@ -98,8 +103,8 @@ public abstract class Collider : ImplementableComponent
             RunApplyChanges();
         };
         Mass.OnChanged += _ => RunApplyChanges();
-        CharacterCollider.OnChanged += _ => RunApplyChanges();
-        IgnoreRaycasts.OnChanged += _ => RunApplyChanges();
+        CharacterSolid.OnChanged += _ => RunApplyChanges();
+        SkipRaycasts.OnChanged += _ => RunApplyChanges();
         Friction.OnChanged += _ => RunApplyChanges();
         Bounce.OnChanged += _ => RunApplyChanges();
         // resync on any world transform change, own move, ancestor move or scale, coalesced to once per frame
@@ -117,7 +122,7 @@ public abstract class Collider : ImplementableComponent
 
     private void SearchForOwner()
     {
-        if (IsDestroyed || _owner != null || Type.Value != ColliderType.CharacterController)
+        if (IsDestroyed || _owner != null || Type.Value != ColliderType.CharacterOnly)
             return;
 
         foreach (var component in Slot.Components)
@@ -178,7 +183,7 @@ public abstract class Collider : ImplementableComponent
     // a character shape lives in its controller, nothing of its own to place
     internal void PlaceForQueries()
     {
-        if (IsDestroyed || !_queryCounted || !Enabled.Value || Type.Value == ColliderType.CharacterController)
+        if (IsDestroyed || !_queryCounted || !Enabled.Value || Type.Value == ColliderType.CharacterOnly)
             return;
         (Hook as IColliderPlacementHook)?.PlaceForQueries();
     }

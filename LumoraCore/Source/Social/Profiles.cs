@@ -10,6 +10,8 @@ public enum PersonView
     Profile,
     Chat,
     Report,
+    // chat or profile, whichever was last picked, the profile for anyone not a friend
+    Last,
 }
 
 public static class Profiles

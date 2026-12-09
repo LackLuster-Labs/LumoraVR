@@ -76,11 +76,10 @@ public sealed class TwitchChatPanel : Component
 
     private TwitchChat? _bound;
     private bool _built;
-    private bool _followTail = true;
+    private ScrollFollow? _follow;
     private bool _contentDirty;
-    private bool _pinTail;
-    private bool _applyingScroll;
-    private float _lastPinned = -1f;
+    // rows taken off above a view scrolled back since the last height pin, it moves up by as much to stay on its lines
+    private float _cutAbove;
 
     private struct Row
     {
@@ -133,7 +132,7 @@ public sealed class TwitchChatPanel : Component
         frameMesh.Size.Value = new float2(PanelWidth + FrameMargin * 2f, PanelHeight + FrameMargin * 2f);
         frameMesh.CornerRadius.Value = FrameRadius;
         frameMesh.CornerSegments.Value = 4;
-        frameMesh.DualSided.Value = false;
+        frameMesh.DoubleSided.Value = false;
         var frameMaterial = DashGlass.Attach(frameSlot);
         var frameRenderer = frameSlot.AttachComponent<MeshRenderer>();
         frameRenderer.Mesh.Target = frameMesh;
@@ -151,7 +150,7 @@ public sealed class TwitchChatPanel : Component
 
         var fontSlot = _root.AddSlot("Font");
         _font = fontSlot.AttachComponent<FontProvider>();
-        _font.URL.Value = ImportDialog.ResolveFontUrl(World) ?? DashTheme.FontRegular;
+        _font.URL.Value = ImportPanel.ResolveFontUrl(World) ?? DashTheme.FontRegular;
         if (_font.FallbackURLs.Count == 0)
             _font.FallbackURLs.Add(DashTheme.FontRegular);
         _titleFont = fontSlot.AttachComponent<FontProvider>();
@@ -162,15 +161,15 @@ public sealed class TwitchChatPanel : Component
         var content = _root.AddSlot("Content");
         Fill(content.AttachComponent<RectTransform>());
         // own chunk, in a shared one a rounded panel mesh lands after the images and paints over, ffs
-        content.AttachComponent<GraphicChunkRoot>();
+        content.AttachComponent<DrawBatchRoot>();
         var column = content.AttachComponent<VerticalLayout>();
         column.Spacing.Value = 8f;
         column.PaddingLeft.Value = Padding;
         column.PaddingRight.Value = Padding;
         column.PaddingTop.Value = Padding;
         column.PaddingBottom.Value = Padding;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
 
         var header = content.AddSlot("Header");
         header.AttachComponent<RectTransform>();
@@ -182,8 +181,8 @@ public sealed class TwitchChatPanel : Component
         headerLayout.PaddingRight.Value = 8f;
         headerLayout.PaddingTop.Value = 7f;
         headerLayout.PaddingBottom.Value = 7f;
-        headerLayout.ForceExpandWidth.Value = false;
-        headerLayout.ForceExpandHeight.Value = true;
+        headerLayout.StretchWidth.Value = false;
+        headerLayout.StretchHeight.Value = true;
 
         var ui = new UIBuilder(header);
         ui.Font(_titleFont);
@@ -214,12 +213,12 @@ public sealed class TwitchChatPanel : Component
         var close = closeUi.Button("×", OnClosePressed, DashTheme.Field);
         closeUi.PopStyle();
         close.Slot.Name.Value = "Close";
-        foreach (var driver in close.ColorDrivers)
+        foreach (var driver in close.StateTints)
         {
             if (driver == null || driver.IsDestroyed)
                 continue;
-            driver.HighlightColor.Value = DashTheme.Negative;
-            driver.PressedColor.Value = DashTheme.SurfacePressed;
+            driver.HoverColor.Value = DashTheme.Negative;
+            driver.PushedColor.Value = DashTheme.SurfacePressed;
             driver.Apply();
         }
 
@@ -228,15 +227,15 @@ public sealed class TwitchChatPanel : Component
         Metrics(body, 0f, 0f, 1f, 0f, 0f, 1f);
         var bodyLayout = body.AttachComponent<HorizontalLayout>();
         bodyLayout.Spacing.Value = 6f;
-        bodyLayout.ForceExpandWidth.Value = false;
-        bodyLayout.ForceExpandHeight.Value = true;
+        bodyLayout.StretchWidth.Value = false;
+        bodyLayout.StretchHeight.Value = true;
 
         var viewport = body.AddSlot("Viewport");
         _viewportRect = viewport.AttachComponent<RectTransform>();
         Metrics(viewport, 0f, 0f, 1f, 0f, 0f, 1f);
-        viewport.AttachComponent<Mask>().ShowMaskGraphic.Value = false;
+        viewport.AttachComponent<Mask>().ShowShape.Value = false;
         _scroll = viewport.AttachComponent<ScrollRect>();
-        _scroll.ScrollChanged += OnScrolled;
+        _follow = new ScrollFollow(_scroll);
 
         _rows = viewport.AddSlot("Rows");
         _rowsRect = _rows.AttachComponent<RectTransform>();
@@ -248,12 +247,12 @@ public sealed class TwitchChatPanel : Component
         var rowsLayout = _rows.AttachComponent<VerticalLayout>();
         rowsLayout.Spacing.Value = RowSpacing;
         rowsLayout.PaddingRight.Value = 2f;
-        rowsLayout.ForceExpandWidth.Value = true;
-        rowsLayout.ForceExpandHeight.Value = false;
+        rowsLayout.StretchWidth.Value = true;
+        rowsLayout.StretchHeight.Value = false;
         _scroll.Content.Target = _rowsRect;
 
         _bar = DashScrollbar.InColumn(body);
-        _bar.Bind(_scroll, _viewportRect, _rowsRect, OnScrolled);
+        _bar.Bind(_scroll, _viewportRect, _rowsRect);
 
         // images behind the rows' sprite tags, one child slot per emote or badge
         // made on first use, kept for the panel's life
@@ -637,13 +636,13 @@ public sealed class TwitchChatPanel : Component
             RemoveRow(0);
 
         _contentDirty = true;
-        if (_followTail)
-            _pinTail = true;
     }
 
     private void RemoveRow(int index)
     {
         var row = _rowList[index];
+        if (_follow is { Following: false } && _scroll is { IsDestroyed: false } && RowBottom(index) <= _scroll.AbsolutePosition.y)
+            _cutAbove += row.Height + RowSpacing;
         _rowList.RemoveAt(index);
         if (row.Slot != null && !row.Slot.IsDestroyed)
             row.Slot.Destroy();
@@ -660,7 +659,16 @@ public sealed class TwitchChatPanel : Component
         }
         _rowList.Clear();
         _contentDirty = true;
-        _followTail = true;
+        _cutAbove = 0f;
+        _follow?.Follow();
+    }
+
+    private float RowBottom(int index)
+    {
+        float bottom = 0f;
+        for (int i = 0; i <= index && i < _rowList.Count; i++)
+            bottom += _rowList[i].Height + (i > 0 ? RowSpacing : 0f);
+        return bottom;
     }
 
     // PER-FRAME
@@ -679,8 +687,8 @@ public sealed class TwitchChatPanel : Component
         }
         if (_contentDirty)
             PinContentHeight();
-        if (_pinTail && !_contentDirty)
-            PinTail();
+        if (_follow != null && _follow.Tick())
+            _bar?.Refresh();
     }
 
     private void PollSprites()
@@ -730,43 +738,22 @@ public sealed class TwitchChatPanel : Component
         }
         total += 4f;
 
-        float viewportHeight = _viewportRect != null && !_viewportRect.IsDestroyed ? _viewportRect.LocalComputeRect.height : 0f;
+        float viewportHeight = _viewportRect != null && !_viewportRect.IsDestroyed ? _viewportRect.ArrangedRect.height : 0f;
         if (total < viewportHeight)
             total = viewportHeight;
 
         _rowsRect.OffsetMin.Value = new float2(0f, -total);
         _rowsRect.OffsetMax.Value = float2.Zero;
         _contentDirty = false;
-        _bar?.Refresh();
-    }
-
-    private void PinTail()
-    {
-        _pinTail = false;
-        if (_scroll == null || _scroll.IsDestroyed)
-            return;
-        _applyingScroll = true;
-        try
+        // the scroll hears the height now not a layout pass later, a view scrolled back holds its place on it
+        if (_scroll is { IsDestroyed: false } scroll)
         {
-            _scroll.NormalizedPosition = new float2(_scroll.NormalizedPosition.x, 1f);
-            _lastPinned = _scroll.NormalizedPosition.y;
+            scroll.SetContentExtent(total);
+            if (_cutAbove > 0f && _follow is { Following: false })
+                scroll.AbsolutePosition = new float2(scroll.AbsolutePosition.x, MathF.Max(0f, scroll.AbsolutePosition.y - _cutAbove));
         }
-        finally
-        {
-            _applyingScroll = false;
-        }
+        _cutAbove = 0f;
         _bar?.Refresh();
-    }
-
-    private void OnScrolled(ScrollRect scroll, float2 position) => OnScrolled();
-
-    private void OnScrolled()
-    {
-        if (_applyingScroll || _scroll == null || _scroll.IsDestroyed)
-            return;
-        float y = _scroll.NormalizedPosition.y;
-        // near enough the end counts as the end, so one wheel notch back down re-arms follow
-        _followTail = y >= 0.985f || (_lastPinned >= 0f && MathF.Abs(y - _lastPinned) < 0.001f);
     }
 
     // HELPERS

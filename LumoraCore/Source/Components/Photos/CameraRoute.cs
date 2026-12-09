@@ -495,7 +495,7 @@ public class CameraRoute : Component
             _path = root.AddLocalSlot("Camera Route Path");
             _path.AttachComponent<RenderLayerOverride>().Layer.Value = RenderLayerOverride.EyesOnlyLayer;
             var material = _path.AttachComponent<UnlitMaterial>();
-            material.TintColor.Value = PathTint;
+            material.BaseColor.Value = PathTint;
             material.BlendMode.Value = BlendMode.Alpha;
             for (int i = 0; i < _legs; i++)
             {

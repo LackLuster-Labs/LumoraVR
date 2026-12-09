@@ -6,19 +6,18 @@ using Lumora.Audio;
 using Lumora.Core.Audio;
 using Lumora.Core.Math;
 using Lumora.Script;
-using GroupKind = Lumora.Core.Audio.AudioTypeGroup;
-using SpaceKind = Lumora.Core.Audio.AudioDistanceSpace;
+using GroupKind = Lumora.Core.Audio.AudioMixGroup;
+using SpaceKind = Lumora.Core.Audio.AudioRangeSpace;
 
 namespace Lumora.Core.Components.Audio;
 
-// aliases up top, fields AudioTypeGroup and DistanceSpace shadow same-named enums so uses would bind to the field, ffs -xlinka
 [ComponentCategory("Audio")]
 public class AudioOutput : Component
 {
     [Range(0f, 1f, "0.00")]
     public readonly Sync<float> Volume;
 
-    // must resolve to an IWorldAudioDataSource, anything else is ignored not refused, a ref that lost its target
+    // must resolve to an IWorldAudioFeed, anything else is ignored not refused, a ref that lost its target
     // should go quiet not throw
     // the inspector only drops audio sources in, see AudioSourceDrop
     public readonly SyncRef<Component> Source;
@@ -31,9 +30,11 @@ public class AudioOutput : Component
     // inside this distance of an ear there's no positioning, it fades in over the transition range
     // without it a source on the ear pans hard left/right on a millimetre of head movement
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float> SpatializationStartDistance;
+    [OldName("SpatializationStartDistance")]
+    public readonly Sync<float> SpatialFadeStart;
     [Quantity(typeof(DistanceKind))]
-    public readonly Sync<float> SpatializationTransitionRange;
+    [OldName("SpatializationTransitionRange")]
+    public readonly Sync<float> SpatialFadeRange;
 
     [Range(0f, 1f, "0.00")]
     public readonly Sync<float> DopplerLevel;
@@ -52,13 +53,18 @@ public class AudioOutput : Component
     // higher wins at the voice limit
     public readonly Sync<int> Priority;
 
-    public readonly Sync<GroupKind> AudioTypeGroup;
+    [OldName("AudioTypeGroup")]
+    public readonly Sync<GroupKind> MixGroup;
 
-    public readonly Sync<SpaceKind> DistanceSpace;
-    public readonly Sync<float> MinScale;
-    public readonly Sync<float> MaxScale;
+    [OldName("DistanceSpace")]
+    public readonly Sync<SpaceKind> RangeSpace;
+    [OldName("MinScale")]
+    public readonly Sync<float> MinRangeScale;
+    [OldName("MaxScale")]
+    public readonly Sync<float> MaxRangeScale;
 
-    public readonly Sync<bool> IgnoreAudioEffects;
+    [OldName("IgnoreAudioEffects")]
+    public readonly Sync<bool> BypassEffects;
 
     // which of Source's channels this output plays, 0 the first, ChannelCount of them and 0 runs to the last so the
     // defaults carry everything
@@ -73,7 +79,8 @@ public class AudioOutput : Component
 
     public readonly SyncRefList<AudioEffect> Effects;
 
-    public readonly SyncRefList<AudioListener> ExcludedListeners;
+    [OldName("ExcludedListeners")]
+    public readonly SyncRefList<AudioListener> MutedListeners;
 
     internal AudioOutputVoice? Voice;
     internal float3 LastPosition;
@@ -99,8 +106,8 @@ public class AudioOutput : Component
         Source = new SyncRef<Component>(this);
         SpatialBlend = new Sync<float>(this, 1f);
         Spatialize = new Sync<bool>(this, true);
-        SpatializationStartDistance = new Sync<float>(this, 0.01f);
-        SpatializationTransitionRange = new Sync<float>(this, 0.01f);
+        SpatialFadeStart = new Sync<float>(this, 0.01f);
+        SpatialFadeRange = new Sync<float>(this, 0.01f);
         DopplerLevel = new Sync<float>(this, 1f);
         Pitch = new Sync<float>(this, 1f);
         Global = new Sync<bool>(this, false);
@@ -108,19 +115,19 @@ public class AudioOutput : Component
         MinDistance = new Sync<float>(this, 1f);
         MaxDistance = new Sync<float>(this, 500f);
         Priority = new Sync<int>(this, 128);
-        AudioTypeGroup = new Sync<GroupKind>(this, GroupKind.SoundEffect);
-        DistanceSpace = new Sync<SpaceKind>(this, SpaceKind.Local);
-        MinScale = new Sync<float>(this, 0f);
-        MaxScale = new Sync<float>(this, float.PositiveInfinity);
-        IgnoreAudioEffects = new Sync<bool>(this, false);
+        MixGroup = new Sync<GroupKind>(this, GroupKind.Effects);
+        RangeSpace = new Sync<SpaceKind>(this, SpaceKind.Local);
+        MinRangeScale = new Sync<float>(this, 0f);
+        MaxRangeScale = new Sync<float>(this, float.PositiveInfinity);
+        BypassEffects = new Sync<bool>(this, false);
         FirstChannel = new Sync<int>(this, 0);
         ChannelCount = new Sync<int>(this, 0);
         Speakers = new Sync<AudioSpeakerTarget>(this, AudioSpeakerTarget.Auto);
         Effects = new SyncRefList<AudioEffect>(this);
-        ExcludedListeners = new SyncRefList<AudioListener>(this);
+        MutedListeners = new SyncRefList<AudioListener>(this);
     }
 
-    public IWorldAudioDataSource? ResolvedSource => Source.Target as IWorldAudioDataSource;
+    public IWorldAudioFeed? ResolvedSource => Source.Target as IWorldAudioFeed;
 
     public User? ActiveUser => Slot?.ActiveUser;
 
@@ -163,7 +170,7 @@ public class AudioOutput : Component
             if (user != null)
                 volume *= Clamp(Sanitize(user.LocalVolume), 0f, User.MaxLocalVolume);
             var system = Engine.Current?.AudioSystem;
-            return system == null ? volume : volume * system.GetGroupVolume(AudioTypeGroup.Value);
+            return system == null ? volume : volume * system.GetGroupVolume(MixGroup.Value);
         }
     }
 
@@ -171,11 +178,11 @@ public class AudioOutput : Component
     public void GetActualDistances(out float minDistance, out float maxDistance, out float startDistance, out float transitionRange)
     {
         float scale = 1f;
-        if (DistanceSpace.Value == SpaceKind.Local && Slot != null)
+        if (RangeSpace.Value == SpaceKind.Local && Slot != null)
         {
             var slotScale = Slot.GlobalScale;
             float average = (slotScale.x + slotScale.y + slotScale.z) / 3f;
-            scale = Clamp(average, Sanitize(MinScale.Value), MaxScale.Value);
+            scale = Clamp(average, Sanitize(MinRangeScale.Value), MaxRangeScale.Value);
             if (!IsFinite(scale) || scale < 0f)
                 scale = 1f;
         }
@@ -184,8 +191,8 @@ public class AudioOutput : Component
         maxDistance = float.IsPositiveInfinity(MaxDistance.Value)
             ? float.PositiveInfinity
             : Sanitize(MaxDistance.Value) * scale;
-        startDistance = Sanitize(SpatializationStartDistance.Value) * scale;
-        transitionRange = Sanitize(SpatializationTransitionRange.Value) * scale;
+        startDistance = Sanitize(SpatialFadeStart.Value) * scale;
+        transitionRange = Sanitize(SpatialFadeRange.Value) * scale;
 
         if (minDistance > maxDistance)
         {
@@ -219,6 +226,11 @@ public class AudioOutput : Component
             blend = 0f;
         }
 
+        bool voice = MixGroup.Value == GroupKind.Voice && !global;
+        float listenerScale = System.MathF.Abs(World?.LocalUser?.Root?.GlobalScale ?? 1f);
+        if (!float.IsFinite(listenerScale) || listenerScale <= 0f)
+            listenerScale = 1f;
+
         return new AudioOutputParams
         {
             Position = position,
@@ -228,12 +240,15 @@ public class AudioOutput : Component
             Priority = Priority.Value,
             Spatialize = spatialize,
             SpatialBlend = blend,
+            PanningStrength = voice ? EngineSettings.VoiceDirectionality : 1f,
+            AttenuationExponent = voice ? EngineSettings.VoiceFalloff : 1f,
+            HearingDistance = voice ? EngineSettings.VoiceHearingRange * listenerScale : 0f,
             SpatializationStartDistance = start,
             SpatializationTransitionRange = transition,
             Pitch = Sanitize(Pitch.Value),
             DopplerLevel = Sanitize(DopplerLevel.Value),
             Shape = global ? AudioShape.Global : AudioShape.Sphere(minDistance, maxDistance, RolloffMode.Value),
-            IgnoreEffects = IgnoreAudioEffects.Value,
+            IgnoreEffects = BypassEffects.Value,
             FirstChannel = FirstChannel.Value < 0 ? 0 : FirstChannel.Value,
             ChannelCount = ChannelCount.Value < 0 ? 0 : ChannelCount.Value,
             Speakers = Speakers.Value,
@@ -326,9 +341,9 @@ public class AudioOutput : Component
 
     internal void CollectExcludedVoices(List<AudioListenerVoice> output)
     {
-        for (int i = 0; i < ExcludedListeners.Count; i++)
+        for (int i = 0; i < MutedListeners.Count; i++)
         {
-            var listener = ExcludedListeners[i];
+            var listener = MutedListeners[i];
             var voice = listener?.Voice;
             if (voice != null)
                 output.Add(voice);
@@ -350,9 +365,9 @@ public class AudioOutput : Component
 
     public void SetupAsUI()
     {
-        AudioTypeGroup.Value = GroupKind.UI;
+        MixGroup.Value = GroupKind.UI;
         DopplerLevel.Value = 0f;
-        IgnoreAudioEffects.Value = true;
+        BypassEffects.Value = true;
     }
 
     public override void OnStart()

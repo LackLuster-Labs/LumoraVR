@@ -53,5 +53,5 @@ public static class ImportLocale
     public static readonly LocaleText ModelCentimeters = "Import.Model.Units.Centimeters".AsLocale("Centimeters");
     public static readonly LocaleText ModelInches = "Import.Model.Units.Inches".AsLocale("Inches");
     public static readonly LocaleText ModelFinalize = "Import.Model.Finalize".AsLocale("Finalize");
-    public static readonly LocaleText ModelImport = "Import.Advanced.Import".AsLocale("Import Model");
+    public static readonly LocaleText ModelImport = "Import.Advanced.Import".AsLocale("Import Now");
 }

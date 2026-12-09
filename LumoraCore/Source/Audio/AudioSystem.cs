@@ -8,16 +8,18 @@ using Lumora.Audio;
 
 namespace Lumora.Core.Audio;
 
-public enum AudioTypeGroup
+public enum AudioMixGroup
 {
-    SoundEffect,
-    Multimedia,
+    [OldName("SoundEffect")]
+    Effects,
+    [OldName("Multimedia")]
+    Media,
     Voice,
     UI,
 }
 
 // output distances in the slot's scale or in world metres
-public enum AudioDistanceSpace
+public enum AudioRangeSpace
 {
     Local,
     Global,
@@ -108,7 +110,7 @@ public sealed class AudioSystem : IDisposable
         }
     }
 
-    // returns before the refresh finishes; done runs off the world thread after device selection is applied - xlinka
+    // returns before the refresh finishes and done runs off the world thread once the device selection is applied - xlinka
     public void RefreshDevices(Action? done = null)
     {
         var platform = DevicePlatform;
@@ -310,8 +312,9 @@ public sealed class AudioSystem : IDisposable
         return view;
     }
 
-    // on Windows, wider-than-stereo devices use a native-layout stream while platform output is stopped; stereo keeps platform output
-    // reprobe device changes, system-default movement and failures - xlinka
+    // on windows a wider than stereo device gets a native layout stream with platform output stopped, stereo keeps
+    // platform output
+    // reprobe for device changes, the system default moving and failures - xlinka
     private const long ProbeEveryMs = 5000;
     private const long ProbeFailedEveryMs = 1000;
 
@@ -559,12 +562,12 @@ public sealed class AudioSystem : IDisposable
         return user != null && user.ActiveVoiceMode == VoiceMode.Whisper;
     }
 
-    public float GetGroupVolume(AudioTypeGroup group) => group switch
+    public float GetGroupVolume(AudioMixGroup group) => group switch
     {
-        AudioTypeGroup.SoundEffect => _soundEffect,
-        AudioTypeGroup.Multimedia => _multimedia,
-        AudioTypeGroup.Voice => _voice,
-        AudioTypeGroup.UI => _ui,
+        AudioMixGroup.Effects => _soundEffect,
+        AudioMixGroup.Media => _multimedia,
+        AudioMixGroup.Voice => _voice,
+        AudioMixGroup.UI => _ui,
         _ => 1f,
     };
 

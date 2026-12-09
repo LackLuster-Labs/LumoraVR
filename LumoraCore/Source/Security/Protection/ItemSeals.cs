@@ -17,13 +17,14 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Security;
 
-// check the acting account, including the host; seals cover ancestors and descendants
-// stop both walks at user roots so body seals do not extend to held items - xlinka
+// checks the acting account, host included, and a seal covers ancestors and descendants
+// both walks stop at user roots so a body seal never reaches held items - xlinka
 public static class ItemSeals
 {
     private sealed class Registry
     {
         public readonly List<AvatarProtection> Seals = new();
+        public readonly Dictionary<Slot, int> Slots = new(ReferenceEqualityComparer.Instance);
     }
 
     private static readonly ConditionalWeakTable<World, Registry> Registries = new();
@@ -59,7 +60,14 @@ public static class ItemSeals
         lock (registry)
         {
             if (!registry.Seals.Contains(seal))
+            {
                 registry.Seals.Add(seal);
+                if (seal.Slot is { } slot)
+                {
+                    registry.Slots.TryGetValue(slot, out int count);
+                    registry.Slots[slot] = count + 1;
+                }
+            }
         }
     }
 
@@ -69,7 +77,15 @@ public static class ItemSeals
         if (world == null || !Registries.TryGetValue(world, out var registry))
             return;
         lock (registry)
-            registry.Seals.Remove(seal);
+        {
+            if (registry.Seals.Remove(seal) && seal.Slot is { } slot && registry.Slots.TryGetValue(slot, out int count))
+            {
+                if (count == 1)
+                    registry.Slots.Remove(slot);
+                else
+                    registry.Slots[slot] = count - 1;
+            }
+        }
     }
 
     public static int CountIn(World? world)
@@ -199,8 +215,9 @@ public static class ItemSeals
         return world.IsAuthority ? world.LocalUser : null;
     }
 
-    // across owners, first-seen protection wins; reject later conflicts in gates, strip them on the authority and omit them from saves
-    // host moves cannot introduce overlaps; attach/copy conflicts still count when the later seal is broken - xlinka
+    // across owners the first seen protection wins, later conflicts get refused in the gates, stripped on the
+    // authority and left out of saves
+    // host moves cant make overlaps, attach and copy conflicts still count when the later seal is broken - xlinka
 
     private static readonly ConditionalWeakTable<AvatarProtection, object> Struck = new();
 
@@ -358,11 +375,48 @@ public static class ItemSeals
     public static SealVerdict JudgeInside(Slot? slot, string? account, SealRule rule, out string? reason, out AvatarProtection? blocking)
         => Judge(slot, account, rule, below: false, out reason, out blocking);
 
-    private static SealVerdict Judge(Slot? slot, string? account, SealRule rule, bool below, out string? reason, out AvatarProtection? blocking)
+    internal static SealVerdict JudgeEdit(Slot? slot, Lumora.Warden.IPermissionActor actor, User? inputUser, bool below, out string? reason)
+    {
+        reason = null;
+        if (slot == null || slot.IsDestroyed)
+            return SealVerdict.Allowed;
+        string? account = inputUser != null ? AccountOf(inputUser) : actor is User user ? AccountOf(user) : actor.AccountKey;
+        var home = actor.IsWorldContent ? ObjectBoundary.SlotOf(actor.ScriptHome as IWorldElement) : null;
+        if (inputUser == null && actor.IsWorldContent && slot?.World?.LocalUser is { } local && actor.IsOwnGraphOf(local))
+            account = AccountOf(local);
+        if (!below && !NeedsEditJudgement(slot, account, home))
+            return SealVerdict.Allowed;
+        return Judge(slot, account, SealRule.Inspect, below, out reason, out _, home);
+    }
+
+    private static bool NeedsEditJudgement(Slot slot, string? account, Slot? scriptHome)
+    {
+        for (var at = slot; at != null; at = at.Parent)
+        {
+            if (!ReferenceEquals(at, slot) && IsUserRootSlot(at))
+                break;
+            if (at.GetComponent<AvatarProtection>() is { IsSigned: true, IsDestroyed: false } seal)
+            {
+                if (seal.State == SealState.Broken)
+                    return true;
+                if ((seal.Covers & SealRule.Inspect) != 0 && !seal.IsOwnedBy(account)
+                    && (scriptHome == null || !Covers(seal, scriptHome, below: false)))
+                    return true;
+            }
+            if (IsUserRootSlot(at))
+                break;
+        }
+        return false;
+    }
+
+    private static SealVerdict Judge(Slot? slot, string? account, SealRule rule, bool below, out string? reason, out AvatarProtection? blocking,
+        Slot? scriptHome = null)
     {
         reason = null;
         blocking = null;
         if (slot == null || slot.IsDestroyed || slot.World == null || CountIn(slot.World) == 0)
+            return SealVerdict.Allowed;
+        if (!below && !HasProtectionInParents(slot))
             return SealVerdict.Allowed;
 
         var seals = In(slot.World);
@@ -391,6 +445,8 @@ public static class ItemSeals
                 continue;
             if (!seal.IsOwnedBy(account))
             {
+                if (rule == SealRule.Inspect && scriptHome != null && Covers(seal, scriptHome, below: false))
+                    continue;
                 if (rule == SealRule.Inspect && OwnerSaidYes(slot.World, seal.Owner, account))
                     continue;
                 reason = ProtectionLocale.By(NameOf(slot.World, seal.Owner)).Resolve();
@@ -405,6 +461,26 @@ public static class ItemSeals
             }
         }
         return verdict;
+    }
+
+    private static bool HasProtectionInParents(Slot slot)
+    {
+        if (!Registries.TryGetValue(slot.World, out var registry))
+            return false;
+        lock (registry)
+        {
+            for (var at = slot; at != null; at = at.Parent)
+            {
+                bool userRoot = IsUserRootSlot(at);
+                if (userRoot && !ReferenceEquals(at, slot))
+                    break;
+                if (registry.Slots.ContainsKey(at))
+                    return true;
+                if (userRoot)
+                    break;
+            }
+        }
+        return false;
     }
 
     // the owner's per-session edit consent also lets that user inspect and change the owner's protected objects
@@ -685,7 +761,7 @@ public static class ItemSeals
             return;
         if (!MayProtect(root, world.LocalUser, out var why))
         {
-            LumoraLogger.Log($"Protection: '{root.Name.Value}' imported without Avatar Protection: {why.Resolve()}");
+            LumoraLogger.Log($"Protection: '{root.Name.Value}' imported without an Avatar Seal: {why.Resolve()}");
             return;
         }
         Request(root.AttachComponent<AvatarProtection>(runOnAttachBehavior: false), quiet: true);
@@ -770,11 +846,11 @@ public static class ItemSeals
             try
             {
                 copy.Write(grant);
-                LumoraLogger.Log($"Protection: '{at.Name.Value}' took its Avatar Protection along when it was put on");
+                LumoraLogger.Log($"Protection: '{at.Name.Value}' took its Avatar Seal along when it was put on");
             }
             catch (Exception ex)
             {
-                LumoraLogger.Warn($"Protection: the Avatar Protection carried onto '{at.Name.Value}' could not be filled in: {ex.Message}");
+                LumoraLogger.Warn($"Protection: the Avatar Seal carried onto '{at.Name.Value}' could not be filled in: {ex.Message}");
                 DropCopy(world, copy);
             }
         }
@@ -840,7 +916,7 @@ public static class ItemSeals
         if (!MayProtect(target, world.LocalUser, seal, out var why))
         {
             if (quiet)
-                LumoraLogger.Log($"Protection: '{target.Name.Value}' left without Avatar Protection: {why.Resolve()}");
+                LumoraLogger.Log($"Protection: '{target.Name.Value}' left without an Avatar Seal: {why.Resolve()}");
             Reject(world, seal, why, quiet);
             return;
         }
@@ -895,7 +971,7 @@ public static class ItemSeals
         if (!answer.Success || answer.Data == null)
         {
             DropCopies(world, copies);
-            LumoraLogger.Warn($"Protection: no Avatar Protection for '{target?.Name.Value}' ({(int)answer.Status}): {answer.Message}");
+            LumoraLogger.Warn($"Protection: no Avatar Seal for '{target?.Name.Value}' ({(int)answer.Status}): {answer.Message}");
             var text = answer.Status switch
             {
                 HttpStatusCode.Unauthorized => ProtectionLocale.FailedSignIn,
@@ -910,7 +986,7 @@ public static class ItemSeals
         if (!string.Equals(grant.OwnerId, account, StringComparison.Ordinal) || !string.Equals(grant.ItemId, itemId, StringComparison.Ordinal))
         {
             DropCopies(world, copies);
-            LumoraLogger.Warn($"Protection: the Avatar Protection that came back is for {grant.OwnerId}/{grant.ItemId}, not {account}/{itemId}");
+            LumoraLogger.Warn($"Protection: the Avatar Seal that came back is for {grant.OwnerId}/{grant.ItemId}, not {account}/{itemId}");
             Reject(world, seal, ProtectionLocale.FailedUnavailable, quiet);
             return;
         }
@@ -918,7 +994,7 @@ public static class ItemSeals
         {
             FillCopies(world, copies, grant);
             if (quiet)
-                LumoraLogger.Log($"Protection: '{target?.Name.Value}' is under someone's Avatar Protection already; its own came off");
+                LumoraLogger.Log($"Protection: '{target?.Name.Value}' is under someone's Avatar Seal already; its own came off");
             Reject(world, seal, ProtectionLocale.FailedAlready, quiet);
             return;
         }
@@ -929,7 +1005,7 @@ public static class ItemSeals
         catch (Exception ex)
         {
             DropCopies(world, copies);
-            LumoraLogger.Warn($"Protection: the Avatar Protection on '{target.Name.Value}' could not be filled in: {ex.Message}");
+            LumoraLogger.Warn($"Protection: the Avatar Seal on '{target.Name.Value}' could not be filled in: {ex.Message}");
             Reject(world, seal, ProtectionLocale.FailedService(ex.Message), quiet);
             return;
         }

@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Persistence;
@@ -183,12 +184,61 @@ public static class DataTreeCoder
             type = inner;
         }
         if (type.IsEnum)
-            return Enum.Parse(type, ((DataTreeValue)node).Extract<string>());
+            return ParseEnum(type, ((DataTreeValue)node).Extract<string>());
         if (Decoders.TryGetValue(type, out var decode))
             return decode(node);
         if (ScriptValueLanes.Holds(type))
             return ScriptValueLanes.Value(type, Lanes(List(node), ScriptValueLanes.LaneCount(type)));
         throw new NotSupportedException($"DataTreeCoder: no decoder for '{type}'");
+    }
+
+    // a renamed enum value keeps its old spelling in [OldName] so saves and packages written with it still read
+    // throws like Enum.Parse when neither name fits -xlinka
+    public static object ParseEnum(Type type, string text)
+        => TryParseEnum(type, text, false, out var value) ? value! : Enum.Parse(type, text);
+
+    public static bool TryParseEnum(Type type, string? text, bool ignoreCase, out object? value)
+    {
+        if (Enum.TryParse(type, text, ignoreCase, out value))
+            return true;
+        value = null;
+        if (string.IsNullOrWhiteSpace(text))
+            return false;
+        var parts = text.Split(',');
+        if (parts.Length == 1)
+            return TryOldEnumName(type, text.Trim(), ignoreCase, out value);
+        if (!type.IsDefined(typeof(FlagsAttribute), false))
+            return false;
+        long bits = 0;
+        foreach (var part in parts)
+        {
+            var name = part.Trim();
+            if (!Enum.TryParse(type, name, ignoreCase, out var one) && !TryOldEnumName(type, name, ignoreCase, out one))
+                return false;
+            bits |= Convert.ToInt64(one);
+        }
+        value = Enum.ToObject(type, bits);
+        return true;
+    }
+
+    private static bool TryOldEnumName(Type type, string name, bool ignoreCase, out object? value)
+    {
+        var comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        foreach (var field in type.GetFields(BindingFlags.Public | BindingFlags.Static))
+        {
+            if (field.GetCustomAttribute<OldNameAttribute>() is not { } old)
+                continue;
+            foreach (var oldName in old.OldNames)
+            {
+                if (string.Equals(oldName, name, comparison))
+                {
+                    value = field.GetValue(null);
+                    return value != null;
+                }
+            }
+        }
+        value = null;
+        return false;
     }
 
     private static void RegConvertible<T>() where T : IConvertible

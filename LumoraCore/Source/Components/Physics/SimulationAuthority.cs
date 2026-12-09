@@ -29,7 +29,12 @@ internal sealed class SimulationAuthority
         _changed = changed;
         _keepThrower = keepThrower;
         said.OnTargetChange += _ => _letGoBy = null;
+        ByBody.AddOrUpdate(body, this);
     }
+
+    private static readonly ConditionalWeakTable<Component, SimulationAuthority> ByBody = new();
+
+    internal static SimulationAuthority? Of(Component body) => ByBody.TryGetValue(body, out var authority) ? authority : null;
 
     // released here by this user, SimulatingUser still names them till the host updates but they dont run it any more
     private User? _letGoBy;
@@ -109,16 +114,40 @@ internal sealed class SimulationAuthority
 
     private bool Touching(double now) => _toucher is { IsDestroyed: false } && now - _touchedAt <= TouchHold;
 
+    // a rigid body joints tie to others takes the strongest ask in its group, the first body in reference order on a
+    // tie, so the whole group runs on one machine and no joint is solved against a pose still on its way - xlinka
+    private const int HeldRank = 4, WornRank = 3, SeatedRank = 2, PushedRank = 1;
+
+    [ThreadStatic] private static List<RigidBody>? _claimGroup;
+    [ThreadStatic] private static List<RigidBody>? _aheadGroup;
+    [ThreadStatic] private static List<RigidBody>? _spreadGroup;
+
     private User? Wanted(World world)
     {
+        var own = Claim(world, out int rank);
+        if (rank < HeldRank && _body is RigidBody rigid && JointGraph.Linked(rigid))
+            own = GroupClaim(world, rigid, own, rank);
+        return own ?? world.LocalUser;
+    }
+
+    // what this body alone asks for, null when nobody does
+    private User? Claim(World world, out int rank)
+    {
+        rank = 0;
         var slot = _body.Slot;
         if (slot == null)
-            return world.LocalUser;
+            return null;
         _heldNow = Holder();
         if (_heldNow != null)
+        {
+            rank = HeldRank;
             return _heldNow;
+        }
         if (slot.ActiveUser is { IsDestroyed: false } wearer)
+        {
+            rank = WornRank;
             return wearer;
+        }
         double now = Now(world);
         if (now - _seatCheckedAt > 2.0)
         {
@@ -126,15 +155,89 @@ internal sealed class SimulationAuthority
             _seat = slot.GetComponentInParents<Seat>() ?? slot.GetComponentInChildren<Seat>(includeSelf: false);
         }
         if (_seat is { IsDestroyed: false } seat && seat.Occupant.Target is { IsDestroyed: false } sitter)
+        {
+            rank = SeatedRank;
             return sitter;
+        }
         if (_toucher is { IsDestroyed: false } toucher)
         {
             bool keep = Touching(now)
                 || (ReferenceEquals(_said.Target, toucher) && now - _touchedAt < PushedMost && !_settled());
             if (keep)
+            {
+                rank = PushedRank;
                 return toucher;
+            }
         }
-        return world.LocalUser;
+        return null;
+    }
+
+    private static User? GroupClaim(World world, RigidBody self, User? own, int rank)
+    {
+        var group = _claimGroup ??= new List<RigidBody>();
+        JointGraph.Group(self, group);
+        User? best = null;
+        int bestRank = 0;
+        for (int i = 0; i < group.Count; i++)
+        {
+            var member = group[i];
+            User? ask;
+            int asks;
+            if (ReferenceEquals(member, self))
+            {
+                ask = own;
+                asks = rank;
+            }
+            else if (Of(member) is { } other)
+                ask = other.Claim(world, out asks);
+            else
+                continue;
+            if (ask != null && asks > bestRank)
+            {
+                best = ask;
+                bestRank = asks;
+            }
+        }
+        group.Clear();
+        return best;
+    }
+
+    // another body in the group is pushed here first, the whole group runs ahead with it
+    private bool GroupAhead(World world)
+    {
+        if (_body is not RigidBody rigid || !JointGraph.Linked(rigid))
+            return false;
+        var group = _aheadGroup ??= new List<RigidBody>();
+        JointGraph.Group(rigid, group);
+        bool ahead = false;
+        for (int i = 0; i < group.Count && !ahead; i++)
+        {
+            if (!ReferenceEquals(group[i], rigid) && Of(group[i]) is { } other)
+                ahead = other.Ahead(world);
+        }
+        group.Clear();
+        return ahead;
+    }
+
+    // the rest of the group decides again in the same update so the whole group changes hands at once, and
+    // re-applies when running ahead here started or stopped
+    private void Spread(bool changed, bool decided)
+    {
+        if (_body is not RigidBody rigid || !JointGraph.Linked(rigid))
+            return;
+        var group = _spreadGroup ??= new List<RigidBody>();
+        JointGraph.Group(rigid, group);
+        for (int i = 0; i < group.Count; i++)
+        {
+            if (ReferenceEquals(group[i], rigid) || Of(group[i]) is not { } other)
+                continue;
+            if (decided)
+                other.Decide();
+            other.Look();
+            if (changed)
+                other._changed?.Invoke();
+        }
+        group.Clear();
     }
 
     // host only, sets the simulating user. true when it changed
@@ -179,7 +282,7 @@ internal sealed class SimulationAuthority
             return true;
         if (_body.Slot?.ActiveUser == local && ReferenceEquals(Holder(), local))
             return true;
-        return Ahead(world);
+        return Ahead(world) || GroupAhead(world);
     }
 
     // PUSHED HERE FIRST
@@ -257,13 +360,15 @@ internal sealed class SimulationAuthority
             _changed?.Invoke();
         }
         bool ahead = Ahead(world);
-        if (ahead != _ahead)
+        bool flipped = ahead != _ahead;
+        if (flipped)
         {
             _ahead = ahead;
             _changed?.Invoke();
         }
-        if (world.IsAuthority)
-            Decide();
+        bool decided = world.IsAuthority && Decide();
+        if (flipped || decided)
+            Spread(flipped, decided);
         var said = _said.Target;
         bool hostHas = said == null || ReferenceEquals(said, world.IsAuthority ? world.LocalUser : HostOf(world));
         if (_localTouch || Touching(Now(world)) || !hostHas || _released != null)

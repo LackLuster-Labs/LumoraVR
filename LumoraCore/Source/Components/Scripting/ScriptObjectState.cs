@@ -5,7 +5,7 @@ using System.Collections.Generic;
 
 namespace Lumora.Core.Components.Scripting;
 
-// Created lazily per object. Values and references sync and save; any authorized peer may write them.
+// made lazily per object, values and references sync and save and any authorised peer may write them - xlinka
 [ComponentCategory("Hidden")]
 public sealed class ScriptObjectState : Component
 {
@@ -122,9 +122,10 @@ public sealed class ScriptObjectState : Component
         into.Clear();
         if (slot.IsDestroyed)
             return;
-        foreach (var state in slot.GetComponents<ScriptObjectState>())
+        // the slot's own list, the typed search allocated an iterator a watched slot a frame
+        foreach (var component in slot.Components)
         {
-            if (state.IsDestroyed)
+            if (component is not ScriptObjectState state || state.IsDestroyed)
                 continue;
             foreach (var value in state.Synced)
             {

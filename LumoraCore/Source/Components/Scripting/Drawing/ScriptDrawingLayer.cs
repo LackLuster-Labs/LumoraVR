@@ -52,7 +52,7 @@ public sealed class ScriptDrawingLayer : Component
     {
         public Slot Source = null!;
         public Slot? Copy;
-        public OverlayUnlitMaterial? Material;
+        public UnlitOverlayMaterial? Material;
         public readonly List<(float3 A, float3 B)> Lines = new();
     }
 
@@ -260,8 +260,8 @@ public sealed class ScriptDrawingLayer : Component
                     Place(part.Copy, part.Source);
                 if (part.Material != null)
                 {
-                    part.Material.FrontTintColor.Value = tint;
-                    part.Material.BehindTintColor.Value = new colorHDR(tint.r * 0.4f, tint.g * 0.4f, tint.b * 0.4f, tint.a * 0.4f);
+                    part.Material.BaseColor.Value = tint;
+                    part.Material.HiddenColor.Value = new colorHDR(tint.r * 0.4f, tint.g * 0.4f, tint.b * 0.4f, tint.a * 0.4f);
                 }
             }
             foreach (var (a, b) in part.Lines)
@@ -306,7 +306,7 @@ public sealed class ScriptDrawingLayer : Component
     {
         var copy = Slot.AddLocalSlot("Highlight");
         Place(copy, source);
-        var material = copy.AttachComponent<OverlayUnlitMaterial>();
+        var material = copy.AttachComponent<UnlitOverlayMaterial>();
         material.UseVertexColor.Value = false;
         var renderer = copy.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = original.Mesh.Target;
@@ -344,17 +344,17 @@ public sealed class ScriptDrawingLayer : Component
         MaterialProvider material;
         if (overlay)
         {
-            var highlight = slot.AttachComponent<OverlayUnlitMaterial>();
+            var highlight = slot.AttachComponent<UnlitOverlayMaterial>();
             highlight.UseVertexColor.Value = true;
-            highlight.FrontTintColor.Value = colorHDR.White;
-            highlight.BehindTintColor.Value = new colorHDR(0.4f, 0.4f, 0.4f, 0.4f);
+            highlight.BaseColor.Value = colorHDR.White;
+            highlight.HiddenColor.Value = new colorHDR(0.4f, 0.4f, 0.4f, 0.4f);
             material = highlight;
         }
         else
         {
             var unlit = slot.AttachComponent<UnlitMaterial>();
             unlit.UseVertexColor.Value = true;
-            unlit.TintColor.Value = colorHDR.White;
+            unlit.BaseColor.Value = colorHDR.White;
             unlit.BlendMode.Value = BlendMode.Alpha;
             unlit.Culling.Value = Culling.None;
             material = unlit;
@@ -371,7 +371,7 @@ public sealed class ScriptDrawingLayer : Component
         if (_font == null || _font.IsDestroyed)
         {
             _font = Slot.AttachComponent<FontProvider>();
-            var url = ImportDialog.ResolveFontUrl(World) ?? DashTheme.FontRegular;
+            var url = ImportPanel.ResolveFontUrl(World) ?? DashTheme.FontRegular;
             _font.URL.Value = url;
         }
         var slot = Slot.AddLocalSlot("Label");

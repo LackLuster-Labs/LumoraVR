@@ -190,7 +190,7 @@ public class PhotoCamera : Component
         Operator.Target = World?.LocalUser!;
         var collider = Slot.AttachComponent<BoxCollider>();
         collider.Size.Value = new float3(BodyWidth, BodyHeight, BodyDepth + 0.03f);
-        collider.CharacterCollider.Value = false;
+        collider.CharacterSolid.Value = false;
         Slot.AttachComponent<Grabbable>();
     }
 
@@ -511,7 +511,7 @@ public class PhotoCamera : Component
             if (!world.Physics.Raycast(look, direction, length, _skip, out var hit) || hit.Slot == null)
                 break;
             var collider = hit.Slot.GetComponent<Collider>();
-            if (collider == null || collider.CharacterCollider.Value)
+            if (collider == null || collider.CharacterSolid.Value)
             {
                 reach = hit.Distance;
                 break;
@@ -722,7 +722,7 @@ public class PhotoCamera : Component
         Put(_feedCamera.FieldOfView, System.Math.Clamp(LiveFieldOfView, 1f, 170f));
         Put(_feedCamera.CullingMask, BandMask(HideNameplates.Value, HideLasers.Value));
         Put(_feedCamera.WearerView, eyes);
-        Put(_feedCamera.RenderPrivateUI, IsMine && PrivateUIHere);
+        Put(_feedCamera.ShowPrivateUI, IsMine && PrivateUIHere);
         Put(_feedCamera.NearClip, MathF.Max(1e-4f, (eyes ? 0.01f : 0.05f) * scale));
         int signature = LeftOut.Count;
         foreach (var slot in LeftOut)
@@ -762,16 +762,16 @@ public class PhotoCamera : Component
         _feedCamera.TargetTexture.Target = _feedTexture;
         _leftOutSignature = -1;
         if (_screenMaterial != null)
-            _screenMaterial.Texture.Target = _feedTexture;
-        Put(_screenMaterial?.TintColor, colorHDR.White);
+            _screenMaterial.BaseTexture.Target = _feedTexture;
+        Put(_screenMaterial?.BaseColor, colorHDR.White);
     }
 
     private void DestroyFeed()
     {
         if (_screenMaterial is { IsDestroyed: false })
         {
-            _screenMaterial.Texture.Target = null!;
-            Put(_screenMaterial.TintColor, new colorHDR(0.02f, 0.02f, 0.025f, 1f));
+            _screenMaterial.BaseTexture.Target = null!;
+            Put(_screenMaterial.BaseColor, new colorHDR(0.02f, 0.02f, 0.025f, 1f));
         }
         if (_feedSlot is { IsDestroyed: false })
             _feedSlot.Destroy();
@@ -799,7 +799,7 @@ public class PhotoCamera : Component
         if (ShowFrustum.Value && MathF.Abs(_frustumFov - LiveFieldOfView) > 0.05f)
             ShapeFrustum(LiveFieldOfView);
         bool live = Operator.Target is { } user && user.IsLive.Value;
-        Put(_lightMaterial?.TintColor, live ? new colorHDR(1f, 0.08f, 0.06f, 1f) : new colorHDR(0.05f, 0.02f, 0.02f, 1f));
+        Put(_lightMaterial?.BaseColor, live ? new colorHDR(1f, 0.08f, 0.06f, 1f) : new colorHDR(0.05f, 0.02f, 0.02f, 1f));
 
         double left = _countdownEnds >= 0 ? _countdownEnds - now : -1;
         bool counting = left > 0;
@@ -844,9 +844,9 @@ public class PhotoCamera : Component
         var screenRenderer = screenSlot.AttachComponent<MeshRenderer>();
         screenRenderer.Mesh.Target = screen;
         _screenMaterial = screenSlot.AttachComponent<UnlitMaterial>();
-        _screenMaterial.TintColor.Value = _feedTexture != null ? colorHDR.White : new colorHDR(0.02f, 0.02f, 0.025f, 1f);
+        _screenMaterial.BaseColor.Value = _feedTexture != null ? colorHDR.White : new colorHDR(0.02f, 0.02f, 0.025f, 1f);
         if (_feedTexture != null)
-            _screenMaterial.Texture.Target = _feedTexture;
+            _screenMaterial.BaseTexture.Target = _feedTexture;
         screenRenderer.Material.Target = _screenMaterial;
 
         var lightSlot = _bodyParts.AddLocalSlot("Light");
@@ -926,7 +926,7 @@ public class PhotoCamera : Component
         var renderer = slot.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = mesh;
         var material = slot.AttachComponent<UnlitMaterial>();
-        material.TintColor.Value = tint;
+        material.BaseColor.Value = tint;
         material.BlendMode.Value = BlendMode.Alpha;
         renderer.Material.Target = material;
     }
@@ -935,8 +935,8 @@ public class PhotoCamera : Component
     {
         var renderer = slot.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = mesh;
-        var material = slot.AttachComponent<PBS_Metallic>();
-        material.AlbedoColor.Value = tint;
+        var material = slot.AttachComponent<LitMaterial>();
+        material.BaseColor.Value = tint;
         material.Smoothness.Value = smoothness;
         renderer.Material.Target = material;
     }

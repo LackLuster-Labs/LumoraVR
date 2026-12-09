@@ -16,7 +16,7 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components;
 
-// Visual children are local and rebuilt from synced fields; never saved or sent.
+// visual children are local, rebuilt from the synced fields and never saved or sent
 [ComponentCategory("World")]
 public sealed class WorldOrb : WorldLink, IHeldActivatable
 {
@@ -39,7 +39,7 @@ public sealed class WorldOrb : WorldLink, IHeldActivatable
 
     private Slot? _visual;
     private UnlitMaterial? _body;
-    private FresnelMaterial? _rim;
+    private UnlitFresnelMaterial? _rim;
     private ImageProvider? _picture;
     private TextRenderer? _nameText;
     private TextRenderer? _stateText;
@@ -138,13 +138,13 @@ public sealed class WorldOrb : WorldLink, IHeldActivatable
         mesh.Rings.Value = 16;
 
         _body = body.GetComponent<UnlitMaterial>() ?? body.AttachComponent<UnlitMaterial>();
-        _body.TintColor.Value = ModeColor();
+        _body.BaseColor.Value = ModeColor();
 
-        _rim = body.GetComponent<FresnelMaterial>() ?? body.AttachComponent<FresnelMaterial>();
+        _rim = body.GetComponent<UnlitFresnelMaterial>() ?? body.AttachComponent<UnlitFresnelMaterial>();
         _rim.BlendMode.Value = BlendMode.Alpha;
-        _rim.NearColor.Value = Clear;
-        _rim.FarColor.Value = Clear;
-        _rim.Exponent.Value = 2f;
+        _rim.FacingColor.Value = Clear;
+        _rim.EdgeColor.Value = Clear;
+        _rim.FresnelExponent.Value = 2f;
 
         // two renderers on one sphere, solid body under and fresnel shell over so the state colour shows as a rim and
         // the picture stays
@@ -184,7 +184,7 @@ public sealed class WorldOrb : WorldLink, IHeldActivatable
         var provider = fontSlot.GetComponent<FontProvider>() ?? fontSlot.AttachComponent<FontProvider>();
         if (provider.URL.Value == null)
         {
-            var url = ImportDialog.ResolveFontUrl(visual.World);
+            var url = ImportPanel.ResolveFontUrl(visual.World);
             if (url != null)
             {
                 provider.URL.Value = url;
@@ -235,7 +235,7 @@ public sealed class WorldOrb : WorldLink, IHeldActivatable
             && _appliedRim.b == wanted.b && _appliedRim.a == wanted.a)
             return;
         _appliedRim = wanted;
-        _rim.FarColor.Value = wanted;
+        _rim.EdgeColor.Value = wanted;
     }
 
     private void ApplyLabels()
@@ -270,7 +270,7 @@ public sealed class WorldOrb : WorldLink, IHeldActivatable
             _picture = slot.GetComponent<ImageProvider>() ?? slot.AttachComponent<ImageProvider>();
             _picture.URL.Value = url;
             _picture.GenerateMipmaps.Value = false;
-            _body.Texture.Target = _picture;
+            _body.BaseTexture.Target = _picture;
         }
 
         // removed world = greyed orb, readable from across the room
@@ -279,7 +279,7 @@ public sealed class WorldOrb : WorldLink, IHeldActivatable
             && _appliedBody.b == wanted.b && _appliedBody.a == wanted.a)
             return;
         _appliedBody = wanted;
-        _body.TintColor.Value = wanted;
+        _body.BaseColor.Value = wanted;
     }
 
     // ACTIVATION

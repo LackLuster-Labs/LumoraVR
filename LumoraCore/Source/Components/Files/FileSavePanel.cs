@@ -206,9 +206,9 @@ public sealed class FileSavePanel : Component
         var plate = SettingsUI.Panel(slot, fill, DashTheme.Outline, DashTheme.RadiusControl);
         var button = slot.AttachComponent<Button>();
         button.Clicked += (_, _) => onClick();
-        var driver = button.AddColorDriver(plate.Color, fill, InteractionColorMode.Direct);
-        driver.HighlightColor.Value = primary ? DashTheme.AccentHover : DashTheme.SurfaceHover;
-        driver.PressedColor.Value = primary ? DashTheme.AccentPressed : DashTheme.SurfacePressed;
+        var driver = button.AddStateTint(plate.Color, fill, TintBlend.Replace);
+        driver.HoverColor.Value = primary ? DashTheme.AccentHover : DashTheme.SurfaceHover;
+        driver.PushedColor.Value = primary ? DashTheme.AccentPressed : DashTheme.SurfacePressed;
         var text = SettingsUI.FillLabel(slot, "Label", font, DashTheme.FontSmall, primary ? DashTheme.OnAccent : DashTheme.Text, TextHorizontalAlignment.Center, shrinkToFit: true);
         text.Content.Value = label.Resolve();
     }
@@ -225,9 +225,9 @@ public sealed class FileSavePanel : Component
             if (!_busy && _folderInput is { IsDestroyed: false })
                 _folderInput.Text.Value = folder;
         };
-        var driver = button.AddColorDriver(plate.Color, DashTheme.Surface, InteractionColorMode.Direct);
-        driver.HighlightColor.Value = DashTheme.SurfaceHover;
-        driver.PressedColor.Value = DashTheme.SurfacePressed;
+        var driver = button.AddStateTint(plate.Color, DashTheme.Surface, TintBlend.Replace);
+        driver.HoverColor.Value = DashTheme.SurfaceHover;
+        driver.PushedColor.Value = DashTheme.SurfacePressed;
         var text = SettingsUI.FillLabel(slot, "Label", font, DashTheme.FontLabel, DashTheme.TextDim, TextHorizontalAlignment.Center, shrinkToFit: true);
         text.Content.Value = label.Resolve();
         x += width + 6f;

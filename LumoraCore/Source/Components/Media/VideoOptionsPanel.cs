@@ -17,7 +17,7 @@ using WorldAudioOutput = Lumora.Core.Components.Audio.AudioOutput;
 
 namespace Lumora.Core.Components.Media;
 
-// Local to the opening peer; these playback choices never write synced fields.
+// local to whoever opened it, these playback choices never write a synced field
 [ComponentCategory("Media")]
 public sealed class VideoOptionsPanel : Component
 {
@@ -121,7 +121,7 @@ public sealed class VideoOptionsPanel : Component
         frameMesh.Size.Value = new float2(PanelWidth + FrameMargin * 2f, PanelHeight + FrameMargin * 2f);
         frameMesh.CornerRadius.Value = FrameMargin;
         frameMesh.CornerSegments.Value = 4;
-        frameMesh.DualSided.Value = false;
+        frameMesh.DoubleSided.Value = false;
         var frameMaterial = DashGlass.Attach(frameSlot);
         var frameRenderer = frameSlot.AttachComponent<MeshRenderer>();
         frameRenderer.Mesh.Target = frameMesh;
@@ -139,7 +139,7 @@ public sealed class VideoOptionsPanel : Component
 
         var fontSlot = root.AddSlot("Font");
         _font = fontSlot.AttachComponent<FontProvider>();
-        _font.URL.Value = ImportDialog.ResolveFontUrl(World) ?? DashTheme.FontRegular;
+        _font.URL.Value = ImportPanel.ResolveFontUrl(World) ?? DashTheme.FontRegular;
         if (_font.FallbackURLs.Count == 0)
             _font.FallbackURLs.Add(DashTheme.FontRegular);
         _titleFont = fontSlot.AttachComponent<FontProvider>();
@@ -150,15 +150,15 @@ public sealed class VideoOptionsPanel : Component
         var content = root.AddSlot("Content");
         Fill(content.AttachComponent<RectTransform>());
         // own chunk so the row panels draw over the backdrop, same as the chat column
-        content.AttachComponent<GraphicChunkRoot>();
+        content.AttachComponent<DrawBatchRoot>();
         var column = content.AttachComponent<VerticalLayout>();
         column.Spacing.Value = 10f;
         column.PaddingLeft.Value = Padding;
         column.PaddingRight.Value = Padding;
         column.PaddingTop.Value = Padding;
         column.PaddingBottom.Value = Padding;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
 
         BuildHeader(content);
 
@@ -167,8 +167,8 @@ public sealed class VideoOptionsPanel : Component
         Metrics(body, 0f, 1f);
         var bodyLayout = body.AttachComponent<HorizontalLayout>();
         bodyLayout.Spacing.Value = 6f;
-        bodyLayout.ForceExpandWidth.Value = false;
-        bodyLayout.ForceExpandHeight.Value = true;
+        bodyLayout.StretchWidth.Value = false;
+        bodyLayout.StretchHeight.Value = true;
 
         var viewport = body.AddSlot("Viewport");
         _viewportRect = viewport.AttachComponent<RectTransform>();
@@ -177,7 +177,7 @@ public sealed class VideoOptionsPanel : Component
         viewportElement.PreferredWidth.Value = 0f;
         viewportElement.FlexibleWidth.Value = 1f;
         viewportElement.FlexibleHeight.Value = 1f;
-        viewport.AttachComponent<Mask>().ShowMaskGraphic.Value = false;
+        viewport.AttachComponent<Mask>().ShowShape.Value = false;
         _scroll = viewport.AttachComponent<ScrollRect>();
 
         _rows = viewport.AddSlot("Rows");
@@ -189,8 +189,8 @@ public sealed class VideoOptionsPanel : Component
         var rowsLayout = _rows.AttachComponent<VerticalLayout>();
         rowsLayout.Spacing.Value = RowSpacing;
         rowsLayout.PaddingRight.Value = 2f;
-        rowsLayout.ForceExpandWidth.Value = true;
-        rowsLayout.ForceExpandHeight.Value = false;
+        rowsLayout.StretchWidth.Value = true;
+        rowsLayout.StretchHeight.Value = false;
         _scroll.Content.Target = _rowsRect;
 
         _bar = DashScrollbar.InColumn(body);
@@ -209,8 +209,8 @@ public sealed class VideoOptionsPanel : Component
         layout.PaddingRight.Value = 8f;
         layout.PaddingTop.Value = 8f;
         layout.PaddingBottom.Value = 8f;
-        layout.ForceExpandWidth.Value = false;
-        layout.ForceExpandHeight.Value = true;
+        layout.StretchWidth.Value = false;
+        layout.StretchHeight.Value = true;
 
         var words = header.AddSlot("Words");
         words.AttachComponent<RectTransform>();
@@ -220,8 +220,8 @@ public sealed class VideoOptionsPanel : Component
         wordsElement.FlexibleWidth.Value = 1f;
         var wordsLayout = words.AttachComponent<VerticalLayout>();
         wordsLayout.Spacing.Value = 2f;
-        wordsLayout.ForceExpandWidth.Value = true;
-        wordsLayout.ForceExpandHeight.Value = true;
+        wordsLayout.StretchWidth.Value = true;
+        wordsLayout.StretchHeight.Value = true;
 
         var ui = new UIBuilder(words);
         ui.Font(_titleFont);
@@ -241,12 +241,12 @@ public sealed class VideoOptionsPanel : Component
         var close = closeUi.Button("×", OnClosePressed, DashTheme.Field);
         closeUi.PopStyle();
         close.Slot.Name.Value = "Close";
-        foreach (var driver in close.ColorDrivers)
+        foreach (var driver in close.StateTints)
         {
             if (driver == null || driver.IsDestroyed)
                 continue;
-            driver.HighlightColor.Value = DashTheme.Negative;
-            driver.PressedColor.Value = DashTheme.SurfacePressed;
+            driver.HoverColor.Value = DashTheme.Negative;
+            driver.PushedColor.Value = DashTheme.SurfacePressed;
             driver.Apply();
         }
     }
@@ -288,7 +288,7 @@ public sealed class VideoOptionsPanel : Component
         Rebuild();
     }
 
-    private void AddAudio(VideoTextureProvider video)
+    private void AddAudio(VideoProvider video)
     {
         _entries.Add(new Entry(EntryKind.Heading, "VideoOptions.Audio".AsLocale("Audio track").Resolve()));
         var tracks = video.Tracks;
@@ -354,7 +354,7 @@ public sealed class VideoOptionsPanel : Component
         }
     }
 
-    private void AddSubtitles(VideoTextureProvider video)
+    private void AddSubtitles(VideoProvider video)
     {
         _entries.Add(new Entry(EntryKind.Heading, "VideoOptions.Subtitles".AsLocale("Subtitles").Resolve()));
         var tracks = video.Tracks;
@@ -457,8 +457,8 @@ public sealed class VideoOptionsPanel : Component
                 case EntryKind.Pair:
                     var pair = row.AttachComponent<HorizontalLayout>();
                     pair.Spacing.Value = 6f;
-                    pair.ForceExpandWidth.Value = true;
-                    pair.ForceExpandHeight.Value = true;
+                    pair.StretchWidth.Value = true;
+                    pair.StretchHeight.Value = true;
                     ChoiceButton(row, entry.Text, entry.Current, entry.Pick, fill: false);
                     ChoiceButton(row, entry.SecondText, entry.SecondCurrent, entry.SecondPick, fill: false);
                     break;
@@ -466,7 +466,7 @@ public sealed class VideoOptionsPanel : Component
         }
 
         total += 4f;
-        float viewportHeight = _viewportRect != null && !_viewportRect.IsDestroyed ? _viewportRect.LocalComputeRect.height : 0f;
+        float viewportHeight = _viewportRect != null && !_viewportRect.IsDestroyed ? _viewportRect.ArrangedRect.height : 0f;
         if (total < viewportHeight)
             total = viewportHeight;
         if (_rowsRect != null && !_rowsRect.IsDestroyed)
@@ -516,13 +516,13 @@ public sealed class VideoOptionsPanel : Component
                     textRect.OffsetMin.Value = new float2(14f, 0f);
             }
         }
-        foreach (var driver in button.ColorDrivers)
+        foreach (var driver in button.StateTints)
         {
             if (driver == null || driver.IsDestroyed)
                 continue;
-            driver.NormalColor.Value = current ? DashTheme.Accent : DashTheme.Surface;
-            driver.HighlightColor.Value = current ? DashTheme.AccentHover : DashTheme.SurfaceHover;
-            driver.PressedColor.Value = current ? DashTheme.AccentPressed : DashTheme.SurfacePressed;
+            driver.RestColor.Value = current ? DashTheme.Accent : DashTheme.Surface;
+            driver.HoverColor.Value = current ? DashTheme.AccentHover : DashTheme.SurfaceHover;
+            driver.PushedColor.Value = current ? DashTheme.AccentPressed : DashTheme.SurfacePressed;
             driver.Apply();
         }
     }

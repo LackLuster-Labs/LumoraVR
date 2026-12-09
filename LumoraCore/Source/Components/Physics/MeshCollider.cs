@@ -135,8 +135,8 @@ public class MeshCollider : Collider
         box.Size.Value = bounds.Size;
         box.Type.Value = Type.Value;
         box.Mass.Value = Mass.Value;
-        box.CharacterCollider.Value = CharacterCollider.Value;
-        box.IgnoreRaycasts.Value = IgnoreRaycasts.Value;
+        box.CharacterSolid.Value = CharacterSolid.Value;
+        box.SkipRaycasts.Value = SkipRaycasts.Value;
         box.Friction.Value = Friction.Value;
         box.Bounce.Value = Bounce.Value;
         box.Enabled.Value = Enabled.Value;
@@ -154,8 +154,8 @@ public class MeshCollider : Collider
         hull.Offset.Value = Offset.Value;
         hull.Type.Value = Type.Value;
         hull.Mass.Value = Mass.Value;
-        hull.CharacterCollider.Value = CharacterCollider.Value;
-        hull.IgnoreRaycasts.Value = IgnoreRaycasts.Value;
+        hull.CharacterSolid.Value = CharacterSolid.Value;
+        hull.SkipRaycasts.Value = SkipRaycasts.Value;
         hull.Friction.Value = Friction.Value;
         hull.Bounce.Value = Bounce.Value;
         hull.Enabled.Value = Enabled.Value;

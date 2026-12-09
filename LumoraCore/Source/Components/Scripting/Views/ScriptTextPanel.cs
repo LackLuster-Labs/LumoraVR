@@ -484,9 +484,9 @@ public sealed class ScriptTextPanel : Component
             if (Mine(context))
                 pressed();
         };
-        var driver = button.AddColorDriver(plate.Color, DashTheme.Surface, InteractionColorMode.Direct);
-        driver.HighlightColor.Value = DashTheme.SurfaceHover;
-        driver.PressedColor.Value = DashTheme.SurfacePressed;
+        var driver = button.AddStateTint(plate.Color, DashTheme.Surface, TintBlend.Replace);
+        driver.HoverColor.Value = DashTheme.SurfaceHover;
+        driver.PushedColor.Value = DashTheme.SurfacePressed;
         var text = SettingsUI.FillLabel(slot, "Label", _strong, DashTheme.FontSmall, DashTheme.Text, TextHorizontalAlignment.Center, shrinkToFit: true);
         LocaleTextRegistry.Bind(text, in label);
         return slot;
@@ -513,7 +513,7 @@ public sealed class ScriptTextPanel : Component
         _content.AnchorMax.Value = new float2(1f, 1f);
         _content.OffsetMin.Value = new float2(0f, -200f);
         _content.OffsetMax.Value = float2.Zero;
-        contentSlot.AttachComponent<GraphicChunkRoot>().ScrollContent = true;
+        contentSlot.AttachComponent<DrawBatchRoot>().ScrollContent = true;
         _scroll.Content.Target = _content;
 
         var gutterBack = SettingsUI.Child(contentSlot, "Gutter", float2.Zero, new float2(0f, 1f), float2.Zero, new float2(_gutterWidth, 0f));
@@ -539,7 +539,7 @@ public sealed class ScriptTextPanel : Component
         foldPlate.Tint.Value = new color(ScriptTextTints.Table.r, ScriptTextTints.Table.g, ScriptTextTints.Table.b, 0.12f);
         foldPlate.CornerRadius.Value = 6f;
         _fold = SettingsUI.FillLabel(_foldSlot, "Text", _regular, DashTheme.FontSmall, ScriptTextTints.Table, TextHorizontalAlignment.Left);
-        _fold.InteractionTarget.Value = false;
+        _fold.HitTarget.Value = false;
         _foldSlot.ActiveSelf.Value = false;
 
         // last child so a press anywhere in the content lands on the field
@@ -565,7 +565,7 @@ public sealed class ScriptTextPanel : Component
         text.WordWrap.Value = false;
         text.RichText.Value = false;
         text.LineSpacing.Value = 1f;
-        text.InteractionTarget.Value = false;
+        text.HitTarget.Value = false;
         return text;
     }
 
@@ -583,9 +583,9 @@ public sealed class ScriptTextPanel : Component
             var button = row.AttachComponent<Button>();
             var plate = row.AttachComponent<Image>();
             plate.Tint.Value = new color(0f, 0f, 0f, 0f);
-            var driver = button.AddColorDriver(plate.Tint, new color(0f, 0f, 0f, 0f), InteractionColorMode.Direct);
-            driver.HighlightColor.Value = DashTheme.SurfaceHover;
-            driver.PressedColor.Value = DashTheme.SurfacePressed;
+            var driver = button.AddStateTint(plate.Tint, new color(0f, 0f, 0f, 0f), TintBlend.Replace);
+            driver.HoverColor.Value = DashTheme.SurfaceHover;
+            driver.PushedColor.Value = DashTheme.SurfacePressed;
             button.Clicked += (_, context) =>
             {
                 if (Mine(context))
@@ -624,9 +624,9 @@ public sealed class ScriptTextPanel : Component
             if (Mine(context))
                 pressed();
         };
-        var driver = button.AddColorDriver(plate.Color, fill, InteractionColorMode.Direct);
-        driver.HighlightColor.Value = primary ? color.Lerp(fill, color.White, 0.18f) : DashTheme.SurfaceHover;
-        driver.PressedColor.Value = primary ? color.Lerp(fill, color.Black, 0.2f) : DashTheme.SurfacePressed;
+        var driver = button.AddStateTint(plate.Color, fill, TintBlend.Replace);
+        driver.HoverColor.Value = primary ? color.Lerp(fill, color.White, 0.18f) : DashTheme.SurfaceHover;
+        driver.PushedColor.Value = primary ? color.Lerp(fill, color.Black, 0.2f) : DashTheme.SurfacePressed;
         var text = SettingsUI.FillLabel(slot, "Label", _strong, DashTheme.FontBody, primary ? DashTheme.OnAccent : DashTheme.Text,
             TextHorizontalAlignment.Center, shrinkToFit: true);
         LocaleTextRegistry.Bind(text, in label);
@@ -643,7 +643,7 @@ public sealed class ScriptTextPanel : Component
         var rect = holder.AttachComponent<RectTransform>();
         rect.AnchorMin.Value = float2.Zero;
         rect.AnchorMax.Value = float2.One;
-        holder.AttachComponent<GraphicChunkRoot>();
+        holder.AttachComponent<DrawBatchRoot>();
         Edge(holder, "Left", new float2(0f, 0f), new float2(0f, 1f), new float2(0f, CornerGrip), new float2(EdgeGrip, -CornerGrip), new float2(-1f, 0f));
         Edge(holder, "Right", new float2(1f, 0f), new float2(1f, 1f), new float2(-EdgeGrip, CornerGrip), new float2(0f, -CornerGrip), new float2(1f, 0f));
         Edge(holder, "Top", new float2(0f, 1f), new float2(1f, 1f), new float2(CornerGrip, -EdgeGrip * 0.6f), new float2(-CornerGrip, 0f), new float2(0f, 1f));
@@ -660,7 +660,7 @@ public sealed class ScriptTextPanel : Component
         var paint = slot.AttachComponent<Image>();
         paint.Tint.Value = color.Transparent;
         paint.CornerRadius.Value = EdgeGrip * 0.5f;
-        var element = slot.AttachComponent<InteractionElement>();
+        var element = slot.AttachComponent<PointerElement>();
         element.Tip.Value = ResizeTip.Resolve();
         element.HoverEntered += _ => paint.Tint.Value = EdgeLit;
         element.HoverExited += _ => paint.Tint.Value = color.Transparent;
@@ -1656,7 +1656,7 @@ public sealed class ScriptTextPanel : Component
             _windowStart = -1;
         }
 
-        float viewWidth = _viewport?.LocalComputeRect.width ?? PanelSize.x;
+        float viewWidth = _viewport?.ArrangedRect.width ?? PanelSize.x;
         int columns = (int)MathF.Floor((viewWidth - _gutterWidth - CodeInset * 2f - 24f) / MathF.Max(1f, _charAdvance));
         int wanted = System.Math.Clamp(columns, 40, 1000);
         if (viewWidth > 1f && System.Math.Abs(wanted - _wantedWidth) >= 2)
@@ -1672,7 +1672,7 @@ public sealed class ScriptTextPanel : Component
         float height = TopPad + shown * _lineAdvance + BottomPad;
         SettingsUI.SetOffsets(_content!, new float2(0f, -height), new float2(extra, 0f));
 
-        float viewHeight = _viewport?.LocalComputeRect.height ?? 0f;
+        float viewHeight = _viewport?.ArrangedRect.height ?? 0f;
         float scrolled = _scroll?.AbsolutePosition.y ?? 0f;
         int first = System.Math.Max(0, (int)MathF.Floor((scrolled - TopPad) / _lineAdvance));
         int last = System.Math.Min(ShownLines, (int)MathF.Ceiling((scrolled + MathF.Max(viewHeight, _lineAdvance * 10f) - TopPad) / _lineAdvance) + 1);
@@ -1902,7 +1902,7 @@ public sealed class ScriptTextPanel : Component
             return;
         int line = LineOf(System.Math.Clamp(caret, 0, _indexed?.Length ?? 0));
         int column = caret - _lineStarts[line];
-        var view = _viewport.LocalComputeRect;
+        var view = _viewport.ArrangedRect;
         if (view.height <= 0f)
             return;
         var position = _scroll.AbsolutePosition;
@@ -1940,7 +1940,7 @@ public sealed class ScriptTextPanel : Component
     private bool OnFold(UIInteractionContext context)
     {
         var point = context.PointIn(_foldSlot);
-        return _foldRect!.LocalComputeRect.Contains(point);
+        return _foldRect!.ArrangedRect.Contains(point);
     }
 
     private void OnDragged(UIInteractionContext context)
@@ -1956,7 +1956,7 @@ public sealed class ScriptTextPanel : Component
         if (_code?.Slot == null || _codeRect == null || text.Length == 0)
             return 0;
         var point = context.PointIn(_code.Slot);
-        var rect = _codeRect.LocalComputeRect;
+        var rect = _codeRect.ArrangedRect;
         if (point.y <= rect.yMax && point.y >= rect.yMin && _code.IndexAt(point) is int local and >= 0)
             return System.Math.Clamp(_windowFrom + local, 0, text.Length);
         // off the drawn lines or not shaped yet, by the grid of a fixed width font

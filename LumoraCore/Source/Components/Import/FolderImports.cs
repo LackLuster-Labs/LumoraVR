@@ -28,13 +28,13 @@ public static class FolderImports
     private static readonly LocaleText Slices = "Files.FolderImport.Slices".AsLocale("Picture slices as a volume");
     private static readonly LocaleText SlicesHint = "Files.FolderImport.SlicesHint".AsLocale("Two or more pictures of the same size, stacked in name order into one volume texture.");
 
-    internal static List<FolderImporterInfo> BuiltIn() => new()
+    internal static List<FolderImportEntry> BuiltIn() => new()
     {
-        new FolderImporterInfo(ByKind, ByKindHint, ImportByKind),
-        new FolderImporterInfo(OneByOne, OneByOneHint, ImportOneByOne),
-        new FolderImporterInfo(Pictures, PicturesHint, (root, path) => ImportOnly(root, path, AssetClass.Texture)),
-        new FolderImporterInfo(Models, ModelsHint, (root, path) => ImportOnly(root, path, AssetClass.Model)),
-        new FolderImporterInfo(Slices, SlicesHint, ImportSlices),
+        new FolderImportEntry(ByKind, ByKindHint, ImportByKind),
+        new FolderImportEntry(OneByOne, OneByOneHint, ImportOneByOne),
+        new FolderImportEntry(Pictures, PicturesHint, (root, path) => ImportOnly(root, path, AssetKind.Texture)),
+        new FolderImportEntry(Models, ModelsHint, (root, path) => ImportOnly(root, path, AssetKind.Model)),
+        new FolderImportEntry(Slices, SlicesHint, ImportSlices),
     };
 
     private const float Spacing = 0.55f;
@@ -92,13 +92,13 @@ public static class FolderImports
     private static float3 Place(float3 at, floatQ facing, ref int index, int count)
     {
         int rowSize = (int)System.Math.Max(1, System.Math.Ceiling(System.Math.Sqrt(count)));
-        return at + facing * (UniversalImporter.GridOffset(ref index, rowSize) * Spacing);
+        return at + facing * (ImportDispatcher.GridOffset(ref index, rowSize) * Spacing);
     }
 
     private static void ImportByKind(Slot root, string path) => WithFiles(root, path, (world, at, facing, files) =>
     {
-        var groups = new Dictionary<AssetClass, List<string>>();
-        var order = new List<AssetClass>();
+        var groups = new Dictionary<AssetKind, List<string>>();
+        var order = new List<AssetKind>();
         foreach (var file in files)
         {
             var kind = AssetHelper.ClassifyName(file);
@@ -111,26 +111,26 @@ public static class FolderImports
         }
         int index = 0;
         foreach (var kind in order)
-            UniversalImporter.Import(kind, groups[kind], world, Place(at, facing, ref index, order.Count), facing);
+            ImportDispatcher.Import(kind, groups[kind], world, Place(at, facing, ref index, order.Count), facing);
         return Task.CompletedTask;
     });
 
     private static void ImportOneByOne(Slot root, string path) => WithFiles(root, path, (world, at, facing, files) =>
     {
-        var known = files.FindAll(file => AssetHelper.ClassifyName(file) != AssetClass.Unknown);
+        var known = files.FindAll(file => AssetHelper.ClassifyName(file) != AssetKind.Unknown);
         int index = 0;
         foreach (var file in known)
-            UniversalImporter.Import(AssetHelper.ClassifyName(file), new[] { file }, world, Place(at, facing, ref index, known.Count), facing);
+            ImportDispatcher.Import(AssetHelper.ClassifyName(file), new[] { file }, world, Place(at, facing, ref index, known.Count), facing);
         if (known.Count == 0)
             Logger.Log($"FolderImports: nothing in '{path}' is a kind of file anything here reads");
         return Task.CompletedTask;
     });
 
-    private static void ImportOnly(Slot root, string path, AssetClass kind) => WithFiles(root, path, (world, at, facing, files) =>
+    private static void ImportOnly(Slot root, string path, AssetKind kind) => WithFiles(root, path, (world, at, facing, files) =>
     {
         var picked = files.FindAll(file => AssetHelper.ClassifyName(file) == kind);
         if (picked.Count > 0)
-            UniversalImporter.Import(kind, picked, world, at, facing);
+            ImportDispatcher.Import(kind, picked, world, at, facing);
         else
             Logger.Log($"FolderImports: no {kind} files in '{path}'");
         return Task.CompletedTask;
@@ -139,7 +139,7 @@ public static class FolderImports
     // every slice decoded off the world thread and laid one after the next, all of them the size of the first
     private static void ImportSlices(Slot root, string path) => WithFiles(root, path, async (world, at, facing, files) =>
     {
-        var pictures = files.FindAll(file => AssetHelper.ClassifyName(file) == AssetClass.Texture);
+        var pictures = files.FindAll(file => AssetHelper.ClassifyName(file) == AssetKind.Texture);
         string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
         if (pictures.Count < 2)
         {
@@ -153,7 +153,7 @@ public static class FolderImports
             Logger.Warn($"FolderImports: '{name}' could not become a volume, {problem}");
             return;
         }
-        await UniversalImporter.SpawnVolumeAsync(texels, true, name, world, at, facing);
+        await ImportDispatcher.SpawnVolumeAsync(texels, true, name, world, at, facing);
     });
 
     private static async Task<(VolumeTexels? Texels, string Problem)> StackAsync(List<string> pictures)

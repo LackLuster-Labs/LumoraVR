@@ -27,7 +27,7 @@ using SimStrands = Lumora.Simulation.Particles;
 
 namespace Lumora.Core.Templates;
 
-// spawn faces -Z with 3 m clearance; keep 4 m between areas and 1.5 m between samples except the orb grid - xlinka
+// spawn faces -Z with 3 m clear, 4 m between areas and 1.5 m between samples except the orb grid - xlinka
 internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 {
     private const string FontPath = "res://Assets/Fonts/FiraCode/FiraCode-SemiBold.ttf";
@@ -56,7 +56,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
             CreateGround(world);
         };
         // the panels area needs a real material to inspect, the first orb's will do
-        PBS_Metallic showcaseMaterial = null!;
+        LitMaterial showcaseMaterial = null!;
         yield return () => showcaseMaterial = CreateShaderOrbs(world);
         yield return () => CreatePhysicsShowcase(world);
         yield return () => CreateRenderingShowcase(world);
@@ -155,7 +155,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var spawnSlot = world.RootSlot.AddSlot("SpawnArea");
         spawnSlot.LocalPosition.Value = new float3(0f, 0f, 0f);
         spawnSlot.Tag.Value = "spawn";
-        spawnSlot.AttachComponent<SimpleUserSpawn>();
+        spawnSlot.AttachComponent<UserSpawnPoint>();
     }
 
     private static void CreateLighting(World world)
@@ -208,7 +208,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         groundRenderer.ShadowCastMode.Value = ShadowCastMode.Off;
 
         var groundCollider = groundSlot.AttachComponent<BoxCollider>();
-        groundCollider.CharacterCollider.Value = true;
+        groundCollider.CharacterSolid.Value = true;
         groundCollider.Type.Value = ColliderType.Static;
         groundCollider.Size.Value = groundMesh.Size.Value;
     }
@@ -388,8 +388,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         mesh.Size.Value = new float3(size.x, thickness, size.y);
         mesh.UVScale.Value = new float3(size.x, 1f, size.y);
 
-        var material = slot.AttachComponent<PBS_Metallic>();
-        material.AlbedoColor.Value = tint;
+        var material = slot.AttachComponent<LitMaterial>();
+        material.BaseColor.Value = tint;
         material.Metallic.Value = 0f;
         material.Smoothness.Value = 0.18f;
 
@@ -433,8 +433,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         mesh.Height.Value = topY;
         mesh.Segments.Value = 14;
 
-        var material = slot.AttachComponent<PBS_Metallic>();
-        material.AlbedoColor.Value = new colorHDR(0.22f, 0.23f, 0.28f, 1f);
+        var material = slot.AttachComponent<LitMaterial>();
+        material.BaseColor.Value = new colorHDR(0.22f, 0.23f, 0.28f, 1f);
         material.Metallic.Value = 0.5f;
         material.Smoothness.Value = 0.35f;
 
@@ -443,7 +443,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         renderer.Material.Target = material;
     }
 
-    private static PBS_Metallic CreateShaderOrbs(World world)
+    private static LitMaterial CreateShaderOrbs(World world)
     {
         var root = world.RootSlot.AddSlot("ShaderMaterialOrbs");
         root.LocalPosition.Value = MaterialsOrigin;
@@ -464,51 +464,51 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 
         // a matcap is normally a photographed sphere. a vertical ramp isn't, but it's a real texture in the matcap
         // slot so the sampling path and view-space normal lookup both run and the ball reads top-lit -xlinka
-        var matcapRamp = assets.AttachComponent<GradientStripTexture>();
+        var matcapRamp = assets.AttachComponent<GradientRampTexture>();
         matcapRamp.From.Value = new color(0.06f, 0.08f, 0.16f, 1f);
         matcapRamp.To.Value = new color(1.00f, 0.94f, 0.78f, 1f);
         matcapRamp.Size.Value = 128;
-        matcapRamp.Orientation.Value = GradientStripTexture.StripOrientation.Vertical;
+        matcapRamp.Orientation.Value = GradientRampTexture.StripOrientation.Vertical;
 
         // shadow ramp is read left to right off the wrapped N.L so this one is horizontal, dark cool at U 0, warm lit
         // at U 1. its the toon stands ramp path, not decoration
-        var toonRamp = assets.AttachComponent<GradientStripTexture>();
+        var toonRamp = assets.AttachComponent<GradientRampTexture>();
         toonRamp.From.Value = new color(0.20f, 0.16f, 0.34f, 1f);
         toonRamp.To.Value = new color(1.00f, 0.92f, 0.82f, 1f);
         toonRamp.Size.Value = 64;
-        toonRamp.Exp.Value = 2.2f;
-        toonRamp.Orientation.Value = GradientStripTexture.StripOrientation.Horizontal;
+        toonRamp.Exponent.Value = 2.2f;
+        toonRamp.Orientation.Value = GradientRampTexture.StripOrientation.Horizontal;
 
         var font = assets.AttachComponent<FontProvider>();
         font.URL.Value = new Uri(FontPath);
         font.FallbackURLs.Add(new Uri(FontPath));
 
         int index = 0;
-        var first = CreateOrb<PBS_Metallic>(root, "PBS_Metallic", index++, material =>
+        var first = CreateOrb<LitMaterial>(root, "Lit", index++, material =>
         {
-            material.AlbedoColor.Value = new colorHDR(0.86f, 0.32f, 0.22f, 1f);
+            material.BaseColor.Value = new colorHDR(0.86f, 0.32f, 0.22f, 1f);
             material.Metallic.Value = 1.0f;
             material.Smoothness.Value = 0.82f;
         });
 
-        CreateOrb<PBS_Specular>(root, "PBS_Specular", index++, material =>
+        CreateOrb<LitSpecularMaterial>(root, "LitSpecular", index++, material =>
         {
-            material.AlbedoColor.Value = new colorHDR(0.22f, 0.44f, 0.92f, 1f);
+            material.BaseColor.Value = new colorHDR(0.22f, 0.44f, 0.92f, 1f);
             material.SpecularColor.Value = new colorHDR(1.0f, 0.92f, 0.72f, 0.9f);
         });
 
         CreateOrb<UnlitMaterial>(root, "Unlit", index++, material =>
         {
-            material.TintColor.Value = new colorHDR(0.42f, 1.0f, 0.52f, 1f);
+            material.BaseColor.Value = new colorHDR(0.42f, 1.0f, 0.52f, 1f);
             material.UseVertexColor.Value = false;
             material.Culling.Value = Culling.None;
         });
 
-        CreateOrb<UIUnlitMaterial>(root, "UI_Unlit", index++, material =>
+        CreateOrb<UIUnlitMaterial>(root, "UIUnlit", index++, material =>
         {
-            material.TintColor.Value = new colorHDR(0.34f, 0.92f, 1.0f, 0.86f);
+            material.BaseColor.Value = new colorHDR(0.34f, 0.92f, 1.0f, 0.86f);
             material.UseVertexColor.Value = false;
-            material.AlphaClip.Value = false;
+            material.UseAlphaCutoff.Value = false;
             material.BlendMode.Value = BlendMode.Alpha;
             material.Culling.Value = Culling.None;
         });
@@ -531,10 +531,10 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 
         CreateBubblePreview(root, "LocalHomeRising", index++);
 
-        CreateOrb<FresnelMaterial>(root, "Fresnel", index++, material =>
+        CreateOrb<UnlitFresnelMaterial>(root, "Fresnel", index++, material =>
         {
-            material.NearColor.Value = new colorHDR(0.04f, 0.04f, 0.06f, 1f);
-            material.FarColor.Value = new colorHDR(0.4f, 0.95f, 1.0f, 1f);
+            material.FacingColor.Value = new colorHDR(0.04f, 0.04f, 0.06f, 1f);
+            material.EdgeColor.Value = new colorHDR(0.4f, 0.95f, 1.0f, 1f);
         });
 
         CreateCustomOrb(root, "UnlitTransparent", index++, "res://Shaders/UnlitTransparent.gdshader", BlendMode.Alpha, Culling.None, material =>
@@ -552,22 +552,22 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         // is set. the second orb shows that swap still lands -xlinka
         CreateOrb<UnlitMaterial>(root, "Unlit_Additive", index++, material =>
         {
-            material.TintColor.Value = new colorHDR(1.0f, 0.42f, 0.18f, 1f);
+            material.BaseColor.Value = new colorHDR(1.0f, 0.42f, 0.18f, 1f);
             material.UseVertexColor.Value = false;
             material.BlendMode.Value = BlendMode.Additive;
             material.Culling.Value = Culling.None;
         });
 
-        CreateOrb<BlurMaterial>(root, "Blur", index++, material =>
+        CreateOrb<ScreenBlurMaterial>(root, "ScreenBlur", index++, material =>
         {
             material.Mode.Value = BlurMode.Gaussian;
             material.Radius.Value = 8f;
             material.Opacity.Value = 0.92f;
-            material.TintColor.Value = new colorHDR(0.05f, 0.06f, 0.10f, 0.35f);
+            material.Tint.Value = new colorHDR(0.05f, 0.06f, 0.10f, 0.35f);
             material.Culling.Value = Culling.None;
         });
 
-        CreateQuadPreview<ColorGradientMaterial>(root, "UI_ColorGradient", index++, new float2(0.42f, 0.42f), material =>
+        CreateQuadPreview<ColorGradientMaterial>(root, "UIColorGradient", index++, new float2(0.42f, 0.42f), material =>
         {
             material.Mode.Value = ColorGradientMode.HueStrip;
             material.Vertical.Value = false;
@@ -575,10 +575,10 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
             material.Culling.Value = Culling.None;
         });
 
-        CreateQuadPreview<DualColorMaterial>(root, "UI_DualColor", index++, new float2(0.42f, 0.42f), material =>
+        CreateQuadPreview<DualColorMaterial>(root, "UIDualColor", index++, new float2(0.42f, 0.42f), material =>
         {
-            material.Texture.Target = checker;
-            material.TintColor.Value = new colorHDR(0.08f, 0.14f, 0.42f, 1f);
+            material.BaseTexture.Target = checker;
+            material.BaseColor.Value = new colorHDR(0.08f, 0.14f, 0.42f, 1f);
             material.SecondColor.Value = new colorHDR(1.0f, 0.68f, 0.16f, 1f);
             material.UseVertexColor.Value = false;
             material.BlendMode.Value = BlendMode.Alpha;
@@ -587,7 +587,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 
         CreateOrb<FlatToonMaterial>(root, "FlatToon", index++, material =>
         {
-            material.AlbedoColor.Value = new colorHDR(0.95f, 0.42f, 0.58f, 1f);
+            material.BaseColor.Value = new colorHDR(0.95f, 0.42f, 0.58f, 1f);
             material.ShadeColor.Value = new colorHDR(0.34f, 0.18f, 0.36f, 1f);
             material.Steps.Value = 2;
             material.ShadeThreshold.Value = 0.5f;
@@ -599,7 +599,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         // Mat_FlatToonOutline never shades a bloody thing
         CreateOrb<FlatToonMaterial>(root, "FlatToonOutline", index++, material =>
         {
-            material.AlbedoColor.Value = new colorHDR(0.45f, 0.86f, 0.62f, 1f);
+            material.BaseColor.Value = new colorHDR(0.45f, 0.86f, 0.62f, 1f);
             material.ShadeColor.Value = new colorHDR(0.16f, 0.34f, 0.26f, 1f);
             material.Steps.Value = 3;
             material.OutlineColor.Value = new colorHDR(0.02f, 0.02f, 0.04f, 1f);
@@ -610,7 +610,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         // imported avatars actually come with
         CreateOrb<ToonMaterial>(root, "Toon", index++, material =>
         {
-            material.AlbedoColor.Value = new colorHDR(0.92f, 0.74f, 0.62f, 1f);
+            material.BaseColor.Value = new colorHDR(0.92f, 0.74f, 0.62f, 1f);
             material.ShadowRamp.Target = toonRamp;
             material.ShadowTint.Value = new colorHDR(0.38f, 0.32f, 0.52f, 1f);
             material.ShadowBoundary.Value = 0.52f;
@@ -626,52 +626,52 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
             material.Smoothness.Value = 0.6f;
         });
 
-        CreateOrb<FresnelLerpMaterial>(root, "FresnelLerp", index++, material =>
+        CreateOrb<UnlitFresnelBlendMaterial>(root, "FresnelBlend", index++, material =>
         {
-            material.Lerp.Value = 0.5f;
-            material.NearColor0.Value = new colorHDR(0.9f, 0.15f, 0.35f, 1f);
-            material.FarColor0.Value = new colorHDR(0.05f, 0.02f, 0.10f, 1f);
-            material.Exponent0.Value = 2f;
-            material.NearColor1.Value = new colorHDR(0.15f, 0.85f, 0.95f, 1f);
-            material.FarColor1.Value = new colorHDR(0.02f, 0.10f, 0.20f, 1f);
-            material.Exponent1.Value = 5f;
+            material.Blend.Value = 0.5f;
+            material.FacingColorA.Value = new colorHDR(0.9f, 0.15f, 0.35f, 1f);
+            material.EdgeColorA.Value = new colorHDR(0.05f, 0.02f, 0.10f, 1f);
+            material.FresnelExponentA.Value = 2f;
+            material.FacingColorB.Value = new colorHDR(0.15f, 0.85f, 0.95f, 1f);
+            material.EdgeColorB.Value = new colorHDR(0.02f, 0.10f, 0.20f, 1f);
+            material.FresnelExponentB.Value = 5f;
         });
 
-        CreateOrb<MatcapMaterial>(root, "Matcap", index++, material =>
+        CreateOrb<UnlitMatcapMaterial>(root, "Matcap", index++, material =>
         {
-            material.Matcap.Target = matcapRamp;
-            material.TintColor.Value = new colorHDR(1f, 1f, 1f, 1f);
+            material.MatcapTexture.Target = matcapRamp;
+            material.BaseColor.Value = new colorHDR(1f, 1f, 1f, 1f);
         });
 
-        CreateOrb<OverlayFresnelMaterial>(root, "OverlayFresnel", index++, material =>
+        CreateOrb<UnlitFresnelOverlayMaterial>(root, "FresnelOverlay", index++, material =>
         {
-            material.Exponent.Value = 3f;
-            material.FrontNearColor.Value = new colorHDR(0f, 0f, 0f, 1f);
-            material.FrontFarColor.Value = new colorHDR(0.3f, 1.0f, 0.7f, 1f);
-            material.BehindNearColor.Value = new colorHDR(0f, 0f, 0f, 1f);
-            material.BehindFarColor.Value = new colorHDR(0.9f, 0.25f, 0.25f, 1f);
+            material.FresnelExponent.Value = 3f;
+            material.FacingColor.Value = new colorHDR(0f, 0f, 0f, 1f);
+            material.EdgeColor.Value = new colorHDR(0.3f, 1.0f, 0.7f, 1f);
+            material.HiddenFacingColor.Value = new colorHDR(0f, 0f, 0f, 1f);
+            material.HiddenEdgeColor.Value = new colorHDR(0.9f, 0.25f, 0.25f, 1f);
         });
 
-        CreateOrb<OverlayUnlitMaterial>(root, "OverlayUnlit", index++, material =>
+        CreateOrb<UnlitOverlayMaterial>(root, "UnlitOverlay", index++, material =>
         {
-            material.Texture.Target = checker;
-            material.FrontTintColor.Value = new colorHDR(0.35f, 0.75f, 1.0f, 1f);
-            material.BehindTintColor.Value = new colorHDR(0.9f, 0.35f, 0.15f, 0.6f);
+            material.BaseTexture.Target = checker;
+            material.BaseColor.Value = new colorHDR(0.35f, 0.75f, 1.0f, 1f);
+            material.HiddenColor.Value = new colorHDR(0.9f, 0.35f, 0.15f, 0.6f);
             material.UseVertexColor.Value = false;
         });
 
         // only a flat sheet shows a different back face
-        CreateQuadPreview<PBS_MetallicDualSided>(root, "PBS_MetallicDualSided", index++, new float2(0.44f, 0.44f), material =>
+        CreateQuadPreview<LitFrontBackMaterial>(root, "LitFrontBack", index++, new float2(0.44f, 0.44f), material =>
         {
-            material.FrontAlbedoColor.Value = new colorHDR(0.95f, 0.85f, 0.30f, 1f);
-            material.BackAlbedoColor.Value = new colorHDR(0.20f, 0.35f, 0.90f, 1f);
-            material.FrontEmissiveColor.Value = new colorHDR(0.15f, 0.12f, 0.02f, 1f);
+            material.FrontBaseColor.Value = new colorHDR(0.95f, 0.85f, 0.30f, 1f);
+            material.BackBaseColor.Value = new colorHDR(0.20f, 0.35f, 0.90f, 1f);
+            material.FrontGlowColor.Value = new colorHDR(0.15f, 0.12f, 0.02f, 1f);
             material.Smoothness.Value = 0.4f;
         });
 
-        CreateBoxPreview<PBS_Triplanar>(root, "PBS_Triplanar", index++, new float3(0.42f, 0.42f, 0.42f), material =>
+        CreateBoxPreview<LitTriplanarMaterial>(root, "LitTriplanar", index++, new float3(0.42f, 0.42f, 0.42f), material =>
         {
-            material.AlbedoTexture.Target = checker;
+            material.BaseTexture.Target = checker;
             material.Tiling.Value = new float3(3f, 3f, 3f);
             material.BlendSharpness.Value = 6f;
             material.WorldSpace.Value = true;
@@ -679,15 +679,15 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
             material.Smoothness.Value = 0.45f;
         });
 
-        CreateVertexColorPreview(root, "PBS_VertexColor", index++, useAlpha: false);
-        CreateVertexColorPreview(root, "PBS_VertexColorTransparent", index++, useAlpha: true);
+        CreateVertexColorPreview(root, "LitVertexColor", index++, useAlpha: false);
+        CreateVertexColorPreview(root, "LitVertexColorTransparent", index++, useAlpha: true);
 
         CreateWireframePreview(root, "Wireframe", index++, overDepth: false);
         CreateWireframePreview(root, "WireframeOverlay", index++, overDepth: true);
 
         CreateWorldTextPreview(root, "Text_Unlit", index++, font);
-        CreateCanvasTextPreview(root, "UI_Text", index++, font);
-        CreatePropertyBlockPreview(root, "MainTexturePropertyBlock", index++, checker);
+        CreateCanvasTextPreview(root, "UIText", index++, font);
+        CreatePropertyBlockPreview(root, "BaseTexturePropertyBlock", index++, checker);
 
         return first;
     }
@@ -707,7 +707,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         mesh.UVScale.Value = new float2(5f, 2.5f);
 
         var collider = slot.AttachComponent<SphereCollider>();
-        collider.CharacterCollider.Value = true;
+        collider.CharacterSolid.Value = true;
         collider.Radius.Value = mesh.Radius.Value;
         collider.Type.Value = ColliderType.Trigger;
 
@@ -743,7 +743,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         mesh.BoundsMargin.Value = 0.1f;
 
         var collider = slot.AttachComponent<BoxCollider>();
-        collider.CharacterCollider.Value = true;
+        collider.CharacterSolid.Value = true;
         collider.Size.Value = new float3(extent * 2f, height, extent * 2f);
         collider.Type.Value = ColliderType.Trigger;
 
@@ -775,7 +775,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         mesh.UVScale.Value = new float3(2f, 2f, 2f);
 
         var collider = slot.AttachComponent<BoxCollider>();
-        collider.CharacterCollider.Value = true;
+        collider.CharacterSolid.Value = true;
         collider.Size.Value = size;
         collider.Type.Value = ColliderType.Trigger;
 
@@ -800,10 +800,10 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 
         var mesh = slot.AttachComponent<QuadMesh>();
         mesh.Size.Value = size;
-        mesh.DualSided.Value = false;
+        mesh.DoubleSided.Value = false;
 
         var collider = slot.AttachComponent<BoxCollider>();
-        collider.CharacterCollider.Value = true;
+        collider.CharacterSolid.Value = true;
         collider.Size.Value = new float3(size.x, size.y, 0.02f);
         collider.Type.Value = ColliderType.Trigger;
 
@@ -827,21 +827,21 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 
         var mesh = slot.AttachComponent<QuadMesh>();
         mesh.Size.Value = new float2(0.44f, 0.44f);
-        mesh.DualSided.Value = true;
-        mesh.UseVertexColors.Value = true;
+        mesh.DoubleSided.Value = true;
+        mesh.UseCornerColors.Value = true;
         float alpha = useAlpha ? 0.15f : 1f;
-        mesh.UpperLeftColor.Value = new color(0.95f, 0.25f, 0.35f, 1f);
-        mesh.UpperRightColor.Value = new color(0.25f, 0.85f, 0.45f, alpha);
-        mesh.LowerLeftColor.Value = new color(0.30f, 0.45f, 0.95f, alpha);
-        mesh.LowerRightColor.Value = new color(0.95f, 0.90f, 0.30f, 1f);
+        mesh.TopLeftColor.Value = new color(0.95f, 0.25f, 0.35f, 1f);
+        mesh.TopRightColor.Value = new color(0.25f, 0.85f, 0.45f, alpha);
+        mesh.BottomLeftColor.Value = new color(0.30f, 0.45f, 0.95f, alpha);
+        mesh.BottomRightColor.Value = new color(0.95f, 0.90f, 0.30f, 1f);
 
         var collider = slot.AttachComponent<BoxCollider>();
-        collider.CharacterCollider.Value = true;
+        collider.CharacterSolid.Value = true;
         collider.Size.Value = new float3(0.44f, 0.44f, 0.02f);
         collider.Type.Value = ColliderType.Trigger;
 
-        var material = slot.AttachComponent<PBS_VertexColor>();
-        material.AlbedoColor.Value = colorHDR.White;
+        var material = slot.AttachComponent<LitVertexColorMaterial>();
+        material.BaseColor.Value = colorHDR.White;
         material.Metallic.Value = 0f;
         material.Smoothness.Value = 0.3f;
         material.UseVertexAlpha.Value = useAlpha;
@@ -867,15 +867,15 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         mesh.WireframeBarycentrics.Value = true;
 
         var collider = slot.AttachComponent<SphereCollider>();
-        collider.CharacterCollider.Value = true;
+        collider.CharacterSolid.Value = true;
         collider.Radius.Value = 0.18f;
         collider.Type.Value = ColliderType.Trigger;
 
-        var material = slot.AttachComponent<WireframeMaterial>();
-        material.LineColor.Value = overDepth
+        var material = slot.AttachComponent<UnlitWireframeMaterial>();
+        material.WireColor.Value = overDepth
             ? new colorHDR(1.0f, 0.55f, 0.15f, 1f)
             : new colorHDR(0.35f, 1.0f, 0.85f, 1f);
-        material.LineWidth.Value = 1.6f;
+        material.PixelWidth.Value = 1.6f;
         material.UseVertexBarycentric.Value = true;
         material.FillColor.Value = new colorHDR(0.03f, 0.04f, 0.06f, 0.65f);
         material.DrawOverDepth.Value = overDepth;
@@ -924,7 +924,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var labelSlot = slot.AddSlot("Label");
         FillRect(labelSlot.AttachComponent<RectTransform>());
         var label = labelSlot.AttachComponent<Helio.UI.Text>();
-        label.Content.Value = "UI_Text";
+        label.Content.Value = "UIText";
         label.Size.Value = 34f;
         label.Color.Value = new color(0.85f, 0.95f, 1f, 1f);
         label.Font.Target = font;
@@ -948,22 +948,22 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         mesh.UVScale.Value = new float2(3f, 1.5f);
 
         var collider = slot.AttachComponent<SphereCollider>();
-        collider.CharacterCollider.Value = true;
+        collider.CharacterSolid.Value = true;
         collider.Radius.Value = mesh.Radius.Value;
         collider.Type.Value = ColliderType.Trigger;
 
-        var material = slot.AttachComponent<PBS_Metallic>();
-        material.AlbedoColor.Value = new colorHDR(0.75f, 0.78f, 0.85f, 1f);
+        var material = slot.AttachComponent<LitMaterial>();
+        material.BaseColor.Value = new colorHDR(0.75f, 0.78f, 0.85f, 1f);
         material.Metallic.Value = 0.2f;
         material.Smoothness.Value = 0.55f;
 
-        var block = slot.AttachComponent<MainTexturePropertyBlock>();
-        block.Texture.Target = checker;
+        var block = slot.AttachComponent<BaseTexturePropertyBlock>();
+        block.BaseTexture.Target = checker;
 
         var renderer = slot.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = mesh;
         renderer.Material.Target = material;
-        renderer.MaterialPropertyBlocks.Add().Target = block;
+        renderer.SurfaceOverrides.Add().Target = block;
         renderer.ShadowCastMode.Value = ShadowCastMode.On;
     }
 
@@ -1058,8 +1058,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var mesh = cube.AttachComponent<BoxMesh>();
         mesh.Size.Value = float3.One * 0.35f;
 
-        var material = cube.AttachComponent<PBS_Metallic>();
-        material.AlbedoColor.Value = tint;
+        var material = cube.AttachComponent<LitMaterial>();
+        material.BaseColor.Value = tint;
         material.Metallic.Value = 0.1f;
         material.Smoothness.Value = 0.5f;
 
@@ -1068,7 +1068,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         renderer.Material.Target = material;
 
         var collider = cube.AttachComponent<BoxCollider>();
-        collider.CharacterCollider.Value = true;
+        collider.CharacterSolid.Value = true;
         collider.Size.Value = mesh.Size.Value;
 
         var body = cube.AttachComponent<RigidBody>();
@@ -1088,8 +1088,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         jellyMesh.Radius.Value = 0.4f;
         jellyMesh.Segments.Value = 18;
 
-        var jellyMat = jelly.AttachComponent<PBS_Metallic>();
-        jellyMat.AlbedoColor.Value = new colorHDR(0.45f, 0.9f, 0.6f, 1f);
+        var jellyMat = jelly.AttachComponent<LitMaterial>();
+        jellyMat.BaseColor.Value = new colorHDR(0.45f, 0.9f, 0.6f, 1f);
         jellyMat.Metallic.Value = 0f;
         jellyMat.Smoothness.Value = 0.55f;
 
@@ -1114,13 +1114,13 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         table.LocalPosition.Value = localOrigin + new float3(0f, 0.35f, 0f);
         var tableMesh = table.AttachComponent<BoxMesh>();
         tableMesh.Size.Value = new float3(0.7f, 0.7f, 0.7f);
-        var tableMat = table.AttachComponent<PBS_Metallic>();
-        tableMat.AlbedoColor.Value = new colorHDR(0.5f, 0.5f, 0.55f, 1f);
+        var tableMat = table.AttachComponent<LitMaterial>();
+        tableMat.BaseColor.Value = new colorHDR(0.5f, 0.5f, 0.55f, 1f);
         var tableRenderer = table.AttachComponent<MeshRenderer>();
         tableRenderer.Mesh.Target = tableMesh;
         tableRenderer.Material.Target = tableMat;
         var tableCollider = table.AttachComponent<BoxCollider>();
-        tableCollider.CharacterCollider.Value = true;
+        tableCollider.CharacterSolid.Value = true;
         tableCollider.Type.Value = ColliderType.Static;
         tableCollider.Size.Value = tableMesh.Size.Value;
         // cloth finds this BoxCollider through CollideWithWorld's resting-contact resolve, no per-object soft
@@ -1136,8 +1136,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         clothMesh.SegmentsX.Value = 20;
         clothMesh.SegmentsY.Value = 20;
 
-        var clothMat = cloth.AttachComponent<PBS_Metallic>();
-        clothMat.AlbedoColor.Value = new colorHDR(0.9f, 0.35f, 0.55f, 1f);
+        var clothMat = cloth.AttachComponent<LitMaterial>();
+        clothMat.BaseColor.Value = new colorHDR(0.9f, 0.35f, 0.55f, 1f);
         clothMat.Metallic.Value = 0f;
         clothMat.Smoothness.Value = 0.4f;
         clothMat.Culling.Value = Culling.None;
@@ -1169,8 +1169,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         railMesh.Height.Value = 2.6f;
         railMesh.Segments.Value = 12;
         rail.LocalRotation.Value = floatQ.AxisAngleRad(float3.Forward, MathF.PI * 0.5f);
-        var railMat = rail.AttachComponent<PBS_Metallic>();
-        railMat.AlbedoColor.Value = new colorHDR(0.42f, 0.34f, 0.24f, 1f);
+        var railMat = rail.AttachComponent<LitMaterial>();
+        railMat.BaseColor.Value = new colorHDR(0.42f, 0.34f, 0.24f, 1f);
         railMat.Metallic.Value = 0.6f;
         railMat.Smoothness.Value = 0.5f;
         var railRenderer = rail.AttachComponent<MeshRenderer>();
@@ -1194,8 +1194,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         mesh.SegmentsX.Value = 14;
         mesh.SegmentsY.Value = 22;
 
-        var material = panel.AttachComponent<PBS_Metallic>();
-        material.AlbedoColor.Value = tint;
+        var material = panel.AttachComponent<LitMaterial>();
+        material.BaseColor.Value = tint;
         material.Metallic.Value = 0f;
         material.Smoothness.Value = 0.25f;
         material.Culling.Value = Culling.None;
@@ -1234,8 +1234,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         poleMesh.Radius.Value = 0.035f;
         poleMesh.Height.Value = 2.6f;
         poleMesh.Segments.Value = 12;
-        var poleMat = pole.AttachComponent<PBS_Metallic>();
-        poleMat.AlbedoColor.Value = new colorHDR(0.3f, 0.32f, 0.36f, 1f);
+        var poleMat = pole.AttachComponent<LitMaterial>();
+        poleMat.BaseColor.Value = new colorHDR(0.3f, 0.32f, 0.36f, 1f);
         poleMat.Metallic.Value = 0.7f;
         poleMat.Smoothness.Value = 0.55f;
         var poleRenderer = pole.AttachComponent<MeshRenderer>();
@@ -1261,8 +1261,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         mesh.SegmentsX.Value = 10;
         mesh.SegmentsY.Value = 20;
 
-        var material = banner.AttachComponent<PBS_Metallic>();
-        material.AlbedoColor.Value = new colorHDR(0.25f, 0.45f, 0.85f, 1f);
+        var material = banner.AttachComponent<LitMaterial>();
+        material.BaseColor.Value = new colorHDR(0.25f, 0.45f, 0.85f, 1f);
         material.Metallic.Value = 0f;
         material.Smoothness.Value = 0.3f;
         material.Culling.Value = Culling.None;
@@ -1297,8 +1297,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
             new float2(7f, 4.6f), new colorHDR(0.16f, 0.22f, 0.26f, 1f));
         Sign(root, "Rendering\nprobe, sky, LOD, particles", new float3(0f, 2.7f, 0f), 0.24f);
 
-        var shared = root.AttachComponent<PBS_Metallic>();
-        shared.AlbedoColor.Value = new colorHDR(0.72f, 0.74f, 0.80f, 1f);
+        var shared = root.AttachComponent<LitMaterial>();
+        shared.BaseColor.Value = new colorHDR(0.72f, 0.74f, 0.80f, 1f);
         shared.Metallic.Value = 0.35f;
         shared.Smoothness.Value = 0.6f;
 
@@ -1369,7 +1369,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         Sign(root, "Fountain (ParticleSystem)", new float3(2.2f, 2.0f, 0f), 0.09f);
     }
 
-    private static Slot CreateLodLevel(Slot parent, string name, int subdivisions, PBS_Metallic material)
+    private static Slot CreateLodLevel(Slot parent, string name, int subdivisions, LitMaterial material)
     {
         var slot = parent.AddSlot(name);
         var mesh = slot.AttachComponent<IcoSphereMesh>();
@@ -1441,8 +1441,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
             new float2(9.6f, 6.8f), new colorHDR(0.26f, 0.22f, 0.16f, 1f));
         Sign(root, "Meshes\nevery generator we ship", new float3(0f, 2.6f, 1.7f), 0.24f);
 
-        var shared = root.AttachComponent<PBS_Metallic>();
-        shared.AlbedoColor.Value = new colorHDR(0.80f, 0.62f, 0.35f, 1f);
+        var shared = root.AttachComponent<LitMaterial>();
+        shared.BaseColor.Value = new colorHDR(0.80f, 0.62f, 0.35f, 1f);
         shared.Metallic.Value = 0.55f;
         shared.Smoothness.Value = 0.7f;
         shared.Culling.Value = Culling.None;
@@ -1495,10 +1495,10 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         beam.Sides.Value = 12;
         beam.Segments.Value = 24;
         beam.StartPoint.Value = new float3(-0.22f, -0.2f, 0f);
-        beam.DirectTargetPoint.Value = new float3(0.22f, 0.2f, 0f);
-        beam.ActualTargetPoint.Value = new float3(0.22f, 0.2f, 0f);
-        beam.StartPointColor.Value = new color(0.2f, 0.9f, 1f, 1f);
-        beam.EndPointColor.Value = new color(1f, 0.4f, 0.7f, 1f);
+        beam.AimPoint.Value = new float3(0.22f, 0.2f, 0f);
+        beam.EndPoint.Value = new float3(0.22f, 0.2f, 0f);
+        beam.StartColor.Value = new color(0.2f, 0.9f, 1f, 1f);
+        beam.EndColor.Value = new color(1f, 0.4f, 0.7f, 1f);
         beam.Capped.Value = true;
         BindMesh(beam, shared);
 
@@ -1512,10 +1512,10 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var segment = NewMeshStand(root, "Segment", index++).AttachComponent<SegmentMesh>();
         segment.Radius.Value = 0.045f;
         segment.Sides.Value = 12;
-        segment.PointA.Value = new float3(-0.2f, -0.2f, 0f);
-        segment.PointB.Value = new float3(0.2f, 0.2f, 0f);
-        segment.PointAColor.Value = new color(1f, 0.85f, 0.3f, 1f);
-        segment.PointBColor.Value = new color(0.3f, 0.6f, 1f, 1f);
+        segment.From.Value = new float3(-0.2f, -0.2f, 0f);
+        segment.To.Value = new float3(0.2f, 0.2f, 0f);
+        segment.FromColor.Value = new color(1f, 0.85f, 0.3f, 1f);
+        segment.ToColor.Value = new color(0.3f, 0.6f, 1f, 1f);
         BindMesh(segment, shared);
 
         var stripe = NewMeshStand(root, "Stripe", index++).AttachComponent<StripeMesh>();
@@ -1523,7 +1523,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         stripe.Length.Value = 0.44f;
         stripe.RoundedEnds.Value = true;
         stripe.CapSegments.Value = 10;
-        stripe.DualSided.Value = true;
+        stripe.DoubleSided.Value = true;
         BindMesh(stripe, shared);
 
         var arrow = NewMeshStand(root, "Arrow", index++).AttachComponent<ArrowMesh>();
@@ -1548,8 +1548,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         BindMesh(capsule, shared);
 
         var cone = NewMeshStand(root, "Cone", index++).AttachComponent<ConeMesh>();
-        cone.RadiusBase.Value = 0.17f;
-        cone.RadiusTop.Value = 0.0f;
+        cone.BottomRadius.Value = 0.17f;
+        cone.TopRadius.Value = 0.0f;
         cone.Height.Value = 0.36f;
         cone.Segments.Value = 26;
         BindMesh(cone, shared);
@@ -1569,7 +1569,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 
         var quad = NewMeshStand(root, "Quad", index++).AttachComponent<QuadMesh>();
         quad.Size.Value = new float2(0.38f, 0.38f);
-        quad.DualSided.Value = true;
+        quad.DoubleSided.Value = true;
         BindMesh(quad, shared);
 
         var hull = NewMeshStand(root, "ConvexHull", index++).AttachComponent<ConvexHullMesh>();
@@ -1584,7 +1584,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         BindMesh(ramp, shared);
 
         var frame = NewMeshStand(root, "Frame", index++).AttachComponent<FrameMesh>();
-        frame.ContentSize.Value = new float2(0.3f, 0.3f);
+        frame.OpeningSize.Value = new float2(0.3f, 0.3f);
         frame.Thickness.Value = 0.05f;
         BindMesh(frame, shared);
 
@@ -1594,30 +1594,30 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         triangle.Vertex2.Position.Value = new float3(0.2f, -0.2f, 0f);
         BindMesh(triangle, shared);
 
-        var slotSegmentStand = NewMeshStand(root, "SlotSegment", index++);
-        var endA = slotSegmentStand.AddSlot("A");
-        var endB = slotSegmentStand.AddSlot("B");
+        var slotLinkStand = NewMeshStand(root, "SlotLink", index++);
+        var endA = slotLinkStand.AddSlot("A");
+        var endB = slotLinkStand.AddSlot("B");
         endA.LocalPosition.Value = new float3(-0.2f, -0.2f, 0f);
         endB.LocalPosition.Value = new float3(0.2f, 0.2f, 0f);
-        var slotSegment = slotSegmentStand.AttachComponent<SlotSegmentMesh>();
-        slotSegment.Radius.Value = 0.03f;
-        slotSegment.PointA.Target = endA;
-        slotSegment.PointB.Target = endB;
-        BindMesh(slotSegment, shared);
+        var slotLink = slotLinkStand.AttachComponent<SlotLinkMesh>();
+        slotLink.Radius.Value = 0.03f;
+        slotLink.From.Target = endA;
+        slotLink.To.Target = endB;
+        BindMesh(slotLink, shared);
 
         var hollow = NewMeshStand(root, "HollowCone", index++).AttachComponent<HollowConeMesh>();
         hollow.Height.Value = 0.36f;
-        hollow.OuterRadiusBase.Value = 0.17f;
-        hollow.InnerRadiusBase.Value = 0.12f;
-        hollow.OuterRadiusTop.Value = 0.09f;
-        hollow.InnerRadiusTop.Value = 0.05f;
+        hollow.OuterBottomRadius.Value = 0.17f;
+        hollow.InnerBottomRadius.Value = 0.12f;
+        hollow.OuterTopRadius.Value = 0.09f;
+        hollow.InnerTopRadius.Value = 0.05f;
         hollow.Segments.Value = 24;
         BindMesh(hollow, shared);
 
-        var tubeBox = NewMeshStand(root, "TubeBox", index++).AttachComponent<TubeBoxMesh>();
-        tubeBox.Size.Value = new float3(0.34f, 0.34f, 0.34f);
-        tubeBox.TubeRadius.Value = 0.012f;
-        BindMesh(tubeBox, shared);
+        var boxEdges = NewMeshStand(root, "BoxEdges", index++).AttachComponent<BoxEdgesMesh>();
+        boxEdges.Size.Value = new float3(0.34f, 0.34f, 0.34f);
+        boxEdges.EdgeRadius.Value = 0.012f;
+        BindMesh(boxEdges, shared);
 
         CreateHullProp(root, index);
     }
@@ -1671,8 +1671,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         AddHullPoints(mesh.Points);
         mesh.FlatShading.Value = true;
 
-        var material = slot.AttachComponent<PBS_Metallic>();
-        material.AlbedoColor.Value = new colorHDR(0.35f, 0.85f, 0.95f, 1f);
+        var material = slot.AttachComponent<LitMaterial>();
+        material.BaseColor.Value = new colorHDR(0.35f, 0.85f, 0.95f, 1f);
         material.Metallic.Value = 0.2f;
         material.Smoothness.Value = 0.55f;
 
@@ -1681,7 +1681,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         renderer.Material.Target = material;
 
         var collider = slot.AttachComponent<ConvexHullCollider>();
-        collider.CharacterCollider.Value = true;
+        collider.CharacterSolid.Value = true;
         AddHullPoints(collider.Points);
         collider.Type.Value = ColliderType.Trigger;
 
@@ -1713,9 +1713,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var toolSlot = parent.AddSlot("Dev Tool");
         toolSlot.LocalPosition.Value = localPosition + new float3(0f, 1.05f, 0f);
 
-        // DevToolItem builds its own cone visual, don't add another
+        // DevToolItem builds its own cone visual, don't add another. the box is for grabbing, people walk through it
         var collider = toolSlot.AttachComponent<BoxCollider>();
-        collider.CharacterCollider.Value = true;
         collider.Size.Value = new float3(0.12f, 0.26f, 0.12f);
 
         toolSlot.AttachComponent<Grabbable>();
@@ -1741,15 +1740,15 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         shelf.LocalPosition.Value = new float3(0f, shelfHeight, 0f);
         var shelfMesh = shelf.AttachComponent<BoxMesh>();
         shelfMesh.Size.Value = new float3(0.4f, 0.07f, length);
-        var shelfMat = shelf.AttachComponent<PBS_Metallic>();
-        shelfMat.AlbedoColor.Value = new colorHDR(0.14f, 0.16f, 0.19f, 1f);
+        var shelfMat = shelf.AttachComponent<LitMaterial>();
+        shelfMat.BaseColor.Value = new colorHDR(0.14f, 0.16f, 0.19f, 1f);
         shelfMat.Metallic.Value = 0.3f;
         shelfMat.Smoothness.Value = 0.35f;
         var shelfRenderer = shelf.AttachComponent<MeshRenderer>();
         shelfRenderer.Mesh.Target = shelfMesh;
         shelfRenderer.Material.Target = shelfMat;
         var shelfCollider = shelf.AttachComponent<BoxCollider>();
-        shelfCollider.CharacterCollider.Value = true;
+        shelfCollider.CharacterSolid.Value = true;
         shelfCollider.Type.Value = ColliderType.Static;
         shelfCollider.Size.Value = shelfMesh.Size.Value;
 
@@ -1757,19 +1756,19 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         Post(bench, new float2(0f, length * 0.5f - 0.2f), shelfHeight - 0.035f, 0.05f);
 
         float z = -length * 0.5f + spacing * 0.5f;
-        RackTool<ShapeTool>(bench, "Shape Tool", "Shape (ShapeTool)\nplaces a primitive on the surface", new float3(0f, shelfHeight + 0.16f, z));
+        RackTool<ShapeTool>(bench, "Shape Maker", "Shape (ShapeTool)\nplaces a primitive on the surface", new float3(0f, shelfHeight + 0.16f, z));
         z += spacing;
-        RackTool<LightTool>(bench, "Light Tool", "Light (LightTool)\nhold after the click to size it", new float3(0f, shelfHeight + 0.16f, z));
+        RackTool<LightTool>(bench, "Light Placer", "Light (LightTool)\nhold after the click to size it", new float3(0f, shelfHeight + 0.16f, z));
         z += spacing;
-        RackTool<MaterialTool>(bench, "Material Tool", "Material (MaterialTool)\nsecondary loads a material, primary paints", new float3(0f, shelfHeight + 0.16f, z));
+        RackTool<MaterialTool>(bench, "Material Brush", "Material (MaterialTool)\nsecondary loads a material, primary paints", new float3(0f, shelfHeight + 0.16f, z));
         z += spacing;
-        RackTool<GlueTool>(bench, "Glue Tool", "Glue (GlueTool)\nclick A, then click B", new float3(0f, shelfHeight + 0.16f, z));
+        RackTool<GlueTool>(bench, "Glue Gun", "Glue (GlueTool)\nclick A, then click B", new float3(0f, shelfHeight + 0.16f, z));
         z += spacing;
         RackTool<MeshColliderTool>(bench, "Mesh Collider Tool", "Mesh Collider (MeshColliderTool)\nprimary adds to the piece, secondary removes", new float3(0f, shelfHeight + 0.16f, z));
         z += spacing;
         RackTool<DuplicatorTool>(bench, "Duplicator", "Duplicator (DuplicatorTool)\ncopies what you point at", new float3(0f, shelfHeight + 0.16f, z));
         z += spacing;
-        RackTool<MeterTool>(bench, "Meter Tool", "Meter (MeterTool)\ntwo clicks, one distance", new float3(0f, shelfHeight + 0.16f, z));
+        RackTool<MeterTool>(bench, "Tape Measure", "Meter (MeterTool)\ntwo clicks, one distance", new float3(0f, shelfHeight + 0.16f, z));
         z += spacing;
         RackTool<BrushTool>(bench, "Brush", "Brush (BrushTool)\nhold and draw; the ring picks the tip", new float3(0f, shelfHeight + 0.16f, z));
     }
@@ -1782,7 +1781,6 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         slot.LocalPosition.Value = localPosition;
 
         var collider = slot.AttachComponent<BoxCollider>();
-        collider.CharacterCollider.Value = true;
         collider.Size.Value = new float3(0.1f, 0.12f, 0.1f);
 
         slot.AttachComponent<T>();
@@ -1803,15 +1801,15 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         pedestalMesh.Radius.Value = 0.22f;
         pedestalMesh.Height.Value = 0.9f;
         pedestalMesh.Segments.Value = 24;
-        var pedestalMat = pedestal.AttachComponent<PBS_Metallic>();
-        pedestalMat.AlbedoColor.Value = new colorHDR(0.30f, 0.32f, 0.38f, 1f);
+        var pedestalMat = pedestal.AttachComponent<LitMaterial>();
+        pedestalMat.BaseColor.Value = new colorHDR(0.30f, 0.32f, 0.38f, 1f);
         pedestalMat.Metallic.Value = 0.4f;
         pedestalMat.Smoothness.Value = 0.4f;
         var pedestalRenderer = pedestal.AttachComponent<MeshRenderer>();
         pedestalRenderer.Mesh.Target = pedestalMesh;
         pedestalRenderer.Material.Target = pedestalMat;
         var pedestalCollider = pedestal.AttachComponent<CylinderCollider>();
-        pedestalCollider.CharacterCollider.Value = true;
+        pedestalCollider.CharacterSolid.Value = true;
         pedestalCollider.Type.Value = ColliderType.Static;
         pedestalCollider.Radius.Value = 0.22f;
         pedestalCollider.Height.Value = 0.9f;
@@ -1842,8 +1840,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 
         var mesh = cube.AttachComponent<BoxMesh>();
         mesh.Size.Value = float3.One * 0.22f;
-        var material = cube.AttachComponent<PBS_Metallic>();
-        material.AlbedoColor.Value = tint;
+        var material = cube.AttachComponent<LitMaterial>();
+        material.BaseColor.Value = tint;
         material.Metallic.Value = 0.1f;
         material.Smoothness.Value = 0.5f;
         var renderer = cube.AttachComponent<MeshRenderer>();
@@ -1851,7 +1849,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         renderer.Material.Target = material;
 
         var collider = cube.AttachComponent<BoxCollider>();
-        collider.CharacterCollider.Value = true;
+        collider.CharacterSolid.Value = true;
         collider.Size.Value = mesh.Size.Value;
         collider.Type.Value = ColliderType.Trigger;
 
@@ -1897,15 +1895,15 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         panel.LocalPosition.Value = new float3(0f, 1.1f, 0f);
         var panelMesh = panel.AttachComponent<BoxMesh>();
         panelMesh.Size.Value = new float3(1.5f, 0.7f, 0.08f);
-        var panelMat = panel.AttachComponent<PBS_Metallic>();
-        panelMat.AlbedoColor.Value = new colorHDR(0.10f, 0.11f, 0.14f, 1f);
+        var panelMat = panel.AttachComponent<LitMaterial>();
+        panelMat.BaseColor.Value = new colorHDR(0.10f, 0.11f, 0.14f, 1f);
         panelMat.Metallic.Value = 0.2f;
         panelMat.Smoothness.Value = 0.35f;
         var panelRenderer = panel.AttachComponent<MeshRenderer>();
         panelRenderer.Mesh.Target = panelMesh;
         panelRenderer.Material.Target = panelMat;
         var panelCollider = panel.AttachComponent<BoxCollider>();
-        panelCollider.CharacterCollider.Value = true;
+        panelCollider.CharacterSolid.Value = true;
         panelCollider.Type.Value = ColliderType.Static;
         panelCollider.Size.Value = panelMesh.Size.Value;
 
@@ -1925,9 +1923,9 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         bulbMesh.Radius.Value = 0.09f;
         bulbMesh.Segments.Value = 20;
         bulbMesh.Rings.Value = 12;
-        var bulbMat = bulbSlot.AttachComponent<PBS_Metallic>();
-        bulbMat.AlbedoColor.Value = new colorHDR(0.05f, 0.05f, 0.06f, 1f);
-        bulbMat.EmissiveColor.Value = new colorHDR(0.90f, 0.90f, 1.00f, 1f);
+        var bulbMat = bulbSlot.AttachComponent<LitMaterial>();
+        bulbMat.BaseColor.Value = new colorHDR(0.05f, 0.05f, 0.06f, 1f);
+        bulbMat.GlowColor.Value = new colorHDR(0.90f, 0.90f, 1.00f, 1f);
         var bulbRenderer = bulbSlot.AttachComponent<MeshRenderer>();
         bulbRenderer.Mesh.Target = bulbMesh;
         bulbRenderer.Material.Target = bulbMat;
@@ -1937,7 +1935,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var plungerSlot = panel.AddSlot("Plunger Button");
         plungerSlot.LocalPosition.Value = new float3(-0.5f, 0.14f, -0.05f);
         var plungerCollider = plungerSlot.AttachComponent<BoxCollider>();
-        plungerCollider.CharacterCollider.Value = true;
+        plungerCollider.CharacterSolid.Value = true;
         plungerCollider.Size.Value = new float3(0.2f, 0.2f, 0.1f);
         plungerCollider.Type.Value = ColliderType.Trigger;
         var cap = plungerSlot.AddSlot("Plunger");
@@ -1945,8 +1943,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         capMesh.Radius.Value = 0.08f;
         capMesh.Height.Value = 0.06f;
         capMesh.Segments.Value = 20;
-        var capMat = cap.AttachComponent<PBS_Metallic>();
-        capMat.AlbedoColor.Value = new colorHDR(0.85f, 0.25f, 0.30f, 1f);
+        var capMat = cap.AttachComponent<LitMaterial>();
+        capMat.BaseColor.Value = new colorHDR(0.85f, 0.25f, 0.30f, 1f);
         var capRenderer = cap.AttachComponent<MeshRenderer>();
         capRenderer.Mesh.Target = capMesh;
         capRenderer.Material.Target = capMat;
@@ -1960,8 +1958,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         readout.LocalPosition.Value = new float3(-0.5f, 1.65f, 0f);
         var readoutMesh = readout.AttachComponent<BoxMesh>();
         readoutMesh.Size.Value = new float3(0.22f, 0.22f, 0.22f);
-        var readoutMat = readout.AttachComponent<PBS_Metallic>();
-        readoutMat.AlbedoColor.Value = new colorHDR(0.2f, 0.2f, 0.2f, 1f);
+        var readoutMat = readout.AttachComponent<LitMaterial>();
+        readoutMat.BaseColor.Value = new colorHDR(0.2f, 0.2f, 0.2f, 1f);
         readoutMat.Metallic.Value = 0.1f;
         readoutMat.Smoothness.Value = 0.6f;
         var readoutRenderer = readout.AttachComponent<MeshRenderer>();
@@ -1973,7 +1971,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         gradient.AddStop(0f, new colorHDR(0.08f, 0.10f, 0.30f, 1f));
         gradient.AddStop(0.5f, new colorHDR(0.95f, 0.75f, 0.15f, 1f));
         gradient.AddStop(1f, new colorHDR(1.00f, 0.20f, 0.25f, 1f));
-        gradient.Target.DriveTarget(readoutMat.AlbedoColor);
+        gradient.Target.DriveTarget(readoutMat.BaseColor);
 
         var depthMap = readout.AttachComponent<RangeMap1D>();
         depthMap.Source.Target = plunger.CurrentDepth;
@@ -1988,7 +1986,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         // the responder claims that delegate itself on the authority, nothing here wires a handler
         var plungerColor = plungerSlot.AttachComponent<TouchCycleValue<colorHDR>>();
         plungerColor.Response.Value = TouchResponse.Pressed;
-        plungerColor.TargetValue.Target = bulbMat.EmissiveColor;
+        plungerColor.TargetValue.Target = bulbMat.GlowColor;
         plungerColor.Values.Add(new colorHDR(0.90f, 0.90f, 1.00f, 1f));
         plungerColor.Values.Add(new colorHDR(1.00f, 0.45f, 0.25f, 1f));
         plungerColor.Values.Add(new colorHDR(0.30f, 1.00f, 0.55f, 1f));
@@ -1999,13 +1997,13 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         switchSlot.LocalPosition.Value = new float3(-0.17f, 0.14f, -0.06f);
         var switchMesh = switchSlot.AttachComponent<BoxMesh>();
         switchMesh.Size.Value = new float3(0.18f, 0.18f, 0.05f);
-        var switchMat = switchSlot.AttachComponent<PBS_Metallic>();
-        switchMat.AlbedoColor.Value = new colorHDR(0.25f, 0.55f, 0.85f, 1f);
+        var switchMat = switchSlot.AttachComponent<LitMaterial>();
+        switchMat.BaseColor.Value = new colorHDR(0.25f, 0.55f, 0.85f, 1f);
         var switchRenderer = switchSlot.AttachComponent<MeshRenderer>();
         switchRenderer.Mesh.Target = switchMesh;
         switchRenderer.Material.Target = switchMat;
         var switchCollider = switchSlot.AttachComponent<BoxCollider>();
-        switchCollider.CharacterCollider.Value = true;
+        switchCollider.CharacterSolid.Value = true;
         switchCollider.Size.Value = switchMesh.Size.Value;
         switchCollider.Type.Value = ColliderType.Trigger;
         var touchSwitch = switchSlot.AttachComponent<TouchSwitch>();
@@ -2028,13 +2026,13 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         flipSlot.LocalPosition.Value = new float3(0.17f, 0.14f, -0.06f);
         var flipMesh = flipSlot.AttachComponent<BoxMesh>();
         flipMesh.Size.Value = new float3(0.18f, 0.18f, 0.05f);
-        var flipMat = flipSlot.AttachComponent<PBS_Metallic>();
-        flipMat.AlbedoColor.Value = new colorHDR(0.85f, 0.55f, 0.20f, 1f);
+        var flipMat = flipSlot.AttachComponent<LitMaterial>();
+        flipMat.BaseColor.Value = new colorHDR(0.85f, 0.55f, 0.20f, 1f);
         var flipRenderer = flipSlot.AttachComponent<MeshRenderer>();
         flipRenderer.Mesh.Target = flipMesh;
         flipRenderer.Material.Target = flipMat;
         var flipCollider = flipSlot.AttachComponent<BoxCollider>();
-        flipCollider.CharacterCollider.Value = true;
+        flipCollider.CharacterSolid.Value = true;
         flipCollider.Size.Value = flipMesh.Size.Value;
         flipCollider.Type.Value = ColliderType.Trigger;
         var flip = flipSlot.AttachComponent<TouchFlip>();
@@ -2063,13 +2061,13 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         padSlot.LocalPosition.Value = new float3(0.52f, 0.14f, -0.05f);
         var padMesh = padSlot.AttachComponent<BoxMesh>();
         padMesh.Size.Value = new float3(0.32f, 0.24f, 0.04f);
-        var padMat = padSlot.AttachComponent<PBS_Metallic>();
-        padMat.AlbedoColor.Value = new colorHDR(0.55f, 0.30f, 0.85f, 1f);
+        var padMat = padSlot.AttachComponent<LitMaterial>();
+        padMat.BaseColor.Value = new colorHDR(0.55f, 0.30f, 0.85f, 1f);
         var padRenderer = padSlot.AttachComponent<MeshRenderer>();
         padRenderer.Mesh.Target = padMesh;
         padRenderer.Material.Target = padMat;
         var padCollider = padSlot.AttachComponent<BoxCollider>();
-        padCollider.CharacterCollider.Value = true;
+        padCollider.CharacterSolid.Value = true;
         padCollider.Size.Value = padMesh.Size.Value;
         padCollider.Type.Value = ColliderType.Trigger;
         var pad = padSlot.AttachComponent<TouchPad>();
@@ -2078,8 +2076,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         padCube.LocalPosition.Value = new float3(0.52f, 1.65f, 0f);
         var padCubeMesh = padCube.AttachComponent<BoxMesh>();
         padCubeMesh.Size.Value = new float3(0.2f, 0.2f, 0.2f);
-        var padCubeMat = padCube.AttachComponent<PBS_Metallic>();
-        padCubeMat.AlbedoColor.Value = new colorHDR(0.60f, 0.35f, 0.90f, 1f);
+        var padCubeMat = padCube.AttachComponent<LitMaterial>();
+        padCubeMat.BaseColor.Value = new colorHDR(0.60f, 0.35f, 0.90f, 1f);
         var padCubeRenderer = padCube.AttachComponent<MeshRenderer>();
         padCubeRenderer.Mesh.Target = padCubeMesh;
         padCubeRenderer.Material.Target = padCubeMat;
@@ -2117,13 +2115,13 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         template.ActiveSelf.Value = false;
         var templateMesh = template.AttachComponent<BoxMesh>();
         templateMesh.Size.Value = float3.One * 0.18f;
-        var templateMat = template.AttachComponent<PBS_Metallic>();
-        templateMat.AlbedoColor.Value = new colorHDR(0.95f, 0.85f, 0.35f, 1f);
+        var templateMat = template.AttachComponent<LitMaterial>();
+        templateMat.BaseColor.Value = new colorHDR(0.95f, 0.85f, 0.35f, 1f);
         var templateRenderer = template.AttachComponent<MeshRenderer>();
         templateRenderer.Mesh.Target = templateMesh;
         templateRenderer.Material.Target = templateMat;
         var templateCollider = template.AttachComponent<BoxCollider>();
-        templateCollider.CharacterCollider.Value = true;
+        templateCollider.CharacterSolid.Value = true;
         templateCollider.Size.Value = templateMesh.Size.Value;
         template.AttachComponent<Grabbable>();
 
@@ -2132,17 +2130,17 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         Post(bench, new float2(-2.4f, 0f), 0.9f);
         Sign(bench, "Dispenser (GrabSpawner)\ngrab it for a fresh cube", new float3(-2.4f, 1.65f, 0f), 0.08f);
         var dispenserMesh = dispenser.AttachComponent<ConeMesh>();
-        dispenserMesh.RadiusBase.Value = 0.22f;
-        dispenserMesh.RadiusTop.Value = 0.10f;
+        dispenserMesh.BottomRadius.Value = 0.22f;
+        dispenserMesh.TopRadius.Value = 0.10f;
         dispenserMesh.Height.Value = 0.30f;
         dispenserMesh.Segments.Value = 22;
-        var dispenserMat = dispenser.AttachComponent<PBS_Metallic>();
-        dispenserMat.AlbedoColor.Value = new colorHDR(0.25f, 0.65f, 0.75f, 1f);
+        var dispenserMat = dispenser.AttachComponent<LitMaterial>();
+        dispenserMat.BaseColor.Value = new colorHDR(0.25f, 0.65f, 0.75f, 1f);
         var dispenserRenderer = dispenser.AttachComponent<MeshRenderer>();
         dispenserRenderer.Mesh.Target = dispenserMesh;
         dispenserRenderer.Material.Target = dispenserMat;
         var dispenserCollider = dispenser.AttachComponent<BoxCollider>();
-        dispenserCollider.CharacterCollider.Value = true;
+        dispenserCollider.CharacterSolid.Value = true;
         dispenserCollider.Size.Value = new float3(0.4f, 0.3f, 0.4f);
         dispenserCollider.Type.Value = ColliderType.Trigger;
         var spawner = dispenser.AttachComponent<GrabSpawner>();
@@ -2162,13 +2160,13 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         Sign(bench, "Shelf (GrabParenter)\ndrop the capsule to re-home it", new float3(-0.8f, 1.6f, 0f), 0.08f);
         var shelfMesh = shelf.AttachComponent<BoxMesh>();
         shelfMesh.Size.Value = new float3(0.6f, 0.06f, 0.4f);
-        var shelfMat = shelf.AttachComponent<PBS_Metallic>();
-        shelfMat.AlbedoColor.Value = new colorHDR(0.45f, 0.42f, 0.38f, 1f);
+        var shelfMat = shelf.AttachComponent<LitMaterial>();
+        shelfMat.BaseColor.Value = new colorHDR(0.45f, 0.42f, 0.38f, 1f);
         var shelfRenderer = shelf.AttachComponent<MeshRenderer>();
         shelfRenderer.Mesh.Target = shelfMesh;
         shelfRenderer.Material.Target = shelfMat;
         var shelfCollider = shelf.AttachComponent<BoxCollider>();
-        shelfCollider.CharacterCollider.Value = true;
+        shelfCollider.CharacterSolid.Value = true;
         shelfCollider.Type.Value = ColliderType.Static;
         shelfCollider.Size.Value = shelfMesh.Size.Value;
 
@@ -2178,13 +2176,13 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         shelfItemMesh.Radius.Value = 0.07f;
         shelfItemMesh.Height.Value = 0.22f;
         shelfItemMesh.Segments.Value = 18;
-        var shelfItemMat = shelfItem.AttachComponent<PBS_Metallic>();
-        shelfItemMat.AlbedoColor.Value = new colorHDR(0.85f, 0.35f, 0.55f, 1f);
+        var shelfItemMat = shelfItem.AttachComponent<LitMaterial>();
+        shelfItemMat.BaseColor.Value = new colorHDR(0.85f, 0.35f, 0.55f, 1f);
         var shelfItemRenderer = shelfItem.AttachComponent<MeshRenderer>();
         shelfItemRenderer.Mesh.Target = shelfItemMesh;
         shelfItemRenderer.Material.Target = shelfItemMat;
         var shelfItemCollider = shelfItem.AttachComponent<CapsuleCollider>();
-        shelfItemCollider.CharacterCollider.Value = true;
+        shelfItemCollider.CharacterSolid.Value = true;
         shelfItemCollider.Type.Value = ColliderType.Trigger;
         shelfItemCollider.Radius.Value = 0.07f;
         shelfItemCollider.Height.Value = 0.22f;
@@ -2200,13 +2198,13 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var checkMesh = checkItem.AttachComponent<IcoSphereMesh>();
         checkMesh.Radius.Value = 0.13f;
         checkMesh.Subdivisions.Value = 2;
-        var checkMat = checkItem.AttachComponent<PBS_Metallic>();
-        checkMat.AlbedoColor.Value = new colorHDR(0.40f, 0.90f, 0.60f, 1f);
+        var checkMat = checkItem.AttachComponent<LitMaterial>();
+        checkMat.BaseColor.Value = new colorHDR(0.40f, 0.90f, 0.60f, 1f);
         var checkRenderer = checkItem.AttachComponent<MeshRenderer>();
         checkRenderer.Mesh.Target = checkMesh;
         checkRenderer.Material.Target = checkMat;
         var checkCollider = checkItem.AttachComponent<SphereCollider>();
-        checkCollider.CharacterCollider.Value = true;
+        checkCollider.CharacterSolid.Value = true;
         checkCollider.Radius.Value = 0.13f;
         checkCollider.Type.Value = ColliderType.Trigger;
         checkItem.AttachComponent<Grabbable>();
@@ -2216,22 +2214,22 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var resetItem = bench.AddSlot("Snap Home Item");
         resetItem.LocalPosition.Value = new float3(2.4f, 1.05f, 0f);
         Post(bench, new float2(2.4f, 0f), 0.94f);
-        Sign(bench, "Snap-home block (GrabTransformReset)\nlet go of it anywhere and it comes back", new float3(2.4f, 1.6f, 0f), 0.08f);
+        Sign(bench, "Snap-home block (GrabReturnHome)\nlet go of it anywhere and it comes back", new float3(2.4f, 1.6f, 0f), 0.08f);
         var resetMesh = resetItem.AttachComponent<BevelBoxMesh>();
         resetMesh.Size.Value = float3.One * 0.22f;
         resetMesh.Bevel.Value = 0.04f;
         resetMesh.BevelSegments.Value = 3;
-        var resetMat = resetItem.AttachComponent<PBS_Metallic>();
-        resetMat.AlbedoColor.Value = new colorHDR(0.95f, 0.45f, 0.25f, 1f);
+        var resetMat = resetItem.AttachComponent<LitMaterial>();
+        resetMat.BaseColor.Value = new colorHDR(0.95f, 0.45f, 0.25f, 1f);
         var resetRenderer = resetItem.AttachComponent<MeshRenderer>();
         resetRenderer.Mesh.Target = resetMesh;
         resetRenderer.Material.Target = resetMat;
         var resetCollider = resetItem.AttachComponent<BoxCollider>();
-        resetCollider.CharacterCollider.Value = true;
+        resetCollider.CharacterSolid.Value = true;
         resetCollider.Size.Value = float3.One * 0.22f;
         resetCollider.Type.Value = ColliderType.Trigger;
         resetItem.AttachComponent<Grabbable>();
-        var reset = resetItem.AttachComponent<GrabTransformReset>();
+        var reset = resetItem.AttachComponent<GrabReturnHome>();
         reset.CaptureOnStart.Value = true;
         reset.SmoothTime.Value = 0.25f;
         reset.ResetPosition.Value = true;
@@ -2250,15 +2248,15 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         seatSlot.LocalPosition.Value = new float3(0f, 0.45f, 0f);
         var seatMesh = seatSlot.AttachComponent<BoxMesh>();
         seatMesh.Size.Value = new float3(1.2f, 0.12f, 0.5f);
-        var seatMat = seatSlot.AttachComponent<PBS_Metallic>();
-        seatMat.AlbedoColor.Value = new colorHDR(0.55f, 0.40f, 0.28f, 1f);
+        var seatMat = seatSlot.AttachComponent<LitMaterial>();
+        seatMat.BaseColor.Value = new colorHDR(0.55f, 0.40f, 0.28f, 1f);
         seatMat.Metallic.Value = 0f;
         seatMat.Smoothness.Value = 0.3f;
         var seatRenderer = seatSlot.AttachComponent<MeshRenderer>();
         seatRenderer.Mesh.Target = seatMesh;
         seatRenderer.Material.Target = seatMat;
         var seatCollider = seatSlot.AttachComponent<BoxCollider>();
-        seatCollider.CharacterCollider.Value = true;
+        seatCollider.CharacterSolid.Value = true;
         seatCollider.Type.Value = ColliderType.Static;
         seatCollider.Size.Value = seatMesh.Size.Value;
 
@@ -2298,15 +2296,15 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
             mesh.Radius.Value = 0.55f;
             mesh.Height.Value = 0.12f;
             mesh.Segments.Value = 26;
-            var material = platform.AttachComponent<PBS_Metallic>();
-            material.AlbedoColor.Value = new colorHDR(0.25f, 0.60f, 0.90f, 1f);
+            var material = platform.AttachComponent<LitMaterial>();
+            material.BaseColor.Value = new colorHDR(0.25f, 0.60f, 0.90f, 1f);
             material.Metallic.Value = 0.1f;
             material.Smoothness.Value = 0.5f;
             var renderer = platform.AttachComponent<MeshRenderer>();
             renderer.Mesh.Target = mesh;
             renderer.Material.Target = material;
             var collider = platform.AttachComponent<CylinderCollider>();
-            collider.CharacterCollider.Value = true;
+            collider.CharacterSolid.Value = true;
             collider.Type.Value = ColliderType.Static;
             collider.Radius.Value = 0.55f;
             collider.Height.Value = 0.12f;
@@ -2321,13 +2319,13 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         blockedMesh.Radius.Value = 0.55f;
         blockedMesh.Height.Value = 0.12f;
         blockedMesh.Segments.Value = 26;
-        var blockedMat = blocked.AttachComponent<PBS_Metallic>();
-        blockedMat.AlbedoColor.Value = new colorHDR(0.85f, 0.20f, 0.20f, 1f);
+        var blockedMat = blocked.AttachComponent<LitMaterial>();
+        blockedMat.BaseColor.Value = new colorHDR(0.85f, 0.20f, 0.20f, 1f);
         var blockedRenderer = blocked.AttachComponent<MeshRenderer>();
         blockedRenderer.Mesh.Target = blockedMesh;
         blockedRenderer.Material.Target = blockedMat;
         var blockedCollider = blocked.AttachComponent<CylinderCollider>();
-        blockedCollider.CharacterCollider.Value = true;
+        blockedCollider.CharacterSolid.Value = true;
         blockedCollider.Type.Value = ColliderType.Static;
         blockedCollider.Radius.Value = 0.55f;
         blockedCollider.Height.Value = 0.12f;
@@ -2370,8 +2368,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         spinnerMesh.MinorRadius.Value = 0.07f;
         spinnerMesh.MajorSegments.Value = 30;
         spinnerMesh.MinorSegments.Value = 12;
-        var spinnerMat = spinner.AttachComponent<PBS_Metallic>();
-        spinnerMat.AlbedoColor.Value = new colorHDR(0.90f, 0.60f, 0.20f, 1f);
+        var spinnerMat = spinner.AttachComponent<LitMaterial>();
+        spinnerMat.BaseColor.Value = new colorHDR(0.90f, 0.60f, 0.20f, 1f);
         spinnerMat.Metallic.Value = 0.6f;
         spinnerMat.Smoothness.Value = 0.7f;
         var spinnerRenderer = spinner.AttachComponent<MeshRenderer>();
@@ -2389,8 +2387,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         bobberMesh.Radius.Value = 0.10f;
         bobberMesh.Height.Value = 0.5f;
         bobberMesh.Segments.Value = 20;
-        var bobberMat = bobber.AttachComponent<PBS_Metallic>();
-        bobberMat.AlbedoColor.Value = new colorHDR(0.30f, 0.70f, 0.95f, 1f);
+        var bobberMat = bobber.AttachComponent<LitMaterial>();
+        bobberMat.BaseColor.Value = new colorHDR(0.30f, 0.70f, 0.95f, 1f);
         var bobberRenderer = bobber.AttachComponent<MeshRenderer>();
         bobberRenderer.Mesh.Target = bobberMesh;
         bobberRenderer.Material.Target = bobberMat;
@@ -2409,9 +2407,9 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         barMesh.Length.Value = 0.9f;
         barMesh.RoundedEnds.Value = true;
         barMesh.CapSegments.Value = 10;
-        barMesh.DualSided.Value = true;
-        var barMat = bar.AttachComponent<PBS_Metallic>();
-        barMat.AlbedoColor.Value = new colorHDR(0.5f, 0.5f, 0.5f, 1f);
+        barMesh.DoubleSided.Value = true;
+        var barMat = bar.AttachComponent<LitMaterial>();
+        barMat.BaseColor.Value = new colorHDR(0.5f, 0.5f, 0.5f, 1f);
         barMat.Metallic.Value = 0f;
         barMat.Smoothness.Value = 0.4f;
         var barRenderer = bar.AttachComponent<MeshRenderer>();
@@ -2424,7 +2422,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         barGradient.AddStop(0.33f, new colorHDR(0.15f, 0.90f, 0.60f, 1f));
         barGradient.AddStop(0.66f, new colorHDR(0.95f, 0.85f, 0.20f, 1f));
         barGradient.AddStop(1f, new colorHDR(0.95f, 0.20f, 0.35f, 1f));
-        barGradient.Target.DriveTarget(barMat.AlbedoColor);
+        barGradient.Target.DriveTarget(barMat.BaseColor);
 
         var sine = bar.AttachComponent<TimeSine>();
         sine.Speed.Value = 1.2f;
@@ -2452,7 +2450,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 
         var beltMesh = belt.AttachComponent<QuadMesh>();
         beltMesh.Size.Value = new float2(1f, 0.4f);
-        beltMesh.DualSided.Value = true;
+        beltMesh.DoubleSided.Value = true;
 
         var beltChecker = belt.AttachComponent<CheckerTextureProvider>();
         beltChecker.Width.Value = 128;
@@ -2462,8 +2460,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         beltChecker.ColorB.Value = new color(0.35f, 0.85f, 0.75f, 1f);
 
         var beltMaterial = belt.AttachComponent<UnlitMaterial>();
-        beltMaterial.Texture.Target = beltChecker;
-        beltMaterial.TextureScale.Value = new float2(3f, 1f);
+        beltMaterial.BaseTexture.Target = beltChecker;
+        beltMaterial.Tiling.Value = new float2(3f, 1f);
 
         var beltRenderer = belt.AttachComponent<MeshRenderer>();
         beltRenderer.Mesh.Target = beltMesh;
@@ -2472,17 +2470,17 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 
         var panner = belt.AttachComponent<UVPanner>();
         panner.Speed.Value = new float2(-0.25f, 0f);
-        panner.Offset.DriveTarget(beltMaterial.TextureOffset);
+        panner.Offset.DriveTarget(beltMaterial.TilingOffset);
 
         var grid = parent.AddSlot("Aligned Grid");
         grid.LocalPosition.Value = new float3(3.2f, 1.5f, 0f);
         FaceSpawn(grid);
         Post(parent, new float2(3.2f, 0f), 1.05f);
-        Sign(parent, "Grid layout (ObjectGridAligner)\nchildren dropped in here get placed",
+        Sign(parent, "Grid layout (ArrangeInGrid)\nchildren dropped in here get placed",
             new float3(3.2f, 2.05f, 0f), 0.08f);
 
-        var aligner = grid.AttachComponent<ObjectGridAligner>();
-        aligner.ItemsPerRow.Value = 3;
+        var aligner = grid.AttachComponent<ArrangeInGrid>();
+        aligner.PerRow.Value = 3;
         aligner.CellSize.Value = new float2(0.26f, 0.26f);
         aligner.RowAxis.Value = LayoutAxis.XPositive;
         aligner.ColumnAxis.Value = LayoutAxis.YNegative;
@@ -2494,8 +2492,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
             var cell = grid.AddSlot($"Cell {i}");
             var cellMesh = cell.AttachComponent<BoxMesh>();
             cellMesh.Size.Value = float3.One * 0.18f;
-            var cellMaterial = cell.AttachComponent<PBS_Metallic>();
-            cellMaterial.AlbedoColor.Value = new colorHDR(0.30f + i * 0.10f, 0.55f, 0.85f - i * 0.08f, 1f);
+            var cellMaterial = cell.AttachComponent<LitMaterial>();
+            cellMaterial.BaseColor.Value = new colorHDR(0.30f + i * 0.10f, 0.55f, 0.85f - i * 0.08f, 1f);
             cellMaterial.Metallic.Value = 0.2f;
             cellMaterial.Smoothness.Value = 0.5f;
             var cellRenderer = cell.AttachComponent<MeshRenderer>();
@@ -2509,7 +2507,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         clock.LocalPosition.Value = new float3(3.2f, 1.5f, 1.5f);
         FaceSpawn(clock);
         Post(parent, new float2(3.2f, 1.5f), 1.4f);
-        Sign(parent, "Local time (CurrentDateTimeTextDriver)", new float3(3.2f, 1.85f, 1.5f), 0.08f);
+        Sign(parent, "Local time (ClockText)", new float3(3.2f, 1.85f, 1.5f), 0.08f);
 
         var clockText = clock.AttachComponent<TextRenderer>();
         clockText.Text.Value = "--:--:--";
@@ -2519,7 +2517,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         clockText.OutlineColor.Value = new colorHDR(0f, 0f, 0f, 0.9f);
         clockText.OutlineThickness.Value = 1f;
 
-        var clockDriver = clock.AttachComponent<CurrentDateTimeTextDriver>();
+        var clockDriver = clock.AttachComponent<ClockText>();
         clockDriver.Format.Value = "HH:mm:ss";
         clockDriver.UpdateInterval.Value = 0.25f;
         clockDriver.Target.DriveTarget(clockText.Text);
@@ -2572,7 +2570,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         anchorMesh.Segments.Value = 20;
         anchorMesh.Rings.Value = 12;
         var anchorMat = anchor.AttachComponent<UnlitMaterial>();
-        anchorMat.TintColor.Value = new colorHDR(1.0f, 0.16f, 0.16f, 1f);
+        anchorMat.BaseColor.Value = new colorHDR(1.0f, 0.16f, 0.16f, 1f);
         anchorMat.UseVertexColor.Value = false;
         var anchorRenderer = anchor.AttachComponent<MeshRenderer>();
         anchorRenderer.Mesh.Target = anchorMesh;
@@ -2608,21 +2606,21 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var templateMesh = template.AttachComponent<IcoSphereMesh>();
         templateMesh.Radius.Value = 0.09f;
         templateMesh.Subdivisions.Value = 1;
-        var templateMat = template.AttachComponent<PBS_Metallic>();
-        templateMat.AlbedoColor.Value = new colorHDR(0.95f, 0.55f, 0.85f, 1f);
+        var templateMat = template.AttachComponent<LitMaterial>();
+        templateMat.BaseColor.Value = new colorHDR(0.95f, 0.55f, 0.85f, 1f);
         var templateRenderer = template.AttachComponent<MeshRenderer>();
         templateRenderer.Mesh.Target = templateMesh;
         templateRenderer.Material.Target = templateMat;
         var templateCollider = template.AttachComponent<SphereCollider>();
-        templateCollider.CharacterCollider.Value = true;
+        templateCollider.CharacterSolid.Value = true;
         templateCollider.Radius.Value = 0.09f;
         template.AttachComponent<RigidBody>().Mass.Value = 0.4f;
         template.AttachComponent<Grabbable>();
 
         // radius well inside the basin's inner half-width so every bead drops into the box, not onto its rim
-        var points = spawnerSlot.AttachComponent<CirclePointGenerator>();
+        var points = spawnerSlot.AttachComponent<RingPointSource>();
         points.Radius.Value = 0.6f;
-        points.Shell.Value = false;
+        points.EdgeOnly.Value = false;
 
         var spawner = spawnerSlot.AttachComponent<RandomSpawner>();
         spawner.AddTemplate(template);
@@ -2645,7 +2643,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         lampMesh.Radius.Value = 0.14f;
         lampMesh.Subdivisions.Value = 2;
         var lampMat = lampSlot.AttachComponent<UnlitMaterial>();
-        lampMat.TintColor.Value = new colorHDR(1.0f, 0.35f, 0.25f, 1f);
+        lampMat.BaseColor.Value = new colorHDR(1.0f, 0.35f, 0.25f, 1f);
         lampMat.UseVertexColor.Value = false;
         var lampRenderer = lampSlot.AttachComponent<MeshRenderer>();
         lampRenderer.Mesh.Target = lampMesh;
@@ -2668,8 +2666,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var basin = parent.AddSlot("Catch Basin");
         basin.LocalPosition.Value = new float3(localXZ.x, 0f, localXZ.y);
 
-        var material = basin.AttachComponent<PBS_Metallic>();
-        material.AlbedoColor.Value = new colorHDR(0.30f, 0.33f, 0.40f, 1f);
+        var material = basin.AttachComponent<LitMaterial>();
+        material.BaseColor.Value = new colorHDR(0.30f, 0.33f, 0.40f, 1f);
         material.Metallic.Value = 0.35f;
         material.Smoothness.Value = 0.45f;
 
@@ -2707,7 +2705,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         renderer.ShadowCastMode.Value = ShadowCastMode.Off;
 
         var collider = slot.AttachComponent<BoxCollider>();
-        collider.CharacterCollider.Value = true;
+        collider.CharacterSolid.Value = true;
         collider.Type.Value = ColliderType.Static;
         collider.Size.Value = size;
     }
@@ -2715,7 +2713,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
     // PANELS
     // Spawn poses off the local users head, absent at template build, so pose written again here
     // one panel a frame, each lays out the frame after its made, made together all stall one frame
-    private static IEnumerable<Action> PanelShowcaseSteps(World world, Func<PBS_Metallic> showcaseMaterial)
+    private static IEnumerable<Action> PanelShowcaseSteps(World world, Func<LitMaterial> showcaseMaterial)
     {
         Slot root = null!;
         Slot inspectorRoot = null!;
@@ -2757,7 +2755,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         {
             // points at the same material's albedo. empty member path = the whole colour, not one channel, same as
             // the inspector's own colour rows pass
-            var colorPanel = ColorPickerPanel.Spawn(world, showcaseMaterial().AlbedoColor, "", float3.Zero);
+            var colorPanel = ColorPickerPanel.Spawn(world, showcaseMaterial().BaseColor, "", float3.Zero);
             StandPanel(root, colorPanel.Slot, "Colour picker (ColorPickerPanel)\nsame material, albedo field",
                 new float3(3f, 0f, -2f));
         };
@@ -2847,7 +2845,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
             ui.Font(font);
             ui.RoundedSprite(rounded);
             var layout = ui.VerticalLayout(8f, 10f);
-            layout.ForceExpandHeight.Value = false;
+            layout.StretchHeight.Value = false;
             FillRect(layout.RectTransform!);
 
             var status = ui.Text("Every Helio widget, one panel.", 15f, new color(0.92f, 0.97f, 1f, 1f));
@@ -2896,13 +2894,13 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
                 new color(0.052f, 0.060f, 0.074f, 0.92f));
             FillRect(section.RectTransform!);
             SetLayoutHeight(section.RectTransform!, 74f, 78f);
-            ui.NestInto(sectionContent);
+            ui.DescendInto(sectionContent);
             var sectionBody = ui.Text("Body text that hides when the header is clicked.", 13f,
                 new color(0.78f, 0.84f, 0.92f, 1f));
             sectionBody.WordWrap.Value = true;
             sectionBody.VerticalAlignment.Value = TextVerticalAlignment.Top;
             FillRect(sectionBody.RectTransform!);
-            ui.NestOut();
+            ui.Ascend();
 
             var listLabel = ui.Text("Scroll list", 14f, new color(0.80f, 0.86f, 0.94f, 1f));
             listLabel.VerticalAlignment.Value = TextVerticalAlignment.Middle;
@@ -2916,7 +2914,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
             var scrollUi = new UIBuilder(scrollContent.Slot);
             scrollUi.Font(font);
             var scrollLayout = scrollUi.VerticalLayout(4f, 6f);
-            scrollLayout.ForceExpandHeight.Value = false;
+            scrollLayout.StretchHeight.Value = false;
             FillRect(scrollLayout.RectTransform!);
             for (int i = 1; i <= 30; i++)
             {
@@ -2925,9 +2923,9 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
                 FillRect(row.RectTransform!);
                 SetLayoutHeight(row.RectTransform!, 22f, 24f);
             }
-            scrollUi.NestOut();
+            scrollUi.Ascend();
 
-            ui.NestOut();
+            ui.Ascend();
         });
     }
 
@@ -2936,17 +2934,17 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var row = ui.Panel(new color(0.052f, 0.060f, 0.074f, 0.92f));
         FillRect(row.RectTransform!);
         SetLayoutHeight(row.RectTransform!, 34f, 36f);
-        ui.Nest();
-        var splits = ui.SplitHorizontally(0.42f, 0.04f, 0.54f);
-        ui.NestInto(splits[0]);
+        ui.Descend();
+        var splits = ui.SplitIntoColumns(0.42f, 0.04f, 0.54f);
+        ui.DescendInto(splits[0]);
         var text = ui.Text(label, 14f, new color(0.94f, 0.96f, 1f, 1f));
         text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         FillRect(text.RectTransform!);
-        ui.NestOut();
-        ui.NestInto(splits[2]);
+        ui.Ascend();
+        ui.DescendInto(splits[2]);
         buildControl();
-        ui.NestOut();
-        ui.NestOut();
+        ui.Ascend();
+        ui.Ascend();
     }
 
     // radios share exclusivity through the group NAME, not a parent component, so three in a row with the same group
@@ -2956,21 +2954,21 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var row = ui.Panel(new color(0.052f, 0.060f, 0.074f, 0.92f));
         FillRect(row.RectTransform!);
         SetLayoutHeight(row.RectTransform!, 34f, 36f);
-        ui.Nest();
-        var splits = ui.SplitHorizontally(0.42f, 0.04f, 0.18f, 0.18f, 0.18f);
-        ui.NestInto(splits[0]);
+        ui.Descend();
+        var splits = ui.SplitIntoColumns(0.42f, 0.04f, 0.18f, 0.18f, 0.18f);
+        ui.DescendInto(splits[0]);
         var label = ui.Text("Radio group", 14f, new color(0.94f, 0.96f, 1f, 1f));
         label.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         FillRect(label.RectTransform!);
-        ui.NestOut();
+        ui.Ascend();
         for (int i = 0; i < 3; i++)
         {
-            ui.NestInto(splits[2 + i]);
+            ui.DescendInto(splits[2 + i]);
             var radio = ui.Radio("scratch-showcase", i == 0, null, new color(0.78f, 0.82f, 0.88f, 1f));
             CenterRect(radio.RectTransform!, new float2(24f, 24f));
-            ui.NestOut();
+            ui.Ascend();
         }
-        ui.NestOut();
+        ui.Ascend();
     }
 
     private static void FillRect(RectTransform rect)
@@ -3020,7 +3018,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         CreateTornado(root, new float2(-4.4f, -1.2f));
         CreateCurtain(root, new float2(-2.2f, -1.2f));
         CreateMeshSpray(root, new float2(0f, -1.2f));
-        CreateSubEmitterChain(root, new float2(2.2f, -1.2f));
+        CreateSpawnChain(root, new float2(2.2f, -1.2f));
         CreateRotationDemo(root, new float2(4.4f, -1.2f));
 
         CreateTrailBurst(root, new float2(-4.4f, -4f));
@@ -3065,7 +3063,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var emitter = tip.AttachComponent<PointEmitter>();
         emitter.System.Target = system;
         emitter.Rate.Value = 100f;
-        emitter.RandomDirectionWeight.Value = 1f;
+        emitter.DirectionRandomness.Value = 1f;
 
         // slow, so the World tip draws a fading arc behind the arm instead of a spray
         var speed = AddParticleModule<ParticleSpeedInitializer>(tip, system);
@@ -3085,7 +3083,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var emitter = slot.AttachComponent<PointEmitter>();
         emitter.System.Target = system;
         emitter.Rate.Value = 45f;
-        emitter.RandomDirectionWeight.Value = 1f;
+        emitter.DirectionRandomness.Value = 1f;
 
         var speed = AddParticleModule<ParticleSpeedRangeInitializer>(slot, system);
         speed.MinSpeed.Value = 0.6f;
@@ -3278,7 +3276,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var mesh = bob.AttachComponent<SphereMesh>();
         mesh.Radius.Value = 0.07f;
         var material = bob.AttachComponent<UnlitMaterial>();
-        material.TintColor.Value = new colorHDR(0.60f, 0.95f, 1.00f, 1f);
+        material.BaseColor.Value = new colorHDR(0.60f, 0.95f, 1.00f, 1f);
         var renderer = bob.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = mesh;
         renderer.Material.Target = material;
@@ -3359,7 +3357,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var emitter = slot.AttachComponent<PointEmitter>();
         emitter.System.Target = system;
         emitter.Rate.Value = 160f;
-        emitter.RandomDirectionWeight.Value = 0.2f;
+        emitter.DirectionRandomness.Value = 0.2f;
 
         var speed = AddParticleModule<ParticleSpeedRangeInitializer>(slot, system);
         speed.MinSpeed.Value = 1.3f;
@@ -3396,7 +3394,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         emitter.System.Target = system;
         emitter.Radius.Value = 0.22f;
         emitter.Rate.Value = 45f;
-        emitter.RandomDirectionWeight.Value = 0.4f;
+        emitter.DirectionRandomness.Value = 0.4f;
 
         var speed = AddParticleModule<ParticleSpeedRangeInitializer>(slot, system);
         speed.MinSpeed.Value = 0.15f;
@@ -3457,7 +3455,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var orient = AddParticleModule<ParticleOrientByVelocity>(slot, system);
         orient.Up.Value = float3.Up;
         orient.MinimumVelocity.Value = 0.2f;
-        orient.VelocityTransitionRange.Value = 0.4f;
+        orient.SpeedFadeRange.Value = 0.4f;
     }
 
     private static void CreateRingBurst(Slot parent, float2 cell)
@@ -3473,8 +3471,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         emitter.System.Target = system;
         emitter.Radius.Value = 0.12f;
         emitter.FromShell.Value = true;
-        emitter.Alignment.Value = SimEmitters.CircleEmitterAlignment.XZ;
-        emitter.DirectionMode.Value = SimEmitters.CircleEmitterDirection.RadialUniform;
+        emitter.Alignment.Value = SimEmitters.CirclePlane.XZ;
+        emitter.DirectionMode.Value = CircleEmitDirection.Outward;
         emitter.Rate.Value = 90f;
 
         var speed = AddParticleModule<ParticleSpeedInitializer>(slot, system);
@@ -3489,7 +3487,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         // retain the distance floor or a particle crossing the center receives an unbounded force - xlinka
         var radial = AddParticleModule<ParticleRadialForce>(slot, system);
         radial.Force.Value = 1.6f;
-        radial.Mode.Value = SimModules.RadialForceMode.Linear;
+        radial.Mode.Value = ForceFalloff.Linear;
         radial.MinDistance.Value = 0.1f;
         radial.MaxDistance.Value = 1.0f;
     }
@@ -3505,9 +3503,9 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         emitter.System.Target = system;
         emitter.BaseRadius.Value = 0.5f;
         emitter.Height.Value = 1.2f;
-        emitter.DirectionMode.Value = SimEmitters.ConeEmitterDirection.RadialUniform;
+        emitter.DirectionMode.Value = ConeEmitDirection.AlongFlare;
         emitter.Rate.Value = 28f;
-        emitter.RandomDirectionWeight.Value = 0.6f;
+        emitter.DirectionRandomness.Value = 0.6f;
 
         var speed = AddParticleModule<ParticleSpeedRangeInitializer>(slot, system);
         speed.MinSpeed.Value = 0.05f;
@@ -3554,8 +3552,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         emitter.Radius.Value = 0.35f;
         emitter.Height.Value = 1.8f;
         emitter.FromShell.Value = true;
-        emitter.ExcludeCaps.Value = true;
-        emitter.DirectionMode.Value = SimEmitters.CylinderEmitterDirection.CircleUniform;
+        emitter.SideOnly.Value = true;
+        emitter.DirectionMode.Value = CylinderEmitDirection.FromAxis;
         emitter.Rate.Value = 100f;
 
         var speed = AddParticleModule<ParticleSpeedRangeInitializer>(slot, system);
@@ -3572,7 +3570,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 
         var origin = AddParticleModule<ParticleOriginForce>(slot, system);
         origin.Force.Value = 4.5f;
-        origin.Mode.Value = SimModules.RadialForceMode.Linear;
+        origin.Mode.Value = ForceFalloff.Linear;
         origin.MinDistance.Value = 0.05f;
         origin.MaxDistance.Value = 1.2f;
     }
@@ -3588,11 +3586,11 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 
         var emitter = slot.AttachComponent<LineEmitter>();
         emitter.System.Target = system;
-        emitter.Point0.Value = new float3(-0.8f, 0f, 0f);
-        emitter.Point1.Value = new float3(0.8f, 0f, 0f);
-        emitter.DirectionMode.Value = SimEmitters.LineEmitterDirection.Fixed;
-        emitter.Direction0.Value = new float3(0f, -1f, 0f);
-        emitter.Direction1.Value = new float3(0f, -1f, 0f);
+        emitter.StartPoint.Value = new float3(-0.8f, 0f, 0f);
+        emitter.EndPoint.Value = new float3(0.8f, 0f, 0f);
+        emitter.DirectionMode.Value = LineEmitDirection.Fixed;
+        emitter.StartDirection.Value = new float3(0f, -1f, 0f);
+        emitter.EndDirection.Value = new float3(0f, -1f, 0f);
         emitter.Rate.Value = 140f;
 
         var speed = AddParticleModule<ParticleSpeedInitializer>(slot, system);
@@ -3626,8 +3624,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         mesh.MinorRadius.Value = 0.09f;
         mesh.MajorSegments.Value = 32;
         mesh.MinorSegments.Value = 14;
-        var material = shape.AttachComponent<PBS_Metallic>();
-        material.AlbedoColor.Value = new colorHDR(0.30f, 0.32f, 0.38f, 1f);
+        var material = shape.AttachComponent<LitMaterial>();
+        material.BaseColor.Value = new colorHDR(0.30f, 0.32f, 0.38f, 1f);
         material.Metallic.Value = 0.6f;
         material.Smoothness.Value = 0.55f;
         var renderer = shape.AttachComponent<MeshRenderer>();
@@ -3637,8 +3635,8 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var emitter = shape.AttachComponent<MeshEmitter>();
         emitter.System.Target = system;
         emitter.SourceMesh.Target = mesh;
-        emitter.EmitFrom.Value = SimEmitters.MeshEmissionSource.Faces;
-        emitter.DirectionMode.Value = SimEmitters.MeshEmitterDirection.TangentSpace;
+        emitter.EmitFrom.Value = SimEmitters.MeshEmitSource.Faces;
+        emitter.DirectionMode.Value = SimEmitters.MeshEmitDirection.TangentSpace;
         emitter.Direction.Value = float3.Forward;
         emitter.Rate.Value = 120f;
 
@@ -3662,7 +3660,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         AddParticleModule<ParticleOrientAtPoint>(shape, system).Up.Value = float3.Up;
     }
 
-    private static void CreateSubEmitterChain(Slot parent, float2 cell)
+    private static void CreateSpawnChain(Slot parent, float2 cell)
     {
         var slot = ParticleStand(parent, "Sub Emitters", "Sub-emitters (birth, lifetime, death)\none system spawning into another", cell, 1.0f);
 
@@ -3690,7 +3688,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var emitter = slot.AttachComponent<PointEmitter>();
         emitter.System.Target = system;
         emitter.Rate.Value = 8f;
-        emitter.RandomDirectionWeight.Value = 0.15f;
+        emitter.DirectionRandomness.Value = 0.15f;
 
         // trail sub-emitter hands the child the parents CURRENT velocity so parent speed and life compound, tune both together
         var speed = AddParticleModule<ParticleSpeedRangeInitializer>(slot, system);
@@ -3700,25 +3698,25 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var life = AddParticleModule<ParticleLifetimeInitializer>(slot, system);
         life.Lifetime.Value = 0.7f;
 
-        var birth = AddParticleModule<ParticleBirthSubEmitter>(slot, system);
+        var birth = AddParticleModule<ParticleSpawnOnBirth>(slot, system);
         birth.TargetSystem.Target = child;
         birth.EmitMin.Value = 2;
         birth.EmitMax.Value = 4;
-        birth.DirectionMode.Value = SimModules.SubEmissionDirectionMode.VelocityDirection;
+        birth.DirectionMode.Value = SpawnDirection.ParentHeading;
 
-        var trail = AddParticleModule<ParticleLifetimeSubEmitter>(slot, system);
+        var trail = AddParticleModule<ParticleSpawnWhileAlive>(slot, system);
         trail.TargetSystem.Target = child;
         trail.Rate.Value = 8f;
         trail.EmitMin.Value = 1;
         trail.EmitMax.Value = 2;
-        trail.DirectionMode.Value = SimModules.SubEmissionDirectionMode.Velocity;
+        trail.DirectionMode.Value = SpawnDirection.ParentVelocity;
 
-        var death = AddParticleModule<ParticleDeathSubEmitter>(slot, system);
+        var death = AddParticleModule<ParticleSpawnOnDeath>(slot, system);
         death.TargetSystem.Target = child;
         death.EmitMin.Value = 4;
         death.EmitMax.Value = 7;
-        death.DirectionMode.Value = SimModules.SubEmissionDirectionMode.Velocity;
-        death.RandomDirectionWeight.Value = 1f;
+        death.DirectionMode.Value = SpawnDirection.ParentVelocity;
+        death.DirectionRandomness.Value = 1f;
     }
 
     private static void CreateRotationDemo(Slot parent, float2 cell)
@@ -3778,7 +3776,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         colors.Add(value);
     }
 
-    // each WidgetScreen needs a Dashboard font ancestor; OpenFilled initializes its first render - xlinka
+    // every WidgetScreen needs a Dashboard font ancestor, OpenFilled sets up its first render - xlinka
     private static void CreateUiGallery(World world)
     {
         var root = world.RootSlot.AddSlot("UI Gallery");
@@ -3802,12 +3800,12 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         AddScreenStand<WidgetGridScreen>(world, root, "Widget grid", GalleryCell(index++));
         AddComingSoonStand(world, root, "Placeholder", GalleryCell(index++));
 
-        AddDialogStand<ImageImportDialog>(world, root, "Image import", "demo/sample.png", GalleryCell(index++));
-        AddDialogStand<ModelImportDialog>(world, root, "Model import", "demo/sample.glb", GalleryCell(index++));
-        AddDialogStand<ShaderImportDialog>(world, root, "Shader import", "demo/sample.gdshader", GalleryCell(index++));
-        AddDialogStand<VideoImportDialog>(world, root, "Video import", "demo/sample.mp4", GalleryCell(index++));
-        AddDialogStand<RawFileImportDialog>(world, root, "File import", "demo/sample.bin", GalleryCell(index++));
-        AddDialogStand<TextImportDialog>(world, root, "Text import", "demo/sample.txt", GalleryCell(index++));
+        AddDialogStand<ImageImportPanel>(world, root, "Image import", "demo/sample.png", GalleryCell(index++));
+        AddDialogStand<ModelImportPanel>(world, root, "Model import", "demo/sample.glb", GalleryCell(index++));
+        AddDialogStand<ShaderImportPanel>(world, root, "Shader import", "demo/sample.gdshader", GalleryCell(index++));
+        AddDialogStand<VideoImportPanel>(world, root, "Video import", "demo/sample.mp4", GalleryCell(index++));
+        AddDialogStand<RawFileImportPanel>(world, root, "File import", "demo/sample.bin", GalleryCell(index++));
+        AddDialogStand<TextImportPanel>(world, root, "Text import", "demo/sample.txt", GalleryCell(index++));
         AddFolderDialogStand(world, root, "Folder import", GalleryCell(index++));
         AddImportIndicatorStand(world, root, "Import indicator", GalleryCell(index++));
     }
@@ -3882,7 +3880,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         body.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
         body.VerticalAlignment.Value = TextVerticalAlignment.Top;
 
-        builder.NestOut();
+        builder.Ascend();
         dash.OpenFilled(screen);
     }
 
@@ -3895,7 +3893,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
     }
 
     private static T AddDialogStand<T>(World world, Slot areaRoot, string label, string samplePath, float2 cell)
-        where T : ImportDialog, new()
+        where T : ImportPanel, new()
     {
         var host = GalleryStand(areaRoot, label,
             label + "\ndemo dialog, sample path, Import will report the missing file", cell, 1f);
@@ -3909,7 +3907,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
     {
         var host = GalleryStand(areaRoot, label,
             label + "\ndemo dialog, sample path, Import will report the missing folder", cell, 1f);
-        var dialog = host.AttachComponent<FolderImportDialog>();
+        var dialog = host.AttachComponent<FolderImportPanel>();
         dialog.TargetWorld = world;
         dialog.Path = "demo/sample-folder";
     }
@@ -4006,7 +4004,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         bulbMesh.Segments.Value = 18;
         bulbMesh.Rings.Value = 10;
         var bulbMaterial = bulb.AttachComponent<UnlitMaterial>();
-        bulbMaterial.TintColor.Value = new colorHDR(tint.r, tint.g, tint.b, 1f);
+        bulbMaterial.BaseColor.Value = new colorHDR(tint.r, tint.g, tint.b, 1f);
         bulbMaterial.UseVertexColor.Value = false;
         var bulbRenderer = bulb.AttachComponent<MeshRenderer>();
         bulbRenderer.Mesh.Target = bulbMesh;
@@ -4019,14 +4017,14 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 
         // something for the lamp to light, else the shadow setting shows nothing
         var target = stand.AddSlot("Lit Block");
-        // lights aim along local -Z; place the sample under the cone on the spawn side - xlinka
+        // lights aim down local -Z so the sample sits under the cone on the spawn side - xlinka
         target.LocalPosition.Value = new float3(0f, 0.2f, -0.55f);
         var targetMesh = target.AttachComponent<BevelBoxMesh>();
         targetMesh.Size.Value = new float3(0.4f, 0.4f, 0.4f);
         targetMesh.Bevel.Value = 0.05f;
         targetMesh.BevelSegments.Value = 3;
-        var targetMaterial = target.AttachComponent<PBS_Metallic>();
-        targetMaterial.AlbedoColor.Value = new colorHDR(0.78f, 0.78f, 0.80f, 1f);
+        var targetMaterial = target.AttachComponent<LitMaterial>();
+        targetMaterial.BaseColor.Value = new colorHDR(0.78f, 0.78f, 0.80f, 1f);
         targetMaterial.Metallic.Value = 0.05f;
         targetMaterial.Smoothness.Value = 0.35f;
         var targetRenderer = target.AttachComponent<MeshRenderer>();
@@ -4079,9 +4077,9 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         backdrop.LocalPosition.Value = TowardSpawn(stand, new float3(0f, 1.7f, 0f), -0.08f);
         var backdropMesh = backdrop.AttachComponent<QuadMesh>();
         backdropMesh.Size.Value = new float2(1.5f, 0.7f);
-        backdropMesh.DualSided.Value = true;
+        backdropMesh.DoubleSided.Value = true;
         var backdropMaterial = backdrop.AttachComponent<UnlitMaterial>();
-        backdropMaterial.TintColor.Value = new colorHDR(0.92f, 0.90f, 0.84f, 1f);
+        backdropMaterial.BaseColor.Value = new colorHDR(0.92f, 0.90f, 0.84f, 1f);
         backdropMaterial.UseVertexColor.Value = false;
         var backdropRenderer = backdrop.AttachComponent<MeshRenderer>();
         backdropRenderer.Mesh.Target = backdropMesh;
@@ -4154,7 +4152,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         var builder = new UIBuilder(host);
         builder.Font(font);
         var layout = builder.VerticalLayout(8f, 14f);
-        layout.ForceExpandHeight.Value = false;
+        layout.StretchHeight.Value = false;
         FillRect(layout.RectTransform!);
 
         var tagged = builder.Text(
@@ -4180,7 +4178,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         FillRect(paragraph.RectTransform!);
         SetLayoutHeight(paragraph.RectTransform!, 180f, 200f, 1f);
 
-        builder.NestOut();
+        builder.Ascend();
     }
 
     // local-space step toward spawn, to stand a label clear of what it names

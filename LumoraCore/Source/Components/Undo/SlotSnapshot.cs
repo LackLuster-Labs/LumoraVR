@@ -9,7 +9,7 @@ using Lumora.Core.Persistence;
 namespace Lumora.Core.Components;
 
 // undo allocates fresh IDs and forwards references because guests cannot recreate another owners allocation - xlinka
-internal sealed class SlotSnapshot
+internal sealed partial class SlotSnapshot
 {
     // IDs follow CollectIdentities order, worker first, so the rebuilt traversal can pair identities.
     private readonly struct Piece
@@ -24,7 +24,7 @@ internal sealed class SlotSnapshot
         }
     }
 
-    // Retains the original parents of children released to world root during destroy.
+    // children a destroy let out to world root, with their original parents
     private readonly struct Survivor
     {
         public readonly Slot Slot;
@@ -51,6 +51,9 @@ internal sealed class SlotSnapshot
     private readonly List<Survivor> _survivors = new();
     private readonly List<Slot> _kept = new();
     private DataTreeNode? _saved;
+    // the versions the save stamped, without them the load reads every type as a version 0 file and migrates it. an
+    // undone delete came back with wrap modes on Slot and capsules two radii taller - xlinka
+    private DataTreeDictionary? _versions;
     private Slot? _holder;
     private bool _madeHolder;
 
@@ -77,10 +80,12 @@ internal sealed class SlotSnapshot
         var control = new SaveControl(slot, translator) { KeepAll = true };
         control.LeaveOut(new HashSet<Slot>(survivors), new HashSet<Component>());
         DataTreeNode saved;
+        var versions = new DataTreeDictionary();
         try
         {
             control.ReserveSubtreeIdentities(slot);
             saved = slot.SaveDetached(control);
+            control.StoreTypeVersions(versions);
         }
         catch (Exception ex)
         {
@@ -88,7 +93,7 @@ internal sealed class SlotSnapshot
             return null;
         }
 
-        var snapshot = new SlotSnapshot(world, translator, saved, slot.Name.Value ?? string.Empty);
+        var snapshot = new SlotSnapshot(world, translator, saved, slot.Name.Value ?? string.Empty) { _versions = versions };
         snapshot.CollectPieces(slot, control);
         foreach (var survivor in survivors)
             snapshot._survivors.Add(new Survivor(survivor));
@@ -198,6 +203,8 @@ internal sealed class SlotSnapshot
         if (deferHooks)
             _world.BeginDeferredHookCreation();
         var control = new LoadControl(_world, _translator);
+        if (_versions != null)
+            control.LoadTypeVersions(_versions);
         Slot? slot = null;
         try
         {

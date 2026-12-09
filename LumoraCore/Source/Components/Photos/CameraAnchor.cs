@@ -75,7 +75,7 @@ public class CameraAnchor : Component
         base.OnAttach();
         var collider = Slot.AttachComponent<BoxCollider>();
         collider.Size.Value = new float3(0.1f, 0.07f, 0.09f);
-        collider.CharacterCollider.Value = false;
+        collider.CharacterSolid.Value = false;
         Slot.AttachComponent<Grabbable>();
         AttachRay();
     }
@@ -148,7 +148,7 @@ public class CameraAnchor : Component
         var renderer = slot.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = mesh;
         var material = slot.AttachComponent<UnlitMaterial>();
-        material.TintColor.Value = tint;
+        material.BaseColor.Value = tint;
         material.BlendMode.Value = BlendMode.Alpha;
         renderer.Material.Target = material;
     }

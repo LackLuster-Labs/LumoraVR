@@ -7,9 +7,9 @@ using Lumora.Core.Scripting;
 
 namespace Lumora.Core.Components.Scripting;
 
-// Resolve at pull time so renamed or rebuilt shader properties cannot leave stale references.
+// resolved at pull time so a renamed or rebuilt shader property cant leave a stale reference
 [ComponentCategory("Hidden")]
-public sealed class ShaderPropertyGrip : Component, IProxySource
+public sealed class ShaderPropertyGrip : Component, IGripSource
 {
     public ScriptGraphNode? Node { get; set; }
 
@@ -18,8 +18,8 @@ public sealed class ShaderPropertyGrip : Component, IProxySource
 
     public IGrabbable? TryCreateProxy(Grabber grabber, in float3 spawnPoint)
     {
-        if (World == null || (Area != null && !ReferenceProxySource.ContainsPoint(Area, spawnPoint)))
+        if (World == null || (Area != null && !ReferenceGripSource.ContainsPoint(Area, spawnPoint)))
             return null;
-        return ShaderPropertyLinks.ParamOf(Node) is { } param ? ReferenceProxy.Spawn(World, param, spawnPoint) : null;
+        return ShaderPropertyLinks.ParamOf(Node) is { } param ? ReferenceGrip.Spawn(World, param, spawnPoint) : null;
     }
 }

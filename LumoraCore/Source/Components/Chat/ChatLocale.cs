@@ -7,7 +7,9 @@ namespace Lumora.Core.Components.Chat;
 
 public static class ChatLocale
 {
-    public static readonly LocaleText Hint = "Chat.Hint".AsLocale("Say something. Enter sends, Esc closes");
+    public static readonly LocaleText Title = "Chat.Title".AsLocale("World Chat");
+    public static readonly LocaleText OpenHint = "Chat.OpenHint".AsLocale("Talk to everyone in this world");
+    public static readonly LocaleText Hint = "Chat.Hint".AsLocale("Enter sends, Shift+Enter adds a line, Esc closes");
 
     // sender label on lines the world posts, never a persons name
     public static readonly LocaleText World = "Chat.World".AsLocale("World");

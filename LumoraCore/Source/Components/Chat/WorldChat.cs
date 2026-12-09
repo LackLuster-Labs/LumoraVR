@@ -312,7 +312,7 @@ public sealed class WorldChat : Component
         WorldChatLine line;
         if (world)
         {
-            line = new WorldChatLine(null, string.Empty, ChatLocale.World.Resolve(), WorldInk, text, seq, World.Time.TotalTime,
+            line = new WorldChatLine(null, string.Empty, ChatText.CleanName(ChatLocale.World.Resolve()), WorldInk, text, seq, World.Time.TotalTime,
                 false, true, account, user.IsLocal, System.DateTime.UtcNow);
         }
         else
@@ -320,7 +320,7 @@ public sealed class WorldChat : Component
             string name = user.UserName.Value;
             if (string.IsNullOrWhiteSpace(name))
                 name = "User";
-            line = new WorldChatLine(user, account, ChatText.Clean(name), InkOf(user), text, seq, World.Time.TotalTime,
+            line = new WorldChatLine(user, account, ChatText.CleanName(name), InkOf(user), text, seq, World.Time.TotalTime,
                 user.IsLocal, false, account, user.IsLocal, System.DateTime.UtcNow);
             peer.Latest = line;
         }

@@ -21,14 +21,14 @@ public sealed class ScriptWireTarget : Component, ILaserPointerTarget
 
     public int InteractionTargetPriority => 1000;
 
-    public InteractionDescription GetInteractionDescription(InteractionLaser laser) => new()
+    public InteractionDescription GetInteractionDescription(InteractionBeam laser) => new()
     {
         Name = "Wire",
         Cursor = LaserCursor.Default,
         ForceActivate = false,
     };
 
-    public bool TryGetLaserPointerHit(InteractionLaser laser, in float3 rayOrigin, in float3 rayDirection, float maxDistance,
+    public bool TryGetLaserPointerHit(InteractionBeam laser, in float3 rayOrigin, in float3 rayDirection, float maxDistance,
         out LaserPointerHit hit)
     {
         hit = default;
@@ -38,7 +38,7 @@ public sealed class ScriptWireTarget : Component, ILaserPointerTarget
         return true;
     }
 
-    public void UpdateLaserPointer(InteractionLaser laser, int pointerId, in float3 rayOrigin, in float3 rayDirection, bool isPressed)
+    public void UpdateLaserPointer(InteractionBeam laser, int pointerId, in float3 rayOrigin, in float3 rayDirection, bool isPressed)
     {
         ScriptWireHit? shown = null;
         if (TryHit(laser, rayOrigin, rayDirection, float.MaxValue, out var found))
@@ -53,7 +53,7 @@ public sealed class ScriptWireTarget : Component, ILaserPointerTarget
         Space?.View?.SetWireHover(pointerId, shown);
     }
 
-    public void ClearLaserPointer(InteractionLaser laser, int pointerId)
+    public void ClearLaserPointer(InteractionBeam laser, int pointerId)
     {
         _hovered.Remove(pointerId);
         Space?.View?.SetWireHover(pointerId, null);
@@ -68,7 +68,7 @@ public sealed class ScriptWireTarget : Component, ILaserPointerTarget
         base.OnDestroy();
     }
 
-    private bool TryHit(InteractionLaser laser, in float3 rayOrigin, in float3 rayDirection, float maxDistance, out ScriptWireHit hit)
+    private bool TryHit(InteractionBeam laser, in float3 rayOrigin, in float3 rayDirection, float maxDistance, out ScriptWireHit hit)
     {
         hit = default;
         return Space is { IsDestroyed: false, IsShown: true } space && space.Kind == GraphKind.Script && space.View is { } view

@@ -89,9 +89,9 @@ public sealed class ScriptPulseMesh : ProceduralMesh
             }
         }
 
-        uploadHint[MeshUploadHint.Flag.Geometry] = true;
-        uploadHint[MeshUploadHint.Flag.Normals] = true;
-        uploadHint[MeshUploadHint.Flag.Colors] = true;
+        meshChanges[MeshChanges.Part.Geometry] = true;
+        meshChanges[MeshChanges.Part.Normals] = true;
+        meshChanges[MeshChanges.Part.Colors] = true;
     }
 
     private static void Put(PhosMesh mesh, ref int vertex, in float3 position, in float3 normal, in color tint)

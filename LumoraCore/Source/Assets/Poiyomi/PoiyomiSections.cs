@@ -305,7 +305,7 @@ public static class PoiyomiSections
         End();
         Group("Angular Alpha", "_AlphaAngular");
         Choice("_AngleType", "Angle Type", "Camera Face Model=0|Model Face Camera=1|Face Each Other=2");
-        Choice("_AngleCompareTo", "Model or Vert Positon", "Model=0|Vertex=1");
+        Choice("_AngleCompareTo", "Model or Vert Position", "Model=0|Vertex=1");
         Vector("_AngleForwardDirection", "Forward Direction", 3);
         Range("_CameraAngleMin", "Camera Angle Min", 0f, 180f);
         Range("_CameraAngleMax", "Camera Angle Max", 0f, 180f);

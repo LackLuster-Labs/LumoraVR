@@ -16,8 +16,8 @@ using Lumora.Core.Networking.Web;
 
 namespace Lumora.Core.Components.Files;
 
-// URL, Title and BroughtBy sync and save; each peer cleans values for its local display.
-// Host text comes from the URL, never the title. Opening requires confirmation on the pressing peer.
+// URL, Title and BroughtBy sync and save, each peer cleans them for its own display
+// the host text comes from the URL never the title, opening needs a confirm on the pressing peer
 [ComponentCategory("Assets/Files")]
 public sealed class LinkCard : Component
 {
@@ -157,7 +157,7 @@ public sealed class LinkCard : Component
         mesh.Size.Value = size;
         mesh.CornerRadius.Value = 0.016f;
         mesh.CornerSegments.Value = 4;
-        mesh.DualSided.Value = false;
+        mesh.DoubleSided.Value = false;
         var renderer = _backing.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = mesh;
         var glass = DashGlass.Attach(_backing);
@@ -179,11 +179,11 @@ public sealed class LinkCard : Component
         canvas.MaxViewDistance.Value = 30f;
         var backdrop = SettingsUI.Panel(_face, DashTheme.GlassBackdrop, DashTheme.OutlineStrong, DashTheme.RadiusPanel);
         var depthWall = _face.AttachComponent<UIUnlitMaterial>();
-        depthWall.ZWrite.Value = ZWrite.On;
+        depthWall.DepthWrite.Value = ZWrite.On;
         backdrop.Material.Target = depthWall;
 
         var content = SettingsUI.Fill(_face, "Content");
-        content.AttachComponent<GraphicChunkRoot>();
+        content.AttachComponent<DrawBatchRoot>();
         Build(content);
         Repaint();
     }
@@ -214,9 +214,9 @@ public sealed class LinkCard : Component
             if (context.Actor == null || ReferenceEquals(context.Actor, World?.LocalUser))
                 PressOpen();
         };
-        var driver = button.AddColorDriver(plate.Color, DashTheme.Accent, InteractionColorMode.Direct);
-        driver.HighlightColor.Value = DashTheme.AccentHover;
-        driver.PressedColor.Value = DashTheme.AccentPressed;
+        var driver = button.AddStateTint(plate.Color, DashTheme.Accent, TintBlend.Replace);
+        driver.HoverColor.Value = DashTheme.AccentHover;
+        driver.PushedColor.Value = DashTheme.AccentPressed;
         var label = SettingsUI.FillLabel(open, "Label", _strong, DashTheme.FontSmall, DashTheme.OnAccent, TextHorizontalAlignment.Center, shrinkToFit: true);
         label.Content.Value = OpenLabel.Resolve();
     }

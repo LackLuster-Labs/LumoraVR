@@ -7,6 +7,7 @@ using System.Text;
 using Lumora.Core.Components.Avatar;
 using Lumora.Core.Components.UI;
 using Lumora.Core.Math;
+using Lumora.Core.Physics;
 using Helio.UI;
 using LumoraMeshes = Lumora.Core.Components.Meshes;
 
@@ -27,29 +28,65 @@ public sealed class FavouriteNotice : Component
     private const float Fold = 0.3f;
     private const float BelowEyes = 0.18f;
     private const float Ahead = 0.85f;
+    private const float StripeLit = 0.013f;
+    private const float Ease = 0.12f;
+    private const float PillHeight = 0.03f;
+    private const float PillGap = 0.01f;
+    private const float PillPad = 0.016f;
+    private const float PillText = 0.015f;
+    private const float Depth = 0.006f;
 
     private static readonly color PanelColor = DashTheme.Panel.WithAlpha(0.95f);
+    private static readonly color PanelLit = DashTheme.SurfaceHover.WithAlpha(0.97f);
     private static readonly color Pink = DashTheme.IconPink;
 
-    private float _age;
+    public readonly record struct Pill(string Label, color Fill, color HoverFill, color Ink, Action Press);
 
-    // world thread only
+    private float _age;
+    private bool _shrunk;
+    private Action? _open;
+    private Pill? _pill;
+    private NoticeTouch? _card;
+    private NoticeTouch? _pillTouch;
+    private LumoraMeshes.RoundedQuadMesh? _panel;
+    private LumoraMeshes.RoundedQuadMesh? _stripe;
+    private LumoraMeshes.RoundedQuadMesh? _pillFace;
+    private float _stripeEdge;
+    private float _lit;
+    private float _pillLit;
+    private bool _used;
+    private string _title = string.Empty;
+    private string _text = string.Empty;
+
+    public bool Clickable => _card != null || _pillTouch != null;
+
+    public bool Hovered => !_used && (_card is { Hovered: true } || _pillTouch is { Hovered: true });
+
     public static void Show(World? world, Slot? near, string title, string text)
     {
         Logging.Logger.Log($"Favourites: {title}. {text}");
         ShowLocal(world, near, title, text);
     }
 
-    internal static void ShowLocal(World? world, Slot? near, string title, string text)
+    internal static void ShowLocal(World? world, Slot? near, string title, string text, Action? open = null, Pill? pill = null,
+        float age = 0f)
     {
         if (world?.RootSlot == null || world.IsDestroyed || world.LocalUser == null)
             return;
+        if (OnScreen)
+        {
+            DesktopNotices.Post(title, text, open, pill, age);
+            return;
+        }
         var slot = world.RootSlot.AddLocalSlot("Favourite Notice");
         slot.Persistent.Value = false;
         slot.GlobalPosition = Where(world, near);
         var notice = slot.AttachComponent<FavouriteNotice>();
-        notice.Compose(title, text);
+        notice._age = age;
+        notice.Compose(title, text, open, pill);
     }
+
+    private static bool OnScreen => Engine.Current?.InputInterface is { IsVRActive: false } && Engine.Current.WorldManager?.UserspaceWorld != null;
 
     private static float3 Where(World world, Slot? near)
     {
@@ -67,19 +104,27 @@ public sealed class FavouriteNotice : Component
         return spot - float3.Up * BelowEyes;
     }
 
-    private void Compose(string title, string text)
+    private void Compose(string title, string text, Action? open, Pill? pill)
     {
         var theme = NameplateTheme.For(World);
         Slot.AttachComponent<FaceLocalUser>();
+        _open = open;
+        _pill = pill;
+        _title = title;
+        _text = text;
 
         var lines = Wrap(text, LineChars);
-        float height = Pad * 2f + TitleSize * 1.4f + lines.Count * LineHeight;
+        float pillRow = _pill != null ? PillGap + PillHeight : 0f;
+        float height = Pad * 2f + TitleSize * 1.4f + lines.Count * LineHeight + pillRow;
         float top = height * 0.5f - Pad;
         float left = -Width * 0.5f + Pad + StripeWidth;
+        _stripeEdge = -Width * 0.5f + StripeWidth;
 
-        AddQuad("Panel", new float2(Width, height), new float3(0f, 0f, -0.002f), PanelColor, Radius, theme);
-        AddQuad("Stripe", new float2(StripeWidth, height - Radius * 2f), new float3(-Width * 0.5f + StripeWidth * 1.5f, 0f, -0.001f),
+        var panel = AddQuad("Panel", new float2(Width, height), new float3(0f, 0f, -0.002f), PanelColor, Radius, theme);
+        _panel = panel.GetComponent<LumoraMeshes.RoundedQuadMesh>();
+        var stripe = AddQuad("Stripe", new float2(StripeWidth, height - Radius * 2f), new float3(_stripeEdge + StripeWidth * 0.5f, 0f, -0.001f),
             Pink, StripeWidth * 0.5f, theme);
+        _stripe = stripe.GetComponent<LumoraMeshes.RoundedQuadMesh>();
 
         AddText("Title", title, new float3(left, top - TitleSize * 0.6f, 0f), TitleSize, Pink, theme);
         var body = new StringBuilder();
@@ -91,9 +136,32 @@ public sealed class FavouriteNotice : Component
         }
         AddText("Body", body.ToString(), new float3(left, top - TitleSize * 1.4f - LineHeight * 0.5f, 0f), BodySize, DashTheme.Text, theme)
             .VerticalAlign.Value = TextVerticalAlignment.Top;
+
+        if (_open != null)
+            _card = Target(panel, new float2(Width, height), 0f, null);
+        if (_pill is not { } wanted)
+            return;
+        float pillWidth = System.Math.Clamp(wanted.Label.Length * PillText * 0.6f + PillPad * 2f, 0.07f, 0.2f);
+        var at = new float3(Width * 0.5f - Pad - pillWidth * 0.5f, -height * 0.5f + Pad + PillHeight * 0.5f, -0.001f);
+        var face = AddQuad("Pill", new float2(pillWidth, PillHeight), at, wanted.Fill, PillHeight * 0.5f, theme);
+        _pillFace = face.GetComponent<LumoraMeshes.RoundedQuadMesh>();
+        var label = AddText("Label", wanted.Label, new float3(at.x, at.y, 0f), PillText, wanted.Ink, theme);
+        label.HorizontalAlign.Value = TextHorizontalAlignment.Center;
+        _pillTouch = Target(face, new float2(pillWidth, PillHeight), Depth * 0.5f, wanted.Label);
     }
 
-    private void AddQuad(string name, in float2 size, in float3 at, in color tint, float radius, NameplateTheme? theme)
+    private static NoticeTouch Target(Slot slot, in float2 size, float forward, string? label)
+    {
+        var box = slot.AttachComponent<BoxCollider>();
+        box.Type.Value = ColliderType.Trigger;
+        box.Size.Value = new float3(size.x, size.y, Depth);
+        box.Offset.Value = new float3(0f, 0f, forward);
+        var touch = slot.AttachComponent<NoticeTouch>();
+        touch.Label = label;
+        return touch;
+    }
+
+    private Slot AddQuad(string name, in float2 size, in float3 at, in color tint, float radius, NameplateTheme? theme)
     {
         var slot = Slot.AddSlot(name);
         slot.LocalPosition.Value = at;
@@ -106,6 +174,7 @@ public sealed class FavouriteNotice : Component
         if (theme?.PlateMaterial != null)
             renderer.Material.Target = theme.PlateMaterial;
         renderer.ShadowCastMode.Value = ShadowCastMode.Off;
+        return slot;
     }
 
     private TextRenderer AddText(string name, string content, in float3 at, float size, in color ink, NameplateTheme? theme)
@@ -123,32 +192,58 @@ public sealed class FavouriteNotice : Component
         return text;
     }
 
-    private static List<string> Wrap(string text, int width)
+    internal static List<string> Wrap(string text, int width)
     {
         var lines = new List<string>();
         var line = new StringBuilder();
-        foreach (var word in text.Split(' '))
+        foreach (var paragraph in text.Split('\n'))
         {
-            if (line.Length > 0 && line.Length + 1 + word.Length > width)
+            foreach (var word in paragraph.Split(' '))
             {
-                lines.Add(line.ToString());
-                line.Clear();
+                if (line.Length > 0 && line.Length + 1 + word.Length > width)
+                {
+                    lines.Add(line.ToString());
+                    line.Clear();
+                }
+                if (line.Length > 0)
+                    line.Append(' ');
+                line.Append(word);
             }
             if (line.Length > 0)
-                line.Append(' ');
-            line.Append(word);
+                lines.Add(line.ToString());
+            line.Clear();
         }
-        if (line.Length > 0)
-            lines.Add(line.ToString());
         return lines;
     }
 
     public override void OnUpdate(float delta)
     {
         base.OnUpdate(delta);
-        _age += delta;
-        if (_age < Linger)
+        if (!_used && OnScreen)
+        {
+            _used = true;
+            DesktopNotices.Post(_title, _text, _open, _pill, _age);
+            Slot.Destroy();
             return;
+        }
+        if (Clickable)
+        {
+            TakePress();
+            Light(delta);
+        }
+        if (Hovered)
+            _age = MathF.Min(_age, Linger);
+        else
+            _age += delta;
+        if (_age < Linger)
+        {
+            if (_shrunk)
+            {
+                Slot.LocalScale.Value = float3.One;
+                _shrunk = false;
+            }
+            return;
+        }
         float left = 1f - (_age - Linger) / Fold;
         if (left <= 0f)
         {
@@ -156,5 +251,65 @@ public sealed class FavouriteNotice : Component
             return;
         }
         Slot.LocalScale.Value = new float3(1f, left, 1f);
+        _shrunk = true;
     }
+
+    private void TakePress()
+    {
+        // defer actions until we are out of the touch scope - xlinka
+        if (_used)
+            return;
+        Action? run = _pillTouch is { Pressed: true } ? _pill?.Press : _card is { Pressed: true } ? _open : null;
+        if (run == null)
+            return;
+        _used = true;
+        _age = MathF.Max(_age, Linger);
+        foreach (var touch in new[] { _card, _pillTouch })
+        {
+            if (touch == null || touch.IsDestroyed)
+                continue;
+            touch.Enabled.Value = false;
+            var box = touch.Slot.GetComponent<BoxCollider>();
+            if (box != null)
+                box.Enabled.Value = false;
+        }
+        try
+        {
+            run();
+        }
+        catch (Exception ex)
+        {
+            Logging.Logger.Error($"Notice: the click threw: {ex.Message}");
+        }
+    }
+
+    private void Light(float delta)
+    {
+        float step = delta / Ease;
+        float lit = Toward(_lit, !_used && _card is { Hovered: true } ? 1f : 0f, step);
+        if (lit != _lit)
+        {
+            _lit = lit;
+            if (_panel is { IsDestroyed: false } panel)
+                panel.Color = color.Lerp(PanelColor, PanelLit, lit);
+            if (_stripe is { IsDestroyed: false } stripe)
+            {
+                float width = StripeWidth + (StripeLit - StripeWidth) * lit;
+                stripe.Size.Value = new float2(width, stripe.Size.Value.y);
+                stripe.CornerRadius.Value = width * 0.5f;
+                var at = stripe.Slot.LocalPosition.Value;
+                stripe.Slot.LocalPosition.Value = new float3(_stripeEdge + width * 0.5f, at.y, at.z);
+            }
+        }
+        if (_pill is not { } pill || _pillFace is not { IsDestroyed: false } face)
+            return;
+        float pillLit = Toward(_pillLit, !_used && _pillTouch is { Hovered: true } ? 1f : 0f, step);
+        if (pillLit == _pillLit)
+            return;
+        _pillLit = pillLit;
+        face.Color = color.Lerp(pill.Fill, pill.HoverFill, pillLit);
+    }
+
+    private static float Toward(float from, float to, float step)
+        => from < to ? MathF.Min(to, from + step) : MathF.Max(to, from - step);
 }

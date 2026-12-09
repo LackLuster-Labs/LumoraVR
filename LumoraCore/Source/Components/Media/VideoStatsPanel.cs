@@ -18,7 +18,7 @@ namespace Lumora.Core.Components.Media;
 [ComponentCategory("Media")]
 public sealed class VideoStatsPanel : Component
 {
-    public readonly SyncRef<VideoTextureProvider> Video;
+    public readonly SyncRef<VideoProvider> Video;
 
     // controls pixel space, scaled at placement
     public const float PanelWidth = 660f;
@@ -38,7 +38,7 @@ public sealed class VideoStatsPanel : Component
 
     public VideoStatsPanel()
     {
-        Video = new SyncRef<VideoTextureProvider>(this);
+        Video = new SyncRef<VideoProvider>(this);
     }
 
     public override void OnStart()
@@ -59,7 +59,7 @@ public sealed class VideoStatsPanel : Component
         frameMesh.Size.Value = new float2(PanelWidth + FrameMargin * 2f, PanelHeight + FrameMargin * 2f);
         frameMesh.CornerRadius.Value = FrameMargin;
         frameMesh.CornerSegments.Value = 4;
-        frameMesh.DualSided.Value = false;
+        frameMesh.DoubleSided.Value = false;
         var frameMaterial = DashGlass.Attach(frameSlot);
         var frameRenderer = frameSlot.AttachComponent<MeshRenderer>();
         frameRenderer.Mesh.Target = frameMesh;
@@ -68,7 +68,7 @@ public sealed class VideoStatsPanel : Component
 
         var fontSlot = Slot.AddLocalSlot("Font");
         _font = fontSlot.AttachComponent<FontProvider>();
-        _font.URL.Value = ImportDialog.ResolveFontUrl(World) ?? DashTheme.FontRegular;
+        _font.URL.Value = ImportPanel.ResolveFontUrl(World) ?? DashTheme.FontRegular;
         if (_font.FallbackURLs.Count == 0)
             _font.FallbackURLs.Add(DashTheme.FontRegular);
         _titleFont = fontSlot.AttachComponent<FontProvider>();
@@ -87,15 +87,15 @@ public sealed class VideoStatsPanel : Component
 
         var content = _canvasSlot.AddSlot("Content");
         Fill(content.AttachComponent<RectTransform>());
-        content.AttachComponent<GraphicChunkRoot>();
+        content.AttachComponent<DrawBatchRoot>();
         var column = content.AttachComponent<VerticalLayout>();
         column.Spacing.Value = 6f;
         column.PaddingLeft.Value = 12f;
         column.PaddingRight.Value = 12f;
         column.PaddingTop.Value = 12f;
         column.PaddingBottom.Value = 12f;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
 
         var header = content.AddSlot("Header");
         header.AttachComponent<RectTransform>();
@@ -107,8 +107,8 @@ public sealed class VideoStatsPanel : Component
         headerLayout.PaddingRight.Value = 6f;
         headerLayout.PaddingTop.Value = 6f;
         headerLayout.PaddingBottom.Value = 6f;
-        headerLayout.ForceExpandWidth.Value = false;
-        headerLayout.ForceExpandHeight.Value = true;
+        headerLayout.StretchWidth.Value = false;
+        headerLayout.StretchHeight.Value = true;
         var headerUi = new UIBuilder(header);
         headerUi.Font(_titleFont);
         headerUi.PushStyle().MinWidth(0f).PreferredWidth(0f).FlexibleWidth(1f);
@@ -121,12 +121,12 @@ public sealed class VideoStatsPanel : Component
         var close = headerUi.Button("×", OnClosePressed, DashTheme.Field);
         headerUi.PopStyle();
         close.Slot.Name.Value = "Close";
-        foreach (var driver in close.ColorDrivers)
+        foreach (var driver in close.StateTints)
         {
             if (driver == null || driver.IsDestroyed)
                 continue;
-            driver.HighlightColor.Value = DashTheme.Negative;
-            driver.PressedColor.Value = DashTheme.SurfacePressed;
+            driver.HoverColor.Value = DashTheme.Negative;
+            driver.PushedColor.Value = DashTheme.SurfacePressed;
             driver.Apply();
         }
 
@@ -148,8 +148,8 @@ public sealed class VideoStatsPanel : Component
             rowLayout.Spacing.Value = 10f;
             rowLayout.PaddingLeft.Value = 14f;
             rowLayout.PaddingRight.Value = 12f;
-            rowLayout.ForceExpandWidth.Value = false;
-            rowLayout.ForceExpandHeight.Value = true;
+            rowLayout.StretchWidth.Value = false;
+            rowLayout.StretchHeight.Value = true;
 
             var ui = new UIBuilder(row);
             ui.Font(_titleFont);
@@ -207,7 +207,7 @@ public sealed class VideoStatsPanel : Component
         Refresh(video, elapsed);
     }
 
-    private void Refresh(VideoTextureProvider video, float elapsed)
+    private void Refresh(VideoProvider video, float elapsed)
     {
         var asset = video.Asset;
         var decoder = video.DecoderStats;
@@ -218,7 +218,7 @@ public sealed class VideoStatsPanel : Component
             fps = (float)((decoder.VideoFrames - _lastFrames) / elapsed);
         _lastFrames = decoder.VideoFrames;
 
-        string engine = video.CurrentPlaybackEngine.Value;
+        string engine = video.ActiveBackend.Value;
         double length = video.ClipLength;
         var mixerStats = Engine.Current?.AudioSystem?.Simulator.Stats;
         var sb = _builder;
@@ -236,7 +236,7 @@ public sealed class VideoStatsPanel : Component
         sb.Append(decoder.DecoderSeconds >= 0.0 ? FormatTime(decoder.DecoderSeconds) : "-");
         sb.Append(" decoded   ").Append(FormatTime(video.IsStreaming ? 0.0 : video.Position));
         if (length > 0.0) sb.Append(" / ").Append(FormatTime(length));
-        sb.Append(" wanted   ").Append(video.CurrentClockError.Value.ToString("+0.00;-0.00")).Append(" s   ").Append(decoder.State ?? "-");
+        sb.Append(" wanted   ").Append(video.ClockDrift.Value.ToString("+0.00;-0.00")).Append(" s   ").Append(decoder.State ?? "-");
         SetText(_values[1], sb.ToString());
 
         sb.Clear();

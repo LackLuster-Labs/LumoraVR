@@ -8,14 +8,16 @@ namespace Lumora.Core.Components.Audio;
 [ComponentCategory("Audio")]
 public class VoicePermission : Component
 {
-    public readonly Sync<VoiceMode> MaxAllowedVoiceMode;
+    [OldName("MaxAllowedVoiceMode")]
+    public readonly Sync<VoiceMode> LoudestVoiceMode;
 
-    public readonly Sync<bool> AllowChangeOtherUsers;
+    [OldName("AllowChangeOtherUsers")]
+    public readonly Sync<bool> MayChangeOthers;
 
     public VoicePermission()
     {
-        MaxAllowedVoiceMode = new Sync<VoiceMode>(this, VoiceMode.Broadcast);
-        AllowChangeOtherUsers = new Sync<bool>(this, true);
+        LoudestVoiceMode = new Sync<VoiceMode>(this, VoiceMode.Broadcast);
+        MayChangeOthers = new Sync<bool>(this, true);
     }
 
     // null = world-wide. not cached since the slot can move under a user root at any time

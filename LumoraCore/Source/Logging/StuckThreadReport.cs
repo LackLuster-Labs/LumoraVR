@@ -140,10 +140,16 @@ internal static class StuckThreadReport
     private const string CaptureOverlayHint = "the graphics driver's capture overlay (nvspcap64: instant replay, the in-game overlay) is stuck in this frame: "
         + "turning that overlay off, or setting the driver's Vulkan/OpenGL present method to prefer native for this game, gets past it";
 
-    public static uint CurrentThreadId() => Supported ? GetCurrentThreadId() : 0;
+    public static uint CurrentThreadId() => OperatingSystem.IsLinux() ? LinuxThreadReport.CurrentThreadId()
+        : Supported ? GetCurrentThreadId() : 0;
 
     public static void Write(uint mainThread, double silentSeconds)
     {
+        if (OperatingSystem.IsLinux())
+        {
+            LinuxThreadReport.Write(mainThread, silentSeconds);
+            return;
+        }
         if (!Supported || mainThread == 0)
             return;
         try

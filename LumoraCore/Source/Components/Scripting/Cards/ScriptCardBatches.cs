@@ -450,7 +450,7 @@ internal sealed class ScriptCardBatches
         _filler.Fill(layer.Built, layer.Parts, layer.Maps, layer.Keys.Count);
         int count = layer.Keys.Count;
         renderer.Materials.EnsureExactCount(count);
-        renderer.MaterialPropertyBlocks.EnsureExactCount(count);
+        renderer.SurfaceOverrides.EnsureExactCount(count);
         renderer.EnsureExactSurfaceRenderPriorityCount(count);
         for (int i = 0; i < count; i++)
         {
@@ -459,7 +459,7 @@ internal sealed class ScriptCardBatches
             var material = renderer.Materials.GetElement(i);
             if (!ReferenceEquals(material.Target, key.Material))
                 material.Target = key.Material!;
-            var block = renderer.MaterialPropertyBlocks.GetElement(i);
+            var block = renderer.SurfaceOverrides.GetElement(i);
             if (!ReferenceEquals(block.Target, key.Block))
                 block.Target = key.Block!;
         }
@@ -476,7 +476,7 @@ internal sealed class ScriptCardBatches
         layer.Source!.SetMesh(layer.Built, _order.Count > 0 ? SurfacePacking.Builder?.Build(layer.Built, _order) : null);
         _order.Clear();
         renderer.SetLocallyHiddenMesh(null);
-        // the surface override materials go when the mesh is remade, see GraphicsChunk.SubmitChanges
+        // the surface override materials go when the mesh is remade, see DrawBatch.SubmitChanges
         renderer.FlagSurfacesDirty();
         layer.Shown = true;
     }
@@ -624,7 +624,7 @@ internal sealed class ScriptCardBatches
 
     private static Key KeyOf(MeshRenderer renderer, int surface)
     {
-        var block = surface < renderer.MaterialPropertyBlocks.Count ? renderer.MaterialPropertyBlocks.GetElement(surface).Target : null;
+        var block = surface < renderer.SurfaceOverrides.Count ? renderer.SurfaceOverrides.GetElement(surface).Target : null;
         return new Key(renderer.Materials.GetElement(surface).Target, block, renderer.GetSurfaceRenderPriority(surface));
     }
 
@@ -655,20 +655,22 @@ internal sealed class ScriptCardBatches
 
     // nothing the cell would draw differently. every look the card's renderer or the hook can give a surface of its
     // own, a clip window or stencil in the canvas's own space, and depth writes, keep the card drawing itself
+    // a cell mesh also can't keep separate canvas sort origins, so grouped cards must stay individual - xlinka
     private static bool PlainRenderer(MeshRenderer renderer, Part part, LocalMeshSource source)
         => !renderer.IsDestroyed && ReferenceEquals(renderer.Mesh.Target, source) && !renderer.PerSurfaceOrdering
+           && renderer.TransparencySortRoot == null
            && !renderer.HasOverlayOrder && renderer.ViewLayers == 0 && !(renderer.MaxViewDistance > 0f) && !renderer.LocalAway
            && renderer.LeadSurfaceSortingOffset == null && renderer.ShadowCastMode.Value == ShadowCastMode.Off
            && (!renderer.IsLocallyHidden || part.Hidden);
 
     private static bool PlainMaterial(IAssetProvider<MaterialAsset>? material) => material switch
     {
-        UIUnlitMaterial unlit => !unlit.IsDestroyed && !unlit.RectClip.Value && unlit.ClipOffset.Value == float2.Zero
-            && unlit.ZWrite.Value != ZWrite.On && unlit.StencilComparison.Value == StencilComparison.Always
-            && unlit.StencilOperation.Value == StencilOperation.Keep,
-        UITextMaterial text => !text.IsDestroyed && !text.RectClip.Value && text.ClipOffset.Value == float2.Zero
-            && text.ZWrite.Value != ZWrite.On && text.StencilComparison.Value == StencilComparison.Always
-            && text.StencilOperation.Value == StencilOperation.Keep,
+        UIUnlitMaterial unlit => !unlit.IsDestroyed && !unlit.UseClipRect.Value && unlit.ClipOffset.Value == float2.Zero
+            && unlit.DepthWrite.Value != ZWrite.On && unlit.StencilCompare.Value == StencilComparison.Always
+            && unlit.StencilAction.Value == StencilOperation.Keep,
+        UITextMaterial text => !text.IsDestroyed && !text.UseClipRect.Value && text.ClipOffset.Value == float2.Zero
+            && text.DepthWrite.Value != ZWrite.On && text.StencilCompare.Value == StencilComparison.Always
+            && text.StencilAction.Value == StencilOperation.Keep,
         _ => false,
     };
 
