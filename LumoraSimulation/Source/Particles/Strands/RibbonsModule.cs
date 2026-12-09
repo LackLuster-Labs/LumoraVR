@@ -17,12 +17,12 @@ public enum RibbonTimeSplitMode
 }
 
 // poll for every joining particle cut or not, skip one and a counter or timestamp goes stale and shifts later cuts
-public interface IRibbonSplitter
+public interface IRibbonBreaker
 {
-    bool ShouldSplit(ParticleRibbonsModule ribbons, int particleIndex);
+    bool ShouldSplit(RibbonSim ribbons, int particleIndex);
 }
 
-public sealed class ParticleRibbonsModule : ParticleSimModule
+public sealed class RibbonSim : ParticleSimModule
 {
     public const int RibbonLimit = 1024;
     public const int RibbonLengthLimit = 512;
@@ -41,7 +41,7 @@ public sealed class ParticleRibbonsModule : ParticleSimModule
     }
 
     private readonly ParticleBuffer<RibbonMembership> _membership = new();
-    private readonly List<IRibbonSplitter> _splitters = new();
+    private readonly List<IRibbonBreaker> _splitters = new();
 
     private RibbonEntry[] _entries = System.Array.Empty<RibbonEntry>();
     private float _distributionAccumulator;
@@ -71,8 +71,8 @@ public sealed class ParticleRibbonsModule : ParticleSimModule
     public float Ratio = 1f;
     public StrandDistribution Distribution = StrandDistribution.Random;
 
-    public bool UseParticleColor = true;
-    public bool UseParticleSize = true;
+    public bool FollowParticleColor = true;
+    public bool FollowParticleSize = true;
     public ParticleSizeAxis WidthAxis = ParticleSizeAxis.Average;
 
     // sampled 0 at the newest particle, 1 at the oldest
@@ -109,7 +109,7 @@ public sealed class ParticleRibbonsModule : ParticleSimModule
         for (int i = 0; i < Simulation.ModuleCount; i++)
         {
             var module = Simulation.GetModule(i);
-            if (module.IsActive && module is IRibbonSplitter splitter)
+            if (module.IsActive && module is IRibbonBreaker splitter)
                 _splitters.Add(splitter);
         }
     }
@@ -285,14 +285,14 @@ public sealed class ParticleRibbonsModule : ParticleSimModule
                 positions[j] = position;
 
                 var color = ColorScale;
-                if (UseParticleColor)
+                if (FollowParticleColor)
                     color *= renderColors[particle];
                 if (hasColorGradient)
                     color *= colorGradient!.Sample(t);
                 colors[j] = color;
 
                 float width = WidthScale;
-                if (UseParticleSize)
+                if (FollowParticleSize)
                     width *= ParticleSizeAxisHelper.Resolve(renderSizes[particle], WidthAxis);
                 if (hasWidthCurve)
                     width *= widthCurve!.Sample(t);
@@ -371,24 +371,24 @@ public sealed class ParticleRibbonsModule : ParticleSimModule
     }
 }
 
-public abstract class RibbonSplitterModule : ParticleSimModule, IRibbonSplitter
+public abstract class RibbonBreakerBase : ParticleSimModule, IRibbonBreaker
 {
     public override ParticleSimPhase Phase => ParticleSimPhase.Initializer;
 
     public override void SimulateChunk(int offset, int count, float deltaTime) { }
 
-    public abstract bool ShouldSplit(ParticleRibbonsModule ribbons, int particleIndex);
+    public abstract bool ShouldSplit(RibbonSim ribbons, int particleIndex);
 }
 
 // run length drawn per ribbon from the range, same min and max for fixed-length ribbons
-public sealed class SequenceRibbonSplitter : RibbonSplitterModule
+public sealed class RibbonBreakBySequence : RibbonBreakerBase
 {
     public int MinCount = 5;
     public int MaxCount = 10;
 
     private int _remaining;
 
-    public override bool ShouldSplit(ParticleRibbonsModule ribbons, int particleIndex)
+    public override bool ShouldSplit(RibbonSim ribbons, int particleIndex)
     {
         if (_remaining > 0)
         {
@@ -403,14 +403,14 @@ public sealed class SequenceRibbonSplitter : RibbonSplitterModule
     }
 }
 
-public sealed class TimeProximityRibbonSplitter : RibbonSplitterModule
+public sealed class RibbonBreakByTime : RibbonBreakerBase
 {
     public float Interval = 0.25f;
     public RibbonTimeSplitMode Mode = RibbonTimeSplitMode.SinceRibbonStart;
 
     private float _lastTime = float.NegativeInfinity;
 
-    public override bool ShouldSplit(ParticleRibbonsModule ribbons, int particleIndex)
+    public override bool ShouldSplit(RibbonSim ribbons, int particleIndex)
     {
         float now = Simulation.Time;
         if (now - _lastTime >= Interval)

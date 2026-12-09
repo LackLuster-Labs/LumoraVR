@@ -49,14 +49,14 @@ public sealed class SubEmissionBatch
 }
 
 // batches reach targets at end of step, never mid-step, a target that already emitted takes it next frame
-public sealed class SubEmissionManager
+public sealed class SpawnQueue
 {
     private readonly Dictionary<ParticleSimulation, List<SubEmissionBatch>> _pending = new();
     private readonly Stack<SubEmissionBatch> _pool = new();
 
     public ParticleSimulation Owner { get; }
 
-    public SubEmissionManager(ParticleSimulation owner) => Owner = owner;
+    public SpawnQueue(ParticleSimulation owner) => Owner = owner;
 
     // targets not listed here are dropped
     public void SetTargets(List<ParticleSimulation> targets)

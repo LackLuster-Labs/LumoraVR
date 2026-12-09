@@ -27,13 +27,13 @@ public enum FlipbookDrive
 public enum FlipbookLayout
 {
     // every frame in reading order
-    WholeSheet,
+    AllFrames,
 
     // one row only, each row is its own sequence
-    SingleRow,
+    OneRow,
 
     // one tile per particle picked at birth, no animation
-    RandomTile,
+    RandomFrame,
 }
 
 public sealed class ParticleFlipbookModule : ParticleSimModule
@@ -67,7 +67,7 @@ public sealed class ParticleFlipbookModule : ParticleSimModule
     public FlipbookLoopMode LoopMode = FlipbookLoopMode.Loop;
     public FlipbookDrive Drive = FlipbookDrive.Lifetime;
 
-    public FlipbookLayout Layout = FlipbookLayout.WholeSheet;
+    public FlipbookLayout Layout = FlipbookLayout.AllFrames;
 
     // SingleRow, row played, 0 is the top. ignored with RandomRow
     public int Row;
@@ -101,7 +101,7 @@ public sealed class ParticleFlipbookModule : ParticleSimModule
 
     // span the blend partner wraps in, the tile after a spans last is its first. one row in SingleRow, the whole
     // sheet otherwise, so a looping row crossfades back to its own start -xlinka
-    public int WrapSpan => Layout == FlipbookLayout.SingleRow ? ResolvedColumns : _resolvedFrameCount;
+    public int WrapSpan => Layout == FlipbookLayout.OneRow ? ResolvedColumns : _resolvedFrameCount;
 
     public override void PrepareUpdate(float deltaTime)
     {
@@ -112,8 +112,8 @@ public sealed class ParticleFlipbookModule : ParticleSimModule
         _usableRows = UsableRows(_resolvedFrameCount);
         _sequenceLength = Layout switch
         {
-            FlipbookLayout.SingleRow => ResolvedColumns,
-            FlipbookLayout.RandomTile => 1,
+            FlipbookLayout.OneRow => ResolvedColumns,
+            FlipbookLayout.RandomFrame => 1,
             _ => _resolvedFrameCount,
         };
         _cycleFrames = _sequenceLength * MathF.Max(CycleCount, 0f);
@@ -135,7 +135,7 @@ public sealed class ParticleFlipbookModule : ParticleSimModule
         var random = Simulation.Random;
 
         // the start frame IS the tile here, so a start-frame initializer running after this narrows the pick
-        if (Layout == FlipbookLayout.RandomTile)
+        if (Layout == FlipbookLayout.RandomFrame)
         {
             rows.Fill(0);
             for (int i = 0; i < starts.Length; i++)
@@ -144,7 +144,7 @@ public sealed class ParticleFlipbookModule : ParticleSimModule
         }
 
         int sequence = frames;
-        if (Layout == FlipbookLayout.SingleRow)
+        if (Layout == FlipbookLayout.OneRow)
         {
             sequence = ResolvedColumns;
             int usable = UsableRows(frames);
@@ -177,7 +177,7 @@ public sealed class ParticleFlipbookModule : ParticleSimModule
         var frames = _frames.Slice(offset, count);
         var starts = _startFrames.Slice(offset, count);
 
-        if (Layout == FlipbookLayout.RandomTile)
+        if (Layout == FlipbookLayout.RandomFrame)
         {
             int tiles = _resolvedFrameCount;
             for (int i = 0; i < count; i++)
@@ -190,7 +190,7 @@ public sealed class ParticleFlipbookModule : ParticleSimModule
 
         int total = _sequenceLength;
         float totalF = total;
-        bool singleRow = Layout == FlipbookLayout.SingleRow;
+        bool singleRow = Layout == FlipbookLayout.OneRow;
         var rows = singleRow ? _rows.Slice(offset, count) : default;
         int columns = ResolvedColumns;
         int lastRow = _usableRows - 1;
@@ -273,7 +273,7 @@ public sealed class ParticleFlipbookModule : ParticleSimModule
     }
 }
 
-public sealed class FlipbookStartFrameInitializer : ParticleValueInitializer<int>
+public sealed class FlipbookStartFrameInitializer : InitialValue<int>
 {
     public int MinFrame;
     public int MaxFrame = 1;

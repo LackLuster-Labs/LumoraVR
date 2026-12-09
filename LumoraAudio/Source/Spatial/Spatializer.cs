@@ -13,10 +13,44 @@ internal static class Spatializer
 {
     public const float SpeedOfSound = 343f;
 
+    // EARS
+    // level alone only says left or right, and a mono voice with gaps in it barely says that, music got away with it
+    // cos its loud and wide and never stops
+    // so a positioned sound gets what a head does to it, the far ear hears it later and duller and anything behind
+    // is a touch quieter and loses its top. a cheap sphere, not a measured head - xlinka
+
+    // metres, an average adult head
+    private const float HeadRadius = 0.0875f;
+    // woodworth's sphere, 0.66 ms between the ears with the sound hard to one side
+    public const float MaxInterauralSeconds = HeadRadius / SpeedOfSound * (MathF.PI * 0.5f + 1f);
+    // Hz, far ear cutoff with the sound hard to one side, it opens up as the sound comes round to the middle
+    private const float ShadowCutoff = 1600f;
+    // -12 dB high shelf on a sound straight behind, the ear flaps shade the top
+    // through the one-pole shelf that reads about -4 at 2 kHz, -7 at 4 kHz and -9 to -10 above, 1.5 or less up to 1 kHz
+    private const float RearShelfGain = 0.2511886f;
+    // -2 dB across the whole band on a sound straight behind
+    // the shelf alone left a voice behind you 0.1 dB quieter than in front so on speakers front and back were the same
+    private const float RearFloor = 0.7943282f;
+
     private const float PanEpsilon = 1e-5f;
-    private const float BehindAttenuation = 0.85f;
-    // -12 dB, far ear of a sound panned hard to one side
-    private const float FarEarFloor = 0.25118864f;
+    // -12 dB across the whole band, far ear of a sound hard to one side
+    // the shadow takes more off the top on top of this so the level gap grows with pitch like a real head
+    // -6 was too gentle, on speakers that gap alone only gets a voice a third of the way out to the side speaker
+    private const float FarEarFloor = 0.2511886f;
+
+    public static float ShapeGain(in AudioOutputParams output, float distance)
+    {
+        float gain = ShapeGain(output.Shape, distance);
+        if (output.Shape.Kind == AudioShapeKind.Global)
+            return gain;
+        float exponent = output.AttenuationExponent;
+        if (float.IsFinite(exponent) && exponent > 0f && exponent != 1f)
+            gain = MathF.Pow(gain, exponent);
+        float range = output.HearingDistance;
+        if (float.IsFinite(range) && range > 0f)
+            gain *= LuminaMath.Clamp((range - distance) / (range * 0.2f), 0f, 1f);
+        return gain;
+    }
 
     public static float ShapeGain(in AudioShape shape, float distance)
     {
@@ -60,35 +94,26 @@ internal static class Spatializer
         }
     }
 
-    public static void ChannelGains(in AudioOutputParams output, in AudioListenerParams listener, float3 delta, float distance, float shapeGain, out float left, out float right)
+    // ear gains and the cues on top, both faded in by the positioned share
+    public static void ChannelGains(in AudioOutputParams output, in AudioListenerParams listener, float3 delta, float distance,
+        float shapeGain, int sampleRate, out float left, out float right, out BinauralCues cues)
     {
         float flat = shapeGain * output.Volume;
         if (!float.IsFinite(flat))
             flat = 0f;
 
-        if (!output.Spatialize || !(output.SpatialBlend > 0f) || output.Shape.Kind == AudioShapeKind.Global || !(distance > 0f))
+        float blend = PositionedShare(output, distance);
+        if (!(blend > 0f))
         {
             left = flat;
             right = flat;
+            cues = BinauralCues.None;
             return;
         }
 
         float3 local = listener.Rotation.Inverse * delta;
-        float horizontal = MathF.Sqrt(local.x * local.x + local.z * local.z);
-        float pan = LuminaMath.Clamp(local.x / (horizontal + PanEpsilon), -1f, 1f);
-        // near ear and dead centre stay at full, only the far ear drops
-        // straight ahead is as loud as unpositioned, hard to the side is never silent in one ear
-        float panLeft = pan > 0f ? 1f + (FarEarFloor - 1f) * pan : 1f;
-        float panRight = pan < 0f ? 1f - (FarEarFloor - 1f) * pan : 1f;
-        // head faces -Z, so behind is positive local z
-        if (local.z > 0f)
-        {
-            panLeft *= BehindAttenuation;
-            panRight *= BehindAttenuation;
-        }
-
-        float range = MathF.Max(output.SpatializationTransitionRange, 1e-4f);
-        float blend = LuminaMath.Clamp(output.SpatialBlend * SmoothStep((distance - output.SpatializationStartDistance) / range), 0f, 1f);
+        StereoPan(local, out float panLeft, out float panRight, output.PanningStrength);
+        Cues(local, blend, sampleRate, out cues, output.PanningStrength);
 
         left = (1f + (panLeft - 1f) * blend) * flat;
         right = (1f + (panRight - 1f) * blend) * flat;
@@ -109,16 +134,67 @@ internal static class Spatializer
     }
 
     // ChannelGains' ear gains at full position, direction in listener space
-    public static void StereoPan(float3 local, out float left, out float right)
+    // near ear and dead centre stay at full, the far ear drops in dB with the sine of the angle so a voice 30 off
+    // centre already splits by half the full gap, and anything behind drops a little in both ears
+    // straight ahead is as loud as unpositioned, hard to the side is never silent in one ear
+    // the side share counts height too so a voice right overhead sits in the middle instead of flipping to
+    // whichever side it leans
+    // strength scales every dB of it, the voice directionality slider lands here and in Cues
+    public static void StereoPan(float3 local, out float left, out float right, float strength = 1f)
     {
-        float horizontal = MathF.Sqrt(local.x * local.x + local.z * local.z);
-        float pan = LuminaMath.Clamp(local.x / (horizontal + PanEpsilon), -1f, 1f);
-        left = pan > 0f ? 1f + (FarEarFloor - 1f) * pan : 1f;
-        right = pan < 0f ? 1f - (FarEarFloor - 1f) * pan : 1f;
-        if (local.z > 0f)
+        float length = MathF.Sqrt(local.x * local.x + local.y * local.y + local.z * local.z);
+        float pan = LuminaMath.Clamp(local.x / (length + PanEpsilon), -1f, 1f);
+        float rear = LuminaMath.Clamp(local.z / (length + PanEpsilon), 0f, 1f);
+        float scale = Strength(strength);
+        float far = MathF.Pow(FarEarFloor, scale * MathF.Abs(pan));
+        float back = rear > 0f ? MathF.Pow(RearFloor, scale * rear * (2f - rear)) : 1f;
+        left = (pan > 0f ? far : 1f) * back;
+        right = (pan < 0f ? far : 1f) * back;
+    }
+
+    // 0 or junk from a caller that never set it means the default head
+    private static float Strength(float strength) => float.IsFinite(strength) && strength > 0f ? strength : 1f;
+
+    // the cues at full position, each faded in by share the way the ear gains are
+    // head faces -Z so +x is the right and behind is +z
+    // strength deepens the shadow and the rear shelf with the ear gains, the delay is the head's own and stays put
+    public static void Cues(float3 local, float share, int sampleRate, out BinauralCues cues, float strength = 1f)
+    {
+        cues = BinauralCues.None;
+        float length = MathF.Sqrt(local.x * local.x + local.y * local.y + local.z * local.z);
+        if (!(share > 0f) || !(length > 1e-6f) || sampleRate <= 0)
+            return;
+        if (share > 1f)
+            share = 1f;
+        float lateral = local.x / length;
+        float rear = local.z / length;
+        if (!float.IsFinite(lateral) || !float.IsFinite(rear))
+            return;
+        float scale = Strength(strength);
+
+        float side = MathF.Min(MathF.Abs(lateral), 1f);
+        if (side > 0f)
         {
-            left *= BehindAttenuation;
-            right *= BehindAttenuation;
+            // woodworth, radius over c times angle plus its sine
+            float delay = HeadRadius / SpeedOfSound * (MathF.Asin(side) + side) * sampleRate * share;
+            // cutoff falls from wide open in the middle to ShadowCutoff hard to the side, lower with more strength
+            float pole = MathF.Exp(-2f * MathF.PI * ShadowCutoff / (side * scale * sampleRate)) * share;
+            if (lateral > 0f)
+            {
+                cues.DelayLeft = delay;
+                cues.ShadowLeft = pole;
+            }
+            else
+            {
+                cues.DelayRight = delay;
+                cues.ShadowRight = pole;
+            }
+        }
+        if (rear > 0f)
+        {
+            // eased so the darkening is mostly there by 120, not only right at the back
+            rear = MathF.Min(rear, 1f);
+            cues.Rear = 1f + (MathF.Pow(RearShelfGain, scale * rear * (2f - rear)) - 1f) * share;
         }
     }
 

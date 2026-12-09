@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Simulation.Particles.Modules;
 
-public sealed class OrientByVelocity : PositionModuleBase
+public sealed class FaceVelocity : PositionPassBase
 {
     public float3 Up = float3.Up;
 
@@ -14,7 +14,7 @@ public sealed class OrientByVelocity : PositionModuleBase
     public float MinimumVelocity;
 
     // speed band above the minimum where alignment fades in, 0 snaps
-    public float VelocityTransitionRange;
+    public float SpeedFadeRange;
 
     public override ParticleSimPhase Phase => ParticleSimPhase.Orientation;
     public override bool AllowMultipleInstances => false;
@@ -28,7 +28,7 @@ public sealed class OrientByVelocity : PositionModuleBase
         var velocities = PositionModule.Velocities.Slice(offset, count);
         var source = SourceRotations.Slice(offset, count);
         var target = Simulation.RenderRotations.Slice(offset, count);
-        float range = VelocityTransitionRange;
+        float range = SpeedFadeRange;
         float inverseRange = range > 1e-6f ? 1f / range : 0f;
 
         for (int i = 0; i < count; i++)
@@ -48,7 +48,7 @@ public sealed class OrientByVelocity : PositionModuleBase
 }
 
 // target point is in sim space
-public sealed class OrientAtPoint : ParticleSimModule
+public sealed class FacePoint : ParticleSimModule
 {
     public float3 TargetPoint;
     public float3 Up = float3.Up;

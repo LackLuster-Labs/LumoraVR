@@ -104,7 +104,7 @@ public abstract class PhosSubmesh
     {
         if (submesh.Topology != Topology)
         {
-            throw new InvalidOperationException("Submesh topology mismatch!");
+            throw new InvalidOperationException("The other submesh has a different topology");
         }
 
         IncreaseCount(submesh.Count);
@@ -171,7 +171,7 @@ public abstract class PhosSubmesh
         {
             if (version != PrimitivesVersion)
             {
-                throw new Exception("Primitive has been invalidated");
+                throw new Exception("This primitive is stale");
             }
         }
         else if (version != primitiveIDs[index])
@@ -183,7 +183,7 @@ public abstract class PhosSubmesh
 
             if (primitiveIDs[index] != version)
             {
-                throw new Exception("Primitive has been removed");
+                throw new Exception("This primitive is gone");
             }
 
             return true;

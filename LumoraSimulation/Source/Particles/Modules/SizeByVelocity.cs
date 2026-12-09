@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Simulation.Particles.Modules;
 
-public sealed class SizeMultiplierBySpeed : PositionModuleBase
+public sealed class SizeMultiplierBySpeed : PositionPassBase
 {
     public FloatCurve? Curve;
 
@@ -16,8 +16,8 @@ public sealed class SizeMultiplierBySpeed : PositionModuleBase
     public float MinMultiplier;
     public float MaxMultiplier = 4f;
 
-    public float3 ResultClampMin = float3.Zero;
-    public float3 ResultClampMax = new float3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+    public float3 MinResult = float3.Zero;
+    public float3 MaxResult = new float3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
 
     // a false axis keeps the incoming size, like a spark that stretches along its travel without getting fatter
     public bool ApplyX = true;
@@ -27,7 +27,7 @@ public sealed class SizeMultiplierBySpeed : PositionModuleBase
     public override ParticleSimPhase Phase => ParticleSimPhase.Appearance;
     public override ParticleRenderChannel Consumes => ParticleRenderChannel.Size;
     public override ParticleRenderChannel Produces => ParticleRenderChannel.Size;
-    public override ParticleLookRole LookRole => ParticleLookRole.SizeModifier;
+    public override ParticleLookRole LookRole => ParticleLookRole.SizeAdjust;
 
     public override void SimulateChunk(int offset, int count, float deltaTime)
     {
@@ -60,14 +60,14 @@ public sealed class SizeMultiplierBySpeed : PositionModuleBase
                 ApplyZ ? size.z * multiplier : size.z);
 
             target[i] = new float3(
-                ParticleMath.Clamp(scaled.x, ResultClampMin.x, ResultClampMax.x),
-                ParticleMath.Clamp(scaled.y, ResultClampMin.y, ResultClampMax.y),
-                ParticleMath.Clamp(scaled.z, ResultClampMin.z, ResultClampMax.z));
+                ParticleMath.Clamp(scaled.x, MinResult.x, MaxResult.x),
+                ParticleMath.Clamp(scaled.y, MinResult.y, MaxResult.y),
+                ParticleMath.Clamp(scaled.z, MinResult.z, MaxResult.z));
         }
     }
 }
 
-public sealed class SizeSineMultiplier : ParticleSimModule
+public sealed class SizeWave : ParticleSimModule
 {
     public float3 Frequency = float3.One;
     public float3 PhaseOffset = float3.Zero;
@@ -78,7 +78,7 @@ public sealed class SizeSineMultiplier : ParticleSimModule
     public override ParticleSimPhase Phase => ParticleSimPhase.Appearance;
     public override ParticleRenderChannel Consumes => ParticleRenderChannel.Size;
     public override ParticleRenderChannel Produces => ParticleRenderChannel.Size;
-    public override ParticleLookRole LookRole => ParticleLookRole.SizeModifier;
+    public override ParticleLookRole LookRole => ParticleLookRole.SizeAdjust;
 
     public override void SimulateChunk(int offset, int count, float deltaTime)
     {

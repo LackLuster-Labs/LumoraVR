@@ -278,7 +278,7 @@ public static class FluidCatalog
         var mesh = frame.AttachComponent<BoxMesh>();
         mesh.Size.Value = float3.One;
         var material = frame.AttachComponent<UnlitMaterial>();
-        material.TintColor.Value = FrameTint;
+        material.BaseColor.Value = FrameTint;
         material.BlendMode.Value = BlendMode.Alpha;
         var half = size * 0.5f;
         for (int axis = 0; axis < 3; axis++)
@@ -313,8 +313,8 @@ public static class FluidCatalog
         mesh.Radius.Value = 0.025f;
         mesh.Segments.Value = 16;
         mesh.Rings.Value = 10;
-        var material = knob.AttachComponent<PBS_Metallic>();
-        material.AlbedoColor.Value = HandleTint;
+        var material = knob.AttachComponent<LitMaterial>();
+        material.BaseColor.Value = HandleTint;
         var renderer = knob.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = mesh;
         renderer.Material.Target = material;
@@ -349,14 +349,14 @@ public static class FluidCatalog
         if (tint.a < 1f)
         {
             var glass = slot.AttachComponent<UnlitMaterial>();
-            glass.TintColor.Value = tint;
+            glass.BaseColor.Value = tint;
             glass.BlendMode.Value = BlendMode.Alpha;
             renderer.Material.Target = glass;
         }
         else
         {
-            var material = slot.AttachComponent<PBS_Metallic>();
-            material.AlbedoColor.Value = tint;
+            var material = slot.AttachComponent<LitMaterial>();
+            material.BaseColor.Value = tint;
             material.Smoothness.Value = 0.4f;
             renderer.Material.Target = material;
         }

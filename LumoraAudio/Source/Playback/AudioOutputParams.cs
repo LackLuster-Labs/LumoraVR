@@ -21,6 +21,9 @@ public struct AudioOutputParams
     public bool Spatialize;
     // 0 = plain stereo, 1 = fully positioned, in between blends the two
     public float SpatialBlend;
+    public float PanningStrength;
+    public float AttenuationExponent;
+    public float HearingDistance;
     // not positioned inside SpatializationStartDistance, fades into positioning over SpatializationTransitionRange
     // stops a source right at the ear from hard panning
     public float SpatializationStartDistance;
@@ -45,6 +48,8 @@ public struct AudioOutputParams
         Priority = 128,
         Spatialize = true,
         SpatialBlend = 1f,
+        PanningStrength = 1f,
+        AttenuationExponent = 1f,
         SpatializationStartDistance = 0.01f,
         SpatializationTransitionRange = 0.01f,
         Pitch = 1f,

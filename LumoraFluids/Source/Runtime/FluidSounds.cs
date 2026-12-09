@@ -36,7 +36,7 @@ public sealed class FluidSounds
         player.Clip.Target = clip;
         var output = slot.AttachComponent<AudioOutput>();
         output.Source.Target = player;
-        output.AudioTypeGroup.Value = AudioTypeGroup.SoundEffect;
+        output.MixGroup.Value = AudioMixGroup.Effects;
         output.Volume.Value = Math.Clamp(volume, 0f, 1f);
         output.Spatialize.Value = true;
         output.SpatialBlend.Value = 1f;

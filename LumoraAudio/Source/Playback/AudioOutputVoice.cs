@@ -22,7 +22,9 @@ public sealed class AudioOutputVoice
         int frame = System.Math.Max(1, space.Simulator.FrameSize);
         _scratch = new StereoSample[frame];
         _block = new StereoSample[frame];
+        _earMix = new StereoSample[frame];
         _fifo = new CircularAudioBuffer<StereoSample>(frame * FifoFrames);
+        _spareEars = new BinauralEars(space.Simulator.SampleRate);
     }
 
     private const int FifoFrames = 4;
@@ -48,7 +50,15 @@ public sealed class AudioOutputVoice
     private readonly object _paramLock = new object();
     private readonly HashSet<AudioListenerVoice> _stagedExcluded = new HashSet<AudioListenerVoice>();
     private readonly HashSet<AudioListenerVoice> _excluded = new HashSet<AudioListenerVoice>();
-    private readonly Dictionary<AudioListenerVoice, PairGain> _pairs = new Dictionary<AudioListenerVoice, PairGain>();
+    private readonly Dictionary<AudioListenerVoice, PairGain> _pairs = new Dictionary<AudioListenerVoice, PairGain>(2);
+
+    // EARS
+    // per listener, kept across the stereo and routed mixes so a switch between them doesnt restart the cues
+    // made here on the world thread with room for two so the usual one ear never allocates on the audio thread
+    // a listener that comes and goes hands its ears back as the spare - xlinka
+    private readonly Dictionary<AudioListenerVoice, BinauralEars> _ears = new Dictionary<AudioListenerVoice, BinauralEars>(2);
+    private BinauralEars? _spareEars;
+    private StereoSample[] _earMix;
 
     private AudioOutputParams _staged = AudioOutputParams.Default;
     private AudioOutputParams _current = AudioOutputParams.Default;
@@ -307,6 +317,7 @@ public sealed class AudioOutputVoice
         if (_scratch.Length == size) return;
         _scratch = new StereoSample[size];
         _block = new StereoSample[size];
+        _earMix = new StereoSample[size];
         _fifo = new CircularAudioBuffer<StereoSample>(size * FifoFrames);
         if (_w?.Fifo != null)
             EnsureWide(size, force: true);
@@ -317,6 +328,11 @@ public sealed class AudioOutputVoice
     {
         _pairs.Remove(listener);
         _w?.Matrices.Remove(listener);
+        if (_ears.Remove(listener, out BinauralEars? ears) && _spareEars == null)
+        {
+            ears.Reset();
+            _spareEars = ears;
+        }
     }
 
     // source this render reads, null while inactive. MarkShared groups outputs by it
@@ -404,7 +420,10 @@ public sealed class AudioOutputVoice
         // FIFO leftovers are the tail of the sound that just stopped, keep them and they blip in front of the next one
         if (_sourceActive && !active) ClearFifo();
         _sourceActive = active;
+        bool wasPlaying = _hasActiveSource;
         _hasActiveSource = active || (_ringing && _effects.Length > 0);
+        // same for the ear lines, but only once nothing plays through them, an effect tail still needs what they hold
+        if (wasPlaying && !_hasActiveSource) ClearEars();
         SharedPull = null;
     }
 
@@ -418,7 +437,7 @@ public sealed class AudioOutputVoice
             if (listener.Device == null) continue;
             anyBound = true;
             float distance = (_current.Position - listener.CurrentParams.Position).Length;
-            float gain = Spatializer.ShapeGain(_current.Shape, distance);
+            float gain = Spatializer.ShapeGain(_current, distance);
             if (gain > best) best = gain;
         }
         if (!anyBound) best = 1f;
@@ -877,8 +896,9 @@ public sealed class AudioOutputVoice
         float distance = delta.Length;
         if (!float.IsFinite(distance)) distance = 0f;
 
-        float shape = Spatializer.ShapeGain(_current.Shape, distance);
-        Spatializer.ChannelGains(_current, listenerParams, delta, distance, shape, out float left, out float right);
+        float shape = Spatializer.ShapeGain(_current, distance);
+        Spatializer.ChannelGains(_current, listenerParams, delta, distance, shape, Space.Simulator.SampleRate,
+            out float left, out float right, out BinauralCues cues);
 
         _pairs.TryGetValue(listener, out PairGain previous);
         _pairs[listener] = new PairGain { Left = left, Right = right };
@@ -886,7 +906,35 @@ public sealed class AudioOutputVoice
         if (previous.Left == 0f && previous.Right == 0f && left == 0f && right == 0f) return;
 
         Span<StereoSample> target = _current.IgnoreEffects ? listener.DryBuffer(frame) : listener.WetBuffer(frame);
-        SampleBuffers.MixRamped(target, _scratch.AsSpan(0, frame), previous.Left, left, previous.Right, right);
+        BinauralEars? ears = EarsFor(listener, Spatializer.PositionedShare(_current, distance) > 0f);
+        if (ears == null)
+        {
+            SampleBuffers.MixRamped(target, _scratch.AsSpan(0, frame), previous.Left, left, previous.Right, right);
+            return;
+        }
+        ears.Mix(_scratch.AsSpan(0, frame), target, previous.Left, left, previous.Right, right, cues,
+            previous.Left == 0f && previous.Right == 0f);
+    }
+
+    // the pair's ears from the first block it is positioned, kept after so the lines always hold the past a delay
+    // reads, and with no cues they mix to the bit what the plain gain mix does
+    // null while the output never was positioned for this listener
+    private BinauralEars? EarsFor(AudioListenerVoice listener, bool positioned)
+    {
+        if (_ears.TryGetValue(listener, out BinauralEars? ears))
+            return ears;
+        if (!positioned)
+            return null;
+        ears = _spareEars ?? new BinauralEars(Space.Simulator.SampleRate);
+        _spareEars = null;
+        _ears[listener] = ears;
+        return ears;
+    }
+
+    private void ClearEars()
+    {
+        foreach (BinauralEars ears in _ears.Values)
+            ears.Clear();
     }
 
     // carried channels x listener speakers. unpositioned = static map, positioned = panner
@@ -897,7 +945,7 @@ public sealed class AudioOutputVoice
         float3 delta = _current.Position - listenerParams.Position;
         float distance = delta.Length;
         if (!float.IsFinite(distance)) distance = 0f;
-        float shape = Spatializer.ShapeGain(_current.Shape, distance);
+        float shape = Spatializer.ShapeGain(_current, distance);
 
         AudioSpeakerLayout bus = listener.Bus;
         AudioSpeakerLayout signal = _routedSignal;
@@ -906,7 +954,7 @@ public sealed class AudioOutputVoice
         int carried = signal.ChannelCount;
         int size = speakers * carried;
         Span<float> target = w.Target.AsSpan(0, size);
-        RoutedGains(w, listenerParams, delta, distance, shape, signal, bus, target);
+        RoutedGains(w, listenerParams, delta, distance, shape, signal, bus, target, out BinauralCues cues);
 
         if (!w.Matrices.TryGetValue(listener, out float[]? previous) || previous.Length != size)
         {
@@ -916,27 +964,40 @@ public sealed class AudioOutputVoice
         }
 
         bool sounding = false;
+        bool wasSilent = true;
         for (int i = 0; i < size; i++)
         {
+            if (previous[i] != 0f)
+                wasSilent = false;
             if (previous[i] != 0f || target[i] != 0f)
-            {
                 sounding = true;
-                break;
-            }
         }
         if (sounding)
         {
             Span<float> into = _current.IgnoreEffects ? listener.DryChannels(frame) : listener.WetChannels(frame);
+            // a pair of ears takes the gain matrix into its own pair first, then the cues into the mix
+            // real speakers round the room get none, the listener's own head does that bit
+            bool positioned = Spatializer.PositionedShare(_current, distance) > 0f;
+            BinauralEars? ears = bus.IsSurround ? null : EarsFor(listener, positioned);
+            Span<StereoSample> pair = default;
+            if (ears != null)
+            {
+                pair = _earMix.AsSpan(0, frame);
+                pair.Clear();
+            }
+            Span<float> to = ears != null ? MemoryMarshal.Cast<StereoSample, float>(pair) : into;
             if (_wideSignal)
-                SurroundBus.MixRamped(into, speakers, w.Frames.AsSpan(0, frame).AsFloats(), WideSample.MaxChannels, carried, previous, target, frame);
+                SurroundBus.MixRamped(to, speakers, w.Frames.AsSpan(0, frame).AsFloats(), WideSample.MaxChannels, carried, previous, target, frame);
             else
-                SurroundBus.MixRamped(into, speakers, MemoryMarshal.Cast<StereoSample, float>(_scratch.AsSpan(0, frame)), 2, carried, previous, target, frame);
+                SurroundBus.MixRamped(to, speakers, MemoryMarshal.Cast<StereoSample, float>(_scratch.AsSpan(0, frame)), 2, carried, previous, target, frame);
+            if (ears != null)
+                ears.Mix(pair, MemoryMarshal.Cast<float, StereoSample>(into), 1f, 1f, 1f, 1f, cues, wasSilent);
         }
         target.CopyTo(previous);
     }
 
     private void RoutedGains(WideState w, in AudioListenerParams listener, float3 delta, float distance, float shape,
-        AudioSpeakerLayout signal, AudioSpeakerLayout bus, Span<float> gains)
+        AudioSpeakerLayout signal, AudioSpeakerLayout bus, Span<float> gains, out BinauralCues cues)
     {
         Span<float> fold = RoutedFold(w);
         int speakers = bus.ChannelCount;
@@ -945,6 +1006,7 @@ public sealed class AudioOutputVoice
         float flat = shape * _current.Volume;
         if (!float.IsFinite(flat)) flat = 0f;
         ReadOnlySpan<float> unplaced = StaticGains(w, signal, bus, _current.Speakers).Slice(0, size);
+        cues = BinauralCues.None;
 
         float blend = Spatializer.PositionedShare(_current, distance);
         if (!(blend > 0f))
@@ -982,7 +1044,8 @@ public sealed class AudioOutputVoice
         }
         else
         {
-            Spatializer.StereoPan(local, out float panLeft, out float panRight);
+            Spatializer.StereoPan(local, out float panLeft, out float panRight, _current.PanningStrength);
+            Spatializer.Cues(local, blend, Space.Simulator.SampleRate, out cues, _current.PanningStrength);
             for (int c = 0; c < carried; c++)
             {
                 placed[c] = panLeft * fold[c];

@@ -50,7 +50,7 @@ public enum ParticleLookRole
     SizeOverLife = 2,
 
     // scales or offsets whatever size comes in
-    SizeModifier = 4,
+    SizeAdjust = 4,
 
     SizeInitializer = 8,
 

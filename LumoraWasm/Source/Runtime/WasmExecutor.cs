@@ -9,8 +9,8 @@ using static Lumora.Wasm.WasmNumerics;
 
 namespace Lumora.Wasm;
 
-// one executor per thread, interpreted frames overlap in the same register array so calls dont copy arguments - xlinka
-// interpreter recursion stays off the fucking .NET stack and traps when frames run out, native calls use the separate guarded JIT path - xlinka
+// one executor per thread, interpreted frames overlap in the same register array so calls dont copy arguments
+// recursion stays off the fucking .NET stack and traps when frames run out, native calls use the guarded JIT - xlinka
 internal sealed class WasmExecutor
 {
     public const int DefaultStackSlots = 1 << 18;
@@ -44,6 +44,10 @@ internal sealed class WasmExecutor
     private long _reserve;
     private long _deadline = long.MaxValue;
     private int _invocations;
+    // the clock is read every so many host or direct calls, not on each. a call a node is thousands a frame, and the
+    // limit is seconds while fuel already stops a loop - xlinka
+    private const int ClockEvery = 32;
+    private int _clockIn;
 
     private WasmExecutor(int stackSlots)
     {
@@ -63,6 +67,7 @@ internal sealed class WasmExecutor
             _fuel = Math.Min(fuel, FuelSlice);
             _reserve = fuel - _fuel;
             _deadline = deadline;
+            _clockIn = 0;
         }
         _invocations++;
         try
@@ -166,6 +171,14 @@ internal sealed class WasmExecutor
         _fuel -= host.FuelCost;
         if (_fuel < 0)
             _fuel = Refuel(_fuel);
+        if (--_clockIn < 0)
+            CheckClock();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void CheckClock()
+    {
+        _clockIn = ClockEvery;
         if (Environment.TickCount64 >= _deadline)
             throw new WasmTrapException(WasmTrapCode.OutOfTime);
     }
@@ -219,8 +232,8 @@ internal sealed class WasmExecutor
         fuel -= cost;
         if (fuel < 0)
             fuel = Refuel(fuel);
-        if (Environment.TickCount64 >= _deadline)
-            throw new WasmTrapException(WasmTrapCode.OutOfTime);
+        if (--_clockIn < 0)
+            CheckClock();
         return fuel;
     }
 
@@ -243,7 +256,7 @@ internal sealed class WasmExecutor
     }
 
     // callers place kept across the call, inner code can name its own, a host functions trap is the callers
-    // a host call that traps leaves fuel as it was before the charge, same as the interpreter
+    // a host call that traps leaves fuel as it was before the charge, same as the interpreter - xlinka
     private void CallFromNative(WasmInstance caller, WasmFunction target, int at, int frameEnd)
     {
         var running = _nativeFn;

@@ -7,7 +7,7 @@ using Lumora.Core.Math;
 namespace Lumora.Simulation.Particles.Modules;
 
 // render position is the integrators state, take the old pivot offset off before adding the next or it gets integrated as fucking velocity - xlinka
-public sealed class PivotBySpeed : PositionModuleBase
+public sealed class PivotBySpeed : PositionPassBase
 {
     private readonly ParticleBuffer<float3> _shown = new();
 

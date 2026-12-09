@@ -47,7 +47,7 @@ public readonly struct ParticleLightCandidate
 
     public readonly float Range;
 
-    // this frame's worth, higher wins. formula in ParticleLightsModule
+    // this frame's worth, higher wins. formula in ParticleLighting
     public readonly float Rank;
 
     // stable for the particles life and across compaction so a renderer can match last frames lights
@@ -83,7 +83,7 @@ public readonly struct ParticleLightCandidate
 }
 
 // Candidates are sorted by descending rank. Renderers must retain a lit Key until beaten by about 1.25x and ramp intensity over about 0.1 s to avoid flicker. - xlinka
-public sealed class ParticleLightsModule : PositionModuleBase
+public sealed class ParticleLighting : PositionPassBase
 {
     public const int CandidateLimit = 256;
 

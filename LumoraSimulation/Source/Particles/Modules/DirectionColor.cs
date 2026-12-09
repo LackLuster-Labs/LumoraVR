@@ -66,7 +66,7 @@ public sealed class ColorByFacing : ParticleSimModule
 
 // spherical harmonic colour by direction, one colour per basis function over Order bands. order 1 is 4 colours, 2 is
 // 9, 3 is 16, 4 is 25. negative lobes clamped at zero -xlinka
-public sealed class ColorByDirectionHarmonics : PositionModuleBase
+public sealed class ColorByDirectionHarmonics : PositionPassBase
 {
     private const float Band0 = 0.2820948f;
 
@@ -196,8 +196,9 @@ public sealed class ColorByDirectionHarmonics : PositionModuleBase
     }
 }
 
-// Fit named directions to SH: order 1 uses least squares; orders 2+ hit each named color exactly. - xlinka
-// Use remaining degrees of freedom to approximate squared-cosine blends and reduce overshoot. Cache one double-precision matrix per mode/order. - xlinka
+// named directions get fit to SH, order 1 by least squares and orders 2+ hit each named colour exactly
+// the leftover freedom goes on approximating squared cosine blends to cut overshoot. one double precision matrix
+// cached per mode and order - xlinka
 public static class HarmonicColorFit
 {
     public const int MaxInputs = 6;

@@ -10,7 +10,7 @@ namespace Lumora.Fluids;
 // readers only trust it if its RefID was minted by the wearer and arrays are fixed length, see FluidProvenance
 // arrays size at mint so the whole first state rides in the creation record and never grows -xlinka
 [ComponentCategory("Users/Avatar")]
-public sealed class FluidPerson : UserRootComponent
+public sealed class FluidPerson : UserRootPart
 {
     public const int SpotCount = 48;
     public const int HeldCount = 2;

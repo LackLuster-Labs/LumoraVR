@@ -35,7 +35,7 @@ public struct HsvaColor
 }
 
 // multiplies the emitted colour by one drawn per particle, h, s, v and a each from its own range
-public sealed class HsvColorRangeInitializer : ParticleValueInitializer<colorHDR>
+public sealed class HsvColorRangeInitializer : InitialValue<colorHDR>
 {
     public HsvaColor Min = HsvaColor.White;
     public HsvaColor Max = HsvaColor.White;
@@ -84,7 +84,7 @@ public sealed class HsvColorOverLifetime : ParticleSimModule
     }
 }
 
-public sealed class HsvColorBySpeed : PositionModuleBase
+public sealed class HsvColorBySpeed : PositionPassBase
 {
     public float MinSpeed;
     public float MaxSpeed = 1f;

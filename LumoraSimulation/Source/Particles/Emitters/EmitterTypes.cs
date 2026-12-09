@@ -6,102 +6,102 @@ using Lumora.Core.Math;
 
 namespace Lumora.Simulation.Particles.Emitters;
 
-public enum DirectionTransformMode
+public enum DirectionScale
 {
     // full transform including scale, a scaled emitter emits proportionally faster
-    AsVector,
+    Scaled,
 
-    AsDirectionWithOriginalMagnitude,
+    KeepLength,
 
-    AsUnitDirection,
+    Unit,
 
     // already in simulation space, left alone
-    AsTargetSpaceVector,
+    SystemAxes,
 }
 
-public enum BoxEmitterDirection
+public enum BoxShapeDirection
 {
     Fixed,
 
-    ClosestFaceNormal,
+    NearestFace,
 }
 
-public enum SphereEmitterDirection
+public enum SphereShapeDirection
 {
     // straight out from the centre, unit length
-    RadialUniform,
+    Outward,
 
     // out from the centre, faster the further out it spawned
-    RadialProportional,
+    OutwardByDistance,
 
     // one authored direction for every particle
-    Forced,
+    Fixed,
 }
 
-public enum ConeEmitterDirection
+public enum ConeShapeDirection
 {
     Fixed,
 
     // out along the cone's flare
-    RadialUniform,
+    AlongFlare,
 }
 
-public enum CircleEmitterAlignment
+public enum CirclePlane
 {
     XY,
     XZ,
     YZ,
 }
 
-public enum CircleEmitterDirection
+public enum CircleShapeDirection
 {
-    RadialUniform,
-    RadialProportional,
+    Outward,
+    OutwardByDistance,
     Fixed,
 
     // fixed direction, scaled by how far out it spawned
-    FixedProportional,
+    FixedStrongerOut,
 
     // fixed direction, scaled by how far IN it spawned
-    FixedReversedProportional,
+    FixedStrongerIn,
 }
 
-public enum CylinderEmitterDirection
+public enum CylinderShapeDirection
 {
     Fixed,
 
     // straight out from the axis, ignores height
-    CircleUniform,
+    FromAxis,
 
     // out from the cylinder's centre, the caps splay
-    RadialUniform,
+    FromCentre,
 }
 
-public enum CylinderEmitterCapsDirection
+public enum CylinderCapShapeDirection
 {
     Fixed,
-    RadialUniform,
+    FromAxis,
 
     // along the cap's own normal
     Facing,
 }
 
-public enum LineEmitterDirection
+public enum LineShapeDirection
 {
     // relative to the line's own axis
-    LineAligned,
+    FollowLine,
 
     Fixed,
 }
 
-public enum MeshEmissionSource
+public enum MeshEmitSource
 {
     Vertices,
     Edges,
     Faces,
 }
 
-public enum MeshEmitterDirection
+public enum MeshEmitDirection
 {
     // one direction in mesh space for every particle
     LocalSpace,
@@ -110,24 +110,24 @@ public enum MeshEmitterDirection
     TangentSpace,
 }
 
-public static class DirectionTransformHelper
+public static class DirectionScaleMath
 {
-    public static float3 Transform(in float4x4 trs, in float3 direction, DirectionTransformMode mode)
+    public static float3 Transform(in float4x4 trs, in float3 direction, DirectionScale mode)
     {
         switch (mode)
         {
-            case DirectionTransformMode.AsVector:
+            case DirectionScale.Scaled:
                 return trs.MultiplyVector(direction);
-            case DirectionTransformMode.AsDirectionWithOriginalMagnitude:
+            case DirectionScale.KeepLength:
             {
                 float magnitude = direction.Length;
                 var rotated = trs.MultiplyVector(direction);
                 float len = rotated.Length;
                 return len > 1e-6f ? rotated * (magnitude / len) : rotated;
             }
-            case DirectionTransformMode.AsUnitDirection:
+            case DirectionScale.Unit:
                 return trs.MultiplyVector(direction).Normalized;
-            case DirectionTransformMode.AsTargetSpaceVector:
+            case DirectionScale.SystemAxes:
                 return direction;
             default:
                 return float3.Zero;

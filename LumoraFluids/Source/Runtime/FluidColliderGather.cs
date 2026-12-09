@@ -225,7 +225,7 @@ public sealed class FluidColliderGather
         if (collider == null || collider.IsDestroyed || !collider.Enabled.Value || collider.Slot is not { IsDestroyed: false } slot || !slot.IsActive)
             return;
         var type = collider.Type.Value;
-        if (type is ColliderType.NoCollision or ColliderType.CharacterController)
+        if (type is ColliderType.Passthrough or ColliderType.CharacterOnly)
             return;
         if (collider is TriangleCollider)
             return;

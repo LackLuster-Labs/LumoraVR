@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Simulation.Particles.Modules;
 
-public abstract class ParticleValueInitializer<T> : ParticleSimModule where T : unmanaged
+public abstract class InitialValue<T> : ParticleSimModule where T : unmanaged
 {
     // empty when the owning module is missing, skip
     protected abstract Span<T> Buffer { get; }
@@ -31,7 +31,7 @@ public abstract class ParticleValueInitializer<T> : ParticleSimModule where T : 
 // LIFETIME
 
 // multiplies the emitted lifetime
-public sealed class LifetimeConstantInitializer : ParticleValueInitializer<float>
+public sealed class InitialLifetime : InitialValue<float>
 {
     public float Lifetime = 1f;
 
@@ -45,7 +45,7 @@ public sealed class LifetimeConstantInitializer : ParticleValueInitializer<float
 }
 
 // multiplies the emitted lifetime by a per-particle draw from the range
-public sealed class LifetimeRangeInitializer : ParticleValueInitializer<float>
+public sealed class InitialLifetimeRange : InitialValue<float>
 {
     public float MinLifetime = 1f;
     public float MaxLifetime = 2f;
@@ -63,9 +63,9 @@ public sealed class LifetimeRangeInitializer : ParticleValueInitializer<float>
 // SPEED AND VELOCITY
 
 // writes the velocity column the position integrator owns
-public abstract class VelocityInitializerBase : ParticleValueInitializer<float3>
+public abstract class InitialVelocityBase : InitialValue<float3>
 {
-    protected PositionSimulatorModule? PositionModule { get; private set; }
+    protected PositionIntegrator? PositionModule { get; private set; }
 
     protected override Span<float3> Buffer
         => PositionModule != null ? PositionModule.Velocities : default;
@@ -73,12 +73,12 @@ public abstract class VelocityInitializerBase : ParticleValueInitializer<float3>
     public override void ModulesUpdated()
     {
         base.ModulesUpdated();
-        PositionModule = Simulation.TryGetModule<PositionSimulatorModule>();
+        PositionModule = Simulation.TryGetModule<PositionIntegrator>();
     }
 }
 
 // scales the emitter's direction to a fixed speed
-public sealed class SpeedConstantInitializer : VelocityInitializerBase
+public sealed class InitialSpeed : InitialVelocityBase
 {
     public float Speed = 1f;
 
@@ -90,7 +90,7 @@ public sealed class SpeedConstantInitializer : VelocityInitializerBase
 }
 
 // scales the emitter's direction to a per-particle speed from the range
-public sealed class SpeedRangeInitializer : VelocityInitializerBase
+public sealed class InitialSpeedRange : InitialVelocityBase
 {
     public float MinSpeed;
     public float MaxSpeed = 1f;
@@ -104,7 +104,7 @@ public sealed class SpeedRangeInitializer : VelocityInitializerBase
 }
 
 // replaces velocity outright, ignores the emission direction
-public sealed class VelocityConstantInitializer : VelocityInitializerBase
+public sealed class InitialVelocity : InitialVelocityBase
 {
     public float3 Velocity;
 
@@ -112,7 +112,7 @@ public sealed class VelocityConstantInitializer : VelocityInitializerBase
 }
 
 // replaces velocity with a per-axis draw from the range
-public sealed class VelocityRangeInitializer : VelocityInitializerBase
+public sealed class InitialVelocityRange : InitialVelocityBase
 {
     public float3 MinVelocity;
     public float3 MaxVelocity = float3.One;
@@ -128,7 +128,7 @@ public sealed class VelocityRangeInitializer : VelocityInitializerBase
 // SIZE
 
 // multiplies the emitted size, per axis
-public sealed class SizeConstantInitializer : ParticleValueInitializer<float3>
+public sealed class InitialSize : InitialValue<float3>
 {
     public float3 Size = float3.One;
 
@@ -145,7 +145,7 @@ public sealed class SizeConstantInitializer : ParticleValueInitializer<float3>
 
 // multiplies the emitted size. uniform draws ONE number for all three axes and keeps proportions, non-uniform draws
 // per axis and squashes
-public sealed class SizeRangeInitializer : ParticleValueInitializer<float3>
+public sealed class InitialSizeRange : InitialValue<float3>
 {
     public float3 MinSize = float3.One;
     public float3 MaxSize = float3.One;
@@ -173,7 +173,7 @@ public sealed class SizeRangeInitializer : ParticleValueInitializer<float3>
 }
 
 // multiplies the emitted size by one scalar on every axis
-public sealed class UniformSizeConstantInitializer : ParticleValueInitializer<float3>
+public sealed class InitialUniformSize : InitialValue<float3>
 {
     public float Size = 1f;
 
@@ -189,7 +189,7 @@ public sealed class UniformSizeConstantInitializer : ParticleValueInitializer<fl
 }
 
 // multiplies the emitted size by one per-particle scalar from the range
-public sealed class UniformSizeRangeInitializer : ParticleValueInitializer<float3>
+public sealed class InitialUniformSizeRange : InitialValue<float3>
 {
     public float MinSize = 1f;
     public float MaxSize = 1f;
@@ -209,7 +209,7 @@ public sealed class UniformSizeRangeInitializer : ParticleValueInitializer<float
 // COLOUR
 
 // multiplies the emitted colour
-public sealed class ColorConstantInitializer : ParticleValueInitializer<colorHDR>
+public sealed class InitialColor : InitialValue<colorHDR>
 {
     public colorHDR Color = colorHDR.White;
 
@@ -223,7 +223,7 @@ public sealed class ColorConstantInitializer : ParticleValueInitializer<colorHDR
 }
 
 // multiplies the emitted colour by a per-particle draw between two colours
-public sealed class ColorRangeInitializer : ParticleValueInitializer<colorHDR>
+public sealed class InitialColorRange : InitialValue<colorHDR>
 {
     public colorHDR MinColor = colorHDR.White;
     public colorHDR MaxColor = colorHDR.White;
@@ -238,7 +238,7 @@ public sealed class ColorRangeInitializer : ParticleValueInitializer<colorHDR>
     }
 }
 
-public sealed class ColorListInitializer : ParticleValueInitializer<colorHDR>
+public sealed class InitialColorList : InitialValue<colorHDR>
 {
     public colorHDR[]? Colors;
     public float[]? Weights;
@@ -291,7 +291,7 @@ public sealed class ColorListInitializer : ParticleValueInitializer<colorHDR>
 // ROTATION
 
 // roll around the facing axis, radians
-public sealed class RotationConstantInitializer : ParticleValueInitializer<floatQ>
+public sealed class InitialRoll : InitialValue<floatQ>
 {
     public float Roll;
 
@@ -306,7 +306,7 @@ public sealed class RotationConstantInitializer : ParticleValueInitializer<float
 }
 
 // random roll around the facing axis, radians
-public sealed class RotationRangeInitializer : ParticleValueInitializer<floatQ>
+public sealed class InitialRollRange : InitialValue<floatQ>
 {
     public float MinRoll;
     public float MaxRoll = MathF.PI * 2f;
@@ -322,7 +322,7 @@ public sealed class RotationRangeInitializer : ParticleValueInitializer<floatQ>
 }
 
 // euler angles in degrees
-public sealed class Rotation3DConstantInitializer : ParticleValueInitializer<floatQ>
+public sealed class InitialRotation : InitialValue<floatQ>
 {
     public float3 EulerAngles;
 
@@ -340,7 +340,7 @@ public sealed class Rotation3DConstantInitializer : ParticleValueInitializer<flo
 }
 
 // per-axis random euler angles, degrees
-public sealed class Rotation3DEulerRangeInitializer : ParticleValueInitializer<floatQ>
+public sealed class InitialRotationRange : InitialValue<floatQ>
 {
     public float3 MinEulerAngles;
     public float3 MaxEulerAngles = new float3(360f, 360f, 360f);
@@ -351,16 +351,16 @@ public sealed class Rotation3DEulerRangeInitializer : ParticleValueInitializer<f
     {
         var random = Simulation.Random;
         for (int i = 0; i < data.Length; i++)
-            data[i] *= floatQ.Euler(random.Range(MinEulerAngles, MaxEulerAngles) * Rotation3DConstantInitializer.DegToRad);
+            data[i] *= floatQ.Euler(random.Range(MinEulerAngles, MaxEulerAngles) * InitialRotation.DegToRad);
     }
 }
 
 // ANGULAR VELOCITY
 
 // writes the angular velocity column the rotation integrator owns
-public abstract class AngularVelocityInitializerBase : ParticleValueInitializer<float3>
+public abstract class InitialSpinBase : InitialValue<float3>
 {
-    protected RotationSimulatorModule? RotationModule { get; private set; }
+    protected RotationIntegrator? RotationModule { get; private set; }
 
     protected override Span<float3> Buffer
         => RotationModule != null ? RotationModule.AngularVelocities : default;
@@ -368,12 +368,12 @@ public abstract class AngularVelocityInitializerBase : ParticleValueInitializer<
     public override void ModulesUpdated()
     {
         base.ModulesUpdated();
-        RotationModule = Simulation.TryGetModule<RotationSimulatorModule>();
+        RotationModule = Simulation.TryGetModule<RotationIntegrator>();
     }
 }
 
 // spin around the facing axis, rad/s
-public sealed class AngularVelocityConstantInitializer : AngularVelocityInitializerBase
+public sealed class InitialSpin : InitialSpinBase
 {
     public float AngularVelocity;
 
@@ -382,7 +382,7 @@ public sealed class AngularVelocityConstantInitializer : AngularVelocityInitiali
 }
 
 // random spin around the facing axis, rad/s
-public sealed class AngularVelocityRangeInitializer : AngularVelocityInitializerBase
+public sealed class InitialSpinRange : InitialSpinBase
 {
     public float MinAngularVelocity;
     public float MaxAngularVelocity = MathF.PI;
@@ -396,7 +396,7 @@ public sealed class AngularVelocityRangeInitializer : AngularVelocityInitializer
 }
 
 // spin on all three axes, rad/s
-public sealed class AngularVelocity3DConstantInitializer : AngularVelocityInitializerBase
+public sealed class InitialSpin3D : InitialSpinBase
 {
     public float3 AngularVelocity;
 
@@ -404,7 +404,7 @@ public sealed class AngularVelocity3DConstantInitializer : AngularVelocityInitia
 }
 
 // random spin on all three axes from a per-axis range, rad/s
-public sealed class AngularVelocity3DRangeInitializer : AngularVelocityInitializerBase
+public sealed class InitialSpin3DRange : InitialSpinBase
 {
     public float3 MinAngularVelocity;
     public float3 MaxAngularVelocity = new float3(MathF.PI, MathF.PI, MathF.PI);

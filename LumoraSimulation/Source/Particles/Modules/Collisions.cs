@@ -12,7 +12,7 @@ public sealed class ParticleCollisionModule : ParticleSimModule
 {
     private bool _threadSafe;
 
-    public IParticleCollisionRaycaster? Raycaster;
+    public IParticleHitTest? Raycaster;
 
     // speed kept on a bounce, 0 sticks, 1 fully elastic
     public float BounceRatio;
@@ -56,7 +56,7 @@ public enum ImpactSpawnDirection
 
 // reads the hits the integrator recorded this step. single threaded after all chunks so the batch is never shared
 // between threads
-public sealed class ImpactSubEmitter : SubEmitterBase
+public sealed class SpawnOnImpact : SpawnModuleBase
 {
     // children start this far off the surface or the first step hits it again
     private const float SurfaceGap = 1e-3f;

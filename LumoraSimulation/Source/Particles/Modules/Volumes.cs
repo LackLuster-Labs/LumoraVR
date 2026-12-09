@@ -8,7 +8,7 @@ namespace Lumora.Simulation.Particles.Modules;
 
 // a box placed in simulation space that holds a volume texture's texels. the box is the unit cube, -0.5 to 0.5 on each
 // axis, moved into place by VolumeToSimulation -xlinka
-public abstract class VolumeModuleBase : PositionModuleBase
+public abstract class VolumeModuleBase : PositionPassBase
 {
     private float4x4 _volumeToSimulation = float4x4.Identity;
     private float4x4 _simulationToVolume = float4x4.Identity;
@@ -65,7 +65,7 @@ public sealed class VolumeForce : VolumeModuleBase
     public bool Signed = true;
 
     public float Strength = 1f;
-    public ParticleForceMode Mode = ParticleForceMode.Additive;
+    public ForceBlend Mode = ForceBlend.Add;
 
     public override ParticleSimPhase Phase => ParticleSimPhase.Force;
 

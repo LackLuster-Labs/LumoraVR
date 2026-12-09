@@ -275,7 +275,7 @@ public struct PhosVertex
             // Using global version
             if (version != mesh.VerticesVersion)
             {
-                throw new Exception($"Vertex has been invalidated, index: {index}");
+                throw new Exception($"Vertex {index} is stale");
             }
         }
         else
@@ -292,7 +292,7 @@ public struct PhosVertex
 
                 if (mesh.vertexIDs[index] != version)
                 {
-                    throw new Exception($"Vertex has been removed, original index: {originalIndex}, version: {version}");
+                    throw new Exception($"Vertex {originalIndex} is gone, version {version}");
                 }
 
                 return true;

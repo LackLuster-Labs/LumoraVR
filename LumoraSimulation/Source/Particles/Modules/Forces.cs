@@ -6,33 +6,33 @@ using Lumora.Core.Math;
 
 namespace Lumora.Simulation.Particles.Modules;
 
-public enum ParticleForceMode
+public enum ForceBlend
 {
     // velocity += force * strength * dt
-    Additive,
+    Add,
 
     // bends direction, keeps speed
-    MaintainSpeed,
+    Bend,
 
     // turns toward the force direction at a rate set by strength, keeps speed
-    AlterDirection,
+    Steer,
 
-    OverrideVelocity,
+    SetVelocity,
 
     // keeps current speed, takes the force's direction
-    OverrideDirection,
+    SetDirection,
 }
 
 public static class ParticleForceHelper
 {
-    public static void Apply(ref float3 velocity, ParticleForceMode mode, in float3 force, float strength, float deltaTime)
+    public static void Apply(ref float3 velocity, ForceBlend mode, in float3 force, float strength, float deltaTime)
     {
         switch (mode)
         {
-            case ParticleForceMode.Additive:
+            case ForceBlend.Add:
                 velocity += force * (strength * deltaTime);
                 break;
-            case ParticleForceMode.MaintainSpeed:
+            case ForceBlend.Bend:
             {
                 float speed = velocity.Length;
                 var steered = velocity + force * (strength * deltaTime);
@@ -40,7 +40,7 @@ public static class ParticleForceHelper
                 velocity = len > 1e-6f ? steered * (speed / len) : velocity;
                 break;
             }
-            case ParticleForceMode.AlterDirection:
+            case ForceBlend.Steer:
             {
                 float speed = velocity.Length;
                 if (speed < 1e-6f)
@@ -54,10 +54,10 @@ public static class ParticleForceHelper
                 velocity = len > 1e-6f ? blended * (speed / len) : velocity;
                 break;
             }
-            case ParticleForceMode.OverrideVelocity:
+            case ForceBlend.SetVelocity:
                 velocity = force * strength;
                 break;
-            case ParticleForceMode.OverrideDirection:
+            case ForceBlend.SetDirection:
             {
                 float forceLen = force.Length;
                 if (forceLen > 1e-6f)
@@ -78,10 +78,10 @@ public static class ParticleForceHelper
 }
 
 // uniform force in sim space
-public sealed class LinearForce : PositionModuleBase
+public sealed class SteadyForce : PositionPassBase
 {
     public float3 Force;
-    public ParticleForceMode Mode = ParticleForceMode.Additive;
+    public ForceBlend Mode = ForceBlend.Add;
     public float Strength = 1f;
 
     public override ParticleSimPhase Phase => ParticleSimPhase.Force;
@@ -91,7 +91,7 @@ public sealed class LinearForce : PositionModuleBase
         if (PositionModule == null)
             return;
         var velocities = PositionModule.Velocities.Slice(offset, count);
-        if (Mode == ParticleForceMode.Additive)
+        if (Mode == ForceBlend.Add)
         {
             var step = Force * (Strength * deltaTime);
             for (int i = 0; i < count; i++)
@@ -103,8 +103,8 @@ public sealed class LinearForce : PositionModuleBase
     }
 }
 
-// one signed magnitude along an axis. separate from LinearForce because one number is easier to drive
-public sealed class GravityForce : PositionModuleBase
+// one signed magnitude along an axis. separate from SteadyForce because one number is easier to drive
+public sealed class FallForce : PositionPassBase
 {
     public float3 Axis = float3.Up;
     public float Magnitude = -9.81f;
@@ -125,7 +125,7 @@ public sealed class GravityForce : PositionModuleBase
 }
 
 // per second fraction of current speed, clamped at zero so a long frame cant reverse a particle
-public sealed class VelocityDrag : PositionModuleBase
+public sealed class SpeedDrag : PositionPassBase
 {
     public float Drag = 1f;
 
@@ -142,7 +142,7 @@ public sealed class VelocityDrag : PositionModuleBase
     }
 }
 
-public sealed class AngularVelocityDrag : RotationModuleBase
+public sealed class SpinDrag : RotationPassBase
 {
     public float Drag = 1f;
 
@@ -160,7 +160,7 @@ public sealed class AngularVelocityDrag : RotationModuleBase
 }
 
 // with angular drag it settles at a terminal spin rate
-public sealed class ConstantAngularVelocityForce : RotationModuleBase
+public sealed class SteadySpin : RotationPassBase
 {
     // rad/s^2, per axis
     public float3 Force;
@@ -178,22 +178,22 @@ public sealed class ConstantAngularVelocityForce : RotationModuleBase
     }
 }
 
-public enum RadialForceMode
+public enum FalloffCurve
 {
     // gravity like, violent as fuck up close, hence the distance clamps
-    InverseSquared,
-    InverseLinear,
-    Squared,
+    InverseSquare,
+    Inverse,
+    Square,
     Linear,
 
     // same pull everywhere inside the clamp range
     Constant,
 }
 
-public abstract class RadialForceBase : PositionModuleBase
+public abstract class PointForceBase : PositionPassBase
 {
     public float Force = 1f;
-    public RadialForceMode Mode = RadialForceMode.InverseSquared;
+    public FalloffCurve Mode = FalloffCurve.InverseSquare;
     public float MinDistance = 0.01f;
     public float MaxDistance = float.PositiveInfinity;
     public float MinForce = float.NegativeInfinity;
@@ -237,11 +237,11 @@ public abstract class RadialForceBase : PositionModuleBase
 
             float magnitude = Mode switch
             {
-                RadialForceMode.InverseSquared => scaled / ParticleMath.Clamp(sqrDistance, _minDistSqr, _maxDistSqr),
-                RadialForceMode.InverseLinear => scaled * ParticleMath.Clamp(invDistance, _maxDistInv, _minDistInv),
-                RadialForceMode.Squared => scaled * ParticleMath.Clamp(sqrDistance, _minDistSqr, _maxDistSqr),
-                RadialForceMode.Linear => scaled * ParticleMath.Clamp(distance, MinDistance, MaxDistance),
-                RadialForceMode.Constant => scaled,
+                FalloffCurve.InverseSquare => scaled / ParticleMath.Clamp(sqrDistance, _minDistSqr, _maxDistSqr),
+                FalloffCurve.Inverse => scaled * ParticleMath.Clamp(invDistance, _maxDistInv, _minDistInv),
+                FalloffCurve.Square => scaled * ParticleMath.Clamp(sqrDistance, _minDistSqr, _maxDistSqr),
+                FalloffCurve.Linear => scaled * ParticleMath.Clamp(distance, MinDistance, MaxDistance),
+                FalloffCurve.Constant => scaled,
                 _ => 0f,
             };
             magnitude = ParticleMath.Clamp(magnitude, MinForce, MaxForce);
@@ -250,7 +250,7 @@ public abstract class RadialForceBase : PositionModuleBase
     }
 }
 
-public sealed class RadialForce : RadialForceBase
+public sealed class PointForce : PointForceBase
 {
     public float3 Center;
 
@@ -259,13 +259,13 @@ public sealed class RadialForce : RadialForceBase
 }
 
 // pulls each particle back to where it was BORN, not a shared centre
-public sealed class OriginRadialForce : RadialForceBase
+public sealed class OriginForce : PointForceBase
 {
     protected override float3 GetOffset(int particleIndex)
         => Simulation.StartingPositions[particleIndex] - Simulation.RenderPositions[particleIndex];
 }
 
-public sealed class AttractorForce : PositionModuleBase
+public sealed class AttractorForce : PositionPassBase
 {
     public float3 Center;
     public float Strength = 4f;
@@ -296,9 +296,9 @@ public sealed class AttractorForce : PositionModuleBase
     }
 }
 
-public sealed class TurbulentForce : PositionModuleBase
+public sealed class TurbulentForce : PositionPassBase
 {
-    public ParticleForceMode Mode = ParticleForceMode.Additive;
+    public ForceBlend Mode = ForceBlend.Add;
     public float Strength = 1f;
     public float Frequency = 2f;
     public float ScrollSpeed = 0.6f;

@@ -152,12 +152,12 @@ public static class SimplexNoise
 // Plain uses three noise fields as the force. Swirl takes their curl, no sinks or sources, so particles eddy instead
 // of bunching
 // Scroll slides the field through space, Evolution morphs it in place
-public sealed class NoiseTurbulenceForce : PositionModuleBase
+public sealed class NoiseTurbulenceForce : PositionPassBase
 {
     // the curl's rms is 6.31 times one field's over 200000 random points, so swirl and plain push about as hard
     internal const float SwirlNormalize = 0.1585f;
 
-    public ParticleForceMode Mode = ParticleForceMode.Additive;
+    public ForceBlend Mode = ForceBlend.Add;
     public float Strength = 1f;
 
     // field features per metre

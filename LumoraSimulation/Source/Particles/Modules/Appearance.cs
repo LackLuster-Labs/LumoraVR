@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Simulation.Particles.Modules;
 
-public sealed class ColorOverLifetimeStartEnd : ParticleSimModule
+public sealed class LifetimeColorBlend : ParticleSimModule
 {
     public colorHDR StartColor = colorHDR.White;
     public colorHDR EndColor = colorHDR.Transparent;
@@ -26,7 +26,7 @@ public sealed class ColorOverLifetimeStartEnd : ParticleSimModule
     }
 }
 
-public sealed class ColorOverLifetimeGradient : ParticleSimModule
+public sealed class LifetimeColorGradient : ParticleSimModule
 {
     public ColorGradient? Gradient;
 
@@ -82,7 +82,7 @@ public sealed class AlphaOverLifetimeCurve : ParticleSimModule
     }
 }
 
-public sealed class SizeOverLifetimeStartEnd : ParticleSimModule
+public sealed class LifetimeSizeBlend : ParticleSimModule
 {
     public float3 StartSize = float3.One;
     public float3 EndSize = float3.Zero;
@@ -102,7 +102,7 @@ public sealed class SizeOverLifetimeStartEnd : ParticleSimModule
     }
 }
 
-public sealed class UniformSizeOverLifetimeStartEnd : ParticleSimModule
+public sealed class LifetimeUniformSizeBlend : ParticleSimModule
 {
     public float StartSize = 1f;
     public float EndSize;
@@ -151,7 +151,7 @@ public sealed class SizeOverLifetimeCurve : ParticleSimModule
     }
 }
 
-public sealed class ColorBySpeed : PositionModuleBase
+public sealed class ColorBySpeed : PositionPassBase
 {
     public float MinSpeed;
     public float MaxSpeed = 1f;
@@ -184,7 +184,7 @@ public sealed class ColorBySpeed : PositionModuleBase
     }
 }
 
-public sealed class ColorByVelocityDirection : PositionModuleBase
+public sealed class ColorByHeading : PositionPassBase
 {
     public float3 ReferenceDirection = float3.Forward;
     public colorHDR AlignedColor = colorHDR.White;
@@ -227,7 +227,7 @@ public sealed class SizeColorEnvelope : ParticleSimModule
 {
     // roles that retired the whole envelope in worlds saved before the per-channel look
     private const ParticleLookRole OldRetiring = ParticleLookRole.Color | ParticleLookRole.SizeOverLife
-        | ParticleLookRole.SizeModifier | ParticleLookRole.Pivot;
+        | ParticleLookRole.SizeAdjust | ParticleLookRole.Pivot;
 
     public float StartSize = 1f;
     public float EndSize = 1f;

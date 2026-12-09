@@ -7,7 +7,7 @@ using Lumora.Core.Math;
 namespace Lumora.Simulation.Particles.Modules;
 
 // Pad both ray ends to avoid ambiguous self-hits when a particle lies on a surface. - xlinka
-public sealed class PositionSimulatorModule : ParticleSimModule
+public sealed class PositionIntegrator : ParticleSimModule
 {
     // ray start/end padding, clears surface self-hits without being visible
     private const float RaycastTolerance = 1e-4f;
@@ -27,7 +27,7 @@ public sealed class PositionSimulatorModule : ParticleSimModule
     private ParticleCollisionModule? _collision;
 
     // null passes through everything. a collision module overrides it
-    public IParticleCollisionRaycaster? CollisionRaycaster;
+    public IParticleHitTest? CollisionRaycaster;
 
     // speed kept on a bounce, 0 sticks, 1 fully elastic
     public float CollisionBounceRatio;
@@ -65,7 +65,7 @@ public sealed class PositionSimulatorModule : ParticleSimModule
     {
         base.ModulesUpdated();
         _collision = Simulation.TryGetModule<ParticleCollisionModule>();
-        bool record = Simulation.TryGetModule<ImpactSubEmitter>() != null;
+        bool record = Simulation.TryGetModule<SpawnOnImpact>() != null;
         if (record == _recordHits)
             return;
         _recordHits = record;
@@ -245,7 +245,7 @@ public sealed class PositionSimulatorModule : ParticleSimModule
 }
 
 // owns the angular velocity column and integrates it into the render rotation
-public sealed class RotationSimulatorModule : ParticleSimModule
+public sealed class RotationIntegrator : ParticleSimModule
 {
     private readonly ParticleBuffer<float3> _angularVelocities = new();
     private readonly ParticleBuffer<floatQ> _rotations = new();
@@ -305,24 +305,24 @@ public sealed class RotationSimulatorModule : ParticleSimModule
     public override void RebaseParticles(in ParticleRebase rebase) => rebase.Rotations(_rotations.Live);
 }
 
-public abstract class PositionModuleBase : ParticleSimModule
+public abstract class PositionPassBase : ParticleSimModule
 {
-    protected PositionSimulatorModule? PositionModule { get; private set; }
+    protected PositionIntegrator? PositionModule { get; private set; }
 
     public override void ModulesUpdated()
     {
         base.ModulesUpdated();
-        PositionModule = Simulation.TryGetModule<PositionSimulatorModule>();
+        PositionModule = Simulation.TryGetModule<PositionIntegrator>();
     }
 }
 
-public abstract class RotationModuleBase : ParticleSimModule
+public abstract class RotationPassBase : ParticleSimModule
 {
-    protected RotationSimulatorModule? RotationModule { get; private set; }
+    protected RotationIntegrator? RotationModule { get; private set; }
 
     public override void ModulesUpdated()
     {
         base.ModulesUpdated();
-        RotationModule = Simulation.TryGetModule<RotationSimulatorModule>();
+        RotationModule = Simulation.TryGetModule<RotationIntegrator>();
     }
 }

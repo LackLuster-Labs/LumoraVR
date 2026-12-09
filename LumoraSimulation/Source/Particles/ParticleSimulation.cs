@@ -15,9 +15,9 @@ public sealed class ParticleSimulation : IDisposable
 
     private const int DefaultMaxParticles = 1024;
 
-    private readonly ParticleStartingData _starting = new();
-    private readonly ParticleStateData _state = new();
-    private readonly ParticleRenderData _render = new();
+    private readonly ParticleBirthData _starting = new();
+    private readonly ParticleLiveData _state = new();
+    private readonly ParticleDrawData _render = new();
 
     private readonly List<ParticleSimModule> _modules = new();
     private readonly List<ParticleSimModule> _ordered = new();
@@ -61,9 +61,9 @@ public sealed class ParticleSimulation : IDisposable
     private readonly struct IncomingBatch
     {
         public readonly SubEmissionBatch Batch;
-        public readonly SubEmissionManager Owner;
+        public readonly SpawnQueue Owner;
 
-        public IncomingBatch(SubEmissionBatch batch, SubEmissionManager owner)
+        public IncomingBatch(SubEmissionBatch batch, SpawnQueue owner)
         {
             Batch = batch;
             Owner = owner;
@@ -74,7 +74,7 @@ public sealed class ParticleSimulation : IDisposable
     {
         _seed = seed;
         Random = new SeededRandom(seed);
-        SubEmission = new SubEmissionManager(this);
+        SubEmission = new SpawnQueue(this);
         _chunkJob = RunChunkJob;
     }
 
@@ -145,7 +145,7 @@ public sealed class ParticleSimulation : IDisposable
     // deterministic source for everything decided at birth, reseeding replays the same effect
     public SeededRandom Random { get; private set; }
 
-    public SubEmissionManager SubEmission { get; }
+    public SpawnQueue SubEmission { get; }
 
     // inline by default, assign a parallel scheduler to fan chunks across the thread pool
     public IParticleJobScheduler JobScheduler { get; set; } = InlineJobScheduler.Instance;
@@ -163,7 +163,7 @@ public sealed class ParticleSimulation : IDisposable
     // bumped once per completed step
     public int RenderVersion => _render.Version;
 
-    public ParticleRenderData RenderData => _render;
+    public ParticleDrawData RenderData => _render;
 
     // shared columns, modules slice these, the core owns their lifetime
     public Span<float3> StartingPositions => _starting.Positions.AsSpan();
@@ -734,7 +734,7 @@ public sealed class ParticleSimulation : IDisposable
     // a target that stops stepping, switched off or out of view, keeps no more than one full system of waiting
     // particles
     // unbounded, a parent at 6000/s filled 30k in 5 s and a fresh batch got allocated every step -xlinka
-    internal void SubmitSubEmission(SubEmissionBatch batch, SubEmissionManager owner)
+    internal void SubmitSubEmission(SubEmissionBatch batch, SpawnQueue owner)
     {
         lock (_incomingLock)
         {

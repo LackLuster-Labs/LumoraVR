@@ -22,7 +22,7 @@ public enum RampChannel
 
 // image read left to right as a ramp. u is the input, the row is fixed or picked per particle from its seed, so one
 // image can stack several ramps and each particle sticks to one -xlinka
-public abstract class RampModuleBase : PositionModuleBase
+public abstract class RampModuleBase : PositionPassBase
 {
     public ParticleImage? Ramp;
 

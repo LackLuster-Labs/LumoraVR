@@ -22,19 +22,19 @@ public sealed class MeshSurfaceEmitter : TransformableSimEmitter
     // read only, never modified
     public PhosMesh? Mesh;
 
-    public MeshEmissionSource EmitFrom = MeshEmissionSource.Faces;
+    public MeshEmitSource EmitFrom = MeshEmitSource.Faces;
 
     // multiplies the emitted colour by vertex colour where the mesh has it
     public bool UseVertexColors = true;
 
-    public MeshEmitterDirection DirectionMode = MeshEmitterDirection.TangentSpace;
+    public MeshEmitDirection DirectionMode = MeshEmitDirection.TangentSpace;
 
     // read in the frame DirectionMode picks
     public float3 Direction = float3.Forward;
 
     public bool WeightByArea = true;
 
-    public float RandomDirectionWeight;
+    public float DirectionRandomness;
 
     public override bool InitializesRotations => false;
     public override bool InitializesLifetimes => false;
@@ -55,24 +55,24 @@ public sealed class MeshSurfaceEmitter : TransformableSimEmitter
 
         // tangent space needs normals and tangents, falls back to local space without them
         var mode = DirectionMode;
-        if (mode == MeshEmitterDirection.TangentSpace && (!mesh.HasNormals || !mesh.HasTangents))
-            mode = MeshEmitterDirection.LocalSpace;
-        var meshNormals = mode == MeshEmitterDirection.TangentSpace ? mesh.RawNormals : null;
-        var meshTangents = mode == MeshEmitterDirection.TangentSpace ? mesh.RawTangents : null;
+        if (mode == MeshEmitDirection.TangentSpace && (!mesh.HasNormals || !mesh.HasTangents))
+            mode = MeshEmitDirection.LocalSpace;
+        var meshNormals = mode == MeshEmitDirection.TangentSpace ? mesh.RawNormals : null;
+        var meshTangents = mode == MeshEmitDirection.TangentSpace ? mesh.RawTangents : null;
 
-        var localDirection = DirectionTransformHelper.Transform(
-            in Transform, in Direction, DirectionTransformMode.AsVector);
+        var localDirection = DirectionScaleMath.Transform(
+            in Transform, in Direction, DirectionScale.Scaled);
 
         var random = Simulation.Random;
         int written = 0;
 
-        if (EmitFrom == MeshEmissionSource.Vertices)
+        if (EmitFrom == MeshEmitSource.Vertices)
         {
             for (int i = 0; i < count; i++)
             {
                 int vertex = random.Range(0, mesh.VertexCount);
                 positions[written] = TransformPoint(meshPositions[vertex]);
-                directions[written] = mode == MeshEmitterDirection.TangentSpace
+                directions[written] = mode == MeshEmitDirection.TangentSpace
                     ? TangentDirection(meshNormals![vertex], meshTangents![vertex])
                     : localDirection;
                 if (writeColors)
@@ -96,14 +96,14 @@ public sealed class MeshSurfaceEmitter : TransformableSimEmitter
                 int c = _triangles[triangle + 2];
 
                 // edge emission collapses the barycentric onto one triangle edge
-                var bary = EmitFrom == MeshEmissionSource.Edges
+                var bary = EmitFrom == MeshEmitSource.Edges
                     ? EdgeBarycentric(random)
                     : random.BarycentricCoordinate;
 
                 var point = meshPositions[a] * bary.x + meshPositions[b] * bary.y + meshPositions[c] * bary.z;
                 positions[written] = TransformPoint(point);
 
-                if (mode == MeshEmitterDirection.TangentSpace)
+                if (mode == MeshEmitDirection.TangentSpace)
                 {
                     var normal = meshNormals![a] * bary.x + meshNormals![b] * bary.y + meshNormals![c] * bary.z;
                     var tangent = meshTangents![a] * bary.x + meshTangents![b] * bary.y + meshTangents![c] * bary.z;
@@ -122,7 +122,7 @@ public sealed class MeshSurfaceEmitter : TransformableSimEmitter
             }
         }
 
-        DirectionTransformHelper.ApplyRandomSpread(directions.Slice(0, written), random, RandomDirectionWeight);
+        DirectionScaleMath.ApplyRandomSpread(directions.Slice(0, written), random, DirectionRandomness);
         return written;
     }
 

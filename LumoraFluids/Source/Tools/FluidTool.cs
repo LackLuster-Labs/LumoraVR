@@ -210,9 +210,9 @@ public sealed class FluidTool : EquippableTool
             ApplySubstance(substance);
     }
 
-    public override void OnDequipped()
+    public override void OnUnequipped()
     {
-        base.OnDequipped();
+        base.OnUnequipped();
         EndAll();
     }
 

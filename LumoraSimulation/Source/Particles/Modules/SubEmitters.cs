@@ -7,25 +7,25 @@ using Lumora.Core.Math;
 
 namespace Lumora.Simulation.Particles.Modules;
 
-public enum SubEmissionDirectionMode
+public enum SpawnDirectionMode
 {
     // authored direction, ignores the parent
-    Forced,
+    Fixed,
 
     // direction the parent was emitted with
-    InitialDirection,
+    ParentStart,
 
     // authored direction rotated by the parent's current orientation
-    Orientation,
+    ParentFacing,
 
     // parent's current travel direction, unit length
-    VelocityDirection,
+    ParentHeading,
 
     // parent's current velocity including speed
-    Velocity,
+    ParentVelocity,
 }
 
-public sealed class SubEmissionParameters
+public sealed class SpawnSettings
 {
     // null disables the sub-emitter
     public ParticleSimulation? Target;
@@ -35,18 +35,18 @@ public sealed class SubEmissionParameters
     public bool InheritColor;
     public bool InheritLifetime;
 
-    public SubEmissionDirectionMode DirectionMode = SubEmissionDirectionMode.Forced;
+    public SpawnDirectionMode DirectionMode = SpawnDirectionMode.Fixed;
     public float3 Direction = float3.Up;
 
     // blend toward a random direction, 1 is fully random
-    public float RandomDirectionWeight;
+    public float DirectionRandomness;
 
     public bool IsActive => Target != null;
 }
 
 // children read the parent's CURRENT render state, so a child of a dying particle spawns where the parent last was,
 // not where it was born -xlinka
-public abstract class SubEmitterBase : PositionModuleBase
+public abstract class SpawnModuleBase : PositionPassBase
 {
     // children per event, inclusive
     public int EmitMin = 1;
@@ -54,7 +54,7 @@ public abstract class SubEmitterBase : PositionModuleBase
     // children per event, exclusive
     public int EmitMax = 2;
 
-    public readonly SubEmissionParameters Parameters = new();
+    public readonly SpawnSettings Parameters = new();
 
     public override ParticleSimPhase Phase => ParticleSimPhase.Output;
 
@@ -112,17 +112,17 @@ public abstract class SubEmitterBase : PositionModuleBase
         var velocity = PositionModule != null ? PositionModule.Velocities[index] : float3.Zero;
         particle.Direction = directed ? direction : parameters.DirectionMode switch
         {
-            SubEmissionDirectionMode.InitialDirection => Simulation.StartingDirections[index],
-            SubEmissionDirectionMode.Orientation => Simulation.RenderRotations[index] * parameters.Direction,
-            SubEmissionDirectionMode.VelocityDirection => velocity.Normalized,
-            SubEmissionDirectionMode.Velocity => velocity,
+            SpawnDirectionMode.ParentStart => Simulation.StartingDirections[index],
+            SpawnDirectionMode.ParentFacing => Simulation.RenderRotations[index] * parameters.Direction,
+            SpawnDirectionMode.ParentHeading => velocity.Normalized,
+            SpawnDirectionMode.ParentVelocity => velocity,
             _ => parameters.Direction,
         };
 
-        if (parameters.RandomDirectionWeight > 0f)
+        if (parameters.DirectionRandomness > 0f)
         {
             particle.Direction = ParticleMath.BlendDirection(
-                particle.Direction, Simulation.Random.OnUnitSphere, parameters.RandomDirectionWeight);
+                particle.Direction, Simulation.Random.OnUnitSphere, parameters.DirectionRandomness);
         }
         batch.Add(particle);
     }
@@ -135,7 +135,7 @@ public abstract class SubEmitterBase : PositionModuleBase
     }
 }
 
-public sealed class ParticleBirthSubEmitter : SubEmitterBase
+public sealed class SpawnOnBirth : SpawnModuleBase
 {
     public override void NewParticlesInitialized(int index, int count)
     {
@@ -155,7 +155,7 @@ public sealed class ParticleBirthSubEmitter : SubEmitterBase
 }
 
 // runs off the dying index callback before compaction, the only point the dead particles final state can still be read
-public sealed class ParticleDeathSubEmitter : SubEmitterBase
+public sealed class SpawnOnDeath : SpawnModuleBase
 {
     public override void ParticlesDying(ReadOnlySpan<int> dyingIndexes)
     {
@@ -174,7 +174,7 @@ public sealed class ParticleDeathSubEmitter : SubEmitterBase
     }
 }
 
-public sealed class ParticleLifetimeSubEmitter : SubEmitterBase
+public sealed class SpawnWhileAlive : SpawnModuleBase
 {
     private readonly ParticleBuffer<float> _accumulators = new();
 

@@ -82,8 +82,8 @@ public struct ParticleAffine
         => C0 == other.C0 && C1 == other.C1 && C2 == other.C2 && T == other.T;
 }
 
-// Double-buffer collider snapshots: fill on the world thread, then read immutably from stepping threads. - xlinka
-// Sweep moved colliders between previous/current poses in their own frame so moving surfaces push particles and transfer velocity. - xlinka
+// double-buffered, filled on the world thread and read immutably from the stepping threads. moved colliders sweep
+// between previous and current poses in their own frame so moving surfaces push particles and pass on velocity - xlinka
 public sealed class ParticleColliderSet
 {
     // past these a pose change is a teleport like a respawn or a drop from the inventory, not a sweep
@@ -94,12 +94,11 @@ public sealed class ParticleColliderSet
     private const double MaxSweepSeconds = 0.25;
 
     // rebuild the tree after this many refits even with nothing added or removed, movers loosen it. a rebuild of 2000
-    // colliders is about a millisecond, a refit a twentieth of that
+    // colliders is about a millisecond, a refit a twentieth of that - xlinka
     private const int MaxRefits = 120;
 
-    // metres. a probe starting no deeper than this inside a solid starts on its nearest face. covers a bounce leaving
-    // it a hair off, float error putting it a hair inside, and a collider rising into a resting particle
-    // deeper counts as born inside and goes out unhit like a physics cast -xlinka
+    // metres, a probe starting no deeper than this inside a solid starts on its nearest face. covers bounces, float
+    // error and colliders rising into resting ones, deeper is born inside and leaves unhit like a physics cast - xlinka
     public const float Skin = 1e-3f;
 
     private struct Entry
@@ -122,10 +121,15 @@ public sealed class ParticleColliderSet
     private object?[] _owners = Array.Empty<object?>();
     private float3[] _mins = Array.Empty<float3>();
     private float3[] _maxs = Array.Empty<float3>();
+    // each entry's own box before a mover's sweep widened it, what AddSame carries over
+    private float3[] _tightMins = Array.Empty<float3>();
+    private float3[] _tightMaxs = Array.Empty<float3>();
     private int _count;
     private int _filled;
     private double _time;
     private int _refits;
+    // entries made fresh this fill, not taken whole from the last set by AddSame
+    private int _fresh;
     private readonly ParticleBoundsTree _tree = new();
 
     public int Count => _count;
@@ -143,6 +147,7 @@ public sealed class ParticleColliderSet
     {
         _filled = _count;
         _count = 0;
+        _fresh = 0;
         _time = time;
         MovingCount = 0;
     }
@@ -221,8 +226,11 @@ public sealed class ParticleColliderSet
             Array.Resize(ref _owners, size);
             Array.Resize(ref _mins, size);
             Array.Resize(ref _maxs, size);
+            Array.Resize(ref _tightMins, size);
+            Array.Resize(ref _tightMaxs, size);
         }
         int index = _count++;
+        _fresh++;
         ref var entry = ref _entries[index];
         entry.ToLocal = toLocal;
         entry.ToLocalBefore = toLocal;
@@ -239,9 +247,34 @@ public sealed class ParticleColliderSet
         entry.Trigger = trigger;
         entry.Moving = false;
         _owners[index] = owner;
-        _mins[index] = centre - reach;
-        _maxs[index] = centre + reach;
+        _mins[index] = _tightMins[index] = centre - reach;
+        _maxs[index] = _tightMaxs[index] = centre + reach;
         return true;
+    }
+
+    // copies previous's entry for an owner whose inputs all match, same as adding it again without the work - xlinka
+    public int AddSame(ParticleColliderSet previous, int index)
+    {
+        if (_count == _entries.Length)
+        {
+            int size = System.Math.Max(16, _entries.Length * 2);
+            Array.Resize(ref _entries, size);
+            Array.Resize(ref _owners, size);
+            Array.Resize(ref _mins, size);
+            Array.Resize(ref _maxs, size);
+            Array.Resize(ref _tightMins, size);
+            Array.Resize(ref _tightMaxs, size);
+        }
+        int at = _count++;
+        ref var entry = ref _entries[at];
+        entry = previous._entries[index];
+        entry.ToLocalBefore = entry.ToLocal;
+        entry.Velocity = default;
+        entry.Moving = false;
+        _owners[at] = previous._owners[index];
+        _mins[at] = _tightMins[at] = previous._tightMins[index];
+        _maxs[at] = _tightMaxs[at] = previous._tightMaxs[index];
+        return at;
     }
 
     // previous = last frames set, for sweeping movers and reusing its tree when nothing was added or removed
@@ -267,7 +300,8 @@ public sealed class ParticleColliderSet
         }
         Generation = same ? previous!.Generation : (previous?.Generation ?? Generation) + 1;
 
-        if (same)
+        // every entry taken whole from the last set has nothing to sweep and nothing to loosen the tree with
+        if (same && _fresh > 0)
             MarkMovers(previous!);
 
         bool rebuild = !(same && previous!._refits < MaxRefits && previous._tree.ItemCount == _count && _count > 0);
@@ -287,8 +321,16 @@ public sealed class ParticleColliderSet
             Array.Copy(from.Order, _tree.Order, from.ItemCount);
             _tree.NodeCount = from.NodeCount;
             _tree.ItemCount = from.ItemCount;
-            _tree.Refit(_mins, _maxs);
-            _refits = previous._refits + 1;
+            // a mover last fill widened its box in the tree, it narrows again here like a fresh fill would
+            if (_fresh > 0 || previous.MovingCount > 0)
+            {
+                _tree.Refit(_mins, _maxs);
+                _refits = previous._refits + 1;
+            }
+            else
+            {
+                _refits = previous._refits;
+            }
         }
     }
 

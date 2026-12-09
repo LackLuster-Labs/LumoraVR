@@ -41,11 +41,11 @@ public sealed class PosedMeshSurfaceEmitter : ParticleSimEmitter
     public float[] ShapeWeights = System.Array.Empty<float>();
     public int ShapeCount;
 
-    public MeshEmissionSource EmitFrom = MeshEmissionSource.Faces;
+    public MeshEmitSource EmitFrom = MeshEmitSource.Faces;
 
     public bool UseVertexColors = true;
 
-    public MeshEmitterDirection DirectionMode = MeshEmitterDirection.TangentSpace;
+    public MeshEmitDirection DirectionMode = MeshEmitDirection.TangentSpace;
 
     // LocalSpace = mesh space, TangentSpace = x tangent y bitangent z normal
     public float3 Direction = float3.Forward;
@@ -55,7 +55,7 @@ public sealed class PosedMeshSurfaceEmitter : ParticleSimEmitter
     // fraction of the surface's own velocity the particle inherits, 0 ignores it
     public float SurfaceVelocity;
 
-    public float RandomDirectionWeight;
+    public float DirectionRandomness;
 
     public override bool InitializesRotations => false;
     public override bool InitializesLifetimes => false;
@@ -93,7 +93,7 @@ public sealed class PosedMeshSurfaceEmitter : ParticleSimEmitter
         float velocityShare = PreviousValid && PoseInterval > 1e-5f ? SurfaceVelocity : 0f;
         int written = 0;
 
-        if (EmitFrom == MeshEmissionSource.Vertices)
+        if (EmitFrom == MeshEmitSource.Vertices)
         {
             for (int i = 0; i < count; i++)
             {
@@ -126,7 +126,7 @@ public sealed class PosedMeshSurfaceEmitter : ParticleSimEmitter
                 int a = _triangles[triangle];
                 int b = _triangles[triangle + 1];
                 int c = _triangles[triangle + 2];
-                var bary = EmitFrom == MeshEmissionSource.Edges ? EdgeBarycentric(random) : random.BarycentricCoordinate;
+                var bary = EmitFrom == MeshEmitSource.Edges ? EdgeBarycentric(random) : random.BarycentricCoordinate;
 
                 Skin(mesh, a, Bones, in Unbound, out var pa, out var na, out var ta);
                 Skin(mesh, b, Bones, in Unbound, out var pb, out var nb, out var tb);
@@ -149,7 +149,7 @@ public sealed class PosedMeshSurfaceEmitter : ParticleSimEmitter
             }
         }
 
-        DirectionTransformHelper.ApplyRandomSpread(directions.Slice(0, written), random, RandomDirectionWeight);
+        DirectionScaleMath.ApplyRandomSpread(directions.Slice(0, written), random, DirectionRandomness);
         return written;
     }
 
@@ -223,7 +223,7 @@ public sealed class PosedMeshSurfaceEmitter : ParticleSimEmitter
 
     private float3 DirectionAt(in float3 normal, in float3 tangent)
     {
-        if (DirectionMode != MeshEmitterDirection.TangentSpace)
+        if (DirectionMode != MeshEmitDirection.TangentSpace)
             return Unbound.MultiplyVector(Direction);
 
         float nlen = normal.Length;

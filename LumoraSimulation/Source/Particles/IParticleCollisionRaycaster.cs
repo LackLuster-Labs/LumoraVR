@@ -51,7 +51,7 @@ public readonly struct ParticleRayHit
 
 // host-supplied, the simulation doesn't know its world. origin, direction and hit are all SIMULATION-LOCAL
 // world-space physics wraps in ParticleSpaceRaycaster below
-public interface IParticleCollisionRaycaster
+public interface IParticleHitTest
 {
     ParticleRayHit RaycastParticle(in float3 origin, in float3 direction, float distance);
 }
@@ -65,7 +65,7 @@ public interface IParticleWorldRaycaster
 
 // one simulation's probes through a world-space back end, whichever space the simulation runs in. reads the
 // simulation's transforms, which are set before a step and never during one, so concurrent chunks can share it -xlinka
-public sealed class ParticleSpaceRaycaster : IParticleCollisionRaycaster
+public sealed class ParticleSpaceRaycaster : IParticleHitTest
 {
     private readonly ParticleSimulation _simulation;
 

@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Simulation.Particles;
 
-public sealed class ParticleStartingData
+public sealed class ParticleBirthData
 {
     public readonly ParticleBuffer<float3> Positions = new();
     public readonly ParticleBuffer<floatQ> Rotations = new();
@@ -61,7 +61,7 @@ public sealed class ParticleStartingData
     }
 }
 
-public sealed class ParticleStateData
+public sealed class ParticleLiveData
 {
     public readonly ParticleBuffer<float> Lifetimes = new();
 
@@ -88,7 +88,7 @@ public sealed class ParticleStateData
 }
 
 // arrays not spans, the render hook holds these across calls
-public sealed class ParticleRenderData
+public sealed class ParticleDrawData
 {
     public readonly ParticleBuffer<float3> Positions = new();
     public readonly ParticleBuffer<floatQ> Rotations = new();

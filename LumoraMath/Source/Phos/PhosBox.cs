@@ -154,7 +154,7 @@ public class PhosBox : PhosShape
                 1 => new float2(1f, 1f),    // Upper right
                 2 => new float2(1f, -1f),   // Lower right
                 3 => new float2(-1f, -1f),  // Lower left
-                _ => throw new Exception("Invalid vertex index"),
+                _ => throw new Exception("Box vertex index out of range"),
             };
 
             int vertexIndex = index + face * 4 + i;

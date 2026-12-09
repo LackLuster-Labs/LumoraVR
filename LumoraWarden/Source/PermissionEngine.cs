@@ -182,6 +182,7 @@ public sealed class PermissionEngine
     [ThreadStatic] private static IPermissionTarget? s_controlInUse;
     [ThreadStatic] private static int s_worldControlDepth;
     [ThreadStatic] private static IPermissionActor? s_controlPresser;
+    [ThreadStatic] private static IPermissionActor? s_controlUser;
     [ThreadStatic] private static ControlRefusal s_controlRefusal;
     // the element being used right now, saved or not, only while it takes input. a disabled or read only one isnt here
     [ThreadStatic] private static IPermissionTarget? s_controlTouched;
@@ -743,7 +744,12 @@ public sealed class PermissionEngine
     // permission decision
     public static IPermissionActor? CurrentActor => s_currentActor;
 
-    // Value type for per-frame IK/bone scopes. Restore the prior actor and depth; a default scope does nothing. - xlinka
+    // a saved control can act as its maker but protection still checks who pressed it - xlinka
+    public static IPermissionActor? CurrentControlUserFor(IPermissionWorldFacts? world)
+        => world != null && ReferenceEquals(s_controlEngine?._world, world) ? s_controlUser : null;
+
+    // a value type since IK and bone scopes open every frame. restores the prior actor and depth, a default scope
+    // does nothing - xlinka
     public readonly struct BypassScope : IDisposable
     {
         private readonly IPermissionActor? _previousActor;
@@ -813,9 +819,11 @@ public sealed class PermissionEngine
         }
     }
 
-    // Local host upkeep with no actor or control may maintain world-authored parts of a component's own object. Ordinary upkeep excludes user content, other objects and slot placement. - xlinka
-    // IsHostKept fields also permit a direct Write on a world- or host-authored keeper; that narrow branch does not require the object to be unheld. - xlinka
-    // Null clears upkeep. Actor and control scopes clear it and use their own permissions. - xlinka
+    // local host upkeep with no actor or control may maintain world authored parts of a components own object,
+    // ordinary upkeep never touches user content, other objects or slot placement
+    // IsHostKept fields also allow a direct Write on a world or host authored keeper, and that narrow branch doesnt
+    // need the object unheld
+    // null clears upkeep, actor and control scopes clear it and use their own permissions - xlinka
     public OwnUpkeepScope EnterOwnUpkeep(IPermissionTarget? component)
     {
         var scope = new OwnUpkeepScope(s_ownUpkeep, s_ownUpkeepEngine);
@@ -881,15 +889,19 @@ public sealed class PermissionEngine
     private bool InUpkeepOf(IPermissionTarget? reached)
         => s_upkeepSource is { } source && reached != null && _world.IsAuthority && reached.IsInside(source);
 
-    // Saved world controls can use world authority over world content for touch-authorized users, including in frozen worlds; open the extra scope only when ordinary rights do not already suffice. - xlinka
-    // Saved user controls use their present author; unsaved controls or controls whose author left use the presser. Always retain the presser's person-boundary check, including against the author's body and held items. - xlinka
-    // The scope belongs to this world; read Refusal before disposing. usable means the caller says the element currently accepts input and is writable. - xlinka
+    // saved world controls can use world authority over world content for touch authorized users, frozen worlds
+    // included, the extra scope only opens when ordinary rights arent already enough
+    // saved user controls act as their present author, unsaved ones or ones whose author left act as the presser. the
+    // pressers person boundary check always stays, the authors body and held items included
+    // the scope belongs to this world, read Refusal before disposing. usable means the caller says the element takes
+    // input and is writable right now - xlinka
     public ControlUseScope EnterControlUse(IPermissionTarget? control, IPermissionActor? user, IPermissionActor? author, bool saved,
-        bool usable = false)
+        bool usable = false, IPermissionActor? inputUser = null)
     {
         var scope = new ControlUseScope(keepsRefusal: false);
         s_currentActor = user;
         s_controlEngine = this;
+        s_controlUser = inputUser ?? user ?? _world.LocalActor;
         // an unsaved panel already keeps its own hover state in UnderFreePanel and shows no refusals
         s_controlInUse = saved ? control : null;
         s_controlTouched = usable ? control : null;
@@ -922,8 +934,8 @@ public sealed class PermissionEngine
     public static ControlUseScope PauseControlUse()
     {
         var scope = new ControlUseScope(keepsRefusal: true);
-        if (s_controlPresser != null)
-            s_currentActor = s_controlPresser;
+        if (s_controlUser != null)
+            s_currentActor = s_controlUser;
         s_controlPresser = null;
         s_worldControlDepth = 0;
         return scope;
@@ -936,6 +948,7 @@ public sealed class PermissionEngine
         private readonly IPermissionTarget? _control;
         private readonly IPermissionTarget? _touched;
         private readonly IPermissionActor? _presser;
+        private readonly IPermissionActor? _user;
         private readonly int _worldDepth;
         private readonly ControlRefusal _refusal;
         private readonly IPermissionTarget? _ownUpkeep;
@@ -951,6 +964,7 @@ public sealed class PermissionEngine
             _control = s_controlInUse;
             _touched = s_controlTouched;
             _presser = s_controlPresser;
+            _user = s_controlUser;
             _worldDepth = s_worldControlDepth;
             _refusal = s_controlRefusal;
             _ownUpkeep = s_ownUpkeep;
@@ -973,6 +987,7 @@ public sealed class PermissionEngine
             s_controlInUse = _control;
             s_controlTouched = _touched;
             s_controlPresser = _presser;
+            s_controlUser = _user;
             s_worldControlDepth = _worldDepth;
             s_ownUpkeep = _ownUpkeep;
             s_ownUpkeepEngine = _ownUpkeepEngine;
@@ -1404,8 +1419,9 @@ public sealed class PermissionEngine
             return true;
         }
 
-        // Unsaved runtime world UI lacks saved-control authority. Allow only a local Write to the touched world-authored element's own IsUiState value while it accepts input and the actor may Touch. - xlinka
-        // Exclude user-owned elements, references and lists; the state marker alone grants nothing. - xlinka
+        // unsaved runtime world UI has no saved control authority, so only a local Write to the touched world authored
+        // elements own IsUiState value goes, while it takes input and the actor may Touch
+        // user owned elements, references and lists are out, the state marker alone grants nothing - xlinka
         if (request.Member is { IsUiState: true } && !request.IsNetwork && request.Action == PermissionAction.Write
             && s_controlTouched is { } touched && ReferenceEquals(s_controlEngine, this) && ReferenceEquals(request.Parent, touched)
             && IsAuthorityAuthored(touched) && !BelongsToAUser(touched) && AllowsDomain(actor, PermissionDomain.Touch))
@@ -1768,7 +1784,7 @@ public sealed class PermissionEngine
     // SAME BATCH HolderRef claim buys Transform, GrabState, validated pre-decode, never on a held unstealable object
     // Placing = releaser keeps Transform and GrabState till the receiver puts it down or a new grab ends it
     // local writes = weaker check, release clears HolderRef BEFORE reparent, authority re-judges replicated records -xlinka
-    private static bool IsAllowedGrabWrite(in PermissionRequest request, IPermissionActor actor, IPermissionWorldFacts world)
+    public static bool IsAllowedGrabWrite(in PermissionRequest request, IPermissionActor actor, IPermissionWorldFacts world)
     {
         // no root means no hands, an actor without one like a script gets no grab allowance, ordinary ownership
         // applies -xlinka

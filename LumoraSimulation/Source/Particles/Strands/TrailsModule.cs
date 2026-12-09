@@ -49,10 +49,10 @@ public struct TrailStrandState
 
 public interface ITrailStrandInitializer
 {
-    void InitializeTrail(ParticleTrailsModule trails, int particleIndex, ref TrailStrandState state);
+    void InitializeTrail(TrailSim trails, int particleIndex, ref TrailStrandState state);
 }
 
-public sealed class ParticleTrailsModule : ParticleSimModule
+public sealed class TrailSim : ParticleSimModule
 {
     public const int TrailLimit = 4096;
     public const int PointLimit = 512;
@@ -587,68 +587,68 @@ public abstract class TrailStrandInitializer : ParticleSimModule, ITrailStrandIn
 
     public override void SimulateChunk(int offset, int count, float deltaTime) { }
 
-    public abstract void InitializeTrail(ParticleTrailsModule trails, int particleIndex, ref TrailStrandState state);
+    public abstract void InitializeTrail(TrailSim trails, int particleIndex, ref TrailStrandState state);
 }
 
-public sealed class TrailWidthConstantInitializer : TrailStrandInitializer
+public sealed class TrailInitialWidth : TrailStrandInitializer
 {
     public float Width = 1f;
 
-    public override void InitializeTrail(ParticleTrailsModule trails, int particleIndex, ref TrailStrandState state)
+    public override void InitializeTrail(TrailSim trails, int particleIndex, ref TrailStrandState state)
         => state.BaseWidth *= Width;
 }
 
-public sealed class TrailWidthRangeInitializer : TrailStrandInitializer
+public sealed class TrailInitialWidthRange : TrailStrandInitializer
 {
     public float MinWidth = 0.5f;
     public float MaxWidth = 1f;
 
-    public override void InitializeTrail(ParticleTrailsModule trails, int particleIndex, ref TrailStrandState state)
+    public override void InitializeTrail(TrailSim trails, int particleIndex, ref TrailStrandState state)
         => state.BaseWidth *= Simulation.Random.Range(MinWidth, MaxWidth);
 }
 
-public sealed class TrailColorConstantInitializer : TrailStrandInitializer
+public sealed class TrailInitialColor : TrailStrandInitializer
 {
     public colorHDR Color = colorHDR.White;
 
-    public override void InitializeTrail(ParticleTrailsModule trails, int particleIndex, ref TrailStrandState state)
+    public override void InitializeTrail(TrailSim trails, int particleIndex, ref TrailStrandState state)
         => state.BaseColor *= Color;
 }
 
-public sealed class TrailColorRangeInitializer : TrailStrandInitializer
+public sealed class TrailInitialColorRange : TrailStrandInitializer
 {
     public colorHDR MinColor = colorHDR.White;
     public colorHDR MaxColor = colorHDR.White;
 
-    public override void InitializeTrail(ParticleTrailsModule trails, int particleIndex, ref TrailStrandState state)
+    public override void InitializeTrail(TrailSim trails, int particleIndex, ref TrailStrandState state)
         => state.BaseColor *= Simulation.Random.Range(MinColor, MaxColor);
 }
 
 // scales this trail's point lifetime against MaxPointAge
-public sealed class TrailLifetimeConstantInitializer : TrailStrandInitializer
+public sealed class TrailInitialLifetime : TrailStrandInitializer
 {
     public float Lifetime = 1f;
 
-    public override void InitializeTrail(ParticleTrailsModule trails, int particleIndex, ref TrailStrandState state)
+    public override void InitializeTrail(TrailSim trails, int particleIndex, ref TrailStrandState state)
         => state.AgeScale *= Lifetime;
 }
 
-public sealed class TrailLifetimeRangeInitializer : TrailStrandInitializer
+public sealed class TrailInitialLifetimeRange : TrailStrandInitializer
 {
     public float MinLifetime = 0.5f;
     public float MaxLifetime = 1f;
 
-    public override void InitializeTrail(ParticleTrailsModule trails, int particleIndex, ref TrailStrandState state)
+    public override void InitializeTrail(TrailSim trails, int particleIndex, ref TrailStrandState state)
         => state.AgeScale *= Simulation.Random.Range(MinLifetime, MaxLifetime);
 }
 
 // trail length follows particle size, mixed sizes get proportionate streaks
-public sealed class TrailLifetimeFromSizeInitializer : TrailStrandInitializer
+public sealed class TrailLifetimeBySize : TrailStrandInitializer
 {
     public float ReferenceSize = 1f;
     public ParticleSizeAxis Axis = ParticleSizeAxis.Average;
 
-    public override void InitializeTrail(ParticleTrailsModule trails, int particleIndex, ref TrailStrandState state)
+    public override void InitializeTrail(TrailSim trails, int particleIndex, ref TrailStrandState state)
     {
         float reference = ReferenceSize;
         if (!(MathF.Abs(reference) > 1e-6f))
