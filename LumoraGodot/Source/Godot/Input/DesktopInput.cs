@@ -64,6 +64,14 @@ public partial class DesktopInput : Node3D
         _cursorDot.QueueRedraw();
     }
 
+    // the runner calls this at the top of a display frame right after the lens settles, so the world reads a cursor
+    // ray cast through the lens it draws that frame. _Process runs it again after the world for the cursor dot - xlinka
+    public void PublishView()
+    {
+        UpdateCamera();
+        UpdateCursorRay();
+    }
+
     public override void _Process(double delta)
     {
         using var godotSideCost = global::Lumora.Godot.Hooks.GodotSideCost.Time("DesktopInput");
@@ -85,7 +93,28 @@ public partial class DesktopInput : Node3D
         var screen = DisplayServer.ScreenGetSize();
         input.Display.Report(new Lumora.Core.Math.int2(window.X, window.Y),
             new Lumora.Core.Math.int2(position.X, position.Y),
-            new Lumora.Core.Math.int2(screen.X, screen.Y));
+            new Lumora.Core.Math.int2(screen.X, screen.Y),
+            ScreenDpi(window));
+    }
+
+    // a phone sizes its dash and ring from the screen density, so only a phone asks. read again when the window
+    // changes, a fold opening, and every couple of seconds for a display size change - xlinka
+    private static int _dpi;
+    private static Vector2I _dpiWindow;
+    private static ulong _dpiAt;
+
+    private static int ScreenDpi(Vector2I window)
+    {
+        if (!Lumora.Core.Engine.IsHandheld)
+            return 0;
+        ulong now = Time.GetTicksMsec();
+        if (_dpi <= 0 || window != _dpiWindow || now - _dpiAt > 2000UL)
+        {
+            _dpiWindow = window;
+            _dpiAt = now;
+            _dpi = DisplayServer.ScreenGetDpi();
+        }
+        return _dpi;
     }
 
     private void UpdateCursorRay()
@@ -139,7 +168,8 @@ public partial class DesktopInput : Node3D
 
         var input = Lumora.Core.Engine.Current?.InputInterface;
         bool overDash = input is { IsVRActive: false, IsDashboardOpen: true };
-        _cursorDot.Visible = overDash && TouchControls.Instance == null;
+        var touch = TouchControls.Instance;
+        _cursorDot.Visible = overDash && (touch == null || touch.ControllerActive || touch.MouseActive);
         if (overDash)
             _cursorDot.Position = PointerPosition(_cursorDot.GetViewport(), input!) - _cursorDot.Size / 2f;
     }

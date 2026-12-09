@@ -16,11 +16,6 @@ public static class OpenXREyeGaze
 
     public const string TrackerName = "/user/eyes_ext";
 
-    // metres
-    private const float DefaultConvergence = 2.0f;
-
-    private const float HalfIpd = 0.032f;
-
     private static bool _checked;
     private static bool _supported;
     private static XRPositionalTracker? _tracker;
@@ -167,16 +162,6 @@ public static class OpenXREyeGaze
             return;
         }
 
-        var origin = transform.Origin;
-        var target = origin + forward * DefaultConvergence;
-
-        var right = transform.Basis.X.Normalized();
-        var leftEye = origin - right * HalfIpd;
-        var rightEye = origin + right * HalfIpd;
-
-        var leftDir = (target - leftEye).Normalized();
-        var rightDir = (target - rightEye).Normalized();
-
         // THE GAZE POSE IS IN PLAY SPACE AND THE FIELDS ARE HEAD-LOCAL
         // EyeGazeDriver reads head-relative, -Z forward, without the inverse head rotation head turns double on the eyes -xlinka
         var headInverse = System.Numerics.Quaternion.Conjugate(headDevice.Rotation);
@@ -216,9 +201,8 @@ public static class OpenXREyeGaze
 
         if (!headDevice.TakeEyes(Owner, HeadDevice.RankHeadsetGaze))
             return;
+        // one ray, no depth. per-eye fields stay empty and the eyes focus on whatever the ray lands on - xlinka
         _reading.CombinedGaze = localForward;
-        _reading.LeftGaze = ToHeadLocal(leftDir, headInverse);
-        _reading.RightGaze = ToHeadLocal(rightDir, headInverse);
 
         // widen, squeeze, frown and pupil diameter arent in this extension so theyre left at rest. openness isnt
         // either but stuck at 1 means no blinks
@@ -383,6 +367,23 @@ public static class OpenXREyeGaze
     {
         var xr = XRServer.FindInterface("OpenXR");
         return HeadsetIdentity.NoGazeHint(GodotVRDriver.HeadsetOf(xr), GodotVRDriver.ReadSystemInfo(xr, "XRRuntimeName"));
+    }
+
+    // the runtime's gaze ray head-local for a source that holds the eyes itself and has lids but no ray of its own.
+    // no staleness checks here, the caller has its own live data - xlinka
+    public static bool TryHeadLocalGaze(HeadDevice headDevice, out System.Numerics.Vector3 gaze)
+    {
+        gaze = default;
+        if (headDevice == null || !Resolve() || _tracker == null)
+            return false;
+        var pose = _tracker.GetPose(ActionName);
+        if (pose == null || !pose.HasTrackingData)
+            return false;
+        var forward = -pose.Transform.Basis.Z.Normalized();
+        if (!forward.IsFinite() || forward.LengthSquared() < 0.5f)
+            return false;
+        gaze = ToHeadLocal(forward, System.Numerics.Quaternion.Conjugate(headDevice.Rotation));
+        return true;
     }
 
     private static System.Numerics.Vector3 ToEngine(Vector3 v)

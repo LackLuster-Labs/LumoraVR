@@ -9,9 +9,11 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Source.Godot.Input.Drivers;
 
-// Read Steam Link /sl/... on the configured custom port (9015 by default), plus avatar-parameter addresses on 9000. Loopback only; busy ports wait until the next open. - xlinka
-// Claim lids only after receiving values, and eyes only with lids; gaze-only stays on OpenXR. Gaze arrival determines liveness, not face confidence. - xlinka
-// Lumora settings can disable this; Steam Link must use its Custom OSC mode to send data. - xlinka
+// reads Steam Link /sl/... on the configured custom port, 9015 by default, plus avatar parameter addresses on
+// 9000. loopback only, a busy port waits for the next open
+// lids only get claimed once values arrive and eyes only with lids, gaze only stays on OpenXR. gaze arriving
+// decides liveness, not face confidence
+// Lumora settings can turn this off, Steam Link has to be in its Custom OSC mode to send anything - xlinka
 public sealed class SteamLinkFaceDriver : IInputDriver
 {
     private const int DefaultPort = 9000;
@@ -50,6 +52,13 @@ public sealed class SteamLinkFaceDriver : IInputDriver
     private float _partialEyes;
     private bool _toldPartialEyes;
     private const float PartialEyesTellAfter = 5f;
+
+    // the gaze point's distance range so far. Steam Link documents no frame or depth for it, so its distance becomes the
+    // focus only once it is seen moving in depth, a point held at one distance is just a ray - xlinka
+    private float _pointNearest = float.MaxValue, _pointFarthest;
+    private bool _pointDepth, _toldPoint, _toldFlatPoint;
+    private float _pointSeconds;
+    private const float FlatPointTellAfter = 20f;
 
     public static bool ShouldRegister() => !global::Godot.OS.HasFeature("android");
 
@@ -113,7 +122,7 @@ public sealed class SteamLinkFaceDriver : IInputDriver
         TellPartialEyes(haveGaze, haveLids, deltaTime);
 
         if (eyes)
-            WriteEyes(head!, point, now - pointMs <= LiveForMs, direction, leftOpen, rightOpen, w);
+            WriteEyes(head!, point, now - pointMs <= LiveForMs, direction, leftOpen, rightOpen, w, deltaTime);
         else if (EyesLive)
             head?.ReleaseEyes(this);
         if (eyes != EyesLive)
@@ -186,29 +195,30 @@ public sealed class SteamLinkFaceDriver : IInputDriver
     }
 
     private void WriteEyes(HeadDevice head, System.Numerics.Vector3 point, bool havePoint,
-        System.Numerics.Vector3 direction, float leftOpen, float rightOpen, Dictionary<string, float> w)
+        System.Numerics.Vector3 direction, float leftOpen, float rightOpen, Dictionary<string, float> w, float deltaTime)
     {
-        // head-local, -Z forward, same frame the eye fields are read in. a fixation point gives each eye its own aim,
-        // the small inward turn real eyes make
-        float halfIpd = Math.Clamp(head.IPD, 0.05f, 0.08f) * 0.5f;
-        System.Numerics.Vector3 combined, left, right;
+        // head-local, -Z forward, same frame the eye fields are read in. one ray from between the eyes, per-eye fields
+        // stay empty
+        System.Numerics.Vector3 combined;
+        float focus = 0f;
         if (havePoint && point.LengthSquared() > 1e-6f)
         {
             combined = System.Numerics.Vector3.Normalize(point);
-            left = System.Numerics.Vector3.Normalize(point - new System.Numerics.Vector3(-halfIpd, 0f, 0f));
-            right = System.Numerics.Vector3.Normalize(point - new System.Numerics.Vector3(halfIpd, 0f, 0f));
+            float distance = point.Length();
+            NotePoint(point, distance, deltaTime);
+            if (_pointDepth)
+                focus = distance;
         }
         else if (direction.LengthSquared() > 1e-6f)
         {
-            combined = left = right = System.Numerics.Vector3.Normalize(direction);
+            combined = System.Numerics.Vector3.Normalize(direction);
         }
         else
             return;
 
         var reading = EyeReading.Open;
         reading.CombinedGaze = combined;
-        reading.LeftGaze = left;
-        reading.RightGaze = right;
+        reading.FocusDistance = focus;
         reading.LeftOpenness = leftOpen;
         reading.RightOpenness = rightOpen;
         reading.LeftWiden = Get(w, "UpperLidRaiserL");
@@ -218,6 +228,31 @@ public sealed class SteamLinkFaceDriver : IInputDriver
         reading.LeftFrown = Get(w, "BrowLowererL");
         reading.RightFrown = Get(w, "BrowLowererR");
         head.WriteEyes(this, in reading);
+    }
+
+    // the first point and what its distance does go to the log, a live session then shows the frame the headset sends
+    private void NotePoint(System.Numerics.Vector3 point, float distance, float deltaTime)
+    {
+        if (!_toldPoint)
+        {
+            _toldPoint = true;
+            LumoraLogger.Log($"SteamLinkFace: first gaze point ({point.X:0.###}, {point.Y:0.###}, {point.Z:0.###}), {distance:0.###} away");
+        }
+        if (!float.IsFinite(distance))
+            return;
+        _pointNearest = Math.Min(_pointNearest, distance);
+        _pointFarthest = Math.Max(_pointFarthest, distance);
+        _pointSeconds += deltaTime;
+        if (!_pointDepth && _pointFarthest > _pointNearest * 1.25f && _pointFarthest - _pointNearest > 0.1f)
+        {
+            _pointDepth = true;
+            LumoraLogger.Log($"SteamLinkFace: the gaze point moves in depth ({_pointNearest:0.##} to {_pointFarthest:0.##}), the eyes focus at its distance");
+        }
+        else if (!_pointDepth && !_toldFlatPoint && _pointSeconds > FlatPointTellAfter)
+        {
+            _toldFlatPoint = true;
+            LumoraLogger.Log($"SteamLinkFace: the gaze point stays {_pointFarthest:0.##} away, the eyes focus on what the gaze lands on");
+        }
     }
 
     private static void WriteMouth(MouthDevice mouth, Dictionary<string, float> w)
@@ -309,6 +344,10 @@ public sealed class SteamLinkFaceDriver : IInputDriver
         _frameWeights.Clear();
         _partialEyes = 0f;
         _toldPartialEyes = false;
+        _pointNearest = float.MaxValue;
+        _pointFarthest = 0f;
+        _pointDepth = false;
+        _pointSeconds = 0f;
     }
 
     public void Shutdown()

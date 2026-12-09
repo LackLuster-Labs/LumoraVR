@@ -199,6 +199,101 @@ public static class OpenXRRuntimeReport
             yield return Describe(path);
     }
 
+    // on means enabled on this machine, blocked means its disable variable is set in this game, which
+    // --block-xr-layers does before the loader looks, loaded means its library is in this process now
+    public readonly record struct ApiLayer(string Name, string Description, string Manifest, bool On, bool Blocked, string Library, bool Loaded)
+    {
+        public bool Kept => On && !Blocked;
+    }
+
+    // implicit API layers load into every OpenXR app unasked, one that breaks the action calls kills every controller.
+    // both hives as the loader reads them, a nonzero value or the layer's own disable variable switches one off.
+    // spawns reg.exe, keep it off the frame - xlinka
+    public static IReadOnlyList<ApiLayer> ImplicitLayers()
+    {
+        var layers = new List<ApiLayer>();
+        if (!OperatingSystem.IsWindows())
+            return layers;
+
+        foreach (var hive in new[] { "HKLM", "HKCU" })
+        {
+            var output = RunReg($"query \"{hive}\\{RegistryPath}\\ApiLayers\\Implicit\"");
+            if (output == null)
+                continue;
+            foreach (var line in output.Split('\n'))
+            {
+                var trimmed = line.Trim();
+                int type = trimmed.IndexOf("    REG_DWORD", StringComparison.Ordinal);
+                if (type <= 0)
+                    continue;
+                string manifest = trimmed.Substring(0, type).Trim();
+                string data = trimmed.Substring(type + "    REG_DWORD".Length).Trim();
+                bool on = data == "0x0" || data == "0";
+                var (name, description, disableVariable, library) = ReadLayerManifest(manifest);
+                bool blocked = on && !string.IsNullOrEmpty(disableVariable)
+                    && Environment.GetEnvironmentVariable(disableVariable) != null;
+                layers.Add(new ApiLayer(name, description, manifest, on, blocked, library, IsLoaded(library)));
+            }
+        }
+        return layers;
+    }
+
+    public static string DescribeLayers(IReadOnlyList<ApiLayer> layers)
+    {
+        if (layers.Count == 0)
+            return "none registered";
+        var parts = new List<string>(layers.Count);
+        foreach (var layer in layers)
+        {
+            string about = string.IsNullOrWhiteSpace(layer.Description) ? string.Empty : $" ({layer.Description})";
+            string state = !layer.On ? "off on this machine" : layer.Blocked ? "blocked in the game" : "kept";
+            string loaded = layer.Loaded ? ", loaded in the game" : string.Empty;
+            parts.Add($"{layer.Name}{about} {state}{loaded}, {layer.Manifest}");
+        }
+        return string.Join("; ", parts);
+    }
+
+    // the name a player finds in a settings list, the description when it is short enough to read in a notice
+    public static string ShortName(ApiLayer layer)
+        => !string.IsNullOrWhiteSpace(layer.Description) && layer.Description.Length <= 48 ? layer.Description : layer.Name;
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, EntryPoint = "GetModuleHandleW")]
+    private static extern IntPtr GetModuleHandle(string name);
+
+    private static bool IsLoaded(string library)
+    {
+        if (string.IsNullOrEmpty(library) || !OperatingSystem.IsWindows())
+            return false;
+        try { return GetModuleHandle(Path.GetFileName(library)) != IntPtr.Zero; }
+        catch { return false; }
+    }
+
+    private static (string Name, string Description, string? DisableVariable, string Library) ReadLayerManifest(string manifest)
+    {
+        string fallback = Path.GetFileNameWithoutExtension(manifest);
+        try
+        {
+            if (!File.Exists(manifest))
+                return (fallback + " (manifest missing)", string.Empty, null, string.Empty);
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(manifest));
+            if (!doc.RootElement.TryGetProperty("api_layer", out var layer))
+                return (fallback, string.Empty, null, string.Empty);
+            string name = layer.TryGetProperty("name", out var n) && n.ValueKind == System.Text.Json.JsonValueKind.String
+                ? n.GetString() ?? fallback : fallback;
+            string description = layer.TryGetProperty("description", out var d) && d.ValueKind == System.Text.Json.JsonValueKind.String
+                ? d.GetString() ?? string.Empty : string.Empty;
+            string? disable = layer.TryGetProperty("disable_environment", out var e) && e.ValueKind == System.Text.Json.JsonValueKind.String
+                ? e.GetString() : null;
+            string library = layer.TryGetProperty("library_path", out var l) && l.ValueKind == System.Text.Json.JsonValueKind.String
+                ? l.GetString() ?? string.Empty : string.Empty;
+            return (name, description.Trim(), disable, library);
+        }
+        catch
+        {
+            return (fallback, string.Empty, null, string.Empty);
+        }
+    }
+
     private static void Load()
     {
         if (_cached)

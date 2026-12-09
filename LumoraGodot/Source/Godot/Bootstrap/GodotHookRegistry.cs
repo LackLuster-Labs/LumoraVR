@@ -9,13 +9,8 @@ namespace Lumora.Source.Godot.Bootstrap;
 
 public static class GodotHookRegistry
 {
-    public static void RegisterAll()
+    public static void IdentifyDevice()
     {
-        var hookAssembly = typeof(Lumora.Godot.Hooks.SlotHook).Assembly;
-
-        int componentHooks = World.HookTypes.RegisterFromAssembly(hookAssembly);
-        int assetHooks = AssetHookRegistry.RegisterFromAssembly(hookAssembly);
-
         Lumora.Core.Engine.CurrentPlatform = global::Godot.OS.GetName() switch
         {
             "Android" => Lumora.Core.Platform.Android,
@@ -25,6 +20,16 @@ public static class GodotHookRegistry
         };
         Lumora.Core.Engine.IsHandheld = AndroidDeviceMode.IsPhone;
         Lumora.Core.Engine.IsSteamFrameStandalone = HeadsetDeviceMode.IsSteamFrame;
+    }
+
+    public static void RegisterAll()
+    {
+        IdentifyDevice();
+        var hookAssembly = typeof(Lumora.Godot.Hooks.SlotHook).Assembly;
+
+        int componentHooks = World.HookTypes.RegisterFromAssembly(hookAssembly);
+        int assetHooks = AssetHookRegistry.RegisterFromAssembly(hookAssembly);
+
         if (HeadsetDeviceMode.IsSteamFrame)
             LumoraLogger.Log($"Device: Steam Frame standalone (Linux), renderer='{(global::Godot.RenderingServer.GetCurrentRenderingMethod())}'");
 

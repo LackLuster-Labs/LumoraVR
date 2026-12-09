@@ -6,8 +6,8 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Source.Godot.Bootstrap;
 
-// xr-mirror copies the drawn left eye so the window needs no second 3D render. - xlinka
-// EyeMirrorView chooses the displayed crop; engines without support keep the head-camera render. - xlinka
+// xr-mirror copies the drawn left eye so the window needs no second 3D render
+// EyeMirrorView picks the crop, a Godot build without the patch keeps the head camera render - xlinka
 public partial class EyeMirror : CanvasLayer
 {
     private const string MirrorCall = "viewport_set_xr_mirror_texture";
@@ -16,21 +16,22 @@ public partial class EyeMirror : CanvasLayer
     private static readonly StringName HeadTracker = "head";
     private static int _supported = -1;
 
-    // texture creation and disposal require the render-device thread - xlinka
-    // separate render threads and engines without warp support keep their own window render - xlinka
+    // texture creation and disposal go to the thread that draws, see Ask. engines without warp support keep their own
+    // window render - xlinka
     public static bool Supported
     {
         get
         {
             if (_supported < 0)
                 _supported = RenderingServer.Singleton.HasMethod(MirrorCall) && RenderingServer.Singleton.HasMethod(WarpCall)
-                    && RenderingServer.GetRenderingDevice() != null && !RenderThreadModel.Separate ? 1 : 0;
+                    && RenderingServer.GetRenderingDevice() != null ? 1 : 0;
             return _supported == 1;
         }
     }
 
     private TextureRect? _picture;
     private Texture2Drd? _texture;
+    private Rid _textureRid;
     private Rid _rdTexture;
     private Vector2I _size;
     private Viewport? _source;
@@ -69,14 +70,32 @@ public partial class EyeMirror : CanvasLayer
         // would get scaled up blurry. a minimised window keeps what it had so coming back doesnt flash
         var size = window.Size;
         bool minimised = window.Mode == Window.ModeEnum.Minimized || size.X < 16 || size.Y < 16;
+        TakeMade();
         if (!_rdTexture.IsValid || (!minimised && size != _size))
         {
             var want = minimised ? new Vector2I(System.Math.Max(16, _size.X), System.Math.Max(16, _size.Y)) : size;
-            if (!Recreate(want))
+            if (!Ask(want))
             {
                 Stop();
                 return;
             }
+            TakeMade();
+            // the first texture still on its way from the render thread, the window renders its own view meanwhile
+            if (!_rdTexture.IsValid)
+            {
+                Showing = false;
+                Visible = false;
+                return;
+            }
+        }
+
+        bool ready;
+        lock (_gate)
+            ready = _bindingReady && !_failed;
+        if (!ready)
+        {
+            Stop();
+            return;
         }
 
         if (!ReferenceEquals(_source, source) || !Showing)
@@ -86,7 +105,7 @@ public partial class EyeMirror : CanvasLayer
             _source = source;
             _view.Reset();
             _lastTicks = 0;
-            SetCopy(source, _texture!.GetRid());
+            SetCopy(source, _textureRid);
             if (!Showing)
                 LumoraLogger.Log($"EyeMirror: the window shows the headset's left eye at {_size.X}x{_size.Y}, no second render of the scene");
         }
@@ -153,13 +172,49 @@ public partial class EyeMirror : CanvasLayer
         _warped = aimed;
     }
 
-    // one texture the window's size, the engine draws the eye into it each frame
-    private bool Recreate(Vector2I size)
+    // the texture the window shows comes from the thread that draws. with the render on main it lands at once, with
+    // the render on its own thread on a later frame. _gate covers the hand over - xlinka
+    private readonly object _gate = new();
+    private Rid _made;
+    private Vector2I _madeSize;
+    private bool _madeReady;
+    private bool _closed;
+    private Vector2I _asked;
+    private bool _failed;
+    private ulong _generation;
+    private ulong _madeGeneration;
+    private bool _bindingReady;
+
+    // one texture the window's size, the engine draws the eye into it each frame. false once making one failed
+    private bool Ask(Vector2I size)
     {
         var device = RenderingServer.GetRenderingDevice();
         if (device == null)
             return false;
+        ulong generation;
+        lock (_gate)
+        {
+            if (_closed || _failed)
+                return false;
+            if (_asked == size)
+                return true;
+            _asked = size;
+            generation = ++_generation;
+            _bindingReady = false;
+        }
+        if (RenderingServer.IsOnRenderThread())
+            Make(device, size, generation);
+        else
+            RenderingServer.CallOnRenderThread(Callable.From(() => Make(device, size, generation)));
+        return true;
+    }
 
+    // render thread
+    private void Make(RenderingDevice device, Vector2I size, ulong generation)
+    {
+        lock (_gate)
+            if (_closed || generation != _generation)
+                return;
         var format = new RDTextureFormat
         {
             Width = (uint)size.X,
@@ -170,17 +225,68 @@ public partial class EyeMirror : CanvasLayer
                 | RenderingDevice.TextureUsageBits.CanCopyToBit,
         };
         var created = device.TextureCreate(format, new RDTextureView());
+        // black till the first copy lands, a frame the headset skips would show whatever the memory held
+        if (created.IsValid)
+            device.TextureClear(created, new Color(0f, 0f, 0f, 1f), 0, 1, 0, 1);
+        Rid unused = default;
+        lock (_gate)
+        {
+            if (_closed || generation != _generation)
+            {
+                unused = created;
+            }
+            else
+            {
+                // one made for a size the window has left since, never taken
+                unused = _made;
+                _made = created;
+                _madeSize = size;
+                _madeGeneration = generation;
+                _madeReady = true;
+            }
+        }
+        if (unused.IsValid)
+            device.FreeRid(unused);
+    }
+
+    // main thread, swaps in a texture the render thread made - xlinka
+    private void TakeMade()
+    {
+        Rid created;
+        Vector2I size;
+        ulong generation;
+        bool current;
+        lock (_gate)
+        {
+            if (!_madeReady)
+                return;
+            created = _made;
+            size = _madeSize;
+            generation = _madeGeneration;
+            current = !_closed && generation == _generation;
+            _made = default;
+            _madeReady = false;
+            if (current && size == _asked)
+                _asked = default;
+        }
+        if (!current)
+        {
+            if (created.IsValid)
+                Free(created);
+            return;
+        }
         if (!created.IsValid)
         {
+            lock (_gate)
+                _failed = true;
             LumoraLogger.Warn($"EyeMirror: could not make a {size.X}x{size.Y} texture for the window, it renders its own view instead");
-            return false;
+            return;
         }
-        // black till the first copy lands, a frame the headset skips would show whatever the memory held
-        device.TextureClear(created, new Color(0f, 0f, 0f, 1f), 0, 1, 0, 1);
 
         if (_texture == null)
-        {
             _texture = new Texture2Drd();
+        if (_picture == null)
+        {
             _picture = new TextureRect
             {
                 ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
@@ -193,6 +299,8 @@ public partial class EyeMirror : CanvasLayer
 
         // the texture resource keeps its id across the swap, so the engine side follows without being told again
         var old = _rdTexture;
+        // prime the wrapper before the queued bind or Godot can race it with a bloody placeholder - xlinka
+        _textureRid = _texture.GetRid();
         _texture.TextureRdRid = created;
         _rdTexture = created;
         if (size != _size && _size != default)
@@ -200,21 +308,97 @@ public partial class EyeMirror : CanvasLayer
         _size = size;
         if (_picture!.Texture != _texture)
             _picture.Texture = _texture;
+        var wrapper = _textureRid;
+        RenderingServer.CallOnRenderThread(Callable.From(() => CheckBinding(wrapper, size, generation)));
         if (old.IsValid)
-            device.FreeRid(old);
-        return true;
+            Free(old);
+    }
+
+    private void CheckBinding(Rid wrapper, Vector2I size, ulong generation)
+    {
+        lock (_gate)
+            if (_closed || generation != _generation)
+                return;
+        bool ready = false;
+        if (RenderingServer.GetRenderingDevice() is { } device)
+        {
+            var view = RenderingServer.TextureGetRdTexture(wrapper);
+            if (view.IsValid && device.TextureIsValid(view))
+            {
+                using var format = device.TextureGetFormat(view);
+                var usage = RenderingDevice.TextureUsageBits.SamplingBit | RenderingDevice.TextureUsageBits.ColorAttachmentBit;
+                ready = format.TextureType == RenderingDevice.TextureType.Type2D
+                    && format.Width == (uint)size.X && format.Height == (uint)size.Y
+                    && (format.UsageBits & usage) == usage;
+            }
+        }
+        lock (_gate)
+        {
+            if (_closed || generation != _generation)
+                return;
+            _bindingReady = ready;
+            if (!ready)
+                _failed = true;
+        }
+        if (!ready)
+            LumoraLogger.Warn("EyeMirror: texture binding failed, the window renders its own view instead");
+    }
+
+    // queued behind the texture swap, so the render thread lets go of the old one first
+    private static void Free(Rid texture, Texture2Drd? resource = null)
+    {
+        if (RenderingServer.GetRenderingDevice() is not { } device)
+            return;
+        void Release()
+        {
+            if (resource != null)
+            {
+                resource.TextureRdRid = default;
+                resource.Dispose();
+            }
+            if (texture.IsValid)
+                device.FreeRid(texture);
+        }
+        if (RenderingServer.IsOnRenderThread())
+            Release();
+        else
+            RenderingServer.CallOnRenderThread(Callable.From(Release));
+    }
+
+    public override void _EnterTree()
+    {
+        lock (_gate)
+        {
+            _closed = false;
+            _failed = false;
+        }
+        base._EnterTree();
     }
 
     public override void _ExitTree()
     {
         Stop();
-        if (_rdTexture.IsValid && RenderingServer.GetRenderingDevice() is { } device)
+        _asked = default;
+        Rid pending;
+        lock (_gate)
         {
-            if (_texture != null)
-                _texture.TextureRdRid = default;
-            device.FreeRid(_rdTexture);
-            _rdTexture = default;
+            _closed = true;
+            ++_generation;
+            _bindingReady = false;
+            pending = _made;
+            _made = default;
+            _madeReady = false;
         }
+        if (pending.IsValid)
+            Free(pending);
+        if (_picture != null)
+            _picture.Texture = null;
+        // the old wrapper stays on the render queue until its pending bind has finished - xlinka
+        if (_texture != null || _rdTexture.IsValid)
+            Free(_rdTexture, _texture);
+        _texture = null;
+        _textureRid = default;
+        _rdTexture = default;
         base._ExitTree();
     }
 }

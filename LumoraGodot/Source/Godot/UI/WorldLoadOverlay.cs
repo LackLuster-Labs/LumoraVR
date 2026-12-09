@@ -2,107 +2,82 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Godot;
-using Lumora.Core.Localization;
+using System;
+using Lumora.Core;
+using Lumora.Core.Components;
 using LumoraEngine = Lumora.Core.Engine;
 
 namespace Lumora.Source.Godot.UI;
 
 public partial class WorldLoadOverlay : CanvasLayer
 {
-    // under the dash composite 100 and cursor 101, over the 3D view
     private const int OverlayLayer = 99;
+    private const float Width = 400f;
+    private const float Margin = 18f;
+    private const float Gap = 10f;
+    private VBoxContainer _stack = null!;
+    private LoadingNoticeCard _world = null!;
+    private LoadingNoticeCard _item = null!;
 
-    private PanelContainer _pill = null!;
-    private Label _label = null!;
-    private string _appliedText = string.Empty;
+    public ChatBoxOverlay? Chat;
+    public Rect2? ShownRect => Visible ? new Rect2(_stack.Position, _stack.Size * _stack.Scale) : null;
 
     public override void _Ready()
     {
+        // screen-space cards stay below the dash's layer 100 and never take clicks - xlinka
         Layer = OverlayLayer;
         Visible = false;
-
-        var anchor = new Control
+        _stack = new VBoxContainer
         {
-            Name = "Anchor",
+            Name = "LoadingCards",
             MouseFilter = Control.MouseFilterEnum.Ignore,
+            CustomMinimumSize = new Vector2(Width, 0),
+            Size = new Vector2(Width, 0),
         };
-        anchor.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-        AddChild(anchor);
-
-        var margin = new MarginContainer
-        {
-            Name = "Margin",
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        margin.SetAnchorsPreset(Control.LayoutPreset.BottomWide);
-        margin.AddThemeConstantOverride("margin_bottom", 56);
-        margin.GrowVertical = Control.GrowDirection.Begin;
-        anchor.AddChild(margin);
-
-        var center = new CenterContainer
-        {
-            Name = "Center",
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        margin.AddChild(center);
-
-        var style = new StyleBoxFlat
-        {
-            BgColor = new Color(0.07f, 0.08f, 0.11f, 0.88f),
-            BorderColor = new Color(0.30f, 0.55f, 0.95f, 0.95f),
-            CornerRadiusTopLeft = 10,
-            CornerRadiusTopRight = 10,
-            CornerRadiusBottomLeft = 10,
-            CornerRadiusBottomRight = 10,
-            ContentMarginLeft = 18,
-            ContentMarginRight = 18,
-            ContentMarginTop = 8,
-            ContentMarginBottom = 8,
-        };
-        style.SetBorderWidthAll(1);
-
-        _pill = new PanelContainer
-        {
-            Name = "Pill",
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        _pill.AddThemeStyleboxOverride("panel", style);
-        center.AddChild(_pill);
-
-        _label = new Label
-        {
-            Name = "Status",
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        _label.AddThemeColorOverride("font_color", new Color(0.86f, 0.90f, 0.97f));
-        _pill.AddChild(_label);
+        _stack.AddThemeConstantOverride("separation", (int)Gap);
+        AddChild(_stack);
+        _world = new LoadingNoticeCard { Name = "World" };
+        _item = new LoadingNoticeCard { Name = "Item" };
+        _stack.AddChild(_world);
+        _stack.AddChild(_item);
     }
 
     public void Tick(LumoraEngine? engine)
     {
-        var world = engine?.WorldManager?.LoadingWorld;
-        if (world == null)
+        if (engine?.InputInterface is not { IsVRActive: false })
         {
-            if (Visible)
-            {
-                Visible = false;
-                _appliedText = string.Empty;
-            }
+            Visible = false;
             return;
         }
+        var world = WorldLoadIndicator.DesktopReadout;
+        var item = ModelImportIndicator.DesktopReadout;
+        _world.SetReadout(world);
+        _item.SetReadout(item);
+        Visible = world != null || item != null;
+        if (Visible)
+            Place();
+    }
 
-        string name = string.IsNullOrEmpty(world.WorldName?.Value) ? world.Name : world.WorldName.Value;
-        string text = "WorldLoad.Overlay".AsLocale("Loading {0}", name).Resolve()
-            + "  -  " + world.LoadStateDescription.Resolve();
-
-        // the state line changes as the backlog drains, the label write is the only cost and it's gated on the text changing
-        if (text != _appliedText)
-        {
-            _appliedText = text;
-            _label.Text = text;
-        }
-
-        if (!Visible)
-            Visible = true;
+    private void Place()
+    {
+        var window = GetViewport().GetVisibleRect().Size;
+        if (window.X <= 0f || window.Y <= 0f)
+            return;
+        _stack.Size = new Vector2(Width, _stack.GetCombinedMinimumSize().Y);
+        float availableHeight = MathF.Max(1f, window.Y * (1f - Lumora.Core.Input.KeyboardLift.Share));
+        float design = SteamDeckPlatform.IsSteamDeck ? 800f : 1080f;
+        float scale = Mathf.Clamp(window.Y / design, 0.3f, 3f);
+        scale = MathF.Min(scale, MathF.Min(window.X / (Width + Margin * 2f),
+            availableHeight / (_stack.Size.Y + Margin * 2f)));
+        var size = _stack.Size * scale;
+        Span<Lumora.Core.Math.Rect> obstacles = stackalloc Lumora.Core.Math.Rect[1];
+        int count = 0;
+        if (Chat?.ShownRect is { } chat)
+            obstacles[count++] = new Lumora.Core.Math.Rect(chat.Position.X, chat.Position.Y, chat.Size.X, chat.Size.Y);
+        var placed = NoticePlacement.Place(new Lumora.Core.Math.float2(window.X, availableHeight),
+            new Lumora.Core.Math.float2(size.X, size.Y), right: true, top: false,
+            Margin * scale, Gap * scale, obstacles[..count]);
+        _stack.Scale = new Vector2(scale, scale);
+        _stack.Position = new Vector2(placed.x, placed.y);
     }
 }

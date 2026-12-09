@@ -16,6 +16,7 @@ namespace Lumora.Source.Godot.Input.Drivers;
 internal sealed class OscListener : IUdpConsumer
 {
     public delegate void MessageHandler(string address, ReadOnlySpan<float> values);
+    public delegate void SenderHandler(IPAddress sender, string address, ReadOnlySpan<float> values);
 
     // numbers as floats same as the plain one, text arguments beside them in their own order
     public delegate void TextHandler(string address, ReadOnlySpan<float> values, ReadOnlySpan<string> texts);
@@ -26,6 +27,7 @@ internal sealed class OscListener : IUdpConsumer
     private readonly string _name;
     private readonly int _port;
     private readonly MessageHandler? _handler;
+    private readonly SenderHandler? _senderHandler;
     private readonly TextHandler? _textHandler;
     private readonly bool _localNetwork;
     private UdpLease? _lease;
@@ -49,6 +51,14 @@ internal sealed class OscListener : IUdpConsumer
         _localNetwork = localNetwork;
     }
 
+    public OscListener(string name, int port, SenderHandler handler, bool localNetwork = false)
+    {
+        _name = name;
+        _port = port;
+        _senderHandler = handler;
+        _localNetwork = localNetwork;
+    }
+
     // false + reason when the port cant be bound, like another program holding it
     public bool TryStart(out string? error)
     {
@@ -69,7 +79,7 @@ internal sealed class OscListener : IUdpConsumer
             return;
         try
         {
-            ReadPacket(datagram);
+            ReadPacket(datagram, from, 0);
         }
         catch (Exception ex)
         {
@@ -101,8 +111,10 @@ internal sealed class OscListener : IUdpConsumer
 
     // OSC: bundle = "#bundle", 8 byte time tag, then size-prefixed elements. message = padded address, padded type
     // tag string, big-endian args
-    private void ReadPacket(ReadOnlySpan<byte> data)
+    private void ReadPacket(ReadOnlySpan<byte> data, IPAddress sender, int depth)
     {
+        if (depth > 16)
+            return;
         if (data.Length >= 16 && data[..7].SequenceEqual("#bundle"u8))
         {
             int at = 16;
@@ -112,15 +124,15 @@ internal sealed class OscListener : IUdpConsumer
                 at += 4;
                 if (size <= 0 || size > data.Length - at)
                     return;
-                ReadPacket(data.Slice(at, size));
+                ReadPacket(data.Slice(at, size), sender, depth + 1);
                 at += size;
             }
             return;
         }
-        ReadMessage(data);
+        ReadMessage(data, sender);
     }
 
-    private void ReadMessage(ReadOnlySpan<byte> data)
+    private void ReadMessage(ReadOnlySpan<byte> data, IPAddress sender)
     {
         int at = 0;
         string address = ReadString(data, ref at);
@@ -131,12 +143,15 @@ internal sealed class OscListener : IUdpConsumer
         int count = 0;
         string[]? texts = null;
         int textCount = 0;
+        bool numeric = true;
+        int parsed = 0;
         for (int i = 1; i < tags.Length && count < MaxValues; i++)
         {
             char tag = tags[i];
             // a numbers only handler steps over text unread so numbers after it still land
             if (tag is 's' or 'S' && at < data.Length)
             {
+                numeric = false;
                 if (_textHandler != null && textCount < MaxTexts)
                     (texts ??= new string[MaxTexts])[textCount++] = ReadText(data, ref at);
                 else
@@ -164,6 +179,13 @@ internal sealed class OscListener : IUdpConsumer
                 values[count++] = 0f;
             else
                 break;
+            parsed++;
+        }
+        if (_senderHandler != null)
+        {
+            if (numeric && count > 0 && parsed == tags.Length - 1 && at == data.Length)
+                _senderHandler(sender, address, values[..count]);
+            return;
         }
         if (_textHandler != null)
         {

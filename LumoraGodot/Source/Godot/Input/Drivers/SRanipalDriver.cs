@@ -47,8 +47,14 @@ public sealed class SRanipalDriver : IInputDriver
     private volatile bool _lipReady;
     private volatile bool _stopping;
     private bool _closed;
-    private bool _unusable;
+    private volatile bool _unusable;
     private bool _lipsFed;
+
+    // the native call the worker is inside and since when, 0 when none. the frame reads it, never waits on it
+    private long _callSinceMs;
+    private volatile string? _callName;
+    private bool _stuckLogged;
+    private float _holderCheckIn;
 
     private SR.EyeDataV2 _eyeScratch;
     private SR.LipDataV2 _lipScratch;
@@ -109,6 +115,15 @@ public sealed class SRanipalDriver : IInputDriver
             return false;
         }
 
+        // before anything of ours loads the library. the force flag does not override this, two clients freeze.
+        // HTC's facial layer offers its own tracking through OpenXR, so that one gets read instead - xlinka
+        if (SR.OtherClientModule() is { } holder)
+        {
+            StandDown(holder);
+            _layerMode = SR.IsFacialLayer(holder);
+            return _layerMode;
+        }
+
         if (LaunchArgs.HasFlag(ForceFlag))
         {
             LumoraLogger.Log($"SRanipal: forced on by {ForceFlag}.");
@@ -136,7 +151,13 @@ public sealed class SRanipalDriver : IInputDriver
             return true;
         }
 
-        if (SR.SafeIsViveProEye())
+        bool? proEye = SR.ProbeViveProEye(ProbeWaitMs);
+        if (proEye == null)
+        {
+            LumoraLogger.Warn($"SRanipal: the headset check did not answer within {ProbeWaitMs} ms, eye and lip tracking stay off.");
+            return false;
+        }
+        if (proEye == true)
         {
             LumoraLogger.Log("SRanipal: no runtime install found, but the headset reports itself as a Vive Pro Eye.");
             _mayStartRuntime = true;
@@ -146,10 +167,33 @@ public sealed class SRanipalDriver : IInputDriver
         return false;
     }
 
-    // WHO STARTS THE RUNTIME
-    // Initial() starts sr_runtime.exe if not running and the manifest elevates, admin prompt, 3 min to InitialFailed.
-    // bloody joke
-    // call Initial only while it runs, except once with hardware plugged in or the force flag. else the worker waits -xlinka
+    // no SRanipal call ever waits on the frame. the startup check gets this long, a start or poll stuck longer than
+    // CallStuckMs gets one log line from the frame, which never waits on it - xlinka
+    private const int ProbeWaitMs = 1500;
+    private const long CallStuckMs = 15000;
+    private static bool _standDownLogged;
+
+    // HTC's facial tracking layer loads into every OpenXR app and runs its own SRanipal client there, two clients in
+    // one process freeze each other. ours stays out of its way for the whole run and the face comes through the layer
+    // instead, see ViveLayerFace. any other SRanipal client in the process just means ours stays off - xlinka
+    private static bool _layerMode;
+    private ViveLayerFace? _layerFace;
+
+    private static void StandDown(string holder)
+    {
+        Lumora.Core.Input.FaceTrackingHolder.SRanipal = holder;
+        if (_standDownLogged)
+            return;
+        _standDownLogged = true;
+        LumoraLogger.Log(SR.IsFacialLayer(holder)
+            ? $"SRanipal: {holder} is loaded in the game, HTC's facial tracking layer runs its own SRanipal client here, " +
+              "so eye and lip come through the layer instead of a second client."
+            : $"SRanipal: ours stays off, {holder} is loaded in the game and two SRanipal clients in one process freeze each other.");
+    }
+
+    // Initial() starts sr_runtime.exe if its not running and the manifest elevates, so an admin prompt and 3 min to
+    // InitialFailed, bloody joke. only call Initial while it runs, except once with hardware plugged in or the force
+    // flag, else the worker waits - xlinka
     private static bool _mayStartRuntime;
     private bool _startSpent;
     private bool _waitLogged;
@@ -169,14 +213,6 @@ public sealed class SRanipalDriver : IInputDriver
     {
         if (_closed || _unusable || _worker is { IsAlive: true })
             return;
-
-        if (!SR.IsLibraryUsable())
-        {
-            _unusable = true;
-            LumoraLogger.Warn("SRanipal: the runtime is installed but SRanipal.dll could not be loaded; " +
-                              "eye and lip tracking stay off.");
-            return;
-        }
 
         _stopping = false;
         _stopSignal.Reset();
@@ -205,7 +241,9 @@ public sealed class SRanipalDriver : IInputDriver
 
     // off in Settings. the worker releases the modules on its own thread since it can sit in a native call for bloody
     // minutes and the frame must not wait. the face rests now
-    private void TurnOff()
+    private void TurnOff() => StopFor("SRanipal: off in settings, letting go of the modules.");
+
+    private void StopFor(string why)
     {
         _stopping = true;
         _stopSignal.Set();
@@ -214,8 +252,21 @@ public sealed class SRanipalDriver : IInputDriver
         _reading = EyeReading.Open;
         _input?.HeadDevice?.ReleaseEyes(this);
         DropLips();
-        LumoraLogger.Log("SRanipal: off in settings, letting go of the modules.");
+        LumoraLogger.Log(why);
     }
+
+    private void BeginCall(string name)
+    {
+        _callName = name;
+        Interlocked.Exchange(ref _callSinceMs, Environment.TickCount64);
+    }
+
+    private void EndCall() => Interlocked.Exchange(ref _callSinceMs, 0);
+
+    // quit never waits on the service for long. the worker can hold _apiLock inside a module start for minutes and a
+    // release can sit in the service too, one player's every exit hung right here until it was killed. the release
+    // runs on a thread of its own and quit gives it this long, a module left open goes with the process - xlinka
+    private const int ReleaseWaitMs = 1500;
 
     public void Shutdown()
     {
@@ -225,8 +276,18 @@ public sealed class SRanipalDriver : IInputDriver
         _stopping = true;
         _stopSignal.Set();
         _pollSignal.Set();
-        ReleaseModules();
         EyesLive = false;
+        _layerFace?.Stop(null);
+        _layerFace = null;
+
+        var release = new Thread(ReleaseModules)
+        {
+            Name = "SRanipal release",
+            IsBackground = true,
+        };
+        release.Start();
+        if (!release.Join(ReleaseWaitMs))
+            LumoraLogger.Warn($"SRanipal: letting go of the modules took over {ReleaseWaitMs} ms, quitting without waiting for it.");
     }
 
     private void ReleaseModules()
@@ -270,6 +331,24 @@ public sealed class SRanipalDriver : IInputDriver
 
     private void RunWorker()
     {
+        // the first load and the first call happen here, off the frame, and never beside another client
+        if (SR.OtherClientModule() is { } holder)
+        {
+            StandDown(holder);
+            _unusable = true;
+            return;
+        }
+        BeginCall("the library check");
+        bool usable = SR.IsLibraryUsable();
+        EndCall();
+        if (!usable)
+        {
+            _unusable = true;
+            LumoraLogger.Warn("SRanipal: the runtime is installed but SRanipal.dll could not be loaded; " +
+                              "eye and lip tracking stay off.");
+            return;
+        }
+
         InitializeModules();
         if (_stopping)
             return;
@@ -291,8 +370,10 @@ public sealed class SRanipalDriver : IInputDriver
             if (_eyeReady)
             {
                 SR.SRError result;
+                BeginCall("the eye poll");
                 try { lock (_apiLock) result = SR.GetEyeDataV2(ref _eyeScratch); }
                 catch (Exception ex) { LumoraLogger.Warn($"SRanipal: eye poll threw ({ex.Message})."); break; }
+                finally { EndCall(); }
 
                 lock (_dataLock)
                 {
@@ -307,8 +388,10 @@ public sealed class SRanipalDriver : IInputDriver
             if (_lipReady)
             {
                 SR.SRError result;
+                BeginCall("the lip poll");
                 try { lock (_apiLock) result = SR.GetLipDataV2(ref _lipScratch); }
                 catch (Exception ex) { LumoraLogger.Warn($"SRanipal: lip poll threw ({ex.Message})."); break; }
+                finally { EndCall(); }
 
                 lock (_dataLock)
                 {
@@ -413,6 +496,7 @@ public sealed class SRanipalDriver : IInputDriver
         string label = isLip ? "lip" : "eye";
 
         SR.SRError result;
+        BeginCall($"the {label} module start");
         try
         {
             lock (_apiLock)
@@ -422,6 +506,10 @@ public sealed class SRanipalDriver : IInputDriver
         {
             LumoraLogger.Warn($"SRanipal: {label} init threw ({ex.Message}).");
             return true;
+        }
+        finally
+        {
+            EndCall();
         }
 
         if (result == SR.SRError.Work)
@@ -451,12 +539,41 @@ public sealed class SRanipalDriver : IInputDriver
 
     public void UpdateInputs(float deltaTime)
     {
+        if (_layerMode)
+        {
+            UpdateThroughLayer();
+            return;
+        }
+
         // the worker ending or shutdown clears the flag off this thread, so the eyes are released here
         if (!EyesLive)
             _input?.HeadDevice?.ReleaseEyes(this);
         // and the lip module going the same way, or its last frame holds the mouth for good
         if (!_lipReady && _lipsFed)
             DropLips();
+
+        long callSince = Interlocked.Read(ref _callSinceMs);
+        if (callSince != 0 && !_stuckLogged && Environment.TickCount64 - callSince > CallStuckMs)
+        {
+            _stuckLogged = true;
+            LumoraLogger.Warn($"SRanipal: {_callName} has not returned in {CallStuckMs / 1000} s. The frame does not wait on it, " +
+                              "eye and lip stay as they are until it does.");
+        }
+
+        // VR started after ours came up and brought HTC's facial layer with it, ours gets out of the way
+        _holderCheckIn -= deltaTime;
+        if (_holderCheckIn <= 0f && _worker != null && !_stopping)
+        {
+            _holderCheckIn = 2f;
+            if (SR.OtherClientModule() is { } holder)
+            {
+                StandDown(holder);
+                _unusable = true;
+                _layerMode = SR.IsFacialLayer(holder);
+                StopFor($"SRanipal: {holder} loaded while ours ran, letting go of the modules.");
+                return;
+            }
+        }
 
         if (!Lumora.Core.EngineSettings.SRanipalTracking)
         {
@@ -495,6 +612,19 @@ public sealed class SRanipalDriver : IInputDriver
         _pollSignal.Set();
     }
 
+    // the setting still decides, the layer runs whatever the game does
+    private void UpdateThroughLayer()
+    {
+        if (!Lumora.Core.EngineSettings.SRanipalTracking || _closed)
+        {
+            _layerFace?.Stop(_input);
+            _layerFace = null;
+            return;
+        }
+        _layerFace ??= new ViveLayerFace(this);
+        _layerFace.Update(_input);
+    }
+
     private void ApplyEyes(in SR.EyeDataV2 data, SR.SRError result)
     {
         var head = _input?.HeadDevice;
@@ -523,7 +653,8 @@ public sealed class SRanipalDriver : IInputDriver
             _sequenceMovedMs = now;
         }
 
-        // Hold the last gaze while eyelid data remains live. With no gaze or lids, briefly hold closed eyes; release on stale frames or a gap beyond the blink window. - xlinka
+        // the last gaze holds while the eyelid data is live. with no gaze or lids closed eyes hold briefly and let go on
+        // stale frames or a gap past the blink window - xlinka
         if (!combinedOk && !leftOk && !rightOk)
         {
             bool shut = leftLid || rightLid;
@@ -575,6 +706,9 @@ public sealed class SRanipalDriver : IInputDriver
             _reading.LeftGaze = ToHeadLocal(verbose.Left.GazeDirectionNormalized);
         if (rightOk)
             _reading.RightGaze = ToHeadLocal(verbose.Right.GazeDirectionNormalized);
+        // the tracker's own vergence distance when it has one, else the eye rays are crossed downstream
+        _reading.FocusDistance = verbose.Combined.ConvergenceDistanceValidity != 0 && verbose.Combined.ConvergenceDistanceMm > 0f
+            ? verbose.Combined.ConvergenceDistanceMm * 0.001f : 0f;
 
         // combined ray only goes missing when one eye is lost, average what's left instead of leaving the shared gaze
         // on a stale frame
@@ -760,8 +894,22 @@ public sealed class SRanipalDriver : IInputDriver
         }
 
         var prediction = data.Prediction;
-        ReadOnlySpan<float> w = prediction.BlendShapeWeight;
+        WriteLipShapes(mouth, prediction.BlendShapeWeight);
 
+        mouth.IsTracking = true;
+        mouth.IsWorn = true;
+        _lipsFed = true;
+
+        if (!_lipAnnounced)
+        {
+            _lipAnnounced = true;
+            LumoraLogger.Log("SRanipal: lip tracking live.");
+        }
+    }
+
+    // SRanipal's lip order, which XR_HTC_facial_tracking's lip expressions keep too
+    internal static void WriteLipShapes(MouthDevice mouth, ReadOnlySpan<float> w)
+    {
         mouth.SetWeight(MouthShape.JawOpen, Clamp01(w[SR.LipJawOpen]));
         mouth.SetWeight(MouthShape.JawLeft, Clamp01(w[SR.LipJawLeft]));
         mouth.SetWeight(MouthShape.JawRight, Clamp01(w[SR.LipJawRight]));
@@ -806,15 +954,5 @@ public sealed class SRanipalDriver : IInputDriver
         // MouthWide stays at rest, its a lip-corner STRETCH with no SRanipal shape and the smile pair would
         // double-count
         // CheekPuff cant go negative so cheek suck reads as no puff
-
-        mouth.IsTracking = true;
-        mouth.IsWorn = true;
-        _lipsFed = true;
-
-        if (!_lipAnnounced)
-        {
-            _lipAnnounced = true;
-            LumoraLogger.Log("SRanipal: lip tracking live.");
-        }
     }
 }

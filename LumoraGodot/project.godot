@@ -554,7 +554,7 @@ rendering_device/pipeline_cache/enable=false
 rendering_device/shaders/respv_parse_on_demand=true
 rendering_device/shaders/skip_ubershader_above_kb=0
 rendering_device/blend_shapes/sparse=true
-renderer/rendering_method.mobile="forward_plus"
+renderer/rendering_method.mobile="mobile"
 driver/threads/thread_model=1
 textures/vram_compression/import_etc2_astc=true
 reflections/reflection_atlas/reflection_size=128
@@ -572,12 +572,14 @@ renderer/rendering_method.steam_frame="mobile"
 [xr]
 
 openxr/enabled=true
+openxr/enabled.macos=false
 openxr/foveation_eye_tracked=false
 openxr/startup_alert=false
 openxr/extensions/hand_tracking=true
 openxr/extensions/hand_tracking_unobstructed_data_source=true
 openxr/extensions/hand_tracking_controller_data_source=true
 openxr/extensions/eye_gaze_interaction=true
+openxr/extensions/pico_body_tracking=true
 shaders/enabled=true
 openxr/enabled.android_phone=false
 shaders/enabled.android_phone=false

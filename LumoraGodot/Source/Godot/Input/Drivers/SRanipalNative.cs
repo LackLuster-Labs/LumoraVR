@@ -264,7 +264,50 @@ internal static class SRanipalNative
     };
 
     private static bool _resolverInstalled;
-    private static int _probeState; // 0 = unknown, 1 = usable, 2 = not usable
+    private static volatile int _probeState; // 0 = unknown, 1 = usable, 2 = not usable
+    private static volatile bool _touched;
+
+    // true once the game has loaded or tried to load the library, from then on SRanipal.dll in the process is ours
+    public static bool Touched => _touched;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetModuleHandleW")]
+    private static extern IntPtr GetModuleHandle(string name);
+
+    // HTC's facial tracking OpenXR layer loads its own SRanipal client into every OpenXR app. two clients of one
+    // in-process SRanipal freeze each other, a player's main thread stopped dead inside the layer a second after our
+    // modules came up. before our own load any SRanipal module counts, after it only the layer does - xlinka
+    public const string FacialLayerModule = "ViveOpenXRFacialTracking.dll";
+    private static readonly string[] OtherClientModules = { FacialLayerModule, "SRanipal.dll", "ViveSR_Client.dll" };
+    private static readonly string[] LayerModules = { FacialLayerModule };
+
+    public static bool IsFacialLayer(string module) => string.Equals(module, FacialLayerModule, StringComparison.OrdinalIgnoreCase);
+
+    public static string? OtherClientModule()
+    {
+        if (!OperatingSystem.IsWindows())
+            return null;
+        try
+        {
+            foreach (var name in _touched ? LayerModules : OtherClientModules)
+            {
+                if (GetModuleHandle(name) != IntPtr.Zero)
+                    return name;
+            }
+        }
+        catch (Exception ex)
+        {
+            LumoraLogger.Warn($"SRanipal: could not look for other clients in the process ({ex.GetType().Name}).");
+        }
+        return null;
+    }
+
+    // the Vive Pro Eye check loads the library and calls into it, so it runs off the calling thread and the caller
+    // waits a bounded time. null when it did not answer in time
+    public static bool? ProbeViveProEye(int waitMs)
+    {
+        var probe = System.Threading.Tasks.Task.Run(SafeIsViveProEye);
+        return probe.Wait(waitMs) ? probe.Result : null;
+    }
 
     public static IEnumerable<string> EnumerateInstallRoots()
     {
@@ -393,6 +436,7 @@ internal static class SRanipalNative
         if (_probeState != 0)
             return _probeState == 1;
 
+        _touched = true;
         EnsureResolver();
         try
         {

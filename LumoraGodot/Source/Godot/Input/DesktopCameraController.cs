@@ -237,7 +237,7 @@ public partial class DesktopCameraController : Node
         var input = Lumora.Core.Engine.Current?.InputInterface;
         var camera = input?.Actions?.Camera;
 
-        if (_cursorWarp is { } warp && global::Godot.Input.MouseMode == global::Godot.Input.MouseModeEnum.Visible)
+        if (_cursorWarp is { } warp && global::Godot.Input.MouseMode != global::Godot.Input.MouseModeEnum.Captured)
         {
             _cursorWarp = null;
             if (DisplayServer.WindowIsFocused())
@@ -264,9 +264,11 @@ public partial class DesktopCameraController : Node
             var d = input.Mouse.DirectDelta.Value;
             mouseDelta = new Vector2(d.x, d.y);
         }
-        var look = frozen ? Vector2.Zero : mouseDelta * Mathf.Pi + _pendingTouch * TouchSensitivity;
+        // a zoomed lens turns slower by the same amount, drags that pan or move the shoulder keep the raw delta - xlinka
+        float lens = input?.ViewZoom.LookScale ?? 1f;
+        var look = frozen ? Vector2.Zero : (mouseDelta * Mathf.Pi + _pendingTouch * TouchSensitivity) * lens;
         _pendingTouch = Vector2.Zero;
-        var stick = frozen ? Vector2.Zero : StickLook();
+        var stick = frozen ? Vector2.Zero : StickLook() * lens;
 
         if (_panel != null)
             UpdatePanelFocus(input, camera, mouseDelta, drag, frozen);
@@ -563,7 +565,9 @@ public partial class DesktopCameraController : Node
     private void FocusPanel(Lumora.Core.Input.InputInterface input)
     {
         var hit = PointerHit();
-        if (hit != null && DesktopViewFraming.TryFramePanel(hit, input.DesktopCameraFovY, input.DesktopViewportAspect, UserScale(), out var frame))
+        // framed for the unzoomed view, focusing a panel lets the zoom go - xlinka
+        float fov = input.ViewZoom.Widen(input.DesktopCameraFovY);
+        if (hit != null && DesktopViewFraming.TryFramePanel(hit, fov, input.DesktopViewportAspect, UserScale(), out var frame))
         {
             _headOutput?.BeginViewTransition();
             _panel = frame;

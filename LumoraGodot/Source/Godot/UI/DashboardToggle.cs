@@ -96,15 +96,15 @@ public partial class DashboardToggle : Node
 			{
 				if (!key.Echo && (key.Keycode == Key.V || key.Keycode == Key.C))
 				{
-					dash.FeedKey(key.Keycode == Key.V ? DashboardKey.Paste : DashboardKey.Copy);
-					GetViewport()?.SetInputAsHandled();
+					if (dash.FeedKey(key.Keycode == Key.V ? DashboardKey.Paste : DashboardKey.Copy))
+						GetViewport()?.SetInputAsHandled();
 				}
 				return;
 			}
 			if (key.Keycode == Key.Backspace)
 			{
-				dash.FeedSearchBackspace();
-				GetViewport()?.SetInputAsHandled();
+				if (dash.FeedSearchBackspace())
+					GetViewport()?.SetInputAsHandled();
 				return;
 			}
 			if (key.Keycode == Key.Enter || key.Keycode == Key.KpEnter)
@@ -116,9 +116,11 @@ public partial class DashboardToggle : Node
 			long ch = key.Unicode;
 			if (ch >= 32 && ch != 127 && System.Text.Rune.IsValid((int)ch))
 			{
+				bool consumed = false;
 				foreach (char c in char.ConvertFromUtf32((int)ch))
-					dash.FeedSearchChar(c);
-				GetViewport()?.SetInputAsHandled();
+					consumed |= dash.FeedSearchChar(c);
+				if (consumed)
+					GetViewport()?.SetInputAsHandled();
 			}
 		}
 	}

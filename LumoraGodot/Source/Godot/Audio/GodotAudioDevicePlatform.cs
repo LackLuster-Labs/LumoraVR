@@ -10,8 +10,8 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 namespace Lumora.Source.Godot;
 
 // platforms "Default" never resolves to a device so its an empty name going up and back going down
-// unplugged choice falls back to system default. applying restarts the device and the driver reinitialises itself
-// but the input stream and generator playback stay stuck on the prior stream so both get recreated, for fucks sake
+// unplugged choice falls back to system default. capture stops before the driver gets a replacement device;
+// the generator playback is recreated on the main thread after an output switch
 // listing, reading and setting devices all happen on the audio lane, the device name calls take the drivers lock
 // and listing talks to the system audio service which takes its sweet time while a device is arriving -xlinka
 public sealed class GodotAudioDevicePlatform : IAudioDevicePlatform
@@ -139,16 +139,17 @@ public sealed class GodotAudioDevicePlatform : IAudioDevicePlatform
         {
             if (AudioServer.InputDevice == target)
             {
+                // current can lag the last request, picking it again has to cancel that request - xlinka
+                AudioServer.InputDevice = target;
                 _currentInput = target;
                 return;
             }
-            AudioServer.InputDevice = target;
+            LumoraLogger.Log($"Audio: switching input to {Describe(target)}");
+            if (_input != null)
+                _input.ChangeDevice(target);
+            else
+                AudioServer.InputDevice = target;
             _currentInput = target;
-            _input?.ReadDevice();
-
-            // no subscribers means the mic is closed, opening it here turns the recording light on for a settings
-            // change -xlinka
-            _input?.Reopen();
 
             LumoraLogger.Debug($"Audio: input device -> {Describe(target)}");
         }
@@ -165,9 +166,11 @@ public sealed class GodotAudioDevicePlatform : IAudioDevicePlatform
         {
             if (AudioServer.OutputDevice == target)
             {
+                AudioServer.OutputDevice = target;
                 _currentOutput = target;
                 return;
             }
+            LumoraLogger.Log($"Audio: switching output to {Describe(target)}");
             AudioServer.OutputDevice = target;
             _currentOutput = target;
 

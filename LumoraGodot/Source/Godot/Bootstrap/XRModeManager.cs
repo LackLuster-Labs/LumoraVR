@@ -511,7 +511,8 @@ public partial class XRModeManager : Node
 
             XRServer.PrimaryInterface = xrInterface;
 
-            DisplayServer.WindowSetVsyncMode(DisplayServer.VSyncMode.Disabled);
+            if (!AndroidDeviceMode.IsHeadset)
+                DisplayServer.WindowSetVsyncMode(DisplayServer.VSyncMode.Disabled);
             _vrDriver?.InitializeVR();
             _vrDriver?.FindXRNodes(GetTree()?.Root);
 

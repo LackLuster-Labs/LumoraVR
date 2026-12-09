@@ -36,7 +36,7 @@ public static class CameraSanity
                 CheckViewport(xr, null);
             _scratch.Clear();
             RenderTextureHook.CollectLiveViewports(_scratch);
-            CameraPortalHook.CollectLiveViewports(_scratch);
+            PlanarViewHook.CollectLiveViewports(_scratch);
             for (int i = 0; i < _scratch.Count; i++)
             {
                 var viewport = _scratch[i];

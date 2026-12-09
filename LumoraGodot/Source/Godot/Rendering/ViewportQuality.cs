@@ -14,8 +14,6 @@ public static class ViewportQuality
     // resolution in it
     // 2x silently quadruples the pixel count on desktop, fuck that
     private const float DesktopXrRenderTargetMultiplier = 1.2f;
-    // standalone eye-buffer density as measured on-device, don't stack viewport scaling on it
-    private const float StandaloneXrRenderTargetMultiplier = 1.3f;
     // runtimes recommended size is already the panel, desktop VR titles run it at 1.0-1.2x with 4x MSAA
     // 1.5x is 2.25x the pixels, with 8x MSAA and FXAA a 3080 Ti held 40-50 fps in a near-empty home. shite -xlinka
     private const float DesktopXrSupersampleScale = 1.0f;
@@ -23,9 +21,9 @@ public static class ViewportQuality
     // the compositor undoes anyway -xlinka
     private const float StandaloneXrSupersampleScale = 1.0f;
 
-    // Steam Frame uses its runtime-recommended eye size without the Pico 1.3 multiplier. Pimax already includes its Render Quality setting, so skip the additional desktop multiplier. - xlinka
+    // android uses the chosen eye scale directly, without stacking viewport scaling. pimax includes its own quality setting - xlinka
     internal static float DefaultRenderTargetMultiplier => HeadsetDeviceMode.IsSteamFrame ? 1.0f
-        : AndroidDeviceMode.IsHeadset ? StandaloneXrRenderTargetMultiplier
+        : AndroidDeviceMode.IsHeadset ? EngineSettings.RenderScale
         : Lumora.Source.Godot.Bootstrap.OpenXRRuntimeReport.ActiveKind == Lumora.Source.Godot.Bootstrap.OpenXRRuntimeReport.RuntimeKind.Pimax ? 1.0f
         : DesktopXrRenderTargetMultiplier;
 
@@ -59,25 +57,12 @@ public static class ViewportQuality
 
         ApplyXrViewportDefaults(viewport);
 
-        // Godot 4.7-dev4 can grow a running eye swapchain. Pico 4 measurements at 72 Hz/MSAA 2x: 1.3x took 13.3 ms; 1.4x took 14–18 ms. - xlinka
-        if (HeadsetDeviceMode.IsHeadset)
-        {
-            float mult = DefaultRenderTargetMultiplier;
-            if (System.Math.Abs(xrInterface.RenderTargetSizeMultiplier - mult) > 0.001f)
-            {
-                var before = xrInterface.GetRenderTargetSize();
-                xrInterface.RenderTargetSizeMultiplier = mult;
-                var after = xrInterface.GetRenderTargetSize();
-                log?.Invoke($"OpenXR quality: render target multiplier {mult:0.##} applied; eye buffer {before.X:0}x{before.Y:0} -> {after.X:0}x{after.Y:0}");
-            }
-        }
-
-        if (xrInterface == null)
-            return;
+        ApplyStandaloneRenderTarget(xrInterface, log);
 
         try
         {
-            // Pico 4 foveation level 1 showed no GPU savings; level 2 blurred edges. Leave VRS strength alone here: Godot rejects values below 0.1. - xlinka
+            // Pico 4 foveation level 1 saved nothing on the GPU and level 2 blurred the edges
+            // leave VRS strength alone here, godot rejects anything under 0.1 - xlinka
             xrInterface.FoveationDynamic = false;
             xrInterface.FoveationLevel = 0;
             xrInterface.FoveationWithSubsampledImages = false;
@@ -88,6 +73,24 @@ public static class ViewportQuality
             log?.Invoke($"OpenXR quality: foveation/VRS override skipped ({ex.Message}).");
         }
 
+        ResizeXrViewport(xrInterface, viewport, log);
+    }
+
+    private static void ApplyStandaloneRenderTarget(OpenXRInterface xrInterface, Action<string>? log = null)
+    {
+        if (!HeadsetDeviceMode.IsHeadset)
+            return;
+        float multiplier = DefaultRenderTargetMultiplier;
+        if (Math.Abs(xrInterface.RenderTargetSizeMultiplier - multiplier) <= 0.001f)
+            return;
+        // changes the live swapchain, restarting Android OpenXR can leave the old session focused - xlinka
+        xrInterface.RenderTargetSizeMultiplier = multiplier;
+        var size = xrInterface.GetRenderTargetSize();
+        log?.Invoke($"OpenXR quality: render target multiplier {multiplier:0.##}, eye buffer {size.X:0}x{size.Y:0}");
+    }
+
+    private static void ResizeXrViewport(OpenXRInterface xrInterface, Viewport? viewport, Action<string>? log = null)
+    {
         if (viewport is not SubViewport subViewport)
             return;
 
@@ -151,6 +154,22 @@ public static class ViewportQuality
         }
     }
 
+    // older AMD cards (GCN, up to Polaris and Vega) on the Windows driver draw occlusion and indirect lighting in broken
+    // blocks once multisampling is on, a stock renderer fault. matched by card name, an unclear integrated name is left
+    // alone, and the Linux driver under a compatibility layer does not have it - xlinka
+    private static readonly System.Text.RegularExpressions.Regex OlderAmdCard = new(
+        @"\bVega\b|\bRadeon\s+VII\b|\bRX\s*(4[5-9]0|5[0-9]0)(?!\d)|\bR[579]\s+M?\d{3}|\bFury\b|\bNano\b|\bHD\s*(7[7-9]|8[5-9])\d0|\bFirePro\b|\bPro\s+(WX|Duo)\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    public static bool ScreenEffectsDriverFault(string adapterName, string vendor)
+    {
+        if (!OperatingSystem.IsWindows() || Lumora.Core.WinePlatform.IsWine)
+            return false;
+        bool amd = vendor.Contains("AMD", StringComparison.OrdinalIgnoreCase) || vendor.Contains("ATI", StringComparison.OrdinalIgnoreCase)
+            || adapterName.Contains("Radeon", StringComparison.OrdinalIgnoreCase);
+        return amd && OlderAmdCard.IsMatch(adapterName);
+    }
+
     public static void ApplyRenderScale(Viewport viewport, float scale)
     {
         if (viewport == null)
@@ -201,13 +220,18 @@ public static class ViewportQuality
             return;
         ApplyHeadsetAntiAliasing(viewport);
         ApplyFoveation(viewport, xrInterface);
+        if (GraphicsPolicy.IsAndroid && xrInterface?.IsInitialized() == true)
+        {
+            ApplyStandaloneRenderTarget(xrInterface);
+            ResizeXrViewport(xrInterface, viewport);
+        }
     }
 
-    // the eyes' anti-aliasing. standalone stays at 2x, its tiled gpu resolves that inside the pass for next to nothing.
-    // only written when it differs, a write on a live headset remakes the eye buffers -xlinka
+    // Android presets pick up to 2x MSAA and the Linux Frame keeps its 2x profile
+    // only written when it differs, a write on a live headset remakes the eye buffers - xlinka
     private static void ApplyHeadsetAntiAliasing(Viewport viewport)
     {
-        int mode = HeadsetDeviceMode.IsHeadset ? 2 : EngineSettings.HeadsetAntiAliasing;
+        int mode = HeadsetDeviceMode.IsSteamFrame ? 2 : EngineSettings.HeadsetAntiAliasing;
         var msaa = mode switch
         {
             2 => Viewport.Msaa.Msaa2X,

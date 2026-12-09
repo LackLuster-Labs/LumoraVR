@@ -10,7 +10,8 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Godot.Debug;
 
-// Periodically sample completed gpu-profile timestamps without waiting on the GPU; skip engines lacking the profiling calls. - xlinka
+// samples finished gpu profile timestamps now and then without waiting on the GPU, a build without the
+// profiling calls gets skipped - xlinka
 internal partial class GpuPassTimes : Node
 {
     private const string EnableCall = "set_frame_profiling_enabled";
@@ -32,6 +33,8 @@ internal partial class GpuPassTimes : Node
     private int _frames;
     private int _waited;
     private double _totalMs;
+    private double _totalCpuMs;
+    private int _cpuFrames;
     private readonly Dictionary<string, double> _passMs = new();
     // since start for the first line
     private long _drawPipelines;
@@ -71,6 +74,8 @@ internal partial class GpuPassTimes : Node
         _frames = 0;
         _waited = 0;
         _totalMs = 0.0;
+        _totalCpuMs = 0.0;
+        _cpuFrames = 0;
         _passMs.Clear();
         // whatever profile sits there now is from before, only frames read back after this count
         _lastFrame = RenderingServer.Singleton.Call(FrameCall).AsUInt64();
@@ -103,6 +108,19 @@ internal partial class GpuPassTimes : Node
         }
         _totalMs += previousGpu;
         _frames++;
+
+        var first = areas[0].AsGodotArray();
+        var last = areas[count - 1].AsGodotArray();
+        if (first.Count < 3 || last.Count < 3
+            || first[0].AsString() != "Frame Begin" || last[0].AsString() != "< Render Viewports")
+            return;
+        double firstCpu = first[2].AsDouble();
+        double lastCpu = last[2].AsDouble();
+        if (!double.IsFinite(firstCpu) || !double.IsFinite(lastCpu) || firstCpu < 0.0 || lastCpu < firstCpu)
+            return;
+        // Render markers exclude xrWaitFrame, desktop acquire/present, the next-frame fence and xrEndFrame. - xlinka
+        _totalCpuMs += lastCpu - firstCpu;
+        _cpuFrames++;
     }
 
     private void End()
@@ -116,6 +134,8 @@ internal partial class GpuPassTimes : Node
         var line = new StringBuilder();
         line.Append(CultureInfo.InvariantCulture, $"GpuPassTimes: {_totalMs / _frames:0.00} ms on the graphics card a frame over {_frames} frames");
         line.Append(Lumora.Source.Godot.Bootstrap.XRModeManager.Instance?.IsVRActive == true ? " in VR" : " on the desktop");
+        if (_cpuFrames > 0)
+            line.Append(CultureInfo.InvariantCulture, $"; render recording {_totalCpuMs / _cpuFrames:0.00} ms CPU");
         double shown = 0.0;
         foreach (var (name, ms) in _passMs.OrderByDescending(pair => pair.Value).Take(PassesShown))
         {

@@ -29,6 +29,22 @@ public class GodotMouseDriver : IMouseDriver, IInputDriver
         _smoothedDelta = float2.Zero;
     }
 
+    // a phone's window always reads focused, so its touch layer passes the app's own focus in here - xlinka
+    public bool AppFocused { get; set; } = true;
+
+    // a press the phone's on screen controls took, it never reaches the view or the dash until the button comes up
+    private bool _leftTaken;
+    public void TakeLeftPress() => _leftTaken = true;
+
+    // a mouse taking over from touch waits for its click like a window being clicked into - xlinka
+    public void WaitForClick() => _waitForClick = true;
+
+    // a phone keeps the mode it was last asked for even when it turned it down while a finger had the screen, so a
+    // mouse coming back asks again by way of another mode. not more than a few times a second - xlinka
+    private const ulong ReaskMilliseconds = 250;
+    private bool _mouseSeen;
+    private ulong _reaskedAt;
+
     public int UpdateOrder => 0;
     private float _pendingScrollDelta = 0f;
     private float _pendingHorizontalScrollDelta = 0f;
@@ -73,8 +89,12 @@ public class GodotMouseDriver : IMouseDriver, IInputDriver
         if (mouse == null)
             return;
 
-        bool focused = DisplayServer.WindowIsFocused() || Lumora.Core.SteamDeckPlatform.IsGamescope;
-        bool anyButton = global::Godot.Input.IsMouseButtonPressed(MouseButton.Left)
+        bool focused = (DisplayServer.WindowIsFocused() || Lumora.Core.SteamDeckPlatform.IsGamescope) && AppFocused;
+        bool rawLeft = global::Godot.Input.IsMouseButtonPressed(MouseButton.Left);
+        if (_leftTaken && !rawLeft)
+            _leftTaken = false;
+        bool ownLeft = rawLeft && !_leftTaken;
+        bool anyButton = ownLeft
             || global::Godot.Input.IsMouseButtonPressed(MouseButton.Right)
             || global::Godot.Input.IsMouseButtonPressed(MouseButton.Middle);
         bool clicked = anyButton && !_anyButtonBefore;
@@ -98,11 +118,14 @@ public class GodotMouseDriver : IMouseDriver, IInputDriver
             desiredMouseMode = global::Godot.Input.MouseModeEnum.Hidden;
             _waitForClick = false;
         }
-        // something points with the cursor like an open context menu or a pointing camera, so cursor visible, stays
-        // where put, clicks go to the view like on the dash
+        // something points with the cursor like an open context menu or a pointing camera, so it stays where put and
+        // clicks go to the view like on the dash. the pointer's own reticle follows it, so the system arrow only shows
+        // when the reticle is off, two cursors on one spot otherwise - xlinka
         else if (cursorFree)
         {
-            desiredMouseMode = global::Godot.Input.MouseModeEnum.Visible;
+            desiredMouseMode = Lumora.Core.EngineSettings.ReticleStyle == Lumora.Core.EngineSettings.ReticleShape.Off
+                ? global::Godot.Input.MouseModeEnum.Visible
+                : global::Godot.Input.MouseModeEnum.Hidden;
             _waitForClick = false;
         }
         else if (captureWanted)
@@ -121,8 +144,22 @@ public class GodotMouseDriver : IMouseDriver, IInputDriver
 
         if (global::Godot.Input.MouseMode != desiredMouseMode)
         {
+            ulong now = Time.GetTicksMsec();
+            if (_mouseSeen && Lumora.Core.Engine.IsHandheld && now - _reaskedAt >= ReaskMilliseconds)
+            {
+                _reaskedAt = now;
+                global::Godot.Input.MouseMode = desiredMouseMode == global::Godot.Input.MouseModeEnum.Visible
+                    ? global::Godot.Input.MouseModeEnum.Hidden
+                    : global::Godot.Input.MouseModeEnum.Visible;
+            }
             global::Godot.Input.MouseMode = desiredMouseMode;
         }
+        _mouseSeen = false;
+        // a phone that hasn't taken the pointer yet leaves a free arrow that stops at the screen edge, so the view
+        // waits for the capture instead of turning a bit and sticking
+        if (Lumora.Core.Engine.IsHandheld && desiredMouseMode == global::Godot.Input.MouseModeEnum.Captured
+            && global::Godot.Input.MouseMode != global::Godot.Input.MouseModeEnum.Captured)
+            withheld = true;
 
         if (_lastAppliedMouseMode != desiredMouseMode)
         {
@@ -137,7 +174,7 @@ public class GodotMouseDriver : IMouseDriver, IInputDriver
         float deltaTime = _lastFrameTime > 0 ? (float)(currentTime - _lastFrameTime) : 0.016f;
         _lastFrameTime = currentTime;
 
-        bool left = global::Godot.Input.IsMouseButtonPressed(MouseButton.Left) || (TouchEnabled && _touchPrimary);
+        bool left = ownLeft || (TouchEnabled && _touchPrimary);
         if (_deferPress)
         {
             _deferPress = false;
@@ -210,6 +247,8 @@ public class GodotMouseDriver : IMouseDriver, IInputDriver
     // fed from _Input, UpdateMouse drains it
     public void HandleInputEvent(InputEvent @event)
     {
+        if (@event is InputEventMouse real && real.Device != InputEvent.DeviceIdEmulation)
+            _mouseSeen = true;
         if (@event is InputEventMouseMotion mouseMotion)
         {
             _pendingMotion += mouseMotion.Relative;

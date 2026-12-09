@@ -11,6 +11,8 @@ namespace Lumora.Source.Godot.Bootstrap;
 
 public static class OpenXRActionMapCheck
 {
+    private const string EyesPath = "/user/eyes_ext";
+
     private static readonly string[] Expected =
     {
         "/interaction_profiles/khr/simple_controller",
@@ -77,6 +79,27 @@ public static class OpenXRActionMapCheck
                 LumoraLogger.Warn($"OpenXR action map: profiles with no bindings in {path}: " + string.Join(", ", empty) + ".");
             if (missing.Count == 0 && empty.Count == 0)
                 LumoraLogger.Log($"OpenXR action map: {profiles} interaction profiles, {actions} actions ({watch.ElapsedMilliseconds} ms).");
+
+            // an action listing the eyes beside other paths is the one a facial layer doing eye gaze itself keeps for
+            // itself, the runtime never hears of it and every profile that binds it fails with HANDLE_INVALID - xlinka
+            var mixed = new List<string>();
+            for (int i = 0; i < map.GetActionSetCount(); i++)
+            {
+                var set = map.GetActionSet(i);
+                if (set == null)
+                    continue;
+                foreach (var item in set.Actions)
+                {
+                    if (item.As<OpenXRAction>() is not { } action)
+                        continue;
+                    var paths = action.ToplevelPaths;
+                    if (paths.Length > 1 && Array.IndexOf(paths, EyesPath) >= 0)
+                        mixed.Add(action.ResourceName);
+                }
+            }
+            if (mixed.Count > 0)
+                LumoraLogger.Warn($"OpenXR action map: {string.Join(", ", mixed)} lists {EyesPath} beside other paths. With an eye tracking layer in, "
+                                  + "every controller profile binding it fails. Give the eyes their own action before the next build.");
         }
         catch (Exception ex)
         {

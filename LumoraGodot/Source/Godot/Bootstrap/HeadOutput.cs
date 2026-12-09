@@ -62,7 +62,6 @@ public partial class HeadOutput : Node
     private Camera3D? _settingsCamera;
     private float _appliedNear;
     private float _appliedFar;
-    private float _appliedFov;
 
     private const float ViewTransitionSeconds = Lumora.Core.Components.DesktopHeadSimulation.TransitionSeconds;
     private bool _viewTransitionActive;
@@ -253,13 +252,23 @@ public partial class HeadOutput : Node
             _appliedFar = FarClip;
         }
 
-        if (Type == OutputType.Screen && (!sameCamera || _appliedFov != ScreenFov))
-        {
-            _camera.Fov = Mathf.Clamp(ScreenFov, 1f, 179f);
-            _appliedFov = ScreenFov;
-        }
-
         _settingsCamera = _camera;
+    }
+
+    // the screen lens, set once at the top of each display frame before the world runs and never in the middle of one.
+    // the cursor ray, the dash's pointer plane and the picture then share one lens a frame, and a field of view
+    // written during the frame (dragging its slider) reaches all three together on the next. set after the world
+    // frame instead, the next cast met a plane fitted one lens back and the slider chased its own value - xlinka
+    public void SettleLens()
+    {
+        if (_camera == null || Type != OutputType.Screen)
+            return;
+        // the zoom key's lens, wide open unless it is on. read back off the camera, the VR mirror can stomp it - xlinka
+        var zoom = Lumora.Core.Engine.Current?.InputInterface?.ViewZoom;
+        zoom?.Advance();
+        float fov = Mathf.Clamp(zoom?.Narrow(ScreenFov) ?? ScreenFov, 1f, 179f);
+        if (_camera.Fov != fov)
+            _camera.Fov = fov;
     }
 
     // XR camera and device poses share the avatar-adjusted tracking origin

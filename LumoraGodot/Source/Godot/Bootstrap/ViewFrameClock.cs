@@ -7,21 +7,29 @@ using Godot;
 namespace Lumora.Source.Godot.Bootstrap;
 
 // exclude runtime pacing and frame-cap waits from view cost - xlinka
-// separate rendering has no matching main-thread draw endpoint - xlinka
+// with the draw on its own thread post draw lands on main a flush later and means nothing, main's frame ends where it
+// hands the frame over instead, in the last pre draw handler. what follows till the next frame's first work is
+// the compositor's wait (xrWaitFrame at the top of the next iteration) or a frame cap, the same wait the post draw
+// mark measures with the draw on main - xlinka
 internal sealed class ViewFrameClock
 {
     private long _drawn;
     private long _resumed;
     private bool _attached;
+    private bool _separate;
 
-    public bool Valid => _attached && !RenderThreadModel.Separate;
+    public bool Valid => _attached;
 
     public void Attach(SceneTree tree)
     {
         if (_attached || tree == null)
             return;
         _attached = true;
-        RenderingServer.FramePostDraw += OnDrawn;
+        _separate = RenderThreadModel.Separate;
+        if (_separate)
+            RenderingServer.FramePreDraw += OnHandedOver;
+        else
+            RenderingServer.FramePostDraw += OnDrawn;
         tree.PhysicsFrame += OnResumed;
         tree.ProcessFrame += OnResumed;
     }
@@ -31,7 +39,10 @@ internal sealed class ViewFrameClock
         if (!_attached)
             return;
         _attached = false;
-        RenderingServer.FramePostDraw -= OnDrawn;
+        if (_separate)
+            RenderingServer.FramePreDraw -= OnHandedOver;
+        else
+            RenderingServer.FramePostDraw -= OnDrawn;
         if (tree != null)
         {
             tree.PhysicsFrame -= OnResumed;
@@ -43,6 +54,16 @@ internal sealed class ViewFrameClock
     {
         _drawn = Stopwatch.GetTimestamp();
         _resumed = 0;
+    }
+
+    // connected again each frame so it stays the last pre draw handler, the latch and the glide before it are view
+    // work, not wait
+    private void OnHandedOver()
+    {
+        _drawn = Stopwatch.GetTimestamp();
+        _resumed = 0;
+        RenderingServer.FramePreDraw -= OnHandedOver;
+        RenderingServer.FramePreDraw += OnHandedOver;
     }
 
     // the first physics step or the process pass after the draw, whichever comes first

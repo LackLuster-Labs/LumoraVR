@@ -71,7 +71,24 @@ public sealed class GodotAudioDeviceInput : IAudioDeviceInput
         }
     }
 
-    // after the device changed under a running capture, the old stream stays stuck on the old device otherwise
+    internal void ChangeDevice(string device)
+    {
+        // stop before asking the driver to replace the capture client - xlinka
+        CloseDevice();
+        try
+        {
+            AudioServer.InputDevice = device;
+        }
+        finally
+        {
+            if (_started)
+                Open();
+            else
+                ReadDevice();
+        }
+    }
+
+    // a device-list change can require recreating the default capture stream
     internal void Reopen()
     {
         if (!_started)

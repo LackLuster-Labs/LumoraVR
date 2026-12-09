@@ -25,8 +25,7 @@ public static class SteamDeckBridge
 
     public static void Initialize()
     {
-        // headset is never a Deck and has its own keyboard. must stay out, the Frame builds arm64 Steam library from
-        // a newer SDK dropped the Deck call and calling it fails, cheers Valve -xlinka
+        // Frame uses the VR keyboard, not the Deck overlay keyboard - xlinka
         if (HeadsetDeviceMode.IsSteamFrame)
         {
             SteamDeckPlatform.ReportStandaloneHeadset();
@@ -53,7 +52,14 @@ public static class SteamDeckBridge
     }
 
     private static void ReportMode()
-        => SteamDeckPlatform.ReportSteam(SteamUtils.IsSteamRunningOnSteamDeck(), SteamUtils.IsSteamInBigPictureMode());
+    {
+#if STEAMWORKS_SDK165
+        bool isDeck = OperatingSystem.IsLinux() && SteamUtils.IsRunningOnSteamHardware() == ESteamHardwareType.k_ESteamHardwareTypeSteamDeck;
+#else
+        bool isDeck = OperatingSystem.IsLinux() && SteamUtils.IsSteamRunningOnSteamDeck();
+#endif
+        SteamDeckPlatform.ReportSteam(isDeck, SteamUtils.IsSteamInBigPictureMode());
+    }
 
     // once a frame after the engine update so it reads this frame's focus
     public static void Tick(InputInterface? input, Viewport? viewport)
@@ -198,8 +204,8 @@ public static class SteamDeckBridge
                 if (target.IsDestroyed || !target.IsFocused)
                     return;
                 target.SelectRange(0, target.Text.Value?.Length ?? 0);
-                target.TypeString(text);
-                if (!target.Multiline.Value)
+                target.PasteText(text);
+                if (!target.Multiline.Value || target.SubmitOnEnter.Value)
                     target.PressEnter();
             });
             return;

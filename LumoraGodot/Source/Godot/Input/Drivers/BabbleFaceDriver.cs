@@ -39,6 +39,7 @@ public sealed class BabbleFaceDriver : IInputDriver
     private static readonly HashSet<string> ExtraEyeNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "LeftEyeWiden", "RightEyeWiden", "LeftEyeDilation", "RightEyeDilation",
+        "LeftEyeSquint", "RightEyeSquint",
     };
 
     // eye turn for a gaze value of 1
@@ -304,6 +305,8 @@ public sealed class BabbleFaceDriver : IInputDriver
         reading.RightOpenness = Clamp01(w["RightEyeLid"]);
         reading.LeftWiden = Get(w, "LeftEyeWiden");
         reading.RightWiden = Get(w, "RightEyeWiden");
+        reading.LeftSqueeze = Get(w, "LeftEyeSquint");
+        reading.RightSqueeze = Get(w, "RightEyeSquint");
         reading.PupilDilation = Avg(w, "LeftEyeDilation", "RightEyeDilation");
         head.WriteEyes(this, in reading);
     }

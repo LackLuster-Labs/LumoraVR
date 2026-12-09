@@ -701,7 +701,12 @@ public sealed class VideoServiceResolver : IVideoServiceResolver
         if (string.IsNullOrEmpty(exeDir))
             yield break;
         yield return exeDir!;
-        foreach (var data in Directory.GetDirectories(exeDir!, "data_*"))
+        string dataRoot = OperatingSystem.IsMacOS() ? Path.GetFullPath(Path.Combine(exeDir!, "..", "Resources")) : exeDir!;
+        if (!Directory.Exists(dataRoot))
+            yield break;
+        string pattern = OperatingSystem.IsMacOS()
+            ? $"data_*_macos_{(System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm64 ? "arm64" : "x86_64")}" : "data_*";
+        foreach (var data in Directory.GetDirectories(dataRoot, pattern))
             yield return data;
     }
 
@@ -737,6 +742,8 @@ public sealed class VideoServiceResolver : IVideoServiceResolver
     {
         if (OperatingSystem.IsWindows())
             return "yt-dlp.exe";
+        if (OperatingSystem.IsMacOS())
+            return "yt-dlp_macos";
         return System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm64
             ? "yt-dlp_linux_aarch64"
             : "yt-dlp_linux";

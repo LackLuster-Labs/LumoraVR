@@ -11,7 +11,8 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Source.Godot.Input.Drivers;
 
-// Detect from runtime headset names and running processes until the user chooses. Never start a runtime; no detected hardware leaves tracking off. - xlinka
+// detects from runtime headset names and running processes till the user picks. never starts a runtime and with
+// no hardware found tracking stays off - xlinka
 public sealed class FaceTrackerDetect : IInputDriver
 {
     private const float LookEverySeconds = 5f;
@@ -39,6 +40,7 @@ public sealed class FaceTrackerDetect : IInputDriver
         if (_input?.IsVRActive == true)
             LookAtHeadset();
 
+        // with HTC's facial layer in the game the face comes through the layer, the same switch covers both
         if (_sawVive && EngineSettings.SRanipalSeen())
             LumoraLogger.Log("Face tracking: VIVE Eye and Lip on, its runtime is running");
         if (_sawBabble && EngineSettings.BabbleSeen())

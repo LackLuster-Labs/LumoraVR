@@ -24,6 +24,9 @@ public partial class ChatBoxOverlay : CanvasLayer
     private Texture2D? _boundTexture;
     private float _appliedOpacity = -1f;
 
+    // where the box is drawn while it shows, the corner notices keep clear of it
+    public Rect2? ShownRect => Visible ? new Rect2(_view.Position, _view.Size) : null;
+
     public override void _Ready()
     {
         Layer = OverlayLayer;

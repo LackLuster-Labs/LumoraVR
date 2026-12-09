@@ -60,7 +60,7 @@ public partial class ClipboardImporter : Node
         base._ExitTree();
     }
 
-    // goes through UniversalImporter so the matching import dialog (Image/Model/Video/Folder) shows at the users
+    // goes through ImportDispatcher so the matching import dialog (Image/Model/Video/Folder) shows at the users
     // view, no silent auto-import
     // one dialog per kind, a dozen dropped files is a dozen cards not a dozen windows stacked on one spot -xlinka
     private async void OnFilesDropped(string[] files)
@@ -76,7 +76,7 @@ public partial class ClipboardImporter : Node
 
         var (pos, rot) = GetSpawnPose();
         var folders = new List<string>();
-        var byClass = new Dictionary<AssetClass, List<string>>();
+        var byClass = new Dictionary<AssetKind, List<string>>();
         var links = new List<Uri>();
         foreach (var filePath in files)
         {
@@ -88,7 +88,7 @@ public partial class ClipboardImporter : Node
                 continue;
             }
             var kind = await ClassOf(normalized);
-            if (kind == AssetClass.Folder)
+            if (kind == AssetKind.Folder)
             {
                 folders.Add(normalized);
                 continue;
@@ -105,16 +105,16 @@ public partial class ClipboardImporter : Node
             int index = 0;
             int rowSize = System.Math.Max(1, (int)System.Math.Ceiling(System.Math.Sqrt(folders.Count + byClass.Count + links.Count)));
             foreach (var folder in folders)
-                UniversalImporter.Import(AssetClass.Folder, new[] { folder }, world, pos + rot * (UniversalImporter.GridOffset(ref index, rowSize) * 0.55f), rot);
+                ImportDispatcher.Import(AssetKind.Folder, new[] { folder }, world, pos + rot * (ImportDispatcher.GridOffset(ref index, rowSize) * 0.55f), rot);
             foreach (var (kind, list) in byClass)
-                UniversalImporter.Import(kind, list, world, pos + rot * (UniversalImporter.GridOffset(ref index, rowSize) * 0.55f), rot);
+                ImportDispatcher.Import(kind, list, world, pos + rot * (ImportDispatcher.GridOffset(ref index, rowSize) * 0.55f), rot);
             foreach (var link in links)
-                LinkImporter.Import(link, world, pos + rot * (UniversalImporter.GridOffset(ref index, rowSize) * 0.55f), rot);
+                LinkImporter.Import(link, world, pos + rot * (ImportDispatcher.GridOffset(ref index, rowSize) * 0.55f), rot);
         });
     }
 
     // IdentifyClass reads the disk, maybe a share whose server has fucked off. off the main thread, by name on a timeout
-    private static async Task<AssetClass> ClassOf(string path)
+    private static async Task<AssetKind> ClassOf(string path)
     {
         var asked = await BlockingCall.Run(PathInput.RootOf(path), FileSources.AnswerTimeout, () => AssetHelper.IdentifyClass(path));
         return asked.Answered && asked.Error == null ? asked.Value : AssetHelper.ClassifyName(path);
@@ -346,12 +346,12 @@ public partial class ClipboardImporter : Node
         world.RunSynchronously(() =>
         {
             if (!world.IsDestroyed)
-                UniversalImporter.Import(kind, new[] { filePath }, world, pos, rot);
+                ImportDispatcher.Import(kind, new[] { filePath }, world, pos, rot);
         });
     }
 
     // single chokepoint for any clipboard/url/text path that ends up as a file
-    // goes through UniversalImporter so the matching import dialog shows, no silent in-place attach -xlinka
+    // goes through ImportDispatcher so the matching import dialog shows, no silent in-place attach -xlinka
     private Task AutoImport(string filePath)
     {
         var world = _engine?.WorldManager?.FocusedWorld;
@@ -365,7 +365,7 @@ public partial class ClipboardImporter : Node
         world.RunSynchronously(() =>
         {
             if (!world.IsDestroyed)
-                UniversalImporter.Import(filePath, world, pos, rot);
+                ImportDispatcher.Import(filePath, world, pos, rot);
         });
         return Task.CompletedTask;
     }
@@ -428,7 +428,7 @@ public partial class ClipboardImporter : Node
         world.RunSynchronously(() =>
         {
             if (!world.IsDestroyed)
-                UniversalImporter.Import(tempPath, world, pos, rot);
+                ImportDispatcher.Import(tempPath, world, pos, rot);
         });
     }
 
@@ -437,6 +437,15 @@ public partial class ClipboardImporter : Node
     public async Task PopulateImageSlotAsync(Slot imageSlot, string filePath)
     {
         Lumora.Core.Logging.Logger.Debug($"ClipboardImporter: Populating image slot: {filePath}");
+
+        var world = imageSlot?.World;
+        if (imageSlot == null || imageSlot.IsDestroyed || world == null)
+        {
+            GD.PrintErr($"ClipboardImporter: image import target for {filePath} is gone");
+            return;
+        }
+        // before the first await so every continuation here carries the slot's world - xlinka
+        WorldContext.Enter(world, imageSlot);
 
         // read before anything is attached, an animated picture gets a frame player beside its material
         bool animated = await Task.Run(() => FrameSheet.IsAnimatedFile(filePath));
@@ -447,11 +456,15 @@ public partial class ClipboardImporter : Node
             localUri = await _localDB.ImportLocalAssetAsync(filePath, LocalDB.ImportLocation.Copy);
         }
 
+        // the reads above finish on a worker or on main between frames where the sync thread can hold the world, so
+        // the slot is filled inside its world's update - xlinka
+        await WorldContext.ToWorld();
+
         // DualSided makes coplanar quads with mirrored UVs and z-fighting - xlinka
         // disable material culling instead - xlinka
         var quadMesh = imageSlot.AttachComponent<LumoraMeshes.QuadMesh>();
         quadMesh.Size.Value = new float2(1.0f, 1.0f);
-        quadMesh.DualSided.Value = false;
+        quadMesh.DoubleSided.Value = false;
 
         var meshRenderer = imageSlot.AttachComponent<MeshRenderer>();
         meshRenderer.Mesh.Target = quadMesh;
@@ -471,7 +484,7 @@ public partial class ClipboardImporter : Node
         sizeDriver.ColliderTarget.Target = collider;
 
         var material = imageSlot.AttachComponent<UnlitMaterial>();
-        material.Texture.Target = imageProvider;
+        material.BaseTexture.Target = imageProvider;
         material.BlendMode.Value = BlendMode.Transparent;
         material.Culling.Value = Culling.None;
         meshRenderer.Material.Target = material;
@@ -482,14 +495,14 @@ public partial class ClipboardImporter : Node
         {
             var player = imageSlot.AttachComponent<Lumora.Core.Components.Utility.TextureFramePlayer>();
             player.Texture.Target = imageProvider;
-            player.Scale.DriveTarget(material.TextureScale);
-            player.Offset.DriveTarget(material.TextureOffset);
+            player.Scale.DriveTarget(material.Tiling);
+            player.Offset.DriveTarget(material.TilingOffset);
         }
 
         Lumora.Core.Logging.Logger.Debug($"ClipboardImporter: Image populated with visual components from {localUri ?? filePath}");
         OnAssetImported?.Invoke(filePath, imageSlot);
 
-        QueueTextureVariants(localUri, imageProvider.IsNormalMap.Value);
+        QueueTextureVariants(localUri, imageProvider.TreatAsNormalMap.Value);
         DropOwnTemp(filePath, localUri);
     }
 
@@ -519,11 +532,14 @@ public partial class ClipboardImporter : Node
     // it. a path handed straight to the provider only ever plays on this machine -xlinka
     public async Task PopulateVideoSlotAsync(Slot videoSlot, string source, VideoImportOptions options)
     {
-        if (videoSlot == null || videoSlot.IsDestroyed)
+        var world = videoSlot?.World;
+        if (videoSlot == null || videoSlot.IsDestroyed || world == null)
         {
             GD.PrintErr($"ClipboardImporter: video import target for {source} is gone");
             return;
         }
+        // before the first await so every continuation here carries the slot's world - xlinka
+        WorldContext.Enter(world, videoSlot);
 
         Lumora.Core.Logging.Logger.Debug($"ClipboardImporter: Populating video slot: {source} ({options.Projection}/{options.Layout})");
 
@@ -540,6 +556,9 @@ public partial class ClipboardImporter : Node
             }
         }
 
+        // the copy finishes off the world and a start handed to main runs between frames, the player goes on inside
+        // the world's update either way - xlinka
+        await WorldContext.ToWorld();
         if (videoSlot.IsDestroyed)
             return;
 
@@ -784,7 +803,7 @@ public partial class ClipboardImporter : Node
         int index = 0;
         int rowSize = System.Math.Max(1, (int)System.Math.Ceiling(System.Math.Sqrt(links.Count)));
         foreach (var link in links)
-            LinkImporter.Import(link, world, pos + rot * (UniversalImporter.GridOffset(ref index, rowSize) * 0.55f), rot);
+            LinkImporter.Import(link, world, pos + rot * (ImportDispatcher.GridOffset(ref index, rowSize) * 0.55f), rot);
     }
 
     private async Task HandleText(string text)
@@ -804,7 +823,7 @@ public partial class ClipboardImporter : Node
         world.RunSynchronously(() =>
         {
             if (!world.IsDestroyed)
-                UniversalImporter.ImportText(text, world, pos, rot);
+                ImportDispatcher.ImportText(text, world, pos, rot);
         });
     }
 

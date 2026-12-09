@@ -9,6 +9,7 @@ using Lumora.Source.Godot.Bootstrap;
 using System.Numerics;
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Quaternion = System.Numerics.Quaternion;
 using Vector3 = System.Numerics.Vector3;
 using Vector2 = System.Numerics.Vector2;
@@ -22,6 +23,7 @@ public class GodotVRDriver : IVRDriver, IInputDriver
 
     public bool IsRuntimeInitialized => _xrInterface != null && _xrInterface.IsInitialized();
     public bool IsVRActive => _modeActive && IsRuntimeInitialized;
+    public bool IsPlatformDashboardOpen => IsVRActive && _dashboardState.IsOpen;
     public string VRSystemName => ReadSystemInfo(_xrInterface, "OpenXRSystemName") is { Length: > 0 } name ? name : _xrInterface?.GetName() ?? "None";
     public VRPlatform Platform => DetectPlatform();
     public string RuntimeName => GetRuntimeName();
@@ -32,6 +34,7 @@ public class GodotVRDriver : IVRDriver, IInputDriver
     private InputInterface _inputInterface = null!;
     private bool _modeActive;
     private bool _trackerSignalsConnected;
+    private readonly OpenXRDashboardState _dashboardState = new();
 
     private XRCamera3D _xrCamera = null!;
     private XRController3D _leftController = null!;
@@ -44,8 +47,9 @@ public class GodotVRDriver : IVRDriver, IInputDriver
     private TrackedObject _leftHandTrackedObject = null!;
     private TrackedObject _rightHandTrackedObject = null!;
 
-    // Godot creates trackers for unbound role paths too; create devices only on profile changes or streamed poses, and reconsider them when unbound. - xlinka
-    // UniqueID is the OpenXR role path, not a serial; never send it off-machine unchanged. - xlinka
+    // godot makes trackers for unbound role paths too, because of course it does, so devices only get made on a
+    // profile change or a streamed pose and get looked at again once unbound
+    // UniqueID is the OpenXR role path not a serial, never send it off machine as is - xlinka
     private sealed class TrackerEntry
     {
         public string Name = string.Empty;
@@ -77,6 +81,8 @@ public class GodotVRDriver : IVRDriver, IInputDriver
     private readonly Dictionary<string, TrackerDevice> _trackerDevices = new();
 
     // the tracker a body tracker device reads, so the view can move what hangs off it at the headsets rate
+    internal Func<ITrackedDevice, StringName?>? AdditionalTrackerOf { get; set; }
+
     private StringName? TrackerOf(ITrackedDevice device)
     {
         foreach (var entry in _liveTrackers)
@@ -84,11 +90,12 @@ public class GodotVRDriver : IVRDriver, IInputDriver
             if (entry.Device != null && ReferenceEquals(entry.Device, device) && entry.Tracker != null)
                 return entry.Id ??= new StringName(entry.Name);
         }
-        return null;
+        return AdditionalTrackerOf?.Invoke(device);
     }
 
     public void InitializeVR()
     {
+        _dashboardState.Reset();
         Lumora.Godot.Hooks.ViewLatch.TrackerOf = TrackerOf;
         _xrInterface = XRServer.PrimaryInterface;
 
@@ -107,6 +114,7 @@ public class GodotVRDriver : IVRDriver, IInputDriver
                 _trackerSignalsConnected = true;
             }
 
+            ReadLayers();
             DiscoverTrackers();
         }
         else
@@ -185,7 +193,10 @@ public class GodotVRDriver : IVRDriver, IInputDriver
                 return false;
         }
 
-        return name.StartsWith(TrackerRolePathPrefix, StringComparison.Ordinal);
+        // runtimes that keep pucks as their own devices list them under /user/xdev/, a head one stays the headsets
+        // job - xlinka
+        return name.StartsWith(TrackerRolePathPrefix, StringComparison.Ordinal)
+            || (XDevTrackerName.IsXDev(name) && !XDevTrackerName.IsHead(((XRPositionalTracker)tracker).Description));
     }
 
     private void DiscoverTrackers()
@@ -219,26 +230,42 @@ public class GodotVRDriver : IVRDriver, IInputDriver
 
         LumoraLogger.Debug($"GodotVRDriver: tracker candidate '{name}' profile='{tracker.Profile}'");
 
-        if (!string.IsNullOrEmpty(tracker.Profile))
-            SetTrackerLive(entry, true);
+        // a profile is no puck, every role starts on the none placeholder and some runtimes name the tracker profile
+        // on every role. live once the runtime has located it - xlinka
+        TryGoLive(entry, tracker.GetPose(DefaultPoseName));
     }
 
     private void OnTrackerProfileChanged(TrackerEntry entry, string profile)
     {
-        SetTrackerLive(entry, !string.IsNullOrEmpty(profile));
+        if (!TrackerLiveness.ProfileBound(profile))
+        {
+            SetTrackerLive(entry, false);
+            return;
+        }
+        TryGoLive(entry, entry.Tracker?.GetPose(DefaultPoseName));
     }
 
-    // runtimes that never bind a profile to the puck still stream poses, the first pose counts as the connect
-    private void OnTrackerPoseChanged(TrackerEntry entry, XRPose pose)
+    // runtimes that never bind a profile to the puck still stream poses, the first real pose counts as the connect
+    private void OnTrackerPoseChanged(TrackerEntry entry, XRPose pose) => TryGoLive(entry, pose);
+
+    // the runtime hands over a pose for every tracker role it knows, worn or not, for fucks sake. only a tracked one
+    // off the origin is a puck
+    private void TryGoLive(TrackerEntry entry, XRPose? pose)
     {
-        // the runtime hands over a pose for every tracker role it knows, worn or not, for fucks sake. one that never
-        // tracked is a ghost not a puck
-        if (entry.Live || pose == null || pose.Name != DefaultPoseName || !pose.HasTrackingData
-            || pose.TrackingConfidence == XRPose.TrackingConfidenceEnum.None)
+        if (entry.Live || !IsRealPose(pose))
             return;
 
         entry.Pose = pose;
         SetTrackerLive(entry, true);
+    }
+
+    private static bool IsRealPose(XRPose? pose)
+    {
+        if (pose == null || pose.Name != DefaultPoseName)
+            return false;
+        var origin = pose.Transform.Origin;
+        return TrackerLiveness.PoseIsReal(pose.HasTrackingData, pose.TrackingConfidence == XRPose.TrackingConfidenceEnum.High,
+            origin.X, origin.Y, origin.Z);
     }
 
     private void SetTrackerLive(TrackerEntry entry, bool live)
@@ -254,7 +281,7 @@ public class GodotVRDriver : IVRDriver, IInputDriver
                 return;
             }
 
-            entry.Device ??= AcquireTrackerDevice(entry.Name);
+            entry.Device ??= AcquireTrackerDevice(entry.Name, entry.Tracker.Description);
             entry.Device.IsDeviceActive = true;
             entry.Live = true;
             entry.WantsLive = false;
@@ -289,7 +316,7 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         LumoraLogger.Log($"GodotVRDriver: body tracker {entry.Device?.Name} offline");
     }
 
-    private TrackerDevice AcquireTrackerDevice(string uniqueId)
+    private TrackerDevice AcquireTrackerDevice(string uniqueId, string? description)
     {
         if (_trackerDevices.TryGetValue(uniqueId, out var existing))
         {
@@ -299,7 +326,9 @@ public class GodotVRDriver : IVRDriver, IInputDriver
 
         var device = new TrackerDevice();
         device.SetIdentity(uniqueId);
-        device.SuggestedRole = TrackerRoles.FromRolePath(uniqueId);
+        device.SuggestedRole = XDevTrackerName.IsXDev(uniqueId)
+            ? XDevTrackerName.Role(description)
+            : TrackerRoles.FromRolePath(uniqueId);
 
         // never mapped from the role, an uncalibrated puck drives nothing. set before registering, which applies the
         // saved mapping on top -xlinka
@@ -615,8 +644,14 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         if (!IsVRActive)
         {
             ClearTrackingState();
+            _bindWatch.Reset();
             return;
         }
+
+        if (_xrInterface is OpenXRInterface openXR)
+            _dashboardState.Update(openXR.GetSessionState(), openXR.IsUserPresenceSupported() ? openXR.IsUserPresent() : null);
+        else
+            _dashboardState.Reset();
 
         UpdateHeadTracking();
 
@@ -633,6 +668,8 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         UpdateHand(Chirality.Left, deltaTime);
         UpdateHand(Chirality.Right, deltaTime);
 
+        WatchControllerBinding(deltaTime);
+
         _debugLogCounter++;
         if (_debugLogCounter >= 60)
         {
@@ -643,6 +680,94 @@ public class GodotVRDriver : IVRDriver, IInputDriver
             var rightTrack = _rightControllerTrackedObject?.IsTracking ?? false;
             var leftThumb = _inputInterface.LeftController?.ThumbstickPosition ?? default;
         }
+    }
+
+    // CONTROLLERS THAT NEVER BIND
+    // a runtime, or something layered on it, that refuses our bindings leaves both hands on no profile for good. the
+    // player is told in front of the eyes, the desktop window shows that eye so it is there too, and the log gets
+    // what the runtime said plus every implicit layer on the machine - xlinka
+    private readonly ControllerBindWatch _bindWatch = new();
+    private Task<IReadOnlyList<OpenXRRuntimeReport.ApiLayer>>? _layerRead;
+
+    private void WatchControllerBinding(float deltaTime)
+    {
+        // VR can start after launch, the first VR frame reads the layers if startup did not
+        ReadLayers();
+        // UpdateControllerInputs already read both profiles this frame
+        string left = _inputInterface.LeftController != null ? _leftInputProfile : LeftInteractionProfile;
+        string right = _inputInterface.RightController != null ? _rightInputProfile : RightInteractionProfile;
+        bool handsTracked = (_leftControllerTrackedObject?.IsTracking ?? false) || (_rightControllerTrackedObject?.IsTracking ?? false);
+        bool due = _bindWatch.Step(deltaTime, IsVRActive, _inputInterface.IsHeadsetFocused, left, right, handsTracked);
+
+        if (_bindWatch.UnboundFor <= 0.0)
+        {
+            _unboundLogged = false;
+        }
+        else if (!_unboundLogged && _bindWatch.UnboundFor >= ControllerBindWatch.LogAfter)
+        {
+            _unboundLogged = true;
+            LumoraLogger.Warn($"GodotVRDriver: both controllers still unbound {ControllerBindWatch.LogAfter:0} s into focus, left '{left}', " +
+                $"right '{right}', runtime '{RuntimeName}'. 'failed to suggest bindings' at the top of this log means the runtime " +
+                "or an API layer refused them.");
+        }
+
+        if (due)
+            TellControllersUnbound(left, right);
+    }
+
+    private bool _unboundLogged;
+
+    // the implicit layer list goes in the log the moment the registry read is done, whatever the controllers do. one
+    // player's game froze before the notice came and took the list with it. reg.exe, so never on the frame - xlinka
+    private void ReadLayers()
+    {
+        if (_layerRead != null || !OperatingSystem.IsWindows())
+            return;
+        _layerRead = Task.Run(OpenXRRuntimeReport.ImplicitLayers);
+        _layerRead.ContinueWith(done =>
+        {
+            if (done.IsCompletedSuccessfully)
+                LumoraLogger.Log("GodotVRDriver: implicit OpenXR API layers: " + OpenXRRuntimeReport.DescribeLayers(done.Result));
+        }, TaskScheduler.Default);
+    }
+
+    private void TellControllersUnbound(string left, string right)
+    {
+        var layers = _layerRead is { IsCompletedSuccessfully: true } read ? read.Result : null;
+        var layersOn = new List<string>();
+        if (layers != null)
+        {
+            foreach (var layer in layers)
+            {
+                if (layer.Kept)
+                    layersOn.Add(OpenXRRuntimeReport.ShortName(layer));
+            }
+        }
+
+        string runtime = RuntimeName;
+        if (_bindWatch.Shown == 1)
+        {
+            LumoraLogger.Warn($"GodotVRDriver: no controller has bound after {ControllerBindWatch.FirstAfter:0} s with the headset on, " +
+                $"left '{left}', right '{right}', runtime '{runtime}', system '{VRSystemName}'. A runtime or API layer that refuses the " +
+                "bindings logs 'failed to suggest bindings' at the top of this log. Implicit OpenXR API layers: " +
+                (layers != null ? OpenXRRuntimeReport.DescribeLayers(layers) : "logged on their own line once read"));
+        }
+        else
+        {
+            LumoraLogger.Warn($"GodotVRDriver: controllers still unbound, notice {_bindWatch.Shown} of {ControllerBindWatch.MostTimes}");
+        }
+
+        string? logFolder = null;
+        try { logFolder = System.IO.Path.GetDirectoryName(LumoraLogger.LogFile); }
+        catch { }
+
+        string title = ControllerBindWatch.Title();
+        string text = ControllerBindWatch.Body(runtime, layersOn, logFolder);
+        var world = Lumora.Core.Engine.Current?.WorldManager?.FocusedWorld;
+        if (world == null || world.IsDestroyed)
+            return;
+        world.RunSynchronously(() => Lumora.Core.Components.Interaction.ToolNotice.Say(world, title, text,
+            Lumora.Core.Components.UI.DashTheme.Warning, ControllerBindWatch.NoticeSeconds));
     }
 
     // HANDS -xlinka
@@ -1018,6 +1143,7 @@ public class GodotVRDriver : IVRDriver, IInputDriver
 
     private void ClearTrackingState()
     {
+        _dashboardState.Reset();
         ClearTrackedObject(_headTrackedObject);
         ClearTrackedObject(_leftControllerTrackedObject);
         ClearTrackedObject(_rightControllerTrackedObject);

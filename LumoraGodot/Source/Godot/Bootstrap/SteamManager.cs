@@ -26,6 +26,7 @@ public static class SteamManager
                 global::Godot.OS.SetEnvironment("SteamGameId", AppId.ToString());
             }
 
+            SteamNative.Initialize();
             Initialized = SteamAPI.Init();
 
             if (!Initialized)

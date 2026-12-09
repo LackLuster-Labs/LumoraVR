@@ -6,12 +6,11 @@ using System.Collections.Generic;
 using Godot;
 using Lumora.Core.Input;
 using Lumora.Core.Math;
+using Lumora.Source.Godot.Bootstrap;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Source.Godot.Input.Drivers;
 
-// use SDL database mappings, unknown layouts are ignored - xlinka
-// first connected pad wins so a second drifting pad cannot add input - xlinka
 public class GodotGamepadDriver : IGamepadDriver, IInputDriver
 {
 	public int UpdateOrder => 0;
@@ -22,15 +21,34 @@ public class GodotGamepadDriver : IGamepadDriver, IInputDriver
 
 	// under this is a finger resting on the trigger, not a pull
 	private const float TriggerFloor = 0.05f;
+	private const float StickActivityPress = 0.35f;
+	private const float StickActivityRelease = 0.18f;
+	private const float TriggerActivityPress = 0.25f;
+	private const float TriggerActivityRelease = 0.10f;
+	private const uint LeftStickActivity = 1u << 16;
+	private const uint RightStickActivity = 1u << 17;
+	private const uint LeftTriggerActivity = 1u << 18;
+	private const uint RightTriggerActivity = 1u << 19;
+	private static readonly JoyButton[] ActivityButtons =
+	{
+		JoyButton.A, JoyButton.B, JoyButton.X, JoyButton.Y,
+		JoyButton.LeftShoulder, JoyButton.RightShoulder,
+		JoyButton.LeftStick, JoyButton.RightStick, JoyButton.Start, JoyButton.Back, JoyButton.Guide,
+		JoyButton.DpadUp, JoyButton.DpadDown, JoyButton.DpadLeft, JoyButton.DpadRight
+	};
 
 	private int _activeSlot = -1;
 	private string _activeName = string.Empty;
 	private int _connectedCount;
 	private bool _subscribed;
+	private bool _selectionReady;
 	private readonly List<int> _connected = new();
+	private readonly Dictionary<int, uint> _activity = new();
+	private readonly List<int> _gone = new();
 
 	public string ActivePadName => _activeName;
 	public int ConnectedPadCount => _connectedCount;
+	public ulong ActivityVersion { get; private set; }
 
 	public void RegisterInputs(InputInterface inputInterface)
 	{
@@ -52,11 +70,20 @@ public class GodotGamepadDriver : IGamepadDriver, IInputDriver
 
 	public void UpdateInputs(float deltaTime)
 	{
-		// state is pulled in UpdateGamepad, which the input interface calls with the device
+		RefreshSelection();
+		_selectionReady = true;
 	}
 
 	private void OnJoyConnectionChanged(long device, bool connected)
 	{
+		int slot = (int)device;
+		_activity.Remove(slot);
+		_selectionReady = false;
+		if (_activeSlot == slot)
+		{
+			_activeSlot = -1;
+			_activeName = string.Empty;
+		}
 		RefreshConnected();
 		if (connected)
 		{
@@ -74,9 +101,10 @@ public class GodotGamepadDriver : IGamepadDriver, IInputDriver
 		{
 			foreach (int slot in global::Godot.Input.GetConnectedJoypads())
 			{
-				// no database entry = meaningless indices, see the class comment
-				if (!global::Godot.Input.IsJoyKnown(slot))
+				// androids fallback layout works even though Godot calls it unknown ffs - xlinka
+				if (!AndroidDeviceMode.IsPhone && !global::Godot.Input.IsJoyKnown(slot))
 					continue;
+				AndroidGamepadMapping.EnsureMapping(slot);
 				_connected.Add(slot);
 			}
 		}
@@ -86,14 +114,71 @@ public class GodotGamepadDriver : IGamepadDriver, IInputDriver
 		}
 
 		_connectedCount = _connected.Count;
+		_gone.Clear();
+		foreach (int slot in _activity.Keys)
+			if (!_connected.Contains(slot))
+				_gone.Add(slot);
+		foreach (int slot in _gone)
+			_activity.Remove(slot);
 
 		if (_activeSlot >= 0 && _connected.Contains(_activeSlot))
 			return;
 
-		_activeSlot = _connected.Count > 0 ? _connected[0] : -1;
+		SelectPad(_connected.Count > 0 ? _connected[0] : -1);
+	}
+
+	private void SelectPad(int slot)
+	{
+		if (_activeSlot == slot)
+			return;
+		_activeSlot = slot;
 		_activeName = _activeSlot >= 0 ? global::Godot.Input.GetJoyName(_activeSlot) : string.Empty;
 		if (_activeSlot >= 0)
 			LumoraLogger.Debug($"GodotGamepadDriver: active pad is slot {_activeSlot} '{_activeName}' ({_connectedCount} connected)");
+	}
+
+	private void RefreshSelection()
+	{
+		RefreshConnected();
+		if (!AndroidDeviceMode.IsPhone)
+			return;
+
+		int selected = -1;
+		foreach (int slot in _connected)
+		{
+			_activity.TryGetValue(slot, out uint previous);
+			uint current = 0;
+			for (int i = 0; i < ActivityButtons.Length; i++)
+				if (global::Godot.Input.IsJoyButtonPressed(slot, ActivityButtons[i]))
+					current |= 1u << i;
+
+			current |= ReadStickActivity(slot, JoyAxis.LeftX, JoyAxis.LeftY, previous, LeftStickActivity);
+			current |= ReadStickActivity(slot, JoyAxis.RightX, JoyAxis.RightY, previous, RightStickActivity);
+			current |= ReadTriggerActivity(slot, JoyAxis.TriggerLeft, previous, LeftTriggerActivity);
+			current |= ReadTriggerActivity(slot, JoyAxis.TriggerRight, previous, RightTriggerActivity);
+			_activity[slot] = current;
+			if ((current & ~previous) != 0)
+				selected = slot;
+		}
+
+		if (selected < 0)
+			return;
+		SelectPad(selected);
+		ActivityVersion = unchecked(ActivityVersion + 1);
+	}
+
+	private static uint ReadStickActivity(int slot, JoyAxis xAxis, JoyAxis yAxis, uint previous, uint bit)
+	{
+		float x = global::Godot.Input.GetJoyAxis(slot, xAxis);
+		float y = global::Godot.Input.GetJoyAxis(slot, yAxis);
+		float threshold = (previous & bit) != 0 ? StickActivityRelease : StickActivityPress;
+		return x * x + y * y >= threshold * threshold ? bit : 0;
+	}
+
+	private static uint ReadTriggerActivity(int slot, JoyAxis axis, uint previous, uint bit)
+	{
+		float threshold = (previous & bit) != 0 ? TriggerActivityRelease : TriggerActivityPress;
+		return ReadTrigger(slot, axis) >= threshold ? bit : 0;
 	}
 
 	public void UpdateGamepad(Gamepad gamepad, float deltaTime)
@@ -101,9 +186,10 @@ public class GodotGamepadDriver : IGamepadDriver, IInputDriver
 		if (gamepad == null)
 			return;
 
-		// cheap to re-check every frame, catches a pad that turned up with no signal like a runtime that doesnt emit one or
-		// a device re-enumerating
-		RefreshConnected();
+		// touch controls need the activity edge before they write this frames actions - xlinka
+		if (!_selectionReady)
+			RefreshSelection();
+		_selectionReady = false;
 
 		if (_activeSlot < 0)
 		{
@@ -170,9 +256,8 @@ public class GodotGamepadDriver : IGamepadDriver, IInputDriver
 	private static float ReadTrigger(int slot, JoyAxis axis)
 	{
 		float value = global::Godot.Input.GetJoyAxis(slot, axis);
-		// some pads rest triggers at -1 and pull to +1, not 0..1
-		if (value < 0f)
-			value = (value + 1f) * 0.5f;
+		value = AndroidGamepadMapping.WithDigitalTrigger(slot, axis, value);
+		// Godot already normalises mapped triggers to 0..1 - xlinka
 		return value <= TriggerFloor ? 0f : Mathf.Clamp(value, 0f, 1f);
 	}
 

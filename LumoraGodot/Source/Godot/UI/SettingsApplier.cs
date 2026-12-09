@@ -16,6 +16,13 @@ public partial class SettingsApplier : Node
 		EngineSettings.Load();
 		EngineSettings.Changed += ApplyOnMain;
 		XRModeManager.ModeChanged += OnXrModeChanged;
+		if (OS.GetName() == "Linux" && !_focusKnown)
+		{
+			var root = GetTree().Root;
+			// on Wayland HasFocus follows the pointer, the Window cache follows focus events - xlinka
+			_background = DisplayServer.GetName() == "Wayland" ? Window.GetFocusedWindow() != root : !root.HasFocus();
+			Lumora.Core.Engine.Current?.InputInterface?.ReportWindowFocus(!_background);
+		}
 		// rotating or unfolding a phone gives the window a different panel size
 		if (AndroidDeviceMode.IsPhone)
 			GetTree().Root.SizeChanged += ApplyHandheldResolution;
@@ -75,14 +82,17 @@ public partial class SettingsApplier : Node
 	private int? _appliedAoQuality;
 	private int? _appliedSsilQuality;
 	private int? _appliedHeadsetAntiAliasing;
+	private float? _appliedHeadsetRenderScale;
 	private int? _appliedFoveation;
+	private Viewport? _appliedHeadsetViewport;
+	private OpenXRInterface? _appliedHeadsetInterface;
 	private int? _appliedShadowQuality;
 	private string? _appliedInputDevice;
 	private string? _appliedOutputDevice;
 
-	// unfocused or minimized the compositor stops blocking the swap, vsync stops throttling and the loop free-runs
-	// Engine.MaxFps holds regardless of focus or vsync so clamp to the background-fps setting -xlinka
+	// Linux compositors can block a covered windows swap and a frame cap cant wake it - xlinka
 	private bool _background;
+	private bool _focusKnown;
 
 	// a camera on the window is there to be recorded and the recorder has focus, so the background cap stays off while
 	// it's up -xlinka
@@ -153,33 +163,26 @@ public partial class SettingsApplier : Node
 
 		// the whole post stack lives on one Environment, so one changed value rewrites the set instead of a walk over every
 		// claimed environment per setting
+		// the eyes and the window share that Environment and only one of them draws the world at a time, so it takes the
+		// occlusion and indirect lighting rows of whichever does. a mode switch lands here through OnXrModeChanged - xlinka
+		bool headset = HeadsetOwnsFrameTiming();
 		var post = new Lumora.Godot.Hooks.SkyEnvironment.PostSettings
 		{
 			Bloom = EngineSettings.Bloom,
-			AmbientOcclusion = EngineSettings.AmbientOcclusion,
+			AmbientOcclusion = headset ? EngineSettings.AmbientOcclusionVR : EngineSettings.AmbientOcclusion,
 			ScreenSpaceReflections = EngineSettings.ScreenSpaceReflections,
-			ScreenSpaceIndirectLighting = EngineSettings.ScreenSpaceIndirectLighting,
+			ScreenSpaceIndirectLighting = headset ? EngineSettings.ScreenSpaceIndirectLightingVR : EngineSettings.ScreenSpaceIndirectLighting,
 		};
-		if (!OS.HasFeature("android")
-			&& (_appliedAoQuality != EngineSettings.AmbientOcclusionQuality || _appliedSsilQuality != EngineSettings.IndirectLightingQuality))
+		int aoQuality = headset ? EngineSettings.AmbientOcclusionQualityVR : EngineSettings.AmbientOcclusionQuality;
+		int ssilQuality = headset ? EngineSettings.IndirectLightingQualityVR : EngineSettings.IndirectLightingQuality;
+		if (GraphicsPolicy.AllowsScreenEffects && (_appliedAoQuality != aoQuality || _appliedSsilQuality != ssilQuality))
 		{
-			_appliedAoQuality = EngineSettings.AmbientOcclusionQuality;
-			_appliedSsilQuality = EngineSettings.IndirectLightingQuality;
-			ApplyEffectQuality();
+			_appliedAoQuality = aoQuality;
+			_appliedSsilQuality = ssilQuality;
+			ApplyEffectQuality(aoQuality, ssilQuality, headset);
 		}
 
-		if (_appliedHeadsetAntiAliasing != EngineSettings.HeadsetAntiAliasing || _appliedFoveation != EngineSettings.FoveatedRendering)
-		{
-			bool first = !_appliedHeadsetAntiAliasing.HasValue;
-			_appliedHeadsetAntiAliasing = EngineSettings.HeadsetAntiAliasing;
-			_appliedFoveation = EngineSettings.FoveatedRendering;
-			// a live headset takes a change straight away. the first pass leaves it, the eyes got these when the session
-			// came up and setting them again remakes their buffers for nothing -xlinka
-			if (!first && XRModeManager.Instance?.HeadsetViewport is { UseXR: true } eyes)
-				ViewportQuality.ApplyHeadsetQuality(eyes, XRServer.FindInterface("OpenXR") as OpenXRInterface);
-			Lumora.Core.Logging.Logger.Debug($"Settings: headset anti-aliasing -> {EngineSettings.DescribeAntiAliasing(EngineSettings.HeadsetAntiAliasing)}, "
-				+ $"foveated rendering -> {EngineSettings.FoveatedRenderingOptions[EngineSettings.FoveatedRendering]}");
-		}
+		ApplyHeadsetSettings();
 
 		if (!_appliedPost.HasValue || !_appliedPost.Value.Equals(post))
 		{
@@ -187,7 +190,8 @@ public partial class SettingsApplier : Node
 			Lumora.Godot.Hooks.SkyEnvironment.ApplyPostSettings(in post, this);
 			string rendering = Lumora.Godot.Hooks.SkyEnvironment.DescribeRendering(this);
 			string postLine = $"Settings: post -> (bloom {post.Bloom:0.##}, ao {post.AmbientOcclusion:0.##}, "
-				+ $"ssil {(post.ScreenSpaceIndirectLighting ? "on" : "off")}, ssr {(post.ScreenSpaceReflections ? "on" : "off")}); "
+				+ $"ssil {(post.ScreenSpaceIndirectLighting ? "on" : "off")}, ssr {(post.ScreenSpaceReflections ? "on" : "off")}"
+				+ $"{(headset ? ", headset rows" : string.Empty)}); "
 				+ rendering;
 			// every slider tick lands here, only log when what renders isn't the environment the settings went into -xlinka
 			if (rendering.Contains("DIFFERS", System.StringComparison.Ordinal))
@@ -213,7 +217,7 @@ public partial class SettingsApplier : Node
 			_appliedShadowQuality = EngineSettings.ShadowQuality;
 			// desktop preferences must not replace the standalone shadow budget at boot or on Save
 			// soft presets start at Godots Medium cos Soft Low stipples avatar shadows without TAA, looks like shit
-			var quality = OS.HasFeature("android") ? RenderingServer.ShadowQuality.Hard : EngineSettings.ShadowQuality switch
+			var quality = EngineSettings.ShadowQuality switch
 			{
 				0 => RenderingServer.ShadowQuality.Hard,
 				2 => RenderingServer.ShadowQuality.SoftHigh,
@@ -222,7 +226,7 @@ public partial class SettingsApplier : Node
 			};
 			// handed over when the worker pool is quiet cos a new filter rebuilds every materials pipelines, see ShadowFilter
 			Lumora.Godot.Helpers.ShadowFilter.Want(EngineSettings.ShadowQuality, quality);
-			Lumora.Core.Logging.Logger.Debug($"Settings: shadow quality -> {(OS.HasFeature("android") ? "Hard (standalone)" : EngineSettings.DescribeShadowQuality(EngineSettings.ShadowQuality))}");
+			Lumora.Core.Logging.Logger.Debug($"Settings: shadow quality -> {EngineSettings.DescribeShadowQuality(EngineSettings.ShadowQuality)}");
 		}
 
 		if (_appliedMeshLodThreshold != EngineSettings.MeshLodThreshold)
@@ -268,11 +272,47 @@ public partial class SettingsApplier : Node
 		}
 	}
 
+	private void ApplyHeadsetSettings()
+	{
+		var manager = XRModeManager.Instance;
+		if (manager == null || !GodotObject.IsInstanceValid(manager) || !manager.IsVRActive)
+			return;
+		var eyes = manager.HeadsetViewport;
+		if (eyes == null || !eyes.UseXR)
+			return;
+		var xr = XRServer.FindInterface("OpenXR") as OpenXRInterface;
+		if (xr == null || !GodotObject.IsInstanceValid(xr) || !xr.IsInitialized())
+			return;
+
+		int antiAliasing = EngineSettings.HeadsetAntiAliasing;
+		int foveation = EngineSettings.FoveatedRendering;
+		float renderScale = GraphicsPolicy.IsAndroid ? EngineSettings.RenderScale : 1f;
+		if (_appliedHeadsetAntiAliasing == antiAliasing && _appliedFoveation == foveation
+			&& _appliedHeadsetRenderScale == renderScale
+			&& _appliedHeadsetViewport == eyes && _appliedHeadsetInterface == xr)
+			return;
+
+		// XR starts before settings load. Only cache a value after it reaches the eye viewport. - xlinka
+		ViewportQuality.ApplyHeadsetQuality(eyes, xr);
+		_appliedHeadsetAntiAliasing = antiAliasing;
+		_appliedHeadsetRenderScale = renderScale;
+		_appliedFoveation = foveation;
+		_appliedHeadsetViewport = eyes;
+		_appliedHeadsetInterface = xr;
+		Lumora.Core.Logging.Logger.Debug($"Settings: headset anti-aliasing -> {EngineSettings.DescribeAntiAliasing(antiAliasing)}, "
+			+ $"foveated rendering -> {EngineSettings.FoveatedRenderingOptions[foveation]}");
+	}
+
 	private void OnXrModeChanged(bool vrActive)
 	{
 		// a session can stay initialized in desktop mode. restore current prefs, VR edits included, not the cached pre-VR
 		// settings on the root viewport
 		_appliedAntiAliasing = null;
+		_appliedHeadsetAntiAliasing = null;
+		_appliedHeadsetRenderScale = null;
+		_appliedFoveation = null;
+		_appliedHeadsetViewport = null;
+		_appliedHeadsetInterface = null;
 		_smoothedFrame = 0;
 		_sinceDecision = 0;
 		ApplyRenderScaleCeiling();
@@ -281,27 +321,21 @@ public partial class SettingsApplier : Node
 		ApplyEffectiveFps();
 	}
 
-	private static DisplayServer.VSyncMode ResolveVSyncMode()
+	private DisplayServer.VSyncMode ResolveVSyncMode()
 	{
-		if (HeadsetOwnsFrameTiming())
-			return DisplayServer.VSyncMode.Disabled;
-
 		string choice = VSyncOverride
 			?? (EngineSettings.VSync ? Settings.ReadValue<string>(VSyncModeKey, "fifo") : "off");
 
-		return (choice ?? "fifo").Trim().ToLowerInvariant() switch
-		{
-			"off" or "disabled" or "0" or "false" => DisplayServer.VSyncMode.Disabled,
-			"mailbox" => DisplayServer.VSyncMode.Mailbox,
-			"adaptive" => DisplayServer.VSyncMode.Adaptive,
-			_ => DisplayServer.VSyncMode.Enabled,
-		};
+		return WindowVSync.Resolve(choice, HeadsetOwnsFrameTiming(), OS.GetName() == "Linux", _background);
 	}
 
 	// compare against the last requested mode not the windows, Godot falls back to FIFO on an unsupported mode
 	// so comparing the window would re-request it, swapchain rebuild, on every settings write, fucking hell
 	private void ApplyVSync()
 	{
+		// OpenXR owns the Android headset surface, touching window VSync can recreate it mid handoff - xlinka
+		if (AndroidDeviceMode.IsHeadset)
+			return;
 		var mode = ResolveVSyncMode();
 		if (_appliedVsyncMode == mode)
 			return;
@@ -312,7 +346,8 @@ public partial class SettingsApplier : Node
 
 		Lumora.Core.Logging.Logger.Debug($"Settings: vsync -> {DescribeVSync(mode)}"
 			+ (VSyncOverride != null ? $" ({VSyncOverrideFlag}={VSyncOverride})" : string.Empty)
-			+ (HeadsetOwnsFrameTiming() ? " (headset paces the frame)" : string.Empty));
+			+ (HeadsetOwnsFrameTiming() ? " (headset paces the frame)"
+				: _background && OS.GetName() == "Linux" ? " (Linux background window)" : string.Empty));
 	}
 
 	private static string DescribeVSync(DisplayServer.VSyncMode mode) => mode switch
@@ -399,17 +434,17 @@ public partial class SettingsApplier : Node
 			root.Scaling3DScale = _dynamicScale;
 	}
 
-	// occlusion and indirect lighting sample counts, one for every view in the process. High is what both always ran
-	// at; half size, the blurs and the 50 to 300 m fade stay as they were whatever the quality -xlinka
-	private static void ApplyEffectQuality()
+	// occlusion and indirect lighting sample counts, one for every view in the process, so the drawing mode's rows win.
+	// half size, the blurs and the 50 to 300 m fade stay as they were whatever the quality -xlinka
+	private static void ApplyEffectQuality(int aoQuality, int ssilQuality, bool headset)
 	{
-		var ao = EngineSettings.AmbientOcclusionQuality switch
+		var ao = aoQuality switch
 		{
 			0 => RenderingServer.EnvironmentSsaoQuality.Low,
 			1 => RenderingServer.EnvironmentSsaoQuality.Medium,
 			_ => RenderingServer.EnvironmentSsaoQuality.High,
 		};
-		var ssil = EngineSettings.IndirectLightingQuality switch
+		var ssil = ssilQuality switch
 		{
 			0 => RenderingServer.EnvironmentSsilQuality.Low,
 			1 => RenderingServer.EnvironmentSsilQuality.Medium,
@@ -417,7 +452,7 @@ public partial class SettingsApplier : Node
 		};
 		RenderingServer.EnvironmentSetSsaoQuality(ao, true, 0.5f, 3, 50f, 300f);
 		RenderingServer.EnvironmentSetSsilQuality(ssil, true, 0.5f, 4, 50f, 300f);
-		Lumora.Core.Logging.Logger.Debug($"Settings: ambient occlusion quality -> {ao}, indirect lighting quality -> {ssil}");
+		Lumora.Core.Logging.Logger.Debug($"Settings: ambient occlusion quality -> {ao}, indirect lighting quality -> {ssil}{(headset ? " (headset rows)" : string.Empty)}");
 	}
 
 	// FSR is Forward+ only and only acts below 1.0 scale. XR stays bilinear, the mobile renderer has neither mode
@@ -429,7 +464,7 @@ public partial class SettingsApplier : Node
 			return;
 
 		// not offered on android, and a choice synced from a PC must not turn FSR 2 on there
-		root.Scaling3DMode = OS.HasFeature("android") ? Viewport.Scaling3DModeEnum.Bilinear : EngineSettings.Upscaler switch
+		root.Scaling3DMode = !GraphicsPolicy.AllowsUpscaling ? Viewport.Scaling3DModeEnum.Bilinear : EngineSettings.Upscaler switch
 		{
 			1 => Viewport.Scaling3DModeEnum.Fsr,
 			2 => Viewport.Scaling3DModeEnum.Fsr2,
@@ -453,6 +488,9 @@ public partial class SettingsApplier : Node
 		using var godotSideCost = global::Lumora.Godot.Hooks.GodotSideCost.Time("SettingsApplier");
 		base._Process(delta);
 		Lumora.Godot.Helpers.ShadowFilter.Tick();
+		if (_appliedHeadsetAntiAliasing != EngineSettings.HeadsetAntiAliasing || _appliedFoveation != EngineSettings.FoveatedRendering
+			|| _appliedHeadsetRenderScale != (GraphicsPolicy.IsAndroid ? EngineSettings.RenderScale : 1f))
+			ApplyHeadsetSettings();
 
 		if (XRModeManager.FeedOnWindow != _feedCapLifted)
 		{
@@ -505,7 +543,8 @@ public partial class SettingsApplier : Node
 		else if (_smoothedFrame < target * 0.60)
 			_dynamicScale += ScaleRiseStep;
 
-		if (_dynamicScale < ScaleFloor) _dynamicScale = ScaleFloor;
+		float floor = GraphicsPolicy.DynamicResolutionFloor(ScaleFloor, _resolutionScale);
+		if (_dynamicScale < floor) _dynamicScale = floor;
 		if (_dynamicScale > ceiling) _dynamicScale = ceiling;
 
 		if (Mathf.Abs(_dynamicScale - previous) > 0.001f)
@@ -537,6 +576,7 @@ public partial class SettingsApplier : Node
 
 	private void SetBackground(bool background)
 	{
+		_focusKnown = true;
 		Lumora.Core.Engine.Current?.InputInterface?.ReportWindowFocus(!background);
 		if (_background == background)
 		{
@@ -544,6 +584,7 @@ public partial class SettingsApplier : Node
 		}
 
 		_background = background;
+		ApplyVSync();
 		ApplyEffectiveFps();
 	}
 
