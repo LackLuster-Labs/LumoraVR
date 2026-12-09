@@ -45,9 +45,21 @@ internal static class CustomShaderCache
     private static readonly ConcurrentDictionary<string, Shader> _fileShaders = new(StringComparer.Ordinal);
     private static readonly ConcurrentQueue<(string Source, Shader? Shader, long LandAt)> _built = new();
     // main thread only
-    private static readonly List<(string Source, Shader? Shader, long LandAt)> _landing = new();
+    private static readonly Queue<Landing> _landing = new();
+    private static Landing? _activeLanding;
+    private static bool _inPump;
+    private const double LandBudgetMs = 2.0;
     private static readonly ManualResetEventSlim _worldBuilding = new(false);
     private static int _pending;
+
+    private sealed class Landing(string source, Shader? shader, long landAt)
+    {
+        public readonly string Source = source;
+        public readonly Shader? Shader = shader;
+        public readonly long LandAt = landAt;
+        public List<Action<Shader>>? Callbacks;
+        public int NextCallback;
+    }
 
     static CustomShaderCache()
     {
@@ -331,7 +343,24 @@ internal static class CustomShaderCache
 
     private static void Pump()
     {
+        if (_inPump)
+            return;
+        _inPump = true;
+        try
+        {
+            PumpReady();
+        }
+        finally
+        {
+            _inPump = false;
+        }
+    }
+
+    private static void PumpReady()
+    {
         using var godotSideCost = global::Lumora.Godot.Hooks.GodotSideCost.Time("CustomShaderCache");
+        long started = Stopwatch.GetTimestamp();
+        long until = started + (long)(LandBudgetMs * Stopwatch.Frequency / 1000.0);
         bool building = WorldBuildsOutOfSight();
         if (building != _worldBuilding.IsSet)
         {
@@ -341,32 +370,56 @@ internal static class CustomShaderCache
                 _worldBuilding.Reset();
         }
 
-        while (_built.TryDequeue(out var done))
-            _landing.Add(done);
+        while (Stopwatch.GetTimestamp() < until && _built.TryDequeue(out var done))
+            _landing.Enqueue(new Landing(done.Source, done.Shader, done.LandAt));
         // nothing of a world held out of view draws before its reveal, and its last pipelines finish behind the hold
-        long now = building ? long.MaxValue : Stopwatch.GetTimestamp();
-        for (int i = 0; i < _landing.Count; i++)
+        long now = building ? long.MaxValue : started;
+        int candidates = _landing.Count;
+        while (Stopwatch.GetTimestamp() < until)
         {
-            var built = _landing[i];
-            if (built.LandAt > now && built.Shader != null)
-                continue;
-            _landing.RemoveAt(i--);
-            _waiting.Remove(built.Source, out var callbacks);
-            _late.TryRemove(built.Source, out _);
-            if (_waitingFirst.Remove(built.Source))
+            if (_activeLanding == null)
+            {
+                if (candidates-- <= 0)
+                    break;
+                var next = _landing.Dequeue();
+                if (next.LandAt > now && next.Shader != null)
+                {
+                    _landing.Enqueue(next);
+                    continue;
+                }
+                _activeLanding = next;
+                _waiting.TryGetValue(next.Source, out next.Callbacks);
+                // a file's shader is kept by ShaderFiles, not by this cache's own LRU
+                if (next.Shader != null && !next.Source.StartsWith(FileKey, StringComparison.Ordinal))
+                    Keep(next.Source, next.Shader);
+            }
+
+            var landing = _activeLanding;
+            if (landing.Shader != null && landing.Callbacks is { } callbacks && landing.NextCallback < callbacks.Count)
+            {
+                var ready = callbacks[landing.NextCallback++];
+                try
+                {
+                    ready(landing.Shader);
+                }
+                catch (Exception ex)
+                {
+                    LumoraLogger.Warn($"CustomShaderCache: a material callback failed: {ex.Message}");
+                }
+                if (landing.NextCallback < callbacks.Count)
+                    continue;
+            }
+
+            // keep IsBuilding and the loading count until every material has landed, not just the first - xlinka
+            _waiting.Remove(landing.Source);
+            _late.TryRemove(landing.Source, out _);
+            if (_waitingFirst.Remove(landing.Source))
                 Interlocked.Decrement(ref _pending);
-            if (built.Shader == null)
-                continue;
-            // a file's shader is kept by ShaderFiles, not by this cache's own LRU
-            if (!built.Source.StartsWith(FileKey, StringComparison.Ordinal))
-                Keep(built.Source, built.Shader);
-            if (callbacks == null)
-                continue;
-            foreach (var ready in callbacks)
-                ready(built.Shader);
+            _activeLanding = null;
         }
 
-        if (_waiting.Count == 0 && _landing.Count == 0 && global::Godot.Engine.GetMainLoop() is SceneTree tree)
+        if (_waiting.Count == 0 && _landing.Count == 0 && _activeLanding == null && _built.IsEmpty
+            && global::Godot.Engine.GetMainLoop() is SceneTree tree)
         {
             tree.ProcessFrame -= Pump;
             _pumping = false;

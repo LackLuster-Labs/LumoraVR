@@ -95,7 +95,7 @@ public sealed class ParticleLightArbiter
 
     public void Update(ReadOnlySpan<ParticleLightCandidate> candidates, int candidateCount, int budget, float deltaTime, bool visible)
     {
-        budget = System.Math.Clamp(budget, 0, ParticleLightsModule.CandidateLimit);
+        budget = System.Math.Clamp(budget, 0, ParticleLighting.CandidateLimit);
         if (!visible)
             budget = 0;
 
@@ -279,8 +279,10 @@ public sealed class ParticleLightArbiter
         y = float3.Cross(z, x);
     }
 
-    // Godot shades lights using their range but includes node scale in cluster culling. Cancel the parent basis so the light is unscaled, with spot -Z following the transformed direction; multiply range by rangeScale instead. - xlinka
-    // Return false for a degenerate parent basis. - xlinka
+    // godot shades lights by their range but counts node scale in cluster culling, of course it does, so the parent
+    // basis gets cancelled to leave the light unscaled with spot -Z following the transformed direction, and range
+    // gets multiplied by rangeScale instead
+    // false for a degenerate parent basis - xlinka
     public static bool PlaceUnder(in float3 bx, in float3 by, in float3 bz, bool spot, in float3 direction,
         out float3 x, out float3 y, out float3 z, out float rangeScale)
     {

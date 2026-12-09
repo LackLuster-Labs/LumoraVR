@@ -33,7 +33,7 @@ public interface IVideoDecoderBackend : IDisposable
     string EngineName { get; }
 
     // seconds, ahead (+) or behind (-) the position last requested by the core
-    float CurrentClockError { get; }
+    float ClockDrift { get; }
 
     VideoStats Stats { get; }
 

@@ -95,7 +95,7 @@ public class CameraHook : ComponentHook<Camera>
     private int BandMask()
     {
         int wanted = Owner.CullingMask.Value;
-        int mask = wanted & (Owner.RenderPrivateUI.Value ? RenderHelper.PRIVATE_RENDER_MASK : RenderHelper.PUBLIC_RENDER_MASK);
+        int mask = wanted & (Owner.ShowPrivateUI.Value ? RenderHelper.PRIVATE_RENDER_MASK : RenderHelper.PUBLIC_RENDER_MASK);
         if (!Owner.WearerView.Value && (wanted & RenderHelper.CAMERA_VIEW_LAYER) != 0)
             mask |= RenderHelper.CAMERA_VIEW_LAYER;
         return mask;

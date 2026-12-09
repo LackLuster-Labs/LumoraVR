@@ -214,7 +214,7 @@ internal static class ShadowBudget
     {
         _films.Clear();
         RenderTextureHook.CollectLiveViewports(_films);
-        CameraPortalHook.CollectLiveViewports(_films);
+        PlanarViewHook.CollectLiveViewports(_films);
         for (int i = 0; i < _films.Count; i++)
         {
             var viewport = _films[i];

@@ -196,23 +196,37 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
             return;
         var world = _viewport.FindWorld3D();
         var source = world?.Environment ?? world?.FallbackEnvironment;
-        if (source == null)
+        if (source == null || !GodotObject.IsInstanceValid(source))
         {
             _camera.Environment = null;
-            _uiEnvironment = null;
+            ReleaseUiEnvironment();
             return;
         }
-        var env = (global::Godot.Environment)source.Duplicate();
+        var env = _uiEnvironment ??= new global::Godot.Environment();
+        // Environment setters dont emit Changed, so refresh in place when the UI draws. - xlinka
+        env.CopyFromResource(source);
         env.SsaoEnabled = false;
         env.SsilEnabled = false;
         env.SsrEnabled = false;
         env.SdfgiEnabled = false;
-        _camera.Environment = env;
-        _uiEnvironment = env;
+        if (!ReferenceEquals(_camera.Environment, env))
+            _camera.Environment = env;
+    }
+
+    private void ReleaseUiEnvironment()
+    {
+        if (_uiEnvironment == null)
+            return;
+        if (_camera != null && GodotObject.IsInstanceValid(_camera)
+            && ReferenceEquals(_camera.Environment, _uiEnvironment))
+            _camera.Environment = null;
+        _uiEnvironment.Dispose();
+        _uiEnvironment = null;
     }
 
     private void ApplyCameraOverride(Lumora.Core.Assets.RenderCameraParameters p)
     {
+        ReleaseUiEnvironment();
         _cameraMask = ApplyLens(_camera, _viewport, p, ref _cameraEnvironment, layered: false);
         ApplyFilmedAlone();
 
@@ -444,7 +458,8 @@ void sky() {
 ",
     };
 
-    // Use the texture viewport for the first camera in Depth order only if it covers the whole frame. Composite all others from private viewports in Depth order; uncovered regions remain transparent. - xlinka
+    // the texture viewport only takes the first camera in Depth order if it covers the whole frame, the rest
+    // composite from private viewports in Depth order and whatever nothing covers stays transparent - xlinka
     private sealed class Part
     {
         public Lumora.Core.Components.Camera Owner = null!;
@@ -771,7 +786,7 @@ void sky() {
         {
             foreach (var reference in provider.References)
             {
-                if (TextureViewers.OwnerOf(reference) is Lumora.Core.Components.Camera or Lumora.Core.Components.CameraPortal)
+                if (TextureViewers.OwnerOf(reference) is Lumora.Core.Components.Camera or Lumora.Core.Components.PlanarView)
                     return true;
             }
         }
@@ -909,7 +924,7 @@ void sky() {
         var world = camera.World;
         if (world == null || world.Focus == World.WorldFocus.Background)
             return false;
-        if (camera.RenderPrivateUI.Value || world.IsUserspace || camera.Slot.IsUnderLocalUser)
+        if (camera.ShowPrivateUI.Value || world.IsUserspace || camera.Slot.IsUnderLocalUser)
             return Watched(0);
         if (!_viewers.InView(asset))
             return false;
@@ -1126,6 +1141,7 @@ void sky() {
         _firstFrameIn = 0;
         _filmingCamera = null;
         _viewers.Forget();
+        ReleaseUiEnvironment();
         if (_viewport != null && GodotObject.IsInstanceValid(_viewport))
         {
             lock (_liveViewportLock)
@@ -1135,7 +1151,6 @@ void sky() {
         _viewport = null!;
         _camera = null!;
         _cameraEnvironment = null;
-        _uiEnvironment = null;
         _studioSky = null;
         _studioMaterial = null;
     }

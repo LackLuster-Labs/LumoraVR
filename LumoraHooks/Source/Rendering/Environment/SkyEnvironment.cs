@@ -130,8 +130,8 @@ public static class SkyEnvironment
 
         // zero turns the pass off, glow costs its blur chain whether or not anything feeds it
         // standalone always off, 270 ms GPU a frame at 1504x1504 on a Pico 4 with the bloom chain on, christ -xlinka
-        bool standalone = OS.HasFeature("android");
-        environment.GlowEnabled = !standalone && settings.Bloom > 0.001f;
+        bool screenEffects = GraphicsPolicy.AllowsScreenEffects;
+        environment.GlowEnabled = screenEffects && settings.Bloom > 0.001f;
         environment.GlowIntensity = settings.Bloom;
         // GlowBloom is the share of the WHOLE frame fed into glow, not only what clears the threshold, daft
         // the scenes 0.05 lays a soft copy of every frame over itself, panel text and all
@@ -140,7 +140,7 @@ public static class SkyEnvironment
         // occlusion only darkens AMBIENT without LightAffect and a sunlit floor has almost none, default pass is
         // invisible, useless
         // Forward+ only, inert on the mobile renderer -xlinka
-        bool ao = !standalone && settings.AmbientOcclusion > 0.001f;
+        bool ao = screenEffects && settings.AmbientOcclusion > 0.001f;
         environment.SsaoEnabled = ao;
         if (ao)
         {
@@ -157,10 +157,10 @@ public static class SkyEnvironment
 
         // SSIL at renderer defaults, 5 m radius and intensity 1, on/off only, godots docs treat it as a switch next
         // to the occlusion
-        environment.SsilEnabled = !standalone && settings.ScreenSpaceIndirectLighting;
+        environment.SsilEnabled = screenEffects && settings.ScreenSpaceIndirectLighting;
 
         // SSR at renderer defaults, the setting is on/off
-        environment.SsrEnabled = !standalone && settings.ScreenSpaceReflections;
+        environment.SsrEnabled = screenEffects && settings.ScreenSpaceReflections;
     }
 
     public static string DescribeRendering(Node anyNodeInTree)

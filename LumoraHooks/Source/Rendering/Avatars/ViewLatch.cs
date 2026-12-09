@@ -45,7 +45,7 @@ public static class ViewLatch
     private static readonly Dictionary<StringName, Transform3D> Taken = new();
     private static readonly Dictionary<StringName, Transform3D> Building = new();
     private static readonly HashSet<Rid> Seen = new();
-    private static readonly List<TrackedDevicePositioner> Positioners = new();
+    private static readonly List<TrackedDeviceDriver> Positioners = new();
     private static readonly Stack<Slot> Walk = new();
     private static Node3D? s_origin;
     private static bool s_on;
@@ -56,6 +56,8 @@ public static class ViewLatch
     private static readonly List<HumanoidRig> Rigs = new();
     private static readonly List<SkinnedMeshRenderer> Skins = new();
     private static readonly HashSet<SkeletonHook> SkeletonHooks = new(ReferenceEqualityComparer.Instance);
+    private static readonly List<int> Found = new();
+    private static readonly List<(int From, int To)> Copies = new();
     private static int s_avatarIn;
     private static readonly HashSet<StringName> Bodies = new();
     private static readonly List<MeshInstance3D> Drawn = new();
@@ -162,7 +164,7 @@ public static class ViewLatch
         }
     }
 
-    private static void Gather(TrackedDevicePositioner positioner, bool focused)
+    private static void Gather(TrackedDeviceDriver positioner, bool focused)
     {
         if (positioner == null || positioner.IsDestroyed || !positioner.IsTracking.Value || positioner.Slot is not { IsDestroyed: false } slot)
             return;
@@ -280,6 +282,13 @@ public static class ViewLatch
                     var arms = new ViewLatchHands.Arms(
                         leftUpper != null ? hook.GetBoneIndex(leftUpper) : -1, leftLower != null ? hook.GetBoneIndex(leftLower) : -1, l,
                         rightUpper != null ? hook.GetBoneIndex(rightUpper) : -1, rightLower != null ? hook.GetBoneIndex(rightLower) : -1, r);
+                    Copies.Clear();
+                    AddCopies(hook, leftUpper, arms.LeftUpper);
+                    AddCopies(hook, leftLower, arms.LeftLower);
+                    AddCopies(hook, left, l);
+                    AddCopies(hook, rightUpper, arms.RightUpper);
+                    AddCopies(hook, rightLower, arms.RightLower);
+                    AddCopies(hook, right, r);
                     int first = Skeletons.Count;
                     hook.CollectDrawnSkeletons(Skeletons);
                     for (int k = first; k < Skeletons.Count; k++)
@@ -308,7 +317,21 @@ public static class ViewLatch
         }
         // last among the skeletons modifiers, after the glide
         skeleton.MoveChild(hands, -1);
-        hands.Bind(arms);
+        hands.Bind(arms, Copies);
+    }
+
+    // a slot the builder lists twice has a second bone, it takes the pose the latch gives the first - xlinka
+    private static void AddCopies(SkeletonHook hook, Slot? slot, int primary)
+    {
+        if (slot == null || primary < 0)
+            return;
+        Found.Clear();
+        hook.CollectBoneIndices(slot, Found);
+        foreach (int index in Found)
+        {
+            if (index != primary)
+                Copies.Add((primary, index));
+        }
     }
 
     private static void Drop(Skeleton3D skeleton)

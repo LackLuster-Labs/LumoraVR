@@ -36,7 +36,7 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
     private bool _shapesDirty = true;
     private float _shapeScale = float.NaN;
     private float _steppedHorizontalSpeed;
-    private TransformStreamDriver _rootStreamDriver = null!;
+    private StreamedTransform _rootStreamDriver = null!;
 
     // LEAN
     // no stick, feet down, sideways push-out goes into a root-local offset up to LeanAllowance and past that the root
@@ -52,7 +52,7 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
     private float _headProbeScale = float.NaN;
 
     private Lumora.Core.Slot? _floorSlot;
-    private readonly List<CharacterControllerModifier> _floorModifiers = new();
+    private readonly List<MovementModifier> _floorModifiers = new();
     private float3 _floorContactPos;
     private float3 _floorContactNormal;
 
@@ -107,7 +107,7 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
     private bool RootIsStreamed()
     {
         if (_rootStreamDriver == null || _rootStreamDriver.IsDestroyed)
-            _rootStreamDriver = Owner?.Slot?.GetComponent<TransformStreamDriver>()!;
+            _rootStreamDriver = Owner?.Slot?.GetComponent<StreamedTransform>()!;
         return _rootStreamDriver != null && !_rootStreamDriver.IsDestroyed;
     }
 
@@ -218,7 +218,7 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
         }
         MeetAgainWhatIsNoLongerOwn();
 
-        var head = Owner.HeadReference.Target;
+        var head = Owner.HeadSlot.Target;
         bool hasHead = head != null && !head.IsDestroyed;
         bool stickInput = _moveDirection.LengthSquared() > 1e-6f;
         bool headClear = hasHead && !stickInput && HeadIsClear(spaceRid, head!.GlobalPosition, scale);
@@ -289,7 +289,7 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
     private float3 ComputeReferencePosition()
     {
         var root = Owner.Slot;
-        var head = Owner.HeadReference.Target;
+        var head = Owner.HeadSlot.Target;
         if (head == null || head.IsDestroyed)
             return root.GlobalPosition;
 
@@ -499,9 +499,9 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
             walkSpeed *= Owner.SprintMultiplier;
         float jumpSpeed = 0f;
         if (_jumpRequested && traction)
-            jumpSpeed = ApplySurfaceParameter(CharacterControllerParameter.TractionJumpSpeed, Owner.JumpSpeed * scale);
+            jumpSpeed = ApplySurfaceParameter(MovementParameter.WalkJumpSpeed, Owner.JumpSpeed * scale);
         else if (_jumpRequested && sliding)
-            jumpSpeed = ApplySurfaceParameter(CharacterControllerParameter.SlidingJumpSpeed, Finite(Owner.SlidingJumpSpeed.Value, 0f) * scale);
+            jumpSpeed = ApplySurfaceParameter(MovementParameter.SlideJumpSpeed, Finite(Owner.SlideJumpSpeed.Value, 0f) * scale);
         var step = new CharacterMotion.Step
         {
             Velocity = new float3(_velocity.X, _velocity.Y, _velocity.Z),
@@ -511,11 +511,11 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
             Sliding = sliding,
             Weightless = Owner.Weightless,
             Pull = Owner.Pull.Length * scale,
-            WalkSpeed = traction ? ApplySurfaceParameter(CharacterControllerParameter.TractionSpeed, walkSpeed) : walkSpeed,
+            WalkSpeed = traction ? ApplySurfaceParameter(MovementParameter.WalkSpeed, walkSpeed) : walkSpeed,
             StopSpeed = Owner.Speed * scale,
             AirSpeed = Owner.AirSpeed * scale,
             AirAcceleration = AirControlAcceleration * scale,
-            SlideSpeed = ApplySurfaceParameter(CharacterControllerParameter.SlidingSpeed, Finite(Owner.SlidingSpeed.Value, 0f) * scale),
+            SlideSpeed = ApplySurfaceParameter(MovementParameter.SlideSpeed, Finite(Owner.SlideSpeed.Value, 0f) * scale),
             SlideAcceleration = SlideControlAcceleration * scale,
             JumpSpeed = jumpSpeed,
             JumpBuffer = JumpBufferSeconds,
@@ -687,10 +687,10 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
     // what it stands against and slides down -xlinka
     private void ApplySlopes()
     {
-        float traction = Mathf.Clamp(ApplySurfaceParameter(CharacterControllerParameter.MaximumTractionSlope,
-            Finite(Owner.MaximumTractionSlope.Value, 45f)), 0f, 89f);
-        float support = Mathf.Clamp(ApplySurfaceParameter(CharacterControllerParameter.MaximumSupportSlope,
-            Finite(Owner.MaximumSupportSlope.Value, 75f)), traction, 90f);
+        float traction = Mathf.Clamp(ApplySurfaceParameter(MovementParameter.WalkableSlope,
+            Finite(Owner.WalkableSlope.Value, 45f)), 0f, 89f);
+        float support = Mathf.Clamp(ApplySurfaceParameter(MovementParameter.StandableSlope,
+            Finite(Owner.StandableSlope.Value, 75f)), traction, 90f);
         if (traction != _tractionDeg)
         {
             _tractionDeg = traction;
@@ -704,7 +704,7 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
         }
     }
 
-    private bool Glued() => ApplySurfaceParameter(CharacterControllerParameter.MaximumGlueForce, Finite(Owner.MaximumGlueForce.Value, 0f)) > 0f;
+    private bool Glued() => ApplySurfaceParameter(MovementParameter.GroundHoldForce, Finite(Owner.GroundHoldForce.Value, 0f)) > 0f;
 
     // how far down the ground still holds the body this step. let go while a step lifts it, for the step after a push,
     // and at an edge it walks off over with nothing under the feet -xlinka
@@ -717,7 +717,7 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
         float reach = GlueDepth * scale;
         if (wishDir == Vector3.Zero || !_characterBody.IsOnFloor() || wishDir.Dot(_characterBody.GetFloorNormal()) <= 0.25f)
             return reach;
-        float depth = Finite(Owner.EdgeDetectionDepth.Value, 0f) * scale;
+        float depth = Finite(Owner.LedgeDepth.Value, 0f) * scale;
         if (!(depth > 0f))
             return reach;
         var up = _characterBody.UpDirection;
@@ -731,7 +731,7 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
     // a wall or a lip goes straight up, a slope along itself. a jump rising faster is left alone -xlinka
     private bool StepUp(Vector3 normal, Vector3 wishDir, Vector3 start, Vector3 planned, float delta, float scale)
     {
-        float height = Finite(Owner.StepUpHeight.Value, 0f) * scale;
+        float height = Finite(Owner.StepHeight.Value, 0f) * scale;
         if (!(height > 0f))
             return false;
         var up = _characterBody.UpDirection;
@@ -746,7 +746,7 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
             lift = _stepHit.GetTravel().Dot(up);
         if (lift < StepLeastLift * scale)
             return false;
-        float check = Mathf.Max(Finite(Owner.StepUpCheckDistance.Value, 0f), 0f) * scale;
+        float check = Mathf.Max(Finite(Owner.StepReach.Value, 0f), 0f) * scale;
         if (check > 0f && _characterBody.TestMove(new Transform3D(from.Basis, from.Origin + up * lift), wishDir * check, _stepHit))
             return false;
 
@@ -789,7 +789,7 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
     private void EndStep(float scale)
     {
         var up = _characterBody.UpDirection;
-        if (Owner.KillVerticalVelocityAfterStepUp.Value && _climbSpeed > 0f)
+        if (Owner.StopRiseAfterStep.Value && _climbSpeed > 0f)
         {
             var planar = Planar(_velocity, up);
             float pace = planar.Length();
@@ -915,11 +915,11 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
 
         _floorSlot = slot;
         _floorModifiers.Clear();
-        foreach (var modifier in slot.GetComponents<CharacterControllerModifier>())
+        foreach (var modifier in slot.GetComponents<MovementModifier>())
             _floorModifiers.Add(modifier);
     }
 
-    private float ApplySurfaceParameter(CharacterControllerParameter parameter, float value)
+    private float ApplySurfaceParameter(MovementParameter parameter, float value)
     {
         if (_floorModifiers.Count == 0 || _floorSlot == null || _floorSlot.IsDestroyed)
             return value;

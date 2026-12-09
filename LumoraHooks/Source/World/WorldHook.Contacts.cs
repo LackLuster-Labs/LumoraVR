@@ -20,17 +20,7 @@ public partial class WorldHook : IPhysicsContactHook
         if (space == null || radius <= 0f)
             return false;
 
-        _resolveShape ??= new SphereShape3D();
-        _resolveShape.Radius = radius;
-        _resolveExclude ??= new global::Godot.Collections.Array<Rid>();
-        _resolveExclude.Clear();
-        var query = _resolveQuery ??= new PhysicsShapeQueryParameters3D();
-        query.Shape = _resolveShape;
-        query.CollideWithBodies = true;
-        query.CollideWithAreas = false;           // solids only, never a query shape
-        query.CollisionMask = CollisionBit;
-        AddRegisteredExcludes(exclude, _resolveExclude);
-        query.Exclude = _resolveExclude;
+        var query = PrepareSphereQuery(radius, exclude);
 
         var c = new Vector3(center.x, center.y, center.z);
         for (int i = 0; i < MaxQueryIterations; i++)
@@ -50,7 +40,7 @@ public partial class WorldHook : IPhysicsContactHook
                 met = slot;
                 return true;
             }
-            _resolveExclude.Add(info[RidKey].As<Rid>());
+            _resolveExclude!.Add(info[RidKey].As<Rid>());
             query.Exclude = _resolveExclude;
         }
         return false;

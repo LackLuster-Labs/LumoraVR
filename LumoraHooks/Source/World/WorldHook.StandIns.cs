@@ -105,7 +105,7 @@ public partial class WorldHook
     {
         foreach (var component in root.Components)
         {
-            if (component is CapsuleCollider { IsDestroyed: false } capsule && capsule.Enabled && capsule.Type.Value == Lumora.Core.Physics.ColliderType.CharacterController)
+            if (component is CapsuleCollider { IsDestroyed: false } capsule && capsule.Enabled && capsule.Type.Value == Lumora.Core.Physics.ColliderType.CharacterOnly)
                 return capsule;
         }
         return null;

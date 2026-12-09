@@ -70,7 +70,7 @@ public class MeshHook : ComponentHook<ProceduralMesh>
         UISurfacePacker.Install();
         godotMesh = new ArrayMesh();
 
-        if (Owner!.PhosMesh != null && UploadMesh(Owner.PhosMesh, Owner.UploadHint))
+        if (Owner!.PhosMesh != null && UploadMesh(Owner.PhosMesh, Owner.MeshChanges))
             NotifyRenderer();
     }
 
@@ -86,7 +86,7 @@ public class MeshHook : ComponentHook<ProceduralMesh>
     {
         if (Owner.IsDirty && Owner.PhosMesh != null)
         {
-            bool uploaded = UploadMesh(Owner.PhosMesh, Owner.UploadHint);
+            bool uploaded = UploadMesh(Owner.PhosMesh, Owner.MeshChanges);
             Owner.ClearDirty();
 
             // empty -> populated is invisible to the renderers SyncRef change path
@@ -126,13 +126,12 @@ public class MeshHook : ComponentHook<ProceduralMesh>
 
     // one surface per drawing triangle submesh, submesh order, empties out, generators number materials this way
     // false when the mesh already holds this data and nothing was sent
-    private bool UploadMesh(PhosMesh phosMesh, MeshUploadHint uploadHint)
+    private bool UploadMesh(PhosMesh phosMesh, MeshChanges meshChanges)
     {
         if (godotMesh == null) return false;
 
-        // built from this very mesh on the canvas worker GPU buffers and all, only the swap is left for here
-        // never shared so it never goes in the digest table -xlinka
-        if (Owner is Helio.UI.LocalMeshSource local && local.TakeBuilt() is ArrayMesh built)
+        // android keeps the workers packed bytes till this main thread upload, desktop already has the mesh - xlinka
+        if (Owner is Helio.UI.LocalMeshSource local && UISurfacePacker.Materialize(local.TakeBuilt()) is ArrayMesh built)
         {
             bool sole = ReleaseEntry();
             ReplaceMesh(built, sole);
@@ -141,7 +140,7 @@ public class MeshHook : ComponentHook<ProceduralMesh>
         }
 
         Span<byte> digest = stackalloc byte[DigestBytes];
-        bool hashed = !uploadHint[MeshUploadHint.Flag.Deforming] && TryDigest(phosMesh, uploadHint, digest);
+        bool hashed = !meshChanges[MeshChanges.Part.Deforming] && TryDigest(phosMesh, meshChanges, digest);
         var key = hashed ? new DigestKey(digest) : default;
         if (hashed && _entry != null && _entry.Key.Equals(key))
             return false;
@@ -192,7 +191,7 @@ public class MeshHook : ComponentHook<ProceduralMesh>
             if (submesh is PhosPointSubmesh points)
                 UploadPointSubmesh(phosMesh, points);
             else
-                UploadTriangleSubmesh(phosMesh, (PhosTriangleSubmesh)submesh, uploadHint, ref converted);
+                UploadTriangleSubmesh(phosMesh, (PhosTriangleSubmesh)submesh, meshChanges, ref converted);
         }
 
         if (dropped > 0)
@@ -282,19 +281,19 @@ public class MeshHook : ComponentHook<ProceduralMesh>
 
     [ThreadStatic] private static IncrementalHash? _digest;
 
-    private static bool TryDigest(PhosMesh mesh, MeshUploadHint hint, Span<byte> digest)
+    private static bool TryDigest(PhosMesh mesh, MeshChanges hint, Span<byte> digest)
     {
         int n = mesh.VertexCount;
         if (n > DigestVertexLimit)
             return false;
 
-        bool normals = mesh.HasNormals && hint[MeshUploadHint.Flag.Normals];
-        bool tangents = mesh.HasTangents && hint[MeshUploadHint.Flag.Tangents];
-        bool colors = mesh.HasColors && hint[MeshUploadHint.Flag.Colors];
-        bool uv0 = mesh.HasUV0s && hint[MeshUploadHint.Flag.UV0];
-        bool uv1 = mesh.HasUV1s && hint[MeshUploadHint.Flag.UV1];
-        bool uv2 = mesh.RawUV2s.Length > 0 && hint[MeshUploadHint.Flag.UV2];
-        bool uv3 = mesh.RawUV3s.Length > 0 && hint[MeshUploadHint.Flag.UV3];
+        bool normals = mesh.HasNormals && hint[MeshChanges.Part.Normals];
+        bool tangents = mesh.HasTangents && hint[MeshChanges.Part.Tangents];
+        bool colors = mesh.HasColors && hint[MeshChanges.Part.Colors];
+        bool uv0 = mesh.HasUV0s && hint[MeshChanges.Part.UV0];
+        bool uv1 = mesh.HasUV1s && hint[MeshChanges.Part.UV1];
+        bool uv2 = mesh.RawUV2s.Length > 0 && hint[MeshChanges.Part.UV2];
+        bool uv3 = mesh.RawUV3s.Length > 0 && hint[MeshChanges.Part.UV3];
 
         var h = _digest ??= IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         Span<int> header = stackalloc int[3];
@@ -347,7 +346,7 @@ public class MeshHook : ComponentHook<ProceduralMesh>
     private static ReadOnlySpan<T> Prefix<T>(T[]? array, int n) where T : struct
         => array == null ? ReadOnlySpan<T>.Empty : array.AsSpan(0, System.Math.Min(n, array.Length));
 
-    private void ConvertChannels(PhosMesh phosMesh, MeshUploadHint uploadHint)
+    private void ConvertChannels(PhosMesh phosMesh, MeshChanges meshChanges)
     {
         int vertexCount = phosMesh.VertexCount;
 
@@ -372,7 +371,7 @@ public class MeshHook : ComponentHook<ProceduralMesh>
             Lumora.Core.Logging.Logger.Error($"MeshHook.UploadTriangleSubmesh: Non-finite vertex positions in mesh on slot '{Owner.Slot?.SlotName?.Value}' - zeroed before upload");
         }
 
-        _hasNormals = phosMesh.HasNormals && uploadHint[MeshUploadHint.Flag.Normals];
+        _hasNormals = phosMesh.HasNormals && meshChanges[MeshChanges.Part.Normals];
         if (_hasNormals)
         {
             var normals = SurfaceSubset.Scratch(ref _normBuf, vertexCount);
@@ -383,7 +382,7 @@ public class MeshHook : ComponentHook<ProceduralMesh>
             }
         }
 
-        _hasTangents = phosMesh.HasTangents && uploadHint[MeshUploadHint.Flag.Tangents];
+        _hasTangents = phosMesh.HasTangents && meshChanges[MeshChanges.Part.Tangents];
         if (_hasTangents)
         {
             var tangents = SurfaceSubset.Scratch(ref _tanBuf, vertexCount * 4);
@@ -397,7 +396,7 @@ public class MeshHook : ComponentHook<ProceduralMesh>
             }
         }
 
-        _hasColors = phosMesh.HasColors && uploadHint[MeshUploadHint.Flag.Colors];
+        _hasColors = phosMesh.HasColors && meshChanges[MeshChanges.Part.Colors];
         if (_hasColors)
         {
             var colors = SurfaceSubset.Scratch(ref _colBuf, vertexCount);
@@ -417,7 +416,7 @@ public class MeshHook : ComponentHook<ProceduralMesh>
             }
         }
 
-        _hasUV0 = phosMesh.HasUV0s && uploadHint[MeshUploadHint.Flag.UV0];
+        _hasUV0 = phosMesh.HasUV0s && meshChanges[MeshChanges.Part.UV0];
         if (_hasUV0)
         {
             var uvs = SurfaceSubset.Scratch(ref _uvBuf, vertexCount);
@@ -428,7 +427,7 @@ public class MeshHook : ComponentHook<ProceduralMesh>
             }
         }
 
-        _hasUV1 = phosMesh.HasUV1s && uploadHint[MeshUploadHint.Flag.UV1];
+        _hasUV1 = phosMesh.HasUV1s && meshChanges[MeshChanges.Part.UV1];
         if (_hasUV1)
         {
             var uvs = SurfaceSubset.Scratch(ref _uv1Buf, vertexCount);
@@ -469,7 +468,7 @@ public class MeshHook : ComponentHook<ProceduralMesh>
     }
 
     // only the vertices its triangles use go up, see SurfaceSubset
-    private void UploadTriangleSubmesh(PhosMesh phosMesh, PhosTriangleSubmesh submesh, MeshUploadHint uploadHint, ref bool converted)
+    private void UploadTriangleSubmesh(PhosMesh phosMesh, PhosTriangleSubmesh submesh, MeshChanges meshChanges, ref bool converted)
     {
         if (godotMesh == null) return;
         if (submesh.IndexCount <= 0) return;
@@ -528,7 +527,7 @@ public class MeshHook : ComponentHook<ProceduralMesh>
 
         if (!converted)
         {
-            ConvertChannels(phosMesh, uploadHint);
+            ConvertChannels(phosMesh, meshChanges);
             converted = true;
         }
 
@@ -599,7 +598,7 @@ public class MeshHook : ComponentHook<ProceduralMesh>
         }
 
         var uvFormat = MeshUVChannels.Set(arrays, phosMesh, ref _extraUV, part ? _subset.Vertices : default,
-            uploadHint[MeshUploadHint.Flag.UV2], uploadHint[MeshUploadHint.Flag.UV3]);
+            meshChanges[MeshChanges.Part.UV2], meshChanges[MeshChanges.Part.UV3]);
         godotMesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays, NoBlendShapes, NoLods, uvFormat);
         arrays.Clear();
     }

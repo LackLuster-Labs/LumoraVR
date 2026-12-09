@@ -6,8 +6,10 @@ using Godot;
 
 namespace Lumora.Godot.Hooks;
 
-// Interpolate moved bones from their last drawn pose over one world frame. Pushes run during the world frame; interpolation runs on main, never concurrently. - xlinka
-// Start new interpolations when the frame lands; existing glides continue until then and resting bones hold their drawn pose. Restore world poses after skinning; enable the modifier only while bones glide. - xlinka
+// moved bones interpolate from their last drawn pose over one world frame. pushes run during the world frame and
+// interpolation runs on main, never at the same time
+// new interpolations start when the frame lands, existing glides carry on till then and resting bones hold their
+// drawn pose. world poses go back after skinning and the modifier is only on while bones glide - xlinka
 public partial class SkeletonHook
 {
     private Vector3[] _viewFromPosition = System.Array.Empty<Vector3>();
@@ -202,7 +204,7 @@ public partial class SkeletonHook
                 for (int i = 0; i < count; i++)
                 {
                     if (skeleton.GetChild(i) is MeshInstance3D mesh)
-                        ViewBlend.Moved(mesh.GetInstance(), in _placedSkeleton, in to, carried);
+                        ViewBlend.Moved(mesh, in _placedSkeleton, in to, carried);
                 }
             }
             skeletons.Clear();

@@ -210,15 +210,17 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
         }, built.IsValid ? 0 : uploadBytes);
     }
 
-    // Texture creation can block on staging memory or GPU upload lanes even for small images. Serialize worker builds and swap handles on main. - xlinka
-    // Same-shape refreshes stay in place; renderers without a RenderingDevice bypass this path. - xlinka
+    // texture creation can block on staging memory or GPU upload lanes even for small images, so worker builds go
+    // one at a time and handles swap on main. same shape refreshes stay in place, Android and renderers without a
+    // RenderingDevice use the main upload queue - xlinka
     private static readonly System.Threading.SemaphoreSlim _offMainTurn = new(1, 1);
     private static int _offMain;
 
     private static void LearnOffMain()
     {
         if (System.Threading.Volatile.Read(ref _offMain) == 0)
-            System.Threading.Volatile.Write(ref _offMain, RenderingServer.GetRenderingDevice() != null ? 1 : -1);
+            System.Threading.Volatile.Write(ref _offMain,
+                OS.GetName() != "Android" && RenderingServer.GetRenderingDevice() != null ? 1 : -1);
     }
 
     // holder = a stub to hang the first picture on, so a hook with no texture yet makes none on the main thread
@@ -404,8 +406,10 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
         return image;
     }
 
-    // CPU encoders remain available in exports: BC1/BC3 or ETC2 RGB/RGBA8, selected from device support and family preference. HDR bypasses these LDR encoders. - xlinka
-    // Remember unavailable platform encoders per mode. LUMORA_TEXTURE_ENCODER=platform requests them; =cpu also skips disk cache. - xlinka
+    // CPU encoders stay available in exports, BC1/BC3 or ETC2 RGB/RGBA8 picked from device support and family
+    // preference. HDR skips these LDR encoders
+    // missing platform encoders get remembered per mode. LUMORA_TEXTURE_ENCODER=platform asks for them, =cpu also
+    // skips the disk cache - xlinka
     private static int _missingEncoders;
     private static int _cpuEncodeCount;
     private static long _cpuEncodeTicks;
@@ -510,7 +514,8 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
         }
     }
 
-    // Encode upload pixels directly to avoid two extra mip-chain copies. Match Godot's box filter; null falls back to the image path. - xlinka
+    // upload pixels go straight to the encoder to dodge two extra mip chain copies, matches the godot box filter and
+    // null falls back to the image path - xlinka
     private static Image? TryCpuEncodeLevels(TextureUploadRequest request, out byte[]? blocks)
     {
         blocks = null;
@@ -553,11 +558,12 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
             long started = System.Diagnostics.Stopwatch.GetTimestamp();
             var destination = new byte[layout[count]];
 
-            // made levels take turns in one buffer, each is read once for the next level and its blocks
+            // made levels take turns in one buffer, each is read once for the next level and its blocks. rented, a
+            // fresh one per picture was a third of its pixels again in large garbage - xlinka
             byte[]? made = null;
             int firstBytes = System.Math.Max(1, width >> 1) * System.Math.Max(1, height >> 1) * 4;
             if (mipmaps && !chain && count > 1)
-                made = GC.AllocateUninitializedArray<byte>(firstBytes + System.Math.Max(1, width >> 2) * System.Math.Max(1, height >> 2) * 4);
+                made = System.Buffers.ArrayPool<byte>.Shared.Rent(firstBytes + System.Math.Max(1, width >> 2) * System.Math.Max(1, height >> 2) * 4);
 
             byte[] source = levels[0];
             int sourceOffset = 0;
@@ -583,6 +589,8 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
                     BlockCompressor.EncodeLevel(source, sourceOffset, levelWidth, levelHeight, format,
                         perceptual: !request.IsNormalMap, destination, (int)layout[level]);
             }
+            if (made != null)
+                System.Buffers.ArrayPool<byte>.Shared.Return(made);
 
             var encoded = Image.CreateFromData(width, height, mipmaps, target, destination);
             if (encoded == null || encoded.IsEmpty() || encoded.GetFormat() != target)
@@ -697,7 +705,8 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
         return image;
     }
 
-    // Query RenderingServer.HasOsFeature once on main before uploads; OS or CPU architecture does not determine supported formats. Encoder availability is checked separately. - xlinka
+    // ask RenderingServer.HasOsFeature once on main before uploads, OS or CPU architecture says nothing about which
+    // formats work. encoder availability gets checked on its own - xlinka
     public sealed class DeviceFormats
     {
         public bool S3tc;
@@ -768,7 +777,8 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
 
     private readonly record struct CompressAttempt(Image.CompressMode Mode, Image.UsedChannels Channels);
 
-    // Normal shaders sample RGB, so RG-only compression is invalid. Skip ASTC 8x8 (2 bpp); HDR stays RGBAH when BC6H is unavailable. - xlinka
+    // normal shaders sample RGB so RG only compression is wrong for them. ASTC 8x8 at 2 bpp is skipped, HDR stays
+    // RGBAH when theres no BC6H - xlinka
     private static System.Collections.Generic.List<CompressAttempt> PlanCompression(TextureUploadRequest request, DeviceFormats device)
     {
         var plan = new System.Collections.Generic.List<CompressAttempt>(3);
@@ -822,6 +832,12 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
         }
         return plan;
     }
+
+    private static readonly TextureUploadRequest HdrFace = new() { IsHdr = true };
+
+    // a cubemap face of half floats takes the same plan as an HDR texture, BC6H where the chip samples it and this
+    // build can write it
+    internal static bool TryCompressHdr(Image image) => TryCompress(image, HdrFace);
 
     // block-compress in place. true only when the format changed, a device that cant compress keeps the uncompressed
     // image and the load still works

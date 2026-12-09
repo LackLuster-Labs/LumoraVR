@@ -35,8 +35,9 @@ public partial class WorldHook : IWorldHook, IPhysicsQueryHook, IPhysicsStepHook
     private int _bitPair = -1;
     public uint CollisionBit { get; private set; } = 1u;
 
-    // Character blocking needs a separate layer because Godot tests only the character mask against the other body's layer. - xlinka
-    // Allocate two bits per world, including background worlds. Fifteen worlds fit; further worlds share pairs in rotation. - xlinka
+    // character blocking needs its own layer since godot only tests the character mask against the other bodys
+    // layer. two bits per world, background worlds included, fifteen worlds fit and past that they share pairs in
+    // rotation - xlinka
     public uint CharacterCollisionBit { get; private set; } = 2u;
 
     public static uint GetCharacterCollisionBitFor(World? world)
@@ -547,8 +548,36 @@ public partial class WorldHook : IWorldHook, IPhysicsQueryHook, IPhysicsStepHook
     // reused across hundreds of per-particle soft-body resolves a frame, a shape + query params per particle churns
     // the GC like shit -xlinka
     private SphereShape3D? _resolveShape;
+    private float _resolveRadius = float.NaN;
     private PhysicsShapeQueryParameters3D? _resolveQuery;
     private global::Godot.Collections.Array<Rid>? _resolveExclude;
+
+    private PhysicsShapeQueryParameters3D PrepareSphereQuery(float radius, IReadOnlyList<Lumora.Core.Slot>? exclude)
+    {
+        if (_resolveShape == null)
+        {
+            _resolveShape = new SphereShape3D();
+            _resolveRadius = float.NaN;
+        }
+        // Godot emits Changed and updates physics even when this radius hasnt changed. - xlinka
+        if (_resolveRadius != radius)
+        {
+            _resolveShape.Radius = radius;
+            _resolveRadius = radius;
+        }
+        var query = _resolveQuery ??= new PhysicsShapeQueryParameters3D
+        {
+            Shape = _resolveShape,
+            CollideWithBodies = true,
+            CollideWithAreas = false,
+            CollisionMask = CollisionBit,
+        };
+        _resolveExclude ??= new global::Godot.Collections.Array<Rid>();
+        _resolveExclude.Clear();
+        AddRegisteredExcludes(exclude, _resolveExclude);
+        query.Exclude = _resolveExclude;
+        return query;
+    }
 
     public bool ResolveSphere(in float3 center, float radius, IReadOnlyList<Lumora.Core.Slot>? exclude, out float3 correctedCenter, out float3 normal)
     {
@@ -558,17 +587,7 @@ public partial class WorldHook : IWorldHook, IPhysicsQueryHook, IPhysicsStepHook
         if (space == null || radius <= 0f)
             return false;
 
-        _resolveShape ??= new SphereShape3D();
-        _resolveShape.Radius = radius;
-        _resolveExclude ??= new global::Godot.Collections.Array<Rid>();
-        _resolveExclude.Clear();
-        var query = _resolveQuery ??= new PhysicsShapeQueryParameters3D();
-        query.Shape = _resolveShape;
-        query.CollideWithBodies = true;
-        query.CollideWithAreas = false;           // solids only, never a query shape
-        query.CollisionMask = CollisionBit;
-        AddRegisteredExcludes(exclude, _resolveExclude);
-        query.Exclude = _resolveExclude;
+        var query = PrepareSphereQuery(radius, exclude);
 
         var basis = Basis.Identity;
         var c = new Vector3(center.x, center.y, center.z);
@@ -590,7 +609,7 @@ public partial class WorldHook : IWorldHook, IPhysicsQueryHook, IPhysicsStepHook
                 normal = new float3(n.X, n.Y, n.Z);
                 return true;
             }
-            _resolveExclude.Add(info[RidKey].As<Rid>());
+            _resolveExclude!.Add(info[RidKey].As<Rid>());
             query.Exclude = _resolveExclude;
         }
         return false;
@@ -719,6 +738,7 @@ public partial class WorldHook : IWorldHook, IPhysicsQueryHook, IPhysicsStepHook
         _boxShape?.Dispose(); _boxShape = null;
         _capsuleShape?.Dispose(); _capsuleShape = null;
         _resolveShape?.Dispose(); _resolveShape = null;
+        _resolveRadius = float.NaN;
         _space = null;
         _spaceFrame = ulong.MaxValue;
         if (WorldRoot != null && GodotObject.IsInstanceValid(WorldRoot))

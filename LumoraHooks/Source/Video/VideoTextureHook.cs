@@ -62,7 +62,7 @@ public sealed partial class VideoTextureHook : AssetHook, IVideoTextureAssetHook
 
     public bool IsValid => GodotTexture2D != null;
 
-    public float CurrentClockError => _backend?.CurrentClockError ?? 0f;
+    public float ClockDrift => _backend?.ClockDrift ?? 0f;
     public VideoStats Stats => _backend?.Stats ?? default;
 
     public event Action<VideoReadyInfo>? Ready;

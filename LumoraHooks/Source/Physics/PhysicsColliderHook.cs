@@ -24,8 +24,8 @@ namespace Lumora.Godot.Hooks
 
         private readonly Lumora.Godot.Helpers.ColliderShapeBake _bake = new();
 
-        // Static: stays put. Moving: kinematic, carries and wakes what rests on it and pushes what it moves into.
-        // Query: an Area3D nothing collides with, found by casts
+        // Static stays put, Moving is kinematic and carries and wakes what rests on it and pushes what it moves into
+        // Query is an Area3D nothing collides with, only casts find it
         private enum BodyKind { None, Static, Moving, Query }
 
         // last values pushed to the physics server, so a per-frame re-apply on a moving collider skips rewriting the same numbers
@@ -160,9 +160,9 @@ namespace Lumora.Godot.Hooks
             // bodys own slot checked directly, first apply can come before the body has gathered
             bool carried = Owner.Body != null
                 || (Owner.IsSolid && Owner.Slot.GetComponent<Lumora.Core.Components.RigidBody>() is { IsDestroyed: false });
-            if (Owner.Type.Value == ColliderType.CharacterController)
+            if (Owner.Type.Value == ColliderType.CharacterOnly)
                 NotifyOwnerOfShape();
-            if (Owner.Type.Value == ColliderType.CharacterController || carried)
+            if (Owner.Type.Value == ColliderType.CharacterOnly || carried)
             {
                 // a body already made means Type changed after init, destroy it
                 if (_bodyNode != null && GodotObject.IsInstanceValid(_bodyNode))
@@ -220,7 +220,8 @@ namespace Lumora.Godot.Hooks
             // capsule only checks the character bit. others stay on the general bit so lasers and physics objects
             // still hit
             // Character Collider alone decides grabbable or not, a box built to stand on gets stood on -xlinka
-            if (enabled && _kind != BodyKind.Query && (Owner?.CharacterCollider.Value ?? false))
+            // never on a tool, a held one pushed people about - xlinka
+            if (enabled && _kind != BodyKind.Query && (Owner?.StopsCharacters ?? false))
             {
                 layer |= WorldHook.GetCharacterCollisionBitFor(Owner?.World);
             }
@@ -253,11 +254,11 @@ namespace Lumora.Godot.Hooks
             _settled = _shapeBuilt;
         }
 
-        // NoCollision: met by every cast, collides with nothing. Trigger: trigger casts only. IgnoreRaycasts: none
+        // Passthrough: met by every cast, collides with nothing. Trigger: trigger casts only. SkipRaycasts: none
         private void PushQueryRules()
         {
-            bool queryArea = _kind == BodyKind.Query && Owner.Type.Value == ColliderType.NoCollision;
-            bool ignoreRays = Owner.IgnoreRaycasts.Value;
+            bool queryArea = _kind == BodyKind.Query && Owner.Type.Value == ColliderType.Passthrough;
+            bool ignoreRays = Owner.SkipRaycasts.Value;
             int rules = (queryArea ? 1 : 0) | (ignoreRays ? 2 : 0);
             if (rules == _lastQueryRules)
                 return;
@@ -268,7 +269,7 @@ namespace Lumora.Godot.Hooks
         private BodyKind DesiredKind()
         {
             var type = Owner.Type.Value;
-            if (type is ColliderType.Trigger or ColliderType.NoCollision)
+            if (type is ColliderType.Trigger or ColliderType.Passthrough)
                 return BodyKind.Query;
             if (type == ColliderType.Active && Owner.Mass.Value > 0.0001f)
                 return BodyKind.Moving;

@@ -10,8 +10,9 @@ using LumoraMeshes = Lumora.Core.Components.Meshes;
 
 namespace Lumora.Godot.Hooks;
 
-// Send materials, renderer position and per-submesh UV density to the streaming sweep after material changes. - xlinka
-// Measure loaded meshes once on a worker; measure settled generated meshes here only when they have streamable textures. - xlinka
+// materials, renderer position and per submesh UV density go to texture streaming after a material change
+// loaded meshes get measured once on a worker, settled generated ones only get measured here if they have
+// streamable textures - xlinka
 public abstract partial class MeshRendererHookBase<T, U> : ITextureStreamShape
 {
     private const int GeneratedTriangleLimit = 4096;
@@ -42,6 +43,15 @@ public abstract partial class MeshRendererHookBase<T, U> : ITextureStreamShape
             int index = _surfaceSource?.SubmeshForSurface(i) ?? i;
             if (GetMaterialAsset(index)?.Hook is MaterialAssetHook material)
                 _streamSurfaces.Add((material, index));
+        }
+        // the extra passes over the last surface sample pictures on that surface too
+        if (_passChain != null && _passFirst >= 0 && _passSubmesh >= 0)
+        {
+            for (int index = _passFirst; index < Owner.Materials.Count; index++)
+            {
+                if (GetMaterialAsset(index)?.Hook is MaterialAssetHook pass)
+                    _streamSurfaces.Add((pass, _passSubmesh));
+            }
         }
         if (meshInstance.Mesh is { } mesh)
         {

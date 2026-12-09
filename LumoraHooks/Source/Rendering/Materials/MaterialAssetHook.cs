@@ -28,7 +28,7 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
     // keeps the firsts choice or it swaps back to the default -xlinka
     private Culling _culling = Culling.Back;
     private BlendMode _blendMode = BlendMode.Opaque;
-    // Projection360's depth write, the second axis of its variants. arrives through SetBool
+    // the panorama's depth write, the second axis of its variants. arrives through SetBool
     private bool _depthWrite = true;
     private string _customShaderPath = null!;
     private string? _customSource;
@@ -39,7 +39,8 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
 
     private readonly Dictionary<string, object> _pendingProperties = new();
 
-    // Reuse the applied box for unchanged values to avoid boxing every material property each frame; ApplyChanges skips identical boxes. - xlinka
+    // an unchanged value reuses the applied box so every material property isnt boxed every frame, ApplyChanges
+    // skips identical boxes - xlinka
     private void Stage<T>(string property, T value) where T : struct, IEquatable<T>
     {
         if (_applied.TryGetValue(property, out var was) && was is T old && old.Equals(value))
@@ -131,14 +132,14 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
                 _shaderMaterial = CreateShaderMaterial(FresnelShaderPath(_culling, _blendMode), MaterialType.Fresnel);
                 break;
 
-            case MaterialType.Reflection:
+            case MaterialType.Mirror:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial(ReflectionShaderPath(_culling, _blendMode), MaterialType.Reflection);
+                _shaderMaterial = CreateShaderMaterial(ReflectionShaderPath(_culling, _blendMode), MaterialType.Mirror);
                 break;
 
-            case MaterialType.PBS_Metallic:
+            case MaterialType.Lit:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial(MetallicShaderPath(_culling, _blendMode), MaterialType.PBS_Metallic);
+                _shaderMaterial = CreateShaderMaterial(MetallicShaderPath(_culling, _blendMode), MaterialType.Lit);
                 break;
 
             case MaterialType.Unlit:
@@ -146,39 +147,39 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
                 _shaderMaterial = CreateShaderMaterial(UnlitShaderPath(_culling, _blendMode), MaterialType.Unlit);
                 break;
 
-            case MaterialType.OverlayUnlit:
+            case MaterialType.UnlitOverlay:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial(OverlayUnlitShaderPath(_culling, _blendMode), MaterialType.OverlayUnlit);
+                _shaderMaterial = CreateShaderMaterial(OverlayUnlitShaderPath(_culling, _blendMode), MaterialType.UnlitOverlay);
                 break;
 
-            case MaterialType.UI_Unlit:
+            case MaterialType.UIUnlit:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial("res://Shaders/UI_Unlit.gdshader", MaterialType.UI_Unlit);
+                _shaderMaterial = CreateShaderMaterial("res://Shaders/UI_Unlit.gdshader", MaterialType.UIUnlit);
                 break;
 
-            case MaterialType.UI_DualColor:
+            case MaterialType.UIDualColor:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial("res://Shaders/UI_DualColor.gdshader", MaterialType.UI_DualColor);
+                _shaderMaterial = CreateShaderMaterial("res://Shaders/UI_DualColor.gdshader", MaterialType.UIDualColor);
                 break;
 
-            case MaterialType.UI_StencilWrite:
+            case MaterialType.UIStencilWrite:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial("res://Shaders/UI_StencilWrite.gdshader", MaterialType.UI_StencilWrite);
+                _shaderMaterial = CreateShaderMaterial("res://Shaders/UI_StencilWrite.gdshader", MaterialType.UIStencilWrite);
                 break;
 
-            case MaterialType.UI_StencilTest:
+            case MaterialType.UIStencilTest:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial("res://Shaders/UI_UnlitStencil.gdshader", MaterialType.UI_StencilTest);
+                _shaderMaterial = CreateShaderMaterial("res://Shaders/UI_UnlitStencil.gdshader", MaterialType.UIStencilTest);
                 break;
 
-            case MaterialType.UI_Text:
+            case MaterialType.UIText:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial("res://Shaders/UI_Text.gdshader", MaterialType.UI_Text);
+                _shaderMaterial = CreateShaderMaterial("res://Shaders/UI_Text.gdshader", MaterialType.UIText);
                 break;
 
-            case MaterialType.UI_TextStencil:
+            case MaterialType.UITextStencil:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial("res://Shaders/UI_TextStencil.gdshader", MaterialType.UI_TextStencil);
+                _shaderMaterial = CreateShaderMaterial("res://Shaders/UI_TextStencil.gdshader", MaterialType.UITextStencil);
                 break;
 
             case MaterialType.Text:
@@ -222,14 +223,14 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
                     LumoraLogger.Warn($"MaterialAssetHook: LocalHomeRising shader not found at {localHomeRisingShaderPath}");
                 break;
 
-            case MaterialType.Blur:
+            case MaterialType.ScreenBlur:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial("res://Shaders/Blur.gdshader", MaterialType.Blur);
+                _shaderMaterial = CreateShaderMaterial("res://Shaders/Blur.gdshader", MaterialType.ScreenBlur);
                 break;
 
-            case MaterialType.UI_ColorGradient:
+            case MaterialType.UIColorGradient:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial("res://Shaders/UI_ColorGradient.gdshader", MaterialType.UI_ColorGradient);
+                _shaderMaterial = CreateShaderMaterial("res://Shaders/UI_ColorGradient.gdshader", MaterialType.UIColorGradient);
                 break;
 
             case MaterialType.Wireframe:
@@ -251,34 +252,34 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
                 _shaderMaterial.NextPass = _nextPassMaterial;
                 break;
 
-            case MaterialType.PBS_Triplanar:
+            case MaterialType.LitTriplanar:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial("res://Shaders/Mat_PBS_Triplanar.gdshader", MaterialType.PBS_Triplanar);
+                _shaderMaterial = CreateShaderMaterial("res://Shaders/Mat_PBS_Triplanar.gdshader", MaterialType.LitTriplanar);
                 break;
 
-            case MaterialType.PBS_DualSided:
+            case MaterialType.LitFrontBack:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial("res://Shaders/Mat_PBS_DualSided.gdshader", MaterialType.PBS_DualSided);
+                _shaderMaterial = CreateShaderMaterial("res://Shaders/Mat_PBS_DualSided.gdshader", MaterialType.LitFrontBack);
                 break;
 
-            case MaterialType.PBS_DualSidedSpecular:
+            case MaterialType.LitFrontBackSpecular:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial("res://Shaders/Mat_PBS_DualSidedSpecular.gdshader", MaterialType.PBS_DualSidedSpecular);
+                _shaderMaterial = CreateShaderMaterial("res://Shaders/Mat_PBS_DualSidedSpecular.gdshader", MaterialType.LitFrontBackSpecular);
                 break;
 
-            case MaterialType.PBS_VertexColor:
+            case MaterialType.LitVertexColor:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial("res://Shaders/Mat_PBS_VertexColor.gdshader", MaterialType.PBS_VertexColor);
+                _shaderMaterial = CreateShaderMaterial("res://Shaders/Mat_PBS_VertexColor.gdshader", MaterialType.LitVertexColor);
                 break;
 
-            case MaterialType.PBS_ColorMask:
+            case MaterialType.LitTintMask:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial(ColorMaskShaderPath(_blendMode), MaterialType.PBS_ColorMask);
+                _shaderMaterial = CreateShaderMaterial(ColorMaskShaderPath(_blendMode), MaterialType.LitTintMask);
                 break;
 
-            case MaterialType.ChannelMatrix:
+            case MaterialType.ColorMatrix:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial("res://Shaders/Mat_ChannelMatrix.gdshader", MaterialType.ChannelMatrix);
+                _shaderMaterial = CreateShaderMaterial("res://Shaders/Mat_ChannelMatrix.gdshader", MaterialType.ColorMatrix);
                 break;
 
             // screen filters are one file each, blend and culling reach them as the blend_mode and cull_mode uniforms
@@ -303,24 +304,24 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
                 _shaderMaterial = CreateShaderMaterial("res://Shaders/Mat_Threshold.gdshader", MaterialType.Threshold);
                 break;
 
-            case MaterialType.Projection360:
+            case MaterialType.Panorama:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial(Projection360ShaderPath(_blendMode, _depthWrite), MaterialType.Projection360);
+                _shaderMaterial = CreateShaderMaterial(PanoramaShaderPath(_blendMode, _depthWrite), MaterialType.Panorama);
                 break;
 
-            case MaterialType.FogBoxVolume:
+            case MaterialType.BoxFog:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial(FogBoxShaderPath(_blendMode), MaterialType.FogBoxVolume);
+                _shaderMaterial = CreateShaderMaterial(FogBoxShaderPath(_blendMode), MaterialType.BoxFog);
                 break;
 
-            case MaterialType.FresnelLerp:
+            case MaterialType.FresnelBlend:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial("res://Shaders/Mat_FresnelLerp.gdshader", MaterialType.FresnelLerp);
+                _shaderMaterial = CreateShaderMaterial("res://Shaders/Mat_FresnelLerp.gdshader", MaterialType.FresnelBlend);
                 break;
 
-            case MaterialType.OverlayFresnel:
+            case MaterialType.FresnelOverlay:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial("res://Shaders/Mat_OverlayFresnel.gdshader", MaterialType.OverlayFresnel);
+                _shaderMaterial = CreateShaderMaterial("res://Shaders/Mat_OverlayFresnel.gdshader", MaterialType.FresnelOverlay);
                 break;
 
             case MaterialType.Portal:
@@ -335,9 +336,9 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
                 _shaderMaterial.NextPass = _nextPassMaterial;
                 break;
 
-            case MaterialType.PBS_Specular:
+            case MaterialType.LitSpecular:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial(SpecularShaderPath(Culling.Back, BlendMode.Opaque), MaterialType.PBS_Specular);
+                _shaderMaterial = CreateShaderMaterial(SpecularShaderPath(Culling.Back, BlendMode.Opaque), MaterialType.LitSpecular);
                 break;
 
             case MaterialType.Poiyomi:
@@ -350,32 +351,32 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
             // the material names its shader. slice, displace and distance lerp pick a variant file by workflow, blend
             // and culling via SetCustomShader
             // stencil generates its source per stencil state via SetCustomShaderSource -xlinka
-            case MaterialType.PBS_Slice:
-            case MaterialType.PBS_Displace:
-            case MaterialType.PBS_DistanceLerp:
-            case MaterialType.PBS_Stencil:
+            case MaterialType.LitSlice:
+            case MaterialType.LitDisplace:
+            case MaterialType.LitProximity:
+            case MaterialType.LitStencil:
             case MaterialType.NamedShader:
                 _usesShaderMaterial = true;
                 _shaderMaterial = new ShaderMaterial();
                 break;
 
             // the skin then the twenty shells chained behind it, see FurShells
-            case MaterialType.Fur:
+            case MaterialType.ShellFur:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial("res://Shaders/Mat_Fur.gdshader", MaterialType.Fur);
+                _shaderMaterial = CreateShaderMaterial("res://Shaders/Mat_Fur.gdshader", MaterialType.ShellFur);
                 _nextPassMaterial = FurShells.Chain(_shaderMaterial);
                 break;
 
-            case MaterialType.XiexeToon:
+            case MaterialType.ToonExtended:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial(XiexeShaderPath(Culling.Back), MaterialType.XiexeToon);
-                _nextPassMaterial = CreateShaderMaterial("res://Shaders/Mat_XiexeOutline.gdshader", MaterialType.XiexeToon, nextPass: true);
+                _shaderMaterial = CreateShaderMaterial(XiexeShaderPath(Culling.Back), MaterialType.ToonExtended);
+                _nextPassMaterial = CreateShaderMaterial("res://Shaders/Mat_XiexeOutline.gdshader", MaterialType.ToonExtended, nextPass: true);
                 _shaderMaterial.NextPass = _nextPassMaterial;
                 break;
 
-            case MaterialType.GradientSky:
+            case MaterialType.SkyGradient:
                 _usesShaderMaterial = true;
-                _shaderMaterial = CreateShaderMaterial("res://Shaders/Mat_GradientSky.gdshader", MaterialType.GradientSky);
+                _shaderMaterial = CreateShaderMaterial("res://Shaders/Mat_GradientSky.gdshader", MaterialType.SkyGradient);
                 break;
 
             case MaterialType.AvatarArrival:
@@ -401,12 +402,12 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
     }
 
     // Eligible surface materials with UseLoadingPlaceholder enabled keep a loading skin while worker draws warm their pipelines. UI, sky, filters and text take the shader immediately. - xlinka
-    private bool HoldsForWarm(MaterialType type) => type is MaterialType.PBS_Metallic or MaterialType.PBS_Specular
-            or MaterialType.PBS_DualSided or MaterialType.PBS_DualSidedSpecular or MaterialType.PBS_Triplanar
-            or MaterialType.PBS_VertexColor or MaterialType.PBS_ColorMask or MaterialType.Unlit or MaterialType.Fresnel
-            or MaterialType.FresnelLerp or MaterialType.Reflection or MaterialType.Matcap or MaterialType.Wireframe
-            or MaterialType.Toon or MaterialType.XiexeToon or MaterialType.FlatToon or MaterialType.OverlayUnlit
-            or MaterialType.OverlayFresnel
+    private bool HoldsForWarm(MaterialType type) => type is MaterialType.Lit or MaterialType.LitSpecular
+            or MaterialType.LitFrontBack or MaterialType.LitFrontBackSpecular or MaterialType.LitTriplanar
+            or MaterialType.LitVertexColor or MaterialType.LitTintMask or MaterialType.Unlit or MaterialType.Fresnel
+            or MaterialType.FresnelBlend or MaterialType.Mirror or MaterialType.Matcap or MaterialType.Wireframe
+            or MaterialType.Toon or MaterialType.ToonExtended or MaterialType.FlatToon or MaterialType.UnlitOverlay
+            or MaterialType.FresnelOverlay
         && asset is Lumora.Core.Assets.Asset { Owner: MaterialProvider { UseLoadingPlaceholder: true } };
 
     // false when there is no such file
@@ -637,14 +638,14 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
             {
                 SwapShader(UnlitShaderPath(_culling, mode));
             }
-            if (_materialType == MaterialType.PBS_Metallic)
+            if (_materialType == MaterialType.Lit)
             {
                 SwapShader(MetallicShaderPath(_culling, mode));
             }
 
             // opaque and cutout are files, blended modes come as generated source from the material, which a file
             // swap here would only overwrite
-            if (_materialType == MaterialType.PBS_Specular && _customSource == null)
+            if (_materialType == MaterialType.LitSpecular && _customSource == null)
             {
                 SwapShader(SpecularShaderPath(_culling, mode));
             }
@@ -654,28 +655,28 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
                 SwapShader(FresnelShaderPath(_culling, mode));
             }
 
-            if (_materialType == MaterialType.Reflection)
+            if (_materialType == MaterialType.Mirror)
             {
                 SwapShader(ReflectionShaderPath(_culling, mode));
             }
 
             // the colour-mask material has no Culling member, its only axis is the pass split
-            if (_materialType == MaterialType.PBS_ColorMask)
+            if (_materialType == MaterialType.LitTintMask)
             {
                 SwapShader(ColorMaskShaderPath(mode));
             }
 
-            if (_materialType == MaterialType.Projection360)
+            if (_materialType == MaterialType.Panorama)
             {
-                SwapShader(Projection360ShaderPath(mode, _depthWrite));
+                SwapShader(PanoramaShaderPath(mode, _depthWrite));
             }
 
-            if (_materialType == MaterialType.FogBoxVolume)
+            if (_materialType == MaterialType.BoxFog)
             {
                 SwapShader(FogBoxShaderPath(mode));
             }
 
-            if (_materialType == MaterialType.OverlayUnlit)
+            if (_materialType == MaterialType.UnlitOverlay)
             {
                 SwapShader(OverlayUnlitShaderPath(_culling, mode));
             }
@@ -706,8 +707,8 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
         }
         else if (_shaderMaterial != null)
         {
-            // Culling normally changes a compile-time render_mode, so the supported material families below swap shader variants. Projection360 and Refract instead discard by uniform. - xlinka
-            if (_materialType == MaterialType.OverlayUnlit)
+            // Culling normally changes a compile-time render_mode, so the supported material families below swap shader variants. Panorama and ScreenRefract instead discard by uniform. - xlinka
+            if (_materialType == MaterialType.UnlitOverlay)
             {
                 SwapShader(OverlayUnlitShaderPath(culling, _blendMode));
                 return;
@@ -726,20 +727,20 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
                 return;
             }
 
-            if (_materialType == MaterialType.XiexeToon)
+            if (_materialType == MaterialType.ToonExtended)
             {
                 SwapShader(XiexeShaderPath(culling));
                 return;
             }
 
-            if (_materialType == MaterialType.PBS_Specular)
+            if (_materialType == MaterialType.LitSpecular)
             {
                 if (_customSource == null)
                     SwapShader(SpecularShaderPath(culling, _blendMode));
                 return;
             }
 
-            if (_materialType == MaterialType.PBS_Metallic)
+            if (_materialType == MaterialType.Lit)
             {
                 SwapShader(MetallicShaderPath(culling, _blendMode));
                 return;
@@ -751,7 +752,7 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
                 return;
             }
 
-            if (_materialType == MaterialType.Reflection)
+            if (_materialType == MaterialType.Mirror)
             {
                 SwapShader(ReflectionShaderPath(culling, _blendMode));
                 return;
@@ -759,7 +760,7 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
 
             // these two discard the culled side by the cull_mode uniform in ScreenFilter_Core and Projection360_Core,
             // every other type bakes its culling into its shader or source or has none
-            if (_materialType is MaterialType.Projection360 or MaterialType.Refract)
+            if (_materialType is MaterialType.Panorama or MaterialType.Refract)
                 _shaderMaterial.SetShaderParameter("cull_mode", (int)culling);
         }
     }
@@ -769,7 +770,7 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
             ? "res://Shaders/Mat_PBS_ColorMaskAlpha.gdshader"
             : "res://Shaders/Mat_PBS_ColorMask.gdshader";
 
-    private static string Projection360ShaderPath(BlendMode blend, bool depthWrite)
+    private static string PanoramaShaderPath(BlendMode blend, bool depthWrite)
         => $"res://Shaders/Mat_Projection360{BlendFamily(blend)}{(depthWrite ? string.Empty : "NoZWrite")}.gdshader";
 
     // opaque, cutout and alpha share the mixed file, which holds alpha at one for the first two
@@ -840,6 +841,18 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
         _ => "res://Shaders/Mat_Toon.gdshader"
     };
 
+    // the mobile renderer gets the opaque file for a solid albedo. the desktop renderer keeps the blended one, its
+    // occlusion and indirect light only reach opaque surfaces and would change how a solid one looks - xlinka
+    private static bool? _mobileRenderer;
+
+    private static string FlatToonShaderPath(bool blended)
+    {
+        _mobileRenderer ??= RenderingServer.GetCurrentRenderingMethod() == "mobile";
+        return blended || _mobileRenderer != true
+            ? "res://Shaders/Mat_FlatToon.gdshader"
+            : "res://Shaders/Mat_FlatToonOpaque.gdshader";
+    }
+
     public void SetFloat(string property, float value)
     {
         if (property == "RenderQueue")
@@ -860,7 +873,7 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
         // depth write/test are compile-time render_modes ffs so ZWrite.On or ZTest Always/Disabled swap UI_Unlit
         // variants
         // uniform values persist
-        if (_materialType == MaterialType.UI_Unlit && _shaderMaterial != null)
+        if (_materialType == MaterialType.UIUnlit && _shaderMaterial != null)
         {
             if (property == "ZWrite")
                 _uiZWriteOn = value == 2; // ZWrite.On
@@ -883,7 +896,7 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
 
         // same swap for UI text, overlay glyphs must skip the depth test too or world geometry cuts the labels
         // -xlinka
-        if (_materialType == MaterialType.UI_Text && _shaderMaterial != null && property == "ZTest")
+        if (_materialType == MaterialType.UIText && _shaderMaterial != null && property == "ZTest")
         {
             _uiZTestOff = value == 0 || value == 8; // Disabled / Always
             string shaderPath = _uiZTestOff
@@ -909,18 +922,24 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
                 return;
             }
 
-            if (_materialType == MaterialType.Projection360 && property == "DepthWrite")
+            if (_materialType == MaterialType.Panorama && property == "DepthWrite")
             {
                 _depthWrite = value;
-                SwapShader(Projection360ShaderPath(_blendMode, value));
+                SwapShader(PanoramaShaderPath(_blendMode, value));
                 return;
             }
 
-            if (_materialType == MaterialType.PBS_VertexColor && property == "UseVertexAlpha")
+            if (_materialType == MaterialType.LitVertexColor && property == "UseVertexAlpha")
             {
                 SwapShader(value
                     ? "res://Shaders/Mat_PBS_VertexColorTransparent.gdshader"
                     : "res://Shaders/Mat_PBS_VertexColor.gdshader");
+                return;
+            }
+
+            if (_materialType == MaterialType.FlatToon && property == "Blended")
+            {
+                SwapShader(FlatToonShaderPath(value));
                 return;
             }
         }
@@ -1046,13 +1065,65 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
 
         // a canvas material bound to a frame sheet plays it, the stencil-tested one under a round mask too. bound to
         // anything else it shows a still
-        if ((_materialType is MaterialType.UI_Unlit or MaterialType.UI_StencilTest) && property == "Texture")
+        if ((_materialType is MaterialType.UIUnlit or MaterialType.UIStencilTest) && property == "Texture")
         {
             int frames = texture != null && texture.AnimationFrames > 1 ? texture.AnimationFrames : 1;
             Stage("FrameCount", frames);
             Stage("FrameColumns", frames > 1 ? texture!.AnimationColumns : 1);
             Stage("FrameRate", texture != null && frames > 1 && texture.AnimationFps > 0f ? texture.AnimationFps : 10f);
         }
+    }
+
+    // uniforms only a custom shader has, turned into the renderers own types when applied, see
+    // MaterialPropertyApplicator.ToVariant. a run of pictures is bound here since only this side knows them - xlinka
+    public void SetUniform(string property, object value)
+    {
+        if (value is not TextureAsset[] textures)
+        {
+            _pendingProperties[property] = value;
+            return;
+        }
+        var bound = new Texture2D?[textures.Length];
+        bool waiting = false;
+        for (int i = 0; i < textures.Length; i++)
+        {
+            bound[i] = textures[i]?.Hook switch
+            {
+                TextureAssetHook { IsValid: true } own => own.BoundTexture,
+                IGodotTexture { IsValid: true } other => other.GodotTexture2D,
+                _ => null,
+            };
+            waiting |= textures[i] != null && bound[i] == null;
+        }
+        if (waiting)
+            _texturesNotReady.Add(property);
+        else
+            _texturesNotReady.Remove(property);
+        // the same pictures hand back the same array, the apply step skips it then
+        if (_pictureRuns.TryGetValue(property, out var was) && SamePictures(was.Pictures, bound))
+        {
+            _pendingProperties[property] = was.Bound;
+            return;
+        }
+        var run = new global::Godot.Collections.Array();
+        foreach (var picture in bound)
+            run.Add(picture == null ? default : Variant.From(picture));
+        _pictureRuns[property] = (bound, run);
+        _pendingProperties[property] = run;
+    }
+
+    private readonly Dictionary<string, (Texture2D?[] Pictures, global::Godot.Collections.Array Bound)> _pictureRuns = new(StringComparer.Ordinal);
+
+    private static bool SamePictures(Texture2D?[] a, Texture2D?[] b)
+    {
+        if (a.Length != b.Length)
+            return false;
+        for (int i = 0; i < a.Length; i++)
+        {
+            if (!ReferenceEquals(a[i], b[i]))
+                return false;
+        }
+        return true;
     }
 
     // every material sets its RenderQueue on every update so priority comes through the property path
@@ -1103,7 +1174,7 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
 
     private void WearSamplerVariants()
     {
-        if (!_usesShaderMaterial || _materialType == MaterialType.Fur)
+        if (!_usesShaderMaterial || _materialType == MaterialType.ShellFur)
             return;
         bool lift = Lifted;
         if (_samplerAsks.Count == 0 && _mainSampler.Key == null && _nextSampler.Key == null && !lift && !CustomPassSamplersWorn())
@@ -1222,10 +1293,10 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
     internal bool DepthTested => _usesShaderMaterial && _customSource == null && SharesSurfaces(_materialType);
 
     // surface materials only, nothing outside an update writes to them and none chains a second pass
-    private static bool SharesSurfaces(MaterialType type) => type is MaterialType.PBS_Metallic
-        or MaterialType.PBS_Specular or MaterialType.PBS_DualSided or MaterialType.PBS_DualSidedSpecular or MaterialType.PBS_Triplanar
-        or MaterialType.PBS_VertexColor or MaterialType.PBS_ColorMask or MaterialType.Unlit
-        or MaterialType.Fresnel or MaterialType.FresnelLerp or MaterialType.Reflection
+    private static bool SharesSurfaces(MaterialType type) => type is MaterialType.Lit
+        or MaterialType.LitSpecular or MaterialType.LitFrontBack or MaterialType.LitFrontBackSpecular or MaterialType.LitTriplanar
+        or MaterialType.LitVertexColor or MaterialType.LitTintMask or MaterialType.Unlit
+        or MaterialType.Fresnel or MaterialType.FresnelBlend or MaterialType.Mirror
         or MaterialType.Matcap or MaterialType.Wireframe;
 
     private void Reshare()
@@ -1411,7 +1482,7 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
         }
 
         // every fur shell reads every property the skin does
-        if (_materialType == MaterialType.Fur)
+        if (_materialType == MaterialType.ShellFur)
         {
             for (var pass = _shaderMaterial as Material; pass != null; pass = pass.NextPass)
                 MaterialPropertyApplicator.Apply(pass, _materialType, property, value);
@@ -1585,7 +1656,7 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
 
         // UI/text shaders share Unlits albedo_* uniforms but keep alpha_cutoff, Unlit has alpha_scissor_threshold ffs
         bool isUnlit = _materialType == MaterialType.Unlit;
-        bool isAlbedoShader = isUnlit || _materialType is MaterialType.UI_Unlit or MaterialType.UI_DualColor or MaterialType.UI_Text or MaterialType.Text;
+        bool isAlbedoShader = isUnlit || _materialType is MaterialType.UIUnlit or MaterialType.UIDualColor or MaterialType.UIText or MaterialType.Text;
         bool isMetaball = _materialType == MaterialType.Metaball;
         string mappedParam = property switch
         {
@@ -1627,7 +1698,8 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
             return;
         }
 
-        // Shader maps use use_<name> flags. Detect textures by value because ColorMask also names a channel-write enum; only null falls back to the name. - xlinka
+        // shader maps take use_<name> flags. textures are spotted by value since ColorMask is also a channel write enum,
+        // only null falls back to the name - xlinka
         if (value is Texture2D)
             _shaderMaterial.SetShaderParameter("use_" + mappedParam, true);
 

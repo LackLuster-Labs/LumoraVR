@@ -69,11 +69,11 @@ public sealed class SkyboxHook : ComponentHook<Skybox>
         // a 360 material with no texture yet or anything that isnt a sky material leaves the cubemap showing
         var showing = Owner.SkyMaterial switch
         {
-            GradientSkyMaterial gradient => ApplyGradient(gradient),
-            AtmosphereSkyMaterial atmosphere => ApplyAtmosphere(atmosphere),
-            Projection360Material picture when picture.Cubemap.Target != null
+            SkyGradientMaterial gradient => ApplyGradient(gradient),
+            SkyAtmosphereMaterial atmosphere => ApplyAtmosphere(atmosphere),
+            PanoramaMaterial picture when picture.Cubemap.Target != null
                 => ApplyCubemap(picture.Cubemap.Asset, picture.Exposure.Value, picture.Tint.Value),
-            Projection360Material picture when picture.Texture.Target != null => ApplyPanorama(picture),
+            PanoramaMaterial picture when picture.BaseTexture.Target != null => ApplyPanorama(picture),
             _ => ApplyCubemap(Owner.Cubemap.Asset, 1f, colorHDR.White),
         };
         Show(showing);
@@ -140,23 +140,23 @@ public sealed class SkyboxHook : ComponentHook<Skybox>
     }
 
     // colours go over raw, this shader and the materials surface shader both take sRGB and linearise
-    private ShaderMaterial ApplyAtmosphere(AtmosphereSkyMaterial sky)
+    private ShaderMaterial ApplyAtmosphere(SkyAtmosphereMaterial sky)
     {
         var material = _atmosphereMaterial ??= CreateSkyMaterial(AtmosphereShaderPath);
         sky.ResolveSun(out var towardSun, out var sunColor, out var intensity);
-        material.SetShaderParameter("atmosphere_thickness", sky.AtmosphereThickness.Value);
-        SetColor(material, "sky_tint", sky.SkyTint.Value);
+        material.SetShaderParameter("atmosphere_thickness", sky.AirThickness.Value);
+        SetColor(material, "sky_tint", sky.SkyColor.Value);
         SetColor(material, "ground_color", sky.GroundColor.Value);
         material.SetShaderParameter("exposure", sky.Exposure.Value);
         material.SetShaderParameter("sun_direction", new Vector3(towardSun.x, towardSun.y, towardSun.z));
         SetColor(material, "sun_color", sunColor);
         material.SetShaderParameter("sun_intensity", intensity);
         material.SetShaderParameter("sun_size", sky.SunSize.Value);
-        material.SetShaderParameter("sun_disc", (int)sky.SunQuality.Value);
+        material.SetShaderParameter("sun_disc", (int)sky.SunDisc.Value);
         return material;
     }
 
-    private ShaderMaterial ApplyGradient(GradientSkyMaterial gradient)
+    private ShaderMaterial ApplyGradient(SkyGradientMaterial gradient)
     {
         var material = _gradientMaterial ??= CreateSkyMaterial(GradientShaderPath);
         SetColor(material, "top_color", gradient.TopColor.Value);
@@ -173,14 +173,14 @@ public sealed class SkyboxHook : ComponentHook<Skybox>
         return material;
     }
 
-    // placed the way Projection360 places it on a sphere around the viewer. a texture not on the GPU yet draws black,
+    // placed the way the panorama material places it on a sphere around the viewer. a texture not on the GPU yet draws black,
     // the material keeps updating till it is and each update re-runs this
-    private ShaderMaterial ApplyPanorama(Projection360Material picture)
+    private ShaderMaterial ApplyPanorama(PanoramaMaterial picture)
     {
         const float radians = System.MathF.PI / 180f;
         var material = _panoramaMaterial ??= CreateSkyMaterial(PanoramaShaderPath);
 
-        var texture = picture.Texture.Asset?.Hook is IGodotTexture { IsValid: true } hook ? hook.GodotTexture2D : null;
+        var texture = picture.BaseTexture.Asset?.Hook is IGodotTexture { IsValid: true } hook ? hook.GodotTexture2D : null;
         material.SetShaderParameter("sky_panorama", texture!);
         material.SetShaderParameter("sky_rotation", RotationRadians);
         material.SetShaderParameter("sky_exposure", Owner.Exposure.Value);
@@ -188,12 +188,12 @@ public sealed class SkyboxHook : ComponentHook<Skybox>
         SetColor(material, "picture_tint", picture.Tint.Value);
 
         var fov = picture.FieldOfView.Value;
-        var angle = picture.AngleOffset.Value;
+        var angle = picture.LookOffset.Value;
         material.SetShaderParameter("field_of_view", new Vector4(fov.x, fov.y, angle.x, angle.y) * radians);
-        var scale = picture.TextureScale.Value;
-        var offset = picture.TextureOffset.Value;
+        var scale = picture.Tiling.Value;
+        var offset = picture.TilingOffset.Value;
         material.SetShaderParameter("texture_transform", new Vector4(scale.x, scale.y, offset.x, offset.y));
-        material.SetShaderParameter("outside_mode", (int)picture.OutsideMode.Value);
+        material.SetShaderParameter("outside_mode", (int)picture.OutsideFill.Value);
         SetColor(material, "outside_color", picture.OutsideColor.Value);
         return material;
     }

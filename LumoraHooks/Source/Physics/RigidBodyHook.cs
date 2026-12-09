@@ -179,7 +179,7 @@ public partial class RigidBodyHook : ComponentHook<LumoraRigidBody>, IRigidBodyH
             var collider = colliders[i];
             if (collider.IsDestroyed || collider.Body != Owner)
                 continue;
-            character |= collider.CharacterCollider.Value && collider.Enabled && collider.Slot.IsActive;
+            character |= collider.StopsCharacters && collider.Enabled && collider.Slot.IsActive;
             bool created = !_parts.TryGetValue(collider, out var part);
             if (created)
             {
@@ -1574,6 +1574,8 @@ public partial class RigidBodyHook : ComponentHook<LumoraRigidBody>, IRigidBodyH
         if (_body.IsValid)
         {
             (Owner?.World?.Hook as WorldHook)?.UnregisterBody(Owner?.Slot, _body);
+            // joints holding it let go first, the engine would keep pointing at the freed body
+            JointLinks.BodyGoing(_body);
             // nothing in the tree owns the body, free it here whether or not the world goes too
             PhysicsServer3D.FreeRid(_body);
             _body = default;

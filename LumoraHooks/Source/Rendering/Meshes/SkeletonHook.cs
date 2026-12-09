@@ -118,7 +118,10 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
     private int[] _builtIndex = System.Array.Empty<int>();
     private Lumora.Core.Slot?[] _parentSlots = System.Array.Empty<Lumora.Core.Slot?>();
 
-    private void IndexBuiltBones()
+    // each builder bone poses the skeleton bone made for it. a slot listed twice makes two and the lookup by slot
+    // only reaches the last, so the first sat on godot's identity pose at the skeleton origin and dragged its verts
+    // there - xlinka
+    private void IndexBuiltBones(int[] made)
     {
         int count = System.Math.Min(Owner.BoneCount, Owner.BoneSlots.Count);
         _builtSlots = new Lumora.Core.Slot?[count];
@@ -127,7 +130,10 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
         {
             var slot = Owner.BoneSlots[i];
             _builtSlots[i] = slot;
-            _builtIndex[i] = slot != null && _boneSlotToIndex.TryGetValue(slot, out int index) ? index : -1;
+            if (i < made.Length && made[i] >= 0)
+                _builtIndex[i] = made[i];
+            else
+                _builtIndex[i] = slot != null && _boneSlotToIndex.TryGetValue(slot, out int index) ? index : -1;
         }
         _parentSlots = new Lumora.Core.Slot?[_builtBones];
         foreach (var (bone, parent) in _boneParentSlot)
@@ -226,6 +232,8 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
         }
         int renamed = 0;
         string firstRenamed = string.Empty;
+        var made = new int[Owner.BoneCount];
+        System.Array.Fill(made, -1);
         foreach (int i in addOrder)
         {
             string boneName = Owner.BoneNames[i];
@@ -260,6 +268,7 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
                 continue;
             }
             _boneNameToIndex[uniqueName] = boneIndex;
+            made[i] = boneIndex;
             // also key by the ORIGINAL name so a bind list naming the pre-uniquified bone resolves to the first bone
             // that claimed it
             // a name godot refused goes in its own map, it can never be a skeleton name so it never shadows one
@@ -310,10 +319,11 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
             LumoraLogger.Debug($"SkeletonHook: '{Owner.Slot?.SlotName.Value}' built without {slotless} of {Owner.BoneCount} bones that have no slot (first '{firstSlotless}')");
         if (renamed > 0)
             LumoraLogger.Debug($"SkeletonHook: '{Owner.Slot?.SlotName.Value}' gave {renamed} of {Owner.BoneCount} bones a skeleton name Godot accepts (first {firstRenamed}); the datamodel keeps its own");
-        // Slot-local rests omit non-bone ancestors such as FBX up-axis nodes. Offset Skeleton3D by the root bone parent relative to the model root; leave rests and binds unchanged. - xlinka
+        // slot local rests miss non-bone ancestors like FBX up axis nodes, so Skeleton3D gets offset by the root bones
+        // parent relative to the model root and rests and binds stay as they are - xlinka
         _rootBoneSlot = rootBoneSlot;
         _builtBones = _skeleton.GetBoneCount();
-        IndexBuiltBones();
+        IndexBuiltBones(made);
         _spaceKnown = false;
         RefreshOrientationOffset();
         LumoraLogger.Debug($"SkeletonHook: rebuilt with {_skeleton.GetBoneCount()} bones, orientation offset origin={_skeleton.Transform.Origin} det={_skeleton.Transform.Basis.Determinant():F2}");
@@ -773,7 +783,7 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
         _twins.Remove(twin);
     }
 
-    // -1 when the slot isn't a bone of this skeleton
+    // -1 when the slot isn't a bone of this skeleton. one bone, CollectBoneIndices has every bone a slot made
     public int GetBoneIndex(Lumora.Core.Slot boneSlot)
     {
         if (boneSlot != null && _boneSlotToIndex.TryGetValue(boneSlot, out int index))
@@ -781,42 +791,42 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
         return -1;
     }
 
-    // every bone at this slot or anywhere under it. a mesh rigged to its own armature copy that follows the bodys
-    // bones has none of the bodys bones, only ones below it -xlinka
-    public void CollectBonesUnder(Lumora.Core.Slot slot, System.Collections.Generic.List<int> into)
+    // every skeleton bone made for this slot, more than one when the builder lists the slot twice - xlinka
+    public void CollectBoneIndices(Lumora.Core.Slot boneSlot, System.Collections.Generic.List<int> into)
     {
-        if (slot == null || slot.IsDestroyed)
+        if (boneSlot == null)
             return;
-        foreach (var (bone, index) in _boneSlotToIndex)
+        for (int i = 0; i < _builtSlots.Length; i++)
         {
-            if (bone != null && !bone.IsDestroyed && (ReferenceEquals(bone, slot) || bone.IsDescendantOf(slot)) && !into.Contains(index))
+            int index = _builtIndex[i];
+            if (index >= 0 && ReferenceEquals(_builtSlots[i], boneSlot) && !into.Contains(index))
                 into.Add(index);
         }
     }
 
-    // bone slot -> nearest ancestor that is also a bone
+    // every bone at this slot or anywhere under it, each copy of a slot listed twice too. a mesh rigged to its own
+    // armature copy that follows the bodys bones has none of the bodys bones, only ones below it -xlinka
+    public void CollectBonesUnder(Lumora.Core.Slot slot, System.Collections.Generic.List<int> into)
+    {
+        if (slot == null || slot.IsDestroyed)
+            return;
+        for (int i = 0; i < _builtSlots.Length; i++)
+        {
+            var bone = _builtSlots[i];
+            int index = _builtIndex[i];
+            if (index >= 0 && bone != null && !bone.IsDestroyed && (ReferenceEquals(bone, slot) || bone.IsDescendantOf(slot)) && !into.Contains(index))
+                into.Add(index);
+        }
+    }
+
     private Dictionary<Lumora.Core.Slot, Lumora.Core.Slot> BuildParentMap()
     {
         var parentMap = new Dictionary<Lumora.Core.Slot, Lumora.Core.Slot>();
-
         for (int i = 0; i < Owner.BoneCount; i++)
         {
-            var boneSlot = Owner.BoneSlots[i];
-            if (boneSlot == null)
-                continue;
-
-            var parentSlot = boneSlot.Parent;
-            while (parentSlot != null)
-            {
-                if (Owner.BoneSlots.Contains(parentSlot))
-                {
-                    parentMap[boneSlot] = parentSlot;
-                    break;
-                }
-                parentSlot = parentSlot.Parent;
-            }
+            if (Owner.BoneSlots[i] is { } bone && Owner.GetRestParent(i) is { } parent)
+                parentMap[bone] = parent;
         }
-
         return parentMap;
     }
 
@@ -939,7 +949,8 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
     public string? GetBoneSourceName(int index)
         => index >= 0 && index < _boneSourceNames.Length ? _boneSourceNames[index] : null;
 
-    // Godot rejects empty bone names and names containing : or /. Sanitize only the engine name; GetBoneIndex accepts both forms. - xlinka
+    // of course godot refuses empty bone names and names with : or / in them, so only the engine name gets cleaned
+    // and GetBoneIndex takes both forms - xlinka
     public static string GodotBoneName(string? name)
     {
         if (string.IsNullOrEmpty(name))

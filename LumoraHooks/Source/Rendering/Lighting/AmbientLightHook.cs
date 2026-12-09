@@ -25,7 +25,10 @@ public sealed class AmbientLightHook : ComponentHook<AmbientLight>
     {
         if (Owner == null)
             return;
-        if (Owner.IsActiveAmbient && Owner.Enabled && Owner.Slot?.IsActive == true)
+        // all nine at zero is a source that measured nothing yet (a probe still filming, a sky picture still loading),
+        // so while a sky is up its own ambient stays instead of a flat black one - xlinka
+        bool unmeasured = Owner.Harmonics.Value == default(Lumora.Core.Math.SphericalHarmonicsL2) && Skybox.ActiveIn(Owner.World) != null;
+        if (Owner.IsActiveAmbient && Owner.Enabled && Owner.Slot?.IsActive == true && !unmeasured)
         {
             var light = Owner.AverageLight;
             _claimed = true;

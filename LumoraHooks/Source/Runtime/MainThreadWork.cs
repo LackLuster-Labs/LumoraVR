@@ -10,7 +10,9 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Godot.Hooks;
 
-// Budget upload bytes as well as elapsed time: GPU copies can run after handoff returns. Pictures go first with PictureFloorBytes reserved; builds retain BuildFloorMs and at least one build per frame, then share the remainder. - xlinka
+// budgets upload bytes as well as time since GPU copies can run after the handoff returns. pictures go first
+// with PictureFloorBytes kept for them, builds keep BuildFloorMs and at least one a frame, then they share the
+// rest - xlinka
 public static class MainThreadWork
 {
     private const double BudgetMs = 4.0;
@@ -58,6 +60,7 @@ public static class MainThreadWork
 
     private static void Drain()
     {
+        using var frameStage = Lumora.Core.Logging.MainThreadWatch.Enter("queued uploads and builds");
         using var godotSideCost = global::Lumora.Godot.Hooks.GodotSideCost.Time("MainThreadWork");
         LastDrainItems = 0;
         LastSlowestMs = 0;
@@ -118,6 +121,7 @@ public static class MainThreadWork
     // says how much of it was the collector -xlinka
     private static void Run(Item item, ConcurrentQueue<Item> lane)
     {
+        using var frameStage = Lumora.Core.Logging.MainThreadWatch.Enter(item.Label);
         long pauseBefore = GC.GetTotalPauseDuration().Ticks;
         long itemStarted = Stopwatch.GetTimestamp();
         try

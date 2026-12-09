@@ -215,7 +215,7 @@ public sealed class LibVlcBackend : IVideoDecoderBackend
 
     public string EngineName => MediaServices.EngineLibVlc;
 
-    public float CurrentClockError => _clockError;
+    public float ClockDrift => _clockError;
 
     public VideoStats Stats
     {

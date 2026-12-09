@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using System.Runtime.CompilerServices;
 using Lumora.Core.Components;
 using Lumora.Core.Math;
 
@@ -108,8 +109,8 @@ public record struct ParticleDrawSettings
     public readonly int ShaderAlignCode
         => Shape != ParticleDrawShape.Quad || FaceOnCpu ? ParticleAlignCode.Basis : FacingCode(QuadAlignment);
 
-    // what the hook draws a renderer with this frame. a world axis goes through the system's current rotation, so this
-    // runs every frame and the packer repacks only when the result differs
+    // a world axis goes through the system's current rotation so this runs every frame, the packer only repacks when
+    // the result differs - xlinka
     public static ParticleDrawSettings For(ParticleSystem system, ParticleRendererBase renderer, bool authoredMaterial, in ParticleDrawSpace space,
         float meshRadius)
     {
@@ -156,8 +157,8 @@ public record struct ParticleDrawSettings
     };
 }
 
-// MultiMesh Transform3D + colour + custom: 3x4 row major, rgba, then custom
-// custom: x flipbook frame over count, y and w the roll's cos and sin, z 1 when Velocity has nothing to stretch along -xlinka
+// MultiMesh layout is Transform3D 3x4 row major, then rgba colour, then custom
+// custom x = flipbook frame / count, y and w = roll cos and sin, z = 1 when Velocity has nothing to stretch on - xlinka
 public sealed class ParticleInstancePacker
 {
     public const int Stride = 20;
@@ -271,8 +272,9 @@ public sealed class ParticleInstancePacker
         for (int k = 0; k < count; k++)
         {
             int i = sorted ? order[k] : k;
-            var d = buffer.AsSpan(k * Stride, Stride);
-            d[19] = 0f;
+            // one bounds check a particle, not twenty
+            ref float d = ref buffer[k * Stride + Stride - 1];
+            d = ref Unsafe.Subtract(ref d, Stride - 1);
 
             var p = source.Positions[i];
             var size = source.Sizes[i];
@@ -355,29 +357,29 @@ public sealed class ParticleInstancePacker
                 noDirection = 0f;
             }
 
-            d[0] = c0.x; d[1] = c1.x; d[2] = c2.x; d[3] = origin.x;
-            d[4] = c0.y; d[5] = c1.y; d[6] = c2.y; d[7] = origin.y;
-            d[8] = c0.z; d[9] = c1.z; d[10] = c2.z; d[11] = origin.z;
+            d = c0.x; Unsafe.Add(ref d, 1) = c1.x; Unsafe.Add(ref d, 2) = c2.x; Unsafe.Add(ref d, 3) = origin.x;
+            Unsafe.Add(ref d, 4) = c0.y; Unsafe.Add(ref d, 5) = c1.y; Unsafe.Add(ref d, 6) = c2.y; Unsafe.Add(ref d, 7) = origin.y;
+            Unsafe.Add(ref d, 8) = c0.z; Unsafe.Add(ref d, 9) = c1.z; Unsafe.Add(ref d, 10) = c2.z; Unsafe.Add(ref d, 11) = origin.z;
 
             var color = source.Colors[i];
-            d[12] = color.r * tint.r;
-            d[13] = color.g * tint.g;
-            d[14] = color.b * tint.b;
-            d[15] = color.a * tint.a;
+            Unsafe.Add(ref d, 12) = color.r * tint.r;
+            Unsafe.Add(ref d, 13) = color.g * tint.g;
+            Unsafe.Add(ref d, 14) = color.b * tint.b;
+            Unsafe.Add(ref d, 15) = color.a * tint.a;
 
             // FlipbookAtlas.Pack without its float modulo, the slowest thing in this loop
             if (hasFrames)
             {
                 float t = source.Frames[i] * inverseFrames;
-                d[16] = t - MathF.Floor(t);
+                Unsafe.Add(ref d, 16) = t - MathF.Floor(t);
             }
             else
             {
-                d[16] = 0f;
+                Unsafe.Add(ref d, 16) = 0f;
             }
-            d[17] = rollCos;
-            d[18] = noDirection;
-            d[19] = rollSin;
+            Unsafe.Add(ref d, 17) = rollCos;
+            Unsafe.Add(ref d, 18) = noDirection;
+            Unsafe.Add(ref d, 19) = rollSin;
 
             if (origin.x < minX) minX = origin.x;
             if (origin.y < minY) minY = origin.y;

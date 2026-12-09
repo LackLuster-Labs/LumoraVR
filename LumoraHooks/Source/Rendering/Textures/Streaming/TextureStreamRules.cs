@@ -9,7 +9,7 @@ using Lumora.Core.Assets.Poiyomi;
 
 namespace Lumora.Godot.Hooks;
 
-// Only the supported PBS, unlit and Poiyomi bindings with plain UV0 and automatic mip selection may stream. Return the smaller tiling axis to preserve the finer stretched-axis demand. - xlinka
+// Only the supported lit, unlit and Poiyomi bindings with plain UV0 and automatic mip selection may stream. Return the smaller tiling axis to preserve the finer stretched-axis demand. - xlinka
 // Whole covers custom LOD, size queries, other UV sets, generated geometry and unsupported materials. - xlinka
 internal static class TextureStreamRules
 {
@@ -39,12 +39,12 @@ internal static class TextureStreamRules
             return Whole;
         switch (type)
         {
-            case MaterialType.PBS_Metallic:
-            case MaterialType.PBS_Specular:
-            case MaterialType.PBS_DualSided:
-            case MaterialType.PBS_DualSidedSpecular:
-            case MaterialType.PBS_VertexColor:
-            case MaterialType.PBS_ColorMask:
+            case MaterialType.Lit:
+            case MaterialType.LitSpecular:
+            case MaterialType.LitFrontBack:
+            case MaterialType.LitFrontBackSpecular:
+            case MaterialType.LitVertexColor:
+            case MaterialType.LitTintMask:
                 if (property == "AlbedoTexture" && Number(staged, "albedo_uv") != 0.0)
                     return Whole;
                 if (property == "EmissiveMap" && Number(staged, "emissive_uv") != 0.0)

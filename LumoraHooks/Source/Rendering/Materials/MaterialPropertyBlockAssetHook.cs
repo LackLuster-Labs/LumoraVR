@@ -14,7 +14,7 @@ namespace Lumora.Godot.Hooks;
 public class MaterialPropertyBlockAssetHook : AssetHook, IMaterialPropertyBlockAssetHook
 {
     private readonly Dictionary<string, object> _properties = new();
-    private readonly Dictionary<ulong, Material> _materialVariants = new();
+    private readonly Dictionary<ulong, (Material Material, MaterialType Type, int Version)> _materialVariants = new();
 
     public bool IsValid => true;
 
@@ -85,7 +85,7 @@ public class MaterialPropertyBlockAssetHook : AssetHook, IMaterialPropertyBlockA
         callback?.Invoke();
     }
 
-    public object ApplyToMaterial(object baseMaterial, MaterialType materialType)
+    public object ApplyToMaterial(object baseMaterial, MaterialType materialType, int materialVersion)
     {
         if (baseMaterial is not Material material)
         {
@@ -98,17 +98,18 @@ public class MaterialPropertyBlockAssetHook : AssetHook, IMaterialPropertyBlockA
         }
 
         ulong key = material.GetInstanceId();
-        if (!_materialVariants.TryGetValue(key, out var variant) || variant == null || !GodotObject.IsInstanceValid(variant))
+        if (!_materialVariants.TryGetValue(key, out var cached) || !GodotObject.IsInstanceValid(cached.Material)
+            || cached.Type != materialType || cached.Version != materialVersion)
         {
-            variant = MaterialPropertyApplicator.CloneWithBlock(material, materialType, _properties);
+            var variant = MaterialPropertyApplicator.CloneWithBlock(material, materialType, _properties);
             if (variant == material)
-            {
                 return material;
-            }
-            _materialVariants[key] = variant;
+            cached.Material?.Dispose();
+            cached = (variant, materialType, materialVersion);
+            _materialVariants[key] = cached;
         }
 
-        return variant;
+        return cached.Material;
     }
 
     public override void Unload()
@@ -120,7 +121,7 @@ public class MaterialPropertyBlockAssetHook : AssetHook, IMaterialPropertyBlockA
     {
         foreach (var material in _materialVariants.Values)
         {
-            material?.Dispose();
+            material.Material?.Dispose();
         }
 
         _materialVariants.Clear();

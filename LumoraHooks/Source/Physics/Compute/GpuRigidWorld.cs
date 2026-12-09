@@ -72,6 +72,7 @@ internal sealed class GpuRigidWorld : IDisposable
             if (body.FreezePositionX.Value || body.FreezePositionY.Value || body.FreezePositionZ.Value
                 || body.FreezeRotationX.Value || body.FreezeRotationY.Value || body.FreezeRotationZ.Value)
                 reason ??= "axis locks require CPU";
+            if (JointLinks.Holds(hook.BodyRid)) reason ??= "joints require CPU";
             float mass = body.Mass.Value;
             if (!float.IsFinite(mass) || mass <= 0f) reason ??= "invalid body mass";
             else

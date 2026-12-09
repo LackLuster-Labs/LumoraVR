@@ -7,10 +7,12 @@ using Godot;
 
 namespace Lumora.Godot.Hooks;
 
-// Interpolate world-driven renderers and bones over one world frame; nodes retain world poses. Teleports apply immediately. - xlinka
-// Start all pending moves together when the world frame lands. Existing interpolation continues until then; all bones and renderers share one view clock. - xlinka
-// Carried objects hold their drawn pose and land with the origin. Tracked parts use ViewLatch instead. - xlinka
-// Start interpolation one view frame back so a world frame completed within one view frame lands immediately. Desktop pre-draw also interpolates while the world can park off main. - xlinka
+// world driven renderers and bones interpolate over one world frame, nodes keep world poses and teleports land
+// at once. pending moves all start together when the world frame lands, running ones carry on till then and every
+// bone and renderer shares one view clock
+// carried objects hold their drawn pose and land with the origin, tracked parts use ViewLatch instead
+// interpolation starts one view frame back so a world frame done inside one view frame lands straight away.
+// desktop pre-draw interpolates too while the world can park off main - xlinka
 public static class ViewBlend
 {
     // a move this far in one world frame is a jump, not motion
@@ -18,17 +20,21 @@ public static class ViewBlend
     private const double IntervalSmoothing = 0.2;
     private const double MaxIntervalMs = 200.0;
 
+    // the owner field is the id of the node the instance belongs to. a freed instance keeps its non zero id, so the node being
+    // there is what says the instance still is - xlinka
     private struct Glide
     {
         public Transform3D From;
         public Transform3D To;
         public long Started;
+        public ulong Owner;
     }
 
     private struct Held
     {
         public Transform3D Drawn;
         public Transform3D To;
+        public ulong Owner;
     }
 
     // moved in the open world frame, From = where it is drawn when no glide runs
@@ -36,7 +42,10 @@ public static class ViewBlend
     {
         public Transform3D From;
         public Transform3D To;
+        public ulong Owner;
     }
+
+    private static bool Alive(Rid instance, ulong owner) => instance.IsValid && GodotObject.IsInstanceIdValid(owner);
 
     private static readonly Dictionary<Rid, Glide> Gliding = new();
     // what rides with you, moved in the open world frame and waiting for it to land
@@ -133,7 +142,7 @@ public static class ViewBlend
         {
             foreach (var (instance, held) in Holding)
             {
-                if (instance.IsValid)
+                if (Alive(instance, held.Owner))
                     RenderingServer.InstanceSetTransform(instance, held.To);
             }
             Holding.Clear();
@@ -144,8 +153,11 @@ public static class ViewBlend
         {
             foreach (var (instance, next) in Pending)
             {
-                if (!instance.IsValid)
+                if (!Alive(instance, next.Owner))
+                {
+                    Gliding.Remove(instance);
                     continue;
+                }
                 var from = next.From;
                 if (Gliding.TryGetValue(instance, out var running))
                     from = running.From.InterpolateWith(running.To, Progress(running.Started, now));
@@ -155,7 +167,7 @@ public static class ViewBlend
                     RenderingServer.InstanceSetTransform(instance, next.To);
                     continue;
                 }
-                Gliding[instance] = new Glide { From = from, To = next.To, Started = start };
+                Gliding[instance] = new Glide { From = from, To = next.To, Started = start, Owner = next.Owner };
             }
             Pending.Clear();
         }
@@ -204,10 +216,14 @@ public static class ViewBlend
     // before, the world pose of the last frame. it glides there once the frame lands, a glide still running carries on
     // till then
     // carried = it rides with your view, see Carried, it waits for the frame to land and goes there at once
-    internal static void Moved(Rid instance, in Transform3D from, in Transform3D to, bool carried = false)
+    internal static void Moved(VisualInstance3D node, in Transform3D from, in Transform3D to, bool carried = false)
     {
-        if (!s_on || !instance.IsValid)
+        if (!s_on || !GodotObject.IsInstanceValid(node))
             return;
+        var instance = node.GetInstance();
+        if (!instance.IsValid)
+            return;
+        ulong owner = node.GetInstanceId();
         if (carried)
         {
             var drawn = from;
@@ -218,7 +234,7 @@ public static class ViewBlend
             else if (Pending.TryGetValue(instance, out var queued))
                 drawn = queued.From;
             Pending.Remove(instance);
-            Holding[instance] = new Held { Drawn = drawn, To = to };
+            Holding[instance] = new Held { Drawn = drawn, To = to, Owner = owner };
             return;
         }
         var start = from;
@@ -226,7 +242,7 @@ public static class ViewBlend
             start = waiting.Drawn;
         else if (Pending.TryGetValue(instance, out var queued))
             start = queued.From;
-        Pending[instance] = new Next { From = start, To = to };
+        Pending[instance] = new Next { From = start, To = to, Owner = owner };
     }
 
     // drawn where the frame wrote it from now on, a glide or a hold it had stops here, see RenderInPlace
@@ -261,23 +277,34 @@ public static class ViewBlend
                 Skeletons.Remove(hook);
         }
         // the world frame is still open and the origin still where the last one left it, so is what rides with you
+        // a node freed since, a person who left with everything they wore, is dropped before the server hears of it
+        Done.Clear();
         foreach (var (instance, held) in Holding)
         {
-            if (instance.IsValid && (latched == null || !latched.Contains(instance)))
+            if (!Alive(instance, held.Owner))
+                Done.Add(instance);
+            else if (latched == null || !latched.Contains(instance))
                 RenderingServer.InstanceSetTransform(instance, held.Drawn);
         }
+        foreach (var instance in Done)
+            Holding.Remove(instance);
         // moved in the open frame with no glide running, still where it was drawn
+        Done.Clear();
         foreach (var (instance, next) in Pending)
         {
-            if (instance.IsValid && !Gliding.ContainsKey(instance) && (latched == null || !latched.Contains(instance)))
+            if (!Alive(instance, next.Owner))
+                Done.Add(instance);
+            else if (!Gliding.ContainsKey(instance) && (latched == null || !latched.Contains(instance)))
                 RenderingServer.InstanceSetTransform(instance, next.From);
         }
+        foreach (var instance in Done)
+            Pending.Remove(instance);
         if (Gliding.Count == 0)
             return;
         Done.Clear();
         foreach (var (instance, glide) in Gliding)
         {
-            if (!instance.IsValid)
+            if (!Alive(instance, glide.Owner))
             {
                 Done.Add(instance);
                 continue;
@@ -296,19 +323,19 @@ public static class ViewBlend
     {
         foreach (var (instance, glide) in Gliding)
         {
-            if (instance.IsValid)
+            if (Alive(instance, glide.Owner))
                 RenderingServer.InstanceSetTransform(instance, glide.To);
         }
         Gliding.Clear();
         foreach (var (instance, held) in Holding)
         {
-            if (instance.IsValid)
+            if (Alive(instance, held.Owner))
                 RenderingServer.InstanceSetTransform(instance, held.To);
         }
         Holding.Clear();
         foreach (var (instance, next) in Pending)
         {
-            if (instance.IsValid)
+            if (Alive(instance, next.Owner))
                 RenderingServer.InstanceSetTransform(instance, next.To);
         }
         Pending.Clear();

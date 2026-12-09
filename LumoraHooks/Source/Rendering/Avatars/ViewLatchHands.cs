@@ -1,6 +1,7 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using System.Collections.Generic;
 using Godot;
 
 namespace Lumora.Godot.Hooks;
@@ -14,11 +15,20 @@ internal sealed partial class ViewLatchHands : SkeletonModifier3D
 
     private Arms _arms = new(-1, -1, -1, -1, -1, -1);
     private Transform3D _leftBase, _rightBase;
-    // Use the skeleton pose from the last completed world frame, matching ViewBlend.Carried; its node may already hold the open frame's pose. - xlinka
+    // skeleton pose from the last finished world frame to match ViewBlend.Carried, its node may already hold the
+    // open frames pose - xlinka
     private Transform3D _place;
     private bool _placed;
 
-    public void Bind(in Arms arms) => _arms = arms;
+    // a second bone of a slot listed twice, it takes the pose the latch gave the first - xlinka
+    private readonly List<(int From, int To)> _copies = new();
+
+    public void Bind(in Arms arms, List<(int From, int To)> copies)
+    {
+        _arms = arms;
+        _copies.Clear();
+        _copies.AddRange(copies);
+    }
 
     public override void _EnterTree() => ViewBlendBones.Follow(GetParent() as Skeleton3D);
 
@@ -48,6 +58,11 @@ internal sealed partial class ViewLatchHands : SkeletonModifier3D
             Reach(skeleton, count, _arms.LeftUpper, _arms.LeftLower, _arms.LeftHand, back * left * place * _leftBase);
         if (Valid(_arms.RightHand, count) && ViewLatch.TryWorldMove(ViewLatch.RightHand, out var right))
             Reach(skeleton, count, _arms.RightUpper, _arms.RightLower, _arms.RightHand, back * right * place * _rightBase);
+        foreach (var (from, to) in _copies)
+        {
+            if (Valid(from, count) && Valid(to, count))
+                skeleton.SetBoneGlobalPose(to, skeleton.GetBoneGlobalPose(from));
+        }
     }
 
     private static bool Valid(int bone, int count) => bone >= 0 && bone < count;

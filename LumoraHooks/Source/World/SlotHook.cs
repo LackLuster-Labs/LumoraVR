@@ -33,6 +33,7 @@ public class SlotHook : Hook<Slot>, ISlotHook
 	private Vector3 _appliedPosition;
 	private Quaternion _appliedRotation;
 	private Vector3 _appliedScale;
+	private ulong _positionVersion, _rotationVersion, _scaleVersion;
 	private bool _appliedVisible;
 	private string _appliedName = null!;
 	// pose changed while nothing read this node, not written yet
@@ -408,6 +409,9 @@ public class SlotHook : Hook<Slot>, ISlotHook
 	{
 		if (GeneratedNode3D == null) return;
 
+		_positionVersion = Owner.LocalPosition.Version;
+		_rotationVersion = Owner.LocalRotation.Version;
+		_scaleVersion = Owner.LocalScale.Version;
 		_appliedVisible = Owner.ActiveSelf.Value && !Owner.IsLocallyHidden;
 		GeneratedNode3D.Visible = _appliedVisible;
 		_appliedPosition = ToGodotVector3(_overridePosition ?? Owner.LocalPosition.Value);
@@ -434,7 +438,18 @@ public class SlotHook : Hook<Slot>, ISlotHook
 		// a simulated body draws its node itself via DrivePose, the slots pose would drag it back to the last physics step
 		bool driven = Owner.NodePoseDriven;
 		bool positionMoved = false, rotationMoved = false, scaled = false;
-		if (Owner.LocalPosition.GetWasChangedAndClear() && !driven)
+
+		// loading updates field versions without change events, even if the node already exists - xlinka
+		ulong positionVersion = Owner.LocalPosition.Version;
+		ulong rotationVersion = Owner.LocalRotation.Version;
+		ulong scaleVersion = Owner.LocalScale.Version;
+		bool positionChanged = Owner.LocalPosition.GetWasChangedAndClear() || _positionVersion != positionVersion;
+		bool rotationChanged = Owner.LocalRotation.GetWasChangedAndClear() || _rotationVersion != rotationVersion;
+		bool scaleChanged = Owner.LocalScale.GetWasChangedAndClear() || _scaleVersion != scaleVersion;
+		_positionVersion = positionVersion;
+		_rotationVersion = rotationVersion;
+		_scaleVersion = scaleVersion;
+		if (positionChanged && !driven)
 		{
 			var position = ToGodotVector3(_overridePosition ?? Owner.LocalPosition.Value);
 			if (position != _appliedPosition)
@@ -444,7 +459,7 @@ public class SlotHook : Hook<Slot>, ISlotHook
 			}
 		}
 
-		if (Owner.LocalRotation.GetWasChangedAndClear() && !driven)
+		if (rotationChanged && !driven)
 		{
 			var rotation = ToGodotQuaternion(_overrideRotation ?? Owner.LocalRotation.Value);
 			if (rotation != _appliedRotation)
@@ -454,7 +469,7 @@ public class SlotHook : Hook<Slot>, ISlotHook
 			}
 		}
 
-		if (Owner.LocalScale.GetWasChangedAndClear())
+		if (scaleChanged)
 		{
 			var scale = ToGodotVector3(_overrideScale ?? Owner.LocalScale.Value);
 			if (scale != _appliedScale)

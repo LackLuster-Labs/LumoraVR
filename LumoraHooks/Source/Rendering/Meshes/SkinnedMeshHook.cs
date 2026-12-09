@@ -206,7 +206,8 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
             TryBindToSkeleton();
         }
 
-        // Parked or dormant avatars release their mesh lease; the provider also releases its file. Rebuild once neither state applies. - xlinka
+        // a parked or dormant avatar lets go of its mesh lease and the provider drops its file too, it rebuilds once
+        // neither applies - xlinka
         bool asleep = Owner.Dormant;
         if (Owner.LocalParked || asleep)
         {
@@ -279,7 +280,7 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
         }
 
         // material changed, target reassigned, or keep retrying while the real asset loads so the neutral fallback is
-        // replaced as soon as the PBS material is valid -xlinka
+        // replaced as soon as the lit material is valid -xlinka
         bool materialsChanged = Owner.MaterialsChanged;
         Owner.MaterialsChanged = false;
         if (Owner.LocalSimpleShading != _appliedSimple)
@@ -315,8 +316,8 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
     private static GeometryInstance3D.ShadowCastingSetting ShadowSetting(ShadowCastMode mode) => mode switch
     {
         ShadowCastMode.Off => GeometryInstance3D.ShadowCastingSetting.Off,
-        ShadowCastMode.ShadowOnly => GeometryInstance3D.ShadowCastingSetting.ShadowsOnly,
-        ShadowCastMode.DoubleSided => GeometryInstance3D.ShadowCastingSetting.DoubleSided,
+        ShadowCastMode.ShadowsOnly => GeometryInstance3D.ShadowCastingSetting.ShadowsOnly,
+        ShadowCastMode.TwoSided => GeometryInstance3D.ShadowCastingSetting.DoubleSided,
         _ => GeometryInstance3D.ShadowCastingSetting.On,
     };
 
@@ -419,9 +420,12 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
         }
     }
 
-    // Begin with all shapes. After settling, omit only shapes the GPU treats as zero (absolute weight <= 0.0001) that are neither claimed, driven nor seen moving. - xlinka
-    // Do not fold weighted shapes into vertices: GPU accumulation order and normal normalization affect the result. Keep at least one shape so Godot still runs that normalization. - xlinka
-    // If an omitted shape later exceeds the GPU weight threshold, request a shared worker rebuild; its motion is absent until the replacement arrives. - xlinka
+    // starts with every shape. once settled only shapes the GPU treats as zero, absolute weight <= 0.0001, that
+    // nothing claims, drives or has seen moving get left out
+    // weighted shapes never get folded into the vertices, GPU accumulation order and normal normalisation change the
+    // result. at least one shape stays so godot still runs that normalisation
+    // an omitted shape going past the GPU weight threshold asks for a shared worker rebuild, its motion is missing
+    // till the replacement lands - xlinka
     private int[]? _shapeMap;
     private SharedSkinnedMeshes.Bake? _appliedBake;
     private SharedSkinnedMeshes.Bake? _wantedBake;
@@ -628,7 +632,7 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
             if (_appliedSimple && provider is PoiyomiMaterial toon)
                 godotMaterial = AvatarFallbackMaterial.For(toon);
             else if (PipelineHold.On && provider is PoiyomiMaterial heavy
-                && Hold.Wear(_meshInstance!.GetSurfaceOverrideMaterial(surface), AvatarFallbackMaterial.WhileShaderArrives(heavy) ?? LoadingPlaceholderMaterial.Get(), godotMaterial) is { } held)
+                && Hold.Wear(PlugMaterials.Underlying(Owner, surface, _meshInstance!.GetSurfaceOverrideMaterial(surface)), AvatarFallbackMaterial.WhileShaderArrives(heavy) ?? LoadingPlaceholderMaterial.Get(), godotMaterial) is { } held)
             {
                 SetSurfaceMaterial(surface, held);
                 _loadingSkin.Clear(index);
@@ -672,6 +676,7 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
     // body, see MeshRendererHookBase.ApplyMaterials
     private void SetSurfaceMaterial(int surface, Material? material)
     {
+        material = PlugMaterials.Filter(Owner, _meshInstance, surface, material);
         if (!ReferenceEquals(_meshInstance!.GetSurfaceOverrideMaterial(surface), material))
             _meshInstance.SetSurfaceOverrideMaterial(surface, material);
         if (_twin == null || !_twin.Alive || !ReferenceEquals(_twinMesh, _arrayMesh))
@@ -892,6 +897,19 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
         return FindSkeletonBone(boneName);
     }
 
+    private bool TryMappedBone(string? name, out int bone, out Transform3D correction)
+    {
+        bone = -1;
+        correction = Transform3D.Identity;
+        if (!Owner.TryGetBoneBinding(name, out var target, out var transform) || target == null || OwnSkeletonHook is not { } hook)
+            return false;
+        bone = hook.GetBoneIndex(target);
+        if (bone < 0)
+            return false;
+        correction = transform.ToGodot();
+        return true;
+    }
+
     private string BindNameOf(int bone)
     {
         string skeletonName = _skeleton.GetBoneName(bone);
@@ -915,7 +933,7 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
             for (int meshBoneIdx = 0; meshBoneIdx < Owner.BoneNames.Count; meshBoneIdx++)
             {
                 string boneName = Owner.BoneNames[meshBoneIdx];
-                int skelBoneIdx = FindSkeletonBone(boneName);
+                int skelBoneIdx = TryMappedBone(boneName, out int mapped, out _) ? mapped : FindSkeletonBone(boneName);
 
                 if (skelBoneIdx >= 0)
                 {
@@ -1287,7 +1305,8 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
         return result;
     }
 
-    // Keep Skin attached or Godot uses rest poses. Detect provider asset replacement under the same reference; retain the old build until the new asset has mesh data. - xlinka
+    // Skin stays attached or godot falls back to rest poses. a provider can swap its asset under the same
+    // reference, the old build stays till the new asset has mesh data - xlinka
     private bool HoldsNewAsset()
         => _meshApplied && Owner.MeshAsset.Asset is { MeshData.VertexCount: > 0 } asset && !ReferenceEquals(asset, _appliedAsset);
 
@@ -1984,7 +2003,7 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
         _cullBoxMesh = null;
         ApplyCullBox();
 
-        // Moving avatars receive baked light probes without contributing their rest pose to a bake.
+        // moving avatars take baked light probes without putting their rest pose into a bake
         _meshInstance.GIMode = GeometryInstance3D.GIModeEnum.Dynamic;
 
         // SyncFieldList writes need the world lock and this finalize runs off-lock via CallDeferred so ThreadCheck
@@ -2019,7 +2038,7 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
 
         ApplyBlendShapeWeights();
 
-        // real asset if loaded, else a non-latching fallback the update loop replaces once the PBS asset loads
+        // real asset if loaded, else a non-latching fallback the update loop replaces once the lit asset loads
         ApplyMaterial();
 
         _appliedAsset = asset;
@@ -2112,8 +2131,7 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
         return best;
     }
 
-    // maps every mesh bone in the assets bone table to its skeleton bone BY NAME and stamps the assets bind pose so
-    // the surfaces mesh-space bone indices hit the right skeleton bone on the GPU -xlinka
+    // merged bones keep the mesh's bind indices and carry the old offset in their bind pose - xlinka
     private void BuildAndAssignSkinFromAsset(MeshDataAsset asset)
     {
         // runs deferred after an off-thread build, the skeleton may have been rebuilt and the old node freed, so revalidate
@@ -2136,7 +2154,13 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
         {
             string boneName = asset.GetBoneName(i) ?? string.Empty;
             var bind = asset.GetBoneBindPose(i).ToGodot();
-            if (!matcher.TryResolve(boneName, out int skelBone, out var kind))
+            var kind = Lumora.Core.Assets.BoneNameMatcher.MatchKind.Exact;
+            int skelBone;
+            if (TryMappedBone(boneName, out skelBone, out var correction))
+            {
+                bind = correction * bind;
+            }
+            else if (!matcher.TryResolve(boneName, out skelBone, out kind))
             {
                 unresolved++;
                 // a bone scaled to nothing has no inverse to take
@@ -2164,12 +2188,16 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
         // skinning canary, once per build. at rest GlobalBoneRest * BindPose has to be ~identity, origin ~0 and basis
         // det ~1, or that bones verts deform
         // scan ALL bones and flag bad ones BY NAME, catches a SUBSET like ears deforming while the body looks fine -xlinka
-        int badBones = 0;
+        int badBones = 0, checkedBones = 0;
         for (int i = 0; LumoraLogger.EnableDebug && i < asset.BoneCount; i++)
         {
-            int skelBone = FindSkeletonBone(asset.GetBoneName(i));
+            // a merged bind deliberately keeps the fitted offset so identity is not the expected rest - xlinka
+            if (Owner.TryGetBoneBinding(asset.GetBoneName(i), out _, out _))
+                continue;
+            int skelBone = bindBones[i];
             if (skelBone < 0) continue;
-            var check = _skeleton.GetBoneGlobalRest(skelBone) * asset.GetBoneBindPose(i).ToGodot();
+            checkedBones++;
+            var check = _skeleton.GetBoneGlobalRest(skelBone) * bindPoses[i];
             float originErr = check.Origin.Length();
             float detErr = System.Math.Abs(check.Basis.Determinant() - 1f);
             if (originErr > 0.02f || detErr > 0.05f)
@@ -2180,9 +2208,9 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
             }
         }
         if (badBones > 0 && SkinChecked(asset))
-            LumoraLogger.Debug($"SkinnedMeshHook[skin-check]: {badBones}/{asset.BoneCount} bones FAIL rest*bind==identity on mesh '{Owner.Slot?.SlotName.Value}'.");
-        else
-            LumoraLogger.Debug($"SkinnedMeshHook[skin-check]: all {asset.BoneCount} bones OK at rest on mesh '{Owner.Slot?.SlotName.Value}'.");
+            LumoraLogger.Debug($"SkinnedMeshHook[skin-check]: {badBones}/{checkedBones} original binds FAIL rest*bind==identity on mesh '{Owner.Slot?.SlotName.Value}'.");
+        else if (badBones == 0 && checkedBones > 0)
+            LumoraLogger.Debug($"SkinnedMeshHook[skin-check]: {checkedBones} original binds OK at rest on mesh '{Owner.Slot?.SlotName.Value}'.");
 
         AssignSkin(bindBones, bindPoses);
     }

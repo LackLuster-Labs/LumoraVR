@@ -11,8 +11,9 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Godot.Hooks;
 
-// Pack UI surfaces on the canvas worker before a RID exists, keeping GPU allocation on that worker too. - xlinka
-// Match the hook's SurfaceSubset split and AABB rule, and Godot's 16-bit octahedral normal/tangent packing. Validate once before enabling; unsupported layouts use the hook upload. - xlinka
+// packs on the canvas worker, android waits for main to allocate the gpu buffers
+// has to match the hooks SurfaceSubset split and AABB rule and godots 16 bit octahedral normal and tangent
+// packing. checked once before switching on, an unsupported layout uses the hook upload - xlinka
 #nullable enable
 internal sealed class UISurfacePacker : IChunkMeshBuilder
 {
@@ -59,8 +60,64 @@ internal sealed class UISurfacePacker : IChunkMeshBuilder
 
     public void Drop(object built)
     {
+        if (built is PreparedSurfaces prepared)
+            prepared.Dispose();
+        else if (built is ArrayMesh mesh)
+        {
+            if (OS.GetThreadCallerId() == OS.GetMainThreadId())
+                mesh.Dispose();
+            else
+                MainThreadWork.Post("UI mesh release", mesh.Dispose);
+        }
+    }
+
+    private sealed class PreparedSurfaces : IDisposable
+    {
+        private global::Godot.Collections.Array? _surfaces;
+
+        public PreparedSurfaces(global::Godot.Collections.Array surfaces) => _surfaces = surfaces;
+
+        public global::Godot.Collections.Array? Take() => System.Threading.Interlocked.Exchange(ref _surfaces, null);
+
+        public void Dispose() => Take()?.Dispose();
+    }
+
+    internal static ArrayMesh? Materialize(object? built)
+    {
         if (built is ArrayMesh mesh)
+            return mesh;
+        if (built is not PreparedSurfaces prepared)
+            return null;
+        using var surfaces = prepared.Take();
+        if (surfaces == null)
+            return null;
+        try
+        {
+            return CreateMesh(surfaces);
+        }
+        catch (Exception ex)
+        {
+            LumoraLogger.Warn($"UISurfacePacker: packed upload failed, rebuilding the mesh: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static ArrayMesh? CreateMesh(global::Godot.Collections.Array surfaces)
+    {
+        var mesh = new ArrayMesh();
+        try
+        {
+            mesh.Set(_surfacesName!, surfaces);
+            if (mesh.GetSurfaceCount() == surfaces.Count)
+                return mesh;
+        }
+        catch
+        {
             mesh.Dispose();
+            throw;
+        }
+        mesh.Dispose();
+        return null;
     }
 
     [ThreadStatic] private static Scratch? _scratch;
@@ -80,7 +137,7 @@ internal sealed class UISurfacePacker : IChunkMeshBuilder
         var scratch = _scratch ??= new Scratch();
         scratch.Subset.Reset(mesh.VertexCount);
         var surfaces = new global::Godot.Collections.Array();
-        ArrayMesh? built = null;
+        bool transferred = false;
         try
         {
             for (int i = 0; i < order.Count; i++)
@@ -91,23 +148,22 @@ internal sealed class UISurfacePacker : IChunkMeshBuilder
                 surfaces.Add(surface);
                 surface.Dispose();
             }
-            built = new ArrayMesh();
-            built.Set(_surfacesName!, surfaces);
-            if (built.GetSurfaceCount() != order.Count)
+            if (OperatingSystem.IsAndroid())
             {
-                built.Dispose();
-                built = null;
+                var prepared = new PreparedSurfaces(surfaces);
+                transferred = true;
+                return prepared;
             }
-            return built;
+            return CreateMesh(surfaces);
         }
         catch
         {
-            built?.Dispose();
             return null;
         }
         finally
         {
-            surfaces.Dispose();
+            if (!transferred)
+                surfaces.Dispose();
         }
     }
 

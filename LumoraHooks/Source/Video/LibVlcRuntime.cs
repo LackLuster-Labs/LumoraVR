@@ -12,7 +12,7 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Godot.Hooks.Video;
 
-public static class LibVlcRuntime
+public static partial class LibVlcRuntime
 {
     private static readonly object _sync = new();
     private static bool _attempted;
@@ -53,7 +53,10 @@ public static class LibVlcRuntime
                         return null;
                     }
                     string? linuxBundle = OperatingSystem.IsLinux() ? PrepareLinux() : null;
-                    string? pluginDir = nativeDir ?? linuxBundle;
+                    string? macBundle = OperatingSystem.IsMacOS() ? PrepareMac() : null;
+                    if (macBundle != null)
+                        nativeDir = Path.Combine(macBundle, "lib");
+                    string? pluginDir = macBundle ?? nativeDir ?? linuxBundle;
 
                     LibVLCSharp.Shared.Core.Initialize(nativeDir);
 
@@ -78,15 +81,23 @@ public static class LibVlcRuntime
                         args.Add("--gnutls-dir-trust=" + caDir);
                         LumoraLogger.Log($"LibVlcRuntime: https video trusts the certificates in {caDir}");
                     }
+                    string? subtitleFont = linuxBundle != null
+                        && File.Exists(Path.Combine(linuxBundle, "plugins", "text_renderer", "libfreetype_plugin.so"))
+                        ? "--freetype-font=DejaVu Sans" : null;
+                    if (subtitleFont != null)
+                        args.Add(subtitleFont);
                     try
                     {
                         _instance = new LibVLC(args.ToArray());
                     }
-                    catch (Exception ex) when (caDir != null)
+                    catch (Exception ex) when (caDir != null || subtitleFont != null)
                     {
-                        // libVLC wont start at all on an option no loaded module knows, brilliant. no https beats no video
-                        LumoraLogger.Warn($"LibVlcRuntime: libVLC refused the certificate folder: {ex.Message}");
-                        args.RemoveAt(args.Count - 1);
+                        // a missing plugin makes its options fatal to startup, even when the rest can play - xlinka
+                        LumoraLogger.Warn($"LibVlcRuntime: libVLC refused optional font or certificate settings: {ex.Message}");
+                        if (caDir != null)
+                            args.Remove("--gnutls-dir-trust=" + caDir);
+                        if (subtitleFont != null)
+                            args.Remove(subtitleFont);
                         _instance = new LibVLC(args.ToArray());
                     }
 
@@ -163,12 +174,23 @@ public static class LibVlcRuntime
     // no LD_LIBRARY_PATH here so load bundled libraries by full path in lib/load-order.txt order, dependencies first,
     // so each DT_NEEDED matches by SONAME. no bundle in an editor run means the distros libvlc.so.5. returns bundle
     // dir or null -xlinka
+    // lib/global.txt names libraries a sibling calls into without listing them as needed, libtheoradec for
+    // libtheoraenc. loaded local libtheoraenc cant see them and it binds at load, so it failed and took libavcodec and
+    // every h264 picture down with it. those load with global symbols, the order file already puts them first - xlinka
     private static string? PrepareLinux()
     {
         string? bundle = FindLinuxBundle();
         if (bundle != null)
         {
+            // the bundled config keeps host fonts and adds ours for hosts with no sans font installed - xlinka
+            string fonts = Path.Combine(bundle, "fonts", "fonts.conf");
+            if (File.Exists(fonts))
+                SetNativeEnvironment("FONTCONFIG_FILE", fonts);
             string lib = Path.Combine(bundle, "lib");
+            string sharedList = Path.Combine(lib, "global.txt");
+            var shared = File.Exists(sharedList)
+                ? new System.Collections.Generic.HashSet<string>(File.ReadAllLines(sharedList).Select(l => l.Trim()).Where(l => l.Length > 0))
+                : new System.Collections.Generic.HashSet<string>();
             int failed = 0;
             foreach (var line in File.ReadAllLines(Path.Combine(lib, "load-order.txt")))
             {
@@ -177,7 +199,9 @@ public static class LibVlcRuntime
                     continue;
                 try
                 {
-                    nint handle = NativeLibrary.Load(Path.Combine(lib, soname));
+                    nint handle = shared.Contains(soname)
+                        ? LoadGlobal(Path.Combine(lib, soname))
+                        : NativeLibrary.Load(Path.Combine(lib, soname));
                     if (soname == "libvlc.so.5")
                         _linuxLibvlc = handle;
                 }
@@ -247,13 +271,41 @@ public static class LibVlcRuntime
     }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate nint DlOpenFunction([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate nint DlErrorFunction();
+
+    private const int RtldLazy = 0x1;
+    private const int RtldGlobal = 0x100;
+
+    // NativeLibrary only ever loads local. dlopen is in libc from glibc 2.34, in libdl before that - xlinka
+    private static nint LoadGlobal(string path)
+    {
+        foreach (var name in new[] { "libc.so.6", "libdl.so.2" })
+        {
+            if (!NativeLibrary.TryLoad(name, out var dl) || !NativeLibrary.TryGetExport(dl, "dlopen", out var open))
+                continue;
+            nint handle = Marshal.GetDelegateForFunctionPointer<DlOpenFunction>(open)(path, RtldLazy | RtldGlobal);
+            if (handle != IntPtr.Zero)
+                return handle;
+            string? reason = NativeLibrary.TryGetExport(dl, "dlerror", out var error)
+                ? Marshal.PtrToStringUTF8(Marshal.GetDelegateForFunctionPointer<DlErrorFunction>(error)())
+                : null;
+            throw new DllNotFoundException(reason ?? $"dlopen refused {path}");
+        }
+        return NativeLibrary.Load(path);
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int SetEnvFunction([MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string value, int overwrite);
 
     // .NET's SetEnvironmentVariable only changes its own private copy on Unix, fucking useless here. libVLC reads
     // getenv so go through libc setenv
     private static void SetNativeEnvironment(string name, string value)
     {
-        if (NativeLibrary.TryLoad("libc.so.6", out var libc) && NativeLibrary.TryGetExport(libc, "setenv", out var setenv))
+        string library = OperatingSystem.IsMacOS() ? "/usr/lib/libSystem.B.dylib" : "libc.so.6";
+        if (NativeLibrary.TryLoad(library, out var libc) && NativeLibrary.TryGetExport(libc, "setenv", out var setenv))
             Marshal.GetDelegateForFunctionPointer<SetEnvFunction>(setenv)(name, value, 1);
         else
             LumoraLogger.Warn($"LibVlcRuntime: could not set {name}; bundled plugins will not be found");
@@ -270,7 +322,10 @@ public static class LibVlcRuntime
         {
             try
             {
-                foreach (var candidate in Directory.GetDirectories(exeDir!, "data_*"))
+                string dataRoot = OperatingSystem.IsMacOS() ? Path.GetFullPath(Path.Combine(exeDir!, "..", "Resources")) : exeDir!;
+                string pattern = OperatingSystem.IsMacOS()
+                    ? $"data_*_macos_{(RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "arm64" : "x86_64")}" : "data_*";
+                foreach (var candidate in Directory.GetDirectories(dataRoot, pattern))
                 {
                     dataDir = candidate;
                     break;

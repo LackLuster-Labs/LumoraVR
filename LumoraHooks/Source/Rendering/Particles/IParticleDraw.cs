@@ -14,4 +14,8 @@ internal interface IParticleDraw : IDisposable
     void ApplyLodRange(in LodVisibilityRange range);
 
     void Update(LumoraParticleSystem system, bool systemVisible, in ParticleDrawSpace space, in ParticleView view, int queue, int index);
+
+    // the material and its shader set up while hidden, a world loading in the background compiles them before it shows.
+    // false while its mesh is still arriving - xlinka
+    bool Prime(LumoraParticleSystem system, in ParticleDrawSpace space, int queue, int index);
 }

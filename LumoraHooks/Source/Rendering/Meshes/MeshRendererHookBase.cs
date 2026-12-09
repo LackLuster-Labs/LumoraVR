@@ -35,6 +35,7 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
     protected override bool ReadsNodePose => !UseMeshInstance;
 
     protected bool meshWasChanged { get; private set; }
+    private bool _meshHeld;
 
     public U MeshRenderer { get; protected set; } = null!;
 
@@ -121,26 +122,39 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
             // while the held mesh is empty -xlinka
             bool meshRefChanged = Owner.Mesh.GetWasChangedAndClear();
             bool haveRealMesh = meshInstance?.Mesh is ArrayMesh curMesh && curMesh.GetSurfaceCount() > 0;
-            meshWasChanged = meshRefChanged || !haveRealMesh || _meshSourceReplaced;
+            meshWasChanged = meshRefChanged || !haveRealMesh || _meshSourceReplaced || _meshHeld;
+            var lightmap = LightmapReceiver.For(Owner);
             if (meshWasChanged)
             {
                 _meshSourceReplaced = false;
 
+                var heldSource = _surfaceSource;
                 _surfaceSource = null;
                 var godotMesh = GetGodotMeshFromAsset();
-                if (UseMeshInstance && meshInstance != null)
+                // a baked mesh keeps drawing what it had till the new one is uploaded. holding for the bake too swapped
+                // hundreds at once and corrupted the new atlas on the card - xlinka
+                _meshHeld = haveRealMesh && UseMeshInstance && lightmap != null && Owner.Mesh.Target is MeshProvider next
+                    && godotMesh == null && (next.IsLoadPending || next.Asset?.Hook is MeshAssetHook { UploadOnItsWay: true });
+                if (_meshHeld)
+                {
+                    _surfaceSource = heldSource;
+                    meshWasChanged = false;
+                    if (godotMesh == null)
+                        Owner.MarkChangeDirty();
+                }
+                else if (UseMeshInstance && meshInstance != null)
                 {
                     meshInstance.Mesh = godotMesh;
                 }
                 else
                 {
-                    AssignMesh(MeshRenderer, godotMesh);
+                    AssignMesh(MeshRenderer, godotMesh!);
                 }
 
                 // COME BACK UNTIL THE MESH ACTUALLY ARRIVES
                 // finished decodes dirty nothing so a null here is final without a requeue, nasty. bounded for broken
                 // assets -xlinka
-                if (godotMesh == null && Owner.Mesh.Target != null && Owner is { IsDestroyed: false })
+                if (!_meshHeld && godotMesh == null && Owner.Mesh.Target != null && Owner is { IsDestroyed: false })
                 {
                     // count against the cap only once the provider has nothing coming, a slow load would trip it and
                     // the prop stays missing till something re-dirties the hook -xlinka
@@ -171,8 +185,9 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
 
             ApplyBoundsOverride();
 
-            // No material means no draw; a null Godot override would show the default material. Check contents because imported lists may contain index-preserving holes. - xlinka
-            // Soft bodies draw their own deformed copy; see SetLocallyHiddenMesh. - xlinka
+            // no material means no draw, a null godot override shows the bloody default material instead
+            // check the contents, imported lists can hold index preserving holes
+            // soft bodies draw their own deformed copy, see SetLocallyHiddenMesh - xlinka
             ApplyVisible();
 
             // see MeshRenderer.ExtraCullMargin, vertex-shader-displaced UI needs bigger cull bounds
@@ -211,9 +226,9 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
             }
 
             bool materialRefsChanged = Owner.MaterialsChanged
-                || Owner.MaterialPropertyBlocksChanged
+                || Owner.SurfaceOverridesChanged
                 || AnyChanged(Owner.Materials)
-                || AnyChanged(Owner.MaterialPropertyBlocks);
+                || AnyChanged(Owner.SurfaceOverrides);
             bool surfacePrioritiesChanged = Owner.SurfaceRenderPrioritiesChanged
                 || AnyChanged(Owner.SurfaceRenderPriorities);
             bool surfaceAssignmentsChanged = Owner.SurfaceAssignmentsChanged || meshWasChanged;
@@ -224,7 +239,7 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
             if (materialsChanged)
             {
                 Owner.MaterialsChanged = false;
-                Owner.MaterialPropertyBlocksChanged = false;
+                Owner.SurfaceOverridesChanged = false;
                 Owner.SurfaceRenderPrioritiesChanged = false;
                 Owner.SurfaceAssignmentsChanged = false;
                 Owner.OverlayOrderChanged = false;
@@ -236,10 +251,10 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
             }
 
             ApplyInstanceParams();
+            ApplyTransparencySortGroup();
             SyncPerSurfaceInstances();
-            var lightmap = LightmapReceiver.For(Owner);
-            LightmapBinding.Apply(meshInstance, lightmap);
-            foreach (var surface in _perSurfaceInstances) LightmapBinding.Apply(surface, lightmap);
+            LightmapBinding.Apply(meshInstance, lightmap, _meshHeld);
+            foreach (var surface in _perSurfaceInstances) LightmapBinding.Apply(surface, lightmap, _meshHeld);
             ApplyLodRange();
             ReportOnce();
             TellWearing(DrawsPlain());
@@ -289,7 +304,7 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
     {
         if (meshInstance == null || !_materialsApplied || _surfaceStillLoading || Owner.PerSurfaceOrdering
             || _perSurfaceInstances.Count > 0 || Owner.HasOverlayOrder || Owner.ViewLayers != 0
-            || Owner.MaterialPropertyBlocks.Count > 0)
+            || Owner.SurfaceOverrides.Count > 0)
             return false;
         var priorities = Owner.SurfaceRenderPriorities;
         for (int i = 0; i < priorities.Count; i++)
@@ -407,14 +422,14 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
 
     private void SyncPerSurfaceInstances()
     {
-        if (!Owner.PerSurfaceOrdering)
+        if (!Owner.PerSurfaceOrdering || _hasTransparencySortGroup)
         {
             if (_perSurfaceInstances.Count > 0)
             {
                 foreach (var inst in _perSurfaceInstances)
                     if (GodotObject.IsInstanceValid(inst)) inst.QueueFree();
                 _perSurfaceInstances.Clear();
-                if (meshInstance != null) meshInstance.Visible = Owner.Enabled;
+                ApplyVisible();
             }
             return;
         }
@@ -492,7 +507,7 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
         get
         {
             if (meshInstance == null || _surfaceStillLoading || Owner.HasInstanceParams || Owner.HasOverlayOrder
-                || Owner.PerSurfaceOrdering || _perSurfaceInstances.Count > 0 || Owner.ViewLayers != 0)
+                || Owner.PerSurfaceOrdering || _perSurfaceInstances.Count > 0 || Owner.ViewLayers != 0 || _hasTransparencySortGroup)
                 return false;
             int count = GetSurfaceCount();
             for (int i = 0; i < count; i++)
@@ -516,7 +531,7 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
     {
         instance = meshInstance;
         return instance != null && GodotObject.IsInstanceValid(instance)
-            && !Owner.PerSurfaceOrdering && _perSurfaceInstances.Count == 0;
+            && (!Owner.PerSurfaceOrdering || _hasTransparencySortGroup) && _perSurfaceInstances.Count == 0;
     }
 
     MeshInstance3D? IDrawnInstance.DrawnInstance
@@ -608,6 +623,7 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
         if (!SlotHook.TryGetDrawnTransform(slot, out var transform))
             return;
         _placeStale = false;
+        ApplyTransparencySortGroup();
         if (!force && _hasPlaced && transform == _placed)
             return;
         // with the view first it glides there over one world frame, see ViewBlend. what rides with you lands with the
@@ -626,9 +642,9 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
             {
                 bool carried = ViewBlend.Carried(slot);
                 if (_perSurfaceInstances.Count == 0)
-                    ViewBlend.Moved(meshInstance.GetInstance(), in _placed, in transform, carried);
+                    ViewBlend.Moved(meshInstance, in _placed, in transform, carried);
                 foreach (var surface in _perSurfaceInstances)
-                    ViewBlend.Moved(surface.GetInstance(), in _placed, in transform, carried);
+                    ViewBlend.Moved(surface, in _placed, in transform, carried);
             }
         }
         _placed = transform;
@@ -674,6 +690,8 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
         for (int i = 0; i < count; i++)
         {
             var material = GetSurfaceMaterial(i);
+            if (i == count - 1 && !overlay && material != null)
+                material = WithExtraPasses(i, material);
             if (overlay && material != null)
             {
                 if (!_overlayClones.TryGetValue(material, out var clone))
@@ -681,6 +699,7 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
                 _overlayClonesUsed[material] = clone;
                 material = clone;
             }
+            material = PlugMaterials.Filter(Owner, meshInstance, i, material)!;
             // re-setting the same material re-files the instance and re-renders every point and spot light shadow on
             // it, bloody hell -xlinka
             if (!ReferenceEquals(meshInstance.GetSurfaceOverrideMaterial(i), material))
@@ -847,6 +866,84 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
 
     private readonly LoadingSkinWatch _loadingSkin = new();
 
+    // materials past the last submesh draw again over the last surface, one pass each in order, the way the package
+    // means them. the chain is this renderers own copy so the shared materials are never written, and a shared
+    // material is a new object whenever its content changes, so a different base or pass rebuilds it - xlinka
+    private Material? _passBase;
+    private Material? _passChain;
+    private int _passFirst = -1;
+    private int _passSubmesh = -1;
+    private readonly System.Collections.Generic.List<Material> _passSources = new();
+    private readonly System.Collections.Generic.List<Material> _passWanted = new();
+
+    private Material WithExtraPasses(int surface, Material material)
+    {
+        _passWanted.Clear();
+        int first = -1;
+        // a generated mesh numbers materials by surface already, only a mesh asset knows its submeshes
+        if (_surfaceSource != null && !Owner.LocalAway && !ReferenceEquals(material, LoadingPlaceholderMaterial.Get()))
+        {
+            first = System.Math.Max(_surfaceSource.SubmeshTotal, _surfaceSource.SubmeshForSurface(surface) + 1);
+            for (int index = first; index < Owner.Materials.Count; index++)
+            {
+                var element = Owner.Materials.GetElement(index);
+                if (SharedOf(element.Asset) is Material pass)
+                    _passWanted.Add(pass);
+                else if (element.Target != null)
+                    _surfaceStillLoading = true;
+            }
+        }
+        if (_passWanted.Count == 0)
+        {
+            _passBase = _passChain = null;
+            _passFirst = _passSubmesh = -1;
+            _passSources.Clear();
+            return material;
+        }
+        if (_passChain != null && ReferenceEquals(_passBase, material) && SamePasses())
+            return _passChain;
+        var (head, tail) = CopyChain(material);
+        foreach (var pass in _passWanted)
+        {
+            var (start, end) = CopyChain(pass);
+            tail.NextPass = start;
+            tail = end;
+        }
+        _passBase = material;
+        _passChain = head;
+        _passFirst = first;
+        _passSubmesh = _surfaceSource!.SubmeshForSurface(surface);
+        _passSources.Clear();
+        _passSources.AddRange(_passWanted);
+        return head;
+    }
+
+    private bool SamePasses()
+    {
+        if (_passSources.Count != _passWanted.Count)
+            return false;
+        for (int i = 0; i < _passWanted.Count; i++)
+        {
+            if (!ReferenceEquals(_passSources[i], _passWanted[i]))
+                return false;
+        }
+        return true;
+    }
+
+    // a material and every pass already hung off it, copied, so another pass can go on the end
+    private static (Material Head, Material Tail) CopyChain(Material source)
+    {
+        var head = CloneMaterial(source);
+        var tail = head;
+        for (int guard = 0; guard < 32 && tail.NextPass is { } next; guard++)
+        {
+            var copy = CloneMaterial(next);
+            tail.NextPass = copy;
+            tail = copy;
+        }
+        return (head, tail);
+    }
+
     // null for procedural meshes, generators already number materials by surface and mapping would shift every one
     private MeshAssetHook? _surfaceSource;
 
@@ -932,7 +1029,7 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
     {
         if (!Lumora.Godot.Helpers.PipelineHold.On || provider is not PoiyomiMaterial toon || real == null || meshInstance == null
             || Owner.PerSurfaceOrdering || Owner.HasOverlayOrder
-            || Hold.Wear(meshInstance.GetSurfaceOverrideMaterial(surface), AvatarFallbackMaterial.WhileShaderArrives(toon) ?? LoadingPlaceholderMaterial.Get(), real) is not { } held)
+            || Hold.Wear(PlugMaterials.Underlying(Owner, surface, meshInstance.GetSurfaceOverrideMaterial(surface)), AvatarFallbackMaterial.WhileShaderArrives(toon) ?? LoadingPlaceholderMaterial.Get(), real) is not { } held)
             return real!;
         _surfaceStillLoading = true;
         return held;
@@ -1138,12 +1235,12 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
 
     private MaterialPropertyBlockAsset GetPropertyBlockAsset(int index)
     {
-        if (Owner.MaterialPropertyBlocks.Count == 0 || index >= Owner.MaterialPropertyBlocks.Count)
+        if (Owner.SurfaceOverrides.Count == 0 || index >= Owner.SurfaceOverrides.Count)
         {
             return null!;
         }
 
-        return Owner.MaterialPropertyBlocks.GetElement(index).Asset;
+        return Owner.SurfaceOverrides.GetElement(index).Asset;
     }
 
     private int GetSurfaceCount()
@@ -1177,6 +1274,9 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
     {
         TextureStreaming.Unwear(this);
         WatchSlot(false);
+        WatchTransparencySortRoot(null);
+        TransparencySortGroups.Forget(meshInstance);
+        _hasTransparencySortGroup = false;
         // per-surface instances are siblings of the instance under the slots node so free them one by one -xlinka
         if (!destroyingWorld)
         {
@@ -1188,6 +1288,7 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
         }
         _perSurfaceInstances.Clear();
         _appliedMaterials.Clear();
+        _meshHeld = false;
         _rangeApplied = false;
         _hasPlaced = false;
         _occludable = true;
@@ -1329,9 +1430,9 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
         if (meshInstance == null) return;
 
         var aabb = new Aabb();
-        if (Owner.Mesh.Target is LumoraMeshes.ProceduralMesh proceduralMesh && proceduralMesh.OverrideBoundingBox.Value)
+        if (Owner.Mesh.Target is LumoraMeshes.ProceduralMesh proceduralMesh && proceduralMesh.UseCustomBounds.Value)
         {
-            var box = proceduralMesh.OverridenBoundingBox.Value;
+            var box = proceduralMesh.CustomBounds.Value;
             var min = box.Min;
             var size = box.Max - box.Min;
             aabb = new Aabb(new Vector3(min.x, min.y, min.z), new Vector3(size.x, size.y, size.z));
@@ -1414,10 +1515,9 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
         // Owner.Material ADDS an entry on an empty list so read the list. on an unlinked renderer an empty material
         // lands first and every material shifts one surface late, first surface in godots plain white. nasty -xlinka
         var materialQueue = Owner.Materials.Count > 0 ? Owner.Materials.GetElement(0).Asset?.RenderQueue ?? -1 : -1;
-        var effectiveQueue = (materialQueue >= 0 ? materialQueue : 0) + Owner.SortingOrder.Value;
-
-        // SortingOffset orders transparent objects, RenderPriority is per material, kept in sync for RenderQueue
-        meshInstance.SortingOffset = effectiveQueue;
+        // queues already set material priority, treating 3000 as metres breaks world transparency - xlinka
+        meshInstance.SortingOffset = TransparencySortGroups.SortingOffset(materialQueue, Owner.SortingOrder.Value,
+            TransparencySortGroups.Available);
     }
 
     protected virtual void ApplyShadowCastMode(ShadowCastMode shadowCastMode)
@@ -1434,10 +1534,10 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
                     // DoubleSided only for a back-culled surface that should also cast from its back -xlinka
                     meshInstance.CastShadow = GeometryInstance3D.ShadowCastingSetting.On;
                     break;
-                case ShadowCastMode.ShadowOnly:
+                case ShadowCastMode.ShadowsOnly:
                     meshInstance.CastShadow = GeometryInstance3D.ShadowCastingSetting.ShadowsOnly;
                     break;
-                case ShadowCastMode.DoubleSided:
+                case ShadowCastMode.TwoSided:
                     meshInstance.CastShadow = GeometryInstance3D.ShadowCastingSetting.DoubleSided;
                     break;
             }

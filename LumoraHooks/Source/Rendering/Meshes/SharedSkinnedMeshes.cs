@@ -9,7 +9,8 @@ using Lumora.Core.Phos;
 
 namespace Lumora.Godot.Hooks;
 
-// Share meshes by asset data, omitted triangles and retained shapes. Pose and weights belong to instances; free the mesh when its last lease ends. - xlinka
+// meshes are shared by asset data, omitted triangles and kept shapes. pose and weights belong to each instance
+// and the mesh goes when its last lease ends - xlinka
 internal static class SharedSkinnedMeshes
 {
     // ShapeMap = the renderers shape index for each of the built meshs shapes, null when it carries all of them
@@ -151,9 +152,20 @@ internal static class SharedSkinnedMeshes
             Meshes--;
         }
         if (entry.Ready.IsCompleted)
-            entry.Ready.Result.Mesh?.Dispose();
+            ReleaseMesh(entry.Ready.Result.Mesh);
         else
-            entry.Ready.ContinueWith(static t => t.Result.Mesh?.Dispose(), TaskScheduler.Default);
+            entry.Ready.ContinueWith(static t => ReleaseMesh(t.Result.Mesh), TaskScheduler.Default);
+    }
+
+    private static void ReleaseMesh(ArrayMesh? mesh)
+    {
+        if (mesh == null)
+            return;
+        // the last lease can end before its worker finishes and android frees gpu data with the frame - xlinka
+        if (OperatingSystem.IsAndroid() && OS.GetThreadCallerId() != OS.GetMainThreadId())
+            MainThreadWork.Post("skinned mesh release", mesh.Dispose);
+        else
+            mesh.Dispose();
     }
 
     private static bool SameHidden(bool[]? a, bool[]? b)

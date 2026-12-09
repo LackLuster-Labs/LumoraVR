@@ -23,9 +23,41 @@ internal sealed class MirrorCaptureScene : IDisposable
     private bool _usersOnly, _noLights, _noShadows;
     private int _generation;
     private bool _disposed;
+    private int _probesShown;
+
+    // a scenario of its own starts on the projects whole probe atlas, 256 slots at 128 px is near a gigabyte on the
+    // card once one probe draws in here. sized for the probes it shows the way the worlds own atlas is, and only ever
+    // grown since a resize redraws every probe in it - xlinka
+    private const int AtlasFewestSlots = 16;
+    private const int AtlasHeadroom = 8;
+    private const int AtlasMostSlots = 256;
+    private static readonly StringName AtlasSizeCall = "scenario_set_reflection_atlas_size";
+    private static readonly int AtlasSize = (int)ProjectSettings.GetSetting("rendering/reflections/reflection_atlas/reflection_size", 128);
+    private static int _atlasCall;
+    private int _atlasSlots;
 
     // a moving body can place its renderers past their nodes, poses come from DirectPoses while it does
-    public MirrorCaptureScene() => DirectPoses.AddReader();
+    public MirrorCaptureScene()
+    {
+        DirectPoses.AddReader();
+        FitAtlas(0);
+    }
+
+    private void FitAtlas(int probes)
+    {
+        if (_atlasCall == 0)
+            _atlasCall = RenderingServer.Singleton.HasMethod(AtlasSizeCall) ? 1 : -1;
+        if (_atlasCall < 0)
+            return;
+        int wanted = AtlasFewestSlots;
+        while (wanted < probes + AtlasHeadroom && wanted < AtlasMostSlots)
+            wanted *= 2;
+        wanted = Math.Min(wanted, AtlasMostSlots);
+        if (wanted <= _atlasSlots)
+            return;
+        _atlasSlots = wanted;
+        RenderingServer.Singleton.Call(AtlasSizeCall, World.Scenario, AtlasSize, wanted);
+    }
 
     public void Update(Node3D worldRoot, IReadOnlyCollection<Node3D> userRoots, bool usersOnly, bool noShadows, bool noLights)
     {
@@ -43,7 +75,9 @@ internal sealed class MirrorCaptureScene : IDisposable
             _generation++;
             _userRoots.Clear();
             foreach (var root in userRoots) _userRoots.Add(root);
+            _probesShown = 0;
             Scan(worldRoot, null);
+            FitAtlas(_probesShown);
 
             _removed.Clear();
             foreach (var (source, instance) in _instances)
@@ -87,6 +121,8 @@ internal sealed class MirrorCaptureScene : IDisposable
                 }
                 instance.Generation = _generation;
                 instance.UserRoot = userRoot;
+                if (visual is ReflectionProbe && visual.IsVisibleInTree())
+                    _probesShown++;
             }
         }
         for (int i = 0, count = node.GetChildCount(); i < count; i++)
@@ -120,6 +156,7 @@ internal sealed class MirrorCaptureScene : IDisposable
         private int _countedSurfaces, _countedShapes, _blendCount;
         private Rid _skeleton;
         private Transform3D _transform;
+        private TransparencySortGroups.State _transparencySortGroup;
         private uint _layers = uint.MaxValue;
         private bool? _visible;
         private float[] _blendWeights = Array.Empty<float>();
@@ -216,6 +253,7 @@ internal sealed class MirrorCaptureScene : IDisposable
                 }
             }
             if (source is not GeometryInstance3D geometry) return;
+            TransparencySortGroups.Copy(geometry, Rid, ref _transparencySortGroup);
             // static draw config only refreshes with discovery, otherwise its dozens of native calls per object per eye frame
             if (refreshProperties)
             {

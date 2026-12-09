@@ -15,7 +15,7 @@ namespace Lumora.Godot.Hooks;
 [ImplementableHook(typeof(Light))]
 public class LightHook : NodeBackedComponentHook<Light, Light3D>
 {
-    private static readonly bool Standalone = OS.HasFeature("android");
+    private static bool Standalone => GraphicsPolicy.UsesMobileShadows;
 
     public static IHook<Light> Constructor() => new LightHook();
 

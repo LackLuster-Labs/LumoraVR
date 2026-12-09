@@ -11,7 +11,8 @@ using Lumora.Godot.Helpers;
 
 namespace Lumora.Godot.Hooks;
 
-// View-specific copies use the requested materials and view band. Exclude overridden meshes from batching/occlusion; skinned copies share skin, skeleton and weights. - xlinka
+// view specific copies use the requested materials and view band, overridden meshes stay out of batching and
+// occlusion and skinned copies share skin, skeleton and weights - xlinka
 [ImplementableHook(typeof(ViewMaterialOverride))]
 public sealed class ViewMaterialOverrideHook : ComponentHook<ViewMaterialOverride>
 {
@@ -106,7 +107,7 @@ public sealed class ViewMaterialOverrideHook : ComponentHook<ViewMaterialOverrid
         var copy = _copy.Instance;
         // the eyes and the window only draw a toon too big for an ubershader once its own bloody pipelines exist, so
         // the copy keeps the stand-in till its drawn with them. every other scope is a side view, drawn as stock -xlinka
-        bool hold = PipelineHold.On && _scope is ViewMaterialScope.OwnEyes or ViewMaterialScope.ExternalView;
+        bool hold = PipelineHold.On && _scope is ViewMaterialScope.OwnEyes or ViewMaterialScope.ThirdPerson;
         if (hold)
             Hold.BeginPass(copy);
         for (int i = 0; i < _owned.Count && i < copy.GetSurfaceOverrideMaterialCount(); i++)
@@ -214,7 +215,7 @@ public sealed class ViewMaterialOverrideHook : ComponentHook<ViewMaterialOverrid
     private static ViewContext ContextOf(ViewMaterialScope scope) => scope switch
     {
         ViewMaterialScope.OwnEyes => ViewContext.UserView,
-        ViewMaterialScope.ExternalView => ViewContext.ExternalView,
+        ViewMaterialScope.ThirdPerson => ViewContext.ExternalView,
         ViewMaterialScope.Mirror => ViewContext.Mirror,
         ViewMaterialScope.Portal => ViewContext.Portal,
         ViewMaterialScope.Camera => ViewContext.Camera,

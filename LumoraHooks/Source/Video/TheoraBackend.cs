@@ -8,7 +8,8 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Godot.Hooks.Video;
 
-// Godot players output to buses. Capture each video on its own muted bus and route samples through our mixer; bus effects run before mute. - xlinka
+// godot players only output to buses, so each video gets its own muted bus and the samples go through our
+// mixer. bus effects run before the mute - xlinka
 public sealed class TheoraBackend : IVideoDecoderBackend
 {
     private const string BusPrefix = "LumoraVideo";
@@ -43,7 +44,7 @@ public sealed class TheoraBackend : IVideoDecoderBackend
 
     public string EngineName => MediaServices.EngineNative;
 
-    public float CurrentClockError => _clockError;
+    public float ClockDrift => _clockError;
     public VideoStats Stats => default;
 
     public event Action<VideoReadyInfo>? Ready;

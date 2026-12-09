@@ -65,7 +65,8 @@ internal static class MaterialPropertyApplicator
             CopyShaderParameters(shaderMaterial, fresh);
             foreach (var (property, value) in properties)
             {
-                Apply(fresh, materialType, property, value);
+                string mapped = property == "Texture" && materialType == MaterialType.Poiyomi ? "_MainTex" : property;
+                Apply(fresh, materialType, mapped, value);
             }
             return fresh;
         }
@@ -191,8 +192,32 @@ internal static class MaterialPropertyApplicator
             Lumora.Core.Math.float3 f3 => Variant.From(new Vector3(f3.x, f3.y, f3.z)),
             Lumora.Core.Math.float4 f4 => Variant.From(new Vector4(f4.x, f4.y, f4.z, f4.w)),
             Lumora.Core.Math.colorHDR hdr => Variant.From(new Color(hdr.r, hdr.g, hdr.b, hdr.a)),
+            Lumora.Core.Math.int2 i2 => Variant.From(new Vector2I(i2.x, i2.y)),
+            Lumora.Core.Math.int3 i3 => Variant.From(new Vector3I(i3.x, i3.y, i3.z)),
+            Lumora.Core.Math.int4 i4 => Variant.From(new Vector4I(i4.x, i4.y, i4.z, i4.w)),
+            // the renderer reads a mat2 off a Transform2D's two axes, a mat3 off a Basis and a mat4 off a Projection,
+            // each column by column like ours
+            Lumora.Core.Math.float2x2 m2 => Variant.From(new Transform2D(new Vector2(m2.c0.x, m2.c0.y), new Vector2(m2.c1.x, m2.c1.y), Vector2.Zero)),
+            Lumora.Core.Math.float3x3 m3 => Variant.From(new Basis(new Vector3(m3.c0.x, m3.c0.y, m3.c0.z),
+                new Vector3(m3.c1.x, m3.c1.y, m3.c1.z), new Vector3(m3.c2.x, m3.c2.y, m3.c2.z))),
+            Lumora.Core.Math.float4x4 m4 => Variant.From(new Projection(new Vector4(m4.c0.x, m4.c0.y, m4.c0.z, m4.c0.w),
+                new Vector4(m4.c1.x, m4.c1.y, m4.c1.z, m4.c1.w), new Vector4(m4.c2.x, m4.c2.y, m4.c2.z, m4.c2.w),
+                new Vector4(m4.c3.x, m4.c3.y, m4.c3.z, m4.c3.w))),
+            // uniform arrays, flat runs of numbers, colours kept as colours so they still get taken out of sRGB
+            float[] numbers => Variant.From(numbers),
+            int[] whole => Variant.From(whole),
+            Lumora.Core.Math.colorHDR[] colours => Variant.From(Colours(colours)),
+            global::Godot.Collections.Array pictures => Variant.From(pictures),
             _ => default
         };
+    }
+
+    private static Color[] Colours(Lumora.Core.Math.colorHDR[] colours)
+    {
+        var made = new Color[colours.Length];
+        for (int i = 0; i < colours.Length; i++)
+            made[i] = new Color(colours[i].r, colours[i].g, colours[i].b, colours[i].a);
+        return made;
     }
 
     private static void ApplyStandard(StandardMaterial3D material, string property, object value)
@@ -356,11 +381,11 @@ internal static class MaterialPropertyApplicator
 
     private static string MapShaderProperty(MaterialType materialType, string property)
     {
-        bool isUnlit = materialType is MaterialType.Unlit or MaterialType.UI_Unlit or MaterialType.UI_StencilWrite or MaterialType.UI_StencilTest or MaterialType.UI_Text or MaterialType.UI_TextStencil or MaterialType.Text;
-        bool isOverlay = materialType == MaterialType.OverlayUnlit;
+        bool isUnlit = materialType is MaterialType.Unlit or MaterialType.UIUnlit or MaterialType.UIStencilWrite or MaterialType.UIStencilTest or MaterialType.UIText or MaterialType.UITextStencil or MaterialType.Text;
+        bool isOverlay = materialType == MaterialType.UnlitOverlay;
         bool isMetaball = materialType == MaterialType.Metaball;
-        bool isOverlayFresnel = materialType == MaterialType.OverlayFresnel;
-        bool isFresnelLerp = materialType == MaterialType.FresnelLerp;
+        bool isOverlayFresnel = materialType == MaterialType.FresnelOverlay;
+        bool isFresnelLerp = materialType == MaterialType.FresnelBlend;
 
         return property switch
         {
@@ -382,7 +407,9 @@ internal static class MaterialPropertyApplicator
             "BehindTextureOffset" when isOverlay => "behind_uv_offset",
             "UseVertexColor" when isOverlay => "use_vertex_color",
             "TintColor" when isUnlit => "albedo_color",
-            "Texture" when isUnlit => "albedo_texture",
+            "Texture" when materialType is MaterialType.ToonExtended or MaterialType.Panorama => "main_texture",
+            "Texture" when materialType is MaterialType.LitFrontBack or MaterialType.LitFrontBackSpecular => "front_albedo_texture",
+            "Texture" => "albedo_texture",
             "AlbedoColor" => "albedo_color",
             "AlbedoTexture" => "albedo_texture",
             "TextureScale" when isUnlit => "uv_scale",

@@ -9,7 +9,7 @@ using Lumora.Core.Phos;
 
 namespace Lumora.Godot.Hooks;
 
-// AssetHookRegistry requires this attribute; without it MeshDataAsset receives a null hook. - xlinka
+// AssetHookRegistry needs this attribute or MeshDataAsset gets a null hook - xlinka
 [ImplementableHook(typeof(MeshDataAsset))]
 public class MeshAssetHook : AssetHook, IMeshAssetHook
 {
@@ -51,6 +51,9 @@ public class MeshAssetHook : AssetHook, IMeshAssetHook
     // an empty submesh makes no surface so surface and submesh numbers diverge, renderer materials go by submesh -xlinka
     public int SubmeshForSurface(int surface) =>
         _surfaceSubmeshes != null && surface < _surfaceSubmeshes.Length ? _surfaceSubmeshes[surface] : surface;
+
+    // submeshes in the mesh, empty ones too, so a renderer can tell which materials go past the last one - xlinka
+    public int SubmeshTotal { get; private set; }
 
     // a deferred mesh counts, the first reader makes it real and every caller checks this before touching GodotMesh
     public bool IsValid => _godotMesh != null || _deferredMesh != null;
@@ -194,7 +197,8 @@ public class MeshAssetHook : AssetHook, IMeshAssetHook
     // if a mesh already landed for this asset the surfaces go into it, or holders stay on a mesh nothing updates -xlinka
     private void Commit(MeshUpload upload)
     {
-        if (_godotMesh == null && !IsMainThread())
+        // android prepares the arrays on workers but uploads them with the frame, like textures - xlinka
+        if (!System.OperatingSystem.IsAndroid() && _godotMesh == null && !IsMainThread())
         {
             var built = BuildFresh(upload);
             if (built != null)
@@ -328,6 +332,7 @@ public class MeshAssetHook : AssetHook, IMeshAssetHook
         ClearDeferred(upload.Source);
         _godotMesh = built;
         _surfaceSubmeshes = upload.SurfaceSubmeshes.Count > 0 ? upload.SurfaceSubmeshes.ToArray() : null;
+        SubmeshTotal = upload.SubmeshCount;
         ReleaseSurfaces(upload);
         ReportDropped(upload);
     }
@@ -442,6 +447,7 @@ public class MeshAssetHook : AssetHook, IMeshAssetHook
 
         AddSurfaces(_godotMesh, upload);
         _surfaceSubmeshes = upload.SurfaceSubmeshes.Count > 0 ? upload.SurfaceSubmeshes.ToArray() : null;
+        SubmeshTotal = upload.SubmeshCount;
 
         // the surface has its own copy now, staging arrays hold native storage that otherwise waits for a finalizer -xlinka
         ReleaseSurfaces(upload);
@@ -670,8 +676,12 @@ public class MeshAssetHook : AssetHook, IMeshAssetHook
         }
         if (_godotMesh != null)
         {
-            _godotMesh.Dispose();
+            var mesh = _godotMesh;
             _godotMesh = null!;
+            if (System.OperatingSystem.IsAndroid() && !IsMainThread())
+                MainThreadWork.Post("mesh release", mesh.Dispose);
+            else
+                mesh.Dispose();
         }
     }
 }

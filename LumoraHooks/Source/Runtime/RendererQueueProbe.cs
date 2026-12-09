@@ -18,6 +18,7 @@ public static class RendererQueueProbe
     // out the frame being drawn, every world frame
     public static double Flush(string before)
     {
+        using var frameStage = Lumora.Core.Logging.MainThreadWatch.Enter("renderer command queue flush");
         if (!RenderingServer.IsOnRenderThread())
             return 0.0;
         if (!_mesh.IsValid)

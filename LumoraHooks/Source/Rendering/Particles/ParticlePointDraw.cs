@@ -100,16 +100,7 @@ internal sealed class ParticlePointDraw : IParticleDraw
             return;
         }
 
-        var texture = renderer.Texture.Target?.Asset?.Hook is IGodotTexture hook && hook.IsValid ? hook.GodotTexture2D : null;
-        var authored = renderer.Material.Asset?.GodotMaterial as Material;
-
-        var settings = ParticleDrawSettings.Default;
-        settings.SizeScale = renderer.SizeScale.Value;
-        settings.Sort = renderer.Sort.Value;
-        settings.UseFrames = renderer.UseFlipbook.Value && system.HasFlipbook;
-        settings.FrameCount = system.FlipbookFrameCount;
-
-        ApplyLook(system, renderer, texture, authored, in settings, queue + renderer.OrderOffset.Value, index);
+        var settings = ApplyCurrentLook(system, queue, index);
 
         bool repack = system.RenderVersion != _packedRenderVersion
                       || settings != _packedSettings
@@ -120,6 +111,30 @@ internal sealed class ParticlePointDraw : IParticleDraw
         bool show = !_empty;
         if (_instance.Visible != show)
             _instance.Visible = show;
+    }
+
+    public bool Prime(LumoraParticleSystem system, in ParticleDrawSpace space, int queue, int index)
+    {
+        var renderer = Renderer;
+        if (GodotObject.IsInstanceValid(_instance) && !renderer.IsDestroyed && renderer.Enabled.Value && (renderer.Slot?.IsActive ?? false))
+            ApplyCurrentLook(system, queue, index);
+        return true;
+    }
+
+    private ParticleDrawSettings ApplyCurrentLook(LumoraParticleSystem system, int queue, int index)
+    {
+        var renderer = Renderer;
+        var texture = renderer.Texture.Target?.Asset?.Hook is IGodotTexture hook && hook.IsValid ? hook.GodotTexture2D : null;
+        var authored = renderer.Material.Asset?.GodotMaterial as Material;
+
+        var settings = ParticleDrawSettings.Default;
+        settings.SizeScale = renderer.SizeScale.Value;
+        settings.Sort = renderer.Sort.Value;
+        settings.UseFrames = renderer.UseFlipbook.Value && system.HasFlipbook;
+        settings.FrameCount = system.FlipbookFrameCount;
+
+        ApplyLook(system, renderer, texture, authored, in settings, queue + renderer.OrderOffset.Value, index);
+        return settings;
     }
 
     private void Pack(LumoraParticleSystem system, in ParticleDrawSettings settings, in ParticleDrawSpace space, in ParticleView view)

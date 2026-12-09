@@ -72,9 +72,8 @@ public sealed partial class ParticleSystemHook : ComponentHook<LumoraParticleSys
     private Mesh? _authoredMesh;
     private bool _authoredMeshLogged;
 
-    // same resolution as MeshRendererHookBase, a MeshProvider gives the ArrayMesh its asset hook built and a
-    // procedural mesh gives its own
-    // null while an asset is still decoding, not an error, this re-runs every pass
+    // same resolution as MeshRendererHookBase, a MeshProvider gives the ArrayMesh its asset hook built and a procedural
+    // mesh gives its own. null while an asset is still decoding is not an error, this re-runs every pass - xlinka
     private int _meshWaitPasses;
     private bool _meshWaitLogged;
 
@@ -115,7 +114,7 @@ public sealed partial class ParticleSystemHook : ComponentHook<LumoraParticleSys
     }
 
     // identical procedural meshes share one godot mesh and a changed one can move to another, the particle mesh
-    // follows on the next apply
+    // follows on the next apply - xlinka
     private MeshHook? _meshSource;
 
     private void WatchMeshSource(MeshHook? source)
@@ -164,7 +163,7 @@ public sealed partial class ParticleSystemHook : ComponentHook<LumoraParticleSys
     private SpotLight3D?[] _spotNodes = System.Array.Empty<SpotLight3D?>();
 
     // World space = _processNode lifted out of the slot onto the world root times the simulation scale. _worldNode, a
-    // child of it, sits on the world root alone and strands recorded in world go there
+    // child of it, sits on the world root alone and strands recorded in world go there - xlinka
     private bool _worldPlaced;
     private Transform3D _placed;
     private Node3D? _worldNode;
@@ -205,7 +204,11 @@ public sealed partial class ParticleSystemHook : ComponentHook<LumoraParticleSys
         _processNode.AddChild(_instance);
 
         ApplyChanges();
+        ParticleDrawDriver.Add(this);
     }
+
+    // godot would still process the system's own node, the driver pulls only these
+    internal bool Pullable => _processNode != null && GodotObject.IsInstanceValid(_processNode) && _processNode.CanProcess();
 
     public override void ApplyChanges()
     {
@@ -215,8 +218,8 @@ public sealed partial class ParticleSystemHook : ComponentHook<LumoraParticleSys
         var renderQueue = System.Math.Clamp(Owner.RenderQueue.Value, -100, 10000);
         _material.RenderPriority = System.Math.Clamp(renderQueue, -128, 127);
         _instance.SortingOffset = renderQueue;
-        _instance.Visible = Owner.RenderParticles.Value && Owner.Enabled.Value && (Owner.Slot?.IsActive ?? false)
-                            && Owner.RendererCount == 0;
+        ShowBuiltin(Owner.RenderParticles.Value && Owner.Enabled.Value && (Owner.Slot?.IsActive ?? false)
+                    && Owner.RendererCount == 0);
         ApplyBlendMode();
         ApplyAuthoredMaterial();
         _material.SetShaderParameter("emission_strength", Owner.EmissionStrength.Value);
@@ -265,7 +268,7 @@ public sealed partial class ParticleSystemHook : ComponentHook<LumoraParticleSys
     private void ApplyBounds()
     {
         // generous custom AABB. particles sim engine-side in slot-local space, extents plus travel headroom stop
-        // godot culling a system whose origin is off screen
+        // godot culling a system whose origin is off screen - xlinka
         var extents = Owner.EmitterExtents.Value;
         float height = System.Math.Max(Owner.InitialSpeed.Value * Owner.Lifetime.Value * 1.8f, 1f);
         float pad = System.Math.Max(System.Math.Max(extents.x, extents.z), 1f);
@@ -275,7 +278,7 @@ public sealed partial class ParticleSystemHook : ComponentHook<LumoraParticleSys
     }
 
     // world space, the node sits at the world origin so a box around the slot means nothing
-    // uses the particles own bounds grown a quarter, kept till they leave it or shrink to an eighth
+    // uses the particles own bounds grown a quarter, kept till they leave it or shrink to an eighth - xlinka
     private void ApplySimulationBounds()
     {
         if (!Owner.TryGetSimulationBounds(out var min, out var max))
@@ -301,8 +304,8 @@ public sealed partial class ParticleSystemHook : ComponentHook<LumoraParticleSys
         return System.Math.Max(1f, MathF.Sqrt(x * x + y * y + z * z));
     }
 
-    // World-space particles use a top-level Node3D with the drawn world-root transform and simulation scale, retaining inherited visibility. Slot matrices can differ by a frame. - xlinka
-    // System-space particles stay at identity under the slot. - xlinka
+    // World space sits on a top level Node3D with the drawn world root transform and sim scale, keeping inherited
+    // visibility, slot matrices can be a frame apart. System space stays at identity under the slot - xlinka
     private void ApplySpace()
     {
         if (!Owner.IsWorldSpace)
@@ -337,7 +340,7 @@ public sealed partial class ParticleSystemHook : ComponentHook<LumoraParticleSys
     private Transform3D WorldRootTransform()
     {
         var root = (Owner.World?.Hook as WorldHook)?.WorldRoot;
-        return root != null && GodotObject.IsInstanceValid(root) && root.IsInsideTree() ? root.GlobalTransform : Transform3D.Identity;
+        return root != null && GodotObject.IsInstanceValid(root) ? ParticleDrawDriver.RootTransform(root) : Transform3D.Identity;
     }
 
     private Node3D WorldNode()
@@ -355,6 +358,7 @@ public sealed partial class ParticleSystemHook : ComponentHook<LumoraParticleSys
 
     public override void Destroy(bool destroyingWorld)
     {
+        ParticleDrawDriver.Remove(this);
         WatchMeshSource(null);
         if (!destroyingWorld)
         {
@@ -383,7 +387,7 @@ public sealed partial class ParticleSystemHook : ComponentHook<LumoraParticleSys
         ApplySpace();
 
         // visibility range only hides the mesh, a promoted light has no range and the simulation stops publishing out
-        // here, so both get set separately
+        // here, so both get set separately - xlinka
         bool visible = Owner.RenderParticles.Value && Owner.Enabled.Value && (Owner.Slot?.IsActive ?? false) && !Owner.IsBeyondViewDistance();
 
         if (Owner.RendererCount > 0)
@@ -404,8 +408,18 @@ public sealed partial class ParticleSystemHook : ComponentHook<LumoraParticleSys
     private void HideBuiltin()
     {
         _builtinHidden = true;
-        if (_instance.Visible)
-            _instance.Visible = false;
+        ShowBuiltin(false);
+    }
+
+    // the built-in draw's visibility as last set, so a frame that changes nothing asks godot nothing
+    private bool? _builtinShown;
+
+    private void ShowBuiltin(bool show)
+    {
+        if (_builtinShown == show)
+            return;
+        _builtinShown = show;
+        _instance.Visible = show;
     }
 
     // back to the built-in draw exactly as it was, same visibility rule as ApplyChanges, buffer rebuilt on the next pull
@@ -417,20 +431,51 @@ public sealed partial class ParticleSystemHook : ComponentHook<LumoraParticleSys
         _drawSetVersion = -1;
         _builtinHidden = false;
         _lastRenderVersion = -1;
-        _instance.Visible = Owner.RenderParticles.Value && Owner.Enabled.Value && (Owner.Slot?.IsActive ?? false);
+        ShowBuiltin(Owner.RenderParticles.Value && Owner.Enabled.Value && (Owner.Slot?.IsActive ?? false));
+    }
+
+    // a world still loading in the background is never pulled, so every draw and its shader used to be made in the
+    // frame it showed, all of them compiling on main at once. each renderer set gets its draws and looks here instead
+    // while the join gate still holds the world - xlinka
+    private int _primedSet = -1;
+    private int _primeTries;
+
+    internal void Prime()
+    {
+        if (Owner == null || Owner.IsDestroyed || _primedSet == Owner.RendererSetVersion || Owner.RendererCount == 0
+            || !Owner.RenderParticles.Value || !Owner.Enabled.Value || Owner.Slot is not { IsActive: true }
+            || _multiMesh == null || _processNode == null || !GodotObject.IsInstanceValid(_processNode) || !_processNode.IsInsideTree())
+            return;
+        SyncDraws();
+        var space = DrawSpace();
+        int queue = System.Math.Clamp(Owner.RenderQueue.Value, -100, 10000);
+        bool done = true;
+        for (int i = 0; i < _draws.Count; i++)
+            done &= _draws[i].Prime(Owner, in space, queue, i);
+        // a mesh that never arrives stops being waited for, the first pull sets it up as it always did - xlinka
+        if (done || ++_primeTries > 600)
+        {
+            _primedSet = Owner.RendererSetVersion;
+            _primeTries = 0;
+        }
+    }
+
+    private ParticleDrawSpace DrawSpace()
+    {
+        var transform = _processNode.GlobalTransform;
+        var basis = transform.Basis;
+        return ParticleDrawSpace.From(
+            new float3(basis.X.X, basis.X.Y, basis.X.Z),
+            new float3(basis.Y.X, basis.Y.Y, basis.Y.Z),
+            new float3(basis.Z.X, basis.Z.Y, basis.Z.Z),
+            new float3(transform.Origin.X, transform.Origin.Y, transform.Origin.Z));
     }
 
     private void PullRenderers(bool visible)
     {
         SyncDraws();
 
-        var transform = _processNode.GlobalTransform;
-        var basis = transform.Basis;
-        var space = ParticleDrawSpace.From(
-            new float3(basis.X.X, basis.X.Y, basis.X.Z),
-            new float3(basis.Y.X, basis.Y.Y, basis.Y.Z),
-            new float3(basis.Z.X, basis.Z.Y, basis.Z.Z),
-            new float3(transform.Origin.X, transform.Origin.Y, transform.Origin.Z));
+        var space = DrawSpace();
         var view = CameraView();
         int queue = System.Math.Clamp(Owner.RenderQueue.Value, -100, 10000);
 
@@ -480,11 +525,17 @@ public sealed partial class ParticleSystemHook : ComponentHook<LumoraParticleSys
     }
 
     // world space, head centre in VR. the shader faces quads by the main camera so this has to agree with it
+    // read once a frame for every system on the same view, see ParticleDrawDriver.ViewOf - xlinka
     private ParticleView CameraView()
     {
         if (_processNode == null || !GodotObject.IsInstanceValid(_processNode) || !_processNode.IsInsideTree())
             return ParticleView.None;
-        var camera = _processNode.GetViewport()?.GetCamera3D();
+        return ParticleDrawDriver.ViewOf(_processNode.GetViewport());
+    }
+
+    internal static ParticleView ReadView(Viewport? viewport)
+    {
+        var camera = viewport?.GetCamera3D();
         if (camera == null || !GodotObject.IsInstanceValid(camera))
             return ParticleView.None;
         var t = camera.GlobalTransform;
@@ -728,9 +779,9 @@ public sealed partial class ParticleSystemHook : ComponentHook<LumoraParticleSys
         var trailsLook = Owner.TrailsLook;
         var ribbonsLook = Owner.RibbonsLook;
         UpdateStrand(ref _trails, trails, "ParticleTrails", visible,
-            trailsLook?.Material.Asset?.GodotMaterial as Material, trailsLook?.GenerateLightingData.Value ?? false);
+            trailsLook?.Material.Asset?.GodotMaterial as Material, trailsLook?.BuildNormals.Value ?? false);
         UpdateStrand(ref _ribbons, ribbons, "ParticleRibbons", visible,
-            ribbonsLook?.Material.Asset?.GodotMaterial as Material, ribbonsLook?.GenerateLightingData.Value ?? false);
+            ribbonsLook?.Material.Asset?.GodotMaterial as Material, ribbonsLook?.BuildNormals.Value ?? false);
     }
 
     // strands in simulation space ride _processNode with the particles, strands recorded in world sit on the world root
@@ -809,7 +860,8 @@ public sealed partial class ParticleSystemHook : ComponentHook<LumoraParticleSys
         ApplyLights();
     }
 
-    // Undo simulation-parent scale on each light and multiply its range instead; Godot ignores node scale when shading lights. - xlinka
+    // undo the sim parent scale on each light and scale its range instead, cause of course godot ignores node
+    // scale when shading lights - xlinka
     private void ApplyLights()
     {
         var arbiter = _lights;
@@ -915,17 +967,12 @@ public sealed partial class ParticleSystemHook : ComponentHook<LumoraParticleSys
         node.DistanceFadeLength = LumoraParticleSystem.ViewDistanceFadeMargin;
     }
 
-    // Visibility propagates through Node3D ancestors only. A plain Node would leave background-world particles visible. - xlinka
+    // visibility only propagates through Node3D ancestors, a plain Node leaves background world particles showing
+    // ParticleDrawDriver pulls every system in one pass, this node only carries the draws - xlinka
     private sealed partial class ParticleProcessNode : Node3D
     {
         private readonly ParticleSystemHook _hook;
         public ParticleProcessNode(ParticleSystemHook hook) => _hook = hook;
         public ParticleProcessNode() => _hook = null!;
-
-        public override void _Process(double delta)
-        {
-            using var godotSideCost = global::Lumora.Godot.Hooks.GodotSideCost.Time("ParticleSystemHook");
-            _hook?.PullRender((float)delta);
-        }
     }
 }

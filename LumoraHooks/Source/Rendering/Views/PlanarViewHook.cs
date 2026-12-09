@@ -12,10 +12,10 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 namespace Lumora.Godot.Hooks;
 
 // rectangular mirrors use a glass-aligned off-axis frustum per eye and surface UVs, through the part of the glass
-// that eye sees. generic CameraPortal surfaces keep screen projection, cut to the part of the screen the surface covers,
+// that eye sees. generic PlanarView surfaces keep screen projection, cut to the part of the screen the surface covers,
 // with a square near plane at the nearest glass. reflection_window tells the material which part a capture holds
-[ImplementableHook(typeof(CameraPortal), typeof(Lumora.Core.Components.Mirror))]
-public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IViewCapture
+[ImplementableHook(typeof(PlanarView), typeof(Lumora.Core.Components.Mirror))]
+public sealed partial class PlanarViewHook : ComponentHook<PlanarView>, IViewCapture
 {
     private const int MaxViews = 2;
     private const int MinSide = 16;
@@ -100,7 +100,7 @@ public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IVie
     public override void Initialize()
     {
         base.Initialize();
-        _processNode = new PortalProcessNode(this) { Name = "CameraPortal" };
+        _processNode = new PortalProcessNode(this) { Name = "PlanarView" };
         attachedNode.AddChild(_processNode);
         TextureViewers.Watch(this, true);
     }
@@ -111,7 +111,6 @@ public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IVie
     private readonly float[] _drawnFar = new float[MaxViews];
     private readonly bool[] _drawing = new bool[MaxViews];
 
-    // only drawn while an eye sees the glass
     int IViewCapture.Depth => 0;
 
     float IViewCapture.Share(in Vector3 centre, float radius, uint layers, object? asker)
@@ -204,12 +203,12 @@ public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IVie
             return;
         }
 
-        var textureHook = owner.ReflectionTexture.Target?.Asset?.Hook as RenderTextureHook;
+        var textureHook = owner.ViewTexture.Target?.Asset?.Hook as RenderTextureHook;
         if (!ReferenceEquals(textureHook, _boundTexture))
         {
             ReleaseTexture();
             _boundTexture = textureHook;
-            _boundAsset = owner.ReflectionTexture.Target?.Asset;
+            _boundAsset = owner.ViewTexture.Target?.Asset;
             _publishedViews = -1;
             _parked = false;
         }
@@ -227,7 +226,7 @@ public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IVie
             if (!_loggedNoViewer)
             {
                 _loggedNoViewer = true;
-                LumoraLogger.Warn($"CameraPortal '{owner.Slot.SlotName.Value}': no viewer camera to render from.");
+                LumoraLogger.Warn($"PlanarView '{owner.Slot.SlotName.Value}': no viewer camera to render from.");
             }
             Park();
             return;
@@ -246,20 +245,20 @@ public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IVie
             Park();
             return;
         }
-        var localNormal = owner.PlaneNormal.Value;
+        var localNormal = owner.SurfaceNormal.Value;
         if (localNormal.LengthSquared < 1e-8f)
             localNormal = Lumora.Core.Math.float3.Backward;
         var planeNormal = (portalXf.Basis.Inverse().Transposed()
             * new Vector3(localNormal.x, localNormal.y, localNormal.z)).Normalized();
-        var planePos = portalXf.Origin + planeNormal * owner.PlaneOffset.Value;
+        var planePos = portalXf.Origin + planeNormal * owner.SurfaceOffset.Value;
         var glassPos = planePos;
 
-        bool portal = owner.RenderMode.Value == CameraPortal.Mode.Portal;
+        bool portal = owner.Kind.Value == PlanarView.ViewKind.Portal;
         bool rectangularMirror = !portal && owner is Lumora.Core.Components.Mirror;
         var portalMap = Transform3D.Identity;
         if (portal)
         {
-            var target = owner.PortalTarget.Target;
+            var target = owner.Destination.Target;
             if (target == null || target.IsDestroyed)
             {
                 Park();
@@ -273,7 +272,7 @@ public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IVie
             // portal clip plane is the far end: anything between the mapped camera and the target surface is behind
             // the target, not in the picture
             planeNormal = (targetXf.Basis * new Vector3(localNormal.x, localNormal.y, localNormal.z)).Normalized();
-            planePos = targetXf.Origin + planeNormal * owner.PlaneOffset.Value;
+            planePos = targetXf.Origin + planeNormal * owner.SurfaceOffset.Value;
         }
 
         var viewerPos = viewer.GlobalTransform.Origin;
@@ -289,7 +288,7 @@ public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IVie
         if (!portal && !rectangularMirror && (viewerPos - planePos).Dot(planeNormal) <= 0f)
         {
             planeNormal = -planeNormal;
-            planePos = portalXf.Origin + planeNormal * owner.PlaneOffset.Value;
+            planePos = portalXf.Origin + planeNormal * owner.SurfaceOffset.Value;
             glassPos = planePos;
         }
         if (!portal && (viewerPos - planePos).Dot(planeNormal) <= 0f)
@@ -316,7 +315,7 @@ public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IVie
         float viewerAspect = viewerSize.Y > 0f ? viewerSize.X / viewerSize.Y : 1f;
 
         // mirrors allocate the selected longest side, generic screen-projected portals keep a ceiling on the eye's pixel size
-        var asset = owner.ReflectionTexture.Target?.Asset;
+        var asset = owner.ViewTexture.Target?.Asset;
         int ceiling = System.Math.Clamp(
             owner.LocalResolution > 0 ? owner.LocalResolution
                 : owner is Lumora.Core.Components.Mirror mirrorOwner ? mirrorOwner.Resolution.Value
@@ -333,8 +332,8 @@ public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IVie
         float budget = System.MathF.Min(size.X * (float)size.Y, ViewScreens * eyePixels.X * eyePixels.Y);
         double now = owner.World.TotalTime;
 
-        float near = System.Math.Max(0.001f, owner.OverrideNearClip.Value ?? viewer.Near);
-        float far = System.Math.Max(near + 0.01f, owner.LocalRenderDistance ?? owner.OverrideFarClip.Value ?? viewer.Far);
+        float near = System.Math.Max(0.001f, owner.NearClip.Value ?? viewer.Near);
+        float far = System.Math.Max(near + 0.01f, owner.LocalRenderDistance ?? owner.FarClip.Value ?? viewer.Far);
         var glassSize = owner.SurfaceSize.Value;
         bool hasGlass = glassSize.x > 0f && glassSize.y > 0f;
         var glass = new Transform3D(portalXf.Basis, glassPos);
@@ -414,8 +413,9 @@ public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IVie
                 }
                 else
                 {
-#pragma warning disable CS0618 // Fallback for XR interfaces without camera-tracker support.
-                    // Apply interface eye offsets to the same viewer camera the headset uses. User scale is in XR world scale, not the origin node; using that node would put scaled eyes at unscaled height. - xlinka
+#pragma warning disable CS0618 // fallback for XR interfaces without camera tracker support
+                    // interface eye offsets go on the same viewer camera the headset uses. user scale lives in XR world scale, not
+                    // the origin node, going through that node puts scaled eyes at unscaled height - xlinka
                     eye = viewer.GetCameraTransform() * (XRServer.GetHmdTransform().AffineInverse() * xr!.GetTransformForView((uint)v, Transform3D.Identity));
                     projection = xr.GetProjectionForView((uint)v, viewerAspect, near, far);
 #pragma warning restore CS0618
@@ -527,7 +527,8 @@ public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IVie
                     SuspendView(v);
                     continue;
                 }
-                // Keep the near plane perpendicular to the view at the nearest visible glass. Oblique planes break Godot's reconstructed depth range, light clusters, fog and sorting. - xlinka
+                // near plane stays square to the view at the nearest visible glass, an oblique one breaks godots reconstructed
+                // depth range, light clusters, fog and sorting, the whole bloody lot - xlinka
                 float nearest = NearestGlass(projection, toView, glass, glassSize, hasGlass, clipNormal, clipDistance);
                 projection = WithDepthRange(projection, System.Math.Clamp(nearest, near, far * 0.5f), far);
             }
@@ -546,7 +547,8 @@ public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IVie
                 renderedSize = viewSize;
             ConfigureCapture(camera, viewport, owner, viewerViewport);
             camera.GlobalTransform = cam;
-            // Update the renderer transform directly: node transforms flush next frame, but this frame's projection must use this frame's pose. - xlinka
+            // renderer transform set directly, node transforms only flush next frame and this frames projection needs this
+            // frames pose - xlinka
             RenderingServer.CameraSetTransform(camera.GetCameraRid(), camera.GetCameraTransform());
             // last, cos changing the cameras own lens settings resets the projection to the nodes, of course
             var projections = _projections[v] ??= new global::Godot.Collections.Array<Projection> { Projection.Identity };
@@ -671,14 +673,14 @@ public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IVie
     private static bool IsFinite(in Projection p)
         => p.X.IsFinite() && p.Y.IsFinite() && p.Z.IsFinite() && p.W.IsFinite();
 
-    private void ConfigureCapture(Camera3D camera, SubViewport viewport, CameraPortal owner, Viewport viewerViewport)
+    private void ConfigureCapture(Camera3D camera, SubViewport viewport, PlanarView owner, Viewport viewerViewport)
     {
         // make the capture a render dependency of the eye viewport, after a VR mode switch too, or sibling viewport
         // order can make the glass sample last frame. ffs
         RenderingServer.ViewportSetParentViewport(viewport.GetViewportRid(), viewerViewport.GetViewportRid());
-        camera.CullMask = RenderHelper.WithoutFilmedAlone(RenderHelper.CaptureMask(owner.RenderMode.Value == CameraPortal.Mode.Portal));
+        camera.CullMask = RenderHelper.WithoutFilmedAlone(RenderHelper.CaptureMask(owner.Kind.Value == PlanarView.ViewKind.Portal));
         var viewer = RenderHelper.ViewerCamera?.Invoke();
-        var source = owner.OverrideClear.Value ? ClearEnvironment(owner)
+        var source = owner.OwnBackground.Value ? ClearEnvironment(owner)
             : viewer?.Environment ?? viewer?.GetWorld3D()?.Environment;
         if (_usersOnlyEnvironment != owner.LocalUsersOnly)
         {
@@ -704,10 +706,9 @@ public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IVie
             _captureEnvironment.GlowEnabled = false;
             _captureEnvironment.AdjustmentEnabled = false;
             _captureEnvironment.SsrEnabled = false;
-            // SSAO and SSIL only know the captures own picture, which is cut to what the eye sees and changes shape
-            // every frame
-            // so they darken its edges as it moves and cost about a quarter of a captures GPU time on top, shit deal.
-            // fog and the worlds GI stay -xlinka
+            // SSAO and SSIL only know the captures own picture, which is cut to what the eye sees and changes shape every
+            // frame, so they darken its edges as it moves and cost about a quarter of a captures GPU time on top, shit deal.
+            // fog and the worlds GI stay - xlinka
             _captureEnvironment.SsaoEnabled = false;
             _captureEnvironment.SsilEnabled = false;
             if (owner.LocalUsersOnly)
@@ -752,7 +753,7 @@ public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IVie
 
         viewport = new SubViewport
         {
-            Name = index == 0 ? "CameraPortalLeft" : "CameraPortalRight",
+            Name = index == 0 ? "PlanarViewLeft" : "PlanarViewRight",
             RenderTargetUpdateMode = SubViewport.UpdateMode.Always,
             RenderTargetClearMode = SubViewport.ClearMode.Always,
             OwnWorld3D = false,
@@ -821,7 +822,7 @@ public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IVie
     }
 
     // the surface's own drawn instance, only when every material it wears reads reflection_window
-    private static MeshInstance3D? SurfaceInstance(CameraPortal owner)
+    private static MeshInstance3D? SurfaceInstance(PlanarView owner)
     {
         var renderer = owner.Renderer.Target;
         if (renderer == null || renderer.IsDestroyed || renderer.Hook is not IDrawnInstance drawn
@@ -831,7 +832,7 @@ public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IVie
         if (count == 0)
             return null;
         for (int i = 0; i < count; i++)
-            if (renderer.Materials.GetElement(i).Target is not Lumora.Core.Assets.ReflectionMaterial)
+            if (renderer.Materials.GetElement(i).Target is not Lumora.Core.Assets.MirrorMaterial)
                 return null;
         return instance;
     }
@@ -862,7 +863,8 @@ public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IVie
         }
     }
 
-    // Project glass points through the capture lens instead of mapping screen pixels. This preserves the intended eye sample and approximates it for other cameras, including the desktop view in VR. - xlinka
+    // glass points go through the capture lens instead of mapping screen pixels, exact for the eye it was made for
+    // and close enough for any other camera, the desktop view in VR included - xlinka
     private void StoreLens(int view, in Projection projection, in Transform3D cam)
     {
         var lens = projection * new Projection(cam.AffineInverse());
@@ -918,10 +920,10 @@ public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IVie
         _boundAsset?.NotifyBackingReady();
     }
 
-    private global::Godot.Environment ClearEnvironment(CameraPortal owner)
+    private global::Godot.Environment ClearEnvironment(PlanarView owner)
     {
         var env = _clearEnvironment ??= new global::Godot.Environment();
-        switch (owner.Clear.Value)
+        switch (owner.Background.Value)
         {
             case ClearMode.Skybox:
                 env.BackgroundMode = global::Godot.Environment.BGMode.Sky;
@@ -929,7 +931,7 @@ public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IVie
                 break;
             case ClearMode.Color:
                 env.BackgroundMode = global::Godot.Environment.BGMode.Color;
-                var c = owner.ClearColor.Value;
+                var c = owner.BackgroundColor.Value;
                 env.BackgroundColor = new Color(c.r, c.g, c.b, c.a);
                 break;
             default:
@@ -941,6 +943,11 @@ public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IVie
         return env;
     }
 
+    // a parked capture keeps its pictures and its own scene for a quick way back, off this long they go and the next
+    // picture builds them again. building the scene again costs a frame, so a mirror flicked off and on keeps it - xlinka
+    private const ulong ReleaseAfterMs = 30000;
+    private ulong _parkedAt;
+
     private void Park()
     {
         if (Owner != null)
@@ -949,8 +956,13 @@ public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IVie
             Owner.LocalRenderedViews = 0;
         }
         if (_parked)
+        {
+            if (global::Godot.Time.GetTicksMsec() - _parkedAt >= ReleaseAfterMs)
+                ReleaseCaptures();
             return;
+        }
         _parked = true;
+        _parkedAt = global::Godot.Time.GetTicksMsec();
         if (_boundTexture != null)
         {
             if (_offTexture == null)
@@ -968,6 +980,30 @@ public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IVie
             SuspendView(i);
     }
 
+    private void ReleaseCaptures()
+    {
+        if (_captureScene == null && _viewports[0] == null && _viewports[1] == null)
+            return;
+        for (int i = 0; i < MaxViews; i++)
+        {
+            var viewport = _viewports[i];
+            if (viewport != null && GodotObject.IsInstanceValid(viewport))
+            {
+                lock (_liveViewportLock)
+                    _liveViewports.Remove(viewport);
+                viewport.QueueFree();
+            }
+            _viewports[i] = null;
+            _cameras[i] = null;
+            _projections[i] = null;
+            _everRendered[i] = false;
+            _drawing[i] = false;
+            _holds[i] = default;
+        }
+        _captureScene?.Dispose();
+        _captureScene = null;
+    }
+
     private void ReleaseTexture()
     {
         if (_boundTexture == null)
@@ -981,15 +1017,15 @@ public sealed partial class CameraPortalHook : ComponentHook<CameraPortal>, IVie
 
     private sealed partial class PortalProcessNode : Node3D
     {
-        private readonly CameraPortalHook _hook;
-        public PortalProcessNode(CameraPortalHook hook) => _hook = hook;
+        private readonly PlanarViewHook _hook;
+        public PortalProcessNode(PlanarViewHook hook) => _hook = hook;
         public PortalProcessNode() => _hook = null!;
 
         public override void _EnterTree() => RenderingServer.FramePreDraw += UpdateView;
         public override void _ExitTree() => RenderingServer.FramePreDraw -= UpdateView;
         private void UpdateView()
         {
-            using var godotSideCost = global::Lumora.Godot.Hooks.GodotSideCost.Time("CameraPortalHook");
+            using var godotSideCost = global::Lumora.Godot.Hooks.GodotSideCost.Time("PlanarViewHook");
             _hook?.Tick();
         }
     }

@@ -11,8 +11,10 @@ using LumoraRigidBody = Lumora.Core.Components.RigidBody;
 
 namespace Lumora.Godot.Hooks;
 
-// Godot reports contacts only for free rigid bodies. Query held/kinematic objects and walking capsules once per frame from slots with listeners. - xlinka
-// The machine moving an object reports its contacts with surfaces and movers; static surfaces report locally moved objects entering them. A user's machine reports capsule contacts to both sides. - xlinka
+// of course godot only reports contacts for free rigid bodies, so held and kinematic objects and walking
+// capsules get queried once a frame from slots with listeners
+// the machine moving an object reports its contacts with surfaces and movers, static surfaces report locally
+// moved objects entering them and a users machine reports capsule contacts to both sides - xlinka
 public partial class WorldHook : IPhysicsShapeQueryHook
 {
     // a capsule walks a hair off what it stands on and against, so it reaches this much further
@@ -175,7 +177,7 @@ public partial class WorldHook : IPhysicsShapeQueryHook
         owners.Clear();
         if (collider == null || collider.IsDestroyed || collider.Slot == null)
             return false;
-        if (collider.Type.Value == ColliderType.CharacterController)
+        if (collider.Type.Value == ColliderType.CharacterOnly)
         {
             if (collider.Slot.GetComponent<CharacterController>()?.Hook is CharacterControllerHook person
                 && person.GodotCharacterBody is { } body && GodotObject.IsInstanceValid(body))

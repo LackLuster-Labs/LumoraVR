@@ -43,7 +43,7 @@ public sealed partial class BakedLightingHook
             if (pixels == null && probeError != null) { data.Dispose(); Install(null); }
             else Install(data);
             if (probeError != null) Fail(pixels == null ? "Could not load baked probes" : "Lightmaps loaded, but baked probes could not be used", probeError);
-            PlatformNode.ShadowmaskMode = masks != null && key.Item7 >= 0
+            Current.ShadowmaskMode = masks != null && key.Item7 >= 0
                 ? LightmapGIData.ShadowmaskMode.Overlay : LightmapGIData.ShadowmaskMode.None;
         }
         catch (Exception e) { Fail("Could not load Unity lightmaps", e); Install(null); }
@@ -64,8 +64,8 @@ public sealed partial class BakedLightingHook
         if (error != Error.Ok) throw new InvalidDataException("The baked probes do not form a usable volume (" + error + ")");
     }
 
-    // a package's baked direction maps: half-Lambert divided by the direction texture's rebalance coefficient.
-    // Godot stores the same linear-in-normal expression as L0, Y, Z, X packed SH layers.
+    // package baked direction maps are half lambert divided by the direction textures rebalance coefficient
+    // Godot stores the same linear in normal expression as L0, Y, Z, X packed SH layers
     internal static LightmapGIData ConvertUnity(TexturePixels color, TexturePixels? direction, TexturePixels? mask,
         LightmapEncoding encoding, float multiplier, float exponent, int maskChannel, bool srgb)
     {
@@ -98,7 +98,7 @@ public sealed partial class BakedLightingHook
                 Write(layers[1], i, new Color(0.5f + (d.G - 0.5f) * 0.25f, 0, 0));
                 Write(layers[2], i, new Color(0.5f + (d.B - 0.5f) * 0.25f, 0, 0));
                 Write(layers[3], i, new Color(0.5f - (d.R - 0.5f) * 0.25f, 0, 0));
-                // Direction is achromatic; each coefficient applies to all three light channels.
+                // direction has no colour, each coefficient goes on all three light channels
                 for (int layer = 1; layer < 4; layer++)
                 {
                     var half = MemoryMarshal.Cast<byte, Half>(layers[layer].AsSpan());

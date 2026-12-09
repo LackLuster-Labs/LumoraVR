@@ -57,6 +57,13 @@ internal sealed class ParticleRendererDraw : IParticleDraw
     private float _meshRadius = 0.70710678f;
     private int _pushAttempts;
 
+    // what the driver packs this frame, on a pool thread, then uploads on main
+    private LumoraParticleSystem? _pendingSystem;
+    private ParticleDrawSpace _pendingSpace;
+    private int _pendingCount;
+    // what the instance was last set to, reading it back from godot was a call per draw per frame
+    private bool _shown;
+
     public ParticleRendererDraw(Node3D parent, ParticleRendererBase renderer)
     {
         Renderer = renderer;
@@ -99,38 +106,95 @@ internal sealed class ParticleRendererDraw : IParticleDraw
         bool visible = systemVisible && !renderer.IsDestroyed && renderer.Enabled.Value && (renderer.Slot?.IsActive ?? false);
         if (!visible)
         {
-            if (_instance.Visible)
+            if (_shown)
+            {
+                _shown = false;
                 _instance.Visible = false;
+            }
             return;
         }
 
-        var texture = ResolveTexture(renderer);
-        var authored = renderer.Material.Asset?.GodotMaterial as Material;
-        var quadRenderer = renderer as ParticleQuadRenderer;
-        var meshRenderer = renderer as ParticleMeshRenderer;
-        Mesh drawn = meshRenderer != null ? ResolveMesh(meshRenderer) ?? Ball() : _quad;
-
-        var settings = ParticleDrawSettings.For(system, renderer, authored != null, in space, meshRenderer != null ? MeshRadius(drawn) : 0.70710678f);
-        ApplyLook(system, renderer, quadRenderer, meshRenderer, texture, authored, drawn, in settings, queue + renderer.OrderOffset.Value, index);
+        var settings = ApplyCurrentLook(system, in space, queue, index, true);
 
         bool repack = system.RenderVersion != _packedRenderVersion
                       || settings != _packedSettings
                       || (settings.NeedsView && !SameView(in view, in _packedView));
-        if (repack)
-            Pack(system, in settings, in space, in view);
+        if (repack && _pendingSystem == null)
+        {
+            _packedRenderVersion = system.RenderVersion;
+            _packedSettings = settings;
+            _packedView = view;
+            _pendingSystem = system;
+            _pendingSpace = space;
+            ParticleDrawDriver.QueuePack(this);
+        }
 
-        if (!_instance.Visible)
+        if (!_shown)
+        {
+            _shown = true;
             _instance.Visible = true;
+        }
     }
 
-    private void Pack(LumoraParticleSystem system, in ParticleDrawSettings settings, in ParticleDrawSpace space, in ParticleView view)
+    public bool Prime(LumoraParticleSystem system, in ParticleDrawSpace space, int queue, int index)
     {
-        _packedRenderVersion = system.RenderVersion;
-        _packedSettings = settings;
-        _packedView = view;
+        var renderer = Renderer;
+        if (!GodotObject.IsInstanceValid(_instance) || renderer.IsDestroyed || !renderer.Enabled.Value || renderer.Slot is not { IsActive: true })
+            return true;
+        // a mesh still loading is left to its own upload, priming never pushes another - xlinka
+        if (renderer is ParticleMeshRenderer mesh && mesh.Mesh.Target != null && ResolveMesh(mesh, false) == null)
+            return false;
+        ApplyCurrentLook(system, in space, queue, index, false);
+        return true;
+    }
 
-        var source = ParticleRenderSource.From(system, in settings);
-        int packed = _packer.Pack(in source, in settings, in space, in view);
+    private ParticleDrawSettings ApplyCurrentLook(LumoraParticleSystem system, in ParticleDrawSpace space, int queue, int index, bool push)
+    {
+        var renderer = Renderer;
+        var texture = ResolveTexture(renderer);
+        var authored = renderer.Material.Asset?.GodotMaterial as Material;
+        var quadRenderer = renderer as ParticleQuadRenderer;
+        var meshRenderer = renderer as ParticleMeshRenderer;
+        Mesh drawn = meshRenderer != null ? ResolveMesh(meshRenderer, push) ?? Ball() : _quad;
+
+        var settings = ParticleDrawSettings.For(system, renderer, authored != null, in space, meshRenderer != null ? MeshRadius(drawn) : 0.70710678f);
+        ApplyLook(system, renderer, quadRenderer, meshRenderer, texture, authored, drawn, in settings, queue + renderer.OrderOffset.Value, index);
+        return settings;
+    }
+
+    // pool thread, reads only the system's published columns and writes only this draw's packer
+    internal void PackCpu()
+    {
+        var system = _pendingSystem;
+        _pendingCount = 0;
+        if (system == null)
+            return;
+        try
+        {
+            var source = ParticleRenderSource.From(system, in _packedSettings);
+            _pendingCount = _packer.Pack(in source, in _packedSettings, in _pendingSpace, in _packedView);
+        }
+        catch (Exception ex)
+        {
+            _pendingCount = 0;
+            _packedRenderVersion = -1;
+            if (!_packFailureLogged)
+            {
+                _packFailureLogged = true;
+                Lumora.Core.Logging.Logger.Error($"ParticleRendererDraw: packing failed: {ex}");
+            }
+        }
+    }
+
+    private static bool _packFailureLogged;
+
+    // main, after every draw of the frame packed
+    internal void Upload()
+    {
+        _pendingSystem = null;
+        if (!GodotObject.IsInstanceValid(_instance))
+            return;
+        int packed = _pendingCount;
         if (packed == 0)
         {
             _multiMesh.VisibleInstanceCount = 0;
@@ -224,7 +288,7 @@ internal sealed class ParticleRendererDraw : IParticleDraw
     private static Texture2D? ResolveTexture(ParticleRendererBase renderer)
         => renderer.Texture.Target?.Asset?.Hook is IGodotTexture hook && hook.IsValid ? hook.GodotTexture2D : null;
 
-    private Mesh? ResolveMesh(ParticleMeshRenderer renderer)
+    private Mesh? ResolveMesh(ParticleMeshRenderer renderer, bool push)
     {
         switch (renderer.Mesh.Target)
         {
@@ -232,7 +296,7 @@ internal sealed class ParticleRendererDraw : IParticleDraw
                 return meshHook.GodotMesh;
             case LumoraMeshProvider provider when provider.Asset?.Hook is MeshAssetHook assetHook:
                 // upload is fire and forget and can just miss ffs, so a few pushes, not one per frame
-                if (!assetHook.IsValid && provider.Asset.MeshData != null && _pushAttempts < 3)
+                if (push && !assetHook.IsValid && provider.Asset.MeshData != null && _pushAttempts < 3)
                 {
                     _pushAttempts++;
                     assetHook.UploadMesh(provider.Asset.MeshData);
