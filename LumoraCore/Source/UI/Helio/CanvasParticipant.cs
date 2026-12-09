@@ -5,16 +5,16 @@ using System.Threading.Tasks;
 
 namespace Helio.UI;
 
-public abstract class UIComputeComponent : UIComponent
+public abstract class CanvasParticipant : UIComponent
 {
     // opt in if the component needs async work before layout like text shaping -xlinka
-    public virtual bool RequiresPreLayoutCompute => false;
+    public virtual bool NeedsLayoutPrep => false;
 
     public override void OnAwake()
     {
         base.OnAwake();
         RectTransform = Slot.GetComponent<RectTransform>();
-        RectTransform?.NotifyComponentsChanged();
+        RectTransform?.RescanComponents();
     }
 
     public override void OnChanges()
@@ -23,34 +23,34 @@ public abstract class UIComputeComponent : UIComponent
         var rt = RectTransform;
         if (rt != null && !rt.IsDestroyed)
         {
-            FlagChanges(rt);
+            MarkRectDirty(rt);
         }
     }
 
     public override void OnEnabled()
     {
         base.OnEnabled();
-        RectTransform?.NotifyComponentsChanged();
+        RectTransform?.RescanComponents();
     }
 
     public override void OnDisabled()
     {
         base.OnDisabled();
-        RectTransform?.NotifyComponentsChanged();
+        RectTransform?.RescanComponents();
     }
 
     public override void OnDestroying()
     {
         if (Slot != null && !Slot.IsRemoved)
         {
-            Slot.GetComponent<RectTransform>()?.NotifyComponentsChanged();
+            Slot.GetComponent<RectTransform>()?.RescanComponents();
         }
         base.OnDestroying();
     }
 
-    protected abstract void FlagChanges(RectTransform rect);
+    protected abstract void MarkRectDirty(RectTransform rect);
 
-    public abstract void PrepareCompute();
+    public abstract void SnapshotState();
 
-    public virtual ValueTask PreLayoutCompute() => default;
+    public virtual ValueTask PrepareLayoutAsync() => default;
 }

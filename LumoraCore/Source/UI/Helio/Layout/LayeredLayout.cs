@@ -8,14 +8,16 @@ using Lumora.Core.Math;
 namespace Helio.UI.Layout;
 
 [ComponentCategory("UI/Helio/Layout")]
-public class OverlappingLayout : LayoutController
+public class LayeredLayout : LayoutController
 {
     public readonly Sync<float> PaddingLeft;
     public readonly Sync<float> PaddingRight;
     public readonly Sync<float> PaddingTop;
     public readonly Sync<float> PaddingBottom;
-    public readonly Sync<bool> ForceExpandWidth;
-    public readonly Sync<bool> ForceExpandHeight;
+    [OldName("ForceExpandWidth")]
+    public readonly Sync<bool> StretchWidth;
+    [OldName("ForceExpandHeight")]
+    public readonly Sync<bool> StretchHeight;
     // Start = left / top
     public readonly Sync<LayoutAlignment> HorizontalAlignment;
     public readonly Sync<LayoutAlignment> VerticalAlignment;
@@ -29,32 +31,32 @@ public class OverlappingLayout : LayoutController
     private LayoutAlignment _alignX;
     private LayoutAlignment _alignY;
 
-    public OverlappingLayout()
+    public LayeredLayout()
     {
         PaddingLeft = new Sync<float>(this, 0f);
         PaddingRight = new Sync<float>(this, 0f);
         PaddingTop = new Sync<float>(this, 0f);
         PaddingBottom = new Sync<float>(this, 0f);
-        ForceExpandWidth = new Sync<bool>(this, true);
-        ForceExpandHeight = new Sync<bool>(this, true);
+        StretchWidth = new Sync<bool>(this, true);
+        StretchHeight = new Sync<bool>(this, true);
         HorizontalAlignment = new Sync<LayoutAlignment>(this, LayoutAlignment.Center);
         VerticalAlignment = new Sync<LayoutAlignment>(this, LayoutAlignment.Center);
     }
 
-    protected override void FlagChanges(RectTransform rect)
+    protected override void MarkRectDirty(RectTransform rect)
     {
-        rect.MarkInvalidateHorizontalLayout();
-        rect.MarkInvalidateVerticalLayout();
+        rect.DirtyHorizontal();
+        rect.DirtyVertical();
     }
 
-    public override void PrepareCompute()
+    public override void SnapshotState()
     {
         _padLeft = PaddingLeft.Value;
         _padRight = PaddingRight.Value;
         _padTop = PaddingTop.Value;
         _padBottom = PaddingBottom.Value;
-        _expandWidth = ForceExpandWidth.Value;
-        _expandHeight = ForceExpandHeight.Value;
+        _expandWidth = StretchWidth.Value;
+        _expandHeight = StretchHeight.Value;
         _alignX = HorizontalAlignment.Value;
         _alignY = VerticalAlignment.Value;
     }
@@ -65,7 +67,7 @@ public class OverlappingLayout : LayoutController
 
         // arrange in the placed rect, a RectLerp on this slot moves the rect and whats anchored to it, not what this
         // layout arranges
-        var rect = RectTransform.PlacedComputeRect;
+        var rect = RectTransform.PlacedRect;
         float x = rect.xMin + _padLeft;
         float y = rect.yMin + _padBottom;
         float w = rect.width - _padLeft - _padRight;
@@ -87,16 +89,16 @@ public class OverlappingLayout : LayoutController
                 ch = OwnSize(LayoutSizing.Measured(children[i], LayoutDirection.Vertical), h);
                 cy = y + (h - ch) * (_alignY switch { LayoutAlignment.Start => 1f, LayoutAlignment.End => 0f, _ => 0.5f });
             }
-            children[i].SetLocalComputeRect(new Rect(cx, cy, cw, ch));
+            children[i].SetArrangedRect(new Rect(cx, cy, cw, ch));
         }
     }
 
-    private static float OwnSize(in LayoutMetrics metrics, float room)
+    private static float OwnSize(in AxisSizes metrics, float room)
         => metrics.Flexible > 0f ? room : Max(metrics.Min, Min(metrics.Preferred, room));
 
     private readonly List<RectTransform> _measureChildren = new();
 
-    public override void EnsureValidMetrics(LayoutDirection direction)
+    public override void MeasureSizes(LayoutDirection direction)
     {
         if (RectTransform == null) return;
 

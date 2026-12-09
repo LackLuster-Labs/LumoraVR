@@ -8,10 +8,11 @@ using Lumora.Core.Math;
 namespace Helio.UI;
 
 [ComponentCategory("UI/Helio/Interaction")]
-public sealed class Checkbox : InteractionElement
+public sealed class Checkbox : PointerElement
 {
     public readonly Sync<bool> IsChecked;
-    public readonly FieldDrive<bool> CheckVisual = new();
+    [OldName("CheckVisual")]
+    public readonly FieldDrive<bool> CheckMark = new();
 
     // a field the box shows and flips in place of its own IsChecked, for ticking a setting that lives elsewhere
     public readonly SyncRef<IField<bool>> StateField = new();
@@ -56,11 +57,11 @@ public sealed class Checkbox : InteractionElement
         // default the tick drive from the built child structure ONLY when nothing set it. a link from a save or a
         // peer already names its target and cant get stomped
         // only the fallback for a checkbox built by hand or duplicated without a stored link
-        if (CheckVisual.ShouldApplyDefault && IsMintedHere)
+        if (CheckMark.ShouldApplyDefault && IsMintedHere)
         {
             var check = Slot?.FindChild("Box", recursive: false)?.FindChild("Check", recursive: false);
             if (check != null)
-                CheckVisual.DriveTarget(check.ActiveSelf);
+                CheckMark.DriveTarget(check.ActiveSelf);
         }
         UpdateCheckVisual();
     }
@@ -73,7 +74,7 @@ public sealed class Checkbox : InteractionElement
 
     public void SetCheckVisual(IField<bool> target)
     {
-        CheckVisual.DriveTarget(target);
+        CheckMark.DriveTarget(target);
         UpdateCheckVisual();
     }
 
@@ -99,9 +100,9 @@ public sealed class Checkbox : InteractionElement
 
     private void UpdateCheckVisual()
     {
-        if (CheckVisual.IsLinkValid && CheckVisual.Target!.Value != Checked)
+        if (CheckMark.IsLinkValid && CheckMark.Target!.Value != Checked)
         {
-            CheckVisual.SetValue(Checked);
+            CheckMark.SetValue(Checked);
         }
     }
 }

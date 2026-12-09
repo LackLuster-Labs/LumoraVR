@@ -10,7 +10,7 @@ using Lumora.Core.Phos;
 
 namespace Helio.UI;
 
-// Batches with the default UI material; hit tests use the rounded shape.
+// batches with the default UI material, hit tests follow the rounded shape
 [ComponentCategory("UI/Helio/Graphics")]
 public sealed class RoundedPanel : Graphic
 {
@@ -35,20 +35,20 @@ public sealed class RoundedPanel : Graphic
         OutlineThickness = new Sync<float>(this, 0f);
     }
 
-    public override bool RequiresPreGraphicsCompute => false;
+    public override bool NeedsMeshPrep => false;
 
     // quads trimmed to RenderData.GeometryClipRect so the clip window can ride the chunk
     public override bool TrimsGeometryToClip => true;
 
     // rounded rect fits inside its rect, the outline draws on the inside of the edge -xlinka
-    public override Rect? MeasureBounds() => RectTransform?.LocalComputeRect;
+    public override Rect? MeasureBounds() => RectTransform?.ArrangedRect;
 
-    protected override void FlagChanges(RectTransform rect)
+    protected override void MarkRectDirty(RectTransform rect)
     {
         rect.MarkGraphicDirty();
     }
 
-    public override void PrepareCompute()
+    public override void SnapshotState()
     {
         _color = Color.Value;
         _outlineColor = OutlineColor.Value;
@@ -57,13 +57,13 @@ public sealed class RoundedPanel : Graphic
         _material = Material.Target;
     }
 
-    public override void ComputeGraphic(GraphicsChunk.RenderData renderData)
+    public override void EmitGeometry(DrawBatch.RenderData renderData)
     {
         var rectTransform = RectTransform;
         if (rectTransform == null)
             return;
 
-        var rect = rectTransform.LocalComputeRect;
+        var rect = rectTransform.ArrangedRect;
         if (rect.IsEmpty)
             return;
 
@@ -113,13 +113,13 @@ public sealed class RoundedPanel : Graphic
         }
     }
 
-    public override bool IsPointInside(in float2 point)
+    public override bool HitsPoint(in float2 point)
     {
         var rectTransform = RectTransform;
         if (rectTransform == null)
             return false;
 
-        var rect = rectTransform.LocalComputeRect;
+        var rect = rectTransform.ArrangedRect;
         if (!rect.Contains(point))
             return false;
 

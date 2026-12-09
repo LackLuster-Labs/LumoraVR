@@ -8,12 +8,14 @@ using Lumora.Core.Math;
 namespace Helio.UI;
 
 [ComponentCategory("UI/Helio/Interaction")]
-public sealed class Pad2D : InteractionElement
+public sealed class Pad2D : PointerElement
 {
     public readonly Sync<float2> Value;
     // declared members, the targets replicate and save
-    public readonly FieldDrive<float2> HandleAnchorMinDrive = new();
-    public readonly FieldDrive<float2> HandleAnchorMaxDrive = new();
+    [OldName("HandleAnchorMinDrive")]
+    public readonly FieldDrive<float2> HandleMinAnchor = new();
+    [OldName("HandleAnchorMaxDrive")]
+    public readonly FieldDrive<float2> HandleMaxAnchor = new();
 
     // duplicable change action, see Button.Pressed
     public readonly SyncDelegate<Action<Pad2D, float2>> ChangeAction;
@@ -54,15 +56,15 @@ public sealed class Pad2D : InteractionElement
         if (Slot == null)
             return;
 
-        if (IsMintedHere && (HandleAnchorMinDrive.ShouldApplyDefault || HandleAnchorMaxDrive.ShouldApplyDefault))
+        if (IsMintedHere && (HandleMinAnchor.ShouldApplyDefault || HandleMaxAnchor.ShouldApplyDefault))
         {
             var handle = Slot.FindChild("Handle", recursive: false)?.GetComponent<RectTransform>();
             if (handle != null)
             {
-                if (HandleAnchorMinDrive.ShouldApplyDefault)
-                    HandleAnchorMinDrive.DriveTarget(handle.AnchorMin);
-                if (HandleAnchorMaxDrive.ShouldApplyDefault)
-                    HandleAnchorMaxDrive.DriveTarget(handle.AnchorMax);
+                if (HandleMinAnchor.ShouldApplyDefault)
+                    HandleMinAnchor.DriveTarget(handle.AnchorMin);
+                if (HandleMaxAnchor.ShouldApplyDefault)
+                    HandleMaxAnchor.DriveTarget(handle.AnchorMax);
             }
         }
 
@@ -84,7 +86,7 @@ public sealed class Pad2D : InteractionElement
 
     private void SetValueFromPoint(in UIInteractionContext context)
     {
-        var rect = RectTransform?.LocalComputeRect;
+        var rect = RectTransform?.ArrangedRect;
         if (!rect.HasValue || rect.Value.width <= 0f || rect.Value.height <= 0f) return;
 
         // PointIn not LocalPoint, the rect is layout space and the pointer is canvas-visible space -xlinka
@@ -109,13 +111,13 @@ public sealed class Pad2D : InteractionElement
     public void UpdateHandleDrives()
     {
         var anchor = GetHandleAnchor();
-        if (HandleAnchorMinDrive.IsLinkValid)
+        if (HandleMinAnchor.IsLinkValid)
         {
-            HandleAnchorMinDrive.SetValue(anchor);
+            HandleMinAnchor.SetValue(anchor);
         }
-        if (HandleAnchorMaxDrive.IsLinkValid)
+        if (HandleMaxAnchor.IsLinkValid)
         {
-            HandleAnchorMaxDrive.SetValue(anchor);
+            HandleMaxAnchor.SetValue(anchor);
         }
     }
 

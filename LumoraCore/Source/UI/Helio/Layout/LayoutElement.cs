@@ -7,7 +7,7 @@ using Lumora.Core.Math;
 namespace Helio.UI.Layout;
 
 [ComponentCategory("UI/Helio/Layout")]
-public sealed class LayoutElement : UIComputeComponent, ILayoutElement
+public sealed class LayoutElement : CanvasParticipant, ILayoutElement
 {
     // x=left, y=bottom, z=right, w=top
     public readonly Sync<float4> Margin;
@@ -18,9 +18,10 @@ public sealed class LayoutElement : UIComputeComponent, ILayoutElement
     public readonly Sync<float> MinHeight;
     public readonly Sync<float> PreferredHeight;
     public readonly Sync<float> FlexibleHeight;
-    public readonly Sync<float> Area;
-    public readonly Sync<int> PriorityValue;
-    public readonly Sync<bool> UseZeroMetrics;
+    [OldName("PriorityValue")]
+    public readonly Sync<int> Precedence;
+    [OldName("UseZeroMetrics")]
+    public readonly Sync<bool> AllowZero;
 
     private float? _minWidth;
     private float? _preferredWidth;
@@ -28,7 +29,6 @@ public sealed class LayoutElement : UIComputeComponent, ILayoutElement
     private float? _minHeight;
     private float? _preferredHeight;
     private float? _flexibleHeight;
-    private float? _area;
     private int _priority;
 
     public LayoutElement()
@@ -40,9 +40,8 @@ public sealed class LayoutElement : UIComputeComponent, ILayoutElement
         MinHeight = new Sync<float>(this, -1f);
         PreferredHeight = new Sync<float>(this, -1f);
         FlexibleHeight = new Sync<float>(this, -1f);
-        Area = new Sync<float>(this, -1f);
-        PriorityValue = new Sync<int>(this, 1);
-        UseZeroMetrics = new Sync<bool>(this, false);
+        Precedence = new Sync<int>(this, 1);
+        AllowZero = new Sync<bool>(this, false);
     }
 
     float? ILayoutElement.MinWidth => _minWidth;
@@ -51,81 +50,77 @@ public sealed class LayoutElement : UIComputeComponent, ILayoutElement
     float? ILayoutElement.MinHeight => _minHeight;
     float? ILayoutElement.PreferredHeight => _preferredHeight;
     float? ILayoutElement.FlexibleHeight => _flexibleHeight;
-    float? ILayoutElement.Area => _area;
-    int ILayoutElement.Priority => _priority;
+    int ILayoutElement.Precedence => _priority;
 
-    public LayoutMetric ChangedMetrics { get; private set; }
+    public SizeMetric SizeChanges { get; private set; }
 
     public override void OnAwake()
     {
         base.OnAwake();
-        // per-axis handlers, routing through FlagChanges which is a no-op below collapses every change to both axes
+        // per-axis handlers, routing through MarkRectDirty which is a no-op below collapses every change to both axes
         // and nothing gets skipped -xlinka
-        MinWidth.OnChanged += _ => RectTransform?.MarkInvalidateHorizontalLayout();
-        PreferredWidth.OnChanged += _ => RectTransform?.MarkInvalidateHorizontalLayout();
-        FlexibleWidth.OnChanged += _ => RectTransform?.MarkInvalidateHorizontalLayout();
-        MinHeight.OnChanged += _ => RectTransform?.MarkInvalidateVerticalLayout();
-        PreferredHeight.OnChanged += _ => RectTransform?.MarkInvalidateVerticalLayout();
-        FlexibleHeight.OnChanged += _ => RectTransform?.MarkInvalidateVerticalLayout();
-        Area.OnChanged += _ => RectTransform?.MarkChangeDirty();
-        PriorityValue.OnChanged += _ => RectTransform?.MarkChangeDirty();
-        UseZeroMetrics.OnChanged += _ => RectTransform?.MarkChangeDirty();
+        MinWidth.OnChanged += _ => RectTransform?.DirtyHorizontal();
+        PreferredWidth.OnChanged += _ => RectTransform?.DirtyHorizontal();
+        FlexibleWidth.OnChanged += _ => RectTransform?.DirtyHorizontal();
+        MinHeight.OnChanged += _ => RectTransform?.DirtyVertical();
+        PreferredHeight.OnChanged += _ => RectTransform?.DirtyVertical();
+        FlexibleHeight.OnChanged += _ => RectTransform?.DirtyVertical();
+        Precedence.OnChanged += _ => RectTransform?.MarkChangeDirty();
+        AllowZero.OnChanged += _ => RectTransform?.MarkChangeDirty();
         // margin moves and sizes the element on both axes, invalidate both
         Margin.OnChanged += _ => RectTransform?.MarkChangeDirty();
     }
 
-    public override void PrepareCompute()
+    public override void SnapshotState()
     {
-        PrepareValue(ref _minWidth, MinWidth.Value, LayoutMetric.MinWidth);
-        PrepareValue(ref _preferredWidth, PreferredWidth.Value, LayoutMetric.PreferredWidth);
-        PrepareValue(ref _flexibleWidth, FlexibleWidth.Value, LayoutMetric.FlexibleWidth);
-        PrepareValue(ref _minHeight, MinHeight.Value, LayoutMetric.MinHeight);
-        PrepareValue(ref _preferredHeight, PreferredHeight.Value, LayoutMetric.PreferredHeight);
-        PrepareValue(ref _flexibleHeight, FlexibleHeight.Value, LayoutMetric.FlexibleHeight);
-        PrepareValue(ref _area, Area.Value, LayoutMetric.Area);
-        _priority = PriorityValue.Value;
+        TakeSize(ref _minWidth, MinWidth.Value, SizeMetric.MinWidth);
+        TakeSize(ref _preferredWidth, PreferredWidth.Value, SizeMetric.PreferredWidth);
+        TakeSize(ref _flexibleWidth, FlexibleWidth.Value, SizeMetric.FlexibleWidth);
+        TakeSize(ref _minHeight, MinHeight.Value, SizeMetric.MinHeight);
+        TakeSize(ref _preferredHeight, PreferredHeight.Value, SizeMetric.PreferredHeight);
+        TakeSize(ref _flexibleHeight, FlexibleHeight.Value, SizeMetric.FlexibleHeight);
+        _priority = Precedence.Value;
     }
 
-    public void ClearChangedMetrics()
+    public void ResetSizeChanges()
     {
-        ChangedMetrics = LayoutMetric.None;
+        SizeChanges = SizeMetric.None;
     }
 
-    public void EnsureValidMetrics(LayoutDirection direction) { }
+    public void MeasureSizes(LayoutDirection direction) { }
 
-    public LayoutMetric FilterChangedMetrics(LayoutMetric metrics)
+    public SizeMetric MaskSizeChanges(SizeMetric metrics)
     {
         return metrics & ~OverriddenMetrics;
     }
 
-    public void LayoutRectWidthChanged() { }
-    public void LayoutRectHeightChanged() { }
+    public void OnWidthArranged() { }
+    public void OnHeightArranged() { }
 
-    protected override void FlagChanges(RectTransform rect)
+    protected override void MarkRectDirty(RectTransform rect)
     {
         // no-op on purpose, per-Sync OnChanged handlers route per axis and a catch-all here collapses every change to both -xlinka
     }
 
-    private LayoutMetric OverriddenMetrics
+    private SizeMetric OverriddenMetrics
     {
         get
         {
-            LayoutMetric metrics = LayoutMetric.None;
-            if (_minWidth.HasValue) metrics |= LayoutMetric.MinWidth;
-            if (_preferredWidth.HasValue) metrics |= LayoutMetric.PreferredWidth;
-            if (_flexibleWidth.HasValue) metrics |= LayoutMetric.FlexibleWidth;
-            if (_minHeight.HasValue) metrics |= LayoutMetric.MinHeight;
-            if (_preferredHeight.HasValue) metrics |= LayoutMetric.PreferredHeight;
-            if (_flexibleHeight.HasValue) metrics |= LayoutMetric.FlexibleHeight;
-            if (_area.HasValue) metrics |= LayoutMetric.Area;
+            SizeMetric metrics = SizeMetric.None;
+            if (_minWidth.HasValue) metrics |= SizeMetric.MinWidth;
+            if (_preferredWidth.HasValue) metrics |= SizeMetric.PreferredWidth;
+            if (_flexibleWidth.HasValue) metrics |= SizeMetric.FlexibleWidth;
+            if (_minHeight.HasValue) metrics |= SizeMetric.MinHeight;
+            if (_preferredHeight.HasValue) metrics |= SizeMetric.PreferredHeight;
+            if (_flexibleHeight.HasValue) metrics |= SizeMetric.FlexibleHeight;
             return metrics;
         }
     }
 
-    private void PrepareValue(ref float? field, float value, LayoutMetric metric)
+    private void TakeSize(ref float? field, float value, SizeMetric metric)
     {
         float? next;
-        if (UseZeroMetrics.Value)
+        if (AllowZero.Value)
         {
             next = value < 0f ? null : value;
         }
@@ -137,7 +132,7 @@ public sealed class LayoutElement : UIComputeComponent, ILayoutElement
         if (field != next)
         {
             field = next;
-            ChangedMetrics |= metric;
+            SizeChanges |= metric;
         }
     }
 }

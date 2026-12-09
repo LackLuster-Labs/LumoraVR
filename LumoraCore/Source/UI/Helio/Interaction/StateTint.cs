@@ -8,28 +8,32 @@ using Lumora.Core.Math;
 namespace Helio.UI;
 
 [ComponentCategory("UI/Helio")]
-public sealed class ColorDriver : Component
+public sealed class StateTint : Component
 {
-    public readonly SyncRef<InteractionElement> Interaction;
+    public readonly SyncRef<PointerElement> Interaction;
 
     // the tinted field and its drive are one member, pointing this at a color field sets up the drive on every peer
     // and after a load
     // no separate local drive object to re-derive so the ref and the drive cant disagree about whats tinted -xlinka
     public readonly FieldDrive<color> Target;
-    public readonly Sync<InteractionColorMode> TintColorMode;
-    public readonly Sync<color> NormalColor;
-    public readonly Sync<color> HighlightColor;
-    public readonly Sync<color> PressedColor;
+    [OldName("TintColorMode")]
+    public readonly Sync<TintBlend> Blend;
+    [OldName("NormalColor")]
+    public readonly Sync<color> RestColor;
+    [OldName("HighlightColor")]
+    public readonly Sync<color> HoverColor;
+    [OldName("PressedColor")]
+    public readonly Sync<color> PushedColor;
     public readonly Sync<color> DisabledColor;
 
-    public ColorDriver()
+    public StateTint()
     {
-        Interaction = new SyncRef<InteractionElement>(this);
+        Interaction = new SyncRef<PointerElement>(this);
         Target = new FieldDrive<color>(this);
-        TintColorMode = new Sync<InteractionColorMode>(this, InteractionColorMode.Explicit);
-        NormalColor = new Sync<color>(this, color.White);
-        HighlightColor = new Sync<color>(this, color.Lerp(color.White, color.Yellow, 0.2f));
-        PressedColor = new Sync<color>(this, color.Lerp(color.White, new color(1f, 0.75f, 0f, 1f), 0.4f));
+        Blend = new Sync<TintBlend>(this, TintBlend.Default);
+        RestColor = new Sync<color>(this, color.White);
+        HoverColor = new Sync<color>(this, color.Lerp(color.White, color.Yellow, 0.2f));
+        PushedColor = new Sync<color>(this, color.Lerp(color.White, new color(1f, 0.75f, 0f, 1f), 0.4f));
         DisabledColor = new Sync<color>(this, new color(0.65f));
     }
 
@@ -39,7 +43,7 @@ public sealed class ColorDriver : Component
         // the maker fills it in, everyone else falls back to the slots element in Apply till the ref lands
         if (Interaction.Target == null && IsMintedHere)
         {
-            Interaction.Target = Slot.GetComponent<InteractionElement>();
+            Interaction.Target = Slot.GetComponent<PointerElement>();
         }
         Apply();
     }
@@ -52,7 +56,7 @@ public sealed class ColorDriver : Component
 
     public void SetColors(in color value)
     {
-        NormalColor.Value = value;
+        RestColor.Value = value;
 
         var (h, s, v) = value.ToHSV();
         bool saturatePress = s >= 0.1f;
@@ -60,30 +64,30 @@ public sealed class ColorDriver : Component
 
         if (v < 0.5f)
         {
-            HighlightColor.Value = color.FromHSV(h, s, Clamp01(v + 0.25f), value.a);
-            PressedColor.Value = color.FromHSV(h, pressSaturation, Clamp01(v + 0.5f), value.a);
+            HoverColor.Value = color.FromHSV(h, s, Clamp01(v + 0.25f), value.a);
+            PushedColor.Value = color.FromHSV(h, pressSaturation, Clamp01(v + 0.5f), value.a);
             DisabledColor.Value = new color(0.45f, value.a);
         }
         else
         {
-            HighlightColor.Value = color.FromHSV(h, s, Clamp01(v - 0.25f), value.a);
-            PressedColor.Value = color.FromHSV(h, pressSaturation, Clamp01(v - 0.5f), value.a);
+            HoverColor.Value = color.FromHSV(h, s, Clamp01(v - 0.25f), value.a);
+            PushedColor.Value = color.FromHSV(h, pressSaturation, Clamp01(v - 0.5f), value.a);
             DisabledColor.Value = new color(0.65f, value.a);
         }
     }
 
     public void Apply()
     {
-        var interaction = Interaction.Target ?? Slot?.GetComponent<InteractionElement>();
+        var interaction = Interaction.Target ?? Slot?.GetComponent<PointerElement>();
         if (interaction != null)
         {
             Apply(interaction);
         }
     }
 
-    public void Apply(InteractionElement interaction)
+    public void Apply(PointerElement interaction)
     {
-        Target.SetValue(GetColor(interaction.CurrentInteractionState, interaction.BaseColor.Value));
+        Target.SetValue(GetColor(interaction.CurrentInteractionState, interaction.BaseTint.Value));
     }
 
     private color GetColor(InteractionState state, in color baseColor)
@@ -91,16 +95,16 @@ public sealed class ColorDriver : Component
         var value = state switch
         {
             InteractionState.Disabled => DisabledColor.Value,
-            InteractionState.Pressed => PressedColor.Value,
-            InteractionState.Highlight => HighlightColor.Value,
-            _ => NormalColor.Value,
+            InteractionState.Pressed => PushedColor.Value,
+            InteractionState.Highlight => HoverColor.Value,
+            _ => RestColor.Value,
         };
 
-        return TintColorMode.Value switch
+        return Blend.Value switch
         {
-            InteractionColorMode.Additive => baseColor + value,
-            InteractionColorMode.Multiply => baseColor * value,
-            InteractionColorMode.Direct => value,
+            TintBlend.Add => baseColor + value,
+            TintBlend.Multiply => baseColor * value,
+            TintBlend.Replace => value,
             _ => baseColor * value,
         };
     }

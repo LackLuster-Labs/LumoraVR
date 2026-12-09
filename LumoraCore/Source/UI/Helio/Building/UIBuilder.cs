@@ -11,24 +11,24 @@ using Lumora.Core.Math;
 
 namespace Helio.UI;
 
-// Nest()/NestOut() walk into/out of subtrees, Next() makes the next element a sibling under the current root -xlinka
+// Descend()/Ascend() walk into/out of subtrees, Next() makes the next element a sibling under the current root -xlinka
 public class UIBuilder
 {
     private readonly Stack<Slot> _roots = new();
     private readonly List<UIStyle> _styles = new();
     private int _styleIndex;
 
-    public UIBuilder(Slot root, Slot? forceNext = null)
+    public UIBuilder(Slot root, Slot? nextOverride = null)
     {
         _roots.Push(root);
         Current = root;
         _styles.Add(UIStyle.Default);
-        ForceNext = forceNext?.GetComponent<RectTransform>() ?? forceNext?.AttachComponent<RectTransform>();
+        NextOverride = nextOverride?.GetComponent<RectTransform>() ?? nextOverride?.AttachComponent<RectTransform>();
     }
 
     public Slot Root => _roots.Peek();
     public Slot Current { get; private set; }
-    public RectTransform? ForceNext { get; set; }
+    public RectTransform? NextOverride { get; set; }
 
     public UIStyle Style => CurrentStyle;
 
@@ -40,10 +40,10 @@ public class UIBuilder
 
     public Slot Next(string name = "")
     {
-        if (ForceNext != null)
+        if (NextOverride != null)
         {
-            Current = ForceNext.Slot;
-            ForceNext = null;
+            Current = NextOverride.Slot;
+            NextOverride = null;
         }
         else
         {
@@ -54,23 +54,23 @@ public class UIBuilder
         return Current;
     }
 
-    public void Nest()
+    public void Descend()
     {
         _roots.Push(Current);
     }
 
-    public void NestInto(Slot slot)
+    public void DescendInto(Slot slot)
     {
-        NestInto(slot.GetComponent<RectTransform>() ?? slot.AttachComponent<RectTransform>());
+        DescendInto(slot.GetComponent<RectTransform>() ?? slot.AttachComponent<RectTransform>());
     }
 
-    public void NestInto(RectTransform rect)
+    public void DescendInto(RectTransform rect)
     {
         _roots.Push(rect.Slot);
         Current = rect.Slot;
     }
 
-    public void NestOut()
+    public void Ascend()
     {
         if (_roots.Count <= 1) return;
         _roots.Pop();
@@ -202,10 +202,10 @@ public class UIBuilder
         return this;
     }
 
-    public UIBuilder UseZeroMetrics(bool value)
+    public UIBuilder AllowZero(bool value)
     {
         var style = CurrentStyle;
-        style.UseZeroMetrics = value;
+        style.AllowZero = value;
         CurrentStyle = style;
         return this;
     }
@@ -223,7 +223,7 @@ public class UIBuilder
         return Next(name);
     }
 
-    public List<RectTransform> SplitHorizontally(params float[] proportions)
+    public List<RectTransform> SplitIntoColumns(params float[] proportions)
     {
         Normalize(proportions);
         var result = new List<RectTransform>(proportions.Length);
@@ -242,7 +242,7 @@ public class UIBuilder
         return result;
     }
 
-    public List<RectTransform> SplitVertically(params float[] proportions)
+    public List<RectTransform> SplitIntoRows(params float[] proportions)
     {
         Normalize(proportions);
         var result = new List<RectTransform>(proportions.Length);
@@ -261,7 +261,7 @@ public class UIBuilder
         return result;
     }
 
-    public void SplitHorizontally(float leftProportion, out RectTransform left, out RectTransform right, float gap = 0f)
+    public void SplitIntoColumns(float leftProportion, out RectTransform left, out RectTransform right, float gap = 0f)
     {
         float halfGap = gap * 0.5f;
         left = Empty("Left").GetComponent<RectTransform>();
@@ -274,7 +274,7 @@ public class UIBuilder
         right.OffsetMin.Value = right.OffsetMax.Value = float2.Zero;
     }
 
-    public void SplitVertically(float topProportion, out RectTransform top, out RectTransform bottom, float gap = 0f)
+    public void SplitIntoRows(float topProportion, out RectTransform top, out RectTransform bottom, float gap = 0f)
     {
         float bottomStart = 1f - topProportion;
         float halfGap = gap * 0.5f;
@@ -288,62 +288,6 @@ public class UIBuilder
         bottom.OffsetMin.Value = bottom.OffsetMax.Value = float2.Zero;
     }
 
-    public void HorizontalHeader(float size, out RectTransform header, out RectTransform content)
-    {
-        header = Empty("Header").GetComponent<RectTransform>();
-        content = Empty("Content").GetComponent<RectTransform>();
-        header.AnchorMin.Value = new float2(0f, 1f);
-        header.AnchorMax.Value = new float2(1f, 1f);
-        header.OffsetMin.Value = new float2(0f, -size);
-        header.OffsetMax.Value = float2.Zero;
-        content.AnchorMin.Value = new float2(0f, 0f);
-        content.AnchorMax.Value = new float2(1f, 1f);
-        content.OffsetMin.Value = float2.Zero;
-        content.OffsetMax.Value = new float2(0f, -size);
-    }
-
-    public void HorizontalFooter(float size, out RectTransform footer, out RectTransform content)
-    {
-        content = Empty("Content").GetComponent<RectTransform>();
-        footer = Empty("Footer").GetComponent<RectTransform>();
-        footer.AnchorMin.Value = new float2(0f, 0f);
-        footer.AnchorMax.Value = new float2(1f, 0f);
-        footer.OffsetMin.Value = float2.Zero;
-        footer.OffsetMax.Value = new float2(0f, size);
-        content.AnchorMin.Value = new float2(0f, 0f);
-        content.AnchorMax.Value = new float2(1f, 1f);
-        content.OffsetMin.Value = new float2(0f, size);
-        content.OffsetMax.Value = float2.Zero;
-    }
-
-    public void VerticalHeader(float size, out RectTransform header, out RectTransform content)
-    {
-        header = Empty("Header").GetComponent<RectTransform>();
-        content = Empty("Content").GetComponent<RectTransform>();
-        header.AnchorMin.Value = new float2(0f, 0f);
-        header.AnchorMax.Value = new float2(0f, 1f);
-        header.OffsetMin.Value = float2.Zero;
-        header.OffsetMax.Value = new float2(size, 0f);
-        content.AnchorMin.Value = new float2(0f, 0f);
-        content.AnchorMax.Value = new float2(1f, 1f);
-        content.OffsetMin.Value = new float2(size, 0f);
-        content.OffsetMax.Value = float2.Zero;
-    }
-
-    public void VerticalFooter(float size, out RectTransform footer, out RectTransform content)
-    {
-        content = Empty("Content").GetComponent<RectTransform>();
-        footer = Empty("Footer").GetComponent<RectTransform>();
-        footer.AnchorMin.Value = new float2(1f, 0f);
-        footer.AnchorMax.Value = new float2(1f, 1f);
-        footer.OffsetMin.Value = new float2(-size, 0f);
-        footer.OffsetMax.Value = float2.Zero;
-        content.AnchorMin.Value = new float2(0f, 0f);
-        content.AnchorMax.Value = new float2(1f, 1f);
-        content.OffsetMin.Value = float2.Zero;
-        content.OffsetMax.Value = new float2(-size, 0f);
-    }
-
     // layout containers
 
     public HorizontalLayout HorizontalLayout(float spacing = 0f, float padding = 0f)
@@ -351,8 +295,8 @@ public class UIBuilder
         Next("HorizontalLayout");
         var layout = Current.AttachComponent<HorizontalLayout>();
         layout.Spacing.Value = spacing;
-        SetPadding(layout, padding);
-        Nest();
+        PadAll(layout, padding);
+        Descend();
         return layout;
     }
 
@@ -361,8 +305,8 @@ public class UIBuilder
         Next("VerticalLayout");
         var layout = Current.AttachComponent<VerticalLayout>();
         layout.Spacing.Value = spacing;
-        SetPadding(layout, padding);
-        Nest();
+        PadAll(layout, padding);
+        Descend();
         return layout;
     }
 
@@ -372,21 +316,21 @@ public class UIBuilder
         var layout = Current.AttachComponent<GridLayout>();
         layout.Columns.Value = columns;
         layout.Spacing.Value = spacing;
-        SetPadding(layout, padding);
-        Nest();
+        PadAll(layout, padding);
+        Descend();
         return layout;
     }
 
     // shrink-wraps the current slot to its content, a VerticalLayout panel grows to fit its rows
     // attach after the layout component on the same slot. both axes fit to preferred by default -xlinka
-    public ContentSizeFitter FitContent()
-        => FitContent(SizeFit.PreferredSize, SizeFit.PreferredSize);
+    public SizeToContent SizeToContent()
+        => SizeToContent(ContentFit.Preferred, ContentFit.Preferred);
 
-    public ContentSizeFitter FitContent(SizeFit horizontal, SizeFit vertical)
+    public SizeToContent SizeToContent(ContentFit horizontal, ContentFit vertical)
     {
-        var fitter = Current.AttachComponent<ContentSizeFitter>();
-        fitter.HorizontalFit.Value = horizontal;
-        fitter.VerticalFit.Value = vertical;
+        var fitter = Current.AttachComponent<SizeToContent>();
+        fitter.Width.Value = horizontal;
+        fitter.Height.Value = vertical;
         return fitter;
     }
 
@@ -412,20 +356,20 @@ public class UIBuilder
         return image;
     }
 
-    public TiledRawImage TiledRawImage(
+    public TiledImage TiledImage(
         IAssetProvider<TextureAsset>? texture = null,
         color? tint = null,
         float2? tileSize = null,
         float2? tileOffset = null,
-        global::Helio.UI.TiledRawImage.TileSizeBasis sizeBasis = global::Helio.UI.TiledRawImage.TileSizeBasis.Absolute)
+        global::Helio.UI.TiledImage.TileMeasure sizeBasis = global::Helio.UI.TiledImage.TileMeasure.CanvasUnits)
     {
-        Next("TiledRawImage");
-        var image = Current.AttachComponent<TiledRawImage>();
+        Next("TiledImage");
+        var image = Current.AttachComponent<TiledImage>();
         if (texture != null) image.Texture.Target = texture;
         image.Tint.Value = tint ?? color.White;
         image.TileSize.Value = tileSize ?? new float2(32f, 32f);
-        image.TileOffset.Value = tileOffset ?? float2.Zero;
-        image.SizeBasis.Value = sizeBasis;
+        image.PatternOffset.Value = tileOffset ?? float2.Zero;
+        image.MeasureTilesIn.Value = sizeBasis;
         return image;
     }
 
@@ -438,13 +382,13 @@ public class UIBuilder
         return image;
     }
 
-    public Mask Mask(color? background = null, bool showMaskGraphic = false)
+    public Mask Mask(color? background = null, bool showShape = false)
     {
         Next("Mask");
         var image = Current.AttachComponent<Image>();
         image.Tint.Value = background ?? CurrentStyle.BackgroundColor;
         var mask = Current.AttachComponent<Mask>();
-        mask.ShowMaskGraphic.Value = showMaskGraphic;
+        mask.ShowShape.Value = showShape;
         return mask;
     }
 
@@ -473,12 +417,12 @@ public class UIBuilder
         var button = Current.AttachComponent<Button>();
         button.SetAction(clicked);
 
-        Nest();
+        Descend();
         var text = Text(label, null, CurrentStyle.TextColor);
         text.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
         text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         Fill(text.RectTransform!);
-        NestOut();
+        Ascend();
         return button;
     }
 
@@ -521,7 +465,7 @@ public class UIBuilder
             boxImage.CornerRadius.Value = MathF.Min(6f, CurrentStyle.CornerRadius);
             boxTint = boxImage.Tint;
         }
-        checkbox.AddColorDriver(boxTint, boxColor);
+        checkbox.AddStateTint(boxTint, boxColor);
 
         var checkSlot = boxSlot.AddSlot("Check");
         var checkRect = checkSlot.AttachComponent<RectTransform>();
@@ -561,7 +505,7 @@ public class UIBuilder
         ringRect.OffsetMax.Value = new float2(24f, 12f);
         var ringImage = ringSlot.AttachComponent<Image>();
         ringImage.Tint.Value = background ?? CurrentStyle.BackgroundColor;
-        radio.AddColorDriver(ringImage.Tint, ringImage.Tint.Value);
+        radio.AddStateTint(ringImage.Tint, ringImage.Tint.Value);
 
         var dotSlot = ringSlot.AddSlot("Dot");
         var dotRect = dotSlot.AttachComponent<RectTransform>();
@@ -613,7 +557,7 @@ public class UIBuilder
         fillRect.OffsetMax.Value = float2.Zero;
         var fillImage = fillSlot.AttachComponent<Image>();
         fillImage.Tint.Value = CurrentStyle.ForegroundColor;
-        slider.FillAnchorMaxDrive.DriveTarget(fillRect.AnchorMax);
+        slider.FillMaxAnchor.DriveTarget(fillRect.AnchorMax);
 
         var handleArea = Current.AddSlot("HandleArea");
         var handleAreaRect = handleArea.AttachComponent<RectTransform>();
@@ -636,9 +580,9 @@ public class UIBuilder
         handleDot.Tint.Value = CurrentStyle.ForegroundColor;
         handleDot.OutlineColor.Value = new color(0.10f, 0.10f, 0.14f, 0.9f);
         handleDot.OutlineThickness.Value = 1.5f;
-        slider.AddColorDriver(handleDot.Tint, handleDot.Tint.Value);
-        slider.HandleAnchorMinDrive.DriveTarget(handleRect.AnchorMin);
-        slider.HandleAnchorMaxDrive.DriveTarget(handleRect.AnchorMax);
+        slider.AddStateTint(handleDot.Tint, handleDot.Tint.Value);
+        slider.HandleMinAnchor.DriveTarget(handleRect.AnchorMin);
+        slider.HandleMaxAnchor.DriveTarget(handleRect.AnchorMax);
         slider.UpdateHandleDrives();
 
         slider.SetAction(changed);
@@ -670,9 +614,9 @@ public class UIBuilder
         handleRect.OffsetMax.Value = new float2(handleRadius, handleRadius);
         var handleImage = handleSlot.AttachComponent<Image>();
         handleImage.Tint.Value = CurrentStyle.ForegroundColor;
-        pad.AddColorDriver(handleImage.Tint, handleImage.Tint.Value);
-        pad.HandleAnchorMinDrive.DriveTarget(handleRect.AnchorMin);
-        pad.HandleAnchorMaxDrive.DriveTarget(handleRect.AnchorMax);
+        pad.AddStateTint(handleImage.Tint, handleImage.Tint.Value);
+        pad.HandleMinAnchor.DriveTarget(handleRect.AnchorMin);
+        pad.HandleMaxAnchor.DriveTarget(handleRect.AnchorMax);
         pad.UpdateHandleDrives();
 
         pad.SetAction(changed);
@@ -694,7 +638,7 @@ public class UIBuilder
         input.Placeholder.Value = placeholder;
         input.Multiline.Value = multiline;
 
-        Nest();
+        Descend();
         // the Text builder's Next("Text") gives the child its required name
         var text = Text(string.Empty, null, CurrentStyle.TextColor);
         Fill(text.RectTransform!);
@@ -706,7 +650,7 @@ public class UIBuilder
         text.CaretColor.Value = CurrentStyle.ForegroundColor;
         text.SelectionColor.Value = new color(
             CurrentStyle.ForegroundColor.r, CurrentStyle.ForegroundColor.g, CurrentStyle.ForegroundColor.b, 0.35f);
-        NestOut();
+        Ascend();
 
         input.SetChangeAction(changed);
         return input;
@@ -809,7 +753,7 @@ public class UIBuilder
         var image = Current.AttachComponent<Image>();
         image.Tint.Value = background ?? CurrentStyle.BackgroundColor;
         var mask = Current.AttachComponent<Mask>();
-        mask.ShowMaskGraphic.Value = true;
+        mask.ShowShape.Value = true;
         var scroll = Current.AttachComponent<ScrollRect>();
         scroll.ScrollSensitivity.Value = sensitivity ?? float2.One;
 
@@ -818,7 +762,7 @@ public class UIBuilder
         scroll.Content.Target = content;
         if (fitVertical)
         {
-            // not a ContentSizeFitter, it overrides the computed rect and re-anchors rows, re-meshing the chunk and
+            // not a SizeToContent, it overrides the computed rect and re-anchors rows, re-meshing the chunk and
             // killing clip_offset dead -xlinka
             content.AnchorMin.Value = new float2(0f, 1f);
             content.AnchorMax.Value = new float2(1f, 1f);
@@ -833,7 +777,7 @@ public class UIBuilder
         // flag at build time, waiting for the first ApplyScroll leaves the first bake clip-elided before viewport layout -xlinka
         if (Canvas.ScrollRenderOffset)
         {
-            var contentChunk = contentSlot.AttachComponent<GraphicChunkRoot>();
+            var contentChunk = contentSlot.AttachComponent<DrawBatchRoot>();
             contentChunk.ScrollContent = true;
         }
         return scroll;
@@ -843,19 +787,19 @@ public class UIBuilder
         where T : Component
     {
         Panel();
-        Nest();
-        var splits = SplitHorizontally(separation, gap, 1f - separation - gap);
-        NestInto(splits[0]);
+        Descend();
+        var splits = SplitIntoColumns(separation, gap, 1f - separation - gap);
+        DescendInto(splits[0]);
         var labelText = Text(label);
         // default RectTransform is a 100x100 centered chunk, fill the split column and middle-align so the label sits
         // flush left and vertically centered -xlinka
         Fill(labelText.RectTransform!);
         labelText.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-        NestOut();
-        NestInto(splits[2]);
+        Ascend();
+        DescendInto(splits[2]);
         T result = elementBuilder();
-        NestOut();
-        NestOut();
+        Ascend();
+        Ascend();
         return result;
     }
 
@@ -881,7 +825,7 @@ public class UIBuilder
         layout.PreferredHeight.Value = CurrentStyle.PreferredHeight;
         layout.FlexibleWidth.Value = CurrentStyle.FlexibleWidth;
         layout.FlexibleHeight.Value = CurrentStyle.FlexibleHeight;
-        layout.UseZeroMetrics.Value = CurrentStyle.UseZeroMetrics;
+        layout.AllowZero.Value = CurrentStyle.AllowZero;
     }
 
     private static void SetElementSize(Slot slot, float width, float height)
@@ -895,7 +839,7 @@ public class UIBuilder
         layout.FlexibleHeight.Value = 0f;
     }
 
-    private static void SetPadding(LayoutController layout, float padding)
+    private static void PadAll(LayoutController layout, float padding)
     {
         if (padding == 0f) return;
         if (layout is HorizontalLayout h)

@@ -12,9 +12,9 @@ namespace Helio.UI;
 [ComponentCategory("UI/Helio/Interaction")]
 public sealed class ArcButton : Button
 {
-    public override bool IsPointInside(in float2 point)
+    public override bool HitsPoint(in float2 point)
     {
         var arc = Slot?.GetComponent<ArcSegment>();
-        return arc != null ? arc.IsPointInside(point) : base.IsPointInside(point);
+        return arc != null ? arc.HitsPoint(point) : base.HitsPoint(point);
     }
 }

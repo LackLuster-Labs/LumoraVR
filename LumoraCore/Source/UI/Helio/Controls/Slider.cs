@@ -9,19 +9,23 @@ using Lumora.Core.Math;
 namespace Helio.UI;
 
 [ComponentCategory("UI/Helio/Interaction")]
-public sealed class Slider : InteractionElement
+public sealed class Slider : PointerElement
 {
     public readonly Sync<float> Value;
     public readonly Sync<float> Min;
     public readonly Sync<float> Max;
     public readonly Sync<float> Power;
-    public readonly Sync<float2> AnchorOffset;
+    [OldName("AnchorOffset")]
+    public readonly Sync<float2> HandleBias;
     // horizontal = left to right, vertical = bottom to top. Min can be the larger end, which reverses it
     public readonly Sync<LayoutDirection> Direction;
     // declared members, the targets replicate and save
-    public readonly FieldDrive<float2> HandleAnchorMinDrive = new();
-    public readonly FieldDrive<float2> HandleAnchorMaxDrive = new();
-    public readonly FieldDrive<float2> FillAnchorMaxDrive = new();
+    [OldName("HandleAnchorMinDrive")]
+    public readonly FieldDrive<float2> HandleMinAnchor = new();
+    [OldName("HandleAnchorMaxDrive")]
+    public readonly FieldDrive<float2> HandleMaxAnchor = new();
+    [OldName("FillAnchorMaxDrive")]
+    public readonly FieldDrive<float2> FillMaxAnchor = new();
 
     // duplicable change action, see Button.Pressed
     public readonly SyncDelegate<Action<Slider, float>> ChangeAction;
@@ -34,7 +38,7 @@ public sealed class Slider : InteractionElement
         Min = new Sync<float>(this, 0f);
         Max = new Sync<float>(this, 1f);
         Power = new Sync<float>(this, 1f);
-        AnchorOffset = new Sync<float2>(this, new float2(0f, 0.5f));
+        HandleBias = new Sync<float2>(this, new float2(0f, 0.5f));
         Direction = new Sync<LayoutDirection>(this, LayoutDirection.Horizontal);
         ChangeAction = new SyncDelegate<Action<Slider, float>>(this);
     }
@@ -69,23 +73,23 @@ public sealed class Slider : InteractionElement
 
         // the maker sets the link, a receiver waits for it like any other value
         bool here = IsMintedHere;
-        if (here && (HandleAnchorMinDrive.ShouldApplyDefault || HandleAnchorMaxDrive.ShouldApplyDefault))
+        if (here && (HandleMinAnchor.ShouldApplyDefault || HandleMaxAnchor.ShouldApplyDefault))
         {
             var handle = Slot.FindChild("HandleArea", recursive: false)?.FindChild("Handle", recursive: false)?.GetComponent<RectTransform>();
             if (handle != null)
             {
-                if (HandleAnchorMinDrive.ShouldApplyDefault)
-                    HandleAnchorMinDrive.DriveTarget(handle.AnchorMin);
-                if (HandleAnchorMaxDrive.ShouldApplyDefault)
-                    HandleAnchorMaxDrive.DriveTarget(handle.AnchorMax);
+                if (HandleMinAnchor.ShouldApplyDefault)
+                    HandleMinAnchor.DriveTarget(handle.AnchorMin);
+                if (HandleMaxAnchor.ShouldApplyDefault)
+                    HandleMaxAnchor.DriveTarget(handle.AnchorMax);
             }
         }
 
-        if (here && FillAnchorMaxDrive.ShouldApplyDefault)
+        if (here && FillMaxAnchor.ShouldApplyDefault)
         {
             var fill = Slot.FindChild("Track", recursive: false)?.FindChild("Fill", recursive: false)?.GetComponent<RectTransform>();
             if (fill != null)
-                FillAnchorMaxDrive.DriveTarget(fill.AnchorMax);
+                FillMaxAnchor.DriveTarget(fill.AnchorMax);
         }
 
         UpdateHandleDrives();
@@ -110,7 +114,7 @@ public sealed class Slider : InteractionElement
 
     private void SetValueFromPoint(in UIInteractionContext context)
     {
-        var rect = RectTransform?.LocalComputeRect;
+        var rect = RectTransform?.ArrangedRect;
         bool vertical = Direction.Value == LayoutDirection.Vertical;
         if (!rect.HasValue || (vertical ? rect.Value.height : rect.Value.width) <= 0f) return;
 
@@ -142,19 +146,19 @@ public sealed class Slider : InteractionElement
     public void UpdateHandleDrives()
     {
         var anchor = GetHandleAnchor();
-        if (HandleAnchorMinDrive.IsLinkValid)
+        if (HandleMinAnchor.IsLinkValid)
         {
-            HandleAnchorMinDrive.SetValue(anchor);
+            HandleMinAnchor.SetValue(anchor);
         }
-        if (HandleAnchorMaxDrive.IsLinkValid)
+        if (HandleMaxAnchor.IsLinkValid)
         {
-            HandleAnchorMaxDrive.SetValue(anchor);
+            HandleMaxAnchor.SetValue(anchor);
         }
-        if (FillAnchorMaxDrive.IsLinkValid)
+        if (FillMaxAnchor.IsLinkValid)
         {
-            FillAnchorMaxDrive.SetValue(Direction.Value == LayoutDirection.Vertical
-                ? new float2(1f, anchor.y - AnchorOffset.Value.y)
-                : new float2(anchor.x - AnchorOffset.Value.x, 1f));
+            FillMaxAnchor.SetValue(Direction.Value == LayoutDirection.Vertical
+                ? new float2(1f, anchor.y - HandleBias.Value.y)
+                : new float2(anchor.x - HandleBias.Value.x, 1f));
         }
     }
 
@@ -172,6 +176,6 @@ public sealed class Slider : InteractionElement
             t = MathF.Pow(t, power);
         }
 
-        return (Direction.Value == LayoutDirection.Vertical ? new float2(0f, t) : new float2(t, 0f)) + AnchorOffset.Value;
+        return (Direction.Value == LayoutDirection.Vertical ? new float2(0f, t) : new float2(t, 0f)) + HandleBias.Value;
     }
 }

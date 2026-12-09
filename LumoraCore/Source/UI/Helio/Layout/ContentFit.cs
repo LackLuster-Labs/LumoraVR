@@ -1,11 +1,16 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using Lumora.Core;
+
 namespace Helio.UI.Layout;
 
-public struct LayoutMetrics
+public enum ContentFit
 {
-    public float Min;
-    public float Preferred;
-    public float Flexible;
+    [OldName("Disabled")]
+    Off,
+    [OldName("MinSize")]
+    Min,
+    [OldName("PreferredSize")]
+    Preferred
 }

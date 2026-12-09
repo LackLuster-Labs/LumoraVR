@@ -6,7 +6,7 @@ using System;
 namespace Helio.UI.Layout;
 
 [Flags]
-public enum LayoutMetric
+public enum SizeMetric
 {
     None = 0,
     MinWidth = 1 << 0,
@@ -15,7 +15,6 @@ public enum LayoutMetric
     MinHeight = 1 << 3,
     PreferredHeight = 1 << 4,
     FlexibleHeight = 1 << 5,
-    Area = 1 << 6,
 
     AllWidth = MinWidth | PreferredWidth | FlexibleWidth,
     AllHeight = MinHeight | PreferredHeight | FlexibleHeight,

@@ -12,16 +12,16 @@ public abstract class UIComponent : Component
     public override void OnAttach()
     {
         base.OnAttach();
-        EnsureRectTransform();
+        AttachRect();
     }
 
     public override void OnStart()
     {
         base.OnStart();
-        EnsureRectTransform();
+        AttachRect();
     }
 
-    private void EnsureRectTransform()
+    private void AttachRect()
     {
         if (RectTransform != null) return;
 

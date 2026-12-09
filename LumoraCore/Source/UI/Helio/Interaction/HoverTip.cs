@@ -5,14 +5,14 @@ using Lumora.Core;
 
 namespace Helio.UI;
 
-// Requires Tip child and an InteractionElement on the same slot.
+// needs a Tip child and a PointerElement on the same slot
 [ComponentCategory("UI/Helio")]
 public sealed class HoverTip : UIComponent
 {
     // declared member, the target replicates and saves
     public readonly FieldDrive<bool> TipVisual = new();
 
-    private InteractionElement? _source;
+    private PointerElement? _source;
 
     public override void OnStart()
     {
@@ -29,7 +29,7 @@ public sealed class HoverTip : UIComponent
         }
         TipVisual.SetValue(false); // hidden until hovered
 
-        _source = Slot?.GetComponent<InteractionElement>();
+        _source = Slot?.GetComponent<PointerElement>();
         if (_source != null)
         {
             _source.HoverEntered += OnHoverEnter;

@@ -20,7 +20,7 @@ public struct UIStyle
     public float PreferredHeight;
     public float FlexibleWidth;
     public float FlexibleHeight;
-    public bool UseZeroMetrics;
+    public bool AllowZero;
     // optional, when set controls like the slider track and checkbox box render as rounded pills/cards
     public IAssetProvider<TextureAsset>? RoundedSprite;
 
@@ -38,6 +38,6 @@ public struct UIStyle
         PreferredHeight = 0f,
         FlexibleWidth = 1f,
         FlexibleHeight = 1f,
-        UseZeroMetrics = false,
+        AllowZero = false,
     };
 }

@@ -11,7 +11,7 @@ using Lumora.Core.Phos;
 
 namespace Helio.UI;
 
-public sealed class GraphicsChunk
+public sealed class DrawBatch
 {
     public sealed class RenderData
     {
@@ -22,15 +22,13 @@ public sealed class GraphicsChunk
         // Canvas.TopOverlay, over every other overlay canvas and the userspace surfaces under them at priority 111
         private const int TopOverlayBandLow = 124;
 
-        private readonly Dictionary<MaterialKey, List<PhosTriangleSubmesh>> _requestedMaterials = new();
+        private readonly Dictionary<SurfaceKey, List<PhosTriangleSubmesh>> _requestedMaterials = new();
         // filled on main, drained on the worker in EmitQueued
         // worker never walks the live slot tree, Bounds gets measured on main -xlinka
         private readonly List<(Graphic Graphic, Rect? Clip, Rect? RidingClip, StencilRole Stencil, Rect? Bounds)> _emitQueue = new();
-        private readonly GraphicsChunk _chunk;
-        // every submesh this chunk opened this pass in creation order, with the box its geometry covers so far and
-        // its stencil role
-        // surface order IS draw order, GetSubmesh needs both to tell whether a graphic can drop back into an earlier
-        // surface -xlinka
+        private readonly DrawBatch _chunk;
+        // submeshes opened this pass in creation order with their box so far and stencil role, surface order IS draw
+        // order and GetSubmesh needs both to tell whether a graphic can drop back into an earlier surface - xlinka
         private readonly List<SubmeshSpan> _submeshSpans = new();
         private readonly Dictionary<PhosTriangleSubmesh, int> _spanOfSubmesh = new();
         // null box = spread unknown -xlinka
@@ -45,7 +43,7 @@ public sealed class GraphicsChunk
         private bool _loggedBandExhaustion;
         // last submit drew a sheet wall as surface 0, with this material
         private bool _hasWall;
-        private MaterialMap _wallMap;
+        private SurfaceMap _wallMap;
 
         public PhosMesh Mesh { get; } = new();
         public Rect? ClipRect => _clipRect;
@@ -64,7 +62,7 @@ public sealed class GraphicsChunk
         // material rect is a fixed canvas-space window and cant ride a live offset, so riding masks only trim at bake -xlinka
         public Rect? GeometryClipRect => SuppressGeometryClip ? _ridingClipRect : _clipRect;
 
-        public RenderData(GraphicsChunk chunk)
+        public RenderData(DrawBatch chunk)
         {
             _chunk = chunk;
             PrepareMesh();
@@ -76,7 +74,7 @@ public sealed class GraphicsChunk
             _ridingClipRect = ridingClipRect;
         }
 
-        public void PrepareCompute()
+        public void SnapshotState()
         {
             PlayingFps = 0f;
             DropBuilt();
@@ -105,9 +103,8 @@ public sealed class GraphicsChunk
             _emitQueue.Add((graphic, clip, ridingClip, stencil, bounds));
         }
 
-        // WORKER, build geometry for every queued graphic. no slot/datamodel access, materials are keyed by identity
-        // and resolved at submit, no tree walk
-        // only each graphics ComputeGraphic reading its snapshot + stable LocalComputeRect into this chunks mesh
+        // WORKER, no slot/datamodel access and no tree walk, materials are keyed by identity and resolved at submit
+        // just each graphics EmitGeometry reading its snapshot + stable ArrangedRect into this mesh - xlinka
         public void EmitQueued()
         {
             for (int i = 0; i < _emitQueue.Count; i++)
@@ -117,13 +114,13 @@ public sealed class GraphicsChunk
                 SetClipRect(clip, ridingClip);
                 _stencilRole = stencil;
                 _graphicTrims = graphic.TrimsGeometryToClip;
-                graphic.ComputeGraphic(this);
+                graphic.EmitGeometry(this);
             }
             _graphicTrims = false;
             PushForward();
         }
 
-        // merge forward only across non-overlapping surfaces while retaining sheet walls first - xlinka
+        // merges forward only across non-overlapping surfaces, sheet walls stay first - xlinka
         private readonly List<PhosTriangleSubmesh?> _spanSubmesh = new();
         private readonly List<List<PhosTriangleSubmesh>?> _spanList = new();
 
@@ -266,18 +263,17 @@ public sealed class GraphicsChunk
         private Rect? MaterialClip => _graphicTrims && !SuppressGeometryClip ? null : _clipRect;
 
         public PhosTriangleSubmesh GetSubmesh(IAssetProvider<MaterialAsset>? material)
-            => GetSubmesh(new MaterialKey(material, null, null, MaterialClip, _stencilRole));
+            => GetSubmesh(new SurfaceKey(material, null, null, MaterialClip, _stencilRole));
 
-        public PhosTriangleSubmesh GetSubmesh(IAssetProvider<MaterialAsset>? material, MaterialMapper mapper)
-            => GetSubmesh(new MaterialKey(material, null, mapper, MaterialClip, _stencilRole));
+        public PhosTriangleSubmesh GetSubmesh(IAssetProvider<MaterialAsset>? material, SurfaceMapper mapper)
+            => GetSubmesh(new SurfaceKey(material, null, mapper, MaterialClip, _stencilRole));
 
-        public PhosTriangleSubmesh GetSubmesh(IAssetProvider<MaterialAsset>? material, object? key, MaterialMapper? mapper)
-            => GetSubmesh(new MaterialKey(material, key, mapper, MaterialClip, _stencilRole));
+        public PhosTriangleSubmesh GetSubmesh(IAssetProvider<MaterialAsset>? material, object? key, SurfaceMapper? mapper)
+            => GetSubmesh(new SurfaceKey(material, key, mapper, MaterialClip, _stencilRole));
 
-        // surface order is draw order and the renderer drops surfaces beyond 256
-        // reuse earlier same-material surfaces only across non-overlapping later bounds, with no stencil barrier
-        // unmeasurable bounds need a separate surface; preserve triangle emission order within each surface - xlinka
-        public PhosTriangleSubmesh GetSubmesh(in MaterialKey key)
+        // surface order is draw order and the renderer drops surfaces past 256, so only reuse an earlier same-material
+        // surface over non-overlapping later bounds with no stencil barrier, unmeasured bounds get their own - xlinka
+        public PhosTriangleSubmesh GetSubmesh(in SurfaceKey key)
         {
             if (!_requestedMaterials.TryGetValue(key, out var submeshes))
             {
@@ -289,9 +285,8 @@ public sealed class GraphicsChunk
             {
                 var candidate = submeshes[submeshes.Count - 1];
                 int span = _spanOfSubmesh[candidate];
-                // a multi-material graphic keeps hopping surfaces and re-testing each hop would open a surface per
-                // hop
-                // its own parts dont overlap so order inside one graphic is safe -xlinka
+                // a multi-material graphic keeps hopping surfaces and re-testing each hop would open one per hop
+                // its own parts dont overlap so order inside one graphic is safe - xlinka
                 if (span >= _graphicFirstSpan || _graphicAdoptedSpans.Contains(span))
                 {
                     CoverSpan(span);
@@ -319,9 +314,8 @@ public sealed class GraphicsChunk
             return submesh;
         }
 
-        // everything opened after this span draws over it. reaching back is only safe when the current graphic covers
-        // none of that and no stencil role changed on the way
-        // a mask writer has to stay in front of what it masks, so a role change counts as an overlap and stops it dead -xlinka
+        // everything opened after this span draws over it, reaching back is only safe when the current graphic covers
+        // none of that and no stencil role changed, a mask writer has to stay in front of what it masks - xlinka
         private bool CanReachBack(int span)
         {
             if (!_graphicBounds.HasValue)
@@ -372,40 +366,39 @@ public sealed class GraphicsChunk
         }
 
         // static, no capture, a stable delegate reference keeps same-texture submeshes batching
-        public static readonly MaterialMapper ImageTexture =
+        public static readonly SurfaceMapper ImageTexture =
             (rd, baseMaterial, key, usingDefault) =>
             {
-                // a texture destroyed between emit and submit, like a rebuilt row taking its preview with it, is
-                // keyed on a submesh the next rebuild drops
-                // binding it to a material throws and kills the whole submit cycle so it goes out bare for this one submit -xlinka
+                // a texture destroyed between emit and submit, a rebuilt row taking its preview with it, throws on bind
+                // and kills the whole submit cycle, so it goes out bare once and the next rebuild drops it - xlinka
                 if (key is not IAssetProvider<TextureAsset> texture || texture.IsDestroyed)
                 {
-                    return new MaterialMap(baseMaterial);
+                    return new SurfaceMap(baseMaterial);
                 }
 
                 return usingDefault
-                    ? new MaterialMap(rd.GetSharedImageMaterial(texture))
-                    : new MaterialMap(baseMaterial, rd.GetSharedImageBlock(texture));
+                    ? new SurfaceMap(rd.GetSharedImageMaterial(texture))
+                    : new SurfaceMap(baseMaterial, rd.GetSharedImageBlock(texture));
             };
 
         // same for an animated picture shown still, first frame from a material that doesnt play it
-        public static readonly MaterialMapper ImageTextureStill =
+        public static readonly SurfaceMapper ImageTextureStill =
             (rd, baseMaterial, key, usingDefault) =>
             {
                 if (key is not IAssetProvider<TextureAsset> texture || texture.IsDestroyed)
-                    return new MaterialMap(baseMaterial);
+                    return new SurfaceMap(baseMaterial);
                 return usingDefault
-                    ? new MaterialMap(rd.GetSharedImageMaterial(texture, still: true))
-                    : new MaterialMap(baseMaterial, rd.GetSharedImageBlock(texture));
+                    ? new SurfaceMap(rd.GetSharedImageMaterial(texture, still: true))
+                    : new SurfaceMap(baseMaterial, rd.GetSharedImageBlock(texture));
             };
 
-        public static readonly MaterialMapper TextAtlas =
+        public static readonly SurfaceMapper TextAtlas =
             (rd, baseMaterial, key, usingDefault) =>
-                key is TextureAsset atlas ? new MaterialMap(rd.GetSharedTextMaterial(atlas)) : new MaterialMap(baseMaterial);
+                key is TextureAsset atlas ? new SurfaceMap(rd.GetSharedTextMaterial(atlas)) : new SurfaceMap(baseMaterial);
 
         public UITextMaterial GetSharedTextMaterial(TextureAsset atlas) => _chunk.GetSharedTextMaterial(atlas);
 
-        public MainTexturePropertyBlock GetSharedImageBlock(IAssetProvider<TextureAsset> texture) => _chunk.GetSharedImageBlock(texture);
+        public BaseTexturePropertyBlock GetSharedImageBlock(IAssetProvider<TextureAsset> texture) => _chunk.GetSharedImageBlock(texture);
 
         public UIUnlitMaterial GetSharedImageMaterial(IAssetProvider<TextureAsset> texture, bool still = false) => _chunk.GetSharedImageMaterial(texture, still);
 
@@ -413,17 +406,17 @@ public sealed class GraphicsChunk
         {
             _chunk.SetupComponents();
             EnsureComponents();
+            _chunk.OrderIndex = sortingOrder;
+            _chunk.ApplyOrderToRenderer();
             AssignMaterials();
 
-            _chunk.MeshRenderer!.SortingOrder.Value = sortingOrder;
-            _chunk.MeshRenderer.PerSurfaceOrdering = Canvas.UnboundedRenderOrder;
+            _chunk.MeshRenderer!.PerSurfaceOrdering = Canvas.UnboundedRenderOrder;
             ApplyWallLead();
-            _chunk.MeshRenderer.Enabled.Value = Mesh.VertexCount > 0;
+            _chunk.MeshRenderer.Enabled.Value = Mesh.VertexCount > 0 && _chunk.Canvas.Enabled.Value;
             _chunk.MeshProvider!.SetMesh(Mesh, TakeBuilt());
 
-            // fucking godot wipes the surface override materials whenever MeshHook does ClearSurfaces +
-            // AddSurfaceFromArrays on the ArrayMesh, and the MeshRenderer's SyncRef sees no change
-            // so flag it by hand or every surface past frame 0 renders bare. do not remove -xlinka
+            // fucking godot wipes surface override materials on every ClearSurfaces + AddSurfaceFromArrays and the
+            // SyncRef sees no change so flag it by hand or surfaces after frame 0 render bare. dont remove - xlinka
             _chunk.MeshRenderer.FlagSurfacesDirty();
         }
 
@@ -436,7 +429,7 @@ public sealed class GraphicsChunk
             var surfaceIndexes = BuildSurfaceIndexes();
             int materialCount = surfaceIndexes.Count;
             _chunk.MeshRenderer!.Materials.EnsureExactCount(materialCount);
-            _chunk.MeshRenderer.MaterialPropertyBlocks.EnsureExactCount(materialCount);
+            _chunk.MeshRenderer.SurfaceOverrides.EnsureExactCount(materialCount);
             _chunk.MeshRenderer.EnsureExactSurfaceRenderPriorityCount(materialCount);
 
             _hasWall = wall != null && surfaceIndexes.TryGetValue(wall, out int wallIndex) && wallIndex == 0;
@@ -455,8 +448,8 @@ public sealed class GraphicsChunk
 
                     int priority = perSurfacePriorities[surfaceIndex];
                     _chunk.MeshRenderer.SetSurfaceRenderPriority(surfaceIndex, priority);
-                    var clonedMaterial = _chunk.GetRenderPriorityMaterial(request.Map.FilteredMaterial, surfaceIndex, priority);
-                    SetMaterialTargets(surfaceIndex, new MaterialMap(clonedMaterial, request.Map.FilteredPropertyBlock));
+                    var clonedMaterial = _chunk.GetRenderPriorityMaterial(request.Map.MappedMaterial, surfaceIndex, priority);
+                    SetMaterialTargets(surfaceIndex, new SurfaceMap(clonedMaterial, request.Map.MappedBlock));
                     if (_hasWall && ReferenceEquals(submesh, wall))
                         _wallMap = request.Map;
                 }
@@ -464,7 +457,7 @@ public sealed class GraphicsChunk
         }
 
         // a sheets wall is what its root draws first when that writes depth, the window backing. has to be the first
-        // surface opened before any stencil or clip or it isnt the roots
+        // surface opened before any stencil or clip or it isnt the roots - xlinka
         private PhosTriangleSubmesh? FindWall(List<MaterialRequest> requests)
         {
             if (!_chunk.IsSheet || Mesh.Submeshes.Count == 0 || Mesh.Submeshes[0] is not PhosTriangleSubmesh first || first.IndexCount <= 0)
@@ -473,7 +466,7 @@ public sealed class GraphicsChunk
             {
                 if (!request.Submeshes.Contains(first))
                     continue;
-                bool writesDepth = request.Map.FilteredMaterial is UIUnlitMaterial material && material.ZWrite.Value == ZWrite.On;
+                bool writesDepth = request.Map.MappedMaterial is UIUnlitMaterial material && material.DepthWrite.Value == ZWrite.On;
                 return writesDepth && request.Key.Stencil == StencilRole.None ? first : null;
             }
             return null;
@@ -487,13 +480,13 @@ public sealed class GraphicsChunk
                 return;
             int priority = _chunk.WallPriority;
             renderer.SetSurfaceRenderPriority(0, priority);
-            var clonedMaterial = _chunk.GetRenderPriorityMaterial(_wallMap.FilteredMaterial, 0, priority);
-            SetMaterialTargets(0, new MaterialMap(clonedMaterial, _wallMap.FilteredPropertyBlock));
+            var clonedMaterial = _chunk.GetRenderPriorityMaterial(_wallMap.MappedMaterial, 0, priority);
+            SetMaterialTargets(0, new SurfaceMap(clonedMaterial, _wallMap.MappedBlock));
             ApplyWallLead();
         }
 
         // per-surface order has no bands, the wall goes down by its key which the canvas put ahead of every sheets
-        // own surfaces, nearest sheet first
+        // own surfaces, nearest sheet first - xlinka
         private void ApplyWallLead()
         {
             var renderer = _chunk.MeshRenderer;
@@ -504,9 +497,8 @@ public sealed class GraphicsChunk
                 renderer.LeadSurfaceSortingOffset = lead;
         }
 
-        // transparent priorities are -128..127 with root and wall bands below zero
-        // nested uses 0..63, overlays 64..111, overlay canvases 112..123 and top canvases 124..127
-        // nested backings pack low and userspace composites remain at 111 - xlinka
+        // transparent priorities are -128..127, root and wall bands below 0, nested 0..63, overlays 64..111, overlay
+        // canvases 112..123, top canvases 124..127. nested backings pack low, userspace composites stay at 111 - xlinka
         private int[] BuildPerSurfacePriorities(int materialCount, bool renderOnTop, int overlayLevel, bool overlayCanvas, bool containsChunks,
             bool hasWall)
         {
@@ -559,8 +551,7 @@ public sealed class GraphicsChunk
             }
 
             // surfaces past the band width saturate at hi so coplanar quads share a priority and godot falls back to
-            // its shitty distance sort
-            // warn once per RenderData, near-exhaustion is debug-only -xlinka
+            // its shitty distance sort. warn once per RenderData, near-exhaustion is debug-only - xlinka
             int bandWidth = hi - lo + 1;
             if (count > bandWidth)
             {
@@ -597,8 +588,8 @@ public sealed class GraphicsChunk
 
             foreach (var pair in _requestedMaterials)
             {
-                var map = GetMaterialMap(pair.Key);
-                int logicalQueue = GetLogicalRenderQueue(map.FilteredMaterial);
+                var map = SurfaceMapFor(pair.Key);
+                int logicalQueue = GetLogicalRenderQueue(map.MappedMaterial);
 
                 foreach (var submesh in pair.Value)
                 {
@@ -704,17 +695,17 @@ public sealed class GraphicsChunk
             return indexes;
         }
 
-        private void SetMaterialTargets(int index, in MaterialMap map)
+        private void SetMaterialTargets(int index, in SurfaceMap map)
         {
             var materialRef = _chunk.MeshRenderer!.Materials.GetElement(index);
-            var material = map.FilteredMaterial;
+            var material = map.MappedMaterial;
             if (!ReferenceEquals(materialRef.Target, material))
             {
                 materialRef.Target = material!;
             }
 
-            var propertyBlockRef = _chunk.MeshRenderer.MaterialPropertyBlocks.GetElement(index);
-            var propertyBlock = map.FilteredPropertyBlock;
+            var propertyBlockRef = _chunk.MeshRenderer.SurfaceOverrides.GetElement(index);
+            var propertyBlock = map.MappedBlock;
             if (!ReferenceEquals(propertyBlockRef.Target, propertyBlock))
             {
                 propertyBlockRef.Target = propertyBlock!;
@@ -734,28 +725,28 @@ public sealed class GraphicsChunk
             _chunk.MeshRenderer.Mesh.Target = _chunk.MeshProvider;
         }
 
-        private MaterialMap GetMaterialMap(in MaterialKey key)
+        private SurfaceMap SurfaceMapFor(in SurfaceKey key)
         {
-            var baseMaterial = key.BaseMaterial ?? _chunk.GetDefaultUIMaterial();
+            var baseMaterial = key.BaseMaterial ?? _chunk.FallbackMaterial();
             bool usingDefault = key.BaseMaterial == null;
 
-            MaterialMap map;
+            SurfaceMap map;
             if (key.Mapper != null)
             {
                 map = key.Mapper(this, baseMaterial, key.Key, usingDefault);
             }
             else
             {
-                map = new MaterialMap(baseMaterial);
+                map = new SurfaceMap(baseMaterial);
             }
 
             if (key.Stencil != StencilRole.None)
             {
                 // Write = mask shape, Test = stencil-tested content. shader-variant clone with the inherited rect
-                // clip folded in as an AABB bound next to the stencil shape
-                return new MaterialMap(
-                    _chunk.GetStencilMaterial(map.FilteredMaterial, key.Stencil, key.ClipRect),
-                    map.FilteredPropertyBlock);
+                // clip folded in as an AABB bound next to the stencil shape - xlinka
+                return new SurfaceMap(
+                    _chunk.GetStencilMaterial(map.MappedMaterial, key.Stencil, key.ClipRect),
+                    map.MappedBlock);
             }
 
             if (!key.ClipRect.HasValue)
@@ -763,7 +754,7 @@ public sealed class GraphicsChunk
                 return map;
             }
 
-            return new MaterialMap(_chunk.GetClippedMaterial(map.FilteredMaterial, key.ClipRect.Value), map.FilteredPropertyBlock);
+            return new SurfaceMap(_chunk.GetClippedMaterial(map.MappedMaterial, key.ClipRect.Value), map.MappedBlock);
         }
 
         private void PrepareMesh()
@@ -772,7 +763,7 @@ public sealed class GraphicsChunk
             Mesh.SetHasUV(0, true);
         }
 
-        // Bounds grow monotonically per surface. Any unmeasured graphic clears BoundsKnown.
+        // Bounds only ever grow per surface, any unmeasured graphic clears BoundsKnown
         private struct SubmeshSpan
         {
             public Rect Bounds;
@@ -782,15 +773,15 @@ public sealed class GraphicsChunk
 
         private readonly struct MaterialRequest
         {
-            public readonly MaterialKey Key;
+            public readonly SurfaceKey Key;
             public readonly List<PhosTriangleSubmesh> Submeshes;
-            public readonly MaterialMap Map;
+            public readonly SurfaceMap Map;
             public readonly int LogicalRenderQueue;
 
             public MaterialRequest(
-                in MaterialKey key,
+                in SurfaceKey key,
                 List<PhosTriangleSubmesh> submeshes,
-                in MaterialMap map,
+                in SurfaceMap map,
                 int logicalRenderQueue)
             {
                 Key = key;
@@ -831,14 +822,12 @@ public sealed class GraphicsChunk
         ContentRenderData.ApplyWallPriority();
     }
 
-    // render-space translation of the whole chunk mesh, applied on the chunk slot. canvas pixels, canvas-local frame
-    // ScrollRect slides scrolled content with it without touching the rect, the canvas counter-translates the clip so
-    // the viewport stays fixed -xlinka
+    // canvas pixels in the canvas-local frame, ScrollRect slides content with it without touching the rect and the
+    // canvas counter-translates the clip so the viewport stays fixed - xlinka
     public float2 ComputeOffset { get; private set; }
 
-    // offset from the StackLayers above the chunk root, on top of the baked position. x/y slide across the canvas, z
-    // lifts toward the viewer
-    // canvas units, set by Canvas.ApplyPlacements
+    // StackLayer offset on top of the baked position, x/y slide across the canvas and z lifts toward the viewer
+    // canvas units, set by Canvas.ApplyPlacements - xlinka
     public float3 Placement { get; private set; }
 
     public float PlacementScale { get; private set; } = 1f;
@@ -875,12 +864,13 @@ public sealed class GraphicsChunk
         if (ChunkSlot.LocalRotation.Value != rotation)
             ChunkSlot.LocalRotation.Value = rotation;
         float k = PlacementScale;
+        float unit = Canvas.SlotPerUnit;
         var position = Canvas.CanvasToLocal(ComputeOffset * k + new float2(Placement.x, Placement.y));
         if (Placement.z != 0f)
-            position = new float3(position.x, position.y, backward ? -Placement.z : Placement.z);
+            position = new float3(position.x, position.y, (backward ? -Placement.z : Placement.z) * unit);
         if (ChunkSlot.LocalPosition.Value != position)
             ChunkSlot.LocalPosition.Value = position;
-        var size = k == 1f ? float3.One : new float3(k, k, 1f);
+        var size = k == 1f && unit == 1f ? float3.One : new float3(k * unit, k * unit, unit);
         if (ChunkSlot.LocalScale.Value != size)
             ChunkSlot.LocalScale.Value = size;
     }
@@ -896,7 +886,7 @@ public sealed class GraphicsChunk
     private float2 _lastClipOffset;
     private bool _hasClipOffset;
 
-    public GraphicsChunk(Canvas canvas, RectTransform root)
+    public DrawBatch(Canvas canvas, RectTransform root)
     {
         Canvas = canvas;
         Root = root;
@@ -907,8 +897,8 @@ public sealed class GraphicsChunk
     {
         if (ChunkSlot != null)
             return;
-        ChunkSlot = Canvas.Slot.AddLocalSlot("GraphicsChunk");
-        if (Canvas.FaceBackward.Value || Placement != default || PlacementScale != 1f)
+        ChunkSlot = Canvas.Slot.AddLocalSlot("DrawBatch");
+        if (Canvas.FaceBackward.Value || Placement != default || PlacementScale != 1f || Canvas.SlotPerUnit != 1f)
             ApplyFacing();
     }
 
@@ -926,41 +916,42 @@ public sealed class GraphicsChunk
     // per-chunk caches would duplicate every atlas material and its render-priority clones once per row - xlinka
     public UITextMaterial GetSharedTextMaterial(TextureAsset atlas) => Canvas.GetSharedTextMaterial(atlas);
 
-    public MainTexturePropertyBlock GetSharedImageBlock(IAssetProvider<TextureAsset> texture) => Canvas.GetSharedImageBlock(texture);
+    public BaseTexturePropertyBlock GetSharedImageBlock(IAssetProvider<TextureAsset> texture) => Canvas.GetSharedImageBlock(texture);
 
     public UIUnlitMaterial GetSharedImageMaterial(IAssetProvider<TextureAsset> texture, bool still = false) => Canvas.GetSharedImageMaterial(texture, still);
 
-    public IAssetProvider<MaterialAsset> GetDefaultUIMaterial()
+    public IAssetProvider<MaterialAsset> FallbackMaterial()
     {
         if (Canvas.SharesMaterials && Canvas.World is { } world)
             return SharedUIMaterials.Of(world).Plain(Canvas.DrawsOverlay, Canvas.Culling.Value);
         SetupComponents();
-        if (_defaultMaterial != null && !_defaultMaterial.IsDestroyed && _defaultMaterial.Culling.Value != Canvas.Culling.Value)
+        var zTest = Canvas.DrawsOverlay ? ZTest.Always : ZTest.LessOrEqual;
+        if (_defaultMaterial != null && !_defaultMaterial.IsDestroyed
+            && (_defaultMaterial.Culling.Value != Canvas.Culling.Value || _defaultMaterial.DepthTest.Value != zTest))
         {
             _defaultMaterial.Culling.Value = Canvas.Culling.Value;
+            _defaultMaterial.DepthTest.Value = zTest;
             _defaultMaterial.ForceUpdate();
         }
-        if (_defaultMaterial == null)
+        if (_defaultMaterial == null || _defaultMaterial.IsDestroyed)
         {
             _defaultMaterial = ChunkSlot.GetComponent<UIUnlitMaterial>() ?? ChunkSlot.AttachComponent<UIUnlitMaterial>();
             _defaultMaterial.Culling.Value = Canvas.Culling.Value;
-            _defaultMaterial.ZWrite.Value = ZWrite.Off;
+            _defaultMaterial.DepthWrite.Value = ZWrite.Off;
             _defaultMaterial.RenderQueue.Value = 3000;
-            if (Canvas.DrawsOverlay)
-                _defaultMaterial.ZTest.Value = ZTest.Always;
+            _defaultMaterial.DepthTest.Value = zTest;
         }
         return _defaultMaterial;
     }
 
-    public void PrepareCompute()
+    public void SnapshotState()
     {
         _materialCloneCache?.BeginFrame();
-        ContentRenderData.PrepareCompute();
+        ContentRenderData.SnapshotState();
     }
 
     public void SubmitChanges(int sortingOrder = 0)
     {
-        OrderIndex = sortingOrder;
         ContentRenderData.SubmitChanges(sortingOrder);
         _materialCloneCache?.EndFrame();
     }
@@ -968,11 +959,15 @@ public sealed class GraphicsChunk
     public void ApplyOrderToRenderer()
     {
         if (MeshRenderer != null && !MeshRenderer.IsDestroyed)
+        {
             MeshRenderer.SortingOrder.Value = OrderIndex;
+            MeshRenderer.TransparencySortRoot = Canvas.DrawsOverlay ? null : Canvas.TransparencySortRoot;
+            MeshRenderer.TransparencySortFirst = Canvas.SortsFirst;
+        }
     }
 
     // hide disables the chunk slot and keeps its mesh so a re-show is instant. disposing and re-tessellating pops the
-    // content in a frame late
+    // content in a frame late - xlinka
     public void SetActive(bool active)
     {
         if (ChunkSlot != null && !ChunkSlot.IsDestroyed)

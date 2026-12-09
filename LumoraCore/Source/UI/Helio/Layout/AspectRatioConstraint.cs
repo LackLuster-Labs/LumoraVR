@@ -8,7 +8,7 @@ namespace Helio.UI.Layout;
 // Canvas applies this after content-fit
 [SingleInstancePerSlot]
 [ComponentCategory("UI/Helio/Layout")]
-public class AspectRatioConstraint : UIComputeComponent
+public class AspectRatioConstraint : CanvasParticipant
 {
     public enum AspectMode
     {
@@ -30,11 +30,11 @@ public class AspectRatioConstraint : UIComputeComponent
         Mode = new Sync<AspectMode>(this, AspectMode.WidthControlsHeight);
     }
 
-    protected override void FlagChanges(RectTransform rect)
+    protected override void MarkRectDirty(RectTransform rect)
     {
         // ratio change resizes this rect and can reflow the parent
-        rect.NotifyComponentsChanged();
+        rect.RescanComponents();
     }
 
-    public override void PrepareCompute() { }
+    public override void SnapshotState() { }
 }

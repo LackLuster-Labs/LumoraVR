@@ -166,6 +166,35 @@ public sealed class MaterialCloneCache
         RemoveUnusedStencilMaterials();
     }
 
+    // a clone whose original material is gone goes with it. a cache nothing calls EndFrame on never evicted, and its
+    // clone held that material, its picture, and through those slots every view and card wired to them. a deleted loom
+    // table stayed in memory whole, two gigabytes a delete - xlinka
+    public void DropGone()
+    {
+        DropGone(_clipMaterials, static key => key.Source);
+        DropGone(_priorityMaterials, static key => key.Source);
+        DropGone(_stencilMaterials, static key => key.Source);
+    }
+
+    private static void DropGone<K>(Dictionary<K, Entry> entries, System.Func<K, IAssetProvider<MaterialAsset>> source) where K : notnull
+    {
+        List<K>? gone = null;
+        foreach (var pair in entries)
+        {
+            if (source(pair.Key).IsDestroyed)
+                (gone ??= new List<K>()).Add(pair.Key);
+        }
+        if (gone == null)
+            return;
+        foreach (var key in gone)
+        {
+            var entry = entries[key];
+            if (!entry.Slot.IsDestroyed)
+                entry.Slot.Destroy();
+            entries.Remove(key);
+        }
+    }
+
     public void Destroy()
     {
         _root.Destroy();
@@ -272,34 +301,34 @@ public sealed class MaterialCloneCache
     private static void CopyUIUnlit(UIUnlitMaterial source, UIUnlitMaterial clone, Rect? clipRect, int? renderQueueOverride)
     {
         bool changed = false;
-        changed |= SetTarget(clone.Texture, source.Texture.Target);
+        changed |= SetTarget(clone.BaseTexture, source.BaseTexture.Target);
         changed |= SetDirectTexture(clone, source.DirectTexture);
-        changed |= Set(clone.TextureScale, source.TextureScale.Value);
-        changed |= Set(clone.TextureOffset, source.TextureOffset.Value);
-        changed |= Set(clone.TintColor, source.TintColor.Value);
+        changed |= Set(clone.Tiling, source.Tiling.Value);
+        changed |= Set(clone.TilingOffset, source.TilingOffset.Value);
+        changed |= Set(clone.BaseColor, source.BaseColor.Value);
         changed |= Set(clone.UseVertexColor, source.UseVertexColor.Value);
-        changed |= Set(clone.AlphaClip, source.AlphaClip.Value);
+        changed |= Set(clone.UseAlphaCutoff, source.UseAlphaCutoff.Value);
         changed |= Set(clone.AlphaCutoff, source.AlphaCutoff.Value);
         changed |= Set(clone.BlendMode, source.BlendMode.Value);
         changed |= Set(clone.Culling, source.Culling.Value);
-        changed |= Set(clone.ZWrite, source.ZWrite.Value);
-        changed |= Set(clone.ZTest, source.ZTest.Value);
+        changed |= Set(clone.DepthWrite, source.DepthWrite.Value);
+        changed |= Set(clone.DepthTest, source.DepthTest.Value);
         changed |= Set(clone.RenderQueue, renderQueueOverride ?? source.RenderQueue.Value);
-        changed |= Set(clone.ColorMask, source.ColorMask.Value);
-        changed |= Set(clone.StencilComparison, source.StencilComparison.Value);
-        changed |= Set(clone.StencilOperation, source.StencilOperation.Value);
-        changed |= Set(clone.StencilID, source.StencilID.Value);
+        changed |= Set(clone.ColorWriteMask, source.ColorWriteMask.Value);
+        changed |= Set(clone.StencilCompare, source.StencilCompare.Value);
+        changed |= Set(clone.StencilAction, source.StencilAction.Value);
+        changed |= Set(clone.StencilReference, source.StencilReference.Value);
         changed |= Set(clone.StencilWriteMask, source.StencilWriteMask.Value);
         changed |= Set(clone.StencilReadMask, source.StencilReadMask.Value);
-        changed |= Set(clone.Rect, clipRect ?? source.Rect.Value);
-        changed |= Set(clone.RectClip, clipRect.HasValue || source.RectClip.Value);
+        changed |= Set(clone.ClipRect, clipRect ?? source.ClipRect.Value);
+        changed |= Set(clone.UseClipRect, clipRect.HasValue || source.UseClipRect.Value);
         changed |= Set(clone.ClipOffset, source.ClipOffset.Value);
         changed |= SetTarget(clone.MaskTexture, source.MaskTexture.Target);
-        changed |= Set(clone.MaskScale, source.MaskScale.Value);
-        changed |= Set(clone.MaskOffset, source.MaskOffset.Value);
+        changed |= Set(clone.MaskTiling, source.MaskTiling.Value);
+        changed |= Set(clone.MaskTilingOffset, source.MaskTilingOffset.Value);
         changed |= Set(clone.MaskMode, source.MaskMode.Value);
-        changed |= Set(clone.OffsetFactor, source.OffsetFactor.Value);
-        changed |= Set(clone.OffsetUnits, source.OffsetUnits.Value);
+        changed |= Set(clone.DepthOffsetSlope, source.DepthOffsetSlope.Value);
+        changed |= Set(clone.DepthOffsetUnits, source.DepthOffsetUnits.Value);
         changed |= Set(clone.TintHidden, source.TintHidden.Value);
         changed |= Set(clone.HiddenTint, source.HiddenTint.Value);
         changed |= Set(clone.TextureMode, source.TextureMode.Value);
@@ -317,36 +346,36 @@ public sealed class MaterialCloneCache
     private static void CopyUIText(UITextMaterial source, UITextMaterial clone, Rect? clipRect, int? renderQueueOverride)
     {
         bool changed = false;
-        changed |= SetTarget(clone.Texture, source.Texture.Target);
+        changed |= SetTarget(clone.GlyphAtlas, source.GlyphAtlas.Target);
         changed |= SetDirectTexture(clone, source.DirectTexture);
-        changed |= Set(clone.TextureScale, source.TextureScale.Value);
-        changed |= Set(clone.TextureOffset, source.TextureOffset.Value);
-        changed |= Set(clone.TintColor, source.TintColor.Value);
+        changed |= Set(clone.Tiling, source.Tiling.Value);
+        changed |= Set(clone.TilingOffset, source.TilingOffset.Value);
+        changed |= Set(clone.BaseColor, source.BaseColor.Value);
         changed |= Set(clone.UseVertexColor, source.UseVertexColor.Value);
         changed |= Set(clone.PixelRange, source.PixelRange.Value);
         changed |= Set(clone.UseMSDF, source.UseMSDF.Value);
         changed |= Set(clone.OutlineColor, source.OutlineColor.Value);
-        changed |= Set(clone.OutlineThickness, source.OutlineThickness.Value);
-        changed |= Set(clone.FaceDilate, source.FaceDilate.Value);
-        changed |= Set(clone.FaceSoftness, source.FaceSoftness.Value);
-        changed |= Set(clone.UnderlayColor, source.UnderlayColor.Value);
-        changed |= Set(clone.UnderlayOffset, source.UnderlayOffset.Value);
-        changed |= Set(clone.UnderlaySoftness, source.UnderlaySoftness.Value);
-        changed |= Set(clone.AlphaClip, source.AlphaClip.Value);
+        changed |= Set(clone.OutlineWidth, source.OutlineWidth.Value);
+        changed |= Set(clone.Weight, source.Weight.Value);
+        changed |= Set(clone.EdgeSoftness, source.EdgeSoftness.Value);
+        changed |= Set(clone.ShadowColor, source.ShadowColor.Value);
+        changed |= Set(clone.ShadowOffset, source.ShadowOffset.Value);
+        changed |= Set(clone.ShadowSoftness, source.ShadowSoftness.Value);
+        changed |= Set(clone.UseAlphaCutoff, source.UseAlphaCutoff.Value);
         changed |= Set(clone.AlphaCutoff, source.AlphaCutoff.Value);
         changed |= Set(clone.BlendMode, source.BlendMode.Value);
         changed |= Set(clone.Culling, source.Culling.Value);
-        changed |= Set(clone.ZWrite, source.ZWrite.Value);
-        changed |= Set(clone.ZTest, source.ZTest.Value);
+        changed |= Set(clone.DepthWrite, source.DepthWrite.Value);
+        changed |= Set(clone.DepthTest, source.DepthTest.Value);
         changed |= Set(clone.RenderQueue, renderQueueOverride ?? source.RenderQueue.Value);
-        changed |= Set(clone.ColorMask, source.ColorMask.Value);
-        changed |= Set(clone.StencilComparison, source.StencilComparison.Value);
-        changed |= Set(clone.StencilOperation, source.StencilOperation.Value);
-        changed |= Set(clone.StencilID, source.StencilID.Value);
+        changed |= Set(clone.ColorWriteMask, source.ColorWriteMask.Value);
+        changed |= Set(clone.StencilCompare, source.StencilCompare.Value);
+        changed |= Set(clone.StencilAction, source.StencilAction.Value);
+        changed |= Set(clone.StencilReference, source.StencilReference.Value);
         changed |= Set(clone.StencilWriteMask, source.StencilWriteMask.Value);
         changed |= Set(clone.StencilReadMask, source.StencilReadMask.Value);
-        changed |= Set(clone.Rect, clipRect ?? source.Rect.Value);
-        changed |= Set(clone.RectClip, clipRect.HasValue || source.RectClip.Value);
+        changed |= Set(clone.ClipRect, clipRect ?? source.ClipRect.Value);
+        changed |= Set(clone.UseClipRect, clipRect.HasValue || source.UseClipRect.Value);
         changed |= Set(clone.ClipOffset, source.ClipOffset.Value);
 
         if (changed)
@@ -437,9 +466,9 @@ public sealed class MaterialCloneCache
         }
     }
 
-    // queue-derived and explicit surface priority must agree or coplanar surfaces fall back to distance sorting
-    // queues 2501..2999 map to negative bands; from 3000 use ten per step, from 4000 one per step
-    // priority -1 has no queue representation and folds to -2 - xlinka
+    // queue derived and explicit surface priority have to agree or coplanar surfaces fall back to distance sorting
+    // queues 2501..2999 map to negative bands, from 3000 its ten per step and from 4000 one per step
+    // priority -1 has no queue form and folds to -2 - xlinka
     private static int RenderQueueForGodotPriority(int renderPriority)
     {
         int priority = System.Math.Clamp(renderPriority, -128, 127);
@@ -512,6 +541,8 @@ public sealed class MaterialCloneCache
         private readonly IAssetProvider<MaterialAsset> _material;
         private readonly Rect _clipRect;
 
+        public IAssetProvider<MaterialAsset> Source => _material;
+
         public ClipMaterialKey(IAssetProvider<MaterialAsset> material, in Rect clipRect)
         {
             _material = material;
@@ -535,6 +566,8 @@ public sealed class MaterialCloneCache
     {
         private readonly IAssetProvider<MaterialAsset> _material;
         private readonly int _surfaceIndex;
+
+        public IAssetProvider<MaterialAsset> Source => _material;
 
         public PriorityMaterialKey(IAssetProvider<MaterialAsset> material, int surfaceIndex)
         {
@@ -561,6 +594,8 @@ public sealed class MaterialCloneCache
         private readonly StencilRole _role;
         private readonly bool _hasClip;
         private readonly Rect _clipRect;
+
+        public IAssetProvider<MaterialAsset> Source => _material;
 
         public StencilMaterialKey(IAssetProvider<MaterialAsset> material, StencilRole role, Rect? clipRect)
         {

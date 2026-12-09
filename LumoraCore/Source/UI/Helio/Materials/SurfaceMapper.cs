@@ -5,4 +5,4 @@ using Lumora.Core.Assets;
 
 namespace Helio.UI;
 
-public delegate MaterialMap MaterialMapper(GraphicsChunk.RenderData renderData, IAssetProvider<MaterialAsset>? baseMaterial, object? key, bool usingDefaultMaterial);
+public delegate SurfaceMap SurfaceMapper(DrawBatch.RenderData renderData, IAssetProvider<MaterialAsset>? baseMaterial, object? key, bool usingDefaultMaterial);

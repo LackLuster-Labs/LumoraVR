@@ -6,9 +6,10 @@ using Lumora.Core;
 namespace Helio.UI;
 
 [ComponentCategory("UI/Helio")]
-public sealed class Mask : UIComputeComponent
+public sealed class Mask : CanvasParticipant
 {
-    public readonly Sync<bool> ShowMaskGraphic;
+    [OldName("ShowMaskGraphic")]
+    public readonly Sync<bool> ShowShape;
 
     // real GPU stencil masking, the masks shape goes into the stencil buffer and content clips to that exact shape
     // not just the rect
@@ -17,7 +18,7 @@ public sealed class Mask : UIComputeComponent
 
     public Mask()
     {
-        ShowMaskGraphic = new Sync<bool>(this, false);
+        ShowShape = new Sync<bool>(this, false);
         StencilMasking = new Sync<bool>(this, false);
     }
 
@@ -30,12 +31,12 @@ public sealed class Mask : UIComputeComponent
         }
     }
 
-    protected override void FlagChanges(RectTransform rect)
+    protected override void MarkRectDirty(RectTransform rect)
     {
         rect.MarkGraphicDirty();
     }
 
-    public override void PrepareCompute()
+    public override void SnapshotState()
     {
     }
 }

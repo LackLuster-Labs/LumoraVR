@@ -13,15 +13,16 @@ using Lumora.Warden;
 
 namespace Helio.UI;
 
-// one static focus reads the local keyboard; desktop and VR use the same caret helpers and Text carries replicated values
-// typing explicitly opens LocalUse because no button press establishes authority
-// Social/Event world fields accept typing like button presses; stored actions retain the maker rule - xlinka
+// one static focus reads the local keyboard, desktop and VR share the caret helpers
+// Text carries the replicated value and typing opens LocalUse itself since no button press sets up authority
+// fields in Social and Event worlds take typing like a button press, stored actions keep the maker rule - xlinka
 [ComponentCategory("UI/Helio/Interaction")]
-public sealed class TextInput : InteractionElement, IProxySource, IProxyReceiver
+public sealed class TextInput : PointerElement, IGripSource, IGripReceiver
 {
     public readonly Sync<string> Text;
     public readonly Sync<string> Placeholder;
     public readonly Sync<bool> Multiline;
+    public readonly Sync<bool> SubmitOnEnter;
     public readonly Sync<int> MaxLength;
     // mask each character as a bullet, password field
     public readonly Sync<bool> Mask;
@@ -82,10 +83,11 @@ public sealed class TextInput : InteractionElement, IProxySource, IProxyReceiver
         // typed text is what the field holds, other things read it, so it gets judged as an edit like any value
         Placeholder = new Sync<string>(this, string.Empty);
         Multiline = new Sync<bool>(this, false);
+        SubmitOnEnter = new Sync<bool>(this, false);
         MaxLength = new Sync<int>(this, 0);
         Mask = new Sync<bool>(this, false);
         ReadOnly = new Sync<bool>(this, false);
-        FinishHandling = new Sync<TextFinishHandling>(this, TextFinishHandling.LeaveAsIs);
+        FinishHandling = new Sync<TextFinishHandling>(this, TextFinishHandling.Keep);
         SubmitOnBlur = new Sync<bool>(this, false);
         ChangeAction = new SyncDelegate<Action<TextInput, string>>(this);
         SubmitAction = new SyncDelegate<Action<TextInput, string>>(this);
@@ -390,7 +392,9 @@ public sealed class TextInput : InteractionElement, IProxySource, IProxyReceiver
     private bool InsertLiteral(ref string value, string literal)
     {
         int max = MaxLength.Value;
-        if (max > 0 && value.Length >= max)
+        int selected = HasSelection()
+            ? System.Math.Abs(System.Math.Clamp(_caret, 0, value.Length) - System.Math.Clamp(_selStart, 0, value.Length)) : 0;
+        if (literal.Length == 0 || max > 0 && value.Length - selected + literal.Length > max)
             return false;
         if (HasSelection())
             DeleteSelection(ref value);
@@ -523,12 +527,10 @@ public sealed class TextInput : InteractionElement, IProxySource, IProxyReceiver
         UpdateDisplay();
     }
 
-    // enter breaks the line in a multi-line field. shift+enter also breaks a single-line one whose value takes
-    // breaks, like an inspector string row which is how a world text gets its lines, enter alone still finishes that one -xlinka
-    private bool BreaksLine(bool shift)
-        => Multiline.Value || (shift && Slot?.GetComponentInParents<MemberEditor>() is { TakesLineBreaks: true });
+    internal bool BreaksLine(bool shift)
+        => Multiline.Value && (!SubmitOnEnter.Value || shift)
+           || shift && Slot?.GetComponentInParents<EditorRow>() is { TakesLineBreaks: true };
 
-    // newline in a multi-line field, submit in a single-line one, same rule as the Return key. shift = Shift held for this press
     public void PressEnter(bool shift = false)
     {
         if (!CanType)
@@ -677,8 +679,11 @@ public sealed class TextInput : InteractionElement, IProxySource, IProxyReceiver
         return true;
     }
 
-    private void PasteText(string text)
+    public void PasteText(string text)
     {
+        if (!CanType || string.IsNullOrEmpty(text))
+            return;
+        using var use = new LocalUse(this);
         if (!Multiline.Value)
         {
             TypeString(text);
@@ -788,8 +793,8 @@ public sealed class TextInput : InteractionElement, IProxySource, IProxyReceiver
             return;
         bool clear = FinishHandling.Value switch
         {
-            TextFinishHandling.NullOnEmpty => value.Length == 0,
-            TextFinishHandling.NullOnWhitespace => string.IsNullOrWhiteSpace(value),
+            TextFinishHandling.EmptyBecomesNull => value.Length == 0,
+            TextFinishHandling.BlankBecomesNull => string.IsNullOrWhiteSpace(value),
             _ => false,
         };
         if (clear)
@@ -824,10 +829,10 @@ public sealed class TextInput : InteractionElement, IProxySource, IProxyReceiver
     {
         if (Mask.Value || World == null || !CanInteract)
             return null;
-        var editor = Slot?.GetComponentInParents<MemberEditor>();
+        var editor = Slot?.GetComponentInParents<EditorRow>();
         return editor != null
             ? editor.CopyValue(this, spawnPoint)
-            : ValueProxy.Spawn(World, Text, spawnPoint);
+            : ValueGrip.Spawn(World, Text, spawnPoint);
     }
 
     public bool TryReceiveProxy(IReadOnlyList<IGrabbable> held, Grabber grabber)
@@ -835,11 +840,11 @@ public sealed class TextInput : InteractionElement, IProxySource, IProxyReceiver
         if (!CanInteract || ReadOnly.Value)
             return false;
         using var use = new LocalUse(this);
-        if (Slot?.GetComponentInParents<MemberEditor>() is { } editor)
+        if (Slot?.GetComponentInParents<EditorRow>() is { } editor)
             return editor.ReceiveValue(held, grabber, this);
         foreach (var item in held)
         {
-            if (item is not Component { Slot: { } slot } || slot.GetComponent<ValueProxy>() is not { } card
+            if (item is not Component { Slot: { } slot } || slot.GetComponent<ValueGrip>() is not { } card
                 || !card.TryGetValue(out var value, out _))
                 continue;
             Focus();

@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 
 namespace Helio.UI;
 
-// Requires a Fill child; Progress drives its AnchorMax.x.
+// needs a Fill child, Progress drives its AnchorMax.x
 [ComponentCategory("UI/Helio")]
 public sealed class ProgressMeter : UIComponent
 {
@@ -14,7 +14,8 @@ public sealed class ProgressMeter : UIComponent
     public readonly Sync<float> Progress;
 
     // declared member, replicates and saves. bar grows left to right
-    public readonly FieldDrive<float2> FillAnchorMaxDrive = new();
+    [OldName("FillAnchorMaxDrive")]
+    public readonly FieldDrive<float2> FillMaxAnchor = new();
 
     public ProgressMeter()
     {
@@ -36,24 +37,24 @@ public sealed class ProgressMeter : UIComponent
     // default fill target when none is set, a direct "Fill" child or a "Track"/"Fill" pair
     private void RebindVisuals()
     {
-        if (FillAnchorMaxDrive.ShouldApplyDefault && IsMintedHere)
+        if (FillMaxAnchor.ShouldApplyDefault && IsMintedHere)
         {
             var fill = Slot?.FindChild("Fill", recursive: false)?.GetComponent<RectTransform>()
                        ?? Slot?.FindChild("Track", recursive: false)?.FindChild("Fill", recursive: false)?.GetComponent<RectTransform>();
             if (fill != null)
-                FillAnchorMaxDrive.DriveTarget(fill.AnchorMax);
+                FillMaxAnchor.DriveTarget(fill.AnchorMax);
         }
         UpdateFill();
     }
 
     private void UpdateFill()
     {
-        if (!FillAnchorMaxDrive.IsLinkValid)
+        if (!FillMaxAnchor.IsLinkValid)
             return;
 
         float t = Progress.Value;
         if (t < 0f) t = 0f;
         if (t > 1f) t = 1f;
-        FillAnchorMaxDrive.SetValue(new float2(t, 1f));
+        FillMaxAnchor.SetValue(new float2(t, 1f));
     }
 }

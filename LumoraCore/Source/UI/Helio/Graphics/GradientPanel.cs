@@ -31,20 +31,20 @@ public sealed class GradientPanel : Graphic
         BottomLeft = new Sync<color>(this, color.White);
     }
 
-    public override bool RequiresPreGraphicsCompute => false;
+    public override bool NeedsMeshPrep => false;
 
     // trims its quads to RenderData.GeometryClipRect, so it can carry a clip window that rides the chunk
     public override bool TrimsGeometryToClip => true;
 
     // one quad, the rect itself -xlinka
-    public override Rect? MeasureBounds() => RectTransform?.LocalComputeRect;
+    public override Rect? MeasureBounds() => RectTransform?.ArrangedRect;
 
-    protected override void FlagChanges(RectTransform rect)
+    protected override void MarkRectDirty(RectTransform rect)
     {
         rect.MarkGraphicDirty();
     }
 
-    public override void PrepareCompute()
+    public override void SnapshotState()
     {
         _material = Material.Target;
         _tl = TopLeft.Value;
@@ -53,7 +53,7 @@ public sealed class GradientPanel : Graphic
         _bl = BottomLeft.Value;
     }
 
-    public override void ComputeGraphic(GraphicsChunk.RenderData renderData)
+    public override void EmitGeometry(DrawBatch.RenderData renderData)
     {
         var rectTransform = RectTransform;
         if (rectTransform == null)
@@ -61,7 +61,7 @@ public sealed class GradientPanel : Graphic
             return;
         }
 
-        var rect = rectTransform.LocalComputeRect;
+        var rect = rectTransform.ArrangedRect;
         if (rect.IsEmpty)
         {
             return;
@@ -74,12 +74,12 @@ public sealed class GradientPanel : Graphic
         }
 
         // null texture = default white sample, so the per-vertex corner colours show directly
-        var submesh = renderData.GetSubmesh(_material, null, GraphicsChunk.RenderData.ImageTexture);
+        var submesh = renderData.GetSubmesh(_material, null, DrawBatch.RenderData.ImageTexture);
         RawImage.GenerateGradient(submesh.Mesh, submesh, rect, in _tl, in _tr, in _br, in _bl, clipRect);
     }
 
-    public override bool IsPointInside(in float2 point)
+    public override bool HitsPoint(in float2 point)
     {
-        return RectTransform?.LocalComputeRect.Contains(point) ?? false;
+        return RectTransform?.ArrangedRect.Contains(point) ?? false;
     }
 }

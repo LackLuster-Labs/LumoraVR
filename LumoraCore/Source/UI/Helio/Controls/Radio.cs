@@ -8,12 +8,13 @@ using Lumora.Core.Math;
 namespace Helio.UI;
 
 [ComponentCategory("UI/Helio/Interaction")]
-public sealed class Radio : InteractionElement
+public sealed class Radio : PointerElement
 {
     public readonly Sync<bool> IsChecked;
     public readonly Sync<string> Group;
     // drives the dot's active state. declared member so the target replicates and saves
-    public readonly FieldDrive<bool> CheckVisual = new();
+    [OldName("CheckVisual")]
+    public readonly FieldDrive<bool> CheckMark = new();
 
     // picks on release, not on press. see Button.ActOnRelease
     public readonly Sync<bool> ActOnRelease;
@@ -38,11 +39,11 @@ public sealed class Radio : InteractionElement
     {
         base.OnStart();
         // only for a radio built by hand or duplicated, the link replicates and persists -xlinka
-        if (CheckVisual.ShouldApplyDefault && IsMintedHere)
+        if (CheckMark.ShouldApplyDefault && IsMintedHere)
         {
             var dot = Slot?.FindChild("Ring", recursive: false)?.FindChild("Dot", recursive: false);
             if (dot != null)
-                CheckVisual.DriveTarget(dot.ActiveSelf);
+                CheckMark.DriveTarget(dot.ActiveSelf);
         }
         UpdateCheckVisual();
     }
@@ -55,7 +56,7 @@ public sealed class Radio : InteractionElement
 
     public void SetCheckVisual(IField<bool> target)
     {
-        CheckVisual.DriveTarget(target);
+        CheckMark.DriveTarget(target);
         UpdateCheckVisual();
     }
 
@@ -85,9 +86,9 @@ public sealed class Radio : InteractionElement
 
     private void UpdateCheckVisual()
     {
-        if (CheckVisual.IsLinkValid)
+        if (CheckMark.IsLinkValid)
         {
-            CheckVisual.SetValue(IsChecked.Value);
+            CheckMark.SetValue(IsChecked.Value);
         }
     }
 }

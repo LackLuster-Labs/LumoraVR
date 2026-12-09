@@ -31,35 +31,35 @@ public class Text : Graphic, ILayoutElement
     public readonly Sync<bool> WordWrap;
     public readonly Sync<bool> RichText;
     // driven by TextInput. CaretPosition < 0 = no caret, not editing, SelectionStart < 0 = no selection
-    // indices are into the shaped string not Content
+    // indices are into the shaped string not Content - xlinka
     public readonly Sync<int> CaretPosition;
     public readonly Sync<int> SelectionStart;
     public readonly Sync<color> CaretColor;
     public readonly Sync<color> SelectionColor;
-    // shrinks the rendered size to fit the rect on the enabled axes, down to AutoSizeMin, Size is the max. off by
-    // default
-    // an auto-sized axis reports no preferred size to layout, it adapts to the rect it gets
+    // shrinks to fit the rect on the enabled axes down to AutoSizeFloor, Size is the max, off by default. an auto-sized
+    // axis reports no preferred size to layout, it adapts to the rect it gets - xlinka
     public readonly Sync<bool> AutoSizeHorizontal;
     public readonly Sync<bool> AutoSizeVertical;
-    public readonly Sync<float> AutoSizeMin;
+    [OldName("AutoSizeMin")]
+    public readonly Sync<float> AutoSizeFloor;
     // for clipped editors, pans the shaped text to keep the caret inside the rect
-    // render only, layout, text, selection indices and wrap width are untouched
+    // render only, layout, text, selection indices and wrap width are untouched - xlinka
     public readonly Sync<bool> KeepCaretVisible;
     // trims drawing to its own rect like a Mask on a parent slot would, without the extra slot. long labels get cut
-    // at the edge
+    // at the edge - xlinka
     public readonly Sync<bool> ClipToRect;
     // off = never hit-tested, presses pass through to what's under it
-    public readonly Sync<bool> InteractionTarget;
-    public readonly Sync<string> NullContent;
-    // on = each line uses its fonts full line height incl. line gap, as tall as the tallest font its glyphs came from
-    // with the extra above the baseline, so a tall fallback symbol grows the line
-    // off = every line is the first fonts ascent + descent
+    [OldName("InteractionTarget")]
+    public readonly Sync<bool> HitTarget;
+    [OldName("NullContent")]
+    public readonly Sync<string> NullFallback;
+    // on = each line takes the full line height incl. gap of the tallest font its glyphs came from, so a tall fallback
+    // symbol grows the line. off = every line is the first fonts ascent + descent - xlinka
     public readonly Sync<bool> FullLineHeight;
     public readonly Sync<TextBlockMeasure> BlockMeasure;
     public readonly Sync<TextJustification> Justification;
-    // a line past the rect is cut at the last glyph that fits and ends in an ellipsis. wrapped, lines past the rect
-    // height go and the last kept one is cut the same way
-    // draw only, layout still measures the whole text so a row with room shows all of it. never while editing
+    // a line past the rect ends in an ellipsis at the last glyph that fits, wrapped lines past the height go. draw
+    // only, layout still measures the whole text so a row with room shows all of it. never while editing - xlinka
     public readonly Sync<bool> Ellipsis;
 
     private string _content = string.Empty;
@@ -83,11 +83,12 @@ public class Text : Graphic, ILayoutElement
     private bool _autoH;
     private bool _autoV;
     private float _autoMin;
+    private bool _searchFit;
     private bool _keepCaretVisible;
     private bool _clipToRect;
     private bool _ellipsis;
     // last ellipsis cut, keyed by its input, so an unchanged label reshapes the cut text from the shaper cache, not a
-    // full shape + cut every re-mesh
+    // full shape + cut every re-mesh - xlinka
     private string? _cutFor;
     private string? _cutText;
     private float _cutSize;
@@ -115,7 +116,7 @@ public class Text : Graphic, ILayoutElement
     // SpriteSet.Get walks child slots and thats main thread only -xlinka
     private readonly Dictionary<string, (IAssetProvider<TextureAsset> texture, Rect uv, IAssetProvider<MaterialAsset>? material)> _resolvedSprites = new();
     // w/h of each inline sprite per shaped char so wide emotes don't get squashed square. null when no sprite has a
-    // known size yet
+    // known size yet - xlinka
     private readonly List<float> _spriteAspects = new();
     private IReadOnlyList<float>? _spriteAspectsArg;
     private System.Collections.Generic.IReadOnlyList<float>? _sizeArg;
@@ -124,7 +125,7 @@ public class Text : Graphic, ILayoutElement
     private float _layoutPreferredWidth;
     private float _layoutPreferredHeight;
     private float _layoutMinHeight;
-    // font metrics snapshotted on main in PreGraphicsCompute. the worker positions glyphs from these, the font hook
+    // font metrics snapshotted on main in PrepareMeshAsync. the worker positions glyphs from these, the font hook
     // hits godot's font server -xlinka
     private float _ascent;
     private float _lineHeight;
@@ -160,11 +161,11 @@ public class Text : Graphic, ILayoutElement
         SelectionColor = new Sync<color>(this, new Lumora.Core.Math.color(0.25f, 0.5f, 1f, 0.4f));
         AutoSizeHorizontal = new Sync<bool>(this, false);
         AutoSizeVertical = new Sync<bool>(this, false);
-        AutoSizeMin = new Sync<float>(this, 6f);
+        AutoSizeFloor = new Sync<float>(this, 6f);
         KeepCaretVisible = new Sync<bool>(this, false);
         ClipToRect = new Sync<bool>(this, false);
-        InteractionTarget = new Sync<bool>(this, true);
-        NullContent = new Sync<string>(this, string.Empty);
+        HitTarget = new Sync<bool>(this, true);
+        NullFallback = new Sync<string>(this, string.Empty);
         FullLineHeight = new Sync<bool>(this, false);
         BlockMeasure = new Sync<TextBlockMeasure>(this, TextBlockMeasure.LineBoxes);
         Justification = new Sync<TextJustification>(this, TextJustification.WordGaps);
@@ -215,7 +216,7 @@ public class Text : Graphic, ILayoutElement
         RectTransform?.MarkGraphicDirty();
     }
 
-    public override bool RequiresPreGraphicsCompute => true;
+    public override bool NeedsMeshPrep => true;
 
     public override bool TrimsGeometryToClip => true;
 
@@ -225,26 +226,25 @@ public class Text : Graphic, ILayoutElement
     public float? MinHeight => _layoutMinHeight;
     public float? PreferredHeight => _layoutPreferredHeight;
     public float? FlexibleHeight => 0f;
-    public float? Area => null;
-    public int Priority => 0;
-    public LayoutMetric ChangedMetrics { get; private set; }
+    public int Precedence => 0;
+    public SizeMetric SizeChanges { get; private set; }
 
     // width the wrapped height was measured at. a layout pass at another width placed it with the old height, the
-    // canvas re-measures and lays out once more
+    // canvas re-measures and lays out once more - xlinka
     private float _measuredWrapWidth = -1f;
 
     internal bool MeasuredAtOtherWidth(float width)
         => _wrap && _layoutPreferredHeight > 0f && System.MathF.Abs((width > 0f ? width : 0f) - _measuredWrapWidth) > 0.5f;
 
     // hash of the layout-affecting fields at the last flag so a color-only change like a selection highlight or hover
-    // tint re-meshes in place with no relayout
+    // tint re-meshes in place with no relayout - xlinka
     private int _layoutSignature = -1;
 
     private int ComputeLayoutSignature()
     {
         var hash = new System.HashCode();
         hash.Add(Content.Value);
-        hash.Add(Content.Value == null ? NullContent.Value : null);
+        hash.Add(Content.Value == null ? NullFallback.Value : null);
         hash.Add(Size.Value);
         hash.Add(HorizontalAlignment.Value);
         hash.Add(VerticalAlignment.Value);
@@ -253,7 +253,7 @@ public class Text : Graphic, ILayoutElement
         hash.Add(RichText.Value);
         hash.Add(AutoSizeHorizontal.Value);
         hash.Add(AutoSizeVertical.Value);
-        hash.Add(AutoSizeMin.Value);
+        hash.Add(AutoSizeFloor.Value);
         hash.Add(FullLineHeight.Value);
         hash.Add(BlockMeasure.Value);
         hash.Add(Justification.Value);
@@ -269,9 +269,8 @@ public class Text : Graphic, ILayoutElement
     // font generation captured at shape time, polled here, a moved generation re-drives once. -1 = never shaped -xlinka
     private int _appliedFontGeneration = -1;
 
-    // armed when a compute ran with no valid font. the generation stays -1 so the poll never fires and a font loading
-    // later would leave the text invisible for good, baked empty with the chunk latched built
-    // re-drives once when the asset turns valid -xlinka
+    // armed when a compute ran with no valid font, the generation stays -1 so the poll never fires and a font loading
+    // later would leave the text baked empty for good. re-drives once when the asset turns valid - xlinka
     private bool _fontRedriveArmed;
 
     private sealed class FontGroup
@@ -404,6 +403,14 @@ public class Text : Graphic, ILayoutElement
         base.OnDestroying();
     }
 
+    // a text going with its slot never gets OnDestroying, and once disposed it has no world to find the watch by. it
+    // stayed in the font sets for good and held its card, its node and the whole view the card was in - xlinka
+    public override void OnDestroy()
+    {
+        Unwatch();
+        base.OnDestroy();
+    }
+
     private void PollFont()
     {
         if (_fontRedriveArmed)
@@ -413,7 +420,7 @@ public class Text : Graphic, ILayoutElement
                 return;
             _fontRedriveArmed = false;
             WatchArmed(false);
-            ChangedMetrics = LayoutMetric.MinWidth | LayoutMetric.PreferredWidth | LayoutMetric.MinHeight | LayoutMetric.PreferredHeight;
+            SizeChanges = SizeMetric.MinWidth | SizeMetric.PreferredWidth | SizeMetric.MinHeight | SizeMetric.PreferredHeight;
             RectTransform?.MarkChangeDirty();
             return;
         }
@@ -427,12 +434,12 @@ public class Text : Graphic, ILayoutElement
         if (_shaper.FoundAllStill())
             return;
         // glyph arrival changes advances and line widths so take the content-change path, layout + re-mesh, not the
-        // visual-only one, so autosized rects grow when real metrics land
-        ChangedMetrics = LayoutMetric.MinWidth | LayoutMetric.PreferredWidth | LayoutMetric.MinHeight | LayoutMetric.PreferredHeight;
+        // visual-only one, so autosized rects grow when real metrics land - xlinka
+        SizeChanges = SizeMetric.MinWidth | SizeMetric.PreferredWidth | SizeMetric.MinHeight | SizeMetric.PreferredHeight;
         RectTransform?.MarkChangeDirty();
     }
 
-    protected override void FlagChanges(RectTransform rect)
+    protected override void MarkRectDirty(RectTransform rect)
     {
         int signature = ComputeLayoutSignature();
         if (signature == _layoutSignature)
@@ -442,7 +449,7 @@ public class Text : Graphic, ILayoutElement
             return;
         }
         _layoutSignature = signature;
-        ChangedMetrics = LayoutMetric.MinWidth | LayoutMetric.PreferredWidth | LayoutMetric.MinHeight | LayoutMetric.PreferredHeight;
+        SizeChanges = SizeMetric.MinWidth | SizeMetric.PreferredWidth | SizeMetric.MinHeight | SizeMetric.PreferredHeight;
         // a number ticking in a fixed field, its size reaches no fitter and no layout and nothing can move, so only the
         // glyphs re-mesh. the row's relayout is most of a changing value's main-thread cost -xlinka
         if (!rect.MetricsRead())
@@ -454,11 +461,65 @@ public class Text : Graphic, ILayoutElement
         rect.MarkChangeDirty();
     }
 
-    public override void PrepareCompute()
+    // one string the shaper or the tag parser chokes on blanks this text alone. thrown up into the canvas it stopped
+    // every layout and draw on it, a whole dash screen dead over one name - xlinka
+    public override void SnapshotState()
     {
-        _content = Content.Value ?? (CaretPosition.Value < 0 ? NullContent.Value : null) ?? string.Empty;
+        try
+        {
+            Snapshot();
+        }
+        catch (System.Exception ex)
+        {
+            Blank(ex);
+        }
+    }
+
+    public override ValueTask PrepareMeshAsync()
+    {
+        try
+        {
+            return ShapeForDraw();
+        }
+        catch (System.Exception ex)
+        {
+            Blank(ex);
+            return default;
+        }
+    }
+
+    public void MeasureSizes(LayoutDirection direction)
+    {
+        try
+        {
+            MeasureShaped(direction);
+        }
+        catch (System.Exception ex)
+        {
+            Blank(ex);
+        }
+    }
+
+    private bool _blankLogged;
+
+    private void Blank(System.Exception ex)
+    {
+        _shapedText = string.Empty;
+        _shaper.Invalidate();
+        _layoutPreferredWidth = 0f;
+        _layoutPreferredHeight = 0f;
+        _layoutMinHeight = 0f;
+        if (_blankLogged)
+            return;
+        _blankLogged = true;
+        Lumora.Core.Logging.Logger.Error($"Text on '{Slot?.Name?.Value}' could not shape what it shows and draws nothing: {ex.Message}");
+    }
+
+    private void Snapshot()
+    {
+        _content = Content.Value ?? (CaretPosition.Value < 0 ? NullFallback.Value : null) ?? string.Empty;
         _font = Font.Target;
-        _spriteSet = Sprites.Target; // snapshot on main, ComputeGraphic runs on the worker
+        _spriteSet = Sprites.Target; // snapshot on main, EmitGeometry runs on the worker
         _fontGroup = Fonts.Target;
         _material = Material.Target;
         _size = Size.Value;
@@ -469,13 +530,14 @@ public class Text : Graphic, ILayoutElement
         _wrap = WordWrap.Value;
         _richText = RichText.Value;
         _caretPos = CaretPosition.Value;
+        _shaper.KeepLeadingSpaces = _caretPos >= 0;
         _drawCaret = _caretVisible;
         _selStart = SelectionStart.Value;
         _caretColor = CaretColor.Value;
         _selColor = SelectionColor.Value;
         _autoH = AutoSizeHorizontal.Value;
         _autoV = AutoSizeVertical.Value;
-        _autoMin = AutoSizeMin.Value;
+        _autoMin = AutoSizeFloor.Value;
         _perFontLines = FullLineHeight.Value;
         _blockMeasure = BlockMeasure.Value;
         _justification = Justification.Value;
@@ -484,7 +546,7 @@ public class Text : Graphic, ILayoutElement
         _ellipsis = Ellipsis.Value;
 
         // tags stripped into _shapedText plus per-char _colors so shaping and layout match plain text. plain mode
-        // shapes Content directly
+        // shapes Content directly - xlinka
         if (_richText)
         {
             RichTextParser.Parse(_content, _color, _richTextBuilder, _colors, _styles, _sizes, _marks, _sprites, _alignMarks, _lineHeightMarks, _fontMarks, _size);
@@ -511,7 +573,7 @@ public class Text : Graphic, ILayoutElement
         }
     }
 
-    public override ValueTask PreGraphicsCompute()
+    private ValueTask ShapeForDraw()
     {
         var fontSet = _font?.Asset;
         if (fontSet == null || !fontSet.IsValid)
@@ -527,21 +589,23 @@ public class Text : Graphic, ILayoutElement
         _fontRedriveArmed = false;
         WatchArmed(false);
 
-        var rect = RectTransform?.LocalComputeRect ?? default;
+        var rect = RectTransform?.ArrangedRect ?? default;
 
         // auto-size, fit _size before rasterizing/shaping so glyphs get requested and metrics read at the final size
-        // _size is reset from Size every compute so this doesnt accumulate across frames
+        // _size is reset from Size every compute so this doesnt accumulate across frames - xlinka
         if ((_autoH || _autoV) && !string.IsNullOrEmpty(_shapedText))
+        {
+            _searchFit = RectTransform?.Canvas is { PerMetricPriority.Value: true };
             _size = ComputeFittedSize(fontSet, rect.width, rect.height);
+        }
 
         // request rasterization for every codepoint we're about to draw - xlinka
         _appliedFontGeneration = fontSet.CacheGeneration;
         WatchFont(fontSet);
         TextShaper.RequestGlyphs(fontSet, _shapedText, _size, _fontMarksArg);
 
-        // shape and read font metrics on main, never the worker. the font hook calls godots font server which isnt
-        // thread safe, off-main it hands back garbage metrics and text collapses or vanishes for a frame or two.
-        // fucking nightmare to repro -xlinka
+        // shape and read font metrics on main never the worker, godots font server isnt thread safe and off-main it
+        // hands back garbage metrics and text collapses or vanishes a frame or two. fucking nightmare to repro - xlinka
         float wrapWidth = _wrap && rect.width > 0f ? rect.width : 0f;
         _shaper.Shape(fontSet, _shapedText, _size, _wrap, wrapWidth, _sizeArg, _nobrArg, _fontMarksArg, _spriteAspectsArg);
         if (_ellipsis && _caretPos < 0)
@@ -582,7 +646,7 @@ public class Text : Graphic, ILayoutElement
         _cutGeneration = generation;
         _cutText = null;
         // parser adds an entry per char, only non-null ones are sprites
-        // a sprite has its own char and the ellipsis would replace it, so no cut
+        // a sprite has its own char and the ellipsis would replace it, so no cut - xlinka
         if (_richText && _sprites.Exists(static sprite => sprite != null))
             return;
 
@@ -692,14 +756,14 @@ public class Text : Graphic, ILayoutElement
         new float2(rect.xMin, rect.yMin) + _editOffset, new float2(rect.xMax, rect.yMax) + _editOffset);
 
     // keep in step with LayoutAndEmit, a box smaller than what gets emitted hides the label behind a panel
-    // main thread, after PreGraphicsCompute has shaped -xlinka
+    // main thread, after PrepareMeshAsync has shaped -xlinka
     public override Rect? MeasureBounds()
     {
         var rectTransform = RectTransform;
         if (rectTransform == null)
             return null;
 
-        var rect = RenderRect(rectTransform.LocalComputeRect);
+        var rect = RenderRect(rectTransform.ArrangedRect);
         var lines = _shaper.Lines;
         if (lines.Count == 0 || string.IsNullOrEmpty(_shapedText))
             return rect;
@@ -711,7 +775,7 @@ public class Text : Graphic, ILayoutElement
         float top = FirstLineTop(rect, lines);
 
         // x from the rect since justify spreads to both edges, y from the text block, it can sit well inside a tall
-        // row or hang out of a short one
+        // row or hang out of a short one - xlinka
         float xMin = rect.xMin, xMax = rect.xMax;
         float yMin = top - blockHeight, yMax = top;
 
@@ -746,7 +810,7 @@ public class Text : Graphic, ILayoutElement
         return Rect.FromMinMax(new float2(xMin - pad, yMin - pad), new float2(xMax + pad, yMax + pad));
     }
 
-    public override void ComputeGraphic(GraphicsChunk.RenderData renderData)
+    public override void EmitGeometry(DrawBatch.RenderData renderData)
     {
         if (RectTransform == null) return;
         if (string.IsNullOrEmpty(_shapedText)) return;
@@ -760,22 +824,21 @@ public class Text : Graphic, ILayoutElement
         LayoutAndEmit(renderData, mesh);
     }
 
-    public override bool IsPointInside(in float2 point)
-        => InteractionTarget.Value && (RectTransform?.LocalComputeRect.Contains(point) ?? false);
+    public override bool HitsPoint(in float2 point)
+        => HitTarget.Value && (RectTransform?.ArrangedRect.Contains(point) ?? false);
 
-    public void ClearChangedMetrics()
+    public void ResetSizeChanges()
     {
-        ChangedMetrics = LayoutMetric.None;
+        SizeChanges = SizeMetric.None;
     }
 
-    public void EnsureValidMetrics(LayoutDirection direction)
+    private void MeasureShaped(LayoutDirection direction)
     {
         var fontSet = _font?.Asset;
         if (fontSet == null || !fontSet.IsValid || string.IsNullOrEmpty(_shapedText))
         {
-            // measured before the font landed, arm a re-measure for when it does
-            // drawing arms it too, but text sized from these zeros gets an empty rect, never draws and would stay
-            // zero for good
+            // measured before the font landed so arm a re-measure, drawing arms it too but text sized from these zeros
+            // gets an empty rect, never draws and would stay zero for good - xlinka
             if (_font != null && (fontSet == null || !fontSet.IsValid))
             {
                 _fontRedriveArmed = true;
@@ -788,7 +851,7 @@ public class Text : Graphic, ILayoutElement
         }
 
         // measured at the layout width, a RectLerp only moves where it draws
-        var rect = RectTransform?.PlacedComputeRect ?? default;
+        var rect = RectTransform?.PlacedRect ?? default;
         float wrapWidth = _wrap && rect.width > 0f ? rect.width : 0f;
         _shaper.Shape(fontSet, _shapedText, _size, _wrap, wrapWidth, _sizeArg, _nobrArg, _fontMarksArg, _spriteAspectsArg);
         MeasureLineFonts(fontSet, _size);
@@ -809,8 +872,9 @@ public class Text : Graphic, ILayoutElement
         if (RectTransform?.Canvas is { PerMetricPriority.Value: true })
         {
             // per-metric gets the unwrapped width, a row sizing to content needs it. measuring at the current width
-            // only confirms that width
+            // only confirms that width - xlinka
             _naturalShaper ??= new TextShaper();
+            _naturalShaper.KeepLeadingSpaces = _caretPos >= 0;
             _naturalShaper.Shape(fontSet, _shapedText, _size, false, 0f, _sizeArg, _nobrArg, _fontMarksArg, _spriteAspectsArg);
             _layoutPreferredWidth = _naturalShaper.MaxLineWidth;
         }
@@ -824,15 +888,31 @@ public class Text : Graphic, ILayoutElement
             _layoutPreferredHeight = totalHeight;
     }
 
-    // largest size in [AutoSizeMin, Size] that fits the rect on the enabled axes. shapes a few candidates, the shaper
-    // caches by size
-    // slight under-shoot helps converge when word wrap makes height non-linear in size -xlinka
+    // largest size in [AutoSizeFloor, Size] that fits the rect on the enabled axes, the shaper caches by size. a slight
+    // under-shoot helps converge when word wrap makes height non-linear in size - xlinka
     private float ComputeFittedSize(FontSet fontSet, float availW, float availH)
+    {
+        // words stay whole while the size is sought, so a word too wide for the line shrinks the text instead of being
+        // cut. only past the smallest size does the shape after this cut it - xlinka
+        _shaper.KeepWords = _wrap;
+        try
+        {
+            return FitSize(fontSet, availW, availH);
+        }
+        finally
+        {
+            _shaper.KeepWords = false;
+        }
+    }
+
+    private float FitSize(FontSet fontSet, float availW, float availH)
     {
         float baseSize = _size;
         float min = _autoMin > 0f ? _autoMin : 1f;
         if (min > baseSize)
             min = baseSize;
+        if (_searchFit)
+            return SearchFittedSize(fontSet, availW, availH, min, baseSize);
         float size = baseSize;
 
         for (int iter = 0; iter < 6; iter++)
@@ -850,8 +930,9 @@ public class Text : Graphic, ILayoutElement
             for (int i = 0; i < lines.Count; i++)
                 textH += lh * lines[i].MaxSizeScale * lines[i].FontHeightScale;
 
+            // wrapped lines only run past the width on a word kept whole, that shrinks on either axis
             float ratio = 1f;
-            if (_autoH && availW > 0f && textW > availW)
+            if ((_autoH || _wrap) && availW > 0f && textW > availW)
                 ratio = System.Math.Min(ratio, availW / textW);
             if (_autoV && availH > 0f && textH > availH)
                 ratio = System.Math.Min(ratio, availH / textH);
@@ -870,35 +951,71 @@ public class Text : Graphic, ILayoutElement
         return System.Math.Clamp(size, min, baseSize);
     }
 
-    public LayoutMetric FilterChangedMetrics(LayoutMetric metrics)
+    // per-metric searches the largest size in [min, max] that fits, the ratio shrink above stops at the first fit and
+    // with wrapping a 600 ceiling tablet label fell to its 18 floor where the file drew it near 50 - xlinka
+    private float SearchFittedSize(FontSet fontSet, float availW, float availH, float min, float max)
+    {
+        bool Fits(float size)
+        {
+            float wrapW = _wrap && availW > 0f ? availW : 0f;
+            _shaper.Shape(fontSet, _shapedText, size, _wrap, wrapW, _sizeArg, _nobrArg, _fontMarksArg);
+            MeasureLineFonts(fontSet, size);
+            float lh = fontSet.GetLineHeight(size) * _lineSpacing;
+            if (lh <= 0f)
+                lh = size;
+            float textH = 0f;
+            var lines = _shaper.Lines;
+            for (int i = 0; i < lines.Count; i++)
+                textH += lh * lines[i].MaxSizeScale * lines[i].FontHeightScale;
+            return (!(_autoH || _wrap) || availW <= 0f || _shaper.MaxLineWidth <= availW * 1.001f)
+                && (!_autoV || availH <= 0f || textH <= availH * 1.001f);
+        }
+
+        if (Fits(max))
+            return max;
+        if (!Fits(min))
+            return min;
+        float lo = min, hi = max;
+        for (int iter = 0; iter < 12 && hi - lo > hi * 0.004f; iter++)
+        {
+            float mid = (lo + hi) * 0.5f;
+            if (Fits(mid))
+                lo = mid;
+            else
+                hi = mid;
+        }
+        return lo;
+    }
+
+    public SizeMetric MaskSizeChanges(SizeMetric metrics)
     {
         return metrics;
     }
 
-    public void LayoutRectWidthChanged()
+    public void OnWidthArranged()
     {
-        ChangedMetrics |= LayoutMetric.MinHeight | LayoutMetric.PreferredHeight;
+        SizeChanges |= SizeMetric.MinHeight | SizeMetric.PreferredHeight;
     }
 
-    public void LayoutRectHeightChanged()
+    public void OnHeightArranged()
     {
     }
 
     // glyph trim window, masks above plus the texts own rect when ClipToRect
-    private Rect? ClipWindow(GraphicsChunk.RenderData renderData)
+    private Rect? ClipWindow(DrawBatch.RenderData renderData)
     {
         var clip = renderData.GeometryClipRect;
         if (!_clipToRect || RectTransform == null)
             return clip;
-        var own = RectTransform.LocalComputeRect;
+        var own = RectTransform.ArrangedRect;
         return clip.HasValue ? clip.Value.Intersection(own) : own;
     }
 
-    private void LayoutAndEmit(GraphicsChunk.RenderData renderData, PhosMesh mesh)
+    private void LayoutAndEmit(DrawBatch.RenderData renderData, PhosMesh mesh)
     {
-        var rect = RenderRect(RectTransform!.LocalComputeRect);
+        var rect = RenderRect(RectTransform!.ArrangedRect);
         var clip = ClipWindow(renderData);
-        // shaping and metrics happened on main in PreGraphicsCompute, the worker only positions shaped glyphs. no
+        // shaping and metrics happened on main in PrepareMeshAsync, the worker only positions shaped glyphs. no
         // font-server calls off main -xlinka
         var lines = _shaper.Lines;
         if (lines.Count == 0) return;
@@ -923,9 +1040,8 @@ public class Text : Graphic, ILayoutElement
             float penX = AlignLineStart(rect, line.Width, lineAlign);
             float penY = yCursor - ascent * line.MaxSizeScale - ExtraLineHeight(line);
 
-            // justify spreads leftover width across word gaps on every line but the last and never on a paragraphs
-            // final line. justifyOffset accumulates per gap
-            // glyph justification, a line two thirds full or more stretches every glyph position by the same factor -xlinka
+            // justify spreads leftover width over word gaps on every line but a paragraphs last, justifyOffset adds up
+            // per gap. glyph justify stretches every glyph of a line two thirds full or more by one factor - xlinka
             float justifyPerGap = 0f;
             float stretch = 1f;
             if (lineAlign == TextHorizontalAlignment.Justify && _justification == TextJustification.Glyphs)
@@ -967,7 +1083,7 @@ public class Text : Graphic, ILayoutElement
                     // keyed by atlas identity, the shared text material is made at submit on main
                     var atlas = glyph.Font.AtlasTexture;
                     if (atlas == null) continue;
-                    submesh = renderData.GetSubmesh(null, atlas, GraphicsChunk.RenderData.TextAtlas);
+                    submesh = renderData.GetSubmesh(null, atlas, DrawBatch.RenderData.TextAtlas);
                 }
                 byte style = GlyphStyle(glyph);
                 float bold = _material == null && (style & RichTextParser.StyleBold) != 0 && glyph.Font.AtlasTexture is { IsMSDF: true } boldAtlas
@@ -1187,7 +1303,7 @@ public class Text : Graphic, ILayoutElement
     private float GlyphSize(in TextShaper.PositionedGlyph glyph)
         => _richText && glyph.SourceIndex >= 0 && glyph.SourceIndex < _sizes.Count ? _size * _sizes[glyph.SourceIndex] : _size;
 
-    private void EmitGlyph(GraphicsChunk.RenderData renderData, PhosTriangleSubmesh submesh, PhosMesh mesh, float penX, float penY, in GlyphMetrics metrics, in Rect uv, in color glyphColor, byte style, float glyphSize, float boldDilate, Rect? clipRect)
+    private void EmitGlyph(DrawBatch.RenderData renderData, PhosTriangleSubmesh submesh, PhosMesh mesh, float penX, float penY, in GlyphMetrics metrics, in Rect uv, in color glyphColor, byte style, float glyphSize, float boldDilate, Rect? clipRect)
     {
         float xMin = penX + metrics.Offset.x;
         float yMin = penY + metrics.Offset.y;
@@ -1251,9 +1367,8 @@ public class Text : Graphic, ILayoutElement
             mesh.RawColors[v0 + 2] = col;
             mesh.RawColors[v0 + 3] = col;
 
-            // godot UV is Y-down of course, V=0 at the texture top. the atlas stores uv.yMin = top row, uv.yMax =
-            // bottom row
-            // so the screen-top vertex, yMax in Y-up, needs the smaller V -xlinka
+            // godot UV is Y-down of course, V=0 at the texture top and the atlas stores uv.yMin = top row, uv.yMax =
+            // bottom row, so the screen-top vertex, yMax in Y-up, needs the smaller V - xlinka
             mesh.SetUV(0, v0 + 0, new float2(uMin, vMin));
             mesh.SetUV(0, v0 + 1, new float2(uMax, vMin));
             mesh.SetUV(0, v0 + 2, new float2(uMax, vMax));
@@ -1270,14 +1385,13 @@ public class Text : Graphic, ILayoutElement
         }
 
         WriteQuad(0f);
-        // bold on a distance-field atlas thickens in place, UV1.x pushes the edge out half an atlas texel in the
-        // shader and the advance stays
-        // a coverage atlas has no distance to push so it draws a second offset copy -xlinka
+        // bold on a distance-field atlas thickens in place, UV1.x pushes the edge out half a texel, advance stays
+        // a coverage atlas has no distance to push so it draws a second offset copy - xlinka
         if ((style & RichTextParser.StyleBold) != 0 && boldDilate <= 0f)
             WriteQuad(glyphSize * 0.04f);
 
         // underline/strike are solid quads over the glyph advance, in glyph size units
-        // underline 0.1 under the baseline, 0.075 thick. strike 0.3 above it, 0.1 thick
+        // underline 0.1 under the baseline, 0.075 thick. strike 0.3 above it, 0.1 thick - xlinka
         if ((style & (RichTextParser.StyleUnderline | RichTextParser.StyleStrike)) != 0)
         {
             float adv = metrics.Advance > 0f ? metrics.Advance : metrics.Size.x;
@@ -1290,7 +1404,7 @@ public class Text : Graphic, ILayoutElement
         }
     }
 
-    private void EmitMarkBackgrounds(GraphicsChunk.RenderData renderData,
+    private void EmitMarkBackgrounds(DrawBatch.RenderData renderData,
         in Rect rect, System.Collections.Generic.IReadOnlyList<TextShaper.Line> lines, float blockTop)
     {
         if (lines.Count == 0 || _marks.Count == 0) return;
@@ -1327,7 +1441,7 @@ public class Text : Graphic, ILayoutElement
     private static bool SameColor(in color a, in color b)
         => a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
 
-    private void EmitEditingVisuals(GraphicsChunk.RenderData renderData,
+    private void EmitEditingVisuals(DrawBatch.RenderData renderData,
         in Rect rect, System.Collections.Generic.IReadOnlyList<TextShaper.Line> lines, float blockTop)
     {
         if (lines.Count == 0) return;
@@ -1352,6 +1466,15 @@ public class Text : Graphic, ILayoutElement
                         if (startX < 0f) startX = g.X;
                         endX = (gi + 1 < line.Glyphs.Count) ? line.Glyphs[gi + 1].X : line.Width;
                     }
+                }
+                // spaces have no glyph, a selection of only spaces still shows
+                for (int si = 0; si < line.Spaces.Count; si++)
+                {
+                    var s = line.Spaces[si];
+                    if (s.SourceIndex < a || s.SourceIndex >= b)
+                        continue;
+                    if (startX < 0f || s.X < startX) startX = s.X;
+                    if (s.X + s.Width > endX) endX = s.X + s.Width;
                 }
                 if (startX >= 0f && endX > startX)
                 {
@@ -1378,21 +1501,17 @@ public class Text : Graphic, ILayoutElement
 
     private static void TryGetCaretPos(System.Collections.Generic.IReadOnlyList<TextShaper.Line> lines, int charIndex, out int lineIndex, out float localX)
     {
+        // spaces count as well as glyphs, a caret after a typed space sat still till the next letter came - xlinka
         for (int li = 0; li < lines.Count; li++)
         {
-            var line = lines[li];
-            for (int gi = 0; gi < line.Glyphs.Count; gi++)
+            if (lines[li].CaretAt(charIndex, out localX))
             {
-                if (line.Glyphs[gi].SourceIndex >= charIndex)
-                {
-                    lineIndex = li;
-                    localX = line.Glyphs[gi].X;
-                    return;
-                }
+                lineIndex = li;
+                return;
             }
         }
         lineIndex = lines.Count - 1;
-        localX = lines[lineIndex].Width;
+        localX = lines[lineIndex].CaretEnd;
     }
 
     // line advance the last shape used, 0 before the first one
@@ -1402,13 +1521,13 @@ public class Text : Graphic, ILayoutElement
     internal float ShapedWidth => _shaper.MaxLineWidth;
 
     // char index nearest a point in this texts own rect space, off the last shape on the main thread. -1 with
-    // nothing shaped yet
+    // nothing shaped yet - xlinka
     internal int IndexAt(in float2 point)
     {
         var lines = _shaper.Lines;
         if (lines.Count == 0 || RectTransform is not { } rectTransform)
             return -1;
-        var rect = RenderRect(rectTransform.LocalComputeRect);
+        var rect = RenderRect(rectTransform.ArrangedRect);
         float top = FirstLineTop(rect, lines);
         int at = 0;
         for (; at < lines.Count - 1; at++)
@@ -1420,17 +1539,26 @@ public class Text : Graphic, ILayoutElement
         }
         var line = lines[at];
         float x = point.x - AlignLineStart(rect, line.Width, LineAlign(line));
+        // nearest caret stop, spaces are stops too so a click lands between two of them or past the last one
+        int best = -1;
+        float bestGap = float.PositiveInfinity;
+        int end = -1;
         for (int i = 0; i < line.Glyphs.Count; i++)
         {
             var glyph = line.Glyphs[i];
-            float next = i + 1 < line.Glyphs.Count ? line.Glyphs[i + 1].X : line.Width;
-            if (x < (glyph.X + next) * 0.5f)
-                return glyph.SourceIndex;
+            NearerStop(glyph.SourceIndex, glyph.X, x, ref best, ref bestGap);
+            end = System.Math.Max(end, glyph.SourceIndex + (glyph.Codepoint > 0xFFFF ? 2 : 1));
         }
-        if (line.Glyphs.Count > 0)
+        for (int i = 0; i < line.Spaces.Count; i++)
         {
-            var last = line.Glyphs[^1];
-            return last.SourceIndex + (last.Codepoint > 0xFFFF ? 2 : 1);
+            var space = line.Spaces[i];
+            NearerStop(space.SourceIndex, space.X, x, ref best, ref bestGap);
+            end = System.Math.Max(end, space.SourceIndex + 1);
+        }
+        if (end >= 0)
+        {
+            NearerStop(end, line.CaretEnd, x, ref best, ref bestGap);
+            return best;
         }
         // a line with no glyphs starts right after the hard breaks above it
         int breaks = 0;
@@ -1447,6 +1575,17 @@ public class Text : Graphic, ILayoutElement
                 seen++;
         }
         return index;
+    }
+
+    // a tie goes to the later index, a combining mark shares its x with the letter after it
+    private static void NearerStop(int index, float stopX, float x, ref int best, ref float bestGap)
+    {
+        float gap = System.MathF.Abs(stopX - x);
+        if (gap < bestGap || (gap == bestGap && index > best))
+        {
+            best = index;
+            bestGap = gap;
+        }
     }
 
     private static readonly color SpriteTint = color.White;
@@ -1525,7 +1664,7 @@ public class Text : Graphic, ILayoutElement
 
     // quad at the reserved square from the main-thread snapshot. draws nothing for an unresolved name, no SpriteSet
     // or an unknown one -xlinka
-    private void EmitSprite(GraphicsChunk.RenderData renderData, in TextShaper.PositionedGlyph glyph, float x, float y, Rect? clip)
+    private void EmitSprite(DrawBatch.RenderData renderData, in TextShaper.PositionedGlyph glyph, float x, float y, Rect? clip)
     {
         if (glyph.SourceIndex < 0 || glyph.SourceIndex >= _sprites.Count)
             return;
@@ -1537,16 +1676,16 @@ public class Text : Graphic, ILayoutElement
         float x0 = x + m.Offset.x;
         float y0 = y + m.Offset.y;
         var rect = Rect.FromMinMax(new float2(x0, y0), new float2(x0 + m.Size.x, y0 + m.Size.y));
-        var submesh = renderData.GetSubmesh(resolved.material, resolved.texture, GraphicsChunk.RenderData.ImageTexture);
+        var submesh = renderData.GetSubmesh(resolved.material, resolved.texture, DrawBatch.RenderData.ImageTexture);
         RawImage.GenerateImage(submesh.Mesh, submesh, rect, resolved.uv, null, false, in SpriteTint, clip);
         if (resolved.texture.Asset is { AnimationFrames: > 1 } sheet)
             renderData.NotePlaying(sheet.AnimationFps);
     }
 
-    private static void EmitSolidQuad(GraphicsChunk.RenderData renderData, float x0, float y0, float x1, float y1, in color c, Rect? clip)
+    private static void EmitSolidQuad(DrawBatch.RenderData renderData, float x0, float y0, float x1, float y1, in color c, Rect? clip)
     {
         if (x1 <= x0 || y1 <= y0) return;
-        var submesh = renderData.GetSubmesh(null, null, GraphicsChunk.RenderData.ImageTexture);
+        var submesh = renderData.GetSubmesh(null, null, DrawBatch.RenderData.ImageTexture);
         RawImage.GenerateImage(submesh.Mesh, submesh, Rect.FromMinMax(new float2(x0, y0), new float2(x1, y1)), Rect.UnitRect, null, false, in c, clip);
     }
 

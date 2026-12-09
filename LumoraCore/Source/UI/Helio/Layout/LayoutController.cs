@@ -6,9 +6,9 @@ using System.Collections.Generic;
 namespace Helio.UI.Layout;
 
 // TODO full multi-pass metrics solver, subclasses only fill ArrangeChildren and the canvas pump calls it -xlinka
-public abstract class LayoutController : UIComputeComponent, ILayoutElement
+public abstract class LayoutController : CanvasParticipant, ILayoutElement
 {
-    // positions children into the layout's own LocalComputeRect. canvas pump calls it after parent anchor rects are
+    // positions children into the layout's own ArrangedRect. canvas pump calls it after parent anchor rects are
     // resolved -xlinka
     public virtual void ArrangeChildren(IReadOnlyList<RectTransform> children) { }
 
@@ -18,7 +18,6 @@ public abstract class LayoutController : UIComputeComponent, ILayoutElement
     protected float _minHeight;
     protected float _preferredHeight;
     protected float _flexibleHeight;
-    protected float _area;
 
     public float? MinWidth => _minWidth;
     public float? PreferredWidth => _preferredWidth;
@@ -28,33 +27,31 @@ public abstract class LayoutController : UIComputeComponent, ILayoutElement
     public float? PreferredHeight => _preferredHeight;
     public float? FlexibleHeight => _flexibleHeight;
 
-    public float? Area => _area;
+    public virtual int Precedence => 0;
 
-    public virtual int Priority => 0;
+    public SizeMetric SizeChanges { get; protected set; }
 
-    public LayoutMetric ChangedMetrics { get; protected set; }
+    public virtual bool AlwaysRemeasureWidth => false;
+    public virtual bool AlwaysRemeasureHeight => false;
 
-    public virtual bool AlwaysRecalculateHorizontal => false;
-    public virtual bool AlwaysRecalculateVertical => false;
-
-    public virtual LayoutMetric FilterChangedMetrics(LayoutMetric metrics) => metrics;
+    public virtual SizeMetric MaskSizeChanges(SizeMetric metrics) => metrics;
 
     public virtual bool ShouldDrive(RectTransform child) => true;
 
-    public void ClearChangedMetrics() => ChangedMetrics = LayoutMetric.None;
+    public void ResetSizeChanges() => SizeChanges = SizeMetric.None;
 
-    public virtual void EnsureValidMetrics(LayoutDirection direction) { }
-    public virtual void ChildMetricsInvalidated(LayoutDirection direction) { }
-    public virtual void LayoutRectWidthChanged() { }
-    public virtual void LayoutRectHeightChanged() { }
+    public virtual void MeasureSizes(LayoutDirection direction) { }
+    public virtual void OnChildSizesDirty(LayoutDirection direction) { }
+    public virtual void OnWidthArranged() { }
+    public virtual void OnHeightArranged() { }
 
     internal virtual void ComputeLayout(LayoutDirection direction, int depth, int pass) { }
 
-    internal virtual void UpdateComponents(List<UIComputeComponent> components)
+    internal virtual void UpdateComponents(List<CanvasParticipant> components)
     {
     }
 
-    protected bool SetMetric<T>(ref T field, T value, LayoutMetric? changedMetric,
+    protected bool SetMetric<T>(ref T field, T value, SizeMetric? changedMetric,
         bool invalidateHorizontal = false, bool invalidateVertical = false)
     {
         if (EqualityComparer<T>.Default.Equals(field, value)) return false;
@@ -63,16 +60,16 @@ public abstract class LayoutController : UIComputeComponent, ILayoutElement
 
         if (changedMetric.HasValue)
         {
-            ChangedMetrics |= changedMetric.Value;
+            SizeChanges |= changedMetric.Value;
         }
 
         if (invalidateHorizontal)
         {
-            RectTransform?.MarkInvalidateHorizontalLayout();
+            RectTransform?.DirtyHorizontal();
         }
         if (invalidateVertical)
         {
-            RectTransform?.MarkInvalidateVerticalLayout();
+            RectTransform?.DirtyVertical();
         }
 
         return true;

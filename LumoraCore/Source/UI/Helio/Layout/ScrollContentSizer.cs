@@ -39,7 +39,7 @@ public class ScrollContentSizer : Component
         var viewportRect = Slot?.Parent?.GetComponent<RectTransform>();
         if (viewportRect != null)
         {
-            float vpHeight = viewportRect.LocalComputeRect.height;
+            float vpHeight = viewportRect.ArrangedRect.height;
             if (vpHeight > MinContentHeight && target < vpHeight)
                 target = vpHeight;
         }
@@ -94,7 +94,7 @@ public class ScrollContentSizer : Component
             if (childRect == null || LayoutSizing.IsIgnored(childRect))
                 continue;
             // max of laid-out height and measured preferred, covers rows not laid out yet
-            float laidOut = childRect.LocalComputeRect.height;
+            float laidOut = childRect.ArrangedRect.height;
             float measured = LayoutSizing.Measured(childRect, LayoutDirection.Vertical).Preferred;
             float h = laidOut > measured ? laidOut : measured;
             if (h > 0f)

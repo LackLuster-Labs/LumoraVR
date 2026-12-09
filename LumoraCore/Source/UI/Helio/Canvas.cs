@@ -22,47 +22,45 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
 {
     private sealed class PointerState
     {
-        public IUIInteractable? Hovered;
-        public IUIInteractable? Pressed;
+        public IUIPointerTarget? Hovered;
+        public IUIPointerTarget? Pressed;
         public UIInteractionContext LastContext;
         public bool IsPressed;
         // drag arbitration, where the press landed canvas-local and whether its already been handed to a scrolling
-        // ancestor this gesture
+        // ancestor this gesture - xlinka
         public float2 PressPoint;
         public bool Transferred;
         // press went to whatever was under the pointer after the first pressed element stopped taking input. never a
-        // click on what it landed on, so release doesn't submit
+        // click on what it landed on, so release doesnt submit - xlinka
         public bool HandedOff;
         // laser press a finger took over, held till the trigger comes up so the same squeeze cant re-press once the finger leaves
         public bool PressSuppressed;
         // trigger eased off its deep level and released a click but is still held, so the next deep squeeze presses
-        // again, see StepDeepTrigger
+        // again, see StepDeepTrigger - xlinka
         public bool DeepRearmed;
         // world update a deep edge was last taken on, so a second pass in the same update can't take it twice
         public ulong DeepUpdate = ulong.MaxValue;
-        public List<HoverArea>? Areas;
+        public List<HoverSensor>? Areas;
     }
 
     private readonly Dictionary<int, PointerState> _pointers = new();
     // filled only by a pointer update's scan, null for every other scan
-    private List<HoverArea>? _areaScan;
-    private readonly List<HoverArea> _areaScratch = new();
+    private List<HoverSensor>? _areaScan;
+    private readonly List<HoverSensor> _areaScratch = new();
     private RectTransform? _rootRect;
-    private GraphicChunkRoot? _chunkRoot;
-    private GraphicsChunk? _rootChunk;
+    private DrawBatchRoot? _chunkRoot;
+    private DrawBatch? _rootChunk;
     // physical collider sized to the aggregated UI bounds, for grab/physics raycasts against the surface. only with
     // SizeCollider on, default off -xlinka
     private BoxCollider? _uiCollider;
 
     public readonly Sync<int> SortingOrder = new();
 
-    // every material minted here gets ZTest Always so world geometry cant occlude the canvas. SortingOrder only wins
-    // the transparent SORT, depth still clips UI against opaque geometry, annoyingly. set before first build, its
-    // read at mint time -xlinka
+    // Overlay skips world depth, otherwise the canvas sorts as one world surface - xlinka
     public readonly Sync<bool> Overlay = new();
 
-    // null Exclusive permits all users; otherwise only the owner's lasers and fingers hit the canvas
-    // with Overlay, bypass depth only on the owner's machine and depth-test elsewhere; set before first build - xlinka
+    // null Exclusive lets everyone hit it, otherwise only the owner's lasers and fingers. with Overlay depth is only
+    // bypassed on the owner's machine and tested everywhere else - xlinka
     public readonly SyncRef<User> Exclusive = new();
 
     // no user = this machine's own
@@ -76,24 +74,116 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
 
     // Overlay as this machine draws it
     public bool DrawsOverlay => Overlay.Value && AcceptsPointerFrom(null);
+    private bool _drawsOverlay;
+
+    private void RefreshRenderMode()
+    {
+        bool overlay = DrawsOverlay;
+        if (_drawsOverlay == overlay)
+            return;
+        _drawsOverlay = overlay;
+        MarkDirty();
+    }
 
     // local, never synced. Overlay draws over nearer stuff but the beam still stops on that, so without this a button
-    // in plain view cant be pressed, ffs
+    // in plain view cant be pressed, ffs - xlinka
     public bool TakesBeamFirst { get; set; }
 
-    bool ILaserPreferredTarget.PreferLaserHit(InteractionLaser laser) => TakesBeamFirst && DrawsOverlay;
+    bool ILaserPreferredTarget.PreferLaserHit(InteractionBeam laser) => TakesBeamFirst && DrawsOverlay;
 
     // local, never synced. every beam and ray on this machine goes straight through, for a canvas this machine doesnt
-    // draw. Exclusive cant do it, thats one answer for every machine
+    // draw. Exclusive cant do it, thats one answer for every machine - xlinka
     public bool IgnoresPointers { get; set; }
+
+    // local, never synced. canvas units a press can be off a click control and still land on it, the control grown
+    // to this across. 0 lands exact, only the phone dash sets it - xlinka
+    public float TouchTarget { get; set; }
+
+    private readonly Dictionary<Slot, HashSet<object>> _locallyExcluded = new();
+    private ulong _exclusionRevision;
+    private ulong _cycleExclusionRevision;
+    private Canvas? _exclusionParent;
+    private Slot? _exclusionParentSlot;
+    private ulong _exclusionParentAt = ulong.MaxValue;
+    private bool _wholeCanvasExcluded;
+
+    internal void SetLocallyExcluded(Slot subtree, bool excluded, object owner)
+    {
+        if (excluded)
+        {
+            if (!_locallyExcluded.TryGetValue(subtree, out var owners))
+                _locallyExcluded[subtree] = owners = new HashSet<object>();
+            if (!owners.Add(owner) || owners.Count > 1)
+                return;
+        }
+        else
+        {
+            if (!_locallyExcluded.TryGetValue(subtree, out var owners) || !owners.Remove(owner) || owners.Count > 0)
+                return;
+            _locallyExcluded.Remove(subtree);
+        }
+        InvalidateLocalExclusion(subtree, excluded);
+        foreach (var nested in subtree.GetComponentsInChildren<Canvas>())
+            if (!ReferenceEquals(nested, this))
+                nested.InvalidateLocalExclusion(subtree, excluded);
+    }
+
+    private void InvalidateLocalExclusion(Slot subtree, bool excluded)
+    {
+        _exclusionRevision++;
+        _exclusionParentAt = ulong.MaxValue;
+        MarkDirty();
+        if (!excluded)
+            return;
+        HideChunk(_rootChunk);
+        foreach (var pair in _chunkMap)
+            if (IsLocallyExcluded(pair.Key.Slot) || IsSlotDescendantOf(subtree, pair.Key.Slot))
+                HideChunk(pair.Value);
+        if (TextInput.Focused is { } typing && IsLocallyExcluded(typing.Slot))
+            typing.Cancel();
+        foreach (var pointer in new List<KeyValuePair<int, PointerState>>(_pointers))
+        {
+            var state = pointer.Value;
+            if (state.Pressed is Component pressed && IsLocallyExcluded(pressed.Slot))
+                CancelPress(state, in state.LastContext);
+            if (state.Hovered is Component hovered && IsLocallyExcluded(hovered.Slot))
+            {
+                state.Hovered.NotifyHoverExit(in state.LastContext);
+                state.Hovered = null;
+            }
+            if (state.Areas is { } areas)
+                for (int i = areas.Count - 1; i >= 0; i--)
+                    if (IsLocallyExcluded(areas[i].Slot))
+                    {
+                        areas[i].PointerLeft(pointer.Key);
+                        areas.RemoveAt(i);
+                    }
+        }
+    }
+
+    internal bool IsLocallyExcluded(Slot? slot)
+    {
+        if (_locallyExcluded.Count > 0)
+            for (var at = slot; at != null; at = at.Parent)
+                if (_locallyExcluded.ContainsKey(at))
+                    return true;
+        ulong update = World?.Time.UpdateIndex ?? 0UL;
+        if (_exclusionParentAt != update || !ReferenceEquals(_exclusionParentSlot, Slot.Parent)
+            || _exclusionParent is { IsDestroyed: true })
+        {
+            _exclusionParentAt = update;
+            _exclusionParentSlot = Slot.Parent;
+            _exclusionParent = Slot.Parent?.GetComponentInParents<Canvas>();
+        }
+        return _exclusionParent?.IsLocallyExcluded(slot) == true;
+    }
 
     // local, never synced. the keyboard's flag, an overlay drawn over every other overlay including the hand menu and
     // held cards. it gets the top four priorities and the rest share the band under it. set before it first draws -xlinka
     public bool TopOverlay { get; set; }
 
-    // which faces draw counted from the reading side, Back is default and draws the reading side only, None both,
-    // Front only the back
-    // a graphic with its own material keeps that materials culling, text always draws the reading side only -xlinka
+    // counted from the reading side, Back is default and draws the reading side only, None both, Front only the back
+    // a graphic with its own material keeps that materials culling, text always draws the reading side only - xlinka
     public readonly Sync<Culling> Culling = new(Lumora.Core.Assets.Culling.Back);
 
     // read from the slots -Z side not +Z, the canvas turns half a turn about its up axis, graphics colliders and
@@ -118,7 +208,15 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     // a zero axis leaves the root rect alone, above zero sizes root rect and box collider -xlinka
     public readonly Sync<float2> Size = new();
 
-    public readonly Sync<bool> AcceptPhysicalTouch = new(true);
+    // canvas units to one slot unit. 1 draws a unit as a slot unit. above 1 the layout runs in units and draws that
+    // much smaller, Size and the box collider are then in slot units - xlinka
+    public readonly Sync<float> UnitScale = new(1f);
+
+    // slot units per canvas unit, exactly 1 without a unit scale
+    public float SlotPerUnit => UnitScale.Value is var units && units > 0f && float.IsFinite(units) ? 1f / units : 1f;
+
+    [OldName("AcceptPhysicalTouch")]
+    public readonly Sync<bool> AcceptFingertipTouch = new(true);
 
     // metres. 0 = any distance. goes on every chunk renderer this canvas owns, later ones included -xlinka
     [Quantity(typeof(DistanceKind))]
@@ -140,37 +238,35 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     // expand local cull bounds in canvas units before node transforms, including possible scroll displacement and thickness slack - xlinka
     private const float ChunkCullSlack = 8f;
 
-    // per-chunk rendering, each GraphicChunkRoot under the canvas owns its own mesh so an animating subtree like the
-    // FPS sparkline only re-uploads its small mesh not the whole canvas
-    // root chunk = everything not under a nested GraphicChunkRoot -xlinka
-    private readonly Dictionary<GraphicChunkRoot, GraphicsChunk> _chunkMap = new();
-    private readonly Dictionary<GraphicChunkRoot, bool> _chunkBuilt = new();
-    // canvas-space rect each chunk was last MESHED at. geometry is canvas-absolute so a moved rect means stale verts
-    // and a re-mesh
-    // an unchanged rect skips it even after a structural change elsewhere, so one pane rebuild leaves the others alone -xlinka
-    private readonly Dictionary<GraphicChunkRoot, Rect> _chunkMeshedRect = new();
-    private readonly HashSet<GraphicChunkRoot> _dirtyChunks = new();
+    // each DrawBatchRoot owns its own mesh so an animating subtree like the FPS sparkline only re-uploads its small
+    // mesh not the whole canvas. root chunk = everything not under a nested DrawBatchRoot - xlinka
+    private readonly Dictionary<DrawBatchRoot, DrawBatch> _chunkMap = new();
+    private readonly Dictionary<DrawBatchRoot, bool> _chunkBuilt = new();
+    // canvas-space rect each chunk was last MESHED at, geometry is canvas-absolute so a moved rect means a re-mesh
+    // an unchanged one skips it even after a structural change elsewhere so one pane rebuild spares the rest - xlinka
+    private readonly Dictionary<DrawBatchRoot, Rect> _chunkMeshedRect = new();
+    private readonly HashSet<DrawBatchRoot> _dirtyChunks = new();
     // this cycles captured dirty set. _dirtyChunks gets cleared BEFORE prepare so dirt raised DURING prepare survives
-    // to the next cycle, order matters here
-    private readonly HashSet<GraphicChunkRoot> _cycleDirtyChunks = new();
+    // to the next cycle, order matters here - xlinka
+    private readonly HashSet<DrawBatchRoot> _cycleDirtyChunks = new();
     // chunks whose subtree layout needs a recompute not just the mesh, scoped for self-contained changes like a
-    // slider handle so the whole canvas doesnt re-lay-out
-    private readonly HashSet<GraphicChunkRoot> _layoutDirtyChunks = new();
+    // slider handle so the whole canvas doesnt re-lay-out - xlinka
+    private readonly HashSet<DrawBatchRoot> _layoutDirtyChunks = new();
     // material clip window baked with a live scroll offset, only a scroll inside a scroll does this, has to re-mesh
     // when the ancestor scroll moves -xlinka
-    private readonly HashSet<GraphicChunkRoot> _offsetBakedClipChunks = new();
-    private readonly HashSet<GraphicChunkRoot> _seenChunkRoots = new();
+    private readonly HashSet<DrawBatchRoot> _offsetBakedClipChunks = new();
+    private readonly HashSet<DrawBatchRoot> _seenChunkRoots = new();
     // same chunks as _seenChunkRoots in DISCOVERY order, tree order, so each gets an increasing SortingOrder and
     // later-in-tree chunks win ties on top -xlinka
-    private readonly List<GraphicChunkRoot> _chunkOrder = new();
-    private readonly List<GraphicChunkRoot> _chunkScratch = new();
+    private readonly List<DrawBatchRoot> _chunkOrder = new();
+    private readonly List<DrawBatchRoot> _chunkScratch = new();
     // companion set for the worklist, List.Contains dedupe in the drain loop is O(n^2) in chunk count and per-row
-    // chunking dumps 70+ chunks on an inspector panel
-    private readonly HashSet<GraphicChunkRoot> _chunkScratchSet = new();
+    // chunking dumps 70+ chunks on an inspector panel - xlinka
+    private readonly HashSet<DrawBatchRoot> _chunkScratchSet = new();
 
     // one per atlas / texture for the whole canvas, per-chunk would multiply by the chunk count -xlinka
     private readonly Dictionary<TextureAsset, UITextMaterial> _sharedTextMaterials = new();
-    private readonly Dictionary<IAssetProvider<TextureAsset>, MainTexturePropertyBlock> _sharedImageBlocks = new();
+    private readonly Dictionary<IAssetProvider<TextureAsset>, BaseTexturePropertyBlock> _sharedImageBlocks = new();
     private readonly Dictionary<IAssetProvider<TextureAsset>, UIUnlitMaterial> _sharedImageMaterials = new();
     private readonly Dictionary<IAssetProvider<TextureAsset>, UIUnlitMaterial> _sharedStillImageMaterials = new();
 
@@ -188,7 +284,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             SetUpTextMaterial(material, atlas);
             _sharedTextMaterials[atlas] = material;
         }
-        else if (TextMaterialStale(material, atlas))
+        else if (TextMaterialStale(material, atlas) || material.DepthTest.Value != (DrawsOverlay ? ZTest.Always : ZTest.LessOrEqual))
             SetUpTextMaterial(material, atlas);
         return material;
     }
@@ -206,8 +302,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         material.UseMSDF.Value = atlas.IsMSDF;
         if (atlas.IsMSDF)
             material.PixelRange.Value = atlas.MsdfPixelRange;
-        if (DrawsOverlay)
-            material.ZTest.Value = ZTest.Always;
+        material.DepthTest.Value = DrawsOverlay ? ZTest.Always : ZTest.LessOrEqual;
         ApplyTextStyle(material);
         material.ForceUpdate();
     }
@@ -215,12 +310,12 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     private void ApplyTextStyle(UITextMaterial material)
     {
         material.OutlineColor.Value = TextOutlineColor.Value;
-        material.OutlineThickness.Value = TextOutlineThickness.Value;
-        material.FaceDilate.Value = TextFaceDilate.Value;
-        material.FaceSoftness.Value = TextFaceSoftness.Value;
-        material.UnderlayColor.Value = TextUnderlayColor.Value;
-        material.UnderlayOffset.Value = TextUnderlayOffset.Value;
-        material.UnderlaySoftness.Value = TextUnderlaySoftness.Value;
+        material.OutlineWidth.Value = TextOutlineThickness.Value;
+        material.Weight.Value = TextFaceDilate.Value;
+        material.EdgeSoftness.Value = TextFaceSoftness.Value;
+        material.ShadowColor.Value = TextUnderlayColor.Value;
+        material.ShadowOffset.Value = TextUnderlayOffset.Value;
+        material.ShadowSoftness.Value = TextUnderlaySoftness.Value;
     }
 
     private void UpdateTextStyle()
@@ -241,45 +336,45 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     }
 
     // all images with the same texture share one property block, one submesh per texture -xlinka
-    internal MainTexturePropertyBlock GetSharedImageBlock(IAssetProvider<TextureAsset> texture)
+    internal BaseTexturePropertyBlock GetSharedImageBlock(IAssetProvider<TextureAsset> texture)
     {
         if (SharesMaterials && World is { } world)
             return SharedUIMaterials.Of(world).Block(texture);
         if (!_sharedImageBlocks.TryGetValue(texture, out var block) || block.IsDestroyed)
         {
             ForgetDestroyedTextures(_sharedImageBlocks);
-            block = Slot.AddLocalSlot("ImageBlock").AttachComponent<MainTexturePropertyBlock>();
-            block.Texture.Target = texture;
+            block = Slot.AddLocalSlot("ImageBlock").AttachComponent<BaseTexturePropertyBlock>();
+            block.BaseTexture.Target = texture;
             _sharedImageBlocks[texture] = block;
         }
         return block;
     }
 
-    // texture on the material not a property block. a block variant gets cloned once and cached, misses clip_offset
-    // writes and the image freezes while the text scrolls, absolute pain
-    // still = animated picture held on its first frame, own material
+    // texture on the material not a property block, a block variant gets cloned once and cached, misses clip_offset
+    // writes and the image freezes while the text scrolls, absolute pain. still = held on its first frame - xlinka
     internal UIUnlitMaterial GetSharedImageMaterial(IAssetProvider<TextureAsset> texture, bool still = false)
     {
         if (SharesMaterials && World is { } world)
             return SharedUIMaterials.Of(world).Image(texture, DrawsOverlay, Culling.Value, still);
+        var zTest = DrawsOverlay ? ZTest.Always : ZTest.LessOrEqual;
         var shared = still ? _sharedStillImageMaterials : _sharedImageMaterials;
         if (shared.TryGetValue(texture, out var material) && !material.IsDestroyed
-            && material.Culling.Value != Culling.Value)
+            && (material.Culling.Value != Culling.Value || material.DepthTest.Value != zTest))
         {
             material.Culling.Value = Culling.Value;
+            material.DepthTest.Value = zTest;
             material.ForceUpdate();
         }
         if (!shared.TryGetValue(texture, out material) || material.IsDestroyed)
         {
             ForgetDestroyedTextures(shared);
             material = Slot.AddLocalSlot("ImageMaterial").AttachComponent<UIUnlitMaterial>();
-            material.Texture.Target = texture;
+            material.BaseTexture.Target = texture;
             material.PlayFrames.Value = !still;
             material.Culling.Value = Culling.Value;
-            material.ZWrite.Value = ZWrite.Off;
+            material.DepthWrite.Value = ZWrite.Off;
             material.RenderQueue.Value = 3000;
-            if (DrawsOverlay)
-                material.ZTest.Value = ZTest.Always;
+            material.DepthTest.Value = zTest;
             material.ForceUpdate();
             shared[texture] = material;
         }
@@ -305,15 +400,15 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         }
     }
     // nested chunks tessellated this rebuild, submitted after the compute pass. split so the mesh build can run on a
-    // worker while submit/upload stays on main, cause godot mesh/material ops are main thread only of course
-    private readonly List<GraphicChunkRoot> _computedChunks = new();
+    // worker while submit/upload stays on main, cause godot mesh/material ops are main thread only of course - xlinka
+    private readonly List<DrawBatchRoot> _computedChunks = new();
     private bool _rootDirty = true;
     private bool _fullDirty = true;
     private bool _layoutDirty = true;
     // request one viewport render per mesh submit so unchanged UI stays idle - xlinka
     private bool _renderRequested;
     // fps of the fastest animated picture on this canvas, 0 for none, and when the host last captured for it. worked
-    // out after each submit from what the chunks drew
+    // out after each submit from what the chunks drew - xlinka
     private float _playingFps;
     private double _playedAt;
     // clip elision off, an item inside the viewport at bake scrolls out later and would spill
@@ -321,7 +416,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     private bool _chunkRidesScroll;
     private bool _partitionFoundChunk;
     // main thread only, OnCommonUpdate + submit callback, no locking. a change mid-cycle keeps its dirty flag for the
-    // next OnCommonUpdate
+    // next OnCommonUpdate - xlinka
     private bool _updateRunning;
     private bool _cycleRenderRoot;
     // any emit failure this cycle, written on the worker, read on main in FinishRebuildCycle
@@ -337,7 +432,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     public void MarkPlacementDirty() => _placementDirty = true;
 
     // fires before the element acts on the press with what it landed on, null when nothing took it
-    public event Action<IUIInteractable?, UIInteractionContext>? PressBegan;
+    public event Action<IUIPointerTarget?, UIInteractionContext>? PressBegan;
 
     // full refresh, layout plus rebuild of the root chunk and every nested chunk -xlinka
     public void MarkDirty()
@@ -364,9 +459,8 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     public void MarkVisibilityDirty(RectTransform rect)
     {
         var root = FindChunkRoot(rect.Slot);
-        // scoped path skips the reconcile so its only safe for leaf toggles. a subtree holding a nested chunk root
-        // needs the render-root path or a hidden screens row chunks stay on screen and overlap the new one, piss easy
-        // to break -xlinka
+        // scoped path skips the reconcile so its only safe for leaf toggles, a subtree holding a nested chunk root
+        // needs the render-root path or a hidden screens row chunks sit over the new one, piss easy to break - xlinka
         if (root == null || !_chunkMap.ContainsKey(root) || !(_chunkBuilt.TryGetValue(root, out var built) && built)
             || SubtreeHasChunkRoot(rect.Slot))
         {
@@ -375,14 +469,14 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             return;
         }
         // layout skips a slot while it's off, so one shown again still holds the rect from when its parent was
-        // elsewhere. its chunk gets a scoped relayout before it meshes
+        // elsewhere. its chunk gets a scoped relayout before it meshes - xlinka
         _layoutDirtyChunks.Add(root);
         _dirtyChunks.Add(root);
     }
 
     private bool SubtreeHasChunkRoot(Slot slot)
     {
-        if (slot.GetComponent<GraphicChunkRoot>() != null)
+        if (slot.GetComponent<DrawBatchRoot>() != null)
             return true;
         var children = slot.Children;
         for (int i = 0; i < children.Count; i++)
@@ -406,16 +500,16 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
 
     // has this chunks canvas-space rect changed since it was last meshed. geometry is canvas-absolute so a moved
     // chunk has to re-mesh and an unmoved one gets reused -xlinka
-    private bool ChunkMoved(GraphicChunkRoot root)
+    private bool ChunkMoved(DrawBatchRoot root)
     {
         var rt = root.Slot.GetComponent<RectTransform>();
         if (rt == null)
             return false;
-        return !_chunkMeshedRect.TryGetValue(root, out var last) || !last.Equals(rt.LocalComputeRect);
+        return !_chunkMeshedRect.TryGetValue(root, out var last) || !last.Equals(rt.ArrangedRect);
     }
 
     // scoped layout for a self-contained change like a slider handle anchor inside a built chunk, re-lay-out and
-    // re-mesh only that chunk, no whole-canvas layout
+    // re-mesh only that chunk, no whole-canvas layout - xlinka
     public void MarkLayoutDirty(RectTransform rect)
     {
         var root = FindChunkRoot(rect.Slot);
@@ -460,10 +554,8 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         return true;
     }
 
-    // pixels changed without a mesh change, texture updated in place or a desktop or a video, so the host captures
-    // one more frame
-    // mid-rebuild its left to the cycles own request at the end, which shows the new pixels too and never catches the
-    // canvas half meshed -xlinka
+    // pixels changed without a mesh change, a texture updated in place or a desktop or video, so the host grabs one
+    // more frame. mid-rebuild its left to the cycles own request which never catches the canvas half meshed - xlinka
     public void RequestRender()
     {
         if (!_updateRunning)
@@ -471,6 +563,64 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     }
 
     public RectTransform? RootRectTransform => _rootRect;
+
+    private Slot? _transparencySortRoot;
+
+    internal Slot TransparencySortRoot
+    {
+        get
+        {
+            if (_transparencySortRoot is not { IsDestroyed: false })
+                _transparencySortRoot = Slot.AddLocalSlot("UI Sort");
+            UpdateTransparencySortRoot();
+            return _transparencySortRoot;
+        }
+    }
+
+    private void UpdateTransparencySortRoot()
+    {
+        if (_transparencySortRoot is not { IsDestroyed: false } root || _rootRect == null)
+            return;
+        // a top-left pivot can sort in front of objects that are actually in front of the panel - xlinka
+        var center = _rootRect.ArrangedRect.Center;
+        if (!float.IsFinite(center.x) || !float.IsFinite(center.y))
+            return;
+        SetDerived(root.LocalPosition, CanvasToLocal(center));
+        // its +Z faces whoever reads the canvas, the hook pushes a backed group's point out the other way - xlinka
+        SetDerived(root.LocalRotation, FaceBackward.Value ? new floatQ(0f, 1f, 0f, 0f) : floatQ.Identity);
+    }
+
+    // local, never synced. an opaque thing the canvas doesnt draw sits right behind it, a script card's slab - xlinka
+    internal bool OpaqueBehind { get; set; }
+
+    private bool _rootWritesDepth;
+
+    // a canvas with a solid backing draws like the solid thing it is, before every see-through thing, so depth decides
+    // and not one sort point per object. anything behind fails the depth test and anything in front blends over it from
+    // any side. no single point of a flat panel works, from some side a big see-through thing in front of it has its
+    // middle farther than any point of the panel. a canvas without a backing is see-through itself and keeps sorting
+    // from its middle - xlinka
+    internal bool SortsFirst => !DrawsOverlay && (OpaqueBehind || _rootWritesDepth);
+
+    private void ApplySortToChunks()
+    {
+        _rootChunk?.ApplyOrderToRenderer();
+        foreach (var pair in _chunkMap)
+            pair.Value.ApplyOrderToRenderer();
+    }
+
+    private bool RootWritesDepth()
+    {
+        var renderer = _rootChunk?.MeshRenderer;
+        if (renderer == null || renderer.IsDestroyed)
+            return false;
+        for (int i = 0; i < renderer.Materials.Count; i++)
+        {
+            if (renderer.Materials[i] is UIUnlitMaterial { IsDestroyed: false } material && material.DepthWrite.Value == ZWrite.On)
+                return true;
+        }
+        return false;
+    }
 
     private const float HitBoundsMinMargin = 32f;
     private Rect _hitBounds;
@@ -480,7 +630,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     private bool PointCouldHit(in float2 localPoint)
     {
         // refreshed on demand not per layout, a scoped chunk relayout moves rects without the whole-canvas pass so
-        // bounds can go stale. an unpointed canvas never pays the walk
+        // bounds can go stale. an unpointed canvas never pays the walk - xlinka
         if (_hitBoundsStale)
             RefreshHitBounds();
         return !_hitBoundsValid || _hitBounds.Contains(localPoint);
@@ -512,11 +662,11 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             new float2(b.Max.x + mx, b.Max.y + my));
         _hitBoundsValid = true;
     }
-    public GraphicChunkRoot? ChunkRoot => _chunkRoot;
-    public GraphicsChunk? RootChunk => _rootChunk;
+    public DrawBatchRoot? ChunkRoot => _chunkRoot;
+    public DrawBatch? RootChunk => _rootChunk;
     public int InteractionTargetPriority => 1000;
 
-    public InteractionDescription GetInteractionDescription(InteractionLaser laser)
+    public InteractionDescription GetInteractionDescription(InteractionBeam laser)
     {
         return new InteractionDescription
         {
@@ -525,20 +675,20 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         };
     }
 
-    public string? LaserTip(InteractionLaser laser) => HoveredTip(GetInteractionSource(laser), GetPointerId(laser));
+    public string? LaserTip(InteractionBeam laser) => HoveredTip(GetInteractionSource(laser), GetPointerId(laser));
 
     // callers must pass the same interaction source and pointer id that feed the canvas
     public string? HoveredTip(UIInteractionSource source, int pointerId)
     {
         if (!_pointers.TryGetValue(PointerKey(source, pointerId), out var state))
             return null;
-        if (state.Hovered is not InteractionElement { IsDestroyed: false } element)
+        if (state.Hovered is not PointerElement { IsDestroyed: false } element || IsLocallyExcluded(element.Slot))
             return null;
         var tip = element.Tip.Value;
         return string.IsNullOrEmpty(tip) ? null : tip;
     }
 
-    public bool TryGetLaserDragPoint(InteractionLaser laser, in float3 rayOrigin, in float3 rayDirection, out float3 point)
+    public bool TryGetLaserDragPoint(InteractionBeam laser, in float3 rayOrigin, in float3 rayDirection, out float3 point)
     {
         point = default;
         if (!TryRayToCanvasPoint(rayOrigin, rayDirection, out var context, GetInteractionSource(laser), GetPointerId(laser), GetInteractionActor(laser)))
@@ -548,7 +698,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     }
 
     public bool TryGetLaserPointerHit(
-        InteractionLaser laser,
+        InteractionBeam laser,
         in float3 rayOrigin,
         in float3 rayDirection,
         float maxDistance,
@@ -589,6 +739,8 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
 
     private bool IsSurfaceAt(Slot slot, in float2 canvasPoint, Rect? clipRect, float2 scroll)
     {
+        if (IsLocallyExcluded(slot))
+            return false;
         if (slot != Slot && (!slot.ActiveSelf.Value || OwnCanvas(slot)))
             return false;
         if (clipRect.HasValue && !clipRect.Value.Contains(canvasPoint))
@@ -599,14 +751,14 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         var rect = slot.GetComponent<RectTransform>();
         var mask = slot.GetComponent<Mask>();
         bool isMask = mask != null && mask.Enabled.Value && rect != null;
-        if (rect != null && rect.LocalComputeRect.Contains(point))
+        if (rect != null && rect.ArrangedRect.Contains(point))
         {
             var comps = slot.Components;
             for (int ci = 0; ci < comps.Count; ci++)
             {
-                if (comps[ci] is Graphic graphic && graphic.Enabled.Value && (!isMask || mask!.ShowMaskGraphic.Value))
+                if (comps[ci] is Graphic graphic && graphic.Enabled.Value && (!isMask || mask!.ShowShape.Value))
                     return true;
-                if (comps[ci] is InteractionBlock block && block.BlocksPoint(point))
+                if (comps[ci] is PointerBlocker block && block.BlocksPoint(point))
                     return true;
             }
         }
@@ -614,7 +766,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         var nextClip = clipRect;
         if (isMask)
         {
-            var maskRect = Translate(rect!.LocalComputeRect, scroll);
+            var maskRect = Translate(rect!.ArrangedRect, scroll);
             nextClip = nextClip.HasValue ? nextClip.Value.Intersection(maskRect) : maskRect;
             if (nextClip.Value.IsEmpty)
                 return false;
@@ -635,13 +787,14 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         return false;
     }
 
-    // headset beam keeps an element till its clearly past the edge, margin is an angle at the beams distance
-    // mouse and fingertip get none. off the edge only, inside it the beam is on whatever the scan found
-    // never when the scan found another control or the hold reaches over a key gap -xlinka
+    // headset beam keeps an element till its clearly past the edge, margin is an angle at the beams distance, mouse and
+    // fingertip get none. never when the scan found another control or the hold reaches over a key gap - xlinka
     private const float HoverHoldAngle = 0.5f * MathF.PI / 180f;
 
-    private bool HoldsHover(IUIInteractable held, IUIInteractable? found, in UIInteractionContext context)
+    private bool HoldsHover(IUIPointerTarget held, IUIPointerTarget? found, in UIInteractionContext context)
     {
+        if (held is Component component && IsLocallyExcluded(component.Slot))
+            return false;
         if (found != null && !ReferenceEquals(found, held) && IsPressable(found))
             return false;
         if (context.Source is not (UIInteractionSource.VRLeft or UIInteractionSource.VRRight))
@@ -651,29 +804,77 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             return false;
         if (!held.CanInteract || held is not Component { Slot: { } heldSlot })
             return false;
-        float scale = MathF.Abs(Slot.GlobalScale.x);
+        float scale = MathF.Abs(Slot.GlobalScale.x) * SlotPerUnit;
         if (scale <= 0.000001f)
             return false;
         float margin = context.Distance * HoverHoldAngle / scale;
         var point = CanvasPointToLocal(heldSlot, context.LocalPoint);
-        if (held.IsPointInside(point))
+        if (held.HitsPoint(point))
             return false;
-        if (held.IsPointInside(point + new float2(margin, 0f)) || held.IsPointInside(point - new float2(margin, 0f))
-            || held.IsPointInside(point + new float2(0f, margin)) || held.IsPointInside(point - new float2(0f, margin)))
+        if (held.HitsPoint(point + new float2(margin, 0f)) || held.HitsPoint(point - new float2(margin, 0f))
+            || held.HitsPoint(point + new float2(0f, margin)) || held.HitsPoint(point - new float2(0f, margin)))
             return true;
         // diagonals, for a beam off a corner where two gaps cross
         float d = margin * 0.70710678f;
-        return held.IsPointInside(point + new float2(d, d)) || held.IsPointInside(point + new float2(-d, d))
-            || held.IsPointInside(point + new float2(d, -d)) || held.IsPointInside(point - new float2(d, d));
+        return held.HitsPoint(point + new float2(d, d)) || held.HitsPoint(point + new float2(-d, d))
+            || held.HitsPoint(point + new float2(d, -d)) || held.HitsPoint(point - new float2(d, d));
     }
 
     // controls a press lands on to do something, not a body, bar or list they sit in
-    private static bool IsPressable(IUIInteractable element)
-        => element is InteractionElement { ClickControl: true } or Slider or TextInput or Pad2D;
+    private static bool IsPressable(IUIPointerTarget element)
+        => element is PointerElement { ClickControl: true } or Slider or TextInput or Pad2D;
 
-    // how far a press can wander before its a drag, in canvas units. a headset beam takes it as an angle at the beams
-    // distance like the hover hold, since a squeeze jolts the aim by an angle whatever the panel scale
-    // mouse and fingertip keep the plain unit count
+    // two rings of looks around a press that met nothing, a list or a bare body that only raises its window, the
+    // nearest click control whose rect grown to TouchTarget across holds the press wins. a bar, grip or slider under
+    // the press keeps it so drags still start where they did. nothing runs while TouchTarget is 0 - xlinka
+    private static readonly float2[] PressLooks =
+    {
+        new(1f, 0f), new(0.7071068f, 0.7071068f), new(0f, 1f), new(-0.7071068f, 0.7071068f),
+        new(-1f, 0f), new(-0.7071068f, -0.7071068f), new(0f, -1f), new(0.7071068f, -0.7071068f),
+    };
+
+    private static bool Backdrop(IUIPointerTarget found)
+        => found is ScrollRect || found is PointerElement { PressIsClick: true } bare && bare.GetType() == typeof(PointerElement);
+
+    private IUIPointerTarget? WidenPress(IUIPointerTarget? found, in UIInteractionContext context)
+    {
+        float reach = TouchTarget * 0.5f;
+        if (!(reach > 0f) || found != null && !Backdrop(found))
+            return found;
+        PointerElement? best = null;
+        float bestGap = float.MaxValue;
+        for (int ring = 1; ring <= 2; ring++)
+        {
+            float radius = reach * ring * 0.5f;
+            for (int i = 0; i < PressLooks.Length; i++)
+            {
+                var look = new UIInteractionContext(this, context.Source, context.PointerId,
+                    context.LocalPoint + PressLooks[i] * radius, context.WorldPoint, context.RayOrigin, context.RayDirection,
+                    context.Distance, context.Actor);
+                if (!PointCouldHit(look.LocalPoint))
+                    continue;
+                var candidate = default(HitCandidate);
+                ScanHitSlot(Slot, in look, ref candidate, null, float2.Zero);
+                if (candidate.Interactable is not PointerElement { ClickControl: true } element
+                    || ReferenceEquals(element, best) || element.RectTransform is not { } rect)
+                    continue;
+                var box = rect.ArrangedRect;
+                var point = CanvasPointToLocal(element.Slot, context.LocalPoint);
+                float dx = MathF.Max(0f, MathF.Max(box.xMin - point.x, point.x - box.xMax));
+                float dy = MathF.Max(0f, MathF.Max(box.yMin - point.y, point.y - box.yMax));
+                float gap = MathF.Sqrt(dx * dx + dy * dy);
+                if (gap <= reach - MathF.Min(box.width, box.height) * 0.5f && gap < bestGap)
+                {
+                    best = element;
+                    bestGap = gap;
+                }
+            }
+        }
+        return best ?? found;
+    }
+
+    // how far a press can wander before its a drag in canvas units, a headset beam takes it as an angle at the beams
+    // distance since a squeeze jolts the aim by an angle whatever the scale, mouse and fingertip keep units - xlinka
     private const float DragSlopAngle = 2f * MathF.PI / 180f;
 
     private float DragSlop(in UIInteractionContext context)
@@ -681,17 +882,17 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         if (context.Source is UIInteractionSource.VRLeft or UIInteractionSource.VRRight)
         {
             var input = Engine.Current?.InputInterface;
-            float scale = MathF.Abs(Slot.GlobalScale.x);
+            float scale = MathF.Abs(Slot.GlobalScale.x) * SlotPerUnit;
             if ((input == null || input.IsVRActive) && scale > 0.000001f && context.Distance > 0f)
                 return context.Distance * DragSlopAngle / scale;
         }
-        return InteractionElement.DragPassThreshold;
+        return PointerElement.DragPassThreshold;
     }
 
     // a release-acting click whose beam slid off it during the squeeze, but not far enough to be a drag
-    private bool ReleasedInPlace(PointerState state, IUIInteractable pressed, in UIInteractionContext context)
+    private bool ReleasedInPlace(PointerState state, IUIPointerTarget pressed, in UIInteractionContext context)
     {
-        if (state.Transferred || pressed is not InteractionElement { ClickControl: true })
+        if (state.Transferred || pressed is not PointerElement { ClickControl: true })
             return false;
         var travel = context.LocalPoint - state.PressPoint;
         float slop = DragSlop(in context);
@@ -699,7 +900,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     }
 
     public void UpdateLaserPointer(
-        InteractionLaser laser,
+        InteractionBeam laser,
         int pointerId,
         in float3 rayOrigin,
         in float3 rayDirection,
@@ -708,19 +909,19 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         UpdatePointer(GetInteractionSource(laser), pointerId, rayOrigin, rayDirection, isPressed, GetInteractionActor(laser));
     }
 
-    public void ClearLaserPointer(InteractionLaser laser, int pointerId)
+    public void ClearLaserPointer(InteractionBeam laser, int pointerId)
     {
         ClearPointer(GetInteractionSource(laser), pointerId, GetInteractionActor(laser));
     }
 
-    public bool ProcessLaserAxis(InteractionLaser laser, int pointerId, in float2 axis)
+    public bool ProcessLaserAxis(InteractionBeam laser, int pointerId, in float2 axis)
     {
-        return ProcessAxis(GetInteractionSource(laser), pointerId, axis);
+        return HandleScroll(GetInteractionSource(laser), pointerId, axis);
     }
 
-    public bool TriggerLaserSecondary(InteractionLaser laser, int pointerId)
+    public bool TriggerLaserSecondary(InteractionBeam laser, int pointerId)
     {
-        return TriggerSecondary(GetInteractionSource(laser), pointerId);
+        return HandleSecondary(GetInteractionSource(laser), pointerId);
     }
 
     public UIHit? HitTest(float3 rayOrigin, float3 rayDirection)
@@ -728,7 +929,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         return TryHitTest(rayOrigin, rayDirection, out var hit) ? hit : null;
     }
 
-    // deepest rect interactable or not, labels and containers arent IUIInteractable so press hit tests miss rows
+    // deepest rect interactable or not, labels and containers arent IUIPointerTarget so press hit tests miss rows
     public bool TryResolveUISlot(float3 rayOrigin, float3 rayDirection, out Slot? slot, out float3 worldPoint)
     {
         slot = null;
@@ -743,9 +944,11 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     }
 
     // depth first, respects active state and mask clips like ScanHitSlot, later siblings win ties like later-drawn
-    // content renders on top. scroll composition matches ScanHitSlot, see the two-space rule there
+    // content renders on top. scroll composition matches ScanHitSlot, see the two-space rule there - xlinka
     private Slot? FindDeepestRectAt(Slot slot, in float2 canvasPoint, Rect? clipRect, float2 scroll)
     {
+        if (IsLocallyExcluded(slot))
+            return null;
         if (slot != Slot && (!slot.ActiveSelf.Value || OwnCanvas(slot)))
         {
             return null;
@@ -763,7 +966,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         var mask = slot.GetComponent<Mask>();
         if (mask != null && mask.Enabled.Value && rect != null)
         {
-            var maskRect = Translate(rect.LocalComputeRect, scroll);
+            var maskRect = Translate(rect.ArrangedRect, scroll);
             nextClip = nextClip.HasValue
                 ? nextClip.Value.Intersection(maskRect)
                 : maskRect;
@@ -797,7 +1000,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             return deepest;
         }
 
-        return rect != null && rect.LocalComputeRect.Contains(point) ? slot : null;
+        return rect != null && rect.ArrangedRect.Contains(point) ? slot : null;
     }
 
     public bool TryHitTest(float3 rayOrigin, float3 rayDirection, out UIHit hit)
@@ -836,7 +1039,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     }
 
     // pressBegan = press went down this frame. null = read from the pointers hand via PressBeganNow
-    // a handless caller passes it
+    // a handless caller passes it - xlinka
     public void UpdatePointer(
         UIInteractionSource source,
         int pointerId,
@@ -852,9 +1055,8 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             return;
         }
 
-        // skip the scan NOT the context. a pointer that presses inside and drags off the panel keeps driving its
-        // pressed element below, so fall through with hovered = null and dont clear the pointer
-        // out of bounds the scan could only return null anyway -xlinka
+        // skip the scan NOT the context, a pointer that presses inside and drags off the panel keeps driving its
+        // pressed element below, so fall through with hovered = null and dont clear the pointer - xlinka
         var candidate = default(HitCandidate);
         _areaScratch.Clear();
         if (PointCouldHit(context.LocalPoint))
@@ -881,10 +1083,11 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         }
         var previousPoint = state.LastContext.LocalPoint;
         state.LastContext = context;
+        if (state.Pressed is Component hiddenPress && IsLocallyExcluded(hiddenPress.Slot))
+            CancelPress(state, in context);
 
-        // finger owns that hands press, laser hovers but cant press and its press drops without submit the frame the
-        // poke lands
-        // an element has one pressed flag so a late laser release would clear the fingers press, annoying as hell -xlinka
+        // finger owns that hands press, the laser hovers but its press drops without submit the frame the poke lands
+        // one pressed flag per element so a late laser release would clear the fingers press, annoying as hell - xlinka
         if (state.PressSuppressed)
         {
             if (isPressed)
@@ -908,11 +1111,10 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         {
             state.Hovered?.NotifyHoverExit(in context);
             state.Hovered = hovered;
-            // arrived = the pointer was outside it last update. one that showed up under a still pointer, like the
-            // ring opening on the hand, a page swap, or a list scrolled or rebuilt under the beam, didnt arrive and
-            // doesnt tick the hand
-            if (state.Hovered is InteractionElement entered)
-                entered.NotifyHoverEnter(in context, known && !entered.IsPointInside(CanvasPointToLocal(entered.Slot, previousPoint)));
+            // arrived = the pointer was outside it last update. one showing up under a still pointer, ring opening,
+            // page swap, a list scrolled or rebuilt under the beam, didnt arrive and doesnt tick the hand - xlinka
+            if (state.Hovered is PointerElement entered)
+                entered.NotifyHoverEnter(in context, known && !entered.HitsPoint(CanvasPointToLocal(entered.Slot, previousPoint)));
             else
                 state.Hovered?.NotifyHoverEnter(in context);
         }
@@ -923,11 +1125,11 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
 
         if (isPressed && (!state.IsPressed || deepPress))
         {
-            // buttons act as the press lands so a press only acts where it went down. one already held when it got to
-            // this canvas presses nothing till released
-            // like a panel opened under the trigger that opened it, beam swung in mid-press, or a carry let go with
-            // the trigger still down -xlinka
+            // buttons act as the press lands so one already held when it got here presses nothing till released
+            // like a panel opened under its trigger, a beam swung in mid-press, a carry dropped trigger down - xlinka
             bool began = deepPress || (pressBegan ?? PressBeganNow(source, pointerId, null));
+            if (began && !deepPress)
+                hovered = WidenPress(hovered, in context);
             state.Pressed = began ? hovered : null;
             // record the press before callbacks so a throwing handler cannot leave the control stuck - xlinka
             state.IsPressed = true;
@@ -936,7 +1138,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             state.HandedOff = false;
             state.DeepRearmed = false;
             // canvas gets the press before the element
-            // otherwise a dash window raised by the press comes back after its own Close or Minimize, which is bloody stupid
+            // or a dash window raised by the press comes back after its own Close or Minimize, bloody stupid - xlinka
             if (began)
             {
                 TextInput.PressedAt((hovered as Component)?.Slot ?? Slot, actor);
@@ -958,9 +1160,9 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
                 state.Pressed?.NotifyPressTakenOver(in context);
             }
 
-            if (!state.Transferred && state.Pressed is InteractionElement pressedElement)
+            if (!state.Transferred && state.Pressed is PointerElement pressedElement)
             {
-                var dragDelta = (context.LocalPoint - state.PressPoint) * (InteractionElement.DragPassThreshold / DragSlop(in context));
+                var dragDelta = (context.LocalPoint - state.PressPoint) * (PointerElement.DragPassThreshold / DragSlop(in context));
                 if (pressedElement.PassDragToParent(in dragDelta))
                 {
                     var scroll = FindScrollAncestor(pressedElement);
@@ -994,17 +1196,16 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
 
     // trigger rested past its press point so a full squeeze crosses no edge, deep edges stand in on click presses
     // drags ignore both edges, a drag at full pull cant drop on easing off. returns whether a press lands -xlinka
-    private bool StepDeepTrigger(PointerState state, UIInteractionSource source, IUIInteractable? hovered, in UIInteractionContext context)
+    private bool StepDeepTrigger(PointerState state, UIInteractionSource source, IUIPointerTarget? hovered, in UIInteractionContext context)
     {
         var (deepPressed, deepReleased) = DeepTriggerEdges(source);
         if (!deepPressed && !deepReleased)
             return false;
         if (!state.DeepRearmed && (state.Transferred || state.HandedOff
-            || state.Pressed != null && state.Pressed is not InteractionElement { PressIsClick: true }))
+            || state.Pressed != null && state.Pressed is not PointerElement { PressIsClick: true }))
             return false;
-        // going deep from a rest on the element that rest already pressed adds nothing, that press already acted or
-        // acts on release where it landed, and again would flip a toggle straight back
-        // a deliberate second click eases off the deep level first which re-arms -xlinka
+        // going deep on the element the rest already pressed adds nothing, that press acts anyway and again would flip
+        // a toggle straight back. a deliberate second click eases off the deep level first which re-arms - xlinka
         if (deepPressed && !state.DeepRearmed && state.Pressed != null && ReferenceEquals(state.Pressed, hovered))
             return false;
         ulong update = World?.Time.UpdateIndex ?? 0UL;
@@ -1026,7 +1227,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     }
 
     // this frame's deep trigger edges behind a headset pointer, read like PressBeganNow reads the press. off for any
-    // other pointer and for a hand whose primary isn't bound to the trigger
+    // other pointer and for a hand whose primary isnt bound to the trigger - xlinka
     private static (bool Pressed, bool Released) DeepTriggerEdges(UIInteractionSource source)
     {
         var side = source switch
@@ -1044,7 +1245,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         return (primary.DeepPressed, primary.DeepReleased);
     }
 
-    public bool ProcessAxis(UIInteractionSource source, int pointerId, in float2 axis)
+    public bool HandleScroll(UIInteractionSource source, int pointerId, in float2 axis)
     {
         if (axis == float2.Zero)
         {
@@ -1079,30 +1280,30 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     {
         if (!_pointers.TryGetValue(PointerKey(source, pointerId), out var state) || state.Hovered == null)
             return null;
-        foreach (var receiver in GetInteractionReceivers<IUIAxisActionReceiver>(state.Hovered))
+        foreach (var receiver in GetInteractionReceivers<IUIScrollHandler>(state.Hovered))
         {
-            if (receiver is ScrollRect scroll && scroll.WantsAxis(in state.LastContext))
+            if (receiver is ScrollRect scroll && scroll.CanInteract && scroll.WantsAxis(in state.LastContext))
                 return scroll;
         }
         return null;
     }
 
-    public ScrollRect? ScrollUnderLaser(InteractionLaser laser, int pointerId)
+    public ScrollRect? ScrollUnderLaser(InteractionBeam laser, int pointerId)
         => ScrollUnder(GetInteractionSource(laser), pointerId);
 
     public ScrollRect? ScrollUnderRay(in float3 rayOrigin, in float3 rayDirection)
     {
         if (!TryHitTest(rayOrigin, rayDirection, out var hit) || hit.Interactable == null)
             return null;
-        foreach (var receiver in GetInteractionReceivers<IUIAxisActionReceiver>(hit.Interactable))
+        foreach (var receiver in GetInteractionReceivers<IUIScrollHandler>(hit.Interactable))
         {
-            if (receiver is ScrollRect scroll && scroll.WantsAxis(in hit.Context))
+            if (receiver is ScrollRect scroll && scroll.CanInteract && scroll.WantsAxis(in hit.Context))
                 return scroll;
         }
         return null;
     }
 
-    public bool TriggerSecondary(UIInteractionSource source, int pointerId)
+    public bool HandleSecondary(UIInteractionSource source, int pointerId)
     {
         int key = PointerKey(source, pointerId);
         if (!_pointers.TryGetValue(key, out var state) || state.Hovered == null)
@@ -1121,7 +1322,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             return null;
         }
 
-        foreach (var receiver in GetInteractionReceivers<IUIGrabbable>(state.Hovered))
+        foreach (var receiver in GetInteractionReceivers<IUIGrabSource>(state.Hovered))
         {
             var item = receiver.TryGrab(in state.LastContext);
             if (item != null)
@@ -1144,7 +1345,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             return false;
         }
 
-        foreach (var receiver in GetInteractionReceivers<IUIGrabReceiver>(state.Hovered))
+        foreach (var receiver in GetInteractionReceivers<IUIDropTarget>(state.Hovered))
         {
             if (receiver.TryReceive(items, in state.LastContext))
             {
@@ -1163,7 +1364,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         }
 
         // release where the pointer was last seen not the canvas origin, a window bar dragged off the side of the
-        // curved dash ends its drag there, at (0,0) it lands mid desk
+        // curved dash ends its drag there, at 0,0 it lands mid desk - xlinka
         var context = state.LastContext.Canvas != null
             ? state.LastContext
             : new UIInteractionContext(this, source, pointerId, float2.Zero, float3.Zero, float3.Zero, float3.Zero, 0f, actor);
@@ -1173,7 +1374,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         _pointers.Remove(key);
     }
 
-    private static void UpdateAreas(PointerState state, int key, List<HoverArea>? over)
+    private static void UpdateAreas(PointerState state, int key, List<HoverSensor>? over)
     {
         var areas = state.Areas;
         if (areas != null)
@@ -1188,7 +1389,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         }
         if (over == null || over.Count == 0)
             return;
-        areas = state.Areas ??= new List<HoverArea>();
+        areas = state.Areas ??= new List<HoverSensor>();
         for (int i = 0; i < over.Count; i++)
         {
             if (areas.Contains(over[i]))
@@ -1264,7 +1465,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         state.IsPressed = false;
     }
 
-    // lasers hover under VRLeft/1 and VRRight/2 per InteractionLaser.GetPointerId whatever surface routed them here, dash included
+    // lasers hover under VRLeft/1 and VRRight/2 per InteractionBeam.GetPointerId whatever surface routed them here, dash included
     private void CancelLaserPress(Chirality side, in UIInteractionContext context)
     {
         if (side == Chirality.None)
@@ -1292,7 +1493,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     public bool IsTouchPressed(Chirality side)
         => _pointers.TryGetValue(PointerKey(UIInteractionSource.Touch, CanvasTouchSource.PointerIdFor(side)), out var touch) && touch.IsPressed;
 
-    bool ITouchSurface.AcceptsPhysicalTouch => AcceptPhysicalTouch.Value && !IgnoresPointers && AcceptsPointerFrom(null);
+    bool ITouchSurface.AcceptsPhysicalTouch => AcceptFingertipTouch.Value && !IgnoresPointers && AcceptsPointerFrom(null);
 
     // finger line against the z=0 plane into the readable face, +Z, inside the root rect. distance is the rays own
     // parameter so the source reads depth in metres whatever the panel scale -xlinka
@@ -1317,7 +1518,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
 
         var localPoint3 = localOrigin + localDirection * t;
         var localPoint = LocalToCanvas(localPoint3);
-        var face = _rootRect.LocalComputeRect;
+        var face = _rootRect.ArrangedRect;
         if (face.IsEmpty)
         {
             _rootRect.UpdateBounds();
@@ -1362,9 +1563,9 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         return actions.Interaction(side).Primary.Pressed;
     }
 
-    // nearest scrolling ancestor of a pressed element for drag pass-through. ScrollRect is an InteractionElement so
+    // nearest scrolling ancestor of a pressed element for drag pass-through. ScrollRect is a PointerElement so
     // the press transfers cleanly, its OnPress re-anchors the scroll -xlinka
-    private static ScrollRect? FindScrollAncestor(InteractionElement from)
+    private static ScrollRect? FindScrollAncestor(PointerElement from)
     {
         for (var slot = from.Slot?.Parent; slot != null; slot = slot.Parent)
         {
@@ -1388,6 +1589,8 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         TextUnderlaySoftness.OnChanged += _ => UpdateTextStyle();
         Culling.OnChanged += _ => MarkDirty();
         FaceBackward.OnChanged += _ => ApplyFacing();
+        // chunks drawn before the unit scale arrived are placed again at it - xlinka
+        UnitScale.OnChanged += _ => ApplyFacing();
         PerMetricPriority.OnChanged += _ => RemeasureAll();
     }
 
@@ -1413,9 +1616,17 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     }
 
     // canvas space <-> slot local. the canvas lies in the slot's z=0 plane, FaceBackward flips X
-    public float3 CanvasToLocal(in float2 point) => new float3(FaceBackward.Value ? -point.x : point.x, point.y, 0f);
+    public float3 CanvasToLocal(in float2 point)
+    {
+        float k = SlotPerUnit;
+        return new float3((FaceBackward.Value ? -point.x : point.x) * k, point.y * k, 0f);
+    }
 
-    public float2 LocalToCanvas(in float3 local) => new float2(FaceBackward.Value ? -local.x : local.x, local.y);
+    public float2 LocalToCanvas(in float3 local)
+    {
+        float k = SlotPerUnit;
+        return new float2((FaceBackward.Value ? -local.x : local.x) / k, local.y / k);
+    }
 
     public override void OnStart()
     {
@@ -1453,6 +1664,22 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         _fullDirty = true;
     }
 
+    // a switched off canvas draws nothing, the beam already passes it. a package hud whose animator switches its
+    // canvas off at rest stayed on screen. the rebuild on switching back on turns the chunks back on - xlinka
+    public override void OnDisabled()
+    {
+        base.OnDisabled();
+        HideChunk(_rootChunk);
+        foreach (var pair in _chunkMap)
+            HideChunk(pair.Value);
+    }
+
+    private static void HideChunk(DrawBatch? chunk)
+    {
+        if (chunk?.MeshRenderer is { IsDestroyed: false } renderer && renderer.Enabled.Value)
+            renderer.Enabled.Value = false;
+    }
+
     // parts come from the machine that made the canvas, sent a frame before the parts exist, so everyone else waits
     // a viewer adding its own puts a second chunk root on another users slot, refused in a frozen world -xlinka
     public override void OnChanges()
@@ -1473,17 +1700,18 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         var max = _rootRect.OffsetMax.Value;
         var anchorMin = _rootRect.AnchorMin.Value;
         var anchorMax = _rootRect.AnchorMax.Value;
+        var units = size / SlotPerUnit;
         if (size.x > 0f)
         {
             anchorMin.x = anchorMax.x = 0.5f;
-            min.x = -size.x * 0.5f;
-            max.x = size.x * 0.5f;
+            min.x = -units.x * 0.5f;
+            max.x = units.x * 0.5f;
         }
         if (size.y > 0f)
         {
             anchorMin.y = anchorMax.y = 0.5f;
-            min.y = -size.y * 0.5f;
-            max.y = size.y * 0.5f;
+            min.y = -units.y * 0.5f;
+            max.y = units.y * 0.5f;
         }
         SetDerived(_rootRect.AnchorMin, anchorMin);
         SetDerived(_rootRect.AnchorMax, anchorMax);
@@ -1504,7 +1732,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         {
             bool mayAdd = IsMintedHere;
             var rect = _rootRect ?? Slot.GetComponent<RectTransform>() ?? (mayAdd ? Slot.AttachComponent<RectTransform>() : null);
-            var chunkRoot = _chunkRoot ?? Slot.GetComponent<GraphicChunkRoot>() ?? (mayAdd ? Slot.AttachComponent<GraphicChunkRoot>() : null);
+            var chunkRoot = _chunkRoot ?? Slot.GetComponent<DrawBatchRoot>() ?? (mayAdd ? Slot.AttachComponent<DrawBatchRoot>() : null);
             if (rect == null || chunkRoot == null)
                 return;
             _rootRect = rect;
@@ -1512,8 +1740,8 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         }
         if (_rootChunk == null)
         {
-            _rootChunk = new GraphicsChunk(this, _rootRect);
-            _rootChunk.PrepareCompute();
+            _rootChunk = new DrawBatch(this, _rootRect);
+            _rootChunk.SnapshotState();
             _rootChunk.SubmitChanges();
         }
         if (SizeCollider.Value)
@@ -1523,6 +1751,13 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     public override void OnCommonUpdate()
     {
         base.OnCommonUpdate();
+        RefreshRenderMode();
+        bool excluded = IsLocallyExcluded(Slot);
+        if (_wholeCanvasExcluded != excluded)
+        {
+            _wholeCanvasExcluded = excluded;
+            InvalidateLocalExclusion(Slot, excluded);
+        }
         Text.PollFonts(World);
         if (_placementDirty)
             ApplyPlacements();
@@ -1531,7 +1766,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         if (!dirty)
             return;
         // one rebuild cycle at a time. a change mid-cycle keeps its dirty flag, not cleared here, so the next
-        // OnCommonUpdate after the cycle re-triggers
+        // OnCommonUpdate after the cycle re-triggers - xlinka
         if (_updateRunning)
             return;
         StartRebuildCycle();
@@ -1546,10 +1781,13 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             pointer.Value.Pressed?.NotifyRelease(in context);
         }
         _pointers.Clear();
+        if (_transparencySortRoot is { IsDestroyed: false })
+            _transparencySortRoot.Destroy();
+        _transparencySortRoot = null;
         base.OnDestroy();
     }
 
-    private readonly List<GraphicChunkRoot> _relayoutScratch = new();
+    private readonly List<DrawBatchRoot> _relayoutScratch = new();
 
     private void RelayoutDirtyChunks()
     {
@@ -1572,7 +1810,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     internal void NoteBlended(RectTransform rect) => _blended.Add(rect);
 
     // a blend reads its target as placed then, one placed later in the pass has moved so re-blend
-    // a second round settles a blend toward a rect thats itself blended
+    // a second round settles a blend toward a rect thats itself blended - xlinka
     private void SettleBlends()
     {
         for (int round = 0; round < 2 && _blended.Count > 0; round++)
@@ -1586,7 +1824,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
                 if (rect.IsDestroyed || rect.Slot == null || rect.BlendedBy is not { TargetMoved: true })
                     continue;
                 moved = true;
-                rect.SetLocalComputeRect(rect.PlacedComputeRect);
+                rect.SetArrangedRect(rect.PlacedRect);
                 var slot = rect.Slot;
                 if (SlotRunsLayout(slot))
                 {
@@ -1623,11 +1861,11 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             var rect = _rewrapped[i];
             if (rect.IsDestroyed || rect.Slot == null)
                 continue;
-            float width = rect.PlacedComputeRect.width;
+            float width = rect.PlacedRect.width;
             if ((rect.Slot.GetComponent<Text>() is { } text && text.MeasuredAtOtherWidth(width))
                 || (rect.Slot.GetComponent<WrapLayout>() is { } wrap && wrap.MeasuredAtOtherWidth(width)))
             {
-                rect.MarkInvalidateVerticalLayout();
+                rect.DirtyVertical();
                 any = true;
             }
         }
@@ -1635,9 +1873,8 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         return any;
     }
 
-    // MAIN does layout + prepare for each dirty chunk, snapshot graphics, rasterize glyphs, queue geometry, find
-    // nested chunks
-    // then the geometry build goes to a worker and submit comes back on main
+    // MAIN does layout + prepare for each dirty chunk, snapshot graphics, rasterize glyphs, queue geometry, find nested
+    // chunks, then the geometry build goes to a worker and submit comes back on main - xlinka
     private void StartRebuildCycle()
     {
         EnsureRoot();
@@ -1670,7 +1907,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         else if (_layoutDirtyChunks.Count > 0)
         {
             // scoped, re-lay-out touched subtrees against unchanged chunk-root rects
-            // already in _dirtyChunks so meshes re-render
+            // already in _dirtyChunks so meshes re-render - xlinka
             _rewrapped.Clear();
             _blended.Clear();
             RelayoutDirtyChunks();
@@ -1685,11 +1922,11 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         }
 
         // capture and clear dirt after the layout branch so its rect dirt gets used this cycle, and before prepare
-        // cause dirt raised during prepare has to survive to the next one
-        // order matters, dont shuffle it -xlinka
+        // cause dirt raised during prepare has to survive to the next one. order matters, dont shuffle it - xlinka
         bool fullDirty = _fullDirty;
         bool renderRoot = _fullDirty || _rootDirty;
         _cycleRenderRoot = renderRoot;
+        _cycleExclusionRevision = _exclusionRevision;
         _cycleDirtyChunks.Clear();
         foreach (var dirty in _dirtyChunks)
             _cycleDirtyChunks.Add(dirty);
@@ -1697,15 +1934,14 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         _fullDirty = false;
         _dirtyChunks.Clear();
 
-        // PREPARE PASS on main, clear meshes + queue graphics with snapshot + glyph raster on main, find nested
-        // chunks
-        // the ComputeGraphic geometry build is queued not run here
+        // PREPARE PASS on main, clear meshes + queue graphics with snapshot + glyph raster, find nested chunks
+        // the EmitGeometry geometry build is queued not run here - xlinka
         _computedChunks.Clear();
         if (renderRoot)
         {
             _seenChunkRoots.Clear();
             _chunkOrder.Clear();
-            _rootChunk.PrepareCompute();
+            _rootChunk.SnapshotState();
             RenderPartition(_rootChunk.ContentRenderData, Slot, null, null, null);
 
             // prepare every dirty/unbuilt nested chunk. ComputeChunk can find deeper roots, so drain a worklist until
@@ -1727,7 +1963,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
                 {
                     _computedChunks.Add(root);
                     if (root.Slot.GetComponent<RectTransform>() is { } crt)
-                        _chunkMeshedRect[root] = crt.LocalComputeRect;
+                        _chunkMeshedRect[root] = crt.ArrangedRect;
                 }
                 else
                     // built + unchanged so re-mesh skipped, but nested chunks still have to register as seen or
@@ -1754,9 +1990,8 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         _emitFailed = false;
         _updateRunning = true;
 
-        // Emit runs on a background worker. ComputeGraphic inputs like values, glyph lines, font metrics and texture
-        // sizes get snapshotted on main in the prepare pass, worker never calls godot
-        // mid-cycle changes gated by _updateRunning
+        // Emit runs on a worker, values glyph lines font metrics and texture sizes get snapshotted on main in prepare
+        // so the worker never calls godot. mid-cycle changes gated by _updateRunning - xlinka
         if (UseWorker)
         {
             Task.Run(() =>
@@ -1784,23 +2019,21 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     }
 
     // master switch for the off-main-thread emit. static readonly not const so both branches compile without the
-    // compiler whining about unreachable code
+    // compiler whining about unreachable code - xlinka
     private static readonly bool UseWorker = true;
 
-    // off by default, it ghosts during screen + modal transitions cause per-surface instances dont get torn down with
-    // the chunk
-    // on = one MeshInstance3D per surface, full-range SortingOffset, past godots 256 render_priority levels -xlinka
+    // off by default, it ghosts during screen + modal transitions cause per-surface instances dont get torn down
+    // with the chunk. on = one MeshInstance3D per surface so SortingOffset goes past godots 256 priorities - xlinka
     public static bool UnboundedRenderOrder = false;
 
     // WORKER, drain each dirty chunks emit queue into its already-cleared mesh. reads only snapshotted graphic state
-    // + stable LocalComputeRect, writes only managed PhosMesh data
+    // + stable ArrangedRect, writes only managed PhosMesh data - xlinka
     private void EmitCycle()
     {
         if (IsDestroyed)
             return;
-        // exceptions isolated PER CHUNK, one poisoned chunk cant abort the rest mid-emit
-        // any failure flags the cycle so FinishRebuildCycle retries and doesnt submit half-built empty meshes and
-        // latch them as built -xlinka
+        // exceptions isolated PER CHUNK so one poisoned chunk cant abort the rest mid-emit, any failure flags the cycle
+        // so FinishRebuildCycle retries and doesnt submit half-built empty meshes and latch them as built - xlinka
         if (_cycleRenderRoot)
         {
             try
@@ -1836,7 +2069,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     {
         if (!IsDestroyed)
         {
-            if (_emitFailed)
+            if (_emitFailed || _cycleExclusionRevision != _exclusionRevision)
             {
                 // failed emit means no submit, empty chunks would latch as built and stay blank. renderers keep the
                 // last good mesh so re-flag everything touched this cycle and retry next update -xlinka
@@ -1863,9 +2096,8 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         _renderRequested = true;
     }
 
-    // ANIMATED PICTURES ON A CAPTURED CANVAS
     // frame sheets change pixels with no mesh change so a capture-on-change host just freezes while one draws
-    // capture at twice its rate, max 30 a second. in-world canvases only set a flag -xlinka
+    // capture at twice its rate, max 30 a second. in-world canvases only set a flag - xlinka
     private const float MaxPlayingCaptures = 30f;
 
     private float MeasurePlayingFps()
@@ -1896,6 +2128,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         if (_rootChunk == null)
             return;
 
+        UpdateTransparencySortRoot();
         int baseOrder = Overlay.Value && !DrawsOverlay ? 0 : SortingOrder.Value;
 
         if (_cycleRenderRoot)
@@ -1911,24 +2144,27 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             }
             ApplyCullMargin(_rootChunk, ChunkCullSlack);
             _rootChunk.SubmitChanges(_rootChunk.OrderIndex);
+            bool writes = RootWritesDepth();
+            if (writes != _rootWritesDepth)
+            {
+                _rootWritesDepth = writes;
+                ApplySortToChunks();
+            }
         }
 
         foreach (var root in _computedChunks)
         {
             if (_chunkMap.TryGetValue(root, out var chunk))
             {
-                // scroll chunks displace verts in the vertex shader so the baked AABB doesnt bound the pixels. size
-                // the cull margin BEFORE submit, surface instances read it at build, or godot frustum-culls the
-                // bloody thing at glancing angles and up close -xlinka
+                // scroll chunks displace verts in the shader so the baked AABB doesnt bound the pixels, size the cull
+                // margin BEFORE submit or godot frustum-culls the bloody thing at glancing angles and up close - xlinka
                 bool scrolled = ScrollRenderOffset &&
                     (root.ScrollContent || FindScrollContentAncestor(root.Slot) != null);
                 ApplyCullMargin(chunk, ChunkCullMargin(root));
 
                 chunk.SubmitChanges(chunk.OrderIndex);
-                // submit just re-cloned materials so re-pin the clip offset. persist=true or the queued material
-                // update re-pushes baked 0 and snaps content to the top, ffs
-                // content root AND nested chunks, a row chunk without offset renders frozen. offset is cumulative, a
-                // nested scroll rides both -xlinka
+                // submit just re-cloned materials so re-pin the clip offset, persist=true or the queued material update
+                // re-pushes baked 0 and snaps content to the top, ffs. nested chunks too or rows freeze - xlinka
                 if (scrolled)
                     chunk.SetClipOffset(CumulativeScrollOffset(root), persist: true);
                 _chunkBuilt[root] = true;
@@ -1944,7 +2180,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             DisposeDeadChunks();
     }
 
-    private readonly List<GraphicsChunk> _sheets = new();
+    private readonly List<DrawBatch> _sheets = new();
 
     private void ApplyPlacements()
     {
@@ -1972,11 +2208,11 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
 
     // walls draw before all sheet content, highest lift first, each lays depth that cuts away lower sheets under it
     // per-surface order, walls take the last keys of the root chunks stride, after the root and before every sheet -xlinka
-    public int WallSlots { get; private set; } = GraphicsChunk.WallSlotsMin;
+    public int WallSlots { get; private set; } = DrawBatch.WallSlotsMin;
 
     private void RankWalls()
     {
-        int slots = System.Math.Clamp(_sheets.Count, GraphicsChunk.WallSlotsMin, GraphicsChunk.WallSlotsMax);
+        int slots = System.Math.Clamp(_sheets.Count, DrawBatch.WallSlotsMin, DrawBatch.WallSlotsMax);
         if (slots != WallSlots)
         {
             WallSlots = slots;
@@ -1991,15 +2227,14 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             _sheets[i].SetWallPriority(System.Math.Min(-1, -slots + i), leadBase + i);
     }
 
-    private static readonly Comparison<GraphicsChunk> NearestSheetFirst = (a, b) =>
+    private static readonly Comparison<DrawBatch> NearestSheetFirst = (a, b) =>
     {
         int lift = b.Placement.z.CompareTo(a.Placement.z);
         return lift != 0 ? lift : a.OrderIndex.CompareTo(b.OrderIndex);
     };
 
-    // every enabled StackLayer from the chunk root up to the canvas, inner to outer, each scales whats under it about
-    // its pivot then slides it
-    // a chunk no layer carries is flat unless its an overlay level, which takes OverlayLift. sheet = the root itself carries one
+    // StackLayers from the chunk root up, inner to outer, each scales whats under it about its pivot then slides it. a
+    // chunk no layer carries is flat unless its an overlay level, which takes OverlayLift - xlinka
     private float3 PlacementOf(Slot? slot, int overlayLevel, out float scale, out bool sheet)
     {
         float2 offset = float2.Zero;
@@ -2051,18 +2286,18 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
 
     // strictly above this slot, stops at canvas root. rows in scroll content are their own chunks, marks those
     // scrolled -xlinka
-    private GraphicChunkRoot? FindScrollContentAncestor(Slot start)
+    private DrawBatchRoot? FindScrollContentAncestor(Slot start)
     {
         for (var s = start?.Parent; s != null && !ReferenceEquals(s, Slot); s = s.Parent)
         {
-            var cr = s.GetComponent<GraphicChunkRoot>();
+            var cr = s.GetComponent<DrawBatchRoot>();
             if (cr != null && cr.ScrollContent)
                 return cr;
         }
         return null;
     }
 
-    private float ChunkCullMargin(GraphicChunkRoot root)
+    private float ChunkCullMargin(DrawBatchRoot root)
     {
         float margin = ChunkCullSlack;
         if (!ScrollRenderOffset || root == null)
@@ -2075,7 +2310,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             var rect = content.Slot.GetComponent<RectTransform>();
             if (rect != null)
             {
-                var r = rect.LocalComputeRect;
+                var r = rect.ArrangedRect;
                 reach = MathF.Max(MathF.Abs(r.width), MathF.Abs(r.height));
             }
             // the rect can get read before the fitter sizes it, fresh = 100x100, viewport-sized = window height, and
@@ -2089,8 +2324,8 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     }
 
     // raiseOnly is for the live scroll path, it walks every chunk under the content each frame and the margin only
-    // changes when content RESIZES, so compare first and keep change-queue traffic off the hot path
-    private static void ApplyCullMargin(GraphicsChunk chunk, float margin, bool raiseOnly = false)
+    // changes when content RESIZES, so compare first and keep change-queue traffic off the hot path - xlinka
+    private static void ApplyCullMargin(DrawBatch chunk, float margin, bool raiseOnly = false)
     {
         var renderer = chunk?.MeshRenderer;
         if (renderer == null || renderer.IsDestroyed)
@@ -2103,7 +2338,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
 
     // total scroll offset a chunk renders at, its own RenderOffset if it IS scroll content plus every ScrollContent
     // ancestors. cumulative so nested scrolls compose linearly -xlinka
-    private float2 CumulativeScrollOffset(GraphicChunkRoot root)
+    private float2 CumulativeScrollOffset(DrawBatchRoot root)
     {
         float2 own = root.ScrollContent ? root.RenderOffset : float2.Zero;
         float2 total = own;
@@ -2112,19 +2347,18 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         return total;
     }
 
-    // one slots share of the render displacement. a ScrollRect's content chunk gets slid by its RenderOffset,
-    // clip_offset moves verts AND clip test together
-    // so this slot and everything under it DRAWS that far from its layout rect. zero for non-scroll slots -xlinka
+    // a ScrollRect's content chunk gets slid by its RenderOffset and clip_offset moves verts AND clip test together, so
+    // this slot and everything under it DRAWS that far from its layout rect. 0 for non-scroll slots - xlinka
     private static float2 SlotScrollStep(Slot? slot)
     {
         if (!ScrollRenderOffset || slot == null)
             return float2.Zero;
-        var cr = slot.GetComponent<GraphicChunkRoot>();
+        var cr = slot.GetComponent<DrawBatchRoot>();
         return cr != null && cr.ScrollContent ? cr.RenderOffset : float2.Zero;
     }
 
     // what a hit sees of one slot, its scroll plus the slide of a StackLayer on it. the layer slide is a chunk
-    // transform on the render side so it stays out of clip_offset but a pointer still has to undo it
+    // transform on the render side so it stays out of clip_offset but a pointer still has to undo it - xlinka
     private static float2 SlotHitStep(Slot? slot)
     {
         if (slot == null)
@@ -2159,12 +2393,12 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     }
 
     // tessellate a nested chunk's mesh without submitting, true if computed
-    private bool ComputeChunk(GraphicChunkRoot root)
+    private bool ComputeChunk(DrawBatchRoot root)
     {
         if (!_chunkMap.TryGetValue(root, out var chunk))
             return false;
         // the level is a plain property that can get set after the chunk first registered, like a replicated panel
-        // whose owner sets it on start, so read it on every re-mesh not just at creation
+        // whose owner sets it on start, so read it on every re-mesh not just at creation - xlinka
         chunk.OverlayLevel = root.OverlayLevel;
 
         bool ridesScroll = ScrollRenderOffset && (root.ScrollContent || FindScrollContentAncestor(root.Slot) != null);
@@ -2172,7 +2406,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         var stencil = ComputeInheritedStencil(root.Slot);
 
         // only a real nested case, scroll inside a scroll, bakes a live offset into the window which needs re-baking
-        // when the ancestor moves. ApplyScrollOffset finds it through this set
+        // when the ancestor moves. ApplyScrollOffset finds it through this set - xlinka
         if (clips.WindowRidesScroll)
             _offsetBakedClipChunks.Add(root);
         else
@@ -2184,7 +2418,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         chunk.IsSheet = sheet;
         chunk.SetComputeOffset(float2.Zero);
 
-        chunk.PrepareCompute();
+        chunk.SnapshotState();
         _chunkRidesScroll = ridesScroll;
         chunk.ContentRenderData.SuppressGeometryClip = ridesScroll;
         _partitionFoundChunk = false;
@@ -2194,25 +2428,22 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         return true;
     }
 
-    public bool ApplyScrollOffset(GraphicChunkRoot content, float2 pixelOffset)
+    public bool ApplyScrollOffset(DrawBatchRoot content, float2 pixelOffset)
     {
         if (content == null || !ScrollRenderOffset)
             return false;
         content.RenderOffset = pixelOffset;
         if (_chunkMap.TryGetValue(content, out var chunk) && chunk.ChunkSlot != null && !chunk.ChunkSlot.IsDestroyed)
         {
-            // move + clip the content in one go via the shaders clip_offset uniform, no re-mesh, no chunk transform,
-            // position and clip stay locked
-            // persist=false writes the shader param directly with no per-material asset rebuild, this is the hot path
-            // hit every scroll frame -xlinka
+            // move + clip the content in one go via the shaders clip_offset, no re-mesh and no chunk transform
+            // persist=false writes the param straight, no per-material rebuild, hot path every scroll frame - xlinka
             chunk.SetClipOffset(CumulativeScrollOffset(content), persist: false);
 
             float cullMargin = ChunkCullMargin(content);
             ApplyCullMargin(chunk, cullMargin, raiseOnly: true);
 
-            // row chunks have their own material clones and the contents uniform misses them, push to each or they
-            // freeze
-            // cumulative per chunk so an inner scroll keeps its own offset on top -xlinka
+            // row chunks have their own material clones the contents uniform misses, push to each or they freeze
+            // cumulative per chunk so an inner scroll keeps its own offset on top - xlinka
             foreach (var kv in _chunkMap)
             {
                 if (ReferenceEquals(kv.Key, content))
@@ -2246,9 +2477,11 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
 
     private void RegisterNestedChunkRootsRecursive(Slot slot)
     {
+        if (IsLocallyExcluded(slot))
+            return;
         if (!slot.ActiveSelf.Value || OwnCanvas(slot))
             return;
-        var cr = slot.GetComponent<GraphicChunkRoot>();
+        var cr = slot.GetComponent<DrawBatchRoot>();
         if (cr != null)
         {
             EnsureChunk(cr);
@@ -2263,23 +2496,22 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             RegisterNestedChunkRootsRecursive(localChildren[i]);
     }
 
-    private void EnsureChunk(GraphicChunkRoot root)
+    private void EnsureChunk(DrawBatchRoot root)
     {
         if (_chunkMap.ContainsKey(root))
             return;
         var rect = root.Slot.GetComponent<RectTransform>();
         if (rect == null)
             return;
-        var chunk = new GraphicsChunk(this, rect);
+        var chunk = new DrawBatch(this, rect);
         chunk.RenderOnTop = true;
         chunk.OverlayLevel = root.OverlayLevel;
         _chunkMap[root] = chunk;
         _chunkBuilt[root] = false;
     }
 
-    // reconcile chunks not seen this cycle. root slot gone = really removed, dispose
-    // hidden with the subtree inactive = DISABLED but kept, so re-showing is an instant re-enable not a dispose +
-    // rebuild -xlinka
+    // reconcile chunks not seen this cycle, root slot gone = really removed so dispose. hidden with the subtree
+    // inactive = DISABLED but kept, so re-showing is an instant re-enable not a dispose + rebuild - xlinka
     private void CleanupChunks()
     {
         _chunkScratch.Clear();
@@ -2308,13 +2540,13 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         }
     }
 
-    // nearest GraphicChunkRoot strictly below the canvas slot, null if the rect belongs to the root chunk. the canvas
-    // slot's own GraphicChunkRoot is the root marker, not a nested chunk -xlinka
-    private GraphicChunkRoot? FindChunkRoot(Slot? slot)
+    // nearest DrawBatchRoot strictly below the canvas slot, null if the rect belongs to the root chunk. the canvas
+    // slot's own DrawBatchRoot is the root marker, not a nested chunk -xlinka
+    private DrawBatchRoot? FindChunkRoot(Slot? slot)
     {
         while (slot != null && !ReferenceEquals(slot, Slot))
         {
-            var cr = slot.GetComponent<GraphicChunkRoot>();
+            var cr = slot.GetComponent<DrawBatchRoot>();
             if (cr != null)
                 return cr;
             slot = slot.Parent;
@@ -2324,7 +2556,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
 
     // masks moving with the chunk need baked geometry trim
     // masks with different displacement require rebaking when scroll offset changes - xlinka
-    private InheritedClips ComputeInheritedClips(GraphicChunkRoot root, bool split)
+    private InheritedClips ComputeInheritedClips(DrawBatchRoot root, bool split)
     {
         Rect? window = null;
         Rect? riding = null;
@@ -2335,7 +2567,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         int totalScrolls = 0;
         for (var s = root.Slot; s != null; s = s.Parent)
         {
-            var cr = ReferenceEquals(s, root.Slot) ? root : s.GetComponent<GraphicChunkRoot>();
+            var cr = ReferenceEquals(s, root.Slot) ? root : s.GetComponent<DrawBatchRoot>();
             if (cr != null && cr.ScrollContent)
             {
                 total += cr.RenderOffset;
@@ -2346,7 +2578,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         }
 
         // walking up, crossed is the part of that displacement the mask does NOT share, so the masks own displacement
-        // is total - crossed, exactly how far its window moves to sit on its pixels
+        // is total - crossed, exactly how far its window moves to sit on its pixels - xlinka
         float2 crossed = float2.Zero;
         int crossedScrolls = 0;
         for (var s = root.Slot; s != null; s = s.Parent)
@@ -2358,20 +2590,20 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
                 if (split && crossedScrolls == 0)
                 {
                     // locked to the chunk, nothing scrolls between them so the relationship is fixed and the window
-                    // can be baked into the geometry
-                    var maskRect = rect.LocalComputeRect;
+                    // can be baked into the geometry - xlinka
+                    var maskRect = rect.ArrangedRect;
                     riding = riding.HasValue ? riding.Value.Intersection(maskRect) : maskRect;
                 }
                 else
                 {
-                    var maskRect = Translate(rect.LocalComputeRect, total - crossed);
+                    var maskRect = Translate(rect.ArrangedRect, total - crossed);
                     window = window.HasValue ? window.Value.Intersection(maskRect) : maskRect;
                     // structural not value-based, a nested scroll parked at 0 still moves later and a window baked as
                     // static would be wrong the moment it does -xlinka
                     windowRides |= totalScrolls - crossedScrolls > 0;
                 }
             }
-            var chunkRoot = ReferenceEquals(s, root.Slot) ? root : s.GetComponent<GraphicChunkRoot>();
+            var chunkRoot = ReferenceEquals(s, root.Slot) ? root : s.GetComponent<DrawBatchRoot>();
             if (chunkRoot != null && chunkRoot.ScrollContent)
             {
                 crossed += chunkRoot.RenderOffset;
@@ -2479,13 +2711,13 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             // skip a clean subtree with an unchanged rect only under a non-layout parent, a LayoutController parent
             // can move this rect off a siblings change -xlinka
             bool parentRunsLayout = parent != null && SlotRunsLayout(parent.Slot);
-            if (!parentRunsLayout && !rect.LayoutSubtreeDirty && RectUnchanged(computed, rect.PlacedComputeRect))
+            if (!parentRunsLayout && !rect.LayoutSubtreeDirty && RectUnchanged(computed, rect.PlacedRect))
             {
                 return;
             }
 
             rect.ClearRectChildren();
-            rect.SetLocalComputeRect(computed);
+            rect.SetArrangedRect(computed);
             rect.ClearLayoutDirty();
             nextParent = rect;
         }
@@ -2518,29 +2750,29 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     // sizes the rect to its content metric about its pivot, true if that changed it
     private static bool FitToContent(Slot slot, RectTransform rect)
     {
-        var fitter = slot.GetComponent<Helio.UI.Layout.ContentSizeFitter>();
+        var fitter = slot.GetComponent<Helio.UI.Layout.SizeToContent>();
         if (fitter == null || !fitter.Enabled.Value)
             return false;
 
-        var hFit = fitter.HorizontalFit.Value;
-        var vFit = fitter.VerticalFit.Value;
-        if (hFit == SizeFit.Disabled && vFit == SizeFit.Disabled)
+        var hFit = fitter.Width.Value;
+        var vFit = fitter.Height.Value;
+        if (hFit == ContentFit.Off && vFit == ContentFit.Off)
             return false;
 
-        var r = rect.PlacedComputeRect;
+        var r = rect.PlacedRect;
         var pivot = rect.Pivot.Value;
         float w = r.width;
         float h = r.height;
 
-        if (hFit != SizeFit.Disabled)
+        if (hFit != ContentFit.Off)
         {
             var m = LayoutSizing.Measured(rect, LayoutDirection.Horizontal);
-            w = hFit == SizeFit.MinSize ? m.Min : m.Preferred;
+            w = hFit == ContentFit.Min ? m.Min : m.Preferred;
         }
-        if (vFit != SizeFit.Disabled)
+        if (vFit != ContentFit.Off)
         {
             var m = LayoutSizing.Measured(rect, LayoutDirection.Vertical);
-            h = vFit == SizeFit.MinSize ? m.Min : m.Preferred;
+            h = vFit == ContentFit.Min ? m.Min : m.Preferred;
         }
 
         if (w == r.width && h == r.height)
@@ -2548,12 +2780,12 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
 
         float pivotX = r.xMin + pivot.x * r.width;
         float pivotY = r.yMin + pivot.y * r.height;
-        rect.SetLocalComputeRect(new Rect(pivotX - pivot.x * w, pivotY - pivot.y * h, w, h));
+        rect.SetArrangedRect(new Rect(pivotX - pivot.x * w, pivotY - pivot.y * h, w, h));
         return true;
     }
 
     // aspect-ratio lock, after content-fit adjust this rect to a target w/h ratio about its pivot and reflow
-    // children. same path as ApplyContentSizeFit
+    // children. same path as ApplyContentSizeFit - xlinka
     private void ApplyAspectRatio(Slot slot, RectTransform rect)
     {
         var constraint = slot.GetComponent<Helio.UI.Layout.AspectRatioConstraint>();
@@ -2564,7 +2796,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         if (aspect <= 0f)
             return;
 
-        var r = rect.PlacedComputeRect;
+        var r = rect.PlacedRect;
         float w = r.width;
         float h = r.height;
 
@@ -2590,7 +2822,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         var pivot = rect.Pivot.Value;
         float pivotX = r.xMin + pivot.x * r.width;
         float pivotY = r.yMin + pivot.y * r.height;
-        rect.SetLocalComputeRect(new Rect(pivotX - pivot.x * w, pivotY - pivot.y * h, w, h));
+        rect.SetArrangedRect(new Rect(pivotX - pivot.x * w, pivotY - pivot.y * h, w, h));
 
         foreach (var c in slot.Children) ReanchorAndDescend(c, rect);
         foreach (var c in slot.LocalChildren) ReanchorAndDescend(c, rect);
@@ -2611,7 +2843,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         var layout = slot.GetComponent<LayoutController>();
         if (layout == null || !layout.Enabled.Value) return;
 
-        layout.PrepareCompute();
+        layout.SnapshotState();
         layout.ArrangeChildren(rect.RectChildren);
 
         foreach (var child in slot.Children) ReflowAfterParentChanged(child, rect);
@@ -2658,9 +2890,9 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         var rect = slot.GetComponent<RectTransform>();
         if (rect != null)
         {
-            rect.SetLocalComputeRect(ComputeRect(rect, parent));
+            rect.SetArrangedRect(ComputeRect(rect, parent));
             // re-anchoring undoes a content fit, which ComputeRects only applies on its own pass. fit again first so
-            // the children get placed once, in the fitted rect
+            // the children get placed once, in the fitted rect - xlinka
             FitToContent(slot, rect);
             // descend once, a layout slot runs ApplyLayout and non-layout re-anchors. doing both is O(2^depth) -xlinka
             if (SlotRunsLayout(slot))
@@ -2682,7 +2914,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
 
     // a moved root gets re-anchored against its parent first or new offsets never reach the computed rect
     // only when the parent runs no layout controller, under a layout the controller owns the rect -xlinka
-    private void RelayoutChunkSubtree(GraphicChunkRoot root)
+    private void RelayoutChunkSubtree(DrawBatchRoot root)
     {
         var slot = root.Slot;
         if (slot != Slot && !slot.ActiveSelf.Value)
@@ -2692,15 +2924,15 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             return;
 
         var parent = rect.RectParent;
-        if (parent != null && (rect.DataModelFlags & RectTransform.DataModelFlag.RectChanged) != 0
+        if (parent != null && (rect.DirtyFlags & RectTransform.RectDirty.Rect) != 0
             && !SlotRunsLayout(parent.Slot))
         {
-            rect.SetLocalComputeRect(ComputeRect(rect, parent));
-            rect.ClearDataModelFlags(RectTransform.DataModelFlag.RectChanged);
+            rect.SetArrangedRect(ComputeRect(rect, parent));
+            rect.ClearDirtyFlags(RectTransform.RectDirty.Rect);
         }
         else if (rect.BlendedBy != null)
         {
-            rect.SetLocalComputeRect(rect.PlacedComputeRect);
+            rect.SetArrangedRect(rect.PlacedRect);
         }
 
         // re-measure this subtrees metrics before re-arranging it, scoped mirror of the full pump
@@ -2712,7 +2944,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         foreach (var child in slot.LocalChildren)
             ComputeRects(child, rect);
         // under a parent's layout the parent owns the root's size, same as the full pass where the parent's arrange
-        // runs after the fit and overrides it
+        // runs after the fit and overrides it - xlinka
         if (parent == null || !SlotRunsLayout(parent.Slot))
         {
             ApplyContentSizeFit(slot, rect);
@@ -2729,7 +2961,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         }
 
         // by index cause a scroll on its own content gives that slot its chunk root on the first pass, which adds to
-        // the list mid-walk
+        // the list mid-walk - xlinka
         var comps = slot.Components;
         for (int ci = 0; ci < comps.Count; ci++)
         {
@@ -2762,7 +2994,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         var b = _rootRect.BoundingRect;
         if (b.IsEmpty) return;
         // flat slab in canvas-local space, tiny z keeps the Godot box shape from being degenerate
-        SetDerived(_uiCollider.Size, new float3(b.width, b.height, 0.001f));
+        SetDerived(_uiCollider.Size, new float3(b.width * SlotPerUnit, b.height * SlotPerUnit, 0.001f));
         SetDerived(_uiCollider.Offset, CanvasToLocal(b.Center));
     }
 
@@ -2781,7 +3013,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             return Rect.FromMinMax(rect.OffsetMin.Value, rect.OffsetMax.Value);
         }
 
-        var parentRect = parent.LocalComputeRect;
+        var parentRect = parent.ArrangedRect;
         var parentMin = parentRect.Min;
         var parentSize = parentRect.Size;
         var min = parentMin + parentSize * rect.AnchorMin.Value + rect.OffsetMin.Value;
@@ -2812,7 +3044,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             return false;
         }
         var rect = _hitBounds;
-        var scale = Slot.GlobalScale;
+        var scale = Slot.GlobalScale * SlotPerUnit;
         float largest = MathF.Max(MathF.Abs(scale.x), MathF.Max(MathF.Abs(scale.y), MathF.Abs(scale.z)));
         float radius = MathF.Sqrt(rect.width * rect.width + rect.height * rect.height) * 0.5f * largest;
         var center = Slot.LocalPointToGlobal(CanvasToLocal(rect.Center));
@@ -2883,6 +3115,8 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     // rect tests use the pointer minus accumulated scroll, mask windows translate by the scroll at the mask -xlinka
     private void ScanHitSlot(Slot slot, in UIInteractionContext context, ref HitCandidate candidate, Rect? clipRect, float2 scroll)
     {
+        if (IsLocallyExcluded(slot))
+            return;
         if (slot != Slot && (!slot.ActiveSelf.Value || OwnCanvas(slot)))
         {
             return;
@@ -2904,17 +3138,17 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         {
             switch (comps[ci])
             {
-                case InteractionBlock block when block.BlocksPoint(point):
+                case PointerBlocker block when block.BlocksPoint(point):
                     candidate = HitCandidate.Blocked;
                     break;
-                case IUIInteractionCapture capture when capture.CanInteract && capture.IsPointInside(point) && capture.CapturesSubtree(in context):
+                case IUIInteractionCapture capture when capture.CanInteract && capture.HitsPoint(point) && capture.CapturesSubtree(in context):
                     candidate = new HitCandidate(capture);
                     captured = true;
                     break;
-                case IUIInteractable interactable when interactable.CanInteract && interactable.IsPointInside(point):
+                case IUIPointerTarget interactable when interactable.CanInteract && interactable.HitsPoint(point):
                     candidate = new HitCandidate(interactable);
                     break;
-                case HoverArea area when _areaScan != null && area.Covers(point):
+                case HoverSensor area when _areaScan != null && area.Covers(point):
                     _areaScan.Add(area);
                     break;
             }
@@ -2932,7 +3166,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         var rect = slot.GetComponent<RectTransform>();
         if (mask != null && mask.Enabled.Value && rect != null)
         {
-            var maskRect = Translate(rect.LocalComputeRect, scroll);
+            var maskRect = Translate(rect.ArrangedRect, scroll);
             nextClip = nextClip.HasValue
                 ? nextClip.Value.Intersection(maskRect)
                 : maskRect;
@@ -2959,11 +3193,11 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         return ((int)source << 24) ^ pointerId;
     }
 
-    private bool DispatchAxis(IUIInteractable interactable, in UIInteractionContext context, in float2 axis)
+    private bool DispatchAxis(IUIPointerTarget interactable, in UIInteractionContext context, in float2 axis)
     {
-        foreach (var receiver in GetInteractionReceivers<IUIAxisActionReceiver>(interactable))
+        foreach (var receiver in GetInteractionReceivers<IUIScrollHandler>(interactable))
         {
-            if (receiver.ProcessAxis(in context, in axis))
+            if (receiver.HandleScroll(in context, in axis))
             {
                 return true;
             }
@@ -2972,11 +3206,11 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         return false;
     }
 
-    private bool DispatchSecondary(IUIInteractable interactable, in UIInteractionContext context)
+    private bool DispatchSecondary(IUIPointerTarget interactable, in UIInteractionContext context)
     {
-        foreach (var receiver in GetInteractionReceivers<IUISecondaryActionReceiver>(interactable))
+        foreach (var receiver in GetInteractionReceivers<IUISecondaryHandler>(interactable))
         {
-            if (receiver.TriggerSecondary(in context))
+            if (receiver.HandleSecondary(in context))
             {
                 return true;
             }
@@ -2985,8 +3219,10 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         return false;
     }
 
-    private IEnumerable<T> GetInteractionReceivers<T>(IUIInteractable interactable) where T : class
+    private IEnumerable<T> GetInteractionReceivers<T>(IUIPointerTarget interactable) where T : class
     {
+        if (interactable is Component hidden && IsLocallyExcluded(hidden.Slot))
+            yield break;
         var directReceiver = interactable as T;
         if (directReceiver != null)
         {
@@ -3002,7 +3238,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         bool first = true;
         while (current != null)
         {
-            if (!first && current.GetComponent<SearchBlock>() != null)
+            if (!first && current.GetComponent<SearchStop>() != null)
             {
                 yield break;
             }
@@ -3027,8 +3263,10 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         }
     }
 
-    private void RenderPartition(GraphicsChunk.RenderData rd, Slot slot, Rect? clipRect, Rect? ridingClip, GraphicChunkRoot? ownRoot, StencilRole stencil = StencilRole.None)
+    private void RenderPartition(DrawBatch.RenderData rd, Slot slot, Rect? clipRect, Rect? ridingClip, DrawBatchRoot? ownRoot, StencilRole stencil = StencilRole.None)
     {
+        if (IsLocallyExcluded(slot))
+            return;
         if (slot != Slot && !slot.ActiveSelf.Value)
         {
             return;
@@ -3043,20 +3281,17 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         var rect = slot.GetComponent<RectTransform>();
         bool isMask = mask != null && mask.Enabled.Value && rect != null;
         bool stencilMask = isMask && mask!.StencilMasking.Value && StencilMaskingEnabled;
-        bool showOwnGraphics = !isMask || mask!.ShowMaskGraphic.Value;
+        bool showOwnGraphics = !isMask || mask!.ShowShape.Value;
 
-        mask?.PrepareCompute();
+        mask?.SnapshotState();
 
         if (stencilMask)
         {
-            // a stencil mask stamps its SHAPE into the stencil buffer in the Write pass, queued BEFORE the children
-            // recurse
-            // render_priority follows submission order so the writer draws first and tested content after, even
-            // though the mask itself is invisible -xlinka
+            // a stencil mask stamps its SHAPE in the Write pass, queued BEFORE the children recurse. render_priority
+            // follows submission order so the writer draws first and tested content after, invisible or not - xlinka
             EmitGraphics(rd, slot, clipRect, ridingClip, StencilRole.Write);
-            // the writer draws nothing and writers sort ahead of everything in the chunk, so a visible writer would
-            // sit under the backgrounds before it
-            // a mask that shows its graphic draws it a second time as an ordinary graphic in its own tree position -xlinka
+            // writers draw nothing and sort ahead of everything in the chunk, a visible one would sit under the
+            // backgrounds, so a mask that shows its graphic draws it again as a normal graphic in tree order - xlinka
             if (showOwnGraphics)
                 EmitGraphics(rd, slot, clipRect, ridingClip, stencil);
         }
@@ -3074,8 +3309,8 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             if (_chunkRidesScroll)
             {
                 nextRiding = nextRiding.HasValue
-                    ? nextRiding.Value.Intersection(rect!.LocalComputeRect)
-                    : rect!.LocalComputeRect;
+                    ? nextRiding.Value.Intersection(rect!.ArrangedRect)
+                    : rect!.ArrangedRect;
                 if (nextRiding.Value.IsEmpty)
                 {
                     return;
@@ -3084,8 +3319,8 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             else
             {
                 nextClip = nextClip.HasValue
-                    ? nextClip.Value.Intersection(rect!.LocalComputeRect)
-                    : rect!.LocalComputeRect;
+                    ? nextClip.Value.Intersection(rect!.ArrangedRect)
+                    : rect!.ArrangedRect;
                 if (nextClip.Value.IsEmpty)
                 {
                     return;
@@ -3107,7 +3342,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     }
 
     // queue a slot's own enabled graphics for the worker emit pass, each tagged with its stencil role -xlinka
-    private void EmitGraphics(GraphicsChunk.RenderData rd, Slot slot, Rect? clipRect, Rect? ridingClip, StencilRole stencil)
+    private void EmitGraphics(DrawBatch.RenderData rd, Slot slot, Rect? clipRect, Rect? ridingClip, StencilRole stencil)
     {
         // indexed scan cause GetComponents allocates a LINQ iterator + a copy list PER SLOT PER REBUILD, fucking hell
         var comps = slot.Components;
@@ -3118,12 +3353,12 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
                 continue;
             }
 
-            // MAIN, snapshot + glyph raster stay here cause they touch godot, the ComputeGraphic geometry build goes
-            // to the worker via the chunks emit queue
-            graphic.PrepareCompute();
-            if (graphic.RequiresPreGraphicsCompute)
+            // MAIN, snapshot + glyph raster stay here cause they touch godot, the EmitGeometry geometry build goes
+            // to the worker via the chunks emit queue - xlinka
+            graphic.SnapshotState();
+            if (graphic.NeedsMeshPrep)
             {
-                var preGraphics = graphic.PreGraphicsCompute();
+                var preGraphics = graphic.PrepareMeshAsync();
                 if (!preGraphics.IsCompletedSuccessfully)
                 {
                     preGraphics.AsTask().GetAwaiter().GetResult();
@@ -3136,9 +3371,8 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             var effectiveRiding = ridingClip;
             if (effectiveRiding.HasValue && !graphic.TrimsGeometryToClip)
             {
-                // this graphic never trims its own geometry so a material window is the only clip it can get
-                // fold the riding half back in, it goes stale as the chunk scrolls but it never ends up with LESS
-                // clipping -xlinka
+                // this graphic never trims its own geometry so a material window is the only clip it gets. fold the
+                // riding half back in, it goes stale as the chunk scrolls but never ends up with LESS clipping - xlinka
                 effectiveClip = effectiveClip.HasValue
                     ? effectiveClip.Value.Intersection(effectiveRiding.Value)
                     : effectiveRiding;
@@ -3148,7 +3382,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             if (effectiveClip.HasValue && !_chunkRidesScroll && stencil == StencilRole.None && IsRectBoundedGraphic(graphic))
             {
                 var grect = slot.GetComponent<RectTransform>();
-                if (grect != null && effectiveClip.Value.Encloses(grect.LocalComputeRect))
+                if (grect != null && effectiveClip.Value.Encloses(grect.ArrangedRect))
                 {
                     effectiveClip = null;
                 }
@@ -3162,16 +3396,18 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
 
     // geometry stays in the rect so an enclosing clip is a no-op. text excluded, glyphs can overflow the rect -xlinka
     private static bool IsRectBoundedGraphic(Graphic graphic)
-        => graphic is Image or RawImage or TiledRawImage or BorderedImage;
+        => graphic is Image or RawImage or TiledImage or BorderedImage;
 
-    private void RenderChildPartition(GraphicsChunk.RenderData rd, Slot child, Rect? clip, Rect? ridingClip, GraphicChunkRoot? ownRoot, StencilRole stencil = StencilRole.None)
+    private void RenderChildPartition(DrawBatch.RenderData rd, Slot child, Rect? clip, Rect? ridingClip, DrawBatchRoot? ownRoot, StencilRole stencil = StencilRole.None)
     {
+        if (IsLocallyExcluded(child))
+            return;
         // inactive child must NOT register its chunk root as seen or CleanupChunks keeps it and a hidden canvas-root
         // modal draws over the next screen. same skip as RenderPartition and RegisterNestedChunkRoots -xlinka
         if (!child.ActiveSelf.Value || OwnCanvas(child))
             return;
 
-        var childRoot = child.GetComponent<GraphicChunkRoot>();
+        var childRoot = child.GetComponent<DrawBatchRoot>();
         if (childRoot != null && !ReferenceEquals(childRoot, ownRoot) && child.GetComponent<RectTransform>() != null)
         {
             // chunk boundary, register it and skip, it renders into its own mesh
@@ -3183,7 +3419,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         RenderPartition(rd, child, clip, ridingClip, ownRoot, stencil);
     }
 
-    private static UIInteractionSource GetInteractionSource(InteractionLaser laser)
+    private static UIInteractionSource GetInteractionSource(InteractionBeam laser)
     {
         var input = Engine.Current?.InputInterface;
         if (input != null && !input.IsVRActive)
@@ -3196,12 +3432,12 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             : UIInteractionSource.VRRight;
     }
 
-    private static int GetPointerId(InteractionLaser laser)
+    private static int GetPointerId(InteractionBeam laser)
     {
         return laser.ControllerSide.Value == Chirality.Left ? 1 : 2;
     }
 
-    private static User? GetInteractionActor(InteractionLaser laser)
+    private static User? GetInteractionActor(InteractionBeam laser)
     {
         return laser?.Slot?.ActiveUser ?? laser?.World?.LocalUser;
     }
@@ -3210,9 +3446,9 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     {
         public static readonly HitCandidate Blocked = new HitCandidate(null);
 
-        public readonly IUIInteractable? Interactable;
+        public readonly IUIPointerTarget? Interactable;
 
-        public HitCandidate(IUIInteractable? interactable)
+        public HitCandidate(IUIPointerTarget? interactable)
         {
             Interactable = interactable;
         }

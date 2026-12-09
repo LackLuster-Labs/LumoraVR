@@ -42,20 +42,20 @@ public sealed class BorderedImage : Graphic
         NineSlice = new Sync<bool>(this, false);
     }
 
-    public override bool RequiresPreGraphicsCompute => false;
+    public override bool NeedsMeshPrep => false;
 
     // trims its quads to RenderData.GeometryClipRect, so it can carry a clip window that rides the chunk
     public override bool TrimsGeometryToClip => true;
 
     // border layer is the rect, fill is inset from it -xlinka
-    public override Rect? MeasureBounds() => RectTransform?.LocalComputeRect;
+    public override Rect? MeasureBounds() => RectTransform?.ArrangedRect;
 
-    protected override void FlagChanges(RectTransform rect)
+    protected override void MarkRectDirty(RectTransform rect)
     {
         rect.MarkGraphicDirty();
     }
 
-    public override void PrepareCompute()
+    public override void SnapshotState()
     {
         _texture = Texture.Target;
         _material = Material.Target;
@@ -67,18 +67,18 @@ public sealed class BorderedImage : Graphic
         _nineSlice = NineSlice.Value && HasBorder(_borders);
     }
 
-    public override void ComputeGraphic(GraphicsChunk.RenderData renderData)
+    public override void EmitGeometry(DrawBatch.RenderData renderData)
     {
         var rectTransform = RectTransform;
         if (rectTransform == null) return;
-        var rect = rectTransform.LocalComputeRect;
+        var rect = rectTransform.ArrangedRect;
         if (rect.IsEmpty) return;
         // GeometryClipRect so scroll content bakes full quads, the material still carries the real clip -xlinka
         var clipRect = renderData.GeometryClipRect;
         if (clipRect.HasValue && !rect.Overlaps(clipRect.Value)) return;
 
         // keyed by texture identity, the shared image block gets made at submit on main
-        var submesh = renderData.GetSubmesh(_material, _texture, GraphicsChunk.RenderData.ImageTexture);
+        var submesh = renderData.GetSubmesh(_material, _texture, DrawBatch.RenderData.ImageTexture);
 
         if (_borderTint.a > 0f)
         {
@@ -99,9 +99,9 @@ public sealed class BorderedImage : Graphic
         }
     }
 
-    public override bool IsPointInside(in float2 point)
+    public override bool HitsPoint(in float2 point)
     {
-        return RectTransform?.LocalComputeRect.Contains(point) ?? false;
+        return RectTransform?.ArrangedRect.Contains(point) ?? false;
     }
 
     private void EmitLayer(PhosTriangleSubmesh submesh, in Rect rect, Rect? clipRect, in color tint)

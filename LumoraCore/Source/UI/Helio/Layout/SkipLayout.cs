@@ -6,9 +6,9 @@ using Lumora.Core;
 namespace Helio.UI.Layout;
 
 [ComponentCategory("UI/Helio/Layout")]
-public sealed class IgnoreLayout : UIComputeComponent
+public sealed class SkipLayout : CanvasParticipant
 {
-    public override void PrepareCompute() { }
+    public override void SnapshotState() { }
 
-    protected override void FlagChanges(RectTransform rect) { }
+    protected override void MarkRectDirty(RectTransform rect) { }
 }

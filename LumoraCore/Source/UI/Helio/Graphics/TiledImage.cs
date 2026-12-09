@@ -10,69 +10,75 @@ using Lumora.Core.Phos;
 namespace Helio.UI;
 
 [ComponentCategory("UI/Helio/Graphics")]
-public sealed class TiledRawImage : Graphic
+public sealed class TiledImage : Graphic
 {
-    public enum TileSizeBasis
+    public enum TileMeasure
     {
-        Absolute,
-        RectWidth,
-        RectHeight
+        [OldName("Absolute")]
+        CanvasUnits,
+        [OldName("RectWidth")]
+        RectWidths,
+        [OldName("RectHeight")]
+        RectHeights
     }
 
     public readonly AssetRef<TextureAsset> Texture;
     public readonly AssetRef<MaterialAsset> Material;
     public readonly Sync<color> Tint;
-    public readonly Sync<TileSizeBasis> SizeBasis;
+    [OldName("SizeBasis")]
+    public readonly Sync<TileMeasure> MeasureTilesIn;
     public readonly Sync<float2> TileSize;
-    public readonly Sync<float2> TileOffset;
-    public readonly Sync<bool> InteractionTarget;
+    [OldName("TileOffset")]
+    public readonly Sync<float2> PatternOffset;
+    [OldName("InteractionTarget")]
+    public readonly Sync<bool> HitTarget;
 
     private IAssetProvider<TextureAsset>? _textureProvider;
     private IAssetProvider<MaterialAsset>? _material;
     private TextureAsset? _texture;
     private color _tint;
-    private TileSizeBasis _sizeBasis;
+    private TileMeasure _measureTilesIn;
     private float2 _tileSize;
-    private float2 _tileOffset;
-    private bool _interactionTarget;
+    private float2 _patternOffset;
+    private bool _hitTarget;
 
-    public TiledRawImage()
+    public TiledImage()
     {
         Texture = new AssetRef<TextureAsset>(this);
         Material = new AssetRef<MaterialAsset>(this);
         Tint = new Sync<color>(this, color.White);
-        SizeBasis = new Sync<TileSizeBasis>(this, TileSizeBasis.Absolute);
+        MeasureTilesIn = new Sync<TileMeasure>(this, TileMeasure.CanvasUnits);
         TileSize = new Sync<float2>(this, new float2(32f, 32f));
-        TileOffset = new Sync<float2>(this, float2.Zero);
-        InteractionTarget = new Sync<bool>(this, true);
+        PatternOffset = new Sync<float2>(this, float2.Zero);
+        HitTarget = new Sync<bool>(this, true);
     }
 
-    public override bool RequiresPreGraphicsCompute => false;
+    public override bool NeedsMeshPrep => false;
 
     // quads trimmed to RenderData.GeometryClipRect so the clip window can ride the chunk
     public override bool TrimsGeometryToClip => true;
 
     // tiles are clamped to the rect on every edge, the rect is the bound -xlinka
-    public override Rect? MeasureBounds() => RectTransform?.LocalComputeRect;
+    public override Rect? MeasureBounds() => RectTransform?.ArrangedRect;
 
-    protected override void FlagChanges(RectTransform rect)
+    protected override void MarkRectDirty(RectTransform rect)
     {
         rect.MarkGraphicDirty();
     }
 
-    public override void PrepareCompute()
+    public override void SnapshotState()
     {
         _textureProvider = Texture.Target;
         _material = Material.Target;
         _texture = Texture.Asset;
         _tint = Tint.Value;
-        _sizeBasis = SizeBasis.Value;
+        _measureTilesIn = MeasureTilesIn.Value;
         _tileSize = TileSize.Value;
-        _tileOffset = TileOffset.Value;
-        _interactionTarget = InteractionTarget.Value;
+        _patternOffset = PatternOffset.Value;
+        _hitTarget = HitTarget.Value;
     }
 
-    public override void ComputeGraphic(GraphicsChunk.RenderData renderData)
+    public override void EmitGeometry(DrawBatch.RenderData renderData)
     {
         var rectTransform = RectTransform;
         if (rectTransform == null)
@@ -80,7 +86,7 @@ public sealed class TiledRawImage : Graphic
             return;
         }
 
-        var rect = rectTransform.LocalComputeRect;
+        var rect = rectTransform.ArrangedRect;
         if (rect.IsEmpty)
         {
             return;
@@ -99,13 +105,13 @@ public sealed class TiledRawImage : Graphic
         }
 
         // keyed by texture identity, the shared image block is made at submit on main
-        var submesh = renderData.GetSubmesh(_material, _textureProvider, GraphicsChunk.RenderData.ImageTexture);
-        GenerateTiles(submesh.Mesh, submesh, rect, tileSize, _tileOffset, _texture, in _tint, clipRect);
+        var submesh = renderData.GetSubmesh(_material, _textureProvider, DrawBatch.RenderData.ImageTexture);
+        GenerateTiles(submesh.Mesh, submesh, rect, tileSize, _patternOffset, _texture, in _tint, clipRect);
     }
 
-    public override bool IsPointInside(in float2 point)
+    public override bool HitsPoint(in float2 point)
     {
-        return _interactionTarget && (RectTransform?.LocalComputeRect.Contains(point) ?? false);
+        return _hitTarget && (RectTransform?.ArrangedRect.Contains(point) ?? false);
     }
 
     private static void GenerateTiles(
@@ -163,10 +169,10 @@ public sealed class TiledRawImage : Graphic
 
     private float2 ResolveTileSize(in Rect rect)
     {
-        return _sizeBasis switch
+        return _measureTilesIn switch
         {
-            TileSizeBasis.RectWidth => _tileSize * rect.width,
-            TileSizeBasis.RectHeight => _tileSize * rect.height,
+            TileMeasure.RectWidths => _tileSize * rect.width,
+            TileMeasure.RectHeights => _tileSize * rect.height,
             _ => _tileSize
         };
     }

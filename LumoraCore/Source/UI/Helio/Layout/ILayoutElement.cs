@@ -14,17 +14,15 @@ public interface ILayoutElement
     float? PreferredHeight { get; }
     float? FlexibleHeight { get; }
 
-    float? Area { get; }
-
     // higher overrides lower on the same RectTransform
-    int Priority { get; }
+    int Precedence { get; }
 
-    LayoutMetric ChangedMetrics { get; }
+    SizeMetric SizeChanges { get; }
 
-    void PrepareCompute();
-    void ClearChangedMetrics();
-    void EnsureValidMetrics(LayoutDirection direction);
-    LayoutMetric FilterChangedMetrics(LayoutMetric metrics);
-    void LayoutRectWidthChanged();
-    void LayoutRectHeightChanged();
+    void SnapshotState();
+    void ResetSizeChanges();
+    void MeasureSizes(LayoutDirection direction);
+    SizeMetric MaskSizeChanges(SizeMetric metrics);
+    void OnWidthArranged();
+    void OnHeightArranged();
 }

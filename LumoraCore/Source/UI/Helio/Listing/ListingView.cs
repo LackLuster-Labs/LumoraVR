@@ -128,7 +128,7 @@ public sealed class ListingView : Component
         contentRect.OffsetMax.Value = float2.Zero;
         if (Canvas.ScrollRenderOffset)
         {
-            var chunk = contentSlot.AttachComponent<GraphicChunkRoot>();
+            var chunk = contentSlot.AttachComponent<DrawBatchRoot>();
             chunk.ScrollContent = true;
         }
         scroll.Content.Target = contentRect;
@@ -353,12 +353,12 @@ public sealed class ListingView : Component
     // under-realizing blanks the page, over-realizing a row or two costs nothing -xlinka
     private float ViewportHeight()
     {
-        float height = _viewportRect?.LocalComputeRect.height ?? 0f;
+        float height = _viewportRect?.ArrangedRect.height ?? 0f;
         if (height <= UnlaidRectHeight)
         {
             for (var parent = _viewportRect?.RectParent; parent != null; parent = parent.RectParent)
             {
-                float parentHeight = parent.LocalComputeRect.height;
+                float parentHeight = parent.ArrangedRect.height;
                 if (parentHeight > height)
                 {
                     height = parentHeight;
@@ -576,7 +576,7 @@ public sealed class ListingView : Component
         var rect = slot.AttachComponent<RectTransform>();
         // per-row chunk. rows are built lazily here, the case the canvas warns about. attaching components raises
         // MarkStructuralDirty so the next root pass finds and meshes the chunk -xlinka
-        slot.AttachComponent<GraphicChunkRoot>();
+        slot.AttachComponent<DrawBatchRoot>();
         var background = Style.ApplyPanel(slot, Style.RowFill, Style.RowBorder);
         if (!template.UsesRowBackground)
         {

@@ -8,21 +8,22 @@ using Lumora.Core.Math;
 namespace Helio.UI;
 
 [ComponentCategory("UI/Helio/Interaction")]
-public sealed class HoverArea : UIComponent
+public sealed class HoverSensor : UIComponent
 {
     [NonPersistent]
-    public readonly Sync<bool> IsHovering;
+    [OldName("IsHovering")]
+    public readonly Sync<bool> Hovered;
 
     private readonly HashSet<int> _pointers = new();
 
-    public HoverArea()
+    public HoverSensor()
     {
-        IsHovering = new Sync<bool>(this, false);
-        IsHovering.MarkUiState();
+        Hovered = new Sync<bool>(this, false);
+        Hovered.MarkUiState();
     }
 
     public bool Covers(in float2 point)
-        => !IsDestroyed && Enabled.Value && RectTransform is { } rect && rect.LocalComputeRect.Contains(point);
+        => !IsDestroyed && Enabled.Value && RectTransform is { } rect && rect.ArrangedRect.Contains(point);
 
     internal void PointerEntered(int pointer)
     {
@@ -40,7 +41,7 @@ public sealed class HoverArea : UIComponent
     {
         base.OnDuplicate();
         _pointers.Clear();
-        IsHovering.Value = false;
+        Hovered.Value = false;
     }
 
     // pointing shows on every peer, so the flag is shared. without write rights the local user still sees hover
@@ -49,11 +50,11 @@ public sealed class HoverArea : UIComponent
         if (IsDestroyed)
             return;
         bool over = _pointers.Count > 0;
-        if (IsHovering.Value == over)
+        if (Hovered.Value == over)
             return;
-        if (IsHovering.IsWriteAllowedQuietly())
-            IsHovering.Value = over;
+        if (Hovered.IsWriteAllowedQuietly())
+            Hovered.Value = over;
         else
-            IsHovering.SetValueSilently(over);
+            Hovered.SetValueSilently(over);
     }
 }

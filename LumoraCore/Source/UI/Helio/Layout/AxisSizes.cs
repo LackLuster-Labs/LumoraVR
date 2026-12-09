@@ -1,11 +1,11 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-using Lumora.Core.Phos;
+namespace Helio.UI.Layout;
 
-namespace Helio.UI;
-
-public interface IUIRenderer
+public struct AxisSizes
 {
-    void Generate(PhosMesh mesh);
+    public float Min;
+    public float Preferred;
+    public float Flexible;
 }

@@ -42,11 +42,11 @@ public abstract class ListingRowTemplate
         layout.Spacing.Value = 14f;
         layout.PaddingLeft.Value = 12f;
         layout.PaddingRight.Value = 12f;
-        layout.ForceExpandWidth.Value = false;
-        layout.ForceExpandHeight.Value = true;
+        layout.StretchWidth.Value = false;
+        layout.StretchHeight.Value = true;
     }
 
-    // row slot already has its RectTransform, GraphicChunkRoot and background, fill the contents
+    // row slot already has its RectTransform, DrawBatchRoot and background, fill the contents
     // never write the row rect, the view anchors it and a write fights the virtual placement
     public abstract ListingRow Build(ListingView view, UIBuilder builder, Slot row);
 }

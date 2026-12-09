@@ -5,10 +5,10 @@ namespace Helio.UI;
 
 public readonly struct UIHit
 {
-    public readonly IUIInteractable Interactable;
+    public readonly IUIPointerTarget Interactable;
     public readonly UIInteractionContext Context;
 
-    public UIHit(IUIInteractable interactable, in UIInteractionContext context)
+    public UIHit(IUIPointerTarget interactable, in UIInteractionContext context)
     {
         Interactable = interactable;
         Context = context;

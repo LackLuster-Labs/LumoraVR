@@ -14,15 +14,15 @@ public enum StencilRole : byte
     Test = 2,
 }
 
-public readonly struct MaterialKey : IEquatable<MaterialKey>
+public readonly struct SurfaceKey : IEquatable<SurfaceKey>
 {
     public readonly IAssetProvider<MaterialAsset>? BaseMaterial;
     public readonly object? Key;
-    public readonly MaterialMapper? Mapper;
+    public readonly SurfaceMapper? Mapper;
     public readonly Rect? ClipRect;
     public readonly StencilRole Stencil;
 
-    public MaterialKey(IAssetProvider<MaterialAsset>? baseMaterial, object? key, MaterialMapper? mapper, Rect? clipRect = null, StencilRole stencil = StencilRole.None)
+    public SurfaceKey(IAssetProvider<MaterialAsset>? baseMaterial, object? key, SurfaceMapper? mapper, Rect? clipRect = null, StencilRole stencil = StencilRole.None)
     {
         BaseMaterial = baseMaterial;
         Key = key;
@@ -31,7 +31,7 @@ public readonly struct MaterialKey : IEquatable<MaterialKey>
         Stencil = stencil;
     }
 
-    public bool Equals(MaterialKey other)
+    public bool Equals(SurfaceKey other)
     {
         return BaseMaterial == other.BaseMaterial
             && Key == other.Key
@@ -40,13 +40,13 @@ public readonly struct MaterialKey : IEquatable<MaterialKey>
             && Stencil == other.Stencil;
     }
 
-    public override bool Equals(object? obj) => obj is MaterialKey other && Equals(other);
+    public override bool Equals(object? obj) => obj is SurfaceKey other && Equals(other);
 
     public override int GetHashCode()
     {
         return HashCode.Combine(BaseMaterial, Key, Mapper, ClipRect, Stencil);
     }
 
-    public static bool operator ==(MaterialKey left, MaterialKey right) => left.Equals(right);
-    public static bool operator !=(MaterialKey left, MaterialKey right) => !left.Equals(right);
+    public static bool operator ==(SurfaceKey left, SurfaceKey right) => left.Equals(right);
+    public static bool operator !=(SurfaceKey left, SurfaceKey right) => !left.Equals(right);
 }

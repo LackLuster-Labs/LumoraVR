@@ -7,9 +7,9 @@ using Lumora.Core.Math;
 
 namespace Helio.UI;
 
-// Toggles the Content child active state and updates the optional Indicator child; both are addressed by name.
+// finds the Content and optional Indicator children by name
 [ComponentCategory("UI/Helio/Interaction")]
-public sealed class CollapsibleSection : InteractionElement
+public sealed class CollapsibleSection : PointerElement
 {
     public readonly Sync<bool> Expanded;
 

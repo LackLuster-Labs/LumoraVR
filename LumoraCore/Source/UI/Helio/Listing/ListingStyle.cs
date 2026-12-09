@@ -115,7 +115,7 @@ public sealed class ListingStyle
             slot.ActiveSelf.Value = active;
     }
 
-    public static void SetInteractable(InteractionElement? element, bool value)
+    public static void SetInteractable(PointerElement? element, bool value)
     {
         if (element != null && element.Interactable.Value != value)
             element.Interactable.Value = value;

@@ -20,7 +20,8 @@ public sealed class RawImage : Graphic
     public readonly Sync<bool> FlipHorizontal;
     public readonly Sync<bool> FlipVertical;
     // off = never hit-tested, presses pass through to what's under it
-    public readonly Sync<bool> InteractionTarget;
+    [OldName("InteractionTarget")]
+    public readonly Sync<bool> HitTarget;
     public readonly Sync<bool> Animate;
 
     private IAssetProvider<TextureAsset>? _textureProvider;
@@ -44,24 +45,24 @@ public sealed class RawImage : Graphic
         Cover = new Sync<bool>(this, false);
         FlipHorizontal = new Sync<bool>(this, false);
         FlipVertical = new Sync<bool>(this, false);
-        InteractionTarget = new Sync<bool>(this, true);
+        HitTarget = new Sync<bool>(this, true);
         Animate = new Sync<bool>(this, false);
     }
 
-    public override bool RequiresPreGraphicsCompute => false;
+    public override bool NeedsMeshPrep => false;
 
     // quads trimmed to RenderData.GeometryClipRect so the clip window can ride the chunk
     public override bool TrimsGeometryToClip => true;
 
     // one quad, the rect itself. preserve-aspect insets it, the clip trim only removes area -xlinka
-    public override Rect? MeasureBounds() => RectTransform?.LocalComputeRect;
+    public override Rect? MeasureBounds() => RectTransform?.ArrangedRect;
 
-    protected override void FlagChanges(RectTransform rect)
+    protected override void MarkRectDirty(RectTransform rect)
     {
         rect.MarkGraphicDirty();
     }
 
-    public override void PrepareCompute()
+    public override void SnapshotState()
     {
         _textureProvider = Texture.Target;
         _material = Material.Target;
@@ -75,7 +76,7 @@ public sealed class RawImage : Graphic
         _animate = Animate.Value;
     }
 
-    public override void ComputeGraphic(GraphicsChunk.RenderData renderData)
+    public override void EmitGeometry(DrawBatch.RenderData renderData)
     {
         var rectTransform = RectTransform;
         if (rectTransform == null)
@@ -83,7 +84,7 @@ public sealed class RawImage : Graphic
             return;
         }
 
-        var rect = rectTransform.LocalComputeRect;
+        var rect = rectTransform.ArrangedRect;
         if (rect.IsEmpty)
         {
             return;
@@ -100,7 +101,7 @@ public sealed class RawImage : Graphic
         var texture = _texture;
         bool sheet = texture != null && texture.AnimationFrames > 1;
         var submesh = renderData.GetSubmesh(_material, _textureProvider,
-            sheet && !_animate ? GraphicsChunk.RenderData.ImageTextureStill : GraphicsChunk.RenderData.ImageTexture);
+            sheet && !_animate ? DrawBatch.RenderData.ImageTextureStill : DrawBatch.RenderData.ImageTexture);
         var frameUv = sheet ? FirstFrame(_uvRect, texture!) : _uvRect;
         if (sheet && _animate)
             renderData.NotePlaying(texture!.AnimationFps);
@@ -130,9 +131,9 @@ public sealed class RawImage : Graphic
         return new Rect(uvRect.x, uvRect.y + (uvRect.height - height) * 0.5f, uvRect.width, height);
     }
 
-    public override bool IsPointInside(in float2 point)
+    public override bool HitsPoint(in float2 point)
     {
-        return InteractionTarget.Value && (RectTransform?.LocalComputeRect.Contains(point) ?? false);
+        return HitTarget.Value && (RectTransform?.ArrangedRect.Contains(point) ?? false);
     }
 
     public static int GenerateImage(

@@ -17,13 +17,13 @@ public sealed class RoundedButton : Button
         CornerRadius = new Sync<float>(this, 0f);
     }
 
-    public override bool IsPointInside(in float2 point)
+    public override bool HitsPoint(in float2 point)
     {
         var rectTransform = RectTransform;
         if (rectTransform == null)
             return false;
 
-        var rect = rectTransform.LocalComputeRect;
+        var rect = rectTransform.ArrangedRect;
         // whole rect when grown, rounding is for controls packed corner to corner and an outset spills past the corners
         if (HitOutset.Value > 0f)
             return HitRect(rect).Contains(point);

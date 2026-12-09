@@ -22,7 +22,7 @@ public static class FieldHint
         public string Message = string.Empty;
         public color Normal;
         public bool AutoSized;
-        public float AutoSizeMin;
+        public float AutoSizeFloor;
         public Text? Text;
         public Action? Restore;
         public bool Hooked;
@@ -41,7 +41,7 @@ public static class FieldHint
         {
             note.Normal = text.Color.Value;
             note.AutoSized = text.AutoSizeHorizontal.Value;
-            note.AutoSizeMin = text.AutoSizeMin.Value;
+            note.AutoSizeFloor = text.AutoSizeFloor.Value;
         }
         note.Up = true;
         note.Serial++;
@@ -59,7 +59,7 @@ public static class FieldHint
         {
             text.Color.Value = DashTheme.Negative;
             text.AutoSizeHorizontal.Value = true;
-            text.AutoSizeMin.Value = MinNoteSize;
+            text.AutoSizeFloor.Value = MinNoteSize;
         }
         input.Text.Value = message;
 
@@ -80,7 +80,7 @@ public static class FieldHint
         {
             note.Text.Color.Value = note.Normal;
             note.Text.AutoSizeHorizontal.Value = note.AutoSized;
-            note.Text.AutoSizeMin.Value = note.AutoSizeMin;
+            note.Text.AutoSizeFloor.Value = note.AutoSizeFloor;
         }
     }
 

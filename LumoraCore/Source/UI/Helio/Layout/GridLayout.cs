@@ -40,12 +40,12 @@ public class GridLayout : LayoutController
         CellSize = new Sync<float2>(this, float2.Zero);
     }
 
-    protected override void FlagChanges(RectTransform rect)
+    protected override void MarkRectDirty(RectTransform rect)
     {
         rect.MarkChangeDirty();
     }
 
-    public override void PrepareCompute()
+    public override void SnapshotState()
     {
         _columns = Math.Max(1, Columns.Value);
         _spacing = Spacing.Value;
@@ -64,7 +64,7 @@ public class GridLayout : LayoutController
         var children = LayoutSizing.Arranged(all, _arranged);
         if (children.Count == 0) return;
 
-        var rect = RectTransform.LocalComputeRect;
+        var rect = RectTransform.ArrangedRect;
         float xStart = rect.xMin + _padLeft;
         float yTop = rect.yMax - _padTop;
 
@@ -81,7 +81,7 @@ public class GridLayout : LayoutController
                 int row = i / cols;
                 float x = xStart + col * (cellW + _spacing);
                 float yBottom = yTop - row * (cellH + _spacing) - cellH;
-                children[i].SetLocalComputeRect(new Rect(x, yBottom, cellW, cellH));
+                children[i].SetArrangedRect(new Rect(x, yBottom, cellW, cellH));
             }
             return;
         }
@@ -104,7 +104,7 @@ public class GridLayout : LayoutController
             int row = i / columns;
             float x = xStart + col * (colW + _spacing);
             float yBottom = yTop - row * (rowH + _spacing) - rowH;
-            children[i].SetLocalComputeRect(new Rect(x, yBottom, colW, rowH));
+            children[i].SetArrangedRect(new Rect(x, yBottom, colW, rowH));
         }
     }
 }

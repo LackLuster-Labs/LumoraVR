@@ -31,6 +31,8 @@ public sealed class ArcSegment : Graphic
     public readonly Sync<float> EdgeSoftness;
     // radii as shares of half the rect's shorter side, not canvas units, so the ring scales with its rect
     public readonly Sync<bool> RadiiFromRect;
+    [OldName("InteractionTarget")]
+    public readonly Sync<bool> HitTarget;
 
     private const float MaxChordError = 0.05f;
 
@@ -64,16 +66,17 @@ public sealed class ArcSegment : Graphic
         CornerRadius = new Sync<float>(this, 0f);
         EdgeSoftness = new Sync<float>(this, 0.75f);
         RadiiFromRect = new Sync<bool>(this, false);
+        HitTarget = new Sync<bool>(this, true);
     }
 
-    public override bool RequiresPreGraphicsCompute => false;
+    public override bool NeedsMeshPrep => false;
 
-    protected override void FlagChanges(RectTransform rect)
+    protected override void MarkRectDirty(RectTransform rect)
     {
         rect.MarkGraphicDirty();
     }
 
-    public override void PrepareCompute()
+    public override void SnapshotState()
     {
         _angleStart = AngleStart.Value;
         _arcLength = ArcLength.Value;
@@ -89,13 +92,13 @@ public sealed class ArcSegment : Graphic
         _edgeSoftness = EdgeSoftness.Value;
     }
 
-    public override void ComputeGraphic(GraphicsChunk.RenderData renderData)
+    public override void EmitGeometry(DrawBatch.RenderData renderData)
     {
         var rectTransform = RectTransform;
         if (rectTransform == null || _arcLength <= 0f)
             return;
 
-        var rect = rectTransform.LocalComputeRect;
+        var rect = rectTransform.ArrangedRect;
         ResolveRadii(in rect);
         if (_outerRadius <= _innerRadius)
             return;
@@ -394,13 +397,13 @@ public sealed class ArcSegment : Graphic
         _outerRadius = _outerSetting * half;
     }
 
-    public override bool IsPointInside(in float2 point)
+    public override bool HitsPoint(in float2 point)
     {
         var rectTransform = RectTransform;
-        if (rectTransform == null)
+        if (!HitTarget.Value || rectTransform == null)
             return false;
 
-        var rect = rectTransform.LocalComputeRect;
+        var rect = rectTransform.ArrangedRect;
         ResolveRadii(in rect);
         float dx = point.x - (rect.xMin + rect.width * 0.5f);
         float dy = point.y - (rect.yMin + rect.height * 0.5f);

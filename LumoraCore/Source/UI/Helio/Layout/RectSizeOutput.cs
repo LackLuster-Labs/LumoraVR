@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 
 namespace Helio.UI.Layout;
 
-// Drives a scaled float2 rect size from the previous computed layout, so changes appear one frame later. Writes only when size changes.
+// reads the previous frames layout so a change shows one frame late, only writes when the size changes
 [ComponentCategory("UI/Helio/Layout")]
 [DefaultUpdateOrder(100)]
 public class RectSizeOutput : Component
@@ -33,7 +33,7 @@ public class RectSizeOutput : Component
             if (_rect == null)
                 return;
         }
-        var size = _rect.LocalComputeRect.Size;
+        var size = _rect.ArrangedRect.Size;
         var scale = Scale.Value;
         Target.SetValue(new float2(size.x * scale.x, size.y * scale.y));
     }

@@ -19,7 +19,7 @@ internal sealed class SharedUIMaterials
     private readonly Slot _holder;
     private readonly Dictionary<TextKey, UITextMaterial> _text = new();
     private readonly Dictionary<(IAssetProvider<TextureAsset> Texture, bool Overlay, Culling Culling, bool Still), UIUnlitMaterial> _images = new();
-    private readonly Dictionary<IAssetProvider<TextureAsset>, MainTexturePropertyBlock> _blocks = new();
+    private readonly Dictionary<IAssetProvider<TextureAsset>, BaseTexturePropertyBlock> _blocks = new();
     private readonly Dictionary<(bool Overlay, Culling Culling), UIUnlitMaterial> _plain = new();
     private readonly MaterialCloneCache _clones;
 
@@ -61,26 +61,26 @@ internal sealed class SharedUIMaterials
         {
             Sweep();
             material = _holder.AddLocalSlot("ImageMaterial").AttachComponent<UIUnlitMaterial>();
-            material.Texture.Target = texture;
+            material.BaseTexture.Target = texture;
             material.PlayFrames.Value = !still;
             material.Culling.Value = culling;
-            material.ZWrite.Value = ZWrite.Off;
+            material.DepthWrite.Value = ZWrite.Off;
             material.RenderQueue.Value = 3000;
             if (overlay)
-                material.ZTest.Value = ZTest.Always;
+                material.DepthTest.Value = ZTest.Always;
             material.ForceUpdate();
             _images[(texture, overlay, culling, still)] = material;
         }
         return material;
     }
 
-    public MainTexturePropertyBlock Block(IAssetProvider<TextureAsset> texture)
+    public BaseTexturePropertyBlock Block(IAssetProvider<TextureAsset> texture)
     {
         if (!_blocks.TryGetValue(texture, out var block) || block.IsDestroyed)
         {
             Sweep();
-            block = _holder.AddLocalSlot("ImageBlock").AttachComponent<MainTexturePropertyBlock>();
-            block.Texture.Target = texture;
+            block = _holder.AddLocalSlot("ImageBlock").AttachComponent<BaseTexturePropertyBlock>();
+            block.BaseTexture.Target = texture;
             _blocks[texture] = block;
         }
         return block;
@@ -92,10 +92,10 @@ internal sealed class SharedUIMaterials
         {
             material = _holder.AddLocalSlot("PlainMaterial").AttachComponent<UIUnlitMaterial>();
             material.Culling.Value = culling;
-            material.ZWrite.Value = ZWrite.Off;
+            material.DepthWrite.Value = ZWrite.Off;
             material.RenderQueue.Value = 3000;
             if (overlay)
-                material.ZTest.Value = ZTest.Always;
+                material.DepthTest.Value = ZTest.Always;
             _plain[(overlay, culling)] = material;
         }
         return material;
@@ -140,5 +140,7 @@ internal sealed class SharedUIMaterials
                 _blocks.Remove(key);
             }
         }
+        // the priority clones of what just went, and of anything else gone
+        _clones.DropGone();
     }
 }

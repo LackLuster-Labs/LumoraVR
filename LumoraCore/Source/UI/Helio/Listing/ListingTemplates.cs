@@ -269,8 +269,8 @@ public static class ListingTemplates
             element.FlexibleHeight.Value = 1f;
             var layout = strip.AttachComponent<HorizontalLayout>();
             layout.Spacing.Value = 8f;
-            layout.ForceExpandWidth.Value = true;
-            layout.ForceExpandHeight.Value = true;
+            layout.StretchWidth.Value = true;
+            layout.StretchHeight.Value = true;
 
             var listingRow = new ChoiceRow { Label = label, Strip = strip, Style = Style };
             for (int i = 0; i < InitialSegments; i++)

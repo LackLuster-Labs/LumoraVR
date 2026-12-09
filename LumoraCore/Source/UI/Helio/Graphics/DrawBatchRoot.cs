@@ -8,7 +8,7 @@ namespace Helio.UI;
 
 [HideInInspector]
 [ComponentCategory("UI/Helio")]
-public sealed class GraphicChunkRoot : UIComputeComponent
+public sealed class DrawBatchRoot : CanvasParticipant
 {
     // 0 = normal UI. > 0 reserves a render-priority band above normal chunks, higher level = higher band
     // godot caps per-surface render_priority at 127 cause of course it does
@@ -20,12 +20,12 @@ public sealed class GraphicChunkRoot : UIComputeComponent
 
     public bool ScrollContent { get; set; }
 
-    protected override void FlagChanges(RectTransform rect)
+    protected override void MarkRectDirty(RectTransform rect)
     {
         rect.MarkChangeDirty();
     }
 
-    public override void PrepareCompute()
+    public override void SnapshotState()
     {
     }
 }

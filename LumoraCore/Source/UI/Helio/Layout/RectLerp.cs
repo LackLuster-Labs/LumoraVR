@@ -7,7 +7,7 @@ using Lumora.Core.Math;
 namespace Helio.UI.Layout;
 
 [ComponentCategory("UI/Helio/Layout")]
-public class RectLerp : UIComputeComponent
+public class RectLerp : CanvasParticipant
 {
     public readonly Sync<float> Lerp;
 
@@ -41,9 +41,9 @@ public class RectLerp : UIComputeComponent
         base.OnDestroying();
     }
 
-    protected override void FlagChanges(RectTransform rect) => rect.MarkChangeDirty();
+    protected override void MarkRectDirty(RectTransform rect) => rect.MarkChangeDirty();
 
-    public override void PrepareCompute()
+    public override void SnapshotState()
     {
     }
 
@@ -57,7 +57,7 @@ public class RectLerp : UIComputeComponent
             _blending = false;
             return placed;
         }
-        var to = target.LocalComputeRect;
+        var to = target.ArrangedRect;
         _usedTarget = to;
         _blending = true;
         return Rect.FromMinMax(
@@ -65,7 +65,7 @@ public class RectLerp : UIComputeComponent
             new float2(placed.xMax + (to.xMax - placed.xMax) * t, placed.yMax + (to.yMax - placed.yMax) * t));
     }
 
-    internal bool TargetMoved => _blending && Source.Target is { IsDestroyed: false } target && !target.LocalComputeRect.Equals(_usedTarget);
+    internal bool TargetMoved => _blending && Source.Target is { IsDestroyed: false } target && !target.ArrangedRect.Equals(_usedTarget);
 
     public override void OnUpdate(float delta)
     {

@@ -9,7 +9,7 @@ using Lumora.Core.Math;
 namespace Helio.UI;
 
 [ComponentCategory("UI/Helio/Interaction")]
-public sealed class ScrollRect : InteractionElement, IUIAxisActionReceiver
+public sealed class ScrollRect : PointerElement, IUIScrollHandler
 {
     public readonly SyncRef<RectTransform> Content;
     // normalized 0..1 per axis, holds its place across resizes. field name Scroll stays for wire compatibility
@@ -58,10 +58,17 @@ public sealed class ScrollRect : InteractionElement, IUIAxisActionReceiver
 
     // content's own graphic chunk. render-offset scrolling moves this chunk, mesh baked once, no re-tessellation, so
     // big lists scroll cheap -xlinka
-    private GraphicChunkRoot? _contentRoot;
+    private DrawBatchRoot? _contentRoot;
     private bool _scrollSetupDone;
 
     public event Action<ScrollRect, float2>? ScrollChanged;
+
+    // off the end a list growing or shrinking under the view keeps the same lines in view, at the end it stays at the
+    // end. heights told through SetContentExtent only - xlinka
+    public bool HoldsPlace { get; set; }
+
+    // units each axis can scroll, content past the viewport, read live
+    public float2 ScrollRange => ScrollableExcess();
 
     public ScrollRect()
     {
@@ -146,8 +153,8 @@ public sealed class ScrollRect : InteractionElement, IUIAxisActionReceiver
     {
         if (Viewport.Target is not { } frame || RectTransform is not { } moving)
             return new float2(-absolute.x, absolute.y);
-        var view = frame.LocalComputeRect;
-        var content = moving.LocalComputeRect;
+        var view = frame.ArrangedRect;
+        var content = moving.ArrangedRect;
         float spareX = content.width - view.width;
         float spareY = content.height - view.height;
         float leadX = spareX > 0f ? spareX : HorizontalAlignment.Value switch
@@ -203,8 +210,34 @@ public sealed class ScrollRect : InteractionElement, IUIAxisActionReceiver
         // same normalized position over a new range is a different pixel position, redraw the content where the newly
         // realized rows expect it
         var before = _excess;
-        if (ScrollableExcess() != before)
-            ApplyScrollNow();
+        var after = ScrollableExcess();
+        if (after == before)
+            return;
+        if (HoldsPlace)
+            HoldPlace(before.y, after.y);
+        ApplyScrollNow();
+    }
+
+    // shown place and an easing wheel's target keep the same distance from the top, the wheel keeps easing - xlinka
+    private void HoldPlace(float before, float after)
+    {
+        if (!(before > 0f) || !(after > 0f))
+            return;
+        float scale = before / after;
+        if (_smoothing && _scrollTarget.y < 1f)
+            _scrollTarget.y = Clamp01(_scrollTarget.y * scale);
+        var shown = Scroll.Value;
+        if (shown.y >= 1f)
+            return;
+        _writingScroll = true;
+        try
+        {
+            Scroll.Value = new float2(shown.x, Clamp01(shown.y * scale));
+        }
+        finally
+        {
+            _writingScroll = false;
+        }
     }
 
     // read live rects, a page height write takes the scoped path which never re-runs the canvases scroll pass
@@ -216,8 +249,8 @@ public sealed class ScrollRect : InteractionElement, IUIAxisActionReceiver
         if (viewport == null || content == null)
             return _excess;
 
-        var viewportRect = viewport.LocalComputeRect;
-        var contentRect = content.LocalComputeRect;
+        var viewportRect = viewport.ArrangedRect;
+        var contentRect = content.ArrangedRect;
         if (viewportRect.IsEmpty || contentRect.IsEmpty)
             return _excess;
         // same unlaid-viewport guard as ApplyScroll, see UnlaidViewportFloor
@@ -263,7 +296,7 @@ public sealed class ScrollRect : InteractionElement, IUIAxisActionReceiver
         var contentSlot = MovingRect?.Slot;
         if (contentSlot == null)
             return;
-        _contentRoot = contentSlot.GetComponent<GraphicChunkRoot>() ?? contentSlot.AttachComponent<GraphicChunkRoot>();
+        _contentRoot = contentSlot.GetComponent<DrawBatchRoot>() ?? contentSlot.AttachComponent<DrawBatchRoot>();
         _contentRoot.ScrollContent = true;
         _scrollSetupDone = true;
     }
@@ -316,7 +349,12 @@ public sealed class ScrollRect : InteractionElement, IUIAxisActionReceiver
         return excess.x > 0f || excess.y > 0f;
     }
 
-    public bool ProcessAxis(in UIInteractionContext context, in float2 axis)
+    public bool HandleScroll(in UIInteractionContext context, in float2 axis) => Step(axis, EngineSettings.ScrollSpeed);
+
+    // autoscroll keeps its own pace, the scroll speed setting is for wheel stick and pad steps -xlinka
+    internal bool ProcessAxisUnscaled(in float2 axis) => Step(axis, 1f);
+
+    private bool Step(float2 axis, float speed)
     {
         if (!CanInteract || axis == float2.Zero || !float.IsFinite(axis.x) || !float.IsFinite(axis.y))
         {
@@ -326,8 +364,8 @@ public sealed class ScrollRect : InteractionElement, IUIAxisActionReceiver
         var sensitivity = ScrollSensitivity.Value;
         // axis up/right shows what's above/right. a scroll on its content counts x from the right end, so x is
         // flipped
-        float stepX = axis.x * sensitivity.x * NotchStep;
-        float stepY = axis.y * sensitivity.y * NotchStep;
+        float stepX = axis.x * sensitivity.x * NotchStep * speed;
+        float stepY = axis.y * sensitivity.y * NotchStep * speed;
         float2 offset;
         if (OnContent)
             offset = new float2(-stepX, -stepY);
@@ -372,8 +410,8 @@ public sealed class ScrollRect : InteractionElement, IUIAxisActionReceiver
             return false;
         }
 
-        var viewportRect = viewport.LocalComputeRect;
-        var contentRect = content.LocalComputeRect;
+        var viewportRect = viewport.ArrangedRect;
+        var contentRect = content.ArrangedRect;
         if (viewportRect.IsEmpty || contentRect.IsEmpty)
         {
             return false;

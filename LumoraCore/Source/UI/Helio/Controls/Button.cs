@@ -10,7 +10,7 @@ using Lumora.Warden;
 namespace Helio.UI;
 
 [ComponentCategory("UI/Helio/Interaction")]
-public class Button : InteractionElement
+public class Button : PointerElement
 {
     // stored as target + method name so it survives Slot.Duplicate and the clone calls the clones handler
     // closures use Clicked
@@ -18,7 +18,8 @@ public class Button : InteractionElement
 
     // press clears the pressers text field focus
     // off by default, in-world keyboard keys are buttons and have to keep the field
-    public readonly Sync<bool> ClearFocusOnPress;
+    [OldName("ClearFocusOnPress")]
+    public readonly Sync<bool> UnfocusOnPress;
 
     public readonly Sync<bool> ActOnRelease;
 
@@ -30,7 +31,7 @@ public class Button : InteractionElement
     public Button()
     {
         PressAction = new SyncDelegate<Action<Button, UIInteractionContext>>(this);
-        ClearFocusOnPress = new Sync<bool>(this, false);
+        UnfocusOnPress = new Sync<bool>(this, false);
         ActOnRelease = new Sync<bool>(this, false);
     }
 
@@ -54,13 +55,13 @@ public class Button : InteractionElement
         var image = Slot.GetComponent<Image>();
         if (image != null)
         {
-            SetupBackgroundColor(image.Tint);
+            ApplyBackground(image.Tint);
         }
     }
 
-    public ColorDriver SetupBackgroundColor(IField<color> tint)
+    public StateTint ApplyBackground(IField<color> tint)
     {
-        return AddColorDriver(tint, tint.Value);
+        return AddStateTint(tint, tint.Value);
     }
 
     // inside a scroll list a real drag goes to the list. the press already acted when it landed and won't act again,
@@ -73,7 +74,7 @@ public class Button : InteractionElement
     protected override void OnPress(in UIInteractionContext context)
     {
         // the field let go of isnt this buttons, what it commits runs as the presser alone
-        if (ClearFocusOnPress.Value && TextInput.Focused is { IsDestroyed: false } typing && !ReferenceEquals(typing.Slot, Slot))
+        if (UnfocusOnPress.Value && TextInput.Focused is { IsDestroyed: false } typing && !ReferenceEquals(typing.Slot, Slot))
         {
             using (PermissionEngine.PauseControlUse())
                 typing.Unfocus();
@@ -113,7 +114,7 @@ public class Button : InteractionElement
             return;
         var context = new UIInteractionContext(slot.GetComponentInParents<Canvas>()!, UIInteractionSource.Unknown, -1, default,
             point, point, float3.Zero, 0f, presser);
-        using var use = world.DataModelPermissions?.EnterControlUse(this, world.LocalUser) ?? default;
+        using var use = world.DataModelPermissions?.EnterControlUse(this, world.LocalUser, presser) ?? default;
         try
         {
             if (PressAction.Target is { } action && PressEvent.SameMaker(this, action.Target as IWorldElement))

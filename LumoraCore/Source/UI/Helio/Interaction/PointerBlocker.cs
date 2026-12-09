@@ -7,11 +7,11 @@ using Lumora.Core.Math;
 namespace Helio.UI;
 
 [ComponentCategory("UI/Helio")]
-public sealed class InteractionBlock : UIComponent
+public sealed class PointerBlocker : UIComponent
 {
     public readonly Sync<bool> Blocks;
 
-    public InteractionBlock()
+    public PointerBlocker()
     {
         Blocks = new Sync<bool>(this, true);
     }
@@ -22,6 +22,6 @@ public sealed class InteractionBlock : UIComponent
             && Blocks.Value
             && Slot != null
             && Slot.IsActive
-            && (RectTransform?.LocalComputeRect.Contains(point) ?? false);
+            && (RectTransform?.ArrangedRect.Contains(point) ?? false);
     }
 }

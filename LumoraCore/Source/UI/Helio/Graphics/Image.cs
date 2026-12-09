@@ -27,7 +27,8 @@ public sealed class Image : Graphic
     public readonly Sync<float> CornerRadius;
     public readonly Sync<SizingKind> BorderSizing;
     // off = never hit-tested, presses pass through to what's under it
-    public readonly Sync<bool> InteractionTarget;
+    [OldName("InteractionTarget")]
+    public readonly Sync<bool> HitTarget;
     // how much shows, 0 to 1, cut across from the left, up from the bottom, or round clockwise from the top. Reversed
     // starts from the other side, or goes the other way round
     public readonly Sync<ImageFill> FillMethod;
@@ -67,26 +68,26 @@ public sealed class Image : Graphic
         FlipVertical = new Sync<bool>(this, false);
         CornerRadius = new Sync<float>(this, 0f);
         BorderSizing = new Sync<SizingKind>(this, SizingKind.Texels);
-        InteractionTarget = new Sync<bool>(this, true);
+        HitTarget = new Sync<bool>(this, true);
         FillMethod = new Sync<ImageFill>(this, ImageFill.Whole);
         Fill = new Sync<float>(this, 1f);
         FillReversed = new Sync<bool>(this, false);
     }
 
-    public override bool RequiresPreGraphicsCompute => false;
+    public override bool NeedsMeshPrep => false;
 
     // quads trimmed to RenderData.GeometryClipRect so the clip window can ride the chunk
     public override bool TrimsGeometryToClip => true;
 
     // every quad stays inside the rect, nine-slice cuts it up, preserve-aspect shrinks it, the clip trim only removes area -xlinka
-    public override Rect? MeasureBounds() => RectTransform?.LocalComputeRect;
+    public override Rect? MeasureBounds() => RectTransform?.ArrangedRect;
 
-    protected override void FlagChanges(RectTransform rect)
+    protected override void MarkRectDirty(RectTransform rect)
     {
         rect.MarkGraphicDirty();
     }
 
-    public override void PrepareCompute()
+    public override void SnapshotState()
     {
         var sprite = Sprite.Target;
         _texture = Texture.Target ?? sprite?.Texture.Target;
@@ -109,7 +110,7 @@ public sealed class Image : Graphic
         _fillReversed = FillReversed.Value;
     }
 
-    public override void ComputeGraphic(GraphicsChunk.RenderData renderData)
+    public override void EmitGeometry(DrawBatch.RenderData renderData)
     {
         var rectTransform = RectTransform;
         if (rectTransform == null)
@@ -117,7 +118,7 @@ public sealed class Image : Graphic
             return;
         }
 
-        var rect = rectTransform.LocalComputeRect;
+        var rect = rectTransform.ArrangedRect;
         // GeometryClipRect, not ClipRect, so scroll content bakes full quads
         // the material still carries the real clip rect for the shader, the geometry isn't trimmed to the viewport -xlinka
         var clipRect = renderData.GeometryClipRect;
@@ -133,7 +134,7 @@ public sealed class Image : Graphic
         }
 
         // keyed by texture identity, the shared image block is made at submit on main
-        var submesh = renderData.GetSubmesh(_material, _texture, GraphicsChunk.RenderData.ImageTexture);
+        var submesh = renderData.GetSubmesh(_material, _texture, DrawBatch.RenderData.ImageTexture);
 
         if (_texture == null && _cornerRadius > 0f)
         {
@@ -159,9 +160,9 @@ public sealed class Image : Graphic
         RawImage.GenerateImage(submesh.Mesh, submesh, rect, _uvRect, _texture?.Asset, _preserveAspect, in _tint, clipRect, _flipH, _flipV);
     }
 
-    public override bool IsPointInside(in float2 point)
+    public override bool HitsPoint(in float2 point)
     {
-        return InteractionTarget.Value && (RectTransform?.LocalComputeRect.Contains(point) ?? false);
+        return HitTarget.Value && (RectTransform?.ArrangedRect.Contains(point) ?? false);
     }
 
     private void WriteNineSlice(PhosTriangleSubmesh submesh, in Rect rect, Rect? clipRect)
@@ -239,9 +240,9 @@ public sealed class Image : Graphic
                 : float4.Zero;
         float4 drawn = _sizing switch
         {
-            SizingKind.FixedSize => share * _fixedBorder,
-            SizingKind.RectWidth => share * rect.width,
-            SizingKind.RectHeight => share * rect.height,
+            SizingKind.CanvasUnits => share * _fixedBorder,
+            SizingKind.RectWidths => share * rect.width,
+            SizingKind.RectHeights => share * rect.height,
             _ => new float4(share.x * texelsX, share.y * texelsY, share.z * texelsX, share.w * texelsY),
         } * (float.IsFinite(_borderScale) ? MathF.Max(_borderScale, 0f) : 1f);
 

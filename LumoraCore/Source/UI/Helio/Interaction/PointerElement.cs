@@ -14,15 +14,18 @@ using Lumora.Warden;
 namespace Helio.UI;
 
 [ComponentCategory("UI/Helio/Interaction")]
-public class InteractionElement : UIComponent, IUIInteractable
+public class PointerElement : UIComponent, IUIPointerTarget
 {
     public readonly Sync<bool> Interactable;
-    public readonly Sync<color> BaseColor;
+    [OldName("BaseColor")]
+    public readonly Sync<color> BaseTint;
     // transient, don't persist. a saved item would load stuck on a hover/press tint that nothing clears -xlinka
     [NonPersistent]
-    public readonly Sync<bool> IsHovering;
+    [OldName("IsHovering")]
+    public readonly Sync<bool> Hovered;
     [NonPersistent]
-    public readonly Sync<bool> IsPressed;
+    [OldName("IsPressed")]
+    public readonly Sync<bool> Pushed;
 
     // canvas units. where two grown areas overlap, the later-drawn one wins
     public readonly Sync<float> HitOutset;
@@ -38,41 +41,41 @@ public class InteractionElement : UIComponent, IUIInteractable
     public event Action<UIInteractionContext>? Released;
     public event Action<UIInteractionContext>? Submitted;
 
-    public InteractionElement()
+    public PointerElement()
     {
         Interactable = new Sync<bool>(this, true);
-        BaseColor = new Sync<color>(this, color.White);
-        IsHovering = new Sync<bool>(this, false);
-        IsPressed = new Sync<bool>(this, false);
-        IsHovering.MarkUiState();
-        IsPressed.MarkUiState();
+        BaseTint = new Sync<color>(this, color.White);
+        Hovered = new Sync<bool>(this, false);
+        Pushed = new Sync<bool>(this, false);
+        Hovered.MarkUiState();
+        Pushed.MarkUiState();
         HitOutset = new Sync<float>(this, 0f);
         Tip = new Sync<string>(this, string.Empty);
     }
 
     public bool CanInteract => !IsDestroyed && Enabled.Value && Interactable.Value && Slot != null && Slot.IsActive;
 
-    public bool IsPressedNow => !IsDestroyed && IsPressed.Value;
+    public bool PushedNow => !IsDestroyed && Pushed.Value;
     public InteractionState CurrentInteractionState
     {
         get
         {
             if (!CanInteract) return InteractionState.Disabled;
-            if (IsPressed.Value) return InteractionState.Pressed;
-            if (IsHovering.Value) return InteractionState.Highlight;
+            if (Pushed.Value) return InteractionState.Pressed;
+            if (Hovered.Value) return InteractionState.Highlight;
             return InteractionState.Normal;
         }
     }
 
-    public IEnumerable<ColorDriver> ColorDrivers => Slot?.GetComponents<ColorDriver>() ?? Array.Empty<ColorDriver>();
+    public IEnumerable<StateTint> StateTints => Slot?.GetComponents<StateTint>() ?? Array.Empty<StateTint>();
 
     // a field takes one granted driver, a second gets refused and just sits there inert, reconfigure the holder
     // instead -xlinka
-    public ColorDriver AddColorDriver(IField<color> target, color? normalColor = null,
-        InteractionColorMode mode = InteractionColorMode.Explicit)
+    public StateTint AddStateTint(IField<color> target, color? normalColor = null,
+        TintBlend mode = TintBlend.Default)
     {
-        ColorDriver? driver = null;
-        foreach (var existing in Slot.GetComponents<ColorDriver>())
+        StateTint? driver = null;
+        foreach (var existing in Slot.GetComponents<StateTint>())
         {
             if (ReferenceEquals(existing.Target.Target, target))
             {
@@ -81,19 +84,19 @@ public class InteractionElement : UIComponent, IUIInteractable
             }
         }
 
-        driver ??= Slot.AttachComponent<ColorDriver>();
+        driver ??= Slot.AttachComponent<StateTint>();
         driver.Interaction.Target = this;
         driver.Target.Target = target;
-        driver.TintColorMode.Value = mode;
+        driver.Blend.Value = mode;
         driver.SetColors(normalColor ?? target.Value);
         driver.Apply(this);
         return driver;
     }
 
-    public virtual bool IsPointInside(in float2 point)
+    public virtual bool HitsPoint(in float2 point)
     {
         var rectTransform = RectTransform;
-        return rectTransform != null && HitRect(rectTransform.LocalComputeRect).Contains(point);
+        return rectTransform != null && HitRect(rectTransform.ArrangedRect).Contains(point);
     }
 
     protected Rect HitRect(in Rect rect)
@@ -119,9 +122,9 @@ public class InteractionElement : UIComponent, IUIInteractable
 
     internal bool ClickControl => IsClickControl;
 
-    // bare InteractionElement with no drag, like a window body that only raises the window, counts as a click,
+    // bare PointerElement with no drag, like a window body that only raises the window, counts as a click,
     // nothing to hold
-    internal bool PressIsClick => Dragged == null && (IsClickControl || GetType() == typeof(InteractionElement));
+    internal bool PressIsClick => Dragged == null && (IsClickControl || GetType() == typeof(PointerElement));
 
     // press already acted, release must not act again
     private bool _pressActed;
@@ -150,7 +153,7 @@ public class InteractionElement : UIComponent, IUIInteractable
     {
         using var actorScope = EnterInteractionActor(in context);
         if (!CanInteract) return;
-        IsHovering.Value = true;
+        Hovered.Value = true;
         ApplyColorDrivers();
         if (pointerArrived)
             TickHover(in context);
@@ -164,7 +167,7 @@ public class InteractionElement : UIComponent, IUIInteractable
         // nothing to clear on a dead one -xlinka
         if (IsDestroyed) return;
         using var actorScope = EnterInteractionActor(in context);
-        IsHovering.Value = false;
+        Hovered.Value = false;
         ApplyColorDrivers();
         OnHoverExit(in context);
         HoverExited?.Invoke(context);
@@ -194,7 +197,7 @@ public class InteractionElement : UIComponent, IUIInteractable
             _refusalTold = false;
             PressHandedOn = !mayAct;
             if (!CanInteract) return;
-            IsPressed.Value = true;
+            Pushed.Value = true;
             ApplyColorDrivers();
             OnPress(in context);
             Pressed?.Invoke(context);
@@ -225,7 +228,7 @@ public class InteractionElement : UIComponent, IUIInteractable
     {
         if (IsDestroyed) return;
         using var actorScope = EnterInteractionActor(in context);
-        IsPressed.Value = false;
+        Pushed.Value = false;
         ApplyColorDrivers();
         OnRelease(in context);
         Released?.Invoke(context);
@@ -264,7 +267,6 @@ public class InteractionElement : UIComponent, IUIInteractable
         }
     }
 
-    // haptic side for the pointer, mouse has none
     private static Chirality PulseSide(in UIInteractionContext context) => context.Source switch
     {
         UIInteractionSource.VRLeft => Chirality.Left,
@@ -320,13 +322,13 @@ public class InteractionElement : UIComponent, IUIInteractable
     protected static PermissionEngine.ControlUseScope ForeignActionScope(IWorldElement control, object? target)
         => PressEvent.SameMaker(control, target as IWorldElement) ? default : PermissionEngine.PauseControlUse();
 
-    // Non-press actions use the local user permission gate. Dispose reports a refusal once, after the scope closes.
+    // non-press actions go through the local user permission gate, Dispose reports a refusal once after the scope closes
     protected readonly struct LocalUse : IDisposable
     {
-        private readonly InteractionElement? _element;
+        private readonly PointerElement? _element;
         private readonly PermissionEngine.ControlUseScope _scope;
 
-        public LocalUse(InteractionElement element)
+        public LocalUse(PointerElement element)
         {
             _element = element;
             var world = element.Slot?.World;
@@ -385,8 +387,7 @@ public class InteractionElement : UIComponent, IUIInteractable
     }
 
     // CanInteract reads Slot.IsActive so the first driver Apply under a hidden panel paints disabled, re-run on the
-    // flip
-    // ActiveChanged also fires for an ancestors flip -xlinka
+    // flip. ActiveChanged also fires for an ancestors flip - xlinka
     private void OnSlotActiveChanged(Slot slot)
     {
         if (IsDestroyed)
@@ -414,7 +415,7 @@ public class InteractionElement : UIComponent, IUIInteractable
 
     protected void ApplyColorDrivers()
     {
-        foreach (var driver in ColorDrivers)
+        foreach (var driver in StateTints)
         {
             driver.Apply(this);
         }
