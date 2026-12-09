@@ -3930,7 +3930,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
     {
         if (World == null || Lumora.Warden.PermissionEngine.InSystemBypass || Security.ItemSeals.WouldStack(this, parent) is not { } stacked)
             return false;
-        Logging.Logger.Log($"Slot: refused to duplicate '{Name.Value}' into '{parent.Name.Value}': it has an Avatar Seal for someone else");
+        Logging.Logger.Log($"Slot: refused to duplicate '{Name.Value}' into '{parent.Name.Value}': it has Avatar Protection for someone else");
         Security.ItemSeals.TellStacked(World, stacked);
         return true;
     }

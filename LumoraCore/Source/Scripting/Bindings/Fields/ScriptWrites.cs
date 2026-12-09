@@ -80,7 +80,7 @@ internal static class ScriptWrites
         if (element is ConflictingSyncElement { IsHostOnly: true } || element.IsConfigLocked)
             return "scripts cannot write host-only or config-locked members";
         if (element.Parent is Lumora.Core.Components.AvatarProtection)
-            return "scripts cannot write an Avatar Seal";
+            return "scripts cannot write Avatar Protection";
         // no lock on these two, by hand they stay writable. Set Name and Set Tag ask ScriptSlotWrites.Editable, a field on a card is the same write
         if (element.Parent is Slot named && (ReferenceEquals(element, named.Name) || ReferenceEquals(element, named.Tag))
             && (named.IsRootSlot || named.IsProtected || ReferenceEquals(named.ActiveUserRoot?.Slot, named)))

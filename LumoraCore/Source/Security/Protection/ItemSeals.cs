@@ -761,7 +761,7 @@ public static class ItemSeals
             return;
         if (!MayProtect(root, world.LocalUser, out var why))
         {
-            LumoraLogger.Log($"Protection: '{root.Name.Value}' imported without an Avatar Seal: {why.Resolve()}");
+            LumoraLogger.Log($"Protection: '{root.Name.Value}' imported without Avatar Protection: {why.Resolve()}");
             return;
         }
         Request(root.AttachComponent<AvatarProtection>(runOnAttachBehavior: false), quiet: true);
@@ -846,11 +846,11 @@ public static class ItemSeals
             try
             {
                 copy.Write(grant);
-                LumoraLogger.Log($"Protection: '{at.Name.Value}' took its Avatar Seal along when it was put on");
+                LumoraLogger.Log($"Protection: '{at.Name.Value}' took its Avatar Protection along when it was put on");
             }
             catch (Exception ex)
             {
-                LumoraLogger.Warn($"Protection: the Avatar Seal carried onto '{at.Name.Value}' could not be filled in: {ex.Message}");
+                LumoraLogger.Warn($"Protection: the Avatar Protection carried onto '{at.Name.Value}' could not be filled in: {ex.Message}");
                 DropCopy(world, copy);
             }
         }
@@ -916,7 +916,7 @@ public static class ItemSeals
         if (!MayProtect(target, world.LocalUser, seal, out var why))
         {
             if (quiet)
-                LumoraLogger.Log($"Protection: '{target.Name.Value}' left without an Avatar Seal: {why.Resolve()}");
+                LumoraLogger.Log($"Protection: '{target.Name.Value}' left without Avatar Protection: {why.Resolve()}");
             Reject(world, seal, why, quiet);
             return;
         }
@@ -971,7 +971,7 @@ public static class ItemSeals
         if (!answer.Success || answer.Data == null)
         {
             DropCopies(world, copies);
-            LumoraLogger.Warn($"Protection: no Avatar Seal for '{target?.Name.Value}' ({(int)answer.Status}): {answer.Message}");
+            LumoraLogger.Warn($"Protection: no Avatar Protection for '{target?.Name.Value}' ({(int)answer.Status}): {answer.Message}");
             var text = answer.Status switch
             {
                 HttpStatusCode.Unauthorized => ProtectionLocale.FailedSignIn,
@@ -986,7 +986,7 @@ public static class ItemSeals
         if (!string.Equals(grant.OwnerId, account, StringComparison.Ordinal) || !string.Equals(grant.ItemId, itemId, StringComparison.Ordinal))
         {
             DropCopies(world, copies);
-            LumoraLogger.Warn($"Protection: the Avatar Seal that came back is for {grant.OwnerId}/{grant.ItemId}, not {account}/{itemId}");
+            LumoraLogger.Warn($"Protection: the Avatar Protection that came back is for {grant.OwnerId}/{grant.ItemId}, not {account}/{itemId}");
             Reject(world, seal, ProtectionLocale.FailedUnavailable, quiet);
             return;
         }
@@ -994,7 +994,7 @@ public static class ItemSeals
         {
             FillCopies(world, copies, grant);
             if (quiet)
-                LumoraLogger.Log($"Protection: '{target?.Name.Value}' is under someone's Avatar Seal already; its own came off");
+                LumoraLogger.Log($"Protection: '{target?.Name.Value}' is under someone's Avatar Protection already; its own came off");
             Reject(world, seal, ProtectionLocale.FailedAlready, quiet);
             return;
         }
@@ -1005,7 +1005,7 @@ public static class ItemSeals
         catch (Exception ex)
         {
             DropCopies(world, copies);
-            LumoraLogger.Warn($"Protection: the Avatar Seal on '{target.Name.Value}' could not be filled in: {ex.Message}");
+            LumoraLogger.Warn($"Protection: the Avatar Protection on '{target.Name.Value}' could not be filled in: {ex.Message}");
             Reject(world, seal, ProtectionLocale.FailedService(ex.Message), quiet);
             return;
         }

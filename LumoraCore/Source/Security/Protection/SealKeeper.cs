@@ -134,7 +134,7 @@ public sealed class SealKeeper
         var slot = intruder.Slot;
         if (intruder.IsDestroyed || slot == null || slot.IsDestroyed)
             return;
-        LumoraLogger.Log($"Protection: took {intruder.Owner}'s Avatar Seal off '{slot.Name.Value}', which already had someone else's");
+        LumoraLogger.Log($"Protection: took {intruder.Owner}'s Avatar Protection off '{slot.Name.Value}', which already had someone else's");
         ItemSeals.Strike(intruder);
         try
         {
@@ -143,7 +143,7 @@ public sealed class SealKeeper
         }
         catch (Exception ex)
         {
-            LumoraLogger.Warn($"Protection: could not take the stacked Avatar Seal off '{slot.Name.Value}': {ex.Message}");
+            LumoraLogger.Warn($"Protection: could not take the stacked Avatar Protection off '{slot.Name.Value}': {ex.Message}");
         }
     }
 
@@ -154,7 +154,7 @@ public sealed class SealKeeper
             return;
         if (remover != null && !string.IsNullOrEmpty(owner) && string.Equals(remover.AccountId.Value, owner, StringComparison.Ordinal))
             return;
-        LumoraLogger.Log($"Protection: {remover?.UserName.Value ?? "someone"} took the Avatar Seal off '{root.Name.Value}', which is {owner}'s");
+        LumoraLogger.Log($"Protection: {remover?.UserName.Value ?? "someone"} took the Avatar Protection off '{root.Name.Value}', which is {owner}'s");
         Remove(root, KindStripped, owner);
     }
 

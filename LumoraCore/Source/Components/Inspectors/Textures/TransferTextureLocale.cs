@@ -40,7 +40,7 @@ public static class TransferTextureLocale
         "{0} protects {1}, so its materials and textures stay on it. Nothing was copied.", owner, avatar);
 
     public static LocaleText ProtectedBroken(string avatar) => "TransferTextureWizard.Refuse.Broken".AsLocale(
-        "The Avatar Seal on {0} doesn't check out, so nothing comes off it. Nothing was copied.", avatar);
+        "The Avatar Protection on {0} doesn't check out, so nothing comes off it. Nothing was copied.", avatar);
 
     public static LocaleText ToProtected(string avatar, string owner) => "TransferTextureWizard.Refuse.ToProtected".AsLocale(
         "{0} is protected by {1}. Only they can change it.", avatar, owner);
