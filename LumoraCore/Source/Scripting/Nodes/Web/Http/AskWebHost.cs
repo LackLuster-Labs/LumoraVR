@@ -10,7 +10,7 @@ namespace Lumora.Core.Scripting;
 
 // prompt text is the engines, never the scripts. unopenable address or text naming no host = denied, no prompt
 // ignored, closed or two minutes, isnt kept
-[Node("Network/Access/Request Host Access", Capability.Web, Description = "Asks the local user to allow scripts to contact a web host, reporting approval, refusal or dismissal.",
+[Node("Network/Access/Ask Web Host", Capability.Web, Description = "Asks the local user to allow scripts to contact a web host, reporting approval, refusal or dismissal.",
     Keywords = "permission, allow site, web permission, ask user")]
 [Answers("allowed", "denied", "ignored")]
 public sealed class AskWebHost : AwaitNode<HostAccessAnswer>

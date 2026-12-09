@@ -38,7 +38,8 @@ public static class NodeOverloadInference
             yield break;
         }
         var definition = current.Definition;
-        if (current.ConnectableInputIndex(input) < 0 || FunctionSignature.IsFunctionNode(definition.Kind) || definition.IsScriptCall || definition.IsScriptRun)
+        if (current.ConnectableInputIndex(input) < 0 || FunctionSignature.IsFunctionNode(definition.Kind) || definition.IsScriptCall || definition.IsScriptRun
+            || definition.IsValueCall)
             yield break;
 
         if (!definition.IsGeneric)

@@ -280,7 +280,8 @@ public sealed class NodeRegistry
         overload = null!;
         error = string.Empty;
 
-        if (FunctionSignature.IsFunctionNode(definition.Kind) || definition.IsScriptCall || definition.IsScriptRun || definition.IsMethodCall)
+        if (FunctionSignature.IsFunctionNode(definition.Kind) || definition.IsScriptCall || definition.IsScriptRun || definition.IsMethodCall
+            || definition.IsValueCall)
             return TryShapeFunction(definition, signature, out overload, out error);
 
         if (definition.IsGeneric)
@@ -303,6 +304,8 @@ public sealed class NodeRegistry
         }
         if (definition.GrowsExits)
             return TryGrow(definition, signature, out overload, out error);
+        if (definition.GrowsRepeats)
+            return TryGrowRepeats(definition, signature, out overload, out error);
 
         if (!TryCanonicalSignature(signature, out var canonical))
         {
@@ -375,6 +378,7 @@ public sealed class NodeRegistry
     // Run Script Function's own ports, both names a FunctionSignature keeps for itself so no argument takes them
     public const string ScriptRunTargetPort = "target";
     public const string ScriptRunFunctionPort = "function";
+    public const string ValueCallFunctionPort = "function";
 
     private static NodeOverload FunctionShape(NodeDefinition definition, FunctionSignature signature)
     {
@@ -397,6 +401,20 @@ public sealed class NodeRegistry
                 new(ScriptRunTargetPort, slot, null, hasDefault: false),
                 new(ScriptRunFunctionPort, ScriptTypes.String, null, hasDefault: false),
             };
+            takes.AddRange(signature.Inputs);
+            return new NodeOverload(definition, Array.Empty<ScriptType>(), takes, signature.Outputs, new[] { "in" },
+                new[] { "next", ActionNode.FailedExit }, null, false, null, null, null, function: signature);
+        }
+        if (definition.IsValueCall)
+        {
+            if (!ScriptTypes.TryGet("function", out var function))
+                throw new InvalidOperationException("calling a function value needs the function type");
+            foreach (var port in signature.Inputs)
+            {
+                if (port.Name == ValueCallFunctionPort)
+                    throw new InvalidOperationException($"'{port.Name}' is the node's own port, give the argument another name");
+            }
+            var takes = new List<NodePort> { new(ValueCallFunctionPort, function, null, hasDefault: false) };
             takes.AddRange(signature.Inputs);
             return new NodeOverload(definition, Array.Empty<ScriptType>(), takes, signature.Outputs, new[] { "in" },
                 new[] { "next", ActionNode.FailedExit }, null, false, null, null, null, function: signature);
@@ -489,6 +507,107 @@ public sealed class NodeRegistry
             error = $"{definition.Name}: {ex.Message}";
             return false;
         }
+        lock (definition.Lock)
+        {
+            if (!definition.Shaped.TryGetValue(key, out overload!))
+                definition.Shaped[key] = overload = made;
+        }
+        return true;
+    }
+
+    // inputs ending in a number make the repeating run, Group of them per repeat, numbered from 1 in order. the rest
+    // keep their places, the runs settings stay after it
+    private static int RepeatsOf(NodeDefinition definition, NodeOverload declared, out List<string> bases)
+    {
+        bases = new List<string>();
+        int group = definition.RepeatGroup;
+        var run = declared.Inputs.Where(p => !p.IsSetting && p.Name.Length > 1 && char.IsDigit(p.Name[^1])).ToList();
+        if (run.Count == 0 || run.Count % group != 0)
+            throw new InvalidOperationException($"[Repeats] wants its numbered inputs in groups of {group}");
+        int count = run.Count / group;
+        for (int i = 0; i < group; i++)
+        {
+            var name = run[i].Name;
+            if (!name.EndsWith('1') || name.Length < 2 || char.IsDigit(name[^2]))
+                throw new InvalidOperationException($"[Repeats] numbers its first repeat 1, not {name}");
+            bases.Add(name[..^1]);
+        }
+        for (int r = 0; r < count; r++)
+        {
+            for (int i = 0; i < group; i++)
+            {
+                if (run[r * group + i].Name != bases[i] + (r + 1).ToString(CultureInfo.InvariantCulture))
+                    throw new InvalidOperationException($"[Repeats] expected {bases[i]}{r + 1}, found {run[r * group + i].Name}");
+            }
+        }
+        if (count < definition.MinRepeats || count > definition.MaxRepeats)
+            throw new InvalidOperationException($"[Repeats] declares {count} repeats, outside {definition.MinRepeats} to {definition.MaxRepeats}");
+        return count;
+    }
+
+    // a repeating node at the count "sig" gives, "5" for five. the declared count is its own overload so cards saved
+    // without "sig" open unchanged. no method backs a grown one, the node's own Emit reads its ports
+    private static bool TryGrowRepeats(NodeDefinition definition, string signature, out NodeOverload overload, out string error)
+    {
+        overload = null!;
+        error = string.Empty;
+        if (!int.TryParse(signature.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int count))
+        {
+            error = $"{definition.Name} takes its number of repeats in \"sig\", not \"{signature}\"";
+            return false;
+        }
+        if (count < definition.MinRepeats || count > definition.MaxRepeats)
+        {
+            error = $"{definition.Name} repeats {definition.MinRepeats} to {definition.MaxRepeats} times, not {count}";
+            return false;
+        }
+        if (count == definition.RepeatRun)
+        {
+            overload = definition.Overloads[0];
+            return true;
+        }
+        var key = count.ToString(CultureInfo.InvariantCulture);
+        lock (definition.Lock)
+        {
+            if (definition.Shaped.TryGetValue(key, out overload!))
+                return true;
+        }
+        var declared = definition.Overloads[0];
+        RepeatsOf(definition, declared, out var bases);
+        var defaults = definition.RepeatDefaults is { } named
+            ? definition.ClrType.GetMethod(named, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static, new[] { typeof(string), typeof(int), typeof(int) })
+            : null;
+        var inputs = new List<NodePort>();
+        bool placed = false;
+        foreach (var port in declared.Inputs)
+        {
+            bool repeating = !port.IsSetting && port.Name.Length > 1 && char.IsDigit(port.Name[^1]);
+            if (!repeating)
+            {
+                inputs.Add(port);
+                continue;
+            }
+            if (placed)
+                continue;
+            placed = true;
+            for (int r = 1; r <= count; r++)
+            {
+                for (int i = 0; i < bases.Count; i++)
+                {
+                    var template = declared.Inputs.First(p => p.Name == bases[i] + "1");
+                    object? value = template.Default;
+                    bool has = template.HasDefault;
+                    if (defaults?.Invoke(null, new object[] { bases[i], r, count }) is { } given)
+                    {
+                        value = given;
+                        has = true;
+                    }
+                    inputs.Add(new NodePort(bases[i] + r.ToString(CultureInfo.InvariantCulture), template.Type, value, has));
+                }
+            }
+        }
+        var made = new NodeOverload(definition, declared.TypeArguments, inputs, declared.Outputs, Array.Empty<string>(), Array.Empty<string>(),
+            null, false, null, null, null, signature: key);
         lock (definition.Lock)
         {
             if (!definition.Shaped.TryGetValue(key, out overload!))
@@ -625,6 +744,9 @@ public sealed class NodeRegistry
                         return;
                     definition.Overloads.Add(FunctionShape(definition, FunctionSignature.Empty));
                     break;
+                case NodeKind.Action when definition.IsValueCall:
+                    definition.Overloads.Add(FunctionShape(definition, FunctionSignature.Empty));
+                    break;
                 case NodeKind.Action when definition.IsScriptRun:
                     // host without slots means no scripts to run, node not offered
                     if (!ScriptTypes.TryGet("slot", out _))
@@ -669,6 +791,12 @@ public sealed class NodeRegistry
                         definition.Overloads.RemoveAll(o => o.Method != null && !_keepOverload(o.Method));
                         if (definition.Overloads.Count == 0)
                             return;
+                    }
+                    if (definition.RepeatGroup > 0)
+                    {
+                        if (definition.Overloads.Count != 1)
+                            throw new InvalidOperationException("a [Repeats] node has one Run");
+                        definition.RepeatRun = RepeatsOf(definition, definition.Overloads[0], out _);
                     }
                     definition.Preferred = PreferredOf(definition.Overloads);
                     if (_keepOverload == null && definition.Overloads.TrueForAll(o => o.IsFormer))
@@ -725,7 +853,7 @@ public sealed class NodeRegistry
             return NodeKind.EvaluateFunction;
         if (type == typeof(CallScriptFunction) || type == typeof(AwaitComponentMethod))
             return NodeKind.Await;
-        if (type == typeof(CallComponentMethod) || type == typeof(RunScriptFunction))
+        if (type == typeof(CallComponentMethod) || type == typeof(RunScriptFunction) || type == typeof(CallFunctionValue))
             return NodeKind.Action;
         if (typeof(ValueNode).IsAssignableFrom(type))
             return NodeKind.Value;

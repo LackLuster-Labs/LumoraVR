@@ -12,6 +12,6 @@ public sealed class UndoBatch : FlowNode
     public override void Build(FlowBuilder f)
     {
         f.Input<string>("description");
-        f.Scope(nameof(BeginUndoBatch), nameof(EndUndoBatch), f.Out("body"), f.Out("next"));
+        f.Scope(nameof(OpenUndoBatch), nameof(CloseUndoBatch), f.Out("body"), f.Out("next"));
     }
 }

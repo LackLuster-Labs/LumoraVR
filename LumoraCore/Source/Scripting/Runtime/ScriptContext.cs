@@ -96,8 +96,8 @@ public sealed class ScriptContext : ScriptContextBase
         }
     }
 
-    // an impulse from a flow the user set off by hand counts as theirs too, the sender sets this right before raising it
-    // and the impulse's cause keeps it
+    // a signal from a flow the user set off by hand counts as theirs too, the sender sets this right before raising it
+    // and the signal's cause keeps it
     private bool _handedActed;
 
     internal void HandActed(bool acted) => _handedActed = acted;
@@ -107,7 +107,7 @@ public sealed class ScriptContext : ScriptContextBase
     // a waiting loop's next turn carries on its flow with nothing raised in between
     protected override void RestoreFlowMark(object? mark) => RestoreFlow(mark);
 
-    // a Send Impulse that waits, the word its receivers' flows start under and the one each runs in here
+    // a Send Signal that waits, the word its receivers' flows start under and the one each runs in here
     internal int TakeWaitWord() => TakeFlowWord();
 
     internal int JoinWith(ScriptContext sender, int senderWord) => JoinFlow(sender, senderWord);

@@ -6,7 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-[Node("Users/Status/Voice", Capability.UsersRead, Description = "How a user is heard.",
+[Node("Users/State/Voice", Capability.UsersRead, Description = "How a user is heard.",
     Keywords = "muted, mute, whisper, shout, broadcast, silenced")]
 public sealed class UserVoice : ReadNode
 {

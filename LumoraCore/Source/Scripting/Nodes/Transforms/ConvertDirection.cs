@@ -6,7 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-[Node("Transform/Conversion/Convert Direction", Capability.WorldRead, Description = "Carries a direction from one slot's space into another's with its length kept: a line drawn along it in the one space points along the answer in the other, however the slots are scaled. ok is false, and the value as given, when a space wired to it is gone.",
+[Node("Transform/Spaces/Convert Direction", Capability.WorldRead, Description = "Carries a direction from one slot's space into another's with its length kept: a line drawn along it in the one space points along the answer in the other, however the slots are scaled. ok is false, and the value as given, when a space wired to it is gone.",
     Keywords = "local to global, global to local, local forward to world")]
 public sealed class ConvertDirection : ReadNode
 {

@@ -28,7 +28,7 @@ public sealed class HandCanGrab : ReadNode
             return false;
         for (var current = slot; current != null && !current.IsRemoved; current = current.Parent)
         {
-            if (!ReferenceEquals(current, slot) && current.GetComponent<SearchBlock>() != null)
+            if (!ReferenceEquals(current, slot) && current.GetComponent<SearchStop>() != null)
                 return false;
             foreach (var grabbable in current.GetComponentsImplementing<IGrabbable>())
             {

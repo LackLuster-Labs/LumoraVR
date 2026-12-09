@@ -5,7 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-[Node("Math/Geometry 3D/Closest Points Between Lines", Description = "The nearest pair of points on two endless lines, each a point on it and a direction, and how far apart they are.")]
+[Node("Math/Geometry/Closest Points Between Lines", Description = "The nearest pair of points on two endless lines, each a point on it and a direction, and how far apart they are.")]
 public sealed class ClosestPointsBetweenLines : ValueNode
 {
     // squared sine of the angle between the lines. below this, float rounding decides where the pair lands

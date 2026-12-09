@@ -55,6 +55,9 @@ internal sealed class ScriptPackUndo : IUndoBatch, IUndoTargetQuery, IUndoRetarg
 
     public bool Redo() => Apply(false);
 
+    // undone or redone once, a sliced unpack still going stops there
+    internal bool Applied { get; private set; }
+
     public void Retarget(UndoForward forward)
     {
         foreach (var change in _changes)
@@ -67,6 +70,7 @@ internal sealed class ScriptPackUndo : IUndoBatch, IUndoTargetQuery, IUndoRetarg
 
     private bool Apply(bool back)
     {
+        Applied = true;
         bool any = false;
         foreach (var change in _changes)
         {

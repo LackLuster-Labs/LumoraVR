@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-[Node("Math/Geometry 3D/Ray Plane Intersection", Description = "Finds where a ray meets a plane. Hit is true only when the intersection is ahead of the ray's origin.")]
+[Node("Math/Geometry/Ray Plane Intersection", Description = "Finds where a ray meets a plane. Hit is true only when the intersection is ahead of the ray's origin.")]
 public sealed class RayPlaneIntersection : ValueNode
 {
     public static void Run(float3 origin, [Default(0, -1, 0)] float3 direction, float3 planePoint, [Default(0, 1, 0)] float3 planeNormal,

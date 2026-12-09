@@ -17,10 +17,13 @@ internal static class ScriptComponents
     private static readonly ConcurrentDictionary<Type, Type?> ValueTypes = new();
     private static readonly ConcurrentDictionary<Type, Dictionary<string, MethodInfo[]>> MethodTable = new();
     private static readonly ConcurrentDictionary<Type, bool> Hidden = new();
+    // a member's inspector hiding, read off its attribute once. scripts asking a field by name every frame read it each time
+    private static readonly ConcurrentDictionary<FieldInfo, bool> HiddenMembers = new();
+    // old member names off [OldName], per type, so a graph saved before a member was renamed still finds it -xlinka
+    private static readonly ConcurrentDictionary<Type, Dictionary<string, int>> OldMembers = new();
 
-    // matches the plain type name, or for generics the browser name "ValueVariable<float>" and the runtime spelling
-    // older scripts use "ValueVariable<Single>"
-    // then the same for each base type up to Component so "Collider" finds every collider
+    // plain type name, or for generics the browser name ValueVariable<float> and the ValueVariable<Single> older
+    // scripts use, then the same up each base type to Component so Collider finds every collider - xlinka
     public static bool IsNamed(Component component, string type)
     {
         foreach (var name in Names.GetOrAdd(component.GetType(), NamesOf))
@@ -47,6 +50,13 @@ internal static class ScriptComponents
             var plain = current.Name;
             int tick = plain.IndexOf('`');
             names.Add(tick >= 0 ? plain[..tick] : plain);
+            // a type renamed since still answers to the name graphs saved it under -xlinka
+            foreach (var old in WorkerManager.OldNamesOf(current))
+            {
+                var stem = old[(old.LastIndexOf('.') + 1)..];
+                int mark = stem.IndexOf('`');
+                names.Add(mark >= 0 ? stem[..mark] : stem);
+            }
             if (current.IsGenericType)
             {
                 names.Add(ComponentLibrary.DisplayName(current));
@@ -62,7 +72,7 @@ internal static class ScriptComponents
         valueType = null!;
         if (component is AvatarProtection || component.GetSyncMember(index) is not IField member || member is ISyncRef
             || member is ConflictingSyncElement { IsHostOnly: true }
-            || component.GetSyncMemberFieldInfo(index).GetCustomAttribute<HideInInspectorAttribute>() != null)
+            || HiddenMembers.GetOrAdd(component.GetSyncMemberFieldInfo(index), static info => info.GetCustomAttribute<HideInInspectorAttribute>() != null))
             return false;
         if (ValueTypes.GetOrAdd(member.GetType(), ValueTypeOf) is not { } type)
             return false;
@@ -78,7 +88,21 @@ internal static class ScriptComponents
             if (component.GetSyncMemberName(i) == name)
                 return i;
         }
-        return -1;
+        return OldMembers.GetOrAdd(component.GetType(), static (_, c) => OldMembersOf(c), component).TryGetValue(name, out int old) ? old : -1;
+    }
+
+    private static Dictionary<string, int> OldMembersOf(Component component)
+    {
+        var old = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (int i = 0; i < component.SyncMemberCount; i++)
+        {
+            if (component.GetSyncMemberFieldInfo(i)?.GetCustomAttribute<OldNameAttribute>() is { } renamed)
+            {
+                foreach (var name in renamed.OldNames)
+                    old.TryAdd(name, i);
+            }
+        }
+        return old;
     }
 
     private static Type? ValueTypeOf(Type memberType)
@@ -91,9 +115,8 @@ internal static class ScriptComponents
         return null;
     }
 
-    // the inspector's buttons on the type by that name, every overload, empty when there are none
-    // exactly what gets a button row so a graph can never reach a method a person couldn't press, less the inspector
-    // only ones
+    // exactly what gets an inspector button row so a graph can never reach a method a person couldnt press, minus the
+    // inspector only ones - xlinka
     public static MethodInfo[] Methods(Component component, string name)
         => MethodTable.GetOrAdd(component.GetType(), MethodsOf).GetValueOrDefault(name) ?? Array.Empty<MethodInfo>();
 

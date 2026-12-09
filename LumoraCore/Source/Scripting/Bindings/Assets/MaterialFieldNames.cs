@@ -9,13 +9,13 @@ namespace Lumora.Core.Scripting;
 // resolve exact member names before case-insensitive names and material aliases with first match winning - xlinka
 internal static class MaterialFieldNames
 {
-    private static readonly string[] Main = { "AlbedoColor", "TintColor", "Color" };
-    private static readonly string[] Glow = { "EmissiveColor", "EmissionColor" };
-    private static readonly string[] Picture = { "AlbedoTexture", "Texture" };
-    private static readonly string[] Normal = { "NormalMap" };
-    private static readonly string[] GlowMap = { "EmissiveMap", "EmissionMap" };
-    private static readonly string[] Smooth = { "Smoothness", "Glossiness" };
-    private static readonly string[] Cutoff = { "AlphaCutoff", "AlphaClip" };
+    private static readonly string[] Main = { "BaseColor", "Tint", "Color" };
+    private static readonly string[] Glow = { "GlowColor" };
+    private static readonly string[] Picture = { "BaseTexture", "GlyphAtlas" };
+    private static readonly string[] Normal = { "NormalTexture" };
+    private static readonly string[] GlowMap = { "GlowTexture" };
+    private static readonly string[] Smooth = { "Smoothness" };
+    private static readonly string[] Cutoff = { "AlphaCutoff" };
 
     private static readonly Dictionary<string, string[]> FileNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -35,9 +35,9 @@ internal static class MaterialFieldNames
         ["_Smoothness"] = Smooth,
         ["_Metallic"] = new[] { "Metallic" },
         ["_Cutoff"] = Cutoff,
-        ["_BumpScale"] = new[] { "NormalScale" },
-        ["_MetallicGlossMap"] = new[] { "MetallicMap", "MetallicGlossMap" },
-        ["_OcclusionMap"] = new[] { "OcclusionMap" },
+        ["_BumpScale"] = new[] { "NormalStrength" },
+        ["_MetallicGlossMap"] = new[] { "MetallicTexture" },
+        ["_OcclusionMap"] = new[] { "OcclusionTexture" },
     };
 
     // the member's index on the material, -1 when it has none by that name

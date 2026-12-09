@@ -13,7 +13,7 @@ using Lumora.Shading;
 
 namespace Lumora.Core.Scripting;
 
-// compile locally on a worker; no network traffic or datamodel writes - xlinka
+// compiles locally on a worker, no network traffic and no datamodel writes - xlinka
 public abstract class NodeBoard
 {
     public const double CheckDelaySeconds = 0.25;
@@ -23,6 +23,9 @@ public abstract class NodeBoard
 
     // node list rebuilds on add/remove and this often anyway to catch a component that turns up after its slot
     private const double NodeSweepSeconds = 1.0;
+
+    // false when the timed sweep can find nothing, see ScriptNodeGroup
+    protected virtual bool SweepsOnTime => true;
 
     // reading nodes for a check is main thread work. ms per frame across the whole world, always at least one node
     private const double CheckBudgetMs = 2.0;
@@ -43,15 +46,17 @@ public abstract class NodeBoard
     private readonly List<ScriptGraphNode> _all = new();
     private readonly List<ScriptGraphNode> _sweep = new();
     private readonly List<ScriptGraphNode> _shown = new();
-    // edits counted as the nodes make them, so a poll with none since the last walk rehashes only the nodes that
-    // point out into the world. every running graph's nodes walked twice a second was a millisecond a frame in a
-    // big world, mostly waiting on memory -xlinka
+    // edits get counted as nodes make them so a poll with none since the last walk only rehashes nodes pointing into
+    // the world. walking every graph twice a second cost a millisecond a frame in a big world, mostly memory - xlinka
     private int _edits;
     private int _walkedEdits = int.MinValue;
     private int _listVersion;
     private int _walkedList = -1;
     private int _plainHash;
     private readonly List<ScriptGraphNode> _pointing = new();
+    // bound objects only change by going or arriving, neither since the last hash means nothing to rehash - xlinka
+    private long _pointedAt = long.MinValue;
+    private int _pointedRevision;
     private bool _stopsTheGraph;
     private int _revision = int.MinValue;
     private double _changedAt;
@@ -102,7 +107,7 @@ public abstract class NodeBoard
     public bool HasProblems => _stopsTheGraph || _graphProblems.Count > 0;
 
     // running but not the current nodes, they dont compile or got refused on start so the last good ones keep going
-    // also briefly true while a good edit is still on its way in
+    // also briefly true while a good edit is still on its way in - xlinka
     public bool RunsStale => Runtime is { CanRun: true } runtime && LastCompile is { } last && runtime.GraphHash != last.GraphHash;
 
     public IReadOnlyList<string> GraphProblems => _graphProblems;
@@ -117,7 +122,7 @@ public abstract class NodeBoard
     public ScriptGraphBuild? LastBuild { get; private set; }
 
     // nodes with cards out as of this frame, what the view draws from
-    // rebuilt only on change so a big open graph walks no slots per frame
+    // rebuilt only on change so a big open graph walks no slots per frame - xlinka
     public IReadOnlyList<ScriptGraphNode> NodeList => _shown;
 
     // bumped whenever NodeList is rebuilt
@@ -221,9 +226,8 @@ public abstract class NodeBoard
         turn.Spent += Stopwatch.GetTimestamp() - since;
     }
 
-    // snapshot the nodes and check them on a worker with the kind's compiler
-    // only reading the nodes has to be on this thread. the json round trip and the hash both serialise the whole
-    // graph, on a few thousand nodes that was 60 ms and 12 MB of the frame every time a big graph changed -xlinka
+    // only reading the nodes has to be on this thread, the json round trip and the hash both serialise the whole graph
+    // and on a few thousand nodes that was 60 ms and 12 MB of the frame every time a big graph changed - xlinka
     private void BeginCheck()
     {
         var build = ScriptGraphPacking.Build(this, withPositions: false, validate: false);
@@ -312,7 +316,7 @@ public abstract class NodeBoard
 
     private void RefreshNodes(double now)
     {
-        if (!_nodesStale && !ListIsLive && now - _nodesSweptAt < NodeSweepSeconds)
+        if (!_nodesStale && !ListIsLive && (now - _nodesSweptAt < NodeSweepSeconds || !SweepsOnTime))
             return;
         BeforeList();
         _sweep.Clear();
@@ -350,12 +354,14 @@ public abstract class NodeBoard
         NodeListVersion++;
     }
 
-    // cheap enough per frame for a 1000 node graph, a node's content hash is only recomputed after an edit to it
-    // the same number either way: the walked part kept, the pointing nodes hashed again each time
+    // cheap enough per frame for a 1000 node graph, a node's content hash only gets recomputed after an edit to it
+    // same number either way, the walked part kept and the pointing nodes hashed again each time - xlinka
     private int Revision()
     {
+        long changes = CountsEdits ? World?.ReferenceController?.ElementChanges ?? long.MinValue : long.MinValue;
         if (!CountsEdits || _walkedEdits != _edits || _walkedList != _listVersion)
         {
+            _pointedAt = long.MinValue;
             var plain = new HashCode();
             plain.Add(_all.Count);
             _pointing.Clear();
@@ -372,6 +378,10 @@ public abstract class NodeBoard
             _walkedEdits = _edits;
             _walkedList = _listVersion;
         }
+        else if (changes != long.MinValue && changes == _pointedAt)
+        {
+            return _pointedRevision;
+        }
         var hash = new HashCode();
         hash.Add(_plainHash);
         foreach (var node in _pointing)
@@ -379,6 +389,8 @@ public abstract class NodeBoard
             hash.Add(node.ReferenceID.RawValue);
             hash.Add(node.ContentHash());
         }
-        return hash.ToHashCode();
+        _pointedRevision = hash.ToHashCode();
+        _pointedAt = changes;
+        return _pointedRevision;
     }
 }

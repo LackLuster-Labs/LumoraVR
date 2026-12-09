@@ -7,7 +7,7 @@ using Lumora.Core.Math;
 namespace Lumora.Script;
 
 // direction length doesn't matter, negative radius uses its size. no hit or zero direction reads zeros
-[Node("Math/Geometry 3D/Ray Sphere Intersection", Description = "Where a ray from origin along direction first reaches a sphere's surface, and how far along the ray: on the way in from outside, or on the way out when it starts inside.")]
+[Node("Math/Geometry/Ray Sphere Intersection", Description = "Where a ray from origin along direction first reaches a sphere's surface, and how far along the ray: on the way in from outside, or on the way out when it starts inside.")]
 public sealed class RaySphereIntersection : ValueNode
 {
     // outputs sit before radius only so radius can default to a new sphere mesh's size, port order is unchanged -xlinka

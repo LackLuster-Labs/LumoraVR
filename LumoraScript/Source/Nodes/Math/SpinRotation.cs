@@ -9,7 +9,7 @@ namespace Lumora.Script;
 // angular velocity is the spin axis by the right-hand rule, length in degrees/s
 // unwired drag is 0, a steady spin. zero spin or zero time turns nothing, negative time turns back -xlinka
 [FormerName("AngularVelocityTurn", Values = "drag=0")]
-[Node("Math/Physics/Spin Rotation", Description = "Where a spin has turned to after seconds while drag slows it, and the spin left by then. With no drag it is how far a steady spin turns.",
+[Node("Math/Motion/Spin Rotation", Description = "Where a spin has turned to after seconds while drag slows it, and the spin left by then. With no drag it is how far a steady spin turns.",
     Keywords = "torque, angular drag, spin down, delta rotation, spin, rotation per second")]
 public sealed class SpinRotation : ValueNode
 {

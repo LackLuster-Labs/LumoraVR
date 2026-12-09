@@ -9,7 +9,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Only registered types compile; graphs must never resolve arbitrary CLR names. - xlinka
+// only registered types compile, a graph must never resolve an arbitrary CLR name - xlinka
 public static class ScriptTypes
 {
     public const int MaxNameLength = 128;
@@ -20,6 +20,7 @@ public static class ScriptTypes
     private static readonly Dictionary<Type, ScriptType> _byClr = new();
     private static readonly Dictionary<string, Type> _genericByName = new(StringComparer.Ordinal);
     private static readonly Dictionary<Type, string> _genericByClr = new();
+    private static readonly Dictionary<string, ScriptType> _former = new(StringComparer.Ordinal);
 
     public static readonly ScriptType Bool;
     public static readonly ScriptType Int;
@@ -83,6 +84,7 @@ public static class ScriptTypes
             AddCoded(name, codec);
 
         Add(new ScriptType("uri", typeof(Uri), ScriptTypeKind.Handle));
+        Add(new ScriptType("function", typeof(ScriptFunctionRef), ScriptTypeKind.Handle));
         Add(new ScriptType("bigint", typeof(ScriptBigInt), ScriptTypeKind.Handle));
         RegisterGenericHandle("list", typeof(ScriptList<>));
         RegisterGenericHandle("dict", typeof(ScriptDictionary<,>));
@@ -144,6 +146,16 @@ public static class ScriptTypes
         if (!IsPlainName(name))
             throw new ArgumentException($"'{name}' is not a usable script type name", nameof(name));
         Register(name, codec.ClrType, () => new ScriptType(name, codec.ClrType, ScriptTypeKind.Coded, codec: codec));
+    }
+
+    // a renamed type still parses under the name saved graphs spell it with, it never lists under it - xlinka
+    public static void RegisterFormerName(string formerName, Type clrType)
+    {
+        lock (_lock)
+        {
+            if (!_byName.ContainsKey(formerName) && _byClr.TryGetValue(clrType, out var type))
+                _former[formerName] = type;
+        }
     }
 
     // carried as one of its names
@@ -324,7 +336,7 @@ public static class ScriptTypes
 
         lock (_lock)
         {
-            if (_byName.TryGetValue(name, out type!))
+            if (_byName.TryGetValue(name, out type!) || _former.TryGetValue(name, out type!))
                 return true;
         }
 

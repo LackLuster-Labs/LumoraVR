@@ -6,7 +6,7 @@ using Lumora.Script;
 namespace Lumora.Core.Scripting;
 
 // allocation byte plus one, shared by all peers. Zero means the allocation is not known yet - xlinka
-[Node("Users/Info/Session Number", Capability.UsersRead, Description = "A number for the user that every machine agrees on. Their number is reserved for them for this session, including when they leave and rejoin; 0 when unknown.",
+[Node("Users/Details/Session Number", Capability.UsersRead, Description = "A number for the user that every machine agrees on. Their number is reserved for them for this session, including when they leave and rejoin; 0 when unknown.",
     Keywords = "player number, user number, session id, join number, user index")]
 public sealed class UserSessionNumber : ReadNode
 {

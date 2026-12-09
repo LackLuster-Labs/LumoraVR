@@ -6,7 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-[Node("Users/Info/Device", Capability.UsersRead, Description = "Reads the user's reported device, platform, view mode and app versions.",
+[Node("Users/Details/Device", Capability.UsersRead, Description = "Reads the user's reported device, platform, view mode and app versions.",
     Keywords = "vr or desktop, desktop mode, headset, platform, view mode, third person, version")]
 public sealed class UserDevice : ReadNode
 {

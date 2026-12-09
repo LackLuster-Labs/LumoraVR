@@ -15,8 +15,8 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Scripting;
 
-// packing changes card visibility and parenting, not execution
-// skip another user's held nodes; under a user root require that owner or their consent - xlinka
+// packing changes card visibility and parenting, never execution
+// another users held nodes get skipped, under a user root it needs that owner or their consent - xlinka
 public static partial class ScriptGraphEditing
 {
     // packed node gets no grab body either. a script node's body comes or goes over the next frames, see
@@ -106,21 +106,81 @@ public static partial class ScriptGraphEditing
         if (nodes.Count == 0 || nodes[0].World is not { } world)
             return opened;
         var record = new ScriptPackUndo(UnpackStep);
-        int refused = 0;
-        Slot? refusedOn = null;
         var live = nodes.Where(node => !node.IsDestroyed && node.Slot is { IsDestroyed: false }).ToList();
         var opener = world.LocalUser?.Root;
         var moves = opener != null ? BringToOpener(live, opener) : null;
-        foreach (var node in live)
+        var run = new UnpackRun(world, record, live, moves, opened);
+        bool finished = run.Step(live.Count >= SlicedFrom ? SliceTicks : 0);
+        if (run.Refused > 0)
+            error = Refusal(world, run.RefusedOn, "unpack", run.Refused);
+        if (record.Count > 0 || !finished)
+            InspectorUndo.Record(world, record);
+        if (!finished)
+            world.RunOnNextUpdate(run.Continue);
+        return opened;
+    }
+
+    // a big unpack opens its nodes a 4 ms slice a frame, the first slice right away. a converted table's twelve thousand
+    // nodes in one go held the frame over a tenth of a second before a card was even built. still one undo step, an undo
+    // or redo of it stops whatever is left - xlinka
+    private const int SlicedFrom = 512;
+    private static readonly long SliceTicks = System.Diagnostics.Stopwatch.Frequency * 4 / 1000;
+
+    private sealed class UnpackRun
+    {
+        private readonly World _world;
+        private readonly ScriptPackUndo _record;
+        private readonly List<ScriptGraphNode> _live;
+        private readonly Dictionary<ScriptGraphNode, ScriptGraphPlacement.Frame>? _moves;
+        private readonly List<ScriptGraphNode> _opened;
+        private int _at;
+
+        public int Refused { get; private set; }
+        public Slot? RefusedOn { get; private set; }
+
+        public UnpackRun(World world, ScriptPackUndo record, List<ScriptGraphNode> live,
+            Dictionary<ScriptGraphNode, ScriptGraphPlacement.Frame>? moves, List<ScriptGraphNode> opened)
         {
+            _world = world;
+            _record = record;
+            _live = live;
+            _moves = moves;
+            _opened = opened;
+        }
+
+        // true once every node had its turn, none or less runs it to the end
+        public bool Step(long ticks)
+        {
+            long start = ticks > 0 ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            while (_at < _live.Count)
+            {
+                Open(_live[_at++]);
+                if (ticks > 0 && System.Diagnostics.Stopwatch.GetTimestamp() - start >= ticks)
+                    break;
+            }
+            return _at >= _live.Count;
+        }
+
+        public void Continue()
+        {
+            if (_record.Applied || _world.IsDisposed || _world.IsDestroyed)
+                return;
+            if (!Step(SliceTicks))
+                _world.RunOnNextUpdate(Continue);
+        }
+
+        private void Open(ScriptGraphNode node)
+        {
+            if (node.IsDestroyed || node.Slot is not { IsDestroyed: false } slot)
+                return;
             bool done = false;
             try
             {
-                record.Around(node, () =>
+                _record.Around(node, () =>
                 {
                     SetPacked(node, false);
-                    if (!node.Packed.Value && moves != null && moves.TryGetValue(node, out var pose))
-                        pose.Apply(node.Slot);
+                    if (!node.Packed.Value && _moves != null && _moves.TryGetValue(node, out var pose))
+                        pose.Apply(slot);
                 });
                 done = !node.Packed.Value;
             }
@@ -129,19 +189,14 @@ public static partial class ScriptGraphEditing
             }
             if (done)
             {
-                opened.Add(node);
+                _opened.Add(node);
             }
             else
             {
-                refused++;
-                refusedOn ??= node.Slot;
+                Refused++;
+                RefusedOn ??= slot;
             }
         }
-        if (refused > 0)
-            error = Refusal(world, refusedOn, "unpack", refused);
-        if (record.Count > 0)
-            InspectorUndo.Record(world, record);
-        return opened;
     }
 
     // one graph's nodes in the plane of its first node, scale and all, with its bounds there
@@ -170,15 +225,29 @@ public static partial class ScriptGraphEditing
 
         public float3 Local(Slot slot) => Inverse * (slot.GlobalPosition - Origin) / Size;
 
-        public void Add(ScriptGraphNode node)
+        public void Add(ScriptGraphNode node, Dictionary<(NodeOverload?, bool, bool), float2> sizes)
         {
             Nodes.Add(node);
             var at = Local(node.Slot);
-            var layout = ScriptCardLayout.For(node, 0);
+            var size = SizeOf(node, sizes);
             Left = MathF.Min(Left, at.x);
-            Right = MathF.Max(Right, at.x + layout.Width * ScriptEditorStyle.CardScale);
+            Right = MathF.Max(Right, at.x + size.x * ScriptEditorStyle.CardScale);
             Top = MathF.Max(Top, at.y);
-            Bottom = MathF.Min(Bottom, at.y - layout.Height * ScriptEditorStyle.CardScale);
+            Bottom = MathF.Min(Bottom, at.y - size.y * ScriptEditorStyle.CardScale);
+        }
+
+        // a shut card's size follows its overload, whether it is a material preview and whether it shows a note, so
+        // one layout a kind is worked out, not one a node - xlinka
+        private static float2 SizeOf(ScriptGraphNode node, Dictionary<(NodeOverload?, bool, bool), float2> sizes)
+        {
+            var key = (node.Overload, node.ShaderSpace != null, ScriptNodeCard.NoteOf(node).Length > 0);
+            if (!sizes.TryGetValue(key, out var size))
+            {
+                var layout = ScriptCardLayout.For(node, 0);
+                size = new float2(layout.Width, layout.Height);
+                sizes[key] = size;
+            }
+            return size;
         }
     }
 
@@ -194,6 +263,7 @@ public static partial class ScriptGraphEditing
     {
         var blocks = new List<OpenedBlock>();
         var byHome = new Dictionary<Slot, OpenedBlock>();
+        var sizes = new Dictionary<(NodeOverload?, bool, bool), float2>();
         foreach (var node in nodes)
         {
             if (node.Slot is not { IsActive: true } slot)
@@ -205,7 +275,7 @@ public static partial class ScriptGraphEditing
                 byHome[home] = block;
                 blocks.Add(block);
             }
-            block.Add(node);
+            block.Add(node, sizes);
         }
         if (blocks.Count == 0)
             return null;

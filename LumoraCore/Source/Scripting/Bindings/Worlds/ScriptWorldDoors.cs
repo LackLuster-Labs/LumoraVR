@@ -140,7 +140,7 @@ internal static class ScriptWorldDoors
             return new Arrival(null, null, SessionShut.Resolve());
         string name = string.IsNullOrEmpty(entry.Name) ? entry.JoinUrl!.Host : entry.Name;
         return await OnWorld(userspace, () => Here(manager, sessionId) is { } landed ? Focus(manager, landed, focus)
-            : Join(manager, name, entry.AllJoinUrls, focus)).ConfigureAwait(false);
+            : Join(manager, name, entry.AllJoinUrls, focus, entry.ListedWorldId)).ConfigureAwait(false);
     }
 
     private static World? Here(WorldManager manager, string? sessionId)
@@ -163,7 +163,8 @@ internal static class ScriptWorldDoors
     }
 
     // one join at a time, same as the dash and the orb. the loading service does the email check for every join
-    private static Arrival Join(WorldManager manager, string name, IReadOnlyList<Uri> addresses, bool focus)
+    // listedWorldId only for an entry the directory listed, a link's own addresses never carry one
+    private static Arrival Join(WorldManager manager, string name, IReadOnlyList<Uri> addresses, bool focus, string? listedWorldId = null)
     {
         if (addresses.Count == 0)
             return new Arrival(null, null, NoAddress.Resolve());
@@ -172,7 +173,7 @@ internal static class ScriptWorldDoors
         {
             if (loader.IsLoading)
                 return new Arrival(null, null, AlreadyJoining.Resolve());
-            var joining = loader.JoinSessionAsync(name, addresses, focusWhenReady: focus);
+            var joining = loader.JoinSessionAsync(name, addresses, focusWhenReady: focus, listedWorldId: listedWorldId);
             return joining != null ? new Arrival(null, joining, null) : new Arrival(null, null, AlreadyJoining.Resolve());
         }
         if (AccountEmail.JoinsHeld)

@@ -5,7 +5,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-[Node("Users/Status/Is Local User", Capability.UsersRead, Description = "Whether the user is the person at this machine. For the host, use Is Host.")]
+[Node("Users/State/Is Local User", Capability.UsersRead, Description = "Whether the user is the person at this machine. For the host, use Is Host.")]
 public sealed class IsMachineUser : ReadNode
 {
     [return: Port("local")]

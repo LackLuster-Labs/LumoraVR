@@ -11,9 +11,8 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Scripting;
 
-// derive groups locally from wires, never save or sync the grouping; each peer runs events selected by Fires
-// keep the old run while compiling on a worker, including after the maker leaves
-// disabling home pauses stored values, flow state and waits; a new group waits for its first activation - xlinka
+// groups come from wires on each peer and never save or sync, Fires picks which peer runs each event. the old
+// run keeps going while a worker compiles, home off pauses values flows and waits, new groups wait for on - xlinka
 public sealed class ScriptNodeGroup : NodeBoard
 {
     private static int _serials;
@@ -66,7 +65,7 @@ public sealed class ScriptNodeGroup : NodeBoard
     public override bool IsShown => !_dissolved && NodeList.Count > 0;
 
     // the slot the group's off root nodes share, or the first node's own slot when none sit on an object
-    // This Object reads it and events without a source of their own listen on it
+    // This Object reads it and events without a source of their own listen on it - xlinka
     public Slot? Slot => _home;
 
     // the home this group is filed under in the world's index, only the index writes it
@@ -90,13 +89,13 @@ public sealed class ScriptNodeGroup : NodeBoard
 
     public bool IsRunning => _runtime is { CanRun: true };
 
-    // on its way to running here: its object on, not checked yet or checked clean and compiling, nothing refused.
-    // a group that has problems, nothing to run or waits for its object counts as settled
+    // its object on, not checked yet or checked clean and compiling, nothing refused. one with problems, nothing to run
+    // or waiting on its object counts as settled - xlinka
     internal bool StartPending
         => !_dissolved && _members.Count > 0 && _runtime == null && !IsPaused && !_refused && (!IsChecked || (!HasProblems && HasWork(LastCompile)));
 
     // home off, no event starts a flow and nothing updates or drives, but what was already waiting still comes due on
-    // time like a Delay
+    // time like a Delay - xlinka
     public bool IsPaused => _dissolved || _home is not { IsActive: true };
 
     // needs the group on, the node's own slot on and the node enabled. lifecycle events always get through
@@ -140,7 +139,7 @@ public sealed class ScriptNodeGroup : NodeBoard
     }
 
     // fresh nodes joining, sorted by id. members stay in id order like a regroup leaves them, a spawner's new ids sort
-    // last so this is nearly always just an append
+    // last so this is nearly always just an append - xlinka
     internal void AddMembers(List<ScriptGraphNode> added)
     {
         if (added.Count == 0)
@@ -203,9 +202,8 @@ public sealed class ScriptNodeGroup : NodeBoard
         _handed.Clear();
     }
 
-    // a node at the world root never drags the home there. saves can have every browser node at the root and wiring
-    // one in would move This Object and unbound events onto a nodes own slot. a graph wholly at the root keeps its
-    // lowest id nodes slot like its saves always had -xlinka
+    // a node at the world root never drags the home there, saves can have every browser node at the root and wiring one
+    // in would move This Object onto its slot. a graph wholly at the root keeps its lowest id nodes slot - xlinka
     internal void UpdateHome()
     {
         Slot? common = null;
@@ -280,12 +278,31 @@ public sealed class ScriptNodeGroup : NodeBoard
         Reconcile();
     }
 
-    // dormant graphs cannot run until enabled. Skip polling and hashing their nodes to avoid world-size
-    // work for graphs that have never started - xlinka
+    // dormant graphs cant run till switched on, polling and hashing them is world sized work for nothing - xlinka
     protected override bool Polls => !(IsPaused && _runtime == null && _handed.Count == 0 && CheckCount > 0);
 
     // every member reports its edits here, see ScriptGraphNode.Edited
     protected override bool CountsEdits => true;
+
+    // the timed sweep only ever finds a card coming out or going, which can't happen while every node is packed. a
+    // node unpacking or joining marks the list stale and that sweep looks again - xlinka
+    private bool _anyUnpacked = true;
+
+    protected override bool SweepsOnTime => _anyUnpacked;
+
+    protected override void BeforeList()
+    {
+        bool any = false;
+        foreach (var node in _members)
+        {
+            if (!node.Packed.Value)
+            {
+                any = true;
+                break;
+            }
+        }
+        _anyUnpacked = any;
+    }
 
     public void Reconcile()
     {
@@ -352,8 +369,8 @@ public sealed class ScriptNodeGroup : NodeBoard
 
     private static string WasDeleted => "Loom.Status.Deleted".AsLocale("its object was deleted").Resolve();
 
-    // parked by a delete counts as destroyed here, its On Destroying flows get their last calls and if an undo brings
-    // it back its a new life, On Start and all
+    // parked by a delete counts as destroyed here, its On Before Destroy flows get their last calls and if an undo brings
+    // it back its a new life, On Start and all - xlinka
     private void Deleted()
     {
         foreach (var node in _members)
@@ -369,9 +386,8 @@ public sealed class ScriptNodeGroup : NodeBoard
         Halt(WasDeleted);
     }
 
-    // true if the nodes can do anything, so an event, a drive, a Display that computes its own value or a Function
-    // another group can call
-    // a Pulse and a Display fed by an event only ever show what an event did
+    // an event, a drive, a Display that computes its own value or a Function another group can call. a Pulse or a
+    // Display fed by an event only ever shows what an event did - xlinka
     private static bool HasWork(CompileResult? compiled)
     {
         if (compiled == null || compiled.Events.Count > 0 || compiled.Drives.Count > 0 || compiled.Functions.Count > 0)
@@ -388,7 +404,7 @@ public sealed class ScriptNodeGroup : NodeBoard
         => ReferenceEquals(graph, _runningGraph) || _runtime!.GraphHash == HashOf(graph);
 
     // the check already compiled the checked graph on its worker and the result carries its hash, hashing it again
-    // here serialised the whole graph on the world thread for nothing
+    // here serialised the whole graph on the world thread for nothing - xlinka
     private string HashOf(ScriptGraph graph)
         => LastCompile is { } checkedOne && ReferenceEquals(LastBuild?.Graph, graph) ? checkedOne.GraphHash : graph.ComputeHash();
 
@@ -468,7 +484,7 @@ public sealed class ScriptNodeGroup : NodeBoard
     }
 
     // each On Start once per life on this machine whenever its run begins. a node added to a running group starts as it
-    // joins, a show or a regroup starts nothing again
+    // joins, a show or a regroup starts nothing again - xlinka
     private void RaiseStarts(ScriptGroupRuntime next, bool swapped)
     {
         foreach (var entry in next.Runner.Instance.Events)
@@ -642,9 +658,8 @@ public sealed class ScriptNodeGroup : NodeBoard
         }
     }
 
-    // drive links belong to their node and save with it. stopped or broken nodes leave the field held at its last
-    // value
-    // each new run checks them against what it drives
+    // drive links belong to their node and save with it, stopped or broken nodes leave the field held at its last value
+    // each new run checks them against what it drives - xlinka
     private void KeepDriveLinks()
     {
         var world = World;
@@ -706,9 +721,8 @@ public sealed class ScriptNodeGroup : NodeBoard
         return _members.Count > 0;
     }
 
-    // every node must belong to the user's allocation and have no later foreign or flow edits; world bytes never qualify
-    // worn graphs must also be under their root; worn=false permits their own objects elsewhere
-    // carrying a graph alone grants no ownership - xlinka
+    // every node in the user's allocation with no later foreign or flow edits, world bytes never count. worn graphs
+    // must sit under their root, worn=false allows their own stuff elsewhere. carrying a graph grants nothing - xlinka
     internal bool IsOwnGraphOf(User person, bool worn = true)
     {
         if (World?.ReferenceController is not { } ids || _members.Count == 0)
@@ -723,9 +737,8 @@ public sealed class ScriptNodeGroup : NodeBoard
         return true;
     }
 
-    // every node minted by this person on their own machine and left alone since, worn or standing anywhere
-    // the worlds byte is the hosts too so on the host that only counts on things they wear, a world graph standing
-    // in the world has to read as the worlds not the hosts or every world could talk as whoever hosts it -xlinka
+    // the worlds byte is the hosts too so on the host this only counts on what they wear, a world graph has to read as
+    // the worlds not the hosts or every world could talk as whoever hosts it - xlinka
     internal bool IsWhollyMadeBy(User person)
     {
         if (World?.ReferenceController is not { } ids || _members.Count == 0)

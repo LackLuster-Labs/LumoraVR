@@ -72,8 +72,22 @@ public static class ScriptCodecs
             ? value => wide ? unchecked((ulong)EnumBits(value, signed)) : unchecked((uint)(int)EnumBits(value, signed))
             : value => wide ? unchecked((ulong)Convert.ToInt64(value, Invariant)) : unchecked((uint)Convert.ToInt32(value, Invariant));
         return new ScriptScalarCodec<TEnum>(wide ? WasmValueType.I64 : WasmValueType.I32, fromLane, toLane,
-            (string s, out TEnum v) => System.Enum.TryParse(s, ignoreCase: true, out v),
+            (string s, out TEnum v) => System.Enum.TryParse(s, ignoreCase: true, out v) || FormerValue(s, out v),
             value => value.ToString());
+    }
+
+    // set by the engine, an enum value renamed there still reads under its old spelling - xlinka
+    public static Func<Type, string, object?>? FormerEnumValue;
+
+    private static bool FormerValue<TEnum>(string s, out TEnum v) where TEnum : struct, Enum
+    {
+        if (FormerEnumValue?.Invoke(typeof(TEnum), s) is TEnum found)
+        {
+            v = found;
+            return true;
+        }
+        v = default;
+        return false;
     }
 
     // the enum's own number, widened like its underlying type

@@ -7,7 +7,7 @@ using Lumora.Core.Math;
 namespace Lumora.Script;
 
 // missing crossings read zero, a touch gives the same point twice. a == b is no line and crosses nothing
-[Node("Math/Geometry 2D/Line Circle Intersections", Description = "Where the endless line through a and b crosses a circle: 0, 1 where it only touches, or 2, first the one met first going from a toward b.")]
+[Node("Math/Geometry/Line Circle Intersections", Description = "Where the endless line through a and b crosses a circle: 0, 1 where it only touches, or 2, first the one met first going from a toward b.")]
 public sealed class LineCircleIntersections : ValueNode
 {
     // within 1e-6 of radius squared, a near miss or near double crossing counts as a touch

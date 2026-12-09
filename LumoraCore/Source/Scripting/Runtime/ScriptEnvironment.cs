@@ -195,6 +195,36 @@ public static class ScriptEnvironment
             }
         }
         ScriptAssetEnums.Register();
+
+        // renamed types answer to their old script names, renamed enum values to their old spelling - xlinka
+        foreach (var (former, current) in WorkerManager.RenamedTypeNames())
+        {
+            if (!WorkerManager.TryGetType(current, out var renamed) || renamed == null)
+                continue;
+            string simple = former[(former.LastIndexOf('.') + 1)..];
+            int tick = simple.IndexOf('`');
+            if (tick > 0)
+                simple = simple[..tick];
+            if (simple.Length > 0)
+                ScriptTypes.RegisterFormerName(char.ToLowerInvariant(simple[0]) + simple[1..], renamed);
+        }
+        ScriptCodecs.FormerEnumValue = FormerEnumValue;
+    }
+
+    private static object? FormerEnumValue(Type type, string name)
+    {
+        foreach (var field in type.GetFields(BindingFlags.Public | BindingFlags.Static))
+        {
+            foreach (OldNameAttribute old in field.GetCustomAttributes(typeof(OldNameAttribute), false))
+            {
+                foreach (var oldName in old.OldNames)
+                {
+                    if (string.Equals(oldName, name, StringComparison.OrdinalIgnoreCase))
+                        return field.GetValue(null);
+                }
+            }
+        }
+        return null;
     }
 
     public static CompileResult Compile(ScriptGraph graph) => Compile(graph, out _, out _);

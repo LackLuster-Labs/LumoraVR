@@ -120,7 +120,7 @@ internal sealed class ScriptPersonContacts
         for (int c = 0; c < components.Count; c++)
         {
             if (components[c] is not Collider { IsDestroyed: false } collider || !collider.Enabled.Value
-                || collider.Type.Value == ColliderType.NoCollision)
+                || collider.Type.Value == ColliderType.Passthrough)
                 continue;
             var scale = slot.GlobalScale;
             var size = new float3(MathF.Abs(scale.x), MathF.Abs(scale.y), MathF.Abs(scale.z));

@@ -5,7 +5,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-[Node("Users/Info/Made By", Capability.UsersRead, Description = "The user whose machine made a slot or component: the one whose share of ids it was given from.",
+[Node("Users/Details/Made By", Capability.UsersRead, Description = "The user whose machine made a slot or component: the one whose share of ids it was given from.",
     Keywords = "creator, author, spawned by, who made, owner")]
 public sealed class MadeBy : ReadNode
 {

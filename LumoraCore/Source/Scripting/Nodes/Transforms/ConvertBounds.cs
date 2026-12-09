@@ -7,7 +7,7 @@ using Lumora.Script;
 namespace Lumora.Core.Scripting;
 
 // empty bounds stay empty - xlinka
-[Node("Transform/Conversion/Convert Bounds", Capability.WorldRead, Description = "Carries a box from one slot's space into another's: the box around its eight corners carried through, so a turn between the spaces makes it grow. ok is false, and the value as given, when a space wired to it is gone.")]
+[Node("Transform/Spaces/Convert Bounds", Capability.WorldRead, Description = "Carries a box from one slot's space into another's: the box around its eight corners carried through, so a turn between the spaces makes it grow. ok is false, and the value as given, when a space wired to it is gone.")]
 public sealed class ConvertBounds : ReadNode
 {
     [return: Port("converted")]

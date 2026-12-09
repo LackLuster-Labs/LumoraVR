@@ -12,7 +12,7 @@ using Lumora.Script;
 namespace Lumora.Core.Scripting;
 
 // queue execution so scripts cannot inherit a touch control's permission scope
-// every peer has a runtime; each event's Fires decides which peer executes it - xlinka
+// every peer has a runtime, each event's Fires decides which peer runs it - xlinka
 internal sealed class ScriptGroupRuntime : IDisposable
 {
     public const int WarnQueue = 256;
@@ -24,6 +24,18 @@ internal sealed class ScriptGroupRuntime : IDisposable
 
     private readonly Queue<Func<ScriptRunner, ScriptCallResult>> _queue = new();
     private readonly List<(int Timer, int Word, object? Mark)> _dueTimers = new();
+    // a timer with no call word or flow mark runs the same way every time it comes due, one delegate each, not one a
+    // frame. a delay in a loop that runs every frame made a closure a frame per graph - xlinka
+    private Func<ScriptRunner, ScriptCallResult>?[] _plainTimers = Array.Empty<Func<ScriptRunner, ScriptCallResult>?>();
+
+    private Func<ScriptRunner, ScriptCallResult> PlainTimer(int timer)
+    {
+        if ((uint)timer >= 4096)
+            return runner => runner.RunTimer(timer, 0, null);
+        if (_plainTimers.Length <= timer)
+            Array.Resize(ref _plainTimers, System.Math.Max(timer + 1, _plainTimers.Length * 2));
+        return _plainTimers[timer] ??= runner => runner.RunTimer(timer, 0, null);
+    }
     private readonly List<TouchControl> _controls = new();
     private readonly List<(Slot Slot, ScriptEventEntry Entry)> _listeners = new();
     private readonly List<Slot> _watched = new();
@@ -48,7 +60,7 @@ internal sealed class ScriptGroupRuntime : IDisposable
     private bool _disposed;
     private int _due;
     private readonly List<Action> _lifeUndo = new();
-    // object is going, On Destroying flows get queued then this run ends
+    // object is going, On Before Destroy flows get queued then this run ends
     private bool _going;
     private bool _lastCalls;
 
@@ -83,8 +95,8 @@ internal sealed class ScriptGroupRuntime : IDisposable
 
     public bool IsDisposed => _disposed;
 
-    // under a Start Together that is still waiting for the rest, nothing here runs yet: no queued event, no update.
-    // events keep queueing and run once it lets go
+    // under a Start Together still waiting on the rest nothing runs yet, no queued event and no update. events keep
+    // queueing and run once it lets go - xlinka
     public bool Held => _gate is { } gate && gate.Holds();
 
     // the nodes' slot moved, This Object and sourceless events follow it
@@ -106,7 +118,7 @@ internal sealed class ScriptGroupRuntime : IDisposable
     // a dissolved group is marked right away and torn down at end of frame, nothing runs in between
     public bool CanRun => !_disposed && !Runner.Stopped && (!Group.IsDestroyed || _lastCalls);
 
-    // outlives its group for the On Destroying flows already queued, the scheduler ends it after this frame's calls
+    // outlives its group for the On Before Destroy flows already queued, the scheduler ends it after this frame's calls
     public bool EndsAfterLastCalls => _lastCalls && !_disposed;
 
     // true when the run stays for its last calls, false with nothing changed when it has none and should end now
@@ -251,8 +263,8 @@ internal sealed class ScriptGroupRuntime : IDisposable
         return runner => runner.RunAnswer(answer);
     }
 
-    // enqueue due timers after pending events. While paused, sources keep contact state but drop events;
-    // Delays keep their due times and periodic beats resume from their frozen position - xlinka
+    // due timers go after pending events. paused, sources keep contact state but drop events, Delays keep their due
+    // times and periodic beats resume from where they froze - xlinka
     public void QueueDueTimers(double now)
     {
         if (!CanRun || _lastCalls)
@@ -287,7 +299,7 @@ internal sealed class ScriptGroupRuntime : IDisposable
             _intervals[i] = (node, seconds, next > now ? next : now + seconds, fired);
             Enqueue(runner => runner.Raise(node, new IntervalElapsed(fired)));
         }
-        // a waiting loop or Send Impulse another script let go of, an answer given up on, carries on here
+        // a waiting loop or Send Signal another script let go of, an answer given up on, carries on here
         if (Runner.Instance.HasReadyTurns)
             Enqueue(static runner => runner.RunReadyTurns());
         if (Runner.Instance.PendingTimers == 0)
@@ -295,7 +307,7 @@ internal sealed class ScriptGroupRuntime : IDisposable
         _dueTimers.Clear();
         Runner.Instance.TakeDueTimers(now, _dueTimers);
         foreach (var (timer, word, mark) in _dueTimers)
-            Enqueue(runner => runner.RunTimer(timer, word, mark));
+            Enqueue(word == 0 && mark == null ? PlainTimer(timer) : runner => runner.RunTimer(timer, word, mark));
     }
 
     private void ShiftIntervals(double by)
@@ -367,7 +379,7 @@ internal sealed class ScriptGroupRuntime : IDisposable
         WatchGoing(home);
     }
 
-    // On Destroying fires when the home or the node's own slot starts going, destroyed or parked for an undo
+    // On Before Destroy fires when the home or the node's own slot starts going, destroyed or parked for an undo
     private void WatchGoing(Slot home)
     {
         var slots = new List<Slot>();
@@ -551,7 +563,7 @@ internal sealed class ScriptGroupRuntime : IDisposable
     }
 
     // calls from other scripts run in this scripts turn as this script. stopped or deleted caller = nothing runs
-    // still waiting when this script stops = ticket fails
+    // still waiting when this script stops = ticket fails - xlinka
     private readonly List<(CallTicket Ticket, string Function, string Where)> _inbound = new();
 
     public void EnqueueFunctionCall(ScriptContext caller, CallTicket ticket, string function, object?[] arguments, string where)
@@ -605,7 +617,7 @@ internal sealed class ScriptGroupRuntime : IDisposable
     }
 
     // a press relayed from another user's machine is for the wearer's own graphs only
-    // a local press on a control a user made and wears, for their own graph, belongs to their machine and already got sent there
+    // a local press on a control a user made and wears belongs to their machine and already got sent there - xlinka
     private bool Answers(Slot pressed, bool worn)
     {
         var wearer = ScriptEventRules.WearerOf(Group);
@@ -673,8 +685,8 @@ internal sealed class ScriptGroupRuntime : IDisposable
     private void Fire<T>(string node, bool worn, T payload) where T : struct
         => Enqueue(runner => worn ? runner.RaiseWorn(node, payload) : runner.Raise(node, payload));
 
-    // touch point in the control's space, and normalized across its box collider if it has one, lower left to upper
-    // right like a panel button
+    // touch point in the control's space, and normalised across its box collider if it has one, lower left to upper
+    // right like a panel button - xlinka
     private static (float2 Local, float2 Normalized) PointsOn(TouchControl control, float3 point)
     {
         var slot = control.Slot;

@@ -7,7 +7,7 @@ using Lumora.Script;
 namespace Lumora.Core.Scripting;
 
 // centre nodes come back unchanged
-[Node("Avatars/Body Nodes/Other Side", Description = "The mirrored body node, left for right and right for left.",
+[Node("Avatars/Bones/Other Side", Description = "The mirrored body node, left for right and right for left.",
     Keywords = "mirror body node, flip side, swap left right")]
 public sealed class OtherSideNode : ValueNode
 {

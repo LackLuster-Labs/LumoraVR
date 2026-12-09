@@ -6,7 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-[Node("Avatars/Body Nodes/On Side", Description = "The same body node on the side asked for: LeftHand on Right is RightHand, RightHand on Left is LeftHand.",
+[Node("Avatars/Bones/On Side", Description = "The same body node on the side asked for: LeftHand on Right is RightHand, RightHand on Left is LeftHand.",
     Keywords = "mirror body node, flip side, swap left right")]
 public sealed class BodyNodeOnSide : ValueNode
 {

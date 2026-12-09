@@ -88,7 +88,7 @@ internal static class ScriptHands
     {
         for (var current = slot; current != null && !current.IsRemoved; current = current.Parent)
         {
-            if (!ReferenceEquals(current, slot) && current.GetComponent<SearchBlock>() != null)
+            if (!ReferenceEquals(current, slot) && current.GetComponent<SearchStop>() != null)
                 return null;
             foreach (var grabbable in current.GetComponentsImplementing<IGrabbable>())
             {

@@ -62,7 +62,7 @@ internal static class ScriptMedia
     private static SyncPlayback? TransportOf(IPlayable playable) => playable switch
     {
         Animator animator => animator.Playback,
-        VideoTextureProvider video => video.Playback,
+        VideoProvider video => video.Playback,
         AudioClipPlayer clip => clip.Playback,
         VideoPlayer player => player.Provider?.Playback,
         AudioPlayer player => player.Transport?.Playback,

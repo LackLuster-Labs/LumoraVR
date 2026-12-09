@@ -5,7 +5,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-[Node("Flow/Events/On Activated", Description = "When this node's slot comes back on, on each machine: its object, or anything above it, switched on. Not as the nodes first start. Only Host keeps it to the host.",
+[Node("Flow/Lifetime/On Activated", Description = "When this node's slot comes back on, on each machine: its object, or anything above it, switched on. Not as the nodes first start. Only Host keeps it to the host.",
     Keywords = "enabled, shown, switched on, turned on, became active, show, only host")]
 public sealed class OnActivated : EventNode<ObjectActivated>
 {

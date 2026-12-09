@@ -63,7 +63,7 @@ internal static class ShaderPropertyFields
 
     // texture property by name, same lookup as Find
     public static ShaderUniformParam? Texture(IAssetProvider<MaterialAsset>? material, string? name)
-        => Find(material, name) is { Type.Value: ShaderUniformType.Texture2D } param ? param : null;
+        => Find(material, name) is { Type.Value: ShaderUniformType.Texture2D, ArraySize.Value: <= 0 } param ? param : null;
 
     public static ShaderPropertyField<T> Of<T>(ShaderUniformParam param) => (ShaderPropertyField<T>)For(param, typeof(T));
 

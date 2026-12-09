@@ -5,7 +5,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-[Node("Users/Info/Messages", Capability.UsersRead, Description = "Reads the host's recent message rates, queued reliable packets and lag status for a user.")]
+[Node("Users/Details/Messages", Capability.UsersRead, Description = "Reads the host's recent message rates, queued reliable packets and lag status for a user.")]
 public sealed class UserTraffic : ReadNode
 {
     [return: Port("lagging")]

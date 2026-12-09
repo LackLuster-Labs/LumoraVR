@@ -5,7 +5,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-[Node("Users/Info/Role", Capability.UsersRead, Description = "The name of the role the user holds in this world.",
+[Node("Users/Details/Role", Capability.UsersRead, Description = "The name of the role the user holds in this world.",
     Keywords = "permission, rank, admin, builder, moderator, access level")]
 public sealed class UserRole : ReadNode
 {

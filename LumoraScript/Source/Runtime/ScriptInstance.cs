@@ -235,7 +235,7 @@ public sealed class ScriptInstance
             new WasmFuncType(new[] { WasmValueType.I32 }, new[] { WasmValueType.I32 }),
             call => call.SetI32(0, call.GetI32(0) > 1 ? context.Random.Next(call.GetI32(0)) : 0));
         // what a flow hands a Delay just before arming it, its carried values, read into things here so the handles
-        // of the call that armed it can go
+        // of the call that armed it can go - xlinka
         foreach (var timer in compiled.Timers)
         {
             if (timer.CarryImport is not { } carryImport)
@@ -317,7 +317,7 @@ public sealed class ScriptInstance
                 if (overload.Definition.Capability != Capability.Input)
                     throw new ScriptLinkException($"{overload.ImportName} needs {overload.Definition.Capability}, which this script may not use");
                 // judged per flow, every flow holding it was placed on a machine so only a Display or another scripts
-                // call can reach it here, and they get nothing
+                // call can reach it here, and they get nothing - xlinka
                 var refused = overload;
                 linker.DefineFunction(ScriptCompiler.NodeModule, overload.ImportName, overload.ImportType!, call => RefuseCall(call, context, refused),
                     NodeOverload.HostFuel);
@@ -349,7 +349,7 @@ public sealed class ScriptInstance
         }
 
         // waiting Function imports = a word for the next Delay or await, call begun and first stretch run out, an
-        // argument read after a wait, and per Function its kept arguments and Return values
+        // argument read after a wait, and per Function its kept arguments and Return values - xlinka
         var begun = new List<int>();
         DefineLoops(linker, compiled, context, begun);
         linker.DefineFunction(ScriptCompiler.RuntimeModule, ScriptCompiler.WordImport,
@@ -401,6 +401,8 @@ public sealed class ScriptInstance
                     throw new ScriptLimitException($"no loop {index}");
                 int handle = call.GetI32(5);
                 object? of = handle != 0 ? context.GetHandle(handle) : null;
+                if (context.Run != null)
+                    context.Run.Kept = true;
                 int word = awaits.OpenLoop(index, call.GetI32(1), call.GetI32(2), call.GetI32(3), call.GetI32(4), of, context.FlowMark, context.Run);
                 begun.Add(word);
                 call.SetI32(0, word);
@@ -442,7 +444,7 @@ public sealed class ScriptInstance
     }
 
     // a Local Value read and written in the running flow's run. with no run, a Display outside any flow, it reads what
-    // a run starts from and a write goes nowhere
+    // a run starts from and a write goes nowhere - xlinka
     private static void DefineLocals(WasmLinker linker, CompileResult compiled, ScriptContextBase context)
     {
         var locals = compiled.Locals;
@@ -489,7 +491,26 @@ public sealed class ScriptInstance
     }
 
     // a fresh run for a flow an event or another script starts, null when the graph has no Local Value
-    private ScriptRun? NewRun() => Compiled.Locals.Count > 0 ? new ScriptRun(Compiled.Locals, Context) : null;
+    private ScriptRun? NewRun()
+    {
+        if (Compiled.Locals.Count == 0)
+            return null;
+        var spare = _spareRun;
+        if (spare == null)
+            return new ScriptRun(Compiled.Locals, Context);
+        _spareRun = null;
+        spare.Reset();
+        return spare;
+    }
+
+    // one kept back is all back to back flows need, a run a wait kept stays with that wait
+    private ScriptRun? _spareRun;
+
+    private void Done(ScriptRun? run)
+    {
+        if (run != null && !run.Kept)
+            _spareRun = run;
+    }
 
     private static void RefuseCall(WasmHostCall call, ScriptContextBase context, NodeOverload overload)
     {
@@ -523,7 +544,10 @@ public sealed class ScriptInstance
     {
         if (!_events.TryGetValue(nodeId, out var target))
             return LastResult = new ScriptCallResult(ScriptCallStatus.NoSuchEvent, nodeId, "no such event node", 0);
-        return LastResult = Invoke(target.Function, payload, run: NewRun());
+        var run = NewRun();
+        LastResult = Invoke(target.Function, payload, run: run);
+        Done(run);
+        return LastResult;
     }
 
     // payload struct turned into lanes in its declared order
@@ -533,7 +557,10 @@ public sealed class ScriptInstance
             return LastResult = new ScriptCallResult(ScriptCallStatus.NoSuchEvent, nodeId, "no such event node", 0);
         if (target.Entry.PayloadType != typeof(T))
             return LastResult = new ScriptCallResult(ScriptCallStatus.NoSuchEvent, nodeId, $"{nodeId} takes {target.Entry.PayloadType.Name}", 0);
-        return LastResult = Invoke(target.Function, Encode(target.Entry, payload), run: NewRun());
+        var run = NewRun();
+        LastResult = Invoke(target.Function, Encode(target.Entry, payload), run: run);
+        Done(run);
+        return LastResult;
     }
 
     // event nodes per payload type in graph order, cached per type, the update event is raised on every script every frame
@@ -561,7 +588,9 @@ public sealed class ScriptInstance
         long fuel = 0;
         foreach (var (entry, function) in EventsOf(typeof(T)))
         {
-            last = LastResult = Invoke(function, Encode(entry, payload), run: NewRun());
+            var run = NewRun();
+            last = LastResult = Invoke(function, Encode(entry, payload), run: run);
+            Done(run);
             fuel += last.FuelUsed;
             if (!last.Ok)
                 break;
@@ -577,7 +606,9 @@ public sealed class ScriptInstance
         {
             if (entry.PayloadType != typeof(T))
                 continue;
-            LastResult = Invoke(function, Encode(entry, payload), run: NewRun());
+            var run = NewRun();
+            LastResult = Invoke(function, Encode(entry, payload), run: run);
+            Done(run);
             if (LastResult.Ok)
                 ok++;
         }
@@ -589,7 +620,7 @@ public sealed class ScriptInstance
     public int PendingTimers => _timers.Count + _frameTimers.Count;
 
     // timers armed during the run wait for the next take so Delay 0 is one frame, never a loop inside one. frame counted
-    // ones come due by the host's frame
+    // ones come due by the host's frame - xlinka
     public void TakeDueTimers(double now, List<(int Timer, int Word, object? Mark)> due)
     {
         while (_timers.TryPeek(out _, out var when) && when.Due <= now)
@@ -601,8 +632,8 @@ public sealed class ScriptInstance
             due.Add(_frameTimers.Dequeue());
     }
 
-    // runs what follows the timer's Delay, in the call it was armed in, with what its flow carried, which the host handed
-    // back through Context.Resume just before. one armed in a call that is gone runs nothing
+    // runs what follows the timer's Delay, in the call it was armed in, with what its flow carried, which the host
+    // handed back through Context.Resume just before. one armed in a call that is gone runs nothing - xlinka
     public ScriptCallResult RunTimer(int timer, int word = 0)
     {
         var carry = Context.TakeResumed();
@@ -627,7 +658,7 @@ public sealed class ScriptInstance
     }
 
     // after a flow of a waiting Function call, the call ends if that was its last flow or it trapped. a loop's word gets
-    // looked at again
+    // looked at again - xlinka
     private ScriptCallResult RunOn(int word, ScriptCallResult result)
     {
         if (word != 0 && Context.Awaits is { } awaits)
@@ -713,7 +744,7 @@ public sealed class ScriptInstance
     }
 
     // objects cross as themselves with a handle in each table so lists and dictionaries end up shared by reference
-    // outputs read before this calls handles release
+    // outputs read before this calls handles release - xlinka
     public ScriptCallResult CallFunction(string name, IReadOnlyList<object?> arguments, out object?[] outputs)
     {
         outputs = Array.Empty<object?>();
@@ -725,14 +756,23 @@ public sealed class ScriptInstance
         if (arguments.Count != signature.Inputs.Count)
             return LastResult = new ScriptCallResult(ScriptCallStatus.NoSuchEvent, target.Entry.NodeId,
                 $"{name} takes {signature.Inputs.Count} argument(s), {arguments.Count} given", 0);
-        var lanes = EncodeValues(signature.Inputs, arguments, extra: 1);
-        var results = new ulong[LaneCount(signature.Outputs)];
         if (_running > 0)
-            return LastResult = CallFunctionInside(target.Function, lanes, results, signature, out outputs);
+            return LastResult = CallFunctionInside(target.Function, EncodeValues(signature.Inputs, arguments, extra: 1),
+                new ulong[LaneCount(signature.Outputs)], signature, out outputs);
+        // an outermost call reuses its function's lane arrays, the wasm call copies its arguments in as it starts and the
+        // results are read before this returns, so nothing holds them after - xlinka
+        if (!_callLanes.TryGetValue(name, out var held))
+            _callLanes[name] = held = (new ulong[LaneCount(signature.Inputs) + 1], new ulong[LaneCount(signature.Outputs)]);
+        var lanes = held.Lanes;
+        var results = held.Results;
+        Array.Clear(lanes);
+        Array.Clear(results);
+        EncodeInto(signature.Inputs, arguments, lanes);
         long fuel = _options.FuelPerCall;
         Context.ResetFailures();
         var outside = Context.Run;
-        Context.Run = NewRun();
+        var run = NewRun();
+        Context.Run = run;
         _running++;
         try
         {
@@ -750,6 +790,7 @@ public sealed class ScriptInstance
             _running--;
             Context.Run = outside;
             CollectHandles();
+            Done(run);
         }
     }
 
@@ -764,7 +805,8 @@ public sealed class ScriptInstance
         Context.TakeWord();
         Context.TakeCarry();
         Context.ResetFailures();
-        Context.Run = NewRun();
+        var run = NewRun();
+        Context.Run = run;
         long fuel = _options.FuelPerCall;
         _running++;
         try
@@ -785,6 +827,7 @@ public sealed class ScriptInstance
                 _begun.AddRange(begunOutside);
             CollectHandles(made);
             Context.RestoreCallState(state);
+            Done(run);
         }
     }
 
@@ -961,7 +1004,7 @@ public sealed class ScriptInstance
     }
 
     // Once, Toggle, Cooldown state moves to the node of the same id and kind. waiting Delays keep the due time
-    // outstanding awaits resolve here. returns how many carried over
+    // outstanding awaits resolve here. returns how many carried over - xlinka
     public int AdoptFlowState(ScriptInstance previous)
     {
         int adopted = 0;
@@ -1024,9 +1067,8 @@ public sealed class ScriptInstance
 
     public bool InCall => _running > 0;
 
-    // settles = the flow ran in a waiting call or loop, which gets looked at once it's done. a waiting loop that came ready
-    // runs its next turn once the outermost call is over, each a call of its own so a loop waiting every turn never
-    // builds up depth or time -xlinka
+    // settles = the flow ran in a waiting call or loop, looked at once its done. a loop that came ready runs its
+    // next turn after the outermost call, each its own call so a loop waiting every turn never builds up depth - xlinka
     private ScriptCallResult Invoke(WasmFunction function, ReadOnlySpan<ulong> payload, int word = 0, ScriptRun? run = null, bool settles = false)
     {
         if (_running > 0)
@@ -1259,14 +1301,20 @@ public sealed class ScriptInstance
     private static int LaneCount(IReadOnlyList<NodePort> ports)
     {
         int lanes = 0;
-        foreach (var port in ports)
-            lanes += port.Type.LaneCount;
+        for (int i = 0; i < ports.Count; i++)
+            lanes += ports[i].Type.LaneCount;
         return lanes;
     }
 
     private ulong[] EncodeValues(IReadOnlyList<NodePort> ports, IReadOnlyList<object?> values, int extra = 0)
     {
         var lanes = new ulong[LaneCount(ports) + extra];
+        EncodeInto(ports, values, lanes);
+        return lanes;
+    }
+
+    private void EncodeInto(IReadOnlyList<NodePort> ports, IReadOnlyList<object?> values, ulong[] lanes)
+    {
         int lane = 0;
         for (int i = 0; i < ports.Count; i++)
         {
@@ -1274,8 +1322,9 @@ public sealed class ScriptInstance
             LaneCodec.Write(type, i < values.Count ? values[i] : null, lanes.AsSpan(lane, type.LaneCount), Context);
             lane += type.LaneCount;
         }
-        return lanes;
     }
+
+    private readonly Dictionary<string, (ulong[] Lanes, ulong[] Results)> _callLanes = new(StringComparer.Ordinal);
 
     private object?[] DecodeValues(IReadOnlyList<NodePort> ports, ReadOnlySpan<ulong> lanes)
     {
@@ -1320,7 +1369,9 @@ public sealed class ScriptInstance
         ScriptMethodEntry entry, int lane)
     {
         var inputs = entry.Overload.Inputs;
-        var arguments = new object?[inputs.Count - 2];
+        // a function value carries the target and the name in its one port
+        int own = entry.Overload.Definition.IsValueCall ? 1 : 2;
+        var arguments = new object?[inputs.Count - own];
         object? target = null;
         string? method = null;
         Span<ulong> raw = stackalloc ulong[16];
@@ -1331,12 +1382,17 @@ public sealed class ScriptInstance
                 raw[l] = call.GetRaw(lane + l);
             var value = LaneCodec.Read(type, raw[..type.LaneCount], context);
             lane += type.LaneCount;
-            if (i == 0)
+            if (i == 0 && own == 1)
+            {
+                target = (value as ScriptFunctionRef)?.Target;
+                method = (value as ScriptFunctionRef)?.Name;
+            }
+            else if (i == 0)
                 target = value;
-            else if (i == 1)
+            else if (i == 1 && own == 2)
                 method = value as string;
             else
-                arguments[i - 2] = value;
+                arguments[i - own] = value;
         }
         return (target, method, arguments);
     }
@@ -1353,7 +1409,7 @@ public sealed class ScriptInstance
             context.BeginNodeInputs(entry.Overload);
             using (context.EnterCall(entry.Overload))
             {
-                outputs = entry.Overload.Definition.IsScriptRun
+                outputs = entry.Overload.Definition.IsScriptRun || entry.Overload.Definition.IsValueCall
                     ? context.RunScriptFunction(target, method, entry.Signature, arguments)
                     : context.CallMethod(target, method, entry.Signature, arguments);
             }
@@ -1464,7 +1520,7 @@ public sealed class ScriptInstance
     }
 
     // due a number of frames on, never this one. second and frame waits share one order so two armed in one call run in
-    // arming order when they come due together
+    // arming order when they come due together - xlinka
     private static void ArmFrameTimer(WasmHostCall call, ScriptContextBase context, ScriptInstanceOptions options,
         PriorityQueue<(int Timer, int Word, object? Mark), (ulong Frame, long Order)> frameTimers,
         PriorityQueue<(int Timer, int Word, object? Mark), (double Due, long Order)> timers, IReadOnlyList<ScriptTimerEntry> entries, ref long order)

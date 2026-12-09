@@ -59,8 +59,8 @@ internal sealed class ScriptEventSources
 
     private readonly ScriptPersonContacts _persons;
 
-    private readonly List<(InteractionLaser Laser, Action<IInteractionTarget?> Changed, Action<IInteractionTarget, float3> Activated)> _beams = new();
-    private readonly Dictionary<Slot, HashSet<InteractionLaser>> _beamsOver = new();
+    private readonly List<(InteractionBeam Laser, Action<IInteractionTarget?> Changed, Action<IInteractionTarget, float3> Activated)> _beams = new();
+    private readonly Dictionary<Slot, HashSet<InteractionBeam>> _beamsOver = new();
     private double _nextBeamLook = double.NegativeInfinity;
 
     private sealed class Trigger
@@ -148,7 +148,7 @@ internal sealed class ScriptEventSources
                 if (source is Slot { IsDestroyed: false } slot)
                     Add(collisions, slot, entry);
             }
-            else if (type == typeof(ToolEquipped) || type == typeof(ToolDequipped))
+            else if (type == typeof(ToolEquipped) || type == typeof(ToolUnequipped))
             {
                 if (source is Slot { IsDestroyed: false } slot)
                     Add(tools, slot, entry);
@@ -236,10 +236,10 @@ internal sealed class ScriptEventSources
         => entry.PayloadType == typeof(PressBegan) || entry.PayloadType == typeof(PressHeld) || entry.PayloadType == typeof(PressEnded);
 
     // press point in the element's layout space, and normalized across its rect
-    internal static (float2 Local, float2 Normalized) PointsOn(InteractionElement element, in UIInteractionContext context)
+    internal static (float2 Local, float2 Normalized) PointsOn(PointerElement element, in UIInteractionContext context)
     {
         var local = context.PointIn(element.Slot);
-        var rect = element.RectTransform?.LocalComputeRect ?? default;
+        var rect = element.RectTransform?.ArrangedRect ?? default;
         var size = rect.Size;
         var from = local - rect.Min;
         return (local, new float2(size.x != 0f ? from.x / size.x : 0f, size.y != 0f ? from.y / size.y : 0f));
@@ -313,7 +313,7 @@ internal sealed class ScriptEventSources
                 || permissions?.AllowsDomain(user, DataModelPermissionDomain.ToolUse) == false))
             return;
         if (kind == ScriptSourceKind.Received && (source.GetComponent<DropSurface>() == null || other is not { IsDestroyed: false }
-                || ScriptHands.GrabbableAt(other) is not { Receivable: true }))
+                || ScriptHands.GrabbableAt(other) is not { Droppable: true }))
             return;
         string said = text ?? string.Empty;
         EditText? edit = null;
@@ -638,7 +638,7 @@ internal sealed class ScriptEventSources
             {
                 var from = held.IsDestroyed ? null : held.Slot?.ActiveUser;
                 var side = held.IsDestroyed ? Chirality.None : held.Side.Value;
-                Raise(entries, typeof(ToolDequipped), node => runner => runner.Raise(node, new ToolDequipped(from, side)));
+                Raise(entries, typeof(ToolUnequipped), node => runner => runner.Raise(node, new ToolUnequipped(from, side)));
             }
             if (now != null)
             {
@@ -862,7 +862,7 @@ internal sealed class ScriptEventSources
             return;
         _beamsSearchedAt = structure;
         _beamsUnder = root;
-        foreach (var laser in OwnParts.Components<InteractionLaser>(root))
+        foreach (var laser in OwnParts.Components<InteractionBeam>(root))
         {
             if (_beams.Exists(beam => ReferenceEquals(beam.Laser, laser)))
                 continue;
@@ -882,13 +882,13 @@ internal sealed class ScriptEventSources
         }
     }
 
-    private void Hovered(InteractionLaser laser, IInteractionTarget? target)
+    private void Hovered(InteractionBeam laser, IInteractionTarget? target)
     {
         foreach (var slot in _heard.Keys)
         {
             if (!_beamsOver.TryGetValue(slot, out var over))
             {
-                over = new HashSet<InteractionLaser>();
+                over = new HashSet<InteractionBeam>();
                 _beamsOver[slot] = over;
             }
             bool before = over.Count > 0;

@@ -34,8 +34,68 @@ internal sealed class ScriptCardWork
 
     public void Retire(Slot root)
     {
-        if (root != null && !root.IsDestroyed)
+        if (root == null || root.IsDestroyed)
+            return;
+        // a lifted card is dark already
+        if (_lifted is { IsDestroyed: false } lifted && ReferenceEquals(root.Parent, lifted))
+            _retiring.Enqueue(root);
+        else
             _hiding.Enqueue(root);
+    }
+
+    private Slot? _lifted;
+
+    // every card of a node under the slot, lifted before a delete saves and walks the object. a delete that does not
+    // go through gets them built again by the view - xlinka
+    internal static void LiftUnder(Slot root)
+    {
+        if (root.World?.ScriptsIfAny?.Groups.Cards is not { } work)
+            return;
+        // nodes sit on synced slots, the cards are the local part and stay unwalked
+        var pending = new Stack<Slot>();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            var slot = pending.Pop();
+            if (slot.GetComponent<ScriptGraphNode>() is { Group.View: { } view } node && view.CardOf(node) is { } card)
+                work.Lift(card);
+            foreach (var child in slot.Children)
+                pending.Push(child);
+        }
+    }
+
+    // a card whose node goes with its object comes out from under the node dark and deaf, its canvas and renderers off,
+    // so the delete only moves it and the view retires it over the next frames like a packed one. a table's cards
+    // taken down inside the delete were most of a three second frame - xlinka
+    internal void Lift(ScriptNodeCard card)
+    {
+        var root = card.Root;
+        if (root.IsDestroyed || root.World is not { IsDisposed: false, IsDestroyed: false } world)
+            return;
+        if (card.Canvas is { IsDestroyed: false } canvas && canvas.Enabled.Value)
+            canvas.Enabled.Value = false;
+        // a card its cell draws has every renderer it owns in the cell, anything else gets looked for
+        if (card.Batch is { In: true } member)
+        {
+            foreach (var part in member.Parts)
+            {
+                if (!part.Renderer.IsDestroyed && part.Renderer.Enabled.Value)
+                    part.Renderer.Enabled.Value = false;
+            }
+        }
+        else
+        {
+            root.GetComponentsInChildren(_renderers);
+            foreach (var renderer in _renderers)
+            {
+                if (renderer.Enabled.Value)
+                    renderer.Enabled.Value = false;
+            }
+            _renderers.Clear();
+        }
+        if (_lifted is not { IsDestroyed: false })
+            _lifted = world.RootSlot.AddLocalSlot("Retiring cards");
+        root.SetParent(_lifted, preserveGlobalTransform: true);
     }
 
     // its canvas and chunk renderers switched off, it stops drawing and taking the beam. switching the slot off woke

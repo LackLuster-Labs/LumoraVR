@@ -21,7 +21,7 @@ public sealed class OneShotToEnd : AwaitNode<SoundEnded>
         float volume = 1f, float speed = 1f, float spatialBlend = 1f, float doppler = 0f, float minDistance = 1f,
         float maxDistance = ScriptSounds.DefaultReach, int priority = 128)
         => Play(ctx, ticket, clip, point, speed,
-            new ScriptSounds.Sound(volume, speed, spatialBlend, doppler, minDistance, maxDistance, priority, Space: AudioDistanceSpace.Global),
+            new ScriptSounds.Sound(volume, speed, spatialBlend, doppler, minDistance, maxDistance, priority, Space: AudioRangeSpace.Global),
             null, false, false);
 
     [Preferred]
@@ -32,7 +32,7 @@ public sealed class OneShotToEnd : AwaitNode<SoundEnded>
         bool parentWired = !ctx.IsUnwired(nameof(parent));
         bool pointGiven = !ctx.IsUnwired(nameof(point));
         Play(ctx, ticket, clip, pointGiven ? point : float3.Zero, speed,
-            new ScriptSounds.Sound(volume, speed, spatialBlend, doppler, minDistance, maxDistance, priority, Space: AudioDistanceSpace.Global),
+            new ScriptSounds.Sound(volume, speed, spatialBlend, doppler, minDistance, maxDistance, priority, Space: AudioRangeSpace.Global),
             parent, parentWired, pointGiven);
     }
 

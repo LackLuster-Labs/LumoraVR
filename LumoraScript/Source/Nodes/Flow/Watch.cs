@@ -3,7 +3,7 @@
 
 namespace Lumora.Script;
 
-[Node("Flow/Watch", Description = "Runs changed when value is not what it was the last time flow came through, else same, with previous the value from that last time. Fed from On Update it fires once per change.",
+[Node("Flow/Watch", Description = "Runs changed when value is not what it was the last time flow came through, else same, with previous the value from that last time. Fed from On Frame it fires once per change.",
     Keywords = "on change, changed, has changed, detect change, value changed, became true, edge")]
 public sealed class Watch<T> : FlowNode
 {

@@ -52,9 +52,9 @@ public static partial class ScriptGraphEditing
     private const float BodyDepth = 0.01f;
     private const float BodyGap = 0.002f;
 
-    // the point is the card's top center. Nearby script nodes inherit their graph's transform;
-    // standalone nodes get a world slot. Shader nodes start in an unbound group until wired to a material.
-    // record=false lets the caller own the undo step. A missing turn faces the card upright toward facing - xlinka
+    // at is the cards top centre. a script node near a graph takes on its transform, a lone one gets a world slot
+    // shader nodes start in an unbound group till theyre wired to a material
+    // record false lets the caller own the undo step, with no turn the card faces facing upright - xlinka
     public static ScriptGraphNode? PlaceNode(World world, string type, string? signature, Math.float3 at, Math.float3 facing,
         out string? error, GraphKind kind = GraphKind.Script, NodeBoard? beside = null, float size = 1f, bool record = true,
         Math.floatQ? turn = null)
@@ -292,8 +292,8 @@ public static partial class ScriptGraphEditing
             box.Offset.Value = offset;
         if (box.Type.Value != Physics.ColliderType.Trigger)
             box.Type.Value = Physics.ColliderType.Trigger;
-        if (box.CharacterCollider.Value)
-            box.CharacterCollider.Value = false;
+        if (box.CharacterSolid.Value)
+            box.CharacterSolid.Value = false;
         if (box.Enabled.Value != shown)
             box.Enabled.Value = shown;
         var grab = node.Slot.GetComponent<Grabbable>() ?? node.Slot.AttachComponent<Grabbable>();
@@ -1471,6 +1471,8 @@ public static partial class ScriptGraphEditing
     {
         if (node?.Overload is { Definition.GrowsPicks: true } picks && !node.IsDestroyed)
             return ChangePickCount(node, picks, delta);
+        if (node?.Overload is { Definition.GrowsRepeats: true } repeats && !node.IsDestroyed)
+            return ChangeRepeatCount(node, repeats, delta);
         if (node == null || node.IsDestroyed || node.Overload is not { } overload || !overload.Definition.IsVariadic)
             return false;
         var type = overload.Inputs[0].Type.Name;
@@ -1482,6 +1484,33 @@ public static partial class ScriptGraphEditing
             return false;
         string current = node.Signature.Value ?? string.Empty;
         string next = string.Join(",", Enumerable.Repeat(type, count));
+        try
+        {
+            node.Signature.Value = next;
+            FitNodeBody(node);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+        InspectorUndo.Record(node, new FieldEditUndoBatch(node.Signature, current, next, ValueStep));
+        return true;
+    }
+
+    // a repeating run like Color Ramp's stops, "sig" is the count or empty at the declared one so a card that never
+    // grew reads as it always did. typed values on a repeat taken away stay on the card and come back with it
+    private static bool ChangeRepeatCount(ScriptGraphNode node, NodeOverload overload, int delta)
+    {
+        var definition = overload.Definition;
+        int had = string.IsNullOrEmpty(node.Signature.Value)
+            ? definition.RepeatRun
+            : int.TryParse(node.Signature.Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var stored)
+                ? stored : definition.RepeatRun;
+        int count = System.Math.Clamp(had + delta, definition.MinRepeats, definition.MaxRepeats);
+        if (count == had)
+            return false;
+        string current = node.Signature.Value ?? string.Empty;
+        string next = count == definition.RepeatRun ? string.Empty : count.ToString(System.Globalization.CultureInfo.InvariantCulture);
         try
         {
             node.Signature.Value = next;

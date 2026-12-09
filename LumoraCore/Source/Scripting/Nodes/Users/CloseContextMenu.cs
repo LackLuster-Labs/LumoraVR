@@ -6,7 +6,7 @@ using Lumora.Script;
 namespace Lumora.Core.Scripting;
 
 // the context menu is a user's way out of whatever a world does, so a world flow can't hold it shut
-[Node("Users/Status/Close Context Menu", Capability.UsersAffect, Description = "Closes the context menu of the person at this machine, if they set this off with their own hands or it runs on something of their own that they wear. closed says whether it was open.",
+[Node("Users/State/Close Context Menu", Capability.UsersAffect, Description = "Closes the context menu of the person at this machine, if they set this off with their own hands or it runs on something of their own that they wear. closed says whether it was open.",
     Keywords = "dismiss menu, hide menu, shut radial menu")]
 public sealed class CloseContextMenu : ActionNode
 {

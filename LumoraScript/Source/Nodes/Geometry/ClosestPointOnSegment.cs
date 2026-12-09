@@ -6,8 +6,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// zero-length segment gives a. for an endless line use Sphere For Tangent Line, its tangent point
-[Node("Math/Geometry 3D/Closest Point On Segment", Description = "The point of the segment from a to b nearest to point, and how far along it that is: 0 at a, 1 at b.",
+// zero-length segment gives a. for an endless line use Tangent Sphere, its touch point
+[Node("Math/Geometry/Closest Point On Segment", Description = "The point of the segment from a to b nearest to point, and how far along it that is: 0 at a, 1 at b.",
     Keywords = "nearest point, project point, point to line, line")]
 public sealed class ClosestPointOnSegment : ValueNode
 {

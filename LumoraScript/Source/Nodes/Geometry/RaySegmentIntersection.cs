@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-[Node("Math/Geometry 2D/Ray Segment Intersection", Description = "Where a ray from origin along direction first meets the segment from a to b, and how far along the ray that is.")]
+[Node("Math/Geometry/Ray Segment Intersection", Description = "Where a ray from origin along direction first meets the segment from a to b, and how far along the ray that is.")]
 public sealed class RaySegmentIntersection : ValueNode
 {
     // slack past the segment ends as a fraction of its length

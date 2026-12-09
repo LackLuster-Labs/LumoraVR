@@ -6,7 +6,7 @@ using Lumora.Script;
 namespace Lumora.Core.Scripting;
 
 // empty for a guest - xlinka
-[Node("Users/Info/User ID", Capability.UsersRead, Description = "The user's account id, which the host sets only once the user has proved the account is theirs: the same user has it in every session, unlike a name they can change.")]
+[Node("Users/Details/User ID", Capability.UsersRead, Description = "The user's account id, which the host sets only once the user has proved the account is theirs: the same user has it in every session, unlike a name they can change.")]
 public sealed class UserIdentity : ReadNode
 {
     [return: Port("id")]

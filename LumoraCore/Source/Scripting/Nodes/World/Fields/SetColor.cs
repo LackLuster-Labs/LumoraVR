@@ -44,10 +44,10 @@ public sealed class SetColor : ActionNode
 
     private static IField<colorHDR>? MainColor(IAssetProvider<MaterialAsset>? material) => material switch
     {
-        UnlitMaterial { IsDestroyed: false } unlit => unlit.TintColor,
-        PBS_Metallic { IsDestroyed: false } metallic => metallic.AlbedoColor,
-        PBS_Specular { IsDestroyed: false } specular => specular.AlbedoColor,
-        XiexeToonMaterial { IsDestroyed: false } toon => toon.AlbedoColor,
+        UnlitMaterial { IsDestroyed: false } unlit => unlit.BaseColor,
+        LitMaterial { IsDestroyed: false } metallic => metallic.BaseColor,
+        LitSpecularMaterial { IsDestroyed: false } specular => specular.BaseColor,
+        ToonExtendedMaterial { IsDestroyed: false } toon => toon.BaseColor,
         Components.Assets.CustomShaderMaterial custom when ShaderPropertyFields.MainColor(custom) is { } param
             => ShaderPropertyFields.Of<colorHDR>(param),
         _ => null,

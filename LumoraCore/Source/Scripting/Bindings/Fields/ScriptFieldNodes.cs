@@ -36,8 +36,34 @@ public static class ScriptFieldNodes
         _ => ReferenceLabel,
     }).Resolve();
 
+    // a shader property row hands over the property, a picture one is driven and read through its texture
+    // reference like any other texture field
+    public static IWorldElement? Backing(IWorldElement? member)
+        => member is Components.Assets.ShaderUniformParam { IsDestroyed: false } param && param.ArraySize.Value <= 0
+            ? param.Type.Value switch
+            {
+                Lumora.Core.Assets.ShaderUniformType.Texture2D => param.Texture,
+                Lumora.Core.Assets.ShaderUniformType.TextureCube => param.Cubemap,
+                _ => member,
+            }
+            : member;
+
+    // the list a card stands for, a shader array or a bigger matrix is its entries as a list of float4
+    public static ISyncList? ListOf(IWorldElement? member)
+    {
+        if (member is not Components.Assets.ShaderUniformParam { IsDestroyed: false } param)
+            return member as ISyncList;
+        var type = param.Type.Value;
+        if (type == Lumora.Core.Assets.ShaderUniformType.Texture2D)
+            return param.ArraySize.Value > 0 ? param.Textures : null;
+        if (type == Lumora.Core.Assets.ShaderUniformType.TextureCube)
+            return null;
+        return param.ArraySize.Value > 0 || Lumora.Core.Assets.ShaderUniformShape.Columns(type) > 0 ? param.Elements : null;
+    }
+
     public static List<ScriptFieldNodeKind> Offers(IWorldElement? member)
     {
+        member = Backing(member);
         var offers = new List<ScriptFieldNodeKind>();
         if (member is Slot or Component)
         {
@@ -58,6 +84,7 @@ public static class ScriptFieldNodes
 
     public static (string Type, string Signature)? NodeFor(IWorldElement member, ScriptFieldNodeKind kind)
     {
+        member = Backing(member)!;
         if (member is Slot or Component)
             return kind == ScriptFieldNodeKind.Reference && HandleFor(member.GetType()) is { } own ? ("Constant", own.Name) : null;
         if (member is ISyncRef reference)
@@ -88,12 +115,13 @@ public static class ScriptFieldNodes
 
     // port the spawned node takes the member on
     public static string TargetPort(IWorldElement member, ScriptFieldNodeKind kind)
-        => kind == ScriptFieldNodeKind.Reference ? "value" : member is ISyncRef ? "reference" : "field";
+        => kind == ScriptFieldNodeKind.Reference ? "value" : Backing(member) is ISyncRef ? "reference" : "field";
 
     public static ScriptGraphNode? Spawn(World world, IWorldElement member, ScriptFieldNodeKind kind, Math.float3 point, Math.float3 facing,
         NodeBoard? near, out string? error, float size = 1f, Math.floatQ? turn = null)
     {
         error = null;
+        member = Backing(member)!;
         if (member == null || member.IsDestroyed)
         {
             error = "that field is gone";
@@ -129,7 +157,7 @@ public static class ScriptFieldNodes
     private static readonly LocaleText CallNone = LocaleText.Keyed("Loom.Tool.CallNone", "Nothing there a graph can call");
 
     // the component and method a method card stands for, null for any other card
-    public static (Component Component, string Method)? CallOf(ReferenceProxy? card)
+    public static (Component Component, string Method)? CallOf(ReferenceGrip? card)
     {
         if (card is not { IsDestroyed: false } || string.IsNullOrEmpty(card.Method.Value)
             || card.Target.Target is not Component { IsDestroyed: false, IsLocalElement: false } component)

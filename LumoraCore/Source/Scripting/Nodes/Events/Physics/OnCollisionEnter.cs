@@ -5,7 +5,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-[Node("Physics/Events/On Collision Enter", Description = "Something began touching the object bound as its source, else the one the nodes stand on.",
+[Node("Physics/Contacts/On Collision Enter", Description = "Something began touching the object bound as its source, else the one the nodes stand on.",
     Keywords = "collision, collide, hit, impact, contact, bump, touch")]
 [SourcedEvent]
 public sealed class OnCollisionEnter : EventNode<CollisionEntered>

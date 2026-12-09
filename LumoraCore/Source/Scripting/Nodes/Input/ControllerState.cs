@@ -18,7 +18,8 @@ public sealed class ControllerState : ReadNode
     public static float Run(ScriptContext ctx, out bool triggerPressed, out float grip, out bool gripPressed, out float gripForce,
         out float2 stick, out bool stickPressed, out bool stickTouched, out float2 touchpad, out bool touchpadPressed,
         out bool touchpadTouched, out bool primary, out bool secondary, out bool menu, out bool triggerTouched,
-        out bool primaryTouched, out bool secondaryTouched, bool right = true, [TellsUnwired] User? user = null)
+        out bool primaryTouched, out bool secondaryTouched, out bool faceLeft, out bool faceLeftTouched, out bool faceUp,
+        out bool faceUpTouched, out bool shoulder, out bool shoulderTouched, bool right = true, [TellsUnwired] User? user = null)
     {
         var seen = ScriptControllers.Read(ctx, user, right);
         triggerPressed = seen.Has(ControllerSample.TriggerPressed);
@@ -37,6 +38,14 @@ public sealed class ControllerState : ReadNode
         triggerTouched = seen.Has(ControllerSample.TriggerTouched);
         primaryTouched = seen.Has(ControllerSample.PrimaryTouched);
         secondaryTouched = seen.Has(ControllerSample.SecondaryTouched);
+        // the left and top face buttons and the shoulder button of a split pad, never set on two-button controllers
+        // - xlinka
+        faceLeft = seen.HasExtra(ControllerSample.FaceLeft);
+        faceLeftTouched = seen.HasExtra(ControllerSample.FaceLeftTouched);
+        faceUp = seen.HasExtra(ControllerSample.FaceUp);
+        faceUpTouched = seen.HasExtra(ControllerSample.FaceUpTouched);
+        shoulder = seen.HasExtra(ControllerSample.Shoulder);
+        shoulderTouched = seen.HasExtra(ControllerSample.ShoulderTouched);
         return seen.Trigger;
     }
 }

@@ -5,14 +5,14 @@ namespace Lumora.Core.Scripting;
 
 internal static class ScriptEventRules
 {
-    // one machine, the Updating User's. no user = skipped if skipIfNull, else the hosts
+    // one machine, the runner's. no runner = skipped if needsRunner, else the hosts
     // except on a users own worn stuff which only they can change
-    public static bool Updates(ScriptContext ctx, User? updatingUser, bool skipIfNull)
+    public static bool Updates(ScriptContext ctx, User? runner, bool needsRunner)
     {
-        var user = updatingUser is { IsDestroyed: false } ? updatingUser : null;
+        var user = runner is { IsDestroyed: false } ? runner : null;
         if (user == null)
         {
-            if (skipIfNull)
+            if (needsRunner)
                 return false;
             user = OwnerWearing(ctx);
             if (user == null)
@@ -37,11 +37,11 @@ internal static class ScriptEventRules
         return ctx.World.IsAuthority;
     }
 
-    // Only For User's machine. no user = every machine, except under a users root which only that users machine handles
-    public static bool Changes(ScriptContext ctx, User? onlyForUser)
+    // the runner's machine. no runner = every machine, except under a users root which only that users machine handles
+    public static bool Changes(ScriptContext ctx, User? runner)
     {
-        if (onlyForUser is { IsDestroyed: false })
-            return ReferenceEquals(onlyForUser, ctx.World.LocalUser);
+        if (runner is { IsDestroyed: false })
+            return ReferenceEquals(runner, ctx.World.LocalUser);
         return ctx.Self?.ActiveUserRoot is not { } root || ReferenceEquals(root, ctx.World.LocalUser?.Root);
     }
 

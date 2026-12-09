@@ -9,7 +9,7 @@ using Lumora.Script;
 namespace Lumora.Core.Scripting;
 
 // machine id mixed with the session id, never raw, so it cant follow a guest from session to session -xlinka
-[Node("Users/Info/Machine ID", Capability.UsersRead, Description = "The machine a user is on, as a key that stays the same for that machine all through this session, so a guest with no account id can still be told apart, and known again after a rejoin.",
+[Node("Users/Details/Machine ID", Capability.UsersRead, Description = "The machine a user is on, as a key that stays the same for that machine all through this session, so a guest with no account id can still be told apart, and known again after a rejoin.",
     Keywords = "device id, guest id, machine key")]
 public sealed class UserMachineId : ReadNode
 {

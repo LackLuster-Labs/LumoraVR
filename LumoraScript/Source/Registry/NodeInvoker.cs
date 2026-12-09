@@ -78,12 +78,34 @@ public sealed class NodeInvoker
         }
     }
 
-    // one callback per script instance owning its scratch arrays, so host calls never allocate
+    // scratch belongs to this script instance, the first call each frame gets sampled then every sixteenth - xlinka
     public WasmHostCallback Bind(ScriptContextBase context)
     {
         var arguments = new ulong[_argumentLanes];
         var results = new ulong[_resultLanes];
-        return call => Invoke(call, context, arguments, results);
+        var cost = context.NodeCosts.For(_overload.Definition.Path);
+        return call =>
+        {
+            cost.Calls++;
+            if (--cost.Countdown > 0)
+            {
+                Invoke(call, context, arguments, results);
+                return;
+            }
+            cost.Countdown = NodeCosts.Every;
+            long bytes = GC.GetAllocatedBytesForCurrentThread();
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            try
+            {
+                Invoke(call, context, arguments, results);
+            }
+            finally
+            {
+                cost.TimedTicks += System.Diagnostics.Stopwatch.GetTimestamp() - started;
+                cost.TimedBytes += GC.GetAllocatedBytesForCurrentThread() - bytes;
+                cost.Timed++;
+            }
+        };
     }
 
     private void Invoke(WasmHostCall call, ScriptContextBase context, ulong[] arguments, ulong[] results)

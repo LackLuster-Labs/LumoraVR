@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-[Node("Math/Geometry 3D/Closest Point On Spherical Sector", Description = "The point of a solid spherical sector's surface nearest to point, whether point is inside, and how far point is from the sector, 0 inside.")]
+[Node("Math/Geometry/Closest Point On Spherical Sector", Description = "The point of a solid spherical sector's surface nearest to point, whether point is inside, and how far point is from the sector, 0 inside.")]
 public sealed class ClosestPointOnSector : ValueNode
 {
     public static void Run(float3 center, [Default(0, 0, 1)] float3 direction, [Default(1)] float radius, [Default(45)] float angle,

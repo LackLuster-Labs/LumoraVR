@@ -5,7 +5,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-[Node("Users/Status/Is Host", Capability.UsersRead, Description = "Checks whether the given user is the world's host.")]
+[Node("Users/State/Is Host", Capability.UsersRead, Description = "Checks whether the given user is the world's host.")]
 public sealed class IsSessionHost : ReadNode
 {
     [return: Port("host")]

@@ -151,80 +151,20 @@ public static class ScriptGraphPacking
         }
     }
 
-    // lay out a copy because loaded graphs are shared
-    // arranged bypasses repeated layout even when a large graph still fails the tidy heuristic - xlinka
+    // the whole graph in one go, see ScriptGraphMaker for one made over several frames
     public static List<ScriptGraphNode> MakeNodes(Slot parent, ScriptGraph graph, IReadOnlyList<IWorldElement?>? bindings,
         ScriptGraphPlacement.Frame frame, bool packed, bool arranged = false)
     {
-        if (!arranged && ScriptGraphLayout.Untidy(graph, GraphLanguage.Script))
+        var maker = new ScriptGraphMaker(parent, graph, bindings, frame, packed, arranged);
+        try
         {
-            graph = ScriptGraph.Parse(graph.ToUtf8Json());
-            ScriptGraphLayout.Arrange(graph, GraphLanguage.Script);
+            maker.Step(0);
         }
-        var made = new Dictionary<string, ScriptGraphNode>(StringComparer.Ordinal);
-        foreach (var graphNode in graph.Nodes)
+        finally
         {
-            var slot = parent.AddSlot(graphNode.Type);
-            slot.GlobalPosition = frame.Position + frame.Rotation * (graphNode.Position * frame.Scale);
-            slot.GlobalRotation = (frame.Rotation * graphNode.Rotation).Normalized;
-            slot.GlobalScale = float3.One * frame.Scale;
-            var node = slot.AttachComponent<ScriptGraphNode>();
-            node.Packed.Value = packed;
-            node.NodeId.Value = graphNode.Id;
-            node.NodeType.Value = graphNode.Type;
-            node.Signature.Value = graphNode.Signature ?? string.Empty;
-            node.Version.Value = graphNode.Version;
-            slot.Name.Value = node.Title;
-            ScriptGraphEditing.FitNodeBody(node);
-            made[graphNode.Id] = node;
+            maker.Abandon();
         }
-
-        foreach (var graphNode in graph.Nodes)
-        {
-            var node = made[graphNode.Id];
-            var kind = node.Overload?.Definition.Kind;
-            // settings that point at another node by id, "var" on Write Value and "fn" on a Return or call
-            string? pointer = kind == NodeKind.WriteVariable ? "var" : kind is { } known && FunctionSignature.FollowsFunction(known) ? "fn" : null;
-            foreach (var (port, value) in graphNode.Values)
-            {
-                if (value.Kind == GraphValueKind.Binding)
-                {
-                    var bound = bindings != null && value.Binding < bindings.Count ? bindings[value.Binding] : null;
-                    if (bound != null)
-                        node.SetReference(port, bound);
-                    else if (ScriptGraphValue.TellsLost(node, port))
-                        node.SetValue(port, GraphValue.Null);
-                }
-                else if (port == pointer && value.Kind == GraphValueKind.String && made.TryGetValue(value.String!, out var named))
-                {
-                    node.SetReference(port, named);
-                }
-                else
-                {
-                    node.SetValue(port, value);
-                }
-            }
-        }
-
-        foreach (var wire in graph.Data)
-        {
-            if (!made.TryGetValue(wire.FromNode, out var from) || !made.TryGetValue(wire.ToNode, out var to))
-                continue;
-            var entry = to.Inputs.Add();
-            entry.Port.Value = wire.ToPort;
-            entry.Node.Target = from;
-            entry.NodePort.Value = wire.FromPort;
-        }
-        foreach (var wire in graph.Flow)
-        {
-            if (!made.TryGetValue(wire.FromNode, out var from) || !made.TryGetValue(wire.ToNode, out var to))
-                continue;
-            var entry = from.Exits.Add();
-            entry.Port.Value = wire.FromPort;
-            entry.Node.Target = to;
-            entry.NodePort.Value = wire.ToPort;
-        }
-        return new List<ScriptGraphNode>(made.Values);
+        return maker.Nodes;
     }
 
     private static bool TryBind(ScriptGraphNode node, NodeOverload? overload, string port, IWorldElement target,

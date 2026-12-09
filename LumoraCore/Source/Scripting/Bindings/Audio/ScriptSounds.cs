@@ -16,7 +16,7 @@ internal static class ScriptSounds
     // no upper limit
     public readonly record struct Sound(float Volume, float Speed, float SpatialBlend, float Doppler, float MinDistance,
         float MaxDistance, int Priority, AudioRolloffCurve Rolloff = AudioRolloffCurve.LogarithmicFadeOff,
-        AudioTypeGroup Group = AudioTypeGroup.SoundEffect, AudioDistanceSpace Space = AudioDistanceSpace.Local,
+        AudioMixGroup Group = AudioMixGroup.Effects, AudioRangeSpace Space = AudioRangeSpace.Local,
         float MinScale = 0f, float MaxScale = 0f, bool IgnoreEffects = false, bool Global = false);
 
     // metres in world space, under a scaled object a local reach would shrink with it
@@ -26,7 +26,7 @@ internal static class ScriptSounds
     public const string OldShortForm = "audioclip,float3,float,float,float,float,float,float,int";
     public const string OldLongForm = "audioclip,float3,float,float,float,float,float,float,int,audioRolloffCurve,audioTypeGroup,audioDistanceSpace,float,float,bool,bool,slot";
     public const string ShortForm = "audioclip,slot,float3,float,float,float,float,float,float,int";
-    public const string LongForm = "audioclip,slot,float3,float,float,float,float,float,float,int,audioRolloffCurve,audioTypeGroup,audioDistanceSpace,float,float,bool,bool,bool";
+    public const string LongForm = "audioclip,slot,float3,float,float,float,float,float,float,int,audioRolloffCurve,audioMixGroup,audioRangeSpace,float,float,bool,bool,bool";
 
     // unwired parent uses the graphs object and legacy points remain parent-local
     // worldPoint uses world coordinates and localOnly suppresses replication - xlinka
@@ -149,7 +149,7 @@ internal static class ScriptSounds
         var output = slot.AttachComponent<AudioOutput>();
         output.Source.Target = player;
         output.Volume.Value = sound.Volume;
-        output.AudioTypeGroup.Value = sound.Group;
+        output.MixGroup.Value = sound.Group;
         output.Spatialize.Value = sound.SpatialBlend > 0f;
         output.SpatialBlend.Value = sound.SpatialBlend;
         output.MinDistance.Value = sound.MinDistance;
@@ -157,10 +157,10 @@ internal static class ScriptSounds
         output.RolloffMode.Value = sound.Rolloff;
         output.DopplerLevel.Value = sound.Doppler;
         output.Priority.Value = sound.Priority;
-        output.DistanceSpace.Value = sound.Space;
-        output.MinScale.Value = System.Math.Max(sound.MinScale, 0f);
-        output.MaxScale.Value = sound.MaxScale > 0f ? sound.MaxScale : float.PositiveInfinity;
-        output.IgnoreAudioEffects.Value = sound.IgnoreEffects;
+        output.RangeSpace.Value = sound.Space;
+        output.MinRangeScale.Value = System.Math.Max(sound.MinScale, 0f);
+        output.MaxRangeScale.Value = sound.MaxScale > 0f ? sound.MaxScale : float.PositiveInfinity;
+        output.BypassEffects.Value = sound.IgnoreEffects;
         output.Global.Value = sound.Global;
         slot.AttachComponent<OneShotSound>();
         player.Play();

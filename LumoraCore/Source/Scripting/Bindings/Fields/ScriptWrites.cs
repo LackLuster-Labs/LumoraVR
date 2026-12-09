@@ -15,9 +15,9 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// count refusals; shared writes precheck host-only/config locks, loading, driven fields and cross-world access
-// the graph permission gate and host validate body and held-item writes
-// defer destruction of the running graph's own slot or ancestors until return - xlinka
+// refusals get counted. shared writes precheck host only and config locks, loading, driven fields and cross
+// world access, body and held item writes go through the graph permission gate and the host
+// destroying the running graphs own slot or an ancestor waits till the call returns - xlinka
 internal static class ScriptWrites
 {
     public static void Write<T>(ScriptContext ctx, IField<T>? field, T value)
@@ -80,7 +80,7 @@ internal static class ScriptWrites
         if (element is ConflictingSyncElement { IsHostOnly: true } || element.IsConfigLocked)
             return "scripts cannot write host-only or config-locked members";
         if (element.Parent is Lumora.Core.Components.AvatarProtection)
-            return "scripts cannot write Avatar Protection";
+            return "scripts cannot write an Avatar Seal";
         // no lock on these two, by hand they stay writable. Set Name and Set Tag ask ScriptSlotWrites.Editable, a field on a card is the same write
         if (element.Parent is Slot named && (ReferenceEquals(element, named.Name) || ReferenceEquals(element, named.Tag))
             && (named.IsRootSlot || named.IsProtected || ReferenceEquals(named.ActiveUserRoot?.Slot, named)))
@@ -225,7 +225,9 @@ internal static class ScriptWrites
         }
         if (parent!.ActiveUserRoot is { } body)
         {
-            if (!Carries(ctx, slot) || !ctx.IsMachineUser(body.ActiveUser))
+            // a graph riding in this same body (a held tool, a worn avatar) may arrange things in it too, a tool moving a
+            // module under its own mover or its point markers under its own holder. still only on that person's machine - xlinka
+            if (!(Carries(ctx, slot) || RidesIn(ctx, body)) || !ctx.IsMachineUser(body.ActiveUser))
                 throw new UnauthorizedAccessException("scripts do not put things in someone else's body or hands");
             wearer = body.ActiveUser;
         }
@@ -237,9 +239,14 @@ internal static class ScriptWrites
             Check(ctx, slot.ParentSlotRef);
             if (keepWorldTransform)
             {
-                Check(ctx, slot.LocalPosition);
-                Check(ctx, slot.LocalRotation);
-                Check(ctx, slot.LocalScale);
+                // a driven one keeps what its driver gives it and the move still goes ahead, a marker that follows its
+                // point by a transform copy is moved in beside the others - xlinka
+                if (!slot.LocalPosition.IsHeldAgainstWrites)
+                    Check(ctx, slot.LocalPosition);
+                if (!slot.LocalRotation.IsHeldAgainstWrites)
+                    Check(ctx, slot.LocalRotation);
+                if (!slot.LocalScale.IsHeldAgainstWrites)
+                    Check(ctx, slot.LocalScale);
             }
             if (!slot.TrySetParent(parent, keepWorldTransform) || !ReferenceEquals(slot.Parent, parent))
                 throw new UnauthorizedAccessException("the move was refused");
@@ -337,6 +344,9 @@ internal static class ScriptWrites
 
     private static bool Carries(ScriptContext ctx, Slot slot)
         => ctx.Self is { } self && (ReferenceEquals(self, slot) || self.IsDescendantOf(slot));
+
+    private static bool RidesIn(ScriptContext ctx, UserRoot body)
+        => ctx.Self?.ActiveUserRoot is { } own && ReferenceEquals(own, body);
 
     // moving the local user root requires the world graph, their own graph or a creator with edit consent.
     // every peer runs graphs locally, so unrestricted foreign items could move every visitor - xlinka

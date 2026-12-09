@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-[Node("Math/Geometry 3D/Closest Point On Cone", Description = "The point of a solid cone's surface nearest to point, whether point is inside, and how far point is from the cone, 0 inside.")]
+[Node("Math/Geometry/Closest Point On Cone", Description = "The point of a solid cone's surface nearest to point, whether point is inside, and how far point is from the cone, 0 inside.")]
 public sealed class ClosestPointOnCone : ValueNode
 {
     public static void Run(float3 center, [Default(0, 0, 0, 1)] floatQ rotation, [Default(1)] float height, [Default(0.5)] float radius,

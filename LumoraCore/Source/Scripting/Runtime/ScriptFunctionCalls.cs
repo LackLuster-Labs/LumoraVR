@@ -59,9 +59,8 @@ internal static class ScriptFunctionCalls
             ticket.Fail($"no nodes on {where} have a function {function}");
     }
 
-    // synchronous Functions inherit the caller's user cause but execute under the callee group's permissions
-    // nest into an active call on that group; otherwise start its call immediately
-    // refuse waiting Functions before starting because they cannot answer synchronously - xlinka
+    // sync Functions keep the caller's user cause but run under the callee group's permissions, nesting into a call
+    // already going on that group. waiting Functions get refused up front, they cant answer synchronously - xlinka
     public static object?[]? Run(ScriptContext caller, object? target, string? function, FunctionSignature signature, object?[] arguments)
     {
         if (target is not Slot slot || slot.IsDestroyed || !ScriptReads.Visible(caller, slot))
@@ -79,7 +78,7 @@ internal static class ScriptFunctionCalls
             caller.Fail($"scripts ran each other's functions {MaxDepth} deep; this one would go deeper");
             return null;
         }
-        // check the target's home groups before walking descendants; this path can run every frame - xlinka
+        // home groups first before walking descendants, this can run every frame - xlinka
         if (caller.World.Scripts.Groups.HomedOn(slot) is { } homed && First(homed, function, signature, out bool waits) is { } first)
         {
             if (waits)
@@ -89,7 +88,6 @@ internal static class ScriptFunctionCalls
             }
             return RunOn(caller, first, function, arguments, slot);
         }
-        string where = Where(slot);
         string? ports = null;
         bool running = false;
         foreach (var group in caller.World.Scripts.Groups.On(slot))
@@ -97,8 +95,11 @@ internal static class ScriptFunctionCalls
             if (group.Runtime is not { CanRun: true } runtime)
                 continue;
             running = true;
-            foreach (var entry in runtime.Runner.Compiled.Functions)
+            // by index, a foreach over the list's interface made an enumerator a call, every frame
+            var functions = runtime.Runner.Compiled.Functions;
+            for (int i = 0; i < functions.Count; i++)
             {
+                var entry = functions[i];
                 if (entry.Name != function)
                     continue;
                 if (entry.Signature.Canonical != signature.Canonical)
@@ -108,18 +109,19 @@ internal static class ScriptFunctionCalls
                 }
                 if (entry.Async)
                 {
-                    caller.Fail($"{function} on {where} waits, so it cannot answer now; use Call Script Function");
+                    caller.Fail($"{function} on {Where(slot)} waits, so it cannot answer now; use Call Script Function");
                     return null;
                 }
                 return RunOn(caller, runtime, function, arguments, slot);
             }
         }
+        string where = Where(slot);
         if (ports != null)
             caller.Fail($"{function} on {where} takes {ports}, not {signature.Canonical}");
         else if (!running && StillStarting(caller, slot))
         {
             // the graphs under a Start Together hold their own flows until all of them run, so only a flow from
-            // outside the set gets here, and it is told, never just stopped
+            // outside the set gets here, and it is told, never just stopped - xlinka
             caller.Warn(ScriptWarning.Fault, $"{function} on {where} was called before the graphs it starts with were all running");
             caller.Fail($"the nodes on {where} are still starting with the graphs around them");
         }
@@ -137,8 +139,10 @@ internal static class ScriptFunctionCalls
         {
             if (group.Runtime is not { CanRun: true } runtime)
                 continue;
-            foreach (var entry in runtime.Runner.Compiled.Functions)
+            var functions = runtime.Runner.Compiled.Functions;
+            for (int i = 0; i < functions.Count; i++)
             {
+                var entry = functions[i];
                 if (entry.Name == function && entry.Signature.Canonical == signature.Canonical)
                 {
                     waits = entry.Async;

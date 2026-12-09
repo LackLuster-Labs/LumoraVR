@@ -16,10 +16,10 @@ public sealed class SeatedUser : ReadNode
         taken = false;
         if (!ScriptReads.Visible(ctx, seat))
             return null;
-        IAvatarAnchor? anchor = null;
+        ISeatAnchor? anchor = null;
         foreach (var component in seat!.Components)
         {
-            if (component is IAvatarAnchor found && !component.IsDestroyed)
+            if (component is ISeatAnchor found && !component.IsDestroyed)
             {
                 anchor = found;
                 break;

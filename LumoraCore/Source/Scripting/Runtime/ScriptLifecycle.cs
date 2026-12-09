@@ -32,12 +32,12 @@ internal static class ScriptLifecycle
     // deleted then undone counts as a new life, same as a copy read back in
     public static void Forget(ScriptGraphNode node) => _started.Remove(node);
 
-    // called from the node's Load, its first run fires On Loaded once
+    // called from the node's Load, its first run fires On Load once
     public static void MarkLoaded(ScriptGraphNode node) => _loaded.AddOrUpdate(node, Marker);
 
     public static bool TakeLoaded(ScriptGraphNode node) => _loaded.Remove(node);
 
-    // before a world or item is written every running group under what is saved runs its On Saving right there on this
+    // before a world or item is written every running group under what is saved runs its On Save right there on this
     // machine so what it sets goes into the save. world thread only
     public static void Saving(World? world, Slot? under)
     {

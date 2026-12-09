@@ -6,7 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-[Node("Avatars/Body Nodes/Split Body Node", Description = "What a body node is: its side, None for one down the middle; whether it is an eye; and for a finger bone which finger, which segment and its place among the hand's 24 finger bones, thumb metacarpal first.")]
+[Node("Avatars/Bones/Split Body Node", Description = "What a body node is: its side, None for one down the middle; whether it is an eye; and for a finger bone which finger, which segment and its place among the hand's 24 finger bones, thumb metacarpal first.")]
 public sealed class SplitBodyNode : ValueNode
 {
     [return: Port("side")]

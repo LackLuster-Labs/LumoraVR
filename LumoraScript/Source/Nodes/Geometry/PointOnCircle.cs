@@ -7,7 +7,7 @@ using Lumora.Core.Math;
 namespace Lumora.Script;
 
 // whole turns wrap
-[Node("Math/Geometry 2D/Point On Circle", Description = "The point a fraction of a turn round a circle about zero: 0 is +x and a quarter is +y, the way Atan2 measures angles, so Atan2 of the point over two pi gives the turn back.")]
+[Node("Math/Geometry/Point On Circle", Description = "The point a fraction of a turn round a circle about zero: 0 is +x and a quarter is +y, the way Atan2 measures angles, so Atan2 of the point over two pi gives the turn back.")]
 public sealed class PointOnCircle : ValueNode
 {
     [return: Port("point")]

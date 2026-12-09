@@ -39,11 +39,11 @@ internal static class ScriptBodyReads
 
     // one cached predicate per body node. these searches run every frame for every user a script reads, not a fresh
     // closure every bloody time
-    private static readonly ConcurrentDictionary<BodyNode, Predicate<TrackedDevicePositioner>> _positioners = new();
+    private static readonly ConcurrentDictionary<BodyNode, Predicate<TrackedDeviceDriver>> _positioners = new();
     private static readonly ConcurrentDictionary<BodyNode, Predicate<AvatarSocket>> _sockets = new();
 
-    private static Predicate<TrackedDevicePositioner> PositionerFor(BodyNode node)
-        => _positioners.GetOrAdd(node, static wanted => positioner => positioner.AutoBodyNode.Value == wanted);
+    private static Predicate<TrackedDeviceDriver> PositionerFor(BodyNode node)
+        => _positioners.GetOrAdd(node, static wanted => positioner => positioner.PreferredNode.Value == wanted);
 
     private static Predicate<AvatarSocket> SocketFor(BodyNode node)
         => _sockets.GetOrAdd(node, static wanted => socket => socket.Node.Value == wanted);

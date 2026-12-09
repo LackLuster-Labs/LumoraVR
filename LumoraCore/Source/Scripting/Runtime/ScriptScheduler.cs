@@ -20,8 +20,8 @@ public sealed class ScriptScheduler
     private readonly List<ScriptGroupRuntime> _runtimes = new();
     private bool _snapshotDirty;
 
-    // snapshot each pass separately so only relevant scripts are visited. Roles are fixed at start;
-    // reuse the pass buffers and refill them at most once per frame - xlinka
+    // each pass gets its own snapshot so only the scripts it cares about get visited, roles are fixed at start
+    // the pass buffers get reused and refilled at most once a frame - xlinka
     private readonly RuntimeList _snapshot = new(null);
     private readonly RuntimeList _updaters = new(static runtime => runtime.WantsUpdate);
     private readonly RuntimeList _watchers = new(static runtime => runtime.WatchesConditions);
@@ -151,20 +151,29 @@ public sealed class ScriptScheduler
 
         LastUpdateMs = (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
 
+        _heaviestNodes = string.Empty;
         foreach (var runtime in runtimes)
         {
+            string nodes = string.Empty;
             if (runtime.FrameMs > 0)
             {
                 _ranLastFrame++;
+                var costs = runtime.Runner.Context.NodeCosts;
+                if (runtime.FrameMs >= WarnFrameMs)
+                    nodes = costs.Take();
+                else
+                    costs.Clear();
                 if (runtime.FrameMs > _heaviestMs)
                 {
                     _heaviestMs = runtime.FrameMs;
                     _heaviest = runtime.Group;
+                    _heaviestNodes = nodes;
                 }
             }
             runtime.Stats.EndFrame(now);
             if (runtime.FrameMs >= WarnFrameMs && runtime.CanRun)
-                runtime.Runner.Context.Warn(ScriptWarning.HeavyFrame, $"its calls took {runtime.FrameMs:0.#} ms of one frame");
+                runtime.Runner.Context.Warn(ScriptWarning.HeavyFrame, $"its calls took {runtime.FrameMs:0.#} ms of one frame"
+                    + (nodes.Length > 0 ? $"; sampled host calls: {nodes}" : ""));
             runtime.FrameMs = 0;
         }
         Phase.EndFrame(now, LastUpdateMs, spent, GC.GetAllocatedBytesForCurrentThread() - allocated);
@@ -173,12 +182,15 @@ public sealed class ScriptScheduler
     // last frame's heaviest group, kept so a stall line can name it after the lap has reset its numbers
     private ScriptNodeGroup? _heaviest;
     private double _heaviestMs;
+    private string _heaviestNodes = string.Empty;
     private int _ranLastFrame;
 
     internal string DescribeLastFrame()
     {
         double upkeep = System.Math.Max(0, LastUpdateMs - Phase.LastScriptsMs);
         string heaviest = _heaviest != null ? $", heaviest on {_heaviest.Slot?.Name.Value ?? "a removed object"} {_heaviestMs:F0}ms" : "";
+        if (_heaviest != null && _heaviestNodes.Length > 0)
+            heaviest += $" ({_heaviestNodes})";
         return $"script calls {Phase.LastScriptsMs:F0}ms in {_ranLastFrame} groups{heaviest}, group upkeep {upkeep:F0}ms, "
             + $"{Phase.LastAllocatedBytes / 1024} KB made, {_runtimes.Count} running {Groups.NodeCount} nodes";
     }
@@ -253,6 +265,7 @@ public sealed class ScriptScheduler
         if (_world.DataModelPermissions?.AllowsScriptsFor(runtime.Group) == false)
             return 0;
         long before = Stopwatch.GetTimestamp();
+        long pausedBefore = GC.GetTotalPauseDuration().Ticks;
         var context = runtime.Runner.Context;
         context.BeginCall();
         // one writer scope per call, not per node call inside it
@@ -271,6 +284,10 @@ public sealed class ScriptScheduler
         context.EndCall();
         context.RunOwnDestroy();
         double ms = (Stopwatch.GetTimestamp() - before) * 1000.0 / Stopwatch.Frequency;
+        // a collection stops every thread, whichever graph was mid call got the whole pause and its name in the
+        // heavy frame line. the pause is on the world line already (gc paused) - xlinka
+        if (ms >= 1.0)
+            ms -= System.Math.Clamp((GC.GetTotalPauseDuration().Ticks - pausedBefore) / (double)TimeSpan.TicksPerMillisecond, 0.0, ms);
 
         runtime.FrameMs += ms;
         runtime.Stats.Record(ms, result.FuelUsed, result.Status);

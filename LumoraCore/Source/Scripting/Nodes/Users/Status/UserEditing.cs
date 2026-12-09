@@ -5,12 +5,11 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// off the moment the world stops letting them build, as Edit Mode Only things see it -xlinka
-[Node("Users/Status/Edit Mode", Capability.UsersRead, Description = "Whether a person has edit mode on, the way things marked Edit Mode Only answer them. Off where the world does not let them build.",
-    Keywords = "editing, building, builder")]
+// kept so saved graphs still load, answers who can build here, the same people builders only things let in - xlinka
+[Node("Users/State/Can Build", Capability.UsersRead, Hidden = true, Description = "Retired: whether a person can build here, the host or a role that edits the world. Builders Only things answer the same people.")]
 public sealed class UserEditing : ReadNode
 {
     [return: Port("on")]
     public static bool Run(ScriptContext ctx, User? user)
-        => ScriptReads.Visible(ctx, user) && UserEditMode.IsOn(user);
+        => ScriptReads.Visible(ctx, user) && BuilderAccess.Allows(user);
 }

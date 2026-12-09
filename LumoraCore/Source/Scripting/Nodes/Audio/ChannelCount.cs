@@ -22,7 +22,7 @@ public sealed class ChannelCount : ReadNode
         if (!ScriptReads.Visible(ctx, source))
             return 0;
         var output = source as AudioOutput;
-        IAudioDataSource? sound = output != null ? output.ResolvedSource : source as IWorldAudioDataSource;
+        IAudioDataSource? sound = output != null ? output.ResolvedSource : source as IWorldAudioFeed;
         if (sound == null)
             return 0;
         int channels = System.Math.Clamp(sound.ChannelCount, 1, WideSample.MaxChannels);

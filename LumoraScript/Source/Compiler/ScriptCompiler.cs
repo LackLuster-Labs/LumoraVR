@@ -1530,8 +1530,10 @@ public sealed class ScriptCompiler
         }
     }
 
-    // Carry outputs read after a wait unless they are recomputed there. Propagate carry sets through delay chains and loops until stable. - xlinka
-    // Held reads rerun; stored values and latches remain live; Function arguments come from the call. Await answers, async continuations and waiting loops use the same rule, excluding their own payload. - xlinka
+    // outputs read after a wait get carried unless theyre worked out again there, carry sets spread through delay
+    // chains and loops till nothing changes
+    // held reads rerun, stored values and latches stay live and Function arguments come from the call. await
+    // answers, async continuations and waiting loops follow the same rule minus their own payload - xlinka
     private void ComputeCarries()
     {
         var delays = _nodes.Where(Continues).ToList();
@@ -1715,7 +1717,8 @@ public sealed class ScriptCompiler
         // each Call Method gets its own import typed for its ports, one that waits starts like a script call. Run Script
         // Function is called the same way, the host tells the two apart by the node
         var methodCalls = new List<ScriptMethodEntry>();
-        foreach (var node in _nodes.Where(n => n.Overload.Definition.IsMethodCall || n.Overload.Definition.IsScriptRun))
+        foreach (var node in _nodes.Where(n => n.Overload.Definition.IsMethodCall || n.Overload.Definition.IsScriptRun
+            || n.Overload.Definition.IsValueCall))
         {
             bool waits = node.Kind == NodeKind.Await;
             var lanes = node.Overload.Inputs.SelectMany(p => p.Type.Lanes);

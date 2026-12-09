@@ -52,7 +52,7 @@ public sealed class OnBeat : EventNode<AudioBeat>
         }
         Action<Slot, Component> added = (_, component) =>
         {
-            if (component is AudioAnalyzer or AudioOutput or IWorldAudioDataSource)
+            if (component is AudioAnalyzer or AudioOutput or IWorldAudioFeed)
                 Hear();
         };
         slot.OnComponentAdded += added;
@@ -67,5 +67,5 @@ public sealed class OnBeat : EventNode<AudioBeat>
     // the output first, the analyser taps an output either way -xlinka
     private static Component? Sound(Slot slot)
         => slot.GetComponent<AudioOutput>() is { IsDestroyed: false } output ? output
-            : slot.GetComponent<Component>(c => c is IWorldAudioDataSource && !c.IsDestroyed);
+            : slot.GetComponent<Component>(c => c is IWorldAudioFeed && !c.IsDestroyed);
 }

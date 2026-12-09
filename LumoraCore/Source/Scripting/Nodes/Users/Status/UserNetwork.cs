@@ -5,7 +5,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-[Node("Users/Info/Network", Capability.UsersRead, Description = "A user's link to the session, refreshed once a second.",
+[Node("Users/Details/Network", Capability.UsersRead, Description = "A user's link to the session, refreshed once a second.",
     Keywords = "ping, latency, lag, bandwidth, packet loss")]
 public sealed class UserNetwork : ReadNode
 {

@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-[Node("Math/Geometry 2D/Ray Rect Intersection", Description = "Finds where a 2D ray first reaches a rectangle's edge, entering from outside or leaving from inside.")]
+[Node("Math/Geometry/Ray Rect Intersection", Description = "Finds where a 2D ray first reaches a rectangle's edge, entering from outside or leaving from inside.")]
 public sealed class RayRectIntersection : ValueNode
 {
     public static void Run(float2 origin, [Default(1, 0)] float2 direction, Rect rect, out float2 point, out float distance, out bool hit)

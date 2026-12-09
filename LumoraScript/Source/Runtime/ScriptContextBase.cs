@@ -8,9 +8,8 @@ using System.Runtime.CompilerServices;
 
 namespace Lumora.Script;
 
-// HANDLES. 0 is null. made before the first call = pinned for the instances life
-// made during a call = released when the call ends unless a stored variable holds it
-// WARNINGS. no threshold stops a script. each kind logged once then at most every WarnSeconds with a count -xlinka
+// HANDLES 0 is null, made before the first call = pinned for life, made during one = released at its end unless stored
+// WARNINGS never stop a script, each kind logs once then at most every WarnSeconds with a count - xlinka
 public abstract class ScriptContextBase
 {
     public const int WarnHandles = 65536;
@@ -29,7 +28,7 @@ public abstract class ScriptContextBase
     private bool _pinning = true;
 
     // handles made since the instance started running and not released yet
-    // a collect only looks at these, so it costs what the call made, not the table's peak
+    // a collect only looks at these, so it costs what the call made, not the table's peak - xlinka
     private readonly List<int> _live = new();
 
     // roots of one collect, kept between calls. a collect runs after every call a script makes
@@ -52,6 +51,8 @@ public abstract class ScriptContextBase
 
     public int Warnings { get; private set; }
 
+    public NodeCosts NodeCosts { get; } = new();
+
     public string? LastWarning { get; private set; }
 
     public int WarningsOf(ScriptWarning kind) => _warnings[(int)kind];
@@ -70,8 +71,8 @@ public abstract class ScriptContextBase
         return word;
     }
 
-    // what the flow arming the next Delay or starting the next await carries across it, handed over just before and
-    // taken as it arms. tagged with whose carry import handed it so one a start never took cant ride the next wait
+    // what the flow arming the next Delay or starting the next await carries across it, handed over just before
+    // and taken as it arms. tagged by whose import handed it so one a start never took cant ride the next wait - xlinka
     private object?[]? _carry;
     private object? _carryFor;
 
@@ -107,7 +108,7 @@ public abstract class ScriptContextBase
     protected internal int TakeFlowWord() => TakeWord();
 
     // the word a flow this script runs for sender's action starts under. one script = the sender's own word, another =
-    // a word of this script's tied to it. 0 when the sender waits on nothing
+    // a word of this script's tied to it. 0 when the sender waits on nothing - xlinka
     protected internal int JoinFlow(ScriptContextBase sender, int senderWord)
     {
         if (senderWord == 0 || Awaits == null || sender.Awaits == null)
@@ -131,6 +132,8 @@ public abstract class ScriptContextBase
         var mark = FlowMark;
         if (values == null && Run == null)
             return mark;
+        if (Run != null)
+            Run.Kept = true;
         return new ScriptCarry(mark, ports ?? Array.Empty<ScriptCarried>(), values ?? Array.Empty<object?>(), Run);
     }
 
@@ -143,7 +146,7 @@ public abstract class ScriptContextBase
     private ScriptCarry? _resumed;
 
     // a host resumes a flow with the due timer's mark just before running it and gets back its own mark for the flow
-    // what the flow carried across the Delay stays here for the run
+    // what the flow carried across the Delay stays here for the run - xlinka
     protected internal object? Resume(object? mark)
     {
         _resumed = mark as ScriptCarry;
@@ -179,14 +182,14 @@ public abstract class ScriptContextBase
     // cleared as each action call begins, read as it ends
     private string? _failure;
 
-    // last action failure reason, kept until another one fails. outlives the turn so a Display wired to it, which reads in
-    // a turn of its own, shows the failure being debugged. empty until something failed
+    // last action failure reason, kept until another one fails. outlives the turn so a Display wired to it, which
+    // reads in a turn of its own, shows the failure being debugged. empty until something failed - xlinka
     public string FailureReason { get; private set; } = string.Empty;
 
     public void Fail(string reason) => _failure ??= string.IsNullOrEmpty(reason) ? "it failed" : reason;
 
     // the modules "failed" global, every action call sets it and the module reads it right after to leave by failed
-    // or end the chain. null for a module with no action
+    // or end the chain. null for a module with no action - xlinka
     internal Lumora.Wasm.WasmGlobal? FailedFlag { get; set; }
 
     internal void BeginAction() => _failure = null;
@@ -318,7 +321,7 @@ public abstract class ScriptContextBase
         => handle > 0 && handle < _next ? _handles[handle] : null;
 
     // binding slot n becomes handle n + 1, before anything else is made. an empty slot stays an empty handle
-    // an object bound twice keeps both numbers. the module bakes these numbers in
+    // an object bound twice keeps both numbers. the module bakes these numbers in - xlinka
     internal void PinBindings(IReadOnlyList<object?> values)
     {
         if (_next != 1)
@@ -345,7 +348,7 @@ public abstract class ScriptContextBase
     public const int UnwiredHandle = -1;
 
     // unwired input count on [TellsUnwired] ports for the node call under way, values and handles both
-    // a node with two handle ones compares its empty count to this, more empty than unwired means a wire that gave nothing
+    // a node with two handle ones compares its empty count to this, more empty than unwired = a dead wire - xlinka
     public int UnwiredInputs { get; private set; }
 
     public bool TookUnwired => UnwiredInputs > 0;
@@ -375,7 +378,7 @@ public abstract class ScriptContextBase
     }
 
     // null once the object is destroyed, same as an unbound input
-    // table keeps the object so a stored value keeps its handle, no node acts on it
+    // table keeps the object so a stored value keeps its handle, no node acts on it - xlinka
     public object? GetLive(int handle)
     {
         if (handle == UnwiredHandle)
@@ -426,14 +429,14 @@ public abstract class ScriptContextBase
     }
 
     // opened around every host call a node makes. the world runtime runs the node as the script's principal here so
-    // no node body can forget to
+    // no node body can forget to - xlinka
     protected internal virtual IDisposable? EnterCall(NodeOverload overload) => null;
 
     // called once per import at link time
     protected internal virtual bool AllowsCapability(Capability capability) => true;
 
     // shared Once, Toggle or Latch bools by node id. a host keeps them where every machine reads the same
-    // one, with nowhere to keep them they live here as this instance's own
+    // one, with nowhere to keep them they live here as this instance's own - xlinka
     private Dictionary<string, bool>? _flags;
 
     protected internal virtual bool ReadSharedFlag(string node) => _flags != null && _flags.TryGetValue(node, out bool held) && held;
@@ -441,7 +444,7 @@ public abstract class ScriptContextBase
     protected internal virtual void WriteSharedFlag(string node, bool value) => (_flags ??= new Dictionary<string, bool>(StringComparer.Ordinal))[node] = value;
 
     // a Stopwatch by node id, 0 start, 1 stop, 2 reset. a host keeps it where every machine reads the same one and it
-    // saves, with nowhere to keep it it runs here on this instance's clock
+    // saves, with nowhere to keep it it runs here on this instance's clock - xlinka
     private Dictionary<string, (bool Running, double Since, double Held)>? _watches;
 
     protected internal virtual void StopwatchDo(string node, int what)
@@ -470,12 +473,11 @@ public abstract class ScriptContextBase
     protected internal virtual object? EachItem(EachSource source, object? of, int index) => null;
 
     // searching For Each, the host searches once with the nodes query floats and the loop walks the result through
-    // EachCount and EachItem
-    // null by default
+    // EachCount and EachItem. null by default - xlinka
     protected internal virtual object? EachQuery(EachSource source, ReadOnlySpan<float> query) => null;
 
     // a component's method by name with its arguments and what it gives back typed by signature. null = it failed, the
-    // reason given through Fail. base has no components so every call fails
+    // reason given through Fail. base has no components so every call fails - xlinka
     protected internal virtual object?[]? CallMethod(object? target, string? method, FunctionSignature signature, object?[] arguments)
     {
         Fail("this script cannot call methods here");
@@ -487,7 +489,7 @@ public abstract class ScriptContextBase
         => ticket.Fail("this script cannot call methods here");
 
     // runs in this call, the other script's Function answering before the action carries on. null = it failed, the
-    // reason given through Fail. base has no other scripts so every call fails
+    // reason given through Fail. base has no other scripts so every call fails - xlinka
     protected internal virtual object?[]? RunScriptFunction(object? target, string? function, FunctionSignature signature, object?[] arguments)
     {
         Fail("this script cannot call other scripts here");

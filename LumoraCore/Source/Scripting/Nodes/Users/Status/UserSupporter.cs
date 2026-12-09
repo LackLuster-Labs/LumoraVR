@@ -6,7 +6,7 @@ using Lumora.Script;
 namespace Lumora.Core.Scripting;
 
 // only what the nametag already shows everyone, tier and account stay private
-[Node("Users/Status/Is Supporter", Capability.UsersRead, Description = "Whether a person's account is a supporter of the game, as their nametag shows it. A guest never is.",
+[Node("Users/State/Is Supporter", Capability.UsersRead, Description = "Whether a person's account is a supporter of the game, as their nametag shows it. A guest never is.",
     Keywords = "patron, patreon, subscriber, badge")]
 public sealed class UserSupporter : ReadNode
 {

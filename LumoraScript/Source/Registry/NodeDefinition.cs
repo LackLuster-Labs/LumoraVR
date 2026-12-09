@@ -49,9 +49,12 @@ public sealed class NodeDefinition
     // in the call
     public bool IsScriptRun { get; }
 
-    // ports typed in "sig" as a FunctionSignature on the card, a Function, Call Script Function, Run Script Function or a
-    // method call
-    public bool HasPorts => Kind == NodeKind.Function || IsScriptCall || IsScriptRun || IsMethodCall;
+    // Call Function Value = Run Script Function with the target and name in one function value
+    public bool IsValueCall { get; }
+
+    // ports typed in "sig" as a FunctionSignature on the card, a Function, Call Script Function, Run Script Function,
+    // Call Function Value or a method call
+    public bool HasPorts => Kind == NodeKind.Function || IsScriptCall || IsScriptRun || IsMethodCall || IsValueCall;
 
     // event whose flow its sender may wait on, see WaitedOnAttribute
     public bool IsWaitedOn { get; }
@@ -79,6 +82,15 @@ public sealed class NodeDefinition
     public int ExitRun { get; internal set; }
 
     public bool GrowsExits => ExitRun > 0;
+
+    // a repeating run of inputs, see RepeatsAttribute. RepeatRun is the count the Run declares, 0 when it doesnt repeat
+    public int RepeatGroup { get; }
+    public int MinRepeats { get; }
+    public int MaxRepeats { get; }
+    public int RepeatRun { get; internal set; }
+    internal string? RepeatDefaults { get; }
+
+    public bool GrowsRepeats => RepeatRun > 0;
 
     // starting overload for a card picked from the browser when [Preferred] marks one
     // graphs saved without "sig" still open as the first declared
@@ -121,6 +133,7 @@ public sealed class NodeDefinition
         IsScriptCall = clrType == typeof(CallScriptFunction);
         IsMethodCall = clrType == typeof(CallComponentMethod) || clrType == typeof(AwaitComponentMethod);
         IsScriptRun = clrType == typeof(RunScriptFunction);
+        IsValueCall = clrType == typeof(CallFunctionValue);
         IsActed = kind == NodeKind.Event && Attribute.IsDefined(clrType, typeof(ActedEventAttribute), inherit: false);
         IsChosen = IsActed && clrType.GetCustomAttributes(typeof(ActedEventAttribute), false) is [ActedEventAttribute { InPassing: false }, ..];
         IsWaitedOn = kind == NodeKind.Event && Attribute.IsDefined(clrType, typeof(WaitedOnAttribute), inherit: false);
@@ -134,6 +147,15 @@ public sealed class NodeDefinition
                 throw new InvalidOperationException("[Picks] is for a ValueNode");
             Picks = true;
             MaxPicks = picks.Grows <= 0 ? 0 : Math.Clamp(picks.Grows, 2, VariadicAttribute.Limit);
+        }
+        if (clrType.GetCustomAttributes(typeof(RepeatsAttribute), false) is [RepeatsAttribute repeats, ..])
+        {
+            if (kind != NodeKind.Value || clrType.IsGenericTypeDefinition)
+                throw new InvalidOperationException("[Repeats] is for a non-generic ValueNode");
+            RepeatGroup = Math.Clamp(repeats.Group, 1, 8);
+            MaxRepeats = Math.Clamp(repeats.Max, 1, RepeatsAttribute.Limit);
+            MinRepeats = Math.Clamp(repeats.Min, 1, MaxRepeats);
+            RepeatDefaults = repeats.Defaults;
         }
         var declared = clrType.GetCustomAttributes(typeof(EvaluatesAttribute), false) is [EvaluatesAttribute evaluates, ..] ? evaluates.Evaluation : (Evaluation?)null;
         if (declared != null && (kind != NodeKind.Read || declared is not (Evaluation.Fixed or Evaluation.Tree or Evaluation.Field or Evaluation.Changing or Evaluation.Held)))

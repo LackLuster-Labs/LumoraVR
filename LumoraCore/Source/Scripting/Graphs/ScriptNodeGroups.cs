@@ -75,9 +75,24 @@ public sealed class ScriptNodeGroups
         MarkDirty(node);
     }
 
+    // nodes a graph is still being made into, out of every group till the maker lets them go, see ScriptGraphMaker
+    private readonly HashSet<ScriptGraphNode> _held = new();
+
+    internal void Hold(ScriptGraphNode node) => _held.Add(node);
+
+    internal void Release(List<ScriptGraphNode> nodes)
+    {
+        foreach (var node in nodes)
+        {
+            if (_held.Remove(node) && !node.IsDestroyed)
+                MarkDirty(node);
+        }
+    }
+
     internal void Remove(ScriptGraphNode node)
     {
         _nodes.Remove(node);
+        _held.Remove(node);
         // a closing world takes every node, so nothing is regrouped on the way: each one filed as touched and the
         // whole lot worked out again as the last went was a second of the close for a world of 286k nodes. its
         // groups dissolve when the last node goes, the same end a regroup with no members left comes to -xlinka
@@ -115,6 +130,29 @@ public sealed class ScriptNodeGroups
     }
 
     internal void MarkHomes() => _homesDirty = true;
+
+    // a whole object moved into or out of the undo pen, its nodes' own slots never moved so nothing marked them. a
+    // group whose home just went into the pen is told first so its On Before Destroy flows get the last calls, as a
+    // destroy would give them - xlinka
+    internal void MovedUnder(Slot root)
+    {
+        var pending = new Stack<Slot>();
+        var told = new HashSet<ScriptNodeGroup>();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            var slot = pending.Pop();
+            if (slot.GetComponent<ScriptGraphNode>() is { IsDestroyed: false } node)
+            {
+                if (node.CurrentGroup is { IsDestroyed: false } group && told.Add(group))
+                    group.KeepSwitch();
+                MarkDirty(node);
+            }
+            foreach (var child in slot.Children)
+                pending.Push(child);
+        }
+        MarkHomes();
+    }
 
     public void Flush()
     {
@@ -242,7 +280,8 @@ public sealed class ScriptNodeGroups
     }
 
     private bool Groups(ScriptGraphNode node)
-        => _nodes.Contains(node) && !node.IsDestroyed && node.ShaderSpace == null && !UndoGraveyard.Holds(node.Slot);
+        => _nodes.Contains(node) && !node.IsDestroyed && node.ShaderSpace == null && (_held.Count == 0 || !_held.Contains(node))
+           && !UndoGraveyard.Holds(node.Slot);
 
     private static void Reached(ScriptGraphNode node, List<ScriptGraphNode> into)
     {

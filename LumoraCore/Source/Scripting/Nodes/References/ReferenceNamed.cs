@@ -16,11 +16,9 @@ public sealed class ReferenceNamed : ReadNode
     {
         if (!ScriptReads.Visible(ctx, component) || string.IsNullOrEmpty(name))
             return null;
-        for (int i = 0; i < component!.SyncMemberCount; i++)
-        {
-            if (component.GetSyncMemberName(i) == name)
-                return component.GetSyncMember(i) is ISyncRef reference and not ConflictingSyncElement { IsHostOnly: true } ? reference : null;
-        }
-        return null;
+        int index = ScriptComponents.Find(component!, name);
+        if (index < 0)
+            return null;
+        return component!.GetSyncMember(index) is ISyncRef reference and not ConflictingSyncElement { IsHostOnly: true } ? reference : null;
     }
 }

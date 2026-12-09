@@ -6,7 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-[Node("Transform/Conversion/Convert Vector", Capability.WorldRead, Description = "Carries an offset from one slot's space into another's, turned and scaled but not moved, so its length changes with the scale. ok is false, and the value as given, when a space wired to it is gone.",
+[Node("Transform/Spaces/Convert Vector", Capability.WorldRead, Description = "Carries an offset from one slot's space into another's, turned and scaled but not moved, so its length changes with the scale. ok is false, and the value as given, when a space wired to it is gone.",
     Keywords = "local to global, global to local, offset to world")]
 public sealed class ConvertVector : ReadNode
 {

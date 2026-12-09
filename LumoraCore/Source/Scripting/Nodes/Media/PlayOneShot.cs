@@ -21,14 +21,14 @@ public sealed class PlayOneShot : ActionNode
     public static Slot? Run(ScriptContext ctx, IAssetProvider<AudioClip>? clip, float3 point, float volume = 1f, float speed = 1f,
         float spatialBlend = 1f, float doppler = 0f, float minDistance = 1f, float maxDistance = ScriptSounds.DefaultReach, int priority = 128)
         => ScriptSounds.PlayOnce(ctx, clip, point,
-            new ScriptSounds.Sound(volume, speed, spatialBlend, doppler, minDistance, maxDistance, priority, Space: AudioDistanceSpace.Global));
+            new ScriptSounds.Sound(volume, speed, spatialBlend, doppler, minDistance, maxDistance, priority, Space: AudioRangeSpace.Global));
 
     [FormerForm]
     [return: Port("sound")]
     public static Slot? Run(ScriptContext ctx, IAssetProvider<AudioClip>? clip, float3 point, float volume = 1f, float speed = 1f,
         float spatialBlend = 1f, float doppler = 0f, float minDistance = 1f, float maxDistance = ScriptSounds.DefaultReach, int priority = 128,
-        AudioRolloffCurve rolloff = AudioRolloffCurve.LogarithmicFadeOff, AudioTypeGroup group = AudioTypeGroup.SoundEffect,
-        AudioDistanceSpace distanceSpace = AudioDistanceSpace.Global, float minScale = 0f, float maxScale = 0f,
+        AudioRolloffCurve rolloff = AudioRolloffCurve.LogarithmicFadeOff, AudioMixGroup group = AudioMixGroup.Effects,
+        AudioRangeSpace distanceSpace = AudioRangeSpace.Global, float minScale = 0f, float maxScale = 0f,
         bool ignoreEffects = false, bool global = false, [TellsUnwired] Slot? parent = null)
         => ScriptSounds.PlayOnce(ctx, clip, point,
             new ScriptSounds.Sound(volume, speed, spatialBlend, doppler, minDistance, maxDistance, priority, rolloff, group,
@@ -38,8 +38,8 @@ public sealed class PlayOneShot : ActionNode
     [return: Port("sound")]
     public static Slot? Run(ScriptContext ctx, IAssetProvider<AudioClip>? clip, float3 point, float volume = 1f, float speed = 1f,
         float spatialBlend = 1f, float doppler = 0f, float minDistance = 1f, float maxDistance = ScriptSounds.DefaultReach, int priority = 128,
-        AudioRolloffCurve rolloff = AudioRolloffCurve.LogarithmicFadeOff, AudioTypeGroup group = AudioTypeGroup.SoundEffect,
-        AudioDistanceSpace distanceSpace = AudioDistanceSpace.Global, float minScale = 0f, float maxScale = 0f,
+        AudioRolloffCurve rolloff = AudioRolloffCurve.LogarithmicFadeOff, AudioMixGroup group = AudioMixGroup.Effects,
+        AudioRangeSpace distanceSpace = AudioRangeSpace.Global, float minScale = 0f, float maxScale = 0f,
         bool ignoreEffects = false, bool global = false, [TellsUnwired] Slot? parent = null, bool localOnly = false)
         => ScriptSounds.PlayOnce(ctx, clip, point,
             new ScriptSounds.Sound(volume, speed, spatialBlend, doppler, minDistance, maxDistance, priority, rolloff, group,
@@ -51,7 +51,7 @@ public sealed class PlayOneShot : ActionNode
         float spatialBlend = 1f, float doppler = 0f, float minDistance = 1f, float maxDistance = ScriptSounds.DefaultReach, int priority = 128,
         [TellsUnwired] Slot? parent = null)
         => ScriptSounds.PlayOnce(ctx, clip, point,
-            new ScriptSounds.Sound(volume, speed, spatialBlend, doppler, minDistance, maxDistance, priority, Space: AudioDistanceSpace.Global),
+            new ScriptSounds.Sound(volume, speed, spatialBlend, doppler, minDistance, maxDistance, priority, Space: AudioRangeSpace.Global),
             parent, parent != null || !ctx.TookUnwired);
 
     [Preferred]
@@ -63,7 +63,7 @@ public sealed class PlayOneShot : ActionNode
         bool parentWired = !ctx.IsUnwired(nameof(parent));
         bool pointGiven = !ctx.IsUnwired(nameof(point));
         return ScriptSounds.PlayOnce(ctx, clip, pointGiven ? point : float3.Zero,
-            new ScriptSounds.Sound(volume, speed, spatialBlend, doppler, minDistance, maxDistance, priority, Space: AudioDistanceSpace.Global),
+            new ScriptSounds.Sound(volume, speed, spatialBlend, doppler, minDistance, maxDistance, priority, Space: AudioRangeSpace.Global),
             parent, parentWired, worldPoint: pointGiven);
     }
 
@@ -71,8 +71,8 @@ public sealed class PlayOneShot : ActionNode
     public static Slot? Run(ScriptContext ctx, IAssetProvider<AudioClip>? clip, [TellsUnwired] Slot? parent,
         [TellsUnwired("on the parent")] float3 point, float volume = 1f, float speed = 1f, float spatialBlend = 1f, float doppler = 0f,
         float minDistance = 1f, float maxDistance = ScriptSounds.DefaultReach, int priority = 128,
-        AudioRolloffCurve rolloff = AudioRolloffCurve.LogarithmicFadeOff, AudioTypeGroup group = AudioTypeGroup.SoundEffect,
-        AudioDistanceSpace distanceSpace = AudioDistanceSpace.Global, float minScale = 0f, float maxScale = 0f,
+        AudioRolloffCurve rolloff = AudioRolloffCurve.LogarithmicFadeOff, AudioMixGroup group = AudioMixGroup.Effects,
+        AudioRangeSpace distanceSpace = AudioRangeSpace.Global, float minScale = 0f, float maxScale = 0f,
         bool ignoreEffects = false, bool global = false, bool localOnly = false)
     {
         bool parentWired = !ctx.IsUnwired(nameof(parent));

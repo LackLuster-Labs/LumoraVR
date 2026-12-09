@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-[Node("Math/Physics/Trajectory Position", Description = "Where something thrown at launchVelocity has got to after seconds, as an offset from where it left, and its velocity then.",
+[Node("Math/Motion/Trajectory Position", Description = "Where something thrown at launchVelocity has got to after seconds, as an offset from where it left, and its velocity then.",
     Keywords = "projectile, ballistic, throw, arc, gravity, launch")]
 public sealed class TrajectoryPosition : ValueNode
 {

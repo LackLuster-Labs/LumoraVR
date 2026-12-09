@@ -6,7 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-[Node("Transform/Conversion/Convert Rotation", Capability.WorldRead, Description = "Carries a rotation from one slot's space into another's: the same turn, as the other slot sees it. ok is false, and the value as given, when a space wired to it is gone.",
+[Node("Transform/Spaces/Convert Rotation", Capability.WorldRead, Description = "Carries a rotation from one slot's space into another's: the same turn, as the other slot sees it. ok is false, and the value as given, when a space wired to it is gone.",
     Keywords = "local to global, global to local, rotation to world, rotation to local")]
 public sealed class ConvertRotation : ReadNode
 {

@@ -5,7 +5,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-[Node("Users/Status/Is Live", Capability.UsersRead, Description = "Whether a person is live on camera, as their own machine says and their nametag shows it.",
+[Node("Users/State/Is Live", Capability.UsersRead, Description = "Whether a person is live on camera, as their own machine says and their nametag shows it.",
     Keywords = "streaming, on air, broadcasting, recording")]
 public sealed class UserLive : ReadNode
 {

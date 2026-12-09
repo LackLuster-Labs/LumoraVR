@@ -23,9 +23,9 @@ public sealed class GrabSettings : ReadNode
             return false;
         priority = grabbable.GrabPriority;
         scalable = grabbable.Scalable;
-        receivable = grabbable.Receivable;
+        receivable = grabbable.Droppable;
         stealable = grabbable.CanBeStolen;
-        handOnly = grabbable.AllowOnlyPhysicalGrab;
+        handOnly = grabbable.HandGrabOnly;
         // switched off is how a world locks a prop in place, its options still read
         return grabbable is not Grabbable own || (own.Enabled.Value && own.AllowGrab.Value);
     }

@@ -14,7 +14,7 @@ public sealed class ListUsersInside : ReadNode
     public static ScriptList<User> Run(ScriptContext ctx, Component? tracker)
     {
         var users = new ScriptList<User>(ctx.Collections);
-        if (tracker is not ColliderUserTracker inside || !ScriptReads.Visible(ctx, tracker))
+        if (tracker is not ColliderOccupancy inside || !ScriptReads.Visible(ctx, tracker))
             return users;
         foreach (var user in inside.UsersInside)
         {
@@ -26,5 +26,5 @@ public sealed class ListUsersInside : ReadNode
 
     [return: Port("users")]
     public static ScriptList<User> Run(ScriptContext ctx, Slot? slot)
-        => Run(ctx, ScriptReads.Visible(ctx, slot) ? slot!.GetComponent<ColliderUserTracker>() : null);
+        => Run(ctx, ScriptReads.Visible(ctx, slot) ? slot!.GetComponent<ColliderOccupancy>() : null);
 }
