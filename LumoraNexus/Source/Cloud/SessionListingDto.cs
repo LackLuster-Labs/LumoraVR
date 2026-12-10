@@ -50,4 +50,7 @@ public sealed class SessionListingDto
     public DateTime CreatedUtc { get; set; }
     public DateTime LastHeartbeatUtc { get; set; }
     public long UptimeSeconds { get; set; }
+
+    // relay region the host is held in, "default" or empty when it named none
+    public string Region { get; set; } = "";
 }

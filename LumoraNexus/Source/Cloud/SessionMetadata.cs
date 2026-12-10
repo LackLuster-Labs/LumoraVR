@@ -69,6 +69,10 @@ public class SessionMetadata
     [JsonIgnore]
     public bool Mature { get; set; }
 
+    // region of the relay node holding the session, for the directory only, null until a node holds it
+    [JsonIgnore]
+    public string? Region { get; set; }
+
     public SessionMetadata Clone()
     {
         return new SessionMetadata
@@ -93,7 +97,8 @@ public class SessionMetadata
             Tags = new List<string>(Tags),
             WorldId = WorldId,
             WorldTicket = WorldTicket,
-            Mature = Mature
+            Mature = Mature,
+            Region = Region
         };
     }
 }

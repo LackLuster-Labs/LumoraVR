@@ -353,6 +353,8 @@ public class SessionBrowser : Component
                     existing.UserList = fresh[i].UserList;
                     existing.WorldId = fresh[i].WorldId;
                     existing.HostIsWorldOwner = fresh[i].HostIsWorldOwner;
+                    existing.Region = fresh[i].Region;
+                    existing.StartedUtc = fresh[i].StartedUtc;
                     continue;
                 }
                 updates.Add(fresh[i]);
@@ -426,6 +428,7 @@ public class SessionBrowser : Component
             VersionHash = m.VersionHash ?? "",
             WorldId = m.WorldId ?? "",
             Mature = m.Mature,
+            Region = m.Region ?? "",
             Source = SessionSource.Local
         };
     }
@@ -483,6 +486,9 @@ public class SessionBrowser : Component
             Tags = dto.Tags != null ? new List<string>(dto.Tags) : new List<string>(),
             UserList = dto.UserList != null ? new List<string>(dto.UserList) : new List<string>(),
             VersionHash = dto.CompatibilityHash ?? "",
+            // the directory says "default" for a host that named no region
+            Region = string.IsNullOrWhiteSpace(dto.Region) || string.Equals(dto.Region, "default", StringComparison.OrdinalIgnoreCase) ? "" : dto.Region.Trim(),
+            StartedUtc = dto.CreatedUtc == default ? null : dto.CreatedUtc,
             Source = SessionSource.Internet
         };
     }

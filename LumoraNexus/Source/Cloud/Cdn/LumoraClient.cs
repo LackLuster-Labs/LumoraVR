@@ -860,19 +860,19 @@ public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
     public Task<ApiResponse> SetGroupRole(string groupId, string userId, string role)
         => PostAsync($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/members/{userId}/role", new { Role = role });
 
-    // moderator+ only
+    // the groups KickMembers rung, moderators by default, and only members ranked below
     public Task<ApiResponse> KickGroupMember(string groupId, string userId)
         => DeleteAsync($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/members/{userId}");
 
-    // moderator+ only
+    // the groups ManageRequests rung, moderators by default
     public Task<ApiResponse<List<GroupJoinRequestInfo>>> GetGroupRequests(string groupId)
         => GetAsync<List<GroupJoinRequestInfo>>($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/requests");
 
-    // moderator+ only
+    // the groups ManageRequests rung, moderators by default
     public Task<ApiResponse> ApproveGroupRequest(string groupId, string userId)
         => PostAsync($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/requests/{userId}/approve", null);
 
-    // moderator+ only
+    // the groups ManageRequests rung, moderators by default
     public Task<ApiResponse> DenyGroupRequest(string groupId, string userId)
         => PostAsync($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/requests/{userId}/deny", null);
 
@@ -885,19 +885,25 @@ public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
     public Task<ApiResponse<GroupInfo>> UpdateGroup(string groupId, GroupPatch patch)
         => PatchAsync<GroupInfo>($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}", patch);
 
-    // Admin+
+    // admin+. only the keys to change, each to the lowest role allowed. nobody gives a permission to a role above their
+    // own or moves one held above it
+    public Task<ApiResponse> SetGroupPermissions(string groupId, Dictionary<string, string> permissions)
+        => PutAsync($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/permissions", new { Permissions = permissions });
+
+    // the groups BanMembers rung, admins by default
     public Task<ApiResponse<List<GroupBanInfo>>> GetGroupBans(string groupId)
         => GetAsync<List<GroupBanInfo>>($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/bans");
 
-    // admin+, also drops the membership, join request and any invite in the same call
+    // the groups BanMembers rung, admins by default. also drops the membership, join request and any invite in the same call
     public Task<ApiResponse> BanGroupMember(string groupId, string userId, string? reason = null)
         => PostAsync($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/bans/{userId}", new { Reason = reason ?? "" });
 
-    // Admin+
+    // the groups BanMembers rung, admins by default
     public Task<ApiResponse> UnbanGroupMember(string groupId, string userId)
         => DeleteAsync($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/bans/{userId}");
 
-    // admin+, all slices together must fit the pool or 409
+    // the groups SetStorage rung, admins by default, a lower rung only for members below it. all slices together must
+    // fit the pool or 409
     public Task<ApiResponse> SetGroupMemberStorage(string groupId, string userId, long bytes)
         => PutAsync($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/members/{userId}/storage", new { Bytes = bytes });
 
@@ -910,11 +916,11 @@ public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
     public Task<ApiResponse> SetGroupPool(string groupId, long? bytes)
         => PutAsync($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/pool", new { Bytes = bytes });
 
-    // moderator+ only
+    // the groups ManageRequests rung, moderators by default
     public Task<ApiResponse<List<GroupInviteInfo>>> GetGroupInvites(string groupId)
         => GetAsync<List<GroupInviteInfo>>($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/invites");
 
-    // moderator+ only
+    // the groups ManageRequests rung, moderators by default
     public Task<ApiResponse> InviteToGroup(string groupId, string userId)
         => PostAsync($"{ServiceConfig.Current.ApiBase}/api/groups/{groupId}/invites/{userId}", null);
 

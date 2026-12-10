@@ -71,6 +71,7 @@ public sealed partial class LumoraClient
             Add("excluded", tag);
         Add("text", search.Text);
         Add("owner", search.Owner);
+        Add("creator", search.Creator);
         Add("mature", search.Mature);
         Add("seed", search.Seed);
         if (search.Featured != null)
@@ -87,6 +88,46 @@ public sealed partial class LumoraClient
     // the ticket hosting a published world needs
     public Task<ApiResponse<PublishedWorldHostTicket>> GetPublishedWorldHostTicket(string worldId)
         => WorldCall<PublishedWorldHostTicket>(HttpMethod.Post, $"{WorldRoute(worldId)}/host");
+
+    // likes are one per account, a repeat changes nothing
+    public Task<ApiResponse<WorldLikeInfo>> SetWorldLiked(string worldId, bool liked)
+        => WorldCall<WorldLikeInfo>(liked ? HttpMethod.Post : HttpMethod.Delete, $"{WorldRoute(worldId)}/like");
+
+    // SAVED LISTS, this account's own
+
+    private static string ListsRoot => $"{WorldsRoot}/lists";
+
+    private static string ListRoute(string listId) => $"{ListsRoot}/{Uri.EscapeDataString(listId)}";
+
+    public Task<ApiResponse<WorldListsReply>> GetWorldLists() => WorldCall<WorldListsReply>(HttpMethod.Get, ListsRoot);
+
+    public Task<ApiResponse<WorldListInfo>> CreateWorldList(string name) => WorldCall<WorldListInfo>(HttpMethod.Post, ListsRoot, new { name });
+
+    public Task<ApiResponse<WorldListInfo>> RenameWorldList(string listId, string name) => WorldCall<WorldListInfo>(HttpMethod.Patch, ListRoute(listId), new { name });
+
+    public Task<ApiResponse<JsonElement>> DeleteWorldList(string listId) => WorldCall<JsonElement>(HttpMethod.Delete, ListRoute(listId));
+
+    public Task<ApiResponse<WorldListInfo>> AddToWorldList(string listId, string worldId)
+        => WorldCall<WorldListInfo>(HttpMethod.Put, $"{ListRoute(listId)}/worlds/{Uri.EscapeDataString(worldId)}");
+
+    public Task<ApiResponse<WorldListInfo>> RemoveFromWorldList(string listId, string worldId)
+        => WorldCall<WorldListInfo>(HttpMethod.Delete, $"{ListRoute(listId)}/worlds/{Uri.EscapeDataString(worldId)}");
+
+    public Task<ApiResponse<PublishedWorldPage>> GetWorldListWorlds(string listId, int page = 1, int pageSize = 30)
+        => WorldCall<PublishedWorldPage>(HttpMethod.Get, $"{ListRoute(listId)}/worlds?page={page}&pageSize={pageSize}");
+
+    // RECENTLY VISITED, the last 50, this account's own
+
+    private static string RecentsRoot => $"{WorldsRoot}/recents";
+
+    public Task<ApiResponse<RecentsReply>> GetRecentVisits() => WorldCall<RecentsReply>(HttpMethod.Get, RecentsRoot);
+
+    // a published world's entry also counts a visit, once a day per account and never for its own side
+    public Task<ApiResponse<RecentRecordReply>> RecordRecentVisit(RecentVisitDraft visit) => WorldCall<RecentRecordReply>(HttpMethod.Post, RecentsRoot, visit);
+
+    public Task<ApiResponse<JsonElement>> ForgetRecentVisit(string key) => WorldCall<JsonElement>(HttpMethod.Delete, $"{RecentsRoot}/{Uri.EscapeDataString(key)}");
+
+    public Task<ApiResponse<JsonElement>> ClearRecentVisits() => WorldCall<JsonElement>(HttpMethod.Delete, RecentsRoot);
 
     // only set fields are sent, the service leaves unsent ones unchanged
     private static Dictionary<string, object?> Body(PublishedWorldDraft draft)
@@ -106,6 +147,8 @@ public sealed partial class LumoraClient
         Set("mature", draft.Mature);
         Set("allowCopies", draft.AllowCopies);
         Set("modeLock", draft.ModeLock);
+        Set("labels", draft.Labels?.ToList());
+        Set("platform", draft.Platform);
         return body;
     }
 }

@@ -394,6 +394,9 @@ public class Session : IDisposable
             direct.AddRange(listener!.NatUris);
         _streamUrls = held && _streamReach != null ? _streamReach.Urls(metadata.SessionId) : new List<Uri>();
         direct.AddRange(_streamUrls);
+        // the listing names the region of the node really holding it, browsers ping that region -xlinka
+        if (held && listener!.NatNode is { } node && !string.IsNullOrWhiteSpace(node.Region))
+            metadata.Region = node.Region.Trim();
         direct.AddRange(rest);
         metadata.SessionURLs = direct;
         metadata.LastUpdate = DateTime.UtcNow;

@@ -58,6 +58,12 @@ public class SessionListEntry
 
     public SessionSource Source { get; set; } = SessionSource.Local;
 
+    // relay region of the node holding it, empty when the host named none
+    public string Region { get; set; } = "";
+
+    // when the directory first listed it, null for LAN copies
+    public DateTime? StartedUtc { get; set; }
+
     public bool HasSpace => ActiveUsers < MaxUsers;
 
     public override string ToString()

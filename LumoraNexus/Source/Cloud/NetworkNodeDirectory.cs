@@ -82,12 +82,23 @@ public static class NetworkNodeDirectory
     private static bool SameAddress(string a, string b)
         => System.Net.IPAddress.TryParse(a, out var x) && System.Net.IPAddress.TryParse(b, out var y) && x.Equals(y);
 
+    // region the host asked for when starting a session, its nodes go first. empty = nearest anywhere -xlinka
+    private static volatile string _preferredRegion = "";
+
+    public static string PreferredRegion
+    {
+        get => _preferredRegion;
+        set => _preferredRegion = value?.Trim() ?? "";
+    }
+
     public static List<NetworkNode> Ranked(string preferredId)
     {
+        string region = _preferredRegion;
         var ranked = _nodes
             .Where(n => n.Kind == KindNat && n.ProtocolVersion == ProtocolVersion && n.HasCapacity)
             .Select((node, index) => (node, index))
-            .OrderBy(t => preferredId.Length > 0 && t.node.Id == preferredId ? 0 : 1)
+            .OrderBy(t => region.Length == 0 || string.Equals(t.node.Region, region, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ThenBy(t => preferredId.Length > 0 && t.node.Id == preferredId ? 0 : 1)
             .ThenBy(t => LastPing(t.node) ?? double.MaxValue)
             .ThenBy(t => t.index)
             .Select(t => t.node)

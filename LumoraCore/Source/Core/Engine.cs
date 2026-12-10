@@ -504,6 +504,7 @@ public class Engine : IDisposable
                 WorldManager = new WorldManager();
                 await WorldManager.InitializeAsync(this);
                 WorldLoadingService = new WorldLoadingService(this);
+                WorldBrowsing.WorldVisits.Attach(this);
             }, cancellationToken);
 
             if (CDNClient != null)

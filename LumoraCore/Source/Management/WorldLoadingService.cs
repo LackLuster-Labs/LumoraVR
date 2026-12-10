@@ -75,9 +75,10 @@ public class WorldLoadingService
     public WorldLoadingOperation? LastFailed { get; private set; }
     public DateTime LastFailedAt { get; private set; }
 
-    // a held join isn't loading, another join may start and replaces it
+    // a held join isn't loading, another join may start and replaces it. nor is a cancelled one, its task winds down
+    // on its own and drops its world, so a new join may start straight after a cancel
     public bool IsLoading => _currentOperation != null && !_currentOperation.IsComplete && !_currentOperation.IsFailed
-        && !_currentOperation.IsHeld;
+        && !_currentOperation.IsHeld && !_currentOperation.IsCancelled;
 
     public WorldLoadingOperation? HeldOperation
         => _currentOperation is { IsHeld: true, IsCancelled: false } held ? held : null;

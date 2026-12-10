@@ -167,6 +167,9 @@ public record GroupInfo
     // the caller asked to join and nobody has answered yet. group page only, null on list rows and from an older
     // service -xlinka
     [JsonPropertyName("myRequestPending")] public bool? MyRequestPending { get; init; }
+    // each permission key -> the lowest role allowed, defaults filled in. group page only, null on list rows and from
+    // an older service, which both mean the defaults -xlinka
+    [JsonPropertyName("permissions")] public Dictionary<string, string>? Permissions { get; init; }
 }
 
 public record GroupStorageInfo
@@ -431,6 +434,8 @@ public record InventoryItemInfo
     [JsonPropertyName("deleteRequest")] public InventoryDeleteMark? DeleteRequest { get; init; }
     // lowercase hashes. null or empty when none, and from an older service
     [JsonPropertyName("missingParts")] public List<string>? MissingParts { get; init; }
+    // the caller's role in the group does not let them open or spawn it, FileHash comes empty
+    [JsonPropertyName("locked")] public bool Locked { get; init; }
 }
 
 public record InventoryDeleteMark
@@ -604,6 +609,8 @@ public record FolderContents
     [JsonPropertyName("items")] public List<InventoryItemInfo> Items { get; init; } = new();
     [JsonPropertyName("access")] public string Access { get; init; } = "owner";
     [JsonPropertyName("canShare")] public bool CanShare { get; init; }
+    // a groups inventory only, false when the callers role asks before deleting. null elsewhere and from an older service
+    [JsonPropertyName("canDelete")] public bool? CanDelete { get; init; }
 }
 
 // bytes. Used = what its items list plus uploads nothing lists yet (pending)

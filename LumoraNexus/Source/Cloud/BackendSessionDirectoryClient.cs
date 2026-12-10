@@ -31,6 +31,7 @@ public sealed class BackendSessionDirectoryClient : IDisposable
     private const int MaxNameLength = 128;
     private const int MaxDescriptionLength = 2048;
     private const int MaxHashLength = 128;
+    private const int MaxRegionLength = 64;
     private const int MaxThumbnailUrlLength = 512;
     private const int MaxTagLength = 64;
     private const int MaxTags = 32;
@@ -287,6 +288,8 @@ public sealed class BackendSessionDirectoryClient : IDisposable
                 UserIds = userIds == null ? null : NormalizeUserIds(userIds, metadata.MaxUsers),
                 SessionUrls = BuildSessionUrls(metadata),
                 Name = Clamp(metadata.Name, MaxNameLength),
+                Description = Clamp(metadata.Description, MaxDescriptionLength),
+                Region = RegionOf(metadata),
                 Tags = NormalizeTags(metadata.Tags)
             };
 
@@ -496,7 +499,8 @@ public sealed class BackendSessionDirectoryClient : IDisposable
             .TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     // no host identity, the backend takes user id and username from the token and sending it just invites spoofing
-    // region, relay/NAT, transport priorities left out rather than sent as plausible defaults -xlinka
+    // relay/NAT flags and transport priorities left out rather than sent as plausible defaults, the region only once a
+    // node really holds the session -xlinka
     private RegistrationPayload BuildRegistration(SessionMetadata metadata)
     {
         var users = NormalizeUsers(_getUserList?.Invoke());
@@ -523,8 +527,16 @@ public sealed class BackendSessionDirectoryClient : IDisposable
             CompatibilityHash = Clamp(metadata.VersionHash, MaxHashLength),
             ThumbnailUrl = string.IsNullOrWhiteSpace(metadata.ThumbnailUrl) || metadata.ThumbnailUrl.Length > MaxThumbnailUrlLength
                 ? null
-                : metadata.ThumbnailUrl
+                : metadata.ThumbnailUrl,
+            Region = RegionOf(metadata)
         };
+    }
+
+    // the real node region or nothing, never a made-up default
+    private static string? RegionOf(SessionMetadata metadata)
+    {
+        var region = Clamp(metadata.Region, MaxRegionLength);
+        return region.Length == 0 ? null : region;
     }
 
     private static string[] BuildSessionUrls(SessionMetadata metadata)
@@ -648,6 +660,7 @@ public sealed class BackendSessionDirectoryClient : IDisposable
         public string AppVersion { get; set; } = "";
         public string CompatibilityHash { get; set; } = "";
         public string? ThumbnailUrl { get; set; }
+        public string? Region { get; set; }
     }
 
     private sealed class HeartbeatPayload
@@ -657,6 +670,9 @@ public sealed class BackendSessionDirectoryClient : IDisposable
         public string[]? UserIds { get; set; }
         public string[] SessionUrls { get; set; } = Array.Empty<string>();
         public string Name { get; set; } = "";
+        // older directories ignore both, the registration carried them already
+        public string Description { get; set; } = "";
+        public string? Region { get; set; }
         public string[] Tags { get; set; } = Array.Empty<string>();
     }
 }
