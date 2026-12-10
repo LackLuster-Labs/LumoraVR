@@ -308,21 +308,75 @@ public sealed class DevToolItem : ToolItem, ILaserHitClassifier
     }
 
     // a canvas the world built picks the element under the beam so its own rect shows, Select Parent climbs back to
-    // the canvas. panels of ours select whole like before
+    // the canvas. our own panels select whole
+    // the canvas is the picked slot's own, the one it is laid out on, or one inside the picked object when a grab box,
+    // backing or frame in front of the canvas took the beam. an element drawn by this machine alone or refused gives
+    // way to the nearest one above it - xlinka
+    private const float CanvasBehindPick = 0.05f;
+
     private Slot? ElementOf(Slot? picked, InteractionBeam? laser)
     {
         if (picked == null || laser == null || laser.IsDestroyed
-            || picked.GetComponent<Helio.UI.Canvas>() is not { IsDestroyed: false } canvas
-            || picked.GetComponent<Lumora.Core.Components.UI.PanelShell>() != null)
+            || picked.GetComponentInParents<Lumora.Core.Components.UI.PanelShell>() != null)
             return null;
         var direction = laser.CastDirection;
         if (direction.LengthSquared < 1e-8f)
             return null;
-        var element = Gizmos.RectBounds.ElementUnder(canvas, laser.CastOrigin, direction.Normalized);
-        if (element == null || ReferenceEquals(element, picked) || element.IsLocalElement || RefusesSelection(element)
-            || IsInActiveToolHierarchy(element))
+        direction = direction.Normalized;
+        var origin = laser.CastOrigin;
+        // a press on a selected element's own rig still takes that element off
+        bool onRig = laser.CurrentHitSlot is { } hit
+            && (hit.GetComponentInParents<SlotGizmo>() != null || hit.GetComponentInParents<ComponentGizmo>() != null);
+        Slot? under = null;
+        if (picked.GetComponent<Helio.UI.Canvas>() is { IsDestroyed: false } own)
+            under = Gizmos.RectBounds.ElementUnder(own, origin, direction);
+        else if (onRig)
             return null;
-        return element;
+        else if (Gizmos.RectBounds.IsElement(picked, out _, out var laidOut))
+            under = Gizmos.RectBounds.ElementUnder(laidOut, origin, direction);
+        else
+            under = ElementInside(picked, origin, direction, PickDistance(laser, picked));
+        for (var at = under; at != null && !ReferenceEquals(at, picked); at = at.Parent)
+        {
+            if (!at.IsLocalElement && !RefusesSelection(at) && !IsInActiveToolHierarchy(at))
+                return at;
+            if (at.GetComponent<Helio.UI.Canvas>() != null)
+                break;
+        }
+        return null;
+    }
+
+    // the nearest canvas inside the picked object the beam reaches just past what it hit
+    private static Slot? ElementInside(Slot picked, in float3 origin, in float3 direction, float limit)
+    {
+        Slot? best = null;
+        float nearest = float.PositiveInfinity;
+        foreach (var canvas in picked.GetComponentsInChildren<Helio.UI.Canvas>(includeSelf: false))
+        {
+            if (canvas.IsDestroyed || canvas.Slot is not { IsDestroyed: false } slot || slot.IsLocalElement
+                || slot.GetComponentInParents<Lumora.Core.Components.UI.PanelShell>() != null
+                || !canvas.TryResolveUISlot(origin, direction, out var element, out var point) || element == null)
+                continue;
+            float distance = (point - origin).Length;
+            if (distance <= limit && distance < nearest)
+            {
+                best = element;
+                nearest = distance;
+            }
+        }
+        return best;
+    }
+
+    // how far the beam met the picked object, a little past it so a canvas set into a frame still counts
+    private static float PickDistance(InteractionBeam laser, Slot picked)
+    {
+        float scale = laser.Slot?.ActiveUserRoot?.Slot?.GlobalScale.x ?? 1f;
+        float slack = CanvasBehindPick * (scale > 1e-4f ? scale : 1f);
+        if (laser.CurrentHitSlot is { } hovered && (ReferenceEquals(hovered, picked) || hovered.IsDescendantOf(picked)))
+            return laser.CurrentHitDistance + slack;
+        if (laser.CurrentColliderHitSlot is { } surface && (ReferenceEquals(surface, picked) || surface.IsDescendantOf(picked)))
+            return (laser.CurrentColliderHitPoint - laser.CastOrigin).Length + slack;
+        return float.PositiveInfinity;
     }
 
     private static bool RefusesSelection(Slot target)

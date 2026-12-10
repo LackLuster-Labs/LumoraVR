@@ -211,6 +211,19 @@ public sealed partial class PeopleScreen : WidgetScreen
         BackToList();
     }
 
+    // friend requests and the blocked list, the quick menu's Requests and Blocked accounts presses
+    public void ShowRequests()
+    {
+        _ = ContentSlot;
+        OpenRequests();
+    }
+
+    public void ShowBlocked()
+    {
+        _ = ContentSlot;
+        OpenBlocked();
+    }
+
     private void OnLocaleChanged()
     {
         if (IsDestroyed)

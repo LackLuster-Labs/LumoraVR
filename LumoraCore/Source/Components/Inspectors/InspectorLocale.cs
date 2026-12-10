@@ -31,6 +31,10 @@ public static class InspectorLocale
     public static readonly LocaleText FrameColour = "Inspector.Tool.FrameColour".AsLocale("Frame colour");
     public static readonly LocaleText LineToSelection = "Inspector.Tool.Compass".AsLocale("Line to selection");
     public static readonly LocaleText LockInPlace = "Inspector.Tool.Lock".AsLocale("Lock in place");
+    // a panel on your own things shown to everyone here, view only - xlinka
+    public static readonly LocaleText ShowToOthers = "Inspector.Tool.ShowOthers".AsLocale("Show to others");
+    public static readonly LocaleText ShownToOthers = "Inspector.Share.Showing".AsLocale("Shown to everyone here, view only");
+    public static LocaleText ShownToYou(string owner) => "Inspector.Share.Shown".AsLocale("{0} shows you this, view only", owner);
 
     public static readonly LocaleText JumpRoot = "Inspector.Jump.Root".AsLocale("Root");
     public static readonly LocaleText JumpPlayer = "Inspector.Jump.Player".AsLocale("Player");

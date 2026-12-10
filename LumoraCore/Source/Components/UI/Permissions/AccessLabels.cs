@@ -12,10 +12,10 @@ public static class AccessLabels
     public static readonly LocaleText Private = "Access.Private".AsLocale("Private");
     public static readonly LocaleText Lan = "Access.LAN".AsLocale("LAN");
     public static readonly LocaleText Friends = "Access.Friends".AsLocale("Friends");
-    public static readonly LocaleText FriendsPlus = "Access.FriendsPlus".AsLocale("Friends+");
+    public static readonly LocaleText FriendsPlus = "Access.FriendsPlus".AsLocale("Friends & guests");
     public static readonly LocaleText Anyone = "Access.Anyone".AsLocale("Anyone");
     public static readonly LocaleText MembersOnly = "Access.MembersOnly".AsLocale("Members only");
-    public static readonly LocaleText GroupPlus = "Access.GroupPlus".AsLocale("Group+");
+    public static readonly LocaleText GroupPlus = "Access.GroupPlus".AsLocale("Group & guests");
     public static readonly LocaleText SignedIn = "Access.SignedIn".AsLocale("Signed in");
 
     public static readonly LocaleText HintPrivate = "Access.Hint.Private".AsLocale("Not listed anywhere. Only you, your co-hosts and people you invite get in.");

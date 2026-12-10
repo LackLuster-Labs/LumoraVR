@@ -643,14 +643,15 @@ public sealed partial class PeopleScreen
         int tag = 0;
         if (shown != null)
         {
+            // our own tags first and ringed, anyone's flair after them - xlinka
             if (AccountKinds.IsBot(shown.AccountKind))
-                x += _tags[tag++].Place(PeopleLocale.ChipBot.Resolve(), PeopleFormat.BotTint, x, 108f, TagHeight) + 6f;
+                x += _tags[tag++].Place(PeopleLocale.ChipBot.Resolve(), PeopleFormat.BotTint, x, 108f, TagHeight, system: true) + 6f;
             if (shown.IsStaff)
-                x += _tags[tag++].Place(PeopleLocale.ChipStaff.Resolve(), DashTheme.Accent, x, 108f, TagHeight) + 6f;
+                x += _tags[tag++].Place(PeopleLocale.ChipStaff.Resolve(), DashTheme.Accent, x, 108f, TagHeight, system: true) + 6f;
             if (shown.IsModerator)
-                x += _tags[tag++].Place(PeopleLocale.ChipModerator.Resolve(), DashTheme.Positive, x, 108f, TagHeight) + 6f;
+                x += _tags[tag++].Place(PeopleLocale.ChipModerator.Resolve(), DashTheme.Positive, x, 108f, TagHeight, system: true) + 6f;
             if (shown.AgeVerified)
-                x += _tags[tag++].Place(PeopleLocale.ChipAdult.Resolve(), DashTheme.Warning, x, 108f, TagHeight) + 6f;
+                x += _tags[tag++].Place(PeopleLocale.ChipAdult.Resolve(), DashTheme.Warning, x, 108f, TagHeight, system: true) + 6f;
             if (!string.IsNullOrEmpty(shown.SupporterTier) && tag < TagCount)
                 x += _tags[tag++].Place(shown.SupporterTier!, PeopleFormat.ParseColor(shown.SupporterColor, DashTheme.Warning), x, 108f, TagHeight) + 6f;
         }
@@ -769,6 +770,15 @@ public sealed partial class PeopleScreen
             chip.SetPaint(fill, fill, color.Transparent, new color(tint.r + (1f - tint.r) * 0.3f, tint.g + (1f - tint.g) * 0.3f, tint.b + (1f - tint.b) * 0.3f, 1f));
             chip.SetInteractable(false);
         }
+        // a state that is only news, words without a plate so it never passes for a button - xlinka
+        void Note(string slotName, LocaleText label)
+        {
+            string text = label.Resolve();
+            var chip = Chip(slotName, text);
+            ListingStyle.SetText(chip.Text, text);
+            chip.SetPaint(color.Transparent, color.Transparent, color.Transparent, DashTheme.TextDim);
+            chip.SetInteractable(false);
+        }
 
         if (self)
         {
@@ -798,7 +808,7 @@ public sealed partial class PeopleScreen
                     }
                     break;
                 case SocialRelations.RequestSent:
-                    State("Requested", PeopleLocale.Requested, DashTheme.TextDim);
+                    Note("Requested", PeopleLocale.Requested);
                     Plain("CancelRequest", PeopleLocale.CancelRequest, false, true, CancelShownRequest);
                     break;
                 case SocialRelations.RequestReceived:

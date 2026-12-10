@@ -40,6 +40,7 @@ internal sealed class InspectorAccessView : IDisposable
     private User? _viewer;
     private User? _person;
     private bool _denied;
+    private bool _shown;
     private bool _pendingTarget;
     private EditAskState _state;
     private long _refreshedAt = -1;
@@ -71,6 +72,20 @@ internal sealed class InspectorAccessView : IDisposable
 
     internal static bool Refuses(IWorldElement? target, User? viewer)
         => Refuses(ElementInspector.OwnerOf(target).Slot, viewer);
+
+    // the owner shows this panel to everyone here, view only. only what they could look at themselves, so a seal
+    // someone else holds stays shut. nothing here lets anyone edit, the gates keep using Refuses - xlinka
+    internal static bool SharedView(Slot? slot, Component? panel, User? viewer)
+    {
+        if (slot is not { IsDestroyed: false } || panel is not { IsDestroyed: false })
+            return false;
+        var person = SessionEditConsent.PersonOf(slot, viewer);
+        return person is { IsDestroyed: false } && !ReferenceEquals(person, viewer) && SessionEditConsent.Shows(person, panel)
+            && !Refuses(slot, person);
+    }
+
+    internal static bool Hides(Slot? slot, User? viewer, Component? panel)
+        => Refuses(slot, viewer) && !SharedView(slot, panel, viewer);
 
     internal static bool HasBoundary(Slot? target)
         => target is { IsDestroyed: false } && (target.ActiveUserRoot?.ActiveUser is { IsDestroyed: false }
@@ -105,11 +120,13 @@ internal sealed class InspectorAccessView : IDisposable
         if (world == null || content == null || canvas == null)
             return;
         _world = world;
-        var deniedTarget = Refuses(target, viewer) ? target : Refuses(root, viewer) ? root : null;
+        var deniedTarget = Hides(target, viewer, panel) ? target : Hides(root, viewer, panel) ? root : null;
         var person = explicitPerson ?? SessionEditConsent.PersonOf(deniedTarget ?? target ?? root, viewer)
             ?? (target ?? root)?.ActiveUserRoot?.ActiveUser ?? SessionEditConsent.PersonOf(target ?? root, null);
         bool denied = deniedTarget != null || explicitPerson is { IsDestroyed: false }
             && !ReferenceEquals(explicitPerson, viewer) && !SessionEditConsent.Allows(explicitPerson, viewer);
+        // open to look at only because its owner shows it
+        bool shown = !denied && (Refuses(target, viewer) || Refuses(root, viewer));
         pendingTarget |= viewer == null && (target != null || root != null || explicitPerson != null);
         var body = hierarchy != null ? content.FindChild("Body", recursive: false) : null;
         var detail = body?.FindChild("Detail", recursive: false);
@@ -118,7 +135,7 @@ internal sealed class InspectorAccessView : IDisposable
         bool changed = !ReferenceEquals(_panel, panel) || !ReferenceEquals(_target, target) || !ReferenceEquals(_root, root)
             || !ReferenceEquals(_viewer, viewer) || !ReferenceEquals(_person, person) || !ReferenceEquals(_content, content)
             || !ReferenceEquals(_detail, detail) || !ReferenceEquals(_statusHost, statusHost)
-            || _denied != denied || _pendingTarget != pendingTarget || _state != state;
+            || _denied != denied || _pendingTarget != pendingTarget || _state != state || _shown != shown;
         if (scanHierarchy && hierarchy is { IsDestroyed: false })
             foreach (var source in hierarchy.GetComponentsInChildren<ReferenceGripSource>())
                 source.RefreshLocalRowAccess();
@@ -134,6 +151,7 @@ internal sealed class InspectorAccessView : IDisposable
         _detail = detail;
         _statusHost = statusHost;
         _denied = denied;
+        _shown = shown;
         _pendingTarget = pendingTarget;
         _state = state;
         _refreshedAt = now;
@@ -165,7 +183,7 @@ internal sealed class InspectorAccessView : IDisposable
                 _overlay.ActiveSelf.Value = false;
             _owner = null;
         }
-        ShowStatus(statusHost, person, viewer, !denied && !pendingTarget);
+        ShowStatus(statusHost, person, viewer, !denied && !pendingTarget, shown, panel);
         foreach (var entry in new List<KeyValuePair<Slot, Canvas>>(_hidden))
         {
             if (_wanted.Contains(entry.Key))
@@ -176,7 +194,7 @@ internal sealed class InspectorAccessView : IDisposable
         }
     }
 
-    private void ShowStatus(Slot? host, User? person, User? viewer, bool allowed)
+    private void ShowStatus(Slot? host, User? person, User? viewer, bool allowed, bool shown, Component panel)
     {
         if (_status is { IsDestroyed: false } && !ReferenceEquals(_status.Parent, host))
         {
@@ -205,11 +223,17 @@ internal sealed class InspectorAccessView : IDisposable
         }
         if (!_status.ActiveSelf.Value) _status.ActiveSelf.Value = true;
         SetFont(_statusText, LocalFont(_status, host));
+        bool mine = person is { IsDestroyed: false } && ReferenceEquals(viewer, person);
+        bool lookOnly = shown || mine && SessionEditConsent.Shows(person, panel);
         string text = person is not { IsDestroyed: false } ? Allowed.Resolve()
-            : ReferenceEquals(viewer, person) ? OwnContent.Resolve()
+            : shown ? InspectorLocale.ShownToYou(SessionPermissionsPanel.DisplayName(person)).Resolve()
+            : mine ? (lookOnly ? InspectorLocale.ShownToOthers : OwnContent).Resolve()
             : EditConsentLocale.InspectorGranted(SessionPermissionsPanel.DisplayName(person)).Resolve();
         if (_statusText != null && _statusText.Content.Value != text)
             _statusText.Content.Value = text;
+        var tint = lookOnly ? InspectorUI.MutedColor : DashTheme.Positive;
+        if (_statusText != null && _statusText.Color.Value != tint)
+            _statusText.Color.Value = tint;
     }
 
     private void Hide(Canvas canvas, Slot subtree)

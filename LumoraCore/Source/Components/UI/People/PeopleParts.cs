@@ -422,8 +422,15 @@ internal sealed class PeopleTag
         return new PeopleTag(slot, SettingsUI.Rect(slot), panel, text);
     }
 
+    // a tag only says something, so it sits quieter than the action pills, a dim fill and muted letters in its colour
+    // our own tags (staff, moderator, bot, a checked age) carry a bright ring so they read
+    // before anyone's flair - xlinka
+    private const float FillAlpha = 0.1f;
+    private const float RingAlpha = 0.6f;
+    private const float Ring = 1.25f;
+
     // top-left at (x, -top) in the parent, returns width so the next one can follow
-    public float Place(string label, in color tint, float x, float top, float height)
+    public float Place(string label, in color tint, float x, float top, float height, bool system = false)
     {
         bool on = label.Length > 0;
         PeopleShow.Set(Root, on);
@@ -431,14 +438,18 @@ internal sealed class PeopleTag
             return 0f;
         float width = Width(label);
         SettingsUI.SetOffsets(_rect, new float2(x, -(top + height)), new float2(x + width, -top));
-        SettingsUI.SetFill(_panel, new color(tint.r, tint.g, tint.b, 0.22f));
+        SettingsUI.SetPaint(_panel, new color(tint.r, tint.g, tint.b, FillAlpha),
+            system ? DashTheme.Text.WithAlpha(RingAlpha) : color.Transparent, Ring);
         ListingStyle.SetText(_text, label);
-        ListingStyle.SetTextColor(_text, Lighten(tint));
+        ListingStyle.SetTextColor(_text, Mute(tint));
         return width;
     }
 
     public static float Width(string label) => 16f + label.Length * DashTheme.FontLabel * 0.58f;
 
-    private static color Lighten(in color c)
-        => new color(c.r + (1f - c.r) * 0.35f, c.g + (1f - c.g) * 0.35f, c.b + (1f - c.b) * 0.35f, 1f);
+    private static color Mute(in color c)
+    {
+        var dim = color.Lerp(c, DashTheme.TextDim, 0.45f);
+        return new color(dim.r, dim.g, dim.b, 1f);
+    }
 }

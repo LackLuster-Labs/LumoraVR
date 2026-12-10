@@ -73,7 +73,7 @@ public static class SessionEditConsent
         foreach (var raw in text.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             var parts = raw.Split(' ');
-            if (parts.Length != 4 || parts[0].Length != 1 || parts[0][0] is not ('g' or 'd' or 'w')
+            if (parts.Length != 4 || parts[0].Length != 1 || parts[0][0] is not ('g' or 'd' or 'w' or 'v')
                 || !ulong.TryParse(parts[1], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ulong id) || id == 0
                 || !long.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out long until)
                 || !int.TryParse(parts[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out int number))
@@ -118,11 +118,13 @@ public static class SessionEditConsent
     {
         public readonly string Text;
         public readonly ulong[] Granted;
+        public readonly ulong[] Shown;
 
-        public Parsed(string text, ulong[] granted)
+        public Parsed(string text, ulong[] granted, ulong[] shown)
         {
             Text = text;
             Granted = granted;
+            Shown = shown;
         }
     }
 
@@ -133,26 +135,36 @@ public static class SessionEditConsent
 
     private static readonly ConditionalWeakTable<User, GrantCache> Grants = new();
 
-    public static bool Allows(User? owner, ulong actorId)
+    private static Parsed? ParsedOf(User owner)
     {
-        if (owner == null || owner.IsDestroyed || actorId == 0)
-            return false;
         var text = owner.EditGrants.Value;
         if (string.IsNullOrEmpty(text))
-            return false;
+            return null;
         var cache = Grants.GetOrCreateValue(owner);
         var parsed = cache.Last;
         if (parsed == null || !ReferenceEquals(parsed.Text, text))
         {
             var granted = new List<ulong>();
+            var shown = new List<ulong>();
             foreach (var line in ReadAnswers(text))
             {
                 if (line.Kind == 'g')
                     granted.Add(line.Id);
+                else if (line.Kind == 'v')
+                    shown.Add(line.Id);
             }
-            parsed = new Parsed(text, granted.ToArray());
+            parsed = new Parsed(text, granted.ToArray(), shown.ToArray());
             cache.Last = parsed;
         }
+        return parsed;
+    }
+
+    public static bool Allows(User? owner, ulong actorId)
+    {
+        if (owner == null || owner.IsDestroyed || actorId == 0)
+            return false;
+        if (ParsedOf(owner) is not { } parsed)
+            return false;
         foreach (var id in parsed.Granted)
         {
             if (id == actorId)
@@ -160,6 +172,53 @@ public static class SessionEditConsent
         }
         return false;
     }
+
+    // LOOKING WITHOUT EDITING
+    // a v line names an inspector its owner shows to everyone here, view only. it is never a yes, every edit stays
+    // refused, and it goes when that panel does. written by the owner's own machine like every other line - xlinka
+    public const int MaxShown = 4;
+
+    public static bool Shows(User? owner, IWorldElement? panel)
+    {
+        if (owner == null || owner.IsDestroyed || panel == null || panel.IsDestroyed)
+            return false;
+        ulong panelId = panel.ReferenceID.RawValue;
+        if (panelId == 0 || ParsedOf(owner) is not { } parsed)
+            return false;
+        foreach (var id in parsed.Shown)
+        {
+            if (id == panelId)
+                return true;
+        }
+        return false;
+    }
+
+    // call on the world's own update
+    public static bool SetShown(World? world, IWorldElement? panel, bool shown)
+    {
+        var me = world?.LocalUser;
+        if (world == null || me == null || me.IsDestroyed || panel == null || panel.IsDestroyed || panel.World != world
+            || world.IsUserspace)
+            return false;
+        ulong panelId = panel.ReferenceID.RawValue;
+        if (panelId == 0)
+            return false;
+        var lines = ReadAnswers(me.EditGrants.Value);
+        lines.RemoveAll(l => l.Kind == 'v' && l.Id == panelId);
+        if (shown)
+        {
+            while (lines.FindAll(l => l.Kind == 'v').Count >= MaxShown)
+                lines.RemoveAt(lines.FindIndex(l => l.Kind == 'v'));
+            lines.Add(new Reply('v', panelId, 0, 0));
+        }
+        var text = WriteAnswers(lines);
+        if (me.EditGrants.Value != text)
+            me.EditGrants.Value = text;
+        return true;
+    }
+
+    private static bool PanelLives(World world, ulong id)
+        => world.ReferenceController?.GetObjectOrNull(new RefID(id)) is { IsDestroyed: false };
 
     public static bool Allows(User? owner, User? actor) => actor != null && Allows(owner, IdOf(actor));
 
@@ -204,7 +263,7 @@ public static class SessionEditConsent
         Reply? answer = null;
         foreach (var line in ReadAnswers(owner.EditGrants.Value))
         {
-            if (line.Id == me)
+            if (line.Id == me && line.Kind != 'v')
                 answer = line;
         }
         if (answer is { Kind: 'g' })
@@ -485,6 +544,12 @@ public static class SessionEditConsent
         var lines = new List<Reply>();
         foreach (var line in ReadAnswers(me.EditGrants.Value))
         {
+            if (line.Kind == 'v')
+            {
+                if (PanelLives(world, line.Id))
+                    lines.Add(line);
+                continue;
+            }
             if (line.Id == id || (line.Kind != 'g' && line.Until <= now) || !present.Contains(line.Id))
                 continue;
             lines.Add(line);
@@ -492,7 +557,9 @@ public static class SessionEditConsent
         lines.Add(new Reply(kind, id, until, number));
         while (lines.Count > RecordDepth)
         {
-            int drop = lines.FindIndex(l => l.Kind != 'g');
+            int drop = lines.FindIndex(l => l.Kind is 'd' or 'w');
+            if (drop < 0)
+                drop = lines.FindIndex(l => l.Kind != 'g');
             lines.RemoveAt(drop >= 0 ? drop : 0);
         }
         var text = WriteAnswers(lines);
@@ -541,12 +608,12 @@ public static class SessionEditConsent
             return;
         foreach (var line in ReadAnswers(text))
         {
-            if (!present.Contains(line.Id) || (line.Kind != 'g' && line.Until <= now))
+            if (line.Kind == 'v' ? !PanelLives(world, line.Id) : !present.Contains(line.Id) || (line.Kind != 'g' && line.Until <= now))
             {
                 var kept = new List<Reply>();
                 foreach (var keep in ReadAnswers(text))
                 {
-                    if (present.Contains(keep.Id) && (keep.Kind == 'g' || keep.Until > now))
+                    if (keep.Kind == 'v' ? PanelLives(world, keep.Id) : present.Contains(keep.Id) && (keep.Kind == 'g' || keep.Until > now))
                         kept.Add(keep);
                 }
                 me.EditGrants.Value = WriteAnswers(kept);

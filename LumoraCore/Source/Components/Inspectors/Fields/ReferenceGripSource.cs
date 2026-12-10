@@ -56,7 +56,7 @@ public class ReferenceGripSource : Component, IGripSource
         bool hierarchyRow = node is { IsDestroyed: false } && node.SlotName.Value == "Node"
             && Slot!.SlotName.Value == "Row" && panel != null;
         var canvas = hierarchyRow ? node!.GetComponentInParents<Canvas>() : null;
-        bool denied = canvas != null && (Target.Target is not Slot shown || InspectorAccessView.Refuses(shown, World?.LocalUser));
+        bool denied = canvas != null && (Target.Target is not Slot shown || InspectorAccessView.Hides(shown, World?.LocalUser, panel));
         if (!ReferenceEquals(_maskedCanvas, canvas))
             ReleaseRowMask();
         _wantedParts.Clear();
@@ -91,7 +91,7 @@ public class ReferenceGripSource : Component, IGripSource
     private bool HasDeniedParent(Slot target, SceneInspectorPanel panel)
     {
         for (var at = target; at != null && !ReferenceEquals(at, panel.Root.Target); at = at.Parent)
-            if (InspectorAccessView.Refuses(at.Parent, World?.LocalUser))
+            if (InspectorAccessView.Hides(at.Parent, World?.LocalUser, panel))
                 return true;
         return false;
     }

@@ -123,7 +123,7 @@ public partial class SceneInspectorPanel
         stripLayout.StretchHeight.Value = true;
         _tabStrip.Target = strip;
 
-        const int toolCount = 5;
+        const int toolCount = 6;
         const float toolGap = 2f;
         float toolsWidth = toolCount * ToolSize + (toolCount - 1) * toolGap;
         ui.PushStyle().MinWidth(toolsWidth).PreferredWidth(toolsWidth).FlexibleWidth(0f);
@@ -140,6 +140,7 @@ public partial class SceneInspectorPanel
         AddColorButton(toolUi);
         AddToolButton(toolUi, "panel:compass", "compass", InspectorLocale.LineToSelection);
         AddToolButton(toolUi, "panel:lock", "lock", InspectorLocale.LockInPlace);
+        AddToolButton(toolUi, "panel:look", "eye", InspectorLocale.ShowToOthers);
     }
 
     private void AddToolButton(UIBuilder ui, string action, string icon, in LocaleText hint)
@@ -683,12 +684,30 @@ public partial class SceneInspectorPanel
             case "panel:camera": if (workspace != null) workspace.HideFromCamera.Value = !workspace.HideFromCamera.Value; break;
             case "panel:color": workspace?.CycleColor(); break;
             case "panel:compass": ShowCompass.Value = !ShowCompass.Value; break;
+            case "panel:look": ToggleLook(actor ?? World.LocalUser); return true;
             case "tab:new": OpenTab(Selected.Target ?? Root.Target ?? World.RootSlot, reuseExisting: false); return true;
             default: return HandleWorkspaceArgument(action, actor);
         }
         RunApplyChangesSafe();
         return true;
     }
+
+    // shows this panel to everyone here, view only. only the person whose things it shows, from their own machine, the
+    // line goes in their own consent record so nobody else can switch it on for them - xlinka
+    private void ToggleLook(User? actor)
+    {
+        var me = World?.LocalUser;
+        if (me == null || !ReferenceEquals(actor, me) || !ReferenceEquals(LookOwner(), me))
+            return;
+        Networking.Session.SessionEditConsent.SetShown(World, this, !Networking.Session.SessionEditConsent.Shows(me, this));
+        RefreshLocalAccess();
+    }
+
+    // whose things this panel shows, null for the world's own
+    private User? LookOwner()
+        => (Selected.Target ?? Root.Target) is { IsDestroyed: false } shown
+            ? Networking.Session.SessionEditConsent.PersonOf(shown, null)
+            : null;
 
     private bool HandleWorkspaceArgument(string action, User? actor)
     {
@@ -821,6 +840,7 @@ public partial class SceneInspectorPanel
                 "panel:camera" => workspace?.HideFromCamera.Value == true,
                 "panel:compass" => ShowCompass.Value,
                 "panel:lock" => workspace?.PositionLocked.Value == true,
+                "panel:look" => Networking.Session.SessionEditConsent.Shows(LookOwner(), this),
                 _ => null,
             };
             if (on == null)
