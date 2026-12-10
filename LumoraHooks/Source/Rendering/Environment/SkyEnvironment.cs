@@ -16,7 +16,34 @@ public static class SkyEnvironment
         public float AmbientOcclusion;
         public bool ScreenSpaceReflections;
         public bool ScreenSpaceIndirectLighting;
+        // the viewer turned world grades and effects off
+        public bool WorldPostOff;
     }
+
+    // a world's own grade, laid over the viewer's stack on whichever environment draws that world
+    public struct WorldGrade
+    {
+        public global::Godot.Environment.ToneMapper Tonemap;
+        public float Exposure;
+        public float White;
+        public float Brightness;
+        public float Contrast;
+        public float Saturation;
+    }
+
+    private sealed class GradeClaim
+    {
+        public object Owner = null!;
+        public World World = null!;
+        public WorldGrade Grade;
+    }
+
+    private static readonly List<GradeClaim> _gradeClaims = new();
+    private static global::Godot.Environment? _gradedOn;
+    private static WorldGrade? _activeGrade;
+
+    // false while the viewer has world post processing off, effects read it every frame
+    public static bool WorldPostAllowed => !CurrentPost.WorldPostOff;
 
     // last ApplyPostSettings write so an environment built later, sky claim or camera, starts from the same stack and
     // not the scene files
@@ -99,6 +126,7 @@ public static class SkyEnvironment
     public static void ApplyPostSettings(in PostSettings settings, Node anyNodeInTree)
     {
         EnsureNode(anyNodeInTree);
+        bool worldPostFlipped = CurrentPost.WorldPostOff != settings.WorldPostOff;
         CurrentPost = settings;
         _postApplied = true;
 
@@ -113,20 +141,26 @@ public static class SkyEnvironment
                     WritePost(claim.Environment, in settings);
             }
         }
+
+        if (worldPostFlipped)
+            Resolve();
     }
 
+    // cameras and planar views with post on take the viewer's stack and the focused world's grade, a photo looks like
+    // the world it was taken in
     public static void WritePost(global::Godot.Environment environment)
-        => WritePost(environment, CurrentPost);
+    {
+        WritePost(environment, CurrentPost);
+        if (_activeGrade is { } grade)
+            WriteGrade(environment, in grade);
+    }
 
     private static void WritePost(global::Godot.Environment environment, in PostSettings settings)
     {
         // linear out, no curve and no adjustment pass, both cost every pixel of both eyes and a world sets its own
         // grade
         // a world environment with its own curve goes back to linear here too -xlinka
-        environment.TonemapMode = global::Godot.Environment.ToneMapper.Linear;
-        environment.TonemapExposure = 1f;
-        environment.TonemapWhite = 1f;
-        environment.AdjustmentEnabled = false;
+        WriteLinear(environment);
 
         // zero turns the pass off, glow costs its blur chain whether or not anything feeds it
         // standalone always off, 270 ms GPU a frame at 1504x1504 on a Pico 4 with the bloom chain on, christ -xlinka
@@ -161,6 +195,34 @@ public static class SkyEnvironment
 
         // SSR at renderer defaults, the setting is on/off
         environment.SsrEnabled = screenEffects && settings.ScreenSpaceReflections;
+
+        // a graded world keeps its grade through a settings write
+        if (_activeGrade is { } grade && ReferenceEquals(environment, _gradedOn))
+            WriteGrade(environment, in grade);
+    }
+
+    private static void WriteLinear(global::Godot.Environment environment)
+    {
+        environment.TonemapMode = global::Godot.Environment.ToneMapper.Linear;
+        environment.TonemapExposure = 1f;
+        environment.TonemapWhite = 1f;
+        environment.AdjustmentEnabled = false;
+    }
+
+    // the adjustment pass costs every pixel of both eyes, so it only runs when it changes something - xlinka
+    private static void WriteGrade(global::Godot.Environment environment, in WorldGrade grade)
+    {
+        environment.TonemapMode = grade.Tonemap;
+        environment.TonemapExposure = grade.Exposure;
+        environment.TonemapWhite = grade.White;
+        bool adjust = grade.Brightness != 1f || grade.Contrast != 1f || grade.Saturation != 1f;
+        environment.AdjustmentEnabled = adjust;
+        if (adjust)
+        {
+            environment.AdjustmentBrightness = grade.Brightness;
+            environment.AdjustmentContrast = grade.Contrast;
+            environment.AdjustmentSaturation = grade.Saturation;
+        }
     }
 
     public static string DescribeRendering(Node anyNodeInTree)
@@ -261,6 +323,67 @@ public static class SkyEnvironment
         if (_node.Environment != target)
             _node.Environment = target;
         ApplyAmbient(target, focused);
+        ApplyGrade(target, focused);
+    }
+
+    // re-claiming with the same owner replaces its grade
+    public static void GradeClaimed(object owner, World world, in WorldGrade grade, Node anyNodeInTree)
+    {
+        EnsureNode(anyNodeInTree);
+        lock (_lock)
+        {
+            GradeClaim? existing = null;
+            foreach (var claim in _gradeClaims)
+            {
+                if (ReferenceEquals(claim.Owner, owner))
+                    existing = claim;
+            }
+            if (existing == null)
+                _gradeClaims.Add(existing = new GradeClaim { Owner = owner });
+            existing.World = world;
+            existing.Grade = grade;
+        }
+        Resolve();
+    }
+
+    public static void GradeReleased(object owner)
+    {
+        lock (_lock)
+        {
+            if (_gradeClaims.RemoveAll(claim => ReferenceEquals(claim.Owner, owner)) == 0)
+                return;
+        }
+        Resolve();
+    }
+
+    // the focused world's grade on the environment that draws it, the one graded before goes back to plain linear
+    private static void ApplyGrade(global::Godot.Environment? target, World? focused)
+    {
+        WorldGrade? grade = null;
+        if (!CurrentPost.WorldPostOff)
+        {
+            lock (_lock)
+            {
+                foreach (var claim in _gradeClaims)
+                {
+                    if (focused == null || claim.World == focused)
+                        grade = claim.Grade;
+                }
+            }
+        }
+
+        if (_gradedOn != null && (!ReferenceEquals(_gradedOn, target) || grade == null))
+        {
+            if (GodotObject.IsInstanceValid(_gradedOn))
+                WriteLinear(_gradedOn);
+            _gradedOn = null;
+        }
+
+        _activeGrade = grade;
+        if (grade is not { } active || target == null || !GodotObject.IsInstanceValid(target))
+            return;
+        WriteGrade(target, in active);
+        _gradedOn = target;
     }
 
     // re-claiming with the same owner replaces its light, linear RGB

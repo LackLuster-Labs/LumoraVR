@@ -15,6 +15,11 @@ public static class RenderingLocale
     public static readonly LocaleText AmbientActive = "Inspector.AmbientLight.Active".AsLocale("Active");
     public static readonly LocaleText AmbientOutranked = "Inspector.AmbientLight.Outranked".AsLocale("no, another ambient light outranks it");
 
+    public static readonly LocaleText PostOutranked = "Inspector.PostProcessing.Outranked".AsLocale("no, another PostProcessing outranks it");
+    public static readonly LocaleText PostOffInSettings = "Inspector.PostProcessing.OffInSettings".AsLocale("not for you, World Post Processing is off in your graphics settings");
+    public static readonly LocaleText PostDraws = "Inspector.PostProcessing.Draws".AsLocale("Draws");
+    public static readonly LocaleText PostNoMaterial = "Inspector.PostProcessing.NoMaterial".AsLocale("no, it has no material");
+
     public static readonly LocaleText SkyActive = "Inspector.Skybox.Active".AsLocale("Active sky");
     public static readonly LocaleText SkyOutranked = "Inspector.Skybox.Outranked".AsLocale("no, another Skybox outranks it");
     public static readonly LocaleText SkyMaterial = "Inspector.Skybox.Material".AsLocale("Material");

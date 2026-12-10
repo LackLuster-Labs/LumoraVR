@@ -225,9 +225,9 @@ void fragment() {
 		vec2 cap_uv = normalize(NORMAL).xy * 0.5 + 0.5;
 		if (matcap_stabilize) {
 			vec3 world_normal = normalize(mat3(INV_VIEW_MATRIX) * NORMAL);
-			vec3 world_position = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
-			// center-eye position keeps both eyes on the same lookup, independent of head roll - xlinka
-			vec3 view_delta = CAMERA_POSITION_WORLD - world_position;
+			// from the eye being drawn and never its rotation, turning the head leaves it put and each eye keeps
+			// its own parallax - xlinka
+			vec3 view_delta = mat3(INV_VIEW_MATRIX) * (EYE_OFFSET - VERTEX);
 			vec3 view_direction = PROJECTION_MATRIX[3][3] > 0.5 || dot(view_delta, view_delta) < 0.000001
 				? normalize(INV_VIEW_MATRIX[2].xyz) : normalize(view_delta);
 			cap_uv = stable_matcap_uv(world_normal, view_direction);
@@ -329,7 +329,9 @@ void light() {
 
 	if (use_matcap && matcap_blend != 3) {
 		// SPECULAR_LIGHT avoids multiplying this by the combined ambient albedo a second time - xlinka
-		vec3 direct = (lit_diffuse_color * shade + lit_matcap_add * 0.5) * shadow_rim * ATTENUATION;
+		// only a sun lights the matcap, lamps and spots leave it alone
+		vec3 cap_light = LIGHT_IS_DIRECTIONAL ? lit_matcap_add * 0.5 : vec3(0.0);
+		vec3 direct = (lit_diffuse_color * shade + cap_light) * shadow_rim * ATTENUATION;
 		SPECULAR_LIGHT += LIGHT_COLOR * (direct + lit_base_color * (rim + sss)) / PI;
 	} else {
 		DIFFUSE_LIGHT += LIGHT_COLOR * shade * shadow_rim * ATTENUATION * (1.0 - METALLIC) / PI;

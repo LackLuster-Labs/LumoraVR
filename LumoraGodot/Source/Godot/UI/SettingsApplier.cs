@@ -172,6 +172,7 @@ public partial class SettingsApplier : Node
 			AmbientOcclusion = headset ? EngineSettings.AmbientOcclusionVR : EngineSettings.AmbientOcclusion,
 			ScreenSpaceReflections = EngineSettings.ScreenSpaceReflections,
 			ScreenSpaceIndirectLighting = headset ? EngineSettings.ScreenSpaceIndirectLightingVR : EngineSettings.ScreenSpaceIndirectLighting,
+			WorldPostOff = !EngineSettings.WorldPostProcessing,
 		};
 		int aoQuality = headset ? EngineSettings.AmbientOcclusionQualityVR : EngineSettings.AmbientOcclusionQuality;
 		int ssilQuality = headset ? EngineSettings.IndirectLightingQualityVR : EngineSettings.IndirectLightingQuality;
