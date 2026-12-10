@@ -45,7 +45,7 @@ public static class GroupsLocale
     public static readonly LocaleText RequestToJoin = "Groups.Request".AsLocale("Request");
     public static readonly LocaleText RequestPending = "Groups.Request.Pending".AsLocale("Request pending");
     public static readonly LocaleText RequestPendingNote =
-        "Groups.Request.PendingNote".AsLocale("Request sent. It is waiting for a moderator of the group to approve it.");
+        "Groups.Request.PendingNote".AsLocale("Request sent. It is waiting for someone in the group to approve it.");
     public static readonly LocaleText Member = "Groups.Member".AsLocale("Member");
     public static readonly LocaleText Leave = "Groups.Leave".AsLocale("Leave");
     public static readonly LocaleText Represent = "Groups.Represent".AsLocale("Represent this group");
@@ -206,4 +206,25 @@ public static class GroupsLocale
     public static LocaleText AskedOn(string when) => "Groups.Asked.When".AsLocale("Asked {0}", when);
 
     public static LocaleText JoinedOn(string when) => "Groups.Joined.When".AsLocale("Joined {0}", when);
+
+    public static readonly LocaleText SectionPermissions = "Groups.Section.Permissions".AsLocale("Permissions");
+    public static readonly LocaleText SectionRoleRights = "Groups.Section.RoleRights".AsLocale("What each role can do");
+    public static readonly LocaleText PermitsHint = "Groups.Permissions.Hint".AsLocale(
+        "Each permission is open to the role picked and every role above it. Unpublished worlds also need Open group worlds, deleting also needs Save.");
+    public static readonly LocaleText PermitsUnpublished = "Groups.Permissions.Unpublished".AsLocale(
+        "A world counts as unpublished until it is published as listed or unlisted, and again once it is saved over.");
+    public static readonly LocaleText PermitHeld = "Groups.Permissions.Held".AsLocale("Only someone ranked higher can change this");
+    public static readonly LocaleText PermitOwnerOnly = "Groups.Permissions.OwnerOnly".AsLocale("Owner only");
+    public static LocaleText PermitAndUp(string role) => "Groups.Permissions.AndUp".AsLocale("{0} and up", role);
+    public static readonly LocaleText PermitOpenWorlds = "Groups.Permission.OpenWorlds".AsLocale("Open group worlds");
+    public static readonly LocaleText PermitOpenUnpublished = "Groups.Permission.OpenUnpublishedWorlds".AsLocale("Open unpublished worlds");
+    public static readonly LocaleText PermitSpawnItems = "Groups.Permission.SpawnItems".AsLocale("Spawn and wear group items");
+    public static readonly LocaleText PermitSaveItems = "Groups.Permission.SaveItems".AsLocale("Save and arrange in the group inventory");
+    public static readonly LocaleText PermitDeleteItems = "Groups.Permission.DeleteItems".AsLocale("Delete without asking");
+    public static readonly LocaleText PermitShareItems = "Groups.Permission.ShareItems".AsLocale("Share group items and make worlds public");
+    public static readonly LocaleText PermitPostNews = "Groups.Permission.PostNews".AsLocale("Post events and announcements");
+    public static readonly LocaleText PermitManageRequests = "Groups.Permission.ManageRequests".AsLocale("Invite people and answer join requests");
+    public static readonly LocaleText PermitKickMembers = "Groups.Permission.KickMembers".AsLocale("Remove members ranked below");
+    public static readonly LocaleText PermitBanMembers = "Groups.Permission.BanMembers".AsLocale("Ban members ranked below");
+    public static readonly LocaleText PermitSetStorage = "Groups.Permission.SetStorage".AsLocale("Set members' storage");
 }

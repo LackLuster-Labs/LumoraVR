@@ -13,7 +13,7 @@ public sealed partial class GroupsScreen
     private bool _friendInviteBusy;
 
     private static bool CanInvite(GroupInfo? group)
-        => group != null && !IsLibrary(group) && RankOf(group.MyRole) <= RankOf("Moderator");
+        => group != null && !IsLibrary(group) && GroupPermits.Allows(group, GroupPermits.ManageRequests);
 
     private bool InviteContextMatches(string groupId, string accountId)
         => !IsDestroyed && SignedIn && MyId == accountId && _pane == PaneView.Group

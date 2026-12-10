@@ -23,6 +23,8 @@ public sealed partial class InventoryScreen
     private string? _rootsAccount;
     private InventoryAccess _access = InventoryAccess.Owner;
     private bool _canShare = true;
+    // a group's inventory only, false while this account's role there asks before deleting. null until the service says
+    private bool? _canDelete;
     private GroupInventoryQuota? _groupQuota;
     // per group, storage as this account sees it, status, room, and pending delete request count
     private readonly Dictionary<string, GroupInventoryQuota> _quotas = new(StringComparer.Ordinal);
@@ -311,6 +313,7 @@ public sealed partial class InventoryScreen
         _page = 0;
         _access = ProvisionalAccess();
         _canShare = _access == InventoryAccess.Owner || (Here.IsGroup && RankIn(Here.OwnerId) <= 1);
+        _canDelete = null;
         CloseShare();
         RebuildTree();
         TellOpenFolder();
@@ -351,9 +354,10 @@ public sealed partial class InventoryScreen
         }
         if (listing.Problem != null && listing.Entries.Count == 0 && !Here.IsOwn)
             return;
-        bool changed = listing.Access != _access || listing.CanShare != _canShare;
+        bool changed = listing.Access != _access || listing.CanShare != _canShare || listing.CanDelete != _canDelete;
         _access = listing.Access;
         _canShare = listing.CanShare;
+        _canDelete = listing.CanDelete;
         TellOpenFolder();
         if (changed)
             RebuildTree();
@@ -516,6 +520,8 @@ public sealed partial class InventoryScreen
         dash?.SwitchTo(this);
         if (request.Item is { } item)
         {
+            if (RefuseLocked(item))
+                return;
             if (item.Kind == InventoryEntryKind.World)
                 OpenWorld(item);
             else

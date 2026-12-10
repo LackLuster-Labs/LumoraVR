@@ -438,6 +438,12 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         }
         if (!reachable)
             return;
+        // the group's own say, its file never came with the row
+        if (entry.Locked && entry.Kind != InventoryEntryKind.Folder)
+        {
+            AddBarButton(tools, InventoryScreenLocale.RoleLocked, ControlFill, 150f, () => RefuseLocked(entry));
+            return;
+        }
         switch (entry.Kind)
         {
             case InventoryEntryKind.Folder:
@@ -460,8 +466,7 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
     private void AddDeleteAction(Slot tools, InventoryEntry entry)
     {
         bool confirming = _confirmDeleteLeft > 0f;
-        bool inGroup = entry.OwnerId != null && entry.OwnerId == Here.OwnerId && Here.IsGroup;
-        if (inGroup && RankIn(entry.OwnerId) == 3)
+        if (AsksToDelete(entry))
         {
             if (entry.DeleteRequest is { } asked)
             {
@@ -477,6 +482,23 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         if (!_access.CanChange())
             return;
         AddBarButton(tools, confirming ? InventoryScreenLocale.Confirm : InventoryScreenLocale.Delete, confirming ? DashTheme.Negative : TabFill, 76f, DeleteSelected);
+    }
+
+    // saves in the group but may not delete there straight away, so asks. the listing says which, a service that does
+    // not say goes by the default rung, builders
+    private bool AsksToDelete(in InventoryEntry entry)
+        => !entry.IsLink && Here.IsGroup && entry.OwnerId != null && entry.OwnerId == Here.OwnerId
+            && (_canDelete is bool deletes ? !deletes && _access.CanChange() : RankIn(entry.OwnerId) == 3);
+
+    // true when the row is one this account's group role may not open or spawn, after saying so
+    private bool RefuseLocked(in InventoryEntry entry)
+    {
+        if (!entry.Locked)
+            return false;
+        SetStatus((entry.Kind == InventoryEntryKind.World
+            ? InventoryScreenLocale.RoleLockedWorld(entry.Name)
+            : InventoryScreenLocale.RoleLockedItem(entry.Name)).Resolve(), DashTheme.Warning);
+        return true;
     }
 
     private void WithdrawRequest(InventoryEntry entry, Lumora.Nexus.Cloud.Cdn.InventoryDeleteMark asked)
@@ -1189,6 +1211,8 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         if (second)
         {
             _lastPressId = null;
+            if (RefuseLocked(entry.Value))
+                return;
             switch (entry.Value.Kind)
             {
                 case InventoryEntryKind.Folder: NavigateInto(entry.Value); break;
@@ -1446,7 +1470,7 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         if (_confirmDeleteLeft <= 0f)
         {
             _confirmDeleteLeft = ConfirmSeconds;
-            bool asks = !selected.Value.IsLink && Here.IsGroup && selected.Value.OwnerId == Here.OwnerId && RankIn(Here.OwnerId) == 3;
+            bool asks = AsksToDelete(selected.Value);
             SetStatus((asks
                 ? InventoryScreenLocale.ConfirmAskGroup(selected.Value.Name)
                 : selected.Value.IsLink
@@ -2049,6 +2073,21 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
     }
 
     // KEYS
+
+    public void ShowAvatars() => PickShow(Show.Avatars);
+
+    public void ShowEverything() => PickShow(Show.All);
+
+    public bool ShowingAvatars => _show == Show.Avatars;
+
+    private void PickShow(Show show)
+    {
+        _ = ContentSlot;
+        _show = show;
+        _sidebar?.SelectFilter((int)show);
+        _page = 0;
+        ApplyView();
+    }
 
     public bool HasFieldFocus => _focus == Field.Search || (_focus == Field.Dialog && _dialog != DialogKind.None);
     public string? CopyText => _focus == Field.Search ? _search : HasFieldFocus ? _dialogBuffer : null;

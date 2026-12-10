@@ -62,6 +62,8 @@ public readonly struct InventoryEntry
     public IReadOnlyList<string>? MissingParts { get; init; }
     // service version of the item, 0 when unknown or not on the service yet. a save over it names this one
     public long Version { get; init; }
+    // a group's item or world this account's role there may not spawn or open, sent without its file
+    public bool Locked { get; init; }
 
     public bool IsBroken => MissingParts is { Count: > 0 };
     public bool IsFolder => Kind == InventoryEntryKind.Folder;
@@ -98,6 +100,8 @@ public sealed class InventoryListing
     // the account's access in the listed folder, CanShare = may share what's in it
     public InventoryAccess Access = InventoryAccess.Owner;
     public bool CanShare = true;
+    // a group's inventory only, false when this account's role asks before deleting. null when the service did not say
+    public bool? CanDelete;
 }
 
 public static partial class Inventory
@@ -167,6 +171,7 @@ public static partial class Inventory
     {
         listing.Access = InventoryAccessNames.Parse(contents.Access);
         listing.CanShare = contents.CanShare || listing.Access == InventoryAccess.Owner;
+        listing.CanDelete = contents.CanDelete;
         foreach (var folder in contents.Folders)
         {
             listing.Entries.Add(new InventoryEntry(folder.Id, folder.Name, InventoryEntryKind.Folder, folder.CreatedAt,
@@ -196,6 +201,7 @@ public static partial class Inventory
                 DeleteRequest = item.DeleteRequest,
                 MissingParts = missing,
                 Version = item.Version,
+                Locked = item.Locked,
             });
             // the accounts own item, whatever parts this machine still has get re-uploaded
             if (missing != null && string.IsNullOrEmpty(ownerId) && item.Link == null)
@@ -239,6 +245,7 @@ public static partial class Inventory
             SavedByName = item.SavedByName,
             MissingParts = MissingOf(item.MissingParts),
             Version = item.Version,
+            Locked = item.Locked,
         };
     }
 

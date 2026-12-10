@@ -309,7 +309,8 @@ internal sealed class GroupPictureTemplate : ListingRowTemplate
 // ONE OF A FEW, who may join
 internal sealed class GroupSegmentTemplate : ListingRowTemplate
 {
-    private const int MaxOptions = 4;
+    // the permission rows offer every role on the ladder
+    private const int MaxOptions = 5;
     private const float StripTop = 8f + 18f + 6f;
 
     private readonly SettingsFonts _fonts;

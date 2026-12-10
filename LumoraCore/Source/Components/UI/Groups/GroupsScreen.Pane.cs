@@ -208,7 +208,8 @@ public sealed partial class GroupsScreen
     // the games own library, staff roles decide who is in it so its page joins leaves and moves nobody
     private static bool IsLibrary(GroupInfo? group) => group != null && group.Id == LumoraClient.InventoryLibrary;
 
-    // About = open. Members and Posts = member-only routes. Admin = routes return 403 below Admin
+    // About = open. Members and Posts = member-only routes. Admin = admins, and anyone the group lets answer requests
+    // or ban, who get only those parts of it
     private void CollectTabs(GroupInfo? group)
     {
         _tabsShown.Clear();
@@ -217,9 +218,14 @@ public sealed partial class GroupsScreen
             return;
         _tabsShown.Add(GroupTab.Members);
         _tabsShown.Add(GroupTab.Posts);
-        if (RankOf(group!.MyRole) <= RankOf("Admin"))
+        if (HasAdminTab(group))
             _tabsShown.Add(GroupTab.Admin);
     }
+
+    private static bool IsAdmin(GroupInfo? group) => group != null && RankOf(group.MyRole) <= RankOf("Admin");
+
+    private static bool HasAdminTab(GroupInfo? group)
+        => IsAdmin(group) || !IsLibrary(group) && (GroupPermits.Allows(group, GroupPermits.ManageRequests) || GroupPermits.Allows(group, GroupPermits.BanMembers));
 
     // OPENING THINGS
 
@@ -670,6 +676,16 @@ public sealed partial class GroupsScreen
         // members only, the allocated figure sums a member list non-members are never sent
         else if (IsMember(group))
             BuildStorage(group);
+
+        if (IsMember(group) && !library)
+            BuildRoleRights(group);
+    }
+
+    private void BuildRoleRights(GroupInfo group)
+    {
+        _bodyItems.AddRoot(new ListingHeader("h.rights", GroupsLocale.SectionRoleRights));
+        foreach (var entry in GroupPermits.All)
+            AddFact("right." + entry.Key, entry.Label, GroupPermits.Reach(GroupPermits.RoleFor(group, entry.Key)));
     }
 
     private void BuildStorage(GroupInfo group)
@@ -772,8 +788,12 @@ public sealed partial class GroupsScreen
             return;
         }
 
-        // no roles slices kicks bans or handing over in the library, its rows only show who and as what
+        // no roles slices kicks bans or handing over in the library, its rows only show who and as what. roles stay with
+        // admins, the rest follows what the group lets each rung do
         bool manage = RankOf(group.MyRole) <= RankOf("Admin") && !library;
+        bool slices = !library && GroupPermits.Allows(group, GroupPermits.SetStorage);
+        bool kicks = !library && GroupPermits.Allows(group, GroupPermits.KickMembers);
+        bool bans = !library && GroupPermits.Allows(group, GroupPermits.BanMembers);
         bool owner = group.MyRole == "Owner";
         long allocated = 0;
         for (int i = 0; i < _members.Count; i++)
@@ -801,17 +821,21 @@ public sealed partial class GroupsScreen
             };
             if (manage)
             {
-                // slider max = free + this row's slice, so lowering a member stays possible with a fully allocated pool -xlinka
                 item.Roles = below && !self ? assignable : Array.Empty<string>();
+                item.ShowMakeOwner = owner && !self;
+            }
+            // admins set anyone's slice, a rung below them that is given it only sets those under it
+            if (slices && (manage || below))
+            {
+                // slider max = free + this row's slice, so lowering a member stays possible with a fully allocated pool -xlinka
                 item.ShowStorage = group.StorageQuotaBytes > 0;
                 item.Allocated = entry.AllocatedBytes;
                 item.UsedBytes = entry.UsedBytes;
                 item.SliderMax = free + entry.AllocatedBytes;
                 item.PendingSlice = PendingSliceFor;
-                item.ShowKick = below && !self;
-                item.ShowBan = below && !self;
-                item.ShowMakeOwner = owner && !self;
             }
+            item.ShowKick = kicks && below && !self;
+            item.ShowBan = bans && below && !self;
             _bodyItems.AddRoot(item);
         }
     }
@@ -908,7 +932,7 @@ public sealed partial class GroupsScreen
 
     private void BuildAdmin(GroupInfo group)
     {
-        if (RankOf(group.MyRole) > RankOf("Admin"))
+        if (!HasAdminTab(group))
         {
             AddNote("admin.denied", GroupsLocale.LoadFailed, DashTheme.Negative);
             return;
@@ -919,7 +943,25 @@ public sealed partial class GroupsScreen
             AddNote("admin.error", _adminLoadError!, DashTheme.Negative, wrap: true);
 
         bool owner = group.MyRole == "Owner";
+        if (IsAdmin(group) && !BuildGroupSettings(group))
+            return;
 
+        if (GroupPermits.Allows(group, GroupPermits.ManageRequests))
+            BuildRequestsAndInvites();
+        if (GroupPermits.Allows(group, GroupPermits.BanMembers))
+            BuildBans();
+
+        if (owner)
+        {
+            _bodyItems.AddRoot(new ListingHeader("h.danger", GroupsLocale.SectionDanger));
+            _bodyItems.AddRoot(new GroupActionsItem("danger.delete")
+                .Add(GroupsLocale.DeleteGroup.Resolve(), GroupAction.DeleteGroup, danger: true, lit: false, width: 140f));
+        }
+    }
+
+    // admins only. false for the library, whose page stops at its save
+    private bool BuildGroupSettings(GroupInfo group)
+    {
         _bodyItems.AddRoot(new ListingHeader("h.pictures", GroupsLocale.SectionPictures));
         var tint = GroupsFormat.Tint(group.Color);
         _bodyItems.AddRoot(new GroupPictureItem("edit.icon", GroupsLocale.FieldIcon)
@@ -961,9 +1003,53 @@ public sealed partial class GroupsScreen
         if (library)
         {
             AddNote("admin.library", GroupsLocale.LibraryStaffMembers, wrap: true);
-            return;
+            return false;
         }
 
+        BuildPermits(group);
+        return true;
+    }
+
+    // each permission is a pick of the lowest role allowed. only the rungs from the editor's own down are offered, one
+    // held above them says so instead, the service refuses the rest anyway -xlinka
+    private void BuildPermits(GroupInfo group)
+    {
+        _bodyItems.AddRoot(new ListingHeader("h.permits", GroupsLocale.SectionPermissions));
+        AddNote("permits.hint", GroupsLocale.PermitsHint, wrap: true);
+        int mine = RankOf(group.MyRole);
+        var offered = new List<string>();
+        for (int i = System.Math.Max(0, mine); i < GroupPermits.Roles.Length; i++)
+            offered.Add(GroupPermits.Roles[i]);
+        var options = offered.ToArray();
+        foreach (var entry in GroupPermits.All)
+        {
+            string key = entry.Key;
+            string current = GroupPermits.RoleFor(group, key);
+            if (GroupPermits.Rank(current) < mine)
+            {
+                AddFact("permit." + key, entry.Label, GroupPermits.Reach(current) + "  ·  " + GroupsLocale.PermitHeld.Resolve());
+                continue;
+            }
+            _bodyItems.AddRoot(new GroupSegmentItem("permit." + key, entry.Label)
+            {
+                Options = options,
+                Read = () => Array.IndexOf(options, PermitPick(key)),
+                Write = index =>
+                {
+                    if (index >= 0 && index < options.Length)
+                        _editPermits[key] = options[index];
+                },
+            });
+        }
+        AddNote("permits.unpublished", GroupsLocale.PermitsUnpublished, wrap: true);
+        _bodyItems.AddRoot(new GroupActionsItem("permits.save").Add(GroupsLocale.Save.Resolve(), GroupAction.Save, danger: false, lit: true));
+    }
+
+    private string PermitPick(string key)
+        => _editPermits.TryGetValue(key, out var picked) ? picked : GroupPermits.RoleFor(Loaded(), key);
+
+    private void BuildRequestsAndInvites()
+    {
         _bodyItems.AddRoot(new ListingHeader("h.requests", Counted(GroupsLocale.SectionRequests, _requests.Count)));
         if (_requests.Count == 0)
             AddNote("requests.empty", GroupsLocale.RequestsEmpty);
@@ -1009,7 +1095,10 @@ public sealed partial class GroupsScreen
                 PrimaryDanger = true,
             });
         }
+    }
 
+    private void BuildBans()
+    {
         _bodyItems.AddRoot(new ListingHeader("h.bans", Counted(GroupsLocale.SectionBans, _bans.Count)));
         if (_bans.Count == 0)
             AddNote("bans.empty", GroupsLocale.BansEmpty);
@@ -1027,13 +1116,6 @@ public sealed partial class GroupsScreen
                 PrimaryLabel = GroupsLocale.Unban.Resolve(),
                 Primary = GroupAction.Unban,
             });
-        }
-
-        if (owner)
-        {
-            _bodyItems.AddRoot(new ListingHeader("h.danger", GroupsLocale.SectionDanger));
-            _bodyItems.AddRoot(new GroupActionsItem("danger.delete")
-                .Add(GroupsLocale.DeleteGroup.Resolve(), GroupAction.DeleteGroup, danger: true, lit: false, width: 140f));
         }
     }
 

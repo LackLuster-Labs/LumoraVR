@@ -54,6 +54,12 @@ internal static class InventoryScreenLocale
     public static readonly LocaleText TakeBackRequest = "Inventory.Action.TakeBackRequest".AsLocale("Take back request");
     public static readonly LocaleText DeleteAsked = "Inventory.Action.DeleteAsked".AsLocale("Delete asked");
     public static readonly LocaleText AskToDelete = "Inventory.Action.AskToDelete".AsLocale("Ask to delete");
+    // a group item or world this account's role in the group may not spawn or open
+    public static readonly LocaleText RoleLocked = "Inventory.Action.RoleLocked".AsLocale("Not for your role");
+    public static LocaleText RoleLockedWorld(string name) => "Inventory.Status.RoleLockedWorld".AsLocale(
+        "Your role in this group cannot open \"{0}\". Its admins choose who can.", name);
+    public static LocaleText RoleLockedItem(string name) => "Inventory.Status.RoleLockedItem".AsLocale(
+        "Your role in this group cannot spawn \"{0}\". Its admins choose who can.", name);
     public static readonly LocaleText Delete = "Inventory.Action.Delete".AsLocale("Delete");
     public static readonly LocaleText Done = "Inventory.Action.Done".AsLocale("Done");
     public static readonly LocaleText Search = "Inventory.Search.Prompt".AsLocale("Search");

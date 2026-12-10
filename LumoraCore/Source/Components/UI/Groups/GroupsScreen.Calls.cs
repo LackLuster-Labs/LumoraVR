@@ -64,6 +64,9 @@ public sealed partial class GroupsScreen
 
     private readonly Dictionary<string, long> _pendingSlice = new(StringComparer.Ordinal);
 
+    // permission key -> the role picked on the admin page and not saved yet
+    private readonly Dictionary<string, string> _editPermits = new(StringComparer.Ordinal);
+
     // owner's whole storage pool, only read when the local user owns the shown group
     private GroupStorageInfo? _ownerPool;
     private long? _pendingShare;
@@ -232,14 +235,18 @@ public sealed partial class GroupsScreen
         if (_tab == GroupTab.Admin)
             _paneDirty = true;
         var world = World;
+        // only what the role reaches, a list the service would refuse reads as empty anyway
+        var known = Loaded();
+        bool asks = known == null || GroupPermits.Allows(known, GroupPermits.ManageRequests);
+        bool bans = known == null || GroupPermits.Allows(known, GroupPermits.BanMembers);
         try
         {
-            var requestsTask = client.GetGroupRequests(groupId);
-            var invitesTask = client.GetGroupInvites(groupId);
-            var bansTask = client.GetGroupBans(groupId);
-            var requests = await requestsTask;
-            var invites = await invitesTask;
-            var bans = await bansTask;
+            var requestsTask = asks ? client.GetGroupRequests(groupId) : null;
+            var invitesTask = asks ? client.GetGroupInvites(groupId) : null;
+            var bansTask = bans ? client.GetGroupBans(groupId) : null;
+            var requests = requestsTask == null ? null : await requestsTask;
+            var invites = invitesTask == null ? null : await invitesTask;
+            var banList = bansTask == null ? null : await bansTask;
 
             OnUi(world, () =>
             {
@@ -247,7 +254,7 @@ public sealed partial class GroupsScreen
                     return;
                 _requests = requests is { Success: true, Data: not null } ? requests.Data : new();
                 _invites = invites is { Success: true, Data: not null } ? invites.Data : new();
-                _bans = bans is { Success: true, Data: not null } ? bans.Data : new();
+                _bans = banList is { Success: true, Data: not null } ? banList.Data : new();
                 _adminLoad = LoadState.Loaded;
                 if (_tab == GroupTab.Admin)
                     _paneDirty = true;
@@ -552,7 +559,16 @@ public sealed partial class GroupsScreen
             BannerHash = (_editBanner ?? string.Empty) != (group.BannerHash ?? string.Empty) ? _editBanner ?? string.Empty : null,
         };
 
-        if (patch.IsEmpty)
+        // permissions go by their own route, only the keys moved from what the group has now so another admin's change
+        // to a different key stays
+        var permits = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (key, role) in _editPermits)
+        {
+            if (role != GroupPermits.RoleFor(group, key))
+                permits[key] = role;
+        }
+
+        if (patch.IsEmpty && permits.Count == 0)
         {
             _paneError = GroupsLocale.NothingToSave.Resolve();
             _paneDirty = true;
@@ -561,8 +577,15 @@ public sealed partial class GroupsScreen
 
         RunAction(async c =>
         {
-            var result = await c.UpdateGroup(groupId, patch);
-            return result.Success ? ApiResponse.Ok() : ApiResponse.Fail(result.Status, result.Message);
+            if (!patch.IsEmpty)
+            {
+                var result = await c.UpdateGroup(groupId, patch);
+                if (!result.Success)
+                    return ApiResponse.Fail(result.Status, result.Message);
+            }
+            if (permits.Count > 0)
+                return await c.SetGroupPermissions(groupId, permits);
+            return ApiResponse.Ok();
         }, () =>
         {
             _editLoaded = false;
@@ -895,6 +918,7 @@ public sealed partial class GroupsScreen
         _editBanner = group.BannerHash;
         _iconPicked = false;
         _bannerPicked = false;
+        _editPermits.Clear();
         _editLoaded = true;
     }
 
@@ -1083,7 +1107,7 @@ public sealed partial class GroupsScreen
         return GroupsLocale.Title.Resolve();
     }
 
-    private static bool CanPost(GroupInfo group) => RankOf(group.MyRole) <= RankOf("Builder");
+    private static bool CanPost(GroupInfo group) => GroupPermits.Allows(group, GroupPermits.PostNews);
 
     private static int RankOf(string? role)
     {
