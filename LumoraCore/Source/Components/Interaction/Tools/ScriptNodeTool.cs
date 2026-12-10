@@ -401,6 +401,8 @@ public sealed class ScriptNodeTool : EquippableTool
         var under = HandleUnderLaser();
         if (DropOnShaderProperty(from, under?.Node ?? NodeUnderLaser() ?? CardUnderRay()))
             return true;
+        if (DropOnFunctionTitle(from, under))
+            return true;
         bool takesUnder = under != null && (under.IsPort || from.Kind == ScriptCardHandleKind.Variable) && !ReferenceEquals(under, from);
         var to = Engine.Current?.InputInterface?.IsVRActive != true && takesUnder ? under : snapped ?? under;
         // a Write Value's or call's pointer also takes a node when dropped on its header, not only a port
@@ -423,6 +425,22 @@ public sealed class ScriptNodeTool : EquippableTool
         if (!Guarded(() => made = ShaderPropertyLinks.DriveFrom(producer, from.Port, property, out error)) || made == null)
             Notice(error ?? NoDriveMade.Resolve());
         else if (made.Board is { } joined)
+            _lastSpace = joined;
+        return true;
+    }
+
+    // a value wire let go on the title of a Function, a Return or a call gives the Function a port of that type and
+    // wires it, so its inputs and outputs get made without typing ports. the title wins over a port the snap found
+    private bool DropOnFunctionTitle(ScriptCardHandle from, ScriptCardHandle? under)
+    {
+        if (under is not { Kind: ScriptCardHandleKind.Header, Node: { IsDestroyed: false } titled } || from.Node is not { IsDestroyed: false } source
+            || ReferenceEquals(titled, source) || !ScriptGraphEditing.TakesPortByWire(titled, from.Kind))
+            return false;
+        string? error = null;
+        bool made = false;
+        if (!Guarded(() => made = ScriptGraphEditing.AddPortByWire(titled, source, from.Port, from.Kind, out _, out error)) || !made)
+            Notice(error ?? NoJoin.Resolve());
+        else if (titled.Board is { } joined)
             _lastSpace = joined;
         return true;
     }
