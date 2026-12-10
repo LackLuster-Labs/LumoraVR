@@ -83,6 +83,13 @@ public class SpringChain : Component, IGrabbable, IPermissionGrabSurface, IGrabH
     // 0..1, how much sag is removed while a bone sits in its rest direction
     public readonly Sync<float> SagFalloff;
 
+    // degrees each bone turns from the one before at rest, the chain rolls up like a tail or a curl of hair. drive it
+    // and the chain curls and uncurls. about CurlAxis in the root bones own frame, CurlCurve shares it out along the
+    // chain - xlinka
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
+    public readonly Sync<float> Curl;
+    public readonly Sync<float3> CurlAxis;
+
     // max turn from the rest direction under the parent, degrees
     public readonly Sync<SpringChainLimit> Limit;
     [Quantity(typeof(AngleKind), "°", Stored = "deg")]
@@ -114,6 +121,7 @@ public class SpringChain : Component, IGrabbable, IPermissionGrabSurface, IGrabH
     public readonly SyncFieldList<float2> StretchCurve;
     public readonly SyncFieldList<float2> SquishCurve;
     public readonly SyncFieldList<float2> StretchMotionCurve;
+    public readonly SyncFieldList<float2> CurlCurve;
 
     [OldName("StaticColliders")]
     public readonly SyncRefList<ISpringCollider> Colliders;
@@ -235,6 +243,8 @@ public class SpringChain : Component, IGrabbable, IPermissionGrabSurface, IGrabH
         RelativeMotion = new Sync<bool>(this, false);
         Sag = new Sync<float>(this, 0f);
         SagFalloff = new Sync<float>(this, 0f);
+        Curl = new Sync<float>(this, 0f);
+        CurlAxis = new Sync<float3>(this, float3.Right);
         Limit = new Sync<SpringChainLimit>(this, SpringChainLimit.None);
         LimitAngle = new Sync<float>(this, 45f);
         LimitAngleSide = new Sync<float>(this, 45f);
@@ -251,6 +261,7 @@ public class SpringChain : Component, IGrabbable, IPermissionGrabSurface, IGrabH
         StretchCurve = new SyncFieldList<float2>(this);
         SquishCurve = new SyncFieldList<float2>(this);
         StretchMotionCurve = new SyncFieldList<float2>(this);
+        CurlCurve = new SyncFieldList<float2>(this);
         Colliders = new SyncRefList<ISpringCollider>(this);
         MaxViewDistance = new Sync<float>(this, 0f);
         CollideWithPlayers = new Sync<bool>(this, true);
@@ -306,6 +317,8 @@ public class SpringChain : Component, IGrabbable, IPermissionGrabSurface, IGrabH
         public bool Middle;                // the virtual point a root turns toward when it follows all its children
         public float Along;                // 0 at the root, 1 at the deepest end
         public float ElasticityScale, DampingScale, StiffnessScale, GravityScale, InertiaScale, RadiusScale, LimitScale;
+        public float CurlShare;
+        public float CurlTurns;            // the shares from the root down to here, how far this bone has turned in all
         public bool Held;                  // on the path from the root to the caught bone
         public bool Pinned;                // hangs from a parent that doesnt turn, placed by the skeleton never the solve
         public int RotationRoot;           // nearest held ancestor, 0 when none
@@ -414,6 +427,7 @@ public class SpringChain : Component, IGrabbable, IPermissionGrabSurface, IGrabH
         StretchCurve.OnChanged += curves;
         SquishCurve.OnChanged += curves;
         StretchMotionCurve.OnChanged += curves;
+        CurlCurve.OnChanged += curves;
         // manager keeps chains sorted by update order so the batched pass matches normal dispatch order
         // changing the order has to re-sort or the pass runs in creation order
         updateOrder.OnValueChange += _ => _manager?.NoteUpdateOrderChanged();
@@ -1064,6 +1078,8 @@ public class SpringChain : Component, IGrabbable, IPermissionGrabSurface, IGrabH
             p.StretchScale = MathF.Max(Sample(StretchCurve, t), 0f);
             p.SquishScale = MathF.Max(Sample(SquishCurve, t), 0f);
             p.MotionScale = MathF.Max(Sample(StretchMotionCurve, t), 0f);
+            p.CurlShare = i > 0 ? Sample(CurlCurve, t) : 0f;
+            p.CurlTurns = i > 0 && p.ParentIndex >= 0 ? particles[p.ParentIndex].CurlTurns + p.CurlShare : 0f;
         }
     }
 
@@ -1154,7 +1170,8 @@ public class SpringChain : Component, IGrabbable, IPermissionGrabSurface, IGrabH
     private struct StepInput
     {
         public bool Solve, SwingRoot, Outputs, Relative, Animated, Fresh, TravelOnly, Holding;
-        public float FrameDelta, Inertia, Damping, Elasticity, Stiffness, InertiaPull, Sag, SagFalloff;
+        public float FrameDelta, Inertia, Damping, Elasticity, Stiffness, InertiaPull, Sag, SagFalloff, Curl;
+        public float3 CurlAxis;
         public SpringChainLimit Limit;
         public float LimitAngle, LimitSide, StretchScale, ParticleRadius, GrabFollow;
         public floatQ LimitTurn, LiveRootRot, TravelTurn, PersonFrame;
@@ -1191,6 +1208,9 @@ public class SpringChain : Component, IGrabbable, IPermissionGrabSurface, IGrabH
         bool relative = s.Relative = RelativeMotion.Value;
         s.Sag = Sag.Value;
         s.SagFalloff = System.Math.Clamp(SagFalloff.Value, 0f, 1f);
+        s.Curl = float.IsFinite(Curl.Value) ? Curl.Value * DegreesToRadians : 0f;
+        var curlAxis = CurlAxis.Value;
+        s.CurlAxis = curlAxis.LengthSquared > 1e-12f && float.IsFinite(curlAxis.LengthSquared) ? curlAxis.Normalized : float3.Right;
         s.Limit = Limit.Value;
         s.LimitAngle = MathF.Max(LimitAngle.Value, 0f) * DegreesToRadians;
         s.LimitSide = MathF.Max(LimitAngleSide.Value, 0f) * DegreesToRadians;
@@ -1334,8 +1354,10 @@ public class SpringChain : Component, IGrabbable, IPermissionGrabSurface, IGrabH
         float limitAngle = _step.LimitAngle;
         float limitSide = _step.LimitSide;
         floatQ limitTurn = _step.LimitTurn;
+        float curl = _step.Curl;
         bool stretchy = _frameStretchy;
         floatQ liveRootRot = _step.LiveRootRot;
+        float3 curlAxis = liveRootRot * _step.CurlAxis;
         bool animated = _step.Animated;
         float stretchScale = _step.StretchScale;
         float3 baseDelta = _step.BaseDelta;
@@ -1412,6 +1434,9 @@ public class SpringChain : Component, IGrabbable, IPermissionGrabSurface, IGrabH
                 restOffset = restFrame * p.RestOffsetRootSpace * stretchScale;
             }
 
+            if (curl != 0f && p.CurlTurns != 0f)
+                restOffset = floatQ.AxisAngle(curlAxis, curl * p.CurlTurns) * restOffset;
+
             p.RestNow = restOffset;
             if (p.Held)
                 p.RotOffset = Lumora.Core.Components.Avatar.IK.FabrikSolver.FromToRotation(restOffset, p.Pos - particles[parent].Pos);
@@ -1485,7 +1510,12 @@ public class SpringChain : Component, IGrabbable, IPermissionGrabSurface, IGrabH
                 if (limit != SpringChainLimit.None)
                 {
                     float scale = particles[parent].LimitScale;
-                    ApplyLimit(ref p.Pos, particles[parent].Pos, particles[parent].Frame * limitTurn, p.RestDirParentSpace,
+                    floatQ limitFrame = particles[parent].Frame * limitTurn;
+                    // the limit sits round the curled rest, this joints own share of the curl turned into its frame
+                    float3 limitAxis = p.RestDirParentSpace;
+                    if (curl != 0f && p.CurlShare != 0f)
+                        limitAxis = limitFrame.Inverse * (floatQ.AxisAngle(curlAxis, curl * p.CurlShare) * (limitFrame * limitAxis));
+                    ApplyLimit(ref p.Pos, particles[parent].Pos, limitFrame, limitAxis,
                         limit, limitAngle * scale, limitSide * scale);
                 }
 

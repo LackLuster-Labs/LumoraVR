@@ -14,6 +14,7 @@ public struct SpringColliderShape
         Capsule,
         Box,
         Plane,
+        Hull,
     }
 
     public ShapeKind Kind;
@@ -27,14 +28,18 @@ public struct SpringColliderShape
     // sphere/capsule radius, already scaled by the collider's global scale
     public float Radius;
 
-    // box only
+    // box and hull
     public float4x4 WorldToLocal;
     public float4x4 LocalToWorld;
     public float3 Offset;
     public float3 HalfSize;
 
-    // box only, 1 / |global scale| per axis, turns a particle radius in metres into local units
+    // box and hull, 1 / |global scale| per axis, turns a particle radius in metres into local units
     public float3 InvScale;
+
+    // hull only, unit normal and offset of each face in the colliders local space, shared with the collider and
+    // never written here
+    public float4[]? Planes;
 
     // callers grow it by reach before testing
     public float3 BoundsMin;
@@ -49,7 +54,7 @@ public struct SpringColliderShape
     // wearers own chains skip it, its a generic sphere and the avatars own colliders fit the real skull
     public bool Head;
 
-    // sphere and capsule, keep particles INSIDE not out, for hair or fluff
+    // keep particles INSIDE not out, for hair or fluff. every shape but the plane, whose other side is the inside
     public bool Inside;
 
     // sphere and capsule, keep the whole bone from its parent particle out so a long bone cant pass a small
@@ -140,6 +145,17 @@ public struct SpringColliderShape
         return shape;
     }
 
+    // halfSize and centre are the hulls local bounds, before offset
+    public static SpringColliderShape FromHull(in float4x4 localToWorld, in float4x4 worldToLocal,
+        in float3 offset, float4[] planes, in float3 centre, in float3 halfSize, in float3 invScale)
+    {
+        var shape = FromBox(localToWorld, worldToLocal, offset + centre, halfSize, invScale);
+        shape.Kind = ShapeKind.Hull;
+        shape.Offset = offset;
+        shape.Planes = planes;
+        return shape;
+    }
+
     public bool BoundsOverlap(in float3 min, in float3 max, float margin)
     {
         return BoundsMax.x + margin >= min.x && BoundsMin.x - margin <= max.x
@@ -150,7 +166,7 @@ public struct SpringColliderShape
     // true when a correction was applied
     public bool Resolve(ref float3 position, float particleRadius)
     {
-        if (Inside && Kind is ShapeKind.Sphere or ShapeKind.Capsule)
+        if (Inside && Kind != ShapeKind.Plane)
             return ResolveInside(ref position, particleRadius);
         switch (Kind)
         {
@@ -160,6 +176,8 @@ public struct SpringColliderShape
                 return ResolveCapsule(ref position, particleRadius);
             case ShapeKind.Plane:
                 return ResolvePlane(ref position, particleRadius);
+            case ShapeKind.Hull:
+                return ResolveHull(ref position, particleRadius);
             default:
                 return ResolveBox(ref position, particleRadius);
         }
@@ -179,8 +197,10 @@ public struct SpringColliderShape
     // run after the length fix or that shoves it straight back out
     public bool KeepInside(ref float3 position, in float3 anchor, float length, float particleRadius)
     {
-        if (!Inside || Kind is not (ShapeKind.Sphere or ShapeKind.Capsule))
+        if (!Inside || Kind == ShapeKind.Plane)
             return false;
+        if (Kind is ShapeKind.Box or ShapeKind.Hull)
+            return KeepInsideFlat(ref position, in anchor, length, particleRadius);
         float3 core = A;
         if (Kind == ShapeKind.Capsule)
         {
@@ -217,8 +237,33 @@ public struct SpringColliderShape
         return true;
     }
 
+    // flat sided shapes have no circle to aim at, so the particle is put back inside then back out to its bone length,
+    // over and over, which slides it along the face to where the two meet. it always ends inside, a bone that cant
+    // reach ends a little short and the next frame takes up the rest
+    private bool KeepInsideFlat(ref float3 position, in float3 anchor, float length, float particleRadius)
+    {
+        float3 start = position;
+        if (!ResolveInside(ref position, particleRadius))
+            return false;
+        for (int pass = 0; pass < 12; pass++)
+        {
+            float3 bone = position - anchor;
+            float reach = bone.Length;
+            if (reach < 1e-6f || length < 1e-6f)
+                break;
+            position = anchor + bone * (length / reach);
+            if (!ResolveInside(ref position, particleRadius))
+                break;
+        }
+        return position != start;
+    }
+
     private bool ResolveInside(ref float3 position, float particleRadius)
     {
+        if (Kind == ShapeKind.Box)
+            return ResolveInsideBox(ref position, particleRadius);
+        if (Kind == ShapeKind.Hull)
+            return ResolveInsideHull(ref position, particleRadius);
         float3 core = A;
         if (Kind == ShapeKind.Capsule)
         {
@@ -352,6 +397,90 @@ public struct SpringColliderShape
         if (depth >= 0f)
             return false;
         position -= B * depth;
+        return true;
+    }
+
+    // pulled in through the faces it is past, shrunk by the particle, never past the middle
+    private bool ResolveInsideBox(ref float3 position, float particleRadius)
+    {
+        float3 local = WorldToLocal.MultiplyPoint(in position) - Offset;
+        float3 half = new float3(
+            MathF.Max(HalfSize.x - particleRadius * InvScale.x, 0f),
+            MathF.Max(HalfSize.y - particleRadius * InvScale.y, 0f),
+            MathF.Max(HalfSize.z - particleRadius * InvScale.z, 0f));
+        float3 inside = new float3(
+            System.Math.Clamp(local.x, -half.x, half.x),
+            System.Math.Clamp(local.y, -half.y, half.y),
+            System.Math.Clamp(local.z, -half.z, half.z));
+        if (inside == local)
+            return false;
+        float3 back = inside + Offset;
+        position = LocalToWorld.MultiplyPoint(in back);
+        return true;
+    }
+
+    // the particle radius in local units across one face, a squashed collider is thinner one way than another
+    private float LocalRadius(in float4 plane, float particleRadius)
+    {
+        float x = plane.x * InvScale.x, y = plane.y * InvScale.y, z = plane.z * InvScale.z;
+        return particleRadius * MathF.Sqrt(x * x + y * y + z * z);
+    }
+
+    // inside every face grown by the particle means touching, out through the face it is least deep behind
+    private bool ResolveHull(ref float3 position, float particleRadius)
+    {
+        var planes = Planes;
+        if (planes == null || planes.Length == 0)
+            return false;
+        float3 local = WorldToLocal.MultiplyPoint(in position) - Offset;
+        int nearest = -1;
+        float shallowest = float.MinValue;
+        for (int i = 0; i < planes.Length; i++)
+        {
+            var plane = planes[i];
+            float depth = plane.x * local.x + plane.y * local.y + plane.z * local.z - plane.w - LocalRadius(in plane, particleRadius);
+            if (depth >= 0f)
+                return false;
+            if (depth > shallowest)
+            {
+                shallowest = depth;
+                nearest = i;
+            }
+        }
+        var face = planes[nearest];
+        float3 back = local - new float3(face.x, face.y, face.z) * shallowest + Offset;
+        position = LocalToWorld.MultiplyPoint(in back);
+        return true;
+    }
+
+    // back behind every face it is past, shrunk by the particle. faces meet at corners so a couple of rounds
+    private bool ResolveInsideHull(ref float3 position, float particleRadius)
+    {
+        var planes = Planes;
+        if (planes == null || planes.Length == 0)
+            return false;
+        float3 local = WorldToLocal.MultiplyPoint(in position) - Offset;
+        bool moved = false;
+        for (int pass = 0; pass < 3; pass++)
+        {
+            bool any = false;
+            for (int i = 0; i < planes.Length; i++)
+            {
+                var plane = planes[i];
+                float past = plane.x * local.x + plane.y * local.y + plane.z * local.z - plane.w + LocalRadius(in plane, particleRadius);
+                if (past <= 0f)
+                    continue;
+                local -= new float3(plane.x, plane.y, plane.z) * past;
+                any = true;
+            }
+            if (!any)
+                break;
+            moved = true;
+        }
+        if (!moved)
+            return false;
+        float3 back = local + Offset;
+        position = LocalToWorld.MultiplyPoint(in back);
         return true;
     }
 

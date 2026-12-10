@@ -497,6 +497,7 @@ public static partial class UnityAvatarBuilder
         float radius, height;
         float3 center;
         floatQ rotation = floatQ.Identity;
+        bool inside = false;
         if (part.Type == UnityComponentRef.Kind.PhysBoneCollider)
         {
             int shape = doc["shapeType"]?.Int() ?? 0;
@@ -515,8 +516,8 @@ public static partial class UnityAvatarBuilder
         }
         else
         {
-            if ((doc["m_Bound"]?.Int() ?? 0) != 0)
-                return null;
+            // a bound of 1 keeps the bones inside the shape
+            inside = (doc["m_Bound"]?.Int() ?? 0) != 0;
             host = nodes.Resolve(part.Node);
             radius = doc["m_Radius"]?.Float() ?? 0f;
             height = doc["m_Height"]?.Float() ?? 0f;
@@ -548,11 +549,13 @@ public static partial class UnityAvatarBuilder
             c.Radius.Value = radius / unit;
             c.Height.Value = height / unit;
             c.Offset.Value = offset;
+            c.Inside.Value = inside;
             return c;
         }
         var sphere = target.AttachComponent<SpringSphereCollider>();
         sphere.Radius.Value = radius / unit;
         sphere.Offset.Value = offset;
+        sphere.Inside.Value = inside;
         return sphere;
     }
 

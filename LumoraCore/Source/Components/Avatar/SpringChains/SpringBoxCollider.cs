@@ -16,10 +16,14 @@ public class SpringBoxCollider : Component, ISpringCollider
     [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> Offset;
 
+    // keeps particles inside, for hair or fluff that must stay within the shape
+    public readonly Sync<bool> Inside;
+
     public SpringBoxCollider()
     {
         Size = new Sync<float3>(this, new float3(0.5f, 0.5f, 0.5f));
         Offset = new Sync<float3>(this, float3.Zero);
+        Inside = new Sync<bool>(this, false);
     }
 
     public bool TryGetShape(out SpringColliderShape shape)
@@ -43,6 +47,7 @@ public class SpringBoxCollider : Component, ISpringCollider
 
         shape = SpringColliderShape.FromBox(
             Slot.LocalToWorld, Slot.WorldToLocal, Offset.Value, in halfSize, in invScale);
+        shape.Inside = Inside.Value;
         return true;
     }
 }
