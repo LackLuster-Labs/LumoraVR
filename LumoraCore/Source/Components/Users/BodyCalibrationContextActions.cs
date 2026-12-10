@@ -55,5 +55,20 @@ public class BodyCalibrationContextActions : ContextMenuOffer
                 userRoot.ContextMenu?.Close();
             },
         });
+
+        // beside Calibrate while there is a calibration to forget, so a bad one can be undone and done again
+        if (cancels || !TrackerCalibration.HasStored())
+            return;
+        page.AddItem(new ContextMenuItem
+        {
+            Group = ContextMenuGroup.Self,
+            Label = UsersLocale.ResetCalibration.Resolve(),
+            Destructive = true,
+            OnPressed = _ =>
+            {
+                TrackerCalibration.ResetStored(world);
+                userRoot.ContextMenu?.Close();
+            },
+        });
     }
 }

@@ -14,6 +14,7 @@ public static class UsersLocale
     public static readonly LocaleText ScalingHint = "Menu.Self.Scaling.Hint".AsLocale("On, grip both");
     public static readonly LocaleText Calibrate = "Menu.Self.Calibrate".AsLocale("Calibrate Body");
     public static readonly LocaleText CancelCalibration = "Menu.Self.Calibrate.Cancel".AsLocale("Cancel Calibration");
+    public static readonly LocaleText ResetCalibration = "Menu.Self.Calibrate.Reset".AsLocale("Reset Calibration");
 
     public static readonly LocaleText JoinJoining = "WorldLoad.Join.Joining".AsLocale("Joining session...");
     public static readonly LocaleText JoinConnecting = "WorldLoad.Join.Connecting".AsLocale("Connecting...");

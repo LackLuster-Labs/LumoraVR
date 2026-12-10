@@ -679,6 +679,8 @@ public static partial class PackageObjectImporter
             // facing first, then references. equip resets the root to identity, a ref baked against a stale frame
             // wears the avatar yawed off the user's forward
             AvatarCalibration.AlignAvatarFacing(avatar, rig);
+            // the rig front measured off the stance the way a model import stores it -xlinka
+            rig.GuessForwardFlipped();
             // feet and pelvis off, opt-in for full-body tracking. placed by default a 3-point user gets targets never set
             AvatarCalibration.AutoPlaceReferences(avatar, rig, feet: false, pelvis: false);
             ReadToolAnchors(avatar, rig, context);

@@ -974,7 +974,8 @@ public class HumanoidRig : Component
         return true;
     }
 
-    public void MakeTPose()
+    // forward is the body front a caller already turns the body by, so the arms go out to its sides -xlinka
+    public void MakeTPose(float3? forward = null)
     {
         LumoraLogger.Debug("POSEWRITE HumanoidRig.MakeTPose: forcing the rig to a T-pose");
         CaptureLimbPoseGuides(overwrite: false);
@@ -982,7 +983,7 @@ public class HumanoidRig : Component
         if (Slot?.ActiveUserRoot?.ActiveUser is { } wearer && wearer != World?.LocalUser)
             return;
 
-        var fwd = WorldForwardAxis ?? GuessForwardAxis() ?? float3.Backward;
+        var fwd = forward ?? WorldForwardAxis ?? GuessForwardAxis() ?? float3.Backward;
         fwd.y = 0f;
         fwd = fwd.LengthSquared > 1e-6f ? fwd.Normalized : float3.Backward;
 

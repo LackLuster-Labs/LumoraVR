@@ -363,6 +363,20 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         }
     }
 
+    // the stored rest of each driven bone as slot-local values, nothing added when none is stored -xlinka
+    internal void RestLocalPose(HumanoidRig rig, List<(Slot Bone, float3 Position, floatQ Rotation)> into)
+    {
+        if (rig == null || rig.IsDestroyed || !HasRestPose)
+            return;
+        int count = _restNodes.Count;
+        for (int i = 0; i < count; i++)
+        {
+            var bone = rig.TryGetBone(_restNodes[i]);
+            if (bone != null && !bone.IsDestroyed)
+                into.Add((bone, _restPositions[i], _restRotations[i]));
+        }
+    }
+
     // puts the stored rest pose back on the bones, local only. false when none is stored
     public bool ApplyRestPose()
     {
@@ -1271,6 +1285,7 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         var held = HasRestPose && !IsWorn && !BindInTPose.Value ? CaptureBoneLocalState(rig) : null;
         if (!ApplyRestPose() && storeRest)
             StoreRestPose(rig);
+        MendForwardAxis(rig);
 
         // BindInTPose is an opt-in rig setup fallback, the solver picks the untracked arm pose regardless of a saved A/T pose
         if (BindInTPose.Value)
@@ -1288,6 +1303,20 @@ public class AvatarIK : Component, IAvatarEquipReceiver
             using (World?.DataModelPermissions?.EnterSystemBypass())
                 RestoreBoneLocalState(held);
         }
+    }
+
+    // an avatar saved before the import measured its own front keeps the package's, a spine-local hint that lands
+    // anywhere up to straight behind the body. a stored front more than a right angle off what the bones say is
+    // measured again where the avatar is set up, the T-pose and the pelvis markers read it -xlinka
+    private void MendForwardAxis(HumanoidRig rig)
+    {
+        if (!MayWriteAvatar() || rig.WorldForwardAxis is not { } stored || rig.GuessForwardAxis() is not { } measured)
+            return;
+        stored.y = 0f;
+        if (stored.LengthSquared < 1e-8f || float3.Dot(stored.Normalized, measured) >= 0f)
+            return;
+        LumoraLogger.Log($"AvatarIK: '{Slot.SlotName.Value}' stored front {float3.Angle(stored, measured) * 180f / MathF.PI:F0} deg off its body, measured again");
+        rig.StoreForwardAxis(measured);
     }
 
     protected override void SyncMemberChanged(IChangeable member)
@@ -1521,6 +1550,7 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         _solver.HeadBobHorizontal = MathF.Max(HeadBobHorizontal.Value, 0f) * bobScale;
         _solver.HeadHoldsView = WornInHeadset();
         _solver.ArmsHangAlongBody = BodyPoser.Holds(UserRoot.Target);
+        _solver.NeckPivot = !_solver.ArmsHangAlongBody;
         _solver.HeadBobRoll = strideBody ? _headRoll : 0f;
         _solver.PelvisYaw = strideBody ? _pelvisYaw : 0f;
         _solver.PelvisRoll = strideBody ? _pelvisRoll : 0f;
@@ -1539,6 +1569,7 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         // pelvis counts while driven, eased in and out, see BODY PARTS SOMETHING ELSE PUTS SOMEWHERE, else the solver
         // places hips from head and feet
         var pelvis = PelvisTarget(userSlot);
+        _solver.HipsTracked = _pelvisDriven && !_pelvisForced && !_pelvisProvided;
 
         // only pull a limb to its target when its body node is driven. on desktop an idle hand proxy sits at a setup
         // pose and full weight folds the avatar toward a stale controller marker -xlinka

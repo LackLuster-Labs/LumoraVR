@@ -68,6 +68,10 @@ public static partial class PackageMemberMapper
                 ["Mesh"] = "MeshAsset",
             },
 
+            // the package's member of this name is a flip hint in the spine bone's space, ours is the body front in
+            // the rig's. FinishAvatar measures ours off the stance, a copied one laid calibration arms out backwards -xlinka
+            ["HumanoidRig"] = new(StringComparer.Ordinal) { ["ForwardAxis"] = "\u0000" },
+
             // the current holder, graphs read it through this member
             ["Grabbable"] = new(StringComparer.Ordinal) { ["_grabber"] = "GrabberRef" },
 

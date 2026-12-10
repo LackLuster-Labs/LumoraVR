@@ -211,6 +211,34 @@ public sealed class TrackerCalibration : Component
         return true;
     }
 
+    // a calibration this machine stored, for any tracker, whether its puck is on now or not
+    public static bool HasStored()
+    {
+        var stored = new List<TrackerMapping>();
+        TrackerMappingStore.GetAll(stored);
+        return stored.Count > 0;
+    }
+
+    // back to uncalibrated. every stored tracker fit is forgotten, the fit is kept per tracker and worked out again for
+    // whatever avatar is worn, so this is the calibration of every avatar. the trackers stop driving the body and the
+    // legs and hips ease back to the walk until the next calibration. a calibration running in the world is cancelled
+    // first, it holds the body in its pose. call on the worlds thread when there is one - xlinka
+    public static int ResetStored(World? world)
+    {
+        if (world != null && !world.IsDisposed)
+            FindActive(world)?.Cancel();
+        var stored = new List<TrackerMapping>();
+        TrackerMappingStore.GetAll(stored);
+        int removed = 0;
+        foreach (var mapping in stored)
+        {
+            if (TrackerMappingStore.Remove(mapping.UniqueID))
+                removed++;
+        }
+        LumoraLogger.Log($"TrackerCalibration: reset, {removed} stored tracker fit(s) forgotten");
+        return removed;
+    }
+
     public static TrackerCalibration? FindActive(World world)
     {
         var calibration = Find(world);
@@ -619,6 +647,7 @@ public sealed class TrackerCalibration : Component
         }
 
         float scale = RootScale();
+        FollowHead();
         Sample(input);
         PairUp(scale);
         UpdateReadiness(delta, scale);
@@ -661,7 +690,8 @@ public sealed class TrackerCalibration : Component
         LumoraLogger.Debug("POSEWRITE TrackerCalibration.LockAvatar: restoring rest and forcing a T-pose");
         SnapshotBones(avatar, rig);
         RestoreAuthoredRest(avatar, rig);
-        rig.MakeTPose();
+        // arms out along the same front PlaceUnderHead turns to the headset, a saved rig front can point anywhere -xlinka
+        rig.MakeTPose(AvatarFacing(avatar, rig));
         PlaceUnderHead(userRoot, avatar, rig);
     }
 
@@ -691,27 +721,11 @@ public sealed class TrackerCalibration : Component
     // bones above the hips left alone, equip re-frames those and a build-time value undoes that
     private static void RestoreAuthoredRest(Slot avatar, HumanoidRig rig)
     {
-        var skeleton = OwnParts.Component<SkeletonBuilder>(avatar);
-        if (skeleton == null || skeleton.IsDestroyed)
-            return;
-
-        var rigBones = new HashSet<Slot>();
-        foreach (var node in rig.Bones.Keys)
+        var rest = new List<(Slot Bone, float3 Position, floatQ Rotation)>();
+        TrackerFit.RestLocals(avatar, rig, rest);
+        foreach (var (bone, position, rotation) in rest)
         {
-            var bone = rig.TryGetBone(node);
-            if (bone != null && !bone.IsDestroyed)
-                rigBones.Add(bone);
-        }
-
-        int count = System.Math.Min(skeleton.BoneSlots.Count, skeleton.RestPoseTransforms.Count);
-        for (int i = 0; i < count; i++)
-        {
-            var bone = skeleton.BoneSlots[i];
-            if (bone == null || bone.IsDestroyed || !rigBones.Contains(bone))
-                continue;
             if (bone.LocalPosition.IsDriven || bone.LocalRotation.IsDriven)
-                continue;
-            if (!TrackerFit.TryDecompose(skeleton.RestPoseTransforms[i], out var position, out var rotation))
                 continue;
             bone.LocalPosition.Value = position;
             bone.LocalRotation.Value = rotation;
@@ -739,13 +753,42 @@ public sealed class TrackerCalibration : Component
                 avatar.GlobalRotation = floatQ.AxisAngleRad(float3.Up, delta) * avatar.GlobalRotation;
         }
 
-        // align the eyes rather than the head bone to avoid preserving the view offset in every calibration - xlinka
-        float3 shift = headSlot.GlobalPosition - TrackerFit.EyePoint(avatar, headBone);
+        // the eyes rather than the head bone, else every calibration keeps the view offset. where the eyes would be
+        // with the head level over the persons neck, so a look down at the start doesnt stand the body out in front
+        float3 front = AvatarFacing(avatar, rig);
+        float3 neck = PersonNeck(headSlot);
+        float3 shift = neck + front * (EyeAheadOfNeck * RootScale()) - TrackerFit.EyePoint(avatar, headBone);
         shift.y = 0f;
         if (shift.LengthSquared > 1e-8f)
             avatar.GlobalPosition = avatar.GlobalPosition + shift;
 
         _rootMoved = true;
+        _neckAtLock = neck;
+        _rootAtLock = avatar.GlobalPosition;
+        _follows = true;
+    }
+
+    // the frozen body follows the persons neck across the floor. a step while calibrating takes the body and the
+    // guides along, a look down at the guides or round the room turns the head about that neck and moves nothing. a
+    // persons neck, not the avatars, sized by the users scale - xlinka
+    private const float EyeAboveNeck = 0.18f;
+    private const float EyeAheadOfNeck = 0.09f;
+    private float3 _neckAtLock, _rootAtLock;
+    private bool _follows;
+
+    private float3 PersonNeck(Slot head)
+        => head.GlobalPosition + head.GlobalRotation * (new float3(0f, -EyeAboveNeck, EyeAheadOfNeck) * RootScale());
+
+    private void FollowHead()
+    {
+        if (!_follows || _avatarRoot is not { IsDestroyed: false } avatar || avatar.Parent != _avatarParent
+            || _userRoot?.HeadSlot is not { IsDestroyed: false } head || avatar.LocalPosition.IsDriven)
+            return;
+        float3 walked = PersonNeck(head) - _neckAtLock;
+        walked.y = 0f;
+        float3 at = _rootAtLock + walked;
+        if (float3.DistanceSquared(avatar.GlobalPosition, at) > 1e-8f)
+            avatar.GlobalPosition = at;
     }
 
     // an avatar swap can reparent the old body before this runs and its old local pose means fuck all under the new parent
@@ -815,6 +858,7 @@ public sealed class TrackerCalibration : Component
         _rig = null;
         _ik = null;
         _rootMoved = false;
+        _follows = false;
         _boneStates.Clear();
         _trackers.Clear();
         _samples.Clear();
@@ -862,6 +906,44 @@ public sealed class TrackerCalibration : Component
         AddHand(Chirality.Left, rig, scale);
         AddHand(Chirality.Right, rig, scale);
         BuildMessage(userRoot, scale);
+        BuildMirror(userRoot, scale);
+    }
+
+    // a mirror ahead of the person for the length of the calibration, to see the body and the balls line up. it hangs
+    // off the marker root so it is this machines alone, never saved, and goes with the markers. the balls sit on the
+    // layer every mirror draws and so does the head the wearers own eyes skip, so it shows the whole body. small and
+    // cheap, a body and some balls is all it has to show - xlinka
+    private const float MirrorAhead = 1.4f;      // m ahead of the eyes, user scale 1
+    private const float MirrorWidth = 1.8f;      // m, half a T-pose and some either side of its reflection
+    private const float MirrorOverHead = 0.35f;  // m of glass above the eyes
+    private const int MirrorResolution = 1024;
+    private const float MirrorReach = 6f;        // m the reflection draws out to
+
+    private void BuildMirror(UserRoot userRoot, float scale)
+    {
+        var head = userRoot.HeadSlot;
+        var floorSlot = userRoot.Slot;
+        if (_markerRoot == null || head == null || head.IsDestroyed || floorSlot == null || floorSlot.IsDestroyed)
+            return;
+
+        float3 ahead = head.GlobalRotation * float3.Backward;
+        ahead.y = 0f;
+        if (ahead.LengthSquared < 1e-6f && _avatarRoot != null && _rig != null)
+            ahead = AvatarFacing(_avatarRoot, _rig);
+        ahead = ahead.LengthSquared > 1e-6f ? ahead.Normalized : float3.Backward;
+
+        // floor to a little over the head, the glass faces back at the person
+        float floor = floorSlot.GlobalPosition.y;
+        float height = MathF.Max(head.GlobalPosition.y - floor + MirrorOverHead * scale, scale);
+        float3 eyes = head.GlobalPosition;
+        var slot = _markerRoot.AddSlot("Mirror");
+        slot.GlobalPosition = new float3(eyes.x, floor + height * 0.5f, eyes.z) + ahead * (MirrorAhead * scale);
+        slot.GlobalRotation = floatQ.AxisAngleRad(float3.Up, MathF.Atan2(ahead.x, ahead.z));
+
+        var mirror = slot.AttachComponent<Mirror>();
+        mirror.Size.Value = new float2(MirrorWidth * scale, height);
+        mirror.Resolution.Value = MirrorResolution;
+        mirror.FarClip.Value = MirrorReach * scale;
     }
 
     private void AddStandIn(BodyNode node, Slot? bone)

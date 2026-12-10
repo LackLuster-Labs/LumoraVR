@@ -112,6 +112,11 @@ public sealed class FullBodyIKSolver
     public float HeadBobWeight;             // 0..1, speed-faded by the component
     public bool HeadHoldsView;              // worn in a headset the real head is where the head bone goes, the hips give way
     public bool ArmsHangAlongBody;          // a posed body, free arms hang down the torso not down the world -xlinka
+    // the neck takes a share of the views pitch about its base, off for a posed body whose head is put by hand
+    public bool NeckPivot = true;
+    // a tracker puts the hips, not a seat or a posing handle. with the head in a headset they give way along the trunk
+    // rather than squeeze the spine, see SolveSpine
+    public bool HipsTracked;
     // a point the chest turns to face, a posing rig's chest handle, the spine from the hips up bends to it and the head
     // keeps its facing. left invalid unless something forces it - xlinka
     public Target ChestGoal;
@@ -324,7 +329,11 @@ public sealed class FullBodyIKSolver
     private float _spineTotalLength;
     // hips to head at bind, the spines reach in its built shape, see SolveSpine
     private float _spineRestChord;
+    private float _trunkRestChord;   // hips to the neck base at bind
     private float3[] _spineRestJoints = null!;
+    // the trunk below a neck that pivots on its own, see SolveSpine
+    private float3[] _trunkJoints = null!, _trunkRest = null!;
+    private float[] _trunkLengths = null!;
 
     private readonly List<Slot> _bones = new();
     private readonly Dictionary<Slot, float3> _bindLocalPos = new();
@@ -456,6 +465,10 @@ public sealed class FullBodyIKSolver
         _spineLengths = new float[_spine.Count - 1];
         _spineJoints = new float3[_spine.Count];
         _spineRestJoints = new float3[_spine.Count];
+        int trunk = System.Math.Max(_spine.Count - 1, 2);
+        _trunkJoints = new float3[trunk];
+        _trunkRest = new float3[trunk];
+        _trunkLengths = new float[trunk - 1];
 
         // flex and lateral keep SpineMaxBendPerJoint, crouch depth is measured against it. only extension gets
         // tightened -xlinka
@@ -578,6 +591,7 @@ public sealed class FullBodyIKSolver
         _bindHeadPos = Gp(headBone);
         _bindHeadRot = Gr(headBone);
         _spineRestChord = MathF.Min(float3.Distance(_bindHipsPos, _bindHeadPos), _spineTotalLength);
+        _trunkRestChord = NeckPivots() ? float3.Distance(_bindHipsPos, Gp(_spine[^2])) : _spineRestChord;
         Slot? lFootBone = _lFoot != null && !_lFoot.IsDestroyed ? _lFoot : null;
         Slot? rFootBone = _rFoot != null && !_rFoot.IsDestroyed ? _rFoot : null;
         bool hasLFoot = lFootBone != null;
@@ -923,7 +937,7 @@ public sealed class FullBodyIKSolver
             _restRot[bone] = Gr(bone);
             if (i < chain.Count - 1)
             {
-                var dir = Gp(chain[i + 1]) - Gp(bone);
+                var dir = Gp(chain[ReferenceEquals(chain, _spine) ? AimJoint(i) : i + 1]) - Gp(bone);
                 _restDir[bone] = dir.LengthSquared > 1e-8f ? dir.Normalized : float3.Up;
             }
         }
@@ -1722,6 +1736,14 @@ public sealed class FullBodyIKSolver
         int n = _spine.Count;
         float3 headPos = headTarget.Position;
 
+        // the neck takes its share of the views pitch about its own base and the trunk solves to that base, a look
+        // down bends the neck and leaves the chest where it stood behind the head. the bones still stand at rest
+        // here, turned to the solve frame -xlinka
+        bool pivots = NeckPivot && NeckPivots();
+        float3 restNeck = pivots ? Gp(_spine[n - 1]) - Gp(_spine[n - 2]) : float3.Zero;
+        float3 restSpan = Gp(_spine[n - 1]) - Gp(_spine[0]);
+        float3 bentNeck = float3.Zero;
+
         // use the solve's spine length here or the lean limit won't hold -xlinka
         float pelvisWeight = PelvisWeight(in pelvisTarget);
         if (pelvisWeight < 1f && GroundY.HasValue && _restHeadHeight > 1e-4f && _restStandHeight > 1e-4f)
@@ -1736,6 +1758,8 @@ public sealed class FullBodyIKSolver
         if (pelvisWeight >= 1f)
         {
             hipsPos = pelvisTarget.Position;
+            if (pivots)
+                BendNeckOver(restNeck, restSpan, hipsPos, headPos, headTarget.Rotation, out bentNeck);
         }
         else
         {
@@ -1763,6 +1787,10 @@ public sealed class FullBodyIKSolver
             {
                 hipsPos = PushAlong(hipsPos, headPos, -SolveUp, reach);
             }
+            // hips that hang off the head sit back by what the bent neck moved its base, the body stays under the
+            // neck and not under a head that only leaned out over it -xlinka
+            if (pivots)
+                hipsPos += BendNeckOver(restNeck, restSpan, hipsPos, headPos, headTarget.Rotation, out bentNeck);
 
             float crouchedY = hipsPos.y;
             hipsPos += LocomotionOffset;
@@ -1821,16 +1849,30 @@ public sealed class FullBodyIKSolver
                 hipsPos = float3.Lerp(hipsPos, pelvisTarget.Position, pelvisWeight);
 
             // stop at rest reach, a dead straight chain is singular and a millimetre less span buckles a joint to its
-            // limit -xlinka
-            float3 spineSpan = headPos - hipsPos;
+            // limit. a pivoting neck holds the trunk to its own reach below the neck base -xlinka
+            float3 spanTop = headPos - bentNeck;
+            float spanReach = pivots ? _trunkRestChord : reach;
+            float3 spineSpan = spanTop - hipsPos;
             float spanLength = spineSpan.Length;
-            if (spanLength > reach && spanLength > 1e-6f)
+            if (spanLength > spanReach && spanLength > 1e-6f)
             {
                 if (HeadHoldsView)
-                    hipsPos = float3.Lerp(hipsPos, headPos - spineSpan * (reach / spanLength), 1f - pelvisWeight);
+                    hipsPos = float3.Lerp(hipsPos, spanTop - spineSpan * (spanReach / spanLength), 1f - pelvisWeight);
                 else
-                    headPos = float3.Lerp(headPos, hipsPos + spineSpan * (reach / spanLength), 1f - pelvisWeight);
+                    headPos = float3.Lerp(headPos, hipsPos + spineSpan * (spanReach / spanLength) + bentNeck, 1f - pelvisWeight);
             }
+        }
+
+        // a tracker on the hips of a body taller or shorter than its wearer squeezes or stretches the spine between it
+        // and the head, the neck folds back and the chest buckles and shakes like hell. so the hips give way along the
+        // trunk and the legs take it, same as with no tracker - xlinka
+        if (HipsTracked && HeadHoldsView && pelvisWeight > 0f)
+        {
+            float3 top = pivots ? headPos - bentNeck : headPos;
+            float length = pivots ? _trunkRestChord : SpineReach;
+            float3 down = hipsPos - top;
+            if (length > 1e-5f && down.LengthSquared > 1e-10f)
+                hipsPos = float3.Lerp(hipsPos, top + down.Normalized * length, pelvisWeight);
         }
 
         WriteGlobalPosition(_spine[0], hipsPos);
@@ -1840,39 +1882,22 @@ public sealed class FullBodyIKSolver
             _spineJoints[i] = Gp(_spine[i]);
         _spineJoints[0] = hipsPos;
 
-        // rest chain swung about the hips onto the head, so a head at rest reach gets the built shape untouched
-        // FABRIK only works when the span really shortens
-        float3 restChord = _spineJoints[n - 1] - hipsPos;
-        float3 aim = headPos - hipsPos;
-        if (restChord.LengthSquared > 1e-10f && aim.LengthSquared > 1e-10f)
+        if (pivots)
         {
-            floatQ onto = FabrikSolver.FromToRotation(restChord, aim);
-            for (int i = 1; i < n; i++)
-                _spineJoints[i] = hipsPos + onto * (_spineJoints[i] - hipsPos);
+            // hips to the neck base solved on their own, the neck then reaches from that base to the head
+            int m = n - 1;
+            for (int i = 0; i < m; i++)
+                _trunkJoints[i] = _spineJoints[i];
+            for (int i = 0; i < m - 1; i++)
+                _trunkLengths[i] = _spineLengths[i];
+            SolveSpineChain(_trunkJoints, _trunkRest, _trunkLengths, m, hipsPos, headPos - bentNeck);
+            for (int i = 0; i < m; i++)
+                _spineJoints[i] = _trunkJoints[i];
+            _spineJoints[n - 1] = headPos;
         }
-        for (int i = 0; i < n; i++)
-            _spineRestJoints[i] = _spineJoints[i];
-
-        // cone limit per vertebra, unconstrained FABRIK folds the spine into a fucking hairpin on a crouch
-        // the stiffness pull below is a soft bias and cant stop a fold -xlinka
-        FabrikSolver.SolveChain(_spineJoints, _spineLengths, headPos, _spineLimits, SolveForward,
-            iterations: 12, tolerance: 0.001f);
-
-        // stiffness, pull interior joints toward the rest shape sized to the span so the spine resists over-bending
-        // stiffer low for lumbar, looser high for thoracic
-        if (SpineStiffness > 0f && n > 2 && _spineTotalLength > 1e-5f)
+        else
         {
-            float restSpan = (_spineRestJoints[n - 1] - hipsPos).Length;
-            float size = restSpan > 1e-6f ? (headPos - hipsPos).Length / restSpan : 1f;
-            float cum = 0f;
-            for (int i = 1; i < n - 1; i++)
-            {
-                cum += _spineLengths[i - 1];
-                float frac = cum / _spineTotalLength;
-                float3 shaped = hipsPos + (_spineRestJoints[i] - hipsPos) * size;
-                float w = System.Math.Clamp(SpineStiffness * (1f - StiffnessTaper * frac), 0f, 1f);
-                _spineJoints[i] = float3.Lerp(_spineJoints[i], shaped, w);
-            }
+            SolveSpineChain(_spineJoints, _spineRestJoints, _spineLengths, n, hipsPos, headPos);
         }
 
         FabrikSolver.ReconcilePinnedEnds(_spineJoints, _spineLengths, hipsPos, headPos);
@@ -1885,7 +1910,7 @@ public sealed class FullBodyIKSolver
             var bone = _spine[i];
             MaybeWritePosition(bone, _spineJoints[i]);
             float3 start = i > 0 && pelvisTurn > 0f ? Gp(bone) : _spineJoints[i];
-            ApplySpineSwing(bone, _spineJoints[i + 1] - start, i == 0 ? hipsForward : SolveForward);
+            ApplySpineSwing(bone, _spineJoints[AimJoint(i)] - start, i == 0 ? hipsForward : SolveForward);
             if (i == 0 && pelvisTurn > 0f)
                 WriteGlobalRotation(bone, floatQ.Slerp(Gr(bone), PelvisBoneRotation(in pelvisTarget), pelvisTurn).Normalized);
             if (i == 0 && pelvisTurn < 1f && MathF.Abs(PelvisRoll) > 1e-5f)
@@ -1909,6 +1934,110 @@ public sealed class FullBodyIKSolver
 
         ShareHeadTurn(head, headRotation, pelvisTurn);
         WriteHeadFacing(head, headRotation);
+    }
+
+    // joints come in at rest with the root at its place. the rest chain swung about the root onto the target, so a
+    // target at rest reach gets the built shape untouched, FABRIK only works when the span really shortens -xlinka
+    private void SolveSpineChain(float3[] joints, float3[] rest, float[] lengths, int count, float3 root, float3 target)
+    {
+        float3 restChord = joints[count - 1] - root;
+        float3 aim = target - root;
+        if (restChord.LengthSquared > 1e-10f && aim.LengthSquared > 1e-10f)
+        {
+            floatQ onto = FabrikSolver.FromToRotation(restChord, aim);
+            for (int i = 1; i < count; i++)
+                joints[i] = root + onto * (joints[i] - root);
+        }
+        for (int i = 0; i < count; i++)
+            rest[i] = joints[i];
+
+        // cone limit per vertebra, unconstrained FABRIK folds the spine into a fucking hairpin on a crouch
+        // the stiffness pull below is a soft bias and cant stop a fold -xlinka
+        FabrikSolver.SolveChain(joints, lengths, target, _spineLimits, SolveForward,
+            iterations: 12, tolerance: 0.001f);
+
+        // stiffness, pull interior joints toward the rest shape sized to the span so the spine resists over-bending
+        // stiffer low for lumbar, looser high for thoracic
+        float total = 0f;
+        for (int i = 0; i < count - 1; i++)
+            total += lengths[i];
+        if (SpineStiffness > 0f && count > 2 && total > 1e-5f)
+        {
+            float restSpan = (rest[count - 1] - root).Length;
+            float size = restSpan > 1e-6f ? (target - root).Length / restSpan : 1f;
+            float cum = 0f;
+            for (int i = 1; i < count - 1; i++)
+            {
+                cum += lengths[i - 1];
+                float frac = cum / total;
+                float3 shaped = root + (rest[i] - root) * size;
+                float w = System.Math.Clamp(SpineStiffness * (1f - StiffnessTaper * frac), 0f, 1f);
+                joints[i] = float3.Lerp(joints[i], shaped, w);
+            }
+        }
+
+        FabrikSolver.ReconcilePinnedEnds(joints, lengths, root, target);
+    }
+
+    // a spine bone built on top of the next, a millimetre of segment, has no direction worth reading. the solve turns
+    // it any old way frame to frame and the hips flip half a turn on a crouch, so it aims past to the next joint far
+    // enough off to have one - xlinka
+    private const float ShortSpineShare = 0.02f;   // of the whole spine
+
+    private int AimJoint(int i)
+    {
+        int j = i + 1;
+        float span = _spineLengths[i];
+        float least = _spineTotalLength * ShortSpineShare;
+        while (span < least && j < _spine.Count - 1)
+        {
+            span += _spineLengths[j];
+            j++;
+        }
+        return j;
+    }
+
+    private bool NeckPivots()
+        => _neck is { IsDestroyed: false } neck && _spine.Count >= 3 && ReferenceEquals(_spine[^2], neck);
+
+    // share of the views pitch the neck takes at its base, the skull takes the rest on top of it
+    private const float NeckPitchShare = 0.6f;
+    private const float NeckFlexMost = 0.9f;     // rad (~52 deg) forward off its rest
+    private const float NeckExtendMost = 0.5f;   // rad (~29 deg) back
+
+    // the rest neck carried by the swing that takes the rest spine from the hips onto the head, then bent. returns
+    // how far that moved the neck base, what hips hung off the head sit back by
+    private float3 BendNeckOver(float3 restNeck, float3 restSpan, float3 hips, float3 head, floatQ view, out float3 bent)
+    {
+        float3 span = head - hips;
+        float3 aimed = restSpan.LengthSquared > 1e-10f && span.LengthSquared > 1e-10f
+            ? FabrikSolver.FromToRotation(restSpan, span) * restNeck
+            : restNeck;
+        bent = BendNeck(aimed, view);
+        return aimed - bent;
+    }
+
+    // the rest neck tilted toward where the view looks by a share of its pitch off the bodys level
+    private float3 BendNeck(float3 restNeck, floatQ view)
+    {
+        float3 look = view * float3.Backward;
+        if (look.LengthSquared < 1e-8f || restNeck.LengthSquared < 1e-10f)
+            return restNeck;
+        look = look.Normalized;
+        float pitch = MathF.Asin(System.Math.Clamp(-float3.Dot(look, SolveUp), -1f, 1f));
+        float bend = System.Math.Clamp(pitch * NeckPitchShare, -NeckExtendMost, NeckFlexMost);
+        if (MathF.Abs(bend) < 1e-4f)
+            return restNeck;
+        float3 ahead = RejectUnit(ForwardOf(look, view * float3.Up, SolveUp), SolveUp);
+        if (ahead.LengthSquared < 1e-8f)
+            ahead = RejectUnit(SolveForward, SolveUp);
+        if (ahead.LengthSquared < 1e-8f)
+            return restNeck;
+        // turning about up x ahead takes up toward ahead
+        float3 axis = float3.Cross(SolveUp, ahead);
+        if (axis.LengthSquared < 1e-10f)
+            return restNeck;
+        return floatQ.AxisAngleRad(axis.Normalized, bend) * restNeck;
     }
 
     // a head turn on the body is shared down the spine, chest about a fifth, neck half of whats left, head the rest

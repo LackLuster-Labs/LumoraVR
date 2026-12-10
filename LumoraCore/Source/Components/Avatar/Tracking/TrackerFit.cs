@@ -168,7 +168,7 @@ public static class TrackerFit
         {
             var read = new Reader(pose);
             RestoreRest(pose, rig, avatar);
-            MakeTPose(read, pose, rig);
+            MakeTPose(read, pose, rig, Facing(read, rig, avatar));
             return Collect(read, userRoot, rig, avatar, joints, out origin, out turn);
         }
         catch (InvalidOperationException)
@@ -242,37 +242,69 @@ public static class TrackerFit
 
     // ---- the calibration T-pose on a copy, same as TrackerCalibration.LockAvatar does on the slots ----
 
-    private static void RestoreRest(SolvePose pose, HumanoidRig rig, Slot avatar)
+    // the rest the calibration stands the body in, slot-local. the IK's stored rest first, then a skeleton rest only
+    // where it was taken against the bone's own parent. a skinned mesh keeps its rests against the nearest bone it
+    // binds or its own space, read as local that throws hips or a head metres off the body - xlinka
+    public static void RestLocals(Slot avatar, HumanoidRig rig, List<(Slot Bone, float3 Position, floatQ Rotation)> into)
     {
-        var skeleton = OwnParts.Component<SkeletonBuilder>(avatar);
-        if (skeleton == null || skeleton.IsDestroyed)
+        into.Clear();
+        if (avatar == null || avatar.IsDestroyed || rig == null || rig.IsDestroyed)
             return;
 
         var rigBones = new HashSet<Slot>();
         foreach (var node in rig.Bones.Keys)
         {
-            if (Bone(rig, node) is { } bone)
+            if (Bone(rig, node) is { } bone && !ReferenceEquals(bone, avatar))
                 rigBones.Add(bone);
         }
 
-        int count = System.Math.Min(skeleton.BoneSlots.Count, skeleton.RestPoseTransforms.Count);
-        for (int i = 0; i < count; i++)
+        var taken = new HashSet<Slot>();
+        if (OwnParts.Component<AvatarIK>(avatar) is { IsDestroyed: false } ik)
         {
-            var bone = skeleton.BoneSlots[i];
-            if (bone == null || bone.IsDestroyed || !rigBones.Contains(bone) || ReferenceEquals(bone, avatar))
+            ik.RestLocalPose(rig, into);
+            for (int i = into.Count - 1; i >= 0; i--)
+            {
+                if (!rigBones.Contains(into[i].Bone) || !taken.Add(into[i].Bone))
+                    into.RemoveAt(i);
+            }
+        }
+
+        foreach (var skeleton in OwnParts.Components<SkeletonBuilder>(avatar))
+        {
+            if (skeleton.IsDestroyed)
                 continue;
+            int count = System.Math.Min(skeleton.BoneSlots.Count, System.Math.Min(skeleton.RestPoseTransforms.Count, skeleton.RestPoseParents.Count));
+            for (int i = 0; i < count; i++)
+            {
+                var bone = skeleton.BoneSlots[i];
+                if (bone == null || bone.IsDestroyed || !rigBones.Contains(bone) || taken.Contains(bone))
+                    continue;
+                int parent = skeleton.RestPoseParents[i];
+                if (parent < 0 || parent >= skeleton.BoneSlots.Count || !ReferenceEquals(skeleton.BoneSlots[parent], bone.Parent))
+                    continue;
+                if (!TryDecompose(skeleton.RestPoseTransforms[i], out var position, out var rotation))
+                    continue;
+                taken.Add(bone);
+                into.Add((bone, position, rotation));
+            }
+        }
+    }
+
+    private static void RestoreRest(SolvePose pose, HumanoidRig rig, Slot avatar)
+    {
+        var rest = new List<(Slot Bone, float3 Position, floatQ Rotation)>();
+        RestLocals(avatar, rig, rest);
+        foreach (var (bone, position, rotation) in rest)
+        {
             if (bone.LocalPosition.IsDriven || bone.LocalRotation.IsDriven)
-                continue;
-            if (!TryDecompose(skeleton.RestPoseTransforms[i], out var position, out var rotation))
                 continue;
             pose.SetLocalPosition(bone, position);
             pose.SetLocalRotation(bone, rotation);
         }
     }
 
-    private static void MakeTPose(Reader read, SolvePose pose, HumanoidRig rig)
+    private static void MakeTPose(Reader read, SolvePose pose, HumanoidRig rig, float3 fwd)
     {
-        float3 fwd = WorldForward(read, rig) ?? GuessForward(read, rig) ?? float3.Backward;
         fwd.y = 0f;
         fwd = fwd.LengthSquared > 1e-6f ? fwd.Normalized : float3.Backward;
 
@@ -366,9 +398,6 @@ public static class TrackerFit
         forward.y = 0f;
         return forward.LengthSquared > 1e-6f ? forward.Normalized : float3.Backward;
     }
-
-    private static float3? WorldForward(Reader read, HumanoidRig rig)
-        => rig.ForwardAxis.Value is { } axis && rig.Slot is { IsDestroyed: false } slot ? read.R(slot) * axis : null;
 
     private static float3? GuessForward(Reader read, HumanoidRig rig)
     {

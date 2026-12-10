@@ -988,15 +988,23 @@ public static class FabrikSolver
         end = root + endRel;
     }
 
+    // the turn half way between the two directions, exact down to the smallest angle. an acos of a dot this close to
+    // one with a cut off a hair under one takes every turn under a quarter of a degree as none, then a spine aimed a
+    // hair at a time steps a millimetre every few frames - xlinka
+    private static floatQ HalfWay(float3 f, float3 t, float d)
+    {
+        float3 c = float3.Cross(f, t);
+        var q = new floatQ(c.x, c.y, c.z, 1f + d);
+        float length = q.Length;
+        return length > 1e-12f ? new floatQ(q.x / length, q.y / length, q.z / length, q.w / length) : floatQ.Identity;
+    }
+
     // both non-zero, normalized internally -xlinka
     public static floatQ FromToRotation(float3 from, float3 to)
     {
         float3 f = from.Normalized;
         float3 t = to.Normalized;
         float d = float3.Dot(f, t);
-
-        if (d >= 1f - Epsilon)
-            return floatQ.Identity;
 
         if (d <= -1f + Epsilon)
         {
@@ -1007,11 +1015,7 @@ public static class FabrikSolver
             return floatQ.AxisAngle(axis.Normalized, MathF.PI);
         }
 
-        float3 c = float3.Cross(f, t);
-        if (c.LengthSquared < Epsilon)
-            return floatQ.Identity;
-        float angle = MathF.Acos(MathF.Max(-1f, MathF.Min(1f, d)));
-        return floatQ.AxisAngle(c.Normalized, angle);
+        return HalfWay(f, t, d);
     }
 
     public static floatQ FromToRotation(float3 from, float3 to, float3 fallbackAxis)
@@ -1019,9 +1023,6 @@ public static class FabrikSolver
         float3 f = from.Normalized;
         float3 t = to.Normalized;
         float d = float3.Dot(f, t);
-
-        if (d >= 1f - Epsilon)
-            return floatQ.Identity;
 
         if (d <= -1f + Epsilon)
         {
@@ -1035,10 +1036,6 @@ public static class FabrikSolver
             return floatQ.AxisAngle(axis.Normalized, MathF.PI);
         }
 
-        float3 c = float3.Cross(f, t);
-        if (c.LengthSquared < Epsilon)
-            return floatQ.Identity;
-        float angle = MathF.Acos(MathF.Max(-1f, MathF.Min(1f, d)));
-        return floatQ.AxisAngle(c.Normalized, angle);
+        return HalfWay(f, t, d);
     }
 }
