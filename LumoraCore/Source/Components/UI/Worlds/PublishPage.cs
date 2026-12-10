@@ -39,6 +39,12 @@ internal sealed class PublishPage
     public static readonly LocaleText BadTag = "Worlds.Publish.Tags.Bad".AsLocale("A tag is letters, digits, dashes, dots, plusses or underscores, up to 32 of them.");
     public static readonly LocaleText TooManyTags = "Worlds.Publish.Tags.TooMany".AsLocale("A world has at most {0} tags.");
     public static readonly LocaleText LabelMode = "Worlds.Publish.Mode".AsLocale("MODE LOCK");
+    private static readonly LocaleText LabelContent = "Worlds.Publish.Content".AsLocale("GOOD TO KNOW BEFORE VISITING");
+    private static readonly LocaleText ContentHint = "Worlds.Publish.Content.Hint".AsLocale("Pick any that fit. They show as chips on the world and people can leave them out of searches.");
+    private static readonly LocaleText LabelPlatform = "Worlds.Publish.Platform".AsLocale("RUNS ON");
+    private static readonly LocaleText PlatformUnknown = "Worlds.Publish.Platform.Unknown".AsLocale("Not tested");
+    private static readonly LocaleText PlatformStandalone = "Worlds.Device.Standalone".AsLocale("Works on standalone");
+    private static readonly LocaleText PlatformPc = "Worlds.Device.Pc".AsLocale("PC only");
     public static readonly LocaleText ModeNone = "Worlds.Publish.Mode.None".AsLocale("None");
     public static readonly LocaleText LabelVisibility = "Worlds.Publish.Visibility".AsLocale("WHO CAN FIND IT");
     public static readonly LocaleText Private = "Worlds.Publish.Visibility.Private".AsLocale("Private");
@@ -114,6 +120,9 @@ internal sealed class PublishPage
     private readonly Text _visibilityHint;
     private readonly ToggleSwitch _matureSwitch;
     private readonly Text _matureHint;
+    private readonly List<(string Id, PillButton Pill)> _labelPills = new();
+    private readonly Text _labelHint;
+    private readonly List<(string Platform, PillButton Pill)> _platformPills = new();
     private readonly ToggleSwitch _copiesSwitch;
     private readonly Slot _factsRow;
     private readonly Text _facts;
@@ -134,6 +143,8 @@ internal sealed class PublishPage
     private string _draftVisibility = WorldVisibility.Listed;
     private bool _draftMature;
     private bool _draftCopies;
+    private readonly List<string> _draftLabels = new();
+    private string _draftPlatform = string.Empty;
     private readonly List<string> _draftTags = new();
     private bool _busy;
     private bool _picking;
@@ -308,6 +319,33 @@ internal sealed class PublishPage
         AddModePill(modeGroup, null, ModeNone.Resolve());
         foreach (WorldMode mode in Enum.GetValues<WorldMode>())
             AddModePill(modeGroup, mode.ToString(), WorldsLocale.Mode(mode).Resolve());
+
+        // what a visitor should know before they go, chosen here and shown as chips wherever the world is listed
+        FormLabel(form, LabelContent);
+        var labels = form.AddSlot("Labels");
+        labels.AttachComponent<RectTransform>();
+        var labelWrap = labels.AttachComponent<WrapLayout>();
+        labelWrap.Spacing.Value = PillGap;
+        labelWrap.LineSpacing.Value = PillGap;
+        labelWrap.RowAlignment.Value = LayoutAlignment.Start;
+        foreach (var id in Lumora.Core.WorldBrowsing.WorldLabels.All)
+        {
+            string captured = id;
+            string word = Lumora.Core.WorldBrowsing.WorldBrowsingWords.Label(id);
+            var pill = parts.AddButton(labels, word, MathF.Max(76f, word.Length * 6.6f + 26f), PillHeight, DashTheme.Surface, DashTheme.SurfaceHover,
+                DashTheme.SurfacePressed, DashTheme.TextDim, BrowserParts.Weight.Semibold, () => ToggleLabel(captured));
+            _labelPills.Add((id, pill));
+        }
+        var labelHintSlot = form.AddSlot("LabelHint");
+        labelHintSlot.AttachComponent<RectTransform>();
+        BrowserParts.Height(labelHintSlot, LabelHeight);
+        _labelHint = parts.Label(labelHintSlot, ContentHint.Resolve(), DashTheme.FontSmall, DashTheme.TextMuted, BrowserParts.Weight.Regular);
+
+        // a badge only, nobody is kept out by it
+        var platformGroup = Group(form, "Platform", LabelPlatform, 3f * 150f + 2f * PillGap);
+        AddPlatformPill(platformGroup, Lumora.Core.WorldBrowsing.WorldPlatforms.Unknown, PlatformUnknown.Resolve());
+        AddPlatformPill(platformGroup, Lumora.Core.WorldBrowsing.WorldPlatforms.Standalone, PlatformStandalone.Resolve());
+        AddPlatformPill(platformGroup, Lumora.Core.WorldBrowsing.WorldPlatforms.PcOnly, PlatformPc.Resolve());
 
         _matureSwitch = ToggleRow(form, "Mature", Mature, MatureHint, ToggleMature, out _matureHint);
         _copiesSwitch = ToggleRow(form, "Copies", Copies, CopiesHint, ToggleCopies, out _);
@@ -492,6 +530,8 @@ internal sealed class PublishPage
         _draftMature = false;
         _draftCopies = false;
         _draftTags.Clear();
+        _draftLabels.Clear();
+        _draftPlatform = string.Empty;
         _busy = false;
         _picking = false;
         BrowserParts.SetActive(_pickerRow, false);
@@ -514,6 +554,9 @@ internal sealed class PublishPage
         _draftVisibility = info.Visibility;
         _draftMature = info.Mature;
         _draftCopies = info.AllowCopies;
+        _draftLabels.Clear();
+        _draftLabels.AddRange(info.Labels);
+        _draftPlatform = info.Platform ?? string.Empty;
         _draftPicture = null;
         Apply();
     }
@@ -670,6 +713,12 @@ internal sealed class PublishPage
             Paint(pill, visibility == _draftVisibility);
         BrowserParts.SetText(_visibilityHint, (_draftVisibility == WorldVisibility.Listed ? ListedHint
             : _draftVisibility == WorldVisibility.Unlisted ? UnlistedHint : PrivateHint).Resolve());
+        foreach (var (id, pill) in _labelPills)
+            Paint(pill, _draftLabels.Contains(id));
+        BrowserParts.SetText(_labelHint, _draftLabels.Count == 0 ? ContentHint.Resolve()
+            : string.Join(" · ", _draftLabels.Select(Lumora.Core.WorldBrowsing.WorldBrowsingWords.LabelHint)));
+        foreach (var (platform, pill) in _platformPills)
+            Paint(pill, platform == _draftPlatform);
         bool forced = MarkedMature;
         _matureSwitch.SetValue(_draftMature || forced, !forced);
         BrowserParts.SetText(_matureHint, (forced ? MatureForced : MatureHint).Resolve());
@@ -691,6 +740,25 @@ internal sealed class PublishPage
             return;
         _draftMature = !_draftMature;
         PaintChoices();
+    }
+
+    private void ToggleLabel(string id)
+    {
+        if (!_draftLabels.Remove(id))
+            _draftLabels.Add(id);
+        PaintChoices();
+    }
+
+    private void AddPlatformPill(Slot parent, string platform, string label)
+    {
+        string captured = platform;
+        var pill = _parts.AddButton(parent, label, 150f, PillHeight, DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed,
+            DashTheme.TextDim, BrowserParts.Weight.Semibold, () =>
+            {
+                _draftPlatform = captured;
+                PaintChoices();
+            });
+        _platformPills.Add((platform, pill));
     }
 
     private void ToggleCopies()
@@ -802,6 +870,8 @@ internal sealed class PublishPage
         AllowCopies = _draftCopies,
         // empty clears the lock on an edit, a publish has none
         ModeLock = _draftMode ?? (_info != null ? string.Empty : null),
+        Labels = _draftLabels.ToList(),
+        Platform = _draftPlatform,
     };
 
     private void Run(Func<LumoraClient, System.Threading.Tasks.Task<ApiResponse<PublishedWorldInfo>>> call, Func<PublishedWorldInfo, string> said)

@@ -7,11 +7,13 @@ using Helio.UI;
 using Helio.UI.Layout;
 using Lumora.Core.Localization;
 using Lumora.Core.Math;
+using Lumora.Core.WorldBrowsing;
 using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI.Worlds;
 
-// a published worlds mode lock holds the host form to that mode
+// the start-a-session sheet for a published world or a saved one, its picture, the session's name, its mode (held to
+// the owner's lock), then the session options every start shares. a published world's mode lock holds the form
 internal sealed class HostAsPage
 {
     private const float LabelHeight = 18f;
@@ -20,19 +22,13 @@ internal sealed class HostAsPage
     private const float TopHeight = PictureHeight + PillGap + LabelHeight;
     private const float FooterHeight = 40f;
     private const float PillGap = 6f;
-    private const float MaxFieldWidth = 420f;
-    private const int MinUsers = 1;
-    private const int MostUsers = 64;
-    private const int DefaultUsers = 16;
 
     public static readonly LocaleText Title = "Worlds.HostAs.Title".AsLocale("Host as");
     public static readonly LocaleText MenuLabel = "Worlds.Orb.Menu.HostAs".AsLocale("Host as...");
     private static readonly LocaleText LabelName = "Worlds.HostAs.Name".AsLocale("SESSION NAME");
     private static readonly LocaleText LabelMode = "Worlds.HostAs.Mode".AsLocale("MODE");
-    private static readonly LocaleText LabelAccess = "Worlds.HostAs.Access".AsLocale("WHO CAN JOIN");
-    private static readonly LocaleText LabelMax = "Worlds.HostAs.Max".AsLocale("MAX USERS");
     private static readonly LocaleText Locked = "Worlds.HostAs.Locked".AsLocale("Its owner locked this world to {0}.");
-    private static readonly LocaleText HostLabel = "Worlds.HostAs.Button".AsLocale("Host");
+    private static readonly LocaleText HostLabel = "Worlds.Sheet.Start".AsLocale("Start session");
     private static readonly LocaleText YourSave = "Worlds.HostAs.YourSave".AsLocale("Your save");
     private static readonly LocaleText FromSave = "Worlds.HostAs.FromSave".AsLocale("A saved world");
     private static readonly LocaleText Looking = "Worlds.Published.Detail.Loading".AsLocale("Loading this world…");
@@ -41,6 +37,7 @@ internal sealed class HostAsPage
 
     public readonly Slot Root;
     public Action<string>? Hosted;
+    public readonly SessionOptionsForm Options;
 
     private readonly Worker _owner;
     private readonly BrowserParts _parts;
@@ -53,19 +50,12 @@ internal sealed class HostAsPage
     private readonly TextInput _name;
     private readonly List<(WorldMode Mode, PillButton Pill)> _modePills = new();
     private readonly Text _modeHint;
-    private readonly List<(World.WorldAccessLevel Level, PillButton Pill)> _accessPills = new();
-    private readonly Text _accessHint;
-    private readonly Slider _slider;
-    private readonly Text _maxValue;
-    private readonly MatureSwitchRow _mature;
     private readonly PillButton _host;
     private readonly Text _status;
 
     private WorldHostTarget? _target;
     private WorldMode _mode = WorldMode.Builder;
     private WorldMode? _lockedTo;
-    private World.WorldAccessLevel _access = EngineSettings.DefaultJoinLevel;
-    private int _maxUsers = DefaultUsers;
     private bool _busy;
     private int _ticket;
     private float _width;
@@ -158,60 +148,7 @@ internal sealed class HostAsPage
         BrowserParts.Height(modeHintSlot, LabelHeight);
         _modeHint = parts.Label(modeHintSlot, string.Empty, DashTheme.FontSmall, DashTheme.TextMuted, BrowserParts.Weight.Regular);
 
-        FormLabel(form, LabelAccess);
-        var accessRow = form.AddSlot("Access");
-        accessRow.AttachComponent<RectTransform>();
-        var accessWrap = accessRow.AttachComponent<WrapLayout>();
-        accessWrap.Spacing.Value = PillGap;
-        accessWrap.LineSpacing.Value = PillGap;
-        accessWrap.RowAlignment.Value = LayoutAlignment.Start;
-        foreach (var level in AccessLabels.Offered(hostedForGroup: false))
-        {
-            var captured = level;
-            string label = AccessLabels.Label(level).Resolve();
-            var pill = parts.AddButton(accessRow, label, MathF.Max(92f, label.Length * 6.6f + 26f), DashTheme.ControlHeight, DashTheme.Surface, DashTheme.SurfaceHover,
-                DashTheme.SurfacePressed, DashTheme.TextDim, BrowserParts.Weight.Semibold, () => PickAccess(captured));
-            _accessPills.Add((level, pill));
-        }
-        var accessHintSlot = form.AddSlot("AccessHint");
-        accessHintSlot.AttachComponent<RectTransform>();
-        BrowserParts.Height(accessHintSlot, LabelHeight);
-        _accessHint = parts.Label(accessHintSlot, string.Empty, DashTheme.FontSmall, DashTheme.TextMuted, BrowserParts.Weight.Regular);
-
-        FormLabel(form, LabelMax);
-        var maxRow = form.AddSlot("MaxUsers");
-        maxRow.AttachComponent<RectTransform>();
-        BrowserParts.Height(maxRow, DashTheme.ControlHeight);
-        var maxLayout = maxRow.AttachComponent<HorizontalLayout>();
-        maxLayout.Spacing.Value = DashTheme.Gap;
-        maxLayout.StretchWidth.Value = false;
-        maxLayout.StretchHeight.Value = true;
-        var sliderBuilder = new UIBuilder(maxRow);
-        sliderBuilder.Font(parts.Regular)
-            .TextColor(DashTheme.Text)
-            .ForegroundColor(DashTheme.Accent)
-            .BackgroundColor(DashTheme.Field)
-            .FontSize(DashTheme.FontBody)
-            .MinWidth(200f)
-            .PreferredWidth(MaxFieldWidth)
-            .FlexibleWidth(1f);
-        Text? valueLabel = null;
-        _slider = sliderBuilder.Slider(_maxUsers, MinUsers, MostUsers, (_, value) =>
-        {
-            _maxUsers = (int)MathF.Round(value);
-            BrowserParts.SetText(valueLabel, _maxUsers.ToString());
-        });
-        var sliderSize = BrowserParts.Height(_slider.Slot, DashTheme.ControlHeight);
-        sliderSize.MinWidth.Value = 120f;
-        sliderSize.PreferredWidth.Value = MaxFieldWidth;
-        sliderSize.FlexibleWidth.Value = 1f;
-        var valueSlot = maxRow.AddSlot("Value");
-        valueSlot.AttachComponent<RectTransform>();
-        BrowserParts.Size(valueSlot, 56f, DashTheme.ControlHeight);
-        valueLabel = parts.Label(valueSlot, _maxUsers.ToString(), DashTheme.FontBody, DashTheme.Text, BrowserParts.Weight.Semibold, TextHorizontalAlignment.Right);
-        _maxValue = valueLabel;
-
-        _mature = new MatureSwitchRow(parts, form, dirty);
+        Options = new SessionOptionsForm(parts, form, dirty);
 
         var footer = Root.AddSlot("Footer");
         BrowserParts.PinBottom(footer.AttachComponent<RectTransform>(), 0f, FooterHeight);
@@ -219,9 +156,11 @@ internal sealed class HostAsPage
         footerRow.Spacing.Value = DashTheme.Gap;
         footerRow.StretchWidth.Value = false;
         footerRow.StretchHeight.Value = false;
-        _host = parts.AddButton(footer, HostLabel.Resolve(), 150f, FooterHeight, DashTheme.Accent, DashTheme.AccentHover, DashTheme.AccentPressed,
+        _host = parts.AddButton(footer, HostLabel.Resolve(), 176f, FooterHeight, DashTheme.Accent, DashTheme.AccentHover, DashTheme.AccentPressed,
             DashTheme.OnAccent, BrowserParts.Weight.Semibold, HostPressed);
         _host.Text.Size.Value = DashTheme.FontBody;
+        LocaleTextRegistry.Bind(_host.Text, HostLabel);
+        ActionPaint.Solid(_host, ActionColour.Host);
         var statusSlot = footer.AddSlot("Status");
         statusSlot.AttachComponent<RectTransform>();
         BrowserParts.Flex(statusSlot, 1f, 0f);
@@ -232,12 +171,16 @@ internal sealed class HostAsPage
         Root.ActiveSelf.Value = false;
     }
 
+    public string StatusText => _status.Content.Value ?? string.Empty;
+
+    public bool CanHost => _host.Enabled;
+
     private void FormLabel(Slot parent, LocaleText text)
     {
         var slot = parent.AddSlot("Label");
         slot.AttachComponent<RectTransform>();
         BrowserParts.Height(slot, LabelHeight);
-        _parts.Label(slot, text.Resolve(), DashTheme.FontLabel, DashTheme.TextMuted, BrowserParts.Weight.Semibold);
+        LocaleTextRegistry.Bind(_parts.Label(slot, text.Resolve(), DashTheme.FontLabel, DashTheme.TextMuted, BrowserParts.Weight.Semibold), text);
     }
 
     public void Open(WorldHostTarget target)
@@ -247,13 +190,9 @@ internal sealed class HostAsPage
         _busy = false;
         _lockedTo = null;
         _mode = target.Mode;
-        _access = EngineSettings.DefaultJoinLevel;
-        _maxUsers = DefaultUsers;
-        _slider.Value.Value = _maxUsers;
-        BrowserParts.SetText(_maxValue, _maxUsers.ToString());
         _name.Text.Value = target.Name;
         _name.Placeholder.Value = target.Name;
-        _mature.Set(false, false);
+        Options.Open();
         BrowserParts.SetText(_facts, target.WorldId != null ? string.Empty : (target.ItemOwner == InventorySync.Account ? YourSave : FromSave).Resolve());
         _width = 0f;
         SetStatus(target.Refusal ?? string.Empty, DashTheme.Warning);
@@ -266,25 +205,22 @@ internal sealed class HostAsPage
 
     private void AskWorld(string worldId)
     {
-        var client = Engine.Current?.CDNClient;
-        if (client == null)
-            return;
         SetStatus(Looking.Resolve(), DashTheme.TextMuted);
         int ticket = _ticket;
         _owner.StartTask(async () =>
         {
-            var read = await client.GetPublishedWorld(worldId);
+            var read = await WorldDirectory.GetWorldAsync(worldId);
             await WorldContext.ToWorld();
             if (ticket != _ticket)
                 return;
-            if (read.Failed || read.Data == null)
+            if (!read.Ok || read.World == null)
             {
-                if (read.Status is System.Net.HttpStatusCode.Gone or System.Net.HttpStatusCode.NotFound)
+                if (read.Error is "not-found" or "removed")
                     PublishedWorldLookup.RememberGone(worldId, read.Error);
-                SetStatus(PublishedWorldWords.Problem(read.Error, read.Message), DashTheme.Warning);
+                SetStatus(PublishedWorldWords.Problem(read.Error, null), DashTheme.Warning);
                 return;
             }
-            Take(read.Data);
+            Take(read.World);
         });
     }
 
@@ -299,16 +235,17 @@ internal sealed class HostAsPage
             _mode = saved;
         BrowserParts.SetText(_facts, string.IsNullOrEmpty(info.OwnerName) ? string.Empty : By.WithArgs(info.OwnerName!).Resolve());
         if (info.Mature)
-            _mature.Set(true, true);
+            Options.MatureRow.Set(true, true);
         _host.SetEnabled(true);
         ClearStatus();
         PaintChoices();
         _dirty();
     }
 
-    // per frame for a picture finishing its load and the sizer following a window resize
+    // per frame for a picture finishing its load, the relays being measured and the sizer following a resize
     public void Tick()
     {
+        Options.Tick();
         float width = _sizer.Slot.GetComponent<RectTransform>()?.ArrangedRect.width ?? 0f;
         if (width > 0f && MathF.Abs(width - _width) > 0.5f)
         {
@@ -334,43 +271,24 @@ internal sealed class HostAsPage
         PaintChoices();
     }
 
-    private void PickAccess(World.WorldAccessLevel level)
-    {
-        _access = level;
-        PaintChoices();
-    }
-
     private void PaintChoices()
     {
         foreach (var (mode, pill) in _modePills)
         {
             pill.SetEnabled(_lockedTo == null || _lockedTo == mode);
-            Paint(pill, mode == _mode);
+            ActionPaint.Pick(pill, mode == _mode);
         }
         BrowserParts.SetText(_modeHint, _lockedTo is { } locked
             ? Locked.WithArgs(WorldsLocale.Mode(locked)).Resolve()
             : WorldsScreen.ModeHint(_mode));
-        foreach (var (level, pill) in _accessPills)
-            Paint(pill, level == _access);
-        BrowserParts.SetText(_accessHint, AccessLabels.Hint(_access, false).Resolve());
         _dirty();
     }
 
-    private static void Paint(PillButton pill, bool selected)
-    {
-        if (selected)
-            pill.SetPaint(DashTheme.Accent, DashTheme.AccentHover, DashTheme.AccentPressed, DashTheme.OnAccent);
-        else
-            pill.SetPaint(DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed, DashTheme.TextDim);
-    }
-
     // empty or the local home name keeps the world's own name
-    private WorldHostChoices Choices()
+    private string? SessionName()
     {
         string typed = _name.Text.Value?.Trim() ?? string.Empty;
-        string? name = typed.Length == 0 || Management.WorldManager.IsLocalHomeName(typed) ? null : typed;
-        // a mature published world is 18+ through its record, nothing for the file to keep
-        return new WorldHostChoices(name, _access, _maxUsers, _lockedTo ?? _mode, _mature.Value && !_mature.Locked);
+        return typed.Length == 0 || Management.WorldManager.IsLocalHomeName(typed) ? null : typed;
     }
 
     private void HostPressed()
@@ -378,24 +296,49 @@ internal sealed class HostAsPage
         var target = _target;
         if (target == null || _busy)
             return;
-        var choices = Choices();
-        string shown = choices.SessionName ?? target.Name;
+        string? name = SessionName();
+        // a mature published world is 18+ through its record, nothing for the file to keep
+        var choices = new WorldHostChoices(name, Options.Access, Options.MaxUsers, _lockedTo ?? _mode, Options.Mature);
+        var listing = Options.Listing(name);
+        string shown = name ?? target.Name;
         _busy = true;
         _host.SetEnabled(false);
         SetStatus(Opening.WithArgs(shown).Resolve(), DashTheme.TextDim);
+        Options.Remember();
+        // the region is for sessions started from now on, so it goes before the world
+        WorldDirectory.SetHostRegion(Options.Region);
         int ticket = _ticket;
         _owner.StartTask(async () =>
         {
             string? refused;
+            World? world = null;
             try
             {
-                refused = await target.HostAsync(choices);
+                if (target.Refusal != null)
+                    refused = target.Refusal;
+                else if (target.WorldId != null)
+                {
+                    var opened = await PublishedWorlds.OpenAsync(target.WorldId, choices: choices);
+                    world = opened.World;
+                    refused = world != null ? null : PublishedWorldWords.Problem(opened.Code, opened.Message);
+                }
+                else if (target.ItemId != null)
+                {
+                    var opened = await SavedWorldLink.OpenWorldAsync(target.ItemId, target.ItemOwner ?? string.Empty, target.ItemFolder ?? string.Empty,
+                        target.Name, choices);
+                    world = opened.World;
+                    refused = opened.Refusal;
+                }
+                else
+                    refused = await target.HostAsync(choices);
             }
             catch (Exception ex)
             {
                 refused = PublishedWorldWords.Problem(null, ex.Message);
             }
             await WorldContext.ToWorld();
+            if (world != null && refused == null)
+                WorldDirectory.SetListing(world, listing);
             if (ticket != _ticket)
                 return;
             _busy = false;

@@ -40,6 +40,19 @@ internal sealed class WorldCard
     private const float FriendDot = 9f;
     private const int FriendFacesShown = 3;
     private const float NameBottom = 32f;
+    private const float FullnessHeight = 3f;
+    private const float ActionHeight = 26f;
+
+    public static readonly color LabelFill = new(DashTheme.Warning.r, DashTheme.Warning.g, DashTheme.Warning.b, 0.88f);
+    public static readonly LocaleText DeviceStandalone = "Worlds.Device.Standalone.Short".AsLocale("Standalone");
+    public static readonly LocaleText DevicePc = "Worlds.Device.Pc.Short".AsLocale("PC only");
+
+    public static string DeviceWord(string? platform) => platform switch
+    {
+        "standalone" => DeviceStandalone.Resolve(),
+        "pc" => DevicePc.Resolve(),
+        _ => string.Empty,
+    };
     private const float MetaBottom = 12f;
 
     public readonly Slot Root;
@@ -62,6 +75,17 @@ internal sealed class WorldCard
     private readonly Chip _groupChip;
     private readonly Chip _badge;
     private readonly Chip _matureChip;
+    private readonly Chip _deviceChip;
+    private readonly Chip _labelChip;
+    private readonly Slot _fullTrack;
+    private readonly RectTransform _fullRect;
+    private readonly Image _fullFill;
+    private PillButton? _action;
+    private Action? _actionPress;
+    private float _actionWidth;
+    private string _fullKey = string.Empty;
+    private string _device = string.Empty;
+    private string _label = string.Empty;
     private readonly int _nameBudget;
     private readonly int _metaBudget;
     private readonly float _width;
@@ -133,6 +157,25 @@ internal sealed class WorldCard
         _matureChip = parts.AddChip(_art.Root, MatureWord.Resolve(), MatureFill, DashTheme.OnAccent, 40f);
         _matureChip.Root.ActiveSelf.Value = false;
 
+        var deviceFill = new color(DashTheme.Backdrop.r, DashTheme.Backdrop.g, DashTheme.Backdrop.b, 0.8f);
+        _deviceChip = parts.AddChip(_art.Root, string.Empty, deviceFill, DashTheme.Text, 60f);
+        _deviceChip.Root.ActiveSelf.Value = false;
+        _labelChip = parts.AddChip(_art.Root, string.Empty, LabelFill, DashTheme.TextOnLight, 60f);
+        _labelChip.Root.ActiveSelf.Value = false;
+
+        // how full a live session is, a hairline along the card's foot so it never sits on the picture's subject
+        _fullTrack = Root.AddSlot("Fullness");
+        BrowserParts.PinBottom(_fullTrack.AttachComponent<RectTransform>(), FrameThickness, FullnessHeight, FrameThickness + 8f);
+        _fullTrack.AttachComponent<Image>().Tint.Value = new color(1f, 1f, 1f, 0.08f);
+        var fill = _fullTrack.AddSlot("Fill");
+        _fullRect = fill.AttachComponent<RectTransform>();
+        _fullRect.AnchorMin.Value = float2.Zero;
+        _fullRect.AnchorMax.Value = new float2(0f, 1f);
+        _fullRect.OffsetMin.Value = float2.Zero;
+        _fullRect.OffsetMax.Value = float2.Zero;
+        _fullFill = fill.AttachComponent<Image>();
+        _fullTrack.ActiveSelf.Value = false;
+
         // hover wash and hairline sit ABOVE the art, a tint on the card fill would be hidden under the picture
         var wash = BrowserParts.Child(_art.Root, "Hover");
         var washImage = wash.AttachComponent<Image>();
@@ -202,6 +245,77 @@ internal sealed class WorldCard
 
     public void ApplyArt(IAssetProvider<TextureAsset>? texture) => _art.SetTexture(texture);
 
+    public void Apply(WorldCardData data, BrowserParts parts, PeoplePictureCache faces, int landed)
+    {
+        SetCloseAction(data.Close);
+        SetAction(parts, data.ActionLabel, data.ActionColour, data.Action);
+        _device = data.Platform ?? string.Empty;
+        _label = data.Labels != null && data.Labels.Count > 0 ? data.Labels[0] : string.Empty;
+        Apply(data.Name, data.Meta, data.Mode, data.Badge, data.Highlighted, data.GroupTag, data.Mature);
+        ApplyArt(data.Art);
+        ApplyFriends(parts, faces, data.Friends, landed);
+        ApplyFullness(data.People, data.Capacity);
+    }
+
+    public void ApplyFullness(int people, int capacity)
+    {
+        string key = capacity > 0 ? people + "/" + capacity : string.Empty;
+        if (key == _fullKey)
+            return;
+        _fullKey = key;
+        BrowserParts.SetActive(_fullTrack, capacity > 0);
+        if (capacity <= 0)
+            return;
+        float share = System.Math.Clamp(people / (float)capacity, 0f, 1f);
+        _fullRect.AnchorMax.Value = new float2(share, 1f);
+        BrowserParts.SetColor(_fullFill.Tint, ActionPaint.Fullness(people, capacity));
+    }
+
+    // a small press of its own in the card's lower right, the card's own press still opens the page
+    public void SetAction(BrowserParts parts, string? label, int colourSlot, Action? press)
+    {
+        _actionPress = press;
+        bool show = press != null && !string.IsNullOrEmpty(label);
+        if (show && _action == null)
+        {
+            _action = parts.AddButton(Root, label!, 72f, ActionHeight, DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed,
+                DashTheme.Text, BrowserParts.Weight.Semibold, () => _actionPress?.Invoke());
+            _action.Root.Name.Value = "CardAction";
+        }
+        if (_action == null)
+            return;
+        _action.SetActive(show);
+        float width = show ? MathF.Max(64f, label!.Length * 6.4f + 22f) : 0f;
+        if (show)
+        {
+            _action.SetLabel(label!);
+            ActionPaint.Solid(_action, colourSlot);
+        }
+        if (MathF.Abs(width - _actionWidth) > 0.5f)
+        {
+            _actionWidth = width;
+            if (show)
+                BrowserParts.Size(_action.Root, width, ActionHeight);
+            PinText();
+        }
+    }
+
+    // name and meta stop short of the action pill, the friends band lifts them both
+    private void PinText()
+    {
+        float band = _friendsKey.Length > 0 ? FriendsBandHeight : 0f;
+        BrowserParts.PinBottom(_nameRect, NameBottom + band, 26f, TextInset);
+        BrowserParts.PinBottom(_metaRect, MetaBottom + band, 20f, TextInset);
+        if (_action == null || _actionWidth <= 0f)
+            return;
+        var rect = _action.Root.GetComponent<RectTransform>()!;
+        rect.AnchorMin.Value = new float2(1f, 0f);
+        rect.AnchorMax.Value = new float2(1f, 0f);
+        rect.OffsetMin.Value = new float2(-(TextInset + _actionWidth), MetaBottom + band - 4f);
+        rect.OffsetMax.Value = new float2(-TextInset, MetaBottom + band - 4f + ActionHeight);
+        _metaRect.OffsetMax.Value = new float2(-(TextInset + _actionWidth + 8f), _metaRect.OffsetMax.Value.y);
+    }
+
     // landed moves when a face finishes loading, re-point the pictures then
     public void ApplyFriends(BrowserParts parts, PeoplePictureCache faces, IReadOnlyList<FriendInfo>? friends, int landed)
     {
@@ -232,8 +346,7 @@ internal sealed class WorldCard
             float band = count > 0 ? FriendsBandHeight : 0f;
             _art.ShowsLetter = count == 0;
             _artRect.OffsetMin.Value = new float2(FrameThickness, FrameThickness + band);
-            BrowserParts.PinBottom(_nameRect, NameBottom + band, 26f, TextInset);
-            BrowserParts.PinBottom(_metaRect, MetaBottom + band, 20f, TextInset);
+            PinText();
         }
         if (count == 0)
             return;
@@ -278,21 +391,28 @@ internal sealed class WorldCard
     // only when tags change, each pin writes sync fields
     private void LayoutChips(string? group, string? mode, string? badge, bool mature)
     {
-        string key = $"{mature}|{group}|{mode}|{badge}";
+        string device = DeviceWord(_device);
+        string label = _label.Length > 0 ? Lumora.Core.WorldBrowsing.WorldBrowsingWords.Label(_label) : string.Empty;
+        string key = $"{mature}|{group}|{mode}|{badge}|{device}|{label}";
         if (key == _chipLayout)
             return;
         _chipLayout = key;
         float x = ChipInset;
         float limit = _width - ChipInset - (_closeAction != null ? 30f : 0f);
+        // what decides whether you can go and whether you want to comes first, the mode last, its tint is on the art
         x = PlaceChip(_matureChip, mature ? MatureWord.Resolve() : null, x, limit);
+        x = PlaceChip(_deviceChip, device.Length > 0 ? device : null, x, limit);
+        x = PlaceChip(_labelChip, label.Length > 0 ? label : null, x, limit);
+        x = PlaceChip(_badge, badge, x, limit);
         x = PlaceChip(_groupChip, group, x, limit);
-        x = PlaceChip(_modeChip, mode, x, limit);
-        PlaceChip(_badge, badge, x, limit);
+        PlaceChip(_modeChip, mode, x, limit);
     }
 
     private static float PlaceChip(Chip chip, string? label, float x, float limit)
     {
         bool shown = !string.IsNullOrEmpty(label);
+        if (shown)
+            BrowserParts.SetText(chip.Text, label!);
         float width = shown ? ChipWidthFor(label!) : 0f;
         if (shown && x + width > limit)
             shown = false;

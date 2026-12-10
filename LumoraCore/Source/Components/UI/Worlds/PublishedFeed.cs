@@ -205,6 +205,7 @@ internal sealed class PublishedFeed
         });
     }
 
+    // the rail only counts your own worlds, the shelves show the rest
     private void AskCounts()
     {
         var client = Engine.Current?.CDNClient;
@@ -212,14 +213,8 @@ internal sealed class PublishedFeed
             return;
         _owner.StartTask(async () =>
         {
-            var listed = await client.SearchPublishedWorlds(new PublishedWorldSearch { Mature = MatureAsk, PageSize = 1 });
-            var featured = await client.SearchPublishedWorlds(new PublishedWorldSearch { Featured = true, Mature = MatureAsk, PageSize = 1 });
             var mine = client.IsAuthenticated ? await client.GetMyPublishedWorlds(1, 1, groups: true) : null;
             await WorldContext.ToWorld();
-            if (listed.Success && listed.Data != null)
-                _counts[(int)Kind.Published] = listed.Data.Total;
-            if (featured.Success && featured.Data != null)
-                _counts[(int)Kind.Featured] = featured.Data.Total;
             _counts[(int)Kind.Mine] = mine is { Success: true, Data: not null } ? mine.Data.Total : 0;
             _changed();
         });

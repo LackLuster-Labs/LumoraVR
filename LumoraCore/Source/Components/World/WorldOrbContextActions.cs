@@ -32,7 +32,7 @@ public sealed class WorldOrbContextActions : ContextMenuOffer
     private static readonly LocaleText FocusLabel = "Worlds.Published.Focus".AsLocale("Focus");
     private static readonly LocaleText PublishLabel = "Worlds.Published.Publish".AsLocale("Publish");
     private static readonly LocaleText ManageLabel = "Worlds.Published.Manage".AsLocale("Manage");
-    private static readonly LocaleText PortalLabel = "Worlds.Orb.Menu.Portal".AsLocale("Drop portal");
+    private static readonly LocaleText PortalLabel = "Worlds.Orb.Menu.Portal".AsLocale("Open a portal");
 
     public WorldOrbContextActions()
     {
