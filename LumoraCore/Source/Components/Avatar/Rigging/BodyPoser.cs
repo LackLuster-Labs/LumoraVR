@@ -62,6 +62,8 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
     private const float MostLift = 0.3f;
     private static readonly BodyNode[] SpineNodes = { BodyNode.Spine, BodyNode.Chest, BodyNode.UpperChest, BodyNode.Neck, BodyNode.Head };
     private const float HeadAwayFromView = 0.35f;
+    private const float HeadSlack = 0.2f;
+    private const float PullEase = 0.3f;
     // a pose off the wire is only another machine's word, past this many root units it's nonsense -xlinka
     private const float FarthestPart = 50f;
 
@@ -88,6 +90,8 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
     }
 
     private bool Live => Active.Value && Enabled.Value && !IsDestroyed && OwnRoot() != null;
+
+    internal bool IsMine => _mine;
 
     public static bool IsPosing(World? world)
         => world != null && Posing.TryGetValue(world, out var poser) && !poser.IsDestroyed;
@@ -239,6 +243,12 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
     private bool _leftKneeSet, _rightKneeSet;
     private float3 _leftKneeOffset, _rightKneeOffset;
     private floatQ _swing = floatQ.Identity;
+    // a headset head bends the back and nothing else. the hips keep the lean they were put with and only stretch
+    // toward the head while it reaches past the spine, back where they were put once it stops -xlinka
+    private bool _swingSet;
+    private float3 _hipsPut;
+    private float _pull;
+    private bool _settle;
     private floatQ _hipsFinal = floatQ.Identity, _headFinal = floatQ.Identity;
     private floatQ _leftFootFinal = floatQ.Identity, _rightFootFinal = floatQ.Identity;
     private float3 _leftKnee, _rightKnee;
@@ -260,6 +270,12 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
         public UnlitOverlayMaterial Material = null!;
         public bool Held;
         public colorHDR Shown;
+        // a pole up off the ball with a knob to take it by, the ball follows the hand holding it and not its lever -xlinka
+        public Slot? Pole;
+        public Grabbable? PoleGrab;
+        public bool PoleHeld, Gripped;
+        public float3 Grip;
+        public floatQ GripTurn = floatQ.Identity, PartTurn = floatQ.Identity;
     }
 
     // world thread on the wearers own machine, null when this body cant be posed -xlinka
@@ -326,6 +342,7 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
         _leftFootTurn = _rightFootTurn = floatQ.Identity;
         _leftFootRest = FootRestOffset(true);
         _rightFootRest = FootRestOffset(false);
+        _hipsPut = _hips;
         if (World != null && KeptPoses.TryGetValue(World, out var kept) && kept.Ik.TryGetTarget(out var keptIk)
             && ReferenceEquals(keptIk, ik) && kept.Headset == _headset)
             TakeKept(kept, space);
@@ -363,7 +380,7 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
         public float3 StartTorso, Hips, Head, LeftFoot, RightFoot, LeftKneeOffset, RightKneeOffset;
         public float3 EyeOffset, LeftFootForward, RightFootForward;
         public float SpineReach, LegReach, FootRest, Lift;
-        public floatQ HipsTurn, HeadTurn, LeftFootTurn, RightFootTurn, LeftFootRest, RightFootRest;
+        public floatQ Swing, HipsTurn, HeadTurn, LeftFootTurn, RightFootTurn, LeftFootRest, RightFootRest;
         public bool LeftKneeSet, RightKneeSet;
     }
 
@@ -377,11 +394,11 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
             Ik = new WeakReference<AvatarIK>(ik),
             Headset = _headset,
             RootTurn = root.Slot.GlobalRotation,
-            StartTorso = _startTorso, Hips = _hips, Head = _head, LeftFoot = _leftFoot, RightFoot = _rightFoot,
+            StartTorso = _startTorso, Hips = _hipsPut, Head = _head, LeftFoot = _leftFoot, RightFoot = _rightFoot,
             LeftKneeOffset = _leftKneeOffset, RightKneeOffset = _rightKneeOffset,
             EyeOffset = _eyeOffset, LeftFootForward = _leftFootForward, RightFootForward = _rightFootForward,
             SpineReach = _spineReach, LegReach = _legReach, FootRest = _footRest, Lift = _lift,
-            HipsTurn = _hipsTurn, HeadTurn = _headTurn, LeftFootTurn = _leftFootTurn, RightFootTurn = _rightFootTurn,
+            Swing = _swing, HipsTurn = _hipsTurn, HeadTurn = _headTurn, LeftFootTurn = _leftFootTurn, RightFootTurn = _rightFootTurn,
             LeftFootRest = _leftFootRest, RightFootRest = _rightFootRest,
             LeftKneeSet = _leftKneeSet, RightKneeSet = _rightKneeSet,
         });
@@ -394,6 +411,9 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
         floatQ swing = (space.GlobalRotation.Inverse * kept.RootTurn).Normalized;
         _startTorso = swing * kept.StartTorso;
         _hips = swing * kept.Hips;
+        _hipsPut = _hips;
+        _swing = (swing * kept.Swing * swing.Inverse).Normalized;
+        _swingSet = true;
         _head = swing * kept.Head;
         _leftFoot = swing * kept.LeftFoot;
         _rightFoot = swing * kept.RightFoot;
@@ -414,6 +434,58 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
         _legReach = kept.LegReach;
         _footRest = kept.FootRest;
         _lift = kept.Lift;
+    }
+
+    // SAVED POSES, round the users own root in leg lengths -xlinka
+
+    internal PoseMemory.Pose Capture()
+    {
+        float size = MathF.Max(Size, 1e-3f);
+        var root = OwnRoot();
+        float3 head = PosesHead.Value || root == null ? _head : HeadJoint(root.Slot);
+        return new PoseMemory.Pose
+        {
+            HeadPosed = PosesHead.Value,
+            Hips = _hipsPut / size,
+            Head = head / size,
+            LeftFoot = _leftFoot / size,
+            RightFoot = _rightFoot / size,
+            LeftKnee = _leftKneeOffset / size,
+            RightKnee = _rightKneeOffset / size,
+            LeftKneeSet = _leftKneeSet,
+            RightKneeSet = _rightKneeSet,
+            Swing = _swing,
+            HipsTurn = _hipsTurn,
+            HeadTurn = _headTurn,
+            LeftFootTurn = _leftFootTurn,
+            RightFootTurn = _rightFootTurn,
+        };
+    }
+
+    // a headset keeps its own head, the rest comes in at this bodys size and gets the floor and spine checks once -xlinka
+    internal void Load(PoseMemory.Pose pose)
+    {
+        if (!_mine || !Active.Value || IsDestroyed || pose == null)
+            return;
+        float size = Size;
+        _hips = pose.Hips * size;
+        _hipsPut = _hips;
+        if (PosesHead.Value)
+            _head = pose.Head * size;
+        _leftFoot = pose.LeftFoot * size;
+        _rightFoot = pose.RightFoot * size;
+        _leftKneeOffset = pose.LeftKnee * size;
+        _rightKneeOffset = pose.RightKnee * size;
+        _leftKneeSet = pose.LeftKneeSet;
+        _rightKneeSet = pose.RightKneeSet;
+        _swing = Unit(pose.Swing);
+        _swingSet = true;
+        _hipsTurn = Unit(pose.HipsTurn);
+        _headTurn = Unit(pose.HeadTurn);
+        _leftFootTurn = Unit(pose.LeftFootTurn);
+        _rightFootTurn = Unit(pose.RightFootTurn);
+        _lift = 0f;
+        _settle = true;
     }
 
     // a part a real tracker already moves keeps its tracker -xlinka
@@ -457,6 +529,13 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
         var space = root!.Slot;
         EnsureHandles(space);
         Array.Clear(_moved);
+        // a headset head pulls the hips fresh each frame from where they were put, never for good -xlinka
+        if (!PosesHead.Value)
+            _hips = _hipsPut;
+        bool settle = _settle;
+        _settle = false;
+        if (settle)
+            Array.Fill(_moved, true);
 
         bool deliberate = TurningHeld();
         for (int i = 0; i < PartCount; i++)
@@ -464,10 +543,14 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
             var handle = _handles[i];
             if (handle == null || handle.Slot.IsDestroyed)
                 continue;
-            handle.Held = handle.Grab.IsGrabbed;
+            handle.PoleHeld = !handle.Grab.IsGrabbed && handle.PoleGrab is { IsDestroyed: false, IsGrabbed: true }
+                && handle.Pole is { IsDestroyed: false };
+            handle.Held = handle.Grab.IsGrabbed || handle.PoleHeld;
+            if (!handle.PoleHeld)
+                handle.Gripped = false;
             if (!handle.Held)
                 continue;
-            float3 at = space.GlobalPointToLocal(handle.Slot.GlobalPosition);
+            float3 at = handle.PoleHeld ? PoleCarry(handle, space) : space.GlobalPointToLocal(handle.Slot.GlobalPosition);
             switch (handle.Part)
             {
                 case Part.Hips: _hips = at; break;
@@ -482,8 +565,12 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
 
         // floor first so the spine pulls along from where the hips really stop, then again for what that pulled -xlinka
         RestOnFloor(space);
+        if (settle)
+            _hipsPut = _hips;
         KeepSpine(space);
         RestOnFloor(space);
+        if (PosesHead.Value || Held(Part.Hips))
+            _hipsPut = _hips;
         LiftSpine(space);
         Resolve(root);
 
@@ -497,7 +584,7 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
                 var handle = _handles[i];
                 if (handle is not { Held: true } || handle.Slot.IsDestroyed)
                     continue;
-                floatQ turn = space.GlobalRotationToLocal(handle.Slot.GlobalRotation);
+                floatQ turn = handle.PoleHeld ? PoleTurn(handle, space) : space.GlobalRotationToLocal(handle.Slot.GlobalRotation);
                 switch (handle.Part)
                 {
                     case Part.Hips: _hipsTurn = (_swing.Inverse * turn).Normalized; turned = true; break;
@@ -546,15 +633,28 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
     // give -xlinka
     private void KeepSpine(Slot space)
     {
+        _pull = 0f;
         float3 headPoint = HeadJoint(space);
         float3 span = headPoint - _hips;
         float length = span.Length;
         float most = _spineReach;
+        // a headset starts at the standing reach, so standing tall or a nod would drag the hips straight off the
+        // pose. the head goes a little past first and the back takes it up -xlinka
+        bool slack = !PosesHead.Value && !Held(Part.Hips);
+        if (slack)
+            most *= 1f + HeadSlack;
         float least = _spineReach * SpineFold;
         if (length <= most && length >= least)
             return;
         float3 dir = length > 1e-6f ? span / length : _swing * _startTorso;
         float want = System.Math.Clamp(length, least, most);
+        // further out the body follows the head, a headset laid on the floor lays it down. eased in so the hips never
+        // snap round, and the leash takes in the slack as it goes -xlinka
+        if (slack && length > most)
+        {
+            _pull = System.Math.Clamp((length - most) / (PullEase * _spineReach), 0f, 1f);
+            want = most + (_spineReach - most) * _pull;
+        }
         if (PosesHead.Value && !Held(Part.Head))
         {
             _head = _hips + dir * want;
@@ -659,12 +759,25 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
     // up and a kneel tucks them under -xlinka
     private void Resolve(UserRoot root)
     {
-        float3 torso = HeadJoint(root.Slot) - _hips;
-        _swing = torso.LengthSquared > 1e-8f
-            ? FabrikSolver.FromToRotation(_startTorso, torso.Normalized, _hipsTurn * float3.Right)
-            : floatQ.Identity;
-        _hipsFinal = (_swing * _hipsTurn).Normalized;
-        _headFinal = (_swing * _headTurn).Normalized;
+        // a headset head is read for the lean only while the hips ball is in hand, looking round never swings the
+        // hips and the knees and feet built on them -xlinka
+        if (PosesHead.Value || Held(Part.Hips) || !_swingSet)
+        {
+            float3 torso = HeadJoint(root.Slot) - _hips;
+            _swing = torso.LengthSquared > 1e-8f
+                ? FabrikSolver.FromToRotation(_startTorso, torso.Normalized, _hipsTurn * float3.Right)
+                : floatQ.Identity;
+            _swingSet = true;
+        }
+        floatQ swing = _swing;
+        if (_pull > 0f)
+        {
+            float3 line = HeadJoint(root.Slot) - _hips;
+            if (line.LengthSquared > 1e-8f)
+                swing = floatQ.Slerp(_swing, FabrikSolver.FromToRotation(_startTorso, line.Normalized, _hipsTurn * float3.Right), _pull).Normalized;
+        }
+        _hipsFinal = (swing * _hipsTurn).Normalized;
+        _headFinal = (swing * _headTurn).Normalized;
 
         float3 forward = _hipsFinal * float3.Backward;
         if (!Held(Part.LeftKnee))
@@ -781,6 +894,8 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
         {
             if (!_owned[i] || (_handles[i] != null && !_handles[i]!.Slot.IsDestroyed))
                 continue;
+            if (_handles[i]?.Pole is { IsDestroyed: false } stale)
+                stale.Destroy();
             _handles[i] = MakeHandle((Part)i);
         }
     }
@@ -835,14 +950,108 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
         grab.InteractionPriority.Value = 8;
 
         var handle = new Handle { Part = part, Slot = slot, Grab = grab, Material = material };
+        if (part is Part.Hips or Part.LeftFoot or Part.RightFoot)
+            MakePole(handle, radius, material);
         Paint(handle, false);
         return handle;
     }
+
+    // root units at a 0.9 m leg. a standing foot's knob comes to the thigh and the hips' to the chest, reached
+    // without bending down -xlinka
+    private const float FootPole = 0.75f;
+    private const float HipsPole = 0.45f;
+    private const float KnobRadius = 0.028f;
+
+    // straight up off the ball whatever way the part faces. only the knob takes a hand, the shaft past a knee ball
+    // never steals its grab -xlinka
+    private void MakePole(Handle handle, float radius, UnlitOverlayMaterial material)
+    {
+        float length = handle.Part == Part.Hips ? HipsPole : FootPole;
+        var pole = _handleRoot!.AddSlot(handle.Part + " Pole");
+        pole.Persistent.Value = false;
+
+        var shaft = pole.AddSlot("Shaft");
+        shaft.Persistent.Value = false;
+        shaft.LocalPosition.Value = new float3(0f, radius + length * 0.5f, 0f);
+        var rod = shaft.AttachComponent<LumoraMeshes.CylinderMesh>();
+        rod.Radius.Value = 0.006f;
+        rod.Height.Value = length;
+        rod.Segments.Value = 8;
+        var rodRenderer = shaft.AttachComponent<MeshRenderer>();
+        rodRenderer.Mesh.Target = rod;
+        rodRenderer.ShadowCastMode.Value = ShadowCastMode.Off;
+        rodRenderer.Material.Target = material;
+
+        var knob = pole.AddSlot("Knob");
+        knob.Persistent.Value = false;
+        knob.LocalPosition.Value = new float3(0f, radius + length, 0f);
+        var bead = knob.AttachComponent<LumoraMeshes.SphereMesh>();
+        bead.Radius.Value = KnobRadius;
+        bead.Segments.Value = 12;
+        bead.Rings.Value = 8;
+        var knobRenderer = knob.AttachComponent<MeshRenderer>();
+        knobRenderer.Mesh.Target = bead;
+        knobRenderer.ShadowCastMode.Value = ShadowCastMode.Off;
+        knobRenderer.Material.Target = material;
+        var collider = knob.AttachComponent<SphereCollider>();
+        collider.Radius.Value = KnobRadius * 1.6f;
+        collider.Type.Value = ColliderType.Trigger;
+
+        var grab = pole.AttachComponent<Grabbable>();
+        grab.Scalable.Value = false;
+        grab.KeepMomentum.Value = false;
+        grab.GrabPriority.Value = 8;
+        grab.InteractionPriority.Value = 8;
+        handle.Pole = pole;
+        handle.PoleGrab = grab;
+    }
+
+    // where the hand on a pole puts its ball. the grip is read once so a turning hand never swings the ball round the
+    // knob -xlinka
+    private float3 PoleCarry(Handle handle, Slot space)
+    {
+        var hold = handle.Pole!.Parent ?? handle.Pole;
+        float3 hand = space.GlobalPointToLocal(hold.GlobalPosition);
+        if (!handle.Gripped)
+        {
+            handle.Gripped = true;
+            handle.Grip = PartAt(handle.Part) - hand;
+            handle.GripTurn = space.GlobalRotationToLocal(hold.GlobalRotation);
+            handle.PartTurn = PartFinal(handle.Part);
+        }
+        return hand + handle.Grip;
+    }
+
+    // a pole twisted about itself turns its part round the up, the one turn a stick gives a hand -xlinka
+    private static floatQ PoleTurn(Handle handle, Slot space)
+    {
+        var hold = handle.Pole!.Parent ?? handle.Pole;
+        floatQ delta = (space.GlobalRotationToLocal(hold.GlobalRotation) * handle.GripTurn.Inverse).Normalized;
+        float twist = 2f * MathF.Atan2(delta.y, delta.w);
+        return (floatQ.AxisAngle(float3.Up, twist) * handle.PartTurn).Normalized;
+    }
+
+    private float3 PartAt(Part part) => part switch
+    {
+        Part.Hips => _hips,
+        Part.LeftFoot => _leftFoot,
+        Part.RightFoot => _rightFoot,
+        _ => _head,
+    };
+
+    private floatQ PartFinal(Part part) => part switch
+    {
+        Part.Hips => _hipsFinal,
+        Part.LeftFoot => _leftFootFinal,
+        Part.RightFoot => _rightFootFinal,
+        _ => _headFinal,
+    };
 
     private void PlaceHandles(UserRoot root)
     {
         var space = root.Slot;
         float scale = MathF.Max(MathF.Abs(space.GlobalScale.y), 1e-4f) * Size;
+        var size = new float3(scale, scale, scale);
         for (int i = 0; i < PartCount; i++)
         {
             var handle = _handles[i];
@@ -858,10 +1067,11 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
                 Part.LeftKnee => KneeTurn(space, true),
                 _ => KneeTurn(space, false),
             };
-            if (handle.Held)
+            if (handle.Grab.IsGrabbed)
             {
                 // the turn stays the parts own between frames so only a meant turn reaches it -xlinka
                 handle.Slot.GlobalRotation = space.LocalRotationToGlobal(turn);
+                PlacePole(handle, space, space.GlobalPointToLocal(handle.Slot.GlobalPosition), size);
                 continue;
             }
             float3 at = handle.Part switch
@@ -877,10 +1087,23 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
             if (float3.DistanceSquared(handle.Slot.GlobalPosition, global) > 1e-10f)
                 handle.Slot.GlobalPosition = global;
             handle.Slot.GlobalRotation = space.LocalRotationToGlobal(turn);
-            var size = new float3(scale, scale, scale);
             if ((handle.Slot.LocalScale.Value - size).LengthSquared > 1e-10f)
                 handle.Slot.LocalScale.Value = size;
+            PlacePole(handle, space, at, size);
         }
+    }
+
+    // a pole in a hand stays there, its ball follows it -xlinka
+    private static void PlacePole(Handle handle, Slot space, float3 at, in float3 size)
+    {
+        if (handle.Pole is not { IsDestroyed: false } pole || handle.PoleHeld)
+            return;
+        float3 global = space.LocalPointToGlobal(at);
+        if (float3.DistanceSquared(pole.GlobalPosition, global) > 1e-10f)
+            pole.GlobalPosition = global;
+        pole.GlobalRotation = space.GlobalRotation;
+        if ((pole.LocalScale.Value - size).LengthSquared > 1e-10f)
+            pole.LocalScale.Value = size;
     }
 
     // the knee ball sits on the knee, where it bends toward is the goal -xlinka
@@ -935,6 +1158,14 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
                 Posing.TryRemove(World, out _);
             if (ReferenceEquals(_headAwayFrom, this))
                 _headAwayFrom = null;
+            // one still in a hand hangs off that hand, not off the balls root -xlinka
+            foreach (var handle in _handles)
+            {
+                if (handle?.Pole is { IsDestroyed: false } pole)
+                    pole.Destroy();
+                if (handle?.Slot is { IsDestroyed: false } ball)
+                    ball.Destroy();
+            }
             if (_handleRoot is { IsDestroyed: false } balls)
                 balls.Destroy();
             _handleRoot = null;

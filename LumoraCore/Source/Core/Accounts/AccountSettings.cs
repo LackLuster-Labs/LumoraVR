@@ -41,7 +41,8 @@ public static class AccountSettings
         => key.StartsWith(WebAccessSites, StringComparison.Ordinal) || EngineSettings.FollowsAccount(key)
            || Components.Import.ModelImportPreferences.Follows(key) || Components.Scripting.ScriptCardOverview.Follows(key)
            || Components.Scripting.ScriptTextPanelPrefs.Follows(key) || Components.UI.InventoryPrefs.Follows(key)
-           || Components.ColorSwatchStore.Follows(key) || Components.UI.PeopleOpenOn.Follows(key) || IsModuleKey(key);
+           || Components.ColorSwatchStore.Follows(key) || Components.UI.PeopleOpenOn.Follows(key) || IsModuleKey(key)
+           || Components.Avatar.PoseMemory.Follows(key);
 
     private static readonly object ModuleGate = new();
     private static volatile string[] _moduleKeys = Array.Empty<string>();

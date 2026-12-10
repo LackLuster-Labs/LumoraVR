@@ -64,6 +64,65 @@ public static class PoseMode
         });
     }
 
+    // what the last keep or recall did, for the dash to say. number 0 = nothing yet -xlinka
+    public static int NotedNumber { get; private set; }
+    public static bool NotedKeep { get; private set; }
+    public static long NotedAtMs { get; private set; }
+
+    private static void Note(int number, bool keep)
+    {
+        NotedNumber = number;
+        NotedKeep = keep;
+        NotedAtMs = Environment.TickCount64;
+    }
+
+    // the pose as it is now into a numbered memory, only while posing -xlinka
+    public static void Keep(int number) => Keep(Focused, number);
+
+    public static void Keep(World? world, int number)
+    {
+        if (world == null || world.IsDestroyed || number < 1 || number > PoseMemory.Count)
+            return;
+        world.RunSynchronously(() =>
+        {
+            var root = world.LocalUser?.Root;
+            var poser = root?.GetRegisteredComponent<BodyPoser>(static p => p.Active.Value && p.IsMine);
+            if (poser != null && PoseMemory.Write(number, poser.Capture()))
+                Note(number, true);
+        });
+    }
+
+    // a kept pose back on the body, pose mode turned on for it when off -xlinka
+    public static void Recall(int number) => Recall(Focused, number);
+
+    public static void Recall(World? world, int number)
+    {
+        if (world == null || world.IsDestroyed)
+            return;
+        var pose = PoseMemory.Read(number);
+        if (pose == null)
+            return;
+        Asked[world] = true;
+        world.RunSynchronously(() =>
+        {
+            try
+            {
+                var root = world.LocalUser?.Root;
+                if (root == null)
+                    return;
+                var poser = BodyPoser.Begin(root);
+                if (poser == null)
+                    return;
+                poser.Load(pose);
+                Note(number, false);
+            }
+            finally
+            {
+                Asked.TryRemove(world, out _);
+            }
+        });
+    }
+
     // read from the dash thread every poll, so looked at twice a second at most. the four legged check walks the whole
     // avatar. a world mid-change reads as fine and the world side checks again -xlinka
     private static World? _lookedAt;
