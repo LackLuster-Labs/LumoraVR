@@ -417,6 +417,9 @@ public sealed class DashDock : UIComponent
     // canvas units from the canvas centre, y up. where the window shrinks down to
     public float2? PlateCenterOf(DashWindow window)
     {
+        // the quick menu hides the dock, a window shrinking off toward it would fly at nothing
+        if (_dash?.Simple == true)
+            return null;
         ApplyLayout();
         foreach (var entry in _entries)
         {

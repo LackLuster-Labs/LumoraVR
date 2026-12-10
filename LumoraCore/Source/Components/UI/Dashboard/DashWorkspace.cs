@@ -108,7 +108,7 @@ public sealed class DashWorkspace : UIComponent
             ApplyPendingSizes(force: false);
 
         var canvas = _dash.Size.Value;
-        var desk = _dash.DeskRect;
+        var desk = _dash.WindowZone;
         if (canvas != _lastCanvas || desk != _lastDeskRect)
         {
             bool first = _lastCanvas == float2.Zero;
@@ -404,7 +404,7 @@ public sealed class DashWorkspace : UIComponent
 
     private float2 ClampPosition(float2 position, in float2 size)
     {
-        var desk = _dash!.DeskRect;
+        var desk = _dash!.WindowZone;
         float maxX = desk.x + desk.width - size.x;
         float maxY = desk.y + desk.height - size.y;
         position.x = MathF.Max(desk.x, MathF.Min(position.x, maxX));
@@ -413,7 +413,7 @@ public sealed class DashWorkspace : UIComponent
     }
 
     private float2 ClampSize(DashWindow window, float2 size)
-        => window.ClampSize(size, _dash!.DeskRect.Size);
+        => window.ClampSize(size, _dash!.WindowZone.Size);
 
     public bool CanSnap(DashWindow window, DashWindow.WindowSnap tile)
     {
@@ -905,7 +905,7 @@ public sealed class DashWorkspace : UIComponent
             window.RestoreBounds = null;
             window.SetFilledGlyph(false);
         }
-        var desk = _dash.DeskRect;
+        var desk = _dash.WindowZone;
         size.x = MathF.Min(size.x, desk.x + desk.width - window.Position.x);
         size.y = MathF.Min(size.y, desk.y + desk.height - window.Position.y);
         _pendingSize[window] = ClampSize(window, size);
@@ -1014,7 +1014,7 @@ public sealed class DashWorkspace : UIComponent
         if (_dash == null)
             return;
         _lastCanvas = _dash.Size.Value;
-        _lastDeskRect = _dash.DeskRect;
+        _lastDeskRect = _dash.WindowZone;
         string saved = PersistLayout ? Lumora.Core.Settings.ReadValue(LayoutKey, string.Empty) ?? string.Empty : string.Empty;
         if (saved.Length > 0 && Apply(saved))
             _lastSaved = saved;

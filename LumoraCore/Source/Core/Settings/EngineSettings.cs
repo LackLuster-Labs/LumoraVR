@@ -381,6 +381,28 @@ public static class EngineSettings
         set => SetEnum(ref _nameplates, Enum.IsDefined(value) ? value : NameplateVisibilityMode.ShowAll);
     }
 
+    // the big dash or the quick menu. nobody who never picked gets moved off the big one - xlinka
+    public enum InterfaceMode
+    {
+        Advanced,
+        Simple,
+    }
+
+    private static InterfaceMode _uiMode = InterfaceMode.Advanced;
+    public static InterfaceMode UiMode
+    {
+        get => _uiMode;
+        set => SetEnum(ref _uiMode, Enum.IsDefined(value) ? value : InterfaceMode.Advanced);
+    }
+
+    // on from the first height question till a mode is picked, so a quit in between asks again next start - xlinka
+    private static bool _uiModeDue;
+    public static bool UiModeDue
+    {
+        get => _uiModeDue;
+        set => SetValue(ref _uiModeDue, value);
+    }
+
     // CHAT
 
     private static bool _showChatBubbles = true;
@@ -1420,8 +1442,8 @@ public static class EngineSettings
     }
 
     // the dash on a screen against the size that screen opens it at, 1 everywhere, so a phone starts at its own size
-    // from its density and a monitor at the design. one value for every screen, a bigger or smaller taste follows the
-    // account - xlinka
+    // from its density and a monitor at the design. each device keeps its own under its own key in the account, a
+    // device that never picked one starts at the old account wide value - xlinka
     private static float _uiSize = 1f;
     public static float UiSize
     {
@@ -1437,6 +1459,15 @@ public static class EngineSettings
     {
         get => GraphicsPolicy.AllowsScreenEffects ? _bloom : 0f;
         set => SetValue(ref _bloom, SettingsCatalog.Bloom.Clamp(value));
+    }
+
+    // a world's own grade and its effects over the view, PostProcessing and PostProcessingEffect. off, every world draws
+    // with the plain stack above - xlinka
+    private static bool _worldPostProcessing = true;
+    public static bool WorldPostProcessing
+    {
+        get => _worldPostProcessing;
+        set => SetValue(ref _worldPostProcessing, value);
     }
 
     private static float _ambientOcclusion = 1f;
@@ -1781,6 +1812,8 @@ public static class EngineSettings
     private const string KeyEyeSpeed = "Engine.Avatar.EyeSpeed";
     private const string KeyBlinkSpeed = "Engine.Avatar.BlinkSpeed";
     private const string KeyNameplates = "Engine.Interface.Nameplates";
+    private const string KeyUiMode = "Engine.Interface.Mode";
+    private const string KeyUiModeDue = "Engine.Interface.ModeDue";
     private const string KeyChatBubbles = "Engine.Interface.ChatBubbles";
     private const string KeyDesktopChat = "Engine.Interface.DesktopChat";
     private const string KeyChatOsc = "Engine.Interface.ChatOsc";
@@ -1885,6 +1918,7 @@ public static class EngineSettings
     private const string KeyAvatarFullMemory = "Engine.Avatar.FullMemory";
     private const string KeyAvatarLightMemory = "Engine.Avatar.LightMemory";
     private const string KeyBloom = "Engine.Video.Bloom";
+    private const string KeyWorldPostProcessing = "Engine.Video.WorldPostProcessing";
     private const string KeyAmbientOcclusion = "Engine.Video.AmbientOcclusion";
     private const string KeyScreenSpaceReflections = "Engine.Video.ScreenSpaceReflections";
     private const string KeyScreenSpaceIndirectLighting = "Engine.Video.ScreenSpaceIndirectLighting";
@@ -1924,6 +1958,42 @@ public static class EngineSettings
     private const string KeyContextMenuSizeVR = "Engine.Interface.ContextMenuSizeVR";
     private const string KeyContextMenuItems = "Engine.Interface.ContextMenuItems";
     private const string KeyUiSize = "Engine.Interface.UiSize";
+    private const string KeyUiSizeDevicePrefix = "Engine.Interface.UiSize.Device.";
+
+    // this device's own ui size key, a short hash of the machine identity so the id itself never goes in the account.
+    // only once the data folder is known, before that the identity would load from the wrong place, so until then it
+    // is the account wide key and nothing is kept - xlinka
+    private static string? _uiSizeKey;
+    private static bool _uiSizeKeyTried;
+    private static string UiSizeKey
+    {
+        get
+        {
+            if (_uiSizeKey == null && !_uiSizeKeyTried && Persistence.PathResolver.IsInitialized)
+            {
+                _uiSizeKeyTried = true;
+                _uiSizeKey = DeviceKey(KeyUiSizeDevicePrefix);
+            }
+            return _uiSizeKey ?? KeyUiSize;
+        }
+    }
+
+    private static string? DeviceKey(string prefix)
+    {
+        try
+        {
+            var id = Security.MachineIdentity.Local.MachineId;
+            if (string.IsNullOrEmpty(id))
+                return null;
+            var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("ui-size:" + id));
+            return prefix + Convert.ToHexString(hash, 0, 8).ToLowerInvariant();
+        }
+        catch (Exception ex)
+        {
+            Logging.Logger.Warn($"EngineSettings: no device key, the ui size stays account wide: {ex.Message}");
+            return null;
+        }
+    }
 
     // main thread only, listeners touch windowing and rendering. Save pending local changes before loading account values - xlinka
     public static void Reload()
@@ -1959,6 +2029,7 @@ public static class EngineSettings
         KeyLaserSmoothing, KeyHapticsStrength, KeyGripPressure,
         KeyPhotoSize, KeyPhotoEncoding, KeyPhotoTimerSeconds, KeyHandFrame, KeyPhotosToInventory, KeyShowCapture,
         KeyUserHeight, KeyHeightAsked, KeyArmReach, KeyHandSpacing, KeyAvatarArrival, KeyNameplates, KeyChatBubbles, KeyDesktopChat, KeyChatOsc,
+        KeyUiMode, KeyUiModeDue,
         KeyNoticeJoins, KeyNoticeLeaves, KeyNoticeFriendsOnline, KeyNoticeCorner,
         KeyNoticeSoundMessages, KeyNoticeSoundInvites, KeyNoticeSoundJoins, KeyNoticeSoundOnline, KeyNoticeMute, KeyNoticeSoundMute,
         KeyBabbleTracking, KeySteamLinkFace, KeyVrcFaceTracking, KeySRanipalTracking, KeyHeadsetEyeTracking, KeyEyeSpeed, KeyBlinkSpeed,
@@ -1978,7 +2049,8 @@ public static class EngineSettings
     };
 
     public static bool FollowsAccount(string key)
-        => AccountKeys.Contains(key) || key.StartsWith(CameraKeyPrefix, StringComparison.Ordinal);
+        => AccountKeys.Contains(key) || key.StartsWith(CameraKeyPrefix, StringComparison.Ordinal)
+           || key.StartsWith(KeyUiSizeDevicePrefix, StringComparison.Ordinal);
 
     // Deck defaults load as fallbacks, stored values win and nothing is written so a later build can move a default
     // this machines keys only, account synced values would push handheld choices to a desktop
@@ -2106,6 +2178,9 @@ public static class EngineSettings
             _blinkSpeed = SettingsCatalog.BlinkSpeed.Clamp(Settings.ReadValue(KeyBlinkSpeed, _blinkSpeed));
             _nameplates = ReadEnum(KeyNameplates, NameplateVisibilityMode.ShowAll);
             if (!Enum.IsDefined(_nameplates)) _nameplates = NameplateVisibilityMode.ShowAll;
+            _uiMode = ReadEnum(KeyUiMode, InterfaceMode.Advanced);
+            if (!Enum.IsDefined(_uiMode)) _uiMode = InterfaceMode.Advanced;
+            _uiModeDue = Settings.ReadValue(KeyUiModeDue, _uiModeDue);
             _showChatBubbles = Settings.ReadValue(KeyChatBubbles, _showChatBubbles);
             _showDesktopChat = Settings.ReadValue(KeyDesktopChat, _showDesktopChat);
             _chatOsc = Settings.ReadValue(KeyChatOsc, _chatOsc);
@@ -2219,6 +2294,7 @@ public static class EngineSettings
             _avatarFullMemory = SettingsCatalog.AvatarFullMemory.ClampOptionalInt(Settings.ReadValue(KeyAvatarFullMemory, _avatarFullMemory));
             _avatarLightMemory = SettingsCatalog.AvatarFullMemory.ClampOptionalInt(Settings.ReadValue(KeyAvatarLightMemory, _avatarLightMemory));
             _bloom = SettingsCatalog.Bloom.Clamp(Settings.ReadValue(KeyBloom, _bloom));
+            _worldPostProcessing = Settings.ReadValue(KeyWorldPostProcessing, _worldPostProcessing);
             _ambientOcclusion = SettingsCatalog.AmbientOcclusion.Clamp(Settings.ReadValue(KeyAmbientOcclusion, _ambientOcclusion));
             _screenSpaceReflections = Settings.ReadValue(KeyScreenSpaceReflections, _screenSpaceReflections);
             _screenSpaceIndirectLighting = Settings.ReadValue(KeyScreenSpaceIndirectLighting, _screenSpaceIndirectLighting);
@@ -2290,7 +2366,10 @@ public static class EngineSettings
             _contextMenuSize = SettingsCatalog.ContextMenuSize.Clamp(Settings.ReadValue(KeyContextMenuSize, _contextMenuSize));
             _contextMenuSizeVR = SettingsCatalog.ContextMenuSize.Clamp(Settings.ReadValue(KeyContextMenuSizeVR, _contextMenuSizeVR));
             _contextMenuItems = SettingsCatalog.ContextMenuItems.ClampInt(Settings.ReadValue(KeyContextMenuItems, _contextMenuItems));
-            _uiSize = SettingsCatalog.UiSize.Clamp(Settings.ReadValue(KeyUiSize, _uiSize));
+            // this device's own size, else the old account wide one, else the default
+            string uiSizeKey = UiSizeKey;
+            _uiSize = SettingsCatalog.UiSize.Clamp(Settings.HasValue(uiSizeKey) ? Settings.ReadValue(uiSizeKey, _uiSize)
+                : Settings.ReadValue(KeyUiSize, Settings.ReadValue(uiSizeKey, _uiSize)));
             // after both anti-aliasing rows are read, see ApplyScreenEffectsFault
             ApplyScreenEffectsFault(false);
             Changed?.Invoke();
@@ -2404,6 +2483,8 @@ public static class EngineSettings
         yield return (KeyEyeSpeed, Text(_eyeSpeed));
         yield return (KeyBlinkSpeed, Text(_blinkSpeed));
         yield return (KeyNameplates, _nameplates.ToString());
+        yield return (KeyUiMode, _uiMode.ToString());
+        yield return (KeyUiModeDue, Text(_uiModeDue));
         yield return (KeyChatBubbles, Text(_showChatBubbles));
         yield return (KeyDesktopChat, Text(_showDesktopChat));
         yield return (KeyChatOsc, Text(_chatOsc));
@@ -2500,6 +2581,7 @@ public static class EngineSettings
         yield return (KeyAvatarFullMemory, Text(_avatarFullMemory));
         yield return (KeyAvatarLightMemory, Text(_avatarLightMemory));
         yield return (KeyBloom, Text(_bloom));
+        yield return (KeyWorldPostProcessing, Text(_worldPostProcessing));
         yield return (KeyAmbientOcclusion, Text(_ambientOcclusion));
         yield return (KeyScreenSpaceReflections, Text(_screenSpaceReflections));
         yield return (KeyScreenSpaceIndirectLighting, Text(_screenSpaceIndirectLighting));
@@ -2537,7 +2619,7 @@ public static class EngineSettings
         yield return (KeyContextMenuSize, Text(_contextMenuSize));
         yield return (KeyContextMenuSizeVR, Text(_contextMenuSizeVR));
         yield return (KeyContextMenuItems, Text(_contextMenuItems));
-        yield return (KeyUiSize, Text(_uiSize));
+        yield return (UiSizeKey, Text(_uiSize));
     }
 
     // enums persist by NAME, an int quietly re-points at another option once a value goes in mid-enum. classic

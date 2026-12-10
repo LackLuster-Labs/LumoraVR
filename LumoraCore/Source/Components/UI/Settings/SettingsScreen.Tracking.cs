@@ -12,6 +12,10 @@ namespace Lumora.Core.Components.UI;
 public sealed partial class SettingsScreen
 {
     private ListingAction? _trackerCalibration;
+    private ListingAction? _trackerReset;
+    private bool _trackerStored;
+    private long _trackerStoreSeen = -1;
+    private bool _trackerResetDone;
     private bool _trackerCalibrationActive;
     private bool _trackerCalibrationReady;
     private string _trackerCalibrationReason = string.Empty;
@@ -62,6 +66,13 @@ public sealed partial class SettingsScreen
             Invoke = ChangeTrackerCalibration,
             ButtonLabel = "Settings.Tracking.Calibrate".AsLocale("Calibrate"),
         });
+        _trackerReset = _entries.Add(path, new ListingAction("trackercalibrationreset",
+            "Settings.Tracking.Reset".AsLocale("Reset calibration"))
+        {
+            Invoke = ResetTrackerCalibration,
+            ButtonLabel = "Settings.Tracking.ResetButton".AsLocale("Reset"),
+            Destructive = true,
+        });
         RefreshBodyTracking(force: true);
     }
 
@@ -88,6 +99,7 @@ public sealed partial class SettingsScreen
 
     private void RefreshBodyTracking(bool force = false)
     {
+        RefreshTrackerReset(force);
         if (_trackerCalibration == null)
             return;
         var world = Engine.Current?.WorldManager?.FocusedWorld;
@@ -116,6 +128,63 @@ public sealed partial class SettingsScreen
                 ? "Settings.Tracking.Calibration.Hint".AsLocale("Wear a humanoid avatar, then follow the calibration guides. Use one tracking source at a time.")
                 : reason;
         _entries.Touch(_trackerCalibration);
+    }
+
+    // the stored fit can change under the page, a calibration finishing in the world writes one
+    private void RefreshTrackerReset(bool force)
+    {
+        if (_trackerReset == null)
+            return;
+        long generation = TrackerMappingStore.Generation;
+        if (!force && generation == _trackerStoreSeen)
+            return;
+        _trackerStoreSeen = generation;
+        bool stored = TrackerCalibration.HasStored();
+        if (!force && stored == _trackerStored)
+            return;
+        if (stored)
+            _trackerResetDone = false;
+        _trackerStored = stored;
+        _trackerReset.Interactable = stored;
+        _trackerReset.DetailText = stored
+            ? "Settings.Tracking.Reset.Hint".AsLocale("Forget where your trackers sit on you, then calibrate again.")
+            : _trackerResetDone
+                ? "Settings.Tracking.Reset.Done".AsLocale("Calibration reset. Your trackers move nothing until you calibrate again.")
+                : "Settings.Tracking.Reset.None".AsLocale("Nothing calibrated yet.");
+        _entries.Touch(_trackerReset);
+    }
+
+    private void ResetTrackerCalibration()
+    {
+        var world = Engine.Current?.WorldManager?.FocusedWorld;
+        var uiWorld = World;
+        void Done() => uiWorld?.RunSynchronously(() =>
+        {
+            if (IsDestroyed)
+                return;
+            _trackerResetDone = true;
+            RefreshBodyTracking(force: true);
+        });
+        void Reset(World? on)
+        {
+            try
+            {
+                TrackerCalibration.ResetStored(on);
+            }
+            catch (Exception ex)
+            {
+                Logging.Logger.Warn($"Tracker calibration reset failed: {ex.GetType().Name}");
+            }
+            finally
+            {
+                Done();
+            }
+        }
+        // a calibration running in the world is cancelled on its own thread first
+        if (world is { IsDisposed: false } && !world.IsUserspace)
+            world.RunSynchronously(() => Reset(world));
+        else
+            Reset(null);
     }
 
     private void ChangeTrackerCalibration()

@@ -16,6 +16,7 @@ public sealed class HeightStep : Component
     private const float SavedSignInCheckSeconds = 1f;
 
     private ModalRequest? _question;
+    private ModalRequest? _modeQuestion;
     private ModalHost? _host;
     private bool _closeDash;
     private float _quiet;
@@ -24,6 +25,9 @@ public sealed class HeightStep : Component
     private float _savedCheckIn;
 
     public ModalRequest? Question => _question;
+
+    // the menu question, right after the height one for someone who got that
+    public ModalRequest? ModeQuestion => _modeQuestion;
 
     // no window this run, a dash opened for it would stay open
     public static bool NobodyToAsk { get; set; }
@@ -38,11 +42,19 @@ public sealed class HeightStep : Component
             Watch();
             return;
         }
-        if (EngineSettings.HeightAsked)
+        if (_modeQuestion != null)
+        {
+            WatchMode();
             return;
+        }
         if (_retryIn > 0f)
         {
             _retryIn -= delta;
+            return;
+        }
+        if (EngineSettings.HeightAsked)
+        {
+            AskModeWhenFree();
             return;
         }
 
@@ -108,6 +120,8 @@ public sealed class HeightStep : Component
             dash.Open();
         _host = ModalHost.For(dashboard.Slot);
         _closeDash = opened;
+        // this person is new to the height question, so the menu one follows it
+        EngineSettings.UiModeDue = true;
         ModalRequest? request = null;
         request = HeightPanel.Open(dashboard.Slot, firstRun: true, measureAtOnce: false, result => OnAnswered(request, result));
         _question = request;
@@ -133,6 +147,73 @@ public sealed class HeightStep : Component
             return;
         _question = null;
         if (result.Index < 0)
+        {
+            _retryIn = RetrySeconds;
+            CloseDashAfterQuestion();
+            return;
+        }
+        if (EngineSettings.UiModeDue && PresentMode())
+            return;
+        CloseDashAfterQuestion();
+    }
+
+    private void AskModeWhenFree()
+    {
+        if (!EngineSettings.UiModeDue)
+            return;
+        var dashboard = UserspaceDashboard.LocalInstance?.Dashboard;
+        var host = dashboard?.Slot.GetComponent<ModalHost>();
+        var engine = Engine.Current;
+        var manager = engine?.WorldManager;
+        var focused = manager?.FocusedWorld;
+        bool busy = dashboard == null
+            || focused == null || focused.IsUserspace || focused.IsDestroyed
+            || manager!.AnyWorldLoading() || engine!.WorldLoadingService?.IsLoading == true
+            || TextInput.Focused != null
+            || host is { IsOpen: true }
+            || dashboard.TopBar?.Account?.DialogOpen == true;
+        var facts = new UiModeStepFacts { Due = EngineSettings.UiModeDue, HeightAsked = EngineSettings.HeightAsked, Busy = busy };
+        if (UiModeStepRules.Next(in facts) == UiModeStepNext.Ask)
+        {
+            var dash = UserspaceDashboard.LocalInstance;
+            bool opened = dash != null && !dash.IsOpen.Value;
+            if (opened)
+                dash!.Open();
+            _closeDash = opened;
+            if (!PresentMode())
+                CloseDashAfterQuestion();
+        }
+    }
+
+    // the dash stays open from the height question into this one
+    private bool PresentMode()
+    {
+        var dashboard = UserspaceDashboard.LocalInstance?.Dashboard;
+        if (dashboard == null)
+            return false;
+        _host = ModalHost.For(dashboard.Slot);
+        ModalRequest? request = null;
+        request = UiModePanel.Open(dashboard.Slot, result => OnModeAnswered(request, result));
+        _modeQuestion = request;
+        return request != null;
+    }
+
+    private void WatchMode()
+    {
+        var dash = UserspaceDashboard.LocalInstance;
+        if (dash != null && !dash.IsDestroyed && !dash.IsOpen.Value)
+            _closeDash = false;
+        // picked on another machine, the account brought it here
+        if (!EngineSettings.UiModeDue && _host != null && !_host.IsDestroyed && ReferenceEquals(_host.Current, _modeQuestion))
+            _host.Complete(-1);
+    }
+
+    private void OnModeAnswered(ModalRequest? request, ModalResult result)
+    {
+        if (request != null && !ReferenceEquals(request, _modeQuestion))
+            return;
+        _modeQuestion = null;
+        if (result.Index < 0 && EngineSettings.UiModeDue)
             _retryIn = RetrySeconds;
         CloseDashAfterQuestion();
     }
@@ -154,6 +235,7 @@ public sealed class HeightStep : Component
     public override void OnDestroy()
     {
         _question = null;
+        _modeQuestion = null;
         _host = null;
         base.OnDestroy();
     }

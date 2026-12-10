@@ -194,6 +194,7 @@ public class UserspaceDashboard : UIComponent
     {
         base.OnCommonUpdate();
         EnsureBuilt();
+        ApplyMode();
         ApplyOpenState();
 
         var input = Engine.Current?.InputInterface;
@@ -587,6 +588,7 @@ public class UserspaceDashboard : UIComponent
         IsOpen.Value = true;
         SetDashboardOpenFlag(true);
         EnsureBuilt();
+        ApplyMode();
         ApplyOpenState();
         // placed fresh in front of the view, so movement while the dash was closed isn't carried
         _originSeen = false;
@@ -625,6 +627,12 @@ public class UserspaceDashboard : UIComponent
         SetDashboardOpenFlag(false);
         ApplyOpenState();
         _dashboard?.FlushLayout();
+        // the quick menu is where the dash opens next time, app windows wait minimised with what they had
+        if (_dashboard is { Simple: true } dash)
+        {
+            dash.Workspace?.MinimizeAll();
+            dash.Quick?.Reset();
+        }
     }
 
     private static void SetDashboardOpenFlag(bool value)
@@ -1080,7 +1088,12 @@ public class UserspaceDashboard : UIComponent
         // workspace. home widget positions persist
         dash.RestoreLayout(persist: false);
         home.RestoreDesk(persist: true);
+        dash.ShowModeLink();
+        ApplyMode();
     }
+
+    // which dash this person picked follows the account, so a change from any machine or page lands here next frame
+    private void ApplyMode() => _dashboard?.SetSimple(EngineSettings.UiMode == EngineSettings.InterfaceMode.Simple);
 
     private void ApplyOpenState()
     {

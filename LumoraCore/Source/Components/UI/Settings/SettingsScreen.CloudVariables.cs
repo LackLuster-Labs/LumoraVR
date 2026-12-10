@@ -413,6 +413,14 @@ public sealed partial class SettingsScreen
     private void ShowCloudPage(string path, string title)
     {
         _activeCategory = path;
+        // folded, the list page is the cloud row opened in the one list
+        if (Folded && path == CloudPath && _fold != null)
+        {
+            _fold.Open = CloudPath;
+            _entryView?.SetPath(SettingsFoldSource.Path);
+            MarkDirty();
+            return;
+        }
         _entryView?.SetPath(path);
         if (_title != null)
             ListingStyle.SetText(_title, title);

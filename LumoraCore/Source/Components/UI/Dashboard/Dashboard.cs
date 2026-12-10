@@ -27,6 +27,7 @@ public class Dashboard : UIComponent, IUIDropTarget
     public const float GadgetColumnGap = 12f;
 
     private const long DeskOrder = 10L;
+    private const long QuickOrder = 15L;
     private const long WindowsOrder = 20L;
     private const long ShellOrder = 30L;
     // snap guide is dashed so it reads as a preview, not a window
@@ -69,6 +70,10 @@ public class Dashboard : UIComponent, IUIDropTarget
     private float2 _guideDashed;
     private Slot? _tip;
     private Text? _tipText;
+    private Slot? _quickSlot;
+    private QuickMenu? _quick;
+    private DashModeLink? _simpleLink;
+    private bool _simple;
 
     public IReadOnlyList<DashboardScreen> Screens => _screens;
 
@@ -87,6 +92,12 @@ public class Dashboard : UIComponent, IUIDropTarget
     public Slot? GuideSlot => _guide;
     public Slot? TipSlot => _tip;
     public RoundedRectTextureProvider? RoundedSprite => _rounded;
+
+    // the quick menu in place of the desk, dock, bar and island
+    public bool Simple => _simple;
+    public QuickMenu? Quick => _quick is { IsDestroyed: false } quick ? quick : null;
+    public DashModeLink? SimpleLink => _simpleLink;
+    public event Action<bool>? ModeChanged;
 
     // depth-writing material shared by every window backing, hides what's under a window
     public UIUnlitMaterial? BackingMaterial => _backing;
@@ -287,6 +298,7 @@ public class Dashboard : UIComponent, IUIDropTarget
     public void ForceRebuild()
     {
         _desk?.ShowScreen();
+        Quick?.Refresh();
         if (_workspace != null)
         {
             foreach (var window in _workspace.Windows)
@@ -322,17 +334,82 @@ public class Dashboard : UIComponent, IUIDropTarget
         (_desk as HomeScreen)?.SaveDesk();
     }
 
+    // the quick menu stands in for the desk, dock, bar and island, the screens stay as they are and open filled over it.
+    // windows open when it comes in go to the side so it shows, the big dash keeps whatever was open - xlinka
+    public void SetSimple(bool simple)
+    {
+        EnsureBuilt();
+        if (simple == _simple)
+            return;
+        _simple = simple;
+        if (simple)
+            EnsureQuick();
+        _topBar?.SetPopover(false);
+        _topBar?.SetVoiceOpen(false);
+        _topBar?.SetMoreOpen(false);
+        _topBar?.SetStatusOpen(false);
+        _quick?.SetStatusOpen(false);
+        _snapPicker?.Close();
+        ShowGuide(null);
+        ShowDockTip(null, default);
+        ShowTipBelow(null, 0f, 0f);
+        SetShown(_deskSlot, !simple);
+        SetShown(_dock?.Slot, !simple);
+        SetShown(_topBar?.Slot, !simple);
+        SetShown(_island?.Slot, !simple);
+        SetShown(_quickSlot, simple);
+        if (simple)
+        {
+            _workspace?.MinimizeAll();
+            _quick?.Reset();
+        }
+        _canvas?.MarkDirty();
+        ModeChanged?.Invoke(simple);
+    }
+
+    // the big dash's way to the quick menu, under everything else on the desk so it only shows with the desk clear.
+    // the user's own dash only, a dash on a stand in a world has no mode
+    public void ShowModeLink()
+    {
+        EnsureBuilt();
+        if (_simpleLink != null && !_simpleLink.IsDestroyed)
+            return;
+        var slot = SettingsUI.Child(_deskSlot!, "SimpleLink", float2.Zero, float2.Zero, new float2(4f, 0f), new float2(244f, 28f));
+        _simpleLink = slot.AttachComponent<DashModeLink>();
+        _simpleLink.Setup(this, EngineSettings.InterfaceMode.Simple, QuickLocale.ToSimple, TextHorizontalAlignment.Left);
+    }
+
+    private void EnsureQuick()
+    {
+        if (_quick != null && !_quick.IsDestroyed)
+            return;
+        _quickSlot = Slot.AddSlot("QuickMenu");
+        _quickSlot.OrderOffset.Value = QuickOrder;
+        _quick = _quickSlot.AttachComponent<QuickMenu>();
+        _quick.Bind(this);
+    }
+
+    private static void SetShown(Slot? slot, bool shown)
+    {
+        if (slot != null && !slot.IsDestroyed && slot.ActiveSelf.Value != shown)
+            slot.ActiveSelf.Value = shown;
+    }
+
     // GEOMETRY, top-down canvas units, x right and y down from the canvas top-left
 
     public Rect DeskRect => DashDockLayout.DeskRect(Size.Value, EngineSettings.HotbarPosition);
 
-    // windows fill and snap over the whole desk, widgets stay behind
-    public Rect WindowZone => DeskRect;
+    // windows fill and snap over the whole desk, widgets stay behind. the quick menu has no desk, the whole dash is theirs
+    public Rect WindowZone => _simple ? SimpleZone : DeskRect;
+
+    private Rect SimpleZone => new(Outer, Outer, MathF.Max(1f, Size.Value.x - Outer * 2f), MathF.Max(1f, Size.Value.y - Outer * 2f));
 
     public Rect OpenZone
     {
         get
         {
+            if (_simple)
+                return SimpleZone;
             var desk = DeskRect;
             float width = desk.width - GadgetColumnWidth - GadgetColumnGap;
             if (width < desk.width * 0.5f)
@@ -382,6 +459,7 @@ public class Dashboard : UIComponent, IUIDropTarget
         DashWindowPanel.ClearKeyFocus();
         var slot = (target as Component)?.Slot;
         _topBar?.OnDashPress(slot);
+        _quick?.OnDashPress(slot);
         _snapPicker?.OnDashPress(slot);
         if (slot == null || _workspace == null)
             return;

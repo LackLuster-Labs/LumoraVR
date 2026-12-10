@@ -82,6 +82,16 @@ public static class ActionColour
     public const int Pose = 4;
     public const int Seated = 8;
 
+    // quick menu, its home page shares one set of twelve with Worlds, Avatar, Friends, Inventory, MicLive and Seated
+    public const int GoHome = 6;
+    public const int Respawn = 10;
+    public const int Safety = 5;
+    public const int Nameplates = 2;
+    public const int Volume = 11;
+    public const int Messages = 6;
+    public const int Requests = 2;
+    public const int PeopleHere = 5;
+
     // chats, the friends one and the session one
     public const int Send = 4;
 

@@ -92,6 +92,12 @@ public sealed partial class SettingsScreen : DashboardScreen
             RowSpacing = SettingsMetrics.NavSpacing,
         };
 
+        if (Folded)
+        {
+            BuildFolded(builder.Current);
+            return;
+        }
+
         var root = builder.Current;
         var split = root.AttachComponent<HorizontalLayout>();
         split.Spacing.Value = DashTheme.GapLarge;
@@ -152,6 +158,7 @@ public sealed partial class SettingsScreen : DashboardScreen
             LocaleManager.Changed -= OnLocaleChanged;
             _localeHooked = false;
         }
+        _fold?.Detach();
         base.OnDestroy();
     }
 
@@ -904,6 +911,10 @@ public sealed partial class SettingsScreen : DashboardScreen
         }
 
         Header(path, "Image", "Settings.Graphics.Section.Image".AsLocale("Image"));
+        // every device, a world's grade and effects run on the standalone renderer too
+        Toggle(path, "worldpost", "Settings.Graphics.WorldPostProcessing".AsLocale("World Post Processing"),
+            () => EngineSettings.WorldPostProcessing, v => EngineSettings.WorldPostProcessing = v,
+            "Settings.Graphics.WorldPostProcessing.Hint".AsLocale("Lets a world grade its own colours and lay effects over your view. Off, every world draws plain"));
         if (HasDesktopWindow)
         {
             Slider(path, "bloom", "Settings.Graphics.Bloom".AsLocale("Bloom"), SettingsCatalog.Bloom,
@@ -1421,12 +1432,13 @@ public sealed partial class SettingsScreen : DashboardScreen
         }
 
         Header(path, "Dashboard", "Settings.Interface.Section.Dashboard".AsLocale("Dashboard"));
+        _entries.Add(path, ModeChoice());
         // the dash on a screen, a headset sizes its panel by stretching it
         if (DrawsOwnScreen)
         {
             Slider(path, "uisize", "Settings.Interface.UiSize".AsLocale("UI Size"), SettingsCatalog.UiSize,
                 () => EngineSettings.UiSize, v => EngineSettings.UiSize = v, v => $"{v * 100f:0}%").DetailText =
-                "Settings.Interface.UiSize.Hint".AsLocale("How big the dashboard's text and buttons show on screen. 100% is the size this screen starts at, a narrow screen stops growing where the dashboard would no longer fit");
+                "Settings.Interface.UiSize.Hint".AsLocale("How big the dashboard's text and buttons show on screen. 100% is the size this screen starts at, a narrow screen stops growing where the dashboard would no longer fit. Each device keeps its own");
         }
         // freeform leaves the panel where you put it, not pinned to the view. VR only, desktop is window-projected
         Toggle(path, "freeform", "Settings.Interface.Freeform".AsLocale("Freeform"),

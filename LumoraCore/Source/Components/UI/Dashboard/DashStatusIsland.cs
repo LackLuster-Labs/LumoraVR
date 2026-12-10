@@ -268,12 +268,18 @@ public sealed class DashStatusIsland : UIComponent
         if (_clock != null)
             ListingStyle.SetText(_clock, DateTime.Now.ToString("HH:mm"));
         if (_fps != null)
-        {
-            var metrics = Engine.Current?.Metrics;
-            double fps = metrics == null ? 0 : metrics.HasViewFrames ? metrics.ViewFPS : metrics.AverageFPS;
-            ListingStyle.SetText(_fps, System.Math.Round(fps).ToString("0") + " fps");
-        }
+            ListingStyle.SetText(_fps, FpsText());
     }
+
+    // frames the view shows, the quick menu's header reads the same
+    public static string FpsText()
+    {
+        var metrics = Engine.Current?.Metrics;
+        double fps = metrics == null ? 0 : metrics.HasViewFrames ? metrics.ViewFPS : metrics.AverageFPS;
+        return System.Math.Round(fps).ToString("0") + " fps";
+    }
+
+    public string FpsShown => _fps?.Content.Value ?? string.Empty;
 
     private void RefreshWorld(World? world)
     {
