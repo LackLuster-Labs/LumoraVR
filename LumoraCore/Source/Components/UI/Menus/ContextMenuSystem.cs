@@ -154,9 +154,26 @@ public class ContextMenuSystem : Component
     // flick select, push the summoning hands stick toward an item and release to pick
     private const float FlickEngageThreshold = 0.65f;
     private const float FlickReleaseThreshold = 0.35f;
+    // the ring's stick ball. a resting thumb under BallRest leaves it hidden in the hub, past StickAim the item it
+    // points at lights like a laser hover, past StickArm the spring back under FlickReleaseThreshold takes it. easing
+    // back slower than FlickWindow takes nothing -xlinka
+    private const float BallRest = 0.2f;
+    private const float StickAim = 0.5f;
+    private const float StickAimOff = 0.4f;
+    private const float StickArm = 0.8f;
+    private const float FlickWindow = 0.25f;
+    private const float BallRadius = 6f;
     private readonly List<BuiltItem> _builtItems = new();
     private BuiltCenter? _center;
     private ContextMenuItem? _flickItem;
+    // stick seen back at rest since this ring was built, a push left over from before takes nothing -xlinka
+    private bool _stickArmed;
+    private ContextMenuItem? _stickTaken;
+    private float _stickBack;
+    private bool _stickBackSeen;
+    // canvas units from the hub centre, and how much of the ball shows -xlinka
+    private float2 _ballWant;
+    private float _ballShow;
     // current dial, and where the next one centres in menu space
     private BuiltDial? _dial;
     private float3 _dialCentre;
@@ -592,7 +609,7 @@ public class ContextMenuSystem : Component
         PinToView();
         UpdateVisuals(delta);
         UpdateOpeningPressGuard();
-        UpdateFlickSelect();
+        UpdateFlickSelect(delta);
         UpdateEdgeClose(delta);
     }
 
@@ -658,7 +675,8 @@ public class ContextMenuSystem : Component
             var built = _builtItems[i];
             bool hover = !_closing && built.Item.IsEnabled && built.Button != null && !built.Button.IsDestroyed
                 && (built.Button.Hovered.Value || ReferenceEquals(built.Item, _flickItem));
-            if (hover)
+            // the hub names what the stick points at over a laser hover -xlinka
+            if (hover && (hovered == null || !ReferenceEquals(hovered.Item, _flickItem)))
                 hovered = built;
             built.Hovered = hover;
             built.Hover = MoveTowards(built.Hover, hover ? 1f : 0f, delta * AnimationRate * 1.5f);
@@ -856,6 +874,28 @@ public class ContextMenuSystem : Component
         center.FocusShown = MoveTowards(center.FocusShown, hovered != null ? 1f : 0f, delta * AnimationRate * 1.5f);
         center.Focus.AngleStart.Value = center.FocusAngle - FocusArc * 0.5f;
         center.Focus.Tint.Value = Faded(hovered?.Accent ?? DashTheme.Accent, shown * Smoother(center.FocusShown));
+        LayoutBall(center, hovered, shown, delta);
+    }
+
+    // eases after the stick and fades in as it leaves rest, takes the lit item's colour and fills once armed -xlinka
+    private void LayoutBall(BuiltCenter center, BuiltItem? hovered, float shown, float delta)
+    {
+        if (center.Ball.IsDestroyed || center.BallCore.IsDestroyed)
+            return;
+        var want = _closing ? float2.Zero : _ballWant;
+        var gap = want - center.BallAt;
+        float ease = 1f - MathF.Exp(-delta * 30f);
+        center.BallAt = gap.x * gap.x + gap.y * gap.y < 0.01f ? want : center.BallAt + gap * ease;
+        center.BallFade = MoveTowards(center.BallFade, _closing ? 0f : _ballShow, delta * AnimationRate * 2f);
+        float fade = shown * Smoother(center.BallFade);
+        var lit = hovered != null && ReferenceEquals(hovered.Item, _flickItem) ? hovered : null;
+        bool armed = lit != null && ReferenceEquals(lit.Item, _stickTaken);
+        var tone = lit?.Accent ?? DashTheme.Accent;
+        CenterRect(center.BallRect, center.BallAt, new float2(BallRadius * 4f, BallRadius * 4f));
+        center.Ball.OuterRadius.Value = BallRadius + (armed ? 1.5f : 0f);
+        center.Ball.Tint.Value = Faded(armed ? tone : DashTheme.Text, fade);
+        center.Ball.OutlineColor.Value = Faded(lit != null ? tone : DashTheme.AccentPressed, fade);
+        center.BallCore.Tint.Value = Faded(armed ? DashTheme.Text : tone, fade);
     }
 
     private static color Faded(in color c, float shown) => new(c.r, c.g, c.b, c.a * shown);
@@ -1261,9 +1301,11 @@ public class ContextMenuSystem : Component
 
     private static bool Lands(float now, float was) => now == 0f && was != 0f || now * was < 0f;
 
-    // push the summoning hands stick toward an item, release to pick
-    // the ring holds that stick while up via UpdateStickHold so the flick never walks or snap turns
-    private void UpdateFlickSelect()
+    // the summoning hands stick moves the ball out of the hub the way its pushed. past StickAim the item that way
+    // lights, past StickArm it is armed and the stick springing back takes it. a toggle keeps the ring up so the next
+    // flick takes it back
+    // the ring holds that stick while up via UpdateStickHold so the flick never walks or snap turns -xlinka
+    private void UpdateFlickSelect(float delta)
     {
         // a dial or pad owns the stick, its back pill takes its own gesture
         if (!_shown || _builtItems.Count == 0 || _dial != null || _pad != null)
@@ -1276,32 +1318,75 @@ public class ContextMenuSystem : Component
         if (side == null)
             return;
 
-        if (!HasStick(side.Value))
+        var actions = Engine.Current?.InputInterface?.Actions;
+        if (actions == null || !HasStick(side.Value))
         {
             if (_flickItem != null)
                 SetFlickItem(null);
+            ResetStick();
             return;
         }
-
-        var actions = Engine.Current?.InputInterface?.Actions;
-        if (actions == null)
-            return;
 
         var stick = actions.Interaction(side.Value).Stick.Value;
         float magnitude = MathF.Sqrt(stick.x * stick.x + stick.y * stick.y);
+        if (!_stickArmed)
+        {
+            if (magnitude > FlickReleaseThreshold)
+                return;
+            _stickArmed = true;
+        }
 
-        if (magnitude >= FlickEngageThreshold)
+        float reach = System.Math.Clamp((magnitude - BallRest) / (1f - BallRest), 0f, 1f);
+        _ballShow = System.Math.Clamp(reach * 4f, 0f, 1f);
+        _ballWant = reach > 0f ? new float2(stick.x, stick.y) * (reach * (_center?.BallTravel ?? 0f) / magnitude) : float2.Zero;
+        // stick up = top item, same clockwise-from-right angles as the arc layout
+        float angle = MathF.Atan2(-stick.y, stick.x) * (180f / MathF.PI);
+
+        if (magnitude >= StickArm)
         {
-            // stick up = top item, same clockwise-from-right angles as the arc layout
-            float angle = MathF.Atan2(-stick.y, stick.x) * (180f / MathF.PI);
-            SetFlickItem(FindItemAtAngle(angle));
+            var item = FindItemAtAngle(angle);
+            if (item != null && !ReferenceEquals(item, _stickTaken))
+                PulseHand(TouchHaptics.Light);
+            _stickTaken = item;
+            _stickBack = 0f;
+            _stickBackSeen = false;
+            _flickItem = item;
+            return;
         }
-        else if (magnitude <= FlickReleaseThreshold && _flickItem != null)
+
+        if (magnitude <= FlickReleaseThreshold)
         {
-            var selected = _flickItem;
-            SetFlickItem(null);
-            Select(selected, null, null);
+            var taken = _stickTaken;
+            _stickTaken = null;
+            _flickItem = null;
+            if (taken != null)
+                Select(taken, null, null);
+            return;
         }
+
+        if (_stickTaken != null)
+        {
+            // the update it first drops under StickArm says nothing about speed, the drop can be anywhere in it -xlinka
+            if (_stickBackSeen)
+                _stickBack += delta;
+            _stickBackSeen = true;
+            if (_stickBack <= FlickWindow)
+                return;
+            _stickTaken = null;
+        }
+
+        bool aiming = magnitude >= (_flickItem != null ? StickAimOff : StickAim);
+        SetFlickItem(aiming ? FindItemAtAngle(angle) : null);
+    }
+
+    private void ResetStick()
+    {
+        _stickArmed = false;
+        _stickTaken = null;
+        _stickBack = 0f;
+        _stickBackSeen = false;
+        _ballWant = float2.Zero;
+        _ballShow = 0f;
     }
 
     // nearest action by direction on either row, so gaps are never a dead zone. pressable items only
@@ -1775,6 +1860,13 @@ public class ContextMenuSystem : Component
         public Text Detail = null!;
         public float FocusAngle;
         public float FocusShown;
+        public ArcSegment Ball = null!;
+        public ArcSegment BallCore = null!;
+        public RectTransform BallRect = null!;
+        // furthest the ball goes from the middle, short of the plates -xlinka
+        public float BallTravel;
+        public float2 BallAt;
+        public float BallFade;
         public string TitleText = "";
         public string WindowText = "";
         public string PreviousText = "";
@@ -2023,6 +2115,7 @@ public class ContextMenuSystem : Component
         _dial = null;
         _pad = null;
         _flickItem = null;
+        ResetStick();
         _closing = false;
         ClearCanvases();
         _canvasSlot = _menuRoot.AddSlot("Canvas");
@@ -2159,6 +2252,23 @@ public class ContextMenuSystem : Component
         };
         _center.Title.RichText.Value = false;
         _center.Detail.RichText.Value = false;
+        // the stick ball sits over the hub words and never takes the laser -xlinka
+        var ball = center.AddSlot("Ball");
+        _center.BallRect = ball.AttachComponent<RectTransform>();
+        CenterRect(_center.BallRect, float2.Zero, new float2(BallRadius * 4f, BallRadius * 4f));
+        _center.Ball = ball.AttachComponent<ArcSegment>();
+        _center.Ball.AngleStart.Value = 0f;
+        _center.Ball.ArcLength.Value = 360f;
+        _center.Ball.InnerRadius.Value = 0f;
+        _center.Ball.OuterRadius.Value = BallRadius;
+        _center.Ball.OutlineThickness.Value = 1.5f;
+        _center.Ball.EdgeSoftness.Value = 0.6f;
+        _center.Ball.HitTarget.Value = false;
+        _center.Ball.Tint.Value = color.Transparent;
+        _center.Ball.OutlineColor.Value = color.Transparent;
+        _center.BallCore = DecorativeArc(ball, "Core", 0f, 2.5f);
+        _center.BallCore.HitTarget.Value = false;
+        _center.BallTravel = MathF.Max(HubRadius * 0.5f, ring - PlateSize * 0.5f - BallRadius - 2f);
         // once per layout, not per frame
         string title = HubTitle(CurrentPage);
         _center.TitleText = _windowCount > 1 ? $"{title}  {_window + 1}/{_windowCount}" : title;
@@ -2756,6 +2866,7 @@ public class ContextMenuSystem : Component
         _closing = true;
         _placing = false;
         _flickItem = null;
+        ResetStick();
         foreach (var built in _builtItems)
         {
             if (built.Button != null && !built.Button.IsDestroyed)
