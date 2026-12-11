@@ -11,14 +11,16 @@ namespace Lumora.Core.Components.UI;
 
 public static class VrKeyboardLayout
 {
-    public const float PanelWidth = 928f;
+    public const float PanelWidth = 976f;
     public const float PanelHeight = 410f;
     public const float PanelScale = 0.00075f;
     private const float Padding = 14f;
     private const float KeyGap = 6f;
     private const float KeyHeight = 46f;
-    private const float MainWidth = 732f;
     private const float SideWidth = 154f;
+    private const float MainWidth = PanelWidth - Padding * 2f - SideWidth - 14f;
+    // every row is 15 units wide so the columns stagger like a real board -xlinka
+    private const float Unit = (MainWidth - KeyGap * 14f) / 15f;
     private const float SideKeyHeight = 34f;
     private const float SideGap = 4f;
     private const float LabelSize = 20f;
@@ -28,17 +30,17 @@ public static class VrKeyboardLayout
 
     private static readonly string[] GlyphRows =
     {
-        "1234567890-=",
-        "qwertyuiop[]",
-        "asdfghjkl;'\\",
+        "`1234567890-=",
+        "qwertyuiop[]\\",
+        "asdfghjkl;'",
         "zxcvbnm,./",
     };
 
     private static readonly string[] ShiftGlyphRows =
     {
-        "!@#$%^&*()_+",
-        "QWERTYUIOP{}",
-        "ASDFGHJKL:\"|",
+        "~!@#$%^&*()_+",
+        "QWERTYUIOP{}|",
+        "ASDFGHJKL:\"",
         "ZXCVBNM<>?",
     };
 
@@ -114,24 +116,30 @@ public static class VrKeyboardLayout
     {
         var row = BuildRow(content, "Row" + (index + 1), KeyHeight);
         AddKeyLayout(row);
-        float control = index == 1 ? 72f : index == 2 ? 104f : 96f;
         if (index == 1)
-            Special(theme, row, VrKeyRole.Tab, control, "Keyboard.Key.Tab".AsLocale("Tab"));
-        if (index == 3)
-            Special(theme, row, VrKeyRole.Shift, control, "Keyboard.Key.Shift".AsLocale("Shift"));
+            Special(theme, row, VrKeyRole.Tab, Span(1.5f), "Keyboard.Key.Tab".AsLocale("Tab"));
+        else if (index == 2)
+            Special(theme, row, VrKeyRole.CapsLock, Span(1.75f), "Keyboard.Key.Caps".AsLocale("Caps"));
+        else if (index == 3)
+            Special(theme, row, VrKeyRole.Shift, Span(2.25f), "Keyboard.Key.Shift".AsLocale("Shift"));
         string glyphs = GlyphRows[index];
         string shifted = ShiftGlyphRows[index];
-        int count = glyphs.Length + 1 + (index == 3 ? 1 : 0);
-        float width = (MainWidth - control - (index == 3 ? 48f : 0f) - KeyGap * (count - 1)) / glyphs.Length;
         for (int i = 0; i < glyphs.Length; i++)
+        {
+            // backslash closes the q row at one and a half
+            float width = index == 1 && i == glyphs.Length - 1 ? Span(1.5f) : Unit;
             BuildKey(theme, row, glyphs[i].ToString(), glyphs[i].ToString(), shifted[i].ToString(), VrKeyRole.Character, width, KeyFill);
+        }
         if (index == 0)
-            Special(theme, row, VrKeyRole.Backspace, control, "Keyboard.Key.Back".AsLocale("Back"));
-        if (index == 2)
-            Special(theme, row, VrKeyRole.Enter, control, "Keyboard.Key.Enter".AsLocale("Enter"), DashTheme.Accent);
-        if (index == 3)
-            BuildKey(theme, row, "Backtick", "`", "~", VrKeyRole.Character, 48f, KeyFill);
+            Special(theme, row, VrKeyRole.Backspace, Span(2f), "Keyboard.Key.Back".AsLocale("Back"));
+        else if (index == 2)
+            Special(theme, row, VrKeyRole.Enter, Span(2.25f), "Keyboard.Key.Enter".AsLocale("Enter"), DashTheme.Accent);
+        else if (index == 3)
+            Special(theme, row, VrKeyRole.Shift, Span(2.75f), "Keyboard.Key.Shift".AsLocale("Shift"));
     }
+
+    // a key n units wide also covers the n-1 gaps under it
+    private static float Span(float units) => Unit * units + KeyGap * (units - 1f);
 
     private static void BuildSideColumn(UITheme theme, Slot root)
     {

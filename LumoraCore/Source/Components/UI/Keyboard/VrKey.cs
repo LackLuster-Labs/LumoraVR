@@ -96,6 +96,9 @@ public sealed class VrKey : Component
         }
     }
 
+    // caps lock only flips these, digits and symbols stay on shift
+    public bool IsLetter => Role.Value == VrKeyRole.Character && Glyph.Value is { Length: 1 } glyph && char.IsLetter(glyph[0]);
+
     public void ApplyShiftState(bool shift)
     {
         if (Role.Value != VrKeyRole.Character)

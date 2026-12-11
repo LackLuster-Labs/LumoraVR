@@ -5348,6 +5348,7 @@
     "Discord.Presence.PublicMode": "Öffentliche Welt · {0, select, Social {Social} Event {Event} other {Builder}}",
     "Discord.Presence.PrivateMode": "Private Welt · {0, select, Social {Social} Event {Event} other {Builder}}",
     "Keyboard.Key.Shift": "Umschalt",
+    "Keyboard.Key.Caps": "Feststell",
     "Keyboard.Key.Tab": "Tab",
     "Keyboard.Key.Copy": "Kopie",
     "Keyboard.Key.Space": "Leertaste",

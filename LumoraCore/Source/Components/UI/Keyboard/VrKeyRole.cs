@@ -24,4 +24,5 @@ public enum VrKeyRole
     ArrowDown,
     Copy,
     Paste,
+    CapsLock,
 }

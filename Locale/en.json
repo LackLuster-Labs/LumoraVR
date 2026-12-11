@@ -5405,6 +5405,7 @@
     "Discord.Presence.PublicMode": "Public world · {0, select, Social {Social} Event {Event} other {Builder}}",
     "Discord.Presence.PrivateMode": "Private world · {0, select, Social {Social} Event {Event} other {Builder}}",
     "Keyboard.Key.Shift": "Shift",
+    "Keyboard.Key.Caps": "Caps",
     "Keyboard.Key.Tab": "Tab",
     "Keyboard.Key.Copy": "Copy",
     "Keyboard.Key.Space": "Space",

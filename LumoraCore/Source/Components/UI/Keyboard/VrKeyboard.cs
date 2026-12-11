@@ -70,6 +70,8 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
     // tap bouncing focus keeps it up, no hide/reshow
     [Quantity(typeof(TimeKind))]
     public readonly Sync<float> HideGrace;
+    // letters only, unlike a double tapped shift which holds every key shifted
+    public readonly Sync<bool> CapsLock;
 
     private readonly SyncRef<Text> _preview;
     private readonly SyncRef<VrKey> _shiftKey;
@@ -83,7 +85,9 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
     private bool _builtInLayout;
     private VrKey? _enterKey;
     private bool? _enterSends;
-    private KeyLook _shiftLook;
+    // both shift keys light up, not just the first one found
+    private readonly List<KeyLook> _shiftLooks = new();
+    private KeyLook _capsLook;
     private KeyLook _pasteLook;
     // set once a field has held focus since the panel came up, or a keyboard opened by hand with nothing focused
     // hides on its first update
@@ -139,6 +143,7 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
         _preview = new SyncRef<Text>(this);
         _shiftKey = new SyncRef<VrKey>(this);
         _pasteKey = new SyncRef<VrKey>(this);
+        CapsLock = new Sync<bool>(this, false);
     }
 
     public override void OnStart()
@@ -521,6 +526,10 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
             case VrKeyRole.Shift:
                 CycleShift();
                 return;
+            case VrKeyRole.CapsLock:
+                CapsLock.Value = !CapsLock.Value;
+                RefreshShiftVisuals();
+                return;
             case VrKeyRole.Close:
                 Hide();
                 return;
@@ -550,7 +559,7 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
         switch (key.Role.Value)
         {
             case VrKeyRole.Character:
-                input.TypeString(key.ActiveGlyph(ShiftActive.Value));
+                input.TypeString(key.ActiveGlyph(ShiftFor(key)));
                 ConsumeOneShotShift();
                 break;
             case VrKeyRole.Space:
@@ -597,7 +606,7 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
         switch (key.Role.Value)
         {
             case VrKeyRole.Character:
-                string glyph = key.ActiveGlyph(ShiftActive.Value);
+                string glyph = key.ActiveGlyph(ShiftFor(key));
                 if (!string.IsNullOrEmpty(glyph))
                     dash.FeedSearchChar(glyph[0]);
                 ConsumeOneShotShift();
@@ -679,22 +688,23 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
     // change buys fuck all -xlinka
     private void RefreshShiftVisuals()
     {
-        bool shift = ShiftActive.Value;
         for (int i = 0; i < _keys.Count; i++)
         {
             var key = _keys[i];
             if (key != null && !key.IsDestroyed)
-                key.ApplyShiftState(shift);
+                key.ApplyShiftState(ShiftFor(key));
         }
-
-        var shiftKey = _shiftKey.Target;
-        if (shiftKey == null || shiftKey.IsDestroyed || shiftKey.Slot == null)
-            return;
 
         // off = the keys own fill, the two states paint through its colour driver cos a Helio button drives its own
         // backing and a direct write just gets reverted next pass
-        _shiftLook.Show(ShiftHeld.Value ? ShiftHeldFill : ShiftActive.Value ? InspectorUI.AccentColor : null);
+        color? shiftFill = ShiftHeld.Value ? ShiftHeldFill : ShiftActive.Value ? InspectorUI.AccentColor : null;
+        for (int i = 0; i < _shiftLooks.Count; i++)
+            _shiftLooks[i].Show(shiftFill);
+        _capsLook.Show(CapsLock.Value ? ShiftHeldFill : null);
     }
+
+    // shift with caps on gives lowercase letters, same as a real keyboard
+    private bool ShiftFor(VrKey key) => ShiftActive.Value ^ (CapsLock.Value && key.IsLetter);
 
     private void RefreshPasteKey()
     {
@@ -791,6 +801,8 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
         _grab.OnLocalReleased += OnReleased;
 
         _keys.Clear();
+        _shiftLooks.Clear();
+        VrKey? capsKey = null;
         foreach (var key in Slot.GetComponentsInChildren<VrKey>())
         {
             if (key.IsDestroyed)
@@ -804,13 +816,18 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
             _keys.Add(key);
             if (key.Role.Value == VrKeyRole.Enter && _enterKey == null)
                 _enterKey = key;
-            if (key.Role.Value == VrKeyRole.Shift && _shiftKey.Target == null)
-                _shiftKey.Target = key;
+            if (key.Role.Value == VrKeyRole.Shift)
+            {
+                _shiftKey.Target ??= key;
+                _shiftLooks.Add(KeyLook.Of(key));
+            }
+            else if (key.Role.Value == VrKeyRole.CapsLock)
+                capsKey ??= key;
             else if (key.Role.Value == VrKeyRole.Paste && _pasteKey.Target == null)
                 _pasteKey.Target = key;
         }
         _preview.Target = design.Preview.Target!;
-        _shiftLook = KeyLook.Of(_shiftKey.Target);
+        _capsLook = KeyLook.Of(capsKey);
         _pasteLook = KeyLook.Of(_pasteKey.Target);
     }
 
