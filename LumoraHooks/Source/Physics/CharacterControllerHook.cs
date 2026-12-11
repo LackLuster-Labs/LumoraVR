@@ -48,6 +48,7 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
     private const float HeadProbeRadius = 0.12f;
     private float3 _leanOffset;
     private PhysicsShapeQueryParameters3D? _headProbe;
+    private PhysicsGetRestInfoResult3D? _headContact;
     private SphereShape3D? _headProbeShape;
     private float _headProbeScale = float.NaN;
 
@@ -82,6 +83,7 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
     private readonly List<(Rid Body, GodotObject Collider)> _ownSkipped = new();
     private readonly Dictionary<ulong, Lumora.Core.Slot?> _colliderSlots = new();
     private bool _probeSkipsStale;
+    private global::Godot.Collections.Array<Rid>? _probeSkips;
 
     // GROUND HOLD
     // floors body lands after the characters first step, pain in the arse, so wait for solid ground while the world
@@ -98,6 +100,8 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
     private float _floorComingWaited;
     private bool _groundWarned;
     private PhysicsRayQueryParameters3D? _groundProbe;
+    // filled in place, the dictionary versions made garbage every frame for every person -xlinka
+    private PhysicsIntersectRayResult3D? _groundHit;
 
     private floatQ _bodyStand = floatQ.Identity;
 
@@ -351,8 +355,8 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
         _headProbe.CollisionMask = _characterBody.CollisionMask;
         _headProbe.Transform = new Transform3D(Basis.Identity, new Vector3(headPosition.x, headPosition.y, headPosition.z));
 
-        using var contact = space.GetRestInfo(_headProbe);
-        return contact.Count == 0;
+        _headContact ??= new PhysicsGetRestInfoResult3D();
+        return !space.GetRestInfoInto(_headProbe, _headContact);
     }
 
     private bool HoldForGround(Rid spaceRid, float delta, float scale)
@@ -417,21 +421,21 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
         _groundProbe.From = from;
         _groundProbe.To = to;
 
+        var hit = _groundHit ??= new PhysicsIntersectRayResult3D();
         global::Godot.Collections.Array<Rid>? passed = null;
         bool found = false;
         for (int tries = 0; tries < GroundProbeTries; tries++)
         {
-            using var hit = space.IntersectRay(_groundProbe);
-            if (hit.Count == 0)
+            if (!space.IntersectRayInto(_groundProbe, hit))
                 break;
-            var collider = hit["collider"].AsGodotObject();
+            var collider = hit.Collider;
             if (collider is not CharacterBody3D && !IsOwn(collider))
             {
                 found = true;
                 break;
             }
             passed ??= ProbeSkips();
-            passed.Add(hit["rid"].AsRid());
+            passed.Add(hit.ColliderRid);
             _groundProbe.Exclude = passed;
         }
         if (passed != null)
@@ -460,8 +464,8 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
         _groundProbe.From = from;
         _groundProbe.To = to;
 
-        using var hit = space.IntersectRay(_groundProbe);
-        return hit.Count > 0;
+        _groundHit ??= new PhysicsIntersectRayResult3D();
+        return space.IntersectRayInto(_groundProbe, _groundHit);
     }
 
     private float UserScale()
@@ -662,9 +666,12 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
         }
     }
 
+    // one list refilled every time, a query copies it when its handed over -xlinka
     private global::Godot.Collections.Array<Rid> ProbeSkips()
     {
-        var skips = new global::Godot.Collections.Array<Rid> { _characterBody.GetRid() };
+        var skips = _probeSkips ??= new global::Godot.Collections.Array<Rid>();
+        skips.Clear();
+        skips.Add(_characterBody.GetRid());
         foreach (var (rid, _) in _ownSkipped)
             skips.Add(rid);
         return skips;

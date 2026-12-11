@@ -316,14 +316,14 @@ public partial class WorldHook : IWorldHook, IPhysicsQueryHook, IPhysicsStepHook
         // the loop skips untagged bodies of this world which are other users character capsules, unregistered bodies
         // under an excluded slot, and bodies with no resolvable slot
         // skip and cast again behind it, capped at MaxQueryIterations
+        var result = _rayHit ??= new PhysicsIntersectRayResult3D();
         for (int i = 0; i < MaxQueryIterations; i++)
         {
-            using var result = space.IntersectRay(query);
-            if (result.Count == 0)
+            if (!space.IntersectRayInto(query, result))
                 return false;
 
-            var collider = result[ColliderKey].As<Node>();
-            var rid = result[RidKey].As<Rid>();
+            var collider = result.Collider as Node;
+            var rid = result.ColliderRid;
             if (PassThrough(rid, collider is Area3D, hitTriggers, ray: true))
             {
                 excludeRids.Add(rid);
@@ -336,7 +336,7 @@ public partial class WorldHook : IWorldHook, IPhysicsQueryHook, IPhysicsStepHook
                 ReportUserspaceHit(collider, slot, accepted);
             if (accepted)
             {
-                FillHit(ref hit, (Vector3)result[PositionKey], (Vector3)result[NormalKey], from, slot);
+                FillHit(ref hit, result.Position, result.Normal, from, slot);
                 return true;
             }
             excludeRids.Add(rid);
@@ -349,10 +349,9 @@ public partial class WorldHook : IWorldHook, IPhysicsQueryHook, IPhysicsStepHook
 
     private PhysicsRayQueryParameters3D? _rayQuery;
     private global::Godot.Collections.Array<Rid>? _rayExclude;
-    private static readonly Variant ColliderKey = "collider";
-    private static readonly Variant PositionKey = "position";
-    private static readonly Variant NormalKey = "normal";
-    private static readonly Variant RidKey = "rid";
+    // queries write into result objects kept on the hook, the dictionary and array versions made a heap of wrappers
+    // per call and a beam alone casts every frame -xlinka
+    private PhysicsIntersectRayResult3D? _rayHit;
 
     private bool IsUserspaceWorld => Owner != null && ReferenceEquals(Owner.WorldManager?.UserspaceWorld, Owner);
 
@@ -435,8 +434,9 @@ public partial class WorldHook : IWorldHook, IPhysicsQueryHook, IPhysicsStepHook
     private PhysicsShapeQueryParameters3D? _castQuery;
     private PhysicsShapeQueryParameters3D? _overlapQuery;
     private global::Godot.Collections.Array<Rid>? _castExclude;
-    private static readonly Variant ColliderIdKey = "collider_id";
-    private static readonly Variant PointKey = "point";
+    private PhysicsCastMotionResult3D? _castMotion;
+    private PhysicsGetRestInfoResult3D? _castContact;
+    private PhysicsIntersectShapeResult3D? _overlapHits;
 
     private SphereShape3D Sphere(float radius)
     {
@@ -482,34 +482,39 @@ public partial class WorldHook : IWorldHook, IPhysicsQueryHook, IPhysicsStepHook
         var exclude = _castExclude ??= new global::Godot.Collections.Array<Rid>();
         exclude.Clear();
         query.Exclude = exclude;
+        var motion = _castMotion ??= new PhysicsCastMotionResult3D();
+        var info = _castContact ??= new PhysicsGetRestInfoResult3D();
 
         for (int i = 0; i < MaxQueryIterations; i++)
         {
             query.Transform = new Transform3D(basis, from);
             query.Motion = dir * maxDistance;
-            var motion = space.CastMotion(query);
-            if (motion == null || motion.Length < 2 || motion[1] >= 1f)
+            // the bool only says safe < 1, the cut was always on the unsafe fraction so go by that. a failed cast
+            // leaves both at 1 -xlinka
+            space.CastMotionInto(query, motion);
+            float travel = motion.UnsafeFraction;
+            if (travel >= 1f)
                 return false;
 
-            float distance = motion[1] * maxDistance;
+            float distance = travel * maxDistance;
             var contact = from + dir * distance;
             query.Transform = new Transform3D(basis, contact);
             query.Motion = Vector3.Zero;
 
-            using var info = space.GetRestInfo(query);
-            if (info.Count == 0)
+            if (!space.GetRestInfoInto(query, info))
                 return false; // contact but no rest info to identify/scope the collider
 
-            ulong id = info[ColliderIdKey].AsUInt64();
+            ulong id = info.ColliderId;
             var node = id == 0 ? null : GodotObject.InstanceFromId(id) as Node;
-            var slot = PassThrough(info[RidKey].As<Rid>(), node is Area3D, hitTriggers, ray: true) ? null : ResolveSlot(node);
+            var rid = info.ColliderRid;
+            var slot = PassThrough(rid, node is Area3D, hitTriggers, ray: true) ? null : ResolveSlot(node);
             if (InThisWorld(slot))
             {
-                FillHit(ref hit, (Vector3)info[PointKey], (Vector3)info[NormalKey], from, slot);
+                FillHit(ref hit, info.Point, info.Normal, from, slot);
                 hit.Distance = distance; // sweep travel to contact, not point distance
                 return true;
             }
-            exclude.Add(info[RidKey].As<Rid>());
+            exclude.Add(rid);
             query.Exclude = exclude;
         }
         return false;
@@ -528,15 +533,14 @@ public partial class WorldHook : IWorldHook, IPhysicsQueryHook, IPhysicsStepHook
         query.CollideWithAreas = CastAreas(hitTriggers);
         query.CollisionMask = CollisionBit;
 
-        var hits = space.IntersectShape(query, 32);
-        // typed wrapper isnt IDisposable, the untyped godot Array owns the native result, cheers godot
-        using var hitStorage = (global::Godot.Collections.Array)hits;
-        for (int i = 0; i < hits.Count; i++)
+        var hits = _overlapHits ??= new PhysicsIntersectShapeResult3D { MaxIntersections = 32 };
+        space.IntersectShapeInto(query, hits);
+        int count = hits.GetIntersectionCount();
+        for (int i = 0; i < count; i++)
         {
-            using var found = hits[i];
-            ulong id = found[ColliderIdKey].AsUInt64();
+            ulong id = hits.GetColliderId(i);
             var node = id == 0 ? null : GodotObject.InstanceFromId(id) as Node;
-            if (PassThrough(found[RidKey].As<Rid>(), node is Area3D, hitTriggers, ray: false))
+            if (PassThrough(hits.GetColliderRid(i), node is Area3D, hitTriggers, ray: false))
                 continue;
             var slot = ResolveSlot(node);
             if (InThisWorld(slot) && !results.Contains(slot!))
@@ -551,6 +555,7 @@ public partial class WorldHook : IWorldHook, IPhysicsQueryHook, IPhysicsStepHook
     private float _resolveRadius = float.NaN;
     private PhysicsShapeQueryParameters3D? _resolveQuery;
     private global::Godot.Collections.Array<Rid>? _resolveExclude;
+    private PhysicsGetRestInfoResult3D? _resolveContact;
 
     private PhysicsShapeQueryParameters3D PrepareSphereQuery(float radius, IReadOnlyList<Lumora.Core.Slot>? exclude)
     {
@@ -591,25 +596,25 @@ public partial class WorldHook : IWorldHook, IPhysicsQueryHook, IPhysicsStepHook
 
         var basis = Basis.Identity;
         var c = new Vector3(center.x, center.y, center.z);
+        var info = _resolveContact ??= new PhysicsGetRestInfoResult3D();
         // GetRestInfo only gives the deepest contact. foreign-world or excluded collider means skip and retry so an
         // in-world contact under it still resolves
         for (int i = 0; i < MaxQueryIterations; i++)
         {
             query.Transform = new Transform3D(basis, c);
-            using var info = space.GetRestInfo(query);
-            if (info.Count == 0)
+            if (!space.GetRestInfoInto(query, info))
                 return false;
 
-            var slot = ResolveSlotById(info[ColliderIdKey].AsUInt64());
+            var slot = ResolveSlotById(info.ColliderId);
             if (InThisWorld(slot) && !IsExcluded(slot, exclude))
             {
-                var point = (Vector3)info[PointKey];
-                var n = (Vector3)info[NormalKey];
+                var point = info.Point;
+                var n = info.Normal;
                 correctedCenter = new float3(point.X + n.X * radius, point.Y + n.Y * radius, point.Z + n.Z * radius);
                 normal = new float3(n.X, n.Y, n.Z);
                 return true;
             }
-            _resolveExclude!.Add(info[RidKey].As<Rid>());
+            _resolveExclude!.Add(info.ColliderRid);
             query.Exclude = _resolveExclude;
         }
         return false;
@@ -730,6 +735,14 @@ public partial class WorldHook : IWorldHook, IPhysicsQueryHook, IPhysicsStepHook
         _castQuery?.Dispose(); _castQuery = null;
         _overlapQuery?.Dispose(); _overlapQuery = null;
         _resolveQuery?.Dispose(); _resolveQuery = null;
+        _rayHit?.Dispose(); _rayHit = null;
+        _castMotion?.Dispose(); _castMotion = null;
+        _castContact?.Dispose(); _castContact = null;
+        _overlapHits?.Dispose(); _overlapHits = null;
+        _resolveContact?.Dispose(); _resolveContact = null;
+        _touchHits?.Dispose(); _touchHits = null;
+        _pieceFound?.Dispose(); _pieceFound = null;
+        _pieceContact?.Dispose(); _pieceContact = null;
         if (_rayExclude != null) ((global::Godot.Collections.Array)_rayExclude).Dispose();
         if (_castExclude != null) ((global::Godot.Collections.Array)_castExclude).Dispose();
         if (_resolveExclude != null) ((global::Godot.Collections.Array)_resolveExclude).Dispose();

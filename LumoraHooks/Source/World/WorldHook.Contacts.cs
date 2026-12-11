@@ -23,24 +23,24 @@ public partial class WorldHook : IPhysicsContactHook
         var query = PrepareSphereQuery(radius, exclude);
 
         var c = new Vector3(center.x, center.y, center.z);
+        var info = _resolveContact ??= new PhysicsGetRestInfoResult3D();
         for (int i = 0; i < MaxQueryIterations; i++)
         {
             query.Transform = new Transform3D(Basis.Identity, c);
-            using var info = space.GetRestInfo(query);
-            if (info.Count == 0)
+            if (!space.GetRestInfoInto(query, info))
                 return false;
 
-            var slot = ResolveSlotById(info[ColliderIdKey].AsUInt64());
+            var slot = ResolveSlotById(info.ColliderId);
             if (InThisWorld(slot) && !IsExcluded(slot, exclude))
             {
-                var point = (Vector3)info[PointKey];
-                var n = (Vector3)info[NormalKey];
+                var point = info.Point;
+                var n = info.Normal;
                 correctedCenter = new float3(point.X + n.X * radius, point.Y + n.Y * radius, point.Z + n.Z * radius);
                 normal = new float3(n.X, n.Y, n.Z);
                 met = slot;
                 return true;
             }
-            _resolveExclude!.Add(info[RidKey].As<Rid>());
+            _resolveExclude!.Add(info.ColliderRid);
             query.Exclude = _resolveExclude;
         }
         return false;

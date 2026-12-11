@@ -55,6 +55,9 @@ public partial class WorldHook : IPhysicsShapeQueryHook
     private readonly List<Hit> _pieceHits = new();
     private PhysicsShapeQueryParameters3D? _pieceQuery;
     private global::Godot.Collections.Array<Rid>? _pieceExclude;
+    // shared like the query, every reader is done with it before the next piece query runs -xlinka
+    private PhysicsIntersectShapeResult3D? _pieceFound;
+    private PhysicsGetRestInfoResult3D? _pieceContact;
     private CapsuleShape3D? _reachShape;
 
     // QUERIES IN A COLLIDER'S OWN SHAPE
@@ -123,12 +126,12 @@ public partial class WorldHook : IPhysicsShapeQueryHook
                 query.CollideWithBodies = false;
                 exclude.Clear();
                 query.Exclude = exclude;
-                var hits = space.IntersectShape(query, MaxPieceHits);
-                using var storage = (global::Godot.Collections.Array)hits;
-                for (int i = 0; i < hits.Count; i++)
+                var hits = PieceFound();
+                space.IntersectShapeInto(query, hits);
+                int count = hits.GetIntersectionCount();
+                for (int i = 0; i < count; i++)
                 {
-                    using var found = hits[i];
-                    if (target.Contains(found[RidKey].As<Rid>()))
+                    if (target.Contains(hits.GetColliderRid(i)))
                         return true;
                 }
             }
@@ -160,16 +163,18 @@ public partial class WorldHook : IPhysicsShapeQueryHook
         var exclude = _pieceExclude ??= new global::Godot.Collections.Array<Rid>();
         exclude.Clear();
         query.Exclude = exclude;
-        var hits = space.IntersectShape(query, MaxPieceHits);
-        using var storage = (global::Godot.Collections.Array)hits;
-        for (int i = 0; i < hits.Count; i++)
+        var hits = PieceFound();
+        space.IntersectShapeInto(query, hits);
+        int count = hits.GetIntersectionCount();
+        for (int i = 0; i < count; i++)
         {
-            using var found = hits[i];
-            if (_pieceOwners.Contains(found[RidKey].As<Rid>()))
+            if (_pieceOwners.Contains(hits.GetColliderRid(i)))
                 return true;
         }
         return false;
     }
+
+    private PhysicsIntersectShapeResult3D PieceFound() => _pieceFound ??= new PhysicsIntersectShapeResult3D { MaxIntersections = MaxPieceHits };
 
     private bool PiecesOf(Collider collider, List<Piece> into, List<Rid> owners)
     {
@@ -199,7 +204,7 @@ public partial class WorldHook : IPhysicsShapeQueryHook
     private static void AddBodyPieces(Rid body, List<Piece> into, List<Rid> owners)
     {
         owners.Add(body);
-        var at = PhysicsServer3D.BodyGetState(body, PhysicsServer3D.BodyState.Transform).AsTransform3D();
+        var at = BodyPose(body);
         int count = PhysicsServer3D.BodyGetShapeCount(body);
         for (int i = 0; i < count; i++)
             into.Add(new Piece(PhysicsServer3D.BodyGetShape(body, i), at * PhysicsServer3D.BodyGetShapeTransform(body, i)));
@@ -211,12 +216,19 @@ public partial class WorldHook : IPhysicsShapeQueryHook
     {
         var body = rigid.BodyRid;
         owners.Add(body);
-        var at = PhysicsServer3D.BodyGetState(body, PhysicsServer3D.BodyState.Transform).AsTransform3D();
+        var at = BodyPose(body);
         _rigidShapes.Clear();
         rigid.LiveShapes(_rigidShapes);
         foreach (var (shape, pose) in _rigidShapes)
             into.Add(new Piece(shape, at * pose));
     }
+
+    // the direct state hands the pose back as a plain struct, BodyGetState boxes it in a Variant that drags a
+    // finalizer along on every bloody call. a body outside any space has no direct state so it goes the old way -xlinka
+    private static Transform3D BodyPose(Rid body)
+        => PhysicsServer3D.BodyGetDirectState(body) is { } state
+            ? state.Transform
+            : PhysicsServer3D.BodyGetState(body, PhysicsServer3D.BodyState.Transform).AsTransform3D();
 
     private static void AddAreaPieces(Rid area, List<Piece> into, List<Rid> owners)
     {
@@ -242,13 +254,13 @@ public partial class WorldHook : IPhysicsShapeQueryHook
         foreach (var rid in own)
             exclude.Add(rid);
         query.Exclude = exclude;
-        var hits = space.IntersectShape(query, MaxPieceHits);
-        using var storage = (global::Godot.Collections.Array)hits;
-        for (int i = 0; i < hits.Count; i++)
+        var hits = PieceFound();
+        space.IntersectShapeInto(query, hits);
+        int count = hits.GetIntersectionCount();
+        for (int i = 0; i < count; i++)
         {
-            using var found = hits[i];
-            var rid = found[RidKey].As<Rid>();
-            var node = found[ColliderKey].As<GodotObject>();
+            var rid = hits.GetColliderRid(i);
+            var node = hits.GetCollider(i);
             HitKind kind;
             Lumora.Core.Slot? slot;
             if (_standInBodies.Contains(rid))
@@ -439,12 +451,12 @@ public partial class WorldHook : IPhysicsShapeQueryHook
                 exclude.Add(_pieceHits[i].Body);
         }
         query.Exclude = exclude;
-        using var info = space.GetRestInfo(query);
+        var info = _pieceContact ??= new PhysicsGetRestInfoResult3D();
         var origin = piece.At.Origin;
-        if (info.Count == 0)
+        if (!space.GetRestInfoInto(query, info))
             return (new float3(origin.X, origin.Y, origin.Z), float3.Zero);
-        var point = (Vector3)info[PointKey];
-        var normal = (Vector3)info[NormalKey];
+        var point = info.Point;
+        var normal = info.Normal;
         return (new float3(point.X, point.Y, point.Z), new float3(normal.X, normal.Y, normal.Z));
     }
 
@@ -467,7 +479,7 @@ public partial class WorldHook : IPhysicsShapeQueryHook
         int count = PhysicsServer3D.BodyGetShapeCount(rid);
         if (count == 0)
             return;
-        var at = PhysicsServer3D.BodyGetState(rid, PhysicsServer3D.BodyState.Transform).AsTransform3D();
+        var at = BodyPose(rid);
         _pieceOwners.Clear();
         _pieceOwners.Add(rid);
         for (int s = 0; s < count; s++)

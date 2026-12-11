@@ -30,6 +30,7 @@ public partial class WorldHook
     private PhysicsShapeQueryParameters3D? _touchQuery;
     private CapsuleShape3D? _touchShape;
     private global::Godot.Collections.Array<Rid>? _touchExclude;
+    private PhysicsIntersectShapeResult3D? _touchHits;
     private ulong _standInFrame;
     private double _standInTime = double.NaN;
 
@@ -186,10 +187,12 @@ public partial class WorldHook
             exclude.Add(self);
         query.Exclude = exclude;
         query.Transform = pose;
-        var hits = space.IntersectShape(query, 16);
-        foreach (var hit in hits)
+        var hits = _touchHits ??= new PhysicsIntersectShapeResult3D { MaxIntersections = 16 };
+        space.IntersectShapeInto(query, hits);
+        int count = hits.GetIntersectionCount();
+        for (int i = 0; i < count; i++)
         {
-            var rid = hit[RidKey].As<Rid>();
+            var rid = hits.GetColliderRid(i);
             if (_standInBodies.Contains(rid) || !_slotsByBody.TryGetValue(rid, out var slot) || !InThisWorld(slot))
                 continue;
             slot.GetComponent<RigidBody>()?.Touched(user);

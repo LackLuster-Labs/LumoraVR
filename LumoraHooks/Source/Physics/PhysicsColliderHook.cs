@@ -395,6 +395,8 @@ namespace Lumora.Godot.Hooks
         private const int MaxWoken = 256;
         private const float WakeReach = 0.05f;
         private static BoxShape3D? _wakeBox;
+        private static PhysicsShapeQueryParameters3D? _wakeQuery;
+        private static PhysicsIntersectShapeResult3D? _wakeHits;
 
         private void WakeResting()
         {
@@ -410,17 +412,18 @@ namespace Lumora.Godot.Hooks
             var centre = bounds.Center;
             _wakeBox ??= new BoxShape3D();
             _wakeBox.Size = new Vector3(size.x + 2f * WakeReach, size.y + 2f * WakeReach, size.z + 2f * WakeReach);
-            var query = new PhysicsShapeQueryParameters3D
+            var query = _wakeQuery ??= new PhysicsShapeQueryParameters3D();
+            query.ShapeRid = _wakeBox.GetRid();
+            query.Transform = new Transform3D(Basis.Identity, new Vector3(centre.x, centre.y, centre.z));
+            query.CollisionMask = WorldHook.GetCollisionBitFor(Owner.World);
+            query.CollideWithAreas = false;
+            query.CollideWithBodies = true;
+            var hits = _wakeHits ??= new PhysicsIntersectShapeResult3D { MaxIntersections = MaxWoken };
+            space.IntersectShapeInto(query, hits);
+            int count = hits.GetIntersectionCount();
+            for (int i = 0; i < count; i++)
             {
-                ShapeRid = _wakeBox.GetRid(),
-                Transform = new Transform3D(Basis.Identity, new Vector3(centre.x, centre.y, centre.z)),
-                CollisionMask = WorldHook.GetCollisionBitFor(Owner.World),
-                CollideWithAreas = false,
-                CollideWithBodies = true,
-            };
-            foreach (var hit in space.IntersectShape(query, MaxWoken))
-            {
-                var rid = hit["rid"].AsRid();
+                var rid = hits.GetColliderRid(i);
                 if (rid.IsValid && PhysicsServer3D.BodyGetMode(rid) == PhysicsServer3D.BodyMode.Rigid)
                     PhysicsServer3D.BodySetState(rid, PhysicsServer3D.BodyState.Sleeping, false);
             }
