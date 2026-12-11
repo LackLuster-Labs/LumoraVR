@@ -194,10 +194,17 @@ public partial class LumoraEngineRunner : Node
 		return image.GetData();
 	}
 
+	// godot's push error builds a managed stack trace with file and line for the editor's error list, the first one in a
+	// process loads the pdb readers and froze every client for 1 to 17 s, outside the editor it prints plain -xlinka
+	private bool _errorsToEditor;
+
 	private void LogCallback(LumoraLogger.LogLevel level,String message){
 		switch(level){
 			case LumoraLogger.LogLevel.ERROR:
-				GD.PushError(message);
+				if (_errorsToEditor)
+					GD.PushError(message);
+				else
+					GD.PrintErr("ERROR: " + message);
 				break;
 			case LumoraLogger.LogLevel.WARN:
 				GD.Print("WARNING: " + message);
@@ -232,6 +239,7 @@ public partial class LumoraEngineRunner : Node
 	{
 		if (DiscordManager.ExitAfterHandoff)
 			return;
+		_errorsToEditor = OS.HasFeature("editor");
 		LumoraLogger.LogToGameEngine += LogCallback;
 		// XR allocates its first eye buffers before hook registration. Apply the device limits there too. - xlinka
 		GodotHookRegistry.IdentifyDevice();

@@ -878,11 +878,13 @@ public class WorldManager : IDisposable
                         continue;
                     }
                     _backgroundUpdateAccum[world] = 0.0;
+                    world.LateUpdateFollows = false;
                     world.Update(acc); // accumulated time, keeps the world clock right
                 }
                 else
                 {
                     _backgroundUpdateAccum.Remove(world); // just focused/overlaid, drop any stale accumulator
+                    world.LateUpdateFollows = true;
                     world.Update(delta);
                 }
             }

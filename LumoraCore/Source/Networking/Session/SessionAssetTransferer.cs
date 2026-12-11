@@ -657,11 +657,59 @@ public class SessionAssetTransferer : IDisposable
 
     public Session Session { get; }
 
-    // for the Network debug tab, under the jobs' own lock
-    public int UploadJobCount { get { lock (_lock) { return _transmitJobs.Count + _transmitJobsToInitialize.Count; } } }
-    public int DownloadJobCount { get { lock (_lock) { return _receiveJobs.Count; } } }
-    public int PendingAssetRequestCount { get { lock (_lock) { return _fetches.Count; } } }
-    public int PendingRelayCount { get { lock (_lock) { return _pendingRelays.Count; } } }
+    // for the Network debug tab, what the transfer thread last saw
+    public int UploadJobCount => Volatile.Read(ref _seen).Uploads;
+    public int DownloadJobCount => Volatile.Read(ref _seen).Downloads.Length;
+    public int PendingAssetRequestCount => Volatile.Read(ref _seen).Fetches;
+    public int PendingRelayCount => Volatile.Read(ref _seen).Relays;
+
+    // READ ON THE FRAME, NEVER UNDER THE LOCK. -xlinka
+    // a busy receive takes the jobs lock back for every chunk, thousands a second, and a frame waiting its turn lost
+    // that race for seconds while an avatar came in, every arrival readout froze every machine it was on. the transfer
+    // thread swaps in what it sees at most every SeenEverySeconds and readers take that
+    private sealed record Seen(
+        (string Address, long Received, long Total)[] Downloads,
+        AssetTransfer[] Transfers,
+        int Uploads,
+        int Fetches,
+        int Relays);
+
+    private Seen _seen = new(Array.Empty<(string, long, long)>(), Array.Empty<AssetTransfer>(), 0, 0, 0);
+    private double _seenAt;
+    private const double SeenEverySeconds = 0.1;
+
+    // under _lock
+    private void TakeSeen(double now)
+    {
+        _seenAt = now;
+        var downloads = new (string Address, long Received, long Total)[_receiveJobs.Count + _fetches.Count];
+        var transfers = new AssetTransfer[_transmitJobs.Count + _receiveJobs.Count];
+        int d = 0, t = 0;
+        foreach (var job in _transmitJobs.Values)
+            transfers[t++] = new AssetTransfer(job.AssetUri, true, job.SentBytes, job.TotalBytes);
+        foreach (var job in _receiveJobs.Values)
+        {
+            downloads[d++] = (UriKey(job.AssetUri), job.ReceivedBytes, job.TotalBytes);
+            transfers[t++] = new AssetTransfer(job.AssetUri, false, job.ReceivedBytes, job.TotalBytes);
+        }
+        foreach (var pair in _fetches)
+            downloads[d++] = (pair.Key, 0, 0);
+        Volatile.Write(ref _seen, new Seen(downloads, transfers, _transmitJobs.Count + _transmitJobsToInitialize.Count,
+            _fetches.Count, _pendingRelays.Count));
+    }
+
+    // transfer thread, between messages
+    private void SeeSoon()
+    {
+        double now = Now;
+        if (now - _seenAt < SeenEverySeconds)
+            return;
+        lock (_lock)
+        {
+            if (!_disposed)
+                TakeSeen(now);
+        }
+    }
 
     public readonly struct AssetTransfer
     {
@@ -681,30 +729,11 @@ public class SessionAssetTransferer : IDisposable
         public float Fraction => Total > 0 ? (float)Transferred / Total : 0f;
     }
 
-    // safe from the render/UI thread
-    public List<AssetTransfer> GetActiveTransfers()
-    {
-        var list = new List<AssetTransfer>();
-        lock (_lock)
-        {
-            foreach (var job in _transmitJobs.Values)
-                list.Add(new AssetTransfer(job.AssetUri, true, job.SentBytes, job.TotalBytes));
-            foreach (var job in _receiveJobs.Values)
-                list.Add(new AssetTransfer(job.AssetUri, false, job.ReceivedBytes, job.TotalBytes));
-        }
-        return list;
-    }
+    // safe from the render/UI thread, a tenth of a second old at most while anything moves
+    public List<AssetTransfer> GetActiveTransfers() => new(Volatile.Read(ref _seen).Transfers);
 
     public void CollectDownloads(List<(string Address, long Received, long Total)> into)
-    {
-        lock (_lock)
-        {
-            foreach (var job in _receiveJobs.Values)
-                into.Add((UriKey(job.AssetUri), job.ReceivedBytes, job.TotalBytes));
-            foreach (var pair in _fetches)
-                into.Add((pair.Key, 0, 0));
-        }
-    }
+        => into.AddRange(Volatile.Read(ref _seen).Downloads);
 
     // one per session, newest last. a machine can be in several since its home is hosted too
     // so a fetch has to go to the session whose peers can serve it
@@ -784,13 +813,16 @@ public class SessionAssetTransferer : IDisposable
         while (!_disposed)
         {
             double wait = nextSweep - Now;
-            if (wait > 0 && _incoming.IsEmpty)
+            if (wait > 0 && _incoming.IsEmpty && _asks.IsEmpty)
                 _incomingSignal.WaitOne(TimeSpan.FromSeconds(wait));
+            TakeAsks();
             while (_incoming.TryDequeue(out var message))
             {
                 try
                 {
                     ProcessMessage(message);
+                    TakeAsks();
+                    SeeSoon();
                 }
                 catch (Exception ex)
                 {
@@ -807,6 +839,7 @@ public class SessionAssetTransferer : IDisposable
                 try
                 {
                     Update();
+                    SeeSoon();
                 }
                 catch (Exception ex)
                 {
@@ -886,55 +919,105 @@ public class SessionAssetTransferer : IDisposable
     internal string TurnsKey => _turnsKey ??= "session:" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this);
     private string? _turnsKey;
 
-    // AssetRequest goes to the host on clients, to the owners connection on the authority
+    // AssetRequest goes to the host on clients, to the owners connection on the authority. a caller that finds the
+    // jobs lock taken leaves its ask for the transfer thread, behind any ask already left so they go out in the order
+    // asked, and gets its answer from there like every other answer. a frame never waits behind a busy receive
     public void RequestAsset(Uri assetUri, Action<Uri, string> onGathered, Action<Uri, long, long>? onProgress = null)
     {
+        if (!_asks.IsEmpty || !Monitor.TryEnter(_lock))
+        {
+            _asks.Enqueue((assetUri, onGathered, onProgress));
+            _incomingSignal.Set();
+            if (_disposed)
+                AnswerLeftAsks();
+            return;
+        }
+        try
+        {
+            AskHeld(assetUri, onGathered, onProgress);
+        }
+        finally
+        {
+            Monitor.Exit(_lock);
+        }
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentQueue<(Uri Uri, Action<Uri, string> Gathered, Action<Uri, long, long>? Progress)> _asks = new();
+
+    // transfer thread
+    private void TakeAsks()
+    {
+        if (_asks.IsEmpty)
+            return;
         lock (_lock)
         {
-            if (_disposed)
-            {
-                onGathered(assetUri, null!);
-                return;
-            }
-            var uriStr = UriKey(assetUri);
-            if (_fetches.TryGetValue(uriStr, out var waiting))
-            {
-                // already in flight, add to its waiters
-                waiting.Waiters.Add(new GatherCallbacks(onGathered, onProgress));
-                return;
-            }
-
-            IConnection target;
-            if (Session.World.IsAuthority)
-            {
-                // Authority -> request from the machine that owns this local:// asset
-                var machineId = ExtractMachineId(assetUri);
-                var owner = Session.World.GetAllUsers()
-                    ?.FirstOrDefault(u => u.MachineID?.Value == machineId);
-                if (owner == null || !Session.Connections.TryGetConnection(owner, out target))
-                {
-                    LumoraLogger.Warn($"AssetTransferer: no peer for machine '{machineId}', cannot fetch {uriStr}");
-                    onGathered(assetUri, null!);
-                    return;
-                }
-            }
-            else
-            {
-                target = Session.Connections.HostConnection;
-            }
-
-            if (target == null)
-            {
-                onGathered(assetUri, null!);
-                return;
-            }
-
-            var fetch = new PendingFetch(target);
-            fetch.Waiters.Add(new GatherCallbacks(onGathered, onProgress));
-            _fetches[uriStr] = fetch;
-            SendAssetRequest(assetUri, target);
-            LumoraLogger.Debug($"AssetTransferer: requested {uriStr}");
+            while (_asks.TryDequeue(out var ask))
+                AskHeld(ask.Uri, ask.Gathered, ask.Progress);
         }
+    }
+
+    // after leaving nothing takes asks any more, whoever waits on one hears no
+    private void AnswerLeftAsks()
+    {
+        while (_asks.TryDequeue(out var ask))
+        {
+            try
+            {
+                ask.Gathered(ask.Uri, null!);
+            }
+            catch (Exception ex)
+            {
+                LumoraLogger.Warn($"AssetTransferer: answering an ask for {ask.Uri.OriginalString} on leaving threw: {ex.Message}");
+            }
+        }
+    }
+
+    // under _lock
+    private void AskHeld(Uri assetUri, Action<Uri, string> onGathered, Action<Uri, long, long>? onProgress)
+    {
+        if (_disposed)
+        {
+            onGathered(assetUri, null!);
+            return;
+        }
+        var uriStr = UriKey(assetUri);
+        if (_fetches.TryGetValue(uriStr, out var waiting))
+        {
+            // already in flight, add to its waiters
+            waiting.Waiters.Add(new GatherCallbacks(onGathered, onProgress));
+            return;
+        }
+
+        IConnection target;
+        if (Session.World.IsAuthority)
+        {
+            // Authority -> request from the machine that owns this local:// asset
+            var machineId = ExtractMachineId(assetUri);
+            var owner = Session.World.GetAllUsers()
+                ?.FirstOrDefault(u => u.MachineID?.Value == machineId);
+            if (owner == null || !Session.Connections.TryGetConnection(owner, out target))
+            {
+                LumoraLogger.Warn($"AssetTransferer: no peer for machine '{machineId}', cannot fetch {uriStr}");
+                onGathered(assetUri, null!);
+                return;
+            }
+        }
+        else
+        {
+            target = Session.Connections.HostConnection;
+        }
+
+        if (target == null)
+        {
+            onGathered(assetUri, null!);
+            return;
+        }
+
+        var fetch = new PendingFetch(target);
+        fetch.Waiters.Add(new GatherCallbacks(onGathered, onProgress));
+        _fetches[uriStr] = fetch;
+        SendAssetRequest(assetUri, target);
+        LumoraLogger.Debug($"AssetTransferer: requested {uriStr}");
     }
 
     private void SendAssetRequest(Uri assetUri, IConnection target)
@@ -1881,17 +1964,26 @@ public class SessionAssetTransferer : IDisposable
     }
 
     // fail pending requests on leave or gathers hang. reply after the lock, a waiter might retry another session -xlinka
+    // the frame leaving a world only marks it gone, the rest waits its turn at the lock on the pool, a busy receive
+    // held the leaving machine's frame for a second
     public void Dispose()
     {
         lock (_live)
             _live.Remove(this);
+        if (Interlocked.Exchange(ref _closing, 1) != 0)
+            return;
+        _disposed = true;
+        _incomingSignal.Set();
+        Task.Run(Close);
+    }
+
+    private int _closing;
+
+    private void Close()
+    {
         List<(Uri Uri, List<GatherCallbacks> Waiters)> unanswered;
         lock (_lock)
         {
-            if (_disposed)
-                return;
-            _disposed = true;
-            _incomingSignal.Set();
             unanswered = _fetches.Select(kv => (new Uri(kv.Key), kv.Value.Waiters.ToList())).ToList();
             foreach (var job in _transmitJobs.Values)
                 if (!job.Busy)
@@ -1931,5 +2023,6 @@ public class SessionAssetTransferer : IDisposable
                 }
             }
         }
+        AnswerLeftAsks();
     }
 }

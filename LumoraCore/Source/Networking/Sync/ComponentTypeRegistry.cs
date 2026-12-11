@@ -53,6 +53,9 @@ public static class ComponentTypeRegistry
 
 	private static void RegisterAssembly(Assembly assembly)
 	{
+		if (!MayHoldComponents(assembly))
+			return;
+
 		Type[] types;
 		try
 		{
@@ -72,6 +75,29 @@ public static class ComponentTypeRegistry
 			{
 				RegisterType(type);
 			}
+		}
+	}
+
+	// a component's assembly references the one Component lives in, the runtime's own libraries never do, and GetTypes
+	// on one loading late was a type load for every type in it on whatever thread pulled it in -xlinka
+	private static bool MayHoldComponents(Assembly assembly)
+	{
+		var core = typeof(Component).Assembly;
+		if (assembly.IsDynamic || ReferenceEquals(assembly, core))
+			return true;
+		try
+		{
+			string? coreName = core.GetName().Name;
+			foreach (var reference in assembly.GetReferencedAssemblies())
+			{
+				if (string.Equals(reference.Name, coreName, StringComparison.Ordinal))
+					return true;
+			}
+			return false;
+		}
+		catch (Exception)
+		{
+			return true;
 		}
 	}
 

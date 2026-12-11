@@ -3127,6 +3127,9 @@ public class World : IPermissionWorldFacts
 	public void Update(double delta)
 	{
 		WorldThreadId = Environment.CurrentManagedThreadId;
+		// a late update that never came still lets the sync thread go, a frame late rather than a second
+		if (_refreshOwed)
+			OweNoRefresh();
 
 		if (_state != WorldState.Running) return;
 
@@ -3264,11 +3267,12 @@ public class World : IPermissionWorldFacts
 			else if (_slowFrameCount > 0 && Time.TotalTime - _slowWindowStart >= SlowReportWindowSeconds)
 				FlushSlowFrameReport();
 
-			// the sync thread waits for this before new-user init, so OnUserJoined has fired and avatars exist
-			if (_session?.Sync != null)
-			{
-				_session.Sync.SignalRefreshFinished();
-			}
+			// the sync thread waits for this before new-user init, so OnUserJoined has fired and avatars exist. a late
+			// update coming this frame sends it instead, see LateUpdateFollows
+			if (LateUpdateFollows)
+				_refreshOwed = true;
+			else
+				_session?.Sync?.SignalRefreshFinished();
 
 			// missing-root respawn watchdog, heals a bodyless local user. -xlinka
 			TickMissingRootWatchdog();
@@ -3313,10 +3317,27 @@ public class World : IPermissionWorldFacts
 		finally
 		{
 			_hookManager?.ImplementerUnlock();
+			if (_refreshOwed)
+				OweNoRefresh();
 		}
 	}
 
 	private double _lastLateMs;
+
+	// THE SYNC CYCLE STARTS AFTER THE LATE UPDATE. -xlinka
+	// told at the end of Update the sync thread took the model for its deltas and its next messages right then, and
+	// the late update straight after sat waiting on it every cycle, tens to hundreds of ms a frame while a body or an
+	// avatar came in. let go after the late pass its turn runs while this machine draws, and the deltas carry what the
+	// late pass moved this frame. the world manager sets this for worlds it late updates this frame
+	internal bool LateUpdateFollows { get; set; }
+
+	private bool _refreshOwed;
+
+	private void OweNoRefresh()
+	{
+		_refreshOwed = false;
+		_session?.Sync?.SignalRefreshFinished();
+	}
 
 	public readonly struct FrameProfile
 	{

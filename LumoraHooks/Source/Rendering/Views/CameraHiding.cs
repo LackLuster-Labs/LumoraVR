@@ -55,6 +55,7 @@ internal static class CameraHiding
         public uint Written;
         public Group Group;
         public int Stamp;
+        public Callable Exit;
     }
 
     private sealed class Held
@@ -87,6 +88,7 @@ internal static class CameraHiding
     private static int _version;
     private static bool _warned;
     private static SceneTree? _watched;
+    private static bool _watchingAdded;
 
     // places whose camera isnt filming, and which of those sit out of the table because the bits ran out
     private static ulong _idle;
@@ -242,18 +244,14 @@ internal static class CameraHiding
         if (on && _watched == null && tree != null)
         {
             _watched = tree;
-            tree.NodeAdded += OnNodeAdded;
-            tree.NodeRemoved += OnNodeRemoved;
             tree.ProcessFrame += OnFrame;
+            WatchAdded(Roots.Count > 0);
         }
         else if (!on && _watched != null)
         {
+            WatchAdded(false);
             if (GodotObject.IsInstanceValid(_watched))
-            {
-                _watched.NodeAdded -= OnNodeAdded;
-                _watched.NodeRemoved -= OnNodeRemoved;
                 _watched.ProcessFrame -= OnFrame;
-            }
             _watched = null;
             Arrived.Clear();
             Rounds.Clear();
@@ -272,13 +270,41 @@ internal static class CameraHiding
         }
     }
 
-    private static void OnNodeRemoved(Node node)
+    // the tree hands every node it takes over as a managed object and one the engine made itself, every skeleton's
+    // simulator, gets a wrapper built right there, so arrivals are only watched while a listed root can be above them
+    private static void WatchAdded(bool on)
     {
-        if (node is not VisualInstance3D visual)
+        var tree = _watched;
+        if (on == _watchingAdded || tree == null)
             return;
+        _watchingAdded = on;
+        if (!GodotObject.IsInstanceValid(tree))
+            return;
+        if (on)
+            tree.NodeAdded += OnNodeAdded;
+        else
+            tree.NodeAdded -= OnNodeAdded;
+    }
+
+    // a hidden renderer says itself when it leaves the tree, the tree's own removal signal cost about a second of
+    // wrappers on every machine each time someone left -xlinka
+    private static void WatchExit(VisualInstance3D node, Worn worn)
+    {
+        worn.Exit = Callable.From(() => OnWornExit(node));
+        node.Connect(Node.SignalName.TreeExiting, worn.Exit);
+    }
+
+    private static void UnwatchExit(VisualInstance3D node, Worn worn)
+    {
+        if (GodotObject.IsInstanceValid(node) && node.IsConnected(Node.SignalName.TreeExiting, worn.Exit))
+            node.Disconnect(Node.SignalName.TreeExiting, worn.Exit);
+    }
+
+    private static void OnWornExit(VisualInstance3D node)
+    {
         lock (Gate)
         {
-            if (WornBy.ContainsKey(visual) && Release(visual))
+            if (WornBy.ContainsKey(node) && Release(node))
                 Publish();
         }
     }
@@ -394,7 +420,10 @@ internal static class CameraHiding
         if (node.Layers != next)
             node.Layers = next;
         if (!WornBy.TryGetValue(node, out var worn))
+        {
             WornBy[node] = worn = new Worn();
+            WatchExit(node, worn);
+        }
         worn.Group = group;
         worn.Original = original;
         worn.Written = next;
@@ -411,6 +440,7 @@ internal static class CameraHiding
         {
             changed |= Drop(worn.Group);
             WornBy.Remove(node);
+            UnwatchExit(node, worn);
             worn = null;
         }
         if (worn == null)
@@ -484,6 +514,7 @@ internal static class CameraHiding
     {
         if (!WornBy.Remove(node, out var worn))
             return false;
+        UnwatchExit(node, worn);
         PutBack(node, worn);
         return Drop(worn.Group);
     }
@@ -595,6 +626,7 @@ internal static class CameraHiding
             }
             else if (WornBy.Remove(step.Node, out var lost))
             {
+                UnwatchExit(step.Node, lost);
                 PutBack(step.Node, lost);
             }
         }
@@ -607,11 +639,15 @@ internal static class CameraHiding
         foreach (var node in Gone)
         {
             if (WornBy.Remove(node, out var worn))
+            {
+                UnwatchExit(node, worn);
                 PutBack(node, worn);
+            }
         }
         Arrived.Clear();
         Rounds.Clear();
         _round = 0;
+        WatchAdded(Roots.Count > 0);
         Publish();
     }
 
