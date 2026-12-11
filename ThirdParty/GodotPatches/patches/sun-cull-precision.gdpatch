@@ -1,0 +1,68 @@
+about: sun shadow caster culling builds its silhouette planes from a normal and a point so long cascades keep them
+# the old three point planes lost precision far out and the dropped planes let far casters into every cascade
+
+@@ file: servers/rendering/rendering_light_culler.cpp
+@@ hunk: planes from normal and point
+@@ in: bool RenderingLightCuller::add_light_camera_planes_directional(LightCullPlanes &r_cull_planes, const LightSource &p_light_source, const CullFrustumData &p_cull_frustum) {
+@@ find
+	const Vector3 *const frustum_points = p_cull_frustum.frustum_points;
+
+	for (int e = 0; e < n_edges; e++) {
+		int i0 = entry[e];
+		int i1 = entry[e + 1];
+
+		const Vector3 &pt0 = frustum_points[i0];
+		const Vector3 &pt1 = frustum_points[i1];
+
+		// Create a third point from the light direction.
+		Vector3 pt2 = pt0 - p_light_source.dir;
+
+		if (!_is_colinear_tri(pt0, pt1, pt2)) {
+			// Create plane from 3 points.
+			Plane p(pt0, pt1, pt2);
+			r_cull_planes.add_cull_plane(p);
+		}
+	}
+
+	// Last to 0 edge.
+	if (n_edges) {
+		int i0 = entry[n_edges]; // Last.
+		int i1 = entry[0]; // First.
+
+		const Vector3 &pt0 = frustum_points[i0];
+		const Vector3 &pt1 = frustum_points[i1];
+
+		// Create a third point from the light direction.
+		Vector3 pt2 = pt0 - p_light_source.dir;
+
+		if (!_is_colinear_tri(pt0, pt1, pt2)) {
+			// Create plane from 3 points.
+			Plane p(pt0, pt1, pt2);
+			r_cull_planes.add_cull_plane(p);
+		}
+	}
+@@ replace
+	DEV_CHECK_ONCE(p_light_source.dir.is_normalized());
+
+	const Vector3 *const frustum_points = p_cull_frustum.frustum_points;
+
+	// lumora: each silhouette edge and the sun direction make a plane, built from its normal and a point. three far
+	// apart points lost the plane to cancellation on long cascades and the collinear test then threw good planes away.
+	// an edge near parallel to the sun is skipped, a missing plane only culls less - xlinka
+	for (int e = 0; e <= n_edges; e++) {
+		int i0 = entry[e];
+		int i1 = entry[e == n_edges ? 0 : e + 1];
+
+		const Vector3 &pt0 = frustum_points[i0];
+		const Vector3 &pt1 = frustum_points[i1];
+
+		Vector3 edge = (pt1 - pt0).normalized();
+		Vector3 normal = edge.cross(p_light_source.dir);
+		float normal_length = normal.length();
+
+		if (normal_length > 0.01f) {
+			normal /= normal_length;
+			r_cull_planes.add_cull_plane(Plane(normal, normal.dot(pt0)));
+		}
+	}
+@@ end

@@ -45,6 +45,13 @@ PATCH_ORDER = (
     "wasapi-input-switch.gdpatch",
     "pico-body-tracking.gdpatch",
     "mobile-depth-prepass.gdpatch",
+    "skeleton-bulk-upload.gdpatch",
+    "cascade-cull-band.gdpatch",
+    "shadow-batch-key.gdpatch",
+    "sun-cull-precision.gdpatch",
+    "shadow-slot-version.gdpatch",
+    "shadow-lod-scale.gdpatch",
+    "multimesh-instance-index.gdpatch",
 )
 
 

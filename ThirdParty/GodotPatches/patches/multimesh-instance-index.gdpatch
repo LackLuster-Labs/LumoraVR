@@ -1,0 +1,12 @@
+about: a multimesh fragment reads its instance index from the draw call instead of an interpolated varying
+# one value for the whole draw, fewer registers and loads in every multimesh and particle fragment
+
+@@ file: servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl
+@@ hunk: instance index from the draw
+@@ near: void fragment_shader(in SceneData scene_data) {
+@@ find
+	uint instance_index = instance_index_interp;
+@@ replace
+	// lumora: a multimesh draw is one instance data slot for every fragment, the varying only costs registers - xlinka
+	uint instance_index = sc_multimesh() ? draw_call.instance_index : instance_index_interp;
+@@ end

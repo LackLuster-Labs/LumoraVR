@@ -1,0 +1,24 @@
+about: an omni or spot shadow that wants a better atlas slot and finds none keeps its version, so it stops redrawing every frame
+# before it stayed stale forever and redrew its shadow every frame for good
+
+@@ file: servers/rendering/renderer_rd/storage_rd/light_storage.cpp
+@@ hunk: keep the version
+@@ in: bool LightStorage::shadow_atlas_update_light(RID p_atlas, RID p_light_instance, float p_coverage, uint64_t p_light_version) {
+@@ find
+		return true;
+	}
+
+	return should_redraw;
+}
+@@ replace
+		return true;
+	}
+
+	if (old_quadrant != SHADOW_INVALID) {
+		// lumora: no better slot, the light stays where it is, so its version is current and it only redraws on change - xlinka
+		shadow_atlas->quadrants[old_quadrant].shadows.write[old_shadow].version = p_light_version;
+	}
+
+	return should_redraw;
+}
+@@ end

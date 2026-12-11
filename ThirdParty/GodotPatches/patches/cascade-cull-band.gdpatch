@@ -1,0 +1,45 @@
+about: with blend splits on, each sun cascade culls and draws from the start of its blend band instead of the whole previous cascade
+# the band is the last tenth before the split, all the receiver shader ever samples there; a sun with a size (soft shadows) keeps the whole overlap
+
+@@ file: servers/rendering/renderer_scene_cull.cpp
+@@ hunk: soft sun keeps the overlap
+@@ in: void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect) {
+@@ find
+	bool overlap = RSG::light_storage->light_directional_get_blend_splits(p_instance->base);
+@@ replace
+	bool overlap = RSG::light_storage->light_directional_get_blend_splits(p_instance->base);
+	bool overlap_whole = RSG::light_storage->light_get_param(p_instance->base, RSE::LIGHT_PARAM_SIZE) > 0.0;
+@@ end
+
+@@ hunk: split begins at the band
+@@ in: void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect) {
+@@ find
+		RENDER_TIMESTAMP("Cull DirectionalLight3D, Split " + itos(i));
+
+		// setup a camera matrix for that range!
+@@ replace
+		RENDER_TIMESTAMP("Cull DirectionalLight3D, Split " + itos(i));
+
+		// lumora: blending only ever reads the last tenth of the previous split, so the cascade starts there, not at the
+		// previous split's own start. soft suns still take the whole previous split - xlinka
+		real_t split_begin = (i == 0 || !overlap) ? distances[i] : (overlap_whole ? distances[i - 1] : distances[i] * 0.9);
+		real_t split_end = distances[i + 1];
+
+		// setup a camera matrix for that range!
+@@ end
+
+@@ hunk: orthogonal range
+@@ in: void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect) {
+@@ find
+			camera_matrix.set_orthogonal(vp_he.y * 2.0, aspect, distances[(i == 0 || !overlap) ? i : i - 1], distances[i + 1], false);
+@@ replace
+			camera_matrix.set_orthogonal(vp_he.y * 2.0, aspect, split_begin, split_end, false);
+@@ end
+
+@@ hunk: perspective range
+@@ in: void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect) {
+@@ find
+			camera_matrix.set_perspective(fov, aspect, distances[(i == 0 || !overlap) ? i : i - 1], distances[i + 1], true);
+@@ replace
+			camera_matrix.set_perspective(fov, aspect, split_begin, split_end, true);
+@@ end

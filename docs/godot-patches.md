@@ -7,9 +7,9 @@
 Run from `ThirdParty/GodotPatches` with a work directory outside the checkout:
 
 ```powershell
-python -I build.py windows --tag 4.8-beta5 --work F:\GodotCustom
-python -I build.py linux --tag 4.8-beta5 --work F:\GodotCustom
-python -I build.py preset on --out F:\GodotCustom\out-4.8-beta5
+python -I build.py windows --tag 4.8-stable --work F:\GodotCustom
+python -I build.py linux --tag 4.8-stable --work F:\GodotCustom
+python -I build.py preset on --out F:\GodotCustom\out-4.8-stable
 ```
 
 Outputs go into `out-<tag>/editor` and `out-<tag>/templates`. Linux cross-builds x86_64 and arm64 using LLVM and Godot SDKs.
@@ -23,7 +23,7 @@ Keep the official version string and rebuild the editor and templates together s
 Check a release without downloading the full source tree:
 
 ```powershell
-python -I patcher.py --tag 4.8-beta5 --work F:\GodotCustom --files-only --check
+python -I patcher.py --tag 4.8-stable --work F:\GodotCustom --files-only --check
 ```
 
 Apply to an existing source tree:

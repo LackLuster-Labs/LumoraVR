@@ -380,7 +380,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("what", choices=["windows", "preset", "linux", "android"])
     ap.add_argument("state", nargs="?", choices=["on", "off"])
-    ap.add_argument("--tag", default="4.8-beta5")
+    ap.add_argument("--tag", default="4.8-stable")
     ap.add_argument("--work")
     ap.add_argument("--out")
     ap.add_argument("--jobs", type=int, default=8)

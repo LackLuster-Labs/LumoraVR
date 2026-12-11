@@ -1,0 +1,36 @@
+about: mesh lod for shadows and for the view follows the viewport's own 3d scale
+# shadows ignored the scale and the view read the project setting, so a lower render scale kept full detail meshes
+
+@@ file: servers/rendering/renderer_rd/renderer_scene_render_rd.cpp
+@@ hunk: viewport scale
+@@ near: const float lod_distance_multiplier = p_camera_data->main_projection.get_lod_multiplier();
+@@ find
+		const float scaling_3d_scale = GLOBAL_GET_CACHED(float, "rendering/scaling_3d/scale");
+		scene_data.lod_distance_multiplier = lod_distance_multiplier * (1.0 / scaling_3d_scale);
+@@ replace
+		// lumora: the viewport's own 3d scale, the project setting is wrong for any viewport that sets its own - xlinka
+		const Size2i internal_size = rb->get_internal_size();
+		const Size2i target_size = rb->get_target_size();
+		const float scaling_3d_scale = (internal_size.width > 0 && target_size.width > 0) ? (float(internal_size.width) / float(target_size.width)) : 1.0f;
+		scene_data.lod_distance_multiplier = lod_distance_multiplier / scaling_3d_scale;
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ hunk: shadow lod scale
+@@ in: void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices) {
+@@ find
+	float lod_distance_multiplier = p_render_data->scene_data->cam_projection.get_lod_multiplier();
+@@ replace
+	// lumora: shadows pick their lod with the same multiplier the view uses, 3d scale included - xlinka
+	float lod_distance_multiplier = p_render_data->scene_data->lod_distance_multiplier;
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+@@ hunk: shadow lod scale
+@@ in: void RenderForwardMobile::_pre_opaque_render(RenderDataRD *p_render_data) {
+@@ find
+	float lod_distance_multiplier = p_render_data->scene_data->cam_projection.get_lod_multiplier();
+@@ replace
+	// lumora: shadows pick their lod with the same multiplier the view uses, 3d scale included - xlinka
+	float lod_distance_multiplier = p_render_data->scene_data->lod_distance_multiplier;
+@@ end

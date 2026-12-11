@@ -23,7 +23,7 @@ on:
         type: boolean
 
 env:
-  GODOT_VERSION: 4.8-beta5
+  GODOT_VERSION: 4.8-stable
   DOTNET_VERSION: 11.0.x
   ANDROID_DOTNET_VERSION: 10.0.x
   SOLUTION_PATH: LumoraGodot/Lumora.sln

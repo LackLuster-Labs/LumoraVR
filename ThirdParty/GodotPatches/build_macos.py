@@ -17,8 +17,8 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
-TAG = "4.8-beta5"
-SOURCE_SHA512 = "5e624dfc1556973d5dc1cef77b9d2c3d7b5ec4eb98d557fda9eb353ffbed35a8321576d952643494b18905f1a1debb6db23d73f05971da444877003f128686e1"
+TAG = "4.8-stable"
+SOURCE_SHA512 = "759ffe8910d93e2c06f32019ae88ccaf71992e06cd6da8dbad331b7213533e99e91309a8e4954850a0b56bef052ce74a6758e7ee1fe9ceae02947a77c404938f"
 MOLTENVK_VERSION = "1.4.1"
 MOLTENVK_SHA256 = "5ea0c259df7ded9a275444820f09cced54d6e5a7c7a31d262de62a5cdb7e15cf"
 LLVM_VERSION = "23.1.5"
@@ -159,7 +159,7 @@ def environment(args, work):
     env = dict(os.environ)
     paths = [p for p in env.get("PATH", "").split(os.pathsep) if p and not (Path(p) / "git.exe").exists()]
     env.update({"PATH": os.pathsep.join([str(args.llvm / "bin"), str(tools)] + paths),
-                "APPLE_LLVM_CROSS": "1", "GODOT_VERSION_STATUS": "beta5", "BUILD_NAME": "custom_build",
+                "APPLE_LLVM_CROSS": "1", "GODOT_VERSION_STATUS": TAG.split("-", 1)[1], "BUILD_NAME": "custom_build",
                 "PYTHONDONTWRITEBYTECODE": "1"})
     for name in ("CC", "CXX", "CCACHE", "CFLAGS", "CXXFLAGS", "LDFLAGS", "SDKROOT",
                  "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "LIBRARY_PATH"):
@@ -178,8 +178,8 @@ def check_binary(path, arch, macho):
         if not dependency.startswith(("/usr/lib/", "/System/Library/")):
             raise RuntimeError(f"Unbundled dependency in {path}: {dependency}")
     with path.open("rb") as stream:
-        if b"4.8.beta5.mono." not in stream.read():
-            raise RuntimeError(f"Missing .NET Godot beta5 version marker: {path}")
+        if (TAG.replace("-", ".") + ".mono.").encode() not in stream.read():
+            raise RuntimeError(f"Missing .NET Godot {TAG} version marker: {path}")
     return {"arch": arch, "minimum_macos": item.minimum,
             "dependencies": item.dependencies, "sha256": sha(path)}
 
