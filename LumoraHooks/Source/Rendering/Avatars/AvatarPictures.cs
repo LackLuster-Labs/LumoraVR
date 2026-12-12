@@ -49,8 +49,16 @@ internal sealed partial class AvatarPictures : Node
     private global::Godot.Environment? _environmentSource;
     private double _environmentAt = double.NegativeInfinity;
 
-    // whether the once-a-frame pass after the world runs, what AvatarPlacement holds waits on it
-    internal static bool Ticking => s_node != null && IsInstanceValid(s_node) && s_node.IsInsideTree();
+    // whether the once-a-frame pass after the world runs, what AvatarPlacement holds waits on it. read for every
+    // renderer that moves, so its a flag the node keeps and not two engine calls each time
+    internal static bool Ticking => s_inTree;
+    private static volatile bool s_inTree;
+
+    public override void _EnterTree()
+    {
+        if (ReferenceEquals(this, s_node))
+            s_inTree = true;
+    }
 
     public static void Ensure()
     {
@@ -60,7 +68,7 @@ internal sealed partial class AvatarPictures : Node
             return;
         s_node = new AvatarPictures { Name = "AvatarPictures", ProcessPriority = 900, ProcessMode = ProcessModeEnum.Always };
         tree.Root.CallDeferred(Node.MethodName.AddChild, s_node);
-        AvatarCrowd.CanDraw = static _ => s_node != null && IsInstanceValid(s_node) && s_node.IsInsideTree();
+        AvatarCrowd.CanDraw = static _ => s_inTree;
     }
 
     public override void _Process(double delta)
@@ -138,6 +146,8 @@ internal sealed partial class AvatarPictures : Node
 
     public override void _ExitTree()
     {
+        if (ReferenceEquals(this, s_node))
+            s_inTree = false;
         foreach (var card in _cards.Values)
             card.Free();
         _cards.Clear();

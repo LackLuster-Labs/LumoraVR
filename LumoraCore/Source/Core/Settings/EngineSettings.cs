@@ -1442,8 +1442,8 @@ public static class EngineSettings
     }
 
     // the dash on a screen against the size that screen opens it at, 1 everywhere, so a phone starts at its own size
-    // from its density and a monitor at the design. each device keeps its own under its own key in the account, a
-    // device that never picked one starts at the old account wide value - xlinka
+    // from its density and a monitor at the design. a machine key like the ports, screens differ per device so the
+    // account never carries it. a machine that never had one starts from what the account held - xlinka
     private static float _uiSize = 1f;
     public static float UiSize
     {
@@ -1957,15 +1957,18 @@ public static class EngineSettings
     private const string KeyContextMenuSize = "Engine.Interface.ContextMenuSize";
     private const string KeyContextMenuSizeVR = "Engine.Interface.ContextMenuSizeVR";
     private const string KeyContextMenuItems = "Engine.Interface.ContextMenuItems";
+    private const string KeyDeviceUiSize = "Engine.Interface.DeviceUiSize";
+    // set once this machine took its start from the account, a reset that drops the size then stays reset
+    internal const string KeyDeviceUiSizeTaken = "Engine.Interface.DeviceUiSize.Taken";
+    // where older builds kept it, both in the account. read once for the start, never written again
     private const string KeyUiSize = "Engine.Interface.UiSize";
     private const string KeyUiSizeDevicePrefix = "Engine.Interface.UiSize.Device.";
 
-    // this device's own ui size key, a short hash of the machine identity so the id itself never goes in the account.
-    // only once the data folder is known, before that the identity would load from the wrong place, so until then it
-    // is the account wide key and nothing is kept - xlinka
+    // the account key the last builds kept this device's size under, a short hash of the machine identity. only once
+    // the data folder is known, before that the identity would load from the wrong place - xlinka
     private static string? _uiSizeKey;
     private static bool _uiSizeKeyTried;
-    private static string UiSizeKey
+    private static string? OldDeviceUiSizeKey
     {
         get
         {
@@ -1974,8 +1977,24 @@ public static class EngineSettings
                 _uiSizeKeyTried = true;
                 _uiSizeKey = DeviceKey(KeyUiSizeDevicePrefix);
             }
-            return _uiSizeKey ?? KeyUiSize;
+            return _uiSizeKey;
         }
+    }
+
+    // this device's own key from the last builds, else the one size every device shared. kept on the machine the
+    // first time there is one to take, a load before the data folder is known waits for the next one
+    private static float TakeAccountUiSize(float live)
+    {
+        if (!Persistence.PathResolver.IsInitialized || Settings.ReadValue(KeyDeviceUiSizeTaken, false))
+            return live;
+        string? own = OldDeviceUiSizeKey;
+        string? from = own != null && Settings.HasValue(own) ? own : Settings.HasValue(KeyUiSize) ? KeyUiSize : null;
+        if (from == null)
+            return live;
+        float size = SettingsCatalog.UiSize.Clamp(Settings.ReadValue(from, live));
+        Settings.WriteValue(KeyDeviceUiSize, Text(size));
+        Settings.WriteValue(KeyDeviceUiSizeTaken, Text(true));
+        return size;
     }
 
     private static string? DeviceKey(string prefix)
@@ -2366,10 +2385,8 @@ public static class EngineSettings
             _contextMenuSize = SettingsCatalog.ContextMenuSize.Clamp(Settings.ReadValue(KeyContextMenuSize, _contextMenuSize));
             _contextMenuSizeVR = SettingsCatalog.ContextMenuSize.Clamp(Settings.ReadValue(KeyContextMenuSizeVR, _contextMenuSizeVR));
             _contextMenuItems = SettingsCatalog.ContextMenuItems.ClampInt(Settings.ReadValue(KeyContextMenuItems, _contextMenuItems));
-            // this device's own size, else the old account wide one, else the default
-            string uiSizeKey = UiSizeKey;
-            _uiSize = SettingsCatalog.UiSize.Clamp(Settings.HasValue(uiSizeKey) ? Settings.ReadValue(uiSizeKey, _uiSize)
-                : Settings.ReadValue(KeyUiSize, Settings.ReadValue(uiSizeKey, _uiSize)));
+            _uiSize = SettingsCatalog.UiSize.Clamp(Settings.HasValue(KeyDeviceUiSize) ? Settings.ReadValue(KeyDeviceUiSize, _uiSize)
+                : TakeAccountUiSize(_uiSize));
             // after both anti-aliasing rows are read, see ApplyScreenEffectsFault
             ApplyScreenEffectsFault(false);
             Changed?.Invoke();
@@ -2619,7 +2636,7 @@ public static class EngineSettings
         yield return (KeyContextMenuSize, Text(_contextMenuSize));
         yield return (KeyContextMenuSizeVR, Text(_contextMenuSizeVR));
         yield return (KeyContextMenuItems, Text(_contextMenuItems));
-        yield return (UiSizeKey, Text(_uiSize));
+        yield return (KeyDeviceUiSize, Text(_uiSize));
     }
 
     // enums persist by NAME, an int quietly re-points at another option once a value goes in mid-enum. classic

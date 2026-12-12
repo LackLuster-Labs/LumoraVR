@@ -258,19 +258,26 @@ public partial class SceneInspectorPanel
 
     private Slot? SelectionObjectRoot() => ObjectRootOf(Selected.Target);
 
-    // the object a slot is part of, the nearest slot above it carrying ObjectRoot, else its top slot under the world
-    // inside the same user's root - xlinka
+    // the object a slot is part of. an avatar form wins outright cos posing hangs a grab on every bone, else the nearest
+    // grab under an object or user root, else that root, else the top slot under the world. a worn avatar used to skip
+    // straight to the user root - xlinka
     private static Slot? ObjectRootOf(Slot? slot)
     {
-        if (slot == null || slot.IsDestroyed)
+        if (slot == null || slot.IsDestroyed || slot.IsRootSlot)
             return null;
-        var root = slot.ObjectRoot;
-        if (!root.IsRootSlot)
-            return root;
-        root = slot;
-        while (root.Parent != null && !root.Parent.IsRootSlot && root.Parent.ActiveUserRoot == slot.ActiveUserRoot)
-            root = root.Parent;
-        return root;
+        Slot? held = null;
+        var top = slot;
+        for (var at = slot; at != null && !at.IsRootSlot; at = at.Parent)
+        {
+            if (at.GetComponent<AvatarForm>() != null)
+                return at;
+            if (at.GetComponent<ObjectRoot>() != null || at.GetComponent<UserRoot>() != null)
+                return held ?? at;
+            if (held == null && at.GetComponent<Grabbable>() != null)
+                held = at;
+            top = at;
+        }
+        return held ?? top;
     }
 
     private Slot? BoneShortcut(BodyNode bone)
@@ -510,26 +517,6 @@ public partial class SceneInspectorPanel
         Tabs.Remove(tab);
         tab.Destroy();
         RunApplyChangesSafe();
-    }
-
-    // displayed root died, drop only that tab when there are others to fall back on
-    private void CloseActiveTabOrPanel()
-    {
-        if (IsDestroyed)
-            return;
-        using var keep = Upkeep();
-        _upkeepSelecting++;
-        try
-        {
-            if (Tabs.Count > 1 && ActiveTab.Target is { IsDestroyed: false } active)
-                CloseTab(active);
-            else
-                Slot.Destroy();
-        }
-        finally
-        {
-            _upkeepSelecting--;
-        }
     }
 
     // gripped out of the strip, new inspector at this ones spot nudged toward the viewer with the tabs view
@@ -825,9 +812,19 @@ public partial class SceneInspectorPanel
             _componentsDirty = true;
             MarkChangeDirty();
         }
+        // what a delete took shows here till something else gets picked
+        if (_goneName != null && Selected.Value != _goneAt)
+            _goneName = null;
         var objectRoot = SelectionObjectRoot();
-        SetText(_objectTitle.Target, objectRoot != null && !ReferenceEquals(objectRoot, selected)
+        SetText(_objectTitle.Target, _goneName != null ? InspectorLocale.Deleted(_goneName)
+            : objectRoot != null && !ReferenceEquals(objectRoot, selected)
             ? InspectorLocale.InObject(objectRoot.SlotName.Value ?? string.Empty) : LocaleText.Empty);
+        if (_objectTitle.Target is { IsDestroyed: false } objectLine)
+        {
+            var tint = _goneName != null ? DashTheme.Warning : InspectorUI.MutedColor;
+            if (objectLine.Color.Value != tint)
+                objectLine.Color.Value = tint;
+        }
 
         var workspace = Slot.GetComponent<PanelWorkspace>();
         foreach (var button in _tools)
@@ -962,9 +959,9 @@ public partial class SceneInspectorPanel
         glyph.VerticalAlignment.Value = TextVerticalAlignment.Middle;
     }
 
-    private void BuildComponentNote(Slot container, Component target)
+    private static void BuildComponentNote(Slot container, Component target, Slot theme)
     {
-        var row = InspectorUI.FixedRow(container, "Note", 28f, out var ui, Slot);
+        var row = InspectorUI.FixedRow(container, "Note", 28f, out var ui, theme);
         var editor = row.AttachComponent<InspectorNoteEditor>();
         editor.Target.Target = target;
         ui.FlexibleWidth(1f).FontSize(ChromeFontSize);

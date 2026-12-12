@@ -1495,6 +1495,14 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
 
     bool ITouchSurface.AcceptsPhysicalTouch => AcceptFingertipTouch.Value && !IgnoresPointers && AcceptsPointerFrom(null);
 
+    // a panel scaled flat to nothing is hidden, the usual way imported UI closes. its inverse falls back to no transform
+    // at all so world rays read as panel points and the invisible panel answered hit tests from anywhere - xlinka
+    private bool Collapsed()
+    {
+        var scale = Slot.GlobalScale;
+        return !(MathF.Abs(scale.x) > 1e-6f) || !(MathF.Abs(scale.y) > 1e-6f);
+    }
+
     // finger line against the z=0 plane into the readable face, +Z, inside the root rect. distance is the rays own
     // parameter so the source reads depth in metres whatever the panel scale -xlinka
     public bool TryTouchProject(in float3 rayOrigin, in float3 rayDirection, float rayLength, out TouchSurfaceHit hit)
@@ -1506,10 +1514,12 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         if (_rootRect == null || Slot == null || !Slot.IsActive)
             return false;
 
+        if (Collapsed())
+            return false;
         var localOrigin = Slot.GlobalPointToLocal(rayOrigin);
         var localDirection = Slot.GlobalDirectionToLocal(rayDirection);
         bool backward = FaceBackward.Value;
-        if (backward ? localDirection.z <= 0.000001f : localDirection.z >= -0.000001f)
+        if (backward ? !(localDirection.z > 0.000001f) : !(localDirection.z < -0.000001f))
             return false;
 
         float t = -localOrigin.z / localDirection.z;
@@ -3068,7 +3078,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         context = default;
         EnsureRoot();
 
-        if (_rootRect == null || Slot == null || !Slot.IsActive)
+        if (_rootRect == null || Slot == null || !Slot.IsActive || Collapsed())
         {
             return false;
         }
@@ -3082,7 +3092,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         var normalizedDirection = rayDirection / dirLength;
         var localOrigin = Slot.GlobalPointToLocal(rayOrigin);
         var localDirection = Slot.GlobalDirectionToLocal(normalizedDirection);
-        if (MathF.Abs(localDirection.z) <= 0.000001f)
+        if (!(MathF.Abs(localDirection.z) > 0.000001f) || !float.IsFinite(localOrigin.x + localOrigin.y + localOrigin.z))
         {
             return false;
         }
@@ -3144,6 +3154,10 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
                 case IUIInteractionCapture capture when capture.CanInteract && capture.HitsPoint(point) && capture.CapturesSubtree(in context):
                     candidate = new HitCandidate(capture);
                     captured = true;
+                    break;
+                // a field's own button on the slot keeps the pointer whichever order they were added in, the field
+                // opens off the button's press, see TextInput.HearSiblingPresses
+                case TextInput when candidate.Interactable is Button { Slot: var buttonSlot } && ReferenceEquals(buttonSlot, slot):
                     break;
                 case IUIPointerTarget interactable when interactable.CanInteract && interactable.HitsPoint(point):
                     candidate = new HitCandidate(interactable);

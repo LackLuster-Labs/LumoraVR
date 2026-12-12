@@ -215,6 +215,7 @@ public sealed class EditingActions : InputActionGroup
     public readonly DigitalAction Redo;
     public readonly DigitalAction DeleteHeld;
     public readonly DigitalAction Inspect;
+    public readonly DigitalAction DuplicateHeld;
 
     public EditingActions(InputActionSet set) : base(set)
     {
@@ -224,6 +225,7 @@ public sealed class EditingActions : InputActionGroup
         Redo = Digital("Redo", "Redo", "Redo the last undone edit.");
         DeleteHeld = Digital("DeleteHeld", "Delete Held", "Deletes what the desktop hand is carrying. Undo brings it back.");
         Inspect = Digital("Inspect", "Open Inspector", "Opens an inspector on what the dev tool has selected. With the node tool out, opens or closes its node browser.");
+        DuplicateHeld = Digital("DuplicateHeld", "Duplicate Held", "Copies what the desktop hand is carrying, like Duplicate in its menu. Undo takes the copy away.");
     }
 }
 

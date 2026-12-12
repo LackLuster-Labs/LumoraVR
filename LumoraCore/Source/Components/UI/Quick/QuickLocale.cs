@@ -66,6 +66,7 @@ internal static class QuickLocale
     public static readonly LocaleText ChatHere = "Quick.Here.Chat".AsLocale("Chat here");
     public static readonly LocaleText WorldInfo = "Quick.Here.Info".AsLocale("World info");
     public static readonly LocaleText Leave = "Quick.Here.Leave".AsLocale("Leave world");
+    public static readonly LocaleText PasteNote = "Quick.Here.Paste.Note".AsLocale("Pictures, links or text from your clipboard, into this world");
     public static readonly LocaleText AtHome = "Quick.Here.AtHome".AsLocale("Your own space, only you are here unless you invite someone.");
     public static LocaleText HostedBy(string host) => "Quick.Here.HostedBy".AsLocale("Hosted by {0}", host);
     public static LocaleText Count(int count) => "Quick.Here.Count".AsLocale("{0} here", count);

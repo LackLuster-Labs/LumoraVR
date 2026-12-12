@@ -271,7 +271,12 @@ public static partial class PackageMemberMapper
             // tint drivers sit on an interaction element in the package and StateTints beside it here, so plain colour
             if (theirMember == "ColorDrivers" && typeof(Helio.UI.PointerElement).IsAssignableFrom(ours))
                 return PlainColour;
-            var field = ours.GetField(ResolveMemberName(ours, theirMember), BindingFlags.Public | BindingFlags.Instance);
+            string name = ResolveMemberName(ours, theirMember);
+            // a member a hook fills is still the field it was renamed to, a high colour read as no colour narrowed the
+            // drives into it to plain and every one bounced -xlinka
+            if (name.Length > 0 && name[0] == '\0')
+                name = CurrentName(ours, theirMember);
+            var field = ours.GetField(name, BindingFlags.Public | BindingFlags.Instance);
             return field == null ? NoColour : ColourIn(field.FieldType, 0);
         }
 

@@ -25,6 +25,9 @@ public class AudioListener : Component
     internal float3 Velocity;
     internal float StillFor;
     internal bool HasLastPosition;
+    internal floatQ LastRotation = floatQ.Identity;
+    // the screen's third person or free camera lens stands in for the slot this frame, see WorldAudioManager
+    internal bool HearsFromCamera;
     internal bool BoundToDevice;
     internal bool BoundToStream;
     internal bool InManager;

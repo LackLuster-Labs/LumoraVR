@@ -78,7 +78,10 @@ public sealed class NodeInvoker
         }
     }
 
-    // scratch belongs to this script instance, the first call each frame gets sampled then every sixteenth - xlinka
+    // scratch belongs to this script instance. every sixteenth call gets sampled, the count runs on across frames.
+    // sampling the first call of every node each frame put two clock reads on most calls in a world of a few hundred
+    // graphs, a quarter ms a frame. the calls in between read the millisecond clock only, so one long call still
+    // lands whole - xlinka
     public WasmHostCallback Bind(ScriptContextBase context)
     {
         var arguments = new ulong[_argumentLanes];
@@ -89,7 +92,14 @@ public sealed class NodeInvoker
             cost.Calls++;
             if (--cost.Countdown > 0)
             {
+                long coarse = Environment.TickCount64;
                 Invoke(call, context, arguments, results);
+                long spent = Environment.TickCount64 - coarse;
+                if (spent > 0)
+                {
+                    cost.SlowCalls++;
+                    cost.SlowMs += spent;
+                }
                 return;
             }
             cost.Countdown = NodeCosts.Every;

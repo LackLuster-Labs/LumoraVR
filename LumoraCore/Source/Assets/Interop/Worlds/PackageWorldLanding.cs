@@ -37,6 +37,21 @@ internal static class PackageWorldLanding
         }
         Logger.Debug($"Package import: a world, so its root keeps {root.LocalPosition.Value} and its origin lands on the floor under the anchor.");
 
+        // a world only travels as a package inside something grabbable, saved with its root as the handle. left on, every
+        // part with no grabbable of its own climbs to the root and a grab carries off the whole world. tools that pick the
+        // nearest grabbable as the object would take the whole world too -xlinka
+        if (!root.IsDestroyed)
+        {
+            int carriers = 0;
+            foreach (var handle in new List<Components.Grabbable>(root.GetComponents<Components.Grabbable>()))
+            {
+                handle.Destroy();
+                carriers++;
+            }
+            if (carriers > 0)
+                Logger.Debug($"Package import: took the grabbable off the world's root ({carriers}), the world is not an object to pick up.");
+        }
+
         // StaticOccluders starts off, 0.45 ms a frame on a four-thread machine for fuck all gain, none on a desktop either
         if (!root.IsDestroyed && root.GetComponent<Components.StaticOccluders>() == null)
             root.AttachComponent<Components.StaticOccluders>().Enabled.Value = false;

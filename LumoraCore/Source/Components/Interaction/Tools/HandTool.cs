@@ -1131,6 +1131,14 @@ public sealed class HandTool : Tool
             GrabbedObjectContextActions.DestroyGrabbed(_grabber, history);
         }
 
+        // ctrl + D, the held menu's Duplicate without opening it (issue 400). the copy is left where the load is and
+        // the hand keeps the original
+        if (actions.Editing.DuplicateHeld.Pressed && _grabber is { IsHoldingObjects: true })
+        {
+            var history = OwnParts.Component<UndoManager>(Slot.ActiveUserRoot?.Slot);
+            GrabbedObjectContextActions.DuplicateGrabbed(_grabber, history);
+        }
+
         // the dev tool's inspector the way its menu item opens one, or the node tool's own browser (issue 361) - xlinka
         if (actions.Editing.Inspect.Pressed && World is { } world)
         {

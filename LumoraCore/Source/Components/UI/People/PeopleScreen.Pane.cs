@@ -746,13 +746,14 @@ public sealed partial class PeopleScreen
             x += width + PeopleMetrics.PillGap;
             return SettingsChip.Build(host, _fonts.Medium, DashTheme.FontSmall, DashTheme.RadiusControl);
         }
-        void Pill(string slotName, LocaleText label, int hue, Action onClick)
+        SettingsChip Pill(string slotName, LocaleText label, int hue, Action onClick)
         {
             string text = label.Resolve();
             var chip = Chip(slotName, text);
             ListingStyle.SetText(chip.Text, text);
             ActionColour.PaintChip(chip, hue);
             chip.Button.Clicked += (_, _) => onClick();
+            return chip;
         }
         void Plain(string slotName, LocaleText label, bool lit, bool danger, Action onClick)
         {
@@ -805,6 +806,12 @@ public sealed partial class PeopleScreen
                     {
                         string person = _personId;
                         Pill("Invite", InviteLocale.InviteTo(InviteWorldName(inviteTo)), ActionColour.Invite, () => InvitePerson(person));
+                    }
+                    // a real button for what you are to each other, in the friends colour, removing sits behind its confirm (issue 382)
+                    {
+                        string person = _personId;
+                        var friendChip = Pill("Friend", PeopleLocale.Friend, ActionColour.Friends, () => ConfirmUnfriend(person, ShownName()));
+                        friendChip.Button.Tip.Value = PeopleLocale.RemoveFriend.Resolve();
                     }
                     break;
                 case SocialRelations.RequestSent:
@@ -1469,8 +1476,7 @@ public sealed partial class PeopleScreen
                 options.Add((pinned ? PeopleLocale.Unpin : PeopleLocale.Pin, () => Run(s => s.SetPinnedAsync(person, !pinned))));
                 options.Add((PeopleLocale.ClearChat, () => ModalHost.Confirm(Slot, PeopleLocale.ClearTitle(name), PeopleLocale.ClearMessage,
                     PeopleLocale.ClearChat, () => Run(s => s.ClearChatAsync(person), () => ClearedChat(person)))));
-                options.Add((PeopleLocale.RemoveFriend, () => ModalHost.Confirm(Slot, PeopleLocale.RemoveTitle(name), PeopleLocale.RemoveMessage,
-                    PeopleLocale.RemoveFriend, () => Run(s => s.RemoveFriendAsync(person)))));
+                options.Add((PeopleLocale.RemoveFriend, () => ConfirmUnfriend(person, name)));
                 options.Add((PeopleLocale.Block, () => ConfirmBlock(person, name)));
                 break;
             }
@@ -1502,6 +1508,11 @@ public sealed partial class PeopleScreen
         request.AddOption(PeopleLocale.Cancel);
         ModalHost.For(Slot)?.Open(request);
     }
+
+    // the Friend button and the "..." menu both come here
+    private void ConfirmUnfriend(string person, string name)
+        => ModalHost.Confirm(Slot, PeopleLocale.RemoveTitle(name), PeopleLocale.RemoveMessage, PeopleLocale.RemoveFriend,
+            () => Run(s => s.RemoveFriendAsync(person)));
 
     private void ConfirmBlock(string person, string name)
         => ModalHost.Confirm(Slot, PeopleLocale.BlockTitle(name), PeopleLocale.BlockMessage, PeopleLocale.Block,

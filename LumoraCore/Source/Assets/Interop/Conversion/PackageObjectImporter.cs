@@ -188,6 +188,7 @@ public static partial class PackageObjectImporter
         FinishExpressions(context);
         FinishFontChains(context);
         FinishCanvases(context);
+        PackageMirrors.Finish(root);
         FinishLodGroups(context);
         FinishLights(context);
         FinishMenus(context);
@@ -1843,6 +1844,8 @@ public static partial class PackageObjectImporter
             {
                 if (pending.Reference.TrySet(member))
                     context.Result.ReferencesResolved++;
+                else if (BridgeFanOutColour(pending.Reference, member))
+                    context.Result.ReferencesResolved++;
                 else
                 {
                     context.Result.ReferencesDangling++;
@@ -1857,6 +1860,24 @@ public static partial class PackageObjectImporter
         }
         if (stale > 0)
             Logger.Debug($"Package import: {stale} reference(s) stored naming a field where they hold a whole thing; empty in the package too");
+    }
+
+    // a package colour fan-out drives high and plain colours at once, ours is one or the other. a high one aimed at a
+    // plain field goes through a converting copy of the fan-out's own value, so lamp tints and button colours keep
+    // following it -xlinka
+    private static bool BridgeFanOutColour(ISyncRef reference, IWorldElement member)
+    {
+        if (reference is not FieldDrive<colorHDR> || member is not IField<color> plain)
+            return false;
+        var owner = (reference as Lumora.Core.Networking.Sync.SyncElement)?.Parent;
+        while (owner is Lumora.Core.Networking.Sync.SyncElement { Parent: { } up } && owner is not Component)
+            owner = up;
+        if (owner is not Components.Utility.ValueFanOut<colorHDR> { IsDestroyed: false } fan || fan.Slot == null)
+            return false;
+        var bridge = fan.Slot.AttachComponent<Components.Utility.ColorFromHdr>();
+        bridge.Source.Target = fan.Value;
+        bridge.Target.DriveTarget(plain);
+        return bridge.Target.IsLinkValid;
     }
 
     private static bool HoldsWholeThings(Type wanted)
@@ -2688,6 +2709,8 @@ public static partial class PackageObjectImporter
         if (context.PlainColours.Count > 0 && (data.TryGetNode("ID") as DataTreeValue)?.Value is string plainId
             && context.PlainColours.TryGetValue(plainId, out var plain))
             target = plain;
+        if (target == typeof(Components.Grabbable) && resolution.SimpleName == "Slider" && PackageMemberMapper.SlideAxis(data) >= 0)
+            target = typeof(Components.Interaction.GrabSlider);
         Component? component = null;
 
         // a second avatar root on the same slot is never worn, each socket takes the first part that fits

@@ -26,12 +26,13 @@ public sealed class QuickHerePage : QuickPage
     private Text? _count;
     private RoundedPanel? _modePlate;
     private Text? _mode;
-    private Text? _note;
     private SettingsChip? _leave;
     private QuickTile? _invite;
     private QuickTile? _people;
     private QuickTile? _chat;
     private QuickTile? _info;
+    private Slot? _pasteRow;
+    private QuickTile? _paste;
     private PeopleHereWidgetPreset? _list;
     private readonly List<User> _users = new();
 
@@ -41,6 +42,7 @@ public sealed class QuickHerePage : QuickPage
     internal QuickTile? PeopleTile => _people;
     internal QuickTile? ChatTile => _chat;
     internal QuickTile? InfoTile => _info;
+    internal QuickTile? PasteTile => _paste;
     internal SettingsChip? LeaveChip => _leave;
     public PeopleHereWidgetPreset? List => _list;
     public string WorldShown => _world?.Content.Value ?? string.Empty;
@@ -57,6 +59,7 @@ public sealed class QuickHerePage : QuickPage
         var mode = SettingsUI.Child(card, "Mode", new float2(1f, 1f), new float2(1f, 1f), new float2(-88f, -38f), new float2(-14f, -16f));
         _modePlate = SettingsUI.Panel(mode, DashTheme.ModeSocial.WithAlpha(0.16f), color.Transparent, DashTheme.RadiusChip);
         _mode = QuickCentre.Ink(SettingsUI.FillLabel(mode, "Text", Bold(dash), 11f, DashTheme.ModeSocial, TextHorizontalAlignment.Center, true));
+        // who hosts it, or at home what home is, there's no host to name and no Leave beside it
         _host = SettingsUI.Label(card, "Host", Regular(dash), DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Left,
             new float2(0f, 0f), new float2(1f, 0f), new float2(16f, 38f), new float2(-150f, 58f), shrinkToFit: true);
         _host.HitTarget.Value = false;
@@ -83,11 +86,11 @@ public sealed class QuickHerePage : QuickPage
         _info = QuickTile.Inline(dash, row2[1], "session", ActionColour.Of(ActionColour.Session), QuickLocale.WorldInfo,
             () => QuickActions.Session(Dash));
 
-        _note = SettingsUI.Label(left, "Note", Regular(dash), DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Left,
-            new float2(0f, 1f), new float2(1f, 1f), new float2(2f, -(TilesTop + TileHeight * 2f + TileGap + 52f)),
-            new float2(0f, -(TilesTop + TileHeight * 2f + TileGap + 10f)));
-        _note.WordWrap.Value = true;
-        _note.HitTarget.Value = false;
+        // one wide row under the four, its glyph and words on the same left column as theirs
+        _pasteRow = Band(left, "Tiles3", TilesTop + (TileHeight + TileGap) * 2f, TileHeight);
+        _pasteRow.AttachComponent<DrawBatchRoot>();
+        _paste = QuickTile.Inline(dash, _pasteRow, "paste", ActionColour.Of(ActionColour.Paste), WidgetLocale.Paste,
+            () => QuickActions.Paste());
 
         var right = SettingsUI.Child(root, "Right", new float2(Split, 0f), float2.One, new float2(8f, 0f), float2.Zero);
         var listHost = Band(right, "People", 0f, ListHeight);
@@ -131,20 +134,29 @@ public sealed class QuickHerePage : QuickPage
         }
         bool home = has && !QuickActions.CanLeave(world);
         if (_host != null)
-            ListingStyle.SetText(_host, host.Length > 0 && !home ? QuickLocale.HostedBy(host).Resolve() : string.Empty);
+        {
+            ListingStyle.SetText(_host, home ? QuickLocale.AtHome.Resolve() : host.Length > 0 ? QuickLocale.HostedBy(host).Resolve() : string.Empty);
+            SettingsUI.SetOffsets(SettingsUI.Rect(_host.Slot), new float2(16f, 38f), new float2(home ? -16f : -150f, 58f));
+        }
         if (_count != null)
             ListingStyle.SetText(_count, QuickLocale.Count(count).Resolve());
         if (_leave != null)
             ListingStyle.SetActive(_leave.Slot, has && !home);
-        if (_note != null)
-        {
-            ListingStyle.SetText(_note, home ? QuickLocale.AtHome.Resolve() : string.Empty);
-            ListingStyle.SetActive(_note.Slot, home);
-        }
         string? noWorld = has ? null : QuickLocale.NoWorld.Resolve();
         _invite?.SetAvailable(noWorld);
         _people?.SetAvailable(noWorld);
         _chat?.SetAvailable(noWorld);
         _info?.SetAvailable(noWorld);
+        if (_pasteRow != null && _paste != null)
+        {
+            bool offered = QuickActions.PasteOffered;
+            ListingStyle.SetActive(_pasteRow, offered);
+            if (offered)
+            {
+                string? why = has ? QuickActions.PasteUnavailable : noWorld;
+                _paste.SetNote(why ?? QuickLocale.PasteNote.Resolve());
+                _paste.SetAvailable(why);
+            }
+        }
     }
 }

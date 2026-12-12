@@ -179,8 +179,14 @@ public sealed class DevToolItem : ToolItem, ILaserHitClassifier
         DropStaleSelection();
 
         var laser = ActiveTool?.Laser;
-        var target = ResolveSelectableSlot(DevToolPick.Pick(laser, Engine.Current?.InputInterface?.IsVRActive == true));
-        target = ElementOf(target, laser) ?? target;
+        var picked = DevToolPick.Pick(laser, Engine.Current?.InputInterface?.IsVRActive == true, out var touched);
+        // the element a tip is on wins over the one the beam points at, the beam from a tip through the panel misses it
+        var target = touched != null ? ElementAt(touched) : null;
+        if (target == null)
+        {
+            target = ResolveSelectableSlot(picked);
+            target = ElementOf(target, laser) ?? target;
+        }
         if (target == null)
         {
             return false;
@@ -337,6 +343,19 @@ public sealed class DevToolItem : ToolItem, ILaserHitClassifier
         else
             under = ElementInside(picked, origin, direction, PickDistance(laser, picked));
         for (var at = under; at != null && !ReferenceEquals(at, picked); at = at.Parent)
+        {
+            if (!at.IsLocalElement && !RefusesSelection(at) && !IsInActiveToolHierarchy(at))
+                return at;
+            if (at.GetComponent<Helio.UI.Canvas>() != null)
+                break;
+        }
+        return null;
+    }
+
+    // an element under the tip, or the nearest one above it this machine didnt draw alone and may pick, up to its canvas
+    private Slot? ElementAt(Slot touched)
+    {
+        for (var at = touched; at != null && !at.IsRootSlot; at = at.Parent)
         {
             if (!at.IsLocalElement && !RefusesSelection(at) && !IsInActiveToolHierarchy(at))
                 return at;

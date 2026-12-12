@@ -598,8 +598,11 @@ public partial class LumoraEngineRunner : Node
 		_loadingScreen?.UpdatePhase(0);
 
 		// OpenXR owns the Android surface and a desktop vsync change can recreate it during startup - xlinka
+		// on Linux the window keeps its vsync through loading. off here and back on when settings apply was two swap
+		// chain rebuilds right at the end of loading, where Linux players froze in the overlay's present (issue 314).
+		// a headset session turns it off itself when it starts - xlinka
 		global::Godot.Engine.MaxFps = 0;
-		if (!AndroidDeviceMode.IsHeadset)
+		if (!AndroidDeviceMode.IsHeadset && OS.GetName() != "Linux")
 			DisplayServer.WindowSetVsyncMode(DisplayServer.VSyncMode.Disabled);
 
 		DisplayServer.ScreenSetKeepOn(true);

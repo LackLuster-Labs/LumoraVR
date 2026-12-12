@@ -3,6 +3,8 @@
 
 namespace Lumora.Core.Components.Interaction;
 
+// a card held with the dev tool opens what it names on a press. a slot gets a new inspector, a component its own
+// small window unless its card already has a press of its own (material, texture, mesh) - xlinka
 internal static class HeldSlotInspector
 {
     public static ReferenceGrip? Find(HandTool hand)
@@ -19,7 +21,7 @@ internal static class HeldSlotInspector
             if (slot.GetComponent<ReferenceGrip>() is not
                 { IsDestroyed: false, Enabled.Value: true, Temporary.Value: true, SpawnInstanceOnActivate.Value: true } card
                 || !string.IsNullOrEmpty(card.Method.Value)
-                || card.Target.Target is not Slot { IsDestroyed: false } target
+                || Opens(card) is not { } target
                 || !ReferenceEquals(card.World, hand.World) || !ReferenceEquals(target.World, hand.World))
                 continue;
             return card;
@@ -29,8 +31,26 @@ internal static class HeldSlotInspector
 
     public static void Open(HandTool hand, ReferenceGrip card)
     {
-        if (!ReferenceEquals(Find(hand), card) || card.Target.Target is not Slot target)
+        if (!ReferenceEquals(Find(hand), card))
             return;
-        SceneInspectorPanel.SpawnAt(hand.World, target, card.Slot.GlobalPosition);
+        switch (Opens(card))
+        {
+            case Slot target:
+                SceneInspectorPanel.SpawnAt(hand.World, target, card.Slot.GlobalPosition);
+                break;
+            case Component component:
+                ComponentWindow.Spawn(hand.World, component, card.Slot.GlobalPosition);
+                break;
+        }
     }
+
+    // a card for a field or list entry, or one with its own press, still takes the old way
+    private static IWorldElement? Opens(ReferenceGrip card)
+        => card.Target.Target switch
+        {
+            Slot { IsDestroyed: false } slot => slot,
+            Component { IsDestroyed: false, Slot: { IsDestroyed: false } } component
+                when !ReferenceGrip.HasOwnActivation(component) => component,
+            _ => null,
+        };
 }

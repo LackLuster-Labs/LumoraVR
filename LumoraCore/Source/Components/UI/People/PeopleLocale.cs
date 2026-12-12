@@ -67,6 +67,8 @@ public static class PeopleLocale
     public static readonly LocaleText JoinEnded = "People.Join.Ended".AsLocale("That session has ended.");
     public static readonly LocaleText JoinFull = "People.Join.Full".AsLocale("That session is full.");
     public static readonly LocaleText AddFriend = "People.AddFriend".AsLocale("Add friend");
+    // on the profile of someone you are friends with, pressed it asks before removing them
+    public static readonly LocaleText Friend = "People.Friend".AsLocale("Friend");
     public static readonly LocaleText Requested = "People.Requested".AsLocale("Requested");
     public static readonly LocaleText CancelRequest = "People.CancelRequest".AsLocale("Cancel request");
     public static readonly LocaleText Accept = "People.Accept".AsLocale("Accept");

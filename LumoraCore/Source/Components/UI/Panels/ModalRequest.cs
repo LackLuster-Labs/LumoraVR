@@ -112,6 +112,10 @@ public sealed class ModalRequest
     // only an option closes it, a screen switch leaves it up. for a question someone else is waiting on - xlinka
     public bool StaysUntilChosen;
 
+    // each answer as wide as its words and the card as wide as the row needs, up to the screen. for a row of answers
+    // too long to share equal widths
+    public bool FitOptions;
+
     public Slot? Invoker;
 
     public Action<ModalResult>? Completed;

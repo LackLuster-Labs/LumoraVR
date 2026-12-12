@@ -149,6 +149,7 @@ internal sealed class SessionUserRowTemplate : ListingRowTemplate
             moderation += ControlGap * (shown - 1);
         ears = user.IsLocal ? 0f : MuteForMeWidth + VolumeValueWidth + VolumeWidth + ConsentWidth + ControlGap * 3f
             + TakeBackWidth + ControlGap
+            + (EditsMe(user) ? 0f : TakeBackWidth + ControlGap)
             + (PersonJump.Offered(user) ? JumpWidth + ControlGap : 0f);
     }
 
@@ -161,6 +162,8 @@ internal sealed class SessionUserRowTemplate : ListingRowTemplate
     }
 
     private static bool EditsMe(User user) => SessionEditConsent.Allows(user.World?.LocalUser, user);
+
+    private static bool LooksAtMe(User user) => SessionEditConsent.ViewOnly(user.World?.LocalUser, user);
 
     private static float Both(float moderation, float ears)
         => moderation + ears + (moderation > 0f && ears > 0f ? GroupGap : 0f);
@@ -211,6 +214,8 @@ internal sealed class SessionUserRowTemplate : ListingRowTemplate
         listingRow.Consent = Chip(row, "Consent", listingRow, user => _screen.AskToEdit(user));
         listingRow.TakeBack = Chip(row, "TakeBack", listingRow, user => _screen.TakeBackEdits(user));
         listingRow.LetEdit = Chip(row, "LetEdit", listingRow, user => _screen.LetEdit(user));
+        listingRow.LetLook = Chip(row, "LetLook", listingRow, user => _screen.LetLook(user));
+        listingRow.StopLook = Chip(row, "StopLook", listingRow, user => _screen.StopLook(user));
         listingRow.Jump = Chip(row, "Jump", listingRow, user => _screen.JumpTo(user));
 
         listingRow.VolumeValue = SettingsUI.Label(row, "VolumeValue", _fonts.Body, DashTheme.FontSmall,
@@ -280,6 +285,8 @@ internal sealed class SessionUserRowTemplate : ListingRowTemplate
         public SettingsChip Consent = null!;
         public SettingsChip TakeBack = null!;
         public SettingsChip LetEdit = null!;
+        public SettingsChip LetLook = null!;
+        public SettingsChip StopLook = null!;
         public SettingsChip Jump = null!;
         public Text VolumeValue = null!;
         public Slider Volume = null!;
@@ -315,6 +322,8 @@ internal sealed class SessionUserRowTemplate : ListingRowTemplate
                 Place(Consent.Slot, false, 0f, ref none, 0f, 1f);
                 Place(TakeBack.Slot, false, 0f, ref none, 0f, 1f);
                 Place(LetEdit.Slot, false, 0f, ref none, 0f, 1f);
+                Place(LetLook.Slot, false, 0f, ref none, 0f, 1f);
+                Place(StopLook.Slot, false, 0f, ref none, 0f, 1f);
                 Place(Jump.Slot, false, 0f, ref none, 0f, 1f);
                 return;
             }
@@ -371,6 +380,10 @@ internal sealed class SessionUserRowTemplate : ListingRowTemplate
             // them editing me sits in one place, Let them edit me until they can and Stop their edits after - xlinka
             Place(TakeBack.Slot, editsMe, TakeBackWidth, ref right, top, scale);
             Place(LetEdit.Slot, ears && !editsMe, TakeBackWidth, ref right, top, scale);
+            // looking sits beside it, gone once they can edit since that covers looking
+            bool looksAtMe = ears && !editsMe && LooksAtMe(user);
+            Place(StopLook.Slot, looksAtMe, TakeBackWidth, ref right, top, scale);
+            Place(LetLook.Slot, ears && !editsMe && !looksAtMe, TakeBackWidth, ref right, top, scale);
             // nearest the name, it's about them not their audio. not there at all for someone you blocked
             bool jump = ears && PersonJump.Offered(user);
             Place(Jump.Slot, jump, JumpWidth, ref right, top, scale);
@@ -407,6 +420,10 @@ internal sealed class SessionUserRowTemplate : ListingRowTemplate
                     PaintDanger(TakeBack, EditConsentLocale.UsersTakeBack);
                 else
                     PaintPlain(LetEdit, EditConsentLocale.UsersLet);
+                if (looksAtMe)
+                    PaintDanger(StopLook, EditConsentLocale.UsersStopLook);
+                else if (!editsMe)
+                    PaintPlain(LetLook, EditConsentLocale.UsersLetLook);
                 if (jump)
                     PaintJump(Jump, Screen.JumpState(user));
             }
@@ -437,6 +454,9 @@ internal sealed class SessionUserRowTemplate : ListingRowTemplate
                     break;
                 case EditAskState.Denied:
                     chip.SetPaint(DashTheme.Surface, DashTheme.Surface, DashTheme.Outline, DashTheme.Warning);
+                    break;
+                case EditAskState.Viewing:
+                    chip.SetPaint(DashTheme.Surface, DashTheme.Surface, DashTheme.Accent, DashTheme.Accent);
                     break;
                 case EditAskState.None:
                     chip.SetPaint(DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.Outline, DashTheme.TextDim);

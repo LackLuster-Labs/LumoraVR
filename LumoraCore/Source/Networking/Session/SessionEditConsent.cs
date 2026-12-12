@@ -18,6 +18,8 @@ public enum EditAskState
     Denied,
     // no reply or a yes taken back, short wait before the next request
     Waiting,
+    // looking without editing, read only for the session. an answer like a yes, so no asking again
+    Viewing,
 }
 
 public interface IEditConsentPrompter
@@ -29,8 +31,8 @@ public interface IEditConsentPrompter
     void Answered(World world, User owner, EditAskState was, EditAskState state);
 }
 
-// only the target writes consent replies with g=grant d=timed denial and w=temporary wait
-// grants identify the asking user record and expire when either user leaves - xlinka
+// only the target writes consent replies with g=grant d=timed denial w=temporary wait and l=look without editing
+// grants and looks identify the asking user record and expire when either user leaves - xlinka
 public static class SessionEditConsent
 {
     public const int AskDepth = 4;
@@ -73,7 +75,7 @@ public static class SessionEditConsent
         foreach (var raw in text.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             var parts = raw.Split(' ');
-            if (parts.Length != 4 || parts[0].Length != 1 || parts[0][0] is not ('g' or 'd' or 'w' or 'v')
+            if (parts.Length != 4 || parts[0].Length != 1 || parts[0][0] is not ('g' or 'd' or 'w' or 'v' or 'l')
                 || !ulong.TryParse(parts[1], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ulong id) || id == 0
                 || !long.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out long until)
                 || !int.TryParse(parts[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out int number))
@@ -119,12 +121,14 @@ public static class SessionEditConsent
         public readonly string Text;
         public readonly ulong[] Granted;
         public readonly ulong[] Shown;
+        public readonly ulong[] Looking;
 
-        public Parsed(string text, ulong[] granted, ulong[] shown)
+        public Parsed(string text, ulong[] granted, ulong[] shown, ulong[] looking)
         {
             Text = text;
             Granted = granted;
             Shown = shown;
+            Looking = looking;
         }
     }
 
@@ -146,14 +150,17 @@ public static class SessionEditConsent
         {
             var granted = new List<ulong>();
             var shown = new List<ulong>();
+            var looking = new List<ulong>();
             foreach (var line in ReadAnswers(text))
             {
                 if (line.Kind == 'g')
                     granted.Add(line.Id);
                 else if (line.Kind == 'v')
                     shown.Add(line.Id);
+                else if (line.Kind == 'l')
+                    looking.Add(line.Id);
             }
-            parsed = new Parsed(text, granted.ToArray(), shown.ToArray());
+            parsed = new Parsed(text, granted.ToArray(), shown.ToArray(), looking.ToArray());
             cache.Last = parsed;
         }
         return parsed;
@@ -166,6 +173,23 @@ public static class SessionEditConsent
         if (ParsedOf(owner) is not { } parsed)
             return false;
         foreach (var id in parsed.Granted)
+        {
+            if (id == actorId)
+                return true;
+        }
+        return false;
+    }
+
+    // VIEW ONLY, the owner's answer that lets one person look at them in their own inspector this session. never a yes,
+    // Allows stays false and every edit is refused, it only stops the inspector hiding them - xlinka
+    public static bool ViewOnly(User? owner, User? viewer)
+    {
+        if (owner == null || viewer == null || owner.IsDestroyed || ReferenceEquals(owner, viewer))
+            return false;
+        ulong actorId = IdOf(viewer);
+        if (actorId == 0 || ParsedOf(owner) is not { } parsed)
+            return false;
+        foreach (var id in parsed.Looking)
         {
             if (id == actorId)
                 return true;
@@ -268,6 +292,8 @@ public static class SessionEditConsent
         }
         if (answer is { Kind: 'g' })
             return EditAskState.Granted;
+        if (answer is { Kind: 'l' })
+            return EditAskState.Viewing;
         if (answer is { } held && held.Until > now)
             return held.Kind == 'd' ? EditAskState.Denied : EditAskState.Waiting;
 
@@ -297,7 +323,7 @@ public static class SessionEditConsent
         long now = Now();
         foreach (var line in ReadAnswers(owner.EditGrants.Value))
         {
-            if (line.Id == me && line.Kind != 'g' && line.Until > now)
+            if (line.Id == me && line.Kind is 'd' or 'w' && line.Until > now)
                 return line.Until - now;
         }
         return 0;
@@ -435,7 +461,9 @@ public static class SessionEditConsent
         bool tooSoon = side.LastPutAt.TryGetValue(them, out long last) && now - last < AskGapSeconds;
         if (tooSoon || side.Open.Count >= MaxOpenAsks)
         {
-            Put(world, me, them, 'w', now + WaitSeconds, number);
+            // someone already looking keeps it, a wait line would take the look away
+            if (!ViewOnly(me, asker))
+                Put(world, me, them, 'w', now + WaitSeconds, number);
             return;
         }
         side.LastPutAt[them] = now;
@@ -483,9 +511,34 @@ public static class SessionEditConsent
         if (world == null || me == null || asker == null || ReferenceEquals(asker, me))
             return;
         int number = TakeOpen(world, asker);
-        if (number == 0 || asker.IsDestroyed)
+        if (number == 0 || asker.IsDestroyed || ViewOnly(me, asker))
             return;
         Put(world, me, IdOf(asker), 'w', Now() + WaitSeconds, number);
+    }
+
+    // view only, the answer from the question or the owner's own from their row. no edit rights and no wait after it,
+    // a remembered yes for them goes so it can't come back on its own. call on the world's own update - xlinka
+    public static bool GrantLook(World? world, User? viewer)
+    {
+        var me = world?.LocalUser;
+        if (world == null || me == null || viewer == null || me.IsDestroyed || viewer.IsDestroyed || ReferenceEquals(viewer, me)
+            || viewer.World != world || world.IsUserspace)
+            return false;
+        RememberedEditConsent.Forget(me, viewer.AccountId.Value);
+        int number = TakeOpen(world, viewer);
+        if (number == 0)
+            number = LatestAskFrom(viewer, me);
+        Put(world, me, IdOf(viewer), 'l', 0, number);
+        return true;
+    }
+
+    public static bool StopLook(World? world, User? viewer)
+    {
+        var me = world?.LocalUser;
+        if (world == null || me == null || viewer == null || ReferenceEquals(viewer, me) || !ViewOnly(me, viewer))
+            return false;
+        Put(world, me, IdOf(viewer), 'w', Now() + WaitSeconds, LatestAskFrom(viewer, me));
+        return true;
     }
 
     public static bool Revoke(World? world, User? grantee)
@@ -550,7 +603,7 @@ public static class SessionEditConsent
                     lines.Add(line);
                 continue;
             }
-            if (line.Id == id || (line.Kind != 'g' && line.Until <= now) || !present.Contains(line.Id))
+            if (line.Id == id || (line.Kind is not ('g' or 'l') && line.Until <= now) || !present.Contains(line.Id))
                 continue;
             lines.Add(line);
         }
@@ -608,12 +661,12 @@ public static class SessionEditConsent
             return;
         foreach (var line in ReadAnswers(text))
         {
-            if (line.Kind == 'v' ? !PanelLives(world, line.Id) : !present.Contains(line.Id) || (line.Kind != 'g' && line.Until <= now))
+            if (line.Kind == 'v' ? !PanelLives(world, line.Id) : !present.Contains(line.Id) || (line.Kind is not ('g' or 'l') && line.Until <= now))
             {
                 var kept = new List<Reply>();
                 foreach (var keep in ReadAnswers(text))
                 {
-                    if (keep.Kind == 'v' ? PanelLives(world, keep.Id) : present.Contains(keep.Id) && (keep.Kind == 'g' || keep.Until > now))
+                    if (keep.Kind == 'v' ? PanelLives(world, keep.Id) : present.Contains(keep.Id) && (keep.Kind is 'g' or 'l' || keep.Until > now))
                         kept.Add(keep);
                 }
                 me.EditGrants.Value = WriteAnswers(kept);
@@ -634,9 +687,10 @@ public static class SessionEditConsent
         side.Known[them] = state;
         if (state == was)
             return;
-        bool answered = was == EditAskState.Pending && state is EditAskState.Granted or EditAskState.Denied or EditAskState.Waiting;
-        bool lost = was == EditAskState.Granted;
-        if (answered || lost || state == EditAskState.Granted)
+        bool answered = was == EditAskState.Pending
+            && state is EditAskState.Granted or EditAskState.Denied or EditAskState.Waiting or EditAskState.Viewing;
+        bool lost = was is EditAskState.Granted or EditAskState.Viewing;
+        if (answered || lost || state is EditAskState.Granted or EditAskState.Viewing)
             Prompter.Answered(world, owner, was, state);
     }
 }

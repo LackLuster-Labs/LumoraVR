@@ -36,6 +36,39 @@ internal static class JointGraph
         Changed(b);
     }
 
+    // a joint holding body to a persons character. it groups nothing, the person it ties to asks to simulate the body
+    public static void Tie(PhysicsJoint joint, RigidBody? body)
+    {
+        if (body == null)
+            return;
+        Add(body, joint);
+        Changed(body);
+    }
+
+    public static void Untie(PhysicsJoint joint, RigidBody? body)
+    {
+        if (body == null)
+            return;
+        Remove(body, joint);
+        Changed(body);
+    }
+
+    // the person a joint ties this body to, the first one found
+    public static User? TiedTo(RigidBody body)
+    {
+        if (!Joints.TryGetValue(body, out var list))
+            return null;
+        lock (list)
+        {
+            foreach (var joint in list)
+            {
+                if (!joint.IsDestroyed && joint.Rider(body) is { IsDestroyed: false } rider)
+                    return rider;
+            }
+        }
+        return null;
+    }
+
     private static void Add(RigidBody body, PhysicsJoint joint)
     {
         var list = Joints.GetValue(body, static _ => new List<PhysicsJoint>(2));

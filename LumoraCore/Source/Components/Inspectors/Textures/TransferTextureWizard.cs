@@ -411,6 +411,7 @@ public sealed class TransferTextureWizard : Component, IInspectorActionHandler
             EditAskState.Pending => EditConsentLocale.InspectorPending(name),
             EditAskState.Denied => EditConsentLocale.InspectorDenied(name, EditConsentLocale.Clock(left)),
             EditAskState.Waiting => EditConsentLocale.InspectorWaiting(name, EditConsentLocale.Clock(left)),
+            EditAskState.Viewing => EditConsentLocale.LookTitle(name),
             _ => EditConsentLocale.InspectorGranted(name),
         };
         return NoteRow(top, line, state == EditAskState.Denied ? DashTheme.Warning : InspectorUI.MutedColor, "Consent");

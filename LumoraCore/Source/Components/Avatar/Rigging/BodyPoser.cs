@@ -270,10 +270,11 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
         public UnlitOverlayMaterial Material = null!;
         public bool Held;
         public colorHDR Shown;
-        // a pole up off the ball with a knob to take it by, the ball follows the hand holding it and not its lever -xlinka
+        // a pole up off the ball with a knob to take it by. a headset hand or the turn key carries the ball like the end
+        // of a stick held in the hand, turned with it, a plain screen carry moves it by the hand's place only -xlinka
         public Slot? Pole;
         public Grabbable? PoleGrab;
-        public bool PoleHeld, Gripped;
+        public bool PoleHeld, Gripped, Lever;
         public float3 Grip;
         public floatQ GripTurn = floatQ.Identity, PartTurn = floatQ.Identity;
     }
@@ -436,27 +437,32 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
         _lift = kept.Lift;
     }
 
-    // SAVED POSES, round the users own root in leg lengths -xlinka
+    // SAVED POSES, in leg lengths round the floor under the view and turned to the way it looks, so a recall comes back
+    // the same way round the user however far they turned or walked since. knee offsets ride the hips and foot turns the
+    // shins, those need nothing -xlinka
 
     internal PoseMemory.Pose Capture()
     {
         float size = MathF.Max(Size, 1e-3f);
         var root = OwnRoot();
         float3 head = PosesHead.Value || root == null ? _head : HeadJoint(root.Slot);
+        var (at, facing) = root != null ? ViewFloor(root.Slot) : (float3.Zero, floatQ.Identity);
+        var back = facing.Inverse;
         return new PoseMemory.Pose
         {
             HeadPosed = PosesHead.Value,
-            Hips = _hipsPut / size,
-            Head = head / size,
-            LeftFoot = _leftFoot / size,
-            RightFoot = _rightFoot / size,
+            AroundView = true,
+            Hips = back * (_hipsPut - at) / size,
+            Head = back * (head - at) / size,
+            LeftFoot = back * (_leftFoot - at) / size,
+            RightFoot = back * (_rightFoot - at) / size,
             LeftKnee = _leftKneeOffset / size,
             RightKnee = _rightKneeOffset / size,
             LeftKneeSet = _leftKneeSet,
             RightKneeSet = _rightKneeSet,
-            Swing = _swing,
-            HipsTurn = _hipsTurn,
-            HeadTurn = _headTurn,
+            Swing = (back * _swing * facing).Normalized,
+            HipsTurn = (back * _hipsTurn).Normalized,
+            HeadTurn = (back * _headTurn).Normalized,
             LeftFootTurn = _leftFootTurn,
             RightFootTurn = _rightFootTurn,
         };
@@ -468,24 +474,45 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
         if (!_mine || !Active.Value || IsDestroyed || pose == null)
             return;
         float size = Size;
-        _hips = pose.Hips * size;
+        var root = OwnRoot();
+        var (at, facing) = pose.AroundView && root != null ? ViewFloor(root.Slot) : (float3.Zero, floatQ.Identity);
+        float3 Place(float3 part) => at + facing * (part * size);
+        _hips = Place(pose.Hips);
         _hipsPut = _hips;
         if (PosesHead.Value)
-            _head = pose.Head * size;
-        _leftFoot = pose.LeftFoot * size;
-        _rightFoot = pose.RightFoot * size;
+            _head = Place(pose.Head);
+        _leftFoot = Place(pose.LeftFoot);
+        _rightFoot = Place(pose.RightFoot);
         _leftKneeOffset = pose.LeftKnee * size;
         _rightKneeOffset = pose.RightKnee * size;
         _leftKneeSet = pose.LeftKneeSet;
         _rightKneeSet = pose.RightKneeSet;
-        _swing = Unit(pose.Swing);
+        _swing = (facing * Unit(pose.Swing) * facing.Inverse).Normalized;
         _swingSet = true;
-        _hipsTurn = Unit(pose.HipsTurn);
-        _headTurn = Unit(pose.HeadTurn);
+        _hipsTurn = (facing * Unit(pose.HipsTurn)).Normalized;
+        _headTurn = (facing * Unit(pose.HeadTurn)).Normalized;
         _leftFootTurn = Unit(pose.LeftFootTurn);
         _rightFootTurn = Unit(pose.RightFootTurn);
         _lift = 0f;
         _settle = true;
+    }
+
+    // the floor point under the view and its heading about the up, in the roots space. looking straight down or up the
+    // top of the head still points the way the user faces -xlinka
+    private (float3 At, floatQ Facing) ViewFloor(Slot space)
+    {
+        var view = OwnRoot()?.HeadSlot;
+        if (view == null || view.IsDestroyed)
+            return (float3.Zero, floatQ.Identity);
+        float3 at = space.GlobalPointToLocal(view.GlobalPosition);
+        at.y = 0f;
+        floatQ look = space.GlobalRotationToLocal(view.GlobalRotation);
+        float3 ahead = look * float3.Backward;
+        float3 top = look * float3.Up;
+        float3 flat = new(ahead.x, 0f, ahead.z);
+        if (flat.LengthSquared < 0.01f)
+            flat = ahead.y < 0f ? new float3(top.x, 0f, top.z) : new float3(-top.x, 0f, -top.z);
+        return (at, Frame(Level(flat), float3.Up));
     }
 
     // a part a real tracker already moves keeps its tracker -xlinka
@@ -550,7 +577,7 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
                 handle.Gripped = false;
             if (!handle.Held)
                 continue;
-            float3 at = handle.PoleHeld ? PoleCarry(handle, space) : space.GlobalPointToLocal(handle.Slot.GlobalPosition);
+            float3 at = handle.PoleHeld ? PoleCarry(handle, space, deliberate) : space.GlobalPointToLocal(handle.Slot.GlobalPosition);
             switch (handle.Part)
             {
                 case Part.Hips: _hips = at; break;
@@ -1006,29 +1033,33 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
         handle.PoleGrab = grab;
     }
 
-    // where the hand on a pole puts its ball. the grip is read once so a turning hand never swings the ball round the
-    // knob -xlinka
-    private float3 PoleCarry(Handle handle, Slot space)
+    // where the hand on a pole puts its ball. a turning hand swings the ball round the knob like the far end of a stick
+    // only when turning is meant, a screen carry swings with the view and would sweep the part round every look. the
+    // grip is read again when that changes so the ball never jumps -xlinka
+    private float3 PoleCarry(Handle handle, Slot space, bool lever)
     {
         var hold = handle.Pole!.Parent ?? handle.Pole;
         float3 hand = space.GlobalPointToLocal(hold.GlobalPosition);
-        if (!handle.Gripped)
+        floatQ turn = space.GlobalRotationToLocal(hold.GlobalRotation);
+        if (!handle.Gripped || handle.Lever != lever)
         {
             handle.Gripped = true;
+            handle.Lever = lever;
             handle.Grip = PartAt(handle.Part) - hand;
-            handle.GripTurn = space.GlobalRotationToLocal(hold.GlobalRotation);
+            handle.GripTurn = turn;
             handle.PartTurn = PartFinal(handle.Part);
         }
-        return hand + handle.Grip;
+        if (!lever)
+            return hand + handle.Grip;
+        return hand + (turn * handle.GripTurn.Inverse).Normalized * handle.Grip;
     }
 
-    // a pole twisted about itself turns its part round the up, the one turn a stick gives a hand -xlinka
+    // the part turns with the hand from how both stood at the grip, the pole and its part are one stick -xlinka
     private static floatQ PoleTurn(Handle handle, Slot space)
     {
         var hold = handle.Pole!.Parent ?? handle.Pole;
         floatQ delta = (space.GlobalRotationToLocal(hold.GlobalRotation) * handle.GripTurn.Inverse).Normalized;
-        float twist = 2f * MathF.Atan2(delta.y, delta.w);
-        return (floatQ.AxisAngle(float3.Up, twist) * handle.PartTurn).Normalized;
+        return (delta * handle.PartTurn).Normalized;
     }
 
     private float3 PartAt(Part part) => part switch

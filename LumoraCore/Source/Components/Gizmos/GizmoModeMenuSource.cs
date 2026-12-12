@@ -182,6 +182,7 @@ public class GizmoModeMenuSource : ContextMenuOffer
     {
         EditAskState.None => EditConsentLocale.AskItem,
         EditAskState.Pending => EditConsentLocale.AskedItem,
+        EditAskState.Viewing => EditConsentLocale.LookItem,
         _ => EditConsentLocale.WaitItem,
     }).Resolve();
 

@@ -56,8 +56,12 @@ public sealed class PhysicsJointHook : ComponentHook<PhysicsJoint>
         }
         var body = joint.Body!;
         var other = joint.Connected;
+        var character = other == null ? joint.Character : null;
         var a = (body.Hook as RigidBodyHook)?.BodyRid ?? default;
-        var b = other != null ? (other.Hook as RigidBodyHook)?.BodyRid ?? default : default;
+        var b = other != null ? (other.Hook as RigidBodyHook)?.BodyRid ?? default
+            : character != null && a.IsValid ? Follow(a, character.Slot) : default;
+        if (character == null)
+            DropFollower();
         if (!a.IsValid || (other != null && !b.IsValid))
         {
             Release();
@@ -65,10 +69,11 @@ public sealed class PhysicsJointHook : ComponentHook<PhysicsJoint>
             return;
         }
 
-        Frames(joint, body, other, out var frameA, out var frameB);
+        Frames(joint, body, other?.Slot ?? character?.Slot, out var frameA, out var frameB);
         if (joint is DistanceJoint)
         {
             HoldDistance(a, b, frameA, frameB);
+            ApartFromCapsule(character, !joint.CollideConnected.Value);
             return;
         }
         if (_stepping)
@@ -102,11 +107,12 @@ public sealed class PhysicsJointHook : ComponentHook<PhysicsJoint>
         }
         Settings(joint);
         Apart(b.IsValid && !joint.CollideConnected.Value);
+        ApartFromCapsule(character, !joint.CollideConnected.Value);
     }
 
     // the joint frame in the bodys own space, and the connected frame in the other bodys space or the world. both
     // from the slots as they are now, which is where the engine bodies were placed - xlinka
-    private static void Frames(PhysicsJoint joint, LumoraRigidBody body, LumoraRigidBody? other, out Transform3D frameA, out Transform3D frameB)
+    private static void Frames(PhysicsJoint joint, LumoraRigidBody body, Slot? other, out Transform3D frameA, out Transform3D frameB)
     {
         joint.JointPose(out var position, out var rotation);
         var back = body.Slot.GlobalRotation.Inverse;
@@ -114,11 +120,54 @@ public sealed class PhysicsJointHook : ComponentHook<PhysicsJoint>
         joint.ConnectedPose(out var home, out var homeRotation);
         if (other != null)
         {
-            var otherBack = other.Slot.GlobalRotation.Inverse;
-            frameB = Pose(otherBack * (home - other.Slot.GlobalPosition), otherBack * homeRotation);
+            var otherBack = other.GlobalRotation.Inverse;
+            frameB = Pose(otherBack * (home - other.GlobalPosition), otherBack * homeRotation);
         }
         else
             frameB = Pose(home, homeRotation);
+    }
+
+    // CHARACTER. a persons character moves itself and is only where they are on their own machine, so the joint holds
+    // a body of its own instead: kinematic, no shape, put where their root is every frame. the engine gives it the
+    // speed of that move, so what it holds is dragged along smoothly and never pushes back - xlinka
+    private Rid _follower;
+    private Transform3D _followed;
+
+    private Rid Follow(Rid a, Slot root)
+    {
+        var pose = Pose(root.GlobalPosition, root.GlobalRotation);
+        var space = PhysicsServer3D.BodyGetSpace(a);
+        if (!_follower.IsValid)
+        {
+            _follower = PhysicsServer3D.BodyCreate();
+            PhysicsServer3D.BodySetMode(_follower, PhysicsServer3D.BodyMode.Kinematic);
+            PhysicsServer3D.BodySetCollisionLayer(_follower, 0);
+            PhysicsServer3D.BodySetCollisionMask(_follower, 0);
+        }
+        if (PhysicsServer3D.BodyGetSpace(_follower) != space)
+        {
+            // placed before it goes in, so it starts there instead of travelling from the origin
+            PhysicsServer3D.BodySetSpace(_follower, default);
+            PhysicsServer3D.BodySetState(_follower, PhysicsServer3D.BodyState.Transform, pose);
+            PhysicsServer3D.BodySetSpace(_follower, space);
+            _followed = pose;
+        }
+        else if (!Near(pose, _followed))
+        {
+            PhysicsServer3D.BodySetState(_follower, PhysicsServer3D.BodyState.Transform, pose);
+            _followed = pose;
+        }
+        return _follower;
+    }
+
+    private void DropFollower()
+    {
+        if (!_follower.IsValid)
+            return;
+        if (_b == _follower)
+            Release();
+        PhysicsServer3D.FreeRid(_follower);
+        _follower = default;
     }
 
     private void Make(PhysicsJoint joint, Rid a, Rid b, Transform3D frameA, Transform3D frameB)
@@ -299,6 +348,34 @@ public sealed class PhysicsJointHook : ComponentHook<PhysicsJoint>
             JointLinks.LetMeet(_a, _b);
     }
 
+    // against a character, not colliding means not with their capsule, the stand-in has no shape to collide with
+    private Rid _capsule;
+    private GodotObject? _capsuleNode;
+
+    private void ApartFromCapsule(CharacterController? character, bool apart)
+    {
+        var node = apart && _a.IsValid ? (character?.Hook as CharacterControllerHook)?.GodotCharacterBody : null;
+        var capsule = node != null && GodotObject.IsInstanceValid(node) ? node.GetRid() : default;
+        if (capsule == _capsule)
+            return;
+        LetCapsuleMeet();
+        if (!capsule.IsValid)
+            return;
+        JointLinks.KeepApart(_a, capsule);
+        _capsule = capsule;
+        _capsuleNode = node;
+    }
+
+    private void LetCapsuleMeet()
+    {
+        if (!_capsule.IsValid)
+            return;
+        // a capsule freed first only has this sides exception left to take back
+        JointLinks.LetMeet(_a, _capsule, GodotObject.IsInstanceValid(_capsuleNode));
+        _capsule = default;
+        _capsuleNode = null;
+    }
+
     // DISTANCE. once a physics step on whichever of its bodies is awake, after the step and before the next, the
     // speed apart along the line between the anchors is set so the length comes back inside its limits. a stiffness
     // makes that a spring solved implicitly so any stiffness stays stable - xlinka
@@ -319,12 +396,19 @@ public sealed class PhysicsJointHook : ComponentHook<PhysicsJoint>
         var distance = (DistanceJoint)Owner;
         if (_made || (_stepping && (a != _a || b != _b)))
             Release();
+        float min = MathF.Max(0f, distance.MinDistance.Value);
+        float max = MathF.Max(min, distance.MaxDistance.Value);
+        float stiffness = MathF.Max(0f, distance.Stiffness.Value);
+        float damping = MathF.Max(0f, distance.Damping.Value);
+        // a joint held to a character comes here every frame, nothing changed leaves its bodies to sleep
+        bool same = _stepping && _anchorA == frameA.Origin && _anchorB == frameB.Origin && _min == min && _max == max
+            && _stiffness == stiffness && _damping == damping;
         _anchorA = frameA.Origin;
         _anchorB = frameB.Origin;
-        _min = MathF.Max(0f, distance.MinDistance.Value);
-        _max = MathF.Max(_min, distance.MaxDistance.Value);
-        _stiffness = MathF.Max(0f, distance.Stiffness.Value);
-        _damping = MathF.Max(0f, distance.Damping.Value);
+        _min = min;
+        _max = max;
+        _stiffness = stiffness;
+        _damping = damping;
         if (!_stepping)
         {
             _a = a;
@@ -340,6 +424,8 @@ public sealed class PhysicsJointHook : ComponentHook<PhysicsJoint>
             _stepping = true;
         }
         Apart(b.IsValid && !distance.CollideConnected.Value);
+        if (same)
+            return;
         // a body at rest gets no step, a change of length has to wake it
         PhysicsServer3D.BodySetState(a, PhysicsServer3D.BodyState.Sleeping, false);
         if (b.IsValid)
@@ -444,6 +530,7 @@ public sealed class PhysicsJointHook : ComponentHook<PhysicsJoint>
             JointLinks.LetMeet(_a, _b);
             _apart = false;
         }
+        LetCapsuleMeet();
         if (_stepping)
         {
             JointLinks.StepOff(_a, this);
@@ -470,6 +557,7 @@ public sealed class PhysicsJointHook : ComponentHook<PhysicsJoint>
     public override void Destroy(bool destroyingWorld)
     {
         Release();
+        DropFollower();
         if (_joint.IsValid)
         {
             PhysicsServer3D.FreeRid(_joint);

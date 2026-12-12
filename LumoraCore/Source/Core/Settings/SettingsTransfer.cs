@@ -68,6 +68,7 @@ public static class SettingsTransfer
         "Engine.Audio.SpeakerLayout",
         "Engine.Audio.StreamDevice",
         "Engine.Audio.StreamOutputDevice",
+        EngineSettings.KeyDeviceUiSizeTaken,
     };
 
     private static readonly string[] ExcludedPrefixes =

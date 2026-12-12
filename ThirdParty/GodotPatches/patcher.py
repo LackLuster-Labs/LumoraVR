@@ -52,6 +52,16 @@ PATCH_ORDER = (
     "shadow-slot-version.gdpatch",
     "shadow-lod-scale.gdpatch",
     "multimesh-instance-index.gdpatch",
+    # these seven went in by name after the list, same order as before
+    "render-thread-finish.gdpatch",
+    "xr-api-version.gdpatch",
+    "xr-htc-facial.gdpatch",
+    "xr-layer-blocklist.gdpatch",
+    "xr-repeat-failures.gdpatch",
+    "xr-screen-effects.gdpatch",
+    "xr-xdev-trackers.gdpatch",
+    "ssil-history.gdpatch",
+    "xr-hand-interaction-layer.gdpatch",
 )
 
 

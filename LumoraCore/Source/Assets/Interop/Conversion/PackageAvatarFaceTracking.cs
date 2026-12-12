@@ -284,7 +284,10 @@ public static partial class PackageObjectImporter
         CopyGazeNumber("UserHandWeight", gaze.HandWeight);
         if (ReadId(data, "EyeReference") is { } referenceId && context.ById.TryGetValue(referenceId, out var reference)
             && reference is Slot { IsDestroyed: false } referenceSlot)
+        {
             gaze.GazeReference.Target = referenceSlot;
+            gaze.FrameTurn.Value = MirroredFront;
+        }
 
         void CopyGazeNumber(string name, Sync<float> target)
         {
@@ -311,15 +314,22 @@ public static partial class PackageObjectImporter
         gaze.GlanceInterval.Value = ReadNumber(data, "MiniExpressionInterval") ?? 0f;
     }
 
+    // the package's own +Z front after the mirror, its pivots and eye reference look along this in their own frames
+    private static floatQ MirroredFront => EyeGazeDriver.Facing(PackageHandedness.Point(float3.Forward), PackageHandedness.Point(float3.Up));
+
     // derive eye rest rotation from stored forward and up, not the saved gaze pose
-    // resolve eye side from the rig bone or pivot position in the rest frame - xlinka
+    // the rest is the pivot as the package holds it looking straight, mirrored like every other slot, so the eyeball
+    // under it shows the way it was made. stamping the look frame there instead turned every eyeball into the skull
+    // once the mirror went down Z, FrameTurn carries the difference
+    // resolve eye side from the rig bone or pivot position in the look frame - xlinka
     private static void ApplyEyePivots(Slot avatar, DataTreeDictionary data, BuildContext context, SortedSet<string> unfollowed)
     {
         var rig = avatar.GetComponentInChildren<HumanoidRig>() ?? avatar.GetComponent<HumanoidRig>();
         var leftBone = rig?.TryGetBone(Input.BodyNode.LeftEye);
         var rightBone = rig?.TryGetBone(Input.BodyNode.RightEye);
-        var unsided = new List<(Slot Pivot, floatQ Ahead)>();
-        var found = new (Slot Pivot, floatQ Ahead)?[2];
+        var unsided = new List<(Slot Pivot, floatQ Straight)>();
+        var found = new (Slot Pivot, floatQ Straight)?[2];
+        var front = MirroredFront;
         foreach (var entry in StoredEntries(data, "Eyes"))
         {
             if (ReadId(entry, "Root") is not { } id || !context.ById.TryGetValue(id, out var element) || element is not Slot { IsDestroyed: false } pivot)
@@ -327,8 +337,8 @@ public static partial class PackageObjectImporter
                 unfollowed.Add("eye pivot");
                 continue;
             }
-            var rest = EyeGazeDriver.Facing(PackageHandedness.Point(ReadFloat3(entry, "ForwardDirection") ?? ReadFloat3(entry, "Forward") ?? float3.Forward),
-                PackageHandedness.Point(ReadFloat3(entry, "Up") ?? float3.Up));
+            var rest = PackageHandedness.Rotation(EyeGazeDriver.Facing(ReadFloat3(entry, "ForwardDirection") ?? ReadFloat3(entry, "Forward") ?? float3.Forward,
+                ReadFloat3(entry, "Up") ?? float3.Up));
             int side = (FaceStored(entry, "Side") as string) switch
             {
                 "Left" => 0,
@@ -340,12 +350,12 @@ public static partial class PackageObjectImporter
             else
                 found[side] ??= (pivot, rest);
         }
-        // two holding no rig eye get told apart in the first one's rest frame, +X is the avatar's left there
+        // two holding no rig eye get told apart in the first one's look frame, +X is the avatar's left there
         if (unsided.Count == 2 && found[0] == null && found[1] == null)
         {
             var apart = unsided[0].Pivot.GlobalPosition - unsided[1].Pivot.GlobalPosition;
             var parent = unsided[0].Pivot.Parent?.GlobalRotation ?? floatQ.Identity;
-            bool firstIsLeft = ((parent * unsided[0].Ahead).Inverse * apart).x >= 0f;
+            bool firstIsLeft = ((parent * unsided[0].Straight * front).Inverse * apart).x >= 0f;
             found[0] = unsided[firstIsLeft ? 0 : 1];
             found[1] = unsided[firstIsLeft ? 1 : 0];
         }
@@ -356,7 +366,7 @@ public static partial class PackageObjectImporter
                 ?? rig?.TryGetBone(Input.BodyNode.Head) ?? avatar;
             foreach (var eye in unsided)
             {
-                var frame = (eye.Pivot.Parent?.GlobalRotation ?? floatQ.Identity) * eye.Ahead;
+                var frame = (eye.Pivot.Parent?.GlobalRotation ?? floatQ.Identity) * eye.Straight * front;
                 float side = (frame.Inverse * (eye.Pivot.GlobalPosition - centre.GlobalPosition)).x;
                 if (MathF.Abs(side) > 1e-5f)
                     found[side > 0f ? 0 : 1] ??= eye;
@@ -374,6 +384,7 @@ public static partial class PackageObjectImporter
         float exponent = Setting("EyeMotionExp", 1f);
         gaze.EyePivots.Value = true;
         gaze.ExactEyes.Value = true;
+        gaze.FrameTurn.Value = front;
         if (first) gaze.MaxYawDegrees.Value = gaze.MaxPitchDegrees.Value = 0f;
         if (found[0] is var (leftPivot, leftRest))
         {

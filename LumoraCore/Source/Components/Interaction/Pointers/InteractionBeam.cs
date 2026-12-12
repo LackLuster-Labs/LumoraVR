@@ -1417,10 +1417,22 @@ public sealed class InteractionBeam : Component
             return;
         if (!IsInFocusedWorld())
             return;
+        // the same thing again after the beam slipped off an edge for a frame or two is no new landing, a hand
+        // wobbling on a border would tick for as long as it wobbles
+        double now = World?.Time.TotalTime ?? 0.0;
+        bool again = ReferenceEquals(target, _lastLanded) && now - _lastLandedTime < RelandQuietSeconds;
+        _lastLanded = target;
+        _lastLandedTime = now;
+        if (again)
+            return;
         if (target.GetInteractionDescription(this).Cursor == LaserCursor.Disabled)
             return;
         Touch.Haptics.Pulse(Slot?.ActiveUser, ControllerSide.Value, Touch.TouchHaptics.Light);
     }
+
+    private const double RelandQuietSeconds = 0.5;
+    private IInteractionTarget? _lastLanded;
+    private double _lastLandedTime = double.NegativeInfinity;
 
     private bool ResolveLaserActive(float delta, bool hasTarget, InputInterface? input, bool isVr)
     {
@@ -1962,6 +1974,8 @@ public sealed class InteractionBeam : Component
             }
             foreach (var t in current.GetComponentsImplementing<IInteractionTarget>())
             {
+                if (IsSwitchedOff(t))
+                    continue;
                 if (t.InteractionTargetPriority > bestPriority)
                 {
                     best = t;
@@ -2374,7 +2388,7 @@ public sealed class InteractionBeam : Component
             var components = current.Components;
             for (int i = 0; i < components.Count; i++)
             {
-                if (components[i] is IInteractionTarget t)
+                if (components[i] is IInteractionTarget t && !IsSwitchedOff(t))
                     return t;
             }
             if (current.GetComponent<SearchStop>() != null)
@@ -2383,6 +2397,11 @@ public sealed class InteractionBeam : Component
         }
         return null;
     }
+
+    // a switched off grabbable, canvas or control is no target, the walk carries on up past it. imported walls each
+    // carry an off grabbable, taken as targets the beam ticked the hand on every wall it crossed -xlinka
+    private static bool IsSwitchedOff(IInteractionTarget target)
+        => target is Component { IsDestroyed: true } or Component { Enabled.Value: false };
 
     // same walk, a slot a graph hears beam clicks or hovers on counts as a target too (BeamListener). the nearer one
     // wins, so a heard part under a grabbable takes its own click and the grab still walks up from the hit
@@ -2396,7 +2415,7 @@ public sealed class InteractionBeam : Component
             var components = current.Components;
             for (int i = 0; i < components.Count; i++)
             {
-                if (components[i] is not IInteractionTarget t)
+                if (components[i] is not IInteractionTarget t || IsSwitchedOff(t))
                     continue;
                 // a fingertip-only touch control is nothing to the beam, the graph hearing the same slot is
                 if (t is Touch.TouchControl { AcceptsRemote: false } && heard.TryGetValue(current, out var over))

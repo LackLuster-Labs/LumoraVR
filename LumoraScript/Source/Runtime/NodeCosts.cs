@@ -22,10 +22,13 @@ public sealed class NodeCosts
         internal long Timed;
         internal long TimedTicks;
         internal long TimedBytes;
+        // calls between samples long enough to show on the millisecond clock, counted whole
+        internal long SlowCalls;
+        internal long SlowMs;
 
         internal Entry(string node) => Node = node;
 
-        internal double EstimatedMs => Timed == 0 ? 0.0 : TimedTicks * 1000.0 / Stopwatch.Frequency / Timed * Calls;
+        internal double EstimatedMs => SlowMs + (Timed == 0 ? 0.0 : TimedTicks * 1000.0 / Stopwatch.Frequency / Timed * (Calls - SlowCalls));
 
         internal long EstimatedBytes => Timed == 0 ? 0 : TimedBytes / Timed * Calls;
     }
@@ -88,8 +91,9 @@ public sealed class NodeCosts
     {
         foreach (var entry in _entries)
         {
-            entry.Countdown = 1;
             entry.Calls = 0;
+            entry.SlowCalls = 0;
+            entry.SlowMs = 0;
             entry.Timed = 0;
             entry.TimedTicks = 0;
             entry.TimedBytes = 0;

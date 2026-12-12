@@ -28,6 +28,21 @@ internal sealed class QuickPersonRow
     private readonly ProfileLink _link;
 
     public object? Tag { get; set; }
+
+    // a hidden chip keeps its room so the chips left of it stay in the same column on every row
+    public bool KeepPlaces
+    {
+        get => _keepPlaces;
+        set
+        {
+            if (_keepPlaces == value)
+                return;
+            _keepPlaces = value;
+            LayChips();
+        }
+    }
+
+    private bool _keepPlaces;
     public string NameShown => _name.Content.Value;
     public string DetailShown => _detail.Content.Value;
     public IReadOnlyList<SettingsChip> Chips => _chips;
@@ -111,7 +126,11 @@ internal sealed class QuickPersonRow
         for (int i = _chips.Count - 1; i >= 0; i--)
         {
             if (!_shown[i])
+            {
+                if (_keepPlaces)
+                    right += _widths[i] + ChipGap;
                 continue;
+            }
             SettingsUI.SetOffsets(SettingsUI.Rect(_chips[i].Slot), new float2(-(right + _widths[i]), -ChipHeight * 0.5f),
                 new float2(-right, ChipHeight * 0.5f));
             right += _widths[i] + ChipGap;

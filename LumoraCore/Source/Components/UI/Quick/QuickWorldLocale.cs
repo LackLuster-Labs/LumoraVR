@@ -10,6 +10,7 @@ internal static class QuickWorldLocale
     public static readonly LocaleText Title = "Quick.Worlds.Title".AsLocale("Worlds");
     public static readonly LocaleText Search = "Quick.Worlds.Search".AsLocale("Search worlds, creators and tags");
     public static readonly LocaleText ClearSearch = "Quick.Worlds.ClearSearch".AsLocale("Clear the search");
+    public static readonly LocaleText PasteSearch = "Quick.Worlds.PasteSearch".AsLocale("Paste from your clipboard");
     public static readonly LocaleText Refresh = "Quick.Worlds.Refresh".AsLocale("Look again");
 
     public static readonly LocaleText ShelfFriends = "Quick.Worlds.Shelf.Friends".AsLocale("Friends' sessions");

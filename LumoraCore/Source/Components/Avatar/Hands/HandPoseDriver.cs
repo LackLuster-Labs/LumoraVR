@@ -556,11 +556,12 @@ public class HandPoseDriver : UserRootPart
             return false;
 
         bool isLeft = Side.Value == Chirality.Left;
+        var skinned = SkinnedBones(_rig);
         foreach (var fingerType in HandPoseHelper.Fingers)
         {
             foreach (var segment in _fingers[(int)fingerType].Segments)
                 if (segment != null)
-                    ComputeCoordinateCompensation(segment, handRoot, fingerType == FingerType.Thumb, isLeft);
+                    ComputeCoordinateCompensation(segment, handRoot, fingerType == FingerType.Thumb, isLeft, skinned);
         }
 
         // under a proximal segment's length from the wrist = stub, posing stubs fans the palm
@@ -601,17 +602,19 @@ public class HandPoseDriver : UserRootPart
         return true;
     }
 
-    private void ComputeCoordinateCompensation(Segment segment, Slot handRoot, bool isThumb, bool isLeft)
+    private void ComputeCoordinateCompensation(Segment segment, Slot handRoot, bool isThumb, bool isLeft, HashSet<Slot> skinned)
     {
         var bone = segment.Bone;
         float3 chain = float3.Zero;
         bool tipNamed = false;
+        bool keyed = true;
 
         var next = NextKeyed(segment, out bool keyedTip);
         if (next == null || (next.GlobalPosition - bone.GlobalPosition).LengthSquared < 1e-10f)
         {
-            next = Neighbor(bone, downward: true);
+            next = Neighbor(bone, downward: true, skinned);
             keyedTip = false;
+            keyed = false;
         }
         if (next != null)
         {
@@ -620,10 +623,11 @@ public class HandPoseDriver : UserRootPart
             chain = next.GlobalPosition - bone.GlobalPosition;
         }
 
-        var previous = Neighbor(bone, downward: false) ?? handRoot;
+        // a child the rig doesn't key is only a guess at the finger's line, one off past 60 degrees isn't it -xlinka
+        var previous = Neighbor(bone, downward: false, skinned) ?? handRoot;
         float3 fromParent = bone.GlobalPosition - previous.GlobalPosition;
         if (chain.LengthSquared < 1e-10f
-            || (tipNamed && float3.Dot(fromParent.Normalized, chain.Normalized) < 0.5f))
+            || ((tipNamed || !keyed) && float3.Dot(fromParent.Normalized, chain.Normalized) < 0.5f))
         {
             chain = fromParent;
         }
@@ -666,12 +670,12 @@ public class HandPoseDriver : UserRootPart
         return null;
     }
 
-    private static Slot? Neighbor(Slot start, bool downward)
+    private static Slot? Neighbor(Slot start, bool downward, HashSet<Slot> skinned)
     {
         var slot = start;
         do
         {
-            slot = downward ? NextChainSegment(slot) : slot.Parent;
+            slot = downward ? NextChainSegment(slot, skinned) : slot.Parent;
             if (slot == null)
                 return null;
         }
@@ -689,22 +693,47 @@ public class HandPoseDriver : UserRootPart
         return slot.GetComponent<CapsuleCollider>() == null;
     }
 
-    // leaf collider slots don't count, a lone child of any kind does when nothing else is there
-    private static Slot? NextChainSegment(Slot root)
+    // only a bone a mesh skins or a bare end bone carries the finger on. a touch point, nail, claw or ring hung under a
+    // finger sits off its line, and a segment aimed at one gets posed bent sideways by that much -xlinka
+    private static Slot? NextChainSegment(Slot root, HashSet<Slot> skinned)
     {
         Slot? candidate = null;
         int candidates = 0;
         foreach (var child in root.Children)
         {
-            if (child.GetComponent<CapsuleCollider>() == null || child.Children.Count != 0)
+            if (!CarriesFinger(child, skinned))
+                continue;
+            candidate = child;
+            candidates++;
+        }
+        return candidates == 1 ? candidate : null;
+    }
+
+    private static bool CarriesFinger(Slot child, HashSet<Slot> skinned)
+    {
+        if (skinned.Contains(child))
+            return true;
+        if (child.Components.Count != 0)
+            return false;
+        string name = child.SlotName.Value?.ToLowerInvariant() ?? string.Empty;
+        return name.Contains("end") || name.Contains("tip");
+    }
+
+    // every bone some mesh skins under the rig -xlinka
+    private static HashSet<Slot> SkinnedBones(HumanoidRig? rig)
+    {
+        var bones = new HashSet<Slot>();
+        if (rig?.Slot == null)
+            return bones;
+        foreach (var skeleton in OwnParts.Components<SkeletonBuilder>(rig.Slot))
+        {
+            for (int i = 0; i < skeleton.BoneSlots.Count; i++)
             {
-                candidate = child;
-                candidates++;
+                if (skeleton.BoneSlots[i] is { IsDestroyed: false } bone)
+                    bones.Add(bone);
             }
         }
-        if (candidates == 0 && root.Children.Count == 1)
-            return root.Children[0];
-        return candidates == 1 ? candidate : null;
+        return bones;
     }
 
     // DRIVING

@@ -159,6 +159,7 @@ public sealed class DataModelPermissionController
     private static bool IsInspectorControl(Component control)
         => control.Slot.GetComponentInParents<Components.SceneInspectorPanel>() != null
            || control.Slot.GetComponentInParents<Components.MaterialInspectorPanel>() != null
+           || control.Slot.GetComponentInParents<Components.ComponentWindow>() != null
            || control.Slot.GetComponentInParents<Components.UserInspectorPanel>() != null
            || control.Slot.GetComponentInParents<Components.EditorRow>() != null;
 

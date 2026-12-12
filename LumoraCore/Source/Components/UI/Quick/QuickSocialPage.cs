@@ -20,8 +20,9 @@ public sealed class QuickSocialPage : QuickPage
     private const float ListTop = 128f;
     private const float RowGap = 8f;
     private const int MaxRows = 4;
-    private const int ChatChip = 0;
-    private const int JoinChip = 1;
+    // chips lay from the right edge in, Chat is on every row so it takes the edge and Join comes and goes beside it
+    private const int JoinChip = 0;
+    private const int ChatChip = 1;
 
     private QuickTile? _friends;
     private QuickTile? _groups;

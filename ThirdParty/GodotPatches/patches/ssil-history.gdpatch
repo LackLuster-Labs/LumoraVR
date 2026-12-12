@@ -1,0 +1,38 @@
+about: indirect lighting reads last frame's colour about each eye's own centre and takes no light below zero from it
+# a headset eye's projection carries its offset from the head while the history lookup only turns the head, so each
+# eye read the history as if turning about a point 32 mm to its side: about one 32 px history texel per 30 degrees a
+# second of head turn, the two eyes off in opposite directions. the offset is taken back out of the projection the
+# lookup uses, a centred camera has none and comes out bit for bit the same
+# the gather divides each history sample by 1 + luma and the mean by 1 - luma. a sample near luma -1 flips sign and
+# blows up, and the bounce lands blue or yellow on whatever it lights since blue weighs least in the luma. anything
+# drawn below zero seeds it (a subtractive blend, a negative albedo), so the sample is clamped at zero. a history that
+# never goes negative gives the same answer as before
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ hunk: eye centred history
+@@ near: RENDER_TIMESTAMP("Prepare Depth for SSAO/SSIL");
+@@ find
+			if (p_use_ssil) {
+				_process_ssil(rb, p_render_data->environment, p_normal_roughness_slices, p_render_data->scene_data->view_projection, p_render_data->scene_data->cam_transform);
+			}
+@@ replace
+			if (p_use_ssil) {
+				// the lookup turns the head and nothing else, so it has to turn about the eye: each eye's offset from
+				// the head comes back out of its projection, zero for a centred camera - xlinka
+				Projection ssil_projections[RendererSceneRender::MAX_RENDER_VIEWS];
+				for (uint32_t v = 0; v < rb->get_view_count(); v++) {
+					ssil_projections[v] = p_render_data->scene_data->view_projection[v] * Projection(Transform3D(Basis(), p_render_data->scene_data->view_eye_offset[v]));
+				}
+				_process_ssil(rb, p_render_data->environment, p_normal_roughness_slices, ssil_projections, p_render_data->scene_data->cam_transform);
+			}
+@@ end
+
+@@ file: servers/rendering/renderer_rd/shaders/effects/ssil.glsl
+@@ hunk: no light below zero
+@@ in: void SSIL_tap_inner(const int p_quality_level, inout vec3 r_color_sum, inout float r_obscurance_sum, inout float r_weight_sum, const vec2 p_sampling_uv, const float p_mip_level, const vec3 p_pix_center_pos, vec3 p_pixel_normal, const float p_fallof_sq, const float p_weight_mod) {
+@@ find
+	vec3 sample_color = textureLod(last_frame, reprojected_sampling_uv, 5.0).rgb;
+@@ replace
+	// a history colour below zero bounces nothing, and near luma -1 the two divides that follow flip sign and blow up - xlinka
+	vec3 sample_color = max(textureLod(last_frame, reprojected_sampling_uv, 5.0).rgb, vec3(0.0));
+@@ end

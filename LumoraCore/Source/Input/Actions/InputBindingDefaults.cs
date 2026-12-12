@@ -418,6 +418,9 @@ public static class InputBindingDefaults
         }
         else if (action == map.Editing.DeleteHeld)
             action.Bind(ControlRef.Key(Key.Delete));
+        // a chord owns D while ctrl is down, so duplicating never strafes right as well (issue 400)
+        else if (action == map.Editing.DuplicateHeld)
+            BindChord(action, ControlRef.Key(Key.D), LeftCtrl, RightCtrl);
         else if (action == map.Editing.Inspect)
             action.Bind(ControlRef.Key(Key.I));
     }

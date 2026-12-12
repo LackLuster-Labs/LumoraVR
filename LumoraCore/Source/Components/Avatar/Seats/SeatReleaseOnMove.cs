@@ -65,6 +65,10 @@ public class SeatReleaseOnMove : Component
             return;
         }
 
+        // free camera keys fly the camera, not the sitter
+        if (Seat.ReleaseKeysBusy(World))
+            return;
+
         var input = Engine.Current?.InputInterface;
 
         float threshold = MoveStrengthThreshold.Value;

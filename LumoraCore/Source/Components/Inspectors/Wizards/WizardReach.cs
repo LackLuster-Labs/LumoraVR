@@ -187,6 +187,7 @@ public static class WizardReach
                 EditAskState.Pending => EditConsentLocale.InspectorPending(name),
                 EditAskState.Denied => EditConsentLocale.InspectorDenied(name, EditConsentLocale.Clock(left)),
                 EditAskState.Waiting => EditConsentLocale.InspectorWaiting(name, EditConsentLocale.Clock(left)),
+                EditAskState.Viewing => EditConsentLocale.LookTitle(name),
                 _ => EditConsentLocale.InspectorGranted(name),
             };
             InspectorUI.FixedRow(container, "Consent", InspectorUI.RowHeight, out var noteUi, themeContext);

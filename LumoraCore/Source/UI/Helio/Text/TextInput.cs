@@ -115,7 +115,32 @@ public sealed class TextInput : PointerElement, IGripSource, IGripReceiver
         {
             Slot.ActiveChanged -= OnSlotActiveChanged;
             Slot.ActiveChanged += OnSlotActiveChanged;
+            HearSiblingPresses(true);
         }
+    }
+
+    // imported fields carry their own button on the same slot, the button takes the pointer and the field opens off
+    // its press. without this a field whose button sat after it never focused, the URL box among them -xlinka
+    private void HearSiblingPresses(bool hear)
+    {
+        var components = Slot?.Components;
+        if (components == null)
+            return;
+        for (int i = 0; i < components.Count; i++)
+        {
+            if (components[i] is not PointerElement sibling || ReferenceEquals(sibling, this))
+                continue;
+            sibling.Pressed -= OnSiblingPressed;
+            if (hear)
+                sibling.Pressed += OnSiblingPressed;
+        }
+    }
+
+    private void OnSiblingPressed(UIInteractionContext context)
+    {
+        if (IsDestroyed || ReadOnly.Value || !CanInteract || context.Actor is { IsLocal: false })
+            return;
+        Focus();
     }
 
     // a hidden field stops updating so the OnUpdate check never runs and focus outlives it. keyboard stays taken,
@@ -136,7 +161,10 @@ public sealed class TextInput : PointerElement, IGripSource, IGripReceiver
     public override void OnDestroy()
     {
         if (Slot != null)
+        {
             Slot.ActiveChanged -= OnSlotActiveChanged;
+            HearSiblingPresses(false);
+        }
         if (ReferenceEquals(_focused, this))
         {
             _focused = null;

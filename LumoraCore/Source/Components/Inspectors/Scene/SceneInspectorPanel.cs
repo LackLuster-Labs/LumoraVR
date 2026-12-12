@@ -157,8 +157,10 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
     {
         if (scanHierarchy)
             _accessView.Invalidate();
-        bool pending = (!Selected.Value.IsNull && Selected.Target == null)
-            || (!Root.Value.IsNull && Root.Target == null);
+        // a ref still loading locks the panel till it lands, a deleted one never lands so the change pass falls back
+        // instead - xlinka
+        bool pending = (!Selected.Value.IsNull && Selected.Target == null && !Selected.IsTargetRemoved)
+            || (!Root.Value.IsNull && Root.Target == null && !Root.IsTargetRemoved);
         _accessView.Refresh(this, Selected.Target, Root.Target, _hierarchyContent.Target,
             _componentsContent.Target?.FindChild("ConsentHost", recursive: false), pending, scanHierarchy);
     }
@@ -375,27 +377,15 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
 
     private void OnWorldSlotRemoved(Slot slot)
     {
+        // before the filters cos a dead root reads null and IsUnderDisplayedRoot drops everything after it, the
+        // fallback runs in the change pass not mid removal
+        if (Root.IsTargetRemoved || Selected.IsTargetRemoved)
+            MarkChangeDirty();
+
         // same filters as OnWorldSlotAdded, local slots churn constantly and destroying one mustnt re-tessellate
         if (slot == null || IsUiChrome(slot) || IsHiddenFromTree(slot) || !IsUnderDisplayedRoot(slot))
             return;
 
-        // RawTarget cos a destroyed refs Target already reads null here
-        // deferred, it fires mid slot-removal and closing inline would re-enter the event
-        var root = Root.RawTarget;
-        if (root != null && (ReferenceEquals(root, slot) || root.IsDestroyed))
-        {
-            if (World?.IsAuthority == true)
-                World.RunSynchronously(CloseActiveTabOrPanel);
-            return;
-        }
-
-        // a destroyed selection leaves a dead detail pane, fall back to the displayed root
-        var selected = Selected.Target;
-        if (selected != null && (selected == slot || selected.IsDescendantOf(slot)))
-        {
-            SelectForUpkeep(Root.Target);
-            _componentsDirty = true;
-        }
         // slot is off its parents child list by now so the parents reconcile drops that one row
         var parentId = slot.Parent?.ReferenceID.RawValue ?? 0;
         if (parentId == 0 && _rows.TryGetValue(slot.ReferenceID.RawValue, out var orphan))
@@ -421,6 +411,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
             _componentWatchSlot.ActiveChanged -= OnSelectedMoved;
         }
         _componentWatchSlot = selected;
+        Remember(selected, _selectedTrail);
         if (selected != null)
         {
             selected.OnComponentAdded += OnSelectedComponentsChanged;
@@ -438,10 +429,114 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
 
     // a scripted undo parks the slot or an ancestor in the graveyard, OnWorldSlotRemoved never fires, great, but the
     // move event on the selection does -xlinka
+    // any other move refreshes where it sits now, a hand delete lets go and parks in one frame - xlinka
     private void OnSelectedMoved(Slot slot)
     {
         if (UndoGraveyard.Holds(slot))
+        {
             MarkChangeDirty();
+            return;
+        }
+        if (ReferenceEquals(slot, Root.Target))
+            Remember(slot, _rootTrail);
+        if (ReferenceEquals(slot, Selected.Target))
+            Remember(slot, _selectedTrail);
+    }
+
+    private void UpdateRootWatch()
+    {
+        var root = Root.Target;
+        if (ReferenceEquals(root, _rootWatchSlot))
+            return;
+        if (_rootWatchSlot != null)
+            _rootWatchSlot.ParentChanged -= OnSelectedMoved;
+        _rootWatchSlot = root;
+        Remember(root, _rootTrail);
+        if (root != null)
+            root.ParentChanged += OnSelectedMoved;
+    }
+
+    private Slot? _rootWatchSlot;
+
+    // GONE TARGETS, issue 407
+    // the slots above the shown root and selection as they last sat outside the undo pen. a pen delete moves the slot
+    // into the pen first, so the way back out needs where it was before that - xlinka
+    private readonly List<Slot> _rootTrail = new();
+    private readonly List<Slot> _selectedTrail = new();
+    // what went, named on the object line until something else is picked
+    private string? _goneName;
+    private RefID _goneAt;
+
+    private static void Remember(Slot? slot, List<Slot> trail)
+    {
+        trail.Clear();
+        for (var at = slot?.Parent; at != null && !at.IsRootSlot; at = at.Parent)
+        {
+            if (UndoGraveyard.IsGraveyard(at))
+            {
+                trail.Clear();
+                return;
+            }
+            trail.Add(at);
+        }
+    }
+
+    private static bool Lost(Slot? slot) => slot != null && (slot.IsDestroyed || UndoGraveyard.Holds(slot));
+
+    private static bool Stays(Slot slot)
+        => !slot.IsDestroyed && (slot.IsRootSlot || !IsHiddenFromTree(slot) && !UndoGraveyard.Holds(slot));
+
+    // nearest slot above still there. a destroyed slot still knows its parent, one parked in the pen only knows the
+    // pen so the trail covers that
+    private Slot HomeOf(Slot lost, List<Slot> trail)
+    {
+        for (var at = lost.Parent; at != null; at = at.Parent)
+        {
+            if (UndoGraveyard.IsGraveyard(at))
+                break;
+            if (Stays(at))
+                return at;
+        }
+        foreach (var at in trail)
+        {
+            if (Stays(at))
+                return at;
+        }
+        return World.RootSlot;
+    }
+
+    // the slot the delete took, the outermost gone one above the lost ref
+    private static Slot TopOfLoss(Slot lost)
+    {
+        var top = lost;
+        for (var at = lost.Parent; at != null && !at.IsRootSlot && !UndoGraveyard.IsGraveyard(at); at = at.Parent)
+        {
+            if (!at.IsDestroyed && !UndoGraveyard.Holds(at))
+                break;
+            top = at;
+        }
+        return top;
+    }
+
+    // deleting what a panel showed left it stuck on the waiting for target lock with nothing to pick. root and
+    // selection drop back to the nearest slot still there and the object line names what went - xlinka
+    private void FallBackFromLoss()
+    {
+        var lostRoot = Lost(Root.RawTarget) ? Root.RawTarget : null;
+        var lostSelected = Lost(Selected.RawTarget) ? Selected.RawTarget : null;
+        if (lostRoot == null && lostSelected == null)
+            return;
+        var gone = TopOfLoss(lostRoot ?? lostSelected!);
+        if (lostRoot != null)
+            Root.Target = HomeOf(lostRoot, _rootTrail);
+        var root = Root.Target;
+        var pick = lostSelected != null ? HomeOf(lostSelected, _selectedTrail) : Selected.Target;
+        if (pick == null || root == null || !ReferenceEquals(pick, root) && !pick.IsDescendantOf(root))
+            pick = root;
+        SelectForUpkeep(pick);
+        _goneName = gone.SlotName.Value is { Length: > 0 } name ? name : InspectorLocale.UnnamedSlot.Resolve();
+        _goneAt = Selected.Value;
+        _componentsDirty = true;
     }
 
     // every Helio UI panel, inspectors, material panel, reference cards, dashboard, menus, roots at a Canvas and
@@ -612,14 +707,10 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
             return;
         using var keep = Upkeep();
 
-        // parked by a scripted undo counts as destroyed, the tab closes and the selection falls back
-        if (Root.Target is { } parkedRoot && UndoGraveyard.Holds(parkedRoot))
-        {
-            World.RunSynchronously(CloseActiveTabOrPanel);
-            return;
-        }
-        if (Selected.Target is { } parked && UndoGraveyard.Holds(parked))
-            SelectForUpkeep(Root.Target);
+        // deleted or parked by the undo pen counts as gone, root and selection fall back to what is left above
+        FallBackFromLoss();
+        UpdateRootWatch();
+        UpdateComponentSubscription();
 
         bool tabChanged = ActiveTab.GetWasChangedAndClear();
         bool selectionChanged = Selected.GetWasChangedAndClear();
@@ -628,7 +719,6 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         if (selectionChanged)
         {
             _componentsDirty = _paneRebuild = true;
-            UpdateComponentSubscription();
             if (_selector.Target is { IsDestroyed: false } selector)
                 SetRef(selector.TargetSlot, Selected.Target);
         }
@@ -851,6 +941,11 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
             _componentWatchSlot.ParentChanged -= OnSelectedMoved;
             _componentWatchSlot.ActiveChanged -= OnSelectedMoved;
             _componentWatchSlot = null;
+        }
+        if (_rootWatchSlot != null)
+        {
+            _rootWatchSlot.ParentChanged -= OnSelectedMoved;
+            _rootWatchSlot = null;
         }
         base.OnDestroy();
     }
@@ -1729,7 +1824,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         bool inside = ReferenceEquals(target, root);
         for (var at = target.Parent; !inside && at != null; at = at.Parent)
         {
-            if (InspectorAccessView.Refuses(at, actor))
+            if (!Looks(at, actor))
                 return false;
             inside = ReferenceEquals(at, root);
         }
@@ -1755,10 +1850,19 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         {
             var target = ulong.TryParse(argument[prefix..], out var targetId)
                 ? World?.ReferenceController?.GetObjectOrNull(new RefID(targetId)) as Slot : null;
-            return CanSelectHierarchySlot(target, actor) && !InspectorAccessView.Refuses(target, actor);
+            return CanSelectHierarchySlot(target, actor) && Looks(target, actor);
         }
+        if (argument is "rootobject" or "focus" || argument.StartsWith("comp:", StringComparison.Ordinal)
+            || argument.StartsWith("scroll:", StringComparison.Ordinal) || argument.StartsWith("tab:", StringComparison.Ordinal))
+            return Looks(Selected.Target, actor) && Looks(Root.Target, actor);
         return !InspectorAccessView.Refuses(Selected.Target, actor) && !InspectorAccessView.Refuses(Root.Target, actor);
     }
+
+    // view only lets its viewer move about their own inspector over the person, opening rows and components to read.
+    // never on a panel the person shows to everyone, and nothing that changes anything - xlinka
+    private bool Looks(Slot? slot, User? actor)
+        => !InspectorAccessView.Refuses(slot, actor)
+           || InspectorAccessView.LookGranted(slot, actor) && !SessionEditConsent.Shows(LookOwner(), this);
 
     private static readonly float[] DestroyConfirmFill = { 0.48f, 0.15f, 0.18f, 0.92f };
 
@@ -1926,7 +2030,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
                 var target = ObjectRootOf(start);
                 if (target != null && ReferenceEquals(target, Root.Target) && ReferenceEquals(target, Selected.Target))
                     target = ObjectRootOf(target.Parent);
-                if (target == null || target.IsRootSlot || IsHiddenFromTree(target) || InspectorAccessView.Refuses(target, actor))
+                if (target == null || target.IsRootSlot || IsHiddenFromTree(target) || !Looks(target, actor))
                     return;
                 Root.Target = target;
                 Selected.Target = target;

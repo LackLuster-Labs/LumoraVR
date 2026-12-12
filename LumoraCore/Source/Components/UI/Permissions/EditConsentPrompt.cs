@@ -8,37 +8,48 @@ using Lumora.Core.Networking.Session;
 
 namespace Lumora.Core.Components.UI;
 
-// Allow dead for 3 s so an in-flight click can't land. only an option closes the question, a stray press beside it
-// or a screen switch leaves it up. closing without a choice counts as unanswered -xlinka
+// every answer but Deny dead for 3 s so an in-flight click can't land, and it looks dead or people keep clicking it.
+// the card after a yes waits a second before it takes a press, else the click right behind the yes lands on Take it
+// back sitting where Allow for this session was and takes the yes straight back. only an option closes the question,
+// a stray press beside it or a screen switch leaves it up. closing without a choice counts as unanswered -xlinka
 [ComponentCategory("Hidden")]
 public sealed class EditConsentPrompt : Component
 {
     public const float AllowDelay = 3f;
+    public const float FollowUpDelay = 1f;
 
     private const int DenyIndex = 0;
-    private const int AllowIndex = 1;
-    private const int RememberIndex = 2;
-    private bool _remembered;
+    private const int ViewOnlyIndex = 1;
+    private const int AllowIndex = 2;
+    private const int RememberIndex = 3;
     private const int TakeBackIndex = 0;
     private const int NameLength = 48;
+
+    private enum Given
+    {
+        Edit,
+        Remembered,
+        Look,
+    }
 
     private readonly List<EditConsentAsk> _queue = new();
     private EditConsentAsk? _current;
     private ModalRequest? _request;
     private bool _followUp;
+    private Given _given;
     private ModalHost? _host;
-    private Button? _allowButton;
-    private bool _allowReady;
-    private double _allowAt;
+    private Button? _armed;
+    private bool _ready;
+    private double _readyAt;
     private ulong _lastUpdate;
     private bool _closeDash;
 
     public EditConsentAsk? Current => _current;
 
-    // the card after a yes, with Take it back on it
+    // the card after a yes or a view only, with Take it back on it
     public bool ShowsFollowUp => _current != null && _followUp;
 
-    public bool AllowReady => _current != null && !_followUp && _allowReady;
+    public bool AllowReady => _current != null && !_followUp && _ready;
 
     public int Waiting => _queue.Count;
 
@@ -87,7 +98,7 @@ public sealed class EditConsentPrompt : Component
         bool asking = current != null && !_followUp;
         _current = null;
         _request = null;
-        _allowButton = null;
+        _armed = null;
         if (asking)
             Post(current!, world => SessionEditConsent.Unanswered(world, current!.Asker));
         foreach (var queued in _queue)
@@ -132,13 +143,17 @@ public sealed class EditConsentPrompt : Component
         {
             Title = EditConsentLocale.PromptTitle(name),
             Message = EditConsentLocale.PromptMessage(name, Clip(ask.WorldName)),
+            // two paragraphs, four or five lines even on the wider card
+            ExtraMessageHeight = 40f,
             Invoker = Slot,
             CancelIndex = -1,
             DefaultIndex = -1,
             DismissOnScrim = false,
             StaysUntilChosen = true,
+            FitOptions = true,
         };
         request.AddOption(EditConsentLocale.Deny);
+        request.AddOption(EditConsentLocale.ViewOnly);
         request.AddOption(EditConsentLocale.Allow, ModalOptionStyle.Accent);
         if (RememberedEditConsent.CanRemember(ask.World, ask.Asker))
             request.AddOption(EditConsentLocale.Remember);
@@ -147,7 +162,7 @@ public sealed class EditConsentPrompt : Component
         _current = ask;
         _request = request;
         _followUp = false;
-        _allowReady = false;
+        _ready = false;
         if (!host.Open(request))
         {
             _current = null;
@@ -159,15 +174,21 @@ public sealed class EditConsentPrompt : Component
         return true;
     }
 
-    private bool PresentFollowUp(EditConsentAsk ask)
+    private bool PresentFollowUp(EditConsentAsk ask, Given given)
     {
         var host = _host;
         if (host == null || host.IsDestroyed)
             return false;
+        string name = Clip(ask.Name);
         var request = new ModalRequest
         {
-            Title = EditConsentLocale.GrantedTitle(Clip(ask.Name)),
-            Message = _remembered ? EditConsentLocale.RememberedMessage : EditConsentLocale.GrantedMessage,
+            Title = given == Given.Look ? EditConsentLocale.LookGrantedTitle(name) : EditConsentLocale.GrantedTitle(name),
+            Message = given switch
+            {
+                Given.Look => EditConsentLocale.LookGrantedMessage,
+                Given.Remembered => EditConsentLocale.RememberedMessage,
+                _ => EditConsentLocale.GrantedMessage,
+            },
             Invoker = Slot,
             CancelIndex = 1,
             DefaultIndex = 1,
@@ -180,8 +201,13 @@ public sealed class EditConsentPrompt : Component
         _current = ask;
         _request = request;
         _followUp = true;
+        _given = given;
+        _ready = false;
         if (host.Open(request))
+        {
+            Gate(restart: true);
             return true;
+        }
         _current = null;
         _request = null;
         _followUp = false;
@@ -194,28 +220,42 @@ public sealed class EditConsentPrompt : Component
             return;
         var ask = _current;
         bool followUp = _followUp;
-        bool ready = _allowReady;
+        bool ready = _ready;
+        var given = _given;
         _current = null;
         _request = null;
-        _allowButton = null;
-        _allowReady = false;
+        _armed = null;
+        _ready = false;
         _followUp = false;
 
         if (followUp)
         {
-            if (result.Index == TakeBackIndex)
-                Post(ask, world => SessionEditConsent.Revoke(world, ask.Asker));
+            // a dismiss or a press before the card armed keeps the answer
+            if (result.Index == TakeBackIndex && ready)
+                Post(ask, world =>
+                {
+                    if (given == Given.Look)
+                        SessionEditConsent.StopLook(world, ask.Asker);
+                    else
+                        SessionEditConsent.Revoke(world, ask.Asker);
+                });
             Next();
             return;
         }
 
-        // only a live Allow counts, early completion on that index isnt a response
-        if ((result.Index == AllowIndex || result.Index == RememberIndex && RememberedEditConsent.CanRemember(ask.World, ask.Asker)) && ready)
+        // only a live answer counts, early completion on its index isnt a response
+        bool remember = result.Index == RememberIndex && RememberedEditConsent.CanRemember(ask.World, ask.Asker);
+        if (ready && (result.Index == AllowIndex || remember))
         {
-            _remembered = result.Index == RememberIndex;
-            bool remember = _remembered;
             Post(ask, world => SessionEditConsent.Answer(world, ask.Asker, allow: true, remember: remember));
-            if (!PresentFollowUp(ask))
+            if (!PresentFollowUp(ask, remember ? Given.Remembered : Given.Edit))
+                Next();
+            return;
+        }
+        if (ready && result.Index == ViewOnlyIndex)
+        {
+            Post(ask, world => SessionEditConsent.GrantLook(world, ask.Asker));
+            if (!PresentFollowUp(ask, Given.Look))
                 Next();
             return;
         }
@@ -226,32 +266,38 @@ public sealed class EditConsentPrompt : Component
         Next();
     }
 
-    // Allow goes live after AllowDelay on screen. a new button instance = card rebuilt
-    // an update gap = dash was closed and nothing was visible
+    // answers go live after their delay on screen, the question's past Deny and every one on the card after. a new
+    // button instance = card rebuilt, an update gap = dash was closed and nothing was visible, both start it again
     private void Gate(bool restart)
     {
         var host = _host;
-        if (_request == null || _followUp || host == null || host.IsDestroyed || !ReferenceEquals(host.Current, _request))
+        if (_request == null || host == null || host.IsDestroyed || !ReferenceEquals(host.Current, _request))
             return;
         var buttons = host.OptionButtons;
-        if (buttons.Count <= AllowIndex)
+        int first = _followUp ? 0 : ViewOnlyIndex;
+        if (buttons.Count <= first)
             return;
-        var allow = buttons[AllowIndex];
-        if (allow == null || allow.IsDestroyed)
+        var key = buttons[first];
+        if (key == null || key.IsDestroyed)
             return;
 
         var time = World.Time;
-        if (restart || !ReferenceEquals(allow, _allowButton) || time.UpdateIndex > _lastUpdate + 1)
+        if (restart || !ReferenceEquals(key, _armed) || time.UpdateIndex > _lastUpdate + 1)
         {
-            _allowButton = allow;
-            _allowAt = time.TotalTime + AllowDelay;
+            _armed = key;
+            _readyAt = time.TotalTime + (_followUp ? FollowUpDelay : AllowDelay);
         }
         _lastUpdate = time.UpdateIndex;
-        _allowReady = time.TotalTime >= _allowAt;
-        if (allow.Interactable.Value != _allowReady)
-            allow.Interactable.Value = _allowReady;
-        if (buttons.Count > RememberIndex && buttons[RememberIndex] is { IsDestroyed: false } remember)
-            remember.Interactable.Value = _allowReady && _current != null && RememberedEditConsent.CanRemember(_current.World, _current.Asker);
+        _ready = time.TotalTime >= _readyAt;
+        for (int i = first; i < buttons.Count; i++)
+        {
+            if (buttons[i] is not { IsDestroyed: false } button)
+                continue;
+            bool live = _ready && (_followUp || i != RememberIndex
+                || _current != null && RememberedEditConsent.CanRemember(_current.World, _current.Asker));
+            if (button.Interactable.Value != live)
+                button.Interactable.Value = live;
+        }
     }
 
     private void TakeDown()
@@ -260,8 +306,8 @@ public sealed class EditConsentPrompt : Component
         var host = _host;
         _current = null;
         _request = null;
-        _allowButton = null;
-        _allowReady = false;
+        _armed = null;
+        _ready = false;
         _followUp = false;
         if (request != null && host != null && !host.IsDestroyed && ReferenceEquals(host.Current, request))
             host.Complete(-1);

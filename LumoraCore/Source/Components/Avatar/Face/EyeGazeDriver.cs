@@ -77,6 +77,9 @@ public sealed partial class EyeGazeDriver : Component, IFaceDriver
     public readonly Sync<float> HeadWeight = new(1f);
     public readonly Sync<float> HandWeight = new(0.5f);
     public readonly SyncList<EyeGazeBone> AdditionalEyes = new();
+    // the pivots and the gaze reference look along their own +Z turned by this. a package comes in mirrored down Z so its
+    // pivots look along -Z, anything built here leaves it at identity -xlinka
+    public readonly Sync<floatQ> FrameTurn = new(floatQ.Identity);
 
     // -1 down, 1 up
     public float LookPitch { get; private set; }
@@ -476,13 +479,25 @@ public sealed partial class EyeGazeDriver : Component, IFaceDriver
         if (eye == null || eye.IsDestroyed)
             return;
         var parent = eye.Parent;
-        floatQ restRot = (parent != null ? parent.GlobalRotation : floatQ.Identity) * rest;
+        var turn = Turn;
+        floatQ restRot = (parent != null ? parent.GlobalRotation : floatQ.Identity) * rest * turn;
         float3 toward = point - eye.GlobalPosition;
         if (toward.LengthSquared < 1e-10f)
             return;
-        // in the rest's own frame +Z is ahead, +Y up and +X the avatar's left, which is where yaw counts toward
+        // in the look frame +Z is ahead, +Y up and +X the avatar's left, which is where yaw counts toward
         float3 local = PivotDirection(restRot.Inverse * toward.Normalized, limits, swing, scale, exponent);
-        SetPivot(eye, rest * Facing(local, float3.Up));
+        SetPivot(eye, rest * turn * Facing(local, float3.Up) * turn.Inverse);
+    }
+
+    // a zero turn off an old save or the wire would collapse the frame -xlinka
+    private floatQ Turn
+    {
+        get
+        {
+            var turn = FrameTurn.Value;
+            float length = floatQ.Dot(turn, turn);
+            return float.IsFinite(length) && length > 0.25f ? turn.Normalized : floatQ.Identity;
+        }
     }
 
     // yaw and pitch clamps alone let a diagonal overshoot, saved pivots use one swing for all four limits - xlinka
@@ -625,17 +640,18 @@ public sealed partial class EyeGazeDriver : Component, IFaceDriver
     private floatQ FaceFrame(UserRoot? wearer)
     {
         if (GazeReference.Target is { IsDestroyed: false } reference)
-            return reference.GlobalRotation;
+            return reference.GlobalRotation * Turn;
         if (_pivots)
         {
             float3 forward = float3.Zero, up = float3.Zero;
+            var turn = Turn;
             AddRest(_leftEye, PivotRest(LeftEyeRest.Value, _leftFoundRest));
             AddRest(_rightEye, PivotRest(RightEyeRest.Value, _rightFoundRest));
             if (forward.LengthSquared > 1e-8f) return Facing(forward, up);
             void AddRest(Slot? eye, floatQ rest)
             {
                 if (eye is not { IsDestroyed: false }) return;
-                var rotation = (eye.Parent?.GlobalRotation ?? floatQ.Identity) * rest;
+                var rotation = (eye.Parent?.GlobalRotation ?? floatQ.Identity) * rest * turn;
                 forward += rotation * float3.Forward;
                 up += rotation * float3.Up;
             }
@@ -864,6 +880,8 @@ public sealed partial class EyeGazeDriver : Component, IFaceDriver
         _restSure = true;
         _restTries = 0;
         _restRecheck = 1f;
+        if (_pivots)
+            MendStampedRests();
         if (!_pivots && _leftEye is { IsDestroyed: false })
             _leftRestLocal = RestOf(_leftEye, LeftEyeRest);
         if (!_pivots && _rightEye is { IsDestroyed: false })
@@ -979,6 +997,42 @@ public sealed partial class EyeGazeDriver : Component, IFaceDriver
                 sure = false;
         }
         _restSure = sure;
+    }
+
+    // package imports from before FrameTurn stored each pivot's look frame as its rest, half a turn off the pivot the
+    // package had, so the eyeballs sat looking into the skull. the package's gaze reference kept its mirrored frame, so
+    // such an import has rests looking straight back along the reference. the wearer turns them round once -xlinka
+    private void MendStampedRests()
+    {
+        if (Slot is not { IsUnderLocalUser: true } || MathF.Abs(Turn.w) < 0.9999f
+            || GazeReference.Target is not { IsDestroyed: false } reference)
+            return;
+        float3 front = reference.GlobalRotation * float3.Forward;
+        bool any = false;
+        foreach (var (eye, rest) in new[] { (_leftEye, LeftEyeRest.Value), (_rightEye, RightEyeRest.Value) })
+        {
+            if (eye is not { IsDestroyed: false })
+                continue;
+            // a found rest was never stamped
+            if (!(rest.LengthSquared > 0.25f))
+                return;
+            var look = (eye.Parent?.GlobalRotation ?? floatQ.Identity) * rest.Normalized * float3.Forward;
+            if (float3.Dot(look, front) > -0.5f)
+                return;
+            any = true;
+        }
+        if (!any)
+            return;
+        var half = floatQ.AxisAngleRad(float3.Up, MathF.PI);
+        using (World?.DataModelPermissions?.EnterSystemBypass())
+        {
+            FrameTurn.Value = half;
+            if (LeftEyeRest.Value.LengthSquared > 0.25f)
+                LeftEyeRest.Value = (LeftEyeRest.Value.Normalized * half).Normalized;
+            if (RightEyeRest.Value.LengthSquared > 0.25f)
+                RightEyeRest.Value = (RightEyeRest.Value.Normalized * half).Normalized;
+        }
+        Logging.Logger.Log($"EyeGazeDriver: eye pivots on '{Slot.SlotName.Value}' looked back into the head, turned round");
     }
 
     private void ReplaceFallback(Sync<floatQ> store, ref floatQ fallback, floatQ rest)

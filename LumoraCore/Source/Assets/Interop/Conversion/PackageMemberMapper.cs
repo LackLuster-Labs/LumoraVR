@@ -24,6 +24,8 @@ public static partial class PackageMemberMapper
         MemberAliasesK6(MemberAliases);
         MemberAliasesK7(MemberAliases);
         MemberAliasesK8(MemberAliases);
+        MemberAliasesK9(MemberAliases);
+        MemberAliasesK10(MemberAliases);
         MemberAliasesRendering(MemberAliases);
         MemberAliasesUi(MemberAliases);
         MemberAliasesMats(MemberAliases);
@@ -38,6 +40,8 @@ public static partial class PackageMemberMapper
     static partial void MemberAliasesK6(Dictionary<string, Dictionary<string, string>> table);
     static partial void MemberAliasesK7(Dictionary<string, Dictionary<string, string>> table);
     static partial void MemberAliasesK8(Dictionary<string, Dictionary<string, string>> table);
+    static partial void MemberAliasesK9(Dictionary<string, Dictionary<string, string>> table);
+    static partial void MemberAliasesK10(Dictionary<string, Dictionary<string, string>> table);
     static partial void MemberAliasesRendering(Dictionary<string, Dictionary<string, string>> table);
     static partial void MemberAliasesUi(Dictionary<string, Dictionary<string, string>> table);
     static partial void ApplyUi(Component component, DataTreeDictionary data, Action<ISyncRef, string> queueReference,
@@ -58,6 +62,10 @@ public static partial class PackageMemberMapper
     static partial void ApplyK7(Component component, DataTreeDictionary data, Action<ISyncRef, string> queueReference,
         Action<object, string, IReadOnlyList<string>> queueReferenceList, Func<Uri, Uri?> remapUrl);
     static partial void ApplyK8(Component component, DataTreeDictionary data, Action<ISyncRef, string> queueReference,
+        Action<object, string, IReadOnlyList<string>> queueReferenceList, Func<Uri, Uri?> remapUrl);
+    static partial void ApplyK9(Component component, DataTreeDictionary data, Action<ISyncRef, string> queueReference,
+        Action<object, string, IReadOnlyList<string>> queueReferenceList, Func<Uri, Uri?> remapUrl);
+    static partial void ApplyK10(Component component, DataTreeDictionary data, Action<ISyncRef, string> queueReference,
         Action<object, string, IReadOnlyList<string>> queueReferenceList, Func<Uri, Uri?> remapUrl);
 
     private static readonly Dictionary<string, Dictionary<string, string>> MemberAliases =
@@ -398,6 +406,8 @@ public static partial class PackageMemberMapper
         ApplyK6(component, data, queueReference, queueReferenceList, remapUrl);
         ApplyK7(component, data, queueReference, queueReferenceList, remapUrl);
         ApplyK8(component, data, queueReference, queueReferenceList, remapUrl);
+        ApplyK9(component, data, queueReference, queueReferenceList, remapUrl);
+        ApplyK10(component, data, queueReference, queueReferenceList, remapUrl);
         ApplyRendering(component, data, queueReference, queueReferenceList, remapUrl);
         ApplyUi(component, data, queueReference, queueReferenceList, remapUrl);
         ApplyMats(component, data);

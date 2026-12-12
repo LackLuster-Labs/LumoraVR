@@ -10,13 +10,15 @@ using Lumora.Core.Math;
 namespace Lumora.Core.Components.Avatar;
 
 // a few numbered poses kept with the account, each number its own store key so two machines keeping into different
-// numbers both keep theirs. parts sit round the users own root in leg lengths, another body takes them at its size -xlinka
+// numbers both keep theirs. parts sit round where the user stood looking in leg lengths, another body takes them at its
+// size and a recall puts them round wherever the user looks then. p1 poses sat round the root and still do -xlinka
 public static class PoseMemory
 {
     public const int Count = 4;
     public const string KeyPrefix = "Engine.Pose.Memory.";
 
-    private const string Version = "p1";
+    private const string Version = "p2";
+    private const string RootVersion = "p1";
     private const int Numbers = 38;
     // a stored part past this many leg lengths off the root is a broken value, not a pose -xlinka
     private const float FarthestPart = 20f;
@@ -24,6 +26,8 @@ public static class PoseMemory
     public sealed class Pose
     {
         public bool HeadPosed;
+        // parts round the view's floor point turned to the way it looked, else round the root
+        public bool AroundView = true;
         public float3 Hips, Head, LeftFoot, RightFoot, LeftKnee, RightKnee;
         public bool LeftKneeSet, RightKneeSet;
         public floatQ Swing = floatQ.Identity, HipsTurn = floatQ.Identity, HeadTurn = floatQ.Identity;
@@ -74,7 +78,7 @@ public static class PoseMemory
     internal static string Format(Pose pose)
     {
         var text = new StringBuilder(Version.Length + Numbers * 8);
-        text.Append(Version).Append(';');
+        text.Append(pose.AroundView ? Version : RootVersion).Append(';');
         text.Append(pose.HeadPosed ? '1' : '0').Append(pose.LeftKneeSet ? '1' : '0').Append(pose.RightKneeSet ? '1' : '0');
         foreach (var v in new[] { pose.Hips, pose.Head, pose.LeftFoot, pose.RightFoot, pose.LeftKnee, pose.RightKnee })
             Put(text, v.x, v.y, v.z);
@@ -94,7 +98,7 @@ public static class PoseMemory
         if (string.IsNullOrEmpty(text))
             return null;
         var parts = text.Split(';');
-        if (parts.Length != Numbers + 2 || parts[0] != Version || parts[1].Length != 3)
+        if (parts.Length != Numbers + 2 || (parts[0] != Version && parts[0] != RootVersion) || parts[1].Length != 3)
             return null;
         var flags = parts[1];
         var numbers = new float[Numbers];
@@ -119,6 +123,7 @@ public static class PoseMemory
         }
         var pose = new Pose
         {
+            AroundView = parts[0] == Version,
             HeadPosed = flags[0] == '1',
             LeftKneeSet = flags[1] == '1',
             RightKneeSet = flags[2] == '1',

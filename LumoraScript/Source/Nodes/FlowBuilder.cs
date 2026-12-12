@@ -229,6 +229,7 @@ public sealed class FlowBuilder
             Shared = shared,
         });
 
+    // state is the turn the last run left, readable in any flow, watchers and drives too
     public void Toggle(FlowExit on, FlowExit off, FlowOutput<bool> state, bool shared = false)
         => SetShape(new FlowShape(FlowShapeKind.Toggle, -1, new[] { on.Index, off.Index }, state.Index) { Shared = shared });
 

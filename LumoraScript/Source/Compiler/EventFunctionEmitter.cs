@@ -2395,17 +2395,11 @@ internal sealed class EventFunctionEmitter
                     return new Location(null, null, ConstantValue.Default(consumer.Overload.Inputs[input].Type));
                 }
                 return new Location(_payload[source.Output], null, null);
-            case NodeKind.Flow when from.Overload.Shape?.Kind == FlowShapeKind.Latch && !from.Overload.Shape.Shared:
-                return new Location(null, from.Globals, null);
             case NodeKind.Flow when from.Overload.Shape?.Kind == FlowShapeKind.Stopwatch:
                 return StopwatchRead(from, source.Output);
             case NodeKind.Flow when from.Overload.Shape?.Kind == FlowShapeKind.Latch:
-            {
-                int held = _f.AddLocal(WasmValueType.I32);
-                FlagGet(from);
-                _f.LocalSet(held);
-                return new Location(new[] { held }, null, null);
-            }
+            case NodeKind.Flow when ToggleElsewhere(from):
+                return HeldFlag(from);
             case NodeKind.Action:
             case NodeKind.Flow:
             case NodeKind.CallFunction:
@@ -2443,7 +2437,25 @@ internal sealed class EventFunctionEmitter
                     return new Location(Persistent(from, output), null, null);
                 break;
         }
-        return _carried.TryGetValue((from, output), out var carried) ? new Location(carried, null, null) : null;
+        if (_carried.TryGetValue((from, output), out var carried))
+            return new Location(carried, null, null);
+        return ToggleElsewhere(from) ? HeldFlag(from) : null;
+    }
+
+    // a Toggle this flow doesnt run reads its turn as it stands, like a Latch's state. watchers on it, drives and other
+    // flows all see the one bool; in its own flow it stays what that run set -xlinka
+    private bool ToggleElsewhere(ResolvedNode node)
+        => node.Overload.Shape?.Kind == FlowShapeKind.Toggle && !_entry.ContainsKey(node) && !_inline.Contains(node);
+
+    // a Latch or Toggle bool, its own global or for a shared one where the host keeps it on the object
+    private Location HeldFlag(ResolvedNode node)
+    {
+        if (node.FlagKey < 0)
+            return new Location(null, node.Globals, null);
+        int held = _f.AddLocal(WasmValueType.I32);
+        FlagGet(node);
+        _f.LocalSet(held);
+        return new Location(new[] { held }, null, null);
     }
 
     private string? Later()

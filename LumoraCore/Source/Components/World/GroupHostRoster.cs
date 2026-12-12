@@ -65,6 +65,20 @@ public sealed class GroupHostRoster : Component
         Fetch();
     }
 
+    // the session moved to another group or off one, the old group's members must not get through the door while
+    // the new roster is on its way
+    public void GroupChanged()
+    {
+        if (World == null || !World.IsAuthority)
+            return;
+        _members.Clear();
+        _bans.Clear();
+        HasRoster = false;
+        Push();
+        _countdown = RefreshSeconds;
+        Fetch();
+    }
+
     private void Fetch()
     {
         if (_fetching || IsDestroyed)
@@ -108,6 +122,12 @@ public sealed class GroupHostRoster : Component
             _fetching = false;
             if (IsDestroyed || World == null || !World.IsAuthority)
                 return;
+            // answered for a group the session has since left, ask again for the one it is on now
+            if (!string.Equals(groupId, GroupId, StringComparison.Ordinal))
+            {
+                Fetch();
+                return;
+            }
 
             if (members == null)
             {

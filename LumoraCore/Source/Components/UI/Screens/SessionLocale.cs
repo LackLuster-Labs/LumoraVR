@@ -47,6 +47,21 @@ public static class SessionLocale
     public static readonly LocaleText NamePlaceholder = "Session.Settings.Name.Placeholder".AsLocale("Session name");
     public static readonly LocaleText Description = "Session.Settings.Description".AsLocale("Description");
     public static readonly LocaleText NoDescription = "Session.Settings.Description.None".AsLocale("None");
+    public static readonly LocaleText DescriptionHint =
+        "Session.Settings.Description.Hint".AsLocale("Shown on the session lists and to people before they join.");
+    public static readonly LocaleText DescriptionPlaceholder =
+        "Worlds.Sheet.Description.Hint".AsLocale("A line people read before they join (optional)");
+    public static readonly LocaleText SectionListing = "Session.Settings.Listing".AsLocale("Listing");
+    public static readonly LocaleText HostForHint = "Session.Settings.HostFor.Hint".AsLocale(
+        "A group's session shows the group's tag, Who can join then picks between its members and anyone.");
+    public static readonly LocaleText Language = "Session.Settings.Language".AsLocale("Language spoken");
+    public static readonly LocaleText LanguageHint =
+        "Session.Settings.Language.Hint".AsLocale("People can look for sessions in their own language.");
+    public static readonly LocaleText Category = "Session.Settings.Category".AsLocale("What it's for");
+    public static readonly LocaleText CategoryHint = "Session.Settings.Category.Hint".AsLocale("The session lists group sessions by it.");
+    public static readonly LocaleText Moods = "Session.Settings.Moods".AsLocale("Mood");
+    public static readonly LocaleText MoodsHint = "Session.Settings.Moods.Hint".AsLocale("Up to 3, picking a fourth drops the oldest.");
+    public static readonly LocaleText NotSet = "Worlds.Sheet.NotSaid".AsLocale("Not set");
     public static readonly LocaleText MaxUsers = "Session.Settings.MaxUsers".AsLocale("Max users");
     public static readonly LocaleText AllowJoining = "Session.Settings.AllowJoining".AsLocale("Allow joining");
     public static readonly LocaleText AllowJoiningHint =

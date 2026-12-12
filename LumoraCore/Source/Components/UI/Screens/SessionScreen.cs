@@ -11,6 +11,7 @@ using Lumora.Core.Components.Chat;
 using Lumora.Core.Localization;
 using Lumora.Core.Math;
 using Lumora.Core.Networking.Session;
+using Lumora.Core.WorldBrowsing;
 
 namespace Lumora.Core.Components.UI;
 
@@ -90,6 +91,18 @@ public sealed class SessionScreen : WidgetScreen
     private Slot? _chatPage;
     private SessionChatPanel? _chatPanel;
 
+    // groups this account may host for, read once each time the screen opens
+    private readonly List<HostGroupOption> _hostGroups = new();
+    private bool _hostGroupsFetching;
+    private bool _hostGroupsLoaded;
+
+    // what this screen asked the session's listing for, shown until the world's own update has taken it so a picked
+    // pill doesn't flick back for a frame
+    private string? _askedDescription;
+    private string? _askedLanguage;
+    private string? _askedCategory;
+    private List<string>? _askedMoods;
+
     internal SessionInvitePicker? InvitePicker => _invitePicker;
 
     public SessionPermissionsPanel? PermissionsPanel => _permissionsPanel;
@@ -102,6 +115,7 @@ public sealed class SessionScreen : WidgetScreen
     {
         base.OnShow();
         SubscribeFocus();
+        _hostGroupsLoaded = false;
         // per world since focus can move while the screen is closed
         RebuildForFocusedWorld();
         World.RunInUpdates(2, RefreshScrollbars);
@@ -200,7 +214,14 @@ public sealed class SessionScreen : WidgetScreen
 
     private void RebuildForFocusedWorld()
     {
-        if (!ReferenceEquals(_world, FocusedWorld)) _previewCache?.Clear();
+        if (!ReferenceEquals(_world, FocusedWorld))
+        {
+            _previewCache?.Clear();
+            _askedDescription = null;
+            _askedLanguage = null;
+            _askedCategory = null;
+            _askedMoods = null;
+        }
         _world = FocusedWorld;
         ApplyHeader();
         RebuildSettings();
@@ -581,6 +602,8 @@ public sealed class SessionScreen : WidgetScreen
         templates.MapKind(KindNote, new PermNoteTemplate(_fonts) { Fit = _settingsFit });
         templates.MapKind(KindProse, new SettingsProseTemplate(_fonts) { Fit = _settingsFit });
         templates.Map<ListingTextField>(new SettingsTextFieldTemplate(_fonts) { Fit = _settingsFit });
+        templates.Map<ListingDropdown>(new SettingsDropdownTemplate(_fonts) { Fit = _settingsFit });
+        templates.Map<SessionManyItem>(new SessionManyTemplate(_fonts) { Fit = _settingsFit });
         _settingsView = AttachListing(page, "Settings", templates, _settingsItems, out var bar);
         _settingsBar = bar;
     }
@@ -644,13 +667,29 @@ public sealed class SessionScreen : WidgetScreen
         {
             _settingsItems.AddRoot(new ListingLabel("world.name", SessionLocale.Name, () => WorldDisplayName(world)));
         }
-        _settingsItems.AddRoot(new ListingLabel("world.description", SessionLocale.Description,
-            () => string.IsNullOrWhiteSpace(config.Description.Value)
-                ? SessionLocale.NoDescription.Resolve()
-                : config.Description.Value)
+        // a session the lists can know about, the local world and a world with no session never get listed
+        bool listed = !Management.WorldManager.IsLocalHome(world) && world.Session != null;
+        if (host && listed)
         {
-            Kind = KindProse,
-        });
+            _settingsItems.AddRoot(new ListingTextField("world.description", SessionLocale.Description)
+            {
+                DetailText = SessionLocale.DescriptionHint,
+                Read = () => Asked(ref _askedDescription, config.Description.Value ?? string.Empty),
+                Write = value => AskListing(world, new SessionListing { Description = _askedDescription = value.Trim() }),
+                Placeholder = SessionLocale.DescriptionPlaceholder.Resolve(),
+                MaxLength = SessionListing.DescriptionLimit,
+            });
+        }
+        else
+        {
+            _settingsItems.AddRoot(new ListingLabel("world.description", SessionLocale.Description,
+                () => string.IsNullOrWhiteSpace(config.Description.Value)
+                    ? SessionLocale.NoDescription.Resolve()
+                    : config.Description.Value)
+            {
+                Kind = KindProse,
+            });
+        }
         AddSlider(world, "world.maxusers", SessionLocale.MaxUsers, default, 1f, 64f, 1f,
             () => config.MaxUsers.Value, v => config.MaxUsers.Value = (int)MathF.Round(v),
             v => ((int)MathF.Round(v)).ToString());
@@ -658,10 +697,18 @@ public sealed class SessionScreen : WidgetScreen
             () => config.AllowJoin.Value, v => config.AllowJoin.Value = v);
 
         _settingsItems.AddRoot(new ListingHeader("h.access", SessionLocale.SectionAccess));
+        if (listed)
+            AddHostFor(world, config);
         AddAccess(world, config);
         AddToggle(world, "access.hide", SessionLocale.HideFromLists, SessionLocale.HideFromListsHint,
             () => config.HideFromSessionLists.Value, v => config.HideFromSessionLists.Value = v);
         AddMature(world, config);
+
+        if (listed)
+        {
+            _settingsItems.AddRoot(new ListingHeader("h.listing", SessionLocale.SectionListing));
+            AddListing(world);
+        }
 
         _settingsItems.AddRoot(new ListingHeader("h.session", SessionLocale.SectionSession));
         // tick rate is the SESSION's not the machines, a guest turning it down only starves its own loop
@@ -785,6 +832,221 @@ public sealed class SessionScreen : WidgetScreen
                     EditConfig(world, () => config.AccessLevel.Value = levels[index]);
             },
         });
+    }
+
+    // a group's session or nobody's, the same choice the New World panel offers before a start. host only, from the
+    // groups this account may host for. a guest sees the group when there is one
+    private void AddHostFor(World world, WorldSettings config)
+    {
+        string current = config.HostGroupId.Value ?? string.Empty;
+        if (!world.IsAuthority)
+        {
+            // the group's tag rides on the host's listing, a guest's own session never has it
+            if (current.Length > 0)
+                _settingsItems.AddRoot(new ListingLabel("access.hostfor", HostForGroups.Label,
+                    () => GuestListing(world) is { GroupTag.Length: > 0 } listed ? listed.GroupTag : GroupSessionTags.WorldShortTag(world)));
+            return;
+        }
+        EnsureHostGroups();
+        var groups = new List<HostGroupOption>(_hostGroups);
+        // a group this account can't host for any more still shows, picked, so the row never reads as Nobody
+        if (current.Length > 0 && groups.FindIndex(g => g.Id == current) < 0)
+        {
+            string tag = GroupSessionTags.WorldShortTag(world);
+            groups.Add(new HostGroupOption(current, tag, tag, config.AccessLevel.Value == World.WorldAccessLevel.GroupMembers));
+        }
+        if (groups.Count == 0)
+            return;
+        var options = new List<string>(groups.Count + 1) { HostForGroups.Nobody.Resolve() };
+        var details = new List<string>(groups.Count + 1) { string.Empty };
+        foreach (var group in groups)
+        {
+            options.Add(group.Name.Length > 0 ? group.Name : group.Label);
+            details.Add(group.Tag);
+        }
+        _settingsItems.AddRoot(new ListingDropdown("access.hostfor", HostForGroups.Label)
+        {
+            DetailText = SessionLocale.HostForHint,
+            Options = options,
+            OptionDetails = details,
+            Read = () =>
+            {
+                string id = config.HostGroupId.Value ?? string.Empty;
+                if (id.Length == 0)
+                    return 0;
+                int at = groups.FindIndex(g => g.Id == id);
+                return at < 0 ? -1 : at + 1;
+            },
+            Write = index =>
+            {
+                if (index == 0)
+                    SwitchGroup(world, null);
+                else if (index > 0 && index <= groups.Count)
+                    SwitchGroup(world, groups[index - 1]);
+            },
+        });
+    }
+
+    // each group starts on its own tier like a fresh start for it, Nobody goes back to the account's default level
+    private void SwitchGroup(World world, HostGroupOption? group)
+    {
+        var hosting = group is { } picked ? new GroupHosting(picked.Id, picked.Tag, picked.MembersOnly) : null;
+        world.RunSynchronously(() => GroupHostingSwitch.Apply(world, hosting, EngineSettings.DefaultJoinLevel));
+        _accum = RefreshInterval;
+        MarkDirty();
+    }
+
+    private void EnsureHostGroups()
+    {
+        if (_hostGroupsFetching || _hostGroupsLoaded || !HostForGroups.SignedIn)
+            return;
+        _hostGroupsFetching = true;
+        StartTask(async () =>
+        {
+            var options = await HostForGroups.FetchAsync();
+            await WorldContext.ToWorld();
+            _hostGroupsFetching = false;
+            if (IsDestroyed)
+                return;
+            _hostGroupsLoaded = true;
+            _hostGroups.Clear();
+            _hostGroups.AddRange(options);
+            RebuildSettings();
+            MarkDirty();
+        });
+    }
+
+    // what the session lists show about it, the same language, category and moods the New World panel asks for.
+    // the host's live listing is the truth, a guest reads what the directory lists, the session's own tags stay with
+    // the host
+    private void AddListing(World world)
+    {
+        if (!world.IsAuthority)
+        {
+            _settingsItems.AddRoot(new ListingLabel("listing.language", SessionLocale.Language,
+                () => GuestListing(world) is { Language.Length: > 0 } listed ? WorldBrowsingWords.Language(listed.Language) : SessionLocale.NotSet.Resolve()));
+            _settingsItems.AddRoot(new ListingLabel("listing.category", SessionLocale.Category,
+                () => GuestListing(world) is { Category.Length: > 0 } listed ? WorldBrowsingWords.Category(listed.Category) : SessionLocale.NotSet.Resolve()));
+            _settingsItems.AddRoot(new ListingLabel("listing.moods", SessionLocale.Moods,
+                () => GuestListing(world) is { Moods.Count: > 0 } listed ? MoodWords(listed.Moods) : SessionLocale.NotSet.Resolve()));
+            return;
+        }
+
+        var languages = new List<string> { string.Empty };
+        languages.AddRange(SessionLanguages.All);
+        var languageNames = new List<string>(languages.Count);
+        foreach (var code in languages)
+            languageNames.Add(code.Length == 0 ? SessionLocale.NotSet.Resolve() : WorldBrowsingWords.Language(code));
+        _settingsItems.AddRoot(new ListingDropdown("listing.language", SessionLocale.Language)
+        {
+            DetailText = SessionLocale.LanguageHint,
+            Options = languageNames,
+            Read = () => languages.IndexOf(Asked(ref _askedLanguage, WorldDirectory.ReadListing(world).Language ?? string.Empty)),
+            Write = index =>
+            {
+                if (index >= 0 && index < languages.Count)
+                    AskListing(world, new SessionListing { Language = _askedLanguage = languages[index] });
+            },
+        });
+
+        var categories = new List<string> { string.Empty };
+        categories.AddRange(SessionCategories.All);
+        var categoryNames = new List<string>(categories.Count);
+        foreach (var id in categories)
+            categoryNames.Add(id.Length == 0 ? SessionLocale.NotSet.Resolve() : WorldBrowsingWords.Category(id));
+        _settingsItems.AddRoot(new SessionChoiceItem("listing.category", SessionLocale.Category)
+        {
+            Kind = KindChoice,
+            DetailText = SessionLocale.CategoryHint,
+            Options = categoryNames,
+            Read = () => categories.IndexOf(Asked(ref _askedCategory, WorldDirectory.ReadListing(world).Category ?? string.Empty)),
+            Write = index =>
+            {
+                if (index >= 0 && index < categories.Count)
+                    AskListing(world, new SessionListing { Category = _askedCategory = categories[index] });
+            },
+        });
+
+        var moodNames = new List<string>(SessionMoods.All.Count);
+        foreach (var id in SessionMoods.All)
+            moodNames.Add(WorldBrowsingWords.Mood(id));
+        _settingsItems.AddRoot(new SessionManyItem("listing.moods", SessionLocale.Moods)
+        {
+            DetailText = SessionLocale.MoodsHint,
+            Options = moodNames,
+            IsPicked = index => CurrentMoods(world).Contains(SessionMoods.All[index]),
+            Toggle = index =>
+            {
+                var moods = new List<string>(CurrentMoods(world));
+                string id = SessionMoods.All[index];
+                if (!moods.Remove(id))
+                {
+                    if (moods.Count >= SessionMoods.Max)
+                        moods.RemoveAt(0);
+                    moods.Add(id);
+                }
+                _askedMoods = moods;
+                AskListing(world, new SessionListing { Moods = moods });
+            },
+        });
+    }
+
+    private List<string> CurrentMoods(World world)
+    {
+        var live = WorldDirectory.ReadListing(world).Moods ?? Array.Empty<string>();
+        if (_askedMoods != null && SameMoods(_askedMoods, live))
+            _askedMoods = null;
+        return _askedMoods ?? new List<string>(live);
+    }
+
+    private static bool SameMoods(IReadOnlyList<string> a, IReadOnlyList<string> b)
+    {
+        if (a.Count != b.Count)
+            return false;
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (!string.Equals(a[i], b[i], StringComparison.Ordinal))
+                return false;
+        }
+        return true;
+    }
+
+    // the asked value until the live one matches it, then the live one again
+    private static string Asked(ref string? asked, string live)
+    {
+        if (asked != null && string.Equals(asked, live, StringComparison.Ordinal))
+            asked = null;
+        return asked ?? live;
+    }
+
+    private void AskListing(World world, SessionListing listing)
+    {
+        if (world == null || world.IsDestroyed || !world.IsAuthority)
+            return;
+        WorldDirectory.SetListing(world, listing);
+        _settingsView?.RefreshValues();
+        MarkDirty();
+    }
+
+    private static LiveSession? GuestListing(World world)
+    {
+        string id = world.SessionID.Value ?? string.Empty;
+        if (id.Length == 0)
+            return null;
+        foreach (var session in WorldDirectory.Sessions(new SessionFilter { IncludeOpenHere = true }))
+        {
+            if (string.Equals(session.SessionId, id, StringComparison.Ordinal))
+                return session;
+        }
+        return null;
+    }
+
+    private static string MoodWords(IReadOnlyList<string> moods)
+    {
+        var words = new List<string>(moods.Count);
+        foreach (var id in moods)
+            words.Add(WorldBrowsingWords.Mood(id));
+        return string.Join(", ", words);
     }
 
     // local home stays private, nothing to mark. a published world's 18+ comes from its record
@@ -1175,6 +1437,39 @@ public sealed class SessionScreen : WidgetScreen
         {
             if (!user.IsDestroyed)
                 Networking.Session.SessionEditConsent.Revoke(world, user);
+        });
+    }
+
+    // view only from the row, the same answer the question gives
+    internal void LetLook(User user)
+    {
+        var world = user.World;
+        if (user.IsLocal || world == null || world.IsDestroyed)
+            return;
+        string name = SessionPermissionsPanel.DisplayName(user);
+        ModalHost.Confirm(_usersPage, EditConsentLocale.LetLookTitle(name),
+            EditConsentLocale.LetLookMessage(name, EditConsentDashboardPrompter.WorldName(world)), EditConsentLocale.ViewOnly, () =>
+            {
+                if (user.IsDestroyed || world.IsDestroyed)
+                    return;
+                world.RunSynchronously(() =>
+                {
+                    if (!user.IsDestroyed)
+                        Networking.Session.SessionEditConsent.GrantLook(world, user);
+                });
+                _usersView?.RefreshValues();
+            }, destructive: false);
+    }
+
+    internal void StopLook(User user)
+    {
+        var world = user.World;
+        if (user.IsLocal || world == null || world.IsDestroyed)
+            return;
+        world.RunSynchronously(() =>
+        {
+            if (!user.IsDestroyed)
+                Networking.Session.SessionEditConsent.StopLook(world, user);
         });
     }
 

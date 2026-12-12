@@ -38,8 +38,15 @@ public sealed class LocalEarPose : ReadNode
         if (at is { IsDestroyed: true })
             at = null;
         overridden = ear != null && !ReferenceEquals(ear, root?.PrimaryListener);
-        rotation = at?.GlobalRotation ?? floatQ.Identity;
         scale = at?.GlobalScale ?? float3.One;
+        // third person and the free camera hear from the lens, the head's ear says where it last heard from
+        if (ear is { HearsFromCamera: true, HasLastPosition: true })
+        {
+            overridden = true;
+            rotation = ear.LastRotation;
+            return ear.LastPosition;
+        }
+        rotation = at?.GlobalRotation ?? floatQ.Identity;
         return at?.GlobalPosition ?? default;
     }
 }

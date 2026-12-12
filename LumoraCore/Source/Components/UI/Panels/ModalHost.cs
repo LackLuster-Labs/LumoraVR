@@ -268,7 +268,9 @@ public sealed partial class ModalHost : UIComponent
         _panel = Slot.AddSlot("ModalPanel");
         _panel.Persistent.Value = false;
         float height = MeasureHeight(request);
-        float width = request.SearchChoices ? System.Math.Min(PanelWidth, AvailableSize.x - 32f) : PanelWidth;
+        float width = request.SearchChoices ? System.Math.Min(PanelWidth, AvailableSize.x - 32f)
+            : request.FitOptions ? FittedWidth(request)
+            : PanelWidth;
         var panelRect = _panel.AttachComponent<RectTransform>();
         panelRect.AnchorMin.Value = new float2(0.5f, 0.5f);
         panelRect.AnchorMax.Value = new float2(0.5f, 0.5f);
@@ -479,7 +481,7 @@ public sealed partial class ModalHost : UIComponent
         row.AttachComponent<RectTransform>();
         SetFixedHeight(row, ButtonsHeight);
         var layout = row.AttachComponent<HorizontalLayout>();
-        layout.Spacing.Value = 12f;
+        layout.Spacing.Value = ButtonSpacing;
         layout.StretchWidth.Value = true;
         layout.StretchHeight.Value = true;
 
@@ -491,6 +493,11 @@ public sealed partial class ModalHost : UIComponent
             var element = cell.AttachComponent<LayoutElement>();
             element.FlexibleWidth.Value = 1f;
             element.FlexibleHeight.Value = 1f;
+            if (request.FitOptions)
+            {
+                element.MinWidth.Value = 0f;
+                element.PreferredWidth.Value = OptionWidth(option.Label.Resolve());
+            }
             var fill = FillFor(option.Style);
             var background = RoundedPanel(cell, fill, PanelBorder, rounded);
 
@@ -509,13 +516,46 @@ public sealed partial class ModalHost : UIComponent
                 ModalOptionStyle.Destructive => color.Lerp(DestructiveFill, color.Black, 0.15f),
                 _ => DashTheme.SurfacePressed,
             };
-            driver.DisabledColor.Value = fill;
+            // an answer that can't be pressed yet has to look it, a live looking dead button gets clicked again and
+            // again and the click that finally lands is followed by more on whatever card comes next - xlinka
+            driver.DisabledColor.Value = color.Lerp(fill, PanelFill, 0.6f);
             driver.Apply();
             button.SetAction(_relay!.OnOptionPressed);
             _relay.Options.Add(button);
 
-            AddFillLabel(cell, option.Label, 18f, TextPrimary, font);
+            var label = AddFillLabel(cell, option.Label, OptionTextSize, TextPrimary, font);
+            label.AutoSizeHorizontal.Value = true;
+            label.AutoSizeFloor.Value = 12f;
+            var ink = button.AddStateTint(label.Color, TextPrimary, TintBlend.Replace);
+            ink.HoverColor.Value = TextPrimary;
+            ink.PushedColor.Value = TextPrimary;
+            ink.DisabledColor.Value = DashTheme.TextMuted;
+            ink.Apply();
         }
+    }
+
+    private const float OptionTextSize = 18f;
+    private const float OptionPad = 18f;
+    private const float OptionMinWidth = 96f;
+    private const float ButtonSpacing = 12f;
+
+    // a guess at the label's width, no font metrics until the text lays out. wide scripts take a full em - xlinka
+    private static float OptionWidth(string label)
+    {
+        float ems = 0f;
+        foreach (char c in label ?? string.Empty)
+            ems += c >= 0x1100 && (c <= 0x11FF || c >= 0x2E80 && c <= 0xA4CF || c >= 0xAC00 && c <= 0xD7AF || c >= 0xF900 && c <= 0xFAFF
+                || c >= 0xFF00 && c <= 0xFFEF) ? 1f : 0.56f;
+        return System.Math.Max(OptionMinWidth, ems * OptionTextSize + OptionPad * 2f);
+    }
+
+    private float FittedWidth(ModalRequest request)
+    {
+        float row = 0f;
+        foreach (var option in request.Options)
+            row += OptionWidth(option.Label.Resolve());
+        row += ButtonSpacing * System.Math.Max(0, request.Options.Count - 1) + SidePadding * 2f;
+        return System.Math.Min(System.Math.Max(PanelWidth, row), System.Math.Max(PanelWidth, AvailableSize.x - 32f));
     }
 
     private static color FillFor(ModalOptionStyle style) => style switch

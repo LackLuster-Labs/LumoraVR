@@ -91,6 +91,8 @@ public static partial class PackageMemberMapper
             ["TwistReference"] = "TwistAxis",
             ["MaxSwing"] = "MaxSwingDegrees",
             ["MaxTwist"] = "MaxTwistDegrees",
+            // the half turn goes on in ApplyK2, a stored offset landing after it by name took the turn back off
+            ["RotationOffset"] = HandledK2,
         };
         table["PointSpace"] = new(StringComparer.Ordinal)
         {
@@ -156,7 +158,11 @@ public static partial class PackageMemberMapper
         else if (component is FaceTarget target)
         {
             // LookAt aims package +Z which is -Z after conversion and FaceTarget aims +Z itself, hence the half turn - xlinka
-            target.RotationOffset.Value = floatQ.AxisAngleRad(float3.Up, MathF.PI) * target.RotationOffset.Value;
+            floatQ offset = floatQ.Identity;
+            if (StoredK2(data, "RotationOffset") is { } stored && TryConvert(stored, typeof(floatQ), out var converted, remapUrl, "RotationOffset")
+                && converted is floatQ q)
+                offset = q;
+            target.RotationOffset.Value = floatQ.AxisAngleRad(float3.Up, MathF.PI) * offset;
             if (StoredK2(data, "SwingReference") == null)
                 target.SwingAxis.Value = PackageHandedness.Point(float3.Forward);
             target.TwistAxis.Value = PackageHandedness.Point(float3.Right);

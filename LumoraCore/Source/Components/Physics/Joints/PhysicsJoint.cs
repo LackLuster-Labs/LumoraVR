@@ -9,7 +9,8 @@ using Lumora.Script;
 namespace Lumora.Core.Components;
 
 // the joint frame is Anchor in this slots space with its up turned onto Axis. the connected frame is where that frame
-// sat on the other body, or in the world, when it was connected, so the bodies hold the pose they were linked in
+// sat on the other body, a characters root, or in the world, when it was connected, so the bodies hold the pose they
+// were linked in. a character only pulls, nothing pulls it back
 // only the machine simulating every body it links solves it, see JointGraph and SimulationAuthority - xlinka
 public abstract class PhysicsJoint : ImplementableComponent
 {
@@ -23,12 +24,15 @@ public abstract class PhysicsJoint : ImplementableComponent
     // hinge and twist axis, slide direction, in this slots space
     public readonly Sync<float3> Axis;
 
-    // the joint frame as it sat in the connected bodys space, world space without one. set on connecting
+    // the joint frame as it sat in the connected bodys or characters space, world space without one. set on connecting
     [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> ConnectedAnchor;
     public readonly Sync<floatQ> ConnectedRotation;
 
     public readonly Sync<bool> CollideConnected;
+
+    // a persons character as the other end, held to their root like a body only they move. a named body wins over it
+    public readonly SyncRef<CharacterController> ConnectedCharacter;
 
     protected PhysicsJoint()
     {
@@ -38,6 +42,7 @@ public abstract class PhysicsJoint : ImplementableComponent
         ConnectedAnchor = new Sync<float3>(this, float3.Zero);
         ConnectedRotation = new Sync<floatQ>(this, floatQ.Identity);
         CollideConnected = new Sync<bool>(this, false);
+        ConnectedCharacter = new SyncRef<CharacterController>(this);
     }
 
     public RigidBody? Body => _body is { IsDestroyed: false } body ? body : RigidBody.Above(Slot);
@@ -54,8 +59,26 @@ public abstract class PhysicsJoint : ImplementableComponent
         }
     }
 
-    // a body is named but gone, not here yet, or this joints own body. its connected frame means nothing in the world
-    public bool Dangling => ConnectedBody.Value != RefID.Null && Connected == null;
+    // the character at the other end, only while no body is named
+    public CharacterController? Character
+    {
+        get
+        {
+            if (ConnectedBody.Value != RefID.Null)
+                return null;
+            var character = ConnectedCharacter.Target;
+            return character is { IsDestroyed: false, Slot: not null } ? character : null;
+        }
+    }
+
+    // what the connected frame is kept in, null for the world
+    public Slot? OtherSlot => Connected?.Slot ?? Character?.Slot;
+
+    // a body or character is named but gone, not here yet, or this joints own body. its connected frame means nothing
+    // in the world
+    public bool Dangling => ConnectedBody.Value != RefID.Null
+        ? Connected == null
+        : ConnectedCharacter.Value != RefID.Null && Character == null;
 
     // up turned onto Axis by the shortest arc, identity for a zero axis
     public floatQ AxisTurn => Arc(float3.Up, Axis.Value);
@@ -69,10 +92,10 @@ public abstract class PhysicsJoint : ImplementableComponent
 
     public void ConnectedPose(out float3 position, out floatQ rotation)
     {
-        if (Connected is { } other)
+        if (OtherSlot is { } other)
         {
-            position = other.Slot.LocalPointToGlobal(ConnectedAnchor.Value);
-            rotation = (other.Slot.GlobalRotation * ConnectedRotation.Value).Normalized;
+            position = other.LocalPointToGlobal(ConnectedAnchor.Value);
+            rotation = (other.GlobalRotation * ConnectedRotation.Value).Normalized;
             return;
         }
         if (Dangling)
@@ -147,10 +170,10 @@ public abstract class PhysicsJoint : ImplementableComponent
         if (IsDestroyed || Slot == null)
             return;
         JointPose(out var position, out var rotation);
-        if (Connected is { } other)
+        if (OtherSlot is { } other)
         {
-            ConnectedAnchor.Value = other.Slot.GlobalPointToLocal(position);
-            ConnectedRotation.Value = (other.Slot.GlobalRotation.Inverse * rotation).Normalized;
+            ConnectedAnchor.Value = other.GlobalPointToLocal(position);
+            ConnectedRotation.Value = (other.GlobalRotation.Inverse * rotation).Normalized;
         }
         else
         {
@@ -173,10 +196,11 @@ public abstract class PhysicsJoint : ImplementableComponent
     protected override void OnSyncMemberChanged(IChangeable member)
     {
         base.OnSyncMemberChanged(member);
-        if ((ReferenceEquals(member, ConnectedBody) || ReferenceEquals(member, Anchor) || ReferenceEquals(member, Axis))
+        bool other = ReferenceEquals(member, ConnectedBody) || ReferenceEquals(member, ConnectedCharacter);
+        if ((other || ReferenceEquals(member, Anchor) || ReferenceEquals(member, Axis))
             && member is SyncElement { IsLoading: false, IsInInitPhase: false, IsDriven: false })
             Connect();
-        if (ReferenceEquals(member, ConnectedBody) && IsStarted)
+        if (other && IsStarted)
             Relink();
     }
 
@@ -196,6 +220,7 @@ public abstract class PhysicsJoint : ImplementableComponent
     private RigidBody? _body;
     private RigidBody? _linkedA;
     private RigidBody? _linkedB;
+    private CharacterController? _linkedCharacter;
     private bool _live;
 
     // set by the hook while a body it needs has no engine body yet, checked again every frame till it has
@@ -222,7 +247,10 @@ public abstract class PhysicsJoint : ImplementableComponent
         if (Slot != null)
             Slot.ActiveChanged -= OnActiveChanged;
         JointGraph.Unlink(this, _linkedA, _linkedB);
+        if (_linkedCharacter != null)
+            JointGraph.Untie(this, _linkedA);
         _linkedA = _linkedB = null;
+        _linkedCharacter = null;
         base.OnDestroy();
     }
 
@@ -239,47 +267,63 @@ public abstract class PhysicsJoint : ImplementableComponent
         bool moved = !ReferenceEquals(body, _body);
         _body = body;
         var other = Connected;
-        if (moved || !ReferenceEquals(other, _linkedB) || !ReferenceEquals(body, _linkedA))
+        var character = Character;
+        if (moved || !ReferenceEquals(other, _linkedB) || !ReferenceEquals(body, _linkedA)
+            || !ReferenceEquals(body != null && other == null ? character : null, _linkedCharacter))
             Relink();
-        bool live = WorksHere(body, other);
-        if (live != _live || moved || HookWaiting)
+        bool live = WorksHere(body, other, character);
+        // the hook moves its stand-in for the character to where their root is now, every frame
+        if (live != _live || moved || HookWaiting || (live && character != null))
         {
             _live = live;
             RunApplyChanges();
         }
     }
 
-    private bool WorksHere(RigidBody? body, RigidBody? other)
+    private bool WorksHere(RigidBody? body, RigidBody? other, CharacterController? character)
     {
         if (body == null || !Enabled.Value || !Slot.IsActive || Dangling)
             return false;
         if (!body.Enabled.Value || !body.Slot.IsActive || !body.IsSimulationOwner)
             return false;
+        if (other == null && character != null)
+            return character.Enabled.Value && character.Slot.IsActive;
         return other == null || (other.Enabled.Value && other.Slot.IsActive && other.IsSimulationOwner);
     }
 
     // the hook asks before building, so a change seen before the next frame isnt missed
     public bool WorksHereNow()
     {
-        _live = WorksHere(Body, Connected);
+        _live = WorksHere(Body, Connected, Character);
         return _live;
     }
 
     private void Relink()
     {
         RigidBody? a = null, b = null;
+        CharacterController? character = null;
         if (!IsDestroyed && Enabled.Value && Slot != null && Slot.IsActive)
         {
             a = Body;
             b = a != null ? Connected : null;
+            character = a != null && b == null ? Character : null;
         }
-        if (ReferenceEquals(a, _linkedA) && ReferenceEquals(b, _linkedB))
+        if (ReferenceEquals(a, _linkedA) && ReferenceEquals(b, _linkedB) && ReferenceEquals(character, _linkedCharacter))
             return;
         JointGraph.Unlink(this, _linkedA, _linkedB);
+        if (_linkedCharacter != null)
+            JointGraph.Untie(this, _linkedA);
         _linkedA = a;
         _linkedB = b;
+        _linkedCharacter = character;
         JointGraph.Link(this, a, b);
+        if (character != null)
+            JointGraph.Tie(this, a);
     }
+
+    // the person whose character this joint holds body to, they simulate it so it follows them with no wait
+    public User? Rider(RigidBody body)
+        => ReferenceEquals(body, _linkedA) && _linkedCharacter is { IsDestroyed: false, Slot: { } root } ? root.ActiveUser : null;
 
     public bool Links(RigidBody body) => ReferenceEquals(body, _linkedA) ? _linkedB != null : ReferenceEquals(body, _linkedB);
 

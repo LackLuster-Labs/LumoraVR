@@ -296,18 +296,20 @@ public class GrabbedObjectContextActions : ContextMenuOffer
         return true;
     }
 
-    private void DuplicateGrabbed(Grabber grabber)
+    private void DuplicateGrabbed(Grabber grabber) => DuplicateGrabbed(grabber, FindUndoManager());
+
+    // shared by the held-object menu and the desktop Ctrl + D shortcut
+    internal static void DuplicateGrabbed(Grabber grabber, UndoManager? manager)
     {
-        var root = World?.RootSlot;
-        if (root == null)
+        if (grabber.World is not { } world || world.RootSlot is not { } root)
             return;
 
         // a copy belongs to the copier, the host included
-        using var own = World!.EnterSpawnAllocation();
+        using var own = world.EnterSpawnAllocation();
 
         // nodes copy into their own graphs together so a wire between two of them joins the copies
         var held = CollectGrabbedSlots(grabber);
-        held.RemoveAll(slot => DuplicateGuard.Blocks(slot) || !MayDuplicate(slot));
+        held.RemoveAll(slot => DuplicateGuard.Blocks(slot) || !MayDuplicate(world, slot));
         var nodes = TakeGraphNodes(held);
         var duplicates = nodes.Count > 0 ? ScriptGraphEditing.CopyNodes(nodes) : new List<Slot>();
         var copied = new HashSet<Slot>();
@@ -315,16 +317,16 @@ public class GrabbedObjectContextActions : ContextMenuOffer
         {
             if (slot.IsDestroyed || ObjectOf(slot, grabber) is not { } original || !copied.Add(original))
                 continue;
-            if (!ReferenceEquals(original, slot) && (DuplicateGuard.Blocks(original) || !MayDuplicate(original)))
+            if (!ReferenceEquals(original, slot) && (DuplicateGuard.Blocks(original) || !MayDuplicate(world, original)))
                 continue;
-            var copy = original.Duplicate(CopyParent(original, grabber, root), preserveGlobalTransform: true);
+            var copy = original.Duplicate(CopyParent(world, original, grabber, root), preserveGlobalTransform: true);
             if (copy != null)
                 duplicates.Add(copy);
         }
 
-        var batch = SlotExistenceUndoBatch.Created(World, duplicates, UndoLocale.Duplicate);
+        var batch = SlotExistenceUndoBatch.Created(world, duplicates, UndoLocale.Duplicate);
         if (batch != null)
-            FindUndoManager()?.Record(batch);
+            manager?.Record(batch);
     }
 
     // what a held slot copies, itself when the grab carries it else the object its part of like a hinge or handle
@@ -347,26 +349,27 @@ public class GrabbedObjectContextActions : ContextMenuOffer
 
     // where the original stood before the grab, as a release would put it back. world root when that's gone, refuses
     // it, or is the hand itself
-    private Slot CopyParent(Slot original, Grabber grabber, Slot root)
+    private static Slot CopyParent(World world, Slot original, Grabber grabber, Slot root)
     {
         var parent = original.GetComponent<Grabbable>() is { IsGrabbed: true } grab ? grab.LastParentRef.Target : original.Parent;
         var hand = grabber.Slot;
         if (parent == null || parent.IsDestroyed || ReferenceEquals(parent, original) || parent.IsDescendantOf(original)
             || (hand != null && (ReferenceEquals(parent, hand) || parent.IsDescendantOf(hand)))
             || ReleaseReturnGuard.Blocks(parent)
-            || World?.DataModelPermissions?.AllowsPlacingUnder(null, parent) == false)
+            || world.DataModelPermissions?.AllowsPlacingUnder(null, parent) == false)
             return root;
         return parent;
     }
 
-    private bool MayDuplicate(Slot slot)
+    private bool MayDuplicate(Slot slot) => MayDuplicate(World, slot);
+
+    private static bool MayDuplicate(World? world, Slot slot)
     {
         if (ItemSeals.Refuses(slot, SealRule.SaveCopy, out _))
             return false;
         // the copy is its makers own and an own object saves freely, this is where a copies-off worlds rule would leak
-        if (PublishedWorldCopies.RefusesObject(slot, World?.LocalUser, out _))
+        if (PublishedWorldCopies.RefusesObject(slot, world?.LocalUser, out _))
             return false;
-        var world = World;
         var local = world?.LocalUser;
         var permissions = world?.DataModelPermissions;
         if (local == null || permissions == null || !permissions.Enabled)

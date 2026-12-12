@@ -38,7 +38,8 @@ public static class GroupsLocale
     public static readonly LocaleText Decline = "Groups.Decline".AsLocale("Decline");
 
     public static readonly LocaleText VisibilityOpen = "Groups.Visibility.Open".AsLocale("Open");
-    public static readonly LocaleText VisibilityRequest = "Groups.Visibility.Request".AsLocale("Request");
+    // a state not an action, the tag sits right over the Request pill and a bare "Request" reads like a button
+    public static readonly LocaleText VisibilityRequest = "Groups.Visibility.Request".AsLocale("By request");
     public static readonly LocaleText VisibilityInvite = "Groups.Visibility.Invite".AsLocale("Invite only");
 
     public static readonly LocaleText Join = "Groups.Join".AsLocale("Join");

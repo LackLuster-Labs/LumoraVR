@@ -2429,8 +2429,8 @@ public sealed class ScriptCompiler
                 // a Local Value only has a value inside a run
                 case NodeKind.StoredVariable when from.IsLocal && !drives:
                     return false;
-                // Latch and Stopwatch state is read from memory like a stored value
-                case NodeKind.Flow when from.Overload.Shape?.Kind is FlowShapeKind.Latch or FlowShapeKind.Stopwatch:
+                // Latch, Toggle and Stopwatch state is read from memory like a stored value
+                case NodeKind.Flow when from.Overload.Shape?.Kind is FlowShapeKind.Latch or FlowShapeKind.Toggle or FlowShapeKind.Stopwatch:
                     break;
                 case NodeKind.Event:
                 case NodeKind.Action:

@@ -16,13 +16,13 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI;
 
-// one world: its picture, words and labels, and three ways in that each say where they go
+// one world: its picture, words and labels, and up to three ways in that each say where they go
 [ComponentCategory("Hidden")]
 [UserspaceOnly]
 public sealed class QuickWorldPage : QuickPage
 {
     private const float LeftWidth = 384f;
-    // the picture ends where the three ways in start, so the two columns share that line
+    // the picture ends where the three slots for the ways in start, so the two columns share that line
     private const float PictureHeight = ButtonsTop;
     private const float RightLeft = LeftWidth + 20f;
     private const float ButtonHeight = 56f;
@@ -49,6 +49,7 @@ public sealed class QuickWorldPage : QuickPage
     private Slot? _faceRow;
     private Text? _status;
     private SettingsChip? _cancel;
+    private int _firstWay = -1;
     private QuickTile? _friend;
     private QuickTile? _busiest;
     private QuickTile? _private;
@@ -184,7 +185,7 @@ public sealed class QuickWorldPage : QuickPage
         _busiest = Button(dash, right, 1, "worlds", ActionColour.Of(ActionColour.Join), QuickWorldLocale.JoinBusiest, PressBusiest);
         _private = Button(dash, right, 2, "lock", ActionColour.Of(ActionColour.Host), QuickWorldLocale.StartPrivate, PressPrivate);
 
-        // what a press is doing, just over the three ways in
+        // what a press is doing, just over the ways in, LayWays moves it down with them
         var statusTop = ButtonsTop - StatusHeight - 6f;
         _status = QuickCentre.Ink(SettingsUI.Label(right, "Status", Regular(dash), DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Left,
             new float2(0f, 1f), new float2(1f, 1f), new float2(2f, -(statusTop + StatusHeight)), new float2(-104f, -statusTop), shrinkToFit: true));
@@ -205,11 +206,39 @@ public sealed class QuickWorldPage : QuickPage
 
     private static QuickTile Button(Dashboard dash, Slot right, int index, string icon, in color hue, in LocaleText label, Action press)
     {
-        float top = ButtonsTop + index * (ButtonHeight + ButtonGap);
-        var host = SettingsUI.Child(right, "Way" + index, new float2(0f, 1f), new float2(1f, 1f),
-            new float2(0f, -(top + ButtonHeight)), new float2(0f, -top));
+        var host = SettingsUI.Child(right, "Way" + index, new float2(0f, 1f), new float2(1f, 1f), float2.Zero, float2.Zero);
         host.AttachComponent<DrawBatchRoot>();
+        PlaceWay(host, index);
         return QuickTile.Inline(dash, host, icon, hue, label, press);
+    }
+
+    private static float WayTop(int index) => ButtonsTop + index * (ButtonHeight + ButtonGap);
+
+    private static void PlaceWay(Slot host, int index)
+    {
+        float top = WayTop(index);
+        SettingsUI.SetOffsets(SettingsUI.Rect(host), new float2(0f, -(top + ButtonHeight)), new float2(0f, -top));
+    }
+
+    // the private start keeps the bottom, level with Save, the joins stack up from it with no hole for one that's
+    // gone. the words and the status line come down to whatever is top
+    private void LayWays(bool friend, bool open)
+    {
+        int index = 2;
+        if (open)
+            PlaceWay(_busiest!.Slot, --index);
+        if (friend)
+            PlaceWay(_friend!.Slot, --index);
+        ListingStyle.SetActive(_busiest!.Slot, open);
+        ListingStyle.SetActive(_friend!.Slot, friend);
+        if (index == _firstWay)
+            return;
+        _firstWay = index;
+        float first = WayTop(index);
+        float statusTop = first - StatusHeight - 6f;
+        SettingsUI.SetOffsets(SettingsUI.Rect(_status!.Slot), new float2(2f, -(statusTop + StatusHeight)), new float2(-104f, -statusTop));
+        SettingsUI.SetOffsets(SettingsUI.Rect(_cancel!.Slot), new float2(-96f, -(statusTop + StatusHeight)), new float2(0f, -statusTop));
+        SettingsUI.SetOffsets(SettingsUI.Rect(_description!.Slot), new float2(0f, -(first - StatusHeight - 14f)), new float2(0f, -32f));
     }
 
     private void PickFriend(int index)
@@ -337,8 +366,7 @@ public sealed class QuickWorldPage : QuickPage
         ShowLive(entry, feed);
 
         bool signedIn = feed.SignedIn;
-        ShowFriend(entry);
-        ShowBusiest(entry);
+        ShowWays(entry);
         if (!entry.Published)
             Way(_private!, QuickWorldLocale.StartPrivate.Resolve(), QuickWorldLocale.NotPublished.Resolve(), false);
         else if (!signedIn)
@@ -356,14 +384,25 @@ public sealed class QuickWorldPage : QuickPage
         tile.SetAvailable(available ? null : note);
     }
 
-    private void ShowFriend(QuickWorldEntry entry)
+    // one join when the friend's session is the busiest open one or no friend is in, none when nobody is in at all.
+    // a world with people but no room keeps the busiest button to say so
+    private void ShowWays(QuickWorldEntry entry)
     {
         var pick = entry.FriendPick(_friendId) ?? entry.FriendPick();
-        if (pick is not { } found)
-        {
-            Way(_friend!, QuickWorldLocale.JoinAFriend.Resolve(), QuickWorldLocale.NoFriendsHere.Resolve(), false);
-            return;
-        }
+        var busiest = entry.Busiest;
+        bool friend = pick != null;
+        bool open = busiest != null
+            ? pick is not { } found || !string.Equals(found.Session.SessionId, busiest.SessionId, StringComparison.Ordinal)
+            : !friend && entry.Sessions.Count > 0;
+        if (friend)
+            ShowFriend(pick!.Value);
+        if (open)
+            ShowBusiest(entry);
+        LayWays(friend, open);
+    }
+
+    private void ShowFriend((LiveSession Session, FriendInfo Friend) found)
+    {
         var block = WorldDirectory.CanJoin(found.Session);
         string note = block switch
         {

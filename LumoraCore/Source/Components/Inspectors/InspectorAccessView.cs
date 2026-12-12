@@ -84,8 +84,19 @@ internal sealed class InspectorAccessView : IDisposable
             && !Refuses(slot, person);
     }
 
+    // the person gave this viewer view only, for anything of theirs they could look at themselves. read only, every
+    // gate that changes something keeps using Refuses - xlinka
+    internal static bool LookGranted(Slot? slot, User? viewer)
+    {
+        if (slot is not { IsDestroyed: false } || viewer == null)
+            return false;
+        var person = SessionEditConsent.PersonOf(slot, viewer);
+        return person is { IsDestroyed: false } && !ReferenceEquals(person, viewer) && SessionEditConsent.ViewOnly(person, viewer)
+            && !Refuses(slot, person);
+    }
+
     internal static bool Hides(Slot? slot, User? viewer, Component? panel)
-        => Refuses(slot, viewer) && !SharedView(slot, panel, viewer);
+        => Refuses(slot, viewer) && !SharedView(slot, panel, viewer) && !LookGranted(slot, viewer);
 
     internal static bool HasBoundary(Slot? target)
         => target is { IsDestroyed: false } && (target.ActiveUserRoot?.ActiveUser is { IsDestroyed: false }
@@ -124,9 +135,13 @@ internal sealed class InspectorAccessView : IDisposable
         var person = explicitPerson ?? SessionEditConsent.PersonOf(deniedTarget ?? target ?? root, viewer)
             ?? (target ?? root)?.ActiveUserRoot?.ActiveUser ?? SessionEditConsent.PersonOf(target ?? root, null);
         bool denied = deniedTarget != null || explicitPerson is { IsDestroyed: false }
-            && !ReferenceEquals(explicitPerson, viewer) && !SessionEditConsent.Allows(explicitPerson, viewer);
-        // open to look at only because its owner shows it
-        bool shown = !denied && (Refuses(target, viewer) || Refuses(root, viewer));
+            && !ReferenceEquals(explicitPerson, viewer) && !SessionEditConsent.Allows(explicitPerson, viewer)
+            && !SessionEditConsent.ViewOnly(explicitPerson, viewer);
+        // they gave this viewer view only, it reads as that rather than as a panel shown to everyone
+        bool looking = person is { IsDestroyed: false } && !ReferenceEquals(person, viewer) && !SessionEditConsent.Allows(person, viewer)
+            && SessionEditConsent.ViewOnly(person, viewer);
+        // open to look at only because its owner shows it or lets this viewer look
+        bool shown = !denied && (Refuses(target, viewer) || Refuses(root, viewer) || looking && explicitPerson != null);
         pendingTarget |= viewer == null && (target != null || root != null || explicitPerson != null);
         var body = hierarchy != null ? content.FindChild("Body", recursive: false) : null;
         var detail = body?.FindChild("Detail", recursive: false);
@@ -183,7 +198,7 @@ internal sealed class InspectorAccessView : IDisposable
                 _overlay.ActiveSelf.Value = false;
             _owner = null;
         }
-        ShowStatus(statusHost, person, viewer, !denied && !pendingTarget, shown, panel);
+        ShowStatus(statusHost, person, viewer, !denied && !pendingTarget, shown, looking, panel);
         foreach (var entry in new List<KeyValuePair<Slot, Canvas>>(_hidden))
         {
             if (_wanted.Contains(entry.Key))
@@ -194,7 +209,7 @@ internal sealed class InspectorAccessView : IDisposable
         }
     }
 
-    private void ShowStatus(Slot? host, User? person, User? viewer, bool allowed, bool shown, Component panel)
+    private void ShowStatus(Slot? host, User? person, User? viewer, bool allowed, bool shown, bool looking, Component panel)
     {
         if (_status is { IsDestroyed: false } && !ReferenceEquals(_status.Parent, host))
         {
@@ -226,6 +241,7 @@ internal sealed class InspectorAccessView : IDisposable
         bool mine = person is { IsDestroyed: false } && ReferenceEquals(viewer, person);
         bool lookOnly = shown || mine && SessionEditConsent.Shows(person, panel);
         string text = person is not { IsDestroyed: false } ? Allowed.Resolve()
+            : shown && looking ? EditConsentLocale.LookTitle(SessionPermissionsPanel.DisplayName(person)).Resolve()
             : shown ? InspectorLocale.ShownToYou(SessionPermissionsPanel.DisplayName(person)).Resolve()
             : mine ? (lookOnly ? InspectorLocale.ShownToOthers : OwnContent).Resolve()
             : EditConsentLocale.InspectorGranted(SessionPermissionsPanel.DisplayName(person)).Resolve();

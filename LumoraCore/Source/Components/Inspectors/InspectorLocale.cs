@@ -24,6 +24,7 @@ public static class InspectorLocale
     public static readonly LocaleText RootNone = "Inspector.Root.None".AsLocale("Root: <none>");
     public static readonly LocaleText NothingSelected = "Inspector.Selected.Nothing".AsLocale("<i>nothing selected</i>");
     public static LocaleText InObject(string name) => "Inspector.Selected.InObject".AsLocale("in {0}", name);
+    public static LocaleText Deleted(string name) => "Inspector.Selected.Deleted".AsLocale("{0} was deleted", name);
     public static readonly LocaleText TabGone = "Inspector.Tab.Gone".AsLocale("<i>gone</i>");
 
     public static readonly LocaleText PinToMe = "Inspector.Tool.Pin".AsLocale("Pin to me");

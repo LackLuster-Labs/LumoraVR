@@ -653,8 +653,9 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
         meshInstance.Transform = transform;
         foreach (var surface in _perSurfaceInstances)
             surface.Transform = transform;
-        // auto range depends on scale, reapply when the scale changes
-        if (_autoRangeScale > 0f && LargestScale(transform.Basis) != _autoRangeScale)
+        // auto range depends on scale, reapply when the scale changes. a turning thing's axis lengths wobble in the
+        // last float bits every frame and that re-sent its range to the engine every frame, it isnt a scale change
+        if (_autoRangeScale > 0f && Mathf.Abs(LargestScale(transform.Basis) - _autoRangeScale) > _autoRangeScale * 1e-4f)
             ApplyLodRange();
     }
 

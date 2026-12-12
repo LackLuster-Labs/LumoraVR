@@ -110,8 +110,9 @@ public class ContextMenuSystem : Component
         return OwnParts.Component<ContextMenuSystem>(userRoot);
     }
 
+    // the one Of finds, so a copied Context Menu slot under the body comes off too - xlinka
     public bool IsPersonsMenu => Slot is { IsDestroyed: false } slot && slot.Name.Value == MenuSlotName && OwnParts.IsBody(slot.Parent)
-        && ReferenceEquals(slot.GetComponent<ContextMenuSystem>(), this);
+        && ReferenceEquals(Of(slot.Parent), this);
 
     public readonly Sync<bool> IsOpen = null!;
 

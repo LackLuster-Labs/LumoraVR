@@ -50,6 +50,8 @@ public sealed class QuickSafetyPage : QuickPage
         {
             var host = Band(root, "Person" + i, ListTop + i * (QuickPersonRow.Height + RowGap), QuickPersonRow.Height);
             _rows[i] = QuickPersonRow.Build(dash, host, PressRow, 92f, 92f, 86f);
+            // a guest row has no Block or Report, Mute stays over the Mute above it
+            _rows[i]!.KeepPlaces = true;
             host.ActiveSelf.Value = false;
         }
         _empty = SettingsUI.Label(root, "Empty", Regular(dash), DashTheme.FontBody, DashTheme.TextDim, TextHorizontalAlignment.Left,

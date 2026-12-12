@@ -139,6 +139,12 @@ public static partial class PackageMemberMapper
             case Components.Grabbable grabbable when data.TryGetNode("ReparentOnRelease") != null:
                 WorldK1.Grab(grabbable, data);
                 break;
+            case Components.Grabbable drag when data.TryGetNode("Range") != null && data.TryGetNode("Origin") != null:
+                WorldK1.Drag(drag, data);
+                break;
+            case GrabSlider slide when data.TryGetNode("Range") != null && data.TryGetNode("Origin") != null:
+                WorldK1.Slide(slide, data);
+                break;
             case DropSurface surface when data.TryGetNode("Directions") != null:
                 WorldK1.ReceiverSurface(surface, data);
                 break;
@@ -160,6 +166,27 @@ public static partial class PackageMemberMapper
                 saveBlock.BlockWorldSave.Value = false;
                 break;
         }
+    }
+
+    // the plain package slider keeps its slot in a box round Origin. one open side and the rest shut = our slide along
+    // that axis, else -1
+    internal static int SlideAxis(DataTreeDictionary data)
+    {
+        if (WorldK1.Stored(data, "Range") is not DataTreeList range || ReadNumbers(range) is not { Length: 3 } r
+            || WorldK1.Stored(data, "Rotatable") is DataTreeValue { Value: true } || WorldK1.Stored(data, "Scalable") is DataTreeValue { Value: true })
+            return -1;
+        int open = -1;
+        for (int i = 0; i < 3; i++)
+        {
+            if (!float.IsFinite(r[i]) || r[i] > 1e6f)
+                return -1;
+            if (r[i] <= 1e-6f)
+                continue;
+            if (open >= 0)
+                return -1;
+            open = i;
+        }
+        return open;
     }
 
     private static class WorldK1
@@ -273,6 +300,43 @@ public static partial class PackageMemberMapper
                 _ => null,
             }
             : null;
+
+        // a dragged slot never changes parent, ours rides the hand while held and goes home on release. the box it was
+        // kept in and the locked turn have nothing to land on here
+        public static void Drag(Components.Grabbable drag, DataTreeDictionary data)
+        {
+            drag.ReturnToParent.Value = true;
+            if (UserFilter(data) is { } filter)
+                drag.UserFilter.Value = filter;
+            if (Stored(data, "AllowSteal") is DataTreeValue { Value: bool steal })
+                drag.AllowSnatch.Value = steal;
+            if (Stored(data, "DropOnDisable") is DataTreeValue { Value: bool drop })
+                drag.ReleaseOnDisable.Value = drop;
+        }
+
+        // one open side of the box: the slide runs its length about Origin, Value from where the slot sits now
+        public static void Slide(GrabSlider slide, DataTreeDictionary data)
+        {
+            int axis = SlideAxis(data);
+            if (axis < 0 || Stored(data, "Range") is not DataTreeList range || Stored(data, "Origin") is not DataTreeList origin
+                || ReadNumbers(range) is not { Length: 3 } r || ReadNumbers(origin) is not { Length: 3 } o)
+                return;
+            var unit = axis == 0 ? float3.Right : axis == 1 ? float3.Up : float3.Forward;
+            var centre = new float3(o[0], o[1], o[2]);
+            var start = PackageHandedness.Point(centre - unit * (r[axis] * 0.5f));
+            var along = PackageHandedness.Point(unit);
+            slide.Start.Value = start;
+            slide.Axis.Value = along;
+            slide.Length.Value = r[axis];
+            if (slide.Slot is { } slot)
+                slide.Value.Value = System.Math.Clamp(float3.Dot(slot.LocalPosition.Value - start, along) / r[axis], 0f, 1f);
+            if (UserFilter(data) is { } filter)
+                slide.UserFilter.Value = filter;
+            if (Stored(data, "AllowSteal") is DataTreeValue { Value: bool steal })
+                slide.AllowSnatch.Value = steal;
+            if (Stored(data, "DropOnDisable") is DataTreeValue { Value: bool drop })
+                slide.ReleaseOnDisable.Value = drop;
+        }
 
         public static void Grab(Components.Grabbable grabbable, DataTreeDictionary data)
         {

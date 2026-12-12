@@ -84,10 +84,14 @@ public static class EditConsentNotices
         if (state == EditAskState.Granted)
             ToolNotice.Say(world, (was == EditAskState.Pending ? EditConsentLocale.YesTitle(name) : EditConsentLocale.LetTitle(name)).Resolve(),
                 EditConsentLocale.YesText(name).Resolve(), DashTheme.Positive);
+        else if (state == EditAskState.Viewing)
+            ToolNotice.Say(world, EditConsentLocale.LookTitle(name).Resolve(), EditConsentLocale.LookText(name).Resolve(), DashTheme.Accent);
         else if (state == EditAskState.Denied)
             ToolNotice.Say(world, EditConsentLocale.NoTitle(name).Resolve(), EditConsentLocale.NoText.Resolve());
         else if (was == EditAskState.Granted)
             ToolNotice.Say(world, EditConsentLocale.TakenBackTitle(name).Resolve(), EditConsentLocale.TakenBackText(name).Resolve());
+        else if (was == EditAskState.Viewing)
+            ToolNotice.Say(world, EditConsentLocale.TakenBackTitle(name).Resolve(), EditConsentLocale.LookTakenBackText(name).Resolve());
         else if (was == EditAskState.Pending)
             ToolNotice.Say(world, EditConsentLocale.NoAnswerTitle(name).Resolve(), EditConsentLocale.NoAnswerText.Resolve());
     }

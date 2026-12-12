@@ -263,11 +263,19 @@ public class Seat : Component, ICustomInspectorUI, ISeatAnchor, IPoseFilter
             return false;
         }
 
-        if (!MovementInputs.ReadJump(Engine.Current?.InputInterface!))
+        if (ReleaseKeysBusy(World) || !MovementInputs.ReadJump(Engine.Current?.InputInterface!))
             return false;
 
         Release();
         return true;
+    }
+
+    // the screen's free camera flies on the same keys and a held tool or calibration can own them too, then they
+    // move nothing of ours so they don't unseat either (issue 406). same rule as locomotion's InputBlocked -xlinka
+    internal static bool ReleaseKeysBusy(World? world)
+    {
+        var state = world?.LocalUser?.Root?.Slot?.GetComponent<UserInputState>();
+        return state is { IsDestroyed: false } && (state.FreeCamActive || state.DesktopInputSuppressed);
     }
 
     // AUTHORITY

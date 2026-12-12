@@ -135,6 +135,7 @@ varying vec3 lit_base_color;
 varying vec3 lit_diffuse_color;
 varying vec3 lit_matcap_add;
 varying float lit_metallic;
+varying float lit_occlusion;
 
 vec2 map_coords(int set, vec2 scale, vec2 offset, vec2 uv0, vec2 uv1, vec4 uv34) {
 	vec2 uv = mesh_uv(set, uv0, uv1, uv34);
@@ -218,6 +219,7 @@ void fragment() {
 
 	lit_base_color = base.rgb;
 	lit_metallic = m;
+	lit_occlusion = occlusion;
 	lit_diffuse_color = base.rgb * (1.0 - m);
 	lit_matcap_add = vec3(0.0);
 	bool lit_matcap = use_matcap && matcap_blend != 3;
@@ -267,7 +269,8 @@ void fragment() {
 	}
 
 	// ambient multiplies ALBEDO, the lit matcaps direct share gets added in light() - xlinka
-	ALBEDO = lit_matcap ? lit_diffuse_color + lit_matcap_add : base.rgb;
+	// a subtracting matcap stops at black, below zero the frame hands the indirect lighting a colour it blows up on
+	ALBEDO = lit_matcap ? max(lit_diffuse_color + lit_matcap_add, vec3(0.0)) : base.rgb;
 	ALPHA = alpha_mode == 2 ? base.a : 1.0;
 	EMISSION = emission;
 	METALLIC = lit_matcap ? 0.0 : m;
@@ -329,9 +332,10 @@ void light() {
 
 	if (use_matcap && matcap_blend != 3) {
 		// SPECULAR_LIGHT avoids multiplying this by the combined ambient albedo a second time - xlinka
-		// only a sun lights the matcap, lamps and spots leave it alone
-		vec3 cap_light = LIGHT_IS_DIRECTIONAL ? lit_matcap_add * 0.5 : vec3(0.0);
-		vec3 direct = (lit_diffuse_color * shade + cap_light) * shadow_rim * ATTENUATION;
+		// only a sun lights the matcap, lamps and spots leave it alone. its half of the sun takes the occlusion map
+		// like the ambient half already does
+		vec3 cap_light = LIGHT_IS_DIRECTIONAL ? lit_matcap_add * (0.5 * lit_occlusion) : vec3(0.0);
+		vec3 direct = max(lit_diffuse_color * shade + cap_light, vec3(0.0)) * shadow_rim * ATTENUATION;
 		SPECULAR_LIGHT += LIGHT_COLOR * (direct + lit_base_color * (rim + sss)) / PI;
 	} else {
 		DIFFUSE_LIGHT += LIGHT_COLOR * shade * shadow_rim * ATTENUATION * (1.0 - METALLIC) / PI;

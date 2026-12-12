@@ -57,6 +57,8 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
 
     private readonly Dictionary<string, (TextureFilter Filter, (TextureWrapMode U, TextureWrapMode V)? Wrap)> _samplerAsks = new(StringComparer.Ordinal);
     private readonly SamplerState _mainSampler = new(), _nextSampler = new();
+    // bumped only when an ask really changes, see WearSamplerVariant
+    private int _samplerAskVersion;
 
     private sealed class SamplerState
     {
@@ -64,6 +66,11 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
         public Shader? Worn;
         public string? Key;
         public string? Source;
+        // what the last full look saw. the same asks on the same worn shader skip the rebuild, a scrolling material
+        // asked again every frame and built its key strings fresh each time
+        public int SeenAsks = -1;
+        public bool SeenLift;
+        public MaterialType SeenType;
     }
 
     private readonly Dictionary<string, object> _applied = new();
@@ -1060,9 +1067,16 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
         Stage(profileName, (int)(texture?.Profile ?? TextureProfile.Slot));
 
         if (texture != null && (texture.Filter != TextureFilter.Slot || texture.SlotWrap != null))
-            _samplerAsks[property] = (texture.Filter, texture.SlotWrap);
-        else
-            _samplerAsks.Remove(property);
+        {
+            var ask = (texture.Filter, texture.SlotWrap);
+            if (!_samplerAsks.TryGetValue(property, out var had) || !had.Equals(ask))
+            {
+                _samplerAsks[property] = ask;
+                _samplerAskVersion++;
+            }
+        }
+        else if (_samplerAsks.Remove(property))
+            _samplerAskVersion++;
 
         // a canvas material bound to a frame sheet plays it, the stencil-tested one under a round mask too. bound to
         // anything else it shows a still
@@ -1149,6 +1163,7 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
             _appliedNextShader = IdOf(_nextPassMaterial?.Shader);
             moved = true;
         }
+        bool written = false;
         foreach (var (property, value) in _pendingProperties)
         {
             if (_applied.TryGetValue(property, out var was) && Equals(was, value))
@@ -1156,11 +1171,21 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
             ApplyProperty(property, value);
             _applied[property] = value;
             moved = true;
+            written = true;
         }
 
         if (callback != null)
             _updated = callback;
-        if (moved)
+        // a material written update after update, a scroll or a pulse, draws its own copy and stays out of the shared
+        // table. re-keying it every update hashed every property, built a new entry each time and, with twins moving
+        // in step, cloned a fresh shared material every frame. its next write after a quiet spell shares it again
+        // -xlinka
+        if (written && StillMoving())
+        {
+            _keyStale = true;
+            LeaveShared();
+        }
+        else if (moved)
             Reshare();
 
         BindStreamTextures();
@@ -1193,6 +1218,12 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
         var current = material.Shader;
         if (current == null)
             return;
+        if (ReferenceEquals(current, state.Worn) && state.SeenAsks == _samplerAskVersion && state.SeenLift == lift
+            && state.SeenType == _materialType)
+            return;
+        state.SeenAsks = _samplerAskVersion;
+        state.SeenLift = lift;
+        state.SeenType = _materialType;
         if (!ReferenceEquals(current, state.Worn))
         {
             if (!ReferenceEquals(current, state.Base))
@@ -1276,6 +1307,18 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
     private static readonly Dictionary<string, object> NoProperties = new();
     private static readonly Dictionary<int, SharedMaterial> Shared = new();
     private SharedMaterial? _shared;
+    // writes closer together than this count as one run, a quarter second holds a 4 Hz blink
+    private static readonly long MovingGapTicks = System.Diagnostics.Stopwatch.Frequency / 4;
+    private long _lastWrite;
+    private int _writesInRow;
+
+    private bool StillMoving()
+    {
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        _writesInRow = _lastWrite != 0 && now - _lastWrite < MovingGapTicks ? _writesInRow + 1 : 0;
+        _lastWrite = now;
+        return _writesInRow >= 2;
+    }
     private Action? _updated;
     private bool _keyStale = true;
     private bool _noShare;

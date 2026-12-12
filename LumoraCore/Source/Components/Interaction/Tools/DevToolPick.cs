@@ -18,11 +18,17 @@ internal static class DevToolPick
     private const float SheetThickness = 0.01f;
     private const float SheetLift = 0.1f;
     private const float TipReach = 0.1f;
+    // a flat panel counts as touched this close to its face, either side
+    private const float TouchShare = 0.5f;
     // a bigger mesh is tested as its box so a press never stalls on a dense import
     private const int MaxTestedTriangles = 250_000;
 
-    public static Slot? Pick(InteractionBeam? laser, bool tipPokes)
+    // touched is the canvas element under a tip held on or pushed into a world canvas when that beats the beam and the
+    // pokes. element slots all sit on their canvas origin so a poke by origin never finds one, and a tip through the
+    // panel casts from behind it and misses the bloody thing completely - xlinka
+    public static Slot? Pick(InteractionBeam? laser, bool tipPokes, out Slot? touched)
     {
+        touched = null;
         var world = laser?.World;
         if (laser == null || laser.IsDestroyed || world?.RootSlot == null || laser.YieldedToOtherSpace)
             return null;
@@ -76,6 +82,9 @@ internal static class DevToolPick
         }
 
         // the cast starts at the tip in VR so beam and poke distances are measured from one point
+        if (search.Touched != null && search.TouchedDistance <= bestDistance
+            && (search.Poked == null || search.TouchedDistance <= search.PokedDistance))
+            touched = search.Touched;
         if (search.Poked != null && search.PokedDistance < bestDistance)
             best = search.Poked;
         return best;
@@ -129,6 +138,8 @@ internal static class DevToolPick
         public Slot? Poked;
         public float PokedDistance;
         private int _pokedComponents;
+        public Slot? Touched;
+        public float TouchedDistance = float.PositiveInfinity;
 
         public Search(float3 origin, float3 direction, float maxDistance, float3? tip, float reach)
         {
@@ -169,6 +180,9 @@ internal static class DevToolPick
                         TestRenderer(slot, renderer);
                     else if (Skinned && components[i] is SkinnedMeshRenderer { IsDestroyed: false } skinned && skinned.Enabled.Value)
                         TestRenderer(slot, skinned);
+                    else if (_tip is { } at && components[i] is Helio.UI.Canvas { IsDestroyed: false } canvas && canvas.Enabled.Value
+                             && !slot.IsLocalElement)
+                        TestTouch(canvas, at);
                 }
                 if (_tip is { } tip && !slot.IsLocalElement)
                     TestPoke(slot, tip, components.Count);
@@ -262,6 +276,26 @@ internal static class DevToolPick
                     best = t;
             }
             return best;
+        }
+
+        // a tip within reach of a canvas face, either side, cast straight back through the tip from the near side
+        // our own panels select whole so theirs are left to the beam
+        private void TestTouch(Helio.UI.Canvas canvas, float3 tip)
+        {
+            var plane = canvas.Slot;
+            var normal = plane.Forward;
+            if (normal.LengthSquared < 1e-8f)
+                return;
+            normal = normal.Normalized;
+            float depth = MathF.Abs(float3.Dot(tip - plane.GlobalPosition, normal));
+            float reach = _reach * TouchShare;
+            if (depth > reach || depth >= TouchedDistance
+                || plane.GetComponentInParents<Lumora.Core.Components.UI.PanelShell>() != null)
+                return;
+            if (!canvas.TryResolveUISlot(tip + normal * reach, -normal, out var element, out _) || element == null)
+                return;
+            Touched = element;
+            TouchedDistance = depth;
         }
 
         private void TestPoke(Slot slot, float3 tip, int componentCount)

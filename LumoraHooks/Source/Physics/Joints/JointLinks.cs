@@ -80,7 +80,8 @@ internal static class JointLinks
         PhysicsServer3D.BodyAddCollisionException(b, a);
     }
 
-    public static void LetMeet(Rid a, Rid b)
+    // stillThere false = b was freed already, only a's exception is taken back
+    public static void LetMeet(Rid a, Rid b, bool stillThere = true)
     {
         lock (Gate)
         {
@@ -95,7 +96,8 @@ internal static class JointLinks
             Apart.Remove(key);
         }
         PhysicsServer3D.BodyRemoveCollisionException(a, b);
-        PhysicsServer3D.BodyRemoveCollisionException(b, a);
+        if (stillThere)
+            PhysicsServer3D.BodyRemoveCollisionException(b, a);
     }
 
     public static void StepOn(Rid body, PhysicsJointHook joint)

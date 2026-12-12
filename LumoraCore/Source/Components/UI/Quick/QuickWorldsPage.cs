@@ -30,6 +30,7 @@ public sealed class QuickWorldsPage : QuickPage
 
     private TextInput? _search;
     private Slot? _clear;
+    private Slot? _paste;
     private Slot? _content;
     private RectTransform? _contentRect;
     private ScrollRect? _scroll;
@@ -44,6 +45,7 @@ public sealed class QuickWorldsPage : QuickPage
     internal QuickWorldFeed? Feed => Menu?.WorldFeed;
     internal TextInput? SearchField => _search;
     internal Slot? ClearSlot => _clear;
+    internal Slot? PasteSlot => _paste;
     internal QuickWorldShelf? Results => _results;
     internal QuickWorldShelf? FriendShelf => _shelves[(int)Shelf.Friends];
     internal QuickWorldShelf? NowShelf => _shelves[(int)Shelf.Now];
@@ -71,6 +73,11 @@ public sealed class QuickWorldsPage : QuickPage
                 _search.Text.Value = string.Empty;
         });
         _clear.ActiveSelf.Value = false;
+        // an empty box offers the clipboard where a full one offers Clear, a headset or a phone has no Ctrl+V
+        _paste = SettingsUI.Child(searchHost, "Paste", new float2(1f, 0.5f), new float2(1f, 0.5f),
+            new float2(-(ClearSize + 6f), -ClearSize * 0.5f), new float2(-6f, ClearSize * 0.5f));
+        IconButton(dash, _paste, "paste", QuickWorldLocale.PasteSearch, PasteSearch);
+        _paste.ActiveSelf.Value = TextInput.ClipboardAvailable;
         var refresh = SettingsUI.Child(root, "Refresh", new float2(1f, 1f), new float2(1f, 1f),
             new float2(-SearchHeight, -SearchHeight), float2.Zero);
         IconButton(dash, refresh, "refresh", QuickWorldLocale.Refresh, () =>
@@ -125,6 +132,23 @@ public sealed class QuickWorldsPage : QuickPage
         button.HoverExited += _ => { SettingsUI.SetFill(plate, DashTheme.GlassCard); SettingsUI.SetTint(glyph, DashTheme.TextDim); };
     }
 
+    // first line only, a copied paragraph would search for all of it
+    private void PasteSearch()
+    {
+        if (_search == null)
+            return;
+        string text = Engine.Current?.InputInterface?.ClipboardText?.GetText() ?? string.Empty;
+        int lineEnd = text.IndexOfAny(new[] { '\r', '\n' });
+        if (lineEnd >= 0)
+            text = text.Substring(0, lineEnd);
+        text = text.Trim();
+        int most = _search.MaxLength.Value;
+        if (most > 0 && text.Length > most)
+            text = text.Substring(0, most);
+        if (text.Length > 0)
+            _search.Text.Value = text;
+    }
+
     private void Typed(string text)
     {
         var feed = Feed;
@@ -134,6 +158,8 @@ public sealed class QuickWorldsPage : QuickPage
         feed.Type(text);
         if (_clear != null)
             ListingStyle.SetActive(_clear, text.Length > 0);
+        if (_paste != null)
+            ListingStyle.SetActive(_paste, text.Length == 0 && TextInput.ClipboardAvailable);
         if (before != feed.SearchText)
         {
             _results?.ResetPage();

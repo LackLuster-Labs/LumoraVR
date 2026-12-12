@@ -160,12 +160,25 @@ public class ReferenceGrip : Component, IHeldActivatable
             SpawnTextureQuad(texture, pos, facing);
             return true;
         }
-        if (component is ProceduralMesh || provider is IAssetProvider<MeshDataAsset>)
+        if (IsMesh(component, provider))
         {
             SpawnMeshPreview(component, pos, facing);
             return true;
         }
         return false;
+    }
+
+    private static bool IsMesh(Component? component, IAssetProvider? provider)
+        => component is ProceduralMesh || provider is IAssetProvider<MeshDataAsset>;
+
+    // a card whose press already has its own editor or thing to spawn, a material's editor and orb, a texture's quad, a
+    // mesh's preview. the dev tool leaves those to this press and gives the rest the component window - xlinka
+    internal static bool HasOwnActivation(IWorldElement? target)
+    {
+        var (_, component) = ResolveOwner(target);
+        var provider = target as IAssetProvider ?? component as IAssetProvider;
+        return component is MaterialProvider || provider is IAssetProvider<MaterialAsset> || provider is IAssetProvider<TextureAsset>
+            || IsMesh(component, provider);
     }
 
     private void SpawnMaterialOrb(IAssetProvider<MaterialAsset> material, float3 pos, floatQ facing)

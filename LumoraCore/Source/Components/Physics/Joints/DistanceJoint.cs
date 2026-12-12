@@ -7,8 +7,8 @@ using Lumora.Script;
 namespace Lumora.Core.Components;
 
 // with Stiffness the ends spring back past a limit instead of stopping dead
-// connecting puts the connected anchor on the other bodys origin, or where Anchor is for the world, and MaxDistance at
-// the distance between them then - xlinka
+// connecting puts the connected anchor on the other bodys origin, a characters root, or where Anchor is for the world,
+// and MaxDistance at the distance between them then - xlinka
 [ComponentCategory("Physics/Joints")]
 public class DistanceJoint : PhysicsJoint
 {
@@ -36,7 +36,7 @@ public class DistanceJoint : PhysicsJoint
     public void Ends(out float3 here, out float3 there)
     {
         here = Slot.LocalPointToGlobal(Anchor.Value);
-        there = Connected is { } other ? other.Slot.LocalPointToGlobal(ConnectedAnchor.Value) : ConnectedAnchor.Value;
+        there = OtherSlot is { } other ? other.LocalPointToGlobal(ConnectedAnchor.Value) : ConnectedAnchor.Value;
     }
 
     public float Length
@@ -50,7 +50,7 @@ public class DistanceJoint : PhysicsJoint
 
     protected override void OnConnected()
     {
-        if (Connected is { } other)
+        if (OtherSlot != null)
             ConnectedAnchor.Value = float3.Zero;
         Ends(out var here, out var there);
         MaxDistance.Value = float3.Distance(here, there);

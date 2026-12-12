@@ -8,7 +8,7 @@ using Lumora.Core.Components.Avatar;
 
 namespace Lumora.Core.Components;
 
-// host-selected priority is holder then wearer/seat user then pusher then host
+// host-selected priority is holder then wearer (or whoever a joint ties it to)/seat user then pusher then host
 // local holders and pushers take over straight away instead of waiting on the bloody host assignment - xlinka
 internal sealed class SimulationAuthority
 {
@@ -147,6 +147,13 @@ internal sealed class SimulationAuthority
         {
             rank = WornRank;
             return wearer;
+        }
+        // jointed to someones character it goes with them like something worn, only their machine has where they are
+        // with no wait
+        if (_body is RigidBody tied && JointGraph.TiedTo(tied) is { } rider)
+        {
+            rank = WornRank;
+            return rider;
         }
         double now = Now(world);
         if (now - _seatCheckedAt > 2.0)

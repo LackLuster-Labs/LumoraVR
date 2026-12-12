@@ -35,6 +35,8 @@ public static partial class PackageTypeMap
         AliasesK6(Aliases);
         AliasesK7(Aliases);
         AliasesK8(Aliases);
+        AliasesK9(Aliases);
+        AliasesK10(Aliases);
         AliasesRendering(Aliases);
         AliasesUi(Aliases);
         AliasesMats(Aliases);
@@ -50,6 +52,8 @@ public static partial class PackageTypeMap
     static partial void AliasesK6(Dictionary<string, string> aliases);
     static partial void AliasesK7(Dictionary<string, string> aliases);
     static partial void AliasesK8(Dictionary<string, string> aliases);
+    static partial void AliasesK9(Dictionary<string, string> aliases);
+    static partial void AliasesK10(Dictionary<string, string> aliases);
     static partial void AliasesRendering(Dictionary<string, string> aliases);
     static partial void AliasesUi(Dictionary<string, string> aliases);
     static partial void AliasesFace(Dictionary<string, string> aliases);
@@ -319,6 +323,11 @@ public static partial class PackageTypeMap
             && ClosedAliases.TryGetValue(simple + "<" + string.Join(",", GenericArguments(encodedName)) + ">", out var closedAlias))
             return new Resolution(PackageTypeFate.Mapped, simple, closedAlias);
 
+        // two kinds share the name: the canvas slider is generic, the plain one drags its own slot about in world space
+        // and lands as a grabbable that goes home to its parent, or a one-axis slide, picked per instance on attach
+        if (simple == "Slider" && !encodedName.Contains('<') && !encodedName.Contains(".UIX.", StringComparison.Ordinal))
+            return new Resolution(PackageTypeFate.Mapped, simple, typeof(Components.Grabbable));
+
         string candidate = Aliases.TryGetValue(simple, out var alias) ? alias : simple;
         var target = FindType(SimpleName(candidate));
         if (target != null)
@@ -473,6 +482,7 @@ public static partial class PackageTypeMap
         "Texture3D" => typeof(VolumeTextureAsset),
         "VideoTexture" => typeof(VideoTexture),
         "AudioClip" => typeof(AudioClip),
+        "Animation" => typeof(AnimationAsset),
         // package font is one face, ours is the FontSet a text draws with, which its provider gives
         "Font" or "FontSet" => typeof(FontSet),
         _ => null,

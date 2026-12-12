@@ -232,25 +232,30 @@ public partial class SceneInspectorPanel
             ui.PopStyle();
         }
 
-        if (!expanded)
-            return;
+        if (expanded)
+            BuildComponentBody(container, component, Slot);
+    }
 
-        if (stays)
+    // everything under an open component's header. the component window builds the very same rows so both stay one
+    // editor - xlinka
+    internal static void BuildComponentBody(Slot container, Component component, Slot theme)
+    {
+        if (component is UI.ContextMenuSystem { IsPersonsMenu: true })
         {
-            InspectorUI.FixedRow(container, "Stays", 40f, out var why, Slot);
+            InspectorUI.FixedRow(container, "Stays", 40f, out var why, theme);
             why.FlexibleWidth(1f);
             var line = why.Text(InspectorLocale.OwnMenuStays, InspectorUI.FontSize, InspectorUI.MutedColor);
             line.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
             line.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         }
 
-        BuildComponentNote(container, component);
+        BuildComponentNote(container, component, theme);
 
         // thumb first so a slot full of textures reads at a glance without scrolling past every field
         if (component is Lumora.Core.Assets.IAssetProvider<Lumora.Core.Assets.TextureAsset> picture)
-            TexturePreview.Build(container, picture, Slot);
+            TexturePreview.Build(container, picture, theme);
         else if (component is Lumora.Core.Assets.IAssetProvider<Lumora.Core.Assets.LightmapAsset> lightmap)
-            LightmapPreview.Build(container, lightmap, Slot);
+            LightmapPreview.Build(container, lightmap, theme);
 
         if (component is ICustomEditorRows custom)
         {
@@ -259,16 +264,16 @@ public partial class SceneInspectorPanel
             var hostLE = customHost.AttachComponent<LayoutElement>();
             hostLE.MinHeight.Value = 60f;
             var customUi = new UIBuilder(customHost);
-            InspectorUI.ApplyTheme(customUi, Slot);
+            InspectorUI.ApplyTheme(customUi, theme);
             try { custom.BuildEditorRows(customUi); }
             catch { /* the component's own guards log it, leave the host empty */ }
         }
         else
         {
-            WorkerInspectorBuilder.BuildMemberRows(component, container, Slot);
+            WorkerInspectorBuilder.BuildMemberRows(component, container, theme);
         }
 
-        WorkerInspectorBuilder.BuildMethodRows(component, container, Slot);
+        WorkerInspectorBuilder.BuildMethodRows(component, container, theme);
 
         // custom body like mesh stats goes AFTER the reflected rows
         if (component is ICustomInspectorUI extra)
@@ -280,7 +285,7 @@ public partial class SceneInspectorPanel
             bodyLayout.StretchWidth.Value = true;
             bodyLayout.StretchHeight.Value = false;
             var bodyUi = new UIBuilder(bodyHost);
-            InspectorUI.ApplyTheme(bodyUi, Slot);
+            InspectorUI.ApplyTheme(bodyUi, theme);
             try { extra.BuildInspectorBody(bodyUi); }
             catch { /* a broken body must not take the section down, leave the host empty */ }
         }

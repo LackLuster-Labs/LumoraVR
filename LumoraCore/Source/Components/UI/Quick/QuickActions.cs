@@ -134,6 +134,20 @@ internal static class QuickActions
         return true;
     }
 
+    // the clipboard into the world you're in, the same paste and the same refusals as the dash's own Paste. no
+    // clipboard bridge on this build and it isn't offered at all
+    public static bool PasteOffered => Lumora.Core.Components.Import.ImportHandlers.Clipboard != null;
+
+    public static string? PasteUnavailable => PasteWidgetPreset.Why(FocusedWorld);
+
+    public static bool Paste()
+    {
+        if (PasteUnavailable != null)
+            return false;
+        PasteWidgetPreset.Run();
+        return true;
+    }
+
     private static CameraDirector? Director => CameraDirector.Local is { IsDestroyed: false } director ? director : null;
 
     public static bool CameraActive => Director is { Active: true };

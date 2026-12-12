@@ -22,7 +22,8 @@ public sealed class SeatControls : ReadNode
         if (input == null || !ScriptReads.Visible(ctx, seat) || seat!.GetComponent<Seat>() is not { IsDestroyed: false, IsLocalUserSeated: true })
             return false;
         var controls = input.Actions?.Locomotion;
-        if (controls != null)
+        // the screen's free camera flies on these keys, a seat driven by them stays put meanwhile (issue 406)
+        if (controls != null && !Seat.ReleaseKeysBusy(ctx.World))
         {
             move = controls.Move.Value;
             turn = controls.Turn.Value;

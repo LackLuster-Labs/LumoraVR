@@ -128,9 +128,7 @@ public partial class SettingsApplier : Node
 		{
 			_appliedFullscreen = EngineSettings.Fullscreen;
 			if (!OS.HasFeature("android"))
-				DisplayServer.WindowSetMode(EngineSettings.Fullscreen
-					? DisplayServer.WindowMode.Fullscreen
-					: DisplayServer.WindowMode.Windowed);
+				ApplyWindowMode(EngineSettings.Fullscreen);
 			ApplyResolution();
 		}
 
@@ -370,6 +368,19 @@ public partial class SettingsApplier : Node
 		return IsVrActive();
 	}
 
+	// windowed only leaves fullscreen, a maximized or minimized window is the player's own. the first apply lands at the
+	// end of loading and setting Windowed there restored a window maximized during it, one more resize and swap chain
+	// rebuild right where Linux players froze (issue 314) -xlinka
+	private static void ApplyWindowMode(bool fullscreen)
+	{
+		var mode = DisplayServer.WindowGetMode();
+		bool isFullscreen = mode is DisplayServer.WindowMode.Fullscreen or DisplayServer.WindowMode.ExclusiveFullscreen;
+		if (fullscreen && !isFullscreen)
+			DisplayServer.WindowSetMode(DisplayServer.WindowMode.Fullscreen);
+		else if (!fullscreen && isFullscreen)
+			DisplayServer.WindowSetMode(DisplayServer.WindowMode.Windowed);
+	}
+
 	// RESOLUTION
 	// Godots fullscreen is borderless and takes no display mode, cheers, so the 3D buffer renders at the chosen height -xlinka
 	private void ApplyResolution()
@@ -402,7 +413,9 @@ public partial class SettingsApplier : Node
 		{
 			_resolutionScale = 1f;
 			int width = (int)System.Math.Round(height * ((float)screen.X / screen.Y));
-			DisplayServer.WindowSetSize(new Vector2I(System.Math.Max(width, 640), System.Math.Max(height, 480)));
+			// a maximized window stays the size the player made it
+			if (DisplayServer.WindowGetMode() == DisplayServer.WindowMode.Windowed)
+				DisplayServer.WindowSetSize(new Vector2I(System.Math.Max(width, 640), System.Math.Max(height, 480)));
 		}
 
 		ApplyRenderScaleCeiling();

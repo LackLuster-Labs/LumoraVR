@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using Lumora.Audio;
+using Lumora.Core.Components;
 using Lumora.Core.Components.Audio;
 using Lumora.Core.Math;
 
@@ -385,6 +386,14 @@ public sealed class WorldAudioManager : IDisposable
             var slot = listener.Slot;
             float3 position = slot != null ? slot.GlobalPosition : float3.Zero;
             floatQ rotation = slot != null ? slot.GlobalRotation : floatQ.Identity;
+            bool camera = TryCameraEar(listener, ref position, ref rotation);
+            // head to lens is a jump, not a speed
+            if (camera != listener.HearsFromCamera)
+            {
+                listener.HearsFromCamera = camera;
+                listener.HasLastPosition = false;
+            }
+            listener.LastRotation = rotation;
 
             voice.Update(new AudioListenerParams
             {
@@ -424,6 +433,31 @@ public sealed class WorldAudioManager : IDisposable
         }
 
         HasPrimaryEar = sawEar;
+    }
+
+    // third person and the free camera hear from the lens, not the avatar's head. looking at your own face the
+    // people on the right of the picture sounded from the left (issue 405). the head's own ear moves, so its effects,
+    // the own voice it leaves out and a held thing's ear taking over all stay as they were. a focused panel and a
+    // headset keep the head -xlinka
+    private bool TryCameraEar(AudioListener listener, ref float3 position, ref floatQ rotation)
+    {
+        var engine = Engine.Current;
+        var input = engine?.InputInterface;
+        if (input == null || input.IsVRActive || !input.DesktopCameraPoseValid || input.DesktopViewOnPanel)
+            return false;
+        if (!ReferenceEquals(_world, engine!.WorldManager?.FocusedWorld))
+            return false;
+        var root = _world.LocalUser?.Root;
+        if (root == null || root.IsDestroyed || !ReferenceEquals(listener, root.PrimaryListener))
+            return false;
+        if (root.Slot?.GetComponent<UserInputState>() is not { IsDestroyed: false, ExternalCameraActive: true })
+            return false;
+        var lens = input.DesktopCameraRotation;
+        if (!float.IsFinite(lens.x) || !float.IsFinite(lens.y) || !float.IsFinite(lens.z) || !float.IsFinite(lens.w))
+            return false;
+        position = input.DesktopCameraPosition;
+        rotation = lens;
+        return true;
     }
 
     // claim each room state filter once a frame, this machines ear first, then other ears, then outputs
