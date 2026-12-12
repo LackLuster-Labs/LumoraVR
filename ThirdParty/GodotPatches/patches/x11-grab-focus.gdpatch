@@ -1,0 +1,49 @@
+about: a window manager grabbing the keyboard (moving or resizing the window, a global hotkey) is no focus change, focus events with mode NotifyGrab or NotifyUngrab are skipped
+# issue 314 notes 12-12: window managers send FocusOut (NotifyGrab) when an interactive move or resize starts and
+# FocusIn (NotifyUngrab) when it ends. both went through as a real focus loss and gain, the game's focus handler
+# switched vsync each way and the swap chain was rebuilt twice per drag
+# same rule as SDL: NotifyGrab and NotifyUngrab are skipped. NotifyWhileGrabbed is still handled, it is how a real
+# focus move during a grab arrives (alt-tab under a window manager that holds the keyboard), skipping it would leave
+# the window thinking it has focus. NotifyNormal is untouched
+
+@@ file: platform/linuxbsd/x11/display_server_x11.cpp
+@@ hunk: focus in skips grabs
+@@ in: case FocusIn: {
+@@ find
+				if (ime_window_event || (event.xfocus.detail == NotifyInferior)) {
+					break;
+				}
+
+				WindowData &wd = windows[window_id];
+				last_focused_window = window_id;
+@@ replace
+				if (ime_window_event || (event.xfocus.detail == NotifyInferior)) {
+					break;
+				}
+				// lumora: the end of a window manager's keyboard grab (a move, a resize, a hotkey), focus never left - xlinka
+				if (event.xfocus.mode == NotifyGrab || event.xfocus.mode == NotifyUngrab) {
+					break;
+				}
+
+				WindowData &wd = windows[window_id];
+				last_focused_window = window_id;
+@@ end
+
+@@ hunk: focus out skips grabs
+@@ in: case FocusOut: {
+@@ find
+				WindowData &wd = windows[window_id];
+				if (ime_window_event || (event.xfocus.detail == NotifyInferior)) {
+					break;
+				}
+@@ replace
+				WindowData &wd = windows[window_id];
+				if (ime_window_event || (event.xfocus.detail == NotifyInferior)) {
+					break;
+				}
+				// lumora: the start of a window manager's keyboard grab, the window keeps focus. a focus move while the
+				// grab is held comes as NotifyWhileGrabbed and still goes through - xlinka
+				if (event.xfocus.mode == NotifyGrab || event.xfocus.mode == NotifyUngrab) {
+					break;
+				}
+@@ end
