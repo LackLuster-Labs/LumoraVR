@@ -34,6 +34,9 @@ public sealed class Image : Graphic
     public readonly Sync<ImageFill> FillMethod;
     public readonly Sync<float> Fill;
     public readonly Sync<bool> FillReversed;
+    // where the picture goes inside the rect, as a share of it. squashed in whole, never cut, so a bar driven by this
+    // keeps its ends
+    public readonly Sync<Rect> DrawRect;
 
     private IAssetProvider<TextureAsset>? _texture;
     private IAssetProvider<MaterialAsset>? _material;
@@ -53,6 +56,7 @@ public sealed class Image : Graphic
     private ImageFill _fillMethod;
     private float _fill = 1f;
     private bool _fillReversed;
+    private Rect _drawRect = Rect.UnitRect;
 
     public Image()
     {
@@ -72,6 +76,7 @@ public sealed class Image : Graphic
         FillMethod = new Sync<ImageFill>(this, ImageFill.Whole);
         Fill = new Sync<float>(this, 1f);
         FillReversed = new Sync<bool>(this, false);
+        DrawRect = new Sync<Rect>(this, Rect.UnitRect);
     }
 
     public override bool NeedsMeshPrep => false;
@@ -80,7 +85,21 @@ public sealed class Image : Graphic
     public override bool TrimsGeometryToClip => true;
 
     // every quad stays inside the rect, nine-slice cuts it up, preserve-aspect shrinks it, the clip trim only removes area -xlinka
-    public override Rect? MeasureBounds() => RectTransform?.ArrangedRect;
+    // a draw rect reaching past the rect grows the bounds with it
+    public override Rect? MeasureBounds()
+    {
+        if (RectTransform is not { } rectTransform)
+            return null;
+        var rect = rectTransform.ArrangedRect;
+        var area = DrawRect.Value;
+        return IsWhole(area) ? rect : rect.Encapsulate(Within(rect, area));
+    }
+
+    private static bool IsWhole(in Rect area) => area.x == 0f && area.y == 0f && area.width == 1f && area.height == 1f;
+
+    // area is a share of rect, x and y from its min corner
+    internal static Rect Within(in Rect rect, in Rect area)
+        => new(rect.x + rect.width * area.x, rect.y + rect.height * area.y, rect.width * area.width, rect.height * area.height);
 
     protected override void MarkRectDirty(RectTransform rect)
     {
@@ -108,6 +127,9 @@ public sealed class Image : Graphic
         _fillMethod = FillMethod.Value;
         _fill = float.IsFinite(Fill.Value) ? System.Math.Clamp(Fill.Value, 0f, 1f) : 1f;
         _fillReversed = FillReversed.Value;
+        var area = DrawRect.Value;
+        _drawRect = float.IsFinite(area.x) && float.IsFinite(area.y) && float.IsFinite(area.width) && float.IsFinite(area.height)
+            ? area : Rect.UnitRect;
     }
 
     public override void EmitGeometry(DrawBatch.RenderData renderData)
@@ -119,6 +141,8 @@ public sealed class Image : Graphic
         }
 
         var rect = rectTransform.ArrangedRect;
+        if (!IsWhole(_drawRect))
+            rect = Within(rect, _drawRect);
         // GeometryClipRect, not ClipRect, so scroll content bakes full quads
         // the material still carries the real clip rect for the shader, the geometry isn't trimmed to the viewport -xlinka
         var clipRect = renderData.GeometryClipRect;

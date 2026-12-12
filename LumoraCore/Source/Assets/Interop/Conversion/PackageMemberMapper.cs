@@ -1244,6 +1244,15 @@ public static partial class PackageMemberMapper
             return true;
         }
 
+        // corner and size by name, y counts up from the bottom in both so nothing flips
+        if (target == typeof(Rect) && node is DataTreeDictionary box
+            && RectPart(box, "X") is { } rx && RectPart(box, "Y") is { } ry
+            && RectPart(box, "Width") is { } rw && RectPart(box, "Height") is { } rh)
+        {
+            value = new Rect(rx, ry, rw, rh);
+            return true;
+        }
+
         // four rows of four. stays in package space, only package graphs keep one
         if (target == typeof(float4x4) && node is DataTreeList { Count: 4 } rows)
         {
@@ -1287,6 +1296,10 @@ public static partial class PackageMemberMapper
 
         return false;
     }
+
+    private static float? RectPart(DataTreeDictionary box, string name)
+        => box.TryGetNode(name) is DataTreeValue { Value: IConvertible part } && part is not string and not bool
+            ? Convert.ToSingle(part, CultureInfo.InvariantCulture) : null;
 
     private static bool IsLinearProfile(DataTreeList list)
     {

@@ -27,6 +27,7 @@ internal static class ValueOpsRegistry
         typeof(float2), typeof(float3), typeof(float4), typeof(floatQ),
         typeof(color), typeof(colorHDR),
         typeof(int2), typeof(int3), typeof(int4),
+        typeof(Rect),
     };
 
     public static readonly HashSet<Type> StepTypes = new()
@@ -155,6 +156,12 @@ internal static class ValueOps<T>
                 ClampInt(v.z, lo.z, hi.z), ClampInt(v.w, lo.w, hi.w)));
             Wrap = Cast3<int4>((v, lo, hi) => new int4((int)WrapScalar(v.x, lo.x, hi.x), (int)WrapScalar(v.y, lo.y, hi.y),
                 (int)WrapScalar(v.z, lo.z, hi.z), (int)WrapScalar(v.w, lo.w, hi.w)));
+        }
+        else if (typeof(T) == typeof(Rect))
+        {
+            // corner and size each lerp, a bar growing from its left edge stays put on the left
+            Blend = Cast3F<Rect>((a, b, t) => new Rect(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t,
+                a.width + (b.width - a.width) * t, a.height + (b.height - a.height) * t));
         }
         else if (typeof(T) == typeof(floatQ))
         {

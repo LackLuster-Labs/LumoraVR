@@ -97,7 +97,7 @@ public static partial class PackageMemberMapper
         MergeK4(table, "Sprite", ("Rect", HandledK4), ("Scale", HandledK4), ("FixedSize", HandledK4));
         // a plain UI material is left off an image in AssignImageMaterialK4, so Material goes through ApplyK4
         MergeK4(table, "Image", ("FlipHorizontally", "FlipHorizontal"), ("FlipVertically", "FlipVertical"),
-            ("NineSliceSizing", HandledK4), ("Material", HandledK4));
+            ("NineSliceSizing", HandledK4), ("Material", HandledK4), ("FillRect", "DrawRect"));
 
         // face and outline shifts are texels here, a share of the distance field in the package. the range belongs to
         // the atlas. Sidedness is a culling
