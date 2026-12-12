@@ -1,0 +1,746 @@
+about: a sun cascade keeps the depth of its still casters while the view holds still and copies it back in, only moving casters draw again
+# box world 12-12: the sun had 3000-3600 casters in its 40 m cascades, 1000-1400 shadow draws a frame, the biggest
+# render side cost at the busy views. off by default: rendering/lights_and_shadows/directional_shadow/static_caster_cache
+# (read at start, the shadow atlases take copy bits only when it is on; forward+ only, the .mobile override stays off)
+# a cascade follows the view: its matrix, its cull planes and every caster's lod come from the camera, and its near
+# plane moves with any movement at all, so the kept picture is reused only while the camera, the light and the
+# cascade are bit for bit what they were when it was drawn. a camera on a desk that holds still hits, a headset never
+# a caster is still when it is a plain mesh (no skin, no blend shapes, no multimesh, no particles), every shadow
+# surface draws with the shared depth material (no alpha, no discard, no vertex code, so no material value and no
+# time can change its depth) and nothing about it changed for static_caster_cache_quiet_frames frames. every change
+# takes a stamp no other change repeats: transforms, lod bias, fades, anything that marks the instance dirty, and
+# vertices or indices rewritten in place (a new mesh content notification). a cascade hits only when the sorted
+# list of still casters and their stamps is the one it was drawn with, so a caster that moved, came or went, or
+# changed redraws it. a picture drawn while any of its casters waited for a pipeline or used the ubershader is not
+# kept. depth testing keeps the nearest depth whatever the order, so the kept still depth plus this frame's moving
+# casters is the same depth the whole list draws
+
+@@ file: servers/rendering/storage/utilities.h
+@@ hunk: mesh content notification
+@@ in: enum DependencyChangedNotification {
+@@ find
+		DEPENDENCY_CHANGED_CULL_MASK,
+	};
+@@ replace
+		DEPENDENCY_CHANGED_CULL_MASK,
+		// lumora: vertices or indices rewritten in place, the mesh's layout is the same - xlinka
+		DEPENDENCY_CHANGED_MESH_CONTENT,
+	};
+@@ end
+
+@@ file: servers/rendering/renderer_rd/storage_rd/mesh_storage.cpp
+@@ hunk: vertex region tells its users
+@@ in: void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
+@@ find
+	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->vertex_buffer, p_offset, data_size, r);
+}
+@@ replace
+	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->vertex_buffer, p_offset, data_size, r);
+	// lumora: a kept sun shadow of anything drawing this mesh, or drawing it as its shadow mesh, is stale now - xlinka
+	mesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MESH_CONTENT);
+	for (Mesh *shadow_owner : mesh->shadow_owners) {
+		shadow_owner->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MESH_CONTENT);
+	}
+}
+@@ end
+
+@@ hunk: attribute region tells its users
+@@ in: void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
+@@ find
+	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->attribute_buffer, p_offset, data_size, r);
+}
+@@ replace
+	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->attribute_buffer, p_offset, data_size, r);
+	mesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MESH_CONTENT);
+	for (Mesh *shadow_owner : mesh->shadow_owners) {
+		shadow_owner->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MESH_CONTENT);
+	}
+}
+@@ end
+
+@@ hunk: skin region tells its users
+@@ in: void MeshStorage::mesh_surface_update_skin_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
+@@ find
+	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->skin_buffer, p_offset, data_size, r);
+}
+@@ replace
+	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->skin_buffer, p_offset, data_size, r);
+	mesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MESH_CONTENT);
+	for (Mesh *shadow_owner : mesh->shadow_owners) {
+		shadow_owner->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MESH_CONTENT);
+	}
+}
+@@ end
+
+@@ hunk: index region tells its users
+@@ in: void RendererRD::MeshStorage::mesh_surface_update_index_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
+@@ find
+	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->index_buffer, p_offset, data_size, r);
+}
+@@ replace
+	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->index_buffer, p_offset, data_size, r);
+	mesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MESH_CONTENT);
+	for (Mesh *shadow_owner : mesh->shadow_owners) {
+		shadow_owner->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MESH_CONTENT);
+	}
+}
+@@ end
+
+@@ file: servers/rendering/renderer_geometry_instance.h
+@@ hunk: counter include
+@@ near: #include "core/templates/rid.h"
+@@ find
+#include "core/templates/rid.h"
+@@ replace
+#include "core/templates/rid.h"
+#include "core/templates/safe_refcount.h"
+@@ end
+
+@@ hunk: shadow stamp
+@@ in: class RenderGeometryInstanceBase : public RenderGeometryInstance {
+@@ find
+	int32_t shader_uniforms_offset = -1;
+@@ replace
+	int32_t shader_uniforms_offset = -1;
+
+	// lumora: a value no other change ever takes, taken on every change that can alter how this draws into a shadow,
+	// and the frame it was taken in. a sun cascade keeps a still caster's depth from an earlier frame while it holds - xlinka
+	uint64_t shadow_stamp = 0;
+	uint64_t shadow_stamp_frame = 0;
+	static SafeNumeric<uint64_t> shadow_stamp_source;
+	void shadow_stamp_take();
+@@ end
+
+@@ file: servers/rendering/renderer_geometry_instance.cpp
+@@ hunk: stamp source
+@@ near: #include "servers/rendering/renderer_geometry_instance.h"
+@@ find
+#include "servers/rendering/renderer_geometry_instance.h"
+@@ replace
+#include "servers/rendering/renderer_geometry_instance.h"
+
+#include "servers/rendering/renderer_compositor.h"
+#include "servers/rendering/rendering_server_globals.h"
+
+SafeNumeric<uint64_t> RenderGeometryInstanceBase::shadow_stamp_source;
+
+void RenderGeometryInstanceBase::shadow_stamp_take() {
+	// the threaded cull sets fades on its workers, the source is atomic and each instance has one writer - xlinka
+	shadow_stamp = shadow_stamp_source.increment();
+	shadow_stamp_frame = RSG::rasterizer->get_frame_number();
+}
+@@ end
+
+@@ hunk: transform takes a stamp
+@@ in: void RenderGeometryInstanceBase::set_transform(const Transform3D &p_transform, const AABB &p_aabb, const AABB &p_transformed_aabb) {
+@@ find
+	transform = p_transform;
+	mirror = p_transform.basis.determinant() < 0;
+@@ replace
+	shadow_stamp_take();
+	transform = p_transform;
+	mirror = p_transform.basis.determinant() < 0;
+@@ end
+
+@@ hunk: lod bias takes a stamp
+@@ in: void RenderGeometryInstanceBase::set_lod_bias(float p_lod_bias) {
+@@ find
+	lod_bias = p_lod_bias;
+@@ replace
+	shadow_stamp_take();
+	lod_bias = p_lod_bias;
+@@ end
+
+@@ hunk: fade range takes a stamp
+@@ in: void RenderGeometryInstanceBase::set_fade_range(bool p_enable_near, float p_near_begin, float p_near_end, bool p_enable_far, float p_far_begin, float p_far_end) {
+@@ find
+	fade_near = p_enable_near;
+@@ replace
+	shadow_stamp_take();
+	fade_near = p_enable_near;
+@@ end
+
+@@ hunk: parent fade takes a stamp
+@@ in: void RenderGeometryInstanceBase::set_parent_fade_alpha(float p_alpha) {
+@@ find
+	parent_fade_alpha = p_alpha;
+@@ replace
+	shadow_stamp_take();
+	parent_fade_alpha = p_alpha;
+@@ end
+
+@@ hunk: transparency takes a stamp
+@@ in: void RenderGeometryInstanceBase::set_transparency(float p_transparency) {
+@@ find
+	force_alpha = CLAMP(1.0 - p_transparency, 0, 1);
+@@ replace
+	shadow_stamp_take();
+	force_alpha = CLAMP(1.0 - p_transparency, 0, 1);
+@@ end
+
+@@ file: servers/rendering/rendering_server.cpp
+@@ hunk: static caster cache settings
+@@ near: GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/16_bits", true);
+@@ find
+	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/16_bits", true);
+@@ replace
+	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/16_bits", true);
+	// lumora: a still view keeps each sun cascade's still casters between frames, read at start for the shadow atlases;
+	// how many frames a caster holds still before it is kept - xlinka
+	GLOBAL_DEF_RST("rendering/lights_and_shadows/directional_shadow/static_caster_cache", false);
+	GLOBAL_DEF_RST("rendering/lights_and_shadows/directional_shadow/static_caster_cache.mobile", false);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/static_caster_cache_quiet_frames", PROPERTY_HINT_RANGE, "1,10000,1"), 120);
+@@ end
+
+@@ file: servers/rendering/renderer_rd/storage_rd/light_storage.h
+@@ hunk: copyable atlas flag
+@@ near: static uint32_t get_shadow_atlas_depth_usage_bits();
+@@ find
+	static uint32_t get_shadow_atlas_depth_usage_bits();
+@@ replace
+	static uint32_t get_shadow_atlas_depth_usage_bits();
+	// lumora: set at start from directional_shadow/static_caster_cache, the shadow atlases can be copied in and out - xlinka
+	static bool shadow_atlas_copyable;
+@@ end
+
+@@ file: servers/rendering/renderer_rd/storage_rd/light_storage.cpp
+@@ hunk: copyable atlas flag storage
+@@ near: LightStorage *LightStorage::singleton = nullptr;
+@@ find
+LightStorage *LightStorage::singleton = nullptr;
+@@ replace
+LightStorage *LightStorage::singleton = nullptr;
+bool LightStorage::shadow_atlas_copyable = false;
+@@ end
+
+@@ hunk: copyable atlas read at start
+@@ in: LightStorage::LightStorage() {
+@@ find
+	directional_shadow.use_16_bits = GLOBAL_GET("rendering/lights_and_shadows/directional_shadow/16_bits");
+@@ replace
+	directional_shadow.use_16_bits = GLOBAL_GET("rendering/lights_and_shadows/directional_shadow/16_bits");
+	shadow_atlas_copyable = GLOBAL_GET("rendering/lights_and_shadows/directional_shadow/static_caster_cache");
+@@ end
+
+@@ hunk: copy bits on the shadow atlases
+@@ in: uint32_t LightStorage::get_shadow_atlas_depth_usage_bits() {
+@@ find
+	return RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+@@ replace
+	// lumora: only with the static caster cache on, so the framebuffer format and every shadow pipeline stay as they were otherwise - xlinka
+	if (shadow_atlas_copyable) {
+		return RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
+	}
+	return RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+@@ end
+
+@@ hunk: static sun map keeps the atlas format
+@@ in: RID LightStorage::light_instance_get_static_map_fb(RID p_light_instance) {
+@@ find
+		tf.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+@@ replace
+		// same bits as the shadow atlases so it draws with the same shadow pipelines - xlinka
+		tf.usage_bits = get_shadow_atlas_depth_usage_bits();
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h
+@@ hunk: cache scope name
+@@ near: #define RB_SCOPE_FORWARD_CLUSTERED SNAME("forward_clustered")
+@@ find
+#define RB_SCOPE_FORWARD_CLUSTERED SNAME("forward_clustered")
+@@ replace
+#define RB_SCOPE_FORWARD_CLUSTERED SNAME("forward_clustered")
+#define RB_SCOPE_SUN_CASTERS SNAME("lumora_sun_casters")
+@@ end
+
+@@ hunk: cache forward declaration
+@@ near: struct SceneState {
+@@ find
+	struct SceneState {
+		// This struct is loaded into Set 1 - Binding 1, populated at start of rendering a frame, must match with shader code
+@@ replace
+	class SunCasterCache;
+
+	struct SceneState {
+		// This struct is loaded into Set 1 - Binding 1, populated at start of rendering a frame, must match with shader code
+@@ end
+
+@@ hunk: shadow pass copies
+@@ in: struct ShadowPass {
+@@ find
+			uint32_t uniform_buffer_index;
+		};
+@@ replace
+			uint32_t uniform_buffer_index;
+
+			// lumora: a sun cascade's kept still casters, copied into the atlas before this pass draws or out of it after - xlinka
+			RID sun_copy_in;
+			RID sun_copy_out;
+			RID sun_atlas;
+			SunCasterCache *sun_cache = nullptr;
+			int sun_entry = -1;
+		};
+@@ end
+
+@@ hunk: instance shadow fields
+@@ in: class GeometryInstanceForwardClustered : public RenderGeometryInstanceBase {
+@@ find
+		bool using_softshadows = false;
+@@ replace
+		bool using_softshadows = false;
+		// lumora: every shadow surface draws with the shared depth material and nothing skins it, worked out with the
+		// surfaces; the last frame one of its shadow draws had no pipeline or used the ubershader - xlinka
+		bool shadow_cacheable = false;
+		uint64_t shadow_unready_frame = 0;
+@@ end
+
+@@ hunk: cache type and members
+@@ near: PagedAllocator<GeometryInstanceLightmapSH> geometry_instance_lightmap_sh;
+@@ find
+	PagedAllocator<GeometryInstanceLightmapSH> geometry_instance_lightmap_sh;
+@@ replace
+	PagedAllocator<GeometryInstanceLightmapSH> geometry_instance_lightmap_sh;
+
+	// lumora: per view, each sun cascade's depth of its still casters, kept while the view, the light and those casters
+	// stay exactly as they were drawn - xlinka
+	class SunCasterCache : public RenderBufferCustomDataRD {
+		GDCLASS(SunCasterCache, RenderBufferCustomDataRD)
+
+	public:
+		struct Caster {
+			GeometryInstanceForwardClustered *instance = nullptr;
+			uint64_t stamp = 0;
+			bool operator<(const Caster &p_other) const { return instance < p_other.instance; }
+		};
+
+		struct Key {
+			Projection projection;
+			Transform3D transform;
+			Transform3D main_cam_transform;
+			Rect2i rect;
+			RID atlas;
+			float zfar = 0.0;
+			float lod_distance_multiplier = 0.0;
+			float screen_mesh_lod_threshold = 0.0;
+			uint32_t flags = 0;
+
+			bool equals(const Key &p_other) const;
+		};
+
+		struct Entry {
+			RID light;
+			int pass = -1;
+			uint64_t seen_frame = 0;
+			uint64_t use_frame = 0;
+			Key last_key;
+			bool has_last_key = false;
+			Key key;
+			bool valid = false;
+			LocalVector<Caster> casters;
+			RID texture;
+			Size2i texture_size;
+			RD::DataFormat texture_format = RD::DATA_FORMAT_MAX;
+		};
+
+		LocalVector<Entry> entries;
+
+		int find_entry(RID p_light, int p_pass, uint64_t p_frame);
+		void age(uint64_t p_frame);
+
+		virtual void configure(RenderSceneBuffersRD *p_render_buffers) override {}
+		virtual void free_data() override;
+
+		~SunCasterCache();
+	};
+
+	Ref<SunCasterCache> sun_cache_current;
+	PagedArrayPool<RenderGeometryInstance *> sun_cache_page_pool;
+	PagedArray<RenderGeometryInstance *> sun_cache_still;
+	PagedArray<RenderGeometryInstance *> sun_cache_moving;
+	LocalVector<SunCasterCache::Caster> sun_cache_casters;
+@@ end
+
+@@ hunk: cache append declaration
+@@ near: void _render_shadow_append(RID p_framebuffer, const PagedArray<RenderGeometryInstance *> &p_instances, const Projection &p_projection, const Transform3D &p_transform, float p_zfar, float p_bias, float p_normal_bias, bool p_reverse_cull_face, bool p_use_dp, bool p_use_dp_flip, bool p_use_pancake, float p_lod_distance_multiplier = 0.0, float p_screen_mesh_lod_threshold = 0.0, const Rect2i &p_rect = Rect2i(), bool p_flip_y = false, bool p_clear_region = true, bool p_begin = true, bool p_end = true, RenderingServerTypes::RenderInfo *p_render_info = nullptr, const Size2i &p_viewport_size = Size2i(1, 1), const Transform3D &p_main_cam_transform = Transform3D());
+@@ find
+	void _render_shadow_append(RID p_framebuffer, const PagedArray<RenderGeometryInstance *> &p_instances, const Projection &p_projection, const Transform3D &p_transform, float p_zfar, float p_bias, float p_normal_bias, bool p_reverse_cull_face, bool p_use_dp, bool p_use_dp_flip, bool p_use_pancake, float p_lod_distance_multiplier = 0.0, float p_screen_mesh_lod_threshold = 0.0, const Rect2i &p_rect = Rect2i(), bool p_flip_y = false, bool p_clear_region = true, bool p_begin = true, bool p_end = true, RenderingServerTypes::RenderInfo *p_render_info = nullptr, const Size2i &p_viewport_size = Size2i(1, 1), const Transform3D &p_main_cam_transform = Transform3D());
+@@ replace
+	void _render_shadow_append(RID p_framebuffer, const PagedArray<RenderGeometryInstance *> &p_instances, const Projection &p_projection, const Transform3D &p_transform, float p_zfar, float p_bias, float p_normal_bias, bool p_reverse_cull_face, bool p_use_dp, bool p_use_dp_flip, bool p_use_pancake, float p_lod_distance_multiplier = 0.0, float p_screen_mesh_lod_threshold = 0.0, const Rect2i &p_rect = Rect2i(), bool p_flip_y = false, bool p_clear_region = true, bool p_begin = true, bool p_end = true, RenderingServerTypes::RenderInfo *p_render_info = nullptr, const Size2i &p_viewport_size = Size2i(1, 1), const Transform3D &p_main_cam_transform = Transform3D());
+	bool _sun_cache_append(RID p_light, int p_pass, RID p_framebuffer, const PagedArray<RenderGeometryInstance *> &p_instances, const Projection &p_projection, const Transform3D &p_transform, float p_zfar, bool p_reverse_cull_face, bool p_use_pancake, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, const Rect2i &p_rect, bool p_flip_y, bool p_clear_region, bool p_begin, bool p_end, RenderingServerTypes::RenderInfo *p_render_info, const Size2i &p_viewport_size, const Transform3D &p_main_cam_transform);
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ hunk: unready shadow draws marked
+@@ in: void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element) {
+@@ find
+		// counted only in the views the game holds stand-ins for (other views fall back to the ubershader), and a draw
+		// counts only in a color pass: a body so far seen only through its shadow has not been drawn
+		if (RendererSceneRender::skip_ubershader_in_view) {
+@@ replace
+		// lumora: a shadow draw with no pipeline yet or on the ubershader, a sun cascade drawn now is not what later
+		// frames draw so it is not kept - xlinka
+		if constexpr (p_pass_mode == PASS_MODE_SHADOW) {
+			if (!pipeline_valid || pipeline_key.ubershader) {
+				surf->owner->shadow_unready_frame = RSG::rasterizer->get_frame_number();
+			}
+		}
+
+		// counted only in the views the game holds stand-ins for (other views fall back to the ubershader), and a draw
+		// counts only in a color pass: a body so far seen only through its shadow has not been drawn
+		if (RendererSceneRender::skip_ubershader_in_view) {
+@@ end
+
+@@ hunk: view picks its cache
+@@ in: void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices) {
+@@ find
+			RD::get_singleton()->draw_list_begin(light_storage->direction_shadow_get_fb(), RD::DRAW_CLEAR_DEPTH, Vector<Color>(), 0.0f);
+			RD::get_singleton()->draw_list_end();
+		}
+	}
+@@ replace
+			RD::get_singleton()->draw_list_begin(light_storage->direction_shadow_get_fb(), RD::DRAW_CLEAR_DEPTH, Vector<Color>(), 0.0f);
+			RD::get_singleton()->draw_list_end();
+		}
+	}
+
+	// lumora: a normal view with sun shadows keeps its still casters' cascades in its own buffers, switched off they go;
+	// reflection probes never keep one - xlinka
+	sun_cache_current.unref();
+	if (rb.is_valid()) {
+		const bool sun_cache_on = GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/static_caster_cache") && RendererRD::LightStorage::shadow_atlas_copyable;
+		if (sun_cache_on && rb_data.is_valid()) {
+			if (p_render_data->directional_shadows.size() && !rb->has_custom_data(RB_SCOPE_SUN_CASTERS)) {
+				Ref<SunCasterCache> cache;
+				cache.instantiate();
+				rb->set_custom_data(RB_SCOPE_SUN_CASTERS, cache);
+			}
+			if (rb->has_custom_data(RB_SCOPE_SUN_CASTERS)) {
+				Ref<SunCasterCache> cache = rb->get_custom_data(RB_SCOPE_SUN_CASTERS);
+				if (cache.is_valid()) {
+					// pictures no frame uses let their memory go even while this view has no sun shadow - xlinka
+					cache->age(RSG::rasterizer->get_frame_number());
+					if (p_render_data->directional_shadows.size()) {
+						sun_cache_current = cache;
+					}
+				}
+			}
+		} else if (!sun_cache_on && rb->has_custom_data(RB_SCOPE_SUN_CASTERS)) {
+			rb->set_custom_data(RB_SCOPE_SUN_CASTERS, Ref<RenderBufferCustomDataRD>());
+		}
+	}
+@@ end
+
+@@ hunk: view lets its cache go after the shadows
+@@ in: void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices) {
+@@ find
+	if (render_shadows) {
+		_render_shadow_end();
+	}
+@@ replace
+	if (render_shadows) {
+		_render_shadow_end();
+	}
+	sun_cache_current.unref();
+@@ end
+
+@@ hunk: sun cascades go through the cache
+@@ in: void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, bool p_open_pass, bool p_close_pass, bool p_clear_region, RenderingServerTypes::RenderInfo *p_render_info, const Size2i &p_viewport_size, const Transform3D &p_main_cam_transform) {
+@@ find
+	} else {
+		//render shadow
+		_render_shadow_append(render_fb, p_instances, light_projection, light_transform, zfar, 0, 0, reverse_cull_face, using_dual_paraboloid, using_dual_paraboloid_flip, use_pancake, p_lod_distance_multiplier, p_screen_mesh_lod_threshold, atlas_rect, flip_y, p_clear_region, p_open_pass, p_close_pass, p_render_info, p_viewport_size, p_main_cam_transform);
+	}
+@@ replace
+	} else if (!(light_storage->light_get_type(base) == RSE::LIGHT_DIRECTIONAL && _sun_cache_append(p_light, p_pass, render_fb, p_instances, light_projection, light_transform, zfar, reverse_cull_face, use_pancake, p_lod_distance_multiplier, p_screen_mesh_lod_threshold, atlas_rect, flip_y, p_clear_region, p_open_pass, p_close_pass, p_render_info, p_viewport_size, p_main_cam_transform))) {
+		//render shadow
+		_render_shadow_append(render_fb, p_instances, light_projection, light_transform, zfar, 0, 0, reverse_cull_face, using_dual_paraboloid, using_dual_paraboloid_flip, use_pancake, p_lod_distance_multiplier, p_screen_mesh_lod_threshold, atlas_rect, flip_y, p_clear_region, p_open_pass, p_close_pass, p_render_info, p_viewport_size, p_main_cam_transform);
+	}
+@@ end
+
+@@ hunk: copies around the sun passes
+@@ in: void RenderForwardClustered::_render_shadow_end() {
+@@ find
+	for (SceneState::ShadowPass &shadow_pass : scene_state.shadow_passes) {
+		RenderListParameters render_list_parameters(render_list[RENDER_LIST_SECONDARY].elements.ptr() + shadow_pass.element_from, render_list[RENDER_LIST_SECONDARY].element_info.ptr() + shadow_pass.element_from, shadow_pass.element_count, shadow_pass.flip_cull, shadow_pass.pass_mode, 0, true, false, shadow_pass.rp_uniform_set, false, Vector2(), shadow_pass.lod_distance_multiplier, shadow_pass.screen_mesh_lod_threshold, 1, shadow_pass.element_from);
+		_render_list_with_draw_list(&render_list_parameters, shadow_pass.framebuffer, shadow_pass.clear_depth ? RD::DRAW_CLEAR_DEPTH : RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, shadow_pass.rect);
+	}
+@@ replace
+	for (SceneState::ShadowPass &shadow_pass : scene_state.shadow_passes) {
+		// lumora: a sun cascade whose still casters were kept takes their depth back before its moving casters draw - xlinka
+		const Vector3 sun_rect_from(shadow_pass.rect.position.x, shadow_pass.rect.position.y, 0);
+		const Vector3 sun_rect_size(shadow_pass.rect.size.x, shadow_pass.rect.size.y, 1);
+		if (shadow_pass.sun_copy_in.is_valid()) {
+			RD::get_singleton()->texture_copy(shadow_pass.sun_copy_in, shadow_pass.sun_atlas, Vector3(), sun_rect_from, sun_rect_size, 0, 0, 0, 0);
+		}
+		if (shadow_pass.element_count > 0 || shadow_pass.sun_entry < 0) {
+			RenderListParameters render_list_parameters(render_list[RENDER_LIST_SECONDARY].elements.ptr() + shadow_pass.element_from, render_list[RENDER_LIST_SECONDARY].element_info.ptr() + shadow_pass.element_from, shadow_pass.element_count, shadow_pass.flip_cull, shadow_pass.pass_mode, 0, true, false, shadow_pass.rp_uniform_set, false, Vector2(), shadow_pass.lod_distance_multiplier, shadow_pass.screen_mesh_lod_threshold, 1, shadow_pass.element_from);
+			_render_list_with_draw_list(&render_list_parameters, shadow_pass.framebuffer, shadow_pass.clear_depth ? RD::DRAW_CLEAR_DEPTH : RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, shadow_pass.rect);
+		}
+		if (shadow_pass.sun_copy_out.is_valid()) {
+			// the still casters alone are in the cascade now, their depth is kept. a draw that waited for its pipeline or
+			// used the ubershader is not what later frames draw, so then nothing is kept - xlinka
+			bool keep = RD::get_singleton()->texture_copy(shadow_pass.sun_atlas, shadow_pass.sun_copy_out, sun_rect_from, Vector3(), sun_rect_size, 0, 0, 0, 0) == OK;
+			const uint64_t frame = RSG::rasterizer->get_frame_number();
+			for (uint32_t i = 0; keep && i < shadow_pass.element_count; i++) {
+				if (render_list[RENDER_LIST_SECONDARY].elements[shadow_pass.element_from + i]->owner->shadow_unready_frame == frame) {
+					keep = false;
+				}
+			}
+			if (!keep) {
+				shadow_pass.sun_cache->entries[shadow_pass.sun_entry].valid = false;
+			}
+		}
+	}
+@@ end
+
+@@ hunk: cache functions
+@@ near: void RenderForwardClustered::_render_particle_collider_heightfield(RID p_fb, const Transform3D &p_cam_transform, const Projection &p_cam_projection, const PagedArray<RenderGeometryInstance *> &p_instances) {
+@@ find
+void RenderForwardClustered::_render_particle_collider_heightfield(RID p_fb, const Transform3D &p_cam_transform, const Projection &p_cam_projection, const PagedArray<RenderGeometryInstance *> &p_instances) {
+@@ replace
+bool RenderForwardClustered::SunCasterCache::Key::equals(const Key &p_other) const {
+	// bit for bit, a value that only rounds the same is not the same cascade - xlinka
+	return memcmp(&projection, &p_other.projection, sizeof(Projection)) == 0 && memcmp(&transform, &p_other.transform, sizeof(Transform3D)) == 0 && memcmp(&main_cam_transform, &p_other.main_cam_transform, sizeof(Transform3D)) == 0 && rect == p_other.rect && atlas == p_other.atlas && memcmp(&zfar, &p_other.zfar, sizeof(float)) == 0 && memcmp(&lod_distance_multiplier, &p_other.lod_distance_multiplier, sizeof(float)) == 0 && memcmp(&screen_mesh_lod_threshold, &p_other.screen_mesh_lod_threshold, sizeof(float)) == 0 && flags == p_other.flags;
+}
+
+int RenderForwardClustered::SunCasterCache::find_entry(RID p_light, int p_pass, uint64_t p_frame) {
+	for (uint32_t i = 0; i < entries.size(); i++) {
+		if (entries[i].light == p_light && entries[i].pass == p_pass) {
+			entries[i].seen_frame = p_frame;
+			return i;
+		}
+	}
+	entries.push_back(Entry());
+	Entry &entry = entries[entries.size() - 1];
+	entry.light = p_light;
+	entry.pass = p_pass;
+	entry.seen_frame = p_frame;
+	entry.use_frame = p_frame;
+	return entries.size() - 1;
+}
+
+void RenderForwardClustered::SunCasterCache::age(uint64_t p_frame) {
+	// a picture not used for 600 frames lets its memory go, an entry not looked at that long goes too - xlinka
+	for (uint32_t i = 0; i < entries.size();) {
+		Entry &entry = entries[i];
+		if (entry.texture.is_valid() && p_frame > entry.use_frame + 600) {
+			RD::get_singleton()->free_rid(entry.texture);
+			entry.texture = RID();
+			entry.valid = false;
+		}
+		if (p_frame > entry.seen_frame + 600) {
+			if (entry.texture.is_valid()) {
+				RD::get_singleton()->free_rid(entry.texture);
+			}
+			entries.remove_at_unordered(i);
+			continue;
+		}
+		i++;
+	}
+}
+
+void RenderForwardClustered::SunCasterCache::free_data() {
+	for (Entry &entry : entries) {
+		if (entry.texture.is_valid()) {
+			RD::get_singleton()->free_rid(entry.texture);
+		}
+	}
+	entries.clear();
+}
+
+RenderForwardClustered::SunCasterCache::~SunCasterCache() {
+	free_data();
+}
+
+bool RenderForwardClustered::_sun_cache_append(RID p_light, int p_pass, RID p_framebuffer, const PagedArray<RenderGeometryInstance *> &p_instances, const Projection &p_projection, const Transform3D &p_transform, float p_zfar, bool p_reverse_cull_face, bool p_use_pancake, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, const Rect2i &p_rect, bool p_flip_y, bool p_clear_region, bool p_begin, bool p_end, RenderingServerTypes::RenderInfo *p_render_info, const Size2i &p_viewport_size, const Transform3D &p_main_cam_transform) {
+	// false: nothing done, the cascade draws its whole list as before - xlinka
+	if (sun_cache_current.is_null() || p_clear_region || p_begin || p_rect.size.x <= 0 || p_rect.size.y <= 0) {
+		return false;
+	}
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	const RID atlas = light_storage->directional_shadow_get_texture();
+	if (atlas.is_null() || p_framebuffer != light_storage->direction_shadow_get_fb()) {
+		return false;
+	}
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+
+	SunCasterCache::Key key;
+	key.projection = p_projection;
+	key.transform = p_transform;
+	key.main_cam_transform = p_main_cam_transform;
+	key.rect = p_rect;
+	key.atlas = atlas;
+	key.zfar = p_zfar;
+	key.lod_distance_multiplier = p_lod_distance_multiplier;
+	key.screen_mesh_lod_threshold = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_DISABLE_LOD ? 0.0f : p_screen_mesh_lod_threshold;
+	key.flags = (p_reverse_cull_face ? 1u : 0u) | (p_use_pancake ? 2u : 0u) | (p_flip_y ? 4u : 0u);
+
+	SunCasterCache *cache = sun_cache_current.ptr();
+	const int index = cache->find_entry(p_light, p_pass, frame);
+	SunCasterCache::Entry &entry = cache->entries[index];
+
+	// the view held still since its last frame, else it draws as before and nothing is kept or compared - xlinka
+	const bool still = entry.has_last_key && entry.last_key.equals(key);
+	entry.last_key = key;
+	entry.has_last_key = true;
+	if (!still) {
+		return false;
+	}
+
+	// surfaces and stamps as this frame draws them, the fill would do this first anyway - xlinka
+	_update_dirty_geometry_instances();
+
+	const uint64_t quiet = (uint64_t)MAX(1, (int)GLOBAL_GET_CACHED(int32_t, "rendering/lights_and_shadows/directional_shadow/static_caster_cache_quiet_frames"));
+	sun_cache_still.clear();
+	sun_cache_moving.clear();
+	sun_cache_casters.clear();
+	for (uint64_t i = 0; i < p_instances.size(); i++) {
+		GeometryInstanceForwardClustered *inst = static_cast<GeometryInstanceForwardClustered *>(p_instances[i]);
+		if (inst->shadow_cacheable && frame >= inst->shadow_stamp_frame + quiet) {
+			sun_cache_still.push_back(inst);
+			SunCasterCache::Caster caster;
+			caster.instance = inst;
+			caster.stamp = inst->shadow_stamp;
+			sun_cache_casters.push_back(caster);
+			// the shadow fill retires a finished move's motion vectors, a kept caster skips the fill so it is done here - xlinka
+			if (unlikely(inst->transform_status != GeometryInstanceForwardClustered::TransformStatus::NONE && frame > inst->prev_transform_change_frame && inst->prev_transform_change_frame)) {
+				inst->prev_transform = inst->transform;
+				inst->transform_status = GeometryInstanceForwardClustered::TransformStatus::NONE;
+			}
+		} else {
+			sun_cache_moving.push_back(inst);
+		}
+	}
+
+	bool done = false;
+	if (sun_cache_casters.size() == 0) {
+		entry.valid = false;
+	} else {
+		// the cull's order shifts with whatever else it found, the set is what counts - xlinka
+		sun_cache_casters.sort();
+		const bool hit = entry.valid && entry.texture.is_valid() && entry.key.equals(key) && entry.casters.size() == sun_cache_casters.size() && memcmp(entry.casters.ptr(), sun_cache_casters.ptr(), sizeof(SunCasterCache::Caster) * sun_cache_casters.size()) == 0;
+		if (hit) {
+			entry.use_frame = frame;
+			_render_shadow_append(p_framebuffer, sun_cache_moving, p_projection, p_transform, p_zfar, 0, 0, p_reverse_cull_face, false, false, p_use_pancake, p_lod_distance_multiplier, p_screen_mesh_lod_threshold, p_rect, p_flip_y, false, false, p_end, p_render_info, p_viewport_size, p_main_cam_transform);
+			SceneState::ShadowPass &moving_pass = scene_state.shadow_passes[scene_state.shadow_passes.size() - 1];
+			moving_pass.sun_copy_in = entry.texture;
+			moving_pass.sun_atlas = atlas;
+			moving_pass.sun_cache = cache;
+			moving_pass.sun_entry = index;
+			done = true;
+		} else {
+			// drawn again: the still casters alone, kept, then the moving ones on top - xlinka
+			const RD::TextureFormat atlas_format = RD::get_singleton()->texture_get_format(atlas);
+			const uint32_t copy_bits = RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
+			entry.valid = false;
+			if ((atlas_format.usage_bits & copy_bits) == copy_bits) {
+				if (entry.texture.is_null() || entry.texture_size != p_rect.size || entry.texture_format != atlas_format.format) {
+					if (entry.texture.is_valid()) {
+						RD::get_singleton()->free_rid(entry.texture);
+						entry.texture = RID();
+					}
+					RD::TextureFormat tf;
+					tf.format = atlas_format.format;
+					tf.width = p_rect.size.x;
+					tf.height = p_rect.size.y;
+					tf.usage_bits = atlas_format.usage_bits;
+					entry.texture = RD::get_singleton()->texture_create(tf, RD::TextureView());
+					if (entry.texture.is_valid()) {
+						RD::get_singleton()->set_resource_name(entry.texture, "Sun still casters");
+						entry.texture_size = p_rect.size;
+						entry.texture_format = atlas_format.format;
+					}
+				}
+				if (entry.texture.is_valid()) {
+					_render_shadow_append(p_framebuffer, sun_cache_still, p_projection, p_transform, p_zfar, 0, 0, p_reverse_cull_face, false, false, p_use_pancake, p_lod_distance_multiplier, p_screen_mesh_lod_threshold, p_rect, p_flip_y, false, false, p_end, p_render_info, p_viewport_size, p_main_cam_transform);
+					SceneState::ShadowPass &still_pass = scene_state.shadow_passes[scene_state.shadow_passes.size() - 1];
+					still_pass.sun_copy_out = entry.texture;
+					still_pass.sun_atlas = atlas;
+					still_pass.sun_cache = cache;
+					still_pass.sun_entry = index;
+					_render_shadow_append(p_framebuffer, sun_cache_moving, p_projection, p_transform, p_zfar, 0, 0, p_reverse_cull_face, false, false, p_use_pancake, p_lod_distance_multiplier, p_screen_mesh_lod_threshold, p_rect, p_flip_y, false, false, p_end, p_render_info, p_viewport_size, p_main_cam_transform);
+					scene_state.shadow_passes[scene_state.shadow_passes.size() - 1].sun_entry = index;
+					entry.valid = true;
+					entry.key = key;
+					entry.casters = sun_cache_casters;
+					entry.use_frame = frame;
+					done = true;
+				}
+			}
+		}
+	}
+	sun_cache_still.clear();
+	sun_cache_moving.clear();
+	return done;
+}
+
+void RenderForwardClustered::_render_particle_collider_heightfield(RID p_fb, const Transform3D &p_cam_transform, const Projection &p_cam_projection, const PagedArray<RenderGeometryInstance *> &p_instances) {
+@@ end
+
+@@ hunk: instance stamps on dirty
+@@ in: void RenderForwardClustered::GeometryInstanceForwardClustered::_mark_dirty() {
+@@ find
+	if (dirty_list_element.in_list()) {
+		return;
+	}
+
+	//clear surface caches
+@@ replace
+	// lumora: anything that marks it dirty can change its shadow - xlinka
+	shadow_stamp_take();
+
+	if (dirty_list_element.in_list()) {
+		return;
+	}
+
+	//clear surface caches
+@@ end
+
+@@ hunk: still caster check with the surfaces
+@@ in: void RenderForwardClustered::_geometry_instance_update(RenderGeometryInstance *p_geometry_instance) {
+@@ find
+	if (ginstance->data->dirty_dependencies) {
+		ginstance->data->dependency_tracker.update_end();
+		ginstance->data->dirty_dependencies = false;
+	}
+
+	ginstance->dirty_list_element.remove_from_list();
+@@ replace
+	// lumora: a sun cascade may keep this instance's depth only when every shadow surface draws with the shared depth
+	// material, nothing skins or blends it and no surface was left out waiting for its shader - xlinka
+	ginstance->shadow_cacheable = ginstance->data->base_type == RSE::INSTANCE_MESH && ginstance->mesh_instance.is_null() && ginstance->transforms_uniform_set.is_null() && !ginstance->retry_list_element.in_list();
+	for (const GeometryInstanceSurfaceDataCache *surf = ginstance->surface_caches; surf && ginstance->shadow_cacheable; surf = surf->next) {
+		if ((surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_SHADOW) && !(surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_SHARED_SHADOW_MATERIAL)) {
+			ginstance->shadow_cacheable = false;
+		}
+	}
+
+	if (ginstance->data->dirty_dependencies) {
+		ginstance->data->dependency_tracker.update_end();
+		ginstance->data->dirty_dependencies = false;
+	}
+
+	ginstance->dirty_list_element.remove_from_list();
+@@ end
+
+@@ hunk: mesh content takes a stamp
+@@ in: void RenderForwardClustered::_geometry_instance_dependency_changed(Dependency::DependencyChangedNotification p_notification, DependencyTracker *p_tracker) {
+@@ find
+		case Dependency::DEPENDENCY_CHANGED_MULTIMESH_VISIBLE_INSTANCES: {
+@@ replace
+		case Dependency::DEPENDENCY_CHANGED_MESH_CONTENT: {
+			// lumora: nothing to rebuild, a kept sun shadow of it is stale - xlinka
+			static_cast<GeometryInstanceForwardClustered *>(p_tracker->userdata)->shadow_stamp_take();
+		} break;
+		case Dependency::DEPENDENCY_CHANGED_MULTIMESH_VISIBLE_INSTANCES: {
+@@ end
+
+@@ hunk: cache arrays take their pages
+@@ in: RenderForwardClustered::RenderForwardClustered() {
+@@ find
+	singleton = this;
+@@ replace
+	singleton = this;
+	sun_cache_still.set_page_pool(&sun_cache_page_pool);
+	sun_cache_moving.set_page_pool(&sun_cache_page_pool);
+@@ end

@@ -62,6 +62,7 @@ PATCH_ORDER = (
     "xr-xdev-trackers.gdpatch",
     "ssil-history.gdpatch",
     "xr-hand-interaction-layer.gdpatch",
+    "sun-static-casters.gdpatch",
     "x11-grab-focus.gdpatch",
 )
 
