@@ -31,7 +31,8 @@ public static partial class PackageMemberMapper
             for (int i = 0; i < typeNames.Count; i++)
             {
                 resolved[i] = PackageTypeMap.Resolve(typeNames[i]);
-                hasColour[i] = resolved[i].Fate == PackageTypeFate.Mapped && resolved[i].Target != null && ColourArgument.IsMatch(typeNames[i]);
+                hasColour[i] = resolved[i].Fate == PackageTypeFate.Mapped && resolved[i].Target is { } ours
+                    && (ColourArgument.IsMatch(typeNames[i]) || PlainForm(ours) != null);
                 any |= hasColour[i];
             }
             if (!any)
@@ -154,16 +155,22 @@ public static partial class PackageMemberMapper
                         narrowed[id] = converter;
                     continue;
                 }
-                plainTypes[type] ??= PackageTypeMap.PlainColourType(typeNames[type]);
+                plainTypes[type] ??= PlainForm(resolved[type].Target) ?? PackageTypeMap.PlainColourType(typeNames[type]);
                 if (plainTypes[type] is { } plain)
                     narrowed[id] = plain;
             }
             return narrowed;
         }
 
+        // high range component with no colour argument in its name and a plain twin of the same member names
+        private static Type? PlainForm(Type? ours)
+            => ours == typeof(Components.Utility.ColorHdrRangeMap) ? typeof(Components.Utility.ColorRangeMap) : null;
+
         // converting form of a high-range copy or variable driver, member names kept
         private static Type? Converter(Type? closed)
         {
+            if (PlainForm(closed) is { } plain)
+                return plain;
             if (closed is not { IsGenericType: true } || closed.GetGenericArguments()[0] != typeof(colorHDR))
                 return null;
             var definition = closed.GetGenericTypeDefinition();

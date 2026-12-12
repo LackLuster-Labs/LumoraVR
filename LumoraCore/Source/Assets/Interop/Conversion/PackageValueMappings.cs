@@ -30,6 +30,9 @@ public static partial class PackageTypeMap
         aliases["LinearMapper1D"] = "RangeMap1D";
         aliases["LinearMapper2D"] = "RangeMap2D";
         aliases["LinearMapper3D"] = "RangeMap3D";
+        // lamp glass and emissive following a light's brightness go past 1, so the high range map. one aimed only at
+        // plain colours goes plain in PlainColourComponents
+        aliases["LinearColorMapper"] = "ColorHdrRangeMap";
         // rotation picked along a range is a slerp here too, ears that fold back as a value rises and the like - xlinka
         aliases["LinearRotationMapper"] = "RotationRangeMap";
 
@@ -145,7 +148,7 @@ public static partial class PackageMemberMapper
         MergeK3(table, "ValueSelector`1", ("AllowWriteBack", "WriteBack"));
         // no write back for a ref picked from a list here, a write to the target holds until the next pick
         MergeK3(table, "ReferenceSelector`1", ("Assets", "References"), ("AllowWriteBack", HandledK3));
-        foreach (var map in new[] { "RangeMap1D", "RangeMap2D", "RangeMap3D" })
+        foreach (var map in new[] { "RangeMap1D", "RangeMap2D", "RangeMap3D", "ColorHdrRangeMap" })
             MergeK3(table, map, ("AllowReverseMapping", "ReverseMapping"));
 
         // package names the clip players state, ours the player, see ApplyIsPlaying
