@@ -68,6 +68,7 @@ public sealed class MouthExpressionDriver : Component, IFaceDriver
         (MouthShape.LowerLipOverturn, new[] { "lipfunnellower", "mouth_lower_overturn" }),
         (MouthShape.LowerLipOverlay, new[] { "mouthshruglower", "mouthraiserlower", "mouth_lower_overlay" }),
         (MouthShape.UpperLipShrug, new[] { "mouthshrugupper", "mouthraiserupper" }),
+        (MouthShape.MouthClosed, new[] { "mouthclose", "mouthclosed", "mouth_close", "mouth_closed" }),
         (MouthShape.UpperLipLeft, new[] { "mouthleft", "mouthupperleft", "mouth_upper_left" }),
         (MouthShape.UpperLipRight, new[] { "mouthright", "mouthupperright", "mouth_upper_right" }),
         (MouthShape.LowerLipLeft, new[] { "mouthlowerleft", "mouth_lower_left" }),
@@ -109,6 +110,8 @@ public sealed class MouthExpressionDriver : Component, IFaceDriver
     private EyeStreamManager? _eyes;
     private bool _tracking;
     private bool _hasJaw;
+    // the avatar has its own lips-together shape, so JawOpen can be the whole jaw
+    private bool _hasClosed;
     private int _shapesSeen;
     private readonly AvatarFaceWearer _wearer = new();
 
@@ -174,7 +177,7 @@ public sealed class MouthExpressionDriver : Component, IFaceDriver
             }
             // untracked, every named shape rests at 0, even one whose range puts a sideways expressions middle elsewhere
             bool trackedExpression = FaceExpressionValues.IsEye(expression) ? _eyes is { IsTracking: true } : _tracking;
-            float value = System.Math.Clamp(Evaluate(expression), 0f, 1f);
+            float value = expression == FaceExpression.MouthClosed && !_hasJaw ? 0f : System.Math.Clamp(Evaluate(expression), 0f, 1f);
             renderer.DriveBlendShapeWeight(index, trackedExpression ? (range.x + (range.y - range.x) * value) * strength : 0f);
         }
 
@@ -193,10 +196,21 @@ public sealed class MouthExpressionDriver : Component, IFaceDriver
     }
 
     // 0..1, 0 while untracked
-    private float Channel(MouthShape shape) => _tracking ? System.Math.Clamp(_mouth!.GetWeight(shape), 0f, 1f) : 0f;
+    private float Channel(MouthShape shape)
+    {
+        if (!_tracking)
+            return 0f;
+        return shape switch
+        {
+            MouthShape.JawOpen when !_hasClosed => FaceExpressionValues.LipGap(_mouth),
+            // a closing shape alone with no open shape to close over just pulls the lips in
+            MouthShape.MouthClosed => _hasJaw ? FaceExpressionValues.Mouth(_mouth, FaceExpression.MouthClosed, true) : 0f,
+            _ => System.Math.Clamp(_mouth!.GetWeight(shape), 0f, 1f),
+        };
+    }
 
     private float Evaluate(FaceExpression expression) => FaceExpressionValues.IsEye(expression)
-        ? FaceExpressionValues.Eye(_eyes, expression) : FaceExpressionValues.Mouth(_mouth, expression);
+        ? FaceExpressionValues.Eye(_eyes, expression) : FaceExpressionValues.Mouth(_mouth, expression, _hasClosed);
 
     private void Release()
     {
@@ -222,6 +236,7 @@ public sealed class MouthExpressionDriver : Component, IFaceDriver
         _targets.Clear();
         _named.Clear();
         _hasJaw = false;
+        _hasClosed = false;
     }
 
     private int CountShapes()
@@ -283,6 +298,7 @@ public sealed class MouthExpressionDriver : Component, IFaceDriver
                 {
                     _named.Add((mesh, index, ShapeExpressions[i], range));
                     _hasJaw |= ShapeExpressions[i] == FaceExpression.JawOpen;
+                    _hasClosed |= ShapeExpressions[i] == FaceExpression.MouthClosed;
                 }
             }
         }
@@ -373,5 +389,6 @@ public sealed class MouthExpressionDriver : Component, IFaceDriver
             return;
         _targets.Add((renderer, index, shape));
         _hasJaw |= shape == MouthShape.JawOpen;
+        _hasClosed |= shape == MouthShape.MouthClosed;
     }
 }

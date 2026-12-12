@@ -381,6 +381,7 @@ public sealed class TextShaper
         float pendingWhitespace = 0f;
         int prevWordCodepoint = 0;
         FontAsset? prevWordFont = null;
+        int lastInWord = 0;
 
         for (int i = 0; i < content.Length; i++)
         {
@@ -399,6 +400,7 @@ public sealed class TextShaper
                 pendingWhitespace = 0f;
                 prevWordCodepoint = 0;
                 prevWordFont = null;
+                lastInWord = 0;
                 continue;
             }
 
@@ -409,8 +411,10 @@ public sealed class TextShaper
                     // nbsp inside a <nobr> run stays IN the current word so wrap can't split there, the whole run
                     // flushes as one unit -xlinka
                     AppendCodepoint(font, word, cp, start, ref prevWordCodepoint, ref prevWordFont);
+                    lastInWord = cp;
                     continue;
                 }
+                lastInWord = 0;
 
                 FlushWord(ref line, ref word, ref pendingWhitespace, maxWidth);
                 if (line.Width > 0f)
@@ -433,6 +437,15 @@ public sealed class TextShaper
                 continue;
             }
 
+            // chinese and japanese have no spaces, a line may break between any two of their characters but never before
+            // closing punctuation or after an opening bracket. hangul isn't in it, korean breaks at its spaces -xlinka
+            if (_wrap && word.Glyphs.Count > 0 && lastInWord != 0 && !IsNoBreak(start) && CjkBreakBetween(lastInWord, cp))
+            {
+                FlushWord(ref line, ref word, ref pendingWhitespace, maxWidth);
+                prevWordCodepoint = 0;
+                prevWordFont = null;
+            }
+
             // a word wider than the line breaks at the edge, like long links or one key held down, a nobr run stays whole -xlinka
             if (_wrap && maxWidth > 0f && word.Glyphs.Count > 0 && !IsNoBreak(start)
                 && word.Width + AdvanceOf(font, cp, start) > maxWidth)
@@ -447,6 +460,7 @@ public sealed class TextShaper
             }
 
             AppendCodepoint(font, word, cp, start, ref prevWordCodepoint, ref prevWordFont);
+            lastInWord = cp;
         }
 
         FlushWord(ref line, ref word, ref pendingWhitespace, maxWidth);
@@ -481,6 +495,32 @@ public sealed class TextShaper
 
     private static bool IsCollapsibleWhitespace(int codepoint)
         => codepoint == ' ' || codepoint == '\t';
+
+    // the usual line start and line end rules: no closing mark, small kana or long vowel mark starts a line, no opening
+    // bracket or currency sign ends one
+    private const string NoLineStart = "、。，．：；！？）］｝〕〉》」』】〙〗〟’”…‥・ーヽヾゝゞ々〻ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶ゠〜～％‰°℃—)]}!,.:;?%";
+    private const string NoLineEnd = "（［｛〔〈《「『【〘〖〝‘“＄￥＃([{$£¥";
+
+    private static bool CjkBreakBetween(int before, int after)
+    {
+        if (!BreaksAnywhere(before) && !BreaksAnywhere(after))
+            return false;
+        if (after <= 0xFFFF && NoLineStart.IndexOf((char)after) >= 0)
+            return false;
+        return !(before <= 0xFFFF && NoLineEnd.IndexOf((char)before) >= 0);
+    }
+
+    private static bool BreaksAnywhere(int c)
+        => c is >= 0x2E80 and <= 0x303F       // radicals, ideographic description, cjk symbols and punctuation
+            or >= 0x3040 and <= 0x312F        // kana, bopomofo
+            or >= 0x3190 and <= 0x31FF        // kanbun, cjk strokes, small kana. hangul jamo sits between and stays out
+            or >= 0x3400 and <= 0x4DBF
+            or >= 0x4E00 and <= 0x9FFF
+            or >= 0xF900 and <= 0xFAFF
+            or >= 0xFE30 and <= 0xFE4F        // vertical and compatibility forms
+            or >= 0xFF00 and <= 0xFF60        // fullwidth forms
+            or >= 0xFFE0 and <= 0xFFE6
+            or >= 0x20000 and <= 0x3FFFF;
 
     private bool IsNoBreak(int sourceIndex)
         => _nobr != null && (uint)sourceIndex < (uint)_nobr.Count && _nobr[sourceIndex];

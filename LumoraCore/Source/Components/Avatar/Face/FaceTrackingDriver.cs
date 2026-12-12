@@ -63,6 +63,16 @@ public sealed class FaceTrackingDriver : Component
         _desired.Clear();
         _pending.Clear();
         _targets.Clear();
+        // a mapping for the lips-together shape lets JawOpen carry the whole jaw
+        bool closesLips = false;
+        foreach (var mapping in Mappings)
+        {
+            if (mapping.Enabled.Value && mapping.Expression.Value == FaceExpression.MouthClosed && mapping.Target.Target != null)
+            {
+                closesLips = true;
+                break;
+            }
+        }
         foreach (var mapping in Mappings)
         {
             if (!mapping.Enabled.Value || mapping.Target.Target is not SyncField<float> target
@@ -72,7 +82,7 @@ public sealed class FaceTrackingDriver : Component
             bool eye = FaceExpressionValues.IsEye(expression);
             if ((eye ? !eyesTracked : !mouthTracked) || !Enum.IsDefined(expression))
                 continue;
-            float value = eye ? FaceExpressionValues.Eye(_eyes, expression) : FaceExpressionValues.Mouth(_mouth, expression);
+            float value = eye ? FaceExpressionValues.Eye(_eyes, expression) : FaceExpressionValues.Mouth(_mouth, expression, closesLips);
             value = (mapping.Min.Value + (mapping.Max.Value - mapping.Min.Value) * System.Math.Clamp(value, 0f, 1f)) * strength;
             if (!float.IsFinite(value) || !_targets.Add(target))
                 continue;

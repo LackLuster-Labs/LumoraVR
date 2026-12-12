@@ -14,7 +14,18 @@ internal static class FaceExpressionValues
         FaceExpression.EyeFrown or FaceExpression.EyeFrownLeft or FaceExpression.EyeFrownRight or
         FaceExpression.Pupil;
 
-    internal static float Mouth(MouthStreamManager? source, FaceExpression expression)
+    // how far the lips are apart. the jaw minus the lips held together over it, what one open shape can show
+    internal static float LipGap(MouthStreamManager? source)
+    {
+        if (source == null || !source.IsTracking)
+            return 0f;
+        float jaw = System.Math.Clamp(source.GetWeight(MouthShape.JawOpen), 0f, 1f);
+        return System.Math.Max(0f, jaw - System.Math.Clamp(source.GetWeight(MouthShape.MouthClosed), 0f, 1f));
+    }
+
+    // closesLips = the avatar has a MouthClosed shape of its own. then JawOpen is the jaw and the closing shape does
+    // the lips, without one the open shape carries the lip gap or sealed lips would show an open mouth -xlinka
+    internal static float Mouth(MouthStreamManager? source, FaceExpression expression, bool closesLips = false)
     {
         bool tracking = source != null && source.IsTracking;
         float Channel(MouthShape shape) => tracking ? System.Math.Clamp(source!.GetWeight(shape), 0f, 1f) : 0f;
@@ -40,7 +51,8 @@ internal static class FaceExpressionValues
             FaceExpression.FrownLeft => Channel(MouthShape.FrownLeft),
             FaceExpression.FrownRight => Channel(MouthShape.FrownRight),
             FaceExpression.Frown => Average(MouthShape.FrownLeft, MouthShape.FrownRight),
-            FaceExpression.JawOpen => Channel(MouthShape.JawOpen),
+            FaceExpression.JawOpen => closesLips ? Channel(MouthShape.JawOpen) : LipGap(source),
+            FaceExpression.MouthClosed => System.Math.Min(Channel(MouthShape.MouthClosed), Channel(MouthShape.JawOpen)),
             FaceExpression.JawLeft => Channel(MouthShape.JawLeft),
             FaceExpression.JawRight => Channel(MouthShape.JawRight),
             FaceExpression.JawSideways => Across(MouthShape.JawLeft, MouthShape.JawRight),

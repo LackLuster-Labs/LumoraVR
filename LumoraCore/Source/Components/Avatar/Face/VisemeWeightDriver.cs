@@ -115,10 +115,13 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
             _expressions = null;
         if (tracked)
             _expressions ??= OwnParts.Above<MouthExpressionDriver>(Slot) ?? OwnParts.Component<MouthExpressionDriver>(Slot);
-        // live tracker + avatar with its own jaw shape = tracker drives the mouth, voice stays out
+        // live tracker + avatar with its own jaw shape = tracker drives the mouth and speech only tops up what it
+        // shows, a tracker reading a near shut mouth while you talk lets the voice open it the rest of the way. it was
+        // voice off outright and talking mouths barely moved
         // only viseme shapes = tracker drives those and speech overrides it while talking -xlinka
-        float voice = tracked && HasTrackedJaw() ? 0f : 1f;
-        float follow = tracked && voice > 0f
+        bool trackerJaw = tracked && HasTrackedJaw();
+        float gap = trackerJaw ? FaceExpressionValues.LipGap(_mouth) : 0f;
+        float follow = tracked && !trackerJaw
             ? 1f - (1f - (source != null ? source[Viseme.Silence] : 1f)) * SpeechOverTracker
             : 0f;
 
@@ -131,7 +134,10 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
                 _retry = 0f;
                 return;
             }
-            float w = source != null ? source[viseme] * voice : 0f;
+            float w = source == null ? 0f
+                : !trackerJaw ? source[viseme]
+                : viseme == Viseme.Silence ? 0f
+                : System.Math.Max(0f, source[viseme] - gap);
             if (follow > 0f)
                 w += TrackedViseme(_mouth!, viseme) * follow;
             renderer.DriveBlendShapeWeight(index, System.Math.Clamp(w * strength, 0f, 1f));
@@ -156,7 +162,7 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
 
     private static float TrackedViseme(MouthStreamManager m, Viseme viseme) => viseme switch
     {
-        Viseme.AA => m.GetWeight(MouthShape.JawOpen),
+        Viseme.AA => FaceExpressionValues.LipGap(m),
         Viseme.KK => (m.GetWeight(MouthShape.LowerDownLeft) + m.GetWeight(MouthShape.LowerDownRight)
             + m.GetWeight(MouthShape.UpperUpLeft) + m.GetWeight(MouthShape.UpperUpRight)) * 0.25f,
         Viseme.PP => System.Math.Clamp(LipsTucked(m), 0f, 1f),

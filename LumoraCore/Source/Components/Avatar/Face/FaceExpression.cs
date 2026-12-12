@@ -82,4 +82,6 @@ public enum FaceExpression
     EyeFrownLeft,
     EyeFrownRight,
     Pupil,
+    // lips together over an open jaw, the corrective a face tracking avatar puts on top of JawOpen
+    MouthClosed,
 }

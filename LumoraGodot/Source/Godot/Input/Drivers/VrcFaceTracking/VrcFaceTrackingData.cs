@@ -161,7 +161,10 @@ internal sealed class VrcFaceTrackingData
         mouth.ClearWeights();
         foreach (var parameter in MouthParameters)
             mouth.SetWeight(parameter.Shape, Positive(parameter.Name));
-        mouth.SetWeight(MouthShape.JawOpen, Math.Max(0f, Get("JawOpen") - Positive("MouthClosed")));
+        // the jaw and the lips held over it go out apart, the avatar decides how they meet. folding MouthClosed into
+        // the jaw left a talking mouth near shut, both read high through speech -xlinka
+        mouth.SetWeight(MouthShape.JawOpen, Positive("JawOpen"));
+        mouth.SetWeight(MouthShape.MouthClosed, Positive("MouthClosed"));
         Split(mouth, "JawX", MouthShape.JawLeft, MouthShape.JawRight);
         mouth.SetWeight(MouthShape.JawForward, Positive("JawZ"));
         mouth.SetWeight(MouthShape.MouthWide, Average("MouthStretchLeft", "MouthStretchRight"));

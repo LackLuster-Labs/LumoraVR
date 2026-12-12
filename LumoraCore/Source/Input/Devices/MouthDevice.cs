@@ -60,7 +60,10 @@ public enum MouthShape
     NoseSneerLeft,
     NoseSneerRight,
     // upper lip pushed up from below, the lower lip's version is LowerLipOverlay
-    UpperLipShrug
+    UpperLipShrug,
+    // lips held together over an open jaw, never more than JawOpen. JawOpen is the jaw alone, an avatar with no
+    // closing shape takes the lip gap JawOpen - MouthClosed instead -xlinka
+    MouthClosed
 }
 
 // untracked mouth weights stay zero until the hardware hook publishes a sample - xlinka

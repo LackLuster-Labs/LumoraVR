@@ -258,8 +258,9 @@ public sealed class SteamLinkFaceDriver : IInputDriver
     private static void WriteMouth(MouthDevice mouth, Dictionary<string, float> w)
     {
         mouth.IsTracking = true;
-        float lipsToward = Get(w, "LipsToward");
-        mouth.SetWeight(MouthShape.JawOpen, Clamp01(Get(w, "JawDrop") - lipsToward));
+        // lips toward = lips held together over the dropped jaw, sent on its own channel not taken off the jaw
+        mouth.SetWeight(MouthShape.JawOpen, Clamp01(Get(w, "JawDrop")));
+        mouth.SetWeight(MouthShape.MouthClosed, Clamp01(Get(w, "LipsToward")));
         mouth.SetWeight(MouthShape.JawLeft, Get(w, "JawSidewaysLeft"));
         mouth.SetWeight(MouthShape.JawRight, Get(w, "JawSidewaysRight"));
         mouth.SetWeight(MouthShape.JawForward, Get(w, "JawThrust"));

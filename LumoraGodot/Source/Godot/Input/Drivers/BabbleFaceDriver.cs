@@ -246,7 +246,8 @@ public sealed class BabbleFaceDriver : IInputDriver
     private static void WriteMouth(MouthDevice mouth, Dictionary<string, float> w)
     {
         mouth.IsTracking = true;
-        mouth.SetWeight(MouthShape.JawOpen, Clamp01(Get(w, "jawOpen") - Get(w, "mouthClose")));
+        mouth.SetWeight(MouthShape.JawOpen, Clamp01(Get(w, "jawOpen")));
+        mouth.SetWeight(MouthShape.MouthClosed, Clamp01(Get(w, "mouthClose")));
         mouth.SetWeight(MouthShape.JawLeft, Get(w, "jawLeft"));
         mouth.SetWeight(MouthShape.JawRight, Get(w, "jawRight"));
         mouth.SetWeight(MouthShape.JawForward, Get(w, "jawForward"));
