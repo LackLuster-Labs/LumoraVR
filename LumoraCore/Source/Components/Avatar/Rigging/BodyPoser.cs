@@ -117,7 +117,7 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
         base.OnUpdate(delta);
         LayFilters();
         if (_mine)
-            Steer();
+            Steer(delta);
     }
 
     private void LayFilters()
@@ -276,7 +276,11 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
         public Grabbable? PoleGrab;
         public bool PoleHeld, Gripped, Lever;
         public float3 Grip;
-        public floatQ GripTurn = floatQ.Identity, PartTurn = floatQ.Identity;
+        public floatQ GripTurn = floatQ.Identity, PartTurn = floatQ.Identity, PoleGripTurn = floatQ.Identity;
+        // the hand's turn since the grip as it reaches the far end, eased, the hand's own last turn and how fast it
+        // has been turning -xlinka
+        public floatQ Carried = floatQ.Identity, Raw = floatQ.Identity;
+        public float3 Spin;
     }
 
     // world thread on the wearers own machine, null when this body cant be posed -xlinka
@@ -545,7 +549,7 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
         return (Engine.Current?.InputInterface?.IsVRActive == true) == _headset;
     }
 
-    private void Steer()
+    private void Steer(float delta)
     {
         var root = OwnRoot();
         if (!StillPosing(root))
@@ -577,7 +581,7 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
                 handle.Gripped = false;
             if (!handle.Held)
                 continue;
-            float3 at = handle.PoleHeld ? PoleCarry(handle, space, deliberate) : space.GlobalPointToLocal(handle.Slot.GlobalPosition);
+            float3 at = handle.PoleHeld ? PoleCarry(handle, space, deliberate, delta) : space.GlobalPointToLocal(handle.Slot.GlobalPosition);
             switch (handle.Part)
             {
                 case Part.Hips: _hips = at; break;
@@ -611,7 +615,7 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
                 var handle = _handles[i];
                 if (handle is not { Held: true } || handle.Slot.IsDestroyed)
                     continue;
-                floatQ turn = handle.PoleHeld ? PoleTurn(handle, space) : space.GlobalRotationToLocal(handle.Slot.GlobalRotation);
+                floatQ turn = handle.PoleHeld ? PoleTurn(handle) : space.GlobalRotationToLocal(handle.Slot.GlobalRotation);
                 switch (handle.Part)
                 {
                     case Part.Hips: _hipsTurn = (_swing.Inverse * turn).Normalized; turned = true; break;
@@ -1036,7 +1040,7 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
     // where the hand on a pole puts its ball. a turning hand swings the ball round the knob like the far end of a stick
     // only when turning is meant, a screen carry swings with the view and would sweep the part round every look. the
     // grip is read again when that changes so the ball never jumps -xlinka
-    private float3 PoleCarry(Handle handle, Slot space, bool lever)
+    private float3 PoleCarry(Handle handle, Slot space, bool lever, float delta)
     {
         var hold = handle.Pole!.Parent ?? handle.Pole;
         float3 hand = space.GlobalPointToLocal(hold.GlobalPosition);
@@ -1048,18 +1052,64 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
             handle.Grip = PartAt(handle.Part) - hand;
             handle.GripTurn = turn;
             handle.PartTurn = PartFinal(handle.Part);
+            handle.PoleGripTurn = space.GlobalRotationToLocal(handle.Pole.GlobalRotation);
+            handle.Carried = handle.Raw = floatQ.Identity;
+            handle.Spin = float3.Zero;
         }
         if (!lever)
             return hand + handle.Grip;
-        return hand + (turn * handle.GripTurn.Inverse).Normalized * handle.Grip;
+        Ease(handle, (turn * handle.GripTurn.Inverse).Normalized, delta);
+        return hand + handle.Carried * handle.Grip;
     }
 
-    // the part turns with the hand from how both stood at the grip, the pole and its part are one stick -xlinka
-    private static floatQ PoleTurn(Handle handle, Slot space)
+    // the part turns with the eased hand from how both stood at the grip, the pole and its part are one stick -xlinka
+    private static floatQ PoleTurn(Handle handle) => (handle.Carried * handle.PartTurn).Normalized;
+
+    // POLE EASING. a long pole turns a small wrist wobble into a big swing at the far end, so the turn it carries is
+    // eased by how fast the hand turns: held still, a shake mostly stays in the hand, a meant turn opens the ease right
+    // up and lands a few frames after the hand stops. the hand's place is never eased and the ball stays on the end of
+    // the eased stick, which the pole in the hand shows -xlinka
+    private const float PoleEaseHz = 1f;
+    private const float PoleEasePerTurn = 4f;
+    private const float PoleSpinHz = 1f;
+
+    private static void Ease(Handle handle, floatQ raw, float delta)
     {
-        var hold = handle.Pole!.Parent ?? handle.Pole;
-        floatQ delta = (space.GlobalRotationToLocal(hold.GlobalRotation) * handle.GripTurn.Inverse).Normalized;
-        return (delta * handle.PartTurn).Normalized;
+        float dt = System.Math.Clamp(delta, 1e-4f, 0.1f);
+        if (floatQ.Dot(raw, handle.Raw) < 0f)
+            raw = new floatQ(-raw.x, -raw.y, -raw.z, -raw.w);
+        float3 spin = Spin((raw * handle.Raw.Inverse).Normalized) / dt;
+        handle.Raw = raw;
+        handle.Spin += (spin - handle.Spin) * Follow(PoleSpinHz, dt);
+        float hz = PoleEaseHz + PoleEasePerTurn * handle.Spin.Length;
+        handle.Carried = floatQ.Slerp(handle.Carried, raw, Follow(hz, dt)).Normalized;
+    }
+
+    // the share of the way a follow at that many hertz closes in one frame
+    private static float Follow(float hz, float dt) => dt / (dt + 1f / (2f * MathF.PI * hz));
+
+    // a turn as its axis times its angle in radians
+    private static float3 Spin(floatQ turn)
+    {
+        if (turn.w < 0f)
+            turn = new floatQ(-turn.x, -turn.y, -turn.z, -turn.w);
+        var axis = new float3(turn.x, turn.y, turn.z);
+        float sine = axis.Length;
+        if (sine < 1e-7f)
+            return axis * 2f;
+        return axis * (2f * MathF.Atan2(sine, turn.w) / sine);
+    }
+
+    // the pole in a turning hand shows the eased stick, pivoting on the hand, so its end is where the ball goes -xlinka
+    private static void ShowEasedPole(Handle handle, Slot space)
+    {
+        if (!handle.PoleHeld || !handle.Lever || !handle.Gripped || handle.Pole is not { IsDestroyed: false } pole || pole.Parent is not { } hold)
+            return;
+        float3 hand = space.GlobalPointToLocal(hold.GlobalPosition);
+        float3 end = space.LocalPointToGlobal(hand + handle.Carried * handle.Grip);
+        if (float3.DistanceSquared(pole.GlobalPosition, end) > 1e-10f)
+            pole.GlobalPosition = end;
+        pole.GlobalRotation = space.LocalRotationToGlobal((handle.Carried * handle.PoleGripTurn).Normalized);
     }
 
     private float3 PartAt(Part part) => part switch
@@ -1127,6 +1177,8 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
     // a pole in a hand stays there, its ball follows it -xlinka
     private static void PlacePole(Handle handle, Slot space, float3 at, in float3 size)
     {
+        if (handle.PoleHeld)
+            ShowEasedPole(handle, space);
         if (handle.Pole is not { IsDestroyed: false } pole || handle.PoleHeld)
             return;
         float3 global = space.LocalPointToGlobal(at);
