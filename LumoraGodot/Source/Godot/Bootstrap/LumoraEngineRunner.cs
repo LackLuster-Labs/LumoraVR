@@ -1174,6 +1174,9 @@ public partial class LumoraEngineRunner : Node
 				LumoraLogger.Debug("PhaseEngineCoreInit: Hooks registered");
 			}
 
+			// desktop capture and input live in their own assembly, handed in before anything asks for a monitor
+			Lumora.Core.Desktop.DesktopPlatform.Use(Lumora.Core.Desktop.DesktopBackends.Pick);
+
 			// BEFORE InitializeAsync cos it auto-hosts the local home and that listener shits itself with no manager
 			// registered
 			// Steam is already initialized here, early in _Ready -xlinka

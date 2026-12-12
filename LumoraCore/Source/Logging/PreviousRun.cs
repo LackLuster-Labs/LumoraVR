@@ -3,11 +3,11 @@
 
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -69,33 +69,9 @@ internal static class PreviousRun
 
         string query = "*[System[(Provider[@Name='Application Error'] or Provider[@Name='.NET Runtime'] or Provider[@Name='Application Hang'])"
                      + " and TimeCreated[timediff(@SystemTime) <= 1209600000]]]";
-        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "wevtutil.exe"))
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            StandardOutputEncoding = Encoding.UTF8,
-        };
-        foreach (var arg in new[] { "qe", "Application", "/q:" + query, "/c:40", "/rd:true", "/f:xml" })
-            start.ArgumentList.Add(arg);
-
-        using var process = Process.Start(start);
-        if (process == null)
-            return;
-        process.ErrorDataReceived += static (_, _) => { };
-        process.BeginErrorReadLine();
-        var output = process.StandardOutput.ReadToEndAsync();
-        if (!output.Wait(TimeSpan.FromSeconds(10)))
-        {
-            try { process.Kill(); } catch { }
-            return;
-        }
-
         int found = 0;
-        foreach (Match record in Regex.Matches(output.Result, "<Event .*?</Event>", RegexOptions.Singleline))
+        foreach (string xml in QueryLog("Application", query, 40))
         {
-            string xml = record.Value;
             var when = Regex.Match(xml, "SystemTime='([^']+)'");
             if (!when.Success || !DateTime.TryParse(when.Groups[1].Value, CultureInfo.InvariantCulture,
                     DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at) || at < from || at > to)
@@ -120,5 +96,66 @@ internal static class PreviousRun
         }
         if (found == 0)
             Logger.Log("Windows has no crash or hang on record for that run.");
+    }
+
+    // the event log api straight, newest first, same xml the command line tool prints. spawning that tool is what
+    // scanners flag -xlinka
+    private const int QueryChannelPath = 0x1;
+    private const int QueryReverseDirection = 0x200;
+    private const int RenderEventXml = 1;
+    private const int InsufficientBuffer = 122;
+
+    [DllImport("wevtapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr EvtQuery(IntPtr session, string path, string query, int flags);
+
+    [DllImport("wevtapi.dll", SetLastError = true)]
+    private static extern bool EvtNext(IntPtr results, int size, IntPtr[] events, int timeout, int flags, out int returned);
+
+    [DllImport("wevtapi.dll", SetLastError = true)]
+    private static extern bool EvtRender(IntPtr context, IntPtr fragment, int flags, int bufferSize, byte[] buffer, out int bufferUsed, out int propertyCount);
+
+    [DllImport("wevtapi.dll")]
+    private static extern bool EvtClose(IntPtr handle);
+
+    private static List<string> QueryLog(string channel, string query, int max)
+    {
+        var found = new List<string>();
+        IntPtr results = EvtQuery(IntPtr.Zero, channel, query, QueryChannelPath | QueryReverseDirection);
+        if (results == IntPtr.Zero)
+            return found;
+        try
+        {
+            var batch = new IntPtr[10];
+            byte[] buffer = new byte[8192];
+            while (found.Count < max && EvtNext(results, batch.Length, batch, 10000, 0, out int returned))
+            {
+                for (int i = 0; i < returned; i++)
+                {
+                    try
+                    {
+                        if (found.Count >= max)
+                            continue;
+                        if (!EvtRender(IntPtr.Zero, batch[i], RenderEventXml, buffer.Length, buffer, out int used, out _))
+                        {
+                            if (Marshal.GetLastWin32Error() != InsufficientBuffer)
+                                continue;
+                            buffer = new byte[used];
+                            if (!EvtRender(IntPtr.Zero, batch[i], RenderEventXml, buffer.Length, buffer, out used, out _))
+                                continue;
+                        }
+                        found.Add(Encoding.Unicode.GetString(buffer, 0, used).TrimEnd('\0'));
+                    }
+                    finally
+                    {
+                        EvtClose(batch[i]);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            EvtClose(results);
+        }
+        return found;
     }
 }

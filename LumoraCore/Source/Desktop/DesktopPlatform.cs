@@ -2,44 +2,49 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using System.Threading;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Desktop;
 
-// Android must be detected before Linux and Wine cannot provide host-desktop capture
-// Wayland needs the portal rather than XWayland screen capture - xlinka
+// the capture and input backends live in LumoraDesktop, the host hands its picker in once at startup.
+// nothing handed in = no desktop, and an ask before then does not latch the answer - xlinka
 public static class DesktopPlatform
 {
-    private static readonly Lazy<IDesktopBackend?> _backend = new(Pick);
+    private static readonly object Gate = new();
+    private static Func<IDesktopBackend?>? _pick;
+    private static IDesktopBackend? _backend;
+    private static bool _picked;
 
-    public static IDesktopBackend? Backend => _backend.Value;
-
-    public static bool IsSupported => Backend != null;
-
-    private static IDesktopBackend? Pick()
+    public static void Use(Func<IDesktopBackend?> pick)
     {
-        try
-        {
-            if (OperatingSystem.IsAndroid())
-                return null;
-            if (OperatingSystem.IsWindows())
-                return Engine.IsWine ? null : new WindowsDesktopBackend();
-            if (OperatingSystem.IsLinux())
-            {
-                if (IsWaylandSession())
-                    return PortalDesktopBackend.TryCreate();
-                if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY")))
-                    return X11DesktopBackend.TryCreate();
-            }
-        }
-        catch (Exception ex)
-        {
-            LumoraLogger.Warn($"DesktopPlatform: no desktop capture: {ex.Message}");
-        }
-        return null;
+        lock (Gate)
+            _pick = pick;
     }
 
-    private static bool IsWaylandSession()
-        => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY"))
-            || string.Equals(Environment.GetEnvironmentVariable("XDG_SESSION_TYPE"), "wayland", StringComparison.OrdinalIgnoreCase);
+    public static IDesktopBackend? Backend
+    {
+        get
+        {
+            if (Volatile.Read(ref _picked))
+                return _backend;
+            lock (Gate)
+            {
+                if (_picked || _pick == null)
+                    return _backend;
+                try
+                {
+                    _backend = _pick();
+                }
+                catch (Exception ex)
+                {
+                    LumoraLogger.Warn($"DesktopPlatform: no desktop capture: {ex.Message}");
+                }
+                Volatile.Write(ref _picked, true);
+                return _backend;
+            }
+        }
+    }
+
+    public static bool IsSupported => Backend != null;
 }

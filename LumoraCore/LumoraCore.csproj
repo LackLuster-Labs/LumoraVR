@@ -37,6 +37,11 @@
     <ProjectReference Include="..\LumoraShading\LumoraShading.csproj" />
   </ItemGroup>
 
+  <!-- the desktop capture backends sit in their own assembly and share the DBus wire with the media sessions -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="LumoraDesktop" />
+  </ItemGroup>
+
   <!-- every Locale/<code>.json gets embedded, a new language needs no other change -->
   <ItemGroup>
     <EmbeddedResource Include="..\Locale\*.json" LogicalName="Lumora.Locale.%(Filename)%(Extension)" />

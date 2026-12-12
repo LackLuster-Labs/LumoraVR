@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <LangVersion>13</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>Lumora.Core.Desktop</RootNamespace>
+    <AssemblyName>LumoraDesktop</AssemblyName>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <Description>Desktop capture and input for the desktop screen and screen share.</Description>
+    <Company>Lumora Project</Company>
+    <Product>LumoraDesktop</Product>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+
+  <!-- the platform side of desktop capture and control, kept out of the engine assembly so it doesn't carry
+       screen grab, input and everything else in one file. the engine picks it up through DesktopPlatform.Use -xlinka -->
+  <ItemGroup>
+    <ProjectReference Include="..\LumoraCore\LumoraCore.csproj" />
+  </ItemGroup>
+</Project>

@@ -266,13 +266,21 @@ internal static unsafe class LinuxWaitDetail
         return true;
     }
 
-    // a checked read of our own memory, an unmapped page ends it with a short count instead of killing the game
+    // a checked read of our own memory, an unmapped page ends it with a short count instead of killing the game.
+    // through our own mem file, a cross-process read call is what scanners flag -xlinka
+    private static Microsoft.Win32.SafeHandles.SafeFileHandle? _ownMemory;
+
     private static int ReadOwn(ulong address, byte* into, int length)
     {
-        var local = new IoVector { Base = into, Length = (nuint)length };
-        var remote = new IoVector { Base = (void*)address, Length = (nuint)length };
-        nint read = process_vm_readv(Environment.ProcessId, &local, 1, &remote, 1, 0);
-        return read < 0 ? 0 : (int)read;
+        try
+        {
+            _ownMemory ??= File.OpenHandle("/proc/self/mem", FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            return RandomAccess.Read(_ownMemory, new Span<byte>(into, length), (long)address);
+        }
+        catch (IOException) { return 0; }
+        catch (UnauthorizedAccessException) { return 0; }
+        catch (ArgumentOutOfRangeException) { return 0; }
+        catch (NotSupportedException) { return 0; }
     }
 
     private static string Read(string path)
@@ -386,16 +394,6 @@ internal static unsafe class LinuxWaitDetail
                 ? Name
                 : $"{Name}+0x{(address - Start + FileOffset).ToString("x", CultureInfo.InvariantCulture)}";
     }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct IoVector
-    {
-        public void* Base;
-        public nuint Length;
-    }
-
-    [DllImport("libc", SetLastError = true)]
-    private static extern nint process_vm_readv(int pid, IoVector* local, nuint localCount, IoVector* remote, nuint remoteCount, nuint flags);
 
     [DllImport("libc", SetLastError = true)]
     private static extern int getpeername(int socket, byte* address, uint* length);

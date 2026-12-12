@@ -29,6 +29,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LumoraFluids", "..\LumoraFl
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LumoraFluidsHooks", "..\LumoraFluidsHooks\LumoraFluidsHooks.csproj", "{0927FD17-5164-409A-82E4-4313807D9141}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LumoraDesktop", "..\LumoraDesktop\LumoraDesktop.csproj", "{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}"
+EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LiteNetLib", "..\ThirdParty\LiteNetLib\LiteNetLib.csproj", "{4B1E6C2A-7D3F-4E8B-9A51-2C6D8E0F3B17}"
 EndProject
 Global
@@ -359,6 +361,30 @@ Global
 		{0927FD17-5164-409A-82E4-4313807D9141}.Release|x64.Build.0 = Release|Any CPU
 		{0927FD17-5164-409A-82E4-4313807D9141}.Release|x86.ActiveCfg = Release|Any CPU
 		{0927FD17-5164-409A-82E4-4313807D9141}.Release|x86.Build.0 = Release|Any CPU
+		{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}.Debug|x64.Build.0 = Debug|Any CPU
+		{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}.Debug|x86.Build.0 = Debug|Any CPU
+		{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}.ExportDebug|Any CPU.ActiveCfg = Release|Any CPU
+		{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}.ExportDebug|Any CPU.Build.0 = Release|Any CPU
+		{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}.ExportDebug|x64.ActiveCfg = ExportDebug|Any CPU
+		{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}.ExportDebug|x64.Build.0 = ExportDebug|Any CPU
+		{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}.ExportDebug|x86.ActiveCfg = ExportDebug|Any CPU
+		{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}.ExportDebug|x86.Build.0 = ExportDebug|Any CPU
+		{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}.ExportRelease|Any CPU.ActiveCfg = Release|Any CPU
+		{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}.ExportRelease|Any CPU.Build.0 = Release|Any CPU
+		{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}.ExportRelease|x64.ActiveCfg = ExportRelease|Any CPU
+		{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}.ExportRelease|x64.Build.0 = ExportRelease|Any CPU
+		{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}.ExportRelease|x86.ActiveCfg = ExportRelease|Any CPU
+		{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}.ExportRelease|x86.Build.0 = ExportRelease|Any CPU
+		{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}.Release|x64.ActiveCfg = Release|Any CPU
+		{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}.Release|x64.Build.0 = Release|Any CPU
+		{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}.Release|x86.ActiveCfg = Release|Any CPU
+		{C254D1EC-7BAC-4EAD-9FC9-7D45FF608753}.Release|x86.Build.0 = Release|Any CPU
 		{4B1E6C2A-7D3F-4E8B-9A51-2C6D8E0F3B17}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{4B1E6C2A-7D3F-4E8B-9A51-2C6D8E0F3B17}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{4B1E6C2A-7D3F-4E8B-9A51-2C6D8E0F3B17}.Debug|x64.ActiveCfg = Debug|Any CPU

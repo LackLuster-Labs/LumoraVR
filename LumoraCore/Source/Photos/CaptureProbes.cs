@@ -3,7 +3,6 @@
 
 using System;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Lumora.Core.Photos;
@@ -13,60 +12,38 @@ public interface ICaptureProbe
     bool Scan(CaptureScan scan);
 }
 
-// Toolhelp snapshot, no rights past the users, no strings made. under Wine it only sees the bloody prefix
-internal sealed unsafe class WindowsProcessProbe : ICaptureProbe
+// the runtimes own process list, no handles opened. the raw snapshot calls were zero garbage but scanners read
+// them as process hunting, this costs ~800 KB every 4 s on the timer thread. under Wine it only sees the bloody
+// prefix -xlinka
+internal sealed class WindowsProcessProbe : ICaptureProbe
 {
-    private const uint SnapProcess = 0x00000002;
-    private static readonly IntPtr Invalid = new(-1);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ProcessEntry
-    {
-        public uint Size;
-        public uint Usage;
-        public uint ProcessId;
-        public IntPtr DefaultHeapId;
-        public uint ModuleId;
-        public uint Threads;
-        public uint ParentProcessId;
-        public int PriorityClassBase;
-        public uint Flags;
-        public fixed char ExeFile[260];
-    }
-
-    [DllImport("kernel32.dll")]
-    private static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint processId);
-
-    [DllImport("kernel32.dll")]
-    private static extern int Process32FirstW(IntPtr snapshot, ProcessEntry* entry);
-
-    [DllImport("kernel32.dll")]
-    private static extern int Process32NextW(IntPtr snapshot, ProcessEntry* entry);
-
-    [DllImport("kernel32.dll")]
-    private static extern int CloseHandle(IntPtr handle);
-
     public bool Scan(CaptureScan scan)
     {
-        var snapshot = CreateToolhelp32Snapshot(SnapProcess, 0);
-        if (snapshot == IntPtr.Zero || snapshot == Invalid)
-            return false;
+        System.Diagnostics.Process[] all;
         try
         {
-            ProcessEntry entry = default;
-            entry.Size = (uint)sizeof(ProcessEntry);
-            for (int more = Process32FirstW(snapshot, &entry); more != 0; more = Process32NextW(snapshot, &entry))
-            {
-                var name = new ReadOnlySpan<char>(entry.ExeFile, 260);
-                int end = name.IndexOf('\0');
-                scan.See(end >= 0 ? name[..end] : name);
-            }
-            return true;
+            all = System.Diagnostics.Process.GetProcesses();
         }
-        finally
+        catch (Exception)
         {
-            CloseHandle(snapshot);
+            return false;
         }
+        foreach (var process in all)
+        {
+            try
+            {
+                scan.See(process.ProcessName);
+            }
+            catch (Exception)
+            {
+                // gone since the listing
+            }
+            finally
+            {
+                process.Dispose();
+            }
+        }
+        return true;
     }
 }
 

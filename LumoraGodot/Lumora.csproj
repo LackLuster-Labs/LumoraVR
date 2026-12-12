@@ -106,6 +106,7 @@
   </Target>
   <ItemGroup>
     <ProjectReference Include="..\LumoraCore\LumoraCore.csproj" />
+    <ProjectReference Include="..\LumoraDesktop\LumoraDesktop.csproj" />
     <ProjectReference Include="..\LumoraHooks\LumoraHooks.csproj" />
     <ProjectReference Include="..\LumoraFluidsHooks\LumoraFluidsHooks.csproj" />
   </ItemGroup>
