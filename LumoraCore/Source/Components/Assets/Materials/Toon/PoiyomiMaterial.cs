@@ -34,11 +34,20 @@ public class PoiyomiMaterial : MaterialProvider, ICommonMaterial, ICustomInspect
     // -1 = queue from the render state
     public readonly Sync<int> RenderQueue;
 
+    // draws the surface a second time after the first, the 2nd Pass properties pick its look and render state
+    // any Poiyomi material can have one, an import of a Two Pass shader turns it on -xlinka
+    public readonly Sync<bool> TwoPass;
+
+    // Lil Fur shells after the surface, an import of a + Lil Fur shader turns it on, see PoiyomiFur
+    public readonly Sync<PoiyomiFur> Fur;
+
     private readonly Dictionary<ShaderUniformParam, PropertyObserver> _observers = new();
     // name lookup over Properties, first of a name wins. rebuilt on any add, remove or rename
     private readonly Dictionary<string, ShaderUniformParam> _byName = new();
     private bool _indexDirty = true;
     private bool _isUpdatingMaterial;
+    // the 2nd pass, outline and fur went out as a pass list, which has to be taken back before an outline chains alone
+    private bool _passListSent;
 
     // a value Build didnt read through ReadForSource cant change the text
     // swapped whole cos changes can arrive on the sync thread -xlinka
@@ -98,6 +107,10 @@ public class PoiyomiMaterial : MaterialProvider, ICommonMaterial, ICustomInspect
     // two materials with one key share one compiled shader so AvatarMemory counts it once
     public long ToonSourceKey { get; private set; }
     public int ToonPasses { get; private set; }
+    // whole surface compiles among them, the main pass, a 2nd pass and one per fur coat however many shells it draws
+    public int ToonSurfaceCompiles { get; private set; }
+    public bool ToonOutline { get; private set; }
+    public int ToonShells { get; private set; }
 
     public override bool HasShaderStandIn => true;
 
@@ -105,6 +118,8 @@ public class PoiyomiMaterial : MaterialProvider, ICommonMaterial, ICustomInspect
     {
         Properties = new SyncList<ShaderUniformParam>();
         RenderQueue = new Sync<int>(this, -1);
+        TwoPass = new Sync<bool>(this, false);
+        Fur = new Sync<PoiyomiFur>(this, PoiyomiFur.Off);
         Properties.ElementsAdded += OnPropertiesAdded;
         Properties.ElementsRemoving += OnPropertiesRemoving;
         Properties.ElementsRemoved += OnPropertiesRemoved;
@@ -193,10 +208,22 @@ public class PoiyomiMaterial : MaterialProvider, ICommonMaterial, ICustomInspect
                     textures.Add(param.Name.Value);
             }
             var reads = _readsBuilding = new HashSet<string>(StringComparer.Ordinal);
-            var (main, outline) = PoiyomiShaderSource.Build(_readForSource ??= ReadForSource, textures);
+            var sources = PoiyomiShaderSource.Build(_readForSource ??= ReadForSource, textures, TwoPass.Value, Fur.Value);
             _sourceReads = reads;
-            ToonSourceKey = ((long)StringComparer.Ordinal.GetHashCode(main) << 32) ^ (uint)(outline == null ? 0 : StringComparer.Ordinal.GetHashCode(outline)) ^ main.Length;
-            ToonPasses = outline == null ? 1 : 2;
+            var (main, second, outline) = (sources.Main, sources.Second, sources.Outline);
+            long key = ((long)StringComparer.Ordinal.GetHashCode(main) << 32) ^ (uint)(outline == null ? 0 : StringComparer.Ordinal.GetHashCode(outline)) ^ main.Length;
+            if (second != null)
+                key ^= unchecked((long)StringComparer.Ordinal.GetHashCode(second) * -7046029254386353131L);
+            if (sources.FurPre != null)
+                key ^= unchecked((long)StringComparer.Ordinal.GetHashCode(sources.FurPre) * 6364136223846793005L);
+            if (sources.Fur != null)
+                key ^= unchecked((long)StringComparer.Ordinal.GetHashCode(sources.Fur) * 1442695040888963407L);
+            ToonSourceKey = key;
+            ToonPasses = 1 + (second == null ? 0 : 1) + (outline == null ? 0 : 1) + sources.FurPreShells + sources.FurShells;
+            ToonSurfaceCompiles = 1 + (second == null ? 0 : 1) + (sources.FurPre == null ? 0 : 1) + (sources.Fur == null ? 0 : 1);
+            ToonOutline = outline != null;
+            ToonShells = sources.FurPreShells + sources.FurShells;
+            bool shells = sources.Fur != null;
             // standalone GPUs burn minutes and gigabytes of driver memory on one toon source, a joke, so they never
             // get one
             // and draw the stand-in which only needs the values. reads stay so a feature change still refreshes it
@@ -204,10 +231,59 @@ public class PoiyomiMaterial : MaterialProvider, ICommonMaterial, ICustomInspect
             if (Engine.UseConstrainedResources || !Components.Avatar.AvatarBudget.WantsToon(Slot))
             {
                 main = string.Empty;
+                second = null;
                 outline = null;
+                shells = false;
             }
-            asset.SetCustomShaderSource(main);
-            asset.SetNextPassShaderSource(outline ?? string.Empty);
+            if (shells)
+            {
+                // fur coats after the outline like Poiyomi's pass order, a shell a pass, one source per coat with each
+                // shell's height as its own uniform so the coat compiles once
+                var list = new List<string>();
+                var layers = new List<float>();
+                if (second != null)
+                {
+                    list.Add(second);
+                    layers.Add(0f);
+                }
+                if (outline != null)
+                {
+                    list.Add(outline);
+                    layers.Add(0f);
+                }
+                for (int i = 1; i <= sources.FurPreShells; i++)
+                {
+                    list.Add(sources.FurPre!);
+                    layers.Add(i / (float)sources.FurPreShells);
+                }
+                for (int i = 1; i <= sources.FurShells; i++)
+                {
+                    list.Add(sources.Fur!);
+                    layers.Add(i / (float)sources.FurShells);
+                }
+                asset.SetCustomShaderSource(main);
+                asset.SetCustomPassSources(list, layers);
+                _passListSent = true;
+            }
+            else if (second == null)
+            {
+                // the list goes first, emptying it unchains whatever hangs off the main pass, the outline included
+                if (_passListSent)
+                {
+                    asset.SetCustomPassSources(Array.Empty<string>());
+                    _passListSent = false;
+                }
+                asset.SetCustomShaderSource(main);
+                asset.SetNextPassShaderSource(outline ?? string.Empty);
+            }
+            else
+            {
+                // three passes is past the one chained pass, so the 2nd pass and the outline go as a pass list in
+                // Poiyomi's pass order, each a priority step above the last
+                asset.SetCustomShaderSource(main);
+                asset.SetCustomPassSources(outline == null ? new[] { second } : new[] { second, outline });
+                _passListSent = true;
+            }
             asset.SetFloat("RenderQueue", RenderQueue.Value);
 
             // everything is pushed below, so pending values are already covered

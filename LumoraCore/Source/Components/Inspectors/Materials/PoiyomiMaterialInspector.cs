@@ -404,15 +404,22 @@ public sealed class PoiyomiMaterialInspector : Component, IInspectorActionHandle
         areaLayout.Spacing.Value = 4f;
         areaLayout.StretchHeight.Value = true;
         ui.DescendInto(area);
-        BuildEditor(area, ui, field, param);
+        BuildEditor(area, ui, field, param, material);
         ui.Ascend();
         ui.PopStyle();
     }
 
-    private static void BuildEditor(Slot area, UIBuilder ui, PoiyomiField field, ShaderUniformParam param)
+    private static void BuildEditor(Slot area, UIBuilder ui, PoiyomiField field, ShaderUniformParam param, PoiyomiMaterial material)
     {
         switch (field.Kind)
         {
+            case PoiyomiFieldKind.Choice when PoiyomiActions.Has(field.Name):
+                var preset = area.AttachComponent<PoiyomiPresetEditor>();
+                preset.Options.Value = field.Options;
+                preset.Material.Target = material;
+                preset.Property.Value = field.Name;
+                preset.Setup(param.Value, "x", ui);
+                return;
             case PoiyomiFieldKind.Texture:
                 area.AttachComponent<TextureEditor>().Setup(param.Texture, "", ui);
                 return;

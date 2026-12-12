@@ -343,6 +343,7 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
 
             case MaterialType.Poiyomi:
                 // both passes come as source from the material via SetCustomShaderSource and SetNextPassShaderSource
+                // a 2nd pass takes the outline with it into SetCustomPassSources, see MaterialAssetHook.Passes
                 _usesShaderMaterial = true;
                 _shaderMaterial = new ShaderMaterial();
                 _nextPassMaterial = new ShaderMaterial();
@@ -1460,6 +1461,9 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
             MaterialPropertyApplicator.Apply(_shaderMaterial, _materialType, property, value);
             if (_nextPassMaterial != null)
                 MaterialPropertyApplicator.Apply(_nextPassMaterial, _materialType, property, value);
+            // and a 2nd pass with its outline in the pass list, see MaterialAssetHook.Passes
+            if (_customPasses.Count > 0)
+                ApplyToCustomPasses(property, value);
             return;
         }
 

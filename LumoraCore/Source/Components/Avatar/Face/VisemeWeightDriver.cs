@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using Lumora.Core;
 using Lumora.Core.Input;
+using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components.Avatar;
 
@@ -20,9 +21,16 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
     public readonly SyncRef<LipSyncAnalyzer> Source = new();
     public readonly Sync<float> StrengthMultiplier = new();
 
+    // a row per name. with ShapeVisemes empty row i is viseme i on ShapeMesh, how older saves and imports lay it out
     public readonly SyncRef<SkinnedMeshRenderer> ShapeMesh = new();
     public readonly SyncFieldList<string> ShapeNames = new();
     public readonly Sync<bool> ExactShapes = new();
+    // appended, older saves stop above here
+    // a row's own mesh and viseme where these reach it, so any mesh and any number of shapes per viseme. empty with
+    // ExactShapes off, the wearer's machine guesses by name and writes the guess into all three, then the rows are the
+    // mapping -xlinka
+    public readonly SyncRefList<SkinnedMeshRenderer> ShapeMeshes = new();
+    public readonly SyncFieldList<Viseme> ShapeVisemes = new();
 
     // lowercase name tokens per viseme, a blendshape matches if any token is in its name via HasToken
     private static readonly Dictionary<Viseme, string[]> Keywords = new()
@@ -60,6 +68,7 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
     private readonly List<(SkinnedMeshRenderer Renderer, int Index, Viseme V)> _targets = new();
     private bool _resolved;
     private float _retry;
+    private float _fillWait;
     private readonly AvatarFaceWearer _wearer = new();
     private MouthStreamManager? _mouth;
     private MouthExpressionDriver? _expressions;
@@ -70,6 +79,23 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
         ShapeMesh.OnTargetChange += _ => FaceShapesChanged();
         ExactShapes.Changed += _ => FaceShapesChanged();
         FaceMappingChanges.Watch(ShapeNames, FaceShapesChanged);
+        ShapeMeshes.OnChanged += _ => FaceShapesChanged();
+        FaceMappingChanges.Watch(ShapeVisemes, FaceShapesChanged);
+    }
+
+    // clears every row and switches ExactShapes off, the wearer's machine guesses again on its next pass and fills them
+    [SyncMethod]
+    public void GuessShapes()
+    {
+        ClearRows();
+        ExactShapes.Value = false;
+    }
+
+    private void ClearRows()
+    {
+        ShapeNames.Clear();
+        ShapeMeshes.Clear();
+        ShapeVisemes.Clear();
     }
 
     public override void OnInit()
@@ -95,6 +121,13 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
             return;
         }
 
+        if (_fillWait > 0f && (_fillWait -= delta) <= 0f)
+        {
+            if (FaceShapeFill.ShapesIn(Slot))
+                FaceShapesChanged();
+            else
+                _fillWait = 1f;
+        }
         if (!_resolved)
         {
             _retry -= delta;
@@ -187,6 +220,7 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
         _targets.Clear();
         _resolved = false;
         _retry = 0f;
+        _fillWait = 0f;
     }
 
     public override void OnAwake()
@@ -248,30 +282,38 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
         bool missing = false;
         var named = new HashSet<Viseme>();
         var mesh = ShapeMesh.Target;
-        if (mesh != null && !mesh.IsDestroyed)
+        for (int row = 0; row < ShapeNames.Count; row++)
         {
-            for (int v = 0; v < ShapeNames.Count && v < (int)Viseme.COUNT; v++)
+            var shape = ShapeNames[row];
+            if (string.IsNullOrEmpty(shape))
+                continue;
+            var v = row < ShapeVisemes.Count ? ShapeVisemes[row] : (Viseme)row;
+            if ((uint)v >= (uint)Viseme.COUNT)
+                continue;
+            var rowMesh = row < ShapeMeshes.Count && ShapeMeshes[row] is { } own ? own : mesh;
+            if (rowMesh == null || rowMesh.IsDestroyed)
+                continue;
+            int index = rowMesh.GetBlendShapeIndex(shape);
+            if (index < 0 && rowMesh.BlendShapeCount == 0)
+                missing = true;
+            if (index >= 0 && rowMesh.ClaimBlendShape(index, this, SkinnedMeshRenderer.BlendShapePriorityViseme))
             {
-                var shape = ShapeNames[v];
-                if (string.IsNullOrEmpty(shape))
-                    continue;
-                int index = mesh.GetBlendShapeIndex(shape);
-                if (index < 0 && mesh.BlendShapeCount == 0)
-                    missing = true;
-                if (index >= 0 && mesh.ClaimBlendShape(index, this, SkinnedMeshRenderer.BlendShapePriorityViseme))
-                {
-                    _targets.Add((mesh, index, (Viseme)v));
-                    named.Add((Viseme)v);
-                }
+                _targets.Add((rowMesh, index, v));
+                named.Add(v);
             }
         }
         _retry = 1f;
+        _fillWait = 0f;
 
         if (ExactShapes.Value)
         {
             _resolved = !missing;
             return;
         }
+
+        // only an empty driver fills, rows already there keep guessing around them like before
+        var guessed = ShapeNames.Count == 0 && FaceShapeFill.Writes(_wearer.Current)
+            ? new List<(SkinnedMeshRenderer Renderer, int Index, Viseme V)>() : null;
 
         foreach (var renderer in OwnParts.Components<SkinnedMeshRenderer>(Slot))
         {
@@ -280,7 +322,8 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
                 var name = renderer.BlendShapeName(i);
                 if (string.IsNullOrEmpty(name))
                     continue;
-                if (named.Count > 0 && ReferenceEquals(renderer, mesh) && renderer.OwnsBlendShape(i, this))
+                // before the guess only named rows hold shapes here
+                if (named.Count > 0 && renderer.OwnsBlendShape(i, this))
                     continue;
                 var lower = name.ToLowerInvariant();
 
@@ -303,11 +346,43 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
                     }
                 }
                 // claim the shape so the catch-all expression driver leaves it alone, one owner per shape
-                if (found is { } viseme && !named.Contains(viseme)
-                    && renderer.ClaimBlendShape(i, this, SkinnedMeshRenderer.BlendShapePriorityViseme))
+                if (found is not { } viseme || named.Contains(viseme))
+                    continue;
+                guessed?.Add((renderer, i, viseme));
+                if (renderer.ClaimBlendShape(i, this, SkinnedMeshRenderer.BlendShapePriorityViseme))
                     _targets.Add((renderer, i, viseme));
             }
         }
         _resolved = !missing;
+        if (guessed != null)
+            Fill(guessed);
+    }
+
+    // the guess written as rows, each with its own mesh and viseme. ExactShapes on after so the rows are the mapping
+    // from the next pass on -xlinka
+    private void Fill(List<(SkinnedMeshRenderer Renderer, int Index, Viseme V)> guessed)
+    {
+        if (!FaceShapeFill.ShapesIn(Slot))
+        {
+            _fillWait = 1f;
+            return;
+        }
+        if (guessed.Count == 0)
+            return;
+        foreach (var shape in guessed)
+        {
+            if (!FaceShapeFill.Nameable(shape.Renderer, shape.Index))
+                return;
+        }
+
+        ClearRows();
+        foreach (var (renderer, index, viseme) in guessed)
+        {
+            ShapeNames.Add(renderer.BlendShapeName(index));
+            ShapeMeshes.Add(renderer);
+            ShapeVisemes.Add(viseme);
+        }
+        ExactShapes.Value = true;
+        LumoraLogger.Debug($"VisemeWeightDriver: wrote {guessed.Count} guessed viseme shape(s) into its rows");
     }
 }

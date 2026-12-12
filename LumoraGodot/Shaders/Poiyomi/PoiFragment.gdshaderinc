@@ -1,6 +1,8 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 // Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
+// The POI_PASS_BASETWO parts from Poiyomi Toon Two Pass 10.0.32, same licence.
+// The POI_PASS_LILFUR parts from Poiyomi Toon + Lil Fur 10.0.32, its fur from lilToon (MIT, lilxyzw, see ThirdPartyLicenses/LIL_LICENSE.txt).
 // poiFragData.baseColor is the lit part (ALBEDO), poiFragData.finalColor the unlit part (EMISSION).
 // poiPostScale tracks post-lighting multiplies, light() applies it to what it adds as SPECULAR_LIGHT.
 // no shading or unlit outline: finalLighting 1, lit part goes out as EMISSION, ALBEDO black. -xlinka
@@ -372,6 +374,62 @@ void poiProximityColor(in PoiMesh poiMesh, in PoiCam poiCam, in PoiMods poiMods,
 	}
 }
 
+#if defined(POI_PASS_LILFUR)
+float poiFurNoise(in PoiMesh poiMesh)
+{
+#if defined(PROP_FURNOISEMASK)
+	return poiTexPan(_FurNoiseMask, poiUV(poiMesh.uv[_FurNoiseMaskUV], _FurNoiseMask_ST), _FurNoiseMaskPan).r;
+#else
+	return 1.0;
+#endif
+}
+
+// lilFur, the strand alpha at this shell's height. a shell holds one height where a fin ran root to tip
+void poiLilFur(inout PoiFragData poiFragData, in PoiMesh poiMesh)
+{
+	float furLayerShift = poi_fur_layer - poi_fur_layer * _FurRootOffset + _FurRootOffset;
+	float furLayerAbs = abs(furLayerShift);
+	float furNoiseMask = poiFurNoise(poiMesh);
+#if defined(POI_FUR_PRE)
+	float furAlpha = clamp(furNoiseMask - furLayerShift * furLayerAbs * furLayerAbs * furLayerAbs + 0.25 + _FurWidth, 0.0, 1.0);
+#else
+	float furAlpha;
+	if (_FurRenderingMode == 0.0)
+	{
+		furAlpha = clamp(furNoiseMask - furLayerShift * furLayerAbs * furLayerAbs * furLayerAbs + 0.25 + _FurWidth, 0.0, 1.0);
+	}
+	else
+	{
+		furAlpha = clamp(furNoiseMask - furLayerShift * furLayerAbs * furLayerAbs + _FurWidth, 0.0, 1.0);
+	}
+#endif
+#if defined(PROP_FURMASK)
+	if (_FurAlphaChannel <= 3)
+	{
+		vec4 furStrengths = vec4(_FurMaskStrengthR, _FurMaskStrengthG, _FurMaskStrengthB, _FurMaskStrengthA);
+		vec4 furMask = poiTexPan(_FurMask, poiUV(poiMesh.uv[_FurMaskUV], _FurMask_ST), _FurMaskPan);
+		furAlpha *= mix(1.0, furMask[_FurAlphaChannel], furStrengths[_FurAlphaChannel]);
+	}
+#endif
+	poiFragData.alpha *= furAlpha;
+}
+
+// applyFurAO as a scale. the strand gradient a fin had across its height is 0 on a shell -xlinka
+float poiFurAO(float furNoiseMask)
+{
+	float curvedFurLayer = clamp(poi_fur_layer, 0.0, 1.0);
+#if defined(POI_FUR_PRE)
+	return curvedFurLayer * _FurAO * 2.0 + 1.0 - _FurAO;
+#else
+	if (_FurRenderingMode == 0.0)
+	{
+		return curvedFurLayer * _FurAO * 2.0 + 1.0 - _FurAO;
+	}
+	return clamp(1.0 - furNoiseMask + furNoiseMask * curvedFurLayer, 0.0, 1.0) * _FurAO * 1.25 + 1.0 - _FurAO;
+#endif
+}
+#endif
+
 void fragment()
 {
 	VertexOut i;
@@ -441,7 +499,7 @@ void fragment()
 
 	poiMesh.isFrontFace = FRONT_FACING ? 1.0 : 0.0;
 
-#if !defined(POI_PASS_OUTLINE)
+#if !defined(POI_PASS_OUTLINE) && !defined(POI_PASS_LILFUR)
 	if (poiMesh.isFrontFace < 0.5 && float(_FlipBackfaceNormals) >= 0.5)
 	{
 		poiMesh.normals[0] *= -1.0;
@@ -641,6 +699,28 @@ void fragment()
 		applyDepthFX(poiFragData, poiCam, poiMesh, poiMods);
 #endif
 
+#if defined(POI_PASS_BASETWO)
+		// this pass clears the first pass mask and fills its own
+		if (_TwoPassFirstPassGlobalMaskIndex != 0.0)
+		{
+			applyToGlobalMask(poiMods, _TwoPassFirstPassGlobalMaskIndex - 1.0, _TwoPassFirtstPassApplyGlobalMaskBlendType, 0.0);
+		}
+		if (_TwoPassSecondPassGlobalMaskIndex != 0.0)
+		{
+			applyToGlobalMask(poiMods, _TwoPassSecondPassGlobalMaskIndex - 1.0, _TwoPassSecondPassApplyGlobalMaskBlendType, 1.0);
+		}
+#elif defined(POI_TWOPASS_MASKS)
+		// and the first pass the other way round, its own mask filled and the 2nd pass mask cleared
+		if (_TwoPassFirstPassGlobalMaskIndex != 0.0)
+		{
+			applyToGlobalMask(poiMods, _TwoPassFirstPassGlobalMaskIndex - 1.0, _TwoPassFirtstPassApplyGlobalMaskBlendType, 1.0);
+		}
+		if (_TwoPassSecondPassGlobalMaskIndex != 0.0)
+		{
+			applyToGlobalMask(poiMods, _TwoPassSecondPassGlobalMaskIndex - 1.0, _TwoPassSecondPassApplyGlobalMaskBlendType, 0.0);
+		}
+#endif
+
 #if defined(POI_DETAIL) && !defined(POI_PASS_OUTLINE)
 		ApplyDetailColor(poiFragData, poiMesh, poiMods);
 #endif
@@ -661,6 +741,10 @@ void fragment()
 
 #if defined(POI_DISSOLVE)
 		applyDissolve(poiFragData, poiMesh, poiMods, poiCam, poiLight);
+#endif
+
+#if defined(POI_PASS_LILFUR)
+		poiLilFur(poiFragData, poiMesh);
 #endif
 
 #if defined(POI_LIGHTING_SHADEMAP) && defined(POI_SHADING) && !defined(POI_PASS_OUTLINE)
@@ -855,10 +939,17 @@ void fragment()
 		poiFragData.baseColor = mix(poiFragData.baseColor, clamp(emissionBaseReplace, 0.0, 1.0), poiMax(emissionBaseReplace));
 #endif
 
+#if defined(POI_PASS_BASETWO)
+		if (_AlphaPremultiply2 >= 0.5)
+		{
+			poiFragData.baseColor *= clamp(poiFragData.alpha, 0.0, 1.0);
+		}
+#else
 		if (_AlphaPremultiply >= 0.5)
 		{
 			poiFragData.baseColor *= clamp(poiFragData.alpha, 0.0, 1.0);
 		}
+#endif
 
 		// lit part stays in baseColor, unlit part starts empty
 		poiFragData.finalColor = vec3(0.0);
@@ -909,11 +1000,31 @@ void fragment()
 			poiFragData.emission *= proxEmissionScale;
 		}
 
+#if defined(POI_PASS_LILFUR)
+		// fur rim from lilToon, the inverse curve of the direct light, pulled towards its grey by anti light
+		vec3 furRimDirectColor = max(poiLight.directColor, vec3(0.0));
+		vec3 furRimInvLighting = clamp((1.0 - furRimDirectColor) * sqrt(furRimDirectColor), 0.0, 1.0);
+		float furRimAntiLightValue = mix(1.0, dot(furRimInvLighting, vec3(1.0 / 3.0)), _FurRimAntiLight);
+		poiFragData.finalColor += poi_fur_layer * pow(clamp(1.0 - abs(dot(poiMesh.normals[0], poiCam.viewDir)), 0.0, 1.0), _FurRimFresnelPower) * furRimAntiLightValue * _FurRimColor.rgb * poiLight.directColor;
+#endif
+
+#if defined(POI_PASS_BASETWO)
+		poiFragData.alpha = _AlphaForceOpaque2 != 0.0 ? 1.0 : poiFragData.alpha;
+#elif !defined(POI_PASS_LILFUR)
 		poiFragData.alpha = _AlphaForceOpaque != 0.0 ? 1.0 : poiFragData.alpha;
+#endif
 
 		ApplyAlphaToCoverage(poiFragData, poiMesh);
 
 		applyDithering(poiFragData, poiCam);
+
+#if defined(POI_PASS_LILFUR)
+		// the fur AO lands on everything lit so far, its scale rides to light() in poiPostScale
+		float poiFurAOScale = poiFurAO(poiFurNoise(poiMesh));
+		poiFragData.baseColor *= poiFurAOScale;
+		poiFragData.finalColor *= poiFurAOScale;
+		poiPostScale *= poiFurAOScale;
+#endif
 
 		poiFragData.emission = max(poiFragData.emission * _PPEmissionMultiplier, vec3(0.0));
 		poiFragData.baseColor = max(poiFragData.baseColor * _PPFinalColorMultiplier, vec3(0.0));
@@ -937,6 +1048,41 @@ void fragment()
 		applyPostProcessing(poiFragData, poiMesh);
 #endif
 
+#if defined(POI_PASS_BASETWO)
+		// the 2nd pass clips on its own cutoff, inverted it keeps what the first pass cut away, the hair fringe case
+		if (_ModeTwoPass == POI_MODE_OPAQUE)
+		{
+			poiFragData.alpha = 1.0;
+		}
+		poiFragData.alpha = pow(clamp(poiFragData.alpha, 0.0, 1.0), _TwoPassAlphaPower);
+		float poiTwoPassClip = abs(_TwoPassAlphaCutoffInvert - clamp(poiFragData.alpha, 0.0, 1.0));
+		if (poiTwoPassClip - _TwoPassAlphaCutoff < 0.0)
+		{
+			discard;
+		}
+#elif defined(POI_PASS_LILFUR)
+		// cutout fur sharpens its alpha, transparent fur clips on the surface cutoff, as lilToon does
+#if defined(POI_FUR_PRE)
+		poiFragData.alpha = clamp(poiFragData.alpha * 5.0 - 2.0, 0.0, 1.0);
+		if (poiFragData.alpha == 0.0)
+		{
+			discard;
+		}
+#else
+		if (_FurRenderingMode == 0.0)
+		{
+			poiFragData.alpha = clamp(poiFragData.alpha * 5.0 - 2.0, 0.0, 1.0);
+			if (poiFragData.alpha == 0.0)
+			{
+				discard;
+			}
+		}
+		else if (poiFragData.alpha - _Cutoff < 0.0)
+		{
+			discard;
+		}
+#endif
+#else
 #if defined(POI_PASS_OUTLINE)
 		if (_Mode == POI_MODE_OPAQUE)
 		{
@@ -957,6 +1103,7 @@ void fragment()
 		{
 			poiFragData.alpha = 1.0;
 		}
+#endif
 #endif
 
 		poiFragData.finalColor += poiFragData.emission * poiMods.globalEmission;

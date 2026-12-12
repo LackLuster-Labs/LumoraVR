@@ -29,6 +29,8 @@ public static class AvatarLocale
 
     public static readonly LocaleText NeedsHeadset = "Calibration.Trackers.NeedsHeadset".AsLocale("Needs a headset");
     public static readonly LocaleText NeedsTracker = "Calibration.Trackers.NeedsTracker".AsLocale("Connect a tracker first");
+    public static readonly LocaleText TrackersNotShared = "Calibration.Trackers.NotShared".AsLocale("No trackers here. Your VR runtime doesn't hand trackers to games");
+    public static LocaleText TrackersWithoutRole(int count) => "Calibration.Trackers.NoRole".AsLocale("{0, plural, one {# tracker has no role, so your VR runtime keeps it from games} other {# trackers have no role, so your VR runtime keeps them from games}}. Give each one a role, in SteamVR under Settings, Controllers, Manage Trackers", count);
     public static readonly LocaleText NeedsHumanoid = "Calibration.Trackers.NeedsHumanoid".AsLocale("Needs a humanoid avatar");
     public static readonly LocaleText Instructions = "Calibration.Trackers.Instructions".AsLocale("Stand in a T-pose, feet under your hips.\nBlue: left. Red: right. Line up the hand balls.\nRelease, then pull both triggers. Menu: Cancel Calibration");
     public static readonly LocaleText HoldStill = "Calibration.Trackers.HoldStill".AsLocale("Hold the T-pose steady, then release and pull both triggers again.");

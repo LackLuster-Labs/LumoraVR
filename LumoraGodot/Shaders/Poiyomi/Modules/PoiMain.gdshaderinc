@@ -1,6 +1,7 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 // Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
+// The POI_PASS_BASETWO parts from Poiyomi Toon Two Pass 10.0.32, same licence.
 // imported content arrives X negated: world/object to UV mappings and object-space directions read X negated
 // polar and panosphere branch on fwidth: in light() that is defined only where the whole quad runs that light -xlinka
 
@@ -412,8 +413,27 @@ void poiApplyAlphaMask(inout PoiFragData poiFragData, in PoiMesh poiMesh)
 void applyMainColor(inout PoiFragData poiFragData, inout PoiMesh poiMesh, inout PoiCam poiCam, inout PoiMods poiMods, inout vec4 mainTexture)
 {
 	poiFragData.baseColor = mainTexture.rgb;
+#if defined(POI_PASS_BASETWO)
+	// the 2nd pass can swap in its own colour and alpha, or just its own alpha
+	if (_TwoPassOverrideFirstPassColor == 1.0)
+	{
+		poiFragData.baseColor *= poiThemeColor(poiMods, _TwoPassColor.rgb, _TwoPassColorThemeIndex);
+		poiFragData.alpha = mainTexture.a * _TwoPassColor.a;
+	}
+	else if (_TwoPassOverrideFirstPassColor == 2.0)
+	{
+		poiFragData.baseColor *= poiThemeColor(poiMods, _Color.rgb, _ColorThemeIndex);
+		poiFragData.alpha = mainTexture.a * _TwoPassAlphaOverride;
+	}
+	else
+	{
+		poiFragData.baseColor *= poiThemeColor(poiMods, _Color.rgb, _ColorThemeIndex);
+		poiFragData.alpha = mainTexture.a * _Color.a;
+	}
+#else
 	poiFragData.baseColor *= poiThemeColor(poiMods, _Color.rgb, _ColorThemeIndex);
 	poiFragData.alpha = mainTexture.a * _Color.a;
+#endif
 
 #if defined(POI_COLOR_ADJUST)
 #if defined(PROP_MAINCOLORADJUSTTEXTURE)

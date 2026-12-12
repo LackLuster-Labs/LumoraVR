@@ -157,6 +157,8 @@ Lumora's port to Godot and its changes are under the LumoraVR Source Available L
 
 Poiyomi Toon Shader carries code from others, each under MIT, with its notice kept where the code sits: wraikny (`Core/PoiHelpers.gdshaderinc`), mmikk (`Core/PoiStochastic.gdshaderinc`), orels1 (`Modules/PoiReflections.gdshaderinc`), yoship1639's UniToon (`Modules/PoiNormalCorrect.gdshaderinc`), and Unity's `Skybox-Cubed.shader` (`Modules/PoiCubemap.gdshaderinc`).
 
+The 2nd pass and Lil Fur parts derive from Poiyomi Toon Two Pass and Poiyomi Toon + Lil Fur 10.0.32, same copyright and license. The fur in them is lilxyzw's from lilToon, MIT, see [its license](LumoraGodot/Shaders/Poiyomi/ThirdPartyLicenses/LIL_LICENSE.txt).
+
 ## Xiexe's Unity Shaders
 
 `LumoraGodot/Shaders/Xiexe_Core.gdshaderinc`, the `Mat_Xiexe` shaders and `ToonExtendedMaterial.cs` derive from XSToon.

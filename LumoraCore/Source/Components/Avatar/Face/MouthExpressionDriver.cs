@@ -24,6 +24,13 @@ public sealed class MouthExpressionDriver : Component, IFaceDriver
     public readonly SyncFieldList<float2> ShapeRanges = new();
     public readonly Sync<bool> ExactShapes = new();
     public readonly Sync<float> StrengthMultiplier;
+    // appended, older saves stop above here
+    // one row per shape, mesh + name + the tracker channel moving it, claimed under the named rows. empty with
+    // ExactShapes off, the wearer's machine guesses by name and writes the guess here, then the rows are the mapping.
+    // channels past CheekPuff only take their shape while a tracker is live -xlinka
+    public readonly SyncRefList<SkinnedMeshRenderer> ChannelMeshes = new();
+    public readonly SyncFieldList<string> ChannelShapes = new();
+    public readonly SyncFieldList<MouthShape> Channels = new();
 
     // indexed in MouthShape order, whole-segment matches (FaceShapes.HasToken)
     private static readonly string[][] Keywords =
@@ -113,6 +120,7 @@ public sealed class MouthExpressionDriver : Component, IFaceDriver
     // the avatar has its own lips-together shape, so JawOpen can be the whole jaw
     private bool _hasClosed;
     private int _shapesSeen;
+    private bool _fillWaits;
     private readonly AvatarFaceWearer _wearer = new();
 
     // live tracker plus the avatars own jaw shape, voice shapes on top would open the mouth twice
@@ -126,6 +134,25 @@ public sealed class MouthExpressionDriver : Component, IFaceDriver
         FaceMappingChanges.Watch(ShapeNames, FaceShapesChanged);
         FaceMappingChanges.Watch(ShapeExpressions, FaceShapesChanged);
         FaceMappingChanges.Watch(ShapeRanges, FaceShapesChanged);
+        ChannelMeshes.OnChanged += _ => FaceShapesChanged();
+        FaceMappingChanges.Watch(ChannelShapes, FaceShapesChanged);
+        FaceMappingChanges.Watch(Channels, FaceShapesChanged);
+    }
+
+    // clears the channel rows and switches ExactShapes off, the wearer's machine guesses again on its next pass and
+    // fills them. named rows are kept, guesses go around them
+    [SyncMethod]
+    public void GuessShapes()
+    {
+        ClearChannelRows();
+        ExactShapes.Value = false;
+    }
+
+    private void ClearChannelRows()
+    {
+        ChannelMeshes.Clear();
+        ChannelShapes.Clear();
+        Channels.Clear();
     }
 
     public override void OnUpdate(float delta)
@@ -158,7 +185,7 @@ public sealed class MouthExpressionDriver : Component, IFaceDriver
         if (_retry <= 0f)
         {
             _retry = 1f;
-            if (!_resolved || CountShapes() != _shapesSeen)
+            if (!_resolved || CountShapes() != _shapesSeen || (_fillWaits && FaceShapeFill.ShapesIn(Slot)))
                 ResolveTargets();
         }
         if (_targets.Count == 0 && _named.Count == 0)
@@ -302,67 +329,146 @@ public sealed class MouthExpressionDriver : Component, IFaceDriver
                 }
             }
         }
-        _retry = 1f;
 
+        // channel rows, the same claim, priority and weight a guess for that channel gets
+        for (int i = 0; i < ChannelShapes.Count && i < ChannelMeshes.Count && i < Channels.Count; i++)
+        {
+            var rowMesh = ChannelMeshes[i];
+            var shape = ChannelShapes[i];
+            var channel = Channels[i];
+            if (rowMesh == null || rowMesh.IsDestroyed || string.IsNullOrEmpty(shape) || (uint)channel >= (uint)MouthDevice.ShapeCount)
+                continue;
+            // the guess only reads these names with a tracker live, untracked the avatar keeps those shapes as authored
+            if (!_tracking && !IsBaseChannel(channel))
+                continue;
+            int index = rowMesh.GetBlendShapeIndex(shape);
+            if (index < 0)
+            {
+                missing |= rowMesh.BlendShapeCount == 0;
+                continue;
+            }
+            Claim(rowMesh, index, channel);
+        }
+        _retry = 1f;
+        _fillWaits = false;
+
+        // only a driver with no channel rows fills, named rows dont stop it since the guess goes around them
+        List<(SkinnedMeshRenderer Renderer, int Index, MouthShape Channel)>? guessed = null;
         if (!ExactShapes.Value)
-            FindByName();
+        {
+            if (ChannelShapes.Count == 0 && FaceShapeFill.Writes(_wearer.Current))
+                guessed = new List<(SkinnedMeshRenderer, int, MouthShape)>();
+            FindByName(guessed);
+        }
         _shapesSeen = CountShapes();
         _resolved = !missing;
         if (_targets.Count + _named.Count > 0)
             LumoraLogger.Debug($"MouthExpressionDriver: resolved {_named.Count} named and {_targets.Count} guessed mouth blendshape target(s)");
+        if (guessed != null)
+            Fill(guessed);
     }
 
-    private void FindByName()
+    // written from the tracker guess whatever this machine is doing now. untracked the base channels still take their
+    // shapes and the rest wait for a tracker, so tracked or not the face moves as the guess did -xlinka
+    private void Fill(List<(SkinnedMeshRenderer Renderer, int Index, MouthShape Channel)> guessed)
+    {
+        if (!FaceShapeFill.ShapesIn(Slot))
+        {
+            _fillWaits = true;
+            return;
+        }
+        if (guessed.Count == 0)
+            return;
+        foreach (var shape in guessed)
+        {
+            if (!FaceShapeFill.Nameable(shape.Renderer, shape.Index))
+                return;
+        }
+
+        ClearChannelRows();
+        foreach (var (renderer, index, channel) in guessed)
+        {
+            ChannelMeshes.Add(renderer);
+            ChannelShapes.Add(renderer.BlendShapeName(index));
+            Channels.Add(channel);
+        }
+        ExactShapes.Value = true;
+        LumoraLogger.Debug($"MouthExpressionDriver: wrote {guessed.Count} guessed mouth shape(s) into its channel rows");
+    }
+
+    // the channels Keywords covers, guessed tracked or not
+    private static bool IsBaseChannel(MouthShape channel) => (uint)channel < (uint)Keywords.Length;
+
+    private void FindByName(List<(SkinnedMeshRenderer Renderer, int Index, MouthShape Channel)>? guessed)
     {
         // per mesh, so a teeth mesh's own JawOpen still moves with the body's
         var found = new Dictionary<MouthShape, List<(int Index, string Lower, bool Listed)>>();
         foreach (var renderer in OwnParts.Components<SkinnedMeshRenderer>(Slot))
         {
-            found.Clear();
-            for (int i = 0; i < renderer.BlendShapeCount; i++)
+            // the rows get the tracker guess, worked out before this mesh's claims so a guess here never reads as listed
+            if (guessed != null && !_tracking)
             {
-                var name = renderer.BlendShapeName(i);
-                if (string.IsNullOrEmpty(name) || renderer.IsShapeDriven(i))
-                    continue;
-                var lower = name.ToLowerInvariant();
-                if (!TryChannel(lower, out var channel))
-                    continue;
-                if (!found.TryGetValue(channel, out var shapes))
-                    found[channel] = shapes = new List<(int, string, bool)>();
-                shapes.Add((i, lower, renderer.OwnsBlendShape(i, this)));
+                Candidates(renderer, true, found);
+                foreach (var (channel, shapes) in found)
+                    foreach (int index in FaceShapes.KeepPlainest(shapes, MouthWords))
+                        guessed.Add((renderer, index, channel));
             }
 
-            foreach (var (both, left, right) in SidedShapes)
+            Candidates(renderer, _tracking, found);
+            foreach (var (channel, shapes) in found)
             {
-                if (found.ContainsKey(left) && found.ContainsKey(right))
-                    found.Remove(both);
-                else if (found.ContainsKey(both))
+                foreach (int index in FaceShapes.KeepPlainest(shapes, MouthWords))
                 {
-                    found.Remove(left);
-                    found.Remove(right);
+                    if (_tracking)
+                        guessed?.Add((renderer, index, channel));
+                    Claim(renderer, index, channel);
                 }
             }
-
-            // MouthLeft moves the whole mouth, the upper lip channel prefers a shape for the upper lip itself
-            foreach (var channel in new[] { MouthShape.UpperLipLeft, MouthShape.UpperLipRight })
-            {
-                if (found.TryGetValue(channel, out var lips) && lips.Exists(static s => s.Lower.Contains("upper")))
-                    lips.RemoveAll(static s => !s.Lower.Contains("upper"));
-            }
-
-            foreach (var (channel, shapes) in found)
-                foreach (int index in FaceShapes.KeepPlainest(shapes, MouthWords))
-                    Claim(renderer, index, channel);
         }
     }
 
-    private bool TryChannel(string lower, out MouthShape channel)
+    private void Candidates(SkinnedMeshRenderer renderer, bool tracked, Dictionary<MouthShape, List<(int Index, string Lower, bool Listed)>> found)
+    {
+        found.Clear();
+        for (int i = 0; i < renderer.BlendShapeCount; i++)
+        {
+            var name = renderer.BlendShapeName(i);
+            if (string.IsNullOrEmpty(name) || renderer.IsShapeDriven(i))
+                continue;
+            var lower = name.ToLowerInvariant();
+            if (!TryChannel(lower, tracked, out var channel))
+                continue;
+            if (!found.TryGetValue(channel, out var shapes))
+                found[channel] = shapes = new List<(int, string, bool)>();
+            shapes.Add((i, lower, renderer.OwnsBlendShape(i, this)));
+        }
+
+        foreach (var (both, left, right) in SidedShapes)
+        {
+            if (found.ContainsKey(left) && found.ContainsKey(right))
+                found.Remove(both);
+            else if (found.ContainsKey(both))
+            {
+                found.Remove(left);
+                found.Remove(right);
+            }
+        }
+
+        // MouthLeft moves the whole mouth, the upper lip channel prefers a shape for the upper lip itself
+        foreach (var channel in new[] { MouthShape.UpperLipLeft, MouthShape.UpperLipRight })
+        {
+            if (found.TryGetValue(channel, out var lips) && lips.Exists(static s => s.Lower.Contains("upper")))
+                lips.RemoveAll(static s => !s.Lower.Contains("upper"));
+        }
+    }
+
+    private static bool TryChannel(string lower, bool tracked, out MouthShape channel)
     {
         channel = default;
         // eyeLowerDown and EyeSmileLeft contain mouth words but belong to the lids ffs
         if (lower.Contains("eye") || lower.Contains("brow"))
             return false;
-        if (_tracking)
+        if (tracked)
         {
             foreach (var (shape, tokens) in TrackedKeywords)
             {

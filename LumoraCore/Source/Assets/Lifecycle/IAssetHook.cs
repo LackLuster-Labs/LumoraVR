@@ -197,7 +197,9 @@ public interface IMaterialAssetHook : IAssetHook
 
     // a custom shaders own extra passes in draw order, render state already written into each source. every pass
     // reads the same values as the main one, empty takes them all off
-    void SetCustomPassSources(IReadOnlyList<string> shaderSources);
+    // passLayers, when given, is one more value per pass, poi_fur_layer, so passes sharing a source still differ, fur
+    // shells at their heights
+    void SetCustomPassSources(IReadOnlyList<string> shaderSources, IReadOnlyList<float>? passLayers);
 
     void SetCubemap(string property, CubemapAsset cubemap);
 

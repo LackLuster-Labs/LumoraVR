@@ -50,6 +50,9 @@ public partial class MaterialAssetHook
     private string? _wornMainSource, _wornNextSource;
     private readonly string?[] _sampledFor = new string?[4];
     private readonly HashSet<string>?[] _sampledBy = new HashSet<string>?[4];
+    // a Poiyomi 2nd pass and its outline ride in the pass list, see MaterialAssetHook.Passes
+    private readonly List<string?> _sampledPassFor = new();
+    private readonly List<HashSet<string>?> _sampledPassBy = new();
     private readonly HashSet<string> _standInDraws = new(StringComparer.Ordinal);
     private bool _sampledAll, _sampledPending;
     private int _sampledApplies = -1;
@@ -94,14 +97,32 @@ public partial class MaterialAssetHook
             if (declared != null && declared.Contains(property))
                 return true;
         }
+        foreach (var declared in _sampledPassBy)
+        {
+            if (declared != null && declared.Contains(property))
+                return true;
+        }
         return false;
+    }
+
+    private bool SamePassSources()
+    {
+        if (_sampledPassFor.Count != _customPasses.Count)
+            return false;
+        for (int i = 0; i < _customPasses.Count; i++)
+        {
+            if (!ReferenceEquals(_sampledPassFor[i], _customPasses[i].Source))
+                return false;
+        }
+        return true;
     }
 
     private void RefreshSampled()
     {
         string? wornMain = WornMainSource, wornNext = WornNextSource;
         if (!_sampledPending && _sampledApplies == _streamApplies && ReferenceEquals(_sampledFor[0], _customSource)
-            && ReferenceEquals(_sampledFor[1], _nextPassSource) && ReferenceEquals(_sampledFor[2], wornMain) && ReferenceEquals(_sampledFor[3], wornNext))
+            && ReferenceEquals(_sampledFor[1], _nextPassSource) && ReferenceEquals(_sampledFor[2], wornMain) && ReferenceEquals(_sampledFor[3], wornNext)
+            && SamePassSources())
             return;
         _sampledApplies = _streamApplies;
         _sampledFor[0] = _customSource;
@@ -120,6 +141,21 @@ public partial class MaterialAssetHook
             if (declared == null)
                 _sampledAll = true;
             _sampledBy[i] = declared;
+        }
+        _sampledPassFor.Clear();
+        _sampledPassBy.Clear();
+        foreach (var pass in _customPasses)
+        {
+            _sampledPassFor.Add(pass.Source);
+            HashSet<string>? declared = null;
+            if (pass.Source is { } source)
+            {
+                declared = Declared(source, out bool pending);
+                _sampledPending |= pending;
+                if (declared == null)
+                    _sampledAll = true;
+            }
+            _sampledPassBy.Add(declared);
         }
         _standInDraws.Clear();
         if (asset is Lumora.Core.Assets.Asset { Owner: PoiyomiMaterial })

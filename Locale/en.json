@@ -2129,6 +2129,8 @@
     "Calibration.Trackers.NeedsHeadset": "Needs a headset",
     "Calibration.Trackers.NeedsHumanoid": "Needs a humanoid avatar",
     "Calibration.Trackers.NeedsTracker": "Connect a tracker first",
+    "Calibration.Trackers.NotShared": "No trackers here. Your VR runtime doesn't hand trackers to games",
+    "Calibration.Trackers.NoRole": "{0, plural, one {# tracker has no role, so your VR runtime keeps it from games} other {# trackers have no role, so your VR runtime keeps them from games}}. Give each one a role, in SteamVR under Settings, Controllers, Manage Trackers",
     "Calibration.Trackers.NotLinedUp": "{0, plural, one {# tracker not lined up, left unused} other {# trackers not lined up, left unused}}",
     "Calibration.Trackers.NotSeen": "{0, plural, one {# tracker out of sight, kept as it was} other {# trackers out of sight, kept as they were}}",
     "Calibration.Trackers.NotUsed": "Not used: {0}",

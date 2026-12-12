@@ -2129,6 +2129,8 @@
     "Calibration.Trackers.NeedsHeadset": "헤드셋 필요",
     "Calibration.Trackers.NeedsHumanoid": "인간형 아바타 필요",
     "Calibration.Trackers.NeedsTracker": "먼저 트래커를 연결하세요",
+    "Calibration.Trackers.NotShared": "트래커가 없어요. 사용 중인 VR 런타임이 게임에 트래커를 넘겨주지 않아요",
+    "Calibration.Trackers.NoRole": "{0, plural, one {트래커 #개에 역할이 없어서 VR 런타임이 게임에 넘겨주지 않아요} other {트래커 #개에 역할이 없어서 VR 런타임이 게임에 넘겨주지 않아요}}. SteamVR의 설정 > 컨트롤러 > 트래커 관리에서 트래커마다 역할을 정해 주세요",
     "Calibration.Trackers.NotLinedUp": "{0, plural, one {맞추지 않은 트래커 #개는 사용 안 함} other {맞추지 않은 트래커 #개는 사용 안 함}}",
     "Calibration.Trackers.NotSeen": "{0, plural, one {보이지 않는 트래커 #개는 그대로 유지} other {보이지 않는 트래커 #개는 그대로 유지}}",
     "Calibration.Trackers.NotUsed": "사용 안 함: {0}",

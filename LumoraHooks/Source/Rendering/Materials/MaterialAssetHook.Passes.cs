@@ -16,21 +16,32 @@ public partial class MaterialAssetHook
         public readonly ShaderMaterial Material = new();
         public readonly SamplerState Sampler = new();
         public string? Source;
+        public float? Layer;
     }
 
     private readonly List<CustomPass> _customPasses = new();
     private readonly List<CustomPass> _droppedPasses = new();
 
-    public void SetCustomPassSources(IReadOnlyList<string> shaderSources)
+    // a fur shell's height, the one value a pass holds that the material doesn't hand every pass
+    private static readonly StringName PassLayer = new("poi_fur_layer");
+
+    public void SetCustomPassSources(IReadOnlyList<string> shaderSources, IReadOnlyList<float>? passLayers)
     {
         if (_customPasses.Count == 0 && shaderSources.Count == 0)
             return;
-        if (_shaderMaterial == null || _materialType != MaterialType.Custom)
+        if (_shaderMaterial == null || _materialType is not (MaterialType.Custom or MaterialType.Poiyomi))
         {
             DropCustomPasses();
             return;
         }
         bool relink = false;
+        // a Poiyomi 2nd pass brings the outline along in the list, so the lone chained outline lets go of the main
+        // pass. a landing or held outline sees its source gone and stays off
+        if (_materialType == MaterialType.Poiyomi && shaderSources.Count > 0 && _nextPassSource != null)
+        {
+            _nextPassSource = null;
+            relink = true;
+        }
         while (_customPasses.Count > shaderSources.Count)
         {
             _droppedPasses.Add(_customPasses[^1]);
@@ -47,6 +58,12 @@ public partial class MaterialAssetHook
             }
             var pass = _customPasses[i];
             var source = shaderSources[i];
+            // set on the pass material itself so it holds across shader swaps and sampler copies
+            if (passLayers != null && i < passLayers.Count && pass.Layer != passLayers[i])
+            {
+                pass.Layer = passLayers[i];
+                pass.Material.SetShaderParameter(PassLayer, passLayers[i]);
+            }
             if (pass.Source == source)
                 continue;
             // same as the main pass, the old shader keeps drawing till the new one lands
@@ -116,6 +133,11 @@ public partial class MaterialAssetHook
     private void ApplyCustomPassProperty(string property, object value)
     {
         MaterialPropertyApplicator.Apply(_shaderMaterial, _materialType, property, value);
+        ApplyToCustomPasses(property, value);
+    }
+
+    private void ApplyToCustomPasses(string property, object value)
+    {
         // the passes keep their own steps above the main pass
         if (property == "RenderQueue")
         {
@@ -132,7 +154,7 @@ public partial class MaterialAssetHook
             return;
         _droppedPasses.AddRange(_customPasses);
         _customPasses.Clear();
-        if (_shaderMaterial != null && GodotObject.IsInstanceValid(_shaderMaterial) && _materialType == MaterialType.Custom)
+        if (_shaderMaterial != null && GodotObject.IsInstanceValid(_shaderMaterial) && _materialType is (MaterialType.Custom or MaterialType.Poiyomi))
             _shaderMaterial.NextPass = null;
         FreeDroppedPasses();
     }

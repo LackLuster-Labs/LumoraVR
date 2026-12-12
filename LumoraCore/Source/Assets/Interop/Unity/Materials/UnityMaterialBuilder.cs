@@ -431,7 +431,7 @@ public static class UnityMaterialBuilder
         if (mat.OwnShader is { Converted: true, Source: not null } own)
             return PackageShaderMaterial.Build(slot, mat, own, Texture);
         if (family == UnityShaderFamily.Poiyomi)
-            return PoiyomiMaterialBuilder.Build(slot, mat, Texture, Cubemap);
+            return PoiyomiMaterialBuilder.Build(slot, mat, Texture, Cubemap, shaderName);
 
         var albedo = Albedo(mat, family);
         var mainColor = MainColor(mat, family);

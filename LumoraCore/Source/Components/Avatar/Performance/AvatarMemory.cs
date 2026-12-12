@@ -156,12 +156,15 @@ public static class AvatarMemory
             }
             if (toon.AssetReferenceCount > 0 && seen.Add(toon))
             {
-                figure.MaterialBytes += ToonMaterialBytes;
-                figure.Parts.Add((toon, ToonMaterialBytes));
+                // every fur shell is a material of its own holding all the values
+                long materialBytes = ToonMaterialBytes * (1 + toon.ToonShells);
+                figure.MaterialBytes += materialBytes;
+                figure.Parts.Add((toon, materialBytes));
             }
             if (!seen.Add(("toon", toon.ToonSourceKey)))
                 continue;
-            long bytes = ToonSourceBytes + (toon.ToonPasses > 1 ? ToonOutlineBytes : 0);
+            // a 2nd pass and each fur coat compile the whole surface again, a coats shells all share its one compile
+            long bytes = ToonSourceBytes * toon.ToonSurfaceCompiles + (toon.ToonOutline ? ToonOutlineBytes : 0);
             figure.ToonSources++;
             figure.ToonBytes += bytes;
             figure.Parts.Add((("toon", toon.ToonSourceKey), bytes));

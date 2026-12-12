@@ -140,7 +140,13 @@ public class MaterialAsset : DynamicImplementableAsset<IMaterialAssetHook>
 
     public void SetCustomPassSources(IReadOnlyList<string> shaderSources)
     {
-        Hook?.SetCustomPassSources(shaderSources);
+        Hook?.SetCustomPassSources(shaderSources, null);
+        Version++;
+    }
+
+    public void SetCustomPassSources(IReadOnlyList<string> shaderSources, IReadOnlyList<float> passLayers)
+    {
+        Hook?.SetCustomPassSources(shaderSources, passLayers);
         Version++;
     }
 

@@ -72,9 +72,12 @@ public class FloatChoiceEditor : EditorRow
             return;
         int index = IndexOf(values, ReadFloat());
         index = index < 0 ? 0 : ((index + direction) % values.Length + values.Length) % values.Length;
-        try { SetMemberValue(Convert.ChangeType(values[index], leafType, CultureInfo.InvariantCulture)); }
+        try { Pick(Convert.ChangeType(values[index], leafType, CultureInfo.InvariantCulture)); }
         catch { }
     }
+
+    // a choice the user made, a preset editor writes what the choice brings along too
+    protected virtual void Pick(object value) => SetMemberValue(value);
 
     private static int IndexOf(float[] values, float value)
     {

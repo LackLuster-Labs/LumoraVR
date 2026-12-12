@@ -2129,6 +2129,8 @@
     "Calibration.Trackers.NeedsHeadset": "需要头显",
     "Calibration.Trackers.NeedsHumanoid": "需要人形虚拟形象",
     "Calibration.Trackers.NeedsTracker": "请先连接追踪器",
+    "Calibration.Trackers.NotShared": "没有追踪器。你的 VR 运行时不向游戏提供追踪器",
+    "Calibration.Trackers.NoRole": "{0, plural, one {有 # 个追踪器没有分配角色，VR 运行时不会把它交给游戏} other {有 # 个追踪器没有分配角色，VR 运行时不会把它们交给游戏}}。请在 SteamVR 的“设置 > 控制器 > 管理追踪器”里给每个追踪器分配角色",
     "Calibration.Trackers.NotLinedUp": "{0, plural, one {# 个追踪器未对齐，未启用} other {# 个追踪器未对齐，未启用}}",
     "Calibration.Trackers.NotSeen": "{0, plural, one {# 个追踪器未检测到，保持原样} other {# 个追踪器未检测到，保持原样}}",
     "Calibration.Trackers.NotUsed": "未使用：{0}",

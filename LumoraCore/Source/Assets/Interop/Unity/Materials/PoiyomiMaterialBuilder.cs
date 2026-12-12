@@ -95,10 +95,34 @@ public static class PoiyomiMaterialBuilder
                 yield return guid;
     }
 
+    // Toon Two Pass by any version folder, locked or not. Lil Fur Two Pass is a second fur coat not a 2nd surface pass,
+    // see FurOf
+    // the saved properties cant tell, a material keeps the 2nd pass ones after going back to plain Toon -xlinka
+    public static bool IsTwoPass(string? shaderName)
+    {
+        if (string.IsNullOrEmpty(shaderName))
+            return false;
+        var name = shaderName.ToLowerInvariant();
+        return name.Contains("poiyomi") && (name.Contains("two pass") || name.Contains("twopass")) && !name.Contains("fur");
+    }
+
+    // "+ Lil Fur" and "+ Lil Fur Two Pass", same reasoning, the fur properties outlive the shader that used them
+    public static PoiyomiFur FurOf(string? shaderName)
+    {
+        if (string.IsNullOrEmpty(shaderName))
+            return PoiyomiFur.Off;
+        var name = shaderName.ToLowerInvariant();
+        if (!name.Contains("poiyomi") || !(name.Contains("lil fur") || name.Contains("lilfur")))
+            return PoiyomiFur.Off;
+        return name.Contains("two pass") || name.Contains("twopass") ? PoiyomiFur.LilFurTwoPass : PoiyomiFur.LilFur;
+    }
+
     public static PoiyomiMaterial Build(Slot slot, UnityMaterialData source,
-        Func<UnityTextureSlot?, bool, ImageProvider?> texture, Func<string, StaticCubemap?>? cubemap = null)
+        Func<UnityTextureSlot?, bool, ImageProvider?> texture, Func<string, StaticCubemap?>? cubemap = null, string? shaderName = null)
     {
         var material = slot.AttachComponent<PoiyomiMaterial>();
+        material.TwoPass.Value = IsTwoPass(shaderName);
+        material.Fur.Value = FurOf(shaderName);
         var effective = Read(source);
         PoiyomiLockedNames.Remember(material, effective.Renames, PoiyomiLockedNames.Suffix(source));
         var unknown = new List<string>();

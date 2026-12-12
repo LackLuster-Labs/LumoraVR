@@ -116,12 +116,29 @@ public class GodotVRDriver : IVRDriver, IInputDriver
 
             ReadLayers();
             DiscoverTrackers();
+
+            // the runtimes own list of pucks, so a tracker missing in game says whether it lacks a role or the runtime
+            // shares none at all
+            ViveTrackerSurvey.Run(log: true);
+            TrackerSupply.Refresh = RefreshTrackerSurvey;
         }
         else
         {
             _modeActive = false;
             LumoraLogger.Log("GodotVRDriver: No VR interface active - running in desktop mode");
         }
+    }
+
+    private static long _lastTrackerSurveyMs;
+
+    // the calibration asks on every press, the runtime gets asked at most every 2 s
+    private static void RefreshTrackerSurvey()
+    {
+        long now = System.Environment.TickCount64;
+        if (now - System.Threading.Interlocked.Read(ref _lastTrackerSurveyMs) < 2000)
+            return;
+        System.Threading.Interlocked.Exchange(ref _lastTrackerSurveyMs, now);
+        ViveTrackerSurvey.Run(log: false);
     }
 
     public void SetModeActive(bool active)

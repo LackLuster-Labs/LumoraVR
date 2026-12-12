@@ -245,8 +245,8 @@ public static partial class PackageObjectImporter
                         eyes ??= avatar.GetComponent<EyeExpressionDriver>() ?? avatar.AttachComponent<EyeExpressionDriver>();
                         eyes.ShapeMeshes.Add(renderer);
                         eyes.ShapeNames.Add(shape);
-                        eyes.ShapeChannels.Add(channel);
-                        eyes.ShapeSides.Add(side);
+                        eyes.ShapeRoles.Add((EyeShapeRole)channel);
+                        eyes.ShapeEyes.Add(side == 0 ? FaceSide.Left : side == 1 ? FaceSide.Right : FaceSide.Both);
                         eyes.ShapeRemaps.Add(remap);
                     }
                 }

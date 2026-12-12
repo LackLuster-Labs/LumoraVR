@@ -46,12 +46,18 @@ public sealed class BlinkDriver : Component, IFaceDriver
     public readonly SyncFieldList<string> LidShapeNames = new();
     public readonly SyncFieldList<int> LidShapeSides = new();
     public readonly SyncFieldList<float2> LidShapeStates = new();
+    // appended, older saves stop above here
+    // a mesh with a both-eyes row and a left and right row uses the pair while an eye tracker is live so it can wink,
+    // the both-eyes shape otherwise, what the name guess picks. off drives every row. with no blink named anywhere and
+    // ExactLids off the wearer's machine writes its guess into the lid rows and switches ExactLids on -xlinka
+    public readonly Sync<bool> PairWhenTracked = new();
 
     private readonly List<(SkinnedMeshRenderer Renderer, int Index, int Side, float2 State)> _targets = new();
     private readonly List<(SkinnedMeshRenderer Renderer, int Index, bool Up)> _lookTargets = new();
     private readonly List<(Slot Bone, floatQ Home, int Lid)> _bones = new();
     private bool _resolved;
     private float _retry;
+    private float _fillWait;
     private float _timer;
     private float _nextBlink = 3f;
     private float _blinkElapsed = -1f; // <0 = eyes open / not mid-blink
@@ -85,6 +91,28 @@ public sealed class BlinkDriver : Component, IFaceDriver
         FaceMappingChanges.Watch(LidShapeNames, FaceShapesChanged);
         FaceMappingChanges.Watch(LidShapeSides, FaceShapesChanged);
         FaceMappingChanges.Watch(LidShapeStates, FaceShapesChanged);
+        PairWhenTracked.Changed += _ => FaceShapesChanged();
+    }
+
+    // clears the lid rows and the named blink shapes and switches ExactLids off, the wearer's machine guesses again on
+    // its next pass and fills the rows. look shapes and lid bones stay
+    [SyncMethod]
+    public void GuessShapes()
+    {
+        BlinkShape.Value = "";
+        LeftBlinkShape.Value = "";
+        RightBlinkShape.Value = "";
+        ClearRows();
+        ExactLids.Value = false;
+    }
+
+    private void ClearRows()
+    {
+        LidShapeMeshes.Clear();
+        LidShapeNames.Clear();
+        LidShapeSides.Clear();
+        LidShapeStates.Clear();
+        PairWhenTracked.Value = false;
     }
 
     public override void OnInit()
@@ -126,6 +154,13 @@ public sealed class BlinkDriver : Component, IFaceDriver
             _retry = 0f;
         }
 
+        if (_fillWait > 0f && (_fillWait -= delta) <= 0f)
+        {
+            if (FaceShapeFill.ShapesIn(Slot))
+                FaceShapesChanged();
+            else
+                _fillWait = 1f;
+        }
         if (!_resolved)
         {
             _retry -= delta;
@@ -290,6 +325,7 @@ public sealed class BlinkDriver : Component, IFaceDriver
         _bones.Clear();
         _resolved = false;
         _retry = 0f;
+        _fillWait = 0f;
     }
 
     // and drops everything from the last wearer
@@ -378,6 +414,8 @@ public sealed class BlinkDriver : Component, IFaceDriver
                 continue;
             }
             int side = i < LidShapeSides.Count ? LidShapeSides[i] : -1;
+            if (PairWhenTracked.Value && RestsThisWay(lidMesh, side))
+                continue;
             var state = i < LidShapeStates.Count ? LidShapeStates[i] : new float2(0f, 1f);
             TryClaimTarget(lidMesh, index, side, state);
         }
@@ -392,9 +430,15 @@ public sealed class BlinkDriver : Component, IFaceDriver
         // an avatar set up with no blink closes its lids some other way when untracked
         // a live tracker can only reach them through this, released when tracking stops
         bool trackerNeedsLids = _lidsForTracker && _targets.Count == 0 && _bones.Count == 0;
-        if (blinkGone || trackerNeedsLids || (!ExactLids.Value && string.IsNullOrEmpty(BlinkShape.Value) && string.IsNullOrEmpty(LeftBlinkShape.Value)
-            && string.IsNullOrEmpty(RightBlinkShape.Value) && LidShapeNames.Count == 0))
-            FindByName();
+        bool guessing = !ExactLids.Value && string.IsNullOrEmpty(BlinkShape.Value) && string.IsNullOrEmpty(LeftBlinkShape.Value)
+            && string.IsNullOrEmpty(RightBlinkShape.Value) && LidShapeNames.Count == 0;
+        // only the plain guess fills, the fallbacks for a vanished name or a tracker with no lids stay fallbacks
+        var guessed = guessing && FaceShapeFill.Writes(_wearer.Current)
+            ? new List<(SkinnedMeshRenderer Renderer, int Index, int Side)>() : null;
+        bool pairWhenTracked = false;
+        _fillWait = 0f;
+        if (blinkGone || trackerNeedsLids || guessing)
+            FindByName(guessed, ref pairWhenTracked);
 
         // named shape on a mesh whose shapes havent loaded yet, retry shortly
         bool missing = listMissing || (!shapesIn && ((!string.IsNullOrEmpty(BlinkShape.Value) && named < 0)
@@ -406,11 +450,65 @@ public sealed class BlinkDriver : Component, IFaceDriver
         _retry = 1f;
         if (_targets.Count + _lookTargets.Count + _bones.Count > 0)
             LumoraLogger.Debug($"BlinkDriver: resolved {_targets.Count} blink, {_lookTargets.Count} lid look shape(s), {_bones.Count} lid bone(s)");
+        if (guessed != null)
+            Fill(guessed, pairWhenTracked);
+    }
+
+    // the guess for both cases written as lid rows, open 0 shut 1. a mesh that blinks with the both-eyes shape but
+    // winks with the pair for a tracker gets all three and PairWhenTracked -xlinka
+    private void Fill(List<(SkinnedMeshRenderer Renderer, int Index, int Side)> guessed, bool pairWhenTracked)
+    {
+        if (!FaceShapeFill.ShapesIn(Slot))
+        {
+            _fillWait = 1f;
+            return;
+        }
+        if (guessed.Count == 0)
+            return;
+        foreach (var shape in guessed)
+        {
+            if (!FaceShapeFill.Nameable(shape.Renderer, shape.Index))
+                return;
+        }
+
+        ClearRows();
+        foreach (var (renderer, index, side) in guessed)
+        {
+            LidShapeMeshes.Add(renderer);
+            LidShapeNames.Add(renderer.BlendShapeName(index));
+            LidShapeSides.Add(side);
+            LidShapeStates.Add(new float2(0f, 1f));
+        }
+        PairWhenTracked.Value = pairWhenTracked;
+        ExactLids.Value = true;
+        LumoraLogger.Debug($"BlinkDriver: wrote {guessed.Count} guessed lid shape(s) into its rows");
+    }
+
+    // PairWhenTracked, a mesh holding both kinds of row lets the kind this case doesnt use rest
+    private bool RestsThisWay(SkinnedMeshRenderer mesh, int side)
+    {
+        bool both = false, left = false, right = false;
+        for (int i = 0; i < LidShapeNames.Count && i < LidShapeMeshes.Count; i++)
+        {
+            if (!ReferenceEquals(LidShapeMeshes[i], mesh) || string.IsNullOrEmpty(LidShapeNames[i]))
+                continue;
+            int s = i < LidShapeSides.Count ? LidShapeSides[i] : -1;
+            if (s == 0)
+                left = true;
+            else if (s == 1)
+                right = true;
+            else
+                both = true;
+        }
+        if (!both || !left || !right)
+            return false;
+        bool isBoth = side != 0 && side != 1;
+        return _lidsForTracker ? isBoth : !isBoth;
     }
 
     // per kind the plainest name, a mood variant like "Blink Happy" has no side and would count as both eyes
     // a combined shape still wins when as plain as the pair, except for a tracker since only the pair can wink -xlinka
-    private void FindByName()
+    private void FindByName(List<(SkinnedMeshRenderer Renderer, int Index, int Side)>? guessed, ref bool pairWhenTracked)
     {
         foreach (var renderer in OwnParts.Components<SkinnedMeshRenderer>(Slot))
         {
@@ -434,7 +532,9 @@ public sealed class BlinkDriver : Component, IFaceDriver
             }
 
             bool pair = left >= 0 && right >= 0;
-            if (combined >= 0 && (!pair || (!_lidsForTracker && combinedExtra <= System.Math.Max(leftExtra, rightExtra))))
+            bool combinedUntracked = combined >= 0 && (!pair || combinedExtra <= System.Math.Max(leftExtra, rightExtra));
+            bool combinedTracked = combined >= 0 && !pair;
+            if (_lidsForTracker ? combinedTracked : combinedUntracked)
             {
                 TryClaimTarget(renderer, combined, -1);
             }
@@ -443,6 +543,17 @@ public sealed class BlinkDriver : Component, IFaceDriver
                 if (left >= 0) TryClaimTarget(renderer, left, 0);
                 if (right >= 0) TryClaimTarget(renderer, right, 1);
             }
+
+            if (guessed == null)
+                continue;
+            if (combinedUntracked)
+                guessed.Add((renderer, combined, -1));
+            if (!combinedUntracked || !combinedTracked)
+            {
+                if (left >= 0) guessed.Add((renderer, left, 0));
+                if (right >= 0) guessed.Add((renderer, right, 1));
+            }
+            pairWhenTracked |= combinedUntracked != combinedTracked;
         }
     }
 

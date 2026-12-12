@@ -204,11 +204,22 @@ public sealed class TrackerCalibration : Component
         }
         if (input.GetDevice<ITracker>(t => t.IsDeviceActive && t.SuggestedRole is not (TrackerRole.Camera or TrackerRole.Keyboard)) == null)
         {
-            reason = NeedsTracker;
+            reason = NoTrackerReason();
             return false;
         }
         reason = string.Empty;
         return true;
+    }
+
+    // why none showed up when the runtime can say: pucks it knows with no role, or no tracker roles at all
+    private static string NoTrackerReason()
+    {
+        TrackerSupply.Refresh?.Invoke();
+        if (TrackerSupply.Offered == false)
+            return AvatarLocale.TrackersNotShared.Resolve();
+        if (TrackerSupply.WithoutRole > 0)
+            return AvatarLocale.TrackersWithoutRole(TrackerSupply.WithoutRole).Resolve();
+        return NeedsTracker;
     }
 
     // a calibration this machine stored, for any tracker, whether its puck is on now or not
