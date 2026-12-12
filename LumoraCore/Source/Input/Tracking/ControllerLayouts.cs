@@ -192,18 +192,25 @@ public static class ControllerLayouts
         if (string.IsNullOrWhiteSpace(name))
             return false;
         var wanted = Clean(name);
-        if (LayoutOf(profile) is { } layout)
+        return TryFindOwn(profile, right, wanted, out source) || Shared.TryGetValue(wanted, out source);
+    }
+
+    // only the names that hand's controller has itself, none of the shared ones
+    public static bool TryFindOwn(string? profile, bool right, string? name, out Source source)
+    {
+        source = default;
+        if (string.IsNullOrWhiteSpace(name) || LayoutOf(profile) is not { } layout)
+            return false;
+        var wanted = Clean(name);
+        foreach (var control in right ? layout.Right : layout.Left)
         {
-            foreach (var control in right ? layout.Right : layout.Left)
+            if (string.Equals(control.Name, wanted, StringComparison.OrdinalIgnoreCase))
             {
-                if (string.Equals(control.Name, wanted, StringComparison.OrdinalIgnoreCase))
-                {
-                    source = control.Source;
-                    return true;
-                }
+                source = control.Source;
+                return true;
             }
         }
-        return Shared.TryGetValue(wanted, out source);
+        return false;
     }
 
     public static Reading Read(in ControllerSample sample, Source source)

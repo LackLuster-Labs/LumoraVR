@@ -8,7 +8,7 @@ using Lumora.Script;
 namespace Lumora.Core.Scripting;
 
 [Node("Input/Controllers/Controller", Capability.Input,
-    Description = "Every control on a VR controller, the right unless right is off: how far the trigger is pulled, 0 to 1, where the thumbstick points, each axis -1 to 1, and the rest. User unwired reads this machine's, so in a flow on the host, the host's. Wire User to read that person's from any machine.",
+    Description = "Every control on a VR controller, the right unless right is off: how far the trigger is pulled, 0 to 1, where the thumbstick points, each axis -1 to 1, and the rest. Primary and secondary are a and b, or x and y on a two-button left hand. On a split pad faceLeft and faceUp are x and y on the right hand, and the left hand's d-pad is down, right, left and up on primary, secondary, faceLeft and faceUp. Controller Face Buttons gives them by what is printed on them. User unwired reads this machine's, so in a flow on the host, the host's. Wire User to read that person's from any machine.",
     Keywords = "gamepad, buttons, controller buttons, controller trigger, axis, joystick, stick")]
 [FormerName("TriggerPull", Ports = "value=trigger")]
 [FormerName("ThumbstickTilt", Ports = "value=stick")]
