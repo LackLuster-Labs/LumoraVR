@@ -18,6 +18,10 @@ public static partial class PackageTypeMap
         aliases["SphereConstantValueSpatialVariable"] = "SphereValueZone";
         // any of the named zones holding true, ours picks the strongest zone which is the same thing for one-valued zones
         aliases["BooleanSpatialVariableDriver"] = "ZoneValueDriver<bool>";
+        // a ref per sphere and a driver picking the strongest one round it, multi-tool heads picked by which socket
+        // the sampler sits in. the reverb closed alias below wins for its own argument
+        aliases["SphereConstantReferenceSpatialVariable"] = "SphereReferenceZone";
+        aliases["ReferenceSpatialVariableDriver"] = "ZoneReferenceDriver";
 
         // reverb the package builds from four parts, the effect, a blend around it, a zone pointing at the blend and a
         // driver feeding the zone weight into the blend. ours is the zone with the settings on it, the effect and
@@ -66,6 +70,9 @@ public static partial class PackageMemberMapper
         // graph writes into Value land on the start, the end copies it at import and the distances read the start
         // everywhere inside
         PartsK10.Alias(table, "SphereValueZone`1", ("Value", "StartValue"));
+        PartsK10.Alias(table, "SphereReferenceZone`1", ("VariableName", "ZoneName"), ("BlendDistanceMode", "BlendMode"));
+        PartsK10.Alias(table, "ZoneReferenceDriver`1", ("Drive", "Target"), ("VariableName", "ZoneName"),
+            ("DefaultTarget", "DefaultReference"));
 
         PartsK10.Alias(table, "ReverbEffect", ("InDelay", "PreDelay"), ("RT60Low", "LowRT60"), ("RT60Mid", "MidRT60"),
             ("HighFrequencyDamping", "HFDamping"));
