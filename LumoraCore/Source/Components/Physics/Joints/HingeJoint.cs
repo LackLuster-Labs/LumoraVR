@@ -25,6 +25,7 @@ public class HingeJoint : PhysicsJoint
     public readonly Sync<float> MotorSpeed;
 
     // newton metres the motor may use to reach its speed
+    [Quantity(typeof(TorqueKind))]
     public readonly Sync<float> MotorTorque;
 
     public HingeJoint()

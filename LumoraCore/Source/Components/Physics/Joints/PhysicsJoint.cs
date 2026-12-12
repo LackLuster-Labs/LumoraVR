@@ -137,6 +137,61 @@ public abstract class PhysicsJoint : ImplementableComponent
         }
     }
 
+    // SPRINGS. a spring is set by how many times a second it would swing and a damping ratio, 0 swings on, 1 settles
+    // with no overshoot. the strength that takes is worked out from what the ends weigh, so the same numbers feel
+    // the same on a pebble and a car
+    // an old save kept newtons per metre instead. the first update the joint runs after that it turns into the
+    // frequency and ratio that strength had for the bodies it links, and the old numbers are cleared. until the
+    // masses are known (a body missing, a named body not here yet) the old numbers keep working as they did -xlinka
+
+    // kilograms a spring moves along a line. a kinematic body, a character and the world give nothing. with no end
+    // moving every body counts, so one switched dynamic later feels as it did. 0 = no mass known
+    public float MovingMass()
+    {
+        var body = Body;
+        var other = Connected;
+        float give = Give(body, true) + Give(other, true);
+        if (!(give > 0f))
+            give = Give(body, false) + Give(other, false);
+        return give > 0f ? 1f / give : 0f;
+    }
+
+    private static float Give(RigidBody? body, bool movingOnly)
+    {
+        if (body == null || body.IsDestroyed || (movingOnly && body.IsKinematic.Value))
+            return 0f;
+        float mass = body.Mass.Value;
+        return mass > 0f && float.IsFinite(mass) ? 1f / mass : 0f;
+    }
+
+    private const float Tau = MathF.PI * 2f;
+
+    // an old strength in newtons per metre (newton metres per radian) on a mass (kilogram square metres) as Hz
+    public static float FrequencyOf(float stiffness, float mass)
+        => stiffness > 0f && mass > 0f && float.IsFinite(stiffness) ? MathF.Sqrt(stiffness / mass) / Tau : 0f;
+
+    public static float RatioOf(float stiffness, float damping, float mass)
+        => stiffness > 0f && mass > 0f && damping > 0f && float.IsFinite(damping) ? damping / (2f * MathF.Sqrt(stiffness * mass)) : 0f;
+
+    // what the engine side pushes with for a frequency and ratio on that mass
+    public static void Gains(float frequency, float ratio, float mass, out float stiffness, out float damping)
+    {
+        if (!(frequency > 0f) || !(mass > 0f) || !float.IsFinite(frequency) || !float.IsFinite(mass))
+        {
+            stiffness = damping = 0f;
+            return;
+        }
+        float omega = Tau * frequency;
+        stiffness = mass * omega * omega;
+        damping = 2f * MathF.Max(0f, float.IsFinite(ratio) ? ratio : 0f) * mass * omega;
+    }
+
+    // a local write, not a load or another machine's change arriving
+    protected static bool WrittenHere(IChangeable member) => member is SyncElement { IsLoading: false, IsInInitPhase: false };
+
+    // turns an old save's spring into frequency and ratio once the masses are known, only where the joint runs
+    protected virtual void ConvertOldSprings() { }
+
     public static float TwistDegrees(floatQ turn)
     {
         if (turn.w < 0f)
@@ -272,6 +327,9 @@ public abstract class PhysicsJoint : ImplementableComponent
             || !ReferenceEquals(body != null && other == null ? character : null, _linkedCharacter))
             Relink();
         bool live = WorksHere(body, other, character);
+        // one machine runs a joint at a time, so only it turns an old spring over
+        if (live)
+            ConvertOldSprings();
         // the hook moves its stand-in for the character to where their root is now, every frame
         if (live != _live || moved || HookWaiting || (live && character != null))
         {

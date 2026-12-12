@@ -17,7 +17,8 @@ namespace Lumora.Godot.Hooks;
 // the engine measures the joint bodys frame against the connected frame, so the connected body goes first, or the
 // world, which the engine puts first itself when the second body is left empty
 // the engine counts hinge and six axis turns the other way round to ours, so those angles go in negated
-// a distance joint is no engine joint, it pushes its two bodies apart or together once a physics step - xlinka
+// a distance joint is no engine joint, it pushes its two bodies apart or together once a physics step
+// springs are swings a second and a damping ratio, the strength comes from what the bodies weigh, see SPRING STRENGTH - xlinka
 [ImplementableHook(typeof(PhysicsJoint))]
 public sealed class PhysicsJointHook : ComponentHook<PhysicsJoint>
 {
@@ -76,7 +77,7 @@ public sealed class PhysicsJointHook : ComponentHook<PhysicsJoint>
             ApartFromCapsule(character, !joint.CollideConnected.Value);
             return;
         }
-        if (_stepping)
+        if (_stepping && !_tuning)
             Release();
 
         var turn = joint switch
@@ -235,11 +236,115 @@ public sealed class PhysicsJointHook : ComponentHook<PhysicsJoint>
                     Axis(axis, true, six.Mode(axis, true).Value, Lane(six.TurnLower.Value, axis), Lane(six.TurnUpper.Value, axis));
                     Motor(axis, false, Lane(six.MoveMotorSpeed.Value, axis), Lane(six.MoveMotorForce.Value, axis));
                     Motor(axis, true, Lane(six.TurnMotorSpeed.Value, axis), Lane(six.TurnMotorTorque.Value, axis));
-                    AxisSpring(axis, false, Lane(six.MoveSpringStiffness.Value, axis), Lane(six.MoveSpringDamping.Value, axis), Lane(six.MoveSpringTarget.Value, axis));
-                    AxisSpring(axis, true, Lane(six.TurnSpringStiffness.Value, axis), Lane(six.TurnSpringDamping.Value, axis), Lane(six.TurnSpringTarget.Value, axis));
+                    for (int pass = 0; pass < 2; pass++)
+                    {
+                        bool about = pass == 1;
+                        int lane = axis + (about ? 3 : 0);
+                        _hz[lane] = Lane((about ? six.TurnSpringFrequency : six.MoveSpringFrequency).Value, axis);
+                        _zeta[lane] = Lane((about ? six.TurnSpringDampingRatio : six.MoveSpringDampingRatio).Value, axis);
+                        _target[lane] = Lane((about ? six.TurnSpringTarget : six.MoveSpringTarget).Value, axis);
+                        _oldK[lane] = Lane((about ? six.TurnSpringStiffness : six.MoveSpringStiffness).Value, axis);
+                        _oldC[lane] = Lane((about ? six.TurnSpringDamping : six.MoveSpringDamping).Value, axis);
+                    }
                 }
+                Strengths(PhysicsServer3D.BodyGetDirectState(_a), _b.IsValid ? PhysicsServer3D.BodyGetDirectState(_b) : null, six);
+                Tune(Array.Exists(_hz, static hz => hz > 0f));
                 break;
         }
+    }
+
+    // SPRING STRENGTH. a frequency spring pushes with what moves along or about each axis now, worked out again every
+    // physics step from the bodies' own mass and inertia, so a heavier or longer body keeps its swing. along takes
+    // the masses only, about the inertia only. an old save's axis not turned over yet keeps its old strength, and
+    // the inertia about each axis goes back to the joint so it can be turned over - xlinka
+    private readonly float[] _hz = new float[6];
+    private readonly float[] _zeta = new float[6];
+    private readonly float[] _target = new float[6];
+    private readonly float[] _oldK = new float[6];
+    private readonly float[] _oldC = new float[6];
+    private readonly float[] _give = new float[6];
+    private readonly float[] _strength = new float[6];
+    private readonly float[] _damping = new float[6];
+    private bool _tuning;
+
+    // inverse mass along and inverse inertia about each axis of the joint frame as it sits now, 0 where nothing moves
+    private bool Gives(PhysicsDirectBodyState3D? stateA, PhysicsDirectBodyState3D? stateB)
+    {
+        Array.Clear(_give);
+        if (stateA == null || (_b.IsValid && stateB == null))
+            return false;
+        bool movesA = PhysicsServer3D.BodyGetMode(_a) == PhysicsServer3D.BodyMode.Rigid;
+        bool movesB = stateB != null && PhysicsServer3D.BodyGetMode(_b) == PhysicsServer3D.BodyMode.Rigid;
+        var frame = stateA.Transform.Basis * _frameA.Basis;
+        for (int axis = 0; axis < 3; axis++)
+        {
+            var n = (axis == 0 ? frame.X : axis == 1 ? frame.Y : frame.Z).Normalized();
+            if (movesA)
+            {
+                _give[axis] += stateA.InverseMass;
+                _give[axis + 3] += n.Dot(stateA.InverseInertiaTensor * n);
+            }
+            if (movesB)
+            {
+                _give[axis] += stateB!.InverseMass;
+                _give[axis + 3] += n.Dot(stateB.InverseInertiaTensor * n);
+            }
+        }
+        return true;
+    }
+
+    private void Strengths(PhysicsDirectBodyState3D? stateA, PhysicsDirectBodyState3D? stateB, SixAxisJoint? report)
+    {
+        bool known = Gives(stateA, stateB);
+        for (int lane = 0; lane < 6; lane++)
+        {
+            float stiffness, damping;
+            if (_hz[lane] > 0f)
+            {
+                float give = _give[lane];
+                PhysicsJoint.Gains(_hz[lane], _zeta[lane], give > 0f ? 1f / give : 0f, out stiffness, out damping);
+            }
+            else
+            {
+                stiffness = _oldK[lane];
+                damping = _oldC[lane];
+            }
+            // within a thousandth of what was sent it stays as sent, a turning body shouldnt resend every step
+            if (Close(stiffness, _strength[lane]))
+                stiffness = _strength[lane];
+            if (Close(damping, _damping[lane]))
+                damping = _damping[lane];
+            _strength[lane] = stiffness;
+            _damping[lane] = damping;
+            AxisSpring(lane % 3, lane >= 3, stiffness, damping, _target[lane]);
+        }
+        if (known && report != null)
+            report.MeasuredTurnInertia(new float3(Inertia(_give[3]), Inertia(_give[4]), Inertia(_give[5])));
+    }
+
+    private static float Inertia(float give) => give > 0f && float.IsFinite(give) ? 1f / give : 0f;
+
+    private static bool Close(float now, float sent) => MathF.Abs(now - sent) <= 1e-3f * MathF.Max(MathF.Abs(now), MathF.Abs(sent));
+
+    // frequency springs ride the step callbacks of their bodies to follow mass and inertia, old ones dont need to
+    private void Tune(bool on)
+    {
+        if (on == _tuning && (!on || _stepping))
+            return;
+        if (on)
+        {
+            _stateA = _stateB = null;
+            JointLinks.StepOn(_a, this);
+            if (_b.IsValid)
+                JointLinks.StepOn(_b, this);
+            _stepping = _tuning = true;
+            return;
+        }
+        JointLinks.StepOff(_a, this);
+        if (_b.IsValid)
+            JointLinks.StepOff(_b, this);
+        _stepping = _tuning = false;
+        _stateA = _stateB = null;
     }
 
     // SIX AXIS. limits, motors and springs per axis, angles in degrees, turns negated for the engine
@@ -383,8 +488,10 @@ public sealed class PhysicsJointHook : ComponentHook<PhysicsJoint>
     private Vector3 _anchorB;
     private float _min;
     private float _max;
-    private float _stiffness;
-    private float _damping;
+    private float _frequency;
+    private float _ratio;
+    private float _oldStiffness;
+    private float _oldDamping;
     private ulong _steppedFrame = ulong.MaxValue;
     private PhysicsDirectBodyState3D? _stateA;
     private PhysicsDirectBodyState3D? _stateB;
@@ -398,17 +505,22 @@ public sealed class PhysicsJointHook : ComponentHook<PhysicsJoint>
             Release();
         float min = MathF.Max(0f, distance.MinDistance.Value);
         float max = MathF.Max(min, distance.MaxDistance.Value);
-        float stiffness = MathF.Max(0f, distance.Stiffness.Value);
-        float damping = MathF.Max(0f, distance.Damping.Value);
+        float frequency = MathF.Max(0f, distance.SpringFrequency.Value);
+        float ratio = MathF.Max(0f, distance.SpringDampingRatio.Value);
+        // an old save's spring not turned over yet keeps its newtons per metre as it always had
+        float oldStiffness = frequency > 0f ? 0f : MathF.Max(0f, distance.Stiffness.Value);
+        float oldDamping = frequency > 0f ? 0f : MathF.Max(0f, distance.Damping.Value);
         // a joint held to a character comes here every frame, nothing changed leaves its bodies to sleep
         bool same = _stepping && _anchorA == frameA.Origin && _anchorB == frameB.Origin && _min == min && _max == max
-            && _stiffness == stiffness && _damping == damping;
+            && _frequency == frequency && _ratio == ratio && _oldStiffness == oldStiffness && _oldDamping == oldDamping;
         _anchorA = frameA.Origin;
         _anchorB = frameB.Origin;
         _min = min;
         _max = max;
-        _stiffness = stiffness;
-        _damping = damping;
+        _frequency = frequency;
+        _ratio = ratio;
+        _oldStiffness = oldStiffness;
+        _oldDamping = oldDamping;
         if (!_stepping)
         {
             _a = a;
@@ -454,6 +566,11 @@ public sealed class PhysicsJointHook : ComponentHook<PhysicsJoint>
         var stateB = _b.IsValid ? State(_b, ref _stateB) : null;
         if (_b.IsValid && stateB == null)
             return;
+        if (_tuning)
+        {
+            Strengths(stateA, stateB, Owner as SixAxisJoint);
+            return;
+        }
 
         var placeA = stateA.Transform;
         var at = placeA * _anchorA;
@@ -494,11 +611,19 @@ public sealed class PhysicsJointHook : ComponentHook<PhysicsJoint>
         float mass = 1f / give;
         float step = 1f / global::Godot.Engine.PhysicsTicksPerSecond;
 
+        // the strength for the mass that moves along the line now, so the swing keeps its frequency whatever they weigh
+        float stiffness = _oldStiffness, damping = _oldDamping;
+        if (_frequency > 0f)
+        {
+            float moving = (movesA ? stateA.InverseMass : 0f) + (movesB ? stateB!.InverseMass : 0f);
+            PhysicsJoint.Gains(_frequency, _ratio, moving > 0f ? 1f / moving : 0f, out stiffness, out damping);
+        }
+
         float push;
-        if (_stiffness > 0f)
+        if (stiffness > 0f)
         {
             // implicit spring on the one line, m dv = -h (k (x + h v') + c v')
-            float settled = (mass * apart - step * _stiffness * error) / (mass + step * step * _stiffness + step * _damping);
+            float settled = (mass * apart - step * stiffness * error) / (mass + step * step * stiffness + step * damping);
             push = mass * (settled - apart);
         }
         else
@@ -537,8 +662,11 @@ public sealed class PhysicsJointHook : ComponentHook<PhysicsJoint>
             if (_b.IsValid)
                 JointLinks.StepOff(_b, this);
             _stepping = false;
+            _tuning = false;
             _stateA = _stateB = null;
         }
+        Array.Clear(_strength);
+        Array.Clear(_damping);
         if (_a.IsValid)
             JointLinks.Drop(_a, this);
         if (_b.IsValid)
