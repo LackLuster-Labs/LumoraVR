@@ -21,4 +21,6 @@ public sealed class ToULong : ValueNode
     public static ulong Run(short value) => ulong.CreateSaturating(value);
     [Wasm(WasmOp.I64ExtendI32U)] public static ulong Run(ushort value) => value;
     [Wasm(WasmOp.I64ExtendI32U)] public static ulong Run(uint value) => value;
+
+    public static ulong Run(bool value) => value ? 1ul : 0ul;
 }

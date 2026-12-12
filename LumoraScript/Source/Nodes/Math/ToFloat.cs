@@ -34,4 +34,7 @@ public sealed class ToFloat : ValueNode
     public static float2 Run(int2 value) => new(value.x, value.y);
     public static float3 Run(int3 value) => new(value.x, value.y, value.z);
     public static float4 Run(int4 value) => new(value.x, value.y, value.z, value.w);
+
+    // a bool is 1 for true and 0 for false, same for every number conversion -xlinka
+    [Wasm(WasmOp.F32ConvertI32U)] public static float Run(bool value) => value ? 1f : 0f;
 }

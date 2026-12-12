@@ -20,4 +20,6 @@ public sealed class ToUShort : ValueNode
     public static ushort Run(short value) => ushort.CreateSaturating(value);
     public static ushort Run(uint value) => ushort.CreateSaturating(value);
     public static ushort Run(ulong value) => ushort.CreateSaturating(value);
+
+    public static ushort Run(bool value) => value ? (ushort)1 : (ushort)0;
 }

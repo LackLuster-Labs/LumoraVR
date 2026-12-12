@@ -20,4 +20,6 @@ public sealed class ToByte : ValueNode
     public static byte Run(ushort value) => byte.CreateSaturating(value);
     public static byte Run(uint value) => byte.CreateSaturating(value);
     public static byte Run(ulong value) => byte.CreateSaturating(value);
+
+    public static byte Run(bool value) => value ? (byte)1 : (byte)0;
 }

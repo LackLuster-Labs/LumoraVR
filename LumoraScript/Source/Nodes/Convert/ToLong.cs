@@ -23,4 +23,6 @@ public sealed class ToLong : ValueNode
     public static long Run(ulong value) => long.CreateSaturating(value);
 
     public static long Run(ScriptBigInt? value) => ScriptBigInt.ToLong(value);
+
+    [Wasm(WasmOp.I64ExtendI32U)] public static long Run(bool value) => value ? 1L : 0L;
 }

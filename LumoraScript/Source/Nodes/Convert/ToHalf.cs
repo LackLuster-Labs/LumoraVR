@@ -20,4 +20,6 @@ public sealed class ToHalf : ValueNode
     public static Half Run(ushort value) => (Half)value;
     public static Half Run(uint value) => (Half)value;
     public static Half Run(ulong value) => (Half)value;
+
+    public static Half Run(bool value) => value ? (Half)1 : (Half)0;
 }

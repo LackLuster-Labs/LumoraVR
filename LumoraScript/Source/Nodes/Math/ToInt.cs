@@ -22,4 +22,6 @@ public sealed class ToInt : ValueNode
     public static int Run(ulong value) => int.CreateSaturating(value);
 
     public static int Run(ScriptBigInt? value) => ScriptBigInt.ToInt(value);
+
+    public static int Run(bool value) => value ? 1 : 0;
 }

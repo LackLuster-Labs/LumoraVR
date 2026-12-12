@@ -20,4 +20,6 @@ public sealed class ToUInt : ValueNode
     public static uint Run(short value) => uint.CreateSaturating(value);
     public static uint Run(ushort value) => value;
     public static uint Run(ulong value) => uint.CreateSaturating(value);
+
+    public static uint Run(bool value) => value ? 1u : 0u;
 }

@@ -27,4 +27,6 @@ public sealed class ToDouble : ValueNode
     public static double Run(ulong value) => value <= long.MaxValue ? (long)value : 2d * (long)((value >> 1) | (value & 1));
 
     public static double Run(ScriptBigInt? value) => ScriptBigInt.ToDouble(value);
+
+    [Wasm(WasmOp.F64ConvertI32U)] public static double Run(bool value) => value ? 1d : 0d;
 }

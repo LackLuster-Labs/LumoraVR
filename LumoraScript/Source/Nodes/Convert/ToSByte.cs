@@ -20,4 +20,6 @@ public sealed class ToSByte : ValueNode
     public static sbyte Run(ushort value) => sbyte.CreateSaturating(value);
     public static sbyte Run(uint value) => sbyte.CreateSaturating(value);
     public static sbyte Run(ulong value) => sbyte.CreateSaturating(value);
+
+    public static sbyte Run(bool value) => value ? (sbyte)1 : (sbyte)0;
 }
