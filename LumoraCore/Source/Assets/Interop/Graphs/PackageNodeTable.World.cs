@@ -410,7 +410,8 @@ internal static partial class PackageNodeTable
             if (s.IsRead(theirs))
                 s.Out(theirs, state, ours);
         }
-        foreach (var (theirs, ours) in new[] { ("IsActive", "present"), ("Type", "profile"), ("BatteryLevel", "battery") })
+        // a controller's type is its profile's name for it here, vive_controller, what type names compare against
+        foreach (var (theirs, ours) in new[] { ("IsActive", "present"), ("Type", "controller"), ("BatteryLevel", "battery") })
         {
             if (s.IsRead(theirs))
                 s.Out(theirs, info, ours);

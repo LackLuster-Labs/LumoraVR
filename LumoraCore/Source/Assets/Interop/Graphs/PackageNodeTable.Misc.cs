@@ -254,6 +254,12 @@ internal static partial class PackageNodeTable
     private static void Step(PackageNodeScope s, bool up)
     {
         var target = VariableOf(s, "Variable");
+        if (target == null && (s.Unset("Variable") || s.Lost("Variable")))
+        {
+            s.Problem("the counter has no target, so it always fails");
+            s.OpThrough("", "OnFail");
+            return;
+        }
         var type = WrittenType(s);
         if (target == null || type == null)
         {

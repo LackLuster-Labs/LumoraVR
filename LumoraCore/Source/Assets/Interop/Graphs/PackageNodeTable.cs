@@ -46,6 +46,7 @@ internal static partial class PackageNodeTable
         TailCasts();
         TailRest();
         TailVolume();
+        TypeNames();
     }
 
     public static bool TryGet(string cls, out Action<PackageNodeScope> handler) => Handlers.TryGetValue(cls, out handler!);

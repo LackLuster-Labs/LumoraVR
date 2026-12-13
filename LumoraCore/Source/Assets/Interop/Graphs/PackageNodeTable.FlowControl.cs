@@ -495,7 +495,8 @@ internal static partial class PackageNodeTable
         // every machine polls its own value each frame, same as FireOnLocalBool -xlinka
         public static void FireOnLocalChange(PackageNodeScope s)
         {
-            if (s.Arg(0) is not { } type)
+            // the context form carries the value type last
+            if (s.Arg(System.Math.Max(s.Node.Args.Count - 1, 0)) is not { } type)
             {
                 s.Fail("its type has no counterpart here");
                 return;
@@ -1021,6 +1022,8 @@ internal static partial class PackageNodeTable
                             s.OpThrough("", "OnFail");
                             return true;
                         }
+                        if (LegacyAdapterWrite(s, id))
+                            return true;
                         s.Problem($"writes into {s.Index.Describe(id)}; the write is left out");
                         s.OpThrough("", "OnWritten");
                         return true;
@@ -1314,6 +1317,7 @@ internal static partial class PackageNodeTable
             string? ours = their switch
             {
                 "HeadOutputDevice" => "headOutputDevice",
+                "BlendMode" => "blendMode",
                 "VoiceMode" => "voiceMode",
                 "SessionAccessLevel" => "worldAccessLevel",
                 _ => null,

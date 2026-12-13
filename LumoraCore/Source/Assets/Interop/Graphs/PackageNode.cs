@@ -123,6 +123,10 @@ internal sealed class PackageNode
             // a character is its user here, and a seat, a grabbable or a playable its slot, as the field nodes carry them
             "CharacterController" => "user",
             "IAvatarAnchor" or "AvatarAnchor" or "IGrabbable" or "IPlayable" => "slot",
+            // a tool is our equippable tool, a type goes about as its name, what printing and comparing it reads
+            "ITool" => "tool",
+            "SyncPlayback" => "playback",
+            "Type" => "string",
             // no double vectors here, they run as the float ones at float precision
             "double2" => "float2",
             "double3" => "float3",
@@ -149,6 +153,7 @@ internal sealed class PackageNode
             // same names and numbers as ours, NONE through END
             "BodyNode" => "bodyNode",
             "HeadOutputDevice" => "headOutputDevice",
+            "BlendMode" => "blendMode",
             "ColorProfile" => "colorProfile",
             "AssetLoadState" => "assetLoadState",
             "JoinRequestHandle" => "joinrequest",

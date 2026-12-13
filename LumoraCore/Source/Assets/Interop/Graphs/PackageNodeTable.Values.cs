@@ -56,6 +56,9 @@ internal static partial class PackageNodeTable
         Same(s =>
         {
             var field = s.WorldOf("Source");
+            // a type is its name here and no field of ours holds one, so a type field reads nothing
+            if (field != null && s.Node.Args.Count > 0 && s.Node.Args[0] == "Type" && FieldType(field) != "string")
+                field = null;
             var type = (field == null ? null : FieldType(field)) ?? s.Arg(0);
             if (type == null)
             {

@@ -198,16 +198,15 @@ internal static partial class PackageNodeTable
         });
 
         // only read through the kind checks below, which look through them
-        Same(_ => { }, "GetType", "TypeObjectInput", "UserActiveViewTargettingController");
+        Same(_ => { }, "UserActiveViewTargettingController");
+        // a kind check on a locomotion or view, else the two type names compared as text
         foreach (var cls in new[] { "ObjectEquals", "ObjectNotEquals" })
         {
             TryGet(cls, out var plain);
             bool equal = cls == "ObjectEquals";
             On(cls, s =>
             {
-                if (s.Node.Args.Count == 1 && s.Node.Args[0] == "Type")
-                    KindCheck(s, equal);
-                else
+                if (s.Node.Args.Count != 1 || s.Node.Args[0] != "Type" || !KindCheck(s, equal))
                     plain(s);
             });
         }
@@ -222,12 +221,15 @@ internal static partial class PackageNodeTable
         _ => name,
     };
 
-    private static void KindCheck(PackageNodeScope s, bool equal)
+    // false when the subject is no locomotion or view, left to the name comparison
+    private static bool KindCheck(PackageNodeScope s, bool equal)
     {
         var a = s.Feeder("A");
         var (asked, named) = a is { Class: "GetType" } ? (a, s.Feeder("B")) : (s.Feeder("B"), a);
         string? type = named is { Class: "TypeObjectInput" } ? s.Index.TypeName(named.Value("Type")) : null;
         var subject = asked is { Class: "GetType" } ? Underneath(s, asked.Ref("Object")) : null;
+        if (!KindSubject(subject))
+            return false;
         string? node = null, port = null;
         switch (subject?.Class)
         {
@@ -277,17 +279,20 @@ internal static partial class PackageNodeTable
         if (node == null || port == null)
         {
             s.Fail($"asks whether something is a {type ?? "kind of thing"}, which has no counterpart here");
-            return;
+            return true;
         }
         if (equal)
         {
             s.Out("", node, port);
-            return;
+            return true;
         }
         string not = s.Add("Not", "bool");
         s.Wire(node, port, not, "value");
         s.Out("", not, "result");
+        return true;
     }
+
+    private static bool KindSubject(PackageNode? subject) => subject?.Class is "GetActiveLocomotionModule" or "UserActiveViewTargettingController";
 
     // the real source of a value through the casts and relays in front of it
     private static PackageNode? Underneath(PackageNodeScope s, string? id)

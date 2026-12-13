@@ -557,17 +557,32 @@ internal static partial class PackageNodeTable
 
         public static void Grabbing()
         {
-            // a grabber is only read through Can Be Grabbed and Grabbed Grabbables, which take its user and hand
+            // Can Be Grabbed and Grabbed Grabbables look through it to its user and hand. read as a component for its
+            // slot it is that hand's grabber slot from Tracked Slot
             On("GetUserGrabber", s =>
             {
+                bool slotRead = false;
                 foreach (var reader in ReadersOf(s.Index, s.Node.Id))
                 {
-                    if (reader.Class is not ("CanBeGrabbed" or "GrabbedGrabbables"))
+                    if (reader.Class is "CanBeGrabbed" or "GrabbedGrabbables")
+                        continue;
+                    if (reader.Class == "ObjectCast" && ReadersOf(s.Index, reader.Id) is { Count: > 0 } through && through.TrueForAll(r => r.Class == "GetSlot"))
                     {
-                        s.Fail("its grabber is read by something that has no counterpart for one here");
-                        return;
+                        slotRead = true;
+                        continue;
                     }
+                    s.Fail("its grabber is read by something that has no counterpart for one here");
+                    return;
                 }
+                if (!slotRead)
+                    return;
+                string tracked = s.Add("UserTrackedSlot");
+                if (s.Wired("User"))
+                    s.In("User", tracked, "user");
+                else
+                    s.Wire(s.Add("MachineUser"), "user", tracked, "user");
+                s.In("Node", tracked, "node", "NONE");
+                s.Out("", tracked, "grabber");
             });
 
             // on purpose, a grabber read as a component for its slot gives the holding hands slot here, where held
@@ -1021,7 +1036,7 @@ internal static partial class PackageNodeTable
                 if (s.IsRead(theirs))
                     s.Out(theirs, state, ours);
             }
-            foreach (var (theirs, ours) in new[] { ("IsActive", "present"), ("Type", "profile"), ("BatteryLevel", "battery") })
+            foreach (var (theirs, ours) in new[] { ("IsActive", "present"), ("Type", "controller"), ("BatteryLevel", "battery") })
             {
                 if (s.IsRead(theirs))
                     s.Out(theirs, info, ours);

@@ -124,6 +124,9 @@ public static class ScriptEnvironment
         ScriptTypes.RegisterHandle("volumeTexture", typeof(IAssetProvider<VolumeTextureAsset>));
         ScriptTypes.RegisterHandle("camera", typeof(Camera));
         ScriptTypes.RegisterHandle("probe", typeof(ReflectionProbe));
+        // an equippable tool, what a tool variable or a tool list entry reads as
+        ScriptTypes.RegisterHandle("tool", typeof(Components.Interaction.ToolItem));
+        ScriptTypes.RegisterHandle("playback", typeof(SyncPlayback));
         ScriptTypes.RegisterHandle("reference", typeof(ISyncRef));
         // a components synced list, the World/Lists nodes check what its entries hold when they run
         ScriptTypes.RegisterHandle("syncList", typeof(Networking.Sync.ISyncList));

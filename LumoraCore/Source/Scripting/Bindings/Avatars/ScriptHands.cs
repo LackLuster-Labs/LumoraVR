@@ -71,11 +71,25 @@ internal static class ScriptHands
         }
     }
 
+    // owners first like GrabbersOf, without a list, Tracked Slot reads this every frame
     public static Grabber? GrabberOf(HandTool? hand)
     {
-        var found = new List<Grabber>(2);
-        GrabbersOf(hand, found);
-        return found.Count > 0 ? found[0] : null;
+        if (hand == null || hand.IsDestroyed)
+            return null;
+        byte owner = hand.ReferenceID.GetUserByte();
+        Grabber? other = null;
+        foreach (var child in hand.Slot.Children)
+        {
+            foreach (var component in child.Components)
+            {
+                if (component is not Grabber { IsDestroyed: false } grabber)
+                    continue;
+                if (grabber.ReferenceID.GetUserByte() == owner)
+                    return grabber;
+                other ??= grabber;
+            }
+        }
+        return other;
     }
 
     // reads the replicated link so a remote user's tool reads the same everywhere
