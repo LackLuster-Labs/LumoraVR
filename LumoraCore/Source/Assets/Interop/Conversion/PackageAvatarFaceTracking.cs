@@ -317,11 +317,26 @@ public static partial class PackageObjectImporter
     // the package's own +Z front after the mirror, its pivots and eye reference look along this in their own frames
     private static floatQ MirroredFront => EyeGazeDriver.Facing(PackageHandedness.Point(float3.Forward), PackageHandedness.Point(float3.Up));
 
-    // derive eye rest rotation from stored forward and up, not the saved gaze pose
-    // the rest is the pivot as the package holds it looking straight, mirrored like every other slot, so the eyeball
-    // under it shows the way it was made. stamping the look frame there instead turned every eyeball into the skull
-    // once the mirror went down Z, FrameTurn carries the difference
-    // resolve eye side from the rig bone or pivot position in the look frame - xlinka
+    private static floatQ EyePivotRest(DataTreeDictionary entry, Slot pivot)
+    {
+        var saved = pivot.LocalRotation.Value;
+        bool hasPose = float.IsFinite(saved.LengthSquared) && saved.LengthSquared > 0.25f;
+        saved = hasPose ? saved.Normalized : floatQ.Identity;
+        var direction = ReadFloat3(entry, "ForwardDirection") ?? ReadFloat3(entry, "Forward");
+        var up = ReadFloat3(entry, "Up") ?? float3.Up;
+        if (direction is not { } forward || !(float3.Cross(forward, up).LengthSquared > 1e-10f))
+            return saved;
+
+        // The slot is already mirrored. Only the raw parent-space axes need converting.
+        var rest = PackageHandedness.Rotation(EyeGazeDriver.Facing(forward, up));
+        if (!float.IsFinite(rest.LengthSquared))
+            return saved;
+        // A saved glance can differ from neutral, but it can't be a half turn away.
+        if (hasPose && float3.Dot(saved * float3.Forward, rest * float3.Forward) < -0.5f)
+            return saved;
+        return rest;
+    }
+
     private static void ApplyEyePivots(Slot avatar, DataTreeDictionary data, BuildContext context, SortedSet<string> unfollowed)
     {
         var rig = avatar.GetComponentInChildren<HumanoidRig>() ?? avatar.GetComponent<HumanoidRig>();
@@ -337,8 +352,7 @@ public static partial class PackageObjectImporter
                 unfollowed.Add("eye pivot");
                 continue;
             }
-            var rest = PackageHandedness.Rotation(EyeGazeDriver.Facing(ReadFloat3(entry, "ForwardDirection") ?? ReadFloat3(entry, "Forward") ?? float3.Forward,
-                ReadFloat3(entry, "Up") ?? float3.Up));
+            var rest = EyePivotRest(entry, pivot);
             int side = (FaceStored(entry, "Side") as string) switch
             {
                 "Left" => 0,
