@@ -38,7 +38,7 @@ namespace Lumora.Core.Logging
             var thread = Thread.CurrentThread;
             string name = string.IsNullOrEmpty(thread.Name) ? thread.ManagedThreadId.ToString() : thread.Name;
             _logQueue.Enqueue($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [{LogLevel.ERROR}] FATAL: unhandled exception on thread '{name}': {e.ExceptionObject}");
-            FlushLogQueue();
+            FlushLogQueue(waitForWriter: true);
         }
 
         public static event Action<LogLevel, string, string> OnLogWritten = null!;
@@ -237,14 +237,11 @@ namespace Lumora.Core.Logging
                 try
                 {
                     _logEvent.WaitOne(TimeSpan.FromSeconds(10));
+                    // The engine console can block while a native driver is starting.
+                    if (Persistence.PathResolver.IsInitialized || DateTime.UtcNow - _started >= TimeSpan.FromSeconds(3))
+                        FlushLogQueue();
                     FlushToGameEngine();
                     SweepRepeats();
-                    // bootstrap pins the data folder within the first frames, hold the queue till then not the
-                    // fallback folder
-                    // after a few seconds assume no bootstrap is coming and write to the default
-                    if (!Persistence.PathResolver.IsInitialized && DateTime.UtcNow - _started < TimeSpan.FromSeconds(3))
-                        continue;
-                    FlushLogQueue();
                 }
                 catch (Exception ex)
                 {
@@ -253,9 +250,15 @@ namespace Lumora.Core.Logging
             }
         }
 
-        private static void FlushLogQueue()
+        public static void StartupCheckpoint(string message)
         {
-            if (_logQueue.IsEmpty) return;
+            Log(message);
+            FlushLogQueue(waitForWriter: true);
+        }
+
+        private static void FlushLogQueue(bool waitForWriter = false)
+        {
+            if (!waitForWriter && _logQueue.IsEmpty) return;
             string? file;
             lock (_fileLock)
             {
@@ -272,6 +275,8 @@ namespace Lumora.Core.Logging
             {
                 lock (_flushLock)
                 {
+                    // A concurrent writer can empty the queue before disposing its buffer.
+                    if (_logQueue.IsEmpty) return;
                     using var writer = new StreamWriter(file, append: true);
                     while (_logQueue.TryDequeue(out var logEntry))
                     {
@@ -301,7 +306,8 @@ namespace Lumora.Core.Logging
                 try
                 {
                     Directory.CreateDirectory(directory);
-                    _logFile = Path.Combine(directory, $"lumora_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.log");
+                    _logFile = Path.Combine(directory, $"lumora_{DateTime.Now:yyyy-MM-dd_HH-mm-ss_fff}.log");
+                    using (File.Open(_logFile, FileMode.CreateNew, FileAccess.Write, FileShare.Read)) { }
                     PruneOldLogs(directory);
                     string current = _logFile;
                     Task.Run(() => PreviousRun.Report(directory, current));
@@ -342,7 +348,7 @@ namespace Lumora.Core.Logging
             _cancellationTokenSource.Cancel();
             SweepRepeats();
             Emit(LogLevel.LOG, DateTime.Now, PreviousRun.CleanExitLine);
-            FlushLogQueue();
+            FlushLogQueue(waitForWriter: true);
         }
 
         public static void Log(string message)

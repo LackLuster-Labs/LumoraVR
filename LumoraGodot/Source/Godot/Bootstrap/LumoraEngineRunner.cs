@@ -292,7 +292,7 @@ public partial class LumoraEngineRunner : Node
 			return;
 		}
 
-		LumoraLogger.Log("LumoraEngineRunner: Starting engine bootstrap...");
+		LumoraLogger.StartupCheckpoint("LumoraEngineRunner: Starting engine bootstrap...");
 
 		if (!ProjectSettings.GetSetting("rendering/rendering_device/pipeline_cache/enable").AsBool())
 		{
@@ -312,7 +312,9 @@ public partial class LumoraEngineRunner : Node
 		}
 
 		_mainThreadStages = new MainThreadStages(GetTree());
+		LumoraLogger.StartupCheckpoint("LumoraEngineRunner: Creating loading screen.");
 		InitializeLoadingScreen();
+		LumoraLogger.StartupCheckpoint("LumoraEngineRunner: Scheduling initialization.");
 
 		CallDeferred(MethodName.StartInitialization);
 	}
@@ -595,7 +597,7 @@ public partial class LumoraEngineRunner : Node
 
 	private async Task PhaseEnvironmentSetup()
 	{
-		LumoraLogger.Log("[Phase 1/6] Environment Setup");
+		LumoraLogger.StartupCheckpoint("[Phase 1/6] Environment Setup");
 		_loadingScreen?.UpdatePhase(0);
 
 		// OpenXR owns the Android surface and a desktop vsync change can recreate it during startup - xlinka
@@ -705,7 +707,7 @@ public partial class LumoraEngineRunner : Node
 
 	private async Task PhaseXRDetection()
 	{
-		LumoraLogger.Log("[Phase 2/6] XR Detection");
+		LumoraLogger.StartupCheckpoint("[Phase 2/6] XR Detection");
 		_loadingScreen?.UpdatePhase(1);
 		_ = Task.Run(OpenXRActionMapCheck.Run);
 
@@ -743,19 +745,19 @@ public partial class LumoraEngineRunner : Node
 
 		if (!xrInterface.IsInitialized())
 		{
-			LumoraLogger.Log("XR: OpenXR interface found but not initialized. Attempting Initialize()...");
+			LumoraLogger.StartupCheckpoint("XR: OpenXR interface found but not initialized. Attempting Initialize()...");
 			bool steered = OpenXRRuntimeReport.SteerToRunningSteamVR();
 			if (steered)
 				LumoraLogger.Log($"XR: SteamVR is running, so VR goes through it rather than {OpenXRRuntimeReport.Describe(OpenXRRuntimeReport.ActivePath)}: SteamVR and its overlays stay up");
 			bool started = xrInterface.Initialize();
 			if (!started && steered && OpenXRRuntimeReport.Unsteer())
 			{
-				LumoraLogger.Log($"XR: SteamVR has no headset; asking {OpenXRRuntimeReport.Describe(OpenXRRuntimeReport.ActivePath)} instead");
+				LumoraLogger.StartupCheckpoint($"XR: SteamVR has no headset; asking {OpenXRRuntimeReport.Describe(OpenXRRuntimeReport.ActivePath)} instead");
 				started = xrInterface.Initialize();
 			}
 			else if (!started && OpenXRRuntimeReport.SteerToRunningSteamVR())
 			{
-				LumoraLogger.Log($"XR: {OpenXRRuntimeReport.Describe(OpenXRRuntimeReport.ActivePath)} has no headset but SteamVR is running (Steam Link streams through it); asking SteamVR instead");
+				LumoraLogger.StartupCheckpoint($"XR: {OpenXRRuntimeReport.Describe(OpenXRRuntimeReport.ActivePath)} has no headset but SteamVR is running (Steam Link streams through it); asking SteamVR instead");
 				started = xrInterface.Initialize();
 			}
 			if (!started)
@@ -779,6 +781,7 @@ public partial class LumoraEngineRunner : Node
 			}
 		}
 
+		LumoraLogger.StartupCheckpoint("XR: OpenXR interface initialized.");
 		if (XRServer.PrimaryInterface == null)
 			XRServer.PrimaryInterface = xrInterface;
 
@@ -1062,7 +1065,7 @@ public partial class LumoraEngineRunner : Node
 
 	private async Task PhaseHeadOutputCreation()
 	{
-		LumoraLogger.Log("[Phase 3/6] HeadOutput Creation");
+		LumoraLogger.StartupCheckpoint("[Phase 3/6] HeadOutput Creation");
 		_loadingScreen?.UpdatePhase(2);
 
 		// DesktopCamera sits under the root viewport and drives the window
@@ -1112,7 +1115,7 @@ public partial class LumoraEngineRunner : Node
 
 	private async Task PhaseEngineCoreInit()
 	{
-		LumoraLogger.Log("[Phase 4/6] Engine Core Initialization");
+		LumoraLogger.StartupCheckpoint("[Phase 4/6] Engine Core Initialization");
 		_loadingScreen?.UpdatePhase(3);
 
 		try
@@ -1215,7 +1218,7 @@ public partial class LumoraEngineRunner : Node
 
 	private async Task PhaseSystemIntegration()
 	{
-		LumoraLogger.Log("[Phase 5/6] System Integration");
+		LumoraLogger.StartupCheckpoint("[Phase 5/6] System Integration");
 		_loadingScreen?.UpdatePhase(4);
 
 		// already initialized in Engine.InitializeAsync
@@ -1329,6 +1332,8 @@ public partial class LumoraEngineRunner : Node
 		_inputInterface.RegisterInputDriver(_slimeVrDriver);
 
 		// registered after the VR driver so its UpdateOrder runs after the OpenXR gaze floor it replaces -xlinka
+		if (OperatingSystem.IsWindows())
+			LumoraLogger.StartupCheckpoint("XR: Checking SRanipal support.");
 		if (SRanipalDriver.ShouldRegister())
 		{
 			_sranipalDriver = new SRanipalDriver();
@@ -1687,7 +1692,7 @@ public partial class LumoraEngineRunner : Node
 
 	private async Task PhaseUserspaceSetup()
 	{
-		LumoraLogger.Log("[Phase 6/6] Userspace Setup");
+		LumoraLogger.StartupCheckpoint("[Phase 6/6] Userspace Setup");
 		_loadingScreen?.UpdatePhase(5);
 
 		try

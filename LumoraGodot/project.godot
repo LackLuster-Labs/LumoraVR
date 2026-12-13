@@ -31,6 +31,10 @@ driver/mix_rate=48000
 
 PathResolverSetup="*uid://c8ohgparu466q"
 
+[debug]
+
+file_logging/max_log_files=10
+
 [debug_draw_3d]
 
 settings/3d/volumetric_defaults/thickness=0.0
