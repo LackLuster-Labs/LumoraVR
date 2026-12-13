@@ -177,8 +177,7 @@ public static class HandPoseHelper
         }
     }
 
-    // hierarchical poses only, radians. curl turns about the parent's X toward the palm, splay turns the proximal
-    // about the parent's Y
+    // Curl around local X, splay around the parent's Y.
     public static void ModifyPose(floatQ[] rotations,
         float thumbCurl, float indexCurl, float middleCurl, float ringCurl, float pinkyCurl,
         float thumbSplay, float indexSplay, float middleSplay, float ringSplay, float pinkySplay)
@@ -200,10 +199,10 @@ public static class HandPoseHelper
         {
             var node = NodeAt(Chirality.Left, i);
             var segment = node.GetFingerSegmentType();
-            if (segment == FingerSegmentType.Metacarpal)
+            if (segment is FingerSegmentType.Metacarpal or FingerSegmentType.Tip)
                 continue;
             int finger = (int)node.GetFingerType();
-            rotations[i] = curl[finger] * rotations[i];
+            rotations[i] *= curl[finger];
             if (segment == FingerSegmentType.Proximal && splay[finger] != 0f)
                 rotations[i] = floatQ.AxisAngle(float3.Up, splay[finger]) * rotations[i];
         }

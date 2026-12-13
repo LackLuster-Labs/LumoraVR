@@ -210,9 +210,7 @@ public static class HandPoseSynth
     public static floatQ SplayRotation(Chirality side, float towardPinky)
         => floatQ.AxisAngle(float3.Up, side == Chirality.Right ? -towardPinky : towardPinky);
 
-    // hierarchical pose in. every non-metacarpal segment turns by its finger's curl, only the proximal also takes
-    // splay
-    // radians, splay positive toward the pinky side
+    // Curl around each joint's own hinge. Splay turns the knuckle in the palm plane.
     public static void ModifyPose(Chirality side, Span<floatQ> hierarchicalRotations,
         ReadOnlySpan<float> curlAngles, ReadOnlySpan<float> splayAngles)
     {
@@ -222,10 +220,10 @@ public static class HandPoseSynth
         for (int i = 0; i < SegmentCount; i++)
         {
             var seg = SegmentType[i];
-            if (seg == FingerSegmentType.Metacarpal)
+            if (seg is FingerSegmentType.Metacarpal or FingerSegmentType.Tip)
                 continue;
             int f = (int)SegmentFinger[i];
-            hierarchicalRotations[i] = CurlRotation(curlAngles[f]) * hierarchicalRotations[i];
+            hierarchicalRotations[i] *= CurlRotation(curlAngles[f]);
             if (seg == FingerSegmentType.Proximal && splayAngles[f] != 0f)
                 hierarchicalRotations[i] = SplayRotation(side, splayAngles[f]) * hierarchicalRotations[i];
         }
