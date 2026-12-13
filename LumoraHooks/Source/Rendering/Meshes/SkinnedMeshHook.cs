@@ -155,6 +155,21 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
         => node != null && _drawnBy.TryGetValue(node.GetInstanceId(), out var hook) && hook.Owner is { IsDestroyed: false } owner
             ? owner : null;
 
+    internal static bool IsEyeTwin(Node node)
+        => _drawnBy.TryGetValue(node.GetInstanceId(), out var hook) && hook._twin?.Instance == node;
+
+    // When binding moves the real mesh out of the head slot, the twin still owns its layer.
+    internal static void RestoreAfterHide(VisualInstance3D node, uint layers)
+    {
+        if (_drawnBy.TryGetValue(node.GetInstanceId(), out var hook) && hook._meshInstance == node && hook._realLayersSwapped)
+        {
+            hook._realLayersBeforeTwin = layers;
+            hook._realLayersOwnedElsewhere = false;
+            return;
+        }
+        node.Layers = layers;
+    }
+
     public override void Initialize()
     {
         base.Initialize();
@@ -212,6 +227,7 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
         if (Owner.LocalParked || asleep)
         {
             _meshInstance.Visible = false;
+            DestroyEyeViewTwin(logIt: false);
             if (_arrayMesh != null && _meshApplied)
             {
                 _meshInstance.Mesh = null;
@@ -227,8 +243,6 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
             }
             if (asleep)
             {
-                // your own outfits sleep too and their eye view twin holds the same mesh, the rebuild makes a new one
-                DestroyEyeViewTwin(logIt: false);
                 _slept = true;
                 _realMaterialApplied = false;
             }
@@ -724,6 +738,15 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
         });
     }
 
+    private static SkeletonHook? FindSkeletonHook(Lumora.Core.Slot bone, Skeleton3D skeleton)
+    {
+        for (Lumora.Core.Slot? at = bone; at != null; at = at.Parent)
+            foreach (var builder in at.GetComponents<SkeletonBuilder>())
+                if (builder.Hook is SkeletonHook hook && ReferenceEquals(hook.GetSkeleton(), skeleton))
+                    return hook;
+        return null;
+    }
+
     private void TryBindToSkeleton()
     {
         // also called from the stale-skeleton path, the instance may be gone by then
@@ -755,6 +778,7 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
                         if (parent is Skeleton3D skel)
                         {
                             _skeleton = skel;
+                            _skeletonHook = FindSkeletonHook(boneSlot, skel)!;
                             break;
                         }
                         parent = parent.GetParent();
@@ -2288,13 +2312,33 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
             foreach (var view in _eyeCollapses)
             {
                 if (view != null && !view.IsDestroyed && view.Slot != null)
-                    _skeletonHook.CollectBonesUnder(view.Slot, now);
+                    CollectCollapsedBones(view, now);
             }
             var held = twin.CollapsedBones;
             if (now.Count == held.Count && now.TrueForAll(bone => System.Linq.Enumerable.Contains(held, bone)))
                 return;
         }
         RefreshEyeViewTwin();
+    }
+
+    private void CollectCollapsedBones(LocalViewOverride view, List<int> collapsed)
+    {
+        _skeletonHook.CollectBonesUnder(view.Slot, collapsed);
+        var mesh = _appliedAsset?.MeshData;
+        var skin = MeshInstanceAlive ? _meshInstance.Skin : null;
+        if (mesh == null || skin == null || !SkeletonAlive)
+            return;
+
+        // A linked mesh can bind a different skeleton index for the same slot.
+        int count = System.Math.Min(mesh.BoneCount, skin.GetBindCount());
+        for (int i = 0; i < count; i++)
+        {
+            if (!view.Covers(Owner.ResolveBone(mesh, i)))
+                continue;
+            int index = skin.GetBindBone(i);
+            if (index >= 0 && index < _skeleton.GetBoneCount() && !collapsed.Contains(index))
+                collapsed.Add(index);
+        }
     }
 
     private void RefreshEyeViewTwin()
@@ -2317,7 +2361,7 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
         // whole subtree, a head, ears or visor rigged to a copy of the armature carry none of the bodys bones -xlinka
         var collapsed = new List<int>(_eyeCollapses.Count);
         foreach (var view in _eyeCollapses)
-            _skeletonHook!.CollectBonesUnder(view.Slot, collapsed);
+            CollectCollapsedBones(view, collapsed);
         // nothing to collapse, a stale registration or the override on a slot the importer never made a bone, means
         // the twin is a second draw of the whole body for fuck all
         if (collapsed.Count == 0 || !MeshTouchesCollapsed(collapsed))
@@ -2409,6 +2453,7 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
         twinSkeleton.AddChild(instance);
         instance.Skeleton = new NodePath("..");
 
+        EyeViewShadows.Drop(_meshInstance);
         // on the real skeleton, the head it casts isnt collapsed
         var shadow = EyeViewShadows.Create("EyeViewShadow");
         shadow.Mesh = _arrayMesh;

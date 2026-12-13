@@ -122,9 +122,14 @@ public sealed class EyeViewTwin
 
     public void Free()
     {
+        if (Instance != null && GodotObject.IsInstanceValid(Instance))
+            Instance.Visible = false;
         if (Skeleton != null && GodotObject.IsInstanceValid(Skeleton) && !Skeleton.IsQueuedForDeletion())
             Skeleton.QueueFree();
         if (Shadow != null && GodotObject.IsInstanceValid(Shadow) && !Shadow.IsQueuedForDeletion())
+        {
+            Shadow.Visible = false;
             Shadow.QueueFree();
+        }
     }
 }

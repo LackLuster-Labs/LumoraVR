@@ -213,7 +213,11 @@ public class LocalViewOverrideHook : ComponentHook<LocalViewOverride>
         else
         {
             // every instance moved goes back, also one that has left the slot since
-            Helpers.RenderHelper.RestoreLayers(_priorLayers);
+            foreach (var (node, before) in _priorLayers)
+            {
+                if (node is VisualInstance3D visual && GodotObject.IsInstanceValid(visual))
+                    SkinnedMeshHook.RestoreAfterHide(visual, (uint)before);
+            }
             _priorLayers.Clear();
         }
 
@@ -227,7 +231,7 @@ public class LocalViewOverrideHook : ComponentHook<LocalViewOverride>
     private void HideUnder(Node3D root, int layer)
     {
         if (root is VisualInstance3D visual && visual.Layers != (uint)layer && !EyeViewShadows.IsCopy(visual)
-            && !ViewPoseCopies.IsCopy(visual) && !LeftTheHide(visual))
+            && !ViewPoseCopies.IsCopy(visual) && !SkinnedMeshHook.IsEyeTwin(visual) && !LeftTheHide(visual))
         {
             if (!_priorLayers.ContainsKey(root))
                 _priorLayers.Add(root, (int)visual.Layers);
@@ -261,7 +265,7 @@ public class LocalViewOverrideHook : ComponentHook<LocalViewOverride>
             if (slotNode.IsAncestorOf(node) && !LeftTheHide(node))
                 continue;
             if (node is VisualInstance3D visual)
-                visual.Layers = (uint)before;
+                SkinnedMeshHook.RestoreAfterHide(visual, (uint)before);
             _departed.Add(node);
         }
         foreach (var node in _departed)

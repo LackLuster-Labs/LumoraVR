@@ -65,7 +65,7 @@ internal static class EyeViewShadows
         foreach (var (source, copy) in _copies)
         {
             if (!GodotObject.IsInstanceValid(source) || source.IsQueuedForDeletion() || !GodotObject.IsInstanceValid(copy)
-                || copy.IsQueuedForDeletion() || !HiddenFromEyesOnly(source.Layers))
+                || copy.IsQueuedForDeletion() || source.Skin != null || !HiddenFromEyesOnly(source.Layers))
             {
                 _drop.Add(source);
                 continue;
@@ -74,8 +74,17 @@ internal static class EyeViewShadows
         }
         foreach (var source in _drop)
         {
-            if (_copies.Remove(source, out var copy) && GodotObject.IsInstanceValid(copy) && !copy.IsQueuedForDeletion())
-                copy.QueueFree();
+            Drop(source);
+        }
+    }
+
+    // An inventory mesh can spend its first frame under its slot before its skin arrives.
+    internal static void Drop(MeshInstance3D source)
+    {
+        if (_copies.Remove(source, out var copy) && GodotObject.IsInstanceValid(copy) && !copy.IsQueuedForDeletion())
+        {
+            copy.Visible = false;
+            copy.QueueFree();
         }
     }
 

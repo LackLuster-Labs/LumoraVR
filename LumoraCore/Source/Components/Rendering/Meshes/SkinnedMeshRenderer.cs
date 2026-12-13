@@ -1001,6 +1001,14 @@ public partial class SkinnedMeshRenderer : ImplementableComponent, ICustomMember
         if (slot == null || slot.IsDestroyed)
             return false;
 
+        // Armature links can override the mesh's original bone list.
+        foreach (var binding in BoneBindings)
+        {
+            var mapped = binding.Bone.Target;
+            if (mapped is { IsDestroyed: false } && (mapped == slot || mapped.IsDescendantOf(slot)))
+                return true;
+        }
+
         if (Bones.Count > 0)
         {
             foreach (var bone in Bones)
