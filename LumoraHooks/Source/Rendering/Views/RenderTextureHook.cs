@@ -79,6 +79,8 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
     // full size is kept from then on so the last picture survives -xlinka
     private static readonly Vector2I ParkedSize = new(2, 2);
     private bool _everFilmed;
+    private bool _newTarget;
+    private bool _waitingForDraw;
 
     private void ApplySize()
     {
@@ -87,9 +89,46 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
         bool parked = _portalLeft != null || (_cameraOverride.HasValue && !_everFilmed);
         var size = parked ? ParkedSize : new Vector2I(_width, _height);
         if (_viewport.Size != size)
+        {
             _viewport.Size = size;
+            _newTarget = true;
+        }
+        if (_newTarget && !parked && _renderEnabled && !_waitingForDraw)
+        {
+            _waitingForDraw = true;
+            RenderingServer.FramePreDraw += InitialiseTarget;
+        }
         foreach (var part in _parts)
             PlacePart(part, parked);
+    }
+
+    // A parked or hidden camera can wait several frames before the first draw.
+    private void InitialiseTarget()
+    {
+        if (GodotObject.IsInstanceValid(_viewport) && _viewport.RenderTargetUpdateMode == SubViewport.UpdateMode.Disabled)
+            return;
+        RenderingServer.FramePreDraw -= InitialiseTarget;
+        _waitingForDraw = false;
+        if (!GodotObject.IsInstanceValid(_viewport))
+            return;
+        _newTarget = false;
+        if (_viewport.Disable3D || _cameraOverride is not { } camera || !Keeps(camera.Clear)
+            || _cameraEnvironment == null)
+            return;
+
+        // BG_KEEP loads the 3D colour buffer even when the viewport itself clears.
+        _viewport.RenderTargetClearMode = SubViewport.ClearMode.Once;
+        _cameraEnvironment.BackgroundMode = global::Godot.Environment.BGMode.Color;
+        _cameraEnvironment.BackgroundColor = _clearColor;
+        RenderingServer.FramePreDraw += ResumeKeeping;
+    }
+
+    private void ResumeKeeping()
+    {
+        RenderingServer.FramePreDraw -= ResumeKeeping;
+        if (GodotObject.IsInstanceValid(_viewport) && !_viewport.Disable3D &&
+            _cameraOverride is { } camera && Keeps(camera.Clear) && _cameraEnvironment != null)
+            _cameraEnvironment.BackgroundMode = global::Godot.Environment.BGMode.Keep;
     }
 
     public void Configure(
@@ -124,6 +163,7 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
 
         if (_viewport == null || !GodotObject.IsInstanceValid(_viewport))
         {
+            _newTarget = true;
             _viewport = new SubViewport
             {
                 Name = "RenderTexture",
@@ -270,7 +310,7 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
         // godot clears depth every frame whatever you tell it, bloody thing, keeping the colour is the best we get
         // laid over another cameras picture keeping means see-through
         view.RenderTargetClearMode = keeps && !layered ? SubViewport.ClearMode.Never : SubViewport.ClearMode.Always;
-        view.TransparentBg = layered ? !wantsSky && (keeps || p.BackgroundColor.a < 1f) : !wantsSky && p.BackgroundColor.a < 1f;
+        view.TransparentBg = keeps ? layered || _clearColor.A < 1f : !wantsSky && p.BackgroundColor.a < 1f;
         lens.Environment = BuildCameraEnvironment(p, ref environment, layered);
         return mask;
     }
@@ -1131,6 +1171,9 @@ void sky() {
 
     public override void Unload()
     {
+        RenderingServer.FramePreDraw -= InitialiseTarget;
+        RenderingServer.FramePreDraw -= ResumeKeeping;
+        _waitingForDraw = false;
         Filming(false);
         TextureViewers.Watch(this, false);
         foreach (var part in _parts)
