@@ -323,9 +323,6 @@ internal static class InventoryScreenLocale
     public static LocaleText SetOther(string name, FavouriteKind kind)
         => "Inventory.Favourite.Set.Other".AsLocale("\"{0}\" is your favourite {1, select, VideoPlayer {video player} AudioPlayer {audio player} Portal {portal} WorldOrb {world orb} Camera {camera} Mirror {mirror} other {{2}}}. Making {1, select, VideoPlayer {a video player} AudioPlayer {an audio player} Portal {a portal} WorldOrb {a world orb} Camera {a camera} Mirror {a mirror} other {a {2}}} makes this one.",
             name, kind.ToString(), kind.Noun());
-    public static LocaleText FavouriteBadge(FavouriteKind kind)
-        => "Inventory.Favourite.Badge".AsLocale("{0, select, Avatar {Avatar} Home {Home} VideoPlayer {Video} AudioPlayer {Audio} Portal {Portal} WorldOrb {Orb} Camera {Camera} Mirror {Mirror} Inspector {Inspector} Keyboard {Keyboard} other {{1}}}",
-            kind.ToString(), kind.Title());
 
     // PICKER
 

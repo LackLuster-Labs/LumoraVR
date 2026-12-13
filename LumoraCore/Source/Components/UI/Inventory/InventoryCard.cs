@@ -247,7 +247,7 @@ internal sealed class InventoryCard
         else if (!string.IsNullOrEmpty(entry.SavedByName))
             meta = InventoryScreenLocale.CardBy(entry.SavedByName, Inventory.FormatBytes(entry.SizeBytes)).Resolve();
         else
-            meta = $"{entry.ModifiedUtc.ToLocalTime():yyyy-MM-dd HH:mm} · {Inventory.FormatBytes(entry.SizeBytes)}";
+            meta = Inventory.FormatBytes(entry.SizeBytes);
         BrowserParts.SetText(_meta, BrowserParts.Truncate(meta, _metaBudget));
         BrowserParts.SetColor(_meta.Color, broken ? DashTheme.Negative
             : entry.DeleteRequest != null ? DashTheme.Warning

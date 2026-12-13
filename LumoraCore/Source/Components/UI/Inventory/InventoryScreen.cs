@@ -238,7 +238,7 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         Inventory.OpenRequested += OnOpenRequested;
         ShareInbox.OpenRequested += OnIncomingRequested;
         _sidebar.SetIncoming(ShareInbox.Count);
-        _favourites = new InventoryFavourites(_parts, OnUi, () => { RepaintCards(); RebuildBar(); });
+        _favourites = new InventoryFavourites(OnUi, () => { RepaintCards(); RebuildBar(); });
         RebuildBar();
         RefreshGroups();
         Reload();

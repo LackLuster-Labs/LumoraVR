@@ -87,7 +87,7 @@ internal sealed class InventoryPicker
             }
             else if (PeopleFormat.IsHash(entry.ThumbnailHash))
             {
-                tiles.Add(new PeopleTile { Entry = entry, Name = entry.Name, Meta = entry.ModifiedUtc.ToLocalTime().ToString("d MMM yyyy"), Hash = entry.ThumbnailHash });
+                tiles.Add(new PeopleTile { Entry = entry, Name = entry.Name, Meta = PeopleFormat.Bytes(entry.SizeBytes), Hash = entry.ThumbnailHash });
                 choosable++;
             }
         }

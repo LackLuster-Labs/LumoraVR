@@ -14,27 +14,22 @@ namespace Lumora.Core.Components.UI;
 internal sealed class InventoryFavourites : IDisposable
 {
     private const string BadgeName = "FavouriteBadge";
-    private const float BadgeHeight = 20f;
+    private const float BadgeSize = 20f;
     private const float BadgeInset = 6f;
     private const float IconSize = 12f;
-    private const float BadgePad = 7f;
-    private const float CharWidth = 6.6f;
     private const float ButtonChar = 7.4f;
     private const float ButtonPad = 30f;
 
     public static readonly color Pink = DashTheme.IconPink;
 
-    private readonly BrowserParts _parts;
     private readonly Action<Action> _onUi;
     private readonly Action _redraw;
     private readonly HashSet<string> _asking = new(StringComparer.Ordinal);
-    private readonly Dictionary<Slot, (Text label, RoundedPanel panel)> _badges = new();
     private int _queued;
 
     // onUi runs an action on the screen's world, redraw repaints cards and rebuilds the bar
-    public InventoryFavourites(BrowserParts parts, Action<Action> onUi, Action redraw)
+    public InventoryFavourites(Action<Action> onUi, Action redraw)
     {
-        _parts = parts;
         _onUi = onUi;
         _redraw = redraw;
         Favourites.Changed += OnChanged;
@@ -121,47 +116,33 @@ internal sealed class InventoryFavourites : IDisposable
     {
         if (card == null || card.IsDestroyed)
             return;
-        var kinds = entry is { } shown ? Favourites.KindsOf(shown) : new List<FavouriteKind>();
         var badge = card.FindChild(BadgeName, recursive: true);
-        if (kinds.Count == 0)
+        if (entry is not { } shown || Favourites.KindsOf(shown).Count == 0)
         {
             if (badge != null)
                 BrowserParts.SetActive(badge, false);
             return;
         }
-        if (badge == null || !_badges.TryGetValue(badge, out var parts))
-            (badge, parts) = BuildBadge(card);
-
-        string text = kinds.Count == 1 ? Short(kinds[0]) : $"{Short(kinds[0])} +{kinds.Count - 1}";
-        BrowserParts.SetText(parts.label, text);
-        float width = BadgePad * 2f + IconSize + 4f + text.Length * CharWidth;
-        var rect = badge.GetComponent<RectTransform>()!;
-        var min = new float2(BadgeInset, BadgeInset);
-        var max = new float2(BadgeInset + width, BadgeInset + BadgeHeight);
-        if (rect.OffsetMin.Value != min)
-            rect.OffsetMin.Value = min;
-        if (rect.OffsetMax.Value != max)
-            rect.OffsetMax.Value = max;
-        BrowserParts.SetActive(badge, true);
+        BrowserParts.SetActive(badge ?? BuildBadge(card), true);
     }
 
-    private static string Short(FavouriteKind kind) => InventoryScreenLocale.FavouriteBadge(kind).Resolve();
-
-    private (Slot, (Text, RoundedPanel)) BuildBadge(Slot card)
+    private static Slot BuildBadge(Slot card)
     {
         var host = card.FindChild("ArtFrame", recursive: false) ?? card;
         var badge = host.AddSlot(BadgeName);
         var rect = badge.AttachComponent<RectTransform>();
         rect.AnchorMin.Value = float2.Zero;
         rect.AnchorMax.Value = float2.Zero;
-        var panel = BrowserParts.Panel(badge, Pink, BadgeHeight * 0.5f, DashTheme.OnAccent.WithAlpha(0.35f), 1f);
+        rect.OffsetMin.Value = new float2(BadgeInset, BadgeInset);
+        rect.OffsetMax.Value = new float2(BadgeInset + BadgeSize, BadgeInset + BadgeSize);
+        BrowserParts.Panel(badge, Pink, BadgeSize * 0.5f, DashTheme.OnAccent.WithAlpha(0.35f), 1f);
 
         var icon = badge.AddSlot("Star");
         var iconRect = icon.AttachComponent<RectTransform>();
-        iconRect.AnchorMin.Value = new float2(0f, 0.5f);
-        iconRect.AnchorMax.Value = new float2(0f, 0.5f);
-        iconRect.OffsetMin.Value = new float2(BadgePad, -IconSize * 0.5f);
-        iconRect.OffsetMax.Value = new float2(BadgePad + IconSize, IconSize * 0.5f);
+        iconRect.AnchorMin.Value = new float2(0.5f, 0.5f);
+        iconRect.AnchorMax.Value = new float2(0.5f, 0.5f);
+        iconRect.OffsetMin.Value = new float2(-IconSize * 0.5f, -IconSize * 0.5f);
+        iconRect.OffsetMax.Value = new float2(IconSize * 0.5f, IconSize * 0.5f);
         var picture = icon.AttachComponent<ImageProvider>();
         picture.GenerateMipmaps.Value = false;
         picture.URL.Value = new Uri("res://Assets/Textures/Icons/star.svg");
@@ -169,10 +150,6 @@ internal sealed class InventoryFavourites : IDisposable
         image.Texture.Target = picture;
         image.Tint.Value = DashTheme.OnAccent;
 
-        var label = _parts.Label(badge, string.Empty, DashTheme.FontLabel, DashTheme.OnAccent, BrowserParts.Weight.Semibold,
-            TextHorizontalAlignment.Left, BadgePad + IconSize + 4f, BadgePad);
-        label.Ellipsis.Value = false;
-        _badges[badge] = (label, panel);
-        return (badge, (label, panel));
+        return badge;
     }
 }
