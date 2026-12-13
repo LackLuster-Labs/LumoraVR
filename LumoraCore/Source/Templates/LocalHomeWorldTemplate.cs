@@ -94,7 +94,8 @@ internal sealed class LocalHomeWorldTemplate : WorldTemplateDefinition
         groundMaterial.RippleRadius.Value = 0.58f;
         groundMaterial.RippleWidth.Value = 0.032f;
         groundMaterial.LineStrength.Value = 0.34f;
-        groundMaterial.RenderQueue.Value = 10;
+        // The whole bubble field shares a single draw. Keep the floor and field behind nearby glass.
+        groundMaterial.RenderQueue.Value = 2980;
 
         var groundRenderer = groundSlot.AttachComponent<MeshRenderer>();
         groundRenderer.Mesh.Target = groundMesh;
@@ -138,13 +139,12 @@ internal sealed class LocalHomeWorldTemplate : WorldTemplateDefinition
         risingBallsMaterial.RippleStrength.Value = groundMaterial.RippleStrength.Value;
         risingBallsMaterial.RippleRadius.Value = groundMaterial.RippleRadius.Value;
         risingBallsMaterial.RippleWidth.Value = groundMaterial.RippleWidth.Value;
-        risingBallsMaterial.RenderQueue.Value = 35;
+        risingBallsMaterial.RenderQueue.Value = 2990;
 
         var risingBallsRenderer = risingBallsSlot.AttachComponent<MeshRenderer>();
         risingBallsRenderer.Mesh.Target = risingBallsMesh;
         risingBallsRenderer.Material.Target = risingBallsMaterial;
         risingBallsRenderer.ShadowCastMode.Value = ShadowCastMode.Off;
-        risingBallsRenderer.SortingOrder.Value = 8;
 
         var dropletParticlesSlot = groundSlot.AddSlot("DropletParticles");
         dropletParticlesSlot.LocalPosition.Value = new float3(0f, groundHeight * 0.5f + 0.01f, 0f);
@@ -166,7 +166,7 @@ internal sealed class LocalHomeWorldTemplate : WorldTemplateDefinition
         dropletParticles.StartColor.Value = new colorHDR(0.90f, 1.00f, 0.94f, 0.90f);
         dropletParticles.EndColor.Value = new colorHDR(1.00f, 0.58f, 0.88f, 0.0f);
         dropletParticles.EmissionStrength.Value = 1.65f;
-        dropletParticles.RenderQueue.Value = 60;
+        dropletParticles.RenderQueue.Value = -1;
         dropletParticles.Seed.Value = 1771;
 
         var groundCollider = groundSlot.AttachComponent<CylinderCollider>();
