@@ -129,6 +129,10 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         ExpandedSlots.MarkUiState();
         ExpandedComponents.MarkUiState();
         TreePages.MarkUiState();
+        _treeQuery.MarkUiState();
+        _searchBy.MarkUiState();
+        _searchCollapsed.MarkUiState();
+        _searchPages.MarkUiState();
         ActiveTab.MarkUiState();
         HierarchyWidth.MarkUiState();
         _hierarchyContent = new SyncRef<Slot>(this);
@@ -324,6 +328,8 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         // same for sections, a press only flags the pressers machine and the authority does the rebuild
         ExpandedComponents.OnChanged += OnExpandedComponentsChanged;
         TreePages.OnChanged += OnTreePagesChanged;
+        _searchPages.OnChanged += OnTreePagesChanged;
+        _searchCollapsed.OnChanged += OnExpandedSlotsChanged;
         SessionEditConsent.Changed += OnEditConsentChanged;
         RefreshLocalAccess();
 
@@ -356,7 +362,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
     private int PagesOf(ulong rowId)
     {
         int pages = 0;
-        foreach (var id in TreePages)
+        foreach (var id in VisiblePages)
         {
             if (id == rowId)
                 pages++;
@@ -371,6 +377,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         if (slot == null || IsUiChrome(slot) || IsHiddenFromTree(slot) || !IsUnderDisplayedRoot(slot))
             return;
         // backstop for add paths that skip the parents child event, queue the PARENT's row
+        RefreshTreeSearchSoon();
         // a slot under a collapsed or missing row resolves to no row and costs nothing
         QueueChildSync(slot.Parent?.ReferenceID.RawValue ?? 0);
     }
@@ -387,6 +394,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
             return;
 
         // slot is off its parents child list by now so the parents reconcile drops that one row
+        RefreshTreeSearchSoon();
         var parentId = slot.Parent?.ReferenceID.RawValue ?? 0;
         if (parentId == 0 && _rows.TryGetValue(slot.ReferenceID.RawValue, out var orphan))
             parentId = orphan.Parent?.TargetId ?? 0;
@@ -634,6 +642,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         InspectorUI.RelayButton(rootUi, this, "rootup", InspectorLocale.Up, 56f);
         rootUi.PopStyle();
 
+        BuildTreeSearch(leftCol);
         _hierarchyContent.Target = BuildScrollList(leftCol, "Tree", TreeSpacing, tree: true);
 
         BuildDivider(bodyRow);
@@ -722,20 +731,32 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
             if (_selector.Target is { IsDestroyed: false } selector)
                 SetRef(selector.TargetSlot, Selected.Target);
         }
-        if (Root.GetWasChangedAndClear())
+        bool rootChanged = Root.GetWasChangedAndClear();
+        bool queryChanged = _treeQuery.GetWasChangedAndClear() | _searchBy.GetWasChangedAndClear();
+        if (rootChanged || tabChanged || queryChanged)
         {
             _hierarchyDirty = true;
+            if ((rootChanged || tabChanged) && TreePages.Count > 0)
+                TreePages.Clear();
+            if (_searchCollapsed.Count > 0)
+                _searchCollapsed.Clear();
+            if (_searchPages.Count > 0)
+                _searchPages.Clear();
             UpdateHeaderActions(Selected.Target);
         }
 
-        // only a DIFFERENT tree, root change or "Up", fully rebuilds, everything below reconciles the rows that moved
-        if (_hierarchyDirty)
+        if (_hierarchyDirty || _refreshSearchDue)
         {
+            _refreshSearchDue = false;
+            BuildSearchPath(Root.Target);
+            // Unrelated slot churn shouldn't rebuild a shared inspector on every client.
+            bool rebuild = _hierarchyDirty || !_searchPath.SetEquals(_previousSearchPath);
             _hierarchyDirty = false;
-            RebuildHierarchy();
+            if (rebuild)
+                RebuildHierarchy();
         }
         bool restoredSelection = tabChanged && ReferenceEquals(Selected.Target, ActiveTab.Target?.Selected.Target);
-        if (selectionChanged && !restoredSelection)
+        if (selectionChanged && !restoredSelection && !Searching)
             EnsureSelectionVisible();
         if (_expansionDirty)
         {
@@ -746,7 +767,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         {
             // only the branches a press paged rebuild their children
             _pagesDirty = false;
-            foreach (var id in TreePages)
+            foreach (var id in VisiblePages)
                 QueueChildSync(id);
         }
         DrainChildSync();
@@ -792,9 +813,6 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         int staleRows = container.ChildCount + container.LocalChildCount;
         ClearRows();
         container.DestroyChildren();
-        // pages belong to the tree that was showing, a new root starts at one page per branch
-        if (TreePages.Count > 0)
-            TreePages.Clear();
         _highlightedId = Selected.Target?.ReferenceID.RawValue ?? 0;
         ClearRootNameSubscription();
         if (root == null || root.IsDestroyed || ImmutableComponent.IsProtected(root))
@@ -811,6 +829,12 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         _rootNameField.OnChanged += _rootNameHandler;
 
         BuildRow(container, root, 0, null, AncestorsPersistent(root), -1);
+        if (Searching && _searchPath.Count == 0)
+        {
+            InspectorUI.FixedRow(container, "EmptySearch", RowHeight, out var ui, Slot);
+            var label = ClippedLabel(ui, "Empty", 1f, ChromeFontSize, InspectorUI.MutedColor, TextHorizontalAlignment.Left);
+            LocaleTextRegistry.Bind(label, "Inspector.Tree.Empty".AsLocale("No matching slots"));
+        }
         InvalidateContentHeight();
         TraceHierarchyShape(root, staleRows);
     }
@@ -930,6 +954,8 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         ExpandedSlots.OnChanged -= OnExpandedSlotsChanged;
         ExpandedComponents.OnChanged -= OnExpandedComponentsChanged;
         TreePages.OnChanged -= OnTreePagesChanged;
+        _searchPages.OnChanged -= OnTreePagesChanged;
+        _searchCollapsed.OnChanged -= OnExpandedSlotsChanged;
         ClearRows();
         ClearRootNameSubscription();
         ClearTitleSubscription();
@@ -1099,7 +1125,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
             var row = _syncScratch[i];
             if (!IsLiveRow(row))
                 continue;
-            bool wanted = row.Depth == 0 || IsExpanded(ExpandedSlots, row.TargetId);
+            bool wanted = ShowBranch(row);
             if (wanted == row.Expanded)
                 continue;
             if (wanted)
@@ -1196,7 +1222,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         var ordered = new List<Slot>();
         foreach (var child in target.Children)
         {
-            if (!IsHiddenFromTree(child))
+            if (ShowTreeChild(child))
                 ordered.Add(child);
         }
 
@@ -1317,7 +1343,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
 
         BuildRowContent(row, ancestorsPersistent);
 
-        if (depth == 0 || IsExpanded(ExpandedSlots, row.TargetId))
+        if (ShowBranch(row))
             ExpandRow(row);
         else
             UpdateExpanderGlyph(row);
@@ -1438,7 +1464,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
             RefreshRowTintTree(row.Children[i]);
     }
 
-    private static void UpdateExpanderGlyph(HierarchyRow row)
+    private void UpdateExpanderGlyph(HierarchyRow row)
     {
         var label = row.ExpanderLabel;
         if (label == null || label.IsDestroyed || row.Target == null || row.Target.IsDestroyed)
@@ -1471,6 +1497,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         };
         row.NameChanged = value =>
         {
+            RefreshTreeSearchSoon();
             using var keep = Upkeep();
             if (row.Label != null && !row.Label.IsDestroyed)
                 row.Label.Content.Value = TreeName(value);
@@ -1586,11 +1613,11 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
     }
 
     // local-only children are render plumbing, canvas chunks and material caches
-    private static bool HasVisibleChildren(Slot slot)
+    private bool HasVisibleChildren(Slot slot)
     {
         foreach (var child in slot.Children)
         {
-            if (!IsHiddenFromTree(child))
+            if (ShowTreeChild(child))
                 return true;
         }
         return false;
@@ -1648,7 +1675,10 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
     private void OnEditConsentChanged(World world, User who)
     {
         if (!IsDestroyed && ReferenceEquals(world, World))
+        {
             RefreshLocalAccess();
+            RefreshTreeSearchSoon();
+        }
     }
 
     private IEnumerable<Component> InspectedComponents(Slot slot)
@@ -1852,7 +1882,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
                 ? World?.ReferenceController?.GetObjectOrNull(new RefID(targetId)) as Slot : null;
             return CanSelectHierarchySlot(target, actor) && Looks(target, actor);
         }
-        if (argument is "rootobject" or "focus" || argument.StartsWith("comp:", StringComparison.Ordinal)
+        if (argument is "rootobject" or "focus" or "clearsearch" || argument.StartsWith("comp:", StringComparison.Ordinal)
             || argument.StartsWith("scroll:", StringComparison.Ordinal) || argument.StartsWith("tab:", StringComparison.Ordinal))
             return Looks(Selected.Target, actor) && Looks(Root.Target, actor);
         return !InspectorAccessView.Refuses(Selected.Target, actor) && !InspectorAccessView.Refuses(Root.Target, actor);
@@ -1933,20 +1963,29 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         if (HandleWorkspaceAction(argument, _actionActor ?? World?.LocalUser))
             return;
 
+        if (argument == "clearsearch")
+        {
+            ++_searchRevision;
+            if (_treeSearch.Target is { IsDestroyed: false } input)
+                input.Text.Value = string.Empty;
+            SetTreeQuery(string.Empty, actor);
+            return;
+        }
+
         if (argument.StartsWith("expand:", StringComparison.Ordinal) && ulong.TryParse(argument[7..], out ulong slotId))
         {
             // refuse the toggle rather than park a dead id in the list
             if (World?.ReferenceController?.GetObjectOrNull(new RefID(slotId)) is Slot expandTarget
-                && !HasVisibleChildren(expandTarget))
+                && (!Searching || World.IsAuthority) && !HasVisibleChildren(expandTarget))
                 return;
             // the list's change event drives the reconcile, which expands or collapses THAT row
-            ToggleExpanded(ExpandedSlots, slotId);
+            ToggleExpanded(Searching ? _searchCollapsed : ExpandedSlots, slotId);
             RunApplyChangesSafe();
             return;
         }
         if (argument.StartsWith("more:", StringComparison.Ordinal) && ulong.TryParse(argument[5..], out ulong pagedId))
         {
-            TreePages.Add(pagedId);
+            VisiblePages.Add(pagedId);
             RunApplyChangesSafe();
             return;
         }

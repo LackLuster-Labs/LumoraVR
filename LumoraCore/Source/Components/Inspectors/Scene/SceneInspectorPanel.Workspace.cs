@@ -752,6 +752,14 @@ public partial class SceneInspectorPanel
     // a 20k bone import would flood the list with rows the budget never builds
     private void ExpandBranch(Slot branch)
     {
+        if (Searching)
+        {
+            for (int i = _searchCollapsed.Count - 1; i >= 0; i--)
+                if (World.ReferenceController.GetObjectOrNull(new RefID(_searchCollapsed[i])) is Slot slot
+                    && (slot == branch || slot.IsDescendantOf(branch)))
+                    _searchCollapsed.RemoveAt(i);
+            return;
+        }
         var pending = new Stack<Slot>();
         pending.Push(branch);
         int added = 0;
@@ -780,6 +788,11 @@ public partial class SceneInspectorPanel
             return;
         if (!_accessView.IsReady)
             RefreshLocalAccess(scanHierarchy: false);
+        if (_refreshSearchIn > 0f && (_refreshSearchIn -= delta) <= 0f && Searching)
+        {
+            _refreshSearchDue = true;
+            MarkChangeDirty();
+        }
         if ((_workspaceRefresh += delta) >= WorkspaceRefreshInterval)
         {
             _workspaceRefresh = 0f;

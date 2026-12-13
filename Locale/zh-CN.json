@@ -3948,6 +3948,8 @@
     "Avatar.EquipQuestion": "换上这个虚拟形象？",
     "Avatar.Seat.Sit": "坐下",
     "Inspector.Tree.More": "还有 {0} 个",
+    "Inspector.Tree.Search": "按名称或标签搜索",
+    "Inspector.Tree.Empty": "没有匹配的槽位",
     "Inspector.Title": "检查器",
     "Inspector.PermissionRequired": "需要权限",
     "Inspector.PermissionOwnerUnavailable": "所有者必须在场才能授予访问权限。",

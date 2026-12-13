@@ -3948,6 +3948,8 @@
     "Avatar.EquipQuestion": "이 아바타를 착용할까요?",
     "Avatar.Seat.Sit": "앉기",
     "Inspector.Tree.More": "+{0}개 더",
+    "Inspector.Tree.Search": "이름 또는 태그 검색",
+    "Inspector.Tree.Empty": "일치하는 슬롯이 없어요",
     "Inspector.Title": "인스펙터",
     "Inspector.PermissionRequired": "권한 필요",
     "Inspector.PermissionOwnerUnavailable": "접근을 허용하려면 소유자가 있어야 해요.",

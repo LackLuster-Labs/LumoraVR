@@ -3899,6 +3899,8 @@
     "Avatar.EquipQuestion": "Diesen Avatar anziehen?",
     "Avatar.Seat.Sit": "Hinsetzen",
     "Inspector.Tree.More": "+{0} weitere",
+    "Inspector.Tree.Search": "Nach Name oder Tag suchen",
+    "Inspector.Tree.Empty": "Keine passenden Slots",
     "Inspector.Title": "Inspektor",
     "Inspector.Action.AddChild": "+ Kind",
     "Inspector.Action.AddParent": "+ Eltern",

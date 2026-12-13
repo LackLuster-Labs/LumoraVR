@@ -3948,6 +3948,8 @@
     "Avatar.EquipQuestion": "Wear this avatar?",
     "Avatar.Seat.Sit": "Sit",
     "Inspector.Tree.More": "+{0} more",
+    "Inspector.Tree.Search": "Search by name or tag",
+    "Inspector.Tree.Empty": "No matching slots",
     "Inspector.Title": "Inspector",
     "Inspector.PermissionRequired": "Permission required",
     "Inspector.PermissionOwnerUnavailable": "The owner must be here to allow access.",
