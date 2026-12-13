@@ -78,6 +78,7 @@ public static class OpenXREyeGaze
         _dropStartMs = -1;
         _openness = 1f;
         _syntheticElapsed = -1f;
+        _lastUpdateMs = 0;
         _reading = EyeReading.Open;
     }
 
@@ -106,6 +107,8 @@ public static class OpenXREyeGaze
 
         if (!Resolve())
         {
+            if (_supported)
+                TellNoGaze(System.Environment.TickCount64);
             Clear(headDevice);
             return;
         }
@@ -251,7 +254,7 @@ public static class OpenXREyeGaze
         if (now - _noGazeSinceMs < NoGazeTellAfterMs)
             return;
         _toldNoGaze = true;
-        LumoraLogger.Log("OpenXREyeGaze: the runtime has sent no gaze yet; the procedural gaze stays in charge");
+        LumoraLogger.Log($"OpenXREyeGaze: the runtime has sent no gaze yet. {NoGazeHint()}".TrimEnd());
     }
 
     private static void Clear(HeadDevice headDevice)

@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System.Collections.Generic;
+using Lumora.Core.Input;
 using Lumora.Core.Localization;
 
 namespace Lumora.Source.Godot.Input.Drivers;
@@ -21,6 +22,10 @@ public sealed class ControllerBindWatch
     private static readonly LocaleText SteamVrLayers = "Controllers.NotConnecting.SteamVR".AsLocale(
         "SteamVR lists them under Settings, OpenXR, API Layers.");
     private static readonly LocaleText YourRuntime = "Controllers.NotConnecting.Runtime".AsLocale("your VR software");
+    private static readonly LocaleText PimaxControllers = "Controllers.NotConnecting.Pimax".AsLocale(
+        "For SLAM, pair both controllers in Pimax Play. For Lighthouse, check the base stations and controllers in SteamVR.");
+    private static readonly LocaleText PimaxSteamVr = "Controllers.NotConnecting.PimaxSteamVR".AsLocale(
+        "For Pimax controllers, try the Oculus Touch layout in SteamVR's controller bindings for Lumora.");
 
     private static LocaleText BodyText(string runtime) => "Controllers.NotConnecting.Text".AsLocale(
         "Check they're on, then restart {0}. If they still don't work, another OpenXR add-on or overlay may be in the way, turn those off and try again.",
@@ -66,12 +71,16 @@ public sealed class ControllerBindWatch
 
     public static string Title() => TitleText.Resolve();
 
-    public static string Body(string? runtimeName, IReadOnlyList<string>? layersOn, string? logFolder)
+    public static string Body(string? runtimeName, IReadOnlyList<string>? layersOn, string? logFolder,
+        HeadsetFamily headset = HeadsetFamily.Unknown)
     {
         bool steamVr = runtimeName?.Contains("SteamVR", System.StringComparison.OrdinalIgnoreCase) == true;
         string runtime = steamVr ? "SteamVR" : string.IsNullOrWhiteSpace(runtimeName) ? YourRuntime.Resolve() : runtimeName!;
-        string text = BodyText(runtime).Resolve();
-        if (steamVr)
+        bool pimax = headset is HeadsetFamily.PimaxDreamAir or HeadsetFamily.PimaxDreamAirSE or HeadsetFamily.Pimax;
+        string text = pimax ? PimaxControllers.Resolve() : BodyText(runtime).Resolve();
+        if (pimax && steamVr)
+            text += " " + PimaxSteamVr.Resolve();
+        else if (steamVr)
             text += " " + SteamVrLayers.Resolve();
         if (layersOn is { Count: > 0 })
             text += " " + LayersFound(string.Join(", ", layersOn)).Resolve();

@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using System.Text.RegularExpressions;
 
 namespace Lumora.Core.Input;
 
@@ -13,6 +14,8 @@ public enum HeadsetFamily
     PimaxCrystalSuper,
     // pimax with no model in the name, SteamVR only reports the driver "aapvr"
     Pimax,
+    PimaxDreamAir,
+    PimaxDreamAirSE,
 }
 
 public static class HeadsetIdentity
@@ -23,6 +26,14 @@ public static class HeadsetIdentity
     {
         string name = systemName ?? string.Empty;
         bool pimax = vendorId == PimaxVendorId || Has(name, "pimax") || Has(name, "aapvr");
+        // some runtimes give just the model, with no manufacturer
+        if (Has(name, "dream"))
+        {
+            var model = Regex.Match(name, @"dream[ _-]*air(?:[ _-]*(se))?(?![a-z])",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            if (model.Success && (pimax || model.Index == 0 || !char.IsLetterOrDigit(name[model.Index - 1])))
+                return model.Groups[1].Success ? HeadsetFamily.PimaxDreamAirSE : HeadsetFamily.PimaxDreamAir;
+        }
         if (!pimax)
             return HeadsetFamily.Unknown;
         if (!Has(name, "crystal"))
@@ -44,7 +55,7 @@ public static class HeadsetIdentity
         if (Has(runtime, "pimaxxr"))
             return "In the PimaxXR Control Center turn on Allow use of the eye tracker, and enable and calibrate eye tracking in Pimax Play.";
         if (Has(runtime, "steamvr"))
-            return "SteamVR does not pass Pimax's eye tracker to OpenXR games: set Pimax OpenXR as the runtime in Pimax Play, and enable and calibrate eye tracking there.";
+            return "Use Pimax OpenXR in Pimax Play and calibrate eye tracking. To stay on SteamVR with Dream Air, enable Eye Tracking Data OSC Transmission and select Pimax Play (OSC) under General > Face Tracking.";
         return "Enable and calibrate eye tracking in Pimax Play's settings.";
     }
 

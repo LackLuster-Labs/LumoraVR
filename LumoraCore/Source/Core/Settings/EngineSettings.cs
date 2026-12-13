@@ -285,6 +285,28 @@ public static class EngineSettings
         set => SetValue(ref _vrcFaceTrackingPort, SettingsCatalog.VrcFaceTrackingPort.ClampInt(value));
     }
 
+    public enum PimaxEyeSource
+    {
+        Off,
+        PimaxPlay,
+        DreamAirTracking,
+    }
+
+    private static PimaxEyeSource _pimaxEyes;
+    public static PimaxEyeSource PimaxEyes
+    {
+        get => _pimaxEyes;
+        set => SetEnum(ref _pimaxEyes, Enum.IsDefined(value) ? value : PimaxEyeSource.Off);
+    }
+
+    // zero follows the selected sender's default port
+    private static int _pimaxEyePort;
+    public static int PimaxEyePort
+    {
+        get => _pimaxEyePort;
+        set => SetValue(ref _pimaxEyePort, value == 0 ? 0 : SettingsCatalog.PimaxEyePort.ClampInt(value));
+    }
+
     private static bool _slimeVrTrackingEnabled;
     public static bool SlimeVrTrackingEnabled
     {
@@ -1801,6 +1823,8 @@ public static class EngineSettings
     private const string KeySteamLinkPort = "Engine.Avatar.SteamLinkPort";
     private const string KeyVrcFaceTracking = "Engine.Avatar.VrcFaceTracking";
     private const string KeyVrcFaceTrackingPort = "Engine.Avatar.VrcFaceTrackingPort";
+    private const string KeyPimaxEyes = "Engine.Avatar.PimaxEyes";
+    private const string KeyPimaxEyePort = "Engine.Avatar.PimaxEyePort";
     private const string KeySlimeVrTrackingEnabled = "Engine.Tracking.SlimeVrEnabled";
     private const string KeySlimeVrServerAddress = "Engine.Tracking.SlimeVrServerAddress";
     private const string KeySlimeVrListenPort = "Engine.Tracking.SlimeVrListenPort";
@@ -2051,7 +2075,7 @@ public static class EngineSettings
         KeyUiMode, KeyUiModeDue,
         KeyNoticeJoins, KeyNoticeLeaves, KeyNoticeFriendsOnline, KeyNoticeCorner,
         KeyNoticeSoundMessages, KeyNoticeSoundInvites, KeyNoticeSoundJoins, KeyNoticeSoundOnline, KeyNoticeMute, KeyNoticeSoundMute,
-        KeyBabbleTracking, KeySteamLinkFace, KeyVrcFaceTracking, KeySRanipalTracking, KeyHeadsetEyeTracking, KeyEyeSpeed, KeyBlinkSpeed,
+        KeyBabbleTracking, KeySteamLinkFace, KeyVrcFaceTracking, KeyPimaxEyes, KeySRanipalTracking, KeyHeadsetEyeTracking, KeyEyeSpeed, KeyBlinkSpeed,
         KeySlimeVrTrackingEnabled, KeyPicoMotionTrackingEnabled,
         KeySoundEffectVolume, KeyMultimediaVolume, KeyVoiceVolume, KeyVoiceDirectionality, KeyVoiceFalloff, KeyVoiceHearingRange, KeyUIVolume, KeyWhisperAttenuationVolume,
         KeyDefaultStreamBitrateKbps,
@@ -2186,6 +2210,10 @@ public static class EngineSettings
             _steamLinkPort = SettingsCatalog.SteamLinkPort.ClampInt(Settings.ReadValue(KeySteamLinkPort, _steamLinkPort));
             _vrcFaceTracking = Settings.ReadValue(KeyVrcFaceTracking, _vrcFaceTracking);
             _vrcFaceTrackingPort = SettingsCatalog.VrcFaceTrackingPort.ClampInt(Settings.ReadValue(KeyVrcFaceTrackingPort, _vrcFaceTrackingPort));
+            _pimaxEyes = ReadEnum(KeyPimaxEyes, PimaxEyeSource.Off);
+            if (!Enum.IsDefined(_pimaxEyes)) _pimaxEyes = PimaxEyeSource.Off;
+            _pimaxEyePort = Settings.ReadValue(KeyPimaxEyePort, 0);
+            if (_pimaxEyePort != 0) _pimaxEyePort = SettingsCatalog.PimaxEyePort.ClampInt(_pimaxEyePort);
             _slimeVrTrackingEnabled = Settings.ReadValue(KeySlimeVrTrackingEnabled, _slimeVrTrackingEnabled);
             _slimeVrServerAddress = (Settings.ReadValue(KeySlimeVrServerAddress, _slimeVrServerAddress) ?? string.Empty).Trim();
             _slimeVrListenPort = SettingsCatalog.SlimeVrPort.ClampInt(Settings.ReadValue(KeySlimeVrListenPort, _slimeVrListenPort));
@@ -2490,6 +2518,8 @@ public static class EngineSettings
         yield return (KeySteamLinkPort, Text(_steamLinkPort));
         yield return (KeyVrcFaceTracking, Text(_vrcFaceTracking));
         yield return (KeyVrcFaceTrackingPort, Text(_vrcFaceTrackingPort));
+        yield return (KeyPimaxEyes, _pimaxEyes.ToString());
+        yield return (KeyPimaxEyePort, Text(_pimaxEyePort));
         yield return (KeySlimeVrTrackingEnabled, Text(_slimeVrTrackingEnabled));
         yield return (KeySlimeVrServerAddress, _slimeVrServerAddress);
         yield return (KeySlimeVrListenPort, Text(_slimeVrListenPort));

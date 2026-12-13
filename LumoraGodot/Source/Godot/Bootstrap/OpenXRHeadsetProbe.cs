@@ -61,7 +61,7 @@ internal static class OpenXRHeadsetProbe
     // worker thread. skipServerCheck = a headset build or a prefix, where the process list cant tell
     public static Answer Ask(IReadOnlyList<string> runtimeJsons, bool skipServerCheck)
     {
-        if (!skipServerCheck && !AnyVrServerRunning())
+        if (!skipServerCheck && !AnyVrServerRunning(runtimeJsons))
             return Answer.NoServer;
         if (!OperatingSystem.IsWindows() || runtimeJsons.Count == 0)
             return Answer.Unknown;
@@ -79,7 +79,7 @@ internal static class OpenXRHeadsetProbe
     }
 
     // one process list instead of one per name, each GetProcessesByName walks every process on the machine
-    public static bool AnyVrServerRunning()
+    private static bool AnyVrServerRunning(IReadOnlyList<string> runtimeJsons)
     {
         Process[] all;
         try { all = Process.GetProcesses(); }
@@ -91,6 +91,14 @@ internal static class OpenXRHeadsetProbe
                 string name;
                 try { name = process.ProcessName; }
                 catch { continue; }
+                // pi_server can stay up after Pimax Play closes. only wake the Pimax runtime for it
+                if (name.Equals("pi_server", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("PimaxClient", StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (string json in runtimeJsons)
+                        if (OpenXRRuntimeReport.Classify(json) == OpenXRRuntimeReport.RuntimeKind.Pimax)
+                            return true;
+                }
                 foreach (var wanted in VrServerProcessNames)
                 {
                     if (string.Equals(name, wanted, StringComparison.OrdinalIgnoreCase))

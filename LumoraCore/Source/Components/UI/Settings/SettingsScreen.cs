@@ -378,6 +378,21 @@ public sealed partial class SettingsScreen : DashboardScreen
         }
         if (OperatingSystem.IsWindows() && !Engine.IsWine)
         {
+            _entries.Add(path, new ListingChoice("pimaxeyes", "Settings.General.PimaxEyes".AsLocale("Pimax Dream Air Eyes"))
+            {
+                DetailText = "Settings.General.PimaxEyes.Hint".AsLocale("For Pimax Play, enable Eye Tracking Data OSC Transmission. Leave off for OpenXR or the VRCFaceTracking module."),
+                Options = new[] { "Off", "Pimax Play (OSC)", "DreamAirTracking" },
+                Read = () => (int)EngineSettings.PimaxEyes,
+                Write = index => EngineSettings.PimaxEyes = (EngineSettings.PimaxEyeSource)index,
+            });
+            _entries.Add(path, new ListingTextField("pimaxeyeport", "Settings.General.PimaxEyePort".AsLocale("Pimax Eye Port"))
+            {
+                DetailText = "Settings.General.PimaxEyePort.Hint".AsLocale("Leave blank for Pimax Play on 9000 or DreamAirTracking on 9400. Only accepts data from this PC."),
+                Placeholder = "Auto",
+                MaxLength = 5,
+                Read = () => EngineSettings.PimaxEyePort == 0 ? string.Empty : EngineSettings.PimaxEyePort.ToString(),
+                Write = text => WritePort(text, 0, port => EngineSettings.PimaxEyePort = port),
+            });
             Toggle(path, "sranipaltracking", "Settings.General.SRanipalTracking".AsLocale("VIVE Eye and Lip"),
                 () => EngineSettings.SRanipalTracking, v => EngineSettings.SRanipalTracking = v,
                 FaceTrackingHolder.SRanipal != null

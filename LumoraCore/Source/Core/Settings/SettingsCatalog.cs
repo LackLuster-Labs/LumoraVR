@@ -195,6 +195,9 @@ public static class SettingsCatalog
 
     public static readonly SettingRange VrcFaceTrackingPort = new(1024f, 65535f);
     public const int DefaultVrcFaceTrackingPort = 9000;
+    public static readonly SettingRange PimaxEyePort = new(1024f, 65535f);
+    public const int DefaultPimaxPlayPort = 9000;
+    public const int DefaultDreamAirTrackingPort = 9400;
 
     public static readonly SettingRange SlimeVrPort = new(1024f, 65535f);
     public const int DefaultSlimeVrListenPort = 9000;

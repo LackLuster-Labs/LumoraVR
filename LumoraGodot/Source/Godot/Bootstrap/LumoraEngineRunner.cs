@@ -72,6 +72,7 @@ public partial class LumoraEngineRunner : Node
 	private GodotVRDriver _vrDriver = null!;
 	private SRanipalDriver? _sranipalDriver;
 	private VrcFaceTrackingDriver? _vrcFaceTrackingDriver;
+	private PimaxEyeDriver? _pimaxEyeDriver;
 	private SlimeVrDriver? _slimeVrDriver;
 	private PicoMotionTrackerDriver? _picoMotionTrackerDriver;
 	private ClipboardImporter _clipboardImporter = null!;
@@ -1341,6 +1342,11 @@ public partial class LumoraEngineRunner : Node
 		{
 			_vrcFaceTrackingDriver = new VrcFaceTrackingDriver();
 			_inputInterface.RegisterInputDriver(_vrcFaceTrackingDriver);
+		}
+		if (OperatingSystem.IsWindows() && !WinePlatform.IsWine)
+		{
+			_pimaxEyeDriver = new PimaxEyeDriver();
+			_inputInterface.RegisterInputDriver(_pimaxEyeDriver);
 		}
 		if (FaceTrackerDetect.ShouldRegister())
 			_inputInterface.RegisterInputDriver(new FaceTrackerDetect());
@@ -3099,6 +3105,7 @@ public partial class LumoraEngineRunner : Node
 		// app gets BUSY
 		_sranipalDriver?.Shutdown();
 		_vrcFaceTrackingDriver?.Shutdown();
+		_pimaxEyeDriver?.Shutdown();
 		_slimeVrDriver?.Shutdown();
 		_picoMotionTrackerDriver?.Shutdown();
 

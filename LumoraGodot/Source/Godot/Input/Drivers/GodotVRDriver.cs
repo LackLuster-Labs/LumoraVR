@@ -96,6 +96,7 @@ public class GodotVRDriver : IVRDriver, IInputDriver
     public void InitializeVR()
     {
         _dashboardState.Reset();
+        OpenXREyeGaze.Reset();
         Lumora.Godot.Hooks.ViewLatch.TrackerOf = TrackerOf;
         _xrInterface = XRServer.PrimaryInterface;
 
@@ -180,6 +181,9 @@ public class GodotVRDriver : IVRDriver, IInputDriver
 
     private void OnTrackerRemoved(StringName trackerName, long type)
     {
+        if (trackerName.ToString() == OpenXREyeGaze.TrackerName)
+            OpenXREyeGaze.Reset();
+
         if ((XRServer.TrackerType)type == XRServer.TrackerType.Hand)
             RefreshHandSkeletonTrackers();
 
@@ -445,8 +449,16 @@ public class GodotVRDriver : IVRDriver, IInputDriver
 
     public static HeadsetFamily HeadsetOf(XRInterface? xr)
     {
-        long.TryParse(ReadSystemInfo(xr, "OpenXRVendorID"), out long vendor);
-        return HeadsetIdentity.Classify(ReadSystemInfo(xr, "OpenXRSystemName"), vendor);
+        if (xr == null || !xr.IsInitialized())
+            return HeadsetFamily.Unknown;
+        var info = xr.GetSystemInfo();
+        var name = info.TryGetValue("OpenXRSystemName", out var system) ? system.AsString() : string.Empty;
+        long vendor = info.TryGetValue("OpenXRVendorID", out var id) ? id.AsInt64() : 0;
+        var family = HeadsetIdentity.Classify(name, vendor);
+        if (family == HeadsetFamily.Unknown && info.TryGetValue("XRRuntimeName", out var runtime)
+            && runtime.AsString().Contains("pimax", StringComparison.OrdinalIgnoreCase))
+            return HeadsetFamily.Pimax;
+        return family;
     }
 
     private static readonly StringName LeftHandTrackerName = new StringName("left_hand");
@@ -779,7 +791,7 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         catch { }
 
         string title = ControllerBindWatch.Title();
-        string text = ControllerBindWatch.Body(runtime, layersOn, logFolder);
+        string text = ControllerBindWatch.Body(runtime, layersOn, logFolder, HeadsetOf(_xrInterface));
         var world = Lumora.Core.Engine.Current?.WorldManager?.FocusedWorld;
         if (world == null || world.IsDestroyed)
             return;

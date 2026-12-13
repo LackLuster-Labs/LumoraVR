@@ -139,13 +139,14 @@ internal sealed class OscListener : IUdpConsumer
         if (address.Length == 0 || at >= data.Length || data[at] != (byte)',')
             return;
         string tags = ReadString(data, ref at);
-        Span<float> values = stackalloc float[MaxValues];
+        // LeftRightVec carries two xyz directions
+        Span<float> values = stackalloc float[address == "/tracking/eye/LeftRightVec" ? 6 : MaxValues];
         int count = 0;
         string[]? texts = null;
         int textCount = 0;
         bool numeric = true;
         int parsed = 0;
-        for (int i = 1; i < tags.Length && count < MaxValues; i++)
+        for (int i = 1; i < tags.Length && count < values.Length; i++)
         {
             char tag = tags[i];
             // a numbers only handler steps over text unread so numbers after it still land
