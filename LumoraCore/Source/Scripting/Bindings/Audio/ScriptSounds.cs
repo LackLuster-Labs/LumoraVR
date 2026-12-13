@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using System.Diagnostics;
 using Lumora.Audio;
 using Lumora.Core.Assets;
 using Lumora.Core.Audio;
@@ -98,8 +99,18 @@ internal static class ScriptSounds
         Slot? slot = null;
         try
         {
+            long started = Stopwatch.GetTimestamp();
+            var paused = GC.GetTotalPauseDuration();
             slot = localOnly ? under.AddLocalSlot("One Shot") : under.AddSlot("One Shot");
+            long attached = Stopwatch.GetTimestamp();
             Build(slot, clip, point, sound, atGlobal || worldPoint);
+            var elapsed = Stopwatch.GetElapsedTime(started);
+            if (elapsed.TotalMilliseconds >= 20)
+            {
+                double slotMs = Stopwatch.GetElapsedTime(started, attached).TotalMilliseconds;
+                double gcMs = (GC.GetTotalPauseDuration() - paused).TotalMilliseconds;
+                Logging.Logger.Warn($"Play One Shot took {elapsed.TotalMilliseconds:0.0} ms (slot {slotMs:0.0}, player and output {elapsed.TotalMilliseconds - slotMs:0.0}, GC paused {gcMs:0.0})");
+            }
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or InvalidOperationException)
         {

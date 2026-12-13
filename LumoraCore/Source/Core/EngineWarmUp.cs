@@ -3,7 +3,10 @@
 
 using System;
 using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading;
+using Lumora.Core.Components.Audio;
 using Lumora.Core.Scripting;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
@@ -34,6 +37,8 @@ public static class EngineWarmUp
             _ = ScriptEnvironment.Registry;
             _ = ShaderGraphLanguage.Instance.Registry;
             int types = WorkerInitializer.WarmUp(typeof(Worker).Assembly);
+            if (RuntimeFeature.IsDynamicCodeCompiled)
+                PrepareOneShot();
             LumoraLogger.Log($"Warm-up: node registries and {types} worker types ready in {Stopwatch.GetElapsedTime(start).TotalMilliseconds:0} ms");
         }
         catch (Exception ex)
@@ -42,6 +47,22 @@ public static class EngineWarmUp
             while (cause is System.Reflection.TargetInvocationException or TypeInitializationException && cause.InnerException != null)
                 cause = cause.InnerException;
             LumoraLogger.Warn($"Warm-up stopped early: {cause.GetType().Name}: {cause.Message}\n{cause.StackTrace}");
+        }
+    }
+
+    private static void PrepareOneShot()
+    {
+        const BindingFlags methods = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly;
+        foreach (var type in new[] { typeof(PlayOneShot), typeof(ScriptSounds) })
+        {
+            foreach (var method in type.GetMethods(methods))
+                if (!method.ContainsGenericParameters)
+                    RuntimeHelpers.PrepareMethod(method.MethodHandle);
+        }
+        foreach (var type in new[] { typeof(AudioClipPlayer), typeof(AudioOutput), typeof(OneShotSound) })
+        {
+            if (type.GetConstructor(Type.EmptyTypes) is { } constructor)
+                RuntimeHelpers.PrepareMethod(constructor.MethodHandle);
         }
     }
 }
