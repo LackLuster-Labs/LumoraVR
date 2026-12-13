@@ -12,8 +12,9 @@ Social VR built on Godot and C#. Build avatars, worlds and gadgets together, or 
 ## Guides
 
 - [Build and platform setup](docs/building.md)
-- [World building, lighting and peripheral inputs](docs/world-building.md)
-- [Writing a scripting node](docs/writing-nodes.md)
+- [Writing a Loom node](docs/writing-nodes.md)
+- [How Loom runs on WebAssembly](docs/wasm.md)
+- [Writing a component](docs/writing-components.md)
 - [Translations](docs/translations.md)
 
 Report problems through issues. Contributions use the [pull request template](docs/pull_request_template.md) and [CLA](.github/CLA.md). The project's AI policy is in [AI.md](AI.md).
