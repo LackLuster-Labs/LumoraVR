@@ -32,7 +32,6 @@ internal sealed class SessionList
         _faces = faces;
         Root = parent.AddSlot("Sessions");
         Root.AttachComponent<RectTransform>();
-        BrowserParts.Height(Root, SessionRow.Height);
         var column = Root.AttachComponent<VerticalLayout>();
         column.Spacing.Value = DashTheme.Gap;
         column.StretchWidth.Value = true;
@@ -76,7 +75,7 @@ internal sealed class SessionList
         return busy != 0 ? busy : string.Compare(a.SessionId, b.SessionId, StringComparison.Ordinal);
     }
 
-    // true when rows came, went or moved, the caller re-lays the page then
+    // A session can also change height when friends arrive or its badges wrap.
     public bool Apply(IReadOnlyList<LiveSession> sessions, Func<LiveSession, JoinBlock> block, Func<LiveSession, IReadOnlyList<string>> names,
         int landed)
     {
@@ -145,17 +144,10 @@ internal sealed class SessionList
             var current = JoinFlow.Current;
             var urls = session.Entry.AllJoinUrls;
             bool joining = current != null && urls.Count > 0 && current.Address == urls[0];
-            _rows[id].Apply(session, block(session), waiting, joining, names(session), _faces, landed);
+            structural |= _rows[id].Apply(session, block(session), waiting, joining, names(session), landed);
         }
 
         BrowserParts.SetActive(_emptySlot, _order.Count == 0);
-        float height = _order.Count == 0 ? 40f : _order.Count * SessionRow.Height + (_order.Count - 1) * DashTheme.Gap;
-        var element = Root.GetComponent<LayoutElement>();
-        if (element != null)
-        {
-            BrowserParts.SetFloat(element.MinHeight, height);
-            BrowserParts.SetFloat(element.PreferredHeight, height);
-        }
         return structural;
     }
 }

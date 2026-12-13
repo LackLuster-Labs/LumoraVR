@@ -9,7 +9,6 @@ using Lumora.Core.Components.UI.Worlds;
 using Lumora.Core.Localization;
 using Lumora.Core.Management;
 using Lumora.Core.Math;
-using Lumora.Core.Social;
 using Lumora.Core.WorldBrowsing;
 using Lumora.Nexus.Cloud;
 using Lumora.Nexus.Cloud.Cdn;
@@ -41,7 +40,6 @@ public sealed partial class WorldsScreen
     private static readonly LocaleText NothingToLink = "Worlds.Link.Nothing".AsLocale("Nothing to link to.");
     private static readonly LocaleText ThatWorld = "Worlds.Link.ThatWorld".AsLocale("that world");
     private static readonly LocaleText LinkRefused = "Worlds.Link.Refused".AsLocale("refused");
-    private static readonly LocaleText ListUpdates = "Worlds.Detail.ListLive".AsLocale("Follows the sessions as they change");
     private static readonly LocaleText HostingWord = "Worlds.Published.Hosting".AsLocale("Opening '{0}'…");
     private static readonly LocaleText DeviceStandaloneLong = "Worlds.Device.Standalone".AsLocale("Works on standalone");
     private static readonly LocaleText DevicePcLong = "Worlds.Device.Pc".AsLocale("PC only");
@@ -67,7 +65,6 @@ public sealed partial class WorldsScreen
     private Slot _detailContent = null!;
     private ScrollContentSizer _detailSizer = null!;
     private DashScrollbar _detailScrollbar = null!;
-    private WorldDetailFriends _detailFriends = null!;
     private Slot _heroFrame = null!;
     private ArtBlock _heroArt = null!;
     private Slot _detailInfo = null!;
@@ -98,6 +95,7 @@ public sealed partial class WorldsScreen
     private Text _sessionsTitle = null!;
     private Text _sessionsNote = null!;
     private SessionList _sessions = null!;
+    private readonly HashSet<string> _friendNames = new(StringComparer.OrdinalIgnoreCase);
     private float _detailWidth;
 
     private DetailKind _detailKind;
@@ -119,8 +117,6 @@ public sealed partial class WorldsScreen
         _detailContent = body.Content;
         _detailSizer = body.Sizer;
         _detailScrollbar = body.Bar;
-
-        _detailFriends = new WorldDetailFriends(_parts, _detailContent, _faces);
 
         var heroRow = _detailContent.AddSlot("Hero");
         heroRow.AttachComponent<RectTransform>();
@@ -240,7 +236,8 @@ public sealed partial class WorldsScreen
         var noteSlot = _sessionsHeader.AddSlot("Note");
         noteSlot.AttachComponent<RectTransform>();
         BrowserParts.Flex(noteSlot, 1f, 1f);
-        _sessionsNote = _parts.Label(noteSlot, string.Empty, DashTheme.FontSmall, DashTheme.TextMuted, BrowserParts.Weight.Regular);
+        _sessionsNote = _parts.Label(noteSlot, string.Empty, DashTheme.FontSmall, DashTheme.TextMuted,
+            BrowserParts.Weight.Regular, TextHorizontalAlignment.Right);
 
         _sessions = new SessionList(_parts, _detailContent, _faces);
         _sessions.Pressed = JoinSessionPressed;
@@ -254,6 +251,7 @@ public sealed partial class WorldsScreen
         _detailKey = string.Empty;
         _detailWorldId = string.Empty;
         _sessions?.Clear();
+        _friendNames.Clear();
         _savePanel?.Close();
         _reportForm?.Close();
     }
@@ -431,7 +429,8 @@ public sealed partial class WorldsScreen
             chips.Add((source!, DashTheme.Field, DashTheme.TextDim));
         if (capacity > 0)
             chips.Add((WorldsLocale.SessionUsers(people, capacity).Resolve(), DashTheme.Field, DashTheme.TextDim));
-        _detailChips.Apply(chips);
+        if (_detailChips.Apply(chips))
+            _detailSizer.Invalidate();
     }
 
     // the sessions part, the same for a published world and one only known live
@@ -441,8 +440,16 @@ public sealed partial class WorldsScreen
         _sessions.SetActive(true);
         BrowserParts.SetText(_sessionsTitle, SessionsHeading(sessions.Count).Resolve());
         BrowserParts.SetText(_sessionsNote, sessions.Count > 0
-            ? ListUpdates.Resolve() + " · " + Updated(SessionRow.Ago(DateTime.UtcNow - _revisionAt)).Resolve()
+            ? Updated(SessionRow.Ago(DateTime.UtcNow - _revisionAt)).Resolve()
             : string.Empty);
+        // Only presence can tell us which friends want their session shown.
+        _friendNames.Clear();
+        if (sessions.Count > 0 && Lumora.Core.Engine.Current?.Social is { } social)
+            foreach (var friend in social.Friends)
+                _friendNames.Add(friend.Username);
+        foreach (var session in sessions)
+            foreach (var friend in session.Friends)
+                _friendNames.Add(friend.Username);
         if (_sessions.Apply(sessions, WorldDirectory.CanJoin, ShownNames, _facesLanded))
         {
             _detailSizer.Invalidate();
@@ -450,36 +457,17 @@ public sealed partial class WorldsScreen
         }
     }
 
-    // the people a listing names, less friends who keep where they are to themselves
     private IReadOnlyList<string> ShownNames(LiveSession session)
     {
-        var social = Lumora.Core.Engine.Current?.Social;
         var names = session.Entry.UserList;
         var shown = new List<string>(names.Count);
         foreach (var name in names)
         {
-            if (IsHiddenFriend(social, session.Friends, name))
+            if (_friendNames.Contains(name) || string.Equals(name, session.HostName, StringComparison.OrdinalIgnoreCase))
                 continue;
             shown.Add(name);
         }
         return shown;
-    }
-
-    private static bool IsHiddenFriend(ISocialService? social, IReadOnlyList<FriendInfo> here, string name)
-    {
-        if (social == null)
-            return false;
-        for (int i = 0; i < here.Count; i++)
-        {
-            if (string.Equals(here[i].Username, name, StringComparison.OrdinalIgnoreCase))
-                return false;
-        }
-        foreach (var friend in social.Friends)
-        {
-            if (string.Equals(friend.Username, name, StringComparison.OrdinalIgnoreCase))
-                return true;
-        }
-        return false;
     }
 
     // the session a press should go to, a friend's with room, else the busiest with room. never a full one
@@ -552,7 +540,6 @@ public sealed partial class WorldsScreen
         SetBy(info?.OwnerName, info is { OwnerIsGroup: false } ? info.OwnerId : null);
         SetDescription(info?.Description);
         SetTags(info?.Tags);
-        _detailFriends.Apply(live.Friends, _facesLanded);
         BrowserParts.SetText(_detailFacts, PublishedFacts(info));
         _detailPeople.ApplyListed(Array.Empty<string>(), 0);
         BrowserParts.SetActive(_detailPeople.Root, false);
@@ -765,7 +752,6 @@ public sealed partial class WorldsScreen
         _heroArt.SetTexture(lead != null ? OfferThumbnail("live|" + lead.SessionId, lead.ThumbnailBase64, lead.ThumbnailUrl) : null);
         int people = 0, capacity = 0;
         bool mature = false, anyInternet = false;
-        var friends = new List<FriendInfo>();
         var hosts = new List<string>();
         foreach (var session in sessions)
         {
@@ -773,7 +759,6 @@ public sealed partial class WorldsScreen
             capacity += session.Capacity;
             mature |= session.Mature;
             anyInternet |= session.Source == Lumora.Core.Components.Network.SessionSource.Internet;
-            friends.AddRange(session.Friends);
             if (session.HostName.Length > 0 && !hosts.Contains(session.HostName))
                 hosts.Add(session.HostName);
         }
@@ -781,7 +766,6 @@ public sealed partial class WorldsScreen
         SetBy(null, null);
         SetDescription(lead?.Description);
         SetTags(null);
-        _detailFriends.Apply(friends, _facesLanded);
         BrowserParts.SetText(_detailFacts, sessions.Count > 0 ? HostedBy(string.Join(", ", hosts)).Resolve() : NoLongerHosted.Resolve());
         BrowserParts.SetActive(_detailPeople.Root, false);
         ApplySessions(sessions);
@@ -832,7 +816,6 @@ public sealed partial class WorldsScreen
         SetBy(null, null);
         SetDescription(world.Session?.Metadata?.Description);
         SetTags(null);
-        _detailFriends.Apply(FriendsInWorld(world), _facesLanded);
         BrowserParts.SetActive(_detailPeople.Root, true);
         _detailPeople.Apply(world);
 
@@ -860,17 +843,6 @@ public sealed partial class WorldsScreen
         _close.SetActive(close != null);
         _closeAction = close;
         SyncLinkActionsForWorld(captured);
-    }
-
-    private IReadOnlyList<FriendInfo> FriendsInWorld(World world)
-    {
-        string? id = world.SessionID?.Value;
-        foreach (var session in WorldDirectory.FriendSessions())
-        {
-            if (string.Equals(session.SessionId, id, StringComparison.OrdinalIgnoreCase))
-                return session.Friends;
-        }
-        return Array.Empty<FriendInfo>();
     }
 
     private void SyncLinkActions(LiveSession? target)

@@ -3,13 +3,12 @@
 
 using System;
 using System.Collections.Generic;
-using System.Text;
 using Helio.UI;
+using Helio.UI.Layout;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI.Worlds;
 
-// a line of chips each sized to its word, left to right, repinned only when the words change
 internal sealed class ChipFlow
 {
     private const float ChipGap = 6f;
@@ -17,48 +16,41 @@ internal sealed class ChipFlow
     public readonly Slot Root;
     private readonly BrowserParts _parts;
     private readonly List<Chip> _chips = new();
-    private readonly List<string> _words = new();
-    private string _key = string.Empty;
+    private int _count;
 
     public ChipFlow(BrowserParts parts, Slot parent, string name)
     {
         _parts = parts;
         Root = parent.AddSlot(name);
         Root.AttachComponent<RectTransform>();
-        BrowserParts.Height(Root, DashTheme.ChipHeight);
+        var wrap = Root.AttachComponent<WrapLayout>();
+        wrap.Spacing.Value = wrap.LineSpacing.Value = ChipGap;
     }
 
-    public IReadOnlyList<string> Words => _words;
-
-    public void Apply(IReadOnlyList<(string Text, color Fill, color Ink)> chips)
+    public bool Apply(IReadOnlyList<(string Text, color Fill, color Ink)> chips)
     {
-        var key = new StringBuilder();
-        foreach (var (text, fill, ink) in chips)
-            key.Append(text).Append('|').Append(fill.ToString()).Append(ink.ToString()).Append(';');
-        if (key.ToString() == _key)
-            return;
-        _key = key.ToString();
-        _words.Clear();
+        bool resized = _count != chips.Count;
         while (_chips.Count < chips.Count)
             _chips.Add(_parts.AddChip(Root, string.Empty, DashTheme.Field, DashTheme.TextDim, 60f));
-        float x = 0f;
-        for (int i = 0; i < _chips.Count; i++)
+        for (int i = chips.Count; i < _count; i++)
+            BrowserParts.SetActive(_chips[i].Root, false);
+        for (int i = 0; i < chips.Count; i++)
         {
-            bool on = i < chips.Count;
-            BrowserParts.SetActive(_chips[i].Root, on);
-            if (!on)
-                continue;
+            var chip = _chips[i];
+            BrowserParts.SetActive(chip.Root, true);
             var (text, fill, ink) = chips[i];
-            _words.Add(text);
-            _chips[i].Set(text, fill, ink);
+            bool changed = chip.Text.Content.Value != text;
+            chip.Set(text, fill, ink);
+            if (!changed)
+                continue;
             float width = MathF.Max(40f, text.Length * 6.6f + 20f);
-            var rect = _chips[i].Root.GetComponent<RectTransform>()!;
-            rect.AnchorMin.Value = new float2(0f, 0f);
-            rect.AnchorMax.Value = new float2(0f, 1f);
-            rect.OffsetMin.Value = new float2(x, 0f);
-            rect.OffsetMax.Value = new float2(x + width, 0f);
-            x += width + ChipGap;
+            var size = chip.Root.GetComponent<LayoutElement>()!;
+            resized |= size.PreferredWidth.Value != width;
+            BrowserParts.SetFloat(size.MinWidth, width);
+            BrowserParts.SetFloat(size.PreferredWidth, width);
         }
-        BrowserParts.SetActive(Root, chips.Count > 0);
+        _count = chips.Count;
+        BrowserParts.SetActive(Root, _count > 0);
+        return resized;
     }
 }
