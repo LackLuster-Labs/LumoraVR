@@ -4,6 +4,10 @@
 // Culling is a compile-time render_mode in Godot 4: thin variant shaders differ only in that line
 // non-prepass depth write or bias: generated source over this body (ToonExtendedMaterial), DEPTH_OFFSET for bias -xlinka
 
+#if CURRENT_RENDERER == RENDERER_MOBILE && !defined(EXPLICIT_DEPTH_WRITE)
+render_mode depth_draw_always;
+#endif
+
 #include "res://Shaders/MeshUV.gdshaderinc"
 #include "res://Shaders/VertexColorSpace.gdshaderinc"
 #ifdef DEPTH_OFFSET
@@ -185,6 +189,9 @@ void fragment() {
 	if (alpha_mode == 1 && base.a < alpha_clip) {
 		discard;
 	}
+#if CURRENT_RENDERER == RENDERER_MOBILE && !defined(EXPLICIT_DEPTH_WRITE)
+	if (alpha_mode == 2 && base.a <= 0.0) { discard; }
+#endif
 
 	if (use_normal_map) {
 		vec2 at = map_coords(normal_uv_set, normal_map_scale, normal_map_offset, UV, UV2, lm_uv34);

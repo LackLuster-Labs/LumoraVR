@@ -1,5 +1,8 @@
 shader_type spatial;
 render_mode blend_mix, depth_prepass_alpha, cull_back, diffuse_lambert, specular_disabled;
+#if CURRENT_RENDERER == RENDERER_MOBILE
+render_mode depth_draw_always;
+#endif
 
 uniform vec4 albedo_color : source_color = vec4(1.0);
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -43,6 +46,9 @@ void fragment() {
 	if (alpha_clip && base.a < alpha_cutoff) {
 		discard;
 	}
+#if CURRENT_RENDERER == RENDERER_MOBILE
+	if (base.a <= 0.0) { discard; }
+#endif
 
 	ALBEDO = base.rgb;
 	ALPHA = base.a;

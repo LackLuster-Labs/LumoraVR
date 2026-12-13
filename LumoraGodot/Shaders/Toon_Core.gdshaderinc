@@ -1,3 +1,8 @@
+#if CURRENT_RENDERER == RENDERER_MOBILE
+// mobile skips the alpha prepass here, leaving even solid faces in triangle order
+render_mode depth_draw_always;
+#endif
+
 uniform vec4 albedo_color : source_color = vec4(1.0);
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool use_albedo_texture = false;
@@ -53,6 +58,9 @@ void fragment() {
 	if (alpha_mode == 1 && base.a < alpha_cutoff) {
 		discard;
 	}
+#if CURRENT_RENDERER == RENDERER_MOBILE
+	if (alpha_mode == 2 && base.a <= 0.0) { discard; }
+#endif
 
 	vec3 n = NORMAL;
 	if (use_normal_map) {

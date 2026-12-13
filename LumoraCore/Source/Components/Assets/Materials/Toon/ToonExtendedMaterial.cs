@@ -503,6 +503,7 @@ public class ToonExtendedMaterial : MaterialProvider, ICommonMaterial
             _ => "cull_back",
         };
         return "shader_type spatial;\nrender_mode blend_mix, " + depth + ", " + cull + ";\n"
+            + (zWrite == Assets.ZWrite.Auto ? string.Empty : "#define EXPLICIT_DEPTH_WRITE\n")
             + (depthOffset ? "#define DEPTH_OFFSET\n" : string.Empty)
             + "#include \"res://Shaders/Xiexe_Core.gdshaderinc\"\n";
     }

@@ -14,7 +14,7 @@ public static class AvatarFallbackMaterial
 {
     private const string Include = "res://Shaders/AvatarFallback.gdshaderinc";
 
-    private enum Blend { Opaque, Cutout, Mix, Premul, Add, Mul, Mul2x }
+    private enum Blend { Opaque, Cutout, Mix, Premul, Add, Mul, Mul2x, MixDepth, PremulDepth }
 
     private sealed class Entry
     {
@@ -127,6 +127,13 @@ public static class AvatarFallbackMaterial
         };
         if (forceOpaque && blend is Blend.Cutout or Blend.Mix or Blend.Premul)
             blend = Blend.Opaque;
+        if (m.GetFloat("_ZWrite") != 0f)
+            blend = blend switch
+            {
+                Blend.Mix => Blend.MixDepth,
+                Blend.Premul => Blend.PremulDepth,
+                _ => blend,
+            };
 
         var alphaMask = TextureOf(m, "_AlphaMask");
         float maskMode = alphaMask != null ? m.GetFloat("_MainAlphaMaskMode") : 0f;
@@ -370,6 +377,8 @@ public static class AvatarFallbackMaterial
             Blend.Cutout => ("", "#define FB_CUTOUT\n"),
             Blend.Mix => ("blend_mix, ", "#define FB_BLEND\n"),
             Blend.Premul => ("blend_premul_alpha, ", "#define FB_BLEND\n"),
+            Blend.MixDepth => ("blend_mix, depth_draw_always, ", "#define FB_BLEND\n#define FB_WRITE_DEPTH\n"),
+            Blend.PremulDepth => ("blend_premul_alpha, depth_draw_always, ", "#define FB_BLEND\n#define FB_WRITE_DEPTH\n"),
             Blend.Add => ("blend_add, ", "#define FB_BLEND\n"),
             Blend.Mul => ("blend_mul, ", "#define FB_BLEND\n"),
             Blend.Mul2x => ("blend_mul, ", "#define FB_BLEND\n#define FB_DOUBLE\n"),

@@ -157,6 +157,9 @@ void fragment()
 	ALPHA = alpha;
 	ALPHA_SCISSOR_THRESHOLD = alpha_cutoff;
 #elif defined(FB_BLEND)
+#ifdef FB_WRITE_DEPTH
+	if (alpha <= 0.0 || alpha < alpha_cutoff) { discard; }
+#endif
 	ALPHA = mix(alpha, 1.0, alpha_one);
 #endif
 }
