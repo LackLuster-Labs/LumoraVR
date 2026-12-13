@@ -1783,7 +1783,7 @@ public sealed class PermissionEngine
     // false isnt refused, grab protocol has no opinion so ownership/role rules decide
     // SAME BATCH HolderRef claim buys Transform, GrabState, validated pre-decode, never on a held unstealable object
     // Placing = releaser keeps Transform and GrabState till the receiver puts it down or a new grab ends it
-    // local writes = weaker check, release clears HolderRef BEFORE reparent, authority re-judges replicated records -xlinka
+    // The authority checks replicated writes against the holder at the start of the batch.
     public static bool IsAllowedGrabWrite(in PermissionRequest request, IPermissionActor actor, IPermissionWorldFacts world)
     {
         // no root means no hands, an actor without one like a script gets no grab allowance, ordinary ownership

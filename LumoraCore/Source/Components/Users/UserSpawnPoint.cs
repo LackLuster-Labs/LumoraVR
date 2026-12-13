@@ -218,10 +218,13 @@ public class UserSpawnPoint : Component, IWorldEventReceiver
         {
             var hand = grabbable.GrabberRef.Value;
             var item = grabbable.Slot;
-            if (hand.IsNull || !Leavers(hand.GetUserByte()) || item == null || item.IsDestroyed
-                || Leavers(item.ReferenceID.GetUserByte()) || !item.IsDescendantOf(body))
+            if (item == null || item.IsDestroyed || Leavers(item.ReferenceID.GetUserByte()) || !item.IsDescendantOf(body))
                 continue;
-            grabbable.ReleaseForLeaver(body);
+            // Disconnect can beat the deferred check for an item dropped this update.
+            if (hand.IsNull)
+                grabbable.RecoverOrphanedGrab();
+            else if (Leavers(hand.GetUserByte()))
+                grabbable.ReleaseForLeaver(body);
         }
     }
 

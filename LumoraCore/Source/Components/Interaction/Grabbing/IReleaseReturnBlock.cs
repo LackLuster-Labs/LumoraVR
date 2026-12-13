@@ -17,6 +17,9 @@ public static class ReleaseReturnGuard
 {
     public static bool Blocks(Slot? parent)
     {
+        if (Grabber.IsHolderSlot(parent))
+            return true;
+
         int depth = 0;
         for (var slot = parent; slot != null && !slot.IsDestroyed && !slot.IsRootSlot; slot = slot.Parent, depth++)
         {

@@ -49,6 +49,11 @@ public class Grabber : Component
         }
     }
 
+    // A remote hand has no local cache. Reading HolderSlot there would create another holder.
+    internal static bool IsHolderSlot(Slot? slot)
+        => slot?.Parent?.GetComponent<Grabber>() is { } hand
+            && (ReferenceEquals(slot, hand._holderSlot) || slot.Name.Value == "Holder");
+
     public User? OwningUser => Slot?.ActiveUser;
 
     public IReadOnlyList<IGrabbable> GrabbedObjects
@@ -316,6 +321,7 @@ public class Grabber : Component
     internal void NotifyStolen(IGrabbable target)
     {
         _grabbed.Remove(target);
+        _holds.Remove(target);
     }
 
     // replicated holder ref is the source of truth, stolen host-rejected or released elsewhere -xlinka
@@ -334,14 +340,24 @@ public class Grabber : Component
 
     public void Release(IGrabbable target)
     {
-        if (target == null) return;
-        if (!_grabbed.Remove(target)) return;
+        if (ReleaseHeld(target))
+            Pulse(TouchHaptics.Light);
+    }
+
+    private bool ReleaseHeld(IGrabbable target)
+    {
+        if (target == null || !_grabbed.Remove(target)) return false;
+        if (target is Component { IsDestroyed: true } || !ReferenceEquals(target.Grabber, this))
+        {
+            _holds.Remove(target);
+            return false;
+        }
+
         StageReleaseMomentum(target);
-        _holds.TryGetValue(target, out var hold);
+        _holds.Remove(target, out var hold);
         target.Release(this);
         RecordScaleUndo(target, hold);
-        _holds.Remove(target);
-        Pulse(TouchHaptics.Light);
+        return true;
     }
 
     // no throw no pulse no release events, the hand keeps what it took as something else like a tool it equips
@@ -594,28 +610,25 @@ public class Grabber : Component
         EndScaleReference();
         if (_awaitingDispense)
             _dispenseLetGo = true;
+        // Release callbacks can grab another item. Leave those new grips in the hand.
         var released = new List<IGrabbable>(_grabbed);
-        for (int i = _grabbed.Count - 1; i >= 0; i--)
+        for (int i = released.Count - 1; i >= 0; i--)
         {
-            var g = _grabbed[i];
-            StageReleaseMomentum(g);
-            _holds.TryGetValue(g, out var hold);
-            g.Release(this);
-            RecordScaleUndo(g, hold);
+            if (!ReleaseHeld(released[i]))
+                released.RemoveAt(i);
         }
-        _grabbed.Clear();
-        _holds.Clear();
         if (released.Count > 0)
             Pulse(TouchHaptics.Light);
         InformOfReleasedObjects(released);
-        ResetHolderTransform();
+        if (!IsHoldingObjects)
+            ResetHolderTransform();
     }
 
     // after a full release, give each receivable object to the closest receiver that takes it
     // runs on the releasing peer, the receiver's Receive() handles replicated state -xlinka
     private void InformOfReleasedObjects(List<IGrabbable> objects)
     {
-        objects.RemoveAll(g => g == null || !g.Droppable);
+        objects.RemoveAll(g => g == null || g is Component { IsDestroyed: true } || g.IsGrabbed || !g.Droppable);
         if (objects.Count == 0) return;
 
         var holder = _holderSlot;

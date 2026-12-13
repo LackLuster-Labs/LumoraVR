@@ -73,13 +73,26 @@ public sealed class SlotTransformUndoBatch : IUndoBatch, IUndoTargetQuery, IUndo
         _after.Parent = forward.Live(_after.Parent);
     }
 
-    private static Pose Capture(Slot slot) => new Pose
+    private static Pose Capture(Slot slot)
     {
-        Parent = slot.Parent,
-        Position = slot.LocalPosition.Value,
-        Rotation = slot.LocalRotation.Value,
-        Scale = slot.LocalScale.Value,
-    };
+        // A drop can still be waiting for the host to detach it. Redo must never recreate the grip.
+        if (Interaction.Grabber.IsHolderSlot(slot.Parent) && slot.World?.RootSlot is { } root)
+            return new Pose
+            {
+                Parent = root,
+                Position = root.GlobalPointToLocal(slot.GlobalPosition),
+                Rotation = root.GlobalRotationToLocal(slot.GlobalRotation),
+                Scale = root.GlobalScaleToLocal(slot.GlobalScale),
+            };
+
+        return new Pose
+        {
+            Parent = slot.Parent,
+            Position = slot.LocalPosition.Value,
+            Rotation = slot.LocalRotation.Value,
+            Scale = slot.LocalScale.Value,
+        };
+    }
 
     private static bool PoseEquals(in Pose a, in Pose b, float tolerance)
     {
@@ -111,7 +124,13 @@ public sealed class SlotTransformUndoBatch : IUndoBatch, IUndoTargetQuery, IUndo
 
         // restore the parent first, local values mean nothing under the wrong one
         if (pose.Parent != null && !ReferenceEquals(_slot.Parent, pose.Parent))
+        {
+            if (_slot.GrabSurface?.CurrentHolder != null)
+                return false;
             _slot.SetParent(pose.Parent);
+            if (!ReferenceEquals(_slot.Parent, pose.Parent))
+                return false;
+        }
 
         _slot.LocalPosition.Value = pose.Position;
         _slot.LocalRotation.Value = pose.Rotation;

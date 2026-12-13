@@ -1466,6 +1466,10 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         var permissions = world.DataModelPermissions;
         if (newParent != null && permissions != null && !permissions.AllowsPlacingUnder(this, newParent, sender))
             return false;
+        // A hand parent can arrive independently of the grabber reference.
+        if (world.IsAuthority && global::Lumora.Core.Components.Interaction.Grabber.IsHolderSlot(newParent)
+            && !Grabbable.CanCarryAvatar(this, sender))
+            return false;
         // the host's half of the same rule, for a client that skips its own
         if (newParent != null && world.IsAuthority
             && Security.ItemSeals.RefusesTakingOut(this, newParent, Security.ItemSeals.AccountOf(sender), out _))

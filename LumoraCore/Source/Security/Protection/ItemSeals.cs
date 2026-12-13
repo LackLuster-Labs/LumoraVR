@@ -193,7 +193,7 @@ public static class ItemSeals
                 return nearest;
             if (at.GetComponent<AvatarForm>() != null)
                 return at;
-            if (at.Parent is { } holder && holder.Name.Value == "Holder" && holder.Parent?.GetComponent<Grabber>() != null)
+            if (Grabber.IsHolderSlot(at.Parent))
                 return at;
             if (nearest == null && (at.GetComponent<ObjectRoot>() != null || at.GetComponent<Grabbable>() != null))
                 nearest = at;
@@ -527,7 +527,7 @@ public static class ItemSeals
 
     // slot is part of another user's protected object, not the whole of it
     public static bool KeepsPart(Slot? slot, string? account)
-        => slot != null && SealOver(slot, account, rootToo: false, around: false) != null;
+        => slot?.World != null && HasProtectionInParents(slot) && SealOver(slot, account, rootToo: false, around: false) != null;
 
     // placed is a part of a protected thing account doesn't own, and newParent is outside it. engine work passes
     public static bool RefusesTakingOut(Slot placed, Slot newParent, string? account, out AvatarProtection? blocking)

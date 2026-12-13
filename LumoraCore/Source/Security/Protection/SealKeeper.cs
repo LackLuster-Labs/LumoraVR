@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Lumora.Core.Components;
 using Lumora.Core.Components.Avatar;
+using Lumora.Core.Components.Interaction;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Security;
@@ -121,11 +122,25 @@ public sealed class SealKeeper
             }
             if (seal.State != SealState.Verified)
                 continue;
-            var manager = OwnParts.Above<AvatarEquipManager>(slot);
-            var wearer = manager?.Slot?.ActiveUserRoot?.ActiveUser;
-            if (wearer != null && !seal.IsOwnedBy(wearer.AccountId.Value) && Settled(wearer))
+            var wearer = slot.ActiveUserRoot?.ActiveUser;
+            if (wearer == null || seal.IsOwnedBy(wearer.AccountId.Value) || !Settled(wearer))
+                continue;
+            // A rejected grip can leave a standing avatar below the user's hand, inside the rig.
+            if ((seal.Covers & SealRule.Equip) != 0 && DetachFromHand(slot))
+                continue;
+            if (OwnParts.Above<AvatarEquipManager>(slot) != null)
                 Remove(ItemSeals.ProtectedRootOf(slot), KindWorn, seal.Owner);
         }
+    }
+
+    private static bool DetachFromHand(Slot slot)
+    {
+        for (var at = slot; at != null && !OwnParts.IsBody(at); at = at.Parent)
+        {
+            if (Grabber.IsHolderSlot(at.Parent))
+                return at.GetComponent<Grabbable>()?.TryDetachHeldAvatar() == true;
+        }
+        return false;
     }
 
     // only the stacked-on component goes, the thing and its own protection stay. not a strip, nothing gets taken out for it

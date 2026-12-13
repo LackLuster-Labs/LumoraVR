@@ -2,8 +2,10 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using Lumora.Core.Components.Avatar;
 using Lumora.Core.Components.Interaction;
 using Lumora.Core.Math;
+using Lumora.Core.Security;
 using Lumora.Warden;
 using Lumora.Script;
 
@@ -84,6 +86,7 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
 
     // set while our own grab writes the holder so its change event isn't mistaken for an authority write
     private bool _grabbingHere;
+    private bool _releasing;
 
     // last holder seen locally to spot a steal, the ref changing under us -xlinka
     private Grabber? _lastKnownHolder;
@@ -121,13 +124,34 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
 
     bool IPermissionGrabSurface.AllowsGrab => !IsDestroyed && Enabled.Value && AllowGrab.Value;
 
-    // the host judges a remote claim here, seal included or a changed game could still lift a sealed part off
     bool IPermissionGrabSurface.AllowsGrabBy(IPermissionActor actor)
-        => actor is User user && PassesUserGates(user)
-            && !(BlockWhenWorn.Value && Slot?.ActiveUserRoot != null)
-            && !OnAnotherPerson(user)
-            && Slot is { } slot && !DriveHolds(slot)
-            && !Security.ItemSeals.KeepsPart(slot, Security.ItemSeals.AccountOf(user));
+        => actor is User user && CanTake(user);
+
+    private bool CanTake(User? user)
+    {
+        if (IsDestroyed || !Enabled.Value || !AllowGrab.Value || Slot is not { IsDestroyed: false } slot)
+            return false;
+        if (BlockWhenWorn.Value && slot.ActiveUserRoot != null)
+            return false;
+        if (!PassesUserGates(user) || OnAnotherPerson(user) || DriveHolds(slot))
+            return false;
+        return !ItemSeals.KeepsPart(slot, ItemSeals.AccountOf(user)) && CanCarryAvatar(slot, user);
+    }
+
+    internal static bool CanCarryAvatar(Slot slot, User? user)
+    {
+        // Imported avatars can already have a Grabbable with BlockWhenWorn off.
+        if (slot.GetComponent<AvatarForm>() is { } form && (form.IsEquipped || form.Owner.Target != null))
+            return false;
+
+        // A grip moves the whole avatar under the hand before the equip menu ever opens.
+        // Check the wrapper too, but leave ordinary protected props movable.
+        bool denied = ItemSeals.Judge(slot, user, SealRule.Equip, out _) == SealVerdict.Refused;
+        if (!denied && slot.World?.DataModelPermissions?.AllowsFeature(user, DataModelPermissionFeature.SwapAvatar) != false)
+            return true;
+        var avatar = OwnParts.Component<AvatarForm>(slot);
+        return avatar == null || (!denied && avatar.Slot.ReferenceID.IsAuthorityID);
+    }
 
     // a fresh grab on something on another persons body takes it off them, worn or tucked inside what they hold, and
     // once its in a hand its loose enough to bin. only a thing already held goes by the steal rules, the rest needs
@@ -181,9 +205,7 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
     public InteractionDescription GetInteractionDescription(InteractionBeam laser)
     {
         // grab cursor only when a grab would work, allowed AND free or stealable. a locked held object reads disabled -xlinka
-        bool grabbable = AllowGrab.Value && (!IsGrabbed || AllowSnatch.Value)
-            && !(BlockWhenWorn.Value && Slot?.ActiveUserRoot != null)
-            && PassesUserGates(World?.LocalUser);
+        bool grabbable = (!IsGrabbed || AllowSnatch.Value) && CanTake(World?.LocalUser);
         // in the users other hand and resizable, a grip from this beam stretches it
         bool stretch = IsGrabbed && laser.Slot?.GetComponentInParents<Tool>()?.Grabber is { } hand && hand.IsScaleCandidate(this);
         return new InteractionDescription
@@ -200,6 +222,15 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
     public override void OnAwake()
     {
         base.OnAwake();
+        // Edit consent can allow ordinary writes. It doesn't grant an avatar grip.
+        GrabberRef.CheckRemoteSets((user, _, hand) =>
+        {
+            if (World?.IsAuthority != true || user == null || (hand != null && ReferenceEquals(hand, GrabberRef.Target)))
+                return true;
+            if (hand?.OwningUser is { } owner && !ReferenceEquals(user, owner))
+                return false;
+            return CanTake(user);
+        });
         // runs on every instance incl network-decoded ones unlike OnInit. watches the holder ref so a steal the host
         // grants drops it locally -xlinka
         GrabberRef.OnTargetChange += OnHolderChanged;
@@ -214,6 +245,21 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         _lastKnownHolder ??= holder;
         if (holder != null && IsLocalGrabber(holder) && holder.Adopt(this))
             OnLocalGrabbed?.Invoke(this);
+        if (Slot is { } slot)
+        {
+            slot.ParentChanged += CheckHandParent;
+            PlacedBy.OnTargetChange += OnPlacerChanged;
+            CheckHandParent(slot);
+        }
+    }
+
+    public override void OnDestroy()
+    {
+        if (Slot != null)
+            Slot.ParentChanged -= CheckHandParent;
+        PlacedBy.OnTargetChange -= OnPlacerChanged;
+        GrabberRef.OnTargetChange -= OnHolderChanged;
+        base.OnDestroy();
     }
 
     public override void OnInit()
@@ -256,40 +302,20 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
     public override void OnDisabled()
     {
         base.OnDisabled();
-        // disabled while held, let go so it goes back to the restore parent not dangling under the holder slot
-        // grab the holder first, Release nulls it -xlinka
-        var holder = GrabberRef.Target;
-        if (holder != null && ReleaseOnDisable.Value)
-        {
+        if (ReleaseOnDisable.Value && GrabberRef.Target is { } holder)
             Release(holder);
-        }
     }
 
     public bool CanGrab(Grabber grabber)
     {
-        // a switched-off grabbable is how a world locks a prop in place
-        if (IsDestroyed || !Enabled.Value || !AllowGrab.Value) return false;
-
-        // worn avatar/equipment under a live user root, not grabbable
-        if (BlockWhenWorn.Value && Slot?.ActiveUserRoot != null) return false;
-
-        if (!PassesUserGates(grabber.OwningUser ?? World?.LocalUser)) return false;
-
-        if (OnAnotherPerson(grabber.OwningUser ?? World?.LocalUser)) return false;
+        var user = grabber.OwningUser ?? World?.LocalUser;
+        if (!CanTake(user)) return false;
 
         // the hosts own grab skips the gate and nothing else checks it so in Social/Event worlds it gets checked here
         // like a guest claim on arrival
         // world things only not a users -xlinka
         if (World is { IsAuthority: true } world && world.DataModelPermissions?.SocialLock == true && IsLocalGrabber(grabber)
             && !GrabberRef.IsWriteAllowed())
-            return false;
-
-        var slot = Slot;
-        if (slot != null && DriveHolds(slot))
-            return false;
-
-        // a grab hangs it on the hand, out of the protected thing its part of, so only its owner takes it off
-        if (slot != null && Security.ItemSeals.KeepsPart(slot, Security.ItemSeals.AccountOf(grabber.OwningUser ?? World?.LocalUser)))
             return false;
 
         var current = GrabberRef.Target;
@@ -299,26 +325,38 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
             if (!AllowSnatch.Value) return false;
             if (ReferenceEquals(current, grabber)) return false;
             var holdingUser = current.OwningUser;
-            if (holdingUser != null && ReferenceEquals(holdingUser, grabber.OwningUser ?? World?.LocalUser)) return false;
+            if (holdingUser != null && ReferenceEquals(holdingUser, user)) return false;
         }
         return true;
     }
 
     public IGrabbable Grab(Grabber grabber, Slot holdSlot, bool suppressEvents = false)
     {
-        if (!CanGrab(grabber)) return this;
+        if (_releasing || _grabbingHere || !CanGrab(grabber) || Slot is not { } slot || holdSlot == null
+            || holdSlot.IsRemoved || holdSlot.IsDestroyed || !ReferenceEquals(slot.World, holdSlot.World))
+            return this;
 
         var prior = GrabberRef.Target;
-        if (prior != null && !ReferenceEquals(prior, grabber))
-            prior.NotifyStolen(this);
+        var parent = slot.Parent;
+        var moveUndo = prior == null ? GrabMoveUndo.Begin(this, grabber) : null;
 
+        // The pose writes need a holder. Only commit the handoff if the parent write succeeds.
         _grabbingHere = true;
         try
         {
             using (World?.DataModelPermissions?.EnterSystemBypass())
-            {
-                LastParentRef.Target = Slot?.Parent!;
                 GrabberRef.Target = grabber;
+
+            if (!ReferenceEquals(GrabberRef.Target, grabber)) return this;
+            FindMomentumBody()?.RefreshPose();
+            slot.SetParent(holdSlot, preserveGlobalTransform: true);
+            if (!ReferenceEquals(slot.Parent, holdSlot) || !ReferenceEquals(GrabberRef.Target, grabber))
+                return this;
+
+            using (World?.DataModelPermissions?.EnterSystemBypass())
+            {
+                if (prior == null)
+                    LastParentRef.Target = parent;
                 if (!PlacedBy.Value.IsNull)
                     PlacedBy.Target = null!;
             }
@@ -326,20 +364,16 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         finally
         {
             _grabbingHere = false;
+            if (!ReferenceEquals(slot.Parent, holdSlot) && ReferenceEquals(GrabberRef.Target, grabber))
+            {
+                using (World?.DataModelPermissions?.EnterSystemBypass())
+                    GrabberRef.Target = prior!;
+            }
         }
-        _lastKnownHolder = grabber;
+        HolderChanged(grabber, localGrab: true);
         _placings = 0;
         _releasedBy = null;
-
-        // capture before reparenting under the hand changes what the local pose means
-        // a steal starts under another moving hand, no stable parent to restore
-        _moveUndo = prior == null ? GrabMoveUndo.Begin(this, grabber) : null;
-
-        // a moving bodys object can trail its physics by a few steps, refresh so its taken where it is
-        FindMomentumBody()?.RefreshPose();
-
-        // preserveGlobalTransform keeps world position when grabbed so the object doesnt snap to the hand origin -xlinka
-        Slot?.SetParent(holdSlot, preserveGlobalTransform: true);
+        _moveUndo = moveUndo;
 
         if (!suppressEvents)
             OnLocalGrabbed?.Invoke(this);
@@ -350,7 +384,7 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
     {
         // only the recorded holder releases. a client that got stolen from must not yank it out of the new holder's
         // hand with a stale release -xlinka
-        if (!ReferenceEquals(GrabberRef.Target, grabber)) return;
+        if (_releasing || !ReferenceEquals(GrabberRef.Target, grabber)) return;
 
         var moveUndo = _moveUndo;
         _moveUndo = null;
@@ -361,6 +395,27 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         _momentumStaged = false;
 
         var restoreParent = ReturnToParent.Value ? LastParentRef.Target : null;
+        if (Slot is { IsDestroyed: false } slot && World is { } world)
+        {
+            if (restoreParent == null || restoreParent.IsDestroyed || ReferenceEquals(restoreParent, slot)
+                || restoreParent.IsDescendantOf(slot) || ReleaseReturnGuard.Blocks(restoreParent)
+                || world.DataModelPermissions?.AllowsPlacingUnder(slot, restoreParent) == false)
+                restoreParent = world.RootSlot;
+
+            // Keep the holder's permission until the parent and pose writes finish.
+            // Moving into an inactive parent can call OnDisabled during SetParent.
+            _releasing = true;
+            try
+            {
+                slot.SetParent(restoreParent, preserveGlobalTransform: true);
+                if (!ReferenceEquals(restoreParent, world.RootSlot) && Interaction.Grabber.IsHolderSlot(slot.Parent))
+                    slot.SetParent(world.RootSlot, preserveGlobalTransform: true);
+            }
+            finally
+            {
+                _releasing = false;
+            }
+        }
 
         using (World?.DataModelPermissions?.EnterSystemBypass())
         {
@@ -372,17 +427,66 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         _releasedUpdate = World?.Time.UpdateIndex ?? 0;
         _placings = 0;
 
-        // back to where it came from, unless that's gone, inside the object itself or refuses it, then the world root -xlinka
-        if (restoreParent == null || restoreParent.IsDestroyed || (Slot != null && restoreParent.IsDescendantOf(Slot))
-            || ReleaseReturnGuard.Blocks(restoreParent)
-            || World?.DataModelPermissions?.AllowsPlacingUnder(Slot, restoreParent) == false)
-        {
-            restoreParent = World?.RootSlot;
-        }
-        Slot?.SetParent(restoreParent!, preserveGlobalTransform: true);
-
         if (!suppressEvents) OnLocalReleased?.Invoke(this);
         moveUndo?.Released();
+    }
+
+    private void OnPlacerChanged(SyncRef<Grabber> placer)
+    {
+        if (placer.Value.IsNull && Slot is { } slot)
+            CheckHandParent(slot);
+    }
+
+    // A late parent write can put a released prop back in a hand without changing the holder ref.
+    private void CheckHandParent(Slot slot)
+    {
+        if (World?.IsAuthority == true && GrabberRef.Value.IsNull && PlacedBy.Value.IsNull
+            && Interaction.Grabber.IsHolderSlot(slot.Parent))
+            RunInUpdates(1, () => RecoverOrphanedGrab());
+    }
+
+    internal bool RecoverOrphanedGrab()
+    {
+        if (IsDestroyed || World?.IsAuthority != true || Slot is not { IsDestroyed: false } slot
+            || !Interaction.Grabber.IsHolderSlot(slot.Parent) || slot.GrabSurface?.CurrentHolder != null)
+            return false;
+
+        // A hand can still be resolving, or a socket can be moving the item into place.
+        foreach (var grip in slot.GetComponents<Grabbable>())
+            if (!grip.IsDestroyed && (!grip.GrabberRef.Value.IsNull || !grip.PlacedBy.Value.IsNull || grip.IsBeingPlaced))
+                return false;
+        return DetachFromHand(slot);
+    }
+
+    internal bool TryDetachHeldAvatar()
+        => Slot is { IsDestroyed: false } slot && OwnParts.Component<AvatarForm>(slot) != null && DetachFromHand(slot);
+
+    private bool DetachFromHand(Slot slot)
+    {
+        if (World is not { IsAuthority: true } world || slot.ActiveUserRoot == null
+            || !Interaction.Grabber.IsHolderSlot(slot.Parent) || OwnParts.IsBody(slot)
+            || slot.GetComponent<ToolItem>()?.IsEquipped == true
+            || OwnParts.Component<AvatarForm>(slot, static form => form.IsEquipped || form.Owner.Target != null) != null)
+            return false;
+
+        // A rejected grab's return parent is untrusted. Only move the item to the world root.
+        var holder = GrabberRef.Target;
+        using (world.DataModelPermissions?.EnterSystemBypass())
+        {
+            slot.SetParent(world.RootSlot, preserveGlobalTransform: true);
+            if (!ReferenceEquals(slot.Parent, world.RootSlot))
+                return false;
+            _lastKnownHolder = null;
+            GrabberRef.Target = null!;
+            LastParentRef.Target = null!;
+            PlacedBy.Target = null!;
+        }
+        holder?.NotifyStolen(this);
+        _moveUndo = null;
+        _momentumStaged = false;
+        _releasedBy = null;
+        _placings = 0;
+        return true;
     }
 
     // holder's user left the session. the authority releases for that hand before the body is torn down
@@ -395,7 +499,7 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         WriteReleaseMomentum(float3.Zero, float3.Zero);
         _momentumStaged = false;
         var restoreParent = ReturnToParent.Value ? LastParentRef.Target : null;
-        if (restoreParent == null || restoreParent.IsDestroyed || restoreParent.IsDescendantOf(slot)
+        if (restoreParent == null || restoreParent.IsDestroyed || ReferenceEquals(restoreParent, slot) || restoreParent.IsDescendantOf(slot)
             || ReferenceEquals(restoreParent, leaving) || restoreParent.IsDescendantOf(leaving) || ReleaseReturnGuard.Blocks(restoreParent))
         {
             restoreParent = world.RootSlot;
@@ -414,12 +518,13 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
 
     private void OnHolderChanged(SyncRef<Grabber> reference)
     {
-        // peer changes land while ref reads as loading, skip init phase only or remote grabs and steals get fucking
-        // lost
-        // hands live under unsaved user roots, a world load brings back no holder -xlinka
-        if (reference.IsInInitPhase) return;
+        // A local grab commits the holder after the parent changes.
+        if (reference.IsInInitPhase || _grabbingHere) return;
+        HolderChanged(reference.Target, localGrab: false);
+    }
 
-        var newHolder = reference.Target;
+    private void HolderChanged(Grabber? newHolder, bool localGrab)
+    {
         var oldHolder = _lastKnownHolder;
         _lastKnownHolder = newHolder;
 
@@ -428,15 +533,9 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         GrabRevision++;
         _moveUndo = null;
 
-        // deferred one update on purpose, the release lands as a delta batch and the velocity fields can decode after
-        // the holder ref that triggers this, ordering shit
-        // one update later the whole batch is on every peer incl the releaser -xlinka
+        // The parent and throw velocity can both arrive after the holder clears.
         if (oldHolder != null && newHolder == null)
-        {
-            RunInUpdates(1, ApplyReleaseMomentum);
-            if (DiscardOnRelease.Value && World?.IsAuthority == true)
-                RunInUpdates(1, DestroyReleased);
-        }
+            RunInUpdates(1, FinishRelease);
 
         // holder flipped to another user under a local hold = host handed it off as a steal, so let go here
         // skip null, a normal release goes through Release() and would fire the released event twice -xlinka
@@ -447,8 +546,17 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         }
 
         // the authority put it in one of our hands, a dispense for that hand, so adopt it like a local grip
-        if (newHolder != null && !_grabbingHere && IsLocalGrabber(newHolder) && newHolder.Adopt(this))
+        if (newHolder != null && !localGrab && IsLocalGrabber(newHolder) && newHolder.Adopt(this))
             OnLocalGrabbed?.Invoke(this);
+    }
+
+    private void FinishRelease()
+    {
+        if (IsDestroyed || !GrabberRef.Value.IsNull) return;
+        if (RecoverOrphanedGrab()) return;
+        ApplyReleaseMomentum();
+        if (DiscardOnRelease.Value && World?.IsAuthority == true)
+            DestroyReleased();
     }
 
     // destroy on release works on world content in Social/Event worlds too, its part of the grab not an edit
