@@ -757,20 +757,20 @@ public sealed class ScriptNodeTool : EquippableTool
 
         var under = HandleUnderLaser()?.Node ?? NodeUnderLaser();
         var space = under?.Board ?? CurrentSpace;
-        // PACKING has two ways in. slot card in the hand, the selection packs into that slot or with nothing selected
-        // what it holds comes out. nothing in the hand, the group of the node pointed at packs where it stands -xlinka
         var held = HeldSlot(context);
+        var pointed = under is { IsDestroyed: false, Board: not null } ? under : null;
         if (held != null)
-            PopulateSlotCardActions(page, held);
-        else if (under is { IsDestroyed: false, Group: not null } pointed)
+            PopulateSlotCardActions(page, held, pointed);
+        else if (pointed != null || Selected.Count > 0)
         {
             AddPackInPlace(page, pointed);
-            AddText(page, pointed);
+            if (pointed?.Group != null)
+                AddText(page, pointed);
         }
         if (Selected.Count > 0)
             PopulateSelectionActions(page, held != null);
         // a material's graph closes back onto its orb, the material keeps what it built
-        if (space is { IsDestroyed: false } && space.ShaderSource is { IsDestroyed: false } material)
+        if ((held != null || pointed == null) && space is { IsDestroyed: false } && space.ShaderSource is { IsDestroyed: false } material)
         {
             page.AddItem(new ContextMenuItem
             {
@@ -816,7 +816,7 @@ public sealed class ScriptNodeTool : EquippableTool
     }
 
     // on a selected node every selected group packs in place, else only the pointed node's group
-    private void AddPackInPlace(ContextMenuPage page, ScriptGraphNode pointed)
+    private void AddPackInPlace(ContextMenuPage page, ScriptGraphNode? pointed)
     {
         page.AddItem(new ContextMenuItem
         {
@@ -824,17 +824,12 @@ public sealed class ScriptNodeTool : EquippableTool
             FillColor = ItemFill,
             OnPressed = _ =>
             {
-                List<ScriptGraphNode> going;
-                if (Selected.Contains(pointed))
-                {
-                    going = SelectedGroups();
+                bool selection = pointed == null || Selected.Contains(pointed);
+                var going = selection ? SelectedGroups() : new List<ScriptGraphNode> { pointed! };
+                string? error = ScriptGraphEditing.PackInPlace(going);
+                if (selection && error == null)
                     ClearSelection();
-                }
-                else
-                {
-                    going = pointed.Group is { } group ? new List<ScriptGraphNode>(group.Members) : new List<ScriptGraphNode>();
-                }
-                Report(ScriptGraphEditing.PackInPlace(going));
+                Report(error);
             },
         });
     }
@@ -981,12 +976,18 @@ public sealed class ScriptNodeTool : EquippableTool
         return null;
     }
 
-    // one item only, with nodes selected their groups pack into the slot else its contents come out
-    // an empty slots card still gets the item, its label and press explain what its for
-    private void PopulateSlotCardActions(ContextMenuPage page, Slot held)
+    private void PopulateSlotCardActions(ContextMenuPage page, Slot held, ScriptGraphNode? pointed)
     {
         string name = CardName(held);
-        if (SelectedGroups() is { Count: > 0 } going)
+        var going = SelectedGroups();
+        if (going.Count == 0 && ScriptGraphEditing.GraphsUnder(held).AnyPacked)
+        {
+            AddUnpack(page, held);
+            return;
+        }
+        if (going.Count == 0 && pointed != null)
+            going.Add(pointed);
+        if (going.Count > 0)
         {
             page.AddItem(new ContextMenuItem
             {
@@ -994,14 +995,12 @@ public sealed class ScriptNodeTool : EquippableTool
                 FillColor = ArmFill,
                 OnPressed = _ =>
                 {
-                    ClearSelection();
-                    Report(ScriptGraphEditing.PackInto(going, held));
+                    string? error = ScriptGraphEditing.PackInto(going, held);
+                    if (error == null)
+                        ClearSelection();
+                    Report(error);
                 },
             });
-        }
-        else if (ScriptGraphEditing.GraphsUnder(held).AnyPacked)
-        {
-            AddUnpack(page, held);
         }
         else
         {
@@ -1014,15 +1013,15 @@ public sealed class ScriptNodeTool : EquippableTool
         }
     }
 
-    // every node in every group that has a selected node, a group packs whole
+    // A shader board has no ScriptNodeGroup. Pass one card per board to the packer.
     private List<ScriptGraphNode> SelectedGroups()
     {
         var going = new List<ScriptGraphNode>();
-        var groups = new HashSet<ScriptNodeGroup>();
+        var groups = new HashSet<NodeBoard>();
         foreach (var node in SelectedNodes())
         {
-            if (node.Group is { } group && groups.Add(group))
-                going.AddRange(group.Members);
+            if (node.Board is { } board && groups.Add(board))
+                going.Add(node);
         }
         return going;
     }

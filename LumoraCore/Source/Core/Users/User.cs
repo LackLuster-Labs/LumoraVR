@@ -43,7 +43,11 @@ public class User : ContainerWorker<UserComponent>, ISyncObject, IDisposable, IP
         BodyNode.Root,
         BodyNode.Head,
         BodyNode.LeftController,
-        BodyNode.RightController
+        BodyNode.RightController,
+        // Reserve both wrists here. Spawning them later gives them host IDs that can sort ahead
+        // of the wearer's stream list when a user ID is reused.
+        BodyNode.LeftHand,
+        BodyNode.RightHand
     };
 
     private struct TrackingStreamPair

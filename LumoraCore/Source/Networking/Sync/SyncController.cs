@@ -642,6 +642,7 @@ public class SyncController
 						break;
 					}
 
+					message.EntryLength = length;
 					stream.Decode(reader, message);
 				}
 				else

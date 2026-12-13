@@ -116,12 +116,11 @@ public partial class SessionSyncManager : IDisposable
     private readonly object _progressLock = new();
     private bool _initialFullBatchReceived = false;
 
-    private bool _joinStartDeltaSeen = false;
+    private ulong? _initialStateEndTick;
     private int _lastInitialPendingCount = -1;
     private ulong _lastInitialProgressTick = 0;
     private bool _loggedInitialIncomplete = false;
     private int _fullStateRequestBudget = 1;            // re-request the full state this many times if stuck
-    private const int InitialStateMaxAgeTicks = 2000;   // retry far longer than the live delta path
     private const int InitialStateStuckTicks = 120;     // no progress this long -> recover, then enter anyway
                                                         // short so a stuck join is usable in a couple seconds, not ~30
 
@@ -721,7 +720,7 @@ public partial class SessionSyncManager : IDisposable
                 TimeOutPartHold();
 
                 // release loading before dropping the lock except while initial state or a batch still has pending records - xlinka
-                if ((World.IsAuthority || _joinStartDeltaSeen) && _held == null)
+                if ((World.IsAuthority || _initialStateEndTick.HasValue) && _held == null)
                     World.SyncController.ReleaseHeldLoading(IsPendingTarget);
 
                 if (World.IsAuthority)
@@ -3288,7 +3287,7 @@ public partial class SessionSyncManager : IDisposable
     private void TryEnterRunningWhenComplete()
     {
         if (World == null || World.IsAuthority) return;
-        if (!_joinStartDeltaSeen) return;
+        if (!_initialStateEndTick.HasValue) return;
         if (World.InitState != World.InitializationState.InitializingDataModel) return;
 
         int pending;
@@ -3359,24 +3358,16 @@ public partial class SessionSyncManager : IDisposable
         if (World == null || World.ReferenceController == null || World.SyncController == null)
             return false;
 
-        // initial join gets a longer ceiling. a record usually waits on its owner and dropping it loses world content -xlinka
-        bool initialState = isFull && !World.IsAuthority
+        // A field in the first slice can belong to an object in the last. Start its retry
+        // budget when the snapshot is in, even on a slow join.
+        bool initialState = isFull && !World.IsAuthority && !_initialStateEndTick.HasValue
             && World.InitState == World.InitializationState.InitializingDataModel;
-        ulong maxAge = (ulong)(initialState ? InitialStateMaxAgeTicks : PendingRecordMaxAgeTicks);
-
-        var isExpired = World.SyncTick - record.FirstSeenTick > maxAge;
-        if (isExpired)
+        ulong retryFrom = isFull && _initialStateEndTick is ulong joinedAt
+            ? System.Math.Max(record.FirstSeenTick, joinedAt)
+            : record.FirstSeenTick;
+        if (!initialState && World.SyncTick - retryFrom > PendingRecordMaxAgeTicks)
         {
-            if (initialState)
-            {
-                var owner = World.ReferenceController.GetObjectOrNull(record.TargetID);
-                DropPendingRecord(record.TargetID, isFull,
-                    $"expired during initial state - MISSING WORLD CONTENT (owner={owner?.GetType().Name ?? "never created"})");
-            }
-            else
-            {
-                DropPendingRecord(record.TargetID, isFull, "expired");
-            }
+            DropPendingRecord(record.TargetID, isFull, "expired");
             return true;
         }
 
@@ -3423,11 +3414,7 @@ public partial class SessionSyncManager : IDisposable
             return true;
         }
 
-        record.Attempts++;
-        // no per-attempt drop during initial state, only the age ceiling above, so a record whose owner hasn't
-        // arrived yet isn't dropped early -xlinka
-        int maxAttempts = initialState ? int.MaxValue : PendingRecordMaxAttempts;
-        if (record.Attempts >= maxAttempts)
+        if (!initialState && ++record.Attempts >= PendingRecordMaxAttempts)
         {
             DropPendingRecord(record.TargetID, isFull, "attempts exceeded");
             return true;
@@ -3698,11 +3685,11 @@ public partial class SessionSyncManager : IDisposable
             case ControlMessage.Message.JoinStartDelta:
             {
                 // a SECOND JoinStartDelta means the host re-sent full state because it saw a hole in our deltas, not a join
-                bool isResync = _joinStartDeltaSeen && !World.IsAuthority;
+                bool isResync = _initialStateEndTick.HasValue && !World.IsAuthority;
 
                 LumoraLogger.Debug("[Sync] ProcessControlMessage: JoinStartDelta received - can now accept delta updates");
                 _acceptDeltas = true;
-                _joinStartDeltaSeen = true;
+                _initialStateEndTick ??= World.SyncTick;
                 // last slice is in. release loading on what the initial state created before the world runs a frame
                 // or its components first writes never replicate
                 World.SyncController.ReleaseHeldLoading(IsPendingTarget);

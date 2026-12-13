@@ -47,14 +47,14 @@ public static partial class ScriptGraphEditing
     }
 
     public readonly record struct SlotGraphs(List<ScriptGraphNode> Packed, List<ScriptGraphNode> Shown,
-        List<ShaderGraphSource> Parked, List<ShaderGraphSource> Open)
+        List<ScriptGraphSpace> Parked, List<ScriptGraphSpace> Open)
     {
         public bool AnyPacked => Packed.Count + Parked.Count > 0;
     }
 
     public static SlotGraphs GraphsUnder(Slot root)
     {
-        var graphs = new SlotGraphs(new List<ScriptGraphNode>(), new List<ScriptGraphNode>(), new List<ShaderGraphSource>(), new List<ShaderGraphSource>());
+        var graphs = new SlotGraphs(new(), new(), new(), new());
         if (root == null || root.IsDestroyed)
             return graphs;
         foreach (var node in OwnParts.Components<ScriptGraphNode>(root))
@@ -63,12 +63,18 @@ public static partial class ScriptGraphEditing
                 continue;
             (node.Packed.Value ? graphs.Packed : graphs.Shown).Add(node);
         }
-        foreach (var source in OwnParts.Components<ShaderGraphSource>(root))
+        // A graph can live under the object, on a separate material orb, or have no material yet.
+        var seen = new HashSet<ScriptGraphSpace>();
+        void Include(ScriptGraphSpace? graph)
         {
-            if (source.IsDestroyed || source.Graph.Target is not { IsDestroyed: false } graph)
-                continue;
-            (graph.Packed.Value ? graphs.Parked : graphs.Open).Add(source);
+            if (graph is { IsDestroyed: false } && graph.Kind.Value == GraphKind.Shader && seen.Add(graph))
+                (graph.Packed.Value ? graphs.Parked : graphs.Open).Add(graph);
         }
+        foreach (var graph in OwnParts.Components<ScriptGraphSpace>(root))
+            Include(graph);
+        foreach (var source in OwnParts.Components<ShaderGraphSource>(root))
+            if (!source.IsDestroyed)
+                Include(source.Graph.Target);
         return graphs;
     }
 
@@ -88,10 +94,12 @@ public static partial class ScriptGraphEditing
         using (undo != null ? undo.BeginBatch(UnpackStep) : default)
         {
             opened = Unpack(graphs.Packed, out error);
-            foreach (var source in graphs.Parked)
+            foreach (var graph in graphs.Parked)
             {
-                if (!ShaderGraphMaterials.SetOpen(source, true))
-                    error ??= $"you may not open the graph of {source.Slot.Name.Value}";
+                if (ShaderGraphMaterials.SetOpen(graph, true))
+                    opened.AddRange(graph.Nodes);
+                else
+                    error ??= $"you may not open the graph of {graph.Slot.Name.Value}";
             }
         }
         return opened;
@@ -386,25 +394,88 @@ public static partial class ScriptGraphEditing
 
     public static string? PackInto(IEnumerable<ScriptGraphNode> nodes, Slot target)
     {
-        if (target == null || target.IsDestroyed || target.IsRootSlot || target.World is not { } world)
+        if (target == null || target.IsDestroyed || target.IsRootSlot || target.World == null)
             return "pick an object to pack into";
-        var going = Scripts(nodes);
-        if (going.Count == 0)
-            return "there are no nodes to pack";
-        foreach (var node in going)
-        {
-            if (ReferenceEquals(target, node.Slot) || target.IsDescendantOf(node.Slot))
-                return "those nodes cannot pack into themselves";
-        }
-        return PutAway(world, going, target, inPlace: false);
+        return PackBoards(nodes, target);
     }
 
-    // packs under the slot most of them already sit on, or in place if that's only the world root
-    public static string? PackInPlace(IEnumerable<ScriptGraphNode> nodes)
+    public static string? PackInPlace(IEnumerable<ScriptGraphNode> nodes) => PackBoards(nodes, null);
+
+    private static string? PackBoards(IEnumerable<ScriptGraphNode> nodes, Slot? target)
     {
-        var going = Scripts(nodes);
-        if (going.Count == 0 || going[0].World is not { } world)
+        var boards = new HashSet<NodeBoard>();
+        var going = new List<ScriptGraphNode>();
+        var shaders = new List<ScriptGraphSpace>();
+        World? world = target?.World;
+        foreach (var node in nodes)
+        {
+            if (node is not { IsDestroyed: false, Board: { IsDestroyed: false } board } || !boards.Add(board))
+                continue;
+            world ??= board.World;
+            if (board.World != world)
+                return "those nodes belong to a different world";
+            if (board is ScriptGraphSpace.ShaderBoard shader)
+                shaders.Add(shader.Space);
+            else
+                going.AddRange(board.Nodes);
+        }
+        if (world == null || (going.Count == 0 && shaders.Count == 0))
             return "there are no nodes to pack";
+        if (target != null && (going.Any(node => node.Slot == target || target.IsDescendantOf(node.Slot))
+            || shaders.Any(graph => graph.Slot == target || target.IsDescendantOf(graph.Slot))))
+            return "those nodes cannot pack into themselves";
+
+        var undo = FindUndo(world);
+        using (undo != null ? undo.BeginBatch(PackStep) : default)
+        {
+            string? error = null;
+            foreach (var graph in shaders)
+            {
+                var refused = PackShader(world, graph, target);
+                error ??= refused;
+            }
+            if (going.Count > 0)
+            {
+                var refused = PutAway(world, going, target ?? MostCommonParent(going), inPlace: target == null);
+                error ??= refused;
+            }
+            return error;
+        }
+    }
+
+    private static string? PackShader(World world, ScriptGraphSpace graph, Slot? target)
+    {
+        // The graph owns the wires and the packed flag. Moving individual cards detaches them.
+        var slot = IsImplicit(graph) && graph.Slot.Parent != target ? graph.Slot.Parent! : graph.Slot;
+        bool move = target != null && !OwnParts.IsUnder(slot, target);
+        if (move && (slot.IsRootSlot || OwnParts.IsBody(slot) || graph.Slot.Components.Any(c => c != graph)))
+            return "use Pack here for a graph sharing its slot with other components";
+        var held = graph.Nodes.Select(node => node.Slot.GetComponent<Grabbable>())
+            .OfType<Grabbable>().Where(grab => grab.IsGrabbed).ToArray();
+        if (held.Any(grab => grab.Grabber is not { } hand || !ReferenceEquals(hand.OwningUser, world.LocalUser)))
+            return "one node is in someone else's hand";
+        foreach (var grab in held)
+        {
+            grab.Grabber?.Release(grab);
+            if (grab.IsGrabbed)
+                return "release the card before packing its graph";
+        }
+        var change = move ? SlotTransformUndoBatch.Begin(slot, PackStep) : null;
+        if (move && !slot.TrySetParent(target!, preserveGlobalTransform: true))
+            return Refusal(world, target, "pack", 1);
+        var transform = change?.Commit();
+        if (!ShaderGraphMaterials.SetOpen(graph, false))
+        {
+            transform?.Undo();
+            return Refusal(world, graph.Slot, "pack", 1);
+        }
+        if (transform != null)
+            InspectorUndo.Record(world, transform);
+        return null;
+    }
+
+    private static Slot? MostCommonParent(List<ScriptGraphNode> going)
+    {
         var counts = new Dictionary<Slot, int>();
         foreach (var node in going)
         {
@@ -421,18 +492,7 @@ public static partial class ScriptGraphEditing
                 most = slot;
             }
         }
-        return PutAway(world, going, most, inPlace: true);
-    }
-
-    private static List<ScriptGraphNode> Scripts(IEnumerable<ScriptGraphNode> nodes)
-    {
-        var scripts = new List<ScriptGraphNode>();
-        foreach (var node in nodes)
-        {
-            if (node is { IsDestroyed: false } && node.ShaderSpace == null && !scripts.Contains(node))
-                scripts.Add(node);
-        }
-        return scripts;
+        return most;
     }
 
     // copied wires do not authorize taking nodes from another object
@@ -515,36 +575,33 @@ public static partial class ScriptGraphEditing
     }
 
     // unpack from a flow. no undo step here, the caller records its own
-    internal static int UnpackFor(ScriptContext ctx, Slot? root)
+    internal static int UnpackFor(ScriptContext ctx, Slot? root) => SetPackedFor(ctx, root, false);
+
+    internal static int PackFor(ScriptContext ctx, Slot? root) => SetPackedFor(ctx, root, true);
+
+    private static int SetPackedFor(ScriptContext ctx, Slot? root, bool packed)
     {
         if (!ScriptReads.Reached(ctx, root, "slot"))
             return 0;
+        var graphs = GraphsUnder(root);
         int count = 0;
-        foreach (var node in GraphsUnder(root).Packed)
+        foreach (var node in packed ? graphs.Shown : graphs.Packed)
         {
-            ScriptWrites.Write(ctx, node.Packed, false);
-            if (!node.Packed.Value)
+            ScriptWrites.Write(ctx, node.Packed, packed);
+            if (node.Packed.Value == packed)
             {
                 FitNodeBody(node);
                 count++;
             }
         }
-        return count;
-    }
-
-    internal static int PackFor(ScriptContext ctx, Slot? root)
-    {
-        if (!ScriptReads.Reached(ctx, root, "slot"))
-            return 0;
-        int count = 0;
-        foreach (var node in GraphsUnder(root).Shown)
+        foreach (var graph in packed ? graphs.Open : graphs.Parked)
         {
-            ScriptWrites.Write(ctx, node.Packed, true);
-            if (node.Packed.Value)
-            {
-                FitNodeBody(node);
-                count++;
-            }
+            // A material can point outside this tree. A flow only controls cards under its input.
+            if (!OwnParts.IsUnder(graph.Slot, root) || graph.Nodes.Any(n => n.Slot.GetComponent<Grabbable>()?.IsGrabbed == true))
+                continue;
+            ScriptWrites.Write(ctx, graph.Packed, packed);
+            if (graph.Packed.Value == packed)
+                count += graph.Nodes.Count();
         }
         return count;
     }

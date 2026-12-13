@@ -62,9 +62,11 @@ public static class ShaderGraphMaterials
         return source;
     }
 
-    public static bool SetOpen(ShaderGraphSource source, bool open)
+    public static bool SetOpen(ShaderGraphSource source, bool open) => SetOpen(source?.Graph.Target, open);
+
+    internal static bool SetOpen(ScriptGraphSpace? space, bool open)
     {
-        if (source?.Graph.Target is not { IsDestroyed: false } space || space.World is not { } world)
+        if (space is not { IsDestroyed: false } || space.Kind.Value != GraphKind.Shader || space.World is not { } world)
             return false;
         var slot = space.Slot;
         var step = open ? OpenStep : CloseStep;

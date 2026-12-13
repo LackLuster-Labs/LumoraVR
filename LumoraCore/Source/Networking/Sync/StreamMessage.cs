@@ -23,6 +23,7 @@ public class StreamMessage : SyncMessage
     internal bool RelayedAhead { get; set; }
     internal bool RelayRejected { get; set; }
     internal bool Consumed { get; set; }
+    internal int? EntryLength { get; set; }
 
     public bool IsAsynchronous { get; set; }
     public ulong UserID { get; set; }

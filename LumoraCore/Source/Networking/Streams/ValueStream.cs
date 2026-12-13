@@ -351,7 +351,12 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
 
         if (enc == ValueEncoding.Quantized && quantizable)
         {
-            var br = BitScratch.Read(reader, StreamCoder.QuantizedByteCount<T>(_fullFrameBits.Value));
+            // A sample can beat its settings to the receiver. Reading raw wrist floats
+            // as packed bits can put a hand hundreds of metres from the controller.
+            int bytes = StreamCoder.QuantizedByteCount<T>(_fullFrameBits.Value);
+            if (message.EntryLength is int length && length != bytes)
+                return;
+            var br = BitScratch.Read(reader, bytes);
             value = StreamCoder.DecodeQuantized(br, _fullFrameMin.Value, _fullFrameMax.Value, _fullFrameBits.Value);
         }
         else if (enc == ValueEncoding.Delta && quantizable)
@@ -361,6 +366,11 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
         }
         else
         {
+            // The reader covers the whole group. Never finish a short pose with the next entry's header.
+            if (message.EntryLength is int length &&
+                ((typeof(T) == typeof(float3) && length != 3 * sizeof(float)) ||
+                 (typeof(T) == typeof(floatQ) && length != 4 * sizeof(float))))
+                return;
             value = SyncCoder.Decode<T>(reader);
         }
 
