@@ -12,6 +12,7 @@ using Lumora.Core.Localization;
 using Lumora.Core.Math;
 using Lumora.Core.Media;
 using Lumora.Core.Networking.Web;
+using FontFallback = Lumora.Core.Assets.FontFallback;
 
 namespace Lumora.Core.Components.UI;
 
@@ -27,6 +28,7 @@ public sealed partial class SettingsScreen : DashboardScreen
     private const string KindEyePreview = "eyepreview";
     private const string KindVideoMemory = "videomemory";
     private const string KindHeight = "height";
+    private const string KindFontPath = "fontpath";
     private const string AudioPath = "audio";
     private const string GeneralPath = "general";
 
@@ -190,6 +192,7 @@ public sealed partial class SettingsScreen : DashboardScreen
         mapper.Map<ListingDropdown>(new SettingsDropdownTemplate(_fonts) { Fit = _rowFit });
         mapper.Map<ListingAction>(new SettingsActionTemplate(_fonts) { Fit = _rowFit });
         mapper.Map<ListingTextField>(new SettingsTextFieldTemplate(_fonts) { Fit = _rowFit });
+        mapper.MapKind(KindFontPath, new SettingsTextFieldTemplate(_fonts) { Fit = _rowFit, Browse = BrowseFont });
         mapper.Map<ListingLabel>(labels);
         mapper.MapKind(KindCloudVariablePath, new SettingsLabelTemplate(_fonts) { Fit = _rowFit, CopyValue = true });
         mapper.Fallback(labels);
@@ -1239,6 +1242,46 @@ public sealed partial class SettingsScreen : DashboardScreen
         });
     }
 
+    private void AddFontPath(string path, bool cjk)
+    {
+        var label = cjk ? "Settings.Interface.FallbackFontCjk".AsLocale("Fallback font (CJK)")
+                        : "Settings.Interface.FallbackFont".AsLocale("Fallback font");
+        var hint = cjk ? "Settings.Interface.FallbackFontCjk.Hint".AsLocale("Tried first for missing Chinese, Japanese and Korean characters. Clear for automatic selection.")
+                       : "Settings.Interface.FallbackFont.Hint".AsLocale("Local font path for missing characters. Clear to use system fonts.");
+        ListingTextField field = null!;
+        field = new ListingTextField(cjk ? "fallbackfontcjk" : "fallbackfont", label)
+        {
+            Kind = DesktopFileDialogs != null ? KindFontPath : string.Empty,
+            DetailText = hint,
+            MaxLength = 4096,
+            Placeholder = "Settings.Interface.FontAuto".AsLocale("Automatic").Resolve(),
+            Read = () => cjk ? FontFallback.Selected.Cjk : FontFallback.Selected.General,
+            Write = Apply,
+        };
+        _entries.Add(path, field);
+
+        void Apply(string value)
+        {
+            field.DetailText = FontFallback.TrySetPath(cjk, value) ? hint :
+                "Settings.Interface.FontInvalid".AsLocale("Choose a readable local TTF, OTF, TTC or OTC font with outlines.");
+            MarkDirty();
+        }
+    }
+
+    private void BrowseFont(ListingTextField field)
+    {
+        if (DesktopFileDialogs?.PickOpen(field.Label, FolderOf(field.Read()), "*.ttf,*.otf,*.ttc,*.otc;Fonts",
+            OnThisWorld(file =>
+            {
+                field.Write(file);
+                _entryView?.RefreshValues();
+            })) != true)
+        {
+            field.DetailText = "Settings.Interface.FontPickerUnavailable".AsLocale("File picker unavailable. Enter the full path to a local font.");
+            _entryView?.RefreshValues();
+        }
+    }
+
     private void BuildInterface()
     {
         const string path = "interface";
@@ -1250,6 +1293,10 @@ public sealed partial class SettingsScreen : DashboardScreen
         Slider(path, "scrollspeed", "Settings.Interface.ScrollSpeed".AsLocale("Scroll Speed"), SettingsCatalog.ScrollSpeed,
             () => EngineSettings.ScrollSpeed, v => EngineSettings.ScrollSpeed = v, v => $"{v:0.00}x").DetailText =
             "Settings.Interface.ScrollSpeed.Hint".AsLocale("How far lists and panels move for each wheel notch, stick push or touchpad swipe");
+
+        Header(path, "Fonts", "Settings.Interface.Section.Fonts".AsLocale("Fonts"));
+        AddFontPath(path, cjk: false);
+        AddFontPath(path, cjk: true);
 
         Header(path, "Hotbar", "Settings.Interface.Section.Hotbar".AsLocale("Hotbar"));
         _hotbarPositionChoice = _entries.Add(path, new ListingChoice("hotbarposition", "Settings.Interface.HotbarPosition".AsLocale("Position"))

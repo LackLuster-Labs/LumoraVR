@@ -112,7 +112,7 @@ public sealed partial class SettingsScreen
     }
 
     // headset, phone or no dialog service means the path row is the picker
-    private static Input.IFileDialogs? BackupDialogs
+    private static Input.IFileDialogs? DesktopFileDialogs
     {
         get
         {
@@ -148,7 +148,7 @@ public sealed partial class SettingsScreen
             SetBackupStatus("Settings.Backup.Error.NoGroups".AsLocale("Switch on at least one group first."));
             return;
         }
-        var dialogs = BackupDialogs;
+        var dialogs = DesktopFileDialogs;
         if (dialogs != null && dialogs.PickSave(
                 "Settings.Backup.Export.Dialog".AsLocale("Export Lumora settings").Resolve(),
                 FolderOf(_backupFile), Path.GetFileName(_backupFile), BackupFilter, OnThisWorld(ExportBackupTo)))
@@ -169,7 +169,7 @@ public sealed partial class SettingsScreen
 
     private void BeginBackupImport()
     {
-        var dialogs = BackupDialogs;
+        var dialogs = DesktopFileDialogs;
         if (dialogs != null && dialogs.PickOpen(
                 "Settings.Backup.Import.Dialog".AsLocale("Import Lumora settings").Resolve(),
                 FolderOf(_backupFile), BackupFilter, OnThisWorld(LoadBackupFrom)))

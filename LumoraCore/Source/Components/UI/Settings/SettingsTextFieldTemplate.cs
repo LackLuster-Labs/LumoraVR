@@ -1,23 +1,42 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using System;
 using Helio.UI;
 using Helio.UI.Listing;
+using Lumora.Core.Localization;
+using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
 internal sealed class SettingsTextFieldTemplate : SettingsRowTemplate
 {
     public SettingsTextFieldTemplate(SettingsFonts fonts) : base(fonts) { }
+    public Action<ListingTextField>? Browse { get; init; }
 
     public override ListingRow Build(ListingView view, UIBuilder builder, Slot row)
     {
         var shell = BuildShell(row, clickable: false);
-        var host = SettingsUI.Band(shell.Control, "Field", SettingsMetrics.ControlBand, 0f, 0f);
+        float inset = Browse == null ? 0f : SettingsMetrics.ValueWidth + SettingsMetrics.ValueGap;
+        var host = SettingsUI.Band(shell.Control, "Field", SettingsMetrics.ControlBand, 0f, inset);
         var input = DashTextField.Attach(host, Fonts.Body, DashTheme.FontBody, string.Empty, 0);
         // blur commits like Enter, Escape still drops it
         input.SubmitOnBlur.Value = true;
         var listingRow = new TextFieldRow { Shell = shell, Input = input };
+        if (Browse != null)
+        {
+            var right = new float2(1f, 0.5f);
+            var button = SettingsUI.Child(shell.Control, "Browse", right, right,
+                new float2(-SettingsMetrics.ValueWidth, -SettingsMetrics.ControlBand * 0.5f),
+                new float2(0f, SettingsMetrics.ControlBand * 0.5f));
+            var chip = SettingsChip.Build(button, Fonts.Medium, DashTheme.FontSmall, DashTheme.RadiusControl);
+            listingRow.Picker = chip;
+            chip.Button.Clicked += (_, _) =>
+            {
+                if (listingRow.Item is ListingTextField { Interactable: true } field)
+                    Browse(field);
+            };
+        }
         input.EditingStarted += _ => listingRow.EditingKey = listingRow.Item?.Key;
         input.EditingFinished += (_, text) => listingRow.Commit(text);
         input.FocusLost += (_, _) => listingRow.EndEdit();
@@ -28,6 +47,7 @@ internal sealed class SettingsTextFieldTemplate : SettingsRowTemplate
     {
         public required SettingsRowShell Shell;
         public required TextInput Input;
+        public SettingsChip? Picker;
         // rows are pooled, an edit belongs to the item it started on, not whatever the row shows when it ends
         public string? EditingKey;
 
@@ -54,6 +74,11 @@ internal sealed class SettingsTextFieldTemplate : SettingsRowTemplate
             if (item is not ListingTextField field)
                 return;
             Input.ReadOnly.Value = !field.Interactable;
+            if (Picker != null)
+            {
+                ListingStyle.SetText(Picker.Text, "Settings.Interface.FontBrowse".AsLocale("Browse").Resolve());
+                Picker.SetInteractable(field.Interactable);
+            }
             if (!string.Equals(Input.Placeholder.Value, field.Placeholder, System.StringComparison.Ordinal))
                 Input.Placeholder.Value = field.Placeholder;
             if (Input.MaxLength.Value != field.MaxLength)

@@ -39,12 +39,12 @@ public sealed class FontProvider : AssetProvider<FontSet>, IAssetRequester, IUrl
 
     public bool IsLoadPending => SourceUrl != null && !IsAssetAvailable && LoadFailure == null;
 
-    // why SourceUrl failed, only while it's still the named file and no fallback covers the text
+    // Keep the file error visible when the only usable fonts are local machine fallbacks.
     public string? LoadFailure
     {
         get
         {
-            if (_fontSet.IsValid)
+            if (_fontSet.Fonts.Count != 0)
                 return null;
             var named = SourceUrl;
             lock (_lock)
@@ -142,7 +142,9 @@ public sealed class FontProvider : AssetProvider<FontSet>, IAssetRequester, IUrl
         Uri? file;
         lock (_lock)
             file = _namedFile;
-        if (asset.LoadState == AssetLoadState.Failed && asset.AssetURL == file && SourceUrl is { } named)
+        if ((asset.LoadState == AssetLoadState.Failed ||
+             (asset.LoadState == AssetLoadState.FullyLoaded && asset is FontAsset { IsValid: false }))
+            && asset.AssetURL == file && SourceUrl is { } named)
             Failed(named, asset.LoadFailureReason ?? $"could not load {named}");
         RebuildFontSet();
     }
@@ -183,17 +185,19 @@ public sealed class FontProvider : AssetProvider<FontSet>, IAssetRequester, IUrl
         var world = World;
         _ = Lumora.Core.Networking.AssetFetcher.EnsureLocalAsync(uri).ContinueWith(task =>
         {
-            if (!task.IsCompletedSuccessfully || !task.Result)
-            {
-                Failed(raw, $"No font data arrived for {uri}");
-                return;
-            }
             if (world == null || world.IsDisposed)
                 return;
             world.RunSynchronously(() =>
             {
-                if (!IsDestroyed && AssetReferenceCount > 0)
+                if (IsDestroyed || AssetReferenceCount <= 0)
+                    return;
+                if (task.IsCompletedSuccessfully && task.Result)
                     UpdateAsset();
+                else
+                {
+                    Failed(raw, $"No font data arrived for {uri}");
+                    RebuildFontSet();
+                }
             });
         }, System.Threading.Tasks.TaskScheduler.Default);
     }
@@ -208,13 +212,14 @@ public sealed class FontProvider : AssetProvider<FontSet>, IAssetRequester, IUrl
             foreach (var u in _requested)
             {
                 if (_loaded.TryGetValue(u, out var font) &&
-                    font.LoadState is AssetLoadState.PartiallyLoaded or AssetLoadState.FullyLoaded)
+                    font.IsValid && font.LoadState is AssetLoadState.PartiallyLoaded or AssetLoadState.FullyLoaded)
                 {
                     fonts.Add(font);
                 }
             }
 
-            _fontSet.SetFonts(fonts);
+            bool failed = fonts.Count == 0 && _failedAddress != null && _failedAddress == SourceUrl;
+            _fontSet.SetFonts(fonts, useFallbackOnly: failed);
         }
 
         if (_fontSet.IsValid)

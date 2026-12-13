@@ -18,10 +18,11 @@ public sealed class FontSet : DynamicAsset
     // kept per set so a glyph landing in one only reshapes the texts using it -xlinka
     private FontAsset[] _fallbacks = Array.Empty<FontAsset>();
     private volatile bool _awaitsFallback;
+    private volatile bool _useFallbackOnly;
 
     public IReadOnlyList<FontAsset> Fonts => Volatile.Read(ref _fonts);
     public IReadOnlyList<FontAsset> Fallbacks => Volatile.Read(ref _fallbacks);
-    public bool IsValid => Volatile.Read(ref _fonts).Length > 0;
+    public bool IsValid => Volatile.Read(ref _fonts).Length > 0 || (_useFallbackOnly && FontFallback.Source != null);
 
     // atlas generation across member fonts, bumps when any of them gains a glyph -xlinka
     public int CacheGeneration
@@ -29,7 +30,7 @@ public sealed class FontSet : DynamicAsset
         get
         {
             var fonts = Volatile.Read(ref _fonts);
-            int g = 0;
+            int g = FontFallback.Selected.Revision;
             for (int i = 0; i < fonts.Length; i++)
                 g += fonts[i].CacheGeneration;
             var fallbacks = Volatile.Read(ref _fallbacks);
@@ -53,8 +54,9 @@ public sealed class FontSet : DynamicAsset
         Volatile.Write(ref _fonts, grown);
     }
 
-    internal void SetFonts(IReadOnlyList<FontAsset> fonts)
+    internal void SetFonts(IReadOnlyList<FontAsset> fonts, bool useFallbackOnly = false)
     {
+        _useFallbackOnly = useFallbackOnly;
         if (fonts == null || fonts.Count == 0)
         {
             Volatile.Write(ref _fonts, Array.Empty<FontAsset>());
@@ -88,23 +90,20 @@ public sealed class FontSet : DynamicAsset
     // only after every font of the set misses, a glyph any of them has never touches the machine fonts
     private void RequestFallback(FontAsset[] fonts, int codepoint, float size)
     {
-        if (fonts.Length == 0 || FontFallback.Source is not { } source || FontFallback.IsInvisible(codepoint))
+        if ((fonts.Length == 0 && !_useFallbackOnly) || FontFallback.Source is not { } source || FontFallback.IsInvisible(codepoint))
             return;
         for (int i = 0; i < fonts.Length; i++)
             if (fonts[i].TryGetGlyph(codepoint, size, out _, out _))
                 return;
-        var fallbacks = Volatile.Read(ref _fallbacks);
-        for (int i = 0; i < fallbacks.Length; i++)
-            if (fallbacks[i].TryGetGlyph(codepoint, size, out _, out _))
-                return;
-
+        int generation = source.Generation;
         var font = source.FontFor(codepoint);
         if (font == null)
         {
-            if (source.Pending(codepoint))
+            if (source.Pending(codepoint) || generation != source.Generation)
                 _awaitsFallback = true;
             return;
         }
+        var fallbacks = Volatile.Read(ref _fallbacks);
         if (Array.IndexOf(fallbacks, font) < 0)
         {
             var grown = new FontAsset[fallbacks.Length + 1];
@@ -112,7 +111,8 @@ public sealed class FontSet : DynamicAsset
             grown[fallbacks.Length] = font;
             Volatile.Write(ref _fallbacks, grown);
         }
-        font.RequestGlyph(codepoint, size);
+        if (!font.TryGetGlyph(codepoint, size, out _, out _))
+            font.RequestGlyph(codepoint, size);
     }
 
     public bool TryGetGlyph(int codepoint, float size, out GlyphMetrics metrics, out Rect uvRect, out FontAsset? font)
@@ -136,16 +136,14 @@ public sealed class FontSet : DynamicAsset
             fonts = current;
         }
 
-        if (fonts.Length > 0)
+        if (fonts.Length > 0 || _useFallbackOnly)
         {
-            var fallbacks = Volatile.Read(ref _fallbacks);
-            for (int i = 0; i < fallbacks.Length; i++)
+            // A cached glyph in a previously selected face must not outrank the current choice.
+            var selected = FontFallback.Source?.CachedFontFor(codepoint);
+            if (selected != null && selected.TryGetGlyph(codepoint, size, out metrics, out uvRect))
             {
-                if (fallbacks[i].TryGetGlyph(codepoint, size, out metrics, out uvRect))
-                {
-                    font = fallbacks[i];
-                    return true;
-                }
+                font = selected;
+                return true;
             }
             // a gap while the machine's font loads, never a '?' that turns into the letter a moment later
             if (FontFallback.IsInvisible(codepoint) || FontFallback.Source?.Pending(codepoint) == true)
@@ -200,6 +198,8 @@ public sealed class FontSet : DynamicAsset
         // member fonts are owned by the AssetManager, released via ReleaseAsset, never fucking unload here
         Volatile.Write(ref _fonts, Array.Empty<FontAsset>());
         Volatile.Write(ref _fallbacks, Array.Empty<FontAsset>());
+        _useFallbackOnly = false;
+        _awaitsFallback = false;
         base.Unload();
     }
 }

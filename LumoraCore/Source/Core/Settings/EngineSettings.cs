@@ -2177,6 +2177,7 @@ public static class EngineSettings
                 foreach (var (key, value) in Current())
                     _defaults[key] = value;
             }
+            Assets.FontFallback.LoadPreferences();
             _mouseSensitivity = SettingsCatalog.MouseSensitivity.Clamp(Settings.ReadValue(KeyMouseSensitivity, _mouseSensitivity));
             _mouseSmoothing = SettingsCatalog.MouseSmoothing.Clamp(Settings.ReadValue(KeyMouseSmoothing, _mouseSmoothing));
             _stickLookSpeed = SettingsCatalog.StickLookSpeed.Clamp(Settings.ReadValue(KeyStickLookSpeed, _stickLookSpeed));

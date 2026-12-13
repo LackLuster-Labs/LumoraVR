@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
@@ -22,7 +23,7 @@ internal sealed class SystemFontFallback : IFontFallbackSource, IAssetRequester
     private sealed class Face
     {
         public required string Path;
-        public required Script For;
+        public bool Automatic;
         public FontAsset? Asset;
         public volatile bool Ready;
         public volatile bool Failed;
@@ -30,9 +31,10 @@ internal sealed class SystemFontFallback : IFontFallbackSource, IAssetRequester
 
     private readonly object _gate = new();
     private readonly List<Face> _faces = new();
-    private readonly Dictionary<string, Face> _byPath = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Face> _byPath = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    private volatile FontFallback.Selection _selection = FontFallback.Selected;
     // codepoint -> the face that draws it, null = nothing on this machine does
-    private readonly Dictionary<int, Face?> _answers = new();
+    private readonly ConcurrentDictionary<int, Face?> _answers = new();
     // codepoint -> the face it waits on while that loads
     private readonly Dictionary<int, Face> _waiting = new();
     private readonly Dictionary<Script, Face> _loading = new();
@@ -43,6 +45,12 @@ internal sealed class SystemFontFallback : IFontFallbackSource, IAssetRequester
     private int _generation;
 
     public int Generation => Volatile.Read(ref _generation);
+
+    public bool SupportsFile(string path) => Usable(path);
+
+    public FontAsset? CachedFontFor(int codepoint) =>
+        ReferenceEquals(_selection, FontFallback.Selected) && _answers.TryGetValue(codepoint, out var face)
+            && face is { Ready: true } ? face.Asset : null;
 
     // a file this fallback loads, its hook skips the Latin warm-up since nothing draws Latin from it
     public static bool IsFace(string? path)
@@ -58,10 +66,18 @@ internal sealed class SystemFontFallback : IFontFallbackSource, IAssetRequester
         var manager = Lumora.Core.Engine.Current?.AssetManager;
         if (manager == null)
             return null;
+        if (ReferenceEquals(manager, _manager) && CachedFontFor(codepoint) is { } cached)
+            return cached;
         lock (_gate)
         {
             if (!ReferenceEquals(manager, _manager))
                 Reset(manager);
+            var selection = FontFallback.Selected;
+            if (!ReferenceEquals(_selection, selection))
+            {
+                ClearAnswers();
+                _selection = selection;
+            }
             StartTicking();
 
             if (_answers.TryGetValue(codepoint, out var answered))
@@ -70,12 +86,28 @@ internal sealed class SystemFontFallback : IFontFallbackSource, IAssetRequester
                     return null;
                 if (answered.Ready)
                     return answered.Asset;
-                _answers.Remove(codepoint);
+                _answers.TryRemove(codepoint, out _);
+            }
+
+            var script = ScriptOf(codepoint);
+            Face? preferred = script is Script.Cjk or Script.Hangul
+                ? Preferred(selection.Cjk, codepoint, manager) : null;
+            preferred ??= Preferred(selection.General, codepoint, manager);
+            if (preferred != null)
+            {
+                if (!preferred.Ready)
+                {
+                    _waiting[codepoint] = preferred;
+                    return null;
+                }
+                _answers[codepoint] = preferred;
+                _waiting.Remove(codepoint);
+                return preferred.Asset;
             }
 
             foreach (var face in _faces)
             {
-                if (face.Ready && Has(face, codepoint))
+                if (face.Automatic && face.Ready && Has(face, codepoint))
                 {
                     _answers[codepoint] = face;
                     _waiting.Remove(codepoint);
@@ -83,7 +115,6 @@ internal sealed class SystemFontFallback : IFontFallbackSource, IAssetRequester
                 }
             }
 
-            var script = ScriptOf(codepoint);
             // a face for this script is on its way, wait for it before querying the system again
             if (_loading.TryGetValue(script, out var loading) && !loading.Ready && !loading.Failed)
             {
@@ -98,14 +129,46 @@ internal sealed class SystemFontFallback : IFontFallbackSource, IAssetRequester
             _asking.Add(codepoint);
             _waiting.Remove(codepoint);
             if (_lookingUp.Add(script))
-                Task.Run(() => Resolve(codepoint, script, manager));
+                Task.Run(() => Resolve(codepoint, script, manager, selection));
             return null;
+        }
+    }
+
+    // Reserve the path before RequestAsset, which can call back synchronously.
+    private Face? Preferred(string path, int codepoint, AssetManager manager)
+    {
+        if (path.Length == 0)
+            return null;
+        if (!_byPath.TryGetValue(path, out var face))
+        {
+            face = new Face { Path = path };
+            _byPath.Add(path, face);
+            _faces.Add(face);
+            Task.Run(() => Load(manager, face));
+        }
+        return face.Failed || (face.Ready && !Has(face, codepoint)) ? null : face;
+    }
+
+    private void Load(AssetManager manager, Face face)
+    {
+        try
+        {
+            if (!face.Automatic && !Usable(face.Path))
+                throw new InvalidDataException("Missing font or unsupported outlines");
+            manager.RequestAsset<FontAsset>(new Uri(face.Path), this);
+        }
+        catch (Exception ex)
+        {
+            lock (_gate)
+                face.Failed = true;
+            Interlocked.Increment(ref _generation);
+            Lumora.Core.Logging.Logger.Warn($"SystemFontFallback: could not open '{face.Path}' ({ex.Message})");
         }
     }
 
     private static readonly object LookupGate = new();
 
-    private void Resolve(int codepoint, Script script, AssetManager manager)
+    private void Resolve(int codepoint, Script script, AssetManager manager, FontFallback.Selection selection)
     {
         string? path = null;
         try
@@ -119,7 +182,7 @@ internal sealed class SystemFontFallback : IFontFallbackSource, IAssetRequester
         Face? load = null;
         lock (_gate)
         {
-            if (!ReferenceEquals(manager, _manager))
+            if (!ReferenceEquals(manager, _manager) || !ReferenceEquals(selection, _selection))
                 return;
             _lookingUp.Remove(script);
             _asking.RemoveWhere(cp => ScriptOf(cp) == script);
@@ -127,6 +190,7 @@ internal sealed class SystemFontFallback : IFontFallbackSource, IAssetRequester
                 _answers[codepoint] = null;
             else if (_byPath.TryGetValue(Normal(path), out var known))
             {
+                known.Automatic = true;
                 if (!known.Ready && !known.Failed)
                     _waiting[codepoint] = known;
                 else if (!known.Ready || !Has(known, codepoint))
@@ -134,7 +198,7 @@ internal sealed class SystemFontFallback : IFontFallbackSource, IAssetRequester
             }
             else
             {
-                load = new Face { Path = path, For = script };
+                load = new Face { Path = path, Automatic = true };
                 _faces.Add(load);
                 _byPath[Normal(path)] = load;
                 _loading[script] = load;
@@ -144,7 +208,7 @@ internal sealed class SystemFontFallback : IFontFallbackSource, IAssetRequester
         if (load != null)
         {
             Lumora.Core.Logging.Logger.Log($"SystemFontFallback: U+{codepoint:X4} ({script}) draws from '{path}'");
-            manager.RequestAsset<FontAsset>(new Uri(load.Path), this);
+            Load(manager, load);
         }
         Interlocked.Increment(ref _generation);
     }
@@ -186,6 +250,11 @@ internal sealed class SystemFontFallback : IFontFallbackSource, IAssetRequester
         _manager = manager;
         _faces.Clear();
         _byPath.Clear();
+        ClearAnswers();
+    }
+
+    private void ClearAnswers()
+    {
         _answers.Clear();
         _waiting.Clear();
         _loading.Clear();
@@ -206,24 +275,21 @@ internal sealed class SystemFontFallback : IFontFallbackSource, IAssetRequester
     {
         if (asset is not FontAsset font || font.AssetURL == null)
             return;
-        Face? face;
+        bool failed = font.LoadState == AssetLoadState.Failed ||
+                      (font.LoadState == AssetLoadState.FullyLoaded && !font.IsValid);
+        if (!failed && font.LoadState != AssetLoadState.FullyLoaded)
+            return;
         lock (_gate)
-            _byPath.TryGetValue(Normal(font.AssetURL.LocalPath), out face);
-        if (face == null || face.Ready || face.Failed)
-            return;
-        if (font.LoadState == AssetLoadState.Failed || (font.LoadState == AssetLoadState.FullyLoaded && !font.IsValid))
         {
-            face.Failed = true;
-            Lumora.Core.Logging.Logger.Warn($"SystemFontFallback: '{face.Path}' did not load ({font.LoadFailureReason})");
+            if (!_byPath.TryGetValue(Normal(font.AssetURL.LocalPath), out var face) || face.Ready || face.Failed)
+                return;
+            face.Asset = font;
+            face.Failed = failed;
+            face.Ready = !failed;
         }
-        else if (font.LoadState == AssetLoadState.FullyLoaded)
-        {
-            face.Asset ??= font;
-            face.Ready = true;
-        }
-        else
-            return;
         Interlocked.Increment(ref _generation);
+        if (failed)
+            Lumora.Core.Logging.Logger.Warn($"SystemFontFallback: '{font.AssetURL.LocalPath}' did not load ({font.LoadFailureReason})");
     }
 
     private static bool Has(Face face, int codepoint)
@@ -324,7 +390,7 @@ internal sealed class SystemFontFallback : IFontFallbackSource, IAssetRequester
             or >= 0xAC00 and <= 0xD7FF => Script.Hangul,
         >= 0x2E80 and <= 0x2FDF or >= 0x3000 and <= 0x312F or >= 0x3190 and <= 0x33FF or >= 0x3400 and <= 0x4DBF
             or >= 0x4E00 and <= 0x9FFF or >= 0xF900 and <= 0xFAFF or >= 0xFE30 and <= 0xFE4F
-            or >= 0xFF00 and <= 0xFFEF or >= 0x20000 and <= 0x3FFFF => Script.Cjk,
+            or >= 0xFF00 and <= 0xFFEF or >= 0x1AFF0 and <= 0x1B16F or >= 0x20000 and <= 0x3FFFF => Script.Cjk,
         >= 0x0E00 and <= 0x0EFF => Script.Thai,
         >= 0x0900 and <= 0x0DFF => Script.Indic,
         >= 0x2600 and <= 0x27BF or >= 0x1F000 and <= 0x1FAFF => Script.Emoji,
