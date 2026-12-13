@@ -63,6 +63,7 @@ public static class CreateNewLocale
     public static readonly LocaleText ShapeTool = "CreateNew.Tool.Shape".AsLocale("Shape Maker");
     public static readonly LocaleText LightTool = "CreateNew.Tool.Light".AsLocale("Light Placer");
     public static readonly LocaleText MaterialTool = "CreateNew.Tool.Material".AsLocale("Material Brush");
+    public static readonly LocaleText TintTool = "CreateNew.Tool.Tint".AsLocale("Colour Tool");
     public static readonly LocaleText GlueTool = "CreateNew.Tool.Glue".AsLocale("Glue Gun");
     public static readonly LocaleText MeshColliderTool = "CreateNew.Tool.MeshCollider".AsLocale("Mesh Collider Tool");
     public static readonly LocaleText Duplicator = "CreateNew.Tool.Duplicator".AsLocale("Duplicator");

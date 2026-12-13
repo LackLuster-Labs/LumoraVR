@@ -237,6 +237,7 @@ public static class CreateNewCatalog
         Add("Tools", CreateNewLocale.ShapeTool, slot => SpawnTool<ShapeTool>(slot));
         Add("Tools", CreateNewLocale.LightTool, slot => SpawnTool<LightTool>(slot));
         Add("Tools", CreateNewLocale.MaterialTool, slot => SpawnTool<MaterialTool>(slot));
+        Add("Tools", CreateNewLocale.TintTool, slot => SpawnTool<TintTool>(slot));
         Add("Tools", CreateNewLocale.GlueTool, slot => SpawnTool<GlueTool>(slot));
         Add("Tools", CreateNewLocale.MeshColliderTool, slot => SpawnTool<MeshColliderTool>(slot));
         Add("Tools", CreateNewLocale.Duplicator, slot => SpawnTool<DuplicatorTool>(slot));

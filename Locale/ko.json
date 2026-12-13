@@ -5330,6 +5330,7 @@
     "CreateNew.Tool.Glue": "글루건",
     "CreateNew.Tool.Light": "조명 배치 도구",
     "CreateNew.Tool.Material": "머티리얼 브러시",
+    "CreateNew.Tool.Tint": "색칠 도구",
     "CreateNew.Tool.MeshCollider": "메시 콜라이더 도구",
     "CreateNew.Tool.Meter": "줄자",
     "CreateNew.Tool.Mic": "음성 녹음기",

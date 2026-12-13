@@ -5330,6 +5330,7 @@
     "CreateNew.Tool.Glue": "Glue Gun",
     "CreateNew.Tool.Light": "Light Placer",
     "CreateNew.Tool.Material": "Material Brush",
+    "CreateNew.Tool.Tint": "Colour Tool",
     "CreateNew.Tool.MeshCollider": "Mesh Collider Tool",
     "CreateNew.Tool.Meter": "Tape Measure",
     "CreateNew.Tool.Mic": "Voice Recorder",

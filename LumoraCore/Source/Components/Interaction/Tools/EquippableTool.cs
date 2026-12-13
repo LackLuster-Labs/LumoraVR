@@ -260,8 +260,14 @@ public abstract class EquippableTool : ToolItem
         return null;
     }
 
+    // true when the tool brought its own model, EnsureVisual then leaves the slot alone, a child that happens to be
+    // called Visual included
+    protected virtual bool KeepsOwnLook => false;
+
     protected virtual void EnsureVisual()
     {
+        if (KeepsOwnLook)
+            return;
         if (_visualSlot != null && !_visualSlot.IsRemoved)
         {
             ApplyVisualTint(VisualTint);

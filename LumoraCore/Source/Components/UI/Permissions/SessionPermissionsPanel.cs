@@ -216,7 +216,7 @@ public sealed class SessionPermissionsPanel
     // the tools a role list can name, by type name since thats what the gate matches. labels in ToolLabel
     internal static readonly string[] ToolKinds =
     {
-        "BrushTool", "ShapeTool", "LightTool", "MaterialTool", "GlueTool", "DuplicatorTool", "MeshColliderTool",
+        "BrushTool", "ShapeTool", "LightTool", "MaterialTool", "TintTool", "GlueTool", "DuplicatorTool", "MeshColliderTool",
         "MeterTool", "MicTool", "CameraLeaveOutTool", "ScriptNodeTool", "ScriptedTool", "DevToolItem",
     };
 
@@ -1404,6 +1404,7 @@ public sealed class SessionPermissionsPanel
         "ShapeTool" => "Session.Perm.Tool.Shape".AsLocale("Shapes"),
         "LightTool" => "Session.Perm.Tool.Light".AsLocale("Lights"),
         "MaterialTool" => "Session.Perm.Tool.Material".AsLocale("Materials"),
+        "TintTool" => CreateNewLocale.TintTool,
         "GlueTool" => "Session.Perm.Tool.Glue".AsLocale("Glue"),
         "DuplicatorTool" => "Session.Perm.Tool.Duplicator".AsLocale("Duplicator"),
         "MeshColliderTool" => "Session.Perm.Tool.MeshCollider".AsLocale("Colliders"),
