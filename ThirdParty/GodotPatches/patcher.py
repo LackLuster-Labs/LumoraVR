@@ -64,6 +64,7 @@ PATCH_ORDER = (
     "xr-hand-interaction-layer.gdpatch",
     "sun-static-casters.gdpatch",
     "x11-grab-focus.gdpatch",
+    "windows-vulkan-resize.gdpatch",
 )
 
 
