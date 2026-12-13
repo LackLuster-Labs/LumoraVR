@@ -21,6 +21,7 @@ public sealed class LipSyncAnalyzer : Component
     private const float CaptureIdleSeconds = 0.25f;
 
     // per-avatar trim for rigs whose mouth shapes are authored hot
+    [Range(0f, 1f, "F2", soft: true)]
     public readonly Sync<float> Strength;
 
     // read on the world thread
@@ -53,11 +54,13 @@ public sealed class LipSyncAnalyzer : Component
         Strength = new Sync<float>(this, 1f);
     }
 
-    // 1 = no speech, drivers use it to suppress mouth tracking
+    // 1 = no speech
     public float Silence => _analysis[VisemeAnalysis.Silence];
 
+    private float Gain => Strength.Value is > 0f and < float.PositiveInfinity ? Strength.Value : 0f;
+
     // voice level 0..1, the non-silence weight already scaled by loudness. a jaw that only opens and shuts follows this
-    public float Level => System.Math.Clamp((1f - _analysis[VisemeAnalysis.Silence]) * System.Math.Max(Strength.Value, 0f), 0f, 1f);
+    public float Level => MathF.Min(1f, (1f - Silence) * Gain);
 
     // closest viseme, 0 (silence) to 14 in viseme order
     public int Dominant
@@ -85,7 +88,12 @@ public sealed class LipSyncAnalyzer : Component
             int i = (int)viseme;
             if (i < 0 || i >= VisemeAnalysis.Count)
                 return 0f;
-            return System.Math.Clamp(_analysis[i] * System.Math.Max(Strength.Value, 0f), 0f, 1f);
+            // turn up the whole syllable together so a gain above one keeps the mix intact
+            float gain = Gain;
+            float speech = 1f - Silence;
+            if (i == VisemeAnalysis.Silence)
+                return MathF.Min(Silence * gain, 1f - MathF.Min(1f, speech * gain));
+            return speech > 0f ? MathF.Min(1f, _analysis[i] * MathF.Min(gain, 1f / speech)) : 0f;
         }
     }
 

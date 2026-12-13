@@ -38,9 +38,8 @@ public sealed class VisemeAnalysis
     // the local users own tap is before that control so TracksLevel brings it here with its own gain
     public const float VoicedLevel = 0.095f;
 
-    // fully open at this level, just above VoicedLevel, so normal speech opens most of the way and only loud
-    // syllables open fully
-    private const float LoudnessReference = 0.100f;
+    // leave room above normal speech for stressed syllables
+    private const float LoudnessReference = 0.140f;
 
     // the gate opens around -50 dBFS after the level control, ~0.0025 mean abs
     // below that the voice stream wouldnt send it so the mouth doesnt move either
@@ -152,19 +151,37 @@ public sealed class VisemeAnalysis
             return;
         float attack = 1f - MathF.Exp(-deltaSeconds / AttackSeconds);
         float release = 1f - MathF.Exp(-deltaSeconds / ReleaseSeconds);
-        for (int i = 0; i < Count; i++)
+        float level = 1f - _weights[Silence];
+        float wanted = 1f - _target[Silence];
+        level += (wanted - level) * (wanted > level ? attack : release);
+
+        // the next sound comes in faster than the old one fades. both share the same mouth opening
+        float sum = 0f;
+        for (int i = 1; i < Count; i++)
         {
             float target = _target[i];
             float blend = target > _weights[i] ? attack : release;
             _weights[i] += (target - _weights[i]) * blend;
+            sum += _weights[i];
         }
+        if (sum > level)
+        {
+            float scale = level / sum;
+            for (int i = 1; i < Count; i++)
+                _weights[i] *= scale;
+        }
+        _weights[Silence] = 1f - MathF.Min(level, sum);
     }
 
     public void Accept(ReadOnlySpan<float> incoming)
     {
-        int n = System.Math.Min(incoming.Length, Count);
-        for (int i = 0; i < n; i++)
-            _target[i] = System.Math.Clamp(incoming[i], 0f, 1f);
+        if (incoming.IsEmpty || !float.IsFinite(incoming[Silence]))
+        {
+            AcceptSilence();
+            return;
+        }
+        for (int i = 0; i < Count; i++)
+            _target[i] = i < incoming.Length && float.IsFinite(incoming[i]) ? System.Math.Clamp(incoming[i], 0f, 1f) : 0f;
     }
 
     public void AcceptSilence()
@@ -274,7 +291,7 @@ public sealed class VisemeAnalysis
             else
                 _target[OH] = 1f;                      // oh
 
-            // voiced consonants stack on top of the vowel, they don't replace it
+            // voiced consonants share the vowel's weight
             // closed mouth, energy only at the bottom = m/b/p, a bit higher = n, mid-band hump with no hiss = r colouring
             if (back > 0.72f && hiss < 0.06f)
                 _target[PP] = MathF.Min(1f, (back - 0.72f) * 3.5f);
@@ -291,16 +308,15 @@ public sealed class VisemeAnalysis
                 _target[DD] = MathF.Min(0.8f, (lowMid - 0.34f) * 3f);
         }
 
-        // overall opening follows loudness, a whisper moves the face less than a shout
-        // everything scales by it, the remainder goes to silence
+        // adding a consonant changes the shape of a syllable, not its volume
         float loudness = MathF.Min(1f, energy / LoudnessReference);
         float sum = 0f;
         for (int i = 1; i < Count; i++)
-        {
-            _target[i] *= loudness;
             sum += _target[i];
-        }
-        _target[Silence] = MathF.Max(0f, 1f - sum);
+        float scale = loudness / MathF.Max(1f, sum);
+        for (int i = 1; i < Count; i++)
+            _target[i] *= scale;
+        _target[Silence] = 1f - loudness;
     }
 
     // gain to bring this voice to VoicedLevel, learnt only from windows the suppressor flags as voice

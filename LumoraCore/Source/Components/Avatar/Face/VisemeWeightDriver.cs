@@ -19,6 +19,7 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
     }
 
     public readonly SyncRef<LipSyncAnalyzer> Source = new();
+    [Range(0f, 1f, "F2", soft: true)]
     public readonly Sync<float> StrengthMultiplier = new();
 
     // a row per name. with ShapeVisemes empty row i is viseme i on ShapeMesh, how older saves and imports lay it out
@@ -61,6 +62,8 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
         ["kk"] = Viseme.KK, ["ch"] = Viseme.CH, ["ss"] = Viseme.SS, ["nn"] = Viseme.NN, ["rr"] = Viseme.RR,
         ["aa"] = Viseme.AA, ["e"] = Viseme.E, ["ee"] = Viseme.E, ["ih"] = Viseme.IH, ["oh"] = Viseme.OH, ["ou"] = Viseme.OU,
     };
+
+    private static readonly string[] VisemeWords = { "vrc.v_", "v_", "viseme_" };
 
     // how much speech overrides a tracker driving the viseme shapes
     private const float SpeechOverTracker = 0.9f;
@@ -109,7 +112,12 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
         base.OnUpdate(delta);
 
         if (_wearer.Update(Slot))
+        {
             Release();
+            _mouth = null;
+            _expressions = null;
+            _foundSource = null;
+        }
         if (_wearer.Current == null)
             return;
 
@@ -137,9 +145,6 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
         if (_targets.Count == 0)
             return;
 
-        var source = VoiceSource;
-        float strength = StrengthMultiplier.Value;
-
         if (_mouth != null && _mouth.IsDestroyed)
             _mouth = null;
         _mouth ??= _wearer.Current.GetRegisteredComponent<MouthStreamManager>();
@@ -148,15 +153,8 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
             _expressions = null;
         if (tracked)
             _expressions ??= OwnParts.Above<MouthExpressionDriver>(Slot) ?? OwnParts.Component<MouthExpressionDriver>(Slot);
-        // live tracker + avatar with its own jaw shape = tracker drives the mouth and speech only tops up what it
-        // shows, a tracker reading a near shut mouth while you talk lets the voice open it the rest of the way. it was
-        // voice off outright and talking mouths barely moved
-        // only viseme shapes = tracker drives those and speech overrides it while talking -xlinka
-        bool trackerJaw = tracked && HasTrackedJaw();
-        float gap = trackerJaw ? FaceExpressionValues.LipGap(_mouth) : 0f;
-        float follow = tracked && !trackerJaw
-            ? 1f - (1f - (source != null ? source[Viseme.Silence] : 1f)) * SpeechOverTracker
-            : 0f;
+        Span<float> weights = stackalloc float[(int)Viseme.COUNT];
+        Mix(VoiceSource, tracked, tracked && HasTrackedJaw(), weights);
 
         for (int i = 0; i < _targets.Count; i++)
         {
@@ -167,14 +165,46 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
                 _retry = 0f;
                 return;
             }
-            float w = source == null ? 0f
-                : !trackerJaw ? source[viseme]
-                : viseme == Viseme.Silence ? 0f
-                : System.Math.Max(0f, source[viseme] - gap);
-            if (follow > 0f)
-                w += TrackedViseme(_mouth!, viseme) * follow;
-            renderer.DriveBlendShapeWeight(index, System.Math.Clamp(w * strength, 0f, 1f));
+            renderer.DriveBlendShapeWeight(index, weights[(int)viseme]);
         }
+    }
+
+    private void Mix(LipSyncAnalyzer? source, bool tracked, bool trackerJaw, Span<float> weights)
+    {
+        weights.Clear();
+        float strength = StrengthMultiplier.Value;
+        if (!float.IsFinite(strength) || strength <= 0f)
+            return;
+
+        // subtract the opening the jaw already shows once, across the whole syllable
+        float speech = source?.Level ?? 0f;
+        float gap = trackerJaw ? FaceExpressionValues.LipGap(_mouth) : 0f;
+        if (!float.IsFinite(gap))
+            gap = 0f;
+        float voice = speech > gap ? (speech - gap) / speech : 0f;
+        float follow = tracked && !trackerJaw ? 1f - speech * SpeechOverTracker : 0f;
+        float sum = 0f;
+        int seen = 0;
+        foreach (var (_, _, viseme) in _targets)
+        {
+            // the same sound can drive the face, teeth and tongue. count it once
+            int bit = 1 << (int)viseme;
+            if (viseme == Viseme.Silence || (seen & bit) != 0)
+                continue;
+            seen |= bit;
+            float weight = (source?[viseme] ?? 0f) * voice;
+            if (follow > 0f)
+                weight += TrackedViseme(_mouth!, viseme) * follow;
+            weight = float.IsFinite(weight) ? MathF.Max(0f, weight) : 0f;
+            weights[(int)viseme] = weight;
+            sum += weight;
+        }
+
+        float scale = sum > 0f ? MathF.Min(strength, (1f - gap) / sum) : 0f;
+        for (int i = 1; i < weights.Length; i++)
+            weights[i] = System.Math.Clamp(weights[i] * scale, 0f, 1f);
+        float rest = trackerJaw ? 0f : (source?[Viseme.Silence] ?? 0f) * strength;
+        weights[(int)Viseme.Silence] = MathF.Min(rest, MathF.Max(0f, 1f - sum * scale));
     }
 
     private bool HasTrackedJaw()
@@ -315,12 +345,14 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
         var guessed = ShapeNames.Count == 0 && FaceShapeFill.Writes(_wearer.Current)
             ? new List<(SkinnedMeshRenderer Renderer, int Index, Viseme V)>() : null;
 
+        var candidates = new Dictionary<Viseme, List<(int Index, string Lower, bool Listed)>>();
         foreach (var renderer in OwnParts.Components<SkinnedMeshRenderer>(Slot))
         {
+            candidates.Clear();
             for (int i = 0; i < renderer.BlendShapeCount; i++)
             {
                 var name = renderer.BlendShapeName(i);
-                if (string.IsNullOrEmpty(name))
+                if (string.IsNullOrEmpty(name) || renderer.IsShapeDriven(i))
                     continue;
                 // before the guess only named rows hold shapes here
                 if (named.Count > 0 && renderer.OwnsBlendShape(i, this))
@@ -345,12 +377,22 @@ public sealed class VisemeWeightDriver : Component, IFaceDriver
                             break;
                     }
                 }
-                // claim the shape so the catch-all expression driver leaves it alone, one owner per shape
                 if (found is not { } viseme || named.Contains(viseme))
                     continue;
-                guessed?.Add((renderer, i, viseme));
-                if (renderer.ClaimBlendShape(i, this, SkinnedMeshRenderer.BlendShapePriorityViseme))
-                    _targets.Add((renderer, i, viseme));
+                if (!candidates.TryGetValue(viseme, out var shapes))
+                    candidates[viseme] = shapes = new List<(int, string, bool)>();
+                shapes.Add((i, lower, false));
+            }
+
+            // don't drive both vrc.v_aa and vrc.v_aa_small. a separate teeth mesh still gets its own pick
+            foreach (var (viseme, shapes) in candidates)
+            {
+                foreach (int index in FaceShapes.KeepPlainest(shapes, VisemeWords))
+                {
+                    guessed?.Add((renderer, index, viseme));
+                    if (renderer.ClaimBlendShape(index, this, SkinnedMeshRenderer.BlendShapePriorityViseme))
+                        _targets.Add((renderer, index, viseme));
+                }
             }
         }
         _resolved = !missing;
