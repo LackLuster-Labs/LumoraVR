@@ -385,8 +385,6 @@ public static class TextureVariantStore
             if (expected != plainLength || expected + rows > 256 * 1024 * 1024)
                 return null;
 
-            // read in place, copying the stored bytes first costs one more rung-sized array. the levels are the only
-            // arrays kept, unpacking goes through a rented buffer straight into them - xlinka
             int storedAt = (int)ms.Position;
             var levels = new byte[levelCount][];
             int w = width, h = height;
@@ -398,30 +396,25 @@ public static class TextureVariantStore
             }
             if ((flags & FlagFilteredBrotli) != 0)
             {
-                int filteredLength = checked(plainLength + (int)rows);
-                var filtered = ArrayPool<byte>.Shared.Rent(filteredLength);
-                try
+                // A 4k mip chain used to rent another 128 MB while all its levels were already allocated.
+                using var packed = new MemoryStream(blob, storedAt, storedLength, writable: false);
+                using var filtered = new BrotliStream(packed, CompressionMode.Decompress);
+                mw = width;
+                mh = height;
+                foreach (var level in levels)
                 {
-                    if (!BrotliDecoder.TryDecompress(blob.AsSpan(storedAt, storedLength), filtered.AsSpan(0, filteredLength), out int decoded)
-                        || decoded != filteredLength)
+                    if (!TextureRowFilter.Read(filtered, level, mw, mh))
                         return null;
-                    int from = 0;
-                    mw = width;
-                    mh = height;
-                    for (int level = 0; level < levelCount; level++)
-                    {
-                        int filteredSize = levels[level].Length + mh;
-                        if (!TextureRowFilter.Read(filtered.AsSpan(from, filteredSize), levels[level], mw, mh))
-                            return null;
-                        from += filteredSize;
-                        mw = System.Math.Max(1, mw >> 1);
-                        mh = System.Math.Max(1, mh >> 1);
-                    }
+                    mw = System.Math.Max(1, mw >> 1);
+                    mh = System.Math.Max(1, mh >> 1);
                 }
-                finally
-                {
-                    ArrayPool<byte>.Shared.Return(filtered);
-                }
+                if (filtered.ReadByte() != -1)
+                    return null;
+            }
+            else if ((flags & FlagLz4) != 0 && levelCount == 1)
+            {
+                if (LZ4Codec.Decode(blob.AsSpan(storedAt, storedLength), levels[0].AsSpan()) != plainLength)
+                    return null;
             }
             else if ((flags & FlagLz4) != 0)
             {

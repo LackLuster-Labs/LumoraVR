@@ -39,16 +39,18 @@ internal static class TextureRowFilter
         }
     }
 
-    public static bool Read(ReadOnlySpan<byte> filtered, Span<byte> rgba, int width, int height)
+    public static bool Read(Stream filtered, Span<byte> rgba, int width, int height)
     {
         int stride = checked(width * 4);
-        if (filtered.Length != (long)(stride + 1) * height || rgba.Length != (long)stride * height)
+        if (rgba.Length != (long)stride * height)
             return false;
+        Span<byte> header = stackalloc byte[1];
         for (int y = 0; y < height; y++)
         {
-            int start = y * (stride + 1);
-            int filter = filtered[start];
+            filtered.ReadExactly(header);
+            int filter = header[0];
             if (filter != 1 && filter != 2 && filter != 4) return false;
+            filtered.ReadExactly(rgba.Slice(y * stride, stride));
             for (int x = 0; x < stride; x++)
             {
                 int at = y * stride + x;
@@ -56,7 +58,7 @@ internal static class TextureRowFilter
                 int b = y == 0 ? 0 : rgba[at - stride];
                 int c = x < 4 || y == 0 ? 0 : rgba[at - stride - 4];
                 int prediction = filter == 1 ? a : filter == 2 ? b : Predict(a, b, c);
-                rgba[at] = unchecked((byte)(filtered[start + x + 1] + prediction));
+                rgba[at] = unchecked((byte)(rgba[at] + prediction));
             }
         }
         return true;
