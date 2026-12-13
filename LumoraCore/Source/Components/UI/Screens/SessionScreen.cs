@@ -12,6 +12,7 @@ using Lumora.Core.Localization;
 using Lumora.Core.Math;
 using Lumora.Core.Networking.Session;
 using Lumora.Core.WorldBrowsing;
+using WorldTags = Lumora.Nexus.Cloud.WorldTags;
 
 namespace Lumora.Core.Components.UI;
 
@@ -57,8 +58,10 @@ public sealed class SessionScreen : WidgetScreen
     private bool _localeHooked;
     private float _accum;
     private string _userSignature = string.Empty;
-    private bool _settingsHadConfig;
+    private WorldSettings? _settingsConfig;
     private bool _settingsHostedForGroup;
+    private bool _settingsListed;
+    private bool _settingsSignedIn;
     private bool _settingsAuthority;
 
     private Slot? _header;
@@ -611,15 +614,22 @@ public sealed class SessionScreen : WidgetScreen
     // item set changes shape when the config reaches a guest, authority changes, or group hosting changes
     private Lumora.Core.PublishedWorldCopies.State _settingsCopyState;
 
+    private static bool HasListing(World world)
+        => !Management.WorldManager.IsLocalHome(world) && world.Session?.Metadata != null;
+
     private bool SettingsShapeChanged()
     {
         var world = _world;
         if (world == null || world.IsDestroyed)
-            return _settingsHadConfig;
+            return _settingsConfig != null;
         var config = world.Configuration;
-        return (config != null) != _settingsHadConfig
+        if (config == null)
+            return _settingsConfig != null;
+        return !ReferenceEquals(config, _settingsConfig)
             || world.IsAuthority != _settingsAuthority
-            || (config != null && config.HostGroupId.Value.Length > 0) != _settingsHostedForGroup
+            || HasListing(world) != _settingsListed
+            || HostForGroups.SignedIn != _settingsSignedIn
+            || (config.HostGroupId.Value.Length > 0) != _settingsHostedForGroup
             || Lumora.Core.PublishedWorldCopies.StateOf(world) != _settingsCopyState;
     }
 
@@ -628,7 +638,7 @@ public sealed class SessionScreen : WidgetScreen
         if (_settingsView == null)
             return;
         _settingsItems.ClearAll();
-        _settingsHadConfig = false;
+        _settingsConfig = null;
 
         var world = _world;
         if (world == null || world.IsDestroyed)
@@ -637,6 +647,13 @@ public sealed class SessionScreen : WidgetScreen
             return;
         }
         _settingsAuthority = world.IsAuthority;
+        _settingsListed = HasListing(world);
+        _settingsSignedIn = HostForGroups.SignedIn;
+        if (!_settingsSignedIn)
+        {
+            _hostGroups.Clear();
+            _hostGroupsLoaded = false;
+        }
 
         var config = world.Configuration;
         if (config == null)
@@ -644,7 +661,7 @@ public sealed class SessionScreen : WidgetScreen
             AddSettingsNote("syncing", SessionLocale.Syncing);
             return;
         }
-        _settingsHadConfig = true;
+        _settingsConfig = config;
         _settingsHostedForGroup = config.HostGroupId.Value.Length > 0;
 
         bool host = world.IsAuthority;
@@ -668,7 +685,7 @@ public sealed class SessionScreen : WidgetScreen
             _settingsItems.AddRoot(new ListingLabel("world.name", SessionLocale.Name, () => WorldDisplayName(world)));
         }
         // a session the lists can know about, the local world and a world with no session never get listed
-        bool listed = !Management.WorldManager.IsLocalHome(world) && world.Session != null;
+        bool listed = _settingsListed;
         if (host && listed)
         {
             _settingsItems.AddRoot(new ListingTextField("world.description", SessionLocale.Description)
@@ -690,6 +707,8 @@ public sealed class SessionScreen : WidgetScreen
                 Kind = KindProse,
             });
         }
+        if (!Management.WorldManager.IsLocalHome(world))
+            AddWorldTags(world, config);
         AddSlider(world, "world.maxusers", SessionLocale.MaxUsers, default, 1f, 64f, 1f,
             () => config.MaxUsers.Value, v => config.MaxUsers.Value = (int)MathF.Round(v),
             v => ((int)MathF.Round(v)).ToString());
@@ -792,6 +811,52 @@ public sealed class SessionScreen : WidgetScreen
     private void AddSettingsNote(string key, LocaleText text)
         => _settingsItems.AddRoot(new ListingCustom(key, KindNote, text));
 
+    private void AddWorldTags(World world, WorldSettings config)
+    {
+        string ReadTags() => string.Join(", ", WorldTags.Clean(config.Tags));
+        if (!world.IsAuthority)
+        {
+            _settingsItems.AddRoot(new ListingLabel("world.tags", SessionLocale.Tags, ReadTags));
+            return;
+        }
+
+        ListingTextField field = null!;
+        field = new ListingTextField("world.tags", SessionLocale.Tags)
+        {
+            DetailText = SessionLocale.TagsHint,
+            Read = ReadTags,
+            Write = SaveTags,
+            MaxLength = WorldTags.MaxTags * (WorldTags.MaxLength + 2),
+        };
+        _settingsItems.AddRoot(field);
+
+        void SaveTags(string text)
+        {
+            var tags = new List<string>();
+            foreach (string raw in text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (WorldTags.Normalize(raw) is not { } tag || (tags.Count == WorldTags.MaxTags && !tags.Contains(tag)))
+                {
+                    field.DetailText = SessionLocale.TagsInvalid;
+                    _settingsView?.RefreshValues();
+                    return;
+                }
+                if (!tags.Contains(tag))
+                    tags.Add(tag);
+            }
+            field.DetailText = SessionLocale.TagsHint;
+            if (string.Join(", ", tags) == ReadTags())
+                return;
+            world.RunSynchronously(() => EditConfig(world, () =>
+            {
+                if (world.Configuration != config || config.IsDestroyed)
+                    return;
+                config.Tags.Clear();
+                config.Tags.AddRange(tags);
+            }));
+        }
+    }
+
     private void AddAccess(World world, WorldSettings config)
     {
         bool forGroup = config.HostGroupId.Value.Length > 0;
@@ -843,7 +908,7 @@ public sealed class SessionScreen : WidgetScreen
         {
             // the group's tag rides on the host's listing, a guest's own session never has it
             if (current.Length > 0)
-                _settingsItems.AddRoot(new ListingLabel("access.hostfor", HostForGroups.Label,
+                _settingsItems.AddRoot(new ListingLabel("access.hostfor.current", HostForGroups.Label,
                     () => GuestListing(world) is { GroupTag.Length: > 0 } listed ? listed.GroupTag : GroupSessionTags.WorldShortTag(world)));
             return;
         }
@@ -856,7 +921,23 @@ public sealed class SessionScreen : WidgetScreen
             groups.Add(new HostGroupOption(current, tag, tag, config.AccessLevel.Value == World.WorldAccessLevel.GroupMembers));
         }
         if (groups.Count == 0)
+        {
+            if (!_settingsSignedIn || _hostGroupsFetching)
+                _settingsItems.AddRoot(new ListingLabel("access.hostfor.pending", HostForGroups.Label,
+                    () => (_settingsSignedIn ? SessionLocale.LoadingGroups : SessionLocale.SignInFirst).Resolve()));
+            else
+                _settingsItems.AddRoot(new ListingAction("access.hostfor.retry", HostForGroups.Label)
+                {
+                    DetailText = SessionLocale.NoGroups,
+                    ButtonLabel = SessionLocale.RefreshGroups,
+                    Invoke = () =>
+                    {
+                        _hostGroupsLoaded = false;
+                        RebuildSettings();
+                    },
+                });
             return;
+        }
         var options = new List<string>(groups.Count + 1) { HostForGroups.Nobody.Resolve() };
         var details = new List<string>(groups.Count + 1) { string.Empty };
         foreach (var group in groups)
@@ -887,11 +968,12 @@ public sealed class SessionScreen : WidgetScreen
         });
     }
 
-    // each group starts on its own tier like a fresh start for it, Nobody goes back to the account's default level
+    // each group starts on its own tier like a fresh start for it. Nobody goes back to Private, never the account's
+    // default, so taking a running session off a group never opens it wider than you asked -xlinka
     private void SwitchGroup(World world, HostGroupOption? group)
     {
         var hosting = group is { } picked ? new GroupHosting(picked.Id, picked.Tag, picked.MembersOnly) : null;
-        world.RunSynchronously(() => GroupHostingSwitch.Apply(world, hosting, EngineSettings.DefaultJoinLevel));
+        world.RunSynchronously(() => GroupHostingSwitch.Apply(world, hosting, World.WorldAccessLevel.Private));
         _accum = RefreshInterval;
         MarkDirty();
     }
@@ -908,9 +990,10 @@ public sealed class SessionScreen : WidgetScreen
             _hostGroupsFetching = false;
             if (IsDestroyed)
                 return;
-            _hostGroupsLoaded = true;
+            _hostGroupsLoaded = HostForGroups.SignedIn;
             _hostGroups.Clear();
-            _hostGroups.AddRange(options);
+            if (_hostGroupsLoaded)
+                _hostGroups.AddRange(options);
             RebuildSettings();
             MarkDirty();
         });

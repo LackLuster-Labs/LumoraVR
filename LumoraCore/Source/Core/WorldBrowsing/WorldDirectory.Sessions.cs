@@ -167,7 +167,7 @@ public static partial class WorldDirectory
     private static bool Mentions(LiveSession session, string text)
     {
         bool Has(string? value) => !string.IsNullOrEmpty(value) && value.Contains(text, StringComparison.OrdinalIgnoreCase);
-        return Has(session.Name) || Has(session.Description) || Has(session.HostName)
+        return Has(session.Name) || Has(session.Description) || Has(session.HostName) || session.Tags.Any(Has)
             || (session.Published && Peek(session.WorldId) is { } world && (Has(world.Name) || Has(world.OwnerName)));
     }
 
@@ -341,6 +341,8 @@ public static partial class WorldDirectory
                 signature = signature * 31 + StringComparer.OrdinalIgnoreCase.GetHashCode(entry.SessionId ?? string.Empty);
                 signature = signature * 31 + entry.ActiveUsers * 257 + entry.MaxUsers;
                 signature = signature * 31 + (entry.Name?.GetHashCode() ?? 0) + entry.Tags.Count;
+                foreach (var tag in entry.Tags)
+                    signature = signature * 31 + (tag?.GetHashCode() ?? 0);
             }
         }
         var social = Engine.Current?.Social;

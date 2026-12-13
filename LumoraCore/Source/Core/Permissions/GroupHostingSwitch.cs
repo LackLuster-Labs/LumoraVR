@@ -8,7 +8,7 @@ namespace Lumora.Core;
 // lists show another. host only, on the world's own update -xlinka
 public static class GroupHostingSwitch
 {
-    // null = nobody's, the session goes back to the ordinary level given
+    // null = nobody's, the session goes back to the ordinary level given. the Session tab gives Private
     public static bool Apply(World world, GroupHosting? group, World.WorldAccessLevel fallback)
     {
         if (world == null || world.IsDestroyed || !world.IsAuthority || Management.WorldManager.IsLocalHome(world))

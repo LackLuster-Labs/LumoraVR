@@ -47,6 +47,7 @@ public sealed class LiveSession
     public string Language { get; }
     public string Category { get; }
     public IReadOnlyList<string> Moods { get; }
+    public IReadOnlyList<string> Tags { get; }
 
     // friends inside by their presence, for faces
     public IReadOnlyList<FriendInfo> Friends { get; }
@@ -74,6 +75,7 @@ public sealed class LiveSession
         Language = language;
         Category = category;
         Moods = moods;
+        Tags = WorldTags.Clean(entry.Tags);
     }
 
     private static string ReadMode(IEnumerable<string>? tags)

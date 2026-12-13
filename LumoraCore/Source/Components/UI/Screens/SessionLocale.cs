@@ -52,6 +52,12 @@ public static class SessionLocale
     public static readonly LocaleText DescriptionPlaceholder =
         "Worlds.Sheet.Description.Hint".AsLocale("A line people read before they join (optional)");
     public static readonly LocaleText SectionListing = "Session.Settings.Listing".AsLocale("Listing");
+    public static readonly LocaleText Tags = "Session.Settings.Tags".AsLocale("World tags");
+    public static readonly LocaleText TagsHint = "Session.Settings.Tags.Hint".AsLocale("Separate tags with commas. Up to 16 tags, 32 characters each.");
+    public static readonly LocaleText TagsInvalid = "Session.Settings.Tags.Invalid".AsLocale("Tags unchanged. Use up to 16 short tags with letters, numbers, spaces or - _ + .");
+    public static readonly LocaleText LoadingGroups = "Session.Settings.HostFor.Loading".AsLocale("Loading groups…");
+    public static readonly LocaleText NoGroups = "Session.Settings.HostFor.Empty".AsLocale("No groups available. You need permission to host for a group.");
+    public static readonly LocaleText RefreshGroups = "Session.Settings.HostFor.Refresh".AsLocale("Refresh");
     public static readonly LocaleText HostForHint = "Session.Settings.HostFor.Hint".AsLocale(
         "A group's session shows the group's tag, Who can join then picks between its members and anyone.");
     public static readonly LocaleText Language = "Session.Settings.Language".AsLocale("Language spoken");

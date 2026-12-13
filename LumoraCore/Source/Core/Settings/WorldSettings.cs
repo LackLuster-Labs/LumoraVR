@@ -201,7 +201,7 @@ public sealed class WorldSettings : Component
         ApplyMature();
         Mature.OnChanged += _ => ApplyMature();
         StampWorldTags();
-        Tags.OnChanged += _ => StampWorldTags();
+        Tags.OnChanged += _ => QueueWorldTags();
 
         ApplySessionName();
         SessionName.OnChanged += _ => ApplySessionName();
@@ -236,6 +236,22 @@ public sealed class WorldSettings : Component
         var world = World;
         if (world is { IsAuthority: true })
             world.Session?.RefreshWorldClaim();
+    }
+
+    private bool _tagsQueued;
+
+    // SyncFieldList reports an insertion before the new field has its value.
+    private void QueueWorldTags()
+    {
+        if (_tagsQueued || World is not { IsAuthority: true } world)
+            return;
+        _tagsQueued = true;
+        world.RunInUpdates(1, () =>
+        {
+            _tagsQueued = false;
+            if (!IsDestroyed && ReferenceEquals(world.Configuration, this))
+                StampWorldTags();
+        });
     }
 
     // listing tags follow the world's tags, the directory gets them next heartbeat. tags the game writes itself stay
