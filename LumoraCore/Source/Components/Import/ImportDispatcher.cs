@@ -118,10 +118,7 @@ public static partial class ImportDispatcher
         Import(cls, new[] { path }, world, position, rotation, silent);
     }
 
-    // shader confirm dialog. the .gdshader/other split happens HERE so glsl/hlsl go straight to the unsupported
-    // notice and only orb-capable files reach the dialog
-    // silent imports skip the dialog like every other class -xlinka
-    private static void SpawnShaderDialog(List<string> files, World world, float3 position, floatQ rotation, bool silent)
+    private static List<string> MaterialShaders(List<string> files, World world, float3 position, floatQ rotation)
     {
         var supported = new List<string>();
         var unsupported = new List<string>();
@@ -137,6 +134,12 @@ public static partial class ImportDispatcher
 
         if (unsupported.Count > 0)
             SpawnRawDialog(AssetKind.Shader, unsupported, world, position, rotation);
+        return supported;
+    }
+
+    private static void SpawnShaderDialog(List<string> files, World world, float3 position, floatQ rotation, bool silent)
+    {
+        var supported = MaterialShaders(files, world, position, rotation);
         if (supported.Count == 0)
             return;
 
@@ -150,21 +153,9 @@ public static partial class ImportDispatcher
 
     public static void SpawnShaderOrbs(List<string> files, World world, float3 position, floatQ rotation)
     {
-        var supported = new List<string>();
-        var unsupported = new List<string>();
-        foreach (var file in files)
-        {
-            if (string.Equals(Path.GetExtension(file), ".gdshader", StringComparison.OrdinalIgnoreCase))
-                supported.Add(file);
-            else
-                unsupported.Add(file);
-        }
-
-        if (unsupported.Count > 0)
-        {
-            Logger.Warn($"ImportDispatcher: {unsupported.Count} shader file(s) skipped (only .gdshader imports as a material).");
-            SpawnRawDialog(AssetKind.Shader, unsupported, world, position, rotation);
-        }
+        var supported = MaterialShaders(files, world, position, rotation);
+        if (supported.Count == 0)
+            return;
 
         int rowSize = (int)System.Math.Max(1, System.Math.Ceiling(System.Math.Sqrt(supported.Count)));
         int index = 0;
@@ -196,8 +187,8 @@ public static partial class ImportDispatcher
             }
             else
             {
-                var text = System.Text.Encoding.UTF8.GetString(bytes);
-                var includes = Lumora.Core.Assets.ShaderBundle.CollectIncludes(text, Path.GetDirectoryName(path));
+                var text = System.Text.Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
+                var includes = Lumora.Core.Assets.ShaderBundle.CollectIncludes(text, Path.GetDirectoryName(Path.GetFullPath(path)));
                 source = Lumora.Core.Assets.ShaderBundle.Inline(text, includes);
                 bundle = Lumora.Core.Assets.ShaderBundle.Build(Path.GetFileNameWithoutExtension(path), text, includes);
             }

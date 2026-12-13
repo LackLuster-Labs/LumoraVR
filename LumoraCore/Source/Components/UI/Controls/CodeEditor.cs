@@ -56,7 +56,8 @@ public sealed class CodeEditor : Component
     {
         _autoGrow = autoGrow;
         _material.Target = material;
-        string source = material?.Shader.Asset?.Source ?? string.Empty;
+        var asset = material?.Shader.Asset;
+        string source = asset?.Bundle?.EntrySource ?? asset?.Source ?? string.Empty;
         var font = themeContext.GetComponentInParent<UITheme>()?.ThemeFont;
 
         var col = Slot.AttachComponent<VerticalLayout>();
@@ -188,7 +189,7 @@ public sealed class CodeEditor : Component
         _status.Target = status;
         ui.PopStyle();
 
-        ShowVerdict(ShaderSourceValidator.Validate(source));
+        ShowVerdict(Validate(source, _material.Target?.Shader.Asset?.Bundle));
     }
 
     private void HookInput()
@@ -264,13 +265,17 @@ public sealed class CodeEditor : Component
             return;
 
         string src = input.Text.Value ?? string.Empty;
-        ShowVerdict(ShaderSourceValidator.Validate(src));
+        var bundle = material.Shader.Asset?.Bundle;
+        ShowVerdict(Validate(src, bundle));
         // store + repoint even when rejected, same as import. a rejected shader never compiles but the stored source
         // lets the inspector show the report -xlinka
-        _ = ApplyAsync(material, src);
+        _ = ApplyAsync(material, src, bundle);
     }
 
-    private async Task ApplyAsync(CustomShaderMaterial material, string src)
+    private static ShaderSourceValidator.Result Validate(string source, ShaderBundleInfo? bundle)
+        => ShaderSourceValidator.Validate(bundle?.IncludeSources is { } files ? ShaderBundle.Inline(source, files) : source);
+
+    private async Task ApplyAsync(CustomShaderMaterial material, string src, ShaderBundleInfo? bundle)
     {
         var db = Engine.Current?.LocalDB;
         if (db == null)
@@ -282,7 +287,9 @@ public sealed class CodeEditor : Component
         string uri;
         try
         {
-            uri = await db.SaveAssetAsync(Encoding.UTF8.GetBytes(src), ".gdshader").ConfigureAwait(false);
+            uri = bundle?.IncludeSources is { } files
+                ? await db.SaveAssetAsync(ShaderBundle.Build(bundle.Name, src, files), ShaderBundle.Extension).ConfigureAwait(false)
+                : await db.SaveAssetAsync(Encoding.UTF8.GetBytes(src), ".gdshader").ConfigureAwait(false);
         }
         catch (Exception ex)
         {

@@ -16,7 +16,7 @@ public sealed class ShaderPreviewMaterial : MaterialProvider
     private ShaderGraphSource? _textures;
     private int _textureStamp;
     private string? _checkedSource;
-    private bool _passes;
+    private string _compileSource = string.Empty;
     private bool _curve = true;
     private float _range = 1f;
 
@@ -72,10 +72,10 @@ public sealed class ShaderPreviewMaterial : MaterialProvider
         if (_checkedSource != _source)
         {
             _checkedSource = _source;
-            _passes = _source.Length > 0 && ShaderSourceValidator.Validate(_source).IsValid;
+            _compileSource = ShaderSourceValidator.Validate(_source).CompileSource;
         }
-        asset.SetCustomShaderSource(_passes ? _source : string.Empty);
-        if (!_passes)
+        asset.SetCustomShaderSource(_compileSource);
+        if (_compileSource.Length == 0)
             return;
         foreach (var uniform in _uniforms)
         {

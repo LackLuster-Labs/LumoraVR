@@ -222,7 +222,7 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
                 {
                     if (string.IsNullOrWhiteSpace(shaderPath))
                     {
-                        asset.SetCustomShaderSource(WithModes(shaderSource!));
+                        asset.SetCustomShaderSource(WithModes(validation.CompileSource));
                         mainDraws = true;
                     }
                     CheckPasses(shaderSource!, mainDraws);
@@ -314,7 +314,8 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
                 check.Verdict = PassVerdict.Waiting;
                 continue;
             }
-            if (!check.Check(text!, Slot?.SlotName.Value).IsValid)
+            var validation = check.Check(text!, Slot?.SlotName.Value);
+            if (!validation.IsValid)
             {
                 check.Verdict = PassVerdict.Rejected;
                 continue;
@@ -342,7 +343,7 @@ public sealed class CustomShaderMaterial : MaterialProvider, ICustomInspectorUI
             if (!mainDraws)
                 continue;
             _drawnPassTexts.Add(text!);
-            _passSources.Add(check.WithModes(text!, pass.BlendMode.Value, pass.Culling.Value));
+            _passSources.Add(check.WithModes(validation.CompileSource, pass.BlendMode.Value, pass.Culling.Value));
         }
     }
 

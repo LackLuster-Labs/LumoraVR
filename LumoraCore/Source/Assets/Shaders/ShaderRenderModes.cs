@@ -91,7 +91,7 @@ public static class ShaderRenderModes
     }
 
     // true per char that's code, false inside comments
-    private static bool[] CodeMask(string source)
+    internal static bool[] CodeMask(string source)
     {
         var mask = new bool[source.Length];
         int i = 0;

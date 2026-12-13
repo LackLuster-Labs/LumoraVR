@@ -1343,8 +1343,6 @@ internal sealed class GodotShaderWriter
     }
 
     // LOOPS
-    // the sandbox only takes a for loop with a literal bound like i < 64, bloody pain, so anything else gets rewritten
-    // into that shape with a break and the cap noted - xlinka
 
     private static long? Bound(ForStmt f, HlslBinder b, out string? counter)
     {
@@ -1453,10 +1451,10 @@ internal sealed class GodotShaderWriter
         return null;
     }
 
-    private long Cap(long wanted, long ceiling)
+    private long Cap(long wanted)
     {
         long room = System.Math.Max(1, ShaderSourceValidator.MaxNestedLoopProduct / _ctx.LoopProduct);
-        return System.Math.Max(1, System.Math.Min(System.Math.Min(wanted, ceiling), System.Math.Min(room, ShaderSourceValidator.MaxLoopBound)));
+        return System.Math.Clamp(wanted, 1, System.Math.Min(room, ShaderSourceValidator.MaxLoopBound));
     }
 
     private void For(ForStmt f, StringBuilder sb, int depth)
@@ -1464,7 +1462,7 @@ internal sealed class GodotShaderWriter
         var bound = Bound(f, _b, out var counter);
         if (bound is { } n && counter != null)
         {
-            long cap = Cap(n, ShaderSourceValidator.MaxLoopBound);
+            long cap = Cap(n);
             if (cap < n)
                 Notes.Add("a loop runs fewer times than it asks for, to fit the sandbox");
             var d = (DeclStmt)f.Init!;
@@ -1487,7 +1485,7 @@ internal sealed class GodotShaderWriter
             return;
         }
         // the general shape: keep the program's own counter, add a literal-bound one that breaks out
-        long general = Cap(ConditionCap(f.Condition) ?? 64, 256);
+        long general = Cap(ConditionCap(f.Condition) ?? ShaderSourceValidator.MaxLoopBound);
         Notes.Add("a loop without a fixed count is capped to fit the sandbox");
         Indent(sb, depth);
         sb.Append("{\n");
@@ -1531,40 +1529,16 @@ internal sealed class GodotShaderWriter
 
     private void While(WhileStmt w, StringBuilder sb, int depth)
     {
-        long cap = Cap(ConditionCap(w.Condition) ?? 128, 256);
-        Notes.Add("a loop without a fixed count is capped to fit the sandbox");
-        var guard = Temp("lm_k");
+        // continue in a do loop must still check the condition. the material adds the counter
         Indent(sb, depth);
-        sb.Append("for (int ").Append(guard).Append(" = 0; ").Append(guard).Append(" < ").Append(cap).Append("; ").Append(guard).Append("++)\n");
-        Indent(sb, depth);
-        sb.Append("{\n");
-        if (!w.DoWhile)
-        {
-            Indent(sb, depth + 1);
-            sb.Append("if (!").Append(Wrap(Cond(w.Condition))).Append(")\n");
-            Indent(sb, depth + 1);
-            sb.Append("{\n");
-            Indent(sb, depth + 2);
-            sb.Append("break;\n");
-            Indent(sb, depth + 1);
-            sb.Append("}\n");
-        }
-        _ctx.LoopProduct *= cap;
-        Statement(w.Body is HlslBlock ? w.Body : new HlslBlock { Statements = { w.Body } }, sb, depth + 1);
-        _ctx.LoopProduct /= cap;
+        string condition = "while (" + Cond(w.Condition) + ")";
+        sb.Append(w.DoWhile ? "do\n" : condition + "\n");
+        Body(w.Body, sb, depth);
         if (w.DoWhile)
         {
-            Indent(sb, depth + 1);
-            sb.Append("if (!").Append(Wrap(Cond(w.Condition))).Append(")\n");
-            Indent(sb, depth + 1);
-            sb.Append("{\n");
-            Indent(sb, depth + 2);
-            sb.Append("break;\n");
-            Indent(sb, depth + 1);
-            sb.Append("}\n");
+            Indent(sb, depth);
+            sb.Append(condition).Append(";\n");
         }
-        Indent(sb, depth);
-        sb.Append("}\n");
     }
 
     // a constant global: literals, constructors and other constants only, anything else is written out where read

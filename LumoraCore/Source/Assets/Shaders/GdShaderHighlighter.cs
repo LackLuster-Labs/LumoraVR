@@ -62,18 +62,18 @@ public static class GdShaderHighlighter
                 continue;
             }
 
-            // gdshader has no string literals, handled so a stray quote can't eat the rest
+            // include paths end on this line even if the closing quote hasn't been typed yet
             if (c == '"')
             {
                 int s = i;
                 i++;
-                while (i < n && source[i] != '"')
+                while (i < n && source[i] != '"' && source[i] != '\n')
                 {
                     if (source[i] == '\\' && i + 1 < n)
                         i++;
                     i++;
                 }
-                if (i < n)
+                if (i < n && source[i] == '"')
                     i++;
                 AppendToken(sb, source, s, i - s, StringHex);
                 continue;
@@ -206,7 +206,7 @@ public static class GdShaderHighlighter
 
     private static readonly HashSet<string> Keywords = new(StringComparer.Ordinal)
     {
-        "shader_type", "render_mode", "uniform", "varying", "const", "in", "out", "inout",
+        "shader_type", "render_mode", "include", "uniform", "varying", "const", "in", "out", "inout",
         "if", "else", "for", "while", "do", "return", "break", "continue", "discard",
         "switch", "case", "default", "struct", "group_uniforms", "global", "instance",
         "precision", "lowp", "mediump", "highp", "true", "false",
@@ -236,7 +236,7 @@ public static class GdShaderHighlighter
         "ALBEDO", "ALPHA", "ALPHA_SCISSOR_THRESHOLD", "METALLIC", "SPECULAR", "ROUGHNESS",
         "RIM", "RIM_TINT", "CLEARCOAT", "CLEARCOAT_ROUGHNESS", "ANISOTROPY", "ANISOTROPY_FLOW",
         "SSS_STRENGTH", "BACKLIGHT", "AO", "AO_LIGHT_AFFECT", "EMISSION",
-        "NORMAL_MAP", "NORMAL_MAP_DEPTH", "DEPTH", "SCREEN_UV", "POINT_COORD",
+        "NORMAL_MAP", "NORMAL_MAP_DEPTH", "DEPTH", "DEPTH_TEXTURE", "SCREEN_UV", "POINT_COORD",
         "LIGHT", "LIGHT_COLOR", "ATTENUATION", "DIFFUSE_LIGHT", "SPECULAR_LIGHT",
         "LIGHT_IS_DIRECTIONAL", "CAMERA_POSITION_WORLD", "CAMERA_DIRECTION_WORLD",
         "NODE_POSITION_WORLD", "OUTPUT_IS_SRGB",
