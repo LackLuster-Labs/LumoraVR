@@ -5454,7 +5454,7 @@
     "Desktop.Status.Viewing": "Viewing only. In VR the laser drives the mouse.",
     "Desktop.Status.ClickFirst": "Click a window on the desktop first, then type.",
     "Desktop.Status.Keys": "Keys go to the window you last clicked.",
-    "Desktop.Status.Laser": "Trigger clicks, secondary right-clicks, the stick scrolls.",
+    "Desktop.Status.Laser": "Change Desktop Tab clicks and scrolling in Settings > Controls.",
     "Desktop.Share.Idle": "Everyone in the session sees the display picked above.",
     "Desktop.Share.Label": "Share",
     "Desktop.Share.Sharing": "You are sharing display {0} into {1}.",

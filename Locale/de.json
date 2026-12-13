@@ -5397,7 +5397,7 @@
     "Desktop.Status.Viewing": "Nur ansehen. In VR steuert der Laser die Maus.",
     "Desktop.Status.ClickFirst": "Klick erst ein Fenster auf dem Desktop an, dann tipp.",
     "Desktop.Status.Keys": "Tasten gehen an das Fenster, das du zuletzt angeklickt hast.",
-    "Desktop.Status.Laser": "Trigger klickt, die zweite Taste klickt rechts, der Stick scrollt.",
+    "Desktop.Status.Laser": "Klicks und Scrollen für den Desktop-Tab unter Einstellungen > Steuerung ändern.",
     "Desktop.Share.Idle": "Alle in der Sitzung sehen den oben gewählten Bildschirm.",
     "Desktop.Share.Label": "Teilen",
     "Desktop.Share.Sharing": "Du teilst Bildschirm {0} in {1}.",

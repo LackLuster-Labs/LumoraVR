@@ -271,6 +271,12 @@ public static class InputBindingDefaults
                 action.Bind(ControlRef.Pad(Cat.PadDPadDown), target: BindingAxis.Y, scale: -1f);
             }
         }
+        else if (action == hand.DesktopLeftClick)
+            action.Bind(ControlRef.VR(side, Cat.VRTrigger));
+        else if (action == hand.DesktopRightClick)
+            action.Bind(ControlRef.VR(side, Cat.VRSelectPress));
+        else if (action == hand.DesktopScroll)
+            action.Bind(ControlRef.VR(side, Cat.VRStick));
         else if (action == hand.TouchScroll)
         {
             action.Bind(ControlRef.VR(side, Cat.VRPadTouch));

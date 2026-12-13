@@ -3016,7 +3016,7 @@ public sealed class InteractionBeam : Component
             profile, controller.TouchpadTouched, new float2(position.X, position.Y));
     }
 
-    private static float StickNotches(float value, float delta)
+    internal static float StickNotches(float value, float delta)
     {
         float magnitude = MathF.Abs(value);
         if (magnitude <= StickDeadzone)

@@ -590,7 +590,7 @@ public sealed class DesktopScreen : WidgetScreen, IDashboardKeyInput
         else if (_keyboard)
             text = "Desktop.Status.Keys".AsLocale("Keys go to the window you last clicked.");
         else
-            text = "Desktop.Status.Laser".AsLocale("Trigger clicks, secondary right-clicks, the stick scrolls.");
+            text = "Desktop.Status.Laser".AsLocale("Change Desktop Tab clicks and scrolling in Settings > Controls.");
         LocaleTextRegistry.Bind(_status, in text);
     }
 

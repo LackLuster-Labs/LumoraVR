@@ -5454,7 +5454,7 @@
     "Desktop.Status.Viewing": "보기 전용이에요. VR에서는 레이저로 마우스를 조작해요.",
     "Desktop.Status.ClickFirst": "먼저 데스크톱에서 창을 클릭한 뒤 입력하세요.",
     "Desktop.Status.Keys": "마지막으로 클릭한 창에 키 입력이 들어가요.",
-    "Desktop.Status.Laser": "트리거는 클릭, 보조 버튼은 우클릭, 스틱은 스크롤이에요.",
+    "Desktop.Status.Laser": "설정 > 조작에서 데스크톱 탭 클릭과 스크롤을 변경하세요.",
     "Desktop.Share.Idle": "세션의 모두가 위에서 고른 디스플레이를 보게 돼요.",
     "Desktop.Share.Label": "공유",
     "Desktop.Share.Sharing": "디스플레이 {0} 화면을 {1}에 공유하는 중이에요.",

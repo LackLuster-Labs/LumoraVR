@@ -5454,7 +5454,7 @@
     "Desktop.Status.Viewing": "仅观看。在 VR 中可以用激光操作鼠标。",
     "Desktop.Status.ClickFirst": "先点击桌面上的窗口，再输入。",
     "Desktop.Status.Keys": "按键会发送到你最后点击的窗口。",
-    "Desktop.Status.Laser": "扳机点击，副键右击，摇杆滚动。",
+    "Desktop.Status.Laser": "在设置 > 控制中更改桌面选项卡的点击和滚动绑定。",
     "Desktop.Share.Idle": "房间里的所有人都能看到上面选择的显示器。",
     "Desktop.Share.Label": "共享",
     "Desktop.Share.Sharing": "你正在把显示器 {0} 共享到 {1}。",

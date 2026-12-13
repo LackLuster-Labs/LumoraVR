@@ -3,7 +3,10 @@
 
 using System;
 using Helio.UI;
+using Lumora.Core.Components.Interaction;
 using Lumora.Core.Desktop;
+using Lumora.Core.Input;
+using Lumora.Core.Input.Actions;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
@@ -18,6 +21,7 @@ public sealed class DesktopPointerSurface : PointerElement, IUIScrollHandler, IU
     private DesktopDisplay? _display;
     private int? _owner;
     private bool _leftDown;
+    private bool _rightDown;
     private int _lastX = int.MinValue;
     private int _lastY = int.MinValue;
     private float _wheelX;
@@ -42,6 +46,14 @@ public sealed class DesktopPointerSurface : PointerElement, IUIScrollHandler, IU
 
     private static int Key(in UIInteractionContext context) => ((int)context.Source << 24) ^ context.PointerId;
 
+    private static InteractionActions? Hand(in UIInteractionContext context)
+    {
+        if (context.Source is not (UIInteractionSource.VRLeft or UIInteractionSource.VRRight))
+            return null;
+        var side = context.Source == UIInteractionSource.VRLeft ? Chirality.Left : Chirality.Right;
+        return Lumora.Core.Engine.Current?.InputInterface?.Actions?.Interaction(side);
+    }
+
     protected override void OnHoverEnter(in UIInteractionContext context)
     {
         _owner ??= Key(context);
@@ -51,9 +63,42 @@ public sealed class DesktopPointerSurface : PointerElement, IUIScrollHandler, IU
 
     protected override void OnHoverMove(in UIInteractionContext context)
     {
-        _owner ??= Key(context);
-        if (_owner == Key(context))
-            MoveTo(in context);
+        var hand = Hand(in context);
+        int key = Key(context);
+        if (hand != null && !_leftDown && !_rightDown &&
+            (hand.DesktopLeftClick.Pressed || hand.DesktopRightClick.Pressed || hand.DesktopScroll.Value != float2.Zero))
+            _owner = key;
+        _owner ??= key;
+        if (_owner != key)
+            return;
+        if (!MoveTo(in context))
+        {
+            ReleaseButtons();
+            return;
+        }
+        if (hand == null)
+            return;
+
+        // The dash forwards hover even when the chosen button doesn't press a normal UI control.
+        UpdateButton(hand.DesktopLeftClick, DesktopButton.Left, ref _leftDown);
+        UpdateButton(hand.DesktopRightClick, DesktopButton.Right, ref _rightDown);
+        var axis = hand.DesktopScroll.Value;
+        if (axis != float2.Zero)
+        {
+            float delta = World?.Time.Delta ?? 0f;
+            Scroll(new float2(InteractionBeam.StickNotches(axis.x, delta), InteractionBeam.StickNotches(axis.y, delta)));
+        }
+    }
+
+    private static void UpdateButton(DigitalAction action, DesktopButton button, ref bool down)
+    {
+        if (down && !action.Held)
+        {
+            Input?.Button(button, false);
+            down = false;
+        }
+        else if (!down && action.Pressed)
+            down = Input?.Button(button, true) == true;
     }
 
     protected override void OnHoverExit(in UIInteractionContext context)
@@ -66,6 +111,8 @@ public sealed class DesktopPointerSurface : PointerElement, IUIScrollHandler, IU
 
     protected override void OnPress(in UIInteractionContext context)
     {
+        if (Hand(in context) != null || ((_leftDown || _rightDown) && _owner != Key(context)))
+            return;
         _owner = Key(context);
         if (!MoveTo(in context) || _leftDown)
             return;
@@ -80,7 +127,7 @@ public sealed class DesktopPointerSurface : PointerElement, IUIScrollHandler, IU
 
     protected override void OnRelease(in UIInteractionContext context)
     {
-        if (_owner != Key(context))
+        if (_owner != Key(context) || Hand(in context) != null)
             return;
         MoveTo(in context);
         ReleaseButtons();
@@ -90,6 +137,8 @@ public sealed class DesktopPointerSurface : PointerElement, IUIScrollHandler, IU
     {
         if (!Live)
             return false;
+        if (Hand(in context) != null)
+            return true;
         _owner = Key(context);
         MoveTo(in context);
         Input!.Button(DesktopButton.Right, true);
@@ -101,11 +150,17 @@ public sealed class DesktopPointerSurface : PointerElement, IUIScrollHandler, IU
     {
         if (!Live)
             return false;
+        if (Hand(in context) == null)
+            Scroll(axis);
+        return true;
+    }
+
+    private void Scroll(float2 axis)
+    {
         _wheelY += axis.y * IDesktopInput.WheelStep;
         _wheelX += axis.x * IDesktopInput.WheelStep;
         Spend(ref _wheelY, horizontal: false);
         Spend(ref _wheelX, horizontal: true);
-        return true;
     }
 
     public override void OnDisabled()
@@ -125,7 +180,11 @@ public sealed class DesktopPointerSurface : PointerElement, IUIScrollHandler, IU
     {
         if (_leftDown)
             Input?.Button(DesktopButton.Left, false);
-        _leftDown = false;
+        if (_rightDown)
+            Input?.Button(DesktopButton.Right, false);
+        _owner = null;
+        _leftDown = _rightDown = false;
+        _wheelX = _wheelY = 0f;
     }
 
     // virtual desktop coordinates

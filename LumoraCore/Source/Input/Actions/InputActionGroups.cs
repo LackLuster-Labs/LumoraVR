@@ -100,6 +100,9 @@ public sealed class InteractionActions : InputActionGroup
     public readonly Analog2DAction HoldAxis;
     public readonly Analog2DAction Pointer;
     public readonly DigitalAction TouchScroll;
+    public readonly DigitalAction DesktopLeftClick;
+    public readonly DigitalAction DesktopRightClick;
+    public readonly Analog2DAction DesktopScroll;
     public readonly Analog2DAction Stick;
     public readonly DigitalAction NextTool;
     public readonly DigitalAction PreviousTool;
@@ -122,6 +125,9 @@ public sealed class InteractionActions : InputActionGroup
         HoldAxis = Analog2D("HoldAxis", "Held Axis", "Stick axis for distance (Y) and twist (X).");
         Pointer = Analog2D("Pointer", "Pointer Scroll", "Scrolls whatever the laser is pointing at.");
         TouchScroll = Digital("TouchScroll", "Touchpad Scroll", "Slide your finger on the touchpad to scroll UI.");
+        DesktopLeftClick = Digital("DesktopLeftClick", "Desktop Tab • Left Click");
+        DesktopRightClick = Digital("DesktopRightClick", "Desktop Tab • Right Click");
+        DesktopScroll = Analog2D("DesktopScroll", "Desktop Tab • Scroll");
         Stick = Analog2D("Stick", "Menu Flick", "Deflect toward a context menu action, release to take it.");
         NextTool = Digital("NextTool", "Next Tool", "Takes out the next of the number-key tools, and puts it away after the last.");
         PreviousTool = Digital("PreviousTool", "Previous Tool", "Takes out the number-key tool before this one.");
@@ -132,6 +138,8 @@ public sealed class InteractionActions : InputActionGroup
         HoldAxis.Deadzone = 0.15f;
         Pointer.PerAxisDeadzone = true;
         Pointer.Deadzone = 0.20f;
+        DesktopScroll.PerAxisDeadzone = true;
+        DesktopScroll.Deadzone = Pointer.Deadzone;
         HoldLook.ClampToUnit = false;
     }
 }
