@@ -266,7 +266,7 @@ public static class GcPacer
             return;
         // a young collection can escalate to full so wait for it on a worker rather than the frame thread - xlinka
         _allocatedAt = allocated;
-        if (NearMemoryLimit())
+        if (NearMemoryLimit() || Environment.TickCount64 < Volatile.Read(ref _resumeYoungAt))
             return;
         RequestYoungCollection();
     }
@@ -347,6 +347,8 @@ public static class GcPacer
 
     private static readonly AutoResetEvent _collectionDue = new(false);
     private static Thread? _collector;
+    private static long _resumeYoungAt;
+    private static int _requestedAtCollection;
 
     // only ever called from the frame, so the thread gets made once
     private static void RequestYoungCollection()
@@ -356,6 +358,7 @@ public static class GcPacer
             _collector = new Thread(CollectWhenDue) { IsBackground = true, Name = "GC pacer", Priority = ThreadPriority.AboveNormal };
             _collector.Start();
         }
+        Volatile.Write(ref _requestedAtCollection, GC.CollectionCount(0));
         _collectionDue.Set();
     }
 
@@ -365,9 +368,20 @@ public static class GcPacer
         {
             _collectionDue.WaitOne();
             if (Interlocked.Exchange(ref _sweepDue, 0) == 1)
+            {
                 GC.Collect(2, GCCollectionMode.Forced, blocking: false, compacting: false);
-            else
-                GC.Collect(0, GCCollectionMode.Forced, blocking: true, compacting: false);
+                continue;
+            }
+            if (Volatile.Read(ref _requestedAtCollection) != GC.CollectionCount(0)
+                || Environment.TickCount64 < Volatile.Read(ref _resumeYoungAt) || NearMemoryLimit())
+                continue;
+
+            // a forced collection can page the world back in. skip requests queued during a slow one too
+            var before = GC.GetTotalPauseDuration();
+            GC.Collect(0, GCCollectionMode.Optimized, blocking: true, compacting: false);
+            double pause = (GC.GetTotalPauseDuration() - before).TotalMilliseconds;
+            if (pause >= 8)
+                Volatile.Write(ref _resumeYoungAt, Environment.TickCount64 + (long)System.Math.Clamp(pause * 50, 500, 15000));
         }
     }
 }
