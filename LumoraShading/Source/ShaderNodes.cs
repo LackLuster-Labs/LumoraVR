@@ -51,6 +51,7 @@ public static class ShaderNodes
         ScriptTypes.RegisterEnum("shaderSurface", typeof(ShaderSurface));
         ScriptTypes.RegisterEnum("shaderLighting", typeof(ShaderLighting));
         ScriptTypes.RegisterEnum("shaderCull", typeof(ShaderCull));
+        ScriptTypes.RegisterEnum("shaderZWrite", typeof(ShaderZWrite));
         ScriptTypes.RegisterEnum("shaderSpace", typeof(ShaderSpace));
         ScriptTypes.RegisterEnum("shaderUV", typeof(ShaderUV));
         ScriptTypes.RegisterEnum("shaderColorSpace", typeof(TextureColorSpace));

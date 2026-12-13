@@ -17,7 +17,7 @@ internal sealed class ShaderBuild
     private static readonly HashSet<string> AllowedRenderModes = new(StringComparer.Ordinal)
     {
         "unshaded", "cull_back", "cull_front", "cull_disabled", "blend_mix", "blend_add", "blend_mul",
-        "blend_premul_alpha", "depth_draw_opaque", "depth_draw_always", "depth_prepass_alpha", "shadows_disabled",
+        "blend_premul_alpha", "depth_draw_opaque", "depth_draw_always", "depth_draw_never", "depth_prepass_alpha", "shadows_disabled",
         "specular_disabled", "fog_disabled",
     };
 
