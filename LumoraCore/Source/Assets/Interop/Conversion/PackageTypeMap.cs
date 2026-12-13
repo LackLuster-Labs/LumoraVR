@@ -37,6 +37,7 @@ public static partial class PackageTypeMap
         AliasesK8(Aliases);
         AliasesK9(Aliases);
         AliasesK10(Aliases);
+        AliasesK11(Aliases);
         AliasesRendering(Aliases);
         AliasesUi(Aliases);
         AliasesMats(Aliases);
@@ -54,6 +55,7 @@ public static partial class PackageTypeMap
     static partial void AliasesK8(Dictionary<string, string> aliases);
     static partial void AliasesK9(Dictionary<string, string> aliases);
     static partial void AliasesK10(Dictionary<string, string> aliases);
+    static partial void AliasesK11(Dictionary<string, string> aliases);
     static partial void AliasesRendering(Dictionary<string, string> aliases);
     static partial void AliasesUi(Dictionary<string, string> aliases);
     static partial void AliasesFace(Dictionary<string, string> aliases);
@@ -286,9 +288,15 @@ public static partial class PackageTypeMap
         }
     }
 
-    // package visual scripting node, PackageNodeGraphs converts these, never attached
-    public static bool IsVisualScripting(string encodedName) => encodedName.Contains(VisualScriptingMarker, StringComparison.Ordinal)
-        || (JoinsGraphs.Count > 0 && JoinsGraphs.Contains(SimpleName(encodedName)));
+    // the tool that edits graphs has the same prefix as the nodes it edits
+    private static bool IsGraphType(string encodedName, string simple) => simple != "ProtoFluxTool"
+        && encodedName.Contains(VisualScriptingMarker, StringComparison.Ordinal);
+
+    public static bool IsVisualScripting(string encodedName)
+    {
+        string simple = SimpleName(encodedName);
+        return IsGraphType(encodedName, simple) || JoinsGraphs.Contains(simple);
+    }
 
     public static Resolution Resolve(string encodedName)
     {
@@ -296,13 +304,13 @@ public static partial class PackageTypeMap
             return new Resolution(PackageTypeFate.Unsupported, string.Empty, null);
         encodedName = AngleForm(encodedName);
 
-        if (encodedName.Contains(VisualScriptingMarker, StringComparison.Ordinal))
-            return new Resolution(PackageTypeFate.Stripped, SimpleName(encodedName), null);
+        string simple = SimpleName(encodedName);
+        if (IsGraphType(encodedName, simple))
+            return new Resolution(PackageTypeFate.Stripped, simple, null);
 
         if (encodedName.Contains(ForeignIkMarker, StringComparison.Ordinal))
-            return new Resolution(PackageTypeFate.ForeignIK, SimpleName(encodedName), null);
+            return new Resolution(PackageTypeFate.ForeignIK, simple, null);
 
-        string simple = SimpleName(encodedName);
         if (Carried.Contains(simple) || JoinsGraphs.Contains(simple) || Retired.Contains(simple))
             return new Resolution(PackageTypeFate.Stripped, simple, null);
         if (simple == "ContextMenuSubmenu")
@@ -500,6 +508,9 @@ public static partial class PackageTypeMap
             // neither of our interfaces is a world element a ref could hold
             case "IAvatarAnchor" or "IGrabbable":
                 return typeof(Component);
+            // a tool is our equippable tool, so a tool variable reads as the script tool type
+            case "ITool":
+                return typeof(Components.Interaction.ToolItem);
         }
         var inner = GenericArguments(raw, raw: true);
         // bare IField, any type

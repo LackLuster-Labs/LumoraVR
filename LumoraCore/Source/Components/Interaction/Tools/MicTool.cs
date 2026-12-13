@@ -32,6 +32,8 @@ public sealed class MicTool : EquippableTool
     public readonly Sync<MicPress> Press = new();
     public readonly Sync<MicSignal> Signal = new();
     public readonly SyncRef<User> RecordingUser = new();
+    // keeps the model it came with, nothing gets built over it. set on tools that brought their own look in
+    public readonly Sync<bool> OwnLook = new();
 
     private VoiceRecorder? _recorder;
     private RecordingFormat _format;
@@ -67,9 +69,11 @@ public sealed class MicTool : EquippableTool
     // a handle that runs through the fist, a glowing ring where it meets the head, a grille ball on top and a
     // tally light on the handle. parts stand along +Y, the visual is turned so +Y runs down the tip -xlinka
 
+    protected override bool KeepsOwnLook => OwnLook.Value;
+
     protected override void EnsureVisual()
     {
-        if (Slot == null)
+        if (Slot == null || KeepsOwnLook)
             return;
         var visual = Slot.FindChild("Visual", recursive: false);
         if (!IsMintedHere)
@@ -166,6 +170,8 @@ public sealed class MicTool : EquippableTool
     // the last recorder may have been another machine, gone since -xlinka
     private void ApplyLight(bool live)
     {
+        if (KeepsOwnLook)
+            return;
         var visual = Slot?.FindChild("Visual", recursive: false);
         if (_ring == null || _ring.IsDestroyed)
             _ring = visual?.FindChild("Ring", recursive: false)?.GetComponent<UnlitMaterial>();

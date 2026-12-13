@@ -45,6 +45,7 @@ public sealed class ScriptNodeTool : EquippableTool
 
     // selected nodes, a wired set at a time. synced so every machine tints the cards
     public readonly SyncRefList<ScriptGraphNode> Selected = new();
+    public readonly Sync<bool> OwnLook = new();
 
     private ScriptGraphNode? _holding;
     private HashSet<ScriptGraphNode>? _holdSet;
@@ -141,6 +142,7 @@ public sealed class ScriptNodeTool : EquippableTool
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<World, List<ScriptNodeTool>> InWorld = new();
 
     protected override colorHDR VisualTint => new(0.86f, 0.52f, 0.25f, 1f);
+    protected override bool KeepsOwnLook => OwnLook.Value;
 
     public string? ReadyType => _readyType;
 

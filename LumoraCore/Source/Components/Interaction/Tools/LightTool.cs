@@ -26,6 +26,8 @@ public sealed class LightTool : EquippableTool
     [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Range = new();
     public readonly Sync<ShadowType> Shadows = new();
+    // keeps the model it came with, nothing gets built over it. set on tools that brought their own look in
+    public readonly Sync<bool> OwnLook = new();
 
     // in-progress press state, local on purpose, replicating a half-finished lamp size would fight the owners own writes
     private Light? _placing;
@@ -33,6 +35,8 @@ public sealed class LightTool : EquippableTool
     private float _dragReference;
 
     protected override colorHDR VisualTint => new(1f, 0.85f, 0.35f, 1f);
+
+    protected override bool KeepsOwnLook => OwnLook.Value;
 
     public override void OnInit()
     {

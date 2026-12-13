@@ -39,6 +39,8 @@ public sealed class BrushTool : EquippableTool
     public readonly Sync<float> Smoothing = new();
     [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> EraserSize = new();
+    // keeps the model it came with, nothing gets built over it. set on tools that brought their own look in
+    public readonly Sync<bool> OwnLook = new();
 
     private static readonly colorHDR EraserTint = new(1f, 0.46f, 0.64f, 1f);
 
@@ -81,6 +83,8 @@ public sealed class BrushTool : EquippableTool
     private readonly List<StrokeMesh> _scan = new();
 
     protected override colorHDR VisualTint => Kind.Value == BrushTip.Eraser ? EraserTint : Color.Value;
+
+    protected override bool KeepsOwnLook => OwnLook.Value;
 
     public override bool UsesLaser => !InHeadset;
 

@@ -24,6 +24,8 @@ public sealed class DevToolItem : ToolItem, ILaserHitClassifier
     public readonly Sync<SelectionMode> Selection = new();
     public readonly SyncRef<Slot> SelectedSlot = new();
     public readonly SyncRef<Slot> CurrentGizmoSlot = new();
+    // keeps the model it came with, nothing gets built over it. set on tools that brought their own look in
+    public readonly Sync<bool> OwnLook = new();
 
     private TransformHandle? _activeHandle;
     internal bool IsDraggingGizmo => _activeHandle is { IsDestroyed: false, IsDragging: true };
@@ -456,6 +458,8 @@ public sealed class DevToolItem : ToolItem, ILaserHitClassifier
 
     private void EnsureVisual()
     {
+        if (OwnLook.Value)
+            return;
         if (_visualSlot != null && !_visualSlot.IsRemoved)
         {
             return;

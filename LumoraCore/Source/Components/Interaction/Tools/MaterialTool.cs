@@ -37,6 +37,8 @@ public sealed class MaterialTool : EquippableTool
 
     private readonly SyncRef<MagnetSocket> _cartridge = new();
     private readonly SyncRef<Slot> _areaIndicator = new();
+    // keeps the model it came with, nothing gets built over it. set on tools that brought their own look in
+    public readonly Sync<bool> OwnLook = new();
 
     private UndoBatchScope _stroke;
     private bool _stroking;
@@ -44,6 +46,8 @@ public sealed class MaterialTool : EquippableTool
     private readonly List<Slot> _areaHits = new();
 
     protected override colorHDR VisualTint => new(1f, 1f, 1f, 1f);
+
+    protected override bool KeepsOwnLook => OwnLook.Value;
 
     protected override float3 DefaultLocalTip => float3.Backward * TipDistance;
 
@@ -79,9 +83,11 @@ public sealed class MaterialTool : EquippableTool
 
     // VISUAL
 
+    // a tool with its own look brings its own orb socket too, see UseCartridge, and its own area marker which its
+    // model moves about itself
     protected override void EnsureVisual()
     {
-        if (!MayShape())
+        if (!MayShape() || KeepsOwnLook)
             return;
 
         var cone = Slot.FindChild("Visual", recursive: false) ?? Slot.AddSlot("Visual");
@@ -166,10 +172,16 @@ public sealed class MaterialTool : EquippableTool
         RefreshAreaIndicator();
     }
 
+    internal void UseCartridge(MagnetSocket socket)
+    {
+        if (socket is { IsDestroyed: false } && !ReferenceEquals(_cartridge.Target, socket))
+            _cartridge.Target = socket;
+    }
+
     private void RefreshAreaIndicator()
     {
         var slot = _areaIndicator.Target;
-        if (slot == null || slot.IsDestroyed || !MayShape())
+        if (slot == null || slot.IsDestroyed || !MayShape() || KeepsOwnLook)
             return;
         float radius = MathF.Max(0.005f, AreaRadius.Value);
         var position = float3.Backward * (TipDistance + radius);

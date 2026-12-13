@@ -2765,6 +2765,7 @@ public static partial class PackageObjectImporter
             context.TouchTips.Add(tip);
 
         CopyMembers(component, data, context);
+        PackageMemberMapper.ToolKindK11(component, resolution.SimpleName, data);
         if (component is Components.UI.ContextMenuEntry entry)
         {
             KeepEmptyLabel(entry, data);

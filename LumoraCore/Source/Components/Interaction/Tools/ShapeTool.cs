@@ -34,6 +34,8 @@ public sealed class ShapeTool : EquippableTool
     [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> HullMergeDistance = new(0.01f);
     public readonly Sync<bool> HullFlatShading = new(true);
+    // keeps the model it came with, nothing gets built over it. set on tools that brought their own look in
+    public readonly Sync<bool> OwnLook = new();
 
     private Slot? _hullSlot;
     private ConvexHullMesh? _hullMesh;
@@ -48,6 +50,8 @@ public sealed class ShapeTool : EquippableTool
     private float _pointerDepth;
 
     protected override colorHDR VisualTint => new(0.35f, 0.72f, 1f, 1f);
+
+    protected override bool KeepsOwnLook => OwnLook.Value;
 
     public bool IsDrawingHull => _hullSlot != null;
 
