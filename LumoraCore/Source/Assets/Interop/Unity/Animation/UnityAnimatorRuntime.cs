@@ -47,6 +47,7 @@ public sealed class UnityAnimatorRuntime
     private readonly float[] _a;
     private readonly int[] _ref;
     private readonly float4[] _extra;
+    private readonly float[] _extraPoseWeight, _layerPoseWeight;
     private readonly int[] _extraStamp;
     private readonly int[] _written;
     private readonly float4[] _shownQ, _shownExtra;
@@ -90,6 +91,8 @@ public sealed class UnityAnimatorRuntime
             PlayableWeights[p] = UnityAnimatorController.PlayableDefaultWeight(p);
         int n = graph.Bindings.Count;
         _q = new float4[n]; _a = new float[n]; _ref = new int[n]; _extra = new float4[n]; _extraStamp = new int[n]; _written = new int[n];
+        _extraPoseWeight = new float[n];
+        _layerPoseWeight = new float[n];
         _shownQ = new float4[n]; _shownExtra = new float4[n]; _shownA = new float[n]; _shownRef = new int[n];
         Array.Fill(_shownRef, -1);
         _bq = new float4[n]; _ba = new float[n]; _bc = new float[n]; _brefWeight = new float[n];
@@ -117,6 +120,8 @@ public sealed class UnityAnimatorRuntime
     }
 
     public bool Sitting => PlayableWeights[UnityAnimatorController.SittingPlayable] > 0f;
+    private bool _sittingLeftLeg, _sittingRightLeg;
+    internal bool PosesSeatedLegs => Sitting && _sittingLeftLeg && _sittingRightLeg;
 
     // every layer starts again from its entry like a fresh load, parameters keep their values -xlinka
     public void Restart()
@@ -881,6 +886,7 @@ public sealed class UnityAnimatorRuntime
     public void Evaluate()
     {
         _frame++;
+        _sittingLeftLeg = _sittingRightLeg = false;
         Animated.Clear();
         Changed.Clear();
         _touched.Clear();
@@ -961,16 +967,16 @@ public sealed class UnityAnimatorRuntime
         if (motion < 0)
             return;
         float offset = state.CycleOffsetParameter >= 0 ? Values[state.CycleOffsetParameter] : state.CycleOffset;
-        Motion(motion, time + offset, weight, mirror, layer.Additive, 0);
+        Motion(motion, time + offset, weight, mirror, layer, 0);
     }
 
-    private void Motion(int motion, double time, float weight, bool mirror, bool additive, int depth)
+    private void Motion(int motion, double time, float weight, bool mirror, UnityAnimatorGraph.Layer layer, int depth)
     {
         if (motion < 0 || depth > 32)
             return;
         if (Graph.IsClip(motion))
         {
-            Clip(Graph.Clips[motion], time, weight, mirror, additive);
+            Clip(Graph.Clips[motion], time, weight, mirror, layer);
             return;
         }
         var tree = Graph.TreeOf(motion);
@@ -981,16 +987,33 @@ public sealed class UnityAnimatorRuntime
             float w = weights[i];
             if (w == 0f || tree.Children[i] < 0)
                 continue;
-            Motion(tree.Children[i], time * tree.TimeScale[i] + tree.CycleOffset[i], weight * w, mirror ^ tree.Mirror[i], additive, depth + 1);
+            Motion(tree.Children[i], time * tree.TimeScale[i] + tree.CycleOffset[i], weight * w, mirror ^ tree.Mirror[i], layer, depth + 1);
         }
     }
 
-    private void Clip(UnityAnimatorGraph.Clip clip, double normalized, float weight, bool mirror, bool additive)
+    private bool MovesUnposedRoot(UnityAnimatorGraph.Clip clip, float time, bool[]? allowed)
+    {
+        foreach (var track in clip.RootTracks)
+        {
+            int b = track.Binding;
+            if (_a[b] > 1e-4f || (allowed != null && !allowed[b]))
+                continue;
+            var value = track.Constant ? track.First : UnityAnimatorGraph.Sample(track, time);
+            if (MathF.Abs(value.x - track.Reference.x) > 1e-4f)
+                return true;
+        }
+        return false;
+    }
+
+    private void Clip(UnityAnimatorGraph.Clip clip, double normalized, float weight, bool mirror, UnityAnimatorGraph.Layer layer)
     {
         float length = clip.Length;
         float time = length <= 0f ? 0f
             : clip.Loop ? (float)((normalized - System.Math.Floor(normalized)) * length)
             : (float)System.Math.Clamp(normalized, 0.0, 1.0) * length;
+        bool additive = layer.Additive;
+        // Only the clip moving the root can hold its unchanged muscles over a missing base pose.
+        bool wholePose = additive && MovesUnposedRoot(clip, time, layer.Allowed);
         foreach (var track in clip.Tracks)
         {
             int b = track.Binding;
@@ -1011,6 +1034,8 @@ public sealed class UnityAnimatorRuntime
                 b = binding.Mirror;
             }
             Touch(b);
+            if (additive && binding.Muscle && (wholePose || MathF.Abs(value.x) > 1e-4f))
+                _layerPoseWeight[b] += weight;
             if (binding.Kind == UnityAnimatorGraph.ValueKind.Rotation && Dot(_bq[b], value) < 0f)
                 value = -value;
             _bq[b] += value * weight;
@@ -1048,6 +1073,7 @@ public sealed class UnityAnimatorRuntime
         _btouched[_bcount++] = b;
         _bq[b] = float4.Zero;
         _ba[b] = 0f;
+        _layerPoseWeight[b] = 0f;
         _bc[b] = 0f;
         _bref[b] = -1;
         _brefWeight[b] = 0f;
@@ -1062,6 +1088,12 @@ public sealed class UnityAnimatorRuntime
             if (allowed != null && !allowed[b])
                 continue;
             var kind = Graph.Bindings[b].Kind;
+            if (layer.Playable == UnityAnimatorController.SittingPlayable
+                && (layer.Additive ? _layerPoseWeight[b] : _ba[b]) * weight > 1e-4f)
+            {
+                _sittingLeftLeg |= Graph.Bindings[b].BodyPart == UnityAnimatorGraph.LeftLegPart;
+                _sittingRightLeg |= Graph.Bindings[b].BodyPart == UnityAnimatorGraph.RightLegPart;
+            }
             if (layer.Additive)
             {
                 if (_ba[b] == 0f || kind == UnityAnimatorGraph.ValueKind.Reference)
@@ -1069,9 +1101,11 @@ public sealed class UnityAnimatorRuntime
                 if (_extraStamp[b] != _frame)
                 {
                     _extraStamp[b] = _frame;
+                    _extraPoseWeight[b] = 0f;
                     _extras.Add(b);
                     _extra[b] = kind == UnityAnimatorGraph.ValueKind.Rotation ? new float4(0, 0, 0, 1) : float4.Zero;
                 }
+                _extraPoseWeight[b] += _layerPoseWeight[b] * weight;
                 if (kind == UnityAnimatorGraph.ValueKind.Rotation)
                 {
                     var d = _bq[b] + new float4(0, 0, 0, 1) * (1f - _ba[b]);
@@ -1121,6 +1155,9 @@ public sealed class UnityAnimatorRuntime
     public float Amount(int binding) => _a[binding];
 
     public bool HasExtra(int binding) => _extraStamp[binding] == _frame;
+
+    internal float AdditivePoseWeight(int binding)
+        => HasExtra(binding) ? System.Math.Clamp(_extraPoseWeight[binding], 0f, 1f) : 0f;
 
     // a layer that adds nothing on top wrote the property this frame, if only its default
     public bool Composed(int binding) => _written[binding] == _frame;

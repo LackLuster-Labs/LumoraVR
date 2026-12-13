@@ -116,6 +116,11 @@ public sealed class ImportedBodyAnimation : Component
         && Full(BodyNode.RightUpperLeg) && Full(BodyNode.RightLowerLeg);
     private bool Full(BodyNode node) => Pose.TryGetValue(node, out var pose) && pose.Weight >= .999f;
 
+    internal bool HasLeftLegPose => Pose.ContainsKey(BodyNode.LeftUpperLeg) || Pose.ContainsKey(BodyNode.LeftLowerLeg)
+        || Pose.ContainsKey(BodyNode.LeftFoot) || Pose.ContainsKey(BodyNode.LeftToes);
+    internal bool HasRightLegPose => Pose.ContainsKey(BodyNode.RightUpperLeg) || Pose.ContainsKey(BodyNode.RightLowerLeg)
+        || Pose.ContainsKey(BodyNode.RightFoot) || Pose.ContainsKey(BodyNode.RightToes);
+
     public override void OnUpdate(float delta) => Sample();
 
     private static readonly floatQ[] ReferenceInverse = BuildReferenceInverse();
@@ -150,6 +155,8 @@ public sealed class ImportedBodyAnimation : Component
     public void Sample()
     {
         Pose.Clear();
+        HeadAnimated = LeftHandAnimated = RightHandAnimated = HipAnimated = LeftFootAnimated = RightFootAnimated = false;
+        _handedOver = PoseHeld = SitPosed = false;
         var rig = Rig.Target;
         if (!Enabled.Value || !Slot.IsActive || !PreferImported.Value || rig == null || rig.IsDestroyed
             || RestRotations.Count != 55 || ParentRotations.Count != 55 || ParentBones.Count != 55) return;
@@ -165,22 +172,7 @@ public sealed class ImportedBodyAnimation : Component
     private void Decode(HumanoidRig rig)
     {
         var orientation = Orientation.Value;
-        HeadAnimated = LeftHandAnimated = RightHandAnimated = HipAnimated = LeftFootAnimated = RightFootAnimated = PoseHeld = SitPosed = false;
-        foreach (var source in Sources)
-        {
-            if (source == null || source.IsDestroyed)
-                continue;
-            PoseHeld |= source.HoldsPose;
-            SitPosed |= source.Runtime?.Sitting == true;
-            HeadAnimated |= source.TrackingMode(0) == 2;
-            LeftHandAnimated |= source.TrackingMode(1) == 2;
-            RightHandAnimated |= source.TrackingMode(2) == 2;
-            HipAnimated |= source.TrackingMode(3) == 2;
-            LeftFootAnimated |= source.TrackingMode(4) == 2;
-            RightFootAnimated |= source.TrackingMode(5) == 2;
-        }
-        // head and both hands gone to the animation so the whole body plays it and nothing tracked goes back on -xlinka
-        _handedOver = HeadAnimated && LeftHandAnimated && RightHandAnimated;
+        var orientationInverse = orientation.Inverse;
         foreach (var source in Sources)
         {
             if (source == null || source.IsDestroyed || !source.Enabled.Value || !source.Slot.IsActive
@@ -188,8 +180,15 @@ public sealed class ImportedBodyAnimation : Component
             if (!_decoders.TryGetValue(source, out var decoder)) _decoders[source] = decoder = new UnityHumanoidPose();
             decoder.Sample(runtime);
             if (!decoder.HasPose) continue;
+            PoseHeld |= source.HoldsPose;
+            SitPosed |= runtime.PosesSeatedLegs;
+            HeadAnimated |= source.TrackingMode(0) == 2;
+            LeftHandAnimated |= source.TrackingMode(1) == 2;
+            RightHandAnimated |= source.TrackingMode(2) == 2;
+            HipAnimated |= source.TrackingMode(3) == 2;
+            LeftFootAnimated |= source.TrackingMode(4) == 2;
+            RightFootAnimated |= source.TrackingMode(5) == 2;
             Cache(rig);
-            var orientationInverse = orientation.Inverse;
             for (int i = 0; i < 55; i++)
                 _desired[i] = (orientation * decoder.GlobalRotations[i] * ReferenceInverse[i] * orientationInverse * _rest[i]).Normalized;
             for (int i = 0; i < 55; i++)
@@ -217,6 +216,10 @@ public sealed class ImportedBodyAnimation : Component
                 Pose[Nodes[i]] = new(rotation, weight, position, decoder.PositionWeight);
             }
         }
+        // An empty sitting layer must leave the seat's pelvis and foot targets alone.
+        SitPosed &= HasLeftLegPose && HasRightLegPose;
+        _handedOver = HeadAnimated && LeftHandAnimated && RightHandAnimated && HipAnimated
+            && LeftFootAnimated && RightFootAnimated && ReplacesFeet;
     }
 
     // replicate the wearers resolved animation pose because IsLocal layers differ on remote peers - xlinka

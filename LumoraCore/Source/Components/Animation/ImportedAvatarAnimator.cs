@@ -625,7 +625,8 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
         while (MotionInputs.Count < MotionNames.Length) MotionInputs.Add(0);
         double now = World.Time.TotalTime;
         var controller = root.Slot.GetComponent<CharacterController>();
-        var velocity = root.Slot.GlobalVectorToLocal(controller?.GetVelocity() ?? float3.Zero) / MathF.Max(root.GlobalScale, 1e-4f);
+        // WorldToLocal already removes the user's scale.
+        var velocity = root.Slot.GlobalVectorToLocal(controller?.GetVelocity() ?? float3.Zero);
         var input = Engine.Current?.InputInterface;
         bool vr = input?.IsVRActive == true;
         bool seated = root.Slot.GetComponent<LocomotionController>()?.SeatHoldsCharacter == true;

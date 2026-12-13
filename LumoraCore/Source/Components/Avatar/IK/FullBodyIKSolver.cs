@@ -1314,19 +1314,24 @@ public sealed class FullBodyIKSolver
         SolveArm(BodyNode.LeftUpperArm, _lShoulder, _lUpper, _lLower, _lHand, _lUpperArmLen, _lLowerArmLen, _lShoulderLen, in leftHand, lArmSide);
         SolveArm(BodyNode.RightUpperArm, _rShoulder, _rUpper, _rLower, _rHand, _rUpperArmLen, _rLowerArmLen, _rShoulderLen, in rightHand, rArmSide);
 
-        SolveLeg(_lHip, _lKnee, _lFoot, _lToe, _lToeRel, _lUpperLegLen, _lLowerLegLen, _bindLFootRot, in leftFoot);
-        SolveLeg(_rHip, _rKnee, _rFoot, _rToe, _rToeRel, _rUpperLegLen, _rLowerLegLen, _bindRFootRot, in rightFoot);
-        ApplyBodyAnimation(headTarget, pelvisTarget, leftHand, rightHand, leftFoot, rightFoot, lArmSide, rArmSide);
+        SolveLegsAndApplyAnimation(headTarget, pelvisTarget, leftHand, rightHand, leftFoot, rightFoot, lArmSide, rArmSide);
         _curBodyForward = flatForward;
         _curBodyRight = flatRight;
     }
 
-    private void ApplyBodyAnimation(in Target head, in Target pelvis, in Target leftHand, in Target rightHand,
+    private void SolveLegsAndApplyAnimation(in Target head, in Target pelvis, in Target leftHand, in Target rightHand,
         in Target leftFoot, in Target rightFoot, float leftSide, float rightSide)
     {
-        var source = BodyAnimation;
+        var source = BodyAnimation is { IsAvailable: true } active && _rig != null ? active : null;
         AnimatedHeadOffset = null;
-        if (source == null || !source.IsAvailable || _rig == null) return;
+        // Leave unkeyed legs until the hips are in their final position. A keyed leg needs the gait to blend over.
+        bool solveLeftLast = source is { KeepsTracking: true, HasLeftLegPose: false };
+        bool solveRightLast = source is { KeepsTracking: true, HasRightLegPose: false };
+        if (!solveLeftLast)
+            SolveLeg(_lHip, _lKnee, _lFoot, _lToe, _lToeRel, _lUpperLegLen, _lLowerLegLen, _bindLFootRot, in leftFoot);
+        if (!solveRightLast)
+            SolveLeg(_rHip, _rKnee, _rFoot, _rToe, _rToeRel, _rUpperLegLen, _rLowerLegLen, _bindRFootRot, in rightFoot);
+        if (source == null || _rig == null) return;
         bool tracking = source.KeepsTracking;
         bool hipsPlaced = false;
         foreach (var node in DrivenNodes)
@@ -1394,13 +1399,15 @@ public sealed class FullBodyIKSolver
             SolveArm(BodyNode.LeftUpperArm, _lShoulder, _lUpper, _lLower, _lHand, _lUpperArmLen, _lLowerArmLen, _lShoulderLen, leftHand, leftSide);
         if (rightHand.Valid && rightHand.PositionWeight > 0 && !source.RightHandAnimated)
             SolveArm(BodyNode.RightUpperArm, _rShoulder, _rUpper, _rLower, _rHand, _rUpperArmLen, _rLowerArmLen, _rShoulderLen, rightHand, rightSide);
-        if (AnimatedLeftFootTracked && (!source.LeftFootAnimated || AnimatedLeftFootProvided)) SolveLeg(_lHip, _lKnee, _lFoot, _lToe, _lToeRel, _lUpperLegLen, _lLowerLegLen, _bindLFootRot, leftFoot);
+        if (solveLeftLast || (AnimatedLeftFootTracked && (!source.LeftFootAnimated || AnimatedLeftFootProvided)))
+            SolveLeg(_lHip, _lKnee, _lFoot, _lToe, _lToeRel, _lUpperLegLen, _lLowerLegLen, _bindLFootRot, leftFoot);
         else if (groundedLeft.Valid)
         {
             SolveLeg(_lHip, _lKnee, _lFoot, _lToe, _lToeRel, _lUpperLegLen, _lLowerLegLen, _bindLFootRot, groundedLeft);
             if (_lToe != null) WriteGlobalRotation(_lToe, leftToeRotation);
         }
-        if (AnimatedRightFootTracked && (!source.RightFootAnimated || AnimatedRightFootProvided)) SolveLeg(_rHip, _rKnee, _rFoot, _rToe, _rToeRel, _rUpperLegLen, _rLowerLegLen, _bindRFootRot, rightFoot);
+        if (solveRightLast || (AnimatedRightFootTracked && (!source.RightFootAnimated || AnimatedRightFootProvided)))
+            SolveLeg(_rHip, _rKnee, _rFoot, _rToe, _rToeRel, _rUpperLegLen, _rLowerLegLen, _bindRFootRot, rightFoot);
         else if (groundedRight.Valid)
         {
             SolveLeg(_rHip, _rKnee, _rFoot, _rToe, _rToeRel, _rUpperLegLen, _rLowerLegLen, _bindRFootRot, groundedRight);
@@ -3959,8 +3966,8 @@ public sealed class FullBodyIKSolver
         // visible offsets must match the solve lengths, FixTransforms restores them each frame -xlinka
         if (!WriteBonePositions && writeMapped)
         {
-            ScaleLimbSegment(hip, knee, upperLen / MathF.Max(restUpper, 1e-6f));
-            ScaleLimbSegment(knee, foot, lowerLen / MathF.Max(restLower, 1e-6f));
+            SetSegmentLength(hip, knee, upperLen / MathF.Max(restUpper, 1e-6f));
+            SetSegmentLength(knee, foot, lowerLen / MathF.Max(restLower, 1e-6f));
         }
 
         float3 axis = goalPos - root;
@@ -4104,9 +4111,9 @@ public sealed class FullBodyIKSolver
 
         if (!WriteBonePositions)
         {
-            ScaleLimbSegment(leg.Thigh, leg.Knee, thighLen / MathF.Max(shape.Thigh, 1e-6f));
-            ScaleLimbSegment(leg.Knee, leg.Hock, shinLen / MathF.Max(shape.Shin, 1e-6f));
-            ScaleLimbSegment(leg.Hock, leg.Ball, metaLen / MathF.Max(shape.Metatarsal, 1e-6f));
+            SetSegmentLength(leg.Thigh, leg.Knee, thighLen / MathF.Max(shape.Thigh, 1e-6f));
+            SetSegmentLength(leg.Knee, leg.Hock, shinLen / MathF.Max(shape.Shin, 1e-6f));
+            SetSegmentLength(leg.Hock, leg.Ball, metaLen / MathF.Max(shape.Metatarsal, 1e-6f));
         }
         else
         {
@@ -4158,20 +4165,6 @@ public sealed class FullBodyIKSolver
 
     private static float Lerp(float a, float b, float t) => a + (b - a) * t;
 
-
-    private void ScaleLimbSegment(Slot root, Slot end, float scale)
-    {
-        if (MathF.Abs(scale - 1f) < 1e-6f)
-            return;
-        Slot? ancestor = end;
-        while (ancestor != null && ancestor != root)
-            ancestor = ancestor.Parent;
-        if (ancestor != root)
-            return;
-        for (Slot? bone = end; bone != null && bone != root; bone = bone.Parent)
-            SetLp(bone, Lp(bone) * scale);
-    }
-
     // toe rides the foot at its captured relative rotation, curling about the foots right axis with StepLift
     // tracked or planted feet leave it at rest
     private void SolveToe(Slot foot, Slot? toe, floatQ toeRel, float stepLift)
@@ -4204,8 +4197,6 @@ public sealed class FullBodyIKSolver
         return System.Math.Clamp(ratio / MathF.Sqrt(1f - height * height), 1f, maximum);
     }
 
-    // from the rest offsets not current, an animated body solves its arms twice a frame
-    // and unnamed bones inside the arm arent reset with the rest
     private void SetArmLength(ref float held, Slot? upper, Slot? lower, Slot? hand, float scale)
     {
         if (held == scale)
@@ -4215,6 +4206,7 @@ public sealed class FullBodyIKSolver
         SetSegmentLength(lower, hand, scale);
     }
 
+    // A limb can be solved again after animation. Both passes start from the same bind offsets.
     private void SetSegmentLength(Slot? root, Slot? end, float scale)
     {
         if (root == null || end == null || root.IsDestroyed || end.IsDestroyed)
@@ -4225,7 +4217,11 @@ public sealed class FullBodyIKSolver
         if (ancestor != root)
             return;
         for (Slot? bone = end; bone != null && bone != root; bone = bone.Parent)
-            SetLp(bone, RestLocal(bone).Position * scale);
+        {
+            var offset = RestLocal(bone).Position * scale;
+            if (Lp(bone) != offset)
+                SetLp(bone, offset);
+        }
     }
 
     // over-extend up to MaxStretch past reach, keeps the foot on target without a rigid snap

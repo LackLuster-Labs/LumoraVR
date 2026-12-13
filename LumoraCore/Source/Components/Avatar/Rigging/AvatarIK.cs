@@ -860,7 +860,7 @@ public class AvatarIK : Component, IAvatarEquipReceiver
 
         // an avatars own sitting layer poses it in a seat, what the seat lays on hips and feet stands down and the
         // seat still holds where the user is. real trackers stay -xlinka
-        _ownSit = BodyAnimation.Target?.SitPosed == true;
+        _ownSit = BodyAnimation.Target is { IsAvailable: true, SitPosed: true };
         bool pelvisTracked = IsBodyNodeDriven(_pelvisNode.Target);
         _pelvisForced = !pelvisTracked && ForcePelvisProxy.Value && ForcedPoint(_pelvisProxy) != null;
         _pelvisDriven = (pelvisTracked || _pelvisForced) && !(_ownSit && IsProvided(_pelvisNode.Target));

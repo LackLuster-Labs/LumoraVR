@@ -13,6 +13,7 @@ namespace Lumora.Core.Assets.Interop.Unity;
 public sealed class UnityAnimatorGraph
 {
     public enum ValueKind : byte { Float, Vector, Rotation, Reference }
+    internal const int LeftLegPart = 3, RightLegPart = 4;
 
     public sealed class Binding
     {
@@ -57,6 +58,7 @@ public sealed class UnityAnimatorGraph
         public float Length;
         public bool Loop;
         public Track[] Tracks = Array.Empty<Track>();
+        internal Track[] RootTracks = Array.Empty<Track>();
         public ReferenceTrack[] References = Array.Empty<ReferenceTrack>();
         public bool Constant;
         public int[] Set = Array.Empty<int>();
@@ -404,7 +406,7 @@ public sealed class UnityAnimatorGraph
                 return 2;
             if (rest.StartsWith("Upper Leg", StringComparison.Ordinal) || rest.StartsWith("Lower Leg", StringComparison.Ordinal)
                 || rest.StartsWith("Foot", StringComparison.Ordinal) || rest.StartsWith("Toes", StringComparison.Ordinal))
-                return left ? 3 : 4;
+                return left ? LeftLegPart : RightLegPart;
             return left ? 5 : 6;
         }
         if (attribute.StartsWith("Neck", StringComparison.Ordinal) || attribute.StartsWith("Head", StringComparison.Ordinal)
@@ -487,6 +489,7 @@ public sealed class UnityAnimatorGraph
             return track;
         }
         clip.Tracks = tracks.ToArray();
+        clip.RootTracks = tracks.Where(t => !t.NoDelta && Bindings[t.Binding].BodyPart == 0).ToArray();
         clip.References = source.References.Select(c => new ReferenceTrack
         {
             Binding = Bind(new UnityBinding(c.Path, c.ClassId, c.Attribute, c.Script), ValueKind.Reference),
