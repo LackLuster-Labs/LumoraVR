@@ -140,6 +140,12 @@ public sealed class SRanipalDriver : IInputDriver
             return false;
         }
 
+        if (SR.IsRuntimeRunning())
+        {
+            LumoraLogger.Log("SRanipal: attaching to the running service.");
+            return true;
+        }
+
         var runtimeExe = SR.FindRuntimeExecutable();
         if (runtimeExe != null)
         {
@@ -320,6 +326,11 @@ public sealed class SRanipalDriver : IInputDriver
         {
             RunWorker();
         }
+        catch (Exception ex)
+        {
+            _unusable = true;
+            LumoraLogger.Error($"SRanipal: stopping tracking after a driver error. {ex}");
+        }
         finally
         {
             // stopped or a native call threw, release everything. the frame thread has to stop reading this snapshot
@@ -331,6 +342,9 @@ public sealed class SRanipalDriver : IInputDriver
 
     private void RunWorker()
     {
+        if (!AwaitRuntime())
+            return;
+
         // the first load and the first call happen here, off the frame, and never beside another client
         if (SR.OtherClientModule() is { } holder)
         {
@@ -338,9 +352,11 @@ public sealed class SRanipalDriver : IInputDriver
             _unusable = true;
             return;
         }
-        BeginCall("the library check");
-        bool usable = SR.IsLibraryUsable();
-        EndCall();
+        LumoraLogger.StartupCheckpoint("SRanipal: loading the direct client.");
+        BeginCall("the headset check");
+        bool usable, proEye;
+        try { usable = SR.TryDetectHeadset(out proEye); }
+        finally { EndCall(); }
         if (!usable)
         {
             _unusable = true;
@@ -349,7 +365,9 @@ public sealed class SRanipalDriver : IInputDriver
             return;
         }
 
-        InitializeModules();
+        if (!proEye)
+            LumoraLogger.Log("SRanipal: no Vive Pro Eye detected, skipping the eye camera.");
+        InitializeModules(proEye);
         if (_stopping)
             return;
 
@@ -423,27 +441,26 @@ public sealed class SRanipalDriver : IInputDriver
         TryInitialize(anipalType, 1, last: false);
     }
 
-    private void InitializeModules()
+    private void InitializeModules(bool proEye)
     {
         const int MaxAttempts = 6;
-        bool eyeSettled = false;
+        bool eyeSettled = !proEye;
         bool lipSettled = false;
 
         for (int attempt = 1; attempt <= MaxAttempts; attempt++)
         {
             bool last = attempt == MaxAttempts;
+            // RunWorker already took the one permitted service start for the first attempt.
+            if (_stopping || (attempt > 1 && !AwaitRuntime()))
+                return;
             if (!eyeSettled)
             {
-                if (!AwaitRuntime())
-                    return;
                 eyeSettled = TryInitialize(SR.AnipalTypeEye, attempt, last);
+                if (!lipSettled && !AwaitRuntime())
+                    return;
             }
             if (!lipSettled)
-            {
-                if (!AwaitRuntime())
-                    return;
                 lipSettled = TryInitialize(SR.AnipalTypeLip, attempt, last);
-            }
             if ((eyeSettled && lipSettled) || last)
                 return;
             if (_stopSignal.Wait(RetryDelayMs))
@@ -496,6 +513,8 @@ public sealed class SRanipalDriver : IInputDriver
         string label = isLip ? "lip" : "eye";
 
         SR.SRError result;
+        if (attempt == 1)
+            LumoraLogger.StartupCheckpoint($"SRanipal: opening the {label} tracker.");
         BeginCall($"the {label} module start");
         try
         {

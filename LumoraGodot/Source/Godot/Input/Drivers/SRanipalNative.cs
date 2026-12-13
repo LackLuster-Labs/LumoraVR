@@ -264,7 +264,6 @@ internal static class SRanipalNative
     };
 
     private static bool _resolverInstalled;
-    private static volatile int _probeState; // 0 = unknown, 1 = usable, 2 = not usable
     private static volatile bool _touched;
 
     // true once the game has loaded or tried to load the library, from then on SRanipal.dll in the process is ours
@@ -277,8 +276,9 @@ internal static class SRanipalNative
     // in-process SRanipal freeze each other, a player's main thread stopped dead inside the layer a second after our
     // modules came up. before our own load any SRanipal module counts, after it only the layer does - xlinka
     public const string FacialLayerModule = "ViveOpenXRFacialTracking.dll";
-    private static readonly string[] OtherClientModules = { FacialLayerModule, "SRanipal.dll", "ViveSR_Client.dll" };
-    private static readonly string[] LayerModules = { FacialLayerModule };
+    private const string SrWorksLayerModule = "ViveOpenXRSRWorks.dll";
+    private static readonly string[] OtherClientModules = { FacialLayerModule, SrWorksLayerModule, "SRanipal.dll", "ViveSR_Client.dll" };
+    private static readonly string[] LayerModules = { FacialLayerModule, SrWorksLayerModule };
 
     public static bool IsFacialLayer(string module) => string.Equals(module, FacialLayerModule, StringComparison.OrdinalIgnoreCase);
 
@@ -305,7 +305,7 @@ internal static class SRanipalNative
     // waits a bounded time. null when it did not answer in time
     public static bool? ProbeViveProEye(int waitMs)
     {
-        var probe = System.Threading.Tasks.Task.Run(SafeIsViveProEye);
+        var probe = System.Threading.Tasks.Task.Run(() => TryDetectHeadset(out bool proEye) && proEye);
         return probe.Wait(waitMs) ? probe.Result : null;
     }
 
@@ -431,47 +431,29 @@ internal static class SRanipalNative
         return IntPtr.Zero;
     }
 
-    public static bool IsLibraryUsable()
+    // A successful call returning false is the normal case with a standalone lip tracker.
+    public static bool TryDetectHeadset(out bool proEye)
     {
-        if (_probeState != 0)
-            return _probeState == 1;
-
+        proEye = false;
         _touched = true;
         EnsureResolver();
         try
         {
-            IsViveProEye();
-            _probeState = 1;
+            proEye = IsViveProEye();
+            return true;
         }
         catch (DllNotFoundException)
         {
-            _probeState = 2;
+            return false;
         }
         catch (EntryPointNotFoundException ex)
         {
             LumoraLogger.Warn($"SRanipal: the library loaded but is the wrong one ({ex.Message}).");
-            _probeState = 2;
         }
         catch (Exception ex)
         {
             LumoraLogger.Warn($"SRanipal: the library could not be called ({ex.GetType().Name}: {ex.Message}).");
-            _probeState = 2;
         }
-        return _probeState == 1;
-    }
-
-    // IsViveProEye without the exceptions, for the detection gate
-    public static bool SafeIsViveProEye()
-    {
-        if (!IsLibraryUsable())
-            return false;
-        try
-        {
-            return IsViveProEye();
-        }
-        catch
-        {
-            return false;
-        }
+        return false;
     }
 }

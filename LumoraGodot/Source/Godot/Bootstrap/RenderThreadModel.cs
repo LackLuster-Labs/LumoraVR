@@ -51,8 +51,6 @@ internal static class RenderThreadModel
         Write(body);
     }
 
-    // every implicit OpenXR layer loads like it does in any other app. --block-xr-layers=<pattern> is the emergency
-    // switch, the engine reads it before or after -- and keeps the layers it names out of that one start - xlinka
     private static void ReportLayers()
     {
         if (!OperatingSystem.IsWindows())
@@ -68,9 +66,10 @@ internal static class RenderThreadModel
             if (arg.StartsWith(BlockOption, StringComparison.Ordinal))
                 blocked.Add(arg.Substring(BlockOption.Length));
         }
-        LumoraLogger.Log(blocked.Count == 0
-            ? "OpenXR layers: every installed layer loads, nothing is blocked"
-            : $"OpenXR layers: {BlockOption}{string.Join(",", blocked)} keeps the layers it names out of this start");
+        if (OS.HasEnvironment("DISABLE_XR_APILAYER_ULTRALEAP_HAND_TRACKING_1"))
+            LumoraLogger.Log("OpenXR: Ultraleap is disabled for this process. Use --allow-ultraleap to opt out of the SteamVR controller workaround.");
+        if (blocked.Count > 0)
+            LumoraLogger.Log($"OpenXR layers: {BlockOption}{string.Join(",", blocked)} keeps the layers it names out of this start");
     }
 
     private static void Report(bool want)

@@ -14,8 +14,7 @@ about: a runtime known to take OpenXR 1.0 only is asked for 1.0 straight away, s
 	bool create_instance();
 @@ replace
 	bool create_instance();
-	// lumora: true when the active runtime is one known to refuse OpenXR 1.1, Windows only, see openxr_api.cpp - xlinka
-	static bool lumora_active_runtime_takes_1_0_only();
+	static bool lumora_uses_steamvr();
 @@ end
 
 
@@ -28,8 +27,8 @@ about: a runtime known to take OpenXR 1.0 only is asked for 1.0 straight away, s
 @@ replace
 #ifdef WINDOWS_ENABLED
 	// lumora: a refused 1.1 instance loads, starts and unloads every API layer once before the real one, see
-	// lumora_active_runtime_takes_1_0_only at the end of this file - xlinka
-	if (custom_version.is_empty() && init_version == XR_API_VERSION_1_1 && lumora_active_runtime_takes_1_0_only()) {
+	// lumora_uses_steamvr at the end of this file - xlinka
+	if (custom_version.is_empty() && init_version == XR_API_VERSION_1_1 && lumora_uses_steamvr()) {
 		print_line("OpenXR: the active runtime takes OpenXR 1.0 only, asking for 1.0 straight away");
 		init_version = XR_API_VERSION_1_0;
 	}
@@ -60,7 +59,7 @@ void OpenXRAPI::set_emulate_environment_blend_mode_alpha_blend(bool p_enabled) {
 // lumora: the loader's own runtime pick, XR_RUNTIME_JSON then ActiveRuntime in the machine hive. only a runtime
 // known to refuse 1.1 says yes, an unknown one keeps the 1.1 try and its fallback. near the end of the file so
 // windows.h reaches almost nothing else here - xlinka
-bool OpenXRAPI::lumora_active_runtime_takes_1_0_only() {
+bool OpenXRAPI::lumora_uses_steamvr() {
 	String manifest = OS::get_singleton()->get_environment("XR_RUNTIME_JSON");
 	if (manifest.is_empty()) {
 		HKEY key = nullptr;

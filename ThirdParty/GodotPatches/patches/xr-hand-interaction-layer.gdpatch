@@ -1,13 +1,12 @@
 about: no hand interaction extension is asked for that the action map never binds, and a hand tracking layer's own hand interaction profile stays off for this process, so it can't stand between us and the runtime on the action calls
 # issue 265: with a PC hand tracking layer installed every boolean action came back XR_ERROR_INSTANCE_LOST
 # ("couldn't get action boolean" thousands of times) while floats and poses worked, so the trigger and grip did and
-# the menu and context menu buttons never did. that layer only touches the action calls through its hand interaction
-# feature (XR_MSFT_hand_interaction, XR_EXT_hand_interaction, palm pose), on by default, and the engine always asked
-# for XR_MSFT_hand_interaction although no profile in our map uses it
+# the menu and context menu buttons never did. The engine asked for XR_MSFT_hand_interaction although no
+# profile in our map uses it.
 # XR_MSFT_hand_interaction is only asked for when xr/openxr/extensions/lumora_msft_hand_interaction is on (default
 # off). before the instance is made the layer's own documented switch ULTRALEAP_OPENXR_FEATURE_HAND_INTERACTION is
-# set to false for this process only, unless the player set it already or that setting is on. the layer still loads
-# and its XR_EXT_hand_tracking keeps working, nothing outside this process changes
+# set to false for this process only, unless the player set it already or that setting is on.
+# On Windows with SteamVR this wasn't enough. See xr-layer-blocklist for the process override.
 
 @@ file: modules/openxr/extensions/openxr_wmr_controller_extension.cpp
 @@ hunk: settings include
