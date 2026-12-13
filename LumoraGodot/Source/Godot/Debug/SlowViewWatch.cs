@@ -72,11 +72,22 @@ internal static class SlowViewWatch
             if (load >= 0)
                 line.Append(CultureInfo.InvariantCulture, $", machine {load}% used");
         }
-        // only on a slow frame, a threaded server would sync for it
-        long draw = (long)RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.PipelineCompilationsDraw);
-        if (_drawPipelines >= 0)
-            line.Append(CultureInfo.InvariantCulture, $"; {draw - _drawPipelines} pipelines built at draw time since the last of these");
-        _drawPipelines = draw;
+        if (Lumora.Core.Engine.PaceVrLoads)
+        {
+            // Asking the render thread for live counters can stall the next headset frame too.
+            _drawPipelines = -1;
+            long textureKiB = Lumora.Godot.Hooks.MainThreadWork.LastPictureBytes >> 10;
+            int pending = Lumora.Core.Assets.ShaderBuildStatus.Pending;
+            line.Append(CultureInfo.InvariantCulture, $"; VR load, last texture batch {textureKiB} KiB, {pending} shaders pending");
+            line.Append(CultureInfo.InvariantCulture, $", last sample {Lumora.Core.MemoryWatch.CardBytes >> 20} MiB on card, {Lumora.Core.MemoryWatch.PipelinesCompiled} pipelines compiled");
+        }
+        else
+        {
+            long draw = (long)RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.PipelineCompilationsDraw);
+            if (_drawPipelines >= 0)
+                line.Append(CultureInfo.InvariantCulture, $"; {draw - _drawPipelines} pipelines built at draw time since the last of these");
+            _drawPipelines = draw;
+        }
         if (stages != null && stages.Length == StageNames.Length && stages[1] >= 0.0)
         {
             line.Append("; engine");

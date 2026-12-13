@@ -56,7 +56,8 @@ internal static class VideoMemoryWatch
         long card = textures + buffers;
         Lumora.Core.MemoryWatch.NoteRenderer(total, pipelines, Lumora.Core.Assets.ShaderBuildStatus.Held);
         Lumora.Core.MemoryWatch.NoteCard(card);
-        if (_highest >= 0 && card - _highest < Step)
+        // Keep sampling memory during joins, but leave the full scene walk until the headset has settled.
+        if (Lumora.Core.Engine.PaceVrLoads || (_highest >= 0 && card - _highest < Step))
             return;
         long before = _highest;
         _highest = card;

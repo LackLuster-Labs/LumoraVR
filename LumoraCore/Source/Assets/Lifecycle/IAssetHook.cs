@@ -42,7 +42,8 @@ public interface ITextureAssetHook : IAssetHook
 
 public sealed class TextureUploadRequest
 {
-    public byte[][] MipLevels { get; init; } = System.Array.Empty<byte[]>();
+    private byte[][] _mipLevels = System.Array.Empty<byte[]>();
+    public byte[][] MipLevels { get => _mipLevels; init => _mipLevels = value; }
 
     public int Width { get; init; }
     public int Height { get; init; }
@@ -75,6 +76,13 @@ public sealed class TextureUploadRequest
     // fires once the renderer has its own copy and CPU work is done, compression too, before the upload waits on main
     // callers pixels are free after this
     public System.Action? Prepared { get; init; }
+
+    public void FinishPreparation()
+    {
+        // the queued upload still needs the metadata, keeping the pixels here doubles the memory
+        _mipLevels = System.Array.Empty<byte[]>();
+        Prepared?.Invoke();
+    }
 }
 
 public interface IRenderTextureAssetHook : ITextureAssetHook

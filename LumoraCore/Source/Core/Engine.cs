@@ -298,6 +298,14 @@ public class Engine : IDisposable
     private static double _displayFrameMs = 1000.0 / 60.0;
     private static double _loadScale = 1.0;
 
+    // The runner samples XR on the main thread. Asset workers mustn't query the headset.
+    private static volatile bool _paceVrLoads;
+    public static bool PaceVrLoads
+    {
+        get => _paceVrLoads;
+        set => _paceVrLoads = value;
+    }
+
     public static double LoadScale => _loadScale;
 
     public static double DisplayFrameMs => _displayFrameMs;
@@ -838,7 +846,8 @@ public class Engine : IDisposable
             return;
 
         _metrics.BeginFrame();
-        _loadScale = System.Math.Clamp(delta * 1000.0 / _displayFrameMs, 1.0, MaxLoadScale);
+        // A missed headset refresh shouldn't give the loader extra work on the next frame.
+        _loadScale = PaceVrLoads ? 1.0 : System.Math.Clamp(delta * 1000.0 / _displayFrameMs, 1.0, MaxLoadScale);
         OpenLoadWindow();
         OnPreUpdate?.Invoke(delta);
 

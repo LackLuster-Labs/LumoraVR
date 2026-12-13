@@ -126,7 +126,7 @@ public partial class TextureAssetHook
         if (version != source.Version)
             return false;
 
-        System.Threading.Tasks.Task.Run(() =>
+        System.Threading.Tasks.Task.Run(async () =>
         {
             Rid built = default;
             Image? image = null;
@@ -136,7 +136,8 @@ public partial class TextureAssetHook
                 image = ReadStreamLevel(source, level, out failure);
                 if (image != null)
                 {
-                    built = BuildOffMain(image);
+                    var swap = await BuildOffMainAsync(image, false, Lumora.Core.Engine.PaceVrLoads).ConfigureAwait(false);
+                    built = swap.Built;
                     if (built.IsValid)
                     {
                         image.Dispose();

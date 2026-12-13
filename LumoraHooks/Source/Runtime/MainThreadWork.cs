@@ -5,6 +5,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Threading;
+using System.Threading.Tasks;
 using Godot;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
@@ -17,6 +18,8 @@ public static class MainThreadWork
 {
     private const double BudgetMs = 4.0;
     private const long ByteBudget = 32L * 1024 * 1024;
+    private const long VrByteBudget = 8L * 1024 * 1024;
+    private const double VrBudgetMs = 2.0;
     private const double SlowMs = 100.0;
     private const long PictureFloorBytes = 8L * 1024 * 1024;
     private const double PictureFloorMs = 1.5;
@@ -27,12 +30,15 @@ public static class MainThreadWork
     private static readonly ConcurrentQueue<Item> _builds = new();
     private static readonly ConcurrentQueue<Item> _pictures = new();
     private static int _attached;
+    private static long _pictureAllowance;
+    private static long _spareBytes;
 
     public static int Pending => _builds.Count + _pictures.Count;
 
     // last drain for the frame readouts, run time, item count, slowest item
     public static double LastDrainMs { get; private set; }
     public static int LastDrainItems { get; private set; }
+    public static long LastPictureBytes { get; private set; }
     public static string LastSlowest { get; private set; } = string.Empty;
     public static double LastSlowestMs { get; private set; }
 
@@ -41,6 +47,19 @@ public static class MainThreadWork
 
     // texture upload, bytes is what it copies to the GPU. any thread
     public static void PostPicture(string label, Action work, long bytes) => Enqueue(_pictures, new Item(label, work, bytes));
+
+    // Workers can spend what the last drain left over. Queue larger copies in order
+    // so a continuous stream of small images can't keep them waiting.
+    internal static Task ReservePictureAsync(long bytes)
+    {
+        long spare = Volatile.Read(ref _spareBytes);
+        if (spare >= bytes && Interlocked.CompareExchange(ref _spareBytes, spare - bytes, spare) == spare)
+            return Task.CompletedTask;
+
+        var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        PostPicture("texture upload reservation", () => ready.TrySetResult(true), bytes);
+        return ready.Task;
+    }
 
     private static void Enqueue(ConcurrentQueue<Item> lane, Item item)
     {
@@ -63,9 +82,13 @@ public static class MainThreadWork
         using var frameStage = Lumora.Core.Logging.MainThreadWatch.Enter("queued uploads and builds");
         using var godotSideCost = global::Lumora.Godot.Hooks.GodotSideCost.Time("MainThreadWork");
         LastDrainItems = 0;
+        LastPictureBytes = _pictureAllowance - Interlocked.Exchange(ref _spareBytes, 0);
+        bool paced = Lumora.Core.Engine.PaceVrLoads;
         LastSlowestMs = 0;
         if (_pictures.IsEmpty && _builds.IsEmpty)
         {
+            _pictureAllowance = paced ? VrByteBudget : 0;
+            Volatile.Write(ref _spareBytes, _pictureAllowance);
             LastDrainMs = 0;
             return;
         }
@@ -73,29 +96,37 @@ public static class MainThreadWork
         RendererQueueProbe.Flush("the uploads");
         long started = Stopwatch.GetTimestamp();
         long bytes = 0;
+        long byteLimit = paced ? VrByteBudget : ByteBudget;
+        double timeLimit = paced ? VrBudgetMs : BudgetMs;
 
-        long pictureBytes = 0;
+        bool Fits(long totalBytes) => totalBytes <= byteLimit
+            && Stopwatch.GetElapsedTime(started).TotalMilliseconds < timeLimit
+            && (Lumora.Core.FrameDecoupler.ViewAhead
+                || !Lumora.Core.Engine.LoadAllowanceSpent(started, Lumora.Core.Engine.LoadShareAll));
+
         bool first = true;
         while (_pictures.TryPeek(out var next))
         {
             double ms = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-            bool floor = pictureBytes + next.Bytes <= PictureFloorBytes && ms < PictureFloorMs;
-            if (!first && !floor && !Shared(started, bytes + next.Bytes))
+            bool floor = bytes + next.Bytes <= PictureFloorBytes && ms < PictureFloorMs;
+            // An individual image can exceed the whole allowance. Let the first one through.
+            if (!first && !floor && !Fits(bytes + next.Bytes))
                 break;
             if (!_pictures.TryDequeue(out var item))
                 break;
             first = false;
-            pictureBytes += item.Bytes;
             bytes += item.Bytes;
             Run(item, _pictures);
         }
+        _pictureAllowance = bytes;
 
         long buildsStarted = Stopwatch.GetTimestamp();
+        double buildFloor = paced ? VrBudgetMs - PictureFloorMs : BuildFloorMs;
         first = true;
         while (_builds.TryPeek(out var next))
         {
-            bool floor = Stopwatch.GetElapsedTime(buildsStarted).TotalMilliseconds < BuildFloorMs && bytes + next.Bytes <= ByteBudget;
-            if (!first && !floor && !Shared(started, bytes + next.Bytes))
+            bool floor = Stopwatch.GetElapsedTime(buildsStarted).TotalMilliseconds < buildFloor && bytes + next.Bytes <= byteLimit;
+            if (!first && !floor && !Fits(bytes + next.Bytes))
                 break;
             if (!_builds.TryDequeue(out var item))
                 break;
@@ -103,18 +134,13 @@ public static class MainThreadWork
             bytes += item.Bytes;
             Run(item, _builds);
         }
+        if (paced && bytes < byteLimit && _pictures.IsEmpty)
+        {
+            _pictureAllowance += byteLimit - bytes;
+            Volatile.Write(ref _spareBytes, byteLimit - bytes);
+        }
         LastDrainMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         Lumora.Core.Engine.ChargeLoad(started);
-    }
-
-    // also bounded by the frame's shared load allowance, this takes what the worlds left
-    // with the view running ahead that allowance only opens once per world frame, so each view frame gets its own -xlinka
-    private static bool Shared(long started, long bytes)
-    {
-        if (Lumora.Core.FrameDecoupler.ViewAhead)
-            return Stopwatch.GetElapsedTime(started).TotalMilliseconds < BudgetMs && bytes <= ByteBudget;
-        return Stopwatch.GetElapsedTime(started).TotalMilliseconds < BudgetMs && bytes <= ByteBudget
-            && !Lumora.Core.Engine.LoadAllowanceSpent(started, Lumora.Core.Engine.LoadShareAll);
     }
 
     // a collection stops the main thread inside whatever item it is in and that item takes the blame, so a slow one

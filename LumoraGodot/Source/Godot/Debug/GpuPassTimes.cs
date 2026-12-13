@@ -49,6 +49,15 @@ internal partial class GpuPassTimes : Node
 
     public override void _Process(double delta)
     {
+        if (Lumora.Core.Engine.PaceVrLoads)
+        {
+            if (_sampling)
+            {
+                RenderingServer.Singleton.Call(EnableCall, false);
+                _sampling = false;
+            }
+            return;
+        }
         if (!_sampling)
         {
             _untilNext -= delta;

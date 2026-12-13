@@ -103,8 +103,20 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
             {
                 LumoraLogger.Error($"TextureAssetHook: failed to prepare {request.Width}x{request.Height} texture: {ex.Message}");
             }
-            request.Prepared?.Invoke();
-            await Deliver(request, image, tcs, serial, version, onDisk).ConfigureAwait(false);
+            // In VR keep the decode slot until the worker has submitted the copy. Otherwise
+            // every waiting upload can hold another full native image behind the frame limit.
+            bool paced = Lumora.Core.Engine.PaceVrLoads;
+            if (!paced)
+                request.FinishPreparation();
+            try
+            {
+                await Deliver(request, image, tcs, serial, version, onDisk, paced).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (paced)
+                    request.FinishPreparation();
+            }
         });
     }
 
@@ -122,7 +134,7 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
             int serial = System.Threading.Interlocked.Increment(ref _uploadSerial);
             int version = System.Threading.Interlocked.Increment(ref _contentVersion);
             System.Threading.Interlocked.Increment(ref _uploadsQueued);
-            await Deliver(request, image, tcs, serial, version, true).ConfigureAwait(false);
+            await Deliver(request, image, tcs, serial, version, true, Lumora.Core.Engine.PaceVrLoads).ConfigureAwait(false);
             return true;
         });
     }
@@ -132,13 +144,13 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
     private int _appliedSerial;
 
     private async System.Threading.Tasks.Task Deliver(TextureUploadRequest request, Image? image, System.Threading.Tasks.TaskCompletionSource<bool> tcs, int serial,
-        int version, bool onDisk)
+        int version, bool onDisk, bool paced)
     {
         long uploadBytes = image?.GetDataSize() ?? 0;
         Rid built = default;
         ImageTexture? holder = null;
         if (image != null && !RefreshesInPlace(image))
-            (built, holder) = await BuildOffMainAsync(image, System.Threading.Volatile.Read(ref _godotTexture) == null).ConfigureAwait(false);
+            (built, holder) = await BuildOffMainAsync(image, System.Threading.Volatile.Read(ref _godotTexture) == null, paced).ConfigureAwait(false);
         string uploadLabel = image == null ? $"texture upload {request.Width}x{request.Height}"
             : $"texture upload {image.GetWidth()}x{image.GetHeight()} {image.GetFormat()} {uploadBytes >> 10} KB{(built.IsValid ? " (built off the main thread)" : "")}";
         MainThreadWork.PostPicture(uploadLabel, () =>
@@ -224,29 +236,16 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
     }
 
     // holder = a stub to hang the first picture on, so a hook with no texture yet makes none on the main thread
-    private static async System.Threading.Tasks.Task<(Rid Built, ImageTexture? Holder)> BuildOffMainAsync(Image image, bool holder)
+    private static async System.Threading.Tasks.Task<(Rid Built, ImageTexture? Holder)> BuildOffMainAsync(Image image, bool holder, bool paced)
     {
-        if (System.Threading.Volatile.Read(ref _offMain) != 1)
+        if (!OffMainReady)
             return (default, null);
+        if (paced)
+            await MainThreadWork.ReservePictureAsync(image.GetDataSize()).ConfigureAwait(false);
         await _offMainTurn.WaitAsync().ConfigureAwait(false);
         try
         {
-            return MakeOffMain(image, holder);
-        }
-        finally
-        {
-            _offMainTurn.Release();
-        }
-    }
-
-    private static Rid BuildOffMain(Image image)
-    {
-        if (System.Threading.Volatile.Read(ref _offMain) != 1)
-            return default;
-        _offMainTurn.Wait();
-        try
-        {
-            return MakeOffMain(image, false).Built;
+            return OffMainReady ? MakeOffMain(image, holder) : (default, null);
         }
         finally
         {

@@ -16,6 +16,7 @@ internal static class ColliderBodyBudget
     private const double ArrivalSeconds = 20.0;
 
     private static readonly long ArrivingTicks = (long)(ArrivingMs * Stopwatch.Frequency / 1000.0);
+    private static readonly long VrArrivingTicks = Stopwatch.Frequency / 500; // 2 ms
 
     private static ulong _behindFrame = ulong.MaxValue;
     private static int _behindMade;
@@ -54,7 +55,11 @@ internal static class ColliderBodyBudget
             hook.BodyTicks = 0;
         }
         if (opening || Arriving(hook, world))
+        {
+            if (Engine.PaceVrLoads)
+                return hook.BodiesMade++ == 0 || hook.BodyTicks < VrArrivingTicks;
             return hook.BodiesMade++ < FrontPerFrame || hook.BodyTicks < ArrivingTicks;
+        }
         return hook.BodiesMade++ < FrontPerFrame;
     }
 

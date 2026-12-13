@@ -334,9 +334,11 @@ internal static class CustomShaderCache
         tree.ProcessFrame += Pump;
     }
 
-    // a world held out of view while it builds, nothing of it draws yet so its compiles can take more of the machine
-    private static bool WorldBuildsOutOfSight()
+    // The current world still has to draw both eyes while the next one builds.
+    private static bool CanBoostShaderBuilds()
     {
+        if (ViewLatch.On && !Lumora.Core.Engine.UseConstrainedResources)
+            return false;
         var manager = Lumora.Core.Engine.Current?.WorldManager;
         return manager?.PendingFocusWorld is { IsDestroyed: false } pending && !ReferenceEquals(pending, manager.FocusedWorld);
     }
@@ -361,7 +363,7 @@ internal static class CustomShaderCache
         using var godotSideCost = global::Lumora.Godot.Hooks.GodotSideCost.Time("CustomShaderCache");
         long started = Stopwatch.GetTimestamp();
         long until = started + (long)(LandBudgetMs * Stopwatch.Frequency / 1000.0);
-        bool building = WorldBuildsOutOfSight();
+        bool building = CanBoostShaderBuilds();
         if (building != _worldBuilding.IsSet)
         {
             if (building)

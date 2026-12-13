@@ -296,27 +296,24 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
 
             if (Logger.EnableDebug)
                 TraceLoad($"variant path previews={previews} targetUri={targetUri != null}");
-            bool deliveredTarget;
-            using (AskFor(sourceMeta, final: true))
-            {
-                deliveredTarget = targetUri != null
-                    && await TryDeliverVariantAsync(db, baseUri, target, sourceMeta, descriptor, prefetch, final: true)
-                        .ConfigureAwait(false);
-            }
-            if (deliveredTarget)
-            {
-                TraceLoad("exit: delivered variant");
-                return;
-            }
-
             if (targetUri != null)
+            {
+                using var ask = AskFor(sourceMeta, final: true);
+                var delivery = TryDeliverVariantAsync(db, baseUri, target, sourceMeta, descriptor, prefetch, final: true);
                 prefetch = null;
+                if (await delivery.ConfigureAwait(false))
+                {
+                    TraceLoad("exit: delivered variant");
+                    return;
+                }
+            }
         }
 
         TraceLoad("gathering source");
         byte[] bytes;
         using (AskFor(sourceMeta, final: true))
             bytes = await (prefetch ?? GatherSource(db, baseUri)).ConfigureAwait(false);
+        prefetch = null;
         if (Logger.EnableDebug)
             TraceLoad($"gathered {(bytes?.Length ?? -1)} bytes");
         if (bytes == null || bytes.Length == 0)
@@ -331,7 +328,13 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
             return;
         }
 
-        await InTurn(release => DeliverSourceAsync(bytes, descriptor, sourceMeta, baseUri, release)).ConfigureAwait(false);
+        // the closure lives until upload, the decoder only needs the file till it's made the pixels
+        await InTurn(release =>
+        {
+            var delivery = DeliverSourceAsync(bytes, descriptor, sourceMeta, baseUri, release);
+            bytes = Array.Empty<byte>();
+            return delivery;
+        }).ConfigureAwait(false);
     }
 
     private async Task DeliverSourceAsync(byte[] bytes, TextureVariantDescriptor descriptor, TextureMetadata? sourceMeta, string? baseUri,
@@ -410,12 +413,14 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
             return;
 
         _sourceToken = TextureGpuCache.NamesItsContent(AssetURL?.OriginalString) ? null : TextureGpuCache.SourceToken(bytes);
+        bytes = Array.Empty<byte>();
         Metadata = metadata;
         LoadedVariant = original;
 
         SetAnimation(sheet);
         var prepared = NextPrepared();
         SetImageData(rgba, width, height, descriptor.GenerateMipmaps);
+        rgba = null;
         int version = Version;
         _readback = new ReadbackSource(baseUri, null, null, false, width, height, 1, version, descriptor.MaxSize);
         Hook?.SetWrapMode(descriptor.WrapU, descriptor.WrapV);
@@ -641,8 +646,13 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
             return false;
         }
 
-        return await InTurn(release => DeliverVariantAsync(db, baseUri, id, sourceMeta, descriptor, blob, variantUri, local, rank, final, release))
-            .ConfigureAwait(false);
+        gather = null;
+        return await InTurn(release =>
+        {
+            var delivery = DeliverVariantAsync(db, baseUri, id, sourceMeta, descriptor, blob, variantUri, local, rank, final, release);
+            blob = null;
+            return delivery;
+        }).ConfigureAwait(false);
     }
 
     private async Task<bool> DeliverVariantAsync(LocalDB db, string baseUri, TextureVariantId id, TextureMetadata sourceMeta,
@@ -686,6 +696,8 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
         SetMipData(data.Levels, data.Width, data.Height);
         int version = Version;
         _readback = new ReadbackSource(baseUri, variantUri, id, false, data.Width, data.Height, data.Levels.Length, version, 0);
+        blob = null;
+        data = null;
         Hook?.SetWrapMode(descriptor.WrapU, descriptor.WrapV);
 
         if (Hook != null)
@@ -805,41 +817,36 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
     // turn held from decode till the renderer has its copy. gather takes none so a slow transfer never holds one
     // unbounded, decodes outrun uploads and a big world holds gigabytes decoded -xlinka
     private static System.Threading.SemaphoreSlim? _deliveryTurns;
+    private static readonly System.Threading.SemaphoreSlim VrDeliveryTurns = new(2, 2);
 
     private static System.Threading.SemaphoreSlim DeliveryTurns => System.Threading.LazyInitializer.EnsureInitialized(ref _deliveryTurns,
         () => new System.Threading.SemaphoreSlim(Lumora.Core.Engine.UseConstrainedResources ? 2 : System.Math.Clamp(Environment.ProcessorCount / 2, 2, 6)));
 
     // the wait for the main thread GPU upload holds no turn, a delivery gives it back through release first
     // held through it six textures stuck behind an imports mesh builds blocked every other decode for bloody minutes -xlinka
-    private static async Task InTurn(Func<Action, Task> delivery)
-    {
-        var turns = DeliveryTurns;
-        await turns.WaitAsync().ConfigureAwait(false);
-        int released = 0;
-        void Release()
+    private static Task InTurn(Func<Action, Task> delivery) =>
+        InTurn<bool>(async release =>
         {
-            if (System.Threading.Interlocked.Exchange(ref released, 1) == 0)
-                turns.Release();
-        }
-        try
-        {
-            await delivery(Release).ConfigureAwait(false);
-        }
-        finally
-        {
-            Release();
-        }
-    }
+            await delivery(release).ConfigureAwait(false);
+            return true;
+        });
 
     private static async Task<T> InTurn<T>(Func<Action, Task<T>> delivery)
     {
         var turns = DeliveryTurns;
         await turns.WaitAsync().ConfigureAwait(false);
+        // Check after the wait so queued downloads also slow down when a VR join starts.
+        bool paced = Lumora.Core.Engine.PaceVrLoads;
+        if (paced)
+            await VrDeliveryTurns.WaitAsync().ConfigureAwait(false);
         int released = 0;
         void Release()
         {
-            if (System.Threading.Interlocked.Exchange(ref released, 1) == 0)
-                turns.Release();
+            if (System.Threading.Interlocked.Exchange(ref released, 1) != 0)
+                return;
+            if (paced)
+                VrDeliveryTurns.Release();
+            turns.Release();
         }
         try
         {

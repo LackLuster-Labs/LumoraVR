@@ -2057,6 +2057,7 @@ public partial class LumoraEngineRunner : Node
 	private readonly EngineNodeHold _nodeHold = new();
 	private double _worldAdvance;
 	private int _advanceFrames;
+	private int _vrLoadFramesLeft;
 	private double _worldFrameDelta;
 	// the last world frame ran where it can park
 	private bool _worldThreaded;
@@ -2072,7 +2073,17 @@ public partial class LumoraEngineRunner : Node
 		_advanceFrames = 0;
 		long started = System.Diagnostics.Stopwatch.GetTimestamp();
 		_decoupler.FrameStarted(started);
-		if (_stepper == null || _engine == null || !_decoupler.ShouldThread(CanThreadWorld(), WorldAtRisk()))
+		bool pcVr = Lumora.Godot.Hooks.ViewLatch.On && !Lumora.Core.Engine.UseConstrainedResources;
+		bool loading = (pcVr || _stepper != null) && WorldAtRisk();
+		// First draws still compile pipelines after focus switches. A long frame shouldn't use up the grace period.
+		if (!pcVr)
+			_vrLoadFramesLeft = 0;
+		else if (loading)
+			_vrLoadFramesLeft = 30;
+		Lumora.Core.Engine.PaceVrLoads = _vrLoadFramesLeft > 0;
+		if (!loading && _vrLoadFramesLeft > 0)
+			_vrLoadFramesLeft--;
+		if (_stepper == null || _engine == null || !_decoupler.ShouldThread(CanThreadWorld(), loading))
 		{
 			_worldThreaded = false;
 			// engine update already does one input pass, don't call InputInterface.UpdateInputs again here
@@ -3095,6 +3106,7 @@ public partial class LumoraEngineRunner : Node
 		}
 		// before anything the frame might still use goes away
 		FinishWorldThread();
+		Lumora.Core.Engine.PaceVrLoads = false;
 		Lumora.Godot.Hooks.GpuTextureVariants.Shutdown();
 		Lumora.Godot.Hooks.ComputePhysics.Shutdown();
 		Lumora.Godot.Debug.RenderQueueWatch.Shutdown();
