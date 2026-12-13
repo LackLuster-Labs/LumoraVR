@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using System.Linq;
 using Helio.UI;
 using Helio.UI.Listing;
 using Lumora.Core.Input;
@@ -19,6 +20,7 @@ public sealed class HeightPanel : Component
     private const int LeaveIndex = 0;
 
     public const float Height = 168f;
+    private const float LanguageGap = 16f;
     private const float GaugeWidth = 76f;
     private const float GaugeGap = 18f;
     private const float RowGap = 6f;
@@ -95,6 +97,10 @@ public sealed class HeightPanel : Component
         if (host == null)
             return null;
         var choice = new Choice { Metres = EngineSettings.UserHeight, MeasureAtOnce = measureAtOnce };
+        var languages = firstRun
+            ? LocaleManager.Available.Where(locale => locale.Code != PseudoLocale.Code).ToArray()
+            : Array.Empty<LocaleInfo>();
+        float languageHeight = languages.Length > 1 ? SetupChoices.Height(languages.Length) + LanguageGap : 0f;
         var request = new ModalRequest
         {
             Title = firstRun
@@ -106,8 +112,8 @@ public sealed class HeightPanel : Component
             Invoker = context,
             DismissOnScrim = !firstRun,
             CancelIndex = firstRun ? -1 : LeaveIndex,
-            BodyHeight = Height,
-            BuildBody = (body, modal) => body.AttachComponent<HeightPanel>().Setup(choice, modal),
+            BodyHeight = Height + languageHeight,
+            BuildBody = (body, modal) => body.AttachComponent<HeightPanel>().Setup(choice, modal, languages, languageHeight),
         };
         request.AddOption(firstRun ? "Height.Step.Skip".AsLocale("Skip") : "Modal.Cancel".AsLocale("Cancel"));
         request.AddOption("Height.Step.Save".AsLocale("Save"), ModalOptionStyle.Accent);
@@ -122,13 +128,23 @@ public sealed class HeightPanel : Component
         return host.Open(request) ? request : null;
     }
 
-    private void Setup(Choice choice, ModalHost host)
+    private void Setup(Choice choice, ModalHost host, LocaleInfo[] languages, float languageHeight)
     {
         _choice = choice;
         _host = host;
         var dash = Dashboard.Of(Slot);
         _fonts = new SettingsFonts { Regular = dash?.Font.Target, Semibold = dash?.FontSemibold.Target, Bold = dash?.FontBold.Target };
-        Build();
+        if (languageHeight > 0f)
+        {
+            var row = SettingsUI.Child(Slot, "Language", new float2(0f, 1f), float2.One,
+                new float2(0f, LanguageGap - languageHeight), float2.Zero);
+            int selected = Array.FindIndex(languages, locale =>
+                string.Equals(locale.Code, LocaleManager.CurrentLocale, StringComparison.OrdinalIgnoreCase));
+            SetupChoices.Build(row, _fonts, "Settings.Interface.Language".AsLocale("Language"),
+                Array.ConvertAll(languages, locale => locale.NativeName), selected,
+                index => LocaleManager.SetLocale(languages[index].Code));
+        }
+        Build(languageHeight);
         _built = true;
         ApplyOffer(HeightMeasure.CanOffer(Engine.Current?.InputInterface));
         ShowValue(writeField: true);
@@ -171,12 +187,12 @@ public sealed class HeightPanel : Component
 
     // BUILD
 
-    private void Build()
+    private void Build(float languageHeight)
     {
-        BuildGauge(SettingsUI.Child(Slot, "Gauge", float2.Zero, new float2(0f, 1f), float2.Zero, new float2(GaugeWidth, 0f)));
+        BuildGauge(SettingsUI.Child(Slot, "Gauge", float2.Zero, new float2(0f, 1f), float2.Zero, new float2(GaugeWidth, -languageHeight)));
 
         var controls = SettingsUI.Child(Slot, "Controls", float2.Zero, float2.One,
-            new float2(GaugeWidth + GaugeGap, 0f), float2.Zero);
+            new float2(GaugeWidth + GaugeGap, 0f), new float2(0f, -languageHeight));
 
         float top = 0f;
         var readout = Row(controls, "Readout", ref top, ReadoutHeight);
@@ -190,8 +206,8 @@ public sealed class HeightPanel : Component
         var entry = Row(controls, "Entry", ref top, EntryHeight);
         var fieldSlot = SettingsUI.Child(entry, "Field", float2.Zero, float2.One, float2.Zero, float2.Zero);
         _fieldRect = SettingsUI.Rect(fieldSlot);
-        _field = DashTextField.Attach(fieldSlot, _fonts.Body, DashTheme.FontBody,
-            "Height.Field.Placeholder".AsLocale("175 cm or 5 ft 9 in").Resolve(), FieldLength);
+        _field = DashTextField.Attach(fieldSlot, _fonts.Body, DashTheme.FontBody, string.Empty, FieldLength);
+        LocaleTextRegistry.Bind(_field.Placeholder, "Height.Field.Placeholder".AsLocale("175 cm or 5 ft 9 in"));
         _field.EditingChanged += OnTyped;
         _field.FocusLost += OnFieldLeft;
         _field.EditingFinished += OnFieldSubmitted;
@@ -374,7 +390,7 @@ public sealed class HeightPanel : Component
                 HeightMeasurePhase.Done or HeightMeasurePhase.Refused => MeasureAgainLabel,
                 _ => MeasureLabel,
             };
-            ListingStyle.SetText(_measureChip.Text, label.Resolve());
+            LocaleTextRegistry.Bind(_measureChip.Text, label);
             bool running = _measure.Running;
             _measureChip.SetPaint(DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.Outline, running ? DashTheme.TextMuted : DashTheme.Text);
             _measureChip.SetInteractable(!running);
@@ -387,7 +403,7 @@ public sealed class HeightPanel : Component
         if (_hint == null)
             return;
         var (text, tint) = HintNow();
-        ListingStyle.SetText(_hint, text.Resolve());
+        LocaleTextRegistry.Bind(_hint, text);
         ListingStyle.SetTextColor(_hint, tint);
     }
 

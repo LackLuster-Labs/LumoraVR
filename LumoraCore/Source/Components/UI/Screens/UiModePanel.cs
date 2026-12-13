@@ -15,14 +15,16 @@ namespace Lumora.Core.Components.UI;
 public sealed class UiModePanel : Component
 {
     public const int ContinueIndex = 0;
-    public const float Height = 236f;
     private const float Gap = 16f;
+    private const float TurnHintHeight = 42f;
+    private const float TurnSectionHeight = Gap + SetupChoices.RowHeight + TurnHintHeight;
+    public const float Height = 236f + TurnSectionHeight;
     private const float PreviewHeight = 100f;
     private const float Inset = 12f;
     private const float CheckSize = 22f;
 
-    public static readonly LocaleText Title = "Quick.Mode.Title".AsLocale("How would you like your menu?");
-    public static readonly LocaleText Message = "Quick.Mode.Message".AsLocale("Pick the one that suits you. You can switch at any time.");
+    public static readonly LocaleText Title = "Quick.Mode.Title".AsLocale("Menu and turning");
+    public static readonly LocaleText Message = "Quick.Mode.Message".AsLocale("Choose a menu and how you turn in VR. You can change both in Settings.");
     public static readonly LocaleText SimpleName = "Quick.Mode.Simple".AsLocale("Simple");
     public static readonly LocaleText SimpleHint = "Quick.Mode.Simple.Hint".AsLocale("One small menu with worlds, avatars, friends, groups and your settings. Best if you are new here.");
     public static readonly LocaleText AdvancedName = "Quick.Mode.Advanced".AsLocale("Advanced");
@@ -33,6 +35,7 @@ public sealed class UiModePanel : Component
     public sealed class Choice
     {
         public EngineSettings.InterfaceMode Mode = EngineSettings.InterfaceMode.Simple;
+        public EngineSettings.TurnStyle Turn = EngineSettings.TurnMode;
     }
 
     private sealed class Card
@@ -78,8 +81,12 @@ public sealed class UiModePanel : Component
         {
             if (result.Index == ContinueIndex)
             {
-                EngineSettings.UiMode = choice.Mode;
-                EngineSettings.UiModeDue = false;
+                EngineSettings.ApplyBatch(() =>
+                {
+                    EngineSettings.TurnMode = choice.Turn;
+                    EngineSettings.UiMode = choice.Mode;
+                    EngineSettings.UiModeDue = false;
+                });
             }
             done?.Invoke(result);
         };
@@ -93,13 +100,40 @@ public sealed class UiModePanel : Component
         var semibold = dash?.FontSemibold.Target ?? dash?.Font.Target;
         var bold = dash?.FontBold.Target ?? semibold;
         var font = dash?.Font.Target ?? semibold;
-        _simple = BuildCard("Simple", EngineSettings.InterfaceMode.Simple, float2.Zero, new float2(0.5f, 1f), new float2(0f, 0f),
+        _simple = BuildCard("Simple", EngineSettings.InterfaceMode.Simple, float2.Zero, new float2(0.5f, 1f), new float2(0f, TurnSectionHeight),
             new float2(-Gap * 0.5f, 0f), bold, font, SimpleName, SimpleHint, dash);
-        _advanced = BuildCard("Advanced", EngineSettings.InterfaceMode.Advanced, new float2(0.5f, 0f), float2.One, new float2(Gap * 0.5f, 0f),
+        _advanced = BuildCard("Advanced", EngineSettings.InterfaceMode.Advanced, new float2(0.5f, 0f), float2.One, new float2(Gap * 0.5f, TurnSectionHeight),
             float2.Zero, bold, font, AdvancedName, AdvancedHint, dash);
         DrawSimple(_simple.Preview);
         DrawAdvanced(_advanced.Preview);
+        BuildTurning(new SettingsFonts { Regular = font, Semibold = semibold, Bold = bold });
         Paint();
+    }
+
+    private void BuildTurning(SettingsFonts fonts)
+    {
+        var row = SettingsUI.Child(Slot, "Turning", float2.Zero, new float2(1f, 0f),
+            new float2(0f, TurnHintHeight), new float2(0f, TurnHintHeight + SetupChoices.RowHeight));
+        var hint = SettingsUI.Label(Slot, "TurnHint", fonts.Body, DashTheme.FontSmall, DashTheme.TextDim,
+            TextHorizontalAlignment.Left, float2.Zero, new float2(1f, 0f), float2.Zero, new float2(0f, TurnHintHeight));
+        hint.WordWrap.Value = true;
+        hint.Ellipsis.Value = false;
+
+        string[] labels = { "Quick.Turn.Snap".AsLocale("Snap").Resolve(), "Quick.Turn.Smooth".AsLocale("Smooth").Resolve() };
+        SetupChoices.Build(row, fonts, "Settings.Movement.TurnStyle".AsLocale("Turn Style"), labels,
+            _choice.Turn == EngineSettings.TurnStyle.Smooth ? 1 : 0, index =>
+            {
+                _choice.Turn = index == 0 ? EngineSettings.TurnStyle.Snap : EngineSettings.TurnStyle.Smooth;
+                ShowHint();
+            });
+        ShowHint();
+
+        void ShowHint()
+        {
+            LocaleTextRegistry.Bind(hint, _choice.Turn == EngineSettings.TurnStyle.Snap
+                ? "Quick.Turn.Snap.Hint".AsLocale("Flick the stick to turn {0}° at a time.", EngineSettings.SnapTurnAngle.ToString("0"))
+                : "Quick.Turn.Smooth.Hint".AsLocale("Hold the stick to keep turning. Push it farther to turn faster."));
+        }
     }
 
     private Card BuildCard(string name, EngineSettings.InterfaceMode mode, in float2 anchorMin, in float2 anchorMax, in float2 offsetMin,
