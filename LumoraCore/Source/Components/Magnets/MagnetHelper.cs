@@ -8,16 +8,9 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Magnets;
 
-// Shared maths and rigging for the magnet system: candidate search, orientation building, and the
-// one-call setup that turns a plain slot into something that snaps.
 public static class MagnetHelper
 {
-    // Rotation whose local +Z points along forward and whose +Y leans toward up.
-    //
-    // floatQ.LookRotation fills its matrix from ROWS, so what it returns is the inverse of the
-    // rotation that actually aims +Z down 'forward'. For a unit quaternion the conjugate is exactly
-    // the transposed basis, so inverting it is the correct construction and not a fudge factor.
-    // Every facing in this system goes through here so nobody rediscovers that the hard way. -xlinka
+    // floatQ.LookRotation fills its matrix from ROWS and returns the bloody inverse so the conjugate is right -xlinka
     public static floatQ Facing(in float3 forward, in float3 up)
     {
         var f = forward;
@@ -30,14 +23,14 @@ public static class MagnetHelper
             u = float3.Up;
         u = u.Normalized;
 
-        // Parallel forward and up leave no basis to build from; swing up onto another axis.
+        // parallel forward and up give no basis, swap up for another axis
         if (MathF.Abs(float3.Dot(f, u)) > 0.9999f)
             u = MathF.Abs(f.y) > 0.9f ? float3.Forward : float3.Up;
 
         return floatQ.LookRotation(f, u).Inverse;
     }
 
-    // In degrees.
+    // in degrees
     public static float AngleDegrees(in floatQ a, in floatQ b)
     {
         float dot = MathF.Abs(floatQ.Dot(a, b));
@@ -46,9 +39,7 @@ public static class MagnetHelper
         return 2f * MathF.Acos(dot) * (180f / MathF.PI);
     }
 
-    // Every socket that would take this item right now, unsorted. A non-empty
-    // Magnet.SocketWhitelist replaces the world scan outright, so a linked pair finds its partner
-    // without caring what else is nearby.
+    // unsorted. non-empty Magnet.SocketWhitelist replaces the world scan outright
     public static int CollectSockets(
         Magnet magnet,
         in float3 worldPoint,
@@ -88,7 +79,7 @@ public static class MagnetHelper
         return results.Count;
     }
 
-    // Null when nothing would take it.
+    // null when nothing would take it
     public static MagnetSocket? FindBestSocket(
         Magnet magnet,
         in float3 worldPoint,
@@ -113,8 +104,7 @@ public static class MagnetHelper
         return best;
     }
 
-    // False when nothing is in reach. A guide is only in play when the point sits inside its own
-    // range plus the item's reach.
+    // false when nothing is in reach. a guide counts only when the point is inside its range plus the item's reach
     public static bool TryConstrain(
         World? world,
         in float3 worldPoint,
@@ -155,8 +145,7 @@ public static class MagnetHelper
         return guide != null;
     }
 
-    // Anything that reparents world objects on its own should ask first and leave a socketed item
-    // where it is.
+    // anything reparenting world objects on its own checks this first, a socketed item stays put
     public static bool IsSocketed(Slot? slot)
     {
         if (slot == null || slot.IsDestroyed)
@@ -167,13 +156,7 @@ public static class MagnetHelper
         return magnet.AttachedSocket != null;
     }
 
-    // Turn a plain slot into a snapping pair: a socket slot takes the object's place in the
-    // hierarchy and the object moves inside it at identity, whitelisted to each other. Grab it,
-    // carry it off, let go anywhere near home and it drops back into exactly the pose it started in.
-    //
-    // The socket has to be a NEW parent rather than a component on the object itself: a socket that
-    // lived on the object would move with the object, and "put it back where it was" needs something
-    // that stays behind. -xlinka
+    // socket has to be a new parent, a component on the object would move with it -xlinka
     public static MagnetSocket? MakeSocketable(Slot slot)
     {
         if (slot == null || slot.IsDestroyed || slot.IsRootSlot)
@@ -187,8 +170,8 @@ public static class MagnetHelper
 
         var socket = socketSlot.AttachComponent<MagnetSocket>();
         socket.DirectOnly.Value = true;
-        // MaxDistance is read in the socket's own scale, and the socket just inherited the object's
-        // scale, so the default has to be converted or a shrunken object gets a huge reach.
+        // MaxDistance is in socket scale and the socket just took the object's scale, convert the default or a shrunk
+        // object gets a huge reach
         socket.MaxDistance.Value = socketSlot.GlobalScaleToLocal(socket.MaxDistance.Value);
 
         slot.SetParent(socketSlot, preserveGlobalTransform: false);

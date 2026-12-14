@@ -7,22 +7,19 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components.Utility;
 
-// Says what a value is: the words, colour and icon of the first case it matches, or of Otherwise when it
-// matches none, written to a label, a tint and an icon. A toggle's "On / Off" and its colour on a button or a
-// menu entry, say. -xlinka
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(-100)]
 [ComponentGenericTypes(GenericTypeGroup.Values)]
 public class ValueCaption<T> : Component
 {
     public readonly SyncRef<IField<T>> Source;
-    // Shows Otherwise whatever the value.
+    // always show Otherwise, whatever the value
     public readonly Sync<bool> ShowOtherwise;
     public readonly SyncList<ValueCaptionCase<T>> Cases;
     public readonly ValueCaptionCase<T> Otherwise = new();
     public readonly FieldDrive<string> Label;
     public readonly FieldDrive<colorHDR> Tint;
-    // The same tint onto a plain colour field: a button's or an image's, which take color.
+    // same tint for a plain color field (buttons, images)
     public readonly FieldDrive<color> PlainTint;
     public readonly DriveRef<IAssetProvider<TextureAsset>> Icon;
 

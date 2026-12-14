@@ -1,14 +1,11 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Substep, kernel 4 of 4: velocity from the corrected position, then what needs it. Lanes gather XSPH, the
-// vorticity and the Akinci surface normal (both kept by id for the next predict) and the colour diffusion; lane 0
-// applies them, creeps each bond's rest length past yield (Herschel-Bulkley), tears bulk bonds past StretchLimit,
-// drops bonds to particles that are gone, and breaks, creeps or re-seats the anchor. Both ends of a bond see the
-// same positions and the same rest length, so they creep and tear it identically without talking. -xlinka
+// Both bond endpoints read identical positions/rest lengths, so yield creep and tearing require no cross-thread communication.
 
-// Godot's import hashes this file alone and never its includes, so an include change recompiles nothing until
-// this stamp changes too. Include stamp 1.
+// HACKHACK godot only hashes this file not its includes, so an include change recompiles fuck all till this stamp
+// changes
+// include stamp 1
 
 #[compute]
 #version 450
@@ -45,20 +42,13 @@ shared vec4 sC[FLUID_GROUP_SIZE];
 shared vec4 sD[FLUID_GROUP_SIZE];
 shared vec4 sE[FLUID_GROUP_SIZE];
 
-// colour diffusion per second at ColorMixing 1 in a runny fluid; thicker fluids divide it by (1 + mu)
+// colour diffusion per second at ColorMixing 1 in a runny fluid, thicker fluids divide it by (1 + mu)
 #define COLOR_RATE 0.6
 // a bulk bond whose rest length crept past this many spacings lets go
 #define BULK_REST_LIMIT 2.0
-// m/s^2: the most speed the substep's position corrections may add, per second. A correction is a position fix,
-// and divided by the substep's dt a fixed fix is a speed that grows with the frame rate: an overlap the solver
-// resolved over a few substeps at 800 fps fired particles off at the speed cap and through thin walls. Bounded as an
-// acceleration, the fix still moves the particle in full and adds the same speed at any frame rate. The part of a fix
-// that brakes the particle (against its own motion, at most its speed) counts in full, so a resting fluid's
-// correction speed decays to zero: bounding the whole fix left settled water moving at exactly the bound (0.33 m/s at
-// 90 Hz) and never asleep. Only what is left (turning it, or speeding it past a stop) is bounded; bounding the speed
-// alone let a fix turn a 3 m/s fall sideways and through a floor at 800 fps.
+// Correction acceleration is limited in m/s^2 so added speed scales with substep dt. Braking up to the existing approach speed bypasses this acceleration limit; the position correction still applies in full.
 #define MAX_FIX_ACCELERATION 60.0
-// density neighbours at and above which a particle is deep in the bulk (a strand leaves its phase at the same count)
+// density neighbours at and above which a particle is deep in the bulk, a strand leaves its phase at the same count
 #define BULK_NEIGHBOURS 12.0
 
 void framePose(uint f, float t, out vec4 q, out vec3 position, out float scale)
@@ -98,8 +88,9 @@ vec3 primitiveNormal(uint kind, vec3 lp, vec3 halfExtents, float radius, float e
     return len > 1e-12 ? g / len : vec3(0.0, 1.0, 0.0);
 }
 
-// The anchor's target as a pose at t: point maps a target-local point to world, so creep and re-seating can move
-// the stored point. Skin anchors keep their barycentric and only break.
+// anchor target as a pose at t. point maps a target-local point to world so creep and re-seating can move the stored
+// point
+// skin anchors keep their barycentric and only break
 bool targetPose(FluidAnchor A, float t, out vec4 q, out vec3 position, out float scale, out vec4 r0, out vec4 r1, out vec4 r2)
 {
     uint kind = A.kindAge & FLUID_ANCHOR_KIND_MASK;
@@ -241,9 +232,7 @@ void main()
         return;
 
     uint id = idA.v[i];
-    // An anchored particle moves with what holds it; smoothing it toward the bulk behind would drag it off its
-    // target. A strand takes the full viscous smoothing even in a yielding network, whose bulk leaves viscosity to
-    // its bonds: a thread has no bulk around it, and undamped it whipped, over-refined and pinched early.
+    // Anchored particles follow their targets. Strands retain full viscous damping even when bulk viscosity is handled by bonds.
     bool strandPhase = fluidPhaseOf(P.phase) == FLUID_PHASE_STRAND;
     float xsphRate = strandPhase ? max(sub.xsphFactor, sub.viscosity / (sub.density * sub.spacing * sub.spacing)) : sub.xsphFactor;
     if ((anchors.a[id].kindAge & FLUID_ANCHOR_KIND_MASK) == FLUID_ANCHOR_NONE)
@@ -251,7 +240,7 @@ void main()
     aux.v[id * FLUID_AUX_STRIDE].xyz = h * sC[lid].xyz;
     aux.v[id * FLUID_AUX_STRIDE + 1u].xyz = sB[lid].xyz;
 
-    // Colour: Fick-like mixing toward the neighbourhood, dithered by a seeded draw so 8-bit tints still drift.
+    // colour = Fick-like mixing toward the neighbourhood, dithered by a seeded draw so 8-bit tints still drift
     float weights = sA[lid].w;
     if (weights > 1e-9 && sub.colorMixing > 0.0)
     {
@@ -263,7 +252,7 @@ void main()
         pa.p[i].tint = q.x | (q.y << 8) | (q.z << 16) | (q.w << 24);
     }
 
-    // The anchor's pose this substep, first: the bond loop needs its normal for the peel front.
+    
     FluidAnchor A = anchors.a[id];
     uint kind = A.kindAge & FLUID_ANCHOR_KIND_MASK;
     float n = float(max(hdr.h.substeps, 1u));
@@ -297,8 +286,8 @@ void main()
             anchorNormal = fluidQuatInverseRotate(fq, anchorNormal);
     }
 
-    // Bonds this end holds. Clavet's re-forming (below) is for the deep bulk only.
-    // A moving coat is a thread root, even when its surface layer still has many neighbours. -xlinka
+    // bonds this end holds. Clavet re-forming below is deep bulk only
+    // a moving coat is a thread root even when its surface layer still has many neighbours -xlinka
     bool deep = kind == FLUID_ANCHOR_STATIC || (kind == FLUID_ANCHOR_NONE && aux.v[id * FLUID_AUX_STRIDE].w >= BULK_NEIGHBOURS);
     uint slotCount = hdr.h.bondSlots;
     bool strand = fluidPhaseOf(P.phase) == FLUID_PHASE_STRAND;
@@ -320,16 +309,11 @@ void main()
         float len = distance(pn, pa.p[js].position);
         float strain = len / max(bnd.restLength, 1e-9) - 1.0;
         bool partnerStrand = fluidPhaseOf(pa.p[js].phase) == FLUID_PHASE_STRAND;
-        // A bulk bond goes when it tears, or when yield creep has grown its rest length past the reach a new bond
-        // forms in (Clavet's rule): the network then re-forms around where the particles are, which is what lets a
-        // neck flow thinner instead of stretching as a ladder. Strand links are exempt; they refine and snap.
-        // Both ends decide it alike, each needing both deep (held by a static surface counts: the floor is a puddle's
-        // boundary). Deciding it from its own end only, a deep particle let go of its copy while a coat particle kept
-        // the other, and that one-sided bond pulled the coat toward the puddle and was never thinned or snapped.
+        // Bulk bonds tear or re-form after yield creep exceeds bond-formation reach, following Clavet; both endpoints must qualify as deep bulk, including static-surface support. Strand links refine and snap separately.
         uint partnerKind = anchors.a[bnd.partner].kindAge & FLUID_ANCHOR_KIND_MASK;
         bool partnerDeep = partnerKind == FLUID_ANCHOR_STATIC
             || (partnerKind == FLUID_ANCHOR_NONE && aux.v[bnd.partner * FLUID_AUX_STRIDE].w >= BULK_NEIGHBOURS);
-        // Sparse liquid on one static contact plane also re-forms its network as it spreads. -xlinka
+        // sparse liquid on one static contact plane also re-forms its network as it spreads -xlinka
         uint contactBase = i * FLUID_SLOT_STRIDE;
         uint contactKey = floatBitsToUint(slots.v[contactBase + 2u].w);
         vec4 myPlane = slots.v[contactBase + 1u];
@@ -340,7 +324,7 @@ void main()
             && dot(slots.v[contactBase + 1u].xyz, slots.v[js * FLUID_SLOT_STRIDE + 1u].xyz) > 0.9
             && abs(dot(pn, myPlane.xyz) - myPlane.w) <= contactReach
             && abs(dot(pa.p[js].position, hisPlane.xyz) - hisPlane.w) <= contactReach;
-        // A ligament can have two bulk roots; its existing strand flag still delegates failure to frame end. -xlinka
+        // a ligament can have two bulk roots, its existing strand flag still hands failure to frame end -xlinka
         bool strandLink = (bnd.strainFlags & FLUID_BOND_STRAND) != 0u;
         if (!strandLink && !strand && !partnerStrand && (strain > sub.stretchLimit
             || bnd.restLength > BULK_REST_LIMIT * sub.spacing && ((deep && partnerDeep) || sameFloor)))
@@ -353,37 +337,31 @@ void main()
             float excess = abs(strain) - sub.yieldStrain;
             if (excess > 0.0)
             {
-                // Herschel-Bulkley: shear rate = ((stress - yield) / K)^(1/n) with stress = G strain, so in strain
-                // and creep time K / G the rate is (excess / creepTime)^(1/n). Raised to n instead, a shear-thinning
-                // kind (slime, n 0.5) stiffened with speed and out-pulled every anchor holding it.
+                // Herschel-Bulkley: rate = (excess / creepTime)^(1/n), with creepTime=K/G. Using n reverses shear-thinning behavior.
                 float rate = pow(excess / sub.creepTime, 1.0 / max(sub.flowIndex, 0.1)) * (1.0 - cured);
-                // Elastic strands recoil after a snap; a purely viscous thread must keep flowing. -xlinka
+                // elastic strands recoil after a snap, a purely viscous thread has to keep flowing -xlinka
                 bool slackPiece = sub.relaxation > 0.0 && ((P.phase | pa.p[js].phase) & FLUID_PARTICLE_SLACK) != 0u;
                 float rest = bnd.restLength * (1.0 + sign(strain) * min(rate * dt, 0.5) * (slackPiece && strain > 0.0 ? 0.0 : 1.0));
-                // A viscous network's elasticity only stands in for viscosity under a slow load: past a small strain
-                // it flows at once, so an impact is absorbed instead of stored. Held to its rest shape through a
-                // pour, a honey puddle sloshed like jelly for seconds.
+                // Viscous-network elasticity approximates slow-load viscosity; excess impact strain flows immediately.
                 if ((sub.flags & FLUID_SUBSTANCE_STIFF) != 0u && abs(strain) > FLUID_PLASTIC_STRAIN && !strand && !partnerStrand)
                     rest = len / (1.0 + sign(strain) * FLUID_PLASTIC_STRAIN);
-                // a bulk bond creeps no shorter than density lets its ends sit (see frame end B); a strand's links
+                // a bulk bond creeps no shorter than density lets its ends sit, see frame end B. a strands links
                 // refine shorter than that
                 bonds.b[at].restLength = max(rest, (strand || partnerStrand || (sub.flags & FLUID_SUBSTANCE_STIFF) == 0u ? 0.25 : FLUID_BOND_REST_MIN) * sub.spacing);
             }
         }
-        // Peel counts the bonds along the held surface only: a neighbour beside this one that lets go is the
-        // peel front reaching it. The bulk behind the stuck layer is never anchored, and counting it made every
-        // anchor under a lifting foot start at half strength.
+        // Peel uses neighbors on the held surface; unanchored bulk behind it must not reduce adhesion.
         vec3 dir = len > 1e-9 ? (pa.p[js].position - pn) / len : vec3(0.0);
         if (kind == FLUID_ANCHOR_NONE || abs(dot(dir, anchorNormal)) < 0.6)
         {
             bonded += 1.0;
-            // the anchored bit frame end A set: a neighbour breaking its anchor in this same pass cannot race it
+            // the anchored bit frame end A set, so a neighbour breaking its anchor in this same pass cant race it
             if ((pa.p[js].phase & FLUID_PARTICLE_ANCHORED) != 0u)
                 bondedAnchored += 1.0;
         }
     }
 
-    // The anchor: break on force or gap, otherwise let its film creep (Bingham) and re-seat on stick-slip.
+    
     if (kind != FLUID_ANCHOR_NONE)
     {
         bool frozen = (A.kindAge & FLUID_ANCHOR_FROZEN) != 0u;
@@ -398,8 +376,8 @@ void main()
             float force = abs(slots.v[i * FLUID_SLOT_STRIDE + 3u].w) * invDt * invDt;
             vec3 off = pw - target;
             float gap = length(off);
-            // Compression holds the film against the surface; tangential stress is handled by creep below.
-            // Only traction away from the surface can peel an adhesive anchor. -xlinka
+            // compression holds the film against the surface, tangential stress is creep's job below
+            // only traction away from the surface can peel an adhesive anchor -xlinka
             vec3 offFrame = inFrame ? fluidQuatInverseRotate(fq, off) : off;
             force *= gap > 1e-9 ? max(dot(offFrame, anchorNormal) / gap, 0.0) : 0.0;
             if (!frozen && (force > A.strength * peel || gap > 1.5 * sub.spacing))
@@ -430,7 +408,7 @@ void main()
                         FluidColliderRecord C = colliders.c[A.target];
                         if ((C.kind != FLUID_COLLIDER_MESH && C.kind != FLUID_COLLIDER_CONVEX) || C.gridIndex == FLUID_NONE)
                         {
-                            // Sliding must follow the finite surface, not its old infinite tangent plane. -xlinka
+                            // sliding has to follow the finite surface, not its old infinite tangent plane -xlinka
                             float radius = 0.5 * sub.spacing / max(tscale, 1e-6);
                             normal = primitiveNormal(C.kind, point, C.halfExtents, C.radius, 1e-4 * max(radius, 1e-4));
                             point += normal * (radius - primitiveSdf(C.kind, point, C.halfExtents, C.radius));
@@ -443,7 +421,7 @@ void main()
                             vec4 plane = slots.v[sb + 1u];
                             reseated = (key >> FLUID_TARGET_KIND_SHIFT) == kind && (key & FLUID_TARGET_INDEX_MASK) == A.target
                                 && dot(plane.xyz, plane.xyz) > 0.5;
-                            // Meshes use their current contact; without one, keep the last surface point. -xlinka
+                            // meshes use their current contact, without one keep the last surface point -xlinka
                             if (reseated)
                             {
                                 vec3 next = inFrame ? fluidToLocal(target + moved, fq, fpos, fscale) : target + moved;

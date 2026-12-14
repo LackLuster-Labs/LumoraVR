@@ -5,8 +5,8 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Fluids;
 
-// Volume the keeper's simulation anchored to a remote person that still counts in its home cell.
-// std430, 16 B; FluidLayout.glsli declares the same bytes.
+// volume the keeper's sim anchored to a remote person that still counts in its home cell
+// std430, 16 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidPendingRemote
 {

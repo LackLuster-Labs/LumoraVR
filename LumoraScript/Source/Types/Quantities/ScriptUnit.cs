@@ -5,7 +5,7 @@ using System;
 
 namespace Lumora.Script;
 
-// One unit of a quantity: base = value * Factor + Offset. Offset is only for temperatures.
+// base = value * Factor + Offset. Offset is only for temperatures
 public sealed class ScriptUnit
 {
     public string Symbol { get; }
@@ -13,12 +13,19 @@ public sealed class ScriptUnit
     public double Offset { get; }
     public string[] Aliases { get; }
 
-    // The unit written out, for one of it and for any other amount: "metre", "metres". Text reads either.
+    // written-out unit, singular and plural, "metre", "metres". text reads either
     public string? Name { get; init; }
     public string? Plural { get; init; }
 
-    // One of the steps an automatic choice of unit picks between, such as mm, cm, m and km.
+    // one of the steps auto unit picks between like mm, cm, m, km
     public bool Auto { get; init; }
+
+    // same for imperial, in, ft, mi
+    public bool Imperial { get; init; }
+
+    // every case of the symbol reads this unit, "FT" is still feet
+    // off where case is the meaning, mW isnt MW, b isnt B, Cal is a thousand cal. right mess
+    public bool AnyCase { get; init; }
 
     public ScriptUnit(string symbol, double factor, params string[] aliases)
         : this(symbol, factor, 0d, aliases)
@@ -47,5 +54,31 @@ public sealed class ScriptUnit
                 return true;
         }
         return false;
+    }
+
+    // other case = words always, a symbol or short alias only with AnyCase
+    public bool NamesInAnyCase(string text)
+    {
+        const StringComparison any = StringComparison.OrdinalIgnoreCase;
+        if (string.Equals(Name, text, any) || string.Equals(Plural, text, any) || (AnyCase && string.Equals(Symbol, text, any)))
+            return true;
+        foreach (var alias in Aliases)
+        {
+            if ((AnyCase || IsWord(alias)) && string.Equals(alias, text, any))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool IsWord(string alias)
+    {
+        if (alias.Length < 3)
+            return false;
+        foreach (char c in alias)
+        {
+            if (!char.IsLetter(c) && c != ' ')
+                return false;
+        }
+        return true;
     }
 }

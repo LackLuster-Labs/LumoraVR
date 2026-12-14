@@ -7,12 +7,6 @@ using Lumora.Core;
 
 namespace Lumora.Fluids;
 
-// Per-person shares and the world limit, applied as commands, from the per-origin totals in the cells, so a headless
-// host enforces them with no GPU. Past PersonShare a person's oldest loose poured fluid evaporates first; script emits
-// do not count unless the world sets ShareCountsScripts. WorldLitres does the same for the world's total, only when the
-// world sets it. Neither ever refuses anything, a Loom call least of all: they take the oldest back out. A leaver's
-// pours fade over 5 s when the world keeps RemoveOnLeave on; the world's own fluid stays. An origin already asked to
-// evaporate is left alone for 3 s while the keeper's next report shows it. -xlinka
 public sealed class FluidFairness
 {
     public const double Interval = 1.0;
@@ -43,7 +37,7 @@ public sealed class FluidFairness
         bool scripts = rules?.ShareCountsScripts.Value ?? false;
         float worldLimit = rules?.WorldLitres.Value ?? 0f;
 
-        // Every poured origin with its litres, oldest first per person.
+        // every poured origin with its litres, oldest first per person
         var pours = new List<(ulong User, int Number, FluidLedger Ledger, int Origin, double Litres)>();
         double worldTotal = 0;
         foreach (var ledger in systems)
@@ -107,7 +101,7 @@ public sealed class FluidFairness
         return litres;
     }
 
-    // A leaver's poured origins fade, in every system. The world's own and authored fluid stays.
+    // a leaving user's poured origins fade in every system, world and authored fluid stays
     public void UserLeft(ulong user, FluidWorldRules? rules, IReadOnlyList<FluidLedger> systems, Action<FluidSystem, FluidCommand> issue)
     {
         if (!World.IsAuthority || !(rules?.RemoveOnLeave.Value ?? true))

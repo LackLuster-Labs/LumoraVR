@@ -3,10 +3,10 @@
 
 using System;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Utility;
 
-// Each component sweeps between two values, at its own rate and phase.
 [ComponentCategory("Utility/Transforms")]
 [DefaultUpdateOrder(-100)]
 public class Oscillator4D : Component
@@ -15,10 +15,11 @@ public class Oscillator4D : Component
 
     public readonly Sync<float4> Max;
 
-    // In radians per second, per component.
+    // radians per second, per component
     public readonly Sync<float4> Speed;
 
-    // Radians added to each component's phase.
+    // radians, per component
+    [Quantity(typeof(AngleKind), "°")]
     public readonly Sync<float4> Phase;
 
     public readonly FieldDrive<float4> Target;

@@ -3,34 +3,34 @@
 
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// A flat disc in the local XY plane, facing -Z, optionally cut to an arc.
-//
-// Sits between QuadMesh and RingMesh: a quad with a round silhouette, a ring with no hole. Worth having
-// on its own because it is what gauges, radial fills and particle billboards are actually made of, and
-// standing one up out of a ring with a zero inner radius wastes half its triangles on a degenerate band.
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class CircleMesh : ProceduralMesh
 {
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
 
     public readonly Sync<int> Segments;
 
-    // Degrees. 360 is a closed disc; less leaves a wedge.
-    public readonly Sync<float> Arc;
+    // degrees, 360 is a closed disc, less leaves a wedge
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
+    [OldName("Arc")]
+    public readonly Sync<float> SweepAngle;
 
     public readonly Sync<floatQ> Rotation;
 
     public readonly Sync<float2> UVScale;
 
-    public readonly Sync<bool> ScaleUVWithSize;
+    [OldName("ScaleUVWithSize")]
+    public readonly Sync<bool> UVPerMetre;
 
-    // A fan carries a real centre vertex, so a radial texture or a shaded surface has something to
-    // interpolate toward. Off, the disc is one polygon triangulated from its first rim vertex - cheaper,
-    // and indistinguishable on a flat unlit shape.
-    public readonly Sync<bool> TriangleFan;
+    // fan has a real centre vertex for radial textures or shading to interpolate toward
+    // off, the disc is one polygon triangulated from its first rim vertex, cheaper and identical on flat unlit
+    [OldName("TriangleFan")]
+    public readonly Sync<bool> CentreVertex;
 
     private PhosCircle? _circle;
     private float _radius;
@@ -44,11 +44,11 @@ public class CircleMesh : ProceduralMesh
     {
         Radius = new Sync<float>(this, 0.5f);
         Segments = new Sync<int>(this, 32);
-        Arc = new Sync<float>(this, 360f);
+        SweepAngle = new Sync<float>(this, 360f);
         Rotation = new Sync<floatQ>(this, floatQ.Identity);
         UVScale = new Sync<float2>(this, float2.One);
-        ScaleUVWithSize = new Sync<bool>(this, false);
-        TriangleFan = new Sync<bool>(this, true);
+        UVPerMetre = new Sync<bool>(this, false);
+        CentreVertex = new Sync<bool>(this, true);
     }
 
     public override void OnAwake()
@@ -57,34 +57,34 @@ public class CircleMesh : ProceduralMesh
 
         SubscribeToChanges(Radius);
         SubscribeToChanges(Segments);
-        SubscribeToChanges(Arc);
+        SubscribeToChanges(SweepAngle);
         SubscribeToChanges(Rotation);
         SubscribeToChanges(UVScale);
-        SubscribeToChanges(ScaleUVWithSize);
-        SubscribeToChanges(TriangleFan);
+        SubscribeToChanges(UVPerMetre);
+        SubscribeToChanges(CentreVertex);
     }
+
+    protected override bool BuildsOffThread => true;
 
     protected override void PrepareAssetUpdateData()
     {
         _radius = Radius.Value;
         _segments = System.Math.Clamp(Segments.Value, 3, 512);
-        _arc = System.Math.Clamp(Arc.Value, 0f, 360f) * (System.MathF.PI / 180f);
+        _arc = System.Math.Clamp(SweepAngle.Value, 0f, 360f) * (System.MathF.PI / 180f);
         _rotation = Rotation.Value;
-        _triangleFan = TriangleFan.Value;
+        _triangleFan = CentreVertex.Value;
 
         _uvScale = UVScale.Value;
-        if (ScaleUVWithSize.Value)
+        if (UVPerMetre.Value)
             _uvScale *= _radius;
     }
 
     protected override void UpdateMeshData(PhosMesh mesh)
     {
-        // Segment count and winding decide how many vertices exist, so either changing means starting
-        // over; radius, arc and UVs are just values written into the ones already there.
         bool rebuild = _circle != null
             && (_circle.Segments != _segments || _circle.TriangleFan != _triangleFan);
 
-        uploadHint[MeshUploadHint.Flag.Geometry] = _circle == null || rebuild;
+        meshChanges[MeshChanges.Part.Geometry] = _circle == null || rebuild;
 
         if (_circle == null || rebuild)
         {

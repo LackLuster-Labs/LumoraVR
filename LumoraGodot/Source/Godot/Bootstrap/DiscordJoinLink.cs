@@ -74,11 +74,7 @@ public static class DiscordJoinLink
         return valid;
     }
 
-    // A Discord friend is usually outside the host's LAN. Prefer the host's NAT node, which punches and
-    // relays through the same node when it must and is also dialled over its TCP gate; then the node over TCP
-    // alone, for a host whose UDP never reaches it; then Steam, then an internet address, before a LAN-only
-    // address. Never shorten a secret: that changes the session it names. The joiner looks the session up by
-    // the id in it for every other address the host lists (Addresses).
+    // never shorten a secret, that changes the session it names
     public static Uri? BestAddress(IEnumerable<Uri> addresses)
         => addresses.Where(a => a != null && a.IsAbsoluteUri && TrySessionUri(a.AbsoluteUri, out _))
             .OrderBy(a => a.Scheme == "lnl-nat" ? 0 : a.Scheme == "lnt-nat" ? 1 : a.Scheme == "steam" ? 2
@@ -88,9 +84,7 @@ public static class DiscordJoinLink
     private static readonly TimeSpan LookupWithin = TimeSpan.FromSeconds(3);
     private static readonly ConcurrentDictionary<Uri, Task<IReadOnlyList<Uri>>> Lookups = new();
 
-    // Every address to join an invite by: the one it carries, then whatever the session lists now (Steam, IPv6,
-    // a forward, TCP through the node), looked up by the session id in it. Null while the lookup runs; the
-    // invite waits for it, three seconds at most, and goes with the address it has if nothing comes back.
+    // null while the lookup runs, the invite waits three seconds max then goes with whatever address it has
     public static IReadOnlyList<Uri>? Addresses(Uri invite, Func<string, CancellationToken, Task<IEnumerable<string>?>> lookup)
     {
         var task = Lookups.GetOrAdd(invite, uri => LookupAsync(uri, lookup));
@@ -135,7 +129,7 @@ public static class DiscordJoinLink
             || b[0] == 169 && b[1] == 254 || b[0] == 100 && b[1] is >= 64 and <= 127;
     }
 
-    // The RPC library writes this command verbatim on Windows and appends %u on Linux.
+    // the RPC library writes this command verbatim on Windows, appends %u on Linux, fuck knows why
     public static string LaunchCommand(string executable, string? project, bool windows, bool frame)
     {
         string Quote(string value) => "\"" + (windows ? value : value.Replace("\\", "\\\\").Replace("\"", "\\\"")

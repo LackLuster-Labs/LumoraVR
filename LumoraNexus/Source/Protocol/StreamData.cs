@@ -28,18 +28,15 @@ public struct TransformStreamData
         using var ms = new MemoryStream();
         using var writer = new BinaryWriter(ms);
 
-        // Position
         writer.Write(Position.x);
         writer.Write(Position.y);
         writer.Write(Position.z);
 
-        // Rotation (quaternion)
         writer.Write(Rotation.x);
         writer.Write(Rotation.y);
         writer.Write(Rotation.z);
         writer.Write(Rotation.w);
 
-        // Scale
         writer.Write(Scale.x);
         writer.Write(Scale.y);
         writer.Write(Scale.z);

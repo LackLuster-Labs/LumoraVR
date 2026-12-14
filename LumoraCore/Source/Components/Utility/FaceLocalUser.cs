@@ -6,18 +6,10 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-// Yaw-billboards the slot toward the local viewer. Every peer computes its
-// own facing locally (no sync generation), so each viewer sees the plate
-// turned toward themselves - per-user visual divergence by design. - xlinka
+// every peer computes facing locally, no sync generation, per-viewer divergence by design - xlinka
 [ComponentCategory("Utility")]
 public class FaceLocalUser : Component
 {
-    // Where the viewer is this frame, resolved once per world and shared by every plate in it.
-    //
-    // Finding the viewpoint means asking whether an external camera is active, and that question is
-    // answered by scanning the local user's root slot for its input-state component. A showcase world
-    // has a hundred and sixty of these plates, and each one was running that scan on its own every
-    // frame for an answer that cannot differ between them. -xlinka
     private sealed class ViewpointCache
     {
         public ulong Frame = ulong.MaxValue;
@@ -27,8 +19,8 @@ public class FaceLocalUser : Component
 
     private static readonly ConditionalWeakTable<World, ViewpointCache> Viewpoints = new();
 
-    // A viewer move below this leaves every plate where it is. At the closest a plate is ever read
-    // from it turns the facing by less than the write threshold below already ignores.
+    // viewer moves under this leave the plates alone, at the closest reading distance it turns the facing less than
+    // the write threshold below ignores anyway
     private const float ViewerMoveEpsilon = 0.001f;
 
     private ViewpointCache? _viewpoint;
@@ -58,14 +50,7 @@ public class FaceLocalUser : Component
         if (!cache.Valid)
             return;
 
-        // Nothing that feeds the answer has moved: the viewer, this slot, the frame it is turned in,
-        // or the rotation itself since the last write. A standing viewer then costs a few compares per
-        // plate rather than the whole facing solve. -xlinka
         var viewPoint = cache.Point;
-        // On your own body it faces where you face, a metre ahead of your eyes: aimed at your head from just
-        // above it, the slightest nod swung it round, and a mirror or a camera in front of you showed it
-        // spinning. Turned forward, they read it the right way round. -xlinka
-        // Something held is in front of you, not on you, so it turns to your eyes like anything else.
         if (slot.ActiveUserRoot is { IsLocalUserRoot: true } own && !UserInputState.FocusedExternalCameraActive
             && own.HeadSlot is { IsDestroyed: false } head && slot.GetComponentInParents<Interaction.Grabber>() == null)
         {
@@ -86,9 +71,8 @@ public class FaceLocalUser : Component
             return;
         }
 
-        // Yaw-only: the readable front of quad/canvas content is its +Z side, so point local +Z at the
-        // viewer without tipping. Shared with FaceUser so both get the hand-built basis that avoids
-        // floatQ.LookRotation's inverted result.
+        // yaw only, the readable front of quad/canvas content is +Z, point it at the viewer without tipping. shared
+        // with FaceUser so both use the hand-built basis, floatQ.LookRotation returns the fucking inverse
         if (!Utility.UserFacing.TryLookRotation(position, viewPoint, float3.Up, yawOnly: true, out var global))
             return;
 
@@ -97,9 +81,9 @@ public class FaceLocalUser : Component
         float dot = floatQ.Dot(local, current);
         if (1f - (dot < 0 ? -dot : dot) > 1e-6f)
         {
-            // Per-viewer local billboard of a (possibly REMOTE) user's nameplate. On an observer the write's actor
-            // is the observer's own user, who doesn't own the remote plate -> denied, and the badge stops facing
-            // you. Local-only visual, no sync generated, so bypass the gate. -xlinka
+            // per-viewer billboard of a possibly REMOTE nameplate. on an observer the writes actor is the observer
+            // who doesnt own the plate, so its denied and the badge stops facing you. local-only visual with no
+            // sync, bypass the gate -xlinka
             using var bypass = world.DataModelPermissions?.EnterSystemBypass();
             slot.LocalRotation.SetValueSilently(local, change: true);
             current = local;
@@ -112,9 +96,10 @@ public class FaceLocalUser : Component
         _lastLocal = current;
     }
 
-    // The point of view is the CAMERA, not the avatar's head: with a freecam or third person the
-    // head stays on the body while the eye orbits, and a billboard aimed at the head shows that eye
-    // its back. Head stays the fallback (VR and plain first person, where the two coincide). -xlinka
+    // viewpoint is the CAMERA not the head, in freecam or third person the head stays on the body while the camera
+    // orbits and a billboard aimed at the head shows the camera its arse. head is the fallback for VR and first
+    // person
+    // where they match -xlinka
     private static bool TryResolveViewpoint(World world, out float3 point)
     {
         var input = Engine.Current?.InputInterface;

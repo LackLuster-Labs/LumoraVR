@@ -3,7 +3,6 @@
 
 namespace Lumora.Shading;
 
-// Lit takes the scene's lights; Unlit shows the base color as it is.
 public enum ShaderLighting : byte
 {
     Lit,

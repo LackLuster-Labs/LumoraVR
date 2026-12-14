@@ -3,7 +3,6 @@
 
 namespace Lumora.Script;
 
-// Whether the object has key, whatever is under it, null included.
 [Node("Data/JSON/Objects/Has Key", Description = "Whether the object has key, whatever is under it, null included.")]
 public sealed class JsonHasKey : ValueNode
 {

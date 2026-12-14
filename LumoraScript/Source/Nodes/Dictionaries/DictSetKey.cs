@@ -3,8 +3,7 @@
 
 namespace Lumora.Script;
 
-// Gives key this value, adding the key when it is new; a key already there keeps its place in the order.
-// A key that holds nothing fails, as no dictionary does.
+// a null key fails, same as no dictionary
 [Node("Data/Dictionaries/Set Key", Description = "Gives key this value, adding the key when it is new; a key already there keeps its place in the order.",
     Keywords = "put, store, map set, map, hashmap, key value")]
 public sealed class DictSetKey<TKey, TValue> : ActionNode where TKey : notnull

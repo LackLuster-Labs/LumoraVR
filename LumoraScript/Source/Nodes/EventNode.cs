@@ -3,8 +3,7 @@
 
 namespace Lumora.Script;
 
-// Starts a flow when something happens. The payload's public properties become the outputs, in the
-// order the payload declares them.
+// payload's public properties become the outputs, in declared order
 public abstract class EventNode<T> : ScriptNode where T : struct
 {
 }

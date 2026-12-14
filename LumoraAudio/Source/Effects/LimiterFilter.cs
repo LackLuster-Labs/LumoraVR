@@ -5,19 +5,8 @@ using System;
 
 namespace Lumora.Audio;
 
-// A lookahead brickwall limiter, stereo-linked.
-//
-// For every sample the gain it would need to sit exactly at the ceiling is worked out as it arrives. The gain
-// actually used is the smallest of those needs over the last lookahead + 1 samples, let back up toward 1 by a
-// release one-pole, then averaged over the same lookahead + 1 samples, while the sound itself runs lookahead
-// samples behind. The proof that nothing gets through is short: a peak leaves the delay exactly when the average
-// covers the lookahead + 1 samples since it arrived, every one of those minimums includes the peak's own need,
-// and the release can only sit below a minimum, never above it. So the average is at or under the need and the
-// peak comes out at or under the ceiling, having been ramped into over the whole lookahead rather than clipped.
-//
-// A clamp at the ceiling sits on the output anyway. With the ceiling standing still it only ever trims float
-// rounding; when the ceiling is pulled down faster than the lookahead can follow it is what holds the line.
-// Lookahead is fixed at 5 ms and is the latency (LatencySamples). -xlinka
+// ceiling clamp only trims float rounding, until the ceiling gets pulled down faster than the lookahead can follow
+// lookahead fixed at 5 ms and thats the latency, LatencySamples -xlinka
 public sealed class LimiterFilter : IAudioDspFilter, IAudioTailFilter
 {
     private const double LookaheadSeconds = 0.005;
@@ -36,11 +25,12 @@ public sealed class LimiterFilter : IAudioDspFilter, IAudioTailFilter
     private int _window;
     private float[] _left = Array.Empty<float>();
     private float[] _right = Array.Empty<float>();
+    private float[] _lines = Array.Empty<float>();
     private float[] _box = Array.Empty<float>();
     private double _boxSum;
     private int _write;
 
-    // The sliding minimum: a deque of needs in rising order with the sample each arrived on.
+    // sliding minimum, deque of needs in rising order each with the sample it arrived on
     private float[] _minValue = Array.Empty<float>();
     private long[] _minIndex = Array.Empty<long>();
     private int _minHead;
@@ -113,7 +103,7 @@ public sealed class LimiterFilter : IAudioDspFilter, IAudioTailFilter
         float peak = DspMath.Peak(buffer);
         _quietSamples = peak > SilenceFloor ? 0 : Math.Min(QuietForever, _quietSamples + buffer.Length);
 
-        // A running sum drifts; the window is short enough to add up again once a block.
+        // a running sum drifts, the window is short enough to resum once a block
         double sum = 0.0;
         for (int i = 0; i < _box.Length; i++)
             sum += _box[i];
@@ -185,8 +175,8 @@ public sealed class LimiterFilter : IAudioDspFilter, IAudioTailFilter
                     released = least;
             }
 
-            // In double from the start: a float difference rounds, and 241 of them add up to enough to let a peak
-            // through by a few parts in a million.
+            // double from the start, float differences round and 241 of them add up to let a peak through by a few
+            // ppm, bloody floats
             boxSum += (double)released - box[write];
             box[write] = released;
             float gain = (float)(boxSum * inverseWindow);
@@ -209,6 +199,159 @@ public sealed class LimiterFilter : IAudioDspFilter, IAudioTailFilter
                 outRight = Math.Clamp(outRight, -ceiling, ceiling);
             }
             buffer[i] = new StereoSample(outLeft, outRight);
+        }
+
+        _write = write;
+        _minHead = head;
+        _minCount = count;
+        _sampleNumber = n;
+        _released = released;
+        _inputGain = inputGain;
+        _ceiling = ceiling;
+        _boxSum = boxSum;
+        _clamped = clamped;
+    }
+
+    // past stereo its one gain for all channels from the loudest, so a peak on one speaker never shifts the image by
+    // ducking that speaker alone
+    // same lookahead and release, own delay line -xlinka
+    public void ProcessChannels(Span<float> interleaved, int channels, int sampleRate)
+    {
+        if (interleaved.IsEmpty || channels <= 0)
+            return;
+        if (sampleRate > 0 && sampleRate != _sampleRate)
+            Configure(sampleRate);
+        if (_resetRequested)
+        {
+            _resetRequested = false;
+            _settings.Take();
+            ClearState();
+        }
+        if (_settings.Take())
+        {
+            Retarget();
+            if (!_primed)
+                Snap();
+        }
+        _primed = true;
+
+        SampleBuffers.Sanitize(interleaved);
+        int frames = interleaved.Length / channels;
+        float blockPeak = 0f;
+        for (int i = 0; i < frames * channels; i++)
+        {
+            float a = MathF.Abs(interleaved[i]);
+            if (a > blockPeak)
+                blockPeak = a;
+        }
+        _quietSamples = blockPeak > SilenceFloor ? 0 : Math.Min(QuietForever, _quietSamples + frames);
+
+        if (_lines.Length != _window * channels)
+            _lines = new float[_window * channels];
+
+        double sum = 0.0;
+        for (int i = 0; i < _box.Length; i++)
+            sum += _box[i];
+        _boxSum = sum;
+
+        float[] lines = _lines;
+        float[] box = _box;
+        float[] minValue = _minValue;
+        long[] minIndex = _minIndex;
+        int window = _window;
+        double inverseWindow = 1.0 / window;
+        int write = _write;
+        int head = _minHead;
+        int count = _minCount;
+        long n = _sampleNumber;
+        float released = _released;
+        float release = _releaseCoefficient;
+        float inputGain = _inputGain;
+        float inputGainTarget = _inputGainTarget;
+        float ceiling = _ceiling;
+        float ceilingTarget = _ceilingTarget;
+        float glide = _glideCoefficient;
+        double boxSum = _boxSum;
+        long clamped = _clamped;
+
+        for (int f = 0; f < frames; f++)
+        {
+            if (inputGain != inputGainTarget)
+                inputGain = DspMath.Approach(inputGain, inputGainTarget, glide, GainSnap);
+            if (ceiling != ceilingTarget)
+                ceiling = DspMath.Approach(ceiling, ceilingTarget, glide, GainSnap);
+
+            int at = f * channels;
+            float level = 0f;
+            for (int c = 0; c < channels; c++)
+            {
+                float v = MathF.Abs(interleaved[at + c] * inputGain);
+                if (v > level)
+                    level = v;
+            }
+            float need = level > ceiling ? ceiling / level : 1f;
+
+            while (count > 0)
+            {
+                int back = head + count - 1;
+                if (back >= window)
+                    back -= window;
+                if (minValue[back] < need)
+                    break;
+                count--;
+            }
+            while (count > 0 && minIndex[head] <= n - window)
+            {
+                if (++head == window)
+                    head = 0;
+                count--;
+            }
+            int slot = head + count;
+            if (slot >= window)
+                slot -= window;
+            minValue[slot] = need;
+            minIndex[slot] = n;
+            count++;
+            float least = minValue[head];
+
+            if (least < released)
+                released = least;
+            else if (released != least)
+            {
+                released += (least - released) * release;
+                if (least - released < ReleaseSnap)
+                    released = least;
+            }
+
+            boxSum += (double)released - box[write];
+            box[write] = released;
+            float gain = (float)(boxSum * inverseWindow);
+
+            int line = write * channels;
+            int read = write + 1 == window ? 0 : write + 1;
+            int readLine = read * channels;
+            for (int c = 0; c < channels; c++)
+                lines[line + c] = interleaved[at + c] * inputGain;
+            float louder = 0f;
+            for (int c = 0; c < channels; c++)
+            {
+                float o = lines[readLine + c] * gain;
+                interleaved[at + c] = o;
+                float a = MathF.Abs(o);
+                if (a > louder)
+                    louder = a;
+            }
+            if (++write == window)
+                write = 0;
+            n++;
+
+            if (louder > ceiling)
+            {
+                if (louder > ceiling * 1.000001f)
+                    clamped++;
+                for (int c = 0; c < channels; c++)
+                    interleaved[at + c] = Math.Clamp(interleaved[at + c], -ceiling, ceiling);
+            }
         }
 
         _write = write;
@@ -254,6 +397,7 @@ public sealed class LimiterFilter : IAudioDspFilter, IAudioTailFilter
     {
         Array.Clear(_left);
         Array.Clear(_right);
+        Array.Clear(_lines);
         Array.Fill(_box, 1f);
         _boxSum = _window;
         _write = 0;

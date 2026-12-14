@@ -5,17 +5,12 @@ using System.Collections.Generic;
 
 namespace Lumora.Core.Desktop;
 
-// One capture per monitor for the whole process, however many panels show it, running only while
-// something holds it. Textures look captures up without holding them: a hidden page keeps its last
-// picture and costs nothing. -xlinka
 public static class DesktopCaptures
 {
     private static readonly object Gate = new();
     private static readonly Dictionary<string, DesktopCapture> Captures = new();
     private static readonly Dictionary<DesktopCapture, int> Holds = new();
 
-    // The capture for a display key, created stopped when first asked for; null for a monitor that is
-    // not attached.
     public static DesktopCapture? Get(string key)
     {
         var backend = DesktopPlatform.Backend;
@@ -63,8 +58,9 @@ public static class DesktopCaptures
         }
     }
 
-    // Keyed by adapter and output only. A resolution change takes the duplication away and the capture
-    // reopens at the new size by itself; where the monitor sits is the page's business, not the capture's.
+    // keyed by adapter and output only. a resolution change drops the duplication and the capture reopens at the new
+    // size
+    // monitor position is the page's concern, not the capture's
     private static DesktopCapture For(DesktopDisplay display)
     {
         lock (Gate)

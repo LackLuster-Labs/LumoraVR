@@ -3,6 +3,7 @@
 
 using System;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Utility;
 
@@ -10,14 +11,15 @@ namespace Lumora.Core.Components.Utility;
 [DefaultUpdateOrder(-100)]
 public class TimeSine : Component
 {
-    // Oscillations per second times two pi. Zero holds at the phase offset.
+    // radians per second, oscillations/s x 2pi. 0 holds at the phase offset
     public readonly Sync<float> Speed;
 
     public readonly Sync<float> Min;
 
     public readonly Sync<float> Max;
 
-    // Radians added to the phase, for running several of these out of step.
+    // radians, for running several out of step
+    [Quantity(typeof(AngleKind), "°")]
     public readonly Sync<float> Phase;
 
     public readonly FieldDrive<float> Target;
@@ -35,8 +37,8 @@ public class TimeSine : Component
     {
         if (!Target.IsLinkValid)
             return;
-        // Reduce in double before the cast: the clock is wall-clock anchored, and a float holding tens of
-        // billions of seconds cannot tell one frame from the next, so the sine would sit still.
+        // reduce in double before the cast, float precision at tens of billions of seconds is shit and cant separate
+        // frames so the sine stalls
         double angle = (UtilityClock.Seconds(World) * Speed.Value + Phase.Value) % (2.0 * System.Math.PI);
         float unit = (float)((System.Math.Sin(angle) + 1.0) * 0.5);
         Target.SetValue(Min.Value + (Max.Value - Min.Value) * unit);

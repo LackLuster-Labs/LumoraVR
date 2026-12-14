@@ -5,7 +5,6 @@ using Lumora.Core.Assets;
 
 namespace Lumora.Core.Components.Assets;
 
-// Provides a script graph from its URL, for a ScriptHost to run.
 [ComponentCategory("Assets")]
 public sealed class ScriptGraphProvider : StaticAssetProvider<ScriptGraphAsset>
 {

@@ -3,37 +3,24 @@
 
 namespace Lumora.Core.Persistence;
 
-/// <summary>
-/// How references that point outside the saved subtree are handled by a graph save.
-/// </summary>
 public enum DependencyHandling
 {
-    /// <summary>Null out every external reference - the subtree is saved entirely on its own.</summary>
+    // null out every external reference
     BreakExternal,
 
-    /// <summary>
-    /// Also collect the asset-provider components the subtree references (materials, meshes,
-    /// textures, …) so the loaded object renders standalone in another world.
-    /// </summary>
+    // also collects the asset providers the subtree references so the object renders standalone in another world
     CollectAssets,
 
-    /// <summary>
-    /// Collect every slot the subtree references (recursively) - a full, deep, cross-world copy.
-    /// </summary>
+    // collects every referenced slot recursively, full cross-world copy
     CollectAll,
 }
 
-/// <summary>
-/// A serialized object graph produced by <see cref="Slot.SaveObject"/>: a dictionary holding the
-/// root "Object", any collected "Assets", and "TypeVersions". Ready to write to a file/record or
-/// load back into a world via <see cref="Slot.LoadObject"/>.
-/// </summary>
+// dictionary holding "Object", "Assets" and "TypeVersions"
 public sealed class SavedGraph
 {
     public DataTreeDictionary Root { get; }
 
     public SavedGraph(DataTreeDictionary root) => Root = root;
 
-    /// <summary>Encode the graph to the binary data-tree format.</summary>
     public byte[] SaveToBytes() => DataTreeConverter.SaveToBytes(Root);
 }

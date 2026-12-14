@@ -7,11 +7,9 @@ using Lumora.Core.Localization;
 
 namespace Lumora.Core.Components;
 
-// Contributes "Undo" / "Redo" to the default context menu. Hidden while the
-// summoning hand is holding objects (the held-object actions take that space
-// instead). - xlinka
+// hidden while the summoning hand holds something, the held object actions take that space
 [ComponentCategory("Users")]
-public class UndoContextActions : ContextMenuItemSource
+public class UndoContextActions : ContextMenuOffer
 {
     public override void PopulateContextMenu(ContextMenuPage page, ContextMenuContext context)
     {
@@ -19,24 +17,25 @@ public class UndoContextActions : ContextMenuItemSource
             return;
 
         var undo = Slot!.GetComponent<UndoManager>()
-                   ?? Slot.ActiveUserRoot!.Slot?.GetComponentInChildren<UndoManager>();
+                   ?? OwnParts.Component<UndoManager>(Slot.ActiveUserRoot!.Slot);
         if (undo == null)
             return;
 
         var side = context?.Side;
         if (side != null)
         {
-            foreach (var tool in Slot.ActiveUserRoot!.Slot!.GetComponentsInChildren<HandTool>())
+            foreach (var tool in OwnParts.Components<HandTool>(Slot.ActiveUserRoot!.Slot!))
             {
                 if (tool.Side.Value == side && tool.IsHoldingObjects)
                     return;
             }
         }
 
-        // Both stay up after a press, so stepping back through several changes is one press each.
+        // both keep the menu up after a press so stepping back through several changes is one press each
         var undoItem = new ContextMenuItem
         {
             Group = ContextMenuGroup.History,
+            Colour = ActionColour.Undo,
             FillColor = new[] { 0.32f, 0.10f, 0.10f, 0.92f },
             KeepsOpen = true,
             OnPressed = _ => undo.Undo(),
@@ -48,6 +47,7 @@ public class UndoContextActions : ContextMenuItemSource
         var redoItem = new ContextMenuItem
         {
             Group = ContextMenuGroup.History,
+            Colour = ActionColour.Redo,
             FillColor = new[] { 0.10f, 0.16f, 0.32f, 0.92f },
             KeepsOpen = true,
             OnPressed = _ => undo.Redo(),
@@ -57,7 +57,6 @@ public class UndoContextActions : ContextMenuItemSource
         page.AddItem(redoItem);
     }
 
-    // The next step's name and whether there is one, as the manager has them now; true when either moved.
     private static bool Show(ContextMenuItem item, UndoManager undo, bool undoDirection)
     {
         if (undo.IsDestroyed)
@@ -73,8 +72,7 @@ public class UndoContextActions : ContextMenuItemSource
         return true;
     }
 
-    // A radial slice is narrow, so the step name only earns its place when it is short enough to
-    // still read at a glance; past that the bare verb is more use than a clipped sentence.
+    // radial slices are narrow so a step name past this gets dropped for the bare verb, beats a clipped sentence
     private const int MaxStepNameLength = 18;
 
     private static string Label(LocaleText verb, LocaleText step, bool undoDirection)

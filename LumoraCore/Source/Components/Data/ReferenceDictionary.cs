@@ -3,8 +3,7 @@
 
 namespace Lumora.Core.Components.Data;
 
-// String keys because the component browser only offers single-argument generics, and a name is the
-// key content authors actually reach for.
+// String keys keep the component compatible with the browser single-generic-argument restriction.
 [ComponentCategory("Data")]
 [ComponentGenericTypes(GenericTypeGroup.WorldElements, typeof(Component))]
 public class ReferenceDictionary<T> : Component where T : class, IWorldElement

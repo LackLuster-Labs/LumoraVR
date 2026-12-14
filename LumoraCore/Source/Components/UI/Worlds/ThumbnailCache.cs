@@ -9,18 +9,8 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components.UI.Worlds;
 
-// Turns the pictures the browser can get hold of into textures it can show, without re-decoding the
-// same picture every time discovery re-announces it.
-//
-// Two sources, one path. A live session carries its thumbnail as base64 inside the announcement; a
-// saved world has a JPEG sidecar on disk beside it. Both end up as bytes -> LocalDB.SaveAssetAsync
-// -> an ImageProvider on a hidden slot -> RawImage.Texture.
-//
-// Keyed by whatever the caller calls the thing (session id, file path) and gated on a cheap content
-// hash, because discovery re-reports every listed session about once a second: same hash, we do
-// nothing at all. A NEW hash saves the bytes and swaps the provider, and the OLD provider is
-// destroyed on the way out. Without that last part the dash grows one live component per poll for as
-// long as the browser is open. -xlinka
+// gated on a content hash, discovery re-reports every listed session about once a second
+// a new hash must destroy the old provider or the dash grows one live bloody component per poll -xlinka
 internal sealed class ThumbnailCache
 {
     private sealed class Entry
@@ -34,8 +24,8 @@ internal sealed class ThumbnailCache
     private readonly Slot _host;
     private readonly Worker _owner;
 
-    // The slot the providers live on. Its own slot so clearing the cache is one DestroyChildren, and
-    // so the browser's UI tree never has an asset component sitting in the middle of a layout.
+    // providers live on their own host slot so clearing is one DestroyChildren and no asset component sits in the
+    // middle of the browsers layout
     public ThumbnailCache(Worker owner, Slot host)
     {
         _owner = owner;
@@ -49,18 +39,17 @@ internal sealed class ThumbnailCache
         return null;
     }
 
-    // A live session's inline picture. onReady fires on the world thread once a NEW picture is
-    // resident, so the caller can point its RawImage at it.
+    // live session's inline picture. onReady fires on the world thread once a NEW picture is resident
     public void OfferBase64(string key, string? base64, Action? onReady)
     {
         if (string.IsNullOrEmpty(base64))
             return;
-        // The base64 IS the content, so its own hash is the content hash. Cheaper than decoding.
+        // the base64 IS the content, so hash it directly, cheaper than decoding
         Offer(key, base64!.Length.ToString() + ":" + base64.GetHashCode().ToString("x8"),
             () => Task.FromResult<byte[]?>(DecodeBase64(base64!)), onReady);
     }
 
-    // A saved world's sidecar. Keyed on size + write time so an unchanged file is never re-read.
+    // saved world sidecar, keyed on size + write time so an unchanged file is never re-read
     public void OfferFile(string key, string path, Action? onReady)
     {
         long length;
@@ -98,6 +87,22 @@ internal sealed class ThumbnailCache
         Destroy(entry.Provider);
     }
 
+    // content service picture by hash, the provider streams it like any cloud asset
+    public void OfferHash(string key, string? hash)
+    {
+        if (string.IsNullOrEmpty(hash))
+            return;
+        string mark = "hash:" + hash;
+        if (_entries.TryGetValue(key, out var existing) && existing.Hash == mark)
+            return;
+        var provider = _host.AddSlot("Thumb").AttachComponent<ImageProvider>();
+        provider.URL.Value = new Uri("lumora:///" + hash);
+        provider.GenerateMipmaps.Value = false;
+        provider.MaxSizeOverride.Value = -1;
+        _entries[key] = new Entry { Hash = mark, Provider = provider };
+        Destroy(existing?.Provider);
+    }
+
     public void OfferUrl(string key, string? url)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
@@ -132,8 +137,8 @@ internal sealed class ThumbnailCache
             return;
 
         entry.Loading = true;
-        // Decode and the disk write go to the background; the URL write and the swap come back to the
-        // world thread, because an ImageProvider is a datamodel component like any other.
+        // decode and disk write in the background, URL write and swap back on the world thread since ImageProvider is
+        // a datamodel component
         _owner.StartTask(async () =>
         {
             string? url = null;
@@ -155,13 +160,12 @@ internal sealed class ThumbnailCache
             if (_host == null || _host.IsDestroyed || string.IsNullOrEmpty(url))
                 return;
             if (!_entries.TryGetValue(key, out var live) || !ReferenceEquals(live, entry))
-                return;   // the key was forgotten (or the cache cleared) while we were away
+                return;   // key forgotten or cache cleared while loading
 
             var replaced = entry.Provider;
             var provider = _host.AddSlot("Thumb").AttachComponent<ImageProvider>();
             provider.URL.Value = new Uri(url!);
-            // Card art is small and never sampled at an angle, so the mip chain is dead weight, and the
-            // texture cap has nothing to do with a 256x144 picture.
+            // card art is small and never seen at an angle, so no mips. the texture cap doesn't matter for a 256x144 picture
             provider.GenerateMipmaps.Value = false;
             provider.MaxSizeOverride.Value = -1;
             entry.Provider = provider;
@@ -175,7 +179,7 @@ internal sealed class ThumbnailCache
     {
         if (provider == null || provider.IsDestroyed)
             return;
-        // One provider per slot, so the slot goes with it rather than accumulating empty children.
+        // one provider per slot, destroy the slot too or empty children pile up
         provider.Slot?.Destroy();
     }
 
@@ -187,7 +191,7 @@ internal sealed class ThumbnailCache
         }
         catch (FormatException)
         {
-            return null;   // a peer announced something that is not base64; nothing to show
+            return null;   // peer sent something that isn't base64
         }
     }
 }

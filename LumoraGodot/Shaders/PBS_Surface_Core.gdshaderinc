@@ -1,18 +1,3 @@
-// One-layer PBS surface for the generated families: PBS_TwoSided, PBS_RimLit, PBS_IntersectGlow and
-// PBS_TriplanarSurface, in either workflow. Maps replace the values they stand for rather than scaling them,
-// occlusion is read from red (green when projected), and emission is the colour's RGB times the map. The
-// variant source picks the effect:
-//
-//   PBS_RIM                 view-angle rim added to the emission
-//   PBS_INTERSECT           albedo and emission swing to their intersect colours where the surface sits just in
-//                           front of whatever is behind it. Reads the depth texture, which files the variant in
-//                           the blended pass on its own.
-//   PBS_TRIPLANAR           every map projected on three planes from the world (or object) position, no UVs
-//   PBS_VERTEX_ALBEDO       the mesh's vertex colour tints the albedo,
-//   PBS_VERTEX_EMISSIVE     ... the emission,
-//   PBS_VERTEX_REFLECTANCE  ... the reflectance: metallic by the colour's average and smoothness by its alpha,
-//                           or the specular colour and smoothness channel for channel. -xlinka
-
 #include "res://Shaders/PBS_Surface_Common.gdshaderinc"
 
 uniform vec4 albedo_color : source_color = vec4(1.0);
@@ -39,7 +24,7 @@ uniform sampler2D specular_map : source_color, filter_linear_mipmap_anisotropic,
 uniform bool use_specular_map = false;
 uniform int specular_map_profile = 0;
 #else
-// Red is metallic, alpha is smoothness.
+// red = metallic, alpha = smoothness
 uniform float metallic : hint_range(0.0, 1.0) = 0.0;
 uniform float smoothness : hint_range(0.0, 1.0) = 0.25;
 uniform sampler2D metallic_map : filter_linear_mipmap_anisotropic, repeat_enable;
@@ -55,8 +40,8 @@ uniform float rim_power = 3.0;
 #ifdef PBS_INTERSECT
 uniform vec4 intersect_albedo_color : source_color = vec4(1.0);
 uniform vec4 intersect_emissive_color : source_color = vec4(1.2, 0.8, 0.8, 1.0);
-// Metres between this surface and what lies behind it. The glow ramps in across the begin pair and back out
-// across the end pair; a pair with no width is a hard edge.
+// metres between this surface and what lies behind it. glow ramps in across the begin pair and out across the end
+// pair, a zero-width pair is a hard edge
 uniform float begin_transition_start = 0.0;
 uniform float begin_transition_end = 0.0;
 uniform float end_transition_start = 0.01;
@@ -65,8 +50,6 @@ uniform sampler2D scene_depth : hint_depth_texture, filter_nearest;
 #endif
 
 #ifdef PBS_TRIPLANAR
-// Exponent on the normal's components that weighs the three planes: low blurs them together, high cuts a
-// seam. ObjectSpace projects from the mesh's own position, so the texture rides along when it moves.
 uniform float triplanar_blend_power = 4.0;
 uniform bool object_space = false;
 varying vec3 tri_position;
@@ -84,13 +67,12 @@ TriplanarFrame triplanar_frame(vec3 p, vec3 n) {
 	TriplanarFrame t;
 	t.weight = clamp(pow(abs(n), vec3(triplanar_blend_power)), 0.0, 1.0);
 	t.weight /= max(t.weight.x + t.weight.y + t.weight.z, 0.0001);
-	// The offset's second lane is the V scale, not the V offset. That is how imported triplanar surfaces
-	// were laid out, so it stays, or every one of them would slide.
+	// offsets second lane is the V scale not the V offset, cursed but imported triplanar surfaces slide otherwise
 	vec2 shift = vec2(texture_offset.x, texture_scale.y);
 	t.uv_x = p.zy * texture_scale + shift;
 	t.uv_y = p.xz * texture_scale + shift;
 	t.uv_z = p.xy * texture_scale + shift;
-	// Mirrored on the far side of each axis so a texture never reads backwards on the back of a wall.
+	// mirrored on the far side of each axis so a texture never reads backwards on the back of a wall
 	t.axis_sign = vec3(n.x < 0.0 ? -1.0 : 1.0, n.y < 0.0 ? -1.0 : 1.0, n.z < 0.0 ? -1.0 : 1.0);
 	t.uv_x.x *= t.axis_sign.x;
 	t.uv_y.x *= t.axis_sign.y;
@@ -102,8 +84,8 @@ vec4 tri_tex(sampler2D tex, TriplanarFrame t) {
 	return texture(tex, t.uv_x) * t.weight.x + texture(tex, t.uv_y) * t.weight.y + texture(tex, t.uv_z) * t.weight.z;
 }
 
-// Reoriented normal mapping: the plane's tangent normal bent onto the surface normal, so detail on the planes
-// that face away is kept rather than averaged flat.
+// reoriented normal mapping, the planes tangent normal bent onto the surface normal so detail on planes facing away
+// is kept, not averaged flat
 vec3 tri_reorient(vec3 base, vec3 detail) {
 	base.z += 1.0;
 	detail.xy = -detail.xy;
@@ -184,7 +166,7 @@ void fragment() {
 	}
 	mat3 to_view = object_space ? mat3(VIEW_MATRIX) * mat3(MODEL_MATRIX) : mat3(VIEW_MATRIX);
 	vec3 pbs_view_normal = normalize(to_view * projected_normal);
-	// A back face is lit as the side it is: mirrored across the face it belongs to.
+	// a back face is lit as the side it is, mirrored across the face it belongs to
 	if (!FRONT_FACING) {
 		pbs_view_normal = reflect(pbs_view_normal, NORMAL);
 	}
@@ -228,7 +210,7 @@ void fragment() {
 #endif
 
 #ifdef PBS_RIM
-	// Against the normal the surface is finally lit with, map included.
+	// against the final lit normal, map included
 #ifdef PBS_VIEW_NORMAL
 	vec3 lit_normal = pbs_view_normal;
 #else

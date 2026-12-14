@@ -10,19 +10,9 @@ using Lumora.Simulation.SoftBody;
 
 namespace Lumora.Core.Components;
 
-// One per world: every soft body that steps this frame, stepped together. The constraint half of a
-// substep is arithmetic on a body's own particles, so the bodies solve side by side on the pool; the
-// contact half asks the world's physics and stays on the world thread. Substep by substep each body
-// still solves and then collides in its own order, so it moves exactly as it did stepped alone. The
-// flush runs inside the same synchronous drain the bodies queued from, so nothing is a frame late. -xlinka
-//
-// SOFT BODIES MEET HERE TOO. Between the two halves of every substep, each pair of stepping bodies whose
-// bounds come near each other is handed to SoftBodyContacts, which touches nothing outside the box where
-// the two overlap. Pairs are found once a frame from the bounds each body took when it snapshotted its
-// colliders, so a room of soft bodies apart from each other pays for a comparison of boxes and nothing
-// else. A resting body leaves a note of where it lies: one stepping near it either pulls it into the frame's
-// step or meets it held still (see PullInResting). Pulled in, it steps without being woken, keeps its
-// particles' sleep counts, and drops back out as soon as nothing near it moves. -xlinka
+// constraint half on the pool, contact half needs world physics and stays on the world thread
+// flush runs inside the same synchronous drain the bodies queued from
+// SOFT BODIES MEET HERE TOO. pairs found once a frame from snapshot bounds, met between the two halves -xlinka
 internal sealed class SoftBodyStepBatch
 {
     private static readonly ConditionalWeakTable<World, SoftBodyStepBatch> Batches = new();
@@ -53,15 +43,13 @@ internal sealed class SoftBodyStepBatch
     public static SoftBodyStepBatch For(World world)
         => Batches.GetValue(world, static w => new SoftBodyStepBatch(w));
 
-    // Soft contacts resolved in the last frame's flush, and how long they took, for the inspector and tests.
     public int LastSoftContacts { get; private set; }
 
     public double LastSoftContactMilliseconds { get; private set; }
 
     public void Enqueue(SquishyBody body, ulong frame)
     {
-        // A batch left over from an earlier frame means its drain never came back for it; settle it
-        // rather than leave those bodies a frame behind.
+        // a batch left from an earlier frame means its drain never came back, flush it so those bodies aren't a frame behind
         if (_scheduled && frame != _frame && _pending.Count > 0)
             Flush();
         _frame = frame;
@@ -74,7 +62,7 @@ internal sealed class SoftBodyStepBatch
         }
     }
 
-    // A body at rest this frame, in case something stepping comes near it.
+    // resting body this frame, kept in case a stepping body comes near
     public void NoteResting(SquishyBody body, ulong frame)
     {
         if (frame != _restingFrame)
@@ -113,7 +101,7 @@ internal sealed class SoftBodyStepBatch
         int substeps = 0;
         for (int i = 0; i < count; i++)
             substeps = System.Math.Max(substeps, _running[i].BatchedSteps);
-        // A world past Running is torn down on this thread a few steps later; no pool work into that.
+        // a world past Running gets torn down on this thread a few steps later, no pool work into it
         bool pooled = count > 1 && _world.State == World.WorldState.Running;
         int softContacts = 0;
         long softTicks = 0;
@@ -156,8 +144,8 @@ internal sealed class SoftBodyStepBatch
         {
             LastSoftContacts = softContacts;
             LastSoftContactMilliseconds = softTicks * 1000.0 / Stopwatch.Frequency;
-            // The budget is about the world thread's wall time, so each body is charged its share of
-            // the batch rather than the CPU time it burned on a pool thread.
+            // the budget is world thread wall time, so each body is charged its share of the batch, not its pool
+            // thread CPU time
             double each = (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency / count;
             for (int i = 0; i < count; i++)
             {
@@ -170,11 +158,8 @@ internal sealed class SoftBodyStepBatch
         }
     }
 
-    // A resting body near one stepping now steps too when that one is moving fast enough to matter (a landing, a
-    // push); and a resting one near that, so a pile wakes together. Near one that is only settling, it stays at rest
-    // and is met held still, as a floor would be: pulled in, a pile where one jelly crept a millimetre a frame kept
-    // every jelly in it stepping for good, and never slept. Every RecheckFrames frames it steps once all the same,
-    // so one whose support crept out from under it finds out and falls instead of hanging in the air. -xlinka
+    // steps only near a fast mover, near a settling one its met held still or a creeping pile never fucking sleeps
+    // every RecheckFrames it steps once anyway so lost support gets noticed -xlinka
     private const float LivelySpeed = 0.2f;
     private const ulong RecheckFrames = 15;
 
@@ -215,7 +200,7 @@ internal sealed class SoftBodyStepBatch
             }
         }
 
-        // What is left near something stepping is met held.
+        // resting bodies left near a stepping one are met held still
         for (int r = 0; r < _resting.Count; r++)
         {
             var body = _resting[r];
@@ -254,8 +239,7 @@ internal sealed class SoftBodyStepBatch
         }
     }
 
-    // The two bodies' bounds from this frame's snapshot, grown by what either can travel in a frame of steps and
-    // the contact distance.
+    // snapshot bounds of both bodies, grown by the max travel in a frame of steps plus the contact distance
     private static bool BoundsNear(SquishyBody a, SquishyBody b)
     {
         var sa = a.Solver;

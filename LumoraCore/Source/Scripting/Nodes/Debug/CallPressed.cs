@@ -3,6 +3,5 @@
 
 namespace Lumora.Core.Scripting;
 
-// Who pressed a Call node's button. The host reads the caller from the pressing machine's relay byte,
-// never from a field that machine wrote.
+// host reads Caller from the pressing machine's relay byte, never from a field that machine wrote
 public readonly record struct CallPressed(User? Caller);

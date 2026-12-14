@@ -2,12 +2,13 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Audio;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Audio;
 
-// Shuts out what is quieter than the threshold: anything at or above it opens the gate, which stays open for Hold
-// milliseconds after the last of it, then closes down by Range decibels (-90 is off, a few decibels is a gentle
-// expander). Attack and release are time constants in milliseconds.
+// at or above threshold opens, stays open Hold ms after the last of it, then closes down by Range dB, -90 = off, a
+// few dB = gentle expander
+// attack and release are time constants in ms
 [ComponentCategory("Audio")]
 public class GateEffect : AudioEffect
 {
@@ -18,12 +19,15 @@ public class GateEffect : AudioEffect
     public readonly Sync<float> Range;
 
     [Range(GateSettings.MinAttack, GateSettings.MaxAttack, "0.00", exponential: true)]
+    [Quantity(typeof(TimeKind), "ms", Stored = "ms")]
     public readonly Sync<float> Attack;
 
     [Range(GateSettings.MinHold, GateSettings.MaxHold, "0")]
+    [Quantity(typeof(TimeKind), "ms", Stored = "ms")]
     public readonly Sync<float> Hold;
 
     [Range(GateSettings.MinRelease, GateSettings.MaxRelease, "0", exponential: true)]
+    [Quantity(typeof(TimeKind), "ms", Stored = "ms")]
     public readonly Sync<float> Release;
 
     public GateEffect()
@@ -35,7 +39,7 @@ public class GateEffect : AudioEffect
         Release = new Sync<float>(this, GateSettings.DefaultRelease);
     }
 
-    // The fields as stored; the filter clamps what it is given.
+    // raw field values, the filter clamps them
     public GateSettings Settings => new()
     {
         Threshold = Threshold.Value,

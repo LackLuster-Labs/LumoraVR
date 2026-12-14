@@ -8,9 +8,7 @@ using Lumora.Core.Phos;
 
 namespace Lumora.Fluids;
 
-// One mesh's collision grid as the GPU reads it, in collider space: the triangles, a cell table and the per-cell
-// triangle lists. The header's start fields are zero here; the packer offsets them when it lays several grids into
-// one frame block. Immutable once built, so worlds share it freely. -xlinka
+// collider space. header start fields are zero, the packer offsets them. immutable once built, worlds share it -xlinka
 public sealed class FluidTriangleGrid
 {
     private FluidTriangleGrid(FluidTriangleGridHeader header, FluidTriangle[] triangles, FluidGridCell[] cells, uint[] indices, int vertexCount, int sourceTriangles)
@@ -59,7 +57,7 @@ public sealed class FluidTriangleGrid
                 if ((uint)a >= (uint)vertexCount || (uint)b >= (uint)vertexCount || (uint)c >= (uint)vertexCount)
                     continue;
                 var t = new FluidTriangle { A = positions![a], B = positions[b], C = positions[c] };
-                // Degenerate and non-finite triangles have no side to collide with.
+                // degenerate and non-finite triangles have no side to collide with
                 if (!Finite(t.A) || !Finite(t.B) || !Finite(t.C) || float3.Cross(t.B - t.A, t.C - t.A).LengthSquared < 1e-14f)
                     continue;
                 triangles.Add(t);
@@ -84,7 +82,7 @@ public sealed class FluidTriangleGrid
         cell = MathF.Max(cell, 1e-3f);
         uint dx = Dim(size.x, cell), dy = Dim(size.y, cell), dz = Dim(size.z, cell);
 
-        // Two passes: count each cell's triangles, then lay the lists out back to back in cell order.
+        // two passes, count per cell then lay the lists out back to back in cell order
         var counts = new uint[dx * dy * dz];
         foreach (var t in triangles)
             Visit(t, min, cell, dx, dy, dz, index => counts[index]++);

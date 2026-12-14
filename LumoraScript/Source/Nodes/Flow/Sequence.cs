@@ -3,8 +3,7 @@
 
 namespace Lumora.Script;
 
-// Runs each chain to its end before starting the next. Four exits unless the card's options give it more or
-// fewer.
+// four exits by default
 [Node("Flow/Sequence", Description = "Runs each chain to its end before starting the next. Add or remove outputs in the card's options.",
     Keywords = "in order, one after another, steps")]
 public sealed class Sequence : FlowNode

@@ -8,19 +8,11 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// The host's mirror of one system's ledger, at 4 Hz while anything is awake. What the keeper's bins say a cell
-// holds arrives as a proposal; the pass writes the proposals that matter into Cells, inside the system bypass,
-// within LedgerBytesPerSecond: the largest differences nearest people first, a Moving cell at most once a second, a
-// cell whose fill moved less than 2% (settled) or 10% (Moving) of a cell not at all unless its kind changed.
-//
-// Cells only ever change in place. An entry never moves and is never removed: an emptied cell keeps fill 0 and joins
-// the free list, and a new cell takes a free index first. When there is none the array grows by 64 in a send of its
-// own, with the new cells' values riding in the appended tail, so the wire only ever carries a sparse write or an
-// append. A grow in the same send as a value write would go out as the whole array, about 29 KB for a big tub.
-//
-// Origins are per pour: (user RefID, pour number, flags) at an index the cells carry. They mean nothing in another
-// session, so on the first sight of a system the host starts them over, and origin indices the loaded cells still
-// carry read as the world's until those cells are written again. -xlinka
+// 4 Hz while awake, largest near diffs first, Moving 1/s, skip under 2% settled, 10% Moving unless kind changed
+// cells only change in place. emptied stays at fill 0 on the free list, new cells take a free index first
+// grow by 64 goes in its own send with values in the tail, grow plus value write sends the whole bloody array, about
+// 29 KB
+// origins are per session, restart on first sight, loaded cells' indices read as the world's until rewritten -xlinka
 public sealed class FluidLedger
 {
     public const float SettledThreshold = 0.02f;
@@ -29,21 +21,21 @@ public sealed class FluidLedger
     public const int MinGrowBy = 16;
     public const int RefillBelow = 16;
     public const double MovingInterval = 1.0;
-    // a sparse entry: a 7-bit index (2 bytes past 127) and the 16 bytes of the int4
+    // sparse entry = a 7-bit index, 2 bytes past 127, plus the 16 bytes of the int4
     public const int SparseEntryBytes = 18;
     public const int AppendEntryBytes = 16;
     public const int MaxOrigins = 255;
     public const int OriginScript = 1 << 24;
     public const int OriginFading = 1 << 25;
     public const int OriginMeasured = 1 << 26;
-    // Standalone and Low simulate at 1.6 x the High spacing, the coarsest any keeper runs.
+    // standalone and Low simulate at 1.6 x the High spacing, the coarsest any keeper runs
     public const float CoarsestSpacingScale = 1.6f;
-    // A cell the host wrote on its own (a spawn fill, a judged report) is not emptied by a keeper's bins for this long,
-    // which gives the keeper's simulation time to reseed it.
+    // s. a cell the host wrote itself like a spawn fill or judged report cant be emptied by a keeper's bins for this
+    // long, gives the keeper's sim time to reseed it
     public const double ForeignHold = 2.0;
     public const int AccountPublished = 1;
     public const double AccountInterval = 0.25;
-    // the account is rewritten once it moved by this share of itself (or a millilitre)
+    // account gets rewritten once it moved by this share of itself or a millilitre
     public const double AccountStep = 0.0005;
 
     private readonly Dictionary<(int, int, int, int), int> _index = new();
@@ -75,7 +67,7 @@ public sealed class FluidLedger
 
     public double CellLitres => FluidCell.CellLitres(CellSize);
 
-    // Sends this mirror made, for the bandwidth checks.
+    // sends this mirror made, for bandwidth checks
     public long BytesWritten { get; private set; }
 
     public int CellsWritten { get; private set; }
@@ -86,8 +78,7 @@ public sealed class FluidLedger
 
     public int FreeCount => _free.Count;
 
-    // The spacing every keeper's bins can resolve: the coarsest tier's, held by the spacing every tier keeps at least
-    // (MaxSpacing, or the thinnest spawn volume's depth over 3 when that is 0), the same cap the tiers themselves use.
+    // same cap the tiers use, MaxSpacing or the thinnest spawn volume's depth over 3 when thats 0
     public static float LedgerSpacingOf(FluidSystem system)
     {
         float spacing = system.HighSpacing * CoarsestSpacingScale;
@@ -103,8 +94,8 @@ public sealed class FluidLedger
         return size > 0f ? size : 3f * LedgerSpacingOf(system);
     }
 
-    // The slot a cell keyed to an anchor lies in: anchor index a (1..255) is AnchorSlots entry a - 1, a packed RefID.
-    // Null for the system's own space (0), an index past the list, or a slot that is gone. Any machine.
+    // anchor index a in 1..255 = AnchorSlots entry a - 1, a packed RefID
+    // null for the system's own space 0, an index past the list or a gone slot. any machine
     public static Slot? AnchorSlotOf(FluidSystem system, int anchor)
     {
         if (system == null || anchor <= FluidCell.NoAnchor || system.World == null)
@@ -119,14 +110,14 @@ public sealed class FluidLedger
         return system.World.ReferenceController.GetObjectOrNull(new RefID(id)) is Slot { IsDestroyed: false } slot ? slot : null;
     }
 
-    // The slot a cell's coordinates are in: its anchor slot, else the system's own.
+    // anchor slot, else the system's own slot
     public static Slot? SpaceOf(FluidSystem system, int4 cell)
         => FluidCell.Anchor(cell) == FluidCell.NoAnchor ? system?.Slot : AnchorSlotOf(system!, FluidCell.Anchor(cell));
 
-    // Cells the host wrote on its own (a spawn fill, a judged report) in the last ForeignHold seconds, by key.
+    // cells the host wrote itself, spawn fill or judged report, in the last ForeignHold seconds by key
     public bool WroteOnItsOwn((int, int, int, int) key) => _foreignAt.TryGetValue(key, out double at) && World.Time.TotalTime - at < ForeignHold;
 
-    // What the host would hold for a cell once its pending proposal is written.
+    // cell value once its pending proposal is written
     public int4 Expected((int, int, int, int) key)
     {
         if (_want.TryGetValue(key, out var want))
@@ -158,9 +149,8 @@ public sealed class FluidLedger
         _want[key] = cell;
     }
 
-    // A whole binned state: every cell it holds is proposed, and every cell the ledger has that it lacks is proposed
-    // empty, apart from cells the host wrote on its own a moment ago, which the keeper may not have reseeded yet. Only
-    // for a complete set of bins.
+    // complete bin sets only. every cell in it is proposed, and every ledger cell it lacks is proposed empty
+    // except cells the host wrote itself a moment ago, the keeper may not have reseeded them yet
     public void ProposeComplete(ReadOnlySpan<int4> cells, int anchor = FluidCell.NoAnchor)
     {
         Reindex();
@@ -185,13 +175,13 @@ public sealed class FluidLedger
 
     public void ClearPending() => _want.Clear();
 
-    // One mirror pass. people are world positions. Returns the bytes it put on the wire.
+    // people = world positions. returns bytes put on the wire
     public int Pass(double now, int bytesPerSecond, IReadOnlyList<float3>? people = null)
     {
         Reindex();
         double rate = Math.Max(256, bytesPerSecond);
-        // At most a quarter second's worth saved up, so no second ever carries more than 1.25 x the rate. A grow goes
-        // out whole, so it takes as many cells as that allows (MinGrowBy at the least, GrowBy at the most).
+        // at most a quarter second saved up so no second carries more than 1.25 x the rate
+        // a grow goes out whole so it takes as many cells as that allows, MinGrowBy..GrowBy
         double cap = Math.Max(rate * 0.25, 4 + MinGrowBy * AppendEntryBytes);
         _growBy = Math.Clamp((int)((cap - 4) / AppendEntryBytes), MinGrowBy, GrowBy);
         if (double.IsNaN(_lastPass))
@@ -211,8 +201,8 @@ public sealed class FluidLedger
         }
         if (_want.Count == 0)
             return 0;
-        // A grow goes out alone, and so does a value pass after it. A world with no session sends nothing, so nothing
-        // there ever clears the dirty mark and the next grow would wait for ever.
+        // a grow goes out alone, so does the value pass after it
+        // no session means nothing sends and nothing clears the dirty mark so the next grow waits forever, lovely
         if (System.Cells.IsSyncDirty && World.Session != null)
             return 0;
 
@@ -254,8 +244,8 @@ public sealed class FluidLedger
                 bool kindChanged = !FluidCell.SameKind(want, current) && (FluidCell.Fill(want) > 0 || FluidCell.Fill(current) > 0);
                 if (!kindChanged && diff <= (moving ? MovingThreshold : SettledThreshold))
                 {
-                    // The keeper already accounted for this proposal. Keep a small unwritten remainder;
-                    // dropping it would change the account without any liquid moving. -xlinka
+                    // the keeper already accounted for this proposal. keep a small unwritten remainder, dropping it
+                    // changes the account with no liquid moving -xlinka
                     if (current == want)
                         drop.Add(key);
                     continue;
@@ -293,8 +283,6 @@ public sealed class FluidLedger
         return best;
     }
 
-    // Appends as many cells as the rate allows (up to GrowBy), the most important new ones with their values and the
-    // rest empty, as one append.
     private int Grow()
     {
         int cost = 4 + _growBy * AppendEntryBytes;
@@ -374,8 +362,8 @@ public sealed class FluidLedger
         return spent;
     }
 
-    // The index is rebuilt whenever Cells changed length behind this mirror: a load, or the creator's writes in its
-    // window. After that the host is the only writer and keeps the index itself.
+    // rebuilt whenever Cells changed length behind this mirror, a load or the creator's writes in its window
+    // after that the host is the only writer and keeps the index itself
     public void Reindex(bool force = false)
     {
         var cells = System.Cells;
@@ -394,9 +382,9 @@ public sealed class FluidLedger
         _indexedCount = cells.Count;
     }
 
-    // TOTALS, from what the cells hold right now.
+    // TOTALS
 
-    // What the cells will hold once every pending proposal is written.
+    // total once every pending proposal is written
     public double ExpectedTotal()
     {
         Reindex();
@@ -414,7 +402,6 @@ public sealed class FluidLedger
         return total;
     }
 
-    // The cells as they will be once every pending proposal is written, by key; empty ones left out.
     public void ExpectedCells(Dictionary<(int, int, int, int), int4> output)
     {
         Reindex();
@@ -433,12 +420,9 @@ public sealed class FluidLedger
 
     public bool AccountDue(double now) => now - _accountAt >= AccountInterval;
 
-    // THE ACCOUNT (host): the litres the system should hold, for its keeper. It is the world origin's entry,
-    // Origins[0].w holds millilitres, z is AccountPublished. Its spare x/y words hold the measured world-origin
-    // amount and marker when available; user and pour lookups start at 1. -xlinka
-    // It moves with known flows only (pours, emits, removes, evaporation, drains, pickups, releases, the host's own
-    // writes), never with a keeper's report, so a keeper whose simulation gained or lost fluid cannot carry that into
-    // the ledger. Written when it changes, at most AccountInterval apart; a settled system writes nothing.
+    // Origins[0] w = millilitres, z = AccountPublished, x/y = measured world-origin amount and marker
+    // moves with known flows only never a keeper's report, so a keeper's gain or loss cant reach the ledger
+    // written on change, at most AccountInterval apart
     public int PublishAccount(double litres, double now)
     {
         if (!World.IsAuthority || now - _accountAt < AccountInterval || double.IsNaN(litres))
@@ -466,7 +450,7 @@ public sealed class FluidLedger
         return SparseEntryBytes;
     }
 
-    // Any machine: the account the host last published, in litres.
+    // any machine, the host's last published account in litres
     public static bool TryAccount(FluidSystem? system, out double litres)
     {
         litres = 0;
@@ -506,7 +490,7 @@ public sealed class FluidLedger
         return total;
     }
 
-    // Litres inside a shape on a slot (a sensor's), from cell centres.
+    // litres inside a shape on a slot like a sensor's, counted from cell centres
     public double LitresIn(Slot space, FluidShape shape, float3 size)
     {
         if (space == null || System.Slot == null)
@@ -524,8 +508,9 @@ public sealed class FluidLedger
         return total;
     }
 
-    // A keeper bins each origin separately even when a cell is mixed. Keep those amounts beside the origin rather
-    // than charging every mixed cell to its largest share. Existing origins without a sample still use cells. -xlinka
+    // keeper bins each origin separately even in a mixed cell so keep those amounts on the origin, dont charge every
+    // mixed cell to its largest share
+    // origins without a sample still use cells -xlinka
     public void PublishOrigin(int origin, double litres)
     {
         var origins = System.Origins;
@@ -533,8 +518,9 @@ public sealed class FluidLedger
             return;
         var entry = origins[origin];
         int ml = (int)Math.Clamp(Math.Round(litres * 1000.0), 0, int.MaxValue);
-        // The world's origin has no user or pour number, so its spare words hold its measured amount; w remains
-        // the conserved whole-system account. A disappearing pour must not become authored fluid. -xlinka
+        // world origin has no user or pour number, so its spare words hold the measured amount. w stays the conserved
+        // whole-system account
+        // a pour that disappears must not turn into authored fluid -xlinka
         if (origin == 0)
         {
             if (entry.y == OriginMeasured && entry.x == ml)
@@ -551,7 +537,7 @@ public sealed class FluidLedger
         BytesWritten += SparseEntryBytes;
     }
 
-    // Litres per origin index, stale origins counted as the world's.
+    // litres per origin index, stale origins count as the world's
     public void OriginLitres(Dictionary<int, double> output)
     {
         output.Clear();
@@ -578,8 +564,7 @@ public sealed class FluidLedger
                 output[origin] = Math.Max(0, entry.w) * 0.001;
             measured += output.GetValueOrDefault(origin);
         }
-        // Reports and cells arrive over several frames; attribution cannot mint extra volume while they catch up.
-        // Each origin returns to its measured share as the matching cells land. -xlinka
+        // reports and cells arrive over several frames so attribution cant mint extra volume in the meantime -xlinka
         if (measured > total && measured > 0)
             for (int origin = 0; origin < System.Origins.Count; origin++)
                 if (output.TryGetValue(origin, out double litres))
@@ -594,7 +579,7 @@ public sealed class FluidLedger
 
     // ORIGINS (host)
 
-    // Starts the origins over for this session: index 0 is the world, and whatever the loaded cells carry is stale.
+    // per session reset, index 0 = world, origins carried by loaded cells are stale
     public void ResetOrigins()
     {
         if (_originsReset)
@@ -630,7 +615,7 @@ public sealed class FluidLedger
 
     public static bool OriginIsScript(int4 entry) => (entry.z & OriginScript) != 0;
 
-    // Any machine: the origin a pour's particles carry, read off the replicated table. -1 until the host made it.
+    // any machine, reads the pour's origin off the replicated table. -1 until the host makes it
     public static int OriginIn(FluidSystem system, ulong user, int number)
     {
         var origins = system.Origins;
@@ -655,7 +640,7 @@ public sealed class FluidLedger
         return -1;
     }
 
-    // The origin index for a pour, made on first use. 0 (the world) when the table is full.
+    // made on first use, 0 = the world when the table is full
     public int OriginFor(ulong user, int number, bool script = false)
     {
         ResetOrigins();

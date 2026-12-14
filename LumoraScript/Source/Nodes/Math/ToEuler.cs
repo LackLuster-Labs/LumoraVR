@@ -6,8 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Degrees about x, y and z, the angles From Euler takes back. The rotation is read at length one, so a
-// scaled one gives the angles of the turn it stands for.
+// the angles From Euler takes back. rotation is normalised first, so a scaled one gives its turn's angles
 [Node("Math/Rotations/To Euler", Description = "Degrees about x, y and z.")]
 public sealed class ToEuler : ValueNode
 {

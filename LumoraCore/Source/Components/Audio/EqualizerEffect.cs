@@ -6,14 +6,7 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components.Audio;
 
-// A parametric equalizer: up to eight bands in order, each a cookbook filter of its own type, then a gain on the
-// whole output in decibels. A fresh one starts with a flat low shelf, bell and high shelf to pull on. Bands past
-// the eighth are ignored. Changing, adding or removing a band while sound plays glides or crossfades; nothing
-// clicks.
-//
-// The bands are a synced list of structured entries, so each one replicates and saves field by field. A list does
-// not raise a change pass on the component that holds it, so every band reports to this equalizer itself, and
-// adding or removing one does the same. -xlinka
+// a list raises no bloody change pass on its holder so every band, add and remove reports to this equalizer itself -xlinka
 [ComponentCategory("Audio")]
 public class EqualizerEffect : AudioEffect
 {
@@ -31,7 +24,7 @@ public class EqualizerEffect : AudioEffect
         Bands.ElementsRemoved += OnBandsRemoved;
     }
 
-    // The fields as stored, bands one to eight in order; the filter clamps what it is given.
+    // raw field values, bands 1 to 8 in order, the filter clamps them
     public EqualizerSettings Settings
     {
         get

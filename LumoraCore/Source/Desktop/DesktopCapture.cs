@@ -10,12 +10,6 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Desktop;
 
-// One monitor's picture, kept as horizontal strips so the renderer re-uploads what changed rather than the
-// whole screen: a blinking caret costs one thin strip, not 15 MB of 1440p. Pixels are RGBA. The pointer
-// is a small image of its own laid over the picture, the way every platform hands it over.
-//
-// A backend fills it from a thread of its own, started while something holds the capture and told to
-// stop when nothing does. What cannot be captured says why in Problem. -xlinka
 public abstract unsafe class DesktopCapture : IDesktopFrameSource, IDisposable
 {
     public const int StripHeight = 128;
@@ -74,12 +68,12 @@ public abstract unsafe class DesktopCapture : IDesktopFrameSource, IDisposable
         }
     }
 
-    // Moves on whenever the picture's size, and so the strips, changed.
+    // bumps when the picture size and so the strips changed
     public int LayoutVersion => Volatile.Read(ref _layoutVersion);
 
     public string? Problem => _problem;
 
-    // Top-left of the pointer's image, in this monitor's pixels, and whether it is on this monitor at all.
+    // pointer image top-left in this monitor's pixels, plus whether it's on this monitor
     public int PointerX => _pointerX;
     public int PointerY => _pointerY;
     public bool PointerVisible => _pointerVisible;
@@ -102,13 +96,12 @@ public abstract unsafe class DesktopCapture : IDesktopFrameSource, IDisposable
         }
     }
 
-    // Whether a whole picture has arrived since the capture was made.
+    // a whole picture arrived since the capture was made
     public bool HasPicture => _hasPicture;
 
     public bool IsRunning => _run != null;
 
-    // Never blocks the caller. A thread still winding down from a Stop is waited out by the new one, so
-    // two never write the strips at once.
+    // never blocks. the new thread waits out one still stopping, so two never write the strips at once
     public void Start()
     {
         lock (_lifecycle)
@@ -121,8 +114,6 @@ public abstract unsafe class DesktopCapture : IDesktopFrameSource, IDisposable
             _thread = new Thread(() =>
             {
                 previous?.Join();
-                // A capture loop only ends by itself when something broke; while it is still wanted it is
-                // started over, so a capture never sits dead while saying it runs.
                 while (!run.Stop)
                 {
                     try
@@ -204,7 +195,7 @@ public abstract unsafe class DesktopCapture : IDesktopFrameSource, IDisposable
 
     // FOR THE BACKENDS
 
-    // The capture loop, on the capture's own thread, until run.Stop.
+    // capture loop on its own thread, until run.Stop
     protected abstract void Run(RunFlag run);
 
     protected void SetProblem(string? problem) => _problem = problem;
@@ -255,9 +246,7 @@ public abstract unsafe class DesktopCapture : IDesktopFrameSource, IDisposable
             Thread.Sleep(50);
     }
 
-    // For sources that hand over whole pictures without saying what changed: compares the picture with the
-    // last one row by row and passes on only the strips that differ. previous holds the last picture,
-    // packed (width * 4 per row), and is kept up to date here.
+    // previous holds the last picture packed, width * 4 per row, kept up to date here
     protected void PassChangedStrips(byte* source, long pitch, int width, int height, byte[] previous, bool all, bool blueFirst)
     {
         int rowBytes = width * 4;
@@ -275,8 +264,8 @@ public abstract unsafe class DesktopCapture : IDesktopFrameSource, IDisposable
         }
     }
 
-    // Copies a rectangle of a 32-bit picture with blue in the lowest byte (BGRA, or BGRX with junk in the
-    // top byte) into the strips as opaque RGBA. source is the picture's top-left, pitch its row stride.
+    // 32-bit blue-lowest rect, BGRA or BGRX with junk in the top byte, into the strips as opaque RGBA
+    // source = picture top-left, pitch = row stride
     protected void BlitBgra(byte* source, long pitch, int left, int top, int right, int bottom)
         => Blit(source, pitch, left, top, right, bottom, true);
 
@@ -321,14 +310,14 @@ public abstract unsafe class DesktopCapture : IDesktopFrameSource, IDisposable
         }
     }
 
-    // Already RGBA (or RGBX): only the alpha is forced.
+    // already RGBA/RGBX, only alpha is forced
     private static void OpaqueRow(uint* from, uint* to, int count)
     {
         for (int i = 0; i < count; i++)
             to[i] = from[i] | 0xFF000000u;
     }
 
-    // BGRA to opaque RGBA, sixteen bytes at a time where the processor has a byte shuffle.
+    // BGRA to opaque RGBA, 16 bytes at a time where the CPU has a byte shuffle
     private static void SwizzleRow(uint* from, uint* to, int count)
     {
         int i = 0;

@@ -5,11 +5,6 @@ using Godot;
 
 namespace Lumora.Fluids.Hooks;
 
-// One uniform set per kernel, made once and rebuilt only when a buffer it binds was made again (FluidGpuBuffers
-// .Version). Every set offers the whole binding table: the device takes the bindings the kernel declares and ignores
-// the rest, so no kernel's binding list is kept twice. Building the RDUniform array allocates Godot objects, which
-// is fine at a rebuild and never happens per frame. The sorted positions always end up in A, so one set per kernel
-// is all there is: no parity to flip. -xlinka
 public sealed class FluidUniformSets
 {
     private readonly Rid[] _sets = new Rid[FluidGpuPipelines.Count];

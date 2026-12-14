@@ -7,10 +7,6 @@ using System.Collections.Immutable;
 
 namespace Lumora.Script;
 
-// A JSON object. Keys keep the order they were first set in, so its text comes out the same on every
-// machine, and a key set again keeps its place. Looking up, setting or removing a key takes time in the
-// log of how many there are, and an edit shares every member it did not touch with the object it came from.
-// Each key has a place number that only grows, so removing one never moves the rest.
 public sealed class ScriptJsonObject : ScriptJson
 {
     private readonly record struct Member(string Key, ScriptJson Value);
@@ -39,7 +35,7 @@ public sealed class ScriptJsonObject : ScriptJson
         TakeWhole(32 + 96L * places.Count + 2 * keyChars);
     }
 
-    // A key given twice keeps its last value in its first place.
+    // a duplicate key keeps its last value in its first place
     public static ScriptJsonObject Of(ScriptCollectionBudget budget, IEnumerable<KeyValuePair<string, ScriptJson>> members)
     {
         var places = NoPlaces.ToBuilder();
@@ -127,7 +123,7 @@ public sealed class ScriptJsonObject : ScriptJson
             _keyChars + key.Length, _size + value.Size, System.Math.Max(_depth, value.Depth + 1));
     }
 
-    // Itself when it has no such key.
+    // returns itself when the key isn't there
     public ScriptJsonObject Remove(ScriptCollectionBudget budget, string key, out bool removed)
     {
         removed = _places.TryGetValue(key, out long place);
@@ -139,9 +135,9 @@ public sealed class ScriptJsonObject : ScriptJson
             DepthAfter(members, old, null));
     }
 
-    // Every key of other set on this one in other's order, other's values winning. Deep merges an object
-    // under a key both have into the object already there, all the way down; anything else is replaced.
-    // Built in one go, so a big merge makes one object and not one per key.
+    // others keys set on this in others order, others values win. deep merges objects under shared keys recursively,
+    // anything else gets replaced
+    // built in one go so a big merge makes one object not one per key
     public ScriptJsonObject Merge(ScriptCollectionBudget budget, ScriptJsonObject other, bool deep)
     {
         var places = _places.ToBuilder();
@@ -205,7 +201,7 @@ public sealed class ScriptJsonObject : ScriptJson
         return true;
     }
 
-    // The order of the keys is not part of what an object holds, so the members add up rather than chain.
+    // key order isn't part of an object's identity, so member hashes add instead of chain
     private protected override int Hash()
     {
         int hash = 0x6B9;

@@ -3,7 +3,7 @@
 
 namespace Lumora.Fluids;
 
-// A host command every GPU machine applies once. Packed into ints, so only append.
+// host command every GPU machine applies once. packed into ints, append only
 public enum FluidCommandKind
 {
     Emit = 0,

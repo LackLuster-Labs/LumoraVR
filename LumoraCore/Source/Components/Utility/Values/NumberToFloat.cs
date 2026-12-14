@@ -6,8 +6,7 @@ using System.Globalization;
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives a float with any other number: a count of people onto a range map's bounds, a whole-number setting onto
-// a slider. A value that will not convert drives NaN, which reads as wrong rather than as a quiet zero.
+// unconvertible values drive NaN, not a quiet zero
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(-100)]
 [ComponentGenericTypes(typeof(int), typeof(long), typeof(uint), typeof(ulong), typeof(short), typeof(ushort),

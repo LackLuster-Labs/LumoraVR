@@ -10,27 +10,16 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Source.Godot;
 
-// The mixer's one way out to the speakers: a generator stream on the Master bus that the audio
-// thread fills directly. Everything above this - group volumes, spatialisation, effects - is the
-// mixer's, so the device claims no bus of its own and never touches the bus layout.
-//
-// Threading: the mixer thread polls FramesWritable and calls Write; both only ever touch the
-// playback object, which the platform explicitly allows to be fed from a thread. Node work - making
-// the player, parenting it, Play, Stop, free - is main-thread-only and is deferred when the caller
-// is on any other thread. -xlinka
+// mixer thread polls FramesWritable and calls Write, playback object only, that one can be fed from a thread
+// node work like make, parent, Play, Stop, free is main-thread only, deferred from any other thread -xlinka
 public sealed class GodotAudioDeviceOutput : IAudioDeviceOutput
 {
     private const int MixRate = 48000;
 
-    // Headroom, not latency: Godot rounds this up to a power of two (8192 frames) and the mixer only
-    // fills the ring to the target below.
+    // headroom not latency. godot rounds this up to a power of two anyway, 8192 frames, the mixer only fills to the target below
     private const float BufferSeconds = 0.1f;
 
-    // FILL TARGET. Godot's mix takes 512 frames at a time, so the queue swings between target - 512 and
-    // target, and every frame in it is time between a render and the ear; a full ring would be a third
-    // of a second of it. Start low; when the mix finds the queue short and plays silence (a skip) the
-    // target goes up, and after 20 s without one it creeps back down. Mobile mixes in bigger bursts and
-    // starts higher. Counts are frames at MixRate. -xlinka
+    // FILL TARGET. frames at MixRate. Godot mixes 512 at a time, mobile in bigger bursts and starts higher -xlinka
     private const int DesktopTarget = 1536;
     private const int MobileTarget = 3072;
     private const int TargetFloor = 1024;
@@ -38,20 +27,19 @@ public sealed class GodotAudioDeviceOutput : IAudioDeviceOutput
     private const int TargetRaise = 512;
     private const int TargetLower = 256;
     private const long LowerAfterMs = 20_000;
-    // A fresh playback is mixed empty until the first write lands; those skips are not starvation.
+    // fresh playback mixes empty until the first write lands, those skips aren't starvation
     private const long SkipGraceMs = 250;
 
     private volatile AudioStreamPlayer? _player;
     private volatile AudioStreamGeneratorPlayback? _playback;
     private volatile bool _started;
 
-    // One queued resume at a time. The mixer thread notices a dead player every millisecond it polls,
-    // and without the latch that is a thousand deferred calls a second. -xlinka
+    // one queued resume at a time. mixer thread sees a dead player on every 1 ms poll and without the latch thats a
+    // thousand fucking deferred calls a second -xlinka
     private int _resumePending;
     private int _restarts;
 
-    // The mixer thread's, except what Start and a fresh open set on the main thread before the playback
-    // is published.
+    // mixer thread owns these, except what Start and a fresh open set on main before the playback is published
     private volatile int _capacity;
     private volatile int _target;
     private volatile int _queued;
@@ -62,10 +50,9 @@ public sealed class GodotAudioDeviceOutput : IAudioDeviceOutput
 
     public int SampleRate => MixRate;
 
-    // As of the mixer's last poll, a millisecond ago at most.
+    // as of the mixer's last poll, at most 1 ms old
     public int FramesQueued => _started && _playback != null ? _queued : 0;
 
-    // What is queued in the generator now, and the platform's own output latency behind it.
     public double LatencySeconds => (double)FramesQueued / MixRate + _outputLatency;
 
     public int Underruns => Volatile.Read(ref _underruns);
@@ -88,11 +75,8 @@ public sealed class GodotAudioDeviceOutput : IAudioDeviceOutput
 
             try
             {
-                // Whether the player still plays is asked a few times a second, not on every poll. The
-                // pump polls every millisecond, and each ask took the audio server's lock, which Godot's
-                // own mixing thread holds while it mixes, plus the object table's lock that every object
-                // made or freed anywhere takes: a third of this thread's time went to waiting on them. A
-                // player that stops is noticed within a check, and the skip count rides the same one. -xlinka
+                // checked a few times a second not every 1 ms poll, it takes the audio server lock and the object
+                // table lock -xlinka
                 long now = System.Environment.TickCount64;
                 if (now - _liveCheckedAt >= LiveCheckMs)
                 {
@@ -109,7 +93,6 @@ public sealed class GodotAudioDeviceOutput : IAudioDeviceOutput
 
                 int available = playback.GetFramesAvailable();
                 int capacity = _capacity;
-                // Nothing can have more room than the whole ring, so a larger answer corrects the size.
                 if (available > capacity)
                     _capacity = capacity = available;
                 int queued = capacity - available;
@@ -119,8 +102,7 @@ public sealed class GodotAudioDeviceOutput : IAudioDeviceOutput
             }
             catch
             {
-                // A device that cannot answer has no room. Throwing here would take the mixer thread
-                // down and the session with it.
+                // throwing here takes the mixer thread and the session down
                 return 0;
             }
         }
@@ -141,14 +123,12 @@ public sealed class GodotAudioDeviceOutput : IAudioDeviceOutput
                 return;
             }
 
-            // A stereo sample is two sequential floats and so is the vector the ring wants, so the
-            // whole block goes across as a view of the mixer's own buffer.
             playback.PushBuffer(MemoryMarshal.Cast<StereoSample, Vector2>(frames));
             _queued += frames.Length;
         }
         catch
         {
-            // A refused buffer is a dropped frame, not a crash.
+            // refused buffer = dropped frame, not a crash
         }
     }
 
@@ -215,16 +195,15 @@ public sealed class GodotAudioDeviceOutput : IAudioDeviceOutput
             try { _outputLatency = (float)AudioServer.GetOutputLatency(); }
             catch (Exception) { _outputLatency = 0f; }
 
-            // The playback only exists while the player is playing and a fresh one comes with every
-            // Play, so it is fetched here rather than cached at build time.
+            // playback only exists while playing and every Play makes a fresh one so fetch it here and dont cache it
+            // at build time, fucking annoying
             var playback = player.HasStreamPlayback()
                 ? player.GetStreamPlayback() as AudioStreamGeneratorPlayback
                 : null;
 
             if (playback != null && fresh)
             {
-                // A fresh ring is empty and the mixer cannot reach it until it is published below, so
-                // its room right now is the size Godot really gave it.
+                // fresh ring is empty and the mixer cant reach it till its published below, so free room = real size
                 _capacity = playback.GetFramesAvailable();
                 _queued = 0;
                 Volatile.Write(ref _openedAt, System.Environment.TickCount64);
@@ -266,8 +245,6 @@ public sealed class GodotAudioDeviceOutput : IAudioDeviceOutput
     {
         if (Interlocked.Exchange(ref _resumePending, 1) != 0) return;
 
-        // Parking the playback stops the mixer pushing into a ring nobody drains; it comes back when
-        // the resume lands.
         _playback = null;
         Callable.From(ResumeOnMainThread).CallDeferred();
     }
@@ -277,18 +254,20 @@ public sealed class GodotAudioDeviceOutput : IAudioDeviceOutput
         Volatile.Write(ref _resumePending, 0);
         if (!_started) return;
 
-        // Counted before the reopen, while the player still shows why it needed one: a generator that
-        // ran dry long enough for the platform to end the stream.
+        // counted before the reopen while the player still shows why, the generator ran dry long enough for the
+        // platform to end the stream
         var player = _player;
         if (player != null && GodotObject.IsInstanceValid(player) && !player.Playing)
+        {
             Interlocked.Increment(ref _restarts);
             LumoraLogger.Log($"GodotAudioDeviceOutput: generator starved, restarted the player (restart {Restarts})");
+        }
 
         OpenOnMainThread();
     }
 
-    // Mixer thread, from the live check. Every Play starts the count again at zero, so a count that went
-    // down only sets the baseline.
+    // mixer thread, from the live check. every Play restarts the skip count at zero so a count that went down just
+    // resets the baseline
     private void CheckSkips(AudioStreamGeneratorPlayback playback, long now)
     {
         int skips = playback.GetSkips();

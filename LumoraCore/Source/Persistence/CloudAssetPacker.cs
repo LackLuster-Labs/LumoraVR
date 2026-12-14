@@ -12,8 +12,6 @@ using Lumora.Script;
 
 namespace Lumora.Core.Persistence;
 
-// One asset the save depends on, by content hash. What the manifest carries and what the service is
-// told about, so a texture used by ten saves is stored once and counted once.
 public sealed class CloudAssetEntry
 {
     public string Hash = "";
@@ -21,38 +19,23 @@ public sealed class CloudAssetEntry
     public string Extension = "";
     public string Type = "other";
     public long SizeBytes;
-    // The local:// address it was uploaded from, when it came from this machine.
+    // local:// address it was uploaded from, when it came from this machine
     public string LocalUri = "";
 }
 
-// A saved graph references its textures, meshes and clips by URL, and on the machine that made it
-// those are local:// records in the asset database. A save that leaves the machine cannot carry those
-// URLs, so before the graph is uploaded every local:// asset is uploaded by its own hash (skipped
-// when the store already has it) and the URL is rewritten to lumora:///<hash>. Loading does the
-// reverse: every lumora:/// asset the graph names is brought into the local database before the
-// graph is built, and the provider resolves the URL to that file. Hashes are SHA-256 of the bytes on
-// both sides, so the local record and the cloud blob are the same name for the same thing. -xlinka
 public static class CloudAssetPacker
 {
     public const string ManifestKey = "CloudAssets";
     public const string CloudScheme = "lumora";
 
-    // How many files a sync sends at once. Each one is a few round trips that mostly wait on the service,
-    // so one at a time left a fast line idle. -xlinka
+    // files a sync uploads at once. each is a few round trips mostly waiting on the service, one at a time leaves a
+    // fast line idle -xlinka
     public const int UploadWidth = 8;
 
-    // Files up to this size go up ahead and together; bigger ones go one at a time, so a save of a few
-    // large videos never holds them all in memory at once.
+    // files up to 32 MB go up ahead and together, bigger ones one at a time so a save with a few large videos never
+    // holds them all in memory
     private const long AheadLimit = 32L * 1024 * 1024;
 
-    // Uploads every local:// asset the tree references, rewrites the URLs, and writes the manifest into
-    // the tree. Returns the manifest. The upload is handed in: a file to the hash it was stored under, or
-    // no hash and why not.
-    //
-    // A file this machine no longer has can never go up from here, so the save goes up without it: its URL
-    // is cleared, a script constant naming it is blanked, and it is named in dropped for the person saving.
-    // A file that is here but would not upload is a problem instead: the tree is left as it was and the
-    // caller fails the save, which can be tried again. -xlinka
     public static Task<List<CloudAssetEntry>> PackAsync(DataTreeDictionary root, Func<string, Task<(string? Hash, string? Error)>> upload,
         LocalDB? db, List<string>? problems = null, List<string>? dropped = null)
     {
@@ -66,17 +49,8 @@ public static class CloudAssetPacker
         return PackAsync(root, packing, problems, dropped, null, null, null, 1, default);
     }
 
-    // The same through a sink, the way the inventory sync sends a save up. Every file is read through the
-    // asset database, so one kept encrypted on this machine goes up as its plain bytes, and before anything
-    // is sent the store is asked once which of the files it lacks: the others are not sent at all.
-    //
-    // The parts the tree already names by cloud address, from whatever it was spawned or copied from, go in
-    // the same question and on the same list. The list is all the store keeps an item's files by, so a part
-    // left off it is deleted once nothing else lists it, and a save of a spawned copy used to list none of
-    // its parts. A part the store lacks goes up again from this machine's copy, the asset database's or the
-    // download cache's. One this machine has no copy of either stays named and listed, the save goes up
-    // anyway, and it is named in lost: the inventory shows the item as broken until a machine that has the
-    // part saves it again. -xlinka
+    // the list is all the store keeps an items files by, a part left off gets deleted once nothing else lists it
+    // so tree-named cloud parts go on it. no local copy = stays listed, save proceeds, named in lost -xlinka
     public static Task<List<CloudAssetEntry>> PackAsync(DataTreeDictionary root, ICloudUploadSink sink, LocalDB db,
         Func<IReadOnlyList<string>, CancellationToken, Task<IReadOnlyCollection<string>?>>? missing, List<string>? problems,
         List<string>? dropped, CancellationToken ct, List<string>? lost = null, ContentCache? cache = null)
@@ -119,9 +93,8 @@ public static class CloudAssetPacker
         }, UploadWidth, ct);
     }
 
-    // This machine's copy of a part the store keeps: the asset database's record of its hash, else the download
-    // cache's file. Only bytes that hash to the name count. The extension is the one the record was filed under,
-    // none for the cache, which keeps no names; the address is the record's, which the variants are made from.
+    // accept a local database or download-cache copy only when its bytes match the hash.
+    // keep the database extension when available; cache files need format detection - xlinka
     public static async Task<(byte[]? Bytes, string Extension, string? LocalUri)> LocalCopyAsync(LocalDB? db, ContentCache? cache,
         string hash, CancellationToken ct = default)
     {
@@ -130,14 +103,13 @@ public static class CloudAssetPacker
         {
             var bytes = await db.ReadAssetBytesAsync(uri).ConfigureAwait(false);
             if (bytes != null && ContentHash.FromBytes(bytes) == hash)
-                return (bytes, KnownExtension(db.GetExtension(uri)), uri);
+                return (bytes, KnownExtension(db.GetExtension(uri)) is { Length: > 0 } filed ? filed : SignedAs(bytes), uri);
         }
         if (cache != null && await cache.GetCached(hash, ct).ConfigureAwait(false) is { } cached)
-            return (cached, string.Empty, null);
+            return (cached, SignedAs(cached), null);
         return (null, string.Empty, null);
     }
 
-    // What a fetch files a blob under when its list does not say.
     private const string UnknownExtension = ".bin";
 
     private static string KnownExtension(string? path)
@@ -146,16 +118,15 @@ public static class CloudAssetPacker
         return string.Equals(extension, UnknownExtension, StringComparison.OrdinalIgnoreCase) ? string.Empty : extension;
     }
 
-    // What putting back one part the store lost came to: no copy here, back up from one, or a copy here the
-    // store would not take.
+    // only formats that open with a proper signature, a guess off two bytes would file junk as a picture
+    private static string SignedAs(ReadOnlySpan<byte> bytes) => MeshDecoder.FormatOf(bytes) ?? string.Empty;
+
     private readonly record struct Restore(bool Here, long Size, string Extension, string? LocalUri, string? Error)
     {
         public static Restore NotHere => new(false, 0, string.Empty, null, null);
         public static Restore Refused(string error) => new(true, 0, string.Empty, null, error);
     }
 
-    // A save's files as this machine sees them: the ones it no longer has, named the way the person saving
-    // knows them, and what the ones it has weigh. It only looks: nothing is uploaded, nothing stored again.
     public static async Task<(List<string> Missing, long LocalBytes)> CheckFilesAsync(DataTreeDictionary root, LocalDB db)
     {
         var packing = new Packing((_, _) => Task.FromResult<(string?, long, string?)>((null, 0L, "not sent")), db);
@@ -171,14 +142,14 @@ public static class CloudAssetPacker
         return (named, packing.FoundBytes());
     }
 
-    // Every local file the tree names, as a URL or as a constant on an open script node, looked up.
+    // every local file the tree names, as a URL or an open script node constant
     private static async Task<(List<string> Locals, List<(DataTreeDictionary Entry, string Uri)> Constants)> FindAsync(
         DataTreeDictionary root, Packing packing)
     {
         var locals = new List<string>();
         CollectUrls(root, "local", locals);
 
-        // An open script graph keeps its constants on its node slots, each the JSON of one value.
+        // an open script graph keeps its constants on its node slots, each the JSON of one value
         var constants = new List<(DataTreeDictionary Entry, string Uri)>();
         var entries = new List<(DataTreeDictionary Entry, string? Node)>();
         CollectNodeValues(root, null, entries);
@@ -198,7 +169,7 @@ public static class CloudAssetPacker
             if (value.Kind != GraphValueKind.String)
                 continue;
             var where = node != null ? $"a file named on the node \"{node}\"" : "a file named on a script node";
-            // One typed in by cloud address is a part of the save from before, kept as it is.
+            // a cloud address typed in is a part from an earlier save, keep it as is
             if (IsCloudAddress(value.String))
             {
                 packing.Cloud.Add(value.String!);
@@ -218,9 +189,6 @@ public static class CloudAssetPacker
         return (locals, constants);
     }
 
-    // ask answers which of the hashes it is handed the store lacks, null when it could not say; restore puts
-    // one the store lacks back from this machine. Without them nothing is asked and nothing put back, and the
-    // parts the tree names by cloud address are only listed.
     private static async Task<List<CloudAssetEntry>> PackAsync(DataTreeDictionary root, Packing packing, List<string>? problems,
         List<string>? dropped, List<string>? lost, Func<IReadOnlyList<string>, Task<IReadOnlyCollection<string>?>>? ask,
         Func<string, Task<Restore>>? restore, int width, CancellationToken ct)
@@ -234,8 +202,6 @@ public static class CloudAssetPacker
         var (locals, constants) = await FindAsync(root, packing).ConfigureAwait(false);
         var stored = await StoredPartsAsync(root, packing, earlier.Keys).ConfigureAwait(false);
 
-        // One question for the lot. A record is filed under the hash of its bytes, so the question needs no
-        // reading; the upload still hashes what it reads, and only an answer for that hash skips a file.
         HashSet<string>? absent = null;
         if (ask != null)
         {
@@ -263,8 +229,8 @@ public static class CloudAssetPacker
         foreach (var (_, uri) in constants)
             await packing.UploadAsync(uri).ConfigureAwait(false);
 
-        // Parts the store lost go back one at a time: it only happens to a save whose parts were cleaned away,
-        // and a few big ones read at once would sit in memory together.
+        // lost parts go back one at a time. only happens to a save whose parts got cleaned away, and a few big ones
+        // read at once would all sit in memory
         var restored = new Dictionary<string, Restore>(StringComparer.Ordinal);
         var stranded = new List<(string Hash, string Uri)>();
         if (absent != null && restore != null)
@@ -316,8 +282,6 @@ public static class CloudAssetPacker
         if (gone.Count > 0)
             Clear(root, gone);
 
-        // Built-in assets the build shipped go by their published hash too, so the save stands on
-        // its own; a build that was never published leaves them as they are.
         var builtins = new List<string>();
         CollectUrls(root, "res", builtins);
         CollectUrls(root, "lumres", builtins);
@@ -333,7 +297,6 @@ public static class CloudAssetPacker
         if (byUri.Count > 0)
             Rewrite(root, uri => byUri.TryGetValue(uri, out var hash) ? new Uri($"{CloudScheme}:///{hash}") : null);
 
-        // What went up now, then every part from before, each hash once.
         var manifest = new List<CloudAssetEntry>(packing.Manifest);
         var listed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in manifest)
@@ -354,6 +317,11 @@ public static class CloudAssetPacker
                     entry.Type = TypeOf(back.Extension);
                 }
                 entry.LocalUri = back.LocalUri ?? string.Empty;
+            }
+            if (entry.Extension.Length == 0 && packing.Peek(hash) is { Length: > 0 } signed)
+            {
+                entry.Extension = signed;
+                entry.Type = TypeOf(signed);
             }
             manifest.Add(entry);
         }
@@ -395,10 +363,6 @@ public static class CloudAssetPacker
         return manifest;
     }
 
-    // Every part the tree names by cloud address, there before this save: its URLs, the script constants
-    // FindAsync met, what the stored scripts among them name in turn when this machine has them to read, and
-    // what the tree's own earlier list carried. Built-in files are the build's own, never missing and never
-    // counted. Each hash once, lowercase, with the address it was first met under.
     private static async Task<List<(string Hash, string Uri)>> StoredPartsAsync(DataTreeDictionary root, Packing packing,
         IEnumerable<string> listedBefore)
     {
@@ -409,7 +373,7 @@ public static class CloudAssetPacker
             addresses.Add($"{CloudScheme}:///{hash}");
         var parts = new List<(string Hash, string Uri)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        // Grows while it is walked: a stored script read here adds what it names.
+        // grows during the walk, a stored script read here adds what it names
         for (int i = 0; i < addresses.Count; i++)
         {
             var hash = PartOf(HashOf(addresses[i]));
@@ -421,9 +385,8 @@ public static class CloudAssetPacker
         return parts;
     }
 
-    // A part from before as its earlier list described it, else as this machine's copy does: the extension it
-    // was filed under, so a machine that fetches it files it the same way, and its plain size. With no copy
-    // here the size stays 0; the store measures what it keeps on its own and never reads this one.
+    // preserve a prior part's extension and size, or recover them from the local copy.
+    // without a local copy, size stays zero; the store measures uploaded bytes itself - xlinka
     private static CloudAssetEntry Describe(string hash, Dictionary<string, CloudAssetEntry> earlier,
         Dictionary<string, LocalAssetRecord> records, ContentCache? cache)
     {
@@ -446,7 +409,7 @@ public static class CloudAssetPacker
         return entry;
     }
 
-    // A cloud part's hash the way the store names it, or null for anything that is not a content hash.
+    // store-style hash of a cloud part, null if it isn't a content hash
     private static string? PartOf(string? hash)
     {
         if (string.IsNullOrEmpty(hash))
@@ -455,19 +418,12 @@ public static class CloudAssetPacker
         return IsContentHash(key) ? key : null;
     }
 
-    // A whole value that names a stored part by its cloud address.
     private static bool IsCloudAddress(string? text)
         => !string.IsNullOrEmpty(text) && text.StartsWith(CloudScheme + ":", StringComparison.Ordinal) && PartOf(HashOf(text)) != null;
 
-    // Brings every asset the tree names into the local database, skipping the ones already there. A
-    // texture whose uploader registered its variants comes down as its sidecar and the smallest rung a
-    // load starts on instead of the original: the load puts that up at once and fetches a bigger rung,
-    // or the original, only when it is asked for one. Returns how many came down; problems collect the
-    // ones that did not. -xlinka
     public static Task<int> PrefetchAsync(DataTreeDictionary root, LumoraClient client, LocalDB db, List<string>? problems = null)
         => PrefetchAsync(root, CloudVariants.SourceFor(client), db, problems);
 
-    // The same with the service handed in.
     public static async Task<int> PrefetchAsync(DataTreeDictionary root, ICloudVariantSource source, LocalDB db, List<string>? problems = null)
     {
         var manifest = ReadManifest(root);
@@ -491,8 +447,7 @@ public static class CloudAssetPacker
         }
 
         int fetched = 0;
-        // Independent assets fill the connection together. One refusal must not prevent the other parts
-        // from arriving; diagnostics are collected under the same lock for parallel failures. -xlinka
+        // parts download in parallel, one refusal mustnt stop the rest. failures collect under one lock -xlinka
         var failures = new List<string>();
         await Parallel.ForEachAsync(wanted, new ParallelOptions { MaxDegreeOfParallelism = Engine.UseConstrainedResources ? 2 : UploadWidth }, async (hash, _) =>
         {
@@ -511,7 +466,10 @@ public static class CloudAssetPacker
                     lock (failures) failures.Add($"could not fetch {hash}: {error ?? "no answer"}");
                     return;
                 }
-                var ext = extensions.TryGetValue(hash, out var known) && !string.IsNullOrEmpty(known) ? known : UnknownExtension;
+                // listed with no extension it goes by its signature. filed as .bin a mesh never decodes and a held
+                // part is never fetched twice, so that record would stick for good
+                var ext = extensions.TryGetValue(hash, out var known) && !string.IsNullOrEmpty(known) ? known
+                    : SignedAs(data) is { Length: > 0 } signed ? signed : UnknownExtension;
                 if (await db.SaveAssetAsync(data, ext, received: true).ConfigureAwait(false) != null)
                     Interlocked.Increment(ref fetched);
                 else
@@ -526,7 +484,7 @@ public static class CloudAssetPacker
         return fetched;
     }
 
-    // The hash a lumora:///<hash> URL names, or null for anything else.
+    // hash from a lumora:///<hash> URL, null for anything else
     public static string? HashOf(string uri)
     {
         if (string.IsNullOrEmpty(uri) || !uri.StartsWith(CloudScheme + ":", StringComparison.Ordinal))
@@ -538,14 +496,13 @@ public static class CloudAssetPacker
         int query = trimmed.IndexOf('?');
         if (query >= 0)
             trimmed = trimmed.Substring(0, query);
-        // An extension after the hash names the same blob.
+        // an extension after the hash is the same blob
         int dot = trimmed.IndexOf('.');
         if (dot >= 0)
             trimmed = trimmed.Substring(0, dot);
         return trimmed.Length == 0 ? null : trimmed;
     }
 
-    // A record key that is the sha256 of its bytes, the way the asset database files them.
     private static bool IsContentHash(string key)
     {
         if (key.Length != 64)
@@ -567,7 +524,7 @@ public static class CloudAssetPacker
                 return "texture";
             case ".lmesh": case ".obj": case ".fbx": case ".glb": case ".gltf":
                 return "mesh";
-            case ".wav": case ".mp3": case ".ogg": case ".flac":
+            case ".wav": case ".mp3": case ".ogg": case ".flac": case ".m4a": case ".aac": case ".opus": case ".aiff":
                 return "audio";
             case ".lanm":
                 return "animation";
@@ -578,8 +535,7 @@ public static class CloudAssetPacker
         }
     }
 
-    // Every local file a tree names stays on this machine from now on, whatever brought it here: a world
-    // saved here must still open when nobody who sent its files is around.
+    // keep every local file the tree names, any source, a world saved here has to open with the senders gone
     public static void KeepLocalFiles(DataTreeNode root, LocalDB? db)
     {
         if (db == null)
@@ -591,6 +547,22 @@ public static class CloudAssetPacker
     }
 
     // TREE WALKS
+
+    // fetch local files the tree names that this machine lacks from the session first. a raw file stays on its
+    // importers machine till requested and a save packed without it would clear its address
+    public static async Task GatherAbsentAsync(DataTreeDictionary root, LocalDB db)
+    {
+        var locals = new List<string>();
+        CollectUrls(root, "local", locals);
+        var waits = new List<Task>();
+        foreach (var uri in new HashSet<string>(locals, StringComparer.Ordinal))
+        {
+            if (!db.Exists(uri))
+                waits.Add(Networking.AssetFetcher.EnsureLocalAsync(uri));
+        }
+        if (waits.Count > 0)
+            await Task.WhenAll(waits).ConfigureAwait(false);
+    }
 
     private static void CollectUrls(DataTreeNode node, string scheme, List<string> into)
     {
@@ -614,8 +586,8 @@ public static class CloudAssetPacker
         }
     }
 
-    // A value node cannot change what it holds, so a rewritten URL is a new node in the old node's place.
-    // Every URL value naming one of the given cleared, the way an empty reference is saved.
+    // clears every URL value naming one of these, saved like an empty reference. value nodes are immutable, so a
+    // rewritten URL is a new node in the old one's place
     private static void Clear(DataTreeNode node, HashSet<string> gone)
     {
         switch (node)
@@ -687,7 +659,6 @@ public static class CloudAssetPacker
 
     private static readonly string NodeTypeName = typeof(Components.Scripting.ScriptGraphNode).FullName!;
 
-    // The constants of every open script graph node in the tree, with the name of the node's slot.
     private static void CollectNodeValues(DataTreeNode node, string? slot, List<(DataTreeDictionary Entry, string? Node)> into)
     {
         switch (node)
@@ -715,7 +686,6 @@ public static class CloudAssetPacker
         }
     }
 
-    // Where each URL in the tree is used, as a person would name the place: the slot and the component.
     private static void DescribeUses(DataTreeNode node, string? slot, string? component, Dictionary<string, string> uses)
     {
         switch (node)
@@ -746,8 +716,7 @@ public static class CloudAssetPacker
         return type.Substring(type.LastIndexOf('.') + 1);
     }
 
-    // A whole value that is a local asset address and nothing else, in the form the asset store hands out:
-    // local://<machine>/<record>. Text that only mentions one is not a URL value and stays as it is.
+    // whole value is a local asset address, local://<machine>/<record>. text that only mentions one isn't a URL value and stays
     private static bool IsLocalAddress(string? text)
     {
         if (string.IsNullOrEmpty(text) || !text.StartsWith("local://", StringComparison.Ordinal))
@@ -764,12 +733,10 @@ public static class CloudAssetPacker
         return true;
     }
 
-    // One save's files: every local file it names, found once and uploaded once, by the hash it went up
-    // under.
+    // deduplicate uploads by resulting content hash within one save - xlinka
     private sealed class Packing
     {
-        // Stores one file: the local address its bytes are read from and its path on disk, to the hash it
-        // went up under, the size that went up, or no hash and why not.
+        // (local address, path on disk) -> (uploaded hash, size) or (no hash, error)
         private readonly Func<string, string, Task<(string? Hash, long Size, string? Error)>> _store;
         private readonly LocalDB? _db;
         private readonly Dictionary<string, string?> _files = new(StringComparer.Ordinal);
@@ -782,14 +749,13 @@ public static class CloudAssetPacker
         public readonly List<CloudAssetEntry> Manifest = new();
         public readonly List<(string Uri, string Why)> Problems = new();
 
-        // Files this machine no longer has, which the save goes up without, and the ones it has.
         public readonly List<string> Missing = new();
         public readonly List<string> Found = new();
 
-        // Cloud addresses typed into script nodes, open or stored here: parts of the save from before.
+        // cloud addresses typed into script nodes, open or stored, parts from an earlier save
         public readonly List<string> Cloud = new();
 
-        // The download cache, where a part fetched for a load and never filed may still be.
+        // download cache, a part fetched for a load and never filed may still be in it
         public ContentCache? Cache { get; init; }
         public bool CompactTextures { get; init; }
         public CancellationToken Token { get; init; }
@@ -804,7 +770,7 @@ public static class CloudAssetPacker
 
         public void NameIn(string uri, string where) => _namedIn.TryAdd(uri, where);
 
-        // This machine's asset records by hash, read once.
+        // local asset records by hash, read once
         public Dictionary<string, LocalAssetRecord> Records()
         {
             var records = new Dictionary<string, LocalAssetRecord>(StringComparer.OrdinalIgnoreCase);
@@ -818,8 +784,29 @@ public static class CloudAssetPacker
             return records;
         }
 
-        // A stored script met by its cloud address, when this machine has it to read: the cloud addresses on its
-        // nodes are parts of the save as well.
+        // what the copy held here opens with, for a part listed with no extension. the first bytes only, never the file
+        public string Peek(string hash)
+        {
+            if (_db?.UriForHash(hash) is not { } uri)
+                return string.Empty;
+            try
+            {
+                using var stream = _db.OpenRead(uri);
+                if (stream == null)
+                    return string.Empty;
+                Span<byte> head = stackalloc byte[32];
+                int read = stream.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
+                return SignedAs(head[..read]);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+                or System.Security.Cryptography.CryptographicException)
+            {
+                return string.Empty;
+            }
+        }
+
+        // a stored script found by cloud address if this machine has it, the cloud addresses on its nodes are parts
+        // of the save too
         public async Task ReadStoredScriptAsync(string hash, string address, List<string> into)
         {
             if (_db?.UriForHash(hash) is not { } uri
@@ -850,7 +837,7 @@ public static class CloudAssetPacker
             }
         }
 
-        // What the files this machine has weigh on disk, each file once.
+        // disk size of the local files found, each counted once
         public long FoundBytes()
         {
             long total = 0;
@@ -870,7 +857,7 @@ public static class CloudAssetPacker
             return total;
         }
 
-        // The file behind a URL, and behind every URL constant of a stored script graph it names.
+        // finds the file behind a URL, plus every URL constant of a stored script graph it names
         public async Task FindAsync(string uri)
         {
             if (_files.ContainsKey(uri))
@@ -894,7 +881,7 @@ public static class CloudAssetPacker
             }
             _files[uri] = path;
             Found.Add(uri);
-            // A save names it, so it stays on this machine whatever brought it here.
+            // a save names it, keep it on this machine whatever brought it here
             _db?.Keep(uri);
             if (!string.Equals(_db!.GetExtension(SourceOf(uri)), ScriptGraphAsset.Extension, StringComparison.OrdinalIgnoreCase))
                 return;
@@ -937,8 +924,8 @@ public static class CloudAssetPacker
             }
         }
 
-        // The plain files of the save stored ahead, several at once. A stored script that names files of its
-        // own still goes in turn, once what it names is up, and so does anything over the size limit.
+        // uploads the save's plain files ahead, several at once. a stored script naming its own files waits until
+        // those are up, same for anything over the size limit
         public async Task StoreAheadAsync(int width, CancellationToken ct)
         {
             var plain = new List<(string Uri, string Path)>();
@@ -965,9 +952,6 @@ public static class CloudAssetPacker
                 _ahead[plain[i].Uri] = stored[i];
         }
 
-        // Uploads what a URL names and answers its hash, or null with the problem noted. A stored script graph
-        // that names files of its own, a texture typed into a node, has those go up first and is stored again
-        // naming them by cloud address, so the copy that goes up names nothing left behind here.
         public async Task<string?> UploadAsync(string uri)
         {
             if (Hashes.TryGetValue(uri, out var known))
@@ -986,7 +970,6 @@ public static class CloudAssetPacker
                         var value = node.Values[port];
                         if (value.Kind != GraphValueKind.String || !IsLocalAddress(value.String))
                             continue;
-                        // A file the script names that this machine no longer has goes out of it, as from the tree.
                         if (Missing.Contains(value.String!))
                         {
                             node.Values.Remove(port);
@@ -1019,7 +1002,7 @@ public static class CloudAssetPacker
                 return null;
             }
             Hashes[uri] = stored;
-            // From the record, not the file: a sealed file's name is a random id with no extension.
+            // extension from the record, not the file, a sealed file's name is a random id with no extension
             var extension = _db?.GetExtension(source) ?? Path.GetExtension(path) ?? string.Empty;
             Manifest.Add(new CloudAssetEntry
             {
@@ -1033,8 +1016,6 @@ public static class CloudAssetPacker
             return stored;
         }
 
-        // How the person saving would know a file: the name it was imported under, where the save uses it,
-        // or the node or stored script that names it.
         public string NameOf(string uri, Dictionary<string, string> uses, int depth = 0)
         {
             if (FileName(uri) is { } file)

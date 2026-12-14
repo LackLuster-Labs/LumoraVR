@@ -5,8 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// A matrix's columns, left first. In a transform matrix the first three are where x, y and z point and
-// the last is the position.
+// in a transform matrix the first three columns are the x, y, z axes and the last is position
 [Node("Math/Matrices/Unpack Columns", Description = "A matrix's columns, left first.",
     Keywords = "split matrix, matrix to vectors, basis vectors")]
 public sealed class UnpackColumns : ValueNode

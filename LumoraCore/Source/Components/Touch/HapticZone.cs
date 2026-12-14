@@ -3,14 +3,10 @@
 
 using System;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Touch;
 
-// Buzzes the hand of the person at this machine while it is inside this slot's colliders: a curtain brushed
-// aside, water stirred. Intensity is the strength. With UseSpeed the strength follows how fast the hand moves
-// through instead, from StartIntensity at StartSpeed to EndIntensity at EndSpeed in metres a second, shaped by
-// Power, the speed eased toward the hand's at SpeedResponse a second. Local VR hands only, a short pulse at a
-// time while inside; nothing runs without VR. -xlinka
 [ComponentCategory("Interaction/Touch")]
 [SingleInstancePerSlot]
 public sealed class HapticZone : Component
@@ -19,7 +15,9 @@ public sealed class HapticZone : Component
 
     public readonly Sync<float> Intensity;
     public readonly Sync<bool> UseSpeed;
+    [Quantity(typeof(SpeedKind))]
     public readonly Sync<float> StartSpeed;
+    [Quantity(typeof(SpeedKind))]
     public readonly Sync<float> EndSpeed;
     public readonly Sync<float> StartIntensity;
     public readonly Sync<float> EndIntensity;
@@ -59,6 +57,13 @@ public sealed class HapticZone : Component
         var slot = Slot;
         if (user == null || slot == null || slot.IsDestroyed || !slot.IsActive)
             return;
+        // a zone worn on your own body sits round your own hands, it buzzed them for as long as you wore it. what
+        // you hold still buzzes the hand holding it - xlinka
+        if (WornBy(slot, user))
+        {
+            _left.Seen = _right.Seen = false;
+            return;
+        }
         double now = World!.Time.TotalTime;
         Feel(slot, user.LeftHandSlot, _left, input.LeftController, delta, now);
         Feel(slot, user.RightHandSlot, _right, input.RightController, delta, now);
@@ -93,19 +98,65 @@ public sealed class HapticZone : Component
         controller.TriggerHaptic(strength, PulseSeconds * 1.2f, 0f);
     }
 
+    private static bool WornBy(Slot slot, UserRoot user)
+    {
+        var root = user.Slot;
+        for (var current = slot; current != null; current = current.Parent)
+        {
+            if (ReferenceEquals(current, root))
+                return true;
+            if (current.GetComponent<Grabbable>() is { IsGrabbed: true })
+                return false;
+        }
+        return false;
+    }
+
     private static bool Inside(Slot slot, float3 point)
     {
         var components = slot.Components;
+        float3 local = default;
+        bool localKnown = false;
         for (int i = 0; i < components.Count; i++)
         {
             if (components[i] is not Collider collider || collider.IsDestroyed || !collider.Enabled.Value)
                 continue;
-            float3 local = slot.GlobalPointToLocal(point);
-            var bounds = collider.GetLocalBounds();
-            if (local.x >= bounds.Min.x && local.x <= bounds.Max.x && local.y >= bounds.Min.y && local.y <= bounds.Max.y
-                && local.z >= bounds.Min.z && local.z <= bounds.Max.z)
+            if (!localKnown)
+            {
+                local = slot.GlobalPointToLocal(point);
+                localKnown = true;
+            }
+            if (Holds(collider, local))
                 return true;
         }
         return false;
+    }
+
+    // the shape itself for the plain ones, a sphere zone's box reached past its surface to the corners. meshes and
+    // hulls keep their bounds
+    private static bool Holds(Collider collider, float3 local)
+    {
+        float3 p = local - collider.Offset.Value;
+        switch (collider)
+        {
+            case SphereCollider sphere:
+                return p.LengthSquared <= sphere.Radius.Value * sphere.Radius.Value;
+            case BoxCollider box:
+            {
+                float3 half = box.Size.Value * 0.5f;
+                return MathF.Abs(p.x) <= half.x && MathF.Abs(p.y) <= half.y && MathF.Abs(p.z) <= half.z;
+            }
+            case CapsuleCollider capsule:
+            {
+                float r = capsule.Radius.Value;
+                float along = MathF.Max(0f, MathF.Abs(p.y) - MathF.Max(0f, capsule.Height.Value * 0.5f - r));
+                return p.x * p.x + along * along + p.z * p.z <= r * r;
+            }
+            case CylinderCollider cylinder:
+                return MathF.Abs(p.y) <= cylinder.Height.Value * 0.5f
+                    && p.x * p.x + p.z * p.z <= cylinder.Radius.Value * cylinder.Radius.Value;
+        }
+        var bounds = collider.GetLocalBounds();
+        return local.x >= bounds.Min.x && local.x <= bounds.Max.x && local.y >= bounds.Min.y && local.y <= bounds.Max.y
+            && local.z >= bounds.Min.z && local.z <= bounds.Max.z;
     }
 }

@@ -4,6 +4,7 @@
 using Lumora.Core;
 using Lumora.Core.Math;
 using Lumora.Core.Physics;
+using Lumora.Script;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components;
@@ -13,6 +14,7 @@ public class SphereCollider : Collider
 {
     // SYNC FIELDS
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
 
     // INITIALIZATION
@@ -38,9 +40,8 @@ public class SphereCollider : Collider
         return new BoundingBox(Offset.Value - extent, Offset.Value + extent);
     }
 
-    // Around every vertex drawn at and under this slot, in this slot's own space.
+    // fits around every vertex at and under this slot, in this slot's space
     [SyncMethod]
-    [ScriptMethod]
     public void FitToMesh()
     {
         if (!SlotBoundsHelper.TryFitSphere(Slot, out var centre, out var radius))

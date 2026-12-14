@@ -9,16 +9,10 @@ using Godot.NativeInterop;
 
 namespace Lumora.Godot.Hooks.Video;
 
-// A DECODED PICTURE LIVES IN THE ENGINE'S MEMORY, NOT OURS.
-//
-// The planes are one engine byte array, held by the one-element array the device's texture call takes. libVLC
-// writes straight into it, and the card's copy is made from it as it stands, so a frame never passes through a
-// managed array on its way up: handing a managed array to the engine costs a fresh native allocation and a
-// copy every frame, which was most of what a playing video cost the main thread. Nothing on the engine side
-// ever writes the array, so it is never copied on write and Pointer stays put until Dispose.
-//
-// Layout, one byte a texel: pitch x lumaLines of brightness, then chromaLines rows holding U on the left half
-// and V on the right half, so the whole picture is one R8 texture pitch x (lumaLines + chromaLines). -xlinka
+// A DECODED PICTURE LIVES IN THE ENGINES MEMORY, NOT OURS
+// engine side never writes the array so no copy on write and Pointer stays put till Dispose
+// layout is one byte a texel, pitch x lumaLines of brightness then chromaLines rows, U left half, V right half
+// one R8 texture pitch x (lumaLines + chromaLines) -xlinka
 internal sealed unsafe class VideoFrameBuffer : IDisposable
 {
     public readonly int Width;
@@ -40,7 +34,7 @@ internal sealed unsafe class VideoFrameBuffer : IDisposable
         ChromaLines = chromaLines;
         Size = pitch * (lumaLines + chromaLines);
 
-        // Black until the first picture lands; zeroed planes would read as green.
+        // black until the first picture lands, zeroed planes read as green
         byte* fill = (byte*)NativeMemory.Alloc((nuint)Size);
         try
         {

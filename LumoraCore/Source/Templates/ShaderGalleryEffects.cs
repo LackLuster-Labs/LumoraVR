@@ -6,10 +6,9 @@ using static Lumora.Core.Scripting.ShaderGraphBuilder;
 
 namespace Lumora.Core.Templates;
 
-// The gallery's effects, each a shader graph like everything else in it. -xlinka
 internal static partial class ShaderGalleryGraphs
 {
-    // Lines at every whole step of a coordinate, a width either side.
+    // lines at every whole step of coordinate, width either side
     private static string Lines(ShaderGraphBuilder g, string id, string coordinate, double count, double width)
     {
         g.Mul(id + "N", coordinate, count);
@@ -19,7 +18,6 @@ internal static partial class ShaderGalleryGraphs
         return g.Smooth(id, id + "A", 0.5 - width, 0.5);
     }
 
-    // A thin ring at a radius.
     private static string Ring(ShaderGraphBuilder g, string id, string radius, double at, double width)
     {
         g.Sub(id + "Off", radius, at);
@@ -30,9 +28,6 @@ internal static partial class ShaderGalleryGraphs
 
     // ---- lava lake ----
 
-    // Plates of cooling crust drifting on magma: cells of a slowly churning pattern, their edges frayed by
-    // noise. The magma's heat flickers and pulses cell by cell, the plates' edges still glow dull red, and
-    // the surface swells, the plates riding higher than what they float on.
     public static void Lava(ShaderGraphBuilder g)
     {
         g.Node("uv", "UV");
@@ -99,8 +94,6 @@ internal static partial class ShaderGalleryGraphs
 
     // ---- hologram ----
 
-    // A wire globe of light: longitude and latitude lines off the sphere's UV, a bright edge, scanlines
-    // and a sweep climbing through world height, a flicker, and now and then a slice of it jumping sideways.
     public static void Hologram(ShaderGraphBuilder g)
     {
         g.Node("uv", "UV");
@@ -147,7 +140,7 @@ internal static partial class ShaderGalleryGraphs
         g.ColorProperty("tint", "Tint", 0.3, 0.85, 1.0);
         g.Node("holo", "Multiply", "color,color", ("a", "tint"), ("b", "e6"));
 
-        // The glitch moves vertices, so it reads the object's own space where they live.
+        // the glitch moves vertices, so it reads object space
         g.Node("objPos", "Position", ("space", "Object"));
         g.Node("objParts", "SeparateXYZ", ("vector", "objPos"));
         g.Mul("glitchY", "objParts.y", 7.0);
@@ -167,7 +160,7 @@ internal static partial class ShaderGalleryGraphs
             ("surface", "Additive"), ("lighting", "Unlit"), ("cull", "Both"));
     }
 
-    // The projector's beam on a cone: bright at the lens, gone by the globe, streaked, soft at its sides.
+    // bright at the lens, gone by the globe, streaked, soft at the sides
     public static void Beam(ShaderGraphBuilder g, double height)
     {
         g.Node("time", "Time");
@@ -175,8 +168,8 @@ internal static partial class ShaderGalleryGraphs
         g.Node("parts", "SeparateXYZ", ("vector", "pos"));
         g.Map("along", "parts.y", -height * 0.5, height * 0.5, 0, 1);
         g.Unary("fromTop", "OneMinus", "along");
-        // Clamped first: at the top edge float error leaves this a hair below zero, a power of that is NaN,
-        // and the glow pass spreads a NaN into a bright ring.
+        // saturate first, float error leaves this a hair below zero at the top edge and pow of that is NaN, then the
+        // glow pass smears the bloody NaN into a bright ring
         g.Unary("fromTopS", "Saturate", "fromTop");
         g.Pow("fade", "fromTopS", 1.6);
 
@@ -201,9 +194,6 @@ internal static partial class ShaderGalleryGraphs
 
     // ---- energy shield ----
 
-    // A dome of light: a lattice of slices along each axis, seamless all over; a shimmer climbing it; a
-    // bright edge; a glowing foot where it meets the floor; and hits landing somewhere new each pulse,
-    // a flash and a ripple spreading out from each.
     public static void Shield(ShaderGraphBuilder g, double radius)
     {
         g.Node("time", "Time");
@@ -225,7 +215,7 @@ internal static partial class ShaderGalleryGraphs
         g.Node("shN", "GradientNoise", ("uv", "shQ"), ("scale", 3.0));
         g.Map("shimmer", "shN", 0, 1, 0.4, 1.3);
 
-        // Each pulse a new spot on the dome: round by the golden angle, up and down by a sine.
+        // new spot each pulse, round by the golden angle and up and down by a sine
         g.Mul("pulseT", "time", 0.45);
         g.Unary("pulseN", "Floor", "pulseT");
         g.Unary("phase", "Fraction", "pulseT");
@@ -280,8 +270,6 @@ internal static partial class ShaderGalleryGraphs
 
     // ---- dissolve ----
 
-    // Gold burning away across the object and growing back: a sweep through its own space plus noise picks
-    // what goes first, a white-hot band runs along the cut, and the metal chars just behind it.
     public static void Dissolve(ShaderGraphBuilder g)
     {
         g.Node("time", "Time");
@@ -333,9 +321,6 @@ internal static partial class ShaderGalleryGraphs
 
     // ---- galaxy ----
 
-    // A spiral galaxy on a disc: two logarithmic arms from polar coordinates, gas swirled the way the arms
-    // wind, dust lanes trailing them, a warm core, stars thickest in the arms and pink knots where stars
-    // are being born.
     public static void Galaxy(ShaderGraphBuilder g)
     {
         g.Node("uv", "UV");
@@ -413,10 +398,6 @@ internal static partial class ShaderGalleryGraphs
 
     // ---- ocean ----
 
-    // A lagoon. Four travelling waves and a chop move the vertices; the same height, read again per pixel,
-    // bends the normal so the sun glints off the crests. Clear water deepening in the troughs, crests lit
-    // through, foam on the highest, the sky in it at grazing angles, and caustics: two cell patterns
-    // drifting against each other, brightest far from their cells' middles, the light the waves focus.
     public static void Ocean(ShaderGraphBuilder g)
     {
         g.Node("time", "Time");
@@ -488,7 +469,7 @@ internal static partial class ShaderGalleryGraphs
             ("vertexOffset", "lift"), ("surface", "Opaque"), ("lighting", "Lit"), ("cull", "Both"));
     }
 
-    // One wave: a sine travelling across the plane, k waves a metre along its heading.
+    // one wave, a sine travelling across the plane, k waves per metre along its heading
     private static string Wave(ShaderGraphBuilder g, string id, double k, double dx, double dy, double speed, double amplitude)
     {
         double length = System.Math.Sqrt(dx * dx + dy * dy);
@@ -501,9 +482,9 @@ internal static partial class ShaderGalleryGraphs
 
     // ---- rose window ----
 
-    // Stained glass in a round window: twelve mirrored sectors make a kaleidoscope of one pane pattern, lead
-    // runs wherever a small step lands in another pane, stone tracery rings and spokes, every pane its own
-    // jewel colour from a narrow palette, and the light behind it.
+    // stained glass. twelve mirrored sectors kaleidoscope one pane pattern, lead wherever a small step lands in
+    // another pane, stone tracery rings and spokes
+    // every pane its own jewel colour from a narrow palette, lit from behind
     public static void RoseWindow(ShaderGraphBuilder g)
     {
         g.Node("uv", "UV");
@@ -563,8 +544,8 @@ internal static partial class ShaderGalleryGraphs
 
     // ---- marble ----
 
-    // Polished white marble with grey veins and seams of gold. The turbulence is three noises off three
-    // planes summed, a solid texture rather than a wrapped one, so the veins run on round any shape.
+    // white marble, grey veins, gold seams. turbulence is three noises off three planes summed, a solid texture not a
+    // wrapped one, so veins run round any shape
     public static void Marble(ShaderGraphBuilder g)
     {
         g.Node("pos", "Position", ("space", "Object"));
@@ -615,8 +596,8 @@ internal static partial class ShaderGalleryGraphs
 
     // ---- soap bubble ----
 
-    // A thin film: its thickness drifts in slow noise and grows toward the edge, and the thickness picks the
-    // colour, the way interference does. Nearly clear face on, more there at the edges.
+    // thin film, thickness drifts in slow noise and grows toward the edge and picks the colour like interference
+    // does. nearly clear face on, stronger at the edges
     public static void Bubble(ShaderGraphBuilder g)
     {
         g.Node("time", "Time");
@@ -651,9 +632,6 @@ internal static partial class ShaderGalleryGraphs
 
     // ---- portal ----
 
-    // A tunnel through the disc: depth from one over the radius, walls of noise read round a circle so
-    // they close without a seam, twisting and flowing inward; violet to blue, a white-hot far end and a
-    // bright lip at the ring.
     public static void Portal(ShaderGraphBuilder g)
     {
         g.Node("uv", "UV");
@@ -720,8 +698,8 @@ internal static partial class ShaderGalleryGraphs
         g.Into("output", ("baseColor", "s2"), ("surface", "Opaque"), ("lighting", "Unlit"), ("cull", "Both"));
     }
 
-    // The portal's ring: dark iron carved with runes, about half its cells carved, each with its own glyph,
-    // on both flat faces, lit by a pulse running round.
+    // portal ring, dark iron with about half its cells carved, each with its own rune on both flat faces, lit by a
+    // pulse running round
     public static void RuneRing(ShaderGraphBuilder g)
     {
         g.Node("uv", "UV");
@@ -771,8 +749,9 @@ internal static partial class ShaderGalleryGraphs
 
     // ---- fire ----
 
-    // Flames on crossed cards: two noises rising at different speeds, cut to a tongue wide at the bottom
-    // and licking to a point, thinned where the noise is low, coloured red to orange to white-yellow by heat.
+    // flames on crossed cards, two noises rising at different speeds cut to a tongue wide at the bottom and pointed
+    // at the top
+    // thinned where the noise is low, coloured red to orange to white-yellow by heat
     public static void Flame(ShaderGraphBuilder g)
     {
         g.Node("uv", "UV");

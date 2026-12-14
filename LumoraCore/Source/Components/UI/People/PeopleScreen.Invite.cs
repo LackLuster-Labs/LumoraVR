@@ -10,7 +10,7 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI;
 
-// INVITES: sending one from a friend's profile, and the card one makes in the chat.
+// INVITES
 public sealed partial class PeopleScreen
 {
     private const double InviteStateSeconds = 30.0;
@@ -24,7 +24,7 @@ public sealed partial class PeopleScreen
     private string _inviteRightKey = string.Empty;
     private bool _inviting;
 
-    // The world a friend can be invited to from here: the focused one, when this account may invite there.
+    // the focused world, when this account may invite there
     private static World? InviteWorld(out InviteRight right)
     {
         var world = Engine.Current?.WorldManager?.FocusedWorld;
@@ -48,8 +48,6 @@ public sealed partial class PeopleScreen
         return name.Length > InviteNameMax ? name.Substring(0, InviteNameMax - 1).TrimEnd() + "…" : name;
     }
 
-    // What the header's Invite pill hangs on, looked at twice a second: focus moving, the level or a role
-    // changing, the person on show arriving in that world or leaving it.
     private string InviteKey()
     {
         var world = InviteWorld(out var right);
@@ -76,9 +74,10 @@ public sealed partial class PeopleScreen
 
     // FROM A PROFILE
 
+    // a pill left over from someone shown before never sends, an invite only goes to whoever is on show - xlinka
     private void InvitePerson(string person)
     {
-        if (_inviting || string.IsNullOrEmpty(person))
+        if (_inviting || string.IsNullOrEmpty(person) || !string.Equals(person, _personId, StringComparison.Ordinal))
             return;
         var world = InviteWorld(out var right);
         if (world == null)
@@ -106,7 +105,6 @@ public sealed partial class PeopleScreen
                 {
                     _paneNotice = InviteLocale.SentTo(name).Resolve();
                     _paneError = null;
-                    // the card is the proof it went; their chat is where it sits
                     if (string.Equals(person, _personId, StringComparison.Ordinal) && _tab == PersonTab.Profile)
                         SwitchTab(PersonTab.Chat);
                 }
@@ -178,7 +176,7 @@ public sealed partial class PeopleScreen
         return null;
     }
 
-    // Whether the sessions the open chat's invites name still run, newest first, at most the service's twenty.
+    // checks whether the open chat's invited sessions still run, newest first, capped at the service's twenty
     private async void RefreshInviteStates()
     {
         var social = Social;
@@ -219,7 +217,7 @@ public sealed partial class PeopleScreen
                         moved = true;
                     }
                 }
-                // the cards carry their state, so they are made again rather than rebound
+                // cards carry state so rebuilt, never rebound
                 if (moved && string.Equals(person, _chatFor, StringComparison.Ordinal) && _tab == PersonTab.Chat)
                     _paneDirty = true;
             });
@@ -246,10 +244,9 @@ public sealed partial class PeopleScreen
         }
     }
 
-    // Focus it when it is open here; else the directory's listing, as any join from a friend's profile goes; else
-    // the addresses the invite carries, which is how an account the directory would not show the session to
-    // gets there.
-    private void JoinInvite(PeopleInviteMessageItem card)
+    // focus it if open here, else join via the directory listing like a profile join
+    // else the invite's addresses, for accounts the directory won't show the session to
+    private void JoinInvite(PeopleInviteMessageItem card, Action<string>? refused = null)
     {
         var invite = card.Message.Invite;
         if (invite == null || card.State != InviteCardState.Live)
@@ -261,14 +258,34 @@ public sealed partial class PeopleScreen
             manager?.FocusWorld(open);
             return;
         }
-        _paneError = null;
-        _paneNotice = InviteLocale.Joining(invite.WorldName).Resolve();
-        _paneDirty = true;
-        JoinInviteAsync(manager?.UserspaceWorld?.RootSlot?.GetComponent<SessionBrowser>(), invite);
+        if (refused == null)
+        {
+            _paneError = null;
+            _paneNotice = InviteLocale.Joining(invite.WorldName).Resolve();
+            _paneDirty = true;
+        }
+        JoinInviteAsync(manager?.UserspaceWorld?.RootSlot?.GetComponent<SessionBrowser>(), card.Message, refused);
     }
 
-    private async void JoinInviteAsync(SessionBrowser? browser, ChatInviteInfo invite)
+    // a notice's Join pill. the card's own checks and the same way in, a refusal comes back in the card's words for the
+    // notice to show - xlinka
+    internal void JoinFromNotice(ChatMessageInfo message, Action<string> refused)
     {
+        var social = Social;
+        if (message.Invite == null || social == null || social.SelfId != message.RecipientId || social.IsBlocked(message.SenderId))
+            return;
+        var card = InviteItem(message, false, string.Empty);
+        if (card.State != InviteCardState.Live)
+        {
+            refused((card.State == InviteCardState.Ended ? InviteLocale.CardEnded : InviteLocale.CardExpired).Resolve());
+            return;
+        }
+        JoinInvite(card, refused);
+    }
+
+    private async void JoinInviteAsync(SessionBrowser? browser, ChatMessageInfo message, Action<string>? refused)
+    {
+        var invite = message.Invite!;
         var world = World;
         SessionListEntry? entry = null;
         if (browser != null)
@@ -286,6 +303,18 @@ public sealed partial class PeopleScreen
         {
             if (IsDestroyed)
                 return;
+            if (refused != null)
+            {
+                var social = Social;
+                if (social == null || social.SelfId != message.RecipientId || social.IsBlocked(message.SenderId))
+                    return;
+                var current = InviteItem(message, false, string.Empty);
+                if (current.State != InviteCardState.Live)
+                {
+                    refused((current.State == InviteCardState.Ended ? InviteLocale.CardEnded : InviteLocale.CardExpired).Resolve());
+                    return;
+                }
+            }
             var dash = _dashboard ?? Dashboard.Of(Slot);
             if (entry != null && dash != null)
             {
@@ -302,6 +331,11 @@ public sealed partial class PeopleScreen
             var loader = Engine.Current?.WorldLoadingService;
             if (addresses.Count == 0 || loader == null || loader.JoinSessionAsync(invite.WorldName, addresses, focusWhenReady: true) == null)
             {
+                if (refused != null)
+                {
+                    refused(InviteLocale.JoinFailed.Resolve());
+                    return;
+                }
                 _paneNotice = null;
                 _paneError = InviteLocale.JoinFailed.Resolve();
                 _paneDirty = true;

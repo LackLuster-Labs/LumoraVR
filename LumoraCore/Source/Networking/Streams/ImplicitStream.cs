@@ -3,10 +3,6 @@
 
 namespace Lumora.Core.Networking.Streams;
 
-/// <summary>
-/// Base class for streams that use periodic (implicit) updates.
-/// Implicit streams send data at regular intervals based on Period and Phase.
-/// </summary>
 public abstract class ImplicitStream : Stream
 {
     protected readonly Sync<uint> _period = new();
@@ -14,50 +10,34 @@ public abstract class ImplicitStream : Stream
 
     private bool _forceUpdatePoint;
 
-    /// <summary>
-    /// Update period in sync ticks.
-    /// </summary>
+    // stream ticks at the worlds network rate
     public override uint Period => _period.Value;
 
-    /// <summary>
-    /// Phase offset for updates.
-    /// </summary>
     public override uint Phase => _phase.Value;
 
-    /// <summary>
-    /// Force an explicit update on next check.
-    /// </summary>
     public void ForceUpdate()
     {
         CheckOwnership();
         _forceUpdatePoint = true;
     }
 
-    /// <summary>
-    /// Check if this stream has explicit data to send.
-    /// For implicit streams, this only returns true if ForceUpdate was called.
-    /// </summary>
+    // implicit streams are true only if ForceUpdate was called
     public override bool IsExplicitUpdatePoint(ulong timePoint)
     {
         bool forceUpdatePoint = _forceUpdatePoint;
         _forceUpdatePoint = false;
 
-        // If it's an implicit update point, don't also do explicit
+        // implicit update point so dont also do explicit
         if (IsImplicitUpdatePoint(timePoint))
             return false;
 
         return forceUpdatePoint;
     }
 
-    /// <summary>
-    /// Set the update period and phase.
-    /// </summary>
     public void SetUpdatePeriod(uint period, uint phase)
     {
         CheckOwnership();
         _period.Value = period;
         _phase.Value = phase;
     }
-
-    // _period/_phase wire via the worker pipeline now - no OnInit override needed. -xlinka
 }

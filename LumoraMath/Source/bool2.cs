@@ -6,7 +6,6 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Core.Math;
 
-// Two flags, one per axis: what a per-component compare of two float2s gives back.
 [StructLayout(LayoutKind.Sequential)]
 public struct bool2 : IEquatable<bool2>
 {

@@ -6,12 +6,10 @@ using System.IO;
 using Lumora.Audio;
 using Lumora.Core.Networking.Sync;
 using Lumora.Core.Persistence;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Audio;
 
-// One band of an EqualizerEffect. Its fields replicate and save one by one like any others; a change to any of
-// them tells the equalizer that holds it, which is what gets the new curve to the mixer. A band has no single
-// Value to copy, so it copies its own fields when a slot is duplicated.
 public sealed class EqualizerBand : SyncElement, ISyncMemberCopy
 {
     public override SyncMemberType MemberType => SyncMemberType.Object;
@@ -19,9 +17,10 @@ public sealed class EqualizerBand : SyncElement, ISyncMemberCopy
     public readonly Sync<BiquadFilterType> Type = new(BiquadFilterType.Peaking);
 
     [Range(BiquadSettings.MinFrequency, BiquadSettings.MaxFrequency, "0", exponential: true)]
+    [Quantity(typeof(FrequencyKind))]
     public readonly Sync<float> Frequency = new(BiquadSettings.DefaultFrequency);
 
-    // Peaking and shelves only.
+    // peaking and shelves only
     [Range(BiquadSettings.MinGain, BiquadSettings.MaxGain, "0.0")]
     public readonly Sync<float> Gain = new(BiquadSettings.DefaultGain);
 

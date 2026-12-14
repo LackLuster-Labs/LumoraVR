@@ -6,13 +6,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Godot.Extensions;
 
-/// <summary>
-/// Extension methods for converting between Lumora.Core.Math types and Godot types.
-/// Math conversion utilities for Godot.
-/// </summary>
 public static class MathExtensions
 {
-    // float3 conversions
 
     public static Vector3 ToGodot(this float3 v)
     {
@@ -24,8 +19,6 @@ public static class MathExtensions
         return new float3(v.X, v.Y, v.Z);
     }
 
-    // float2 conversions
-
     public static Vector2 ToGodot(this float2 v)
     {
         return new Vector2(v.x, v.y);
@@ -35,8 +28,6 @@ public static class MathExtensions
     {
         return new float2(v.X, v.Y);
     }
-
-    // floatQ (quaternion) conversions
 
     public static Quaternion ToGodot(this floatQ q)
     {
@@ -48,15 +39,13 @@ public static class MathExtensions
         return new floatQ(q.X, q.Y, q.Z, q.W);
     }
 
-    // float4x4 (matrix) conversions
-
     public static Transform3D ToGodot(this float4x4 m)
     {
         // float4x4 is column-major (c0, c1, c2, c3), Godot Basis is also column-major
         var basis = new Basis(
-            new Vector3(m.c0.x, m.c0.y, m.c0.z), // Column 0
-            new Vector3(m.c1.x, m.c1.y, m.c1.z), // Column 1
-            new Vector3(m.c2.x, m.c2.y, m.c2.z)  // Column 2
+            new Vector3(m.c0.x, m.c0.y, m.c0.z),
+            new Vector3(m.c1.x, m.c1.y, m.c1.z),
+            new Vector3(m.c2.x, m.c2.y, m.c2.z)
         );
 
         var origin = new Vector3(m.c3.x, m.c3.y, m.c3.z);
@@ -66,10 +55,7 @@ public static class MathExtensions
 
     public static float4x4 ToLumora(this Transform3D t)
     {
-        // Exact inverse of ToGodot. float4x4's 16-arg ctor is COLUMN-major (first 4 args = c0), and Godot's
-        // Basis.X/Y/Z are its COLUMNS - so each Godot column maps straight to one of our columns, and the origin
-        // is our translation column c3. (The previous version laid the args out as rows and stuffed the origin
-        // into c0.w/c1.w/c2.w - a transpose + misplaced translation. It had no callers, but it was a trap.) -xlinka
+        // float4x4 16-arg ctor is COLUMN-major, first 4 args = c0, godots Basis.X/Y/Z are COLUMNS, origin is c3 -xlinka
         var b = t.Basis;
         var o = t.Origin;
 
@@ -81,8 +67,6 @@ public static class MathExtensions
         );
     }
 
-    // color conversions
-
     public static Color ToGodot(this color c)
     {
         return new Color(c.r, c.g, c.b, c.a);
@@ -92,8 +76,6 @@ public static class MathExtensions
     {
         return new color(c.R, c.G, c.B, c.A);
     }
-
-    // float4 conversions (used for colors/vectors)
 
     public static Vector4 ToGodot(this float4 v)
     {

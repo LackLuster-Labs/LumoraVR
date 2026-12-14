@@ -1,9 +1,4 @@
-// Pixelates whatever is behind the surface: the screen cut into resolution blocks across and down, each
-// showing the one colour at its centre. A resolution texture scales the count over the surface, red across
-// and green down, so the blocks can grow toward an edge.
-//
-// Unlike the other filters this one writes depth when opaque, so transparent surfaces behind it stay hidden
-// rather than drawing unpixelated over it. -xlinka
+// unlike the other filters, writes depth when opaque so transparent surfaces behind stay hidden, not unpixelated -xlinka
 
 #include "res://Shaders/ScreenFilter_Raster.gdshaderinc"
 

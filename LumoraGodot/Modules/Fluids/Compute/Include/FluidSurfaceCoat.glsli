@@ -1,8 +1,9 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Live skin coats follow their posed contact plane. The oblate map has determinant one, so it changes shape
-// without adding field mass. Tubes use the same drawn centre while their lengths keep the solver positions. -xlinka
+// live skin coats follow their posed contact plane. the oblate map has determinant one so it changes shape without
+// adding field mass
+// tubes use the same drawn centre while their lengths keep the solver positions -xlinka
 #ifndef FLUID_SURFACE_COAT_GLSLI
 #define FLUID_SURFACE_COAT_GLSLI
 
@@ -32,7 +33,7 @@ bool fluidSurfCoat(uint slot, FluidParticle p, out vec3 centre, out vec3 normal,
         return false;
     if ((sp.flags & FLUID_SURF_BONDS_BY_SLOT) == 0u && slot >= sp.particleCount)
         return false;
-    // The solver uploads these buffers with this validated header; stable ids are bounded by capacity. -xlinka
+    // the solver uploads these buffers with this validated header, stable ids are bounded by capacity -xlinka
     uint key = fluidSurfKey(slot);
     if (key >= surfaceHeader.capacity)
         return false;
@@ -66,7 +67,7 @@ bool fluidSurfCoat(uint slot, FluidParticle p, out vec3 centre, out vec3 normal,
         return false;
     normal = n * inversesqrt(n2);
     scales = vec2(FLUID_SPREAD_MAX, 1.0 / (FLUID_SPREAD_MAX * FLUID_SPREAD_MAX));
-    // Compress the existing surface offset too, so flattening cannot leave the coat suspended above skin. -xlinka
+    // compress the existing surface offset too, or flattening leaves the coat floating above the skin -xlinka
     centre -= normal * dot(centre - contact, normal) * (1.0 - scales.y);
     return true;
 }

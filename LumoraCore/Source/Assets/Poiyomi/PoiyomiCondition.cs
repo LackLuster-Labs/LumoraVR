@@ -6,9 +6,6 @@ using System.Globalization;
 
 namespace Lumora.Core.Assets.Poiyomi;
 
-// Poiyomi's "show only when" expressions: comparisons of a property against a number joined with && and ||,
-// with ! and parentheses ("(_LightingMode==1)", "_RimStyle==0||_RimStyle==1", "(_PathALAutoCorrelatorA > 0)").
-// A bare property name is true when nonzero; anything that does not parse shows the row.
 public static class PoiyomiCondition
 {
     public static bool Holds(string? expression, Func<string, float> value)

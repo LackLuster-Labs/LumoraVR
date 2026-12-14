@@ -5,8 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Every face pushed out by amount, so the size grows by twice it; a negative amount pulls the faces in.
-// An empty box stays empty.
+// an empty box stays empty
 [Node("Math/Bounds/Grow", Description = "Every face pushed out by amount, so the size grows by twice it; a negative amount pulls the faces in.",
     Keywords = "bounding box, aabb, box, expand, inflate, pad, shrink")]
 public sealed class GrowBounds : ValueNode

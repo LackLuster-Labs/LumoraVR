@@ -7,15 +7,13 @@ public enum ScriptCallStatus : byte
 {
     Ok,
 
-    // The call stopped at a trap: a bad operation, a cap, or a node's C# throwing. Writes made before
-    // it stay made; there is no rollback.
+    // stopped at a trap, bad operation, a cap or a nodes C# throwing
+    // writes before it stay made, no rollback
     Trap,
 
-    // The call used up its fuel.
     OutOfFuel,
 
     NoSuchEvent,
 
-    // The call ran past its time on the clock.
     OutOfTime
 }

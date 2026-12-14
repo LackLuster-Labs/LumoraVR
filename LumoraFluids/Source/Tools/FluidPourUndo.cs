@@ -8,10 +8,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// One pour or blob as an undo step. Particles are nobody's to delete, so undo asks the host to take that pour back
-// out of the cells by its number, and redo asks for the same litres again from where it began, as a new pour with a
-// number of its own that the next undo then takes. Both go on the pourer's own request ring, which is the only thing
-// a pourer ever writes. -xlinka
 public sealed class FluidPourUndo : IUndoBatch
 {
     private readonly World _world;
@@ -29,7 +25,6 @@ public sealed class FluidPourUndo : IUndoBatch
         _number = number;
     }
 
-    // The pour this step stands for now: the first one, or the last redo's.
     public int Number => _number;
 
     public float Litres => _litres;

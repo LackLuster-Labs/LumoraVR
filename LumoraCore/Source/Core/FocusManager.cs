@@ -20,8 +20,6 @@ public class FocusManager
             if (_focusedWorld == value) return;
 
             var oldWorld = _focusedWorld;
-            // Only record real worlds as "previous"; null transitions don't count
-            // so closing the current focused world can still find a sensible target. - xlinka
             if (oldWorld != null)
             {
                 _previousFocusedWorld = oldWorld;
@@ -33,10 +31,10 @@ public class FocusManager
         }
     }
 
-    // The natural back target when closing the focused world.
+    // where focus goes back to when the focused world closes
     public World PreviousFocusedWorld => _previousFocusedWorld;
 
-    // Always rendered on top of the focused world.
+    // always rendered over the focused world
     public World UserspaceWorld
     {
         get => _userspaceWorld;
@@ -68,7 +66,7 @@ public class FocusManager
         FocusedWorld = world;
     }
 
-    // [FocusedWorld, UserspaceWorld] when both exist.
+    // [FocusedWorld, UserspaceWorld] when both exist
     public World[] GetActiveWorlds()
     {
         if (_focusedWorld != null && _userspaceWorld != null)

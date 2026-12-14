@@ -6,26 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Simulation.SoftBody;
 
-// SOFT AGAINST SOFT.
-//
-// Two bodies meet where a particle of one comes within a particle radius of a triangle of the other. Points against
-// triangles, both ways round, rather than particles against particles: particles sit an edge apart and a radius wide,
-// so two jellies made of them pass through each other's gaps, while a surface has none. A closed surface pushes a
-// point out of its inside; an open sheet pushes it back to the side it came from, judged on where both were when the
-// step began. Each point answers to the one triangle nearest it: every triangle a point is behind would push it out
-// through its own face, and from inside a ball that is every direction at once.
-//
-// Only points ever move, and both sides are worked out from the same moment before either moves. A point takes its
-// share of the way out by mass (one over its mass against the surface's where it touches), and the other body's points
-// facing it take theirs in the other half of the pass, so a heavy jelly squashes a light one and not the other way
-// round, and nothing is pushed twice in one pass. Moving the triangles' corners too was tried: a corner can be nearest
-// to a dozen points at once (the pole of a ball landing on another), was shoved a dozen times its share, and the bottom
-// of the ball crumpled inside out. -xlinka
-//
-// Cost: only the box where the two bodies' bounds overlap is looked at. The triangles of one that reach into it go into
-// a small grid over that box and the other's points inside it look them up, and a point looks only as far as the
-// contact distance plus how far it moved this step, so two jellies resting together pay for their contact patch and
-// nothing else.
+// Test points against triangles in both directions; point-only contacts leave gaps. Resolve only the nearest triangle and move only points to avoid competing pushes on shared corners. - xlinka
 public sealed class SoftBodyContacts
 {
     private int[] _triangles = new int[64];
@@ -42,7 +23,7 @@ public sealed class SoftBodyContacts
     private float _cellInverse;
     private int _nx, _ny, _nz;
 
-    // Where every touching point goes, gathered from both sides before any of it is applied.
+    // target for each touching point, gathered from both sides before any is applied
     private struct Move
     {
         public int Index;
@@ -54,15 +35,13 @@ public sealed class SoftBodyContacts
     private Move[] _moves = new Move[64];
     private int _moveCount;
 
-    // Fewest point and triangle pairs worth a grid for; under it every point simply tries every triangle.
+    // point x triangle pairs below this skip the grid, every point tries every triangle
     private const int BruteForcePairs = 2048;
 
     private const int MostCells = 16384;
 
-    // Contacts resolved by the last Collide.
     public int LastContacts { get; private set; }
 
-    // Whether two bodies' current bounds come within the given distance of each other.
     public static bool Near(SoftBodySolver a, SoftBodySolver b, float distance)
     {
         var pa = a.Particles;
@@ -76,9 +55,8 @@ public sealed class SoftBodyContacts
             && amin.z <= bmax.z + distance && bmin.z <= amax.z + distance;
     }
 
-    // One pass of contact between two bodies after both solved their constraints for the same step. Returns how many
-    // contacts were found. Nothing moves until each body's ApplyContactMoves, after every pair of the substep. A body
-    // that is not stepping this frame can still be met, held still: it takes no share of any push and is not moved.
+    // nothing moves till each bodys ApplyContactMoves after every pair of the substep
+    // a body not stepping this frame counts as held, no share of any push and not moved
     public int Collide(SoftBodySolver a, SoftBodySolver b, bool bHeld = false)
     {
         LastContacts = 0;
@@ -87,7 +65,7 @@ public sealed class SoftBodyContacts
         if (pa == null || pb == null || pa.Length == 0 || pb.Length == 0 || ReferenceEquals(a, b))
             return 0;
 
-        // One skin between them, not one each: the bigger radius is the gap they rest at.
+        // one skin between them, not one each, the bigger radius is the rest gap
         float thickness = MathF.Max(MathF.Max(a.ParticleRadius, b.ParticleRadius), 1e-3f);
         Bounds(pa, out var amin, out var amax);
         Bounds(pb, out var bmin, out var bmax);
@@ -101,8 +79,6 @@ public sealed class SoftBodyContacts
         PointsAgainst(a, pa, b, pb, min, max, thickness, friction, second: false, cornersHeld: bHeld);
         if (!bHeld)
             PointsAgainst(b, pb, a, pa, min, max, thickness, friction, second: true, cornersHeld: false);
-        // Handed to the bodies, which move by the mean of everything they were asked this substep once every pair
-        // is done (SoftBodySolver.ApplyContactMoves).
         for (int i = 0; i < _moveCount; i++)
         {
             ref var move = ref _moves[i];
@@ -123,10 +99,9 @@ public sealed class SoftBodyContacts
         if (triangles == null || triangles.Length < 3 || pointInverseMass <= 0f)
             return;
 
-        // How far a point is looked for: touching from outside, or at most an edge deep inside.
+        // search depth, touching from outside or at most an edge inside
         float depthLimit = thickness + triangleBody.AverageEdgeLength;
 
-        // The triangles that reach into the box.
         _triangleCount = 0;
         for (int t = 0; t + 2 < triangles.Length; t += 3)
         {
@@ -152,7 +127,6 @@ public sealed class SoftBodyContacts
         if (_triangleCount == 0)
             return;
 
-        // The free points inside it.
         _pointCount = 0;
         for (int i = 0; i < points.Length; i++)
         {
@@ -172,10 +146,8 @@ public sealed class SoftBodyContacts
         _winding = triangleBody.Winding;
         float cornerInverseMass = cornersHeld ? 0f : triangleBody.InverseParticleMass;
 
-        // A point looks as far as the contact distance plus how far it moved this step: it can only be deeper in than
-        // it travelled, so one at rest on the other body takes nothing deeper than the skin for a contact. Every
-        // triangle is listed in each cell within the deepest reach of it, so one cell is all any point looks in. The
-        // other half of the pass catches a surface that moved onto a still point.
+        // reach = contact distance + travel this step, a point can only be deeper in than it travelled
+        // each triangle sits in every cell within its deepest reach so one cell per point
         bool grid = (long)_triangleCount * _pointCount > BruteForcePairs;
         if (grid)
             BuildGrid(min, max, MathF.Max(triangleBody.AverageEdgeLength, thickness * 2f), depthLimit);
@@ -209,12 +181,9 @@ public sealed class SoftBodyContacts
         }
     }
 
-    // The nearest of a run of candidates to a point, if nearer than the best so far.
-    //
-    // Two triangles meeting at an edge are equally near anything whose nearest point is on that edge, and which of them
-    // answers decides inside from outside: above the top edge of a jelly cube, the side face says the point is behind it
-    // and shoves it sideways off the cube. On a tie the face the point is most in front of wins; outside a corner that
-    // is always a face it is truly in front of. -xlinka
+    // edge ties decide inside vs outside. above a jelly cubes top edge the side face sees the point as behind and
+    // shoves it sideways, ffs
+    // on a tie the face the point is most in front of wins -xlinka
     private int _best;
     private float _bestSq;
     private float _bestAlong;
@@ -231,7 +200,7 @@ public sealed class SoftBodyContacts
         {
             int j = listed ? _cellItems[s] : s;
             float limit = _bestSq * (1f + TieTolerance) + 1e-12f;
-            // Nothing in a triangle's box can be nearer than the box itself.
+            // nothing in a triangle's box can be nearer than the box itself
             var lo = _triangleMin[j];
             var hi = _triangleMax[j];
             float ex = MathF.Max(MathF.Max(lo.x - at.x, at.x - hi.x), 0f);
@@ -266,7 +235,7 @@ public sealed class SoftBodyContacts
         }
     }
 
-    // Where one point goes against its nearest triangle, from the state both sides started this pass in.
+    // resolves one point against its nearest triangle, from both sides' state at the start of this pass
     private bool Resolve(in SoftBodySolver.Particle p, float pointInverseMass, SoftBodySolver.Particle[] corners, int i0, int i1, int i2,
         float cornerInverseMass, float thickness, float friction, float depthLimit, out float3 pos, out float3 prev)
     {
@@ -290,7 +259,7 @@ public sealed class SoftBodyContacts
         }
         else
         {
-            // An open sheet has two sides; the point belongs on the one it was on when the step began.
+            // an open sheet has two sides, the point stays on the one it was on at step start
             var pa = x0.Prev;
             var before = float3.Cross(x1.Prev - pa, x2.Prev - pa);
             var q0 = pa * b0 + x1.Prev * b1 + x2.Prev * b2;
@@ -312,27 +281,20 @@ public sealed class SoftBodyContacts
         }
         else
         {
-            // Behind the face: inside a closed body, or through a sheet this step. Deeper than the search reached is
-            // some other part of the surface's business.
+            // behind the face so inside a closed body or through a sheet this step. deeper than the search depth
+            // belongs to another part of the surface
             if (along < -depthLimit)
                 return false;
             n = face;
             overlap = thickness - along;
         }
 
-        // The surface's give where it is touched is its corners' by how near the touch is to each; a pinned corner
-        // gives nothing. The point's share of the way out is its give against that, half again: an exact share left a
-        // resting pair touching by less than the skin, and both sides look out of it only after the step. -xlinka
+        // Weight surface inverse mass by barycentrics, excluding pinned corners. Multiply the point share by 1.5 because delayed two-sided correction otherwise leaves resting pairs inside the skin. - xlinka
         float surfaceInverseMass = ((x0.Pinned ? 0f : b0) + (x1.Pinned ? 0f : b1) + (x2.Pinned ? 0f : b2)) * cornerInverseMass;
         float share = MathF.Min(1f, 1.5f * pointInverseMass / (pointInverseMass + surfaceInverseMass));
 
-        // The touch takes out the point's speed along the normal, as the floor does. Handing the other side its
-        // momentum instead was tried two ways: sharing the speed by mass left every resting pair trading a few
-        // millimetres a step with each other for good, too much to ever sleep, and each side taking the other's
-        // speed swapped them back and forth. Sideways it is the floor's rule too: the slide is held while it is
-        // under Friction times the overlap and trimmed by that much past it, and what speed is left keeps 1 -
-        // Friction of itself. Without that last part a heap of jellies wedged against each other shivered at a
-        // few centimetres a second for good and none of it ever slept. -xlinka
+        // no momentum hand off, speed shared by mass keeps resting pairs trading mm a step, swapped speed oscillates
+        // residual speed keeps 1-Friction or a wedged jelly heap shivers and never fucking sleeps -xlinka
         var velocity = p.Pos - p.Prev;
         var sideways = velocity - n * float3.Dot(velocity, n);
         float slideLength = sideways.Length;
@@ -348,7 +310,7 @@ public sealed class SoftBodyContacts
         return true;
     }
 
-    // A grid over the box, each candidate triangle listed in every cell its bounds grown by reach touch.
+    // grid over the box, each candidate triangle listed in every cell its reach-grown bounds touch
     private void BuildGrid(in float3 min, in float3 max, float cell, float reach)
     {
         var size = max - min;
@@ -408,7 +370,7 @@ public sealed class SoftBodyContacts
     private int CellOf(in float3 p)
         => (Index(p.z - _gridMin.z, _nz) * _ny + Index(p.y - _gridMin.y, _ny)) * _nx + Index(p.x - _gridMin.x, _nx);
 
-    // Closest point on a triangle and its barycentric weights, by region.
+    // closest point on a triangle plus barycentrics, by region
     internal static float3 ClosestOnTriangle(in float3 p, in float3 a, in float3 b, in float3 c, out float u, out float v, out float w)
     {
         var ab = b - a;

@@ -15,9 +15,7 @@ using Lumora.Nexus.Cloud;
 
 namespace Lumora.Nexus.Transport.LNL;
 
-// One ping to each listed node from a socket of its own, for showing how far each is before anything is
-// hosted. The answers land in the directory's ping table. Once in a while at most: pings count against the
-// node's per-address rate. -xlinka
+// rarely, pings count against the nodes per-address rate -xlinka
 public static class LNLNodeProbe
 {
     private static readonly TimeSpan Wait = TimeSpan.FromMilliseconds(1500);
@@ -27,7 +25,6 @@ public static class LNLNodeProbe
 
     public static bool IsRunning => _running is { IsCompleted: false };
 
-    // Starts a probe unless one ran in the last half minute; the task finishes when the answers are in.
     public static Task PingAsync(bool force = false)
     {
         lock (SinceLast)

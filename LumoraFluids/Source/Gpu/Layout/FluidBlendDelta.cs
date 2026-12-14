@@ -6,8 +6,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// A sparse blendshape delta for one contact vertex: vertex index in the low 20 bits, shape in the high 12.
-// std430, 16 B; FluidLayout.glsli declares the same bytes.
+// sparse blendshape delta for one contact vertex, VertexShape = vertex index in the low 20 bits, shape in the high 12
+// std430, 16 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidBlendDelta
 {

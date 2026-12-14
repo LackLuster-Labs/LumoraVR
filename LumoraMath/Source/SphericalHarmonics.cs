@@ -5,8 +5,8 @@ using System;
 
 namespace Lumora.Core.Math;
 
-// The real spherical harmonic basis up to band 4, for a unit direction. Coefficient i of an SH value
-// multiplies basis i; band b holds coefficients b*b through (b+1)*(b+1)-1. -xlinka
+// real SH basis up to band 4 for a unit direction. coefficient i multiplies basis i, band b holds coefficients b*b
+// through (b+1)*(b+1)-1 -xlinka
 public static class SphericalHarmonics
 {
     public const int MaxCoefficients = 25;
@@ -53,7 +53,6 @@ public static class SphericalHarmonics
         basis[24] = 0.6258357f * (xx * (xx - 3f * yy) - yy * (3f * xx - yy));
     }
 
-    // The band a coefficient belongs to.
     public static int BandOf(int coefficient) => (int)MathF.Sqrt(coefficient);
 
     public static float3 Evaluate(ReadOnlySpan<float3> coefficients, float3 direction)

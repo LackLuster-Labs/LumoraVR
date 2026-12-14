@@ -1,20 +1,9 @@
-// Ported from Poiyomi Toon Shader 10.0.24 (MIT, Poiyomi Labs); see LICENSE.txt.
-// Mochie BRDF, clear coat and environment rim.
-//
-// A shader here cannot sample the scene's reflection probes; the engine adds its own environment specular
-// (sky radiance and reflection probes, times its environment BRDF of METALLIC, SPECULAR, ALBEDO and
-// ROUGHNESS), and its clear coat lobe (CLEARCOAT, CLEARCOAT_ROUGHNESS) on top. The source's probe terms are
-// expressed through those inputs: applyReflectionOutputs (in PoiStylizedSpecular, after lilToon's part) and
-// applyClearCoatOutputs. Material fallback cubemaps the shader samples itself. Per-light parts (Mochie
-// specular, clear coat specular, the lit share of a fallback cubemap) run in light().
-//
-// Mochie's base lobe:
-//   METALLIC  = metallic * reflection mask. The engine's 1 - METALLIC on ambient and light diffuse is the
-//               source's metallic darkening, and its F0 mixes toward the albedo like specCol.
-//   SPECULAR  = sqrt(dielectric F0 / 0.16) for the source's 0.04 * (1 - metallic) * reflection mask.
-//   ROUGHNESS = the perceptual roughness after GSAA (the probe mip the source picks).
-//   RADIANCE  = alpha 1 - (exposure occlusion * bent normal occlusion * AO * tint luminance), black, which
-//               scales the sky radiance by that visibility; a forced fallback cubemap replaces it (alpha 1).
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+// Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
+// can't sample reflection probes: engine adds environment specular and its clear coat lobe.
+// METALLIC = metallic * reflection mask. SPECULAR = sqrt(dielectric F0 / 0.16). ROUGHNESS after GSAA.
+// RADIANCE = alpha 1-(exposure occlusion * bent normal occlusion * AO * tint luminance), black
 
 //ifex _MochieBRDF==0 && _ClearCoatBRDF==0
 #if defined(POI_MOCHIE_BRDF) || defined(POI_CLEARCOAT)
@@ -29,7 +18,7 @@
 * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 */
 
-// https://github.com/orels1/orels-Unity-Shaders
+// from orels1's shaders, github.com/orels1
 
 float GSAA_Filament(vec3 worldNormal, float perceptualRoughness, float gsaaVariance, float gsaaThreshold)
 {
@@ -53,10 +42,10 @@ float GSAA_Filament(vec3 worldNormal, float perceptualRoughness, float gsaaVaria
 MIT END
 */
 
-// The source's GetWorldReflections and probe GetReflections are the engine's environment (see the top).
+// GetWorldReflections and probe GetReflections are the engines environment, see the top
 
 #if defined(PROP_MOCHIEREFLCUBE) || defined(PROP_CLEARCOATFALLBACK)
-// A macro: a sampler cannot be a function parameter here. Blends the two mips around the roughness's level.
+// macro cos a sampler cant be a fucking function parameter here. blends the two mips around the roughness level
 #define SampleFallbackCube(reflectionCube, reflectionDir, perceptualRoughness) mix(textureLod(reflectionCube, (reflectionDir), floor((perceptualRoughness) * POI_SPECCUBE_LOD_STEPS)).rgb, textureLod(reflectionCube, (reflectionDir), floor((perceptualRoughness) * POI_SPECCUBE_LOD_STEPS) + 1.0).rgb, fract((perceptualRoughness) * POI_SPECCUBE_LOD_STEPS))
 #endif
 
@@ -128,14 +117,14 @@ float GetRoughness(float smoothness)
 	return rough;
 }
 
-// fragment() has no light: its exposure occlusion reads the brighter of the unit light state's colors, so a
-// color mode without a direct color does not black the reflections out.
+// fragment() has no light so exposure occlusion reads the brighter of the unit light states colors
+// that way a color mode with no direct color doesnt black out the reflections
 #define POI_FRAGMENT_EXPOSURE_COLOR(poiLight) max((poiLight).directColor, (poiLight).indirectColor)
 
 float SFVisibility(float brdfRoughness, vec3 directColor, float NDotV, float ExposureOcclusion)
 {
 	//Silent's exposure occlusion
-	float Visibility = clamp(length(directColor + EPSILON) * (1.0 / max(ExposureOcclusion, EPSILON)), 0.0, 1.0); //Using direct color because I think it should be generally more forgiving
+	float Visibility = clamp(length(directColor + EPSILON) * (1.0 / max(ExposureOcclusion, EPSILON)), 0.0, 1.0); // direct color cos it should generally be more forgiving
 	// Lagarde and de Rousiers 2014, "Moving Frostbite to PBR"
 	return clamp(pow(NDotV + Visibility, exp2(-16.0 * brdfRoughness - 1.0)) - 1.0 + Visibility, 0.0, 1.0);
 }
@@ -278,7 +267,6 @@ void FinalizeMochieBRDFData(inout MochieBRDFData mochieBRDFData, in PoiMesh poiM
 
 	//ifex _RGBMaskEnabled==0
 #if defined(POI_RGBMASK)
-	// Apply RGBA Masking PBR values to mochieBRDFData
 	if (_RGBAPBRRedEnabled >= 0.5 || _RGBAPBRGreenEnabled >= 0.5 || _RGBAPBRBlueEnabled >= 0.5 || _RGBAPBRAlphaEnabled >= 0.5)
 	{
 		vec4 rgbMaskPBR = vec4(1.0);
@@ -391,7 +379,7 @@ void FinalizeMochieBRDFData(inout MochieBRDFData mochieBRDFData, in PoiMesh poiM
 	mochieBRDFData.omr = omr;
 }
 
-// Per light.
+// per light
 void MochieBRDFSpecular(inout PoiFragData poiFragData, inout MochieBRDFData mochieBRDFData, in PoiCam poiCam, inout PoiLight poiLight, in PoiMesh poiMesh, inout PoiMods poiMods)
 {
 	FinalizeMochieBRDFData(mochieBRDFData, poiMesh, poiMods);
@@ -462,7 +450,6 @@ void MochieBRDFSpecular(inout PoiFragData poiFragData, inout MochieBRDFData moch
 	poiLight.finalLightAdd += environment;
 }
 
-// The probe direction, bent along the anisotropy as the source bends it.
 vec3 MochieReflectionDir(in MochieBRDFData mochieBRDFData, in PoiCam poiCam)
 {
 	vec3 pbrReflectionDir = mix(poiCam.vertexReflectionDir, poiCam.reflectionDir, _PBRNormalSelect);
@@ -481,7 +468,7 @@ vec3 MochieReflectionDir(in MochieBRDFData mochieBRDFData, in PoiCam poiCam)
 	return pbrReflectionDir;
 }
 
-// The reflection's occlusion: the source's AO times the bent normal ratio.
+// occlusion = AO times the bent normal ratio
 float MochieReflectionOcclusion(in MochieBRDFData mochieBRDFData, in PoiMesh poiMesh, in PoiLight poiLight, vec3 pbrReflectionDir)
 {
 	float occlusion = poiLight.occlusion;
@@ -496,8 +483,8 @@ float MochieReflectionOcclusion(in MochieBRDFData mochieBRDFData, in PoiMesh poi
 	return occlusion;
 }
 
-// The source's reflections for a reflection color reflCol: its fresnel, exposure occlusion, tint, occlusion
-// and mask. For the parts the shader samples itself (a lit fallback cubemap per light).
+// reflections for a reflection color reflCol = fresnel, exposure occlusion, tint, occlusion, mask
+// for the parts the shader samples itself, a lit fallback cubemap per light
 vec3 MochieReflection(in PoiFragData poiFragData, in MochieBRDFData mochieBRDFData, in PoiMesh poiMesh, in PoiCam poiCam, in PoiLight poiLight, in PoiMods poiMods, vec3 reflCol, vec3 pbrReflectionDir)
 {
 	float brdfRoughness = mochieBRDFData.brdfRoughness;
@@ -511,10 +498,6 @@ vec3 MochieReflection(in PoiFragData poiFragData, in MochieBRDFData mochieBRDFDa
 	return reflections;
 }
 
-// fragment(), where the source composes its reflections. The reflections come from the engine's
-// environment (MochieBRDFReflectionOutputs) and, for a lit fallback cubemap, each light's share
-// (applyReflectionsLight). The metallic darkening of the lit part is the engine's 1 - METALLIC; the unlit part
-// takes it here. Without shading the lit part is emitted, so its darkening is taken out of the unlit part.
 void MochieBRDFMetallics(inout PoiFragData poiFragData, inout MochieBRDFData mochieBRDFData, in PoiCam poiCam, inout PoiLight poiLight, in PoiMesh poiMesh, inout PoiMods poiMods)
 {
 #if !defined(POI_PASS_OUTLINE)
@@ -526,8 +509,8 @@ void MochieBRDFMetallics(inout PoiFragData poiFragData, inout MochieBRDFData moc
 	poiFragData.finalColor -= poiFragData.baseColor * (1.0 - mix(1.0, mochieBRDFData.omr, mochieBRDFData.reflectionMask));
 #endif
 
-	// Correct specular/reflections for baseColor changes after specCol was computed
-	// (e.g., effects like matcap or decals that modify baseColor post-specular)
+	// correct specular/reflections for baseColor changes after specCol was computed
+	// like matcap or decals that modify baseColor post-specular
 	if (any(greaterThan(mochieBRDFData.specCol, vec3(0.0))))
 	{
 		vec3 currentSpecCol = mix(POI_COLOR_SPACE_DIELECTRIC_SPEC.rgb, poiFragData.baseColor, mochieBRDFData.metallic);
@@ -537,7 +520,7 @@ void MochieBRDFMetallics(inout PoiFragData poiFragData, inout MochieBRDFData moc
 #endif
 }
 
-// The engine's environment inputs for Mochie's reflections (see the top of this file).
+// godot environment inputs for Mochie's reflections, see the top of this file
 void MochieBRDFReflectionOutputs(inout PoiFragData poiFragData, inout MochieBRDFData mochieBRDFData, in PoiMesh poiMesh, in PoiCam poiCam, in PoiLight poiLight, in PoiMods poiMods, inout vec4 pbrOut, inout vec4 radianceOut)
 {
 	FinalizeMochieBRDFData(mochieBRDFData, poiMesh, poiMods);
@@ -558,8 +541,7 @@ void MochieBRDFReflectionOutputs(inout PoiFragData poiFragData, inout MochieBRDF
 #if defined(PROP_MOCHIEREFLCUBE)
 	if (_MochieForceFallback != 0.0)
 	{
-		// The main light's lit share goes per light (applyReflectionsLight); finalLighting here stands for the
-		// ambient share.
+		// main lights lit share goes per light in applyReflectionsLight, finalLighting here is the ambient share
 		vec3 reflCol = SampleFallbackCube(_MochieReflCube, pbrReflectionDir, mochieBRDFData.percepRough) * mix(vec3(1.0), poiLight.finalLighting, _MochieLitFallback);
 		radianceOut = vec4(reflCol * visibility * tint, 1.0);
 		return;
@@ -572,7 +554,6 @@ void MochieBRDFReflectionOutputs(inout PoiFragData poiFragData, inout MochieBRDF
 
 //ifex _ClearCoatBRDF==0
 #if defined(POI_CLEARCOAT)
-// The source's clear coat inputs after its maps, global masks and inverts.
 void ClearCoatInputs(in PoiMesh poiMesh, in PoiMods poiMods, inout float clearCoatMask, inout float smoothness, inout float reflectionMask, inout float specularMask)
 {
 	clearCoatMask = _ClearCoatStrength;
@@ -655,8 +636,7 @@ bool ClearCoatFallbackForced()
 #endif
 }
 
-// The source's clear coat reflections for a reflection color reflCol (fresnel, exposure occlusion, tint, mask).
-// exposureColor is the light color the exposure occlusion reads.
+// exposureColor is the light color the exposure occlusion reads
 vec3 ClearCoatReflection(in PoiMesh poiMesh, in PoiCam poiCam, in PoiLight poiLight, in PoiMods poiMods, vec3 reflCol, float percepRough, float reflectionMask, vec3 exposureColor)
 {
 	vec3 specCol = vec3(0.220916301);
@@ -668,9 +648,9 @@ vec3 ClearCoatReflection(in PoiMesh poiMesh, in PoiCam poiCam, in PoiLight poiLi
 	return reflections;
 }
 
-// fragment(): the source's base pass adds the coat's probe reflection once, with the main light. Here that is
-// the engine's clear coat lobe (applyClearCoatOutputs); a forced fallback cubemap is sampled here (its unlit
-// and ambient share; each light adds its lit share in applyReflectionsLight).
+// fragment(), the coats probe reflection is the engines clear coat lobe in applyClearCoatOutputs
+// a forced fallback cubemap gets sampled here for the unlit and ambient share, each light adds its lit share in
+// applyReflectionsLight
 void poiClearCoat(inout PoiFragData poiFragData, in PoiCam poiCam, inout PoiLight poiLight, in PoiMesh poiMesh, in PoiMods poiMods)
 {
 #if !defined(POI_PASS_OUTLINE)
@@ -698,7 +678,7 @@ void poiClearCoat(inout PoiFragData poiFragData, in PoiCam poiCam, inout PoiLigh
 #endif
 }
 
-// Per light: the coat's specular, and for a directional light the lit share of a forced fallback cubemap.
+// per light, coat specular plus the lit share of a forced fallback cubemap for a directional light
 void poiClearCoatLight(inout PoiFragData poiFragData, in PoiCam poiCam, inout PoiLight poiLight, in PoiMesh poiMesh, in PoiMods poiMods)
 {
 	float clearCoatMask = 1.0;
@@ -749,14 +729,13 @@ void poiClearCoatLight(inout PoiFragData poiFragData, in PoiCam poiCam, inout Po
 
 //ifex _EnableEnvironmentalRim==0
 #if defined(POI_ENVIRORIM)
-// The source adds the probe, sampled along the normal, at the rim. The probe is the engine's: the rim is its
-// clear coat lobe (applyClearCoatOutputs), so nothing is left for frag's call.
+// environment rim, the probe is the engines and the rim is its clear coat lobe in applyClearCoatOutputs, nothing left
+// for frags call
 void applyEnvironmentRim(inout PoiFragData poiFragData, in PoiCam poiCam, in PoiMesh poiMesh)
 {
 }
 
-// The rim's reflectance: the source's rim alpha, mask and intensity, with the base color's luminance for its
-// tint.
+// rim reflectance = rim alpha, mask and intensity, base color luminance for the tint
 float EnvironmentRimReflectance(in PoiFragData poiFragData, in PoiCam poiCam, in PoiMesh poiMesh)
 {
 	float enviroRimAlpha = clamp(1.0 - smoothstep(min(_RimEnviroSharpness, _RimEnviroWidth), _RimEnviroWidth, poiCam.vDotNCentered), 0.0, 1.0);
@@ -771,9 +750,10 @@ float EnvironmentRimReflectance(in PoiFragData poiFragData, in PoiCam poiCam, in
 
 #if (defined(POI_CLEARCOAT) || defined(POI_ENVIRORIM))
 #define POI_HAS_CLEARCOAT_OUTPUTS
-// fragment(), with applyReflectionOutputs: clearcoatOut = (CLEARCOAT, CLEARCOAT_ROUGHNESS). The engine's coat
-// adds radiance * mix(0.04, 1, Schlick(geometric N.V)) * CLEARCOAT; CLEARCOAT is set so that product is the
-// source's reflectance (capped at 1), and the roughness so the coat's mip matches the source's.
+// fragment() with applyReflectionOutputs, clearcoatOut = (CLEARCOAT, CLEARCOAT_ROUGHNESS). engines coat adds radiance
+// * mix(0.04, 1, Schlick(geometric N.V)) * CLEARCOAT
+// CLEARCOAT set so that product is the wanted reflectance, capped at 1, roughness so the coats mip matches,
+// roundabout as fuck
 void applyClearCoatOutputs(inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiCam poiCam, inout PoiLight poiLight, inout PoiMods poiMods, inout vec2 clearcoatOut)
 {
 #if !defined(POI_PASS_OUTLINE)
@@ -805,8 +785,8 @@ void applyClearCoatOutputs(inout PoiFragData poiFragData, in PoiMesh poiMesh, in
 	}
 #endif
 
-	// The engine's coat picks its mip at sqrt(mix(0.001, 0.1, roughness)) of the chain; the source at the
-	// perceptual roughness.
+	// engine's coat picks its mip at sqrt(mix(0.001, 0.1, roughness)) of the chain, the material wants the
+	// perceptual roughness
 	float coatRoughness = clamp((coatPercepRough * coatPercepRough - 0.001) / 0.099, 0.0, 1.0);
 	clearcoatOut = vec2(clamp(coatReflectance / engineCoatFresnel, 0.0, 1.0), coatRoughness);
 #endif
@@ -815,8 +795,8 @@ void applyClearCoatOutputs(inout PoiFragData poiFragData, in PoiMesh poiMesh, in
 
 #if !defined(POI_PASS_OUTLINE) && (defined(POI_CLEARCOAT) || (defined(POI_MOCHIE_BRDF) && defined(PROP_MOCHIEREFLCUBE)))
 #define POI_HAS_LIGHT_HOOK_REFLECTIONS
-// Per light: the clear coat's specular, and the lit share of a forced fallback cubemap (the source's add pass
-// lights it with each light's finalLighting, its base pass with the main light's when Lit Fallback is on).
+// per light, clear coat specular and the lit share of a forced fallback cubemap
+// add pass = each lights finalLighting, base pass = main lights with Lit Fallback on
 void applyReflectionsLight(inout PoiLight poiLight, inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiCam poiCam, inout PoiMods poiMods)
 {
 #if defined(POI_MOCHIE_BRDF) && defined(PROP_MOCHIEREFLCUBE)

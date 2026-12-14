@@ -8,14 +8,13 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// A mode button consumes clicks rather than starting a transform drag. Its pick box shares the
-// visual's transform, so distance scaling and rotated selections cannot separate the two.
+// clicks change mode without starting a drag, pick bounds share the visual transform
 [ComponentCategory("Utility/Gizmos")]
 public sealed class GizmoModeButton : Component, ILaserPointerTarget, ILaserPreferredTarget
 {
     public readonly SyncRef<SlotGizmo> Gizmo = new();
     public readonly Sync<int> Mode = new(); // 0 move, 1 rotate, 2 scale, 3 local/global
-    public readonly SyncRef<OverlayUnlitMaterial> Face = new();
+    public readonly SyncRef<UnlitOverlayMaterial> Face = new();
     private readonly Dictionary<int, (bool Pressed, bool Armed)> _pointers = new();
     private bool _wasSelected, _wasHovered;
     private bool _painted;
@@ -25,20 +24,20 @@ public sealed class GizmoModeButton : Component, ILaserPointerTarget, ILaserPref
     public bool IsSelected => Gizmo.Target is { IsDestroyed: false } gizmo
         && (Mode.Value == 3 ? gizmo.IsLocalSpace.Value : gizmo.ActiveMode.Value == Mode.Value);
     public bool IsHovered => _pointers.Count != 0;
-    private bool CanUse => Enabled.Value && Slot.IsActive && Gizmo.Target is { IsDestroyed: false } gizmo
+    private bool CanUse => Enabled.Value && Slot.IsActive && Gizmo.Target is { IsDestroyed: false, IsMine: true } gizmo
         && gizmo.Active.Value && !gizmo.IsFolded.Value && !gizmo.IsInteracting
         && gizmo.TargetSlot is { IsDestroyed: false };
 
-    public InteractionDescription GetInteractionDescription(InteractionLaser laser) => new()
+    public InteractionDescription GetInteractionDescription(InteractionBeam laser) => new()
     {
         Name = Mode.Value switch { 0 => "Move", 1 => "Rotate", 2 => "Scale",
             _ => IsSelected ? "Local axes, switch to world" : "World axes, switch to local" },
         Cursor = LaserCursor.Default,
     };
 
-    public bool PreferLaserHit(InteractionLaser laser) => CanUse && DevToolItem.CanManipulateGizmos(laser);
+    public bool PreferLaserHit(InteractionBeam laser) => CanUse && DevToolItem.CanManipulateGizmos(laser);
 
-    public bool TryGetLaserPointerHit(InteractionLaser laser, in float3 origin, in float3 direction,
+    public bool TryGetLaserPointerHit(InteractionBeam laser, in float3 origin, in float3 direction,
         float maxDistance, out LaserPointerHit hit)
     {
         hit = default;
@@ -58,7 +57,7 @@ public sealed class GizmoModeButton : Component, ILaserPointerTarget, ILaserPref
         return true;
     }
 
-    public void UpdateLaserPointer(InteractionLaser laser, int pointerId, in float3 origin,
+    public void UpdateLaserPointer(InteractionBeam laser, int pointerId, in float3 origin,
         in float3 direction, bool isPressed)
     {
         if (!TryGetLaserPointerHit(laser, origin, direction, float.MaxValue, out _))
@@ -66,7 +65,7 @@ public sealed class GizmoModeButton : Component, ILaserPointerTarget, ILaserPref
             ClearLaserPointer(laser, pointerId);
             return;
         }
-        // Entering while a trigger is already held must not click a row of buttons.
+        // entering with a trigger already held must not click a row of buttons
         bool existed = _pointers.TryGetValue(pointerId, out var previous);
         bool armed = previous.Armed || (existed && !previous.Pressed && isPressed);
         if (previous.Pressed && !isPressed && armed)
@@ -78,7 +77,7 @@ public sealed class GizmoModeButton : Component, ILaserPointerTarget, ILaserPref
         RefreshHighlight();
     }
 
-    public void ClearLaserPointer(InteractionLaser laser, int pointerId)
+    public void ClearLaserPointer(InteractionBeam laser, int pointerId)
     {
         _pointers.Remove(pointerId);
         RefreshHighlight();
@@ -92,7 +91,7 @@ public sealed class GizmoModeButton : Component, ILaserPointerTarget, ILaserPref
         if (Mode.Value == 3)
             gizmo.ToggleSpace();
         else if (Mode.Value is >= 0 and <= 2)
-            // Re-clicking a selected mode is harmless; the legacy double-tap reset is not a button action.
+            // re-clicking a selected mode is harmless, the double-tap reset isnt a button action
             gizmo.ActiveMode.Value = Mode.Value;
     }
 
@@ -115,7 +114,7 @@ public sealed class GizmoModeButton : Component, ILaserPointerTarget, ILaserPref
         _wasHovered = hovered;
         var tint = hovered ? new colorHDR(.55f, .85f, 1f, .42f)
             : selected ? new colorHDR(.22f, .64f, 1f, .3f) : new colorHDR(.24f, .28f, .4f, .13f);
-        material.FrontTintColor.Value = tint;
-        material.BehindTintColor.Value = new colorHDR(tint.r, tint.g, tint.b, tint.a * .6f);
+        material.BaseColor.Value = tint;
+        material.HiddenColor.Value = new colorHDR(tint.r, tint.g, tint.b, tint.a * .6f);
     }
 }

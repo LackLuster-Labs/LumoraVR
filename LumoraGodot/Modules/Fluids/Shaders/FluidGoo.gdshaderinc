@@ -1,8 +1,7 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// The goo body, shared by FluidGoo.gdshader and its Near variant (FluidGooNear.gdshader), which
-// defines FLUID_NEAR_EYE first. -xlinka
+
 
 #include "res://Modules/Fluids/Shaders/FluidLook.gdshaderinc"
 #ifdef FLUID_NEAR_EYE
@@ -16,7 +15,7 @@ varying vec4 fluid_custom;
 void vertex()
 {
 	fluid_custom = CUSTOM0;
-	// Decode the deep marker before interpolation so it cannot turn into metre-thick triangles. -xlinka
+	// decode the deep marker before interpolation or it turns into metre-thick triangles -xlinka
 	fluid_custom.x = CUSTOM0.x >= 0.99 ? 0.06 : max(CUSTOM0.x, 0.0);
 }
 

@@ -5,16 +5,6 @@ using System;
 
 namespace Lumora.Audio;
 
-// One second-order section as a trapezoidal state-variable filter: two integrators with corner G = tan(pi f / fs)
-// and damping K, and an output mix of the input, the band state and the low state.
-//
-// Every RBJ cookbook response is one such mix. Trapezoidal integration is the bilinear transform, and G carries
-// the cookbook's own prewarp at the corner, so each magnitude curve is the cookbook's exactly: the shelves put
-// their corner at f / sqrt(A) or f * sqrt(A) and the bell folds A into the damping, and the transfer function
-// that comes out is the cookbook one term for term. What the section adds is behaviour under motion: its states
-// are integrator memories rather than past outputs, so a corner or a Q that moves every sample does not throw
-// the transients a direct-form biquad throws under the same sweep, and it cannot go unstable while G and K stay
-// positive. -xlinka
 internal struct SvfDesign : IEquatable<SvfDesign>
 {
     public float G;
@@ -23,7 +13,7 @@ internal struct SvfDesign : IEquatable<SvfDesign>
     public float M1;
     public float M2;
 
-    // Passes the input untouched with the integrators frozen: what a section not in use is set to.
+    // passes input untouched with the integrators frozen, unused sections get this
     public static SvfDesign Identity => new() { G = 0f, K = 2f, M0 = 1f };
 
     public readonly bool IsIdentity => G == 0f && M0 == 1f && M1 == 0f && M2 == 0f;

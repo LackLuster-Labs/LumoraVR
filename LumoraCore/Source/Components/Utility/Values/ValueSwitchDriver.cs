@@ -6,13 +6,6 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components.Utility;
 
-// Holds every target at a value picked by switches: the first of Switches that is on gives its own entry
-// of SwitchValues (OnValue when it has none), and with all of them off the targets sit at OffValue. With
-// no switches the On field picks between OnValue and OffValue, so a button can flip it directly.
-//
-// Several switches rather than one because the thing being switched is often shared: two outfits that both
-// hide the same boots, or the steps of one slider that each set the same size. One driver per field keeps
-// the field driven once, and a value per switch is what the steps mean. -xlinka
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(-100)]
 [ComponentGenericTypes(GenericTypeGroup.Values)]
@@ -82,7 +75,7 @@ public class ValueSwitchDriver<T> : Component
             var drive = Drives[i];
             if (drive == null)
                 continue;
-            // Every peer computes this from the same replicated switches, so the result stays local.
+            // every peer computes this from the same replicated switches, keep the result local
             drive.LocalValueOnly = true;
             drive.SetValue(value);
         }

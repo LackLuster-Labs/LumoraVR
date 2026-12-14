@@ -6,8 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// Layered gradient noise, 0 to 1. Detail adds finer layers (up to 15); roughness is how much each
-// layer counts against the one before.
+// detail adds finer layers, up to 15. roughness is each layer's weight against the one before
 [Node("Procedural/Noise Texture", Description = "Layered gradient noise, 0 to 1.")]
 public sealed class NoiseTexture : ShaderNode
 {

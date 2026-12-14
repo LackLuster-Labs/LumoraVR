@@ -4,11 +4,6 @@
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives one value field from another.
-//
-// Copies when something it reads changed: the source field, its own members, or somebody writing over the
-// field it drives (the drive wins again at once, as it did when this pushed every frame). A world with six
-// hundred of these paid six hundred calls a frame to copy values that had not moved. -xlinka
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(-100)]
 [ComponentGenericTypes(GenericTypeGroup.Values)]
@@ -18,7 +13,7 @@ public class CopyValue<T> : Component
 
     public readonly HoldingFieldDrive<T> Target;
 
-    // A write that lands on the target goes into the source instead, so the two stay one value both ways.
+    // a write to the target goes into the source so the two stay one value both ways
     public readonly Sync<bool> WriteBack;
 
     public static bool IsValidGenericType => DrivenValueTypes.IsPrimitive(typeof(T));
@@ -28,8 +23,7 @@ public class CopyValue<T> : Component
     public CopyValue()
     {
         Source = new SyncRef<IField<T>>(this);
-        // Both peers hold the same source field and run the same copy, so broadcasting the result would
-        // double the traffic the source already costs.
+        // every peer has the same source and runs the same copy, broadcasting the result doubles the traffic
         Target = new HoldingFieldDrive<T>(this) { LocalValueOnly = true };
         WriteBack = new Sync<bool>(this, false);
         Target.Holds = () => WriteBack.Value;

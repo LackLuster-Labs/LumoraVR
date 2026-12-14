@@ -1,0 +1,100 @@
+about: correct XR gaze orientation and density-map selection
+# gaze follows the basis -Z axis
+# only the mobile density-map path accepts runtime density maps; other paths need a unified map
+# rebuild the unified map only when its render region changes
+
+@@ file: modules/openxr/extensions/openxr_eye_gaze_interaction.cpp
+@@ hunk: gaze along -z
+@@ in: bool OpenXREyeGazeInteractionExtension::get_eye_gaze_pose(double p_dist, Vector3 &r_eye_pose) {
+@@ find
+	r_eye_pose = eye_transform.origin + eye_transform.basis[2] * p_dist;
+@@ replace
+	// lumora: the gaze looks down the pose's -z axis. basis[2] is a row and +z points behind the eye, which put the
+	// foveation centre mirrored through the middle of the view -xlinka
+	r_eye_pose = eye_transform.origin - eye_transform.basis.get_column(2) * p_dist;
+@@ end
+
+@@ file: modules/openxr/openxr_interface.cpp
+@@ hunk: includes
+@@ near: #include "core/object/class_db.h"
+@@ find
+#include "core/object/class_db.h"
+@@ replace
+#include "core/object/class_db.h"
+#include "core/os/os.h"
+#ifdef RD_ENABLED
+#include "servers/rendering/rendering_device.h"
+#endif
+@@ end
+
+@@ hunk: when the runtime map fits
+@@ near: Vector3 OpenXRInterface::get_hand_joint_angular_velocity(Hand p_hand, HandJoints p_joint) const {
+@@ find
+	return Vector3();
+}
+
+RID OpenXRInterface::get_vrs_texture() {
+@@ replace
+	return Vector3();
+}
+
+// lumora: a runtime's density map only works where the renderer attaches it as a density map as it is, the mobile
+// renderer on a card that draws with density maps. forward+ and shading rate cards turn the unified map into their
+// own attachment and never write a density map into it, so they get the unified map from the eyes instead -xlinka
+static bool _runtime_density_map_usable() {
+#ifdef RD_ENABLED
+	RenderingDevice *rd = RenderingDevice::get_singleton();
+	if (rd == nullptr) {
+		return true;
+	}
+	return rd->vrs_get_method() == RenderingDevice::VRS_METHOD_FRAGMENT_DENSITY_MAP && OS::get_singleton()->get_current_rendering_method() == "mobile";
+#else
+	return true;
+#endif
+}
+
+RID OpenXRInterface::get_vrs_texture() {
+@@ end
+
+@@ hunk: map only where it fits
+@@ in: RID OpenXRInterface::get_vrs_texture() {
+@@ find
+	RID density_map = openxr_api->get_density_map_texture();
+	if (density_map.is_valid()) {
+		return density_map;
+	}
+@@ replace
+	RID density_map = openxr_api->get_density_map_texture();
+	if (density_map.is_valid() && _runtime_density_map_usable()) {
+		return density_map;
+	}
+@@ end
+
+@@ hunk: format only where it fits
+@@ in: XRInterface::VRSTextureFormat OpenXRInterface::get_vrs_texture_format() {
+@@ find
+	RID density_map = openxr_api->get_density_map_texture();
+	if (density_map.is_valid()) {
+		return XR_VRS_TEXTURE_FORMAT_FRAGMENT_DENSITY_MAP;
+	}
+@@ replace
+	RID density_map = openxr_api->get_density_map_texture();
+	if (density_map.is_valid() && _runtime_density_map_usable()) {
+		return XR_VRS_TEXTURE_FORMAT_FRAGMENT_DENSITY_MAP;
+	}
+@@ end
+
+@@ file: servers/xr/xr_vrs.cpp
+@@ hunk: remake on a real change
+@@ in: void XRVRS::set_vrs_render_region(const Rect2i &p_vrs_render_region) {
+@@ find
+	vrs_render_region = p_vrs_render_region;
+	vrs_dirty = true;
+@@ replace
+	// lumora: set every frame, only a different region remakes and uploads the map -xlinka
+	if (vrs_render_region == p_vrs_render_region) {
+		return;
+	}
+	vrs_render_region = p_vrs_render_region;
+	vrs_dirty = true;
+@@ end

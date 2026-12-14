@@ -13,8 +13,6 @@ public abstract class TextWidgetPreset : WidgetPreset
     public readonly AssetRef<FontSet> Font;
     public readonly Sync<float> TextSize;
     public readonly Sync<color> TextColor;
-    // Centered reads right for a pill that hugs its number; a label pinned to the edge of the status
-    // bar wants to align with that edge instead. -xlinka
     public readonly Sync<TextHorizontalAlignment> Alignment;
 
     protected TextWidgetPreset()

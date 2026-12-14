@@ -3,24 +3,18 @@
 
 namespace Lumora.Core.Components.Utility;
 
-// A count of seconds that every machine agrees on, at a speed that can change without the count jumping.
-// Read through Value: a script reading this component reads that.
-//
-// The count is the session clock times Speed plus Offset. When Speed changes the authority moves Offset so
-// the count carries on from where it was, then every machine works the same number out for itself and
-// writes it locally; nothing but a speed change ever goes on the wire. -xlinka
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(-100)]
 public class TimeCounter : Component
 {
-    // Seconds counted per second. Negative counts down.
+    // seconds counted per second, negative counts down
     public readonly Sync<float> Speed;
 
     public readonly Sync<double> Offset;
 
     public readonly Sync<double> Value;
 
-    // The speed Offset was last worked out for.
+    // the Speed that Offset was last computed for
     private readonly Sync<float> _countedSpeed;
 
     private readonly FieldDrive<double> _value;

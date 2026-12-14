@@ -3,7 +3,7 @@
 
 namespace Lumora.Script;
 
-// value with bit index set to bit, 0 the lowest. An index outside the number's width changes nothing.
+// an index outside the width changes nothing
 [Node("Math/Bits/Set Bit", Description = "Value with bit index set to bit, 0 the lowest.",
     Keywords = "clear bit, write bit, set flag, bitmask")]
 public sealed class SetBit : ValueNode

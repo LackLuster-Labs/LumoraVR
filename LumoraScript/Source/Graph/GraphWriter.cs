@@ -9,8 +9,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// The canonical form: fixed key order, values sorted by name, no whitespace. It is what gets hashed,
-// so two spellings of one graph compile once.
+// canonical form = fixed key order, values sorted by name, no whitespace
+// this is what gets hashed so two spellings of one graph compile once
 internal static class GraphWriter
 {
     public static byte[] Write(ScriptGraph graph)
@@ -75,7 +75,7 @@ internal static class GraphWriter
         return stream.ToArray();
     }
 
-    // Within rounding of no turn: what a node read back through a hand lands on when it was never turned.
+    // identity within rounding, an unrotated node read back through a hand lands here
     private static bool IsSquare(floatQ rotation) => System.Math.Abs(floatQ.Dot(rotation, floatQ.Identity)) > 1f - 1e-6f;
 
     private static void WriteWires(Utf8JsonWriter writer, string name, System.Collections.Generic.List<GraphWire> wires)

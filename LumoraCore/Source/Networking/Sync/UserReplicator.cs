@@ -7,50 +7,32 @@ using Lumora.Core;
 
 namespace Lumora.Core.Networking.Sync;
 
-/// <summary>
-/// Network collection for Users.
-/// When a FullBatch is received, this creates User objects that don't exist yet.
-/// </summary>
 public class ReplicatedUserCollection : ReplicatedObjectCollection<User>
 {
     public ReplicatedUserCollection()
     {
-        // Hook into element added to register users with world
         OnElementAdded += HandleUserAdded;
         OnElementRemoved += HandleUserRemoved;
     }
 
-    /// <summary>
-    /// Encode user data to the stream.
-    /// User's sync members are handled separately via the SyncElement system.
-    /// </summary>
+    // a User's sync members travel separately through the SyncElement system
     protected override void EncodeElement(BinaryWriter writer, User element)
     {
-        // Intentionally empty - user's sync members (UserName, AllocationID, etc.)
-        // are encoded as separate SyncElements
+        // empty on purpose, UserName, AllocationID etc encode as separate SyncElements
     }
 
-    /// <summary>
-    /// Decode element - not used directly, we override CreateElementWithKey instead.
-    /// </summary>
+    // not used directly, CreateElementWithKey is overridden instead
     protected override User DecodeElement(BinaryReader reader)
     {
-        // This shouldn't be called - we override CreateElementWithKey
         throw new InvalidOperationException("UserCollection requires CreateElementWithKey - DecodeElement should not be called");
     }
 
-    /// <summary>
-    /// Create a User with the given RefID key.
-    /// Users need their RefID at construction time.
-    /// </summary>
+    // a User needs its RefID at construction
     protected override User CreateElementWithKey(RefID key, BinaryReader reader)
     {
         return new User();
     }
 
-    /// <summary>
-    /// Handle user addition - register with World.
-    /// </summary>
     private void HandleUserAdded(ReplicatedDictionary<RefID, User> dict, RefID key, User user, bool isNew)
     {
         if (World == null || user == null) return;
@@ -60,18 +42,11 @@ public class ReplicatedUserCollection : ReplicatedObjectCollection<User>
             user.InitializeFromCollection(World, key);
         }
 
-        // Initialize first to set LocalUser before registration
-        // User.Initialize() checks if RefID matches Session.LocalUserRefIDToInit
-        // This MUST happen before RegisterUser so that:
-        // 1. World.LocalUser is set before OnUserJoined events fire
-        // 2. UserRoot.OnChanges() can detect the local user correctly
+        // before RegisterUser so LocalUser is set before OnUserJoined fires and UserRoot.OnChanges() can detect the local user
         user.Initialize();
 
-        // Keep sync members in loading state until their values
-        // are decoded from FullBatch. This prevents them from being marked dirty
-        // if the world transitions to Running before all values are decoded.
-        // Only a user that arrived by decode: the host adds its own users locally, and marking those
-        // left every user record on the host loading forever, so a mute it set never replicated. -xlinka
+        // loading till decoded from FullBatch or Running marks members dirty
+        // decoded users only, on the hosts own users this never clears so a mute it sets wont replicate -xlinka
         if (dict.IsLoading)
         {
             foreach (var member in user.SyncMembers)
@@ -83,19 +58,28 @@ public class ReplicatedUserCollection : ReplicatedObjectCollection<User>
             }
         }
 
-        // Now register user with world's user tracking
         World.RegisterUser(user);
     }
 
-    /// <summary>
-    /// Handle user removal - unregister from World.
-    /// </summary>
     private void HandleUserRemoved(ReplicatedDictionary<RefID, User> dict, RefID key, User user)
     {
         if (World == null || user == null) return;
 
-        // Unregister user from world
         World.UnregisterUser(user);
+
+        // host disposes its copy when the link closes. this removal is all a guest gets so its copy goes too
+        // or a stored user ref reads null on the host and still resolves here. a guests own user stays, a machine
+        // the host dropped keeps it till it leaves -xlinka
+        if (!IsLoading || World.IsAuthority || ReferenceEquals(user, World.LocalUser))
+            return;
+        var world = World;
+        var userByte = user.AllocationID.Value;
+        world.RunSynchronously(() =>
+        {
+            user.Dispose();
+            if (RefIDConstants.IsValidUserByte(userByte))
+                world.ReferenceController?.PurgeUserByte(userByte);
+        });
     }
 
     public override void Dispose()

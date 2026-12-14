@@ -3,8 +3,7 @@
 
 namespace Lumora.Audio;
 
-// What a compressor measures: the louder channel's instantaneous peak, or the power of both averaged over
-// 10 ms. The two agree on a signal of steady magnitude; on a sine the RMS reads 3 dB under the peak.
+// peak = louder channel, instantaneous. RMS = both averaged over 10 ms, 3 dB under peak on a sine
 public enum CompressorDetector
 {
     Peak,

@@ -6,9 +6,8 @@ using System.Net.Sockets;
 
 namespace Lumora.Nexus.Transport.LNT;
 
-// Our own frames decide what goes first, so the kernel should hold as little unsent as it can while keeping the
-// link full: no Nagle delay, and on Linux a low-water mark on unsent bytes so a fresh foreground frame is never
-// queued behind megabytes of bulk already handed over. Elsewhere the kernel's own sizing stays. -xlinka
+// no Nagle, and on Linux a low-water mark on unsent bytes so a fresh foreground frame never queues behind bulk
+// elsewhere the kernels own sizing stays -xlinka
 internal static class LNTSockets
 {
     private const int TcpLevel = 6;

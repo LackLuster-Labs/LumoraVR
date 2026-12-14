@@ -7,9 +7,6 @@ using Lumora.Script;
 
 namespace Lumora.Fluids;
 
-// A system's litres as the host keeps them, refreshed once a second and the same everywhere; onPeople, what everyone
-// carries of it as coat, by the spots they publish; localParticles, how many of its particles this machine simulates
-// (none on a machine that only shows fluid).
 [Node("Physics/Fluids/Fluid Total", Capability.Physics, Description = "Reads a system's recorded litres and fluid coating carried by people. The localParticles output currently remains zero.")]
 public sealed class FluidTotal : ReadNode
 {

@@ -6,8 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Twists the rigid body the slot is part of, its own or the nearest above it, for this step, in newton
-// metres, world space.
+// the body is the slot's own or the nearest one above it
 [Node("Physics/Forces/Add Torque", Capability.Physics, Description = "Twists the rigid body the slot is part of for this step, in newton metres, world space.",
     Keywords = "spin, twist, rotate physics")]
 public sealed class AddTorque : ActionNode

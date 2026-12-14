@@ -9,9 +9,7 @@ using System.Threading.Tasks;
 
 namespace Lumora.Core.Twitch;
 
-// Third-party emotes from the public 7TV API: the global set plus a channel's active set, as a map
-// from emote name to image URL. No account involved. Fetches are cached for the process, a failed
-// fetch caches as empty so a dead endpoint is asked once, not once per message. -xlinka
+// cache for the process, including failed fetches, to avoid retrying on every chat message - xlinka
 public static class SevenTvEmotes
 {
     private const string GlobalSetUrl = "https://7tv.io/v3/emote-sets/global";
@@ -106,8 +104,8 @@ public static class SevenTvEmotes
             if (string.IsNullOrEmpty(baseUrl) || !host.TryGetProperty("files", out var files) || files.ValueKind != JsonValueKind.Array)
                 continue;
 
-            // 2x is the sharpest size worth downloading for a chat row; WebP is what the image loader
-            // reads, so it is the only format taken.
+            // 2x is the sharpest size worth downloading for a chat row. WebP is the only format the image loader
+            // reads, so only that one is taken
             string? pick = null;
             string? fallback = null;
             foreach (var file in files.EnumerateArray())

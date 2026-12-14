@@ -5,8 +5,6 @@ using System.Collections.Generic;
 
 namespace Lumora.Script;
 
-// The first value a JSONPath query finds, as Select would list it; found is false when it finds nothing or
-// is not a query.
 [Node("Data/JSON/Paths/Select One", Description = "The first value a JSONPath query finds, as Select would list it; found is false when it finds nothing or is not a query.")]
 public sealed class JsonSelectOne : ValueNode
 {

@@ -5,10 +5,9 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Holds a reference field on target while the script runs, the way Drive Field holds a value: worked out
-// every frame on every machine running the script and shown there, linked by the host as the author. A
-// target of another kind than the reference holds leaves it empty. -xlinka
-[Node("World/References/Drive Reference", Capability.WorldWrite, Description = "Holds a reference field on target while the script runs, the way Drive Field holds a value: worked out every frame on every machine running the script and shown there, linked by the host as the author.",
+// a target of the wrong type leaves it empty but still held
+// own-rule refs that Set Reference Target refuses aren't held either -xlinka
+[Node("World/References/Drive Reference", Capability.WorldWrite, Description = "Holds a reference field on target while the script runs, the way Drive Field holds a value: worked out every frame on every machine and shown there.",
     Keywords = "link reference, bind reference, hold reference")]
 public sealed class DriveReference<T> : DriveNode where T : class, IWorldElement
 {

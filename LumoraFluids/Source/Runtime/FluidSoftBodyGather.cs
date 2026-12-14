@@ -9,7 +9,7 @@ using Lumora.Simulation.SoftBody;
 
 namespace Lumora.Fluids;
 
-// Read the body's public deformed surface and welded particle map, without reaching into its private solver. -xlinka
+// reads the body's public deformed surface and welded particle map, never its private solver -xlinka
 public sealed class FluidSoftBodyGather
 {
     private readonly FluidSpace _space;

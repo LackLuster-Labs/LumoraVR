@@ -6,11 +6,8 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Puts a texture in a shader material's texture property, or empties it with no texture, judged like the
-// author setting it on the material panel. Fails when the material has no texture property of that name: an
-// Image Texture node's property is there once the graph it is in has been made into the material's shader.
-[Node("Assets/Materials/Set Shader Texture", Capability.WorldWrite, Description = "Puts a texture in a shader material's texture property, or empties it with no texture, judged like the author setting it on the material panel.",
-    Keywords = "material texture, texture slot")]
+// fails when the material has no such property, an Image Texture nodes only exists once its graph is the shader
+[Node("Assets/Materials/Set Shader Texture", Capability.WorldWrite, Hidden = true, Description = "Retired: Shader Texture into Set Reference Target does the same. Puts a texture in a shader material's texture property, or empties it with no texture, judged like setting it on the material panel.")]
 public sealed class SetShaderTexture : ActionNode
 {
     public static void Run(ScriptContext ctx, IAssetProvider<MaterialAsset>? material, string? name, IAssetProvider<TextureAsset>? texture)

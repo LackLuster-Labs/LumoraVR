@@ -4,36 +4,30 @@
 using System;
 using Helio.UI;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Touch;
 
-// A button that physically sinks. The fingertip's own penetration becomes travel along PressAxis,
-// the visual follows the travel, and two thresholds with a gap between them decide when it latches
-// down and when it comes back up.
-//
-// The hysteresis is the whole point. A single threshold turns the natural tremor of a held hand into
-// a burst of presses and releases, because the tip sits within a millimetre of the trip point and
-// crosses it every frame. Pressing at one depth and releasing at a shallower one means the finger has
-// to actually come back out before the button fires again. -xlinka
 [ComponentCategory("Interaction/Touch")]
 public class PlungerButton : TouchControl, ICustomInspectorUI
 {
-    // Direction the button travels when pressed, in its parent's local space.
+    // press direction in the parent's local space
     public readonly Sync<float3> PressAxis;
 
-    // Full travel in metres from rest to bottomed out.
+    // full travel in metres, rest to bottomed out
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Depth;
 
-    // Fraction of travel that trips the press.
+    // fraction of travel that trips the press
     public readonly Sync<float> PressThreshold;
 
-    // Fraction of travel the button must rise back above to release. Keep it below the press threshold.
+    // fraction of travel to rise back above to release, keep it below PressThreshold
     public readonly Sync<float> ReleaseThreshold;
 
-    // Latch instead of springing back. A second press clears it.
+    // latches, no spring back. a second press clears it
     public readonly Sync<bool> Hold;
 
-    // Fraction of travel a latched button rests at, so a held button looks held.
+    // fraction of travel a latched button rests at so it looks held
     public readonly Sync<float> HoldDepthRatio;
 
     public readonly Sync<bool> IsPressed;
@@ -42,30 +36,28 @@ public class PlungerButton : TouchControl, ICustomInspectorUI
 
     public readonly Sync<bool> IsHolding;
 
-    // 0 at rest and 1 bottomed out.
+    // 0 at rest, 1 bottomed out
     public readonly Sync<float> CurrentDepth;
 
-    // This component's own slot when empty.
+    // falls back to this slot when empty
     public readonly SyncRef<Slot> Plunger;
 
-    // Captured on attach.
+    // captured on attach
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> RestOffset;
 
-    // Text field driven as this button's caption. Also names it on the pointer.
+    // driven as the caption, also used as the pointer label
     public readonly SyncRef<IField<string>> Label;
 
-    // Runs once when the button goes down.
     public readonly SyncDelegate<TouchAction> Pressed;
 
-    // Runs every frame the button is held down.
+    // every frame while held
     public readonly SyncDelegate<TouchAction> Pressing;
 
-    // Runs once when the button comes back up.
     public readonly SyncDelegate<TouchAction> Released;
 
-    // Which slot RestOffset was measured against. Rebinding to a DIFFERENT slot re-measures; coming
-    // back from a save must not, because by then the slot sits wherever the drive last left it and
-    // re-measuring would bake the depressed position in as the new rest. -xlinka
+    // slot RestOffset was measured against. a different slot re-measures, a save load must not
+    // by then the drive left the slot pressed somewhere and re-measuring bakes that shit in as the new rest -xlinka
     [HideInInspector]
     private readonly SyncRef<Slot> _restSource;
 
@@ -77,6 +69,9 @@ public class PlungerButton : TouchControl, ICustomInspectorUI
     private TouchAction? _localReleased;
 
     private Slot? _boundPlunger;
+
+    // this machines own touch past the press threshold, a toucher's copy of IsPressed that never syncs
+    private bool _downHere;
 
     public PlungerButton()
     {
@@ -110,12 +105,11 @@ public class PlungerButton : TouchControl, ICustomInspectorUI
         }
     }
 
-    // True while the button is either physically down or latched.
     public bool IsDownOrHeld => IsPressed.Value || IsHolding.Value;
 
     protected override string? PointerLabel => LabelText ?? base.PointerLabel;
 
-    // A component method replicates; a closure stays local.
+    // a component method replicates, a closure stays local
     public void SetPressedAction(TouchAction? action) => Bind(Pressed, ref _localPressed, action);
 
     public void SetPressingAction(TouchAction? action) => Bind(Pressing, ref _localPressing, action);
@@ -157,8 +151,7 @@ public class PlungerButton : TouchControl, ICustomInspectorUI
         base.OnDestroy();
     }
 
-    // Re-measure the rest position from where the moving slot sits right now. Run it after moving the
-    // visual by hand, otherwise the button springs back to wherever it used to be.
+    // run after moving the visual by hand or the button springs back to the old rest
     [SyncMethod]
     public void CaptureRestOffset()
     {
@@ -170,24 +163,23 @@ public class PlungerButton : TouchControl, ICustomInspectorUI
         _restSource.Target = target;
     }
 
-    // Reads back the DRIVE, not the fields: "driving X" is the answer to nine out of ten reports of a
-    // button that does not visibly move, and it cannot be worked out from the members alone. -xlinka
     public void BuildInspectorBody(UIBuilder ui)
     {
-        InspectorStats.AddRow(ui, "Travel", $"{Clamp01(CurrentDepth.Value) * 100f:0}% of {Depth.Value * 100f:0.#} cm");
-        InspectorStats.AddRow(ui, "Thresholds", $"press {Clamp01(PressThreshold.Value) * 100f:0}% / release {Clamp01(ReleaseThreshold.Value) * 100f:0}%");
-        InspectorStats.AddRow(ui, "State", IsPressed.Value ? "pressed" : (IsHolding.Value ? "latched" : (IsHovering.Value ? "hovered" : "idle")));
+        InspectorStats.AddRow(ui, TouchLocale.Travel, TouchLocale.TravelValue(Clamp01(CurrentDepth.Value) * 100f, Depth.Value * 100f));
+        InspectorStats.AddRow(ui, TouchLocale.Thresholds, TouchLocale.ThresholdsValue(Clamp01(PressThreshold.Value) * 100f, Clamp01(ReleaseThreshold.Value) * 100f));
+        InspectorStats.AddRow(ui, TouchLocale.State, IsPressed.Value ? TouchLocale.Pressed
+            : IsHolding.Value ? TouchLocale.Latched : IsHovering.Value ? TouchLocale.Hovered : TouchLocale.Idle);
 
         var plunger = ResolvePlunger();
-        InspectorStats.AddRow(ui, "Drive", _plungerPosition.Target == null
-            ? "not bound"
-            : $"driving {plunger?.SlotName.Value ?? "?"} position");
+        InspectorStats.AddRow(ui, TouchLocale.Drive, _plungerPosition.Target == null
+            ? TouchLocale.NotBound
+            : TouchLocale.Driving(plunger?.SlotName.Value ?? "?"));
 
         float3 rest = RestOffset.Value;
-        InspectorStats.AddRow(ui, "Rest", $"{rest.x:0.###}, {rest.y:0.###}, {rest.z:0.###}");
+        InspectorStats.AddRow(ui, TouchLocale.Rest, $"{rest.x:0.###}, {rest.y:0.###}, {rest.z:0.###}");
 
         if (Clamp01(ReleaseThreshold.Value) >= Clamp01(PressThreshold.Value))
-            InspectorStats.AddRow(ui, "Warning", "release threshold is not below press - the button will chatter");
+            InspectorStats.AddRow(ui, TouchLocale.Warning, TouchLocale.Chatter);
     }
 
     protected override void OnTouchContact(in TouchContact contact)
@@ -233,8 +225,8 @@ public class PlungerButton : TouchControl, ICustomInspectorUI
         }
     }
 
-    // Travel is measured against the tip, not against the surface point: the surface point stops at
-    // the collider face and would peg travel at zero no matter how far the finger keeps going. -xlinka
+    // travel is measured from the tip, not the surface point. the surface point stops at the collider face and pegs
+    // travel at zero -xlinka
     private float MeasureTravel(in TouchContact contact)
     {
         var target = ResolvePlunger();
@@ -251,12 +243,31 @@ public class PlungerButton : TouchControl, ICustomInspectorUI
         return Clamp01(float3.Dot(axis, local) / depth);
     }
 
+    // same thresholds the authority presses on, from the toucher's own tip, or a finger resting on the cap would count
+    protected override bool PressesHere(in TouchContact contact)
+    {
+        if (contact.Contact != TouchPhase.Begin && contact.Contact != TouchPhase.Stay)
+        {
+            _downHere = false;
+            return false;
+        }
+        float travel = contact.Kind == TouchProbeKind.Remote ? 1f : MeasureTravel(in contact);
+        if (!_downHere && travel >= Clamp01(PressThreshold.Value))
+        {
+            _downHere = true;
+            return true;
+        }
+        if (_downHere && travel <= Clamp01(ReleaseThreshold.Value))
+            _downHere = false;
+        return false;
+    }
+
     private void RunPress(in TouchContact contact)
     {
         IsPressed.Value = true;
 
-        // A latched button's next press is what UNLATCHES it, so the latch is checked before it is
-        // set - otherwise the same press that clears it immediately re-arms it. -xlinka
+        // the next press on a latched button unlatches it, so check the latch before setting it or the same press
+        // re-arms it -xlinka
         if (IsHolding.Value)
             IsHolding.Value = false;
         else if (Hold.Value)
@@ -292,6 +303,9 @@ public class PlungerButton : TouchControl, ICustomInspectorUI
     {
         var target = ResolvePlunger();
         if (ReferenceEquals(target, _boundPlunger) && _plungerPosition.Target != null)
+            return;
+        // drive and rest replicate, only a machine that may write them does this
+        if (!_plungerPosition.IsWriteAllowedQuietly())
             return;
 
         _plungerPosition.DriveTarget(null);

@@ -5,7 +5,7 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// Tests a against b. Equal allows for the rounding a GPU does, within 0.00001.
+// equal allows for GPU rounding, within 0.00001
 [Node("Logic/Compare", Description = "Tests a against b.")]
 public sealed class Compare : ShaderNode
 {

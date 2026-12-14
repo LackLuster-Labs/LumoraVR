@@ -6,7 +6,6 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Core.Math;
 
-// A pair of ints: grid cells, pixel coordinates, sizes in whole units.
 [StructLayout(LayoutKind.Sequential)]
 public struct int2 : IEquatable<int2>
 {

@@ -13,9 +13,8 @@ public class FullBatch : BinaryMessageBatch
     public bool UseBackgroundQueue { get; set; }
     public override bool Background => UseBackgroundQueue;
 
-    // A world handed to a joiner in slices says on every slice how many records the whole of it holds, so
-    // the joiner's progress counts against the world and not against the first slice. Zero on any other
-    // full batch: the batch is the whole of it. -xlinka
+    // total records on every slice so joiner progress counts against the world not the first slice
+    // zero on any other full batch -xlinka
     public int ExpectedRecords { get; set; }
 
     public FullBatch(ulong stateVersion, ulong syncTick, IConnection sender = null!)

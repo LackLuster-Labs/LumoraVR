@@ -6,12 +6,10 @@ using System.IO;
 using Lumora.Core.Math;
 using Lumora.Core.Networking.Sync;
 using Lumora.Core.Persistence;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-// One way up a UserCarrier takes riders in: a direction in a space, and how far a body's down may lean from it.
-// An empty space is the world's. A wall walk or an upside-down stage lists the downs it carries; anything
-// leaning further from all of them steps on and is not taken.
 public sealed class CarryAlignment : SyncElement, ISyncMemberCopy
 {
     public override SyncMemberType MemberType => SyncMemberType.Object;
@@ -20,8 +18,9 @@ public sealed class CarryAlignment : SyncElement, ISyncMemberCopy
 
     public readonly Sync<float3> Direction = new(float3.Down);
 
-    // Degrees.
+    // degrees
     [Range(0f, 180f, "0")]
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> MaxAngle = new(45f);
 
     public override void Initialize(World world, IWorldElement? parent)

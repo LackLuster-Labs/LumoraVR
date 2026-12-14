@@ -5,9 +5,7 @@ using Lumora.Audio;
 
 namespace Lumora.Core.Components.Audio;
 
-// The eleven fields a reverb keeps, taken as one: a ReverbEffect and a ReverbZone hold the same set, and
-// whatever reads or writes a whole reverb value (the filter, a script) goes through here, in
-// ReverbSettings order.
+// Shared field order must match ReverbSettings.
 internal readonly struct ReverbFields
 {
     public const int Count = 11;
@@ -55,7 +53,7 @@ internal readonly struct ReverbFields
         _ => _level,
     };
 
-    // As stored, not clamped: the filter clamps, and a value read back is the value written.
+    // raw not clamped, the filter does the clamping so what you read back is what you wrote
     public ReverbSettings Read() => new()
     {
         PreDelay = _preDelay.Value,

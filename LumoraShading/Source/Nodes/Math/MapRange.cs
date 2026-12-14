@@ -5,7 +5,6 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// Moves value from one range to another, unclamped.
 [Node("Math/Interpolation/Map Range", Description = "Moves value from one range to another, unclamped.")]
 public sealed class MapRange : ShaderNode
 {

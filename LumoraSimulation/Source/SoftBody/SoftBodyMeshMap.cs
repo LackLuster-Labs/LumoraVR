@@ -7,41 +7,31 @@ using Lumora.Core.Math;
 
 namespace Lumora.Simulation.SoftBody;
 
-// Which particle each vertex of a drawn mesh rides on.
-//
-// A drawn mesh splits a vertex wherever its UVs or its hard edges do, so one point of the surface can be three
-// vertices sitting on the same spot. Simulated one particle each, those copies share no edge and the body opens
-// along every seam the moment it moves. So vertices on the same spot become one particle first.
-//
-// Past the particle cap the welded points are gathered into grid cells, one particle per occupied cell, with the
-// cell size searched for so the count lands under the cap. Each vertex then rides the nearest few cell particles,
-// moved by how far they have moved, so a dense import bends smoothly on a coarse body instead of breaking into
-// blocks. Under the cap every vertex rides exactly its own particle and nothing is interpolated. -xlinka
 public sealed class SoftBodyMeshMap
 {
     private const int MaxInfluences = 4;
 
     public int VertexCount { get; private set; }
 
-    // Distinct spots in the mesh before any simplifying.
+    // distinct welded positions before simplifying
     public int WeldedCount { get; private set; }
 
     public int ParticleCount { get; private set; }
 
     public bool Simplified { get; private set; }
 
-    // Cell edge used when simplified, in the mesh's own units; 0 when not.
+    // cell edge when simplified, mesh units, 0 when not
     public float CellSize { get; private set; }
 
-    // Rest position of every particle: the mean of the spots it gathers.
+    // mean of the welded spots each particle gathers
     public float3[] ParticleRest { get; private set; } = Array.Empty<float3>();
 
-    // Particle triangles with the collapsed and repeated ones left out.
+    // collapsed and repeated triangles left out
     public int[] ParticleTriangles { get; private set; } = Array.Empty<int>();
 
-    private int[] _vertexParticle = Array.Empty<int>();   // the particle each vertex belongs to
+    private int[] _vertexParticle = Array.Empty<int>();
     private int[] _groupStart = Array.Empty<int>();       // per particle, into _groupVertex
-    private int[] _groupVertex = Array.Empty<int>();       // one vertex standing for each welded spot
+    private int[] _groupVertex = Array.Empty<int>();       // one representative vertex per welded spot
     private int[] _influence = Array.Empty<int>();        // vertex * MaxInfluences
     private float[] _weight = Array.Empty<float>();
 
@@ -59,12 +49,8 @@ public sealed class SoftBodyMeshMap
         int n = positions.Length;
         VertexCount = n;
 
-        // WELD. Spots within a hair of each other, a millionth of the mesh's size. Keyed on the exact bits it left
-        // every generated round shape open: a sphere or a rounded box closes its seam with a column at a full turn,
-        // and sin(2 pi) in single precision is 1.7e-7, not 0, so the closing column sat a ten-millionth of a metre off
-        // the first and never joined it. The body was slit from pole to pole, and the bottom pole (sin(pi) is not 0
-        // either) was a ring of separate particles on one spot. Open, it counted as a sheet in soft contacts, and a
-        // heap of them shivered at the slits for good and never slept. -xlinka
+        // WELD. within a millionth of mesh size not exact bits
+        // sin(2 pi) in float is 1.7e-7 so exact keys leave round shapes slit along the closing seam, cheers float -xlinka
         var spotOf = new int[n];
         var spots = new List<int>();
         float tolerance = WeldTolerance(positions);
@@ -118,7 +104,7 @@ public sealed class SoftBodyMeshMap
         for (int s = 0; s < spotCount; s++)
             spotPos[s] = positions[spots[s]];
 
-        // GATHER. Identity under the cap, grid cells over it.
+        // GATHER. identity under the cap, grid cells over it
         int[] particleOfSpot;
         int particleCount;
         if (maxParticles > 0 && spotCount > maxParticles)
@@ -141,7 +127,7 @@ public sealed class SoftBodyMeshMap
         for (int v = 0; v < n; v++)
             _vertexParticle[v] = particleOfSpot[spotOf[v]];
 
-        // Members per particle, as the vertex standing for each of its spots.
+        // members per particle, one representative vertex per spot
         var counts = new int[particleCount + 1];
         for (int s = 0; s < spotCount; s++)
             counts[particleOfSpot[s] + 1]++;
@@ -160,7 +146,7 @@ public sealed class SoftBodyMeshMap
         Average(positions, rest);
         ParticleRest = rest;
 
-        // Particle triangles, each kept once whatever its winding was.
+        // each particle triangle kept once, whatever its winding
         var tris = new List<int>(triangles.Length);
         var seen = new HashSet<(int, int, int)>();
         for (int t = 0; t + 2 < triangles.Length; t += 3)
@@ -181,7 +167,6 @@ public sealed class SoftBodyMeshMap
         BuildInfluences(positions, particleCount);
     }
 
-    // The members' mean per particle, from a value per vertex.
     public void Average(float3[] perVertex, float3[] perParticle)
     {
         for (int p = 0; p < ParticleCount; p++)
@@ -206,7 +191,6 @@ public sealed class SoftBodyMeshMap
         }
     }
 
-    // Every vertex at its reference spot moved by its particles' move from theirs.
     public void Displace(float3[] particleNow, float3[] particleReference, float3[] vertexReference, float3[] output)
     {
         int n = VertexCount;
@@ -238,9 +222,9 @@ public sealed class SoftBodyMeshMap
         }
     }
 
-    // Under the cap a vertex rides its own particle and nothing else. Over it, the nearest few of its own cell and the
-    // cells it shares an edge with, by inverse square distance at rest, softened by a share of the cell so a vertex
-    // sitting right on one centre still feels its neighbours a little.
+    // under the cap a vertex only follows its own particle. over it the nearest few from its own cell and edge
+    // sharing cells by inverse square rest distance
+    // softened by a fraction of the cell so a vertex right on one centre still gets some neighbour weight
     private void BuildInfluences(float3[] positions, int particleCount)
     {
         if (!Simplified)
@@ -322,9 +306,10 @@ public sealed class SoftBodyMeshMap
         return (a, b, c);
     }
 
-    // Smallest cell that keeps the occupied count under the cap, searched between one cell over the whole mesh and a
-    // cell far finer than any edge. Geometric steps, since the count goes with the inverse square or cube of the size.
-    // A millionth of the mesh's largest extent, never below a ten-millionth of a unit.
+    // smallest cell that keeps the occupied count under the cap, searched from one cell over the whole mesh down to
+    // way finer than any edge
+    // geometric steps cos the count goes with the inverse square or cube of the size
+    // a millionth of the meshs largest extent, never below 1e-7 units
     private static float WeldTolerance(float3[] positions)
     {
         var min = new float3(float.MaxValue, float.MaxValue, float.MaxValue);

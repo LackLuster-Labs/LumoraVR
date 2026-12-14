@@ -4,6 +4,7 @@
 using Lumora.Core;
 using Lumora.Core.Math;
 using Lumora.Core.Physics;
+using Lumora.Script;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components;
@@ -13,7 +14,9 @@ public class CylinderCollider : Collider
 {
     // SYNC FIELDS
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Height;
 
     // INITIALIZATION
@@ -36,14 +39,13 @@ public class CylinderCollider : Collider
 
     public override BoundingBox GetLocalBounds()
     {
-        // Y axis is the cylinder axis: radius in X/Z, half-Height in Y.
+        // Y is the cylinder axis, radius in X/Z, half Height in Y
         var extent = new float3(Radius.Value, Height.Value * 0.5f, Radius.Value);
         return new BoundingBox(Offset.Value - extent, Offset.Value + extent);
     }
 
-    // Upright along this slot's Y axis: as wide as the farthest vertex from the axis, as tall as the geometry.
+    // upright on this slots Y, radius to the farthest vertex from the axis and height of the geometry
     [SyncMethod]
-    [ScriptMethod]
     public void FitToMesh()
     {
         if (!SlotBoundsHelper.TryFitUpright(Slot, out var centre, out var radius, out var height))

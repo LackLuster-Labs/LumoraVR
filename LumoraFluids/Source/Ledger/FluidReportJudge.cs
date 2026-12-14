@@ -8,23 +8,9 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// The host's check of a keeper's report, one per system. A report passes when:
-//   - its sender is the system's current keeper and every entry is for this system;
-//   - every cell lies inside the system's bounds grown by 1 m, or is keyed to one of its anchor slots;
-//   - the volume it changes lies within what is known to have happened since, give or take 3% of the system plus one
-//     cell. Known additions are flowing emitters, approved emits and bursts, releases off people and the pours and
-//     blobs of holders who may pour; known removals are reported drains, accepted Pickups, removes and evaporation.
-//     They go into one running account the reports draw on, so a keeper whose bandwidth lets it report a big pour
-//     over several reports passes each of them, and a report that makes 2 L from nothing does not;
-//   - it stays within half of LedgerBytesPerSecond, plus 25%, over the last second.
-// The host and the keeper see a flow start and stop at different moments (their own frames, the replication between),
-// so the slack also takes in the last second of what was known to flow, both ways: a pour that ran on a little longer
-// in the keeper's simulation than on the host's clock is not an invention.
-// A report that fails is dropped and logged once; three failures in 30 s bench the keeper. Nothing is reported as a
-// denial: a broken driver is not an attack, and the denial score leads toward a kick.
-//
-// What a bad keeper can still do is move settled fluid around inside those bounds. The stakes are a puddle's shape.
-// Worlds that care set KeeperAccess to Builders. -xlinka
+// failure gets dropped and logged once, three in 30 s bench the keeper. never a denial, that score leads toward a
+// kick
+// a bad keeper can still shove settled fluid round inside the bounds, worlds that care set KeeperAccess to Builders -xlinka
 public sealed class FluidReportJudge
 {
     public const float Tolerance = 0.03f;
@@ -47,12 +33,12 @@ public sealed class FluidReportJudge
 
     public FluidSystem System => Ledger.System;
 
-    // Litres known to have gone in (positive) or out (negative) that no accepted report has shown yet.
+    // litres known in (+) or out (-) that no accepted report has shown yet
     public double Credit { get; private set; }
 
     public int Passed { get; private set; }
 
-    // Everything known to have gone in and out, and what accepted reports changed, since this judge began.
+    // totals since this judge started, known in, known out and what accepted reports changed
     public double KnownIn { get; private set; }
 
     public double KnownOut { get; private set; }
@@ -76,7 +62,7 @@ public sealed class FluidReportJudge
         _recentSum += Math.Abs(litres);
     }
 
-    // Litres known to have moved, either way, over the last LatencySeconds.
+    // litres known to have moved either way over the last LatencySeconds
     public double Recent(double now)
     {
         while (_recent.Count > 0 && now - _recent.Peek().At > LatencySeconds)
@@ -86,22 +72,23 @@ public sealed class FluidReportJudge
         return Math.Max(0, _recentSum);
     }
 
-    // Only the latency allowance expires. The balance is conserved: fading a negative credit would turn tolerated
-    // excess into newly authorised fluid, repeatedly after every quiet spell or keeper change. -xlinka
+    // only the latency allowance expires, the balance is conserved
+    // fading a negative credit would turn tolerated excess into new authorised fluid after every quiet spell or
+    // keeper change -xlinka
     public void Decay(double now) => Recent(now);
 
-    // What the system should hold: its cells once written, plus what is known to have gone in or out that no accepted
-    // report has shown yet. The keeper's reports aim its total here (FluidLedger.PublishAccount).
+    // written cells plus known in/out that no accepted report has shown yet
+    // keeper's reports aim their total at this via FluidLedger.PublishAccount
     public double ShouldHold => Ledger.ExpectedTotal() + Credit;
 
-    // The host keeping a system itself: its own proposals draw on the account the way an accepted report does.
+    // host keeping a system itself, its proposals draw on the account like an accepted report
     public void Spend(double delta)
     {
         Credit -= delta;
         Reported += delta;
     }
 
-    // Judges one whole report. On a pass its cells become the ledger's proposals and its events come back in events.
+    // one whole report. on a pass its cells become ledger proposals and its events land in events
     public bool Judge(User sender, IReadOnlyList<FluidReportEntry> report, double now, int ledgerBytesPerSecond, List<FluidReportEntry> events)
     {
         string? why = Check(sender, report, now, ledgerBytesPerSecond, out double delta);
@@ -147,8 +134,8 @@ public sealed class FluidReportJudge
                 return "an entry for another system";
             if (entry.Kind == FluidReportKind.OriginLitres)
             {
-                // These are attribution weights, bounded by the ledger total when read. A stale simulator can
-                // overestimate them while reconciling without inventing volume or failing an otherwise valid report. -xlinka
+                // attribution weights, bounded by the ledger total when read so a stale simulator overestimating
+                // invents no volume -xlinka
                 if (entry.Payload.x < 0 || entry.Payload.x >= System.Origins.Count || entry.Payload.y < 0)
                     return "an invalid origin amount";
             }
@@ -184,7 +171,7 @@ public sealed class FluidReportJudge
             return "over its byte budget";
         _sent.Enqueue((now, bytes));
 
-        // Partial reports are fine both ways: anything from nothing changed up to all that is known, with slack.
+        // partial reports are fine both ways, from nothing changed up to everything known, with slack
         double allowed = Tolerance * Math.Max(Ledger.TotalLitres(), 0) + Ledger.CellLitres + Recent(now);
         double low = Math.Min(0, Credit) - allowed;
         double high = Math.Max(0, Credit) + allowed;

@@ -16,30 +16,23 @@ using Lumora.Core.Localization;
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
 using Lumora.Core.Physics;
+using Lumora.Script;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components;
 
-// Turns a mesh collider, or what a renderer draws, into several convex hull colliders.
-//
-// Everyone sees the panel and the coloured shells of a preview; only the person who opened it can press it,
-// and the split runs on their machine, off the world thread. Each setting is a row of chips rather than a
-// slider: a hand at arm's length hits a chip first time, and the few values worth trying are all there is.
-// Apply puts the hulls on the object's own slot with the old collider's settings, removes the mesh collider,
-// and is one undo step. -xlinka
 [ComponentCategory("Utility/Inspectors")]
 public sealed class ConvexSplitDialog : Component
 {
     private static readonly float2 CanvasSize = new(460f, 575f);
     private const float PhysicalHeight = 0.55f;
 
-    // the cutter takes at most 100000 voxels, 32 hulls and a concavity of 0.001; past that only a finer plane
-    // search is left to give
-    private static readonly (int Resolution, float Concavity, int PlaneStep)[] DetailLevels =
+    // voxels across the mesh and the share of its volume a hull may hold that isnt its part
+    private static readonly (int Resolution, float Concavity)[] DetailLevels =
     {
-        (20000, 0.01f, 4), (50000, 0.0025f, 4), (100000, 0.001f, 4), (100000, 0.001f, 1),
+        (30000, 0.03f), (100000, 0.012f), (300000, 0.005f), (1000000, 0.002f),
     };
-    private static readonly int[] HullCounts = { 4, 8, 16, 24, 32 };
+    private static readonly int[] HullCounts = { 4, 8, 16, 32, 64 };
     private static readonly int[] PointCounts = { 16, 24, 32, 48, 64 };
     private static readonly int[] PartSizes = { 0, 1, 2, 5 };
 
@@ -48,6 +41,7 @@ public sealed class ConvexSplitDialog : Component
     public readonly Sync<int> Detail = new(1);
     public readonly Sync<int> MaxHulls = new(16);
     public readonly Sync<int> MaxPoints = new(32);
+    [Quantity(typeof(RatioKind), "%", Stored = "%")]
     public readonly Sync<int> SmallestPartPercent = new(2);
     private readonly SyncRef<Slot> _preview = new();
 
@@ -55,7 +49,7 @@ public sealed class ConvexSplitDialog : Component
     {
         public required Sync<int> Field;
         public required int Value;
-        public required ColorDriver Driver;
+        public required StateTint Driver;
         public required Text Label;
     }
 
@@ -69,6 +63,7 @@ public sealed class ConvexSplitDialog : Component
     private RoundedPanel? _barPanel;
 
     private CancellationTokenSource? _cancel;
+    private ConvexSplitProgress? _progress;
     private Task<ConvexSplitResult>? _running;
     private ConvexSplitResult? _result;
     private bool _applyWhenDone;
@@ -95,7 +90,6 @@ public sealed class ConvexSplitDialog : Component
     private static readonly LocaleText ReadyText = LocaleText.Keyed("ConvexSplit.Ready", "Preview to see the parts, or Apply straight away.");
     private static readonly LocaleText StoppedText = LocaleText.Keyed("ConvexSplit.Stopped", "Stopped.");
     private static readonly LocaleText NoMeshText = LocaleText.Keyed("ConvexSplit.NoMesh", "The mesh has not loaded yet.");
-    private static readonly LocaleText UnavailableText = LocaleText.Keyed("ConvexSplit.Unavailable", "Splitting is not available on this build.");
     private static readonly LocaleText NothingText = LocaleText.Keyed("ConvexSplit.Nothing", "No parts came out. Try more detail.");
     private static readonly LocaleText RefusedText = LocaleText.Keyed("ConvexSplit.Refused", "You cannot change this object here.");
     private static readonly LocaleText FailedText = LocaleText.Keyed("ConvexSplit.Failed", "The split failed: {0}");
@@ -104,10 +98,10 @@ public sealed class ConvexSplitDialog : Component
     private static LocaleText Working(string seconds) => LocaleText.Keyed("ConvexSplit.Working", "Splitting... {0} s", seconds);
     private static LocaleText Done(int hulls, int points, string seconds)
         => LocaleText.Keyed("ConvexSplit.Done", "{0} hulls, {1} points, {2} s", hulls, points, seconds);
-    private static LocaleText SourceInfo(string triangles, string kind)
+    private static LocaleText SourceInfo(int triangles, LocaleText kind)
         => LocaleText.Keyed("ConvexSplit.Source", "{0} triangles, {1}", triangles, kind);
 
-    // The dialog for target, in front of the local user. Target is a mesh collider or a mesh renderer.
+    // opens in front of the local user, target is a mesh collider or mesh renderer
     public static ConvexSplitDialog? Open(Component target)
     {
         var world = target?.World;
@@ -123,14 +117,11 @@ public sealed class ConvexSplitDialog : Component
 
         var slot = world.AddLocalUserSlot(world.RootSlot, TitleText.Resolve());
         slot.Persistent.Value = false;
-        var head = world.LocalUser?.Root?.HeadSlot;
-        if (head != null && !head.IsDestroyed)
+        // it sizes itself when it builds, only the pose here -xlinka
+        if (InspectorSpawnPose.TryInFront(world, InspectorSpawnPose.PanelDistance, out var position, out var rotation, slot))
         {
-            float3 forward = head.GlobalRotation * float3.Backward;
-            forward.y = 0f;
-            forward = forward.LengthSquared > 1e-6f ? forward.Normalized : float3.Backward;
-            slot.GlobalPosition = head.GlobalPosition + forward * 0.75f + new float3(0f, -0.12f, 0f);
-            slot.GlobalRotation = floatQ.AxisAngleRad(float3.Up, MathF.Atan2(-forward.x, -forward.z));
+            slot.GlobalPosition = position;
+            slot.GlobalRotation = rotation;
         }
 
         var dialog = slot.AttachComponent<ConvexSplitDialog>();
@@ -155,7 +146,7 @@ public sealed class ConvexSplitDialog : Component
         }
     }
 
-    public override void OnUserLeft(User user) => ImportDialog.TakeDownForLeaver(this, Owner, user);
+    public override void OnUserLeft(User user) => ImportPanel.TakeDownForLeaver(this, Owner, user);
 
     public override void OnDestroy()
     {
@@ -176,8 +167,7 @@ public sealed class ConvexSplitDialog : Component
     {
         Resolution = DetailLevels[System.Math.Clamp(Detail.Value, 0, DetailLevels.Length - 1)].Resolution,
         MaxConcavity = DetailLevels[System.Math.Clamp(Detail.Value, 0, DetailLevels.Length - 1)].Concavity,
-        PlaneStep = DetailLevels[System.Math.Clamp(Detail.Value, 0, DetailLevels.Length - 1)].PlaneStep,
-        MaxHulls = System.Math.Clamp(MaxHulls.Value, 1, 32),
+        MaxHulls = System.Math.Clamp(MaxHulls.Value, 1, 64),
         MaxPointsPerHull = System.Math.Clamp(MaxPoints.Value, 8, 255),
         SmallestPart = System.Math.Clamp(SmallestPartPercent.Value, 0, 50) / 100f,
     };
@@ -192,9 +182,9 @@ public sealed class ConvexSplitDialog : Component
 
         Slot.LocalScale.Value = float3.One * (PhysicalHeight / CanvasSize.y);
         var panel = Slot.GetOrAttachComponent<PanelShell>();
-        panel.Title.Value = TitleText.Resolve();
+        panel.SetTitle(TitleText);
         panel.Size.Value = CanvasSize;
-        var fontUrl = ImportDialog.ResolveFontUrl(World);
+        var fontUrl = ImportPanel.ResolveFontUrl(World);
         if (fontUrl != null)
         {
             var fontSlot = Slot.AddSlot("DialogFont");
@@ -204,7 +194,7 @@ public sealed class ConvexSplitDialog : Component
             panel.Font.Target = _font;
         }
         panel.RebuildContent(BuildContent);
-        ImportDialog.ClaimCanvas(panel.ContentSlot, Owner);
+        ImportPanel.ClaimCanvas(panel.ContentSlot, Owner);
     }
 
     private UIBuilder Builder(Slot root)
@@ -224,14 +214,14 @@ public sealed class ConvexSplitDialog : Component
         layout.PaddingRight.Value = 16f;
         layout.PaddingTop.Value = 14f;
         layout.PaddingBottom.Value = 16f;
-        layout.ForceExpandWidth.Value = true;
-        layout.ForceExpandHeight.Value = false;
+        layout.StretchWidth.Value = true;
+        layout.StretchHeight.Value = false;
 
         BuildSourceCard(page);
-        BuildChips(page, DetailText, Detail, new[] { 0, 1, 2, 3 }, v => DetailNames[v].Resolve());
+        BuildChips(page, DetailText, Detail, new[] { 0, 1, 2, 3 }, v => DetailNames[v]);
         BuildChips(page, HullsText, MaxHulls, HullCounts, v => v.ToString());
         BuildChips(page, PointsText, MaxPoints, PointCounts, v => v.ToString());
-        BuildChips(page, PartText, SmallestPartPercent, PartSizes, v => v == 0 ? OffText.Resolve() : $"{v}%");
+        BuildChips(page, PartText, SmallestPartPercent, PartSizes, v => v == 0 ? OffText : $"{v}%");
         BuildStatus(page);
         BuildActions(page);
         RefreshChips();
@@ -256,18 +246,18 @@ public sealed class ConvexSplitDialog : Component
         rect.OffsetMax.Value = new float2(-inset, 0f);
     }
 
-    private Text Line(Slot parent, string content, float size, color tint, float height)
+    private Text Line(Slot parent, in LocaleText content, float size, color tint, float height)
     {
         var ui = Builder(parent);
         ui.PushStyle().MinHeight(height).PreferredHeight(height).FlexibleWidth(1f);
-        var text = ui.Text(content, size, tint);
+        var text = ui.Text(in content, size, tint);
         ui.PopStyle();
         text.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
         text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         return text;
     }
 
-    // What is being split: the object's name over its triangle count and which part of it is the source.
+    // source card, object name over triangle count and source kind
     private void BuildSourceCard(Slot page)
     {
         var card = Block(page, "Source", 66f);
@@ -282,8 +272,8 @@ public sealed class ConvexSplitDialog : Component
         stack.PaddingTop.Value = 9f;
         stack.PaddingBottom.Value = 9f;
         stack.Spacing.Value = 2f;
-        stack.ForceExpandWidth.Value = true;
-        stack.ForceExpandHeight.Value = false;
+        stack.StretchWidth.Value = true;
+        stack.StretchHeight.Value = false;
 
         var target = Target.Target;
         string name = target?.Slot?.SlotName.Value ?? "";
@@ -299,30 +289,31 @@ public sealed class ConvexSplitDialog : Component
                     triangles += submesh.Count;
             }
         }
-        string kind = (target is MeshCollider ? ColliderKind : RendererKind).Resolve();
+        var kind = target is MeshCollider ? ColliderKind : RendererKind;
         Line(card, name, DashTheme.FontHeading, DashTheme.Text, 26f);
-        Line(card, SourceInfo(triangles.ToString("N0"), kind).Resolve(), DashTheme.FontSmall, DashTheme.TextDim, 18f);
+        Line(card, SourceInfo(triangles, kind), DashTheme.FontSmall, DashTheme.TextDim, 18f);
     }
 
-    private void BuildChips(Slot page, LocaleText title, Sync<int> field, int[] values, Func<int, string> label)
+    private void BuildChips(Slot page, LocaleText title, Sync<int> field, int[] values, Func<int, LocaleText> label)
     {
         var row = Block(page, title.Resolve(), 62f);
         var stack = row.AttachComponent<VerticalLayout>();
         stack.Spacing.Value = 6f;
-        stack.ForceExpandWidth.Value = true;
-        stack.ForceExpandHeight.Value = false;
+        stack.StretchWidth.Value = true;
+        stack.StretchHeight.Value = false;
         Line(row, title.Resolve().ToUpperInvariant(), DashTheme.FontLabel, DashTheme.TextDim, 18f);
 
         var strip = Block(row, "Chips", 38f);
         var across = strip.AttachComponent<HorizontalLayout>();
         across.Spacing.Value = 6f;
-        across.ForceExpandWidth.Value = true;
-        across.ForceExpandHeight.Value = true;
+        across.StretchWidth.Value = true;
+        across.StretchHeight.Value = true;
 
         foreach (int value in values)
         {
             int pick = value;
-            var slot = strip.AddSlot(label(value));
+            var words = label(value);
+            var slot = strip.AddSlot(words.Fallback ?? "Chip");
             slot.AttachComponent<RectTransform>();
             var element = slot.AttachComponent<LayoutElement>();
             element.FlexibleWidth.Value = 1f;
@@ -334,14 +325,14 @@ public sealed class ConvexSplitDialog : Component
             back.OutlineThickness.Value = DashTheme.OutlineWidth;
             back.CornerRadius.Value = DashTheme.RadiusChip;
 
-            var text = Builder(slot).Text(label(value), DashTheme.FontSmall, DashTheme.TextDim);
+            var text = Builder(slot).Text(in words, DashTheme.FontSmall, DashTheme.TextDim);
             text.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
             text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
             Fill(text.RectTransform!);
 
             var button = slot.AttachComponent<Button>();
-            var driver = button.AddColorDriver(back.Color, DashTheme.Field, InteractionColorMode.Direct);
-            driver.PressedColor.Value = DashTheme.SurfacePressed;
+            var driver = button.AddStateTint(back.Color, DashTheme.Field, TintBlend.Replace);
+            driver.PushedColor.Value = DashTheme.SurfacePressed;
             driver.DisabledColor.Value = DashTheme.Field;
             button.Clicked += (_, _) => Pick(field, pick);
             _chips.Add(new Chip { Field = field, Value = value, Driver = driver, Label = text });
@@ -365,20 +356,19 @@ public sealed class ConvexSplitDialog : Component
         foreach (var chip in _chips)
         {
             bool on = chip.Field.Value == chip.Value;
-            chip.Driver.NormalColor.Value = on ? DashTheme.Accent : DashTheme.Field;
-            chip.Driver.HighlightColor.Value = on ? DashTheme.AccentHover : DashTheme.SurfaceHover;
+            chip.Driver.RestColor.Value = on ? DashTheme.Accent : DashTheme.Field;
+            chip.Driver.HoverColor.Value = on ? DashTheme.AccentHover : DashTheme.SurfaceHover;
             chip.Label.Color.Value = on ? DashTheme.OnAccent : DashTheme.TextDim;
         }
     }
 
-    // A thin track that sweeps while the split runs and fills when it lands, over one line of what happened.
     private void BuildStatus(Slot page)
     {
         var block = Block(page, "Status", 46f);
         var stack = block.AttachComponent<VerticalLayout>();
         stack.Spacing.Value = 8f;
-        stack.ForceExpandWidth.Value = true;
-        stack.ForceExpandHeight.Value = false;
+        stack.StretchWidth.Value = true;
+        stack.StretchHeight.Value = false;
 
         var track = Block(block, "Track", 6f);
         var trackPanel = track.AttachComponent<RoundedPanel>();
@@ -394,8 +384,7 @@ public sealed class ConvexSplitDialog : Component
         _barPanel.Color.Value = DashTheme.Accent;
         _barPanel.CornerRadius.Value = 3f;
 
-        _status = Line(block, ConvexSplit.Available ? ReadyText.Resolve() : UnavailableText.Resolve(),
-            DashTheme.FontSmall, DashTheme.TextDim, 32f);
+        _status = Line(block, ReadyText, DashTheme.FontSmall, DashTheme.TextDim, 32f);
         _status.WordWrap.Value = true;
     }
 
@@ -404,8 +393,8 @@ public sealed class ConvexSplitDialog : Component
         var row = Block(page, "Actions", 50f);
         var across = row.AttachComponent<HorizontalLayout>();
         across.Spacing.Value = 10f;
-        across.ForceExpandWidth.Value = true;
-        across.ForceExpandHeight.Value = true;
+        across.StretchWidth.Value = true;
+        across.StretchHeight.Value = true;
 
         ActionButton(row, PreviewText, DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.Text, () => Run(thenApply: false));
         ActionButton(row, ApplyText, DashTheme.Accent, DashTheme.AccentHover, DashTheme.OnAccent, ApplyPressed);
@@ -414,7 +403,7 @@ public sealed class ConvexSplitDialog : Component
 
     private Text ActionButton(Slot row, LocaleText label, color fill, color hover, color ink, Action pressed)
     {
-        var slot = row.AddSlot(label.Resolve());
+        var slot = row.AddSlot(label.Fallback ?? "Action");
         slot.AttachComponent<RectTransform>();
         var element = slot.AttachComponent<LayoutElement>();
         element.FlexibleWidth.Value = 1f;
@@ -425,14 +414,14 @@ public sealed class ConvexSplitDialog : Component
         back.OutlineColor.Value = DashTheme.OutlineStrong;
         back.OutlineThickness.Value = DashTheme.OutlineWidth;
         back.CornerRadius.Value = DashTheme.RadiusControl;
-        var text = Builder(slot).Text(label.Resolve(), DashTheme.FontBody, ink);
+        var text = Builder(slot).Text(in label, DashTheme.FontBody, ink);
         text.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
         text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         Fill(text.RectTransform!);
         var button = slot.AttachComponent<Button>();
-        var driver = button.AddColorDriver(back.Color, fill, InteractionColorMode.Direct);
-        driver.HighlightColor.Value = hover;
-        driver.PressedColor.Value = DashTheme.SurfacePressed;
+        var driver = button.AddStateTint(back.Color, fill, TintBlend.Replace);
+        driver.HoverColor.Value = hover;
+        driver.PushedColor.Value = DashTheme.SurfacePressed;
         button.Clicked += (_, _) =>
         {
             if (MayUse)
@@ -445,7 +434,7 @@ public sealed class ConvexSplitDialog : Component
     {
         if (_status == null || _status.IsDestroyed)
             return;
-        _status.Content.Value = text.Resolve();
+        LocaleTextRegistry.Bind(_status, in text);
         _status.Color.Value = tint ?? DashTheme.TextDim;
     }
 
@@ -479,17 +468,12 @@ public sealed class ConvexSplitDialog : Component
         Slot.Destroy();
     }
 
-    // Starts a split with the current settings; thenApply applies it the moment it lands.
+    // starts a split with the current settings, thenApply applies it as soon as it's done
     public void Run(bool thenApply)
     {
         if (_running != null)
         {
             _applyWhenDone |= thenApply;
-            return;
-        }
-        if (!ConvexSplit.Available)
-        {
-            SetStatus(UnavailableText, DashTheme.Warning);
             return;
         }
         if (!ConvexSplit.TryCapture(Target.Target, out var positions, out var indices))
@@ -502,10 +486,11 @@ public sealed class ConvexSplitDialog : Component
         _result = null;
         _applyWhenDone = thenApply;
         _cancel = new CancellationTokenSource();
+        _progress = new ConvexSplitProgress();
         _startedAt = _lastTick = World.TotalTime;
-        _running = ConvexSplit.RunAsync(positions, indices, Settings, _cancel.Token);
+        _running = ConvexSplit.RunAsync(positions, indices, Settings, _progress, _cancel.Token);
         if (_stopLabel != null && !_stopLabel.IsDestroyed)
-            _stopLabel.Content.Value = StopText.Resolve();
+            LocaleTextRegistry.Bind(_stopLabel, StopText);
         SetStatus(Working("0.0"));
     }
 
@@ -525,8 +510,7 @@ public sealed class ConvexSplitDialog : Component
             {
                 _lastTick = now;
                 double elapsed = now - _startedAt;
-                float head = (float)(elapsed * 0.7 % 1.3) - 0.3f;
-                SetBar(System.Math.Clamp(head, 0f, 1f), System.Math.Clamp(head + 0.3f, 0f, 1f), DashTheme.Accent);
+                SetBar(0f, _progress?.Fraction ?? 0f, DashTheme.Accent);
                 SetStatus(Working(elapsed.ToString("0.0")));
             }
             return;
@@ -537,7 +521,7 @@ public sealed class ConvexSplitDialog : Component
         _cancel?.Dispose();
         _cancel = null;
         if (_stopLabel != null && !_stopLabel.IsDestroyed)
-            _stopLabel.Content.Value = CancelText.Resolve();
+            LocaleTextRegistry.Bind(_stopLabel, CancelText);
 
         if (stopped || running.IsCanceled)
         {
@@ -599,8 +583,8 @@ public sealed class ConvexSplitDialog : Component
         Slot.Destroy();
     }
 
-    // One hull collider per part on the target's slot, carrying a mesh collider's settings; the mesh collider
-    // itself goes. A renderer only gains the hulls. Every change lands in undo.
+    // one hull collider per part on the target slot, copying a mesh collider's settings and removing it
+    // a renderer just gets the hulls. all changes go to undo
     public static List<ConvexHullCollider> Replace(Component target, IReadOnlyList<float3[]> hulls, List<IUndoBatch>? undo)
     {
         var made = new List<ConvexHullCollider>(hulls.Count);
@@ -615,8 +599,8 @@ public sealed class ConvexSplitDialog : Component
                 collider.Offset.Value = source.Offset.Value;
                 collider.Type.Value = source.Type.Value;
                 collider.Mass.Value = source.Mass.Value;
-                collider.CharacterCollider.Value = source.CharacterCollider.Value;
-                collider.IgnoreRaycasts.Value = source.IgnoreRaycasts.Value;
+                collider.CharacterSolid.Value = source.CharacterSolid.Value;
+                collider.SkipRaycasts.Value = source.SkipRaycasts.Value;
                 collider.Friction.Value = source.Friction.Value;
                 collider.Bounce.Value = source.Bounce.Value;
                 collider.Enabled.Value = source.Enabled.Value;
@@ -639,8 +623,7 @@ public sealed class ConvexSplitDialog : Component
 
     // PREVIEW
 
-    // Translucent shells a touch larger than each part so they read over the surface they wrap, one hue per
-    // part. They follow the object rather than sit inside it, so nothing is added to it before Apply.
+    // shells follow the object, not parented in it, nothing is added to it before Apply
     private void ShowPreview(ConvexSplitResult result)
     {
         ClearPreview();
@@ -672,9 +655,9 @@ public sealed class ConvexSplitDialog : Component
                     mesh.Points.Add(centre + (p - centre) * 1.015f);
 
                 var tint = color.FromHSV(i * 0.618034f % 1f, 0.7f, 1f);
-                var shell = part.AttachComponent<FresnelMaterial>();
-                shell.NearColor.Value = new colorHDR(tint.r, tint.g, tint.b, 0.22f);
-                shell.FarColor.Value = new colorHDR(tint.r, tint.g, tint.b, 0.85f);
+                var shell = part.AttachComponent<UnlitFresnelMaterial>();
+                shell.FacingColor.Value = new colorHDR(tint.r, tint.g, tint.b, 0.22f);
+                shell.EdgeColor.Value = new colorHDR(tint.r, tint.g, tint.b, 0.85f);
                 shell.BlendMode.Value = BlendMode.Alpha;
                 var renderer = part.AttachComponent<MeshRenderer>();
                 renderer.Mesh.Target = mesh;

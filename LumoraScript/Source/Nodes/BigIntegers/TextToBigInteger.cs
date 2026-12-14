@@ -3,8 +3,8 @@
 
 namespace Lumora.Script;
 
-// Text read as a big integer: decimal with a sign in front if any, or hexadecimal after 0x, spaces round it and
-// _ between digits allowed. parsed is false, and the value 0, when the text is not one or is too long to hold.
+// decimal with optional sign or hex after 0x, surrounding spaces and _ between digits allowed
+// parsed false and value 0 when it's not a number or too long to hold
 [Node("Math/Big Integers/Text To Big Integer", Description = "Reads a large integer from decimal or hexadecimal text. Reports whether parsing succeeded.",
     Keywords = "bignum, arbitrary precision, large number")]
 public sealed class TextToBigInteger : ValueNode

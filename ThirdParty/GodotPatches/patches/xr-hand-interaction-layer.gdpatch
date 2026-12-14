@@ -1,0 +1,63 @@
+about: no hand interaction extension is asked for that the action map never binds, and a hand tracking layer's own hand interaction profile stays off for this process, so it can't stand between us and the runtime on the action calls
+# issue 265: with a PC hand tracking layer installed every boolean action came back XR_ERROR_INSTANCE_LOST
+# ("couldn't get action boolean" thousands of times) while floats and poses worked, so the trigger and grip did and
+# the menu and context menu buttons never did. The engine asked for XR_MSFT_hand_interaction although no
+# profile in our map uses it.
+# XR_MSFT_hand_interaction is only asked for when xr/openxr/extensions/lumora_msft_hand_interaction is on (default
+# off). before the instance is made the layer's own documented switch ULTRALEAP_OPENXR_FEATURE_HAND_INTERACTION is
+# set to false for this process only, unless the player set it already or that setting is on.
+# On Windows with SteamVR this wasn't enough. See xr-layer-blocklist for the process override.
+
+@@ file: modules/openxr/extensions/openxr_wmr_controller_extension.cpp
+@@ hunk: settings include
+@@ near: #include "../openxr_api.h"
+@@ find
+#include "../openxr_api.h"
+@@ replace
+#include "../openxr_api.h"
+
+#include "core/config/project_settings.h"
+@@ end
+
+@@ hunk: ask for hand interaction only when bound
+@@ in: HashMap<String, bool *> OpenXRWMRControllerExtension::get_requested_extensions(XrVersion p_version) {
+@@ find
+	request_extensions[XR_MSFT_HAND_INTERACTION_EXTENSION_NAME] = &available[WMR_HAND_INTERACTION];
+@@ replace
+	// lumora: no profile in our action map is microsoft's hand interaction one. asking for the extension anyway let a
+	// hand tracking layer put its own action handling in and every boolean action failed (issue 265). a project that
+	// binds it turns xr/openxr/extensions/lumora_msft_hand_interaction on - xlinka
+	if (GLOBAL_DEF(PropertyInfo(Variant::BOOL, "xr/openxr/extensions/lumora_msft_hand_interaction"), false)) {
+		request_extensions[XR_MSFT_HAND_INTERACTION_EXTENSION_NAME] = &available[WMR_HAND_INTERACTION];
+	}
+@@ end
+
+
+@@ file: modules/openxr/openxr_api.cpp
+@@ hunk: layer hand interaction off
+@@ in: bool OpenXRAPI::initialize(const String &p_rendering_driver) {
+@@ find
+	// initialize
+	for (OpenXRExtensionWrapper *wrapper : registered_extension_wrappers) {
+		wrapper->on_before_instance_created();
+	}
+@@ replace
+	// lumora: a hand tracking layer some PCs carry has its own hand interaction profiles on by default and then sits
+	// between us and the runtime on the action calls. one player got INSTANCE_LOST back for every boolean action and
+	// no menu button worked (issue 265). we bind none of those profiles, so its own switch turns that part off for
+	// this process before the layer loads, its hand tracking stays. a variable the player set wins - xlinka
+	if (!GLOBAL_DEF(PropertyInfo(Variant::BOOL, "xr/openxr/extensions/lumora_msft_hand_interaction"), false)) {
+		const String hand_interaction_switch = "ULTRALEAP_OPENXR_FEATURE_HAND_INTERACTION";
+		if (OS::get_singleton()->has_environment(hand_interaction_switch)) {
+			print_line(vformat("OpenXR: %s=%s was set before the start, left as it is", hand_interaction_switch, OS::get_singleton()->get_environment(hand_interaction_switch)));
+		} else {
+			OS::get_singleton()->set_environment(hand_interaction_switch, "false");
+			print_verbose(vformat("OpenXR: %s=false for this process, a hand tracking layer keeps its hand interaction profiles out", hand_interaction_switch));
+		}
+	}
+
+	// initialize
+	for (OpenXRExtensionWrapper *wrapper : registered_extension_wrappers) {
+		wrapper->on_before_instance_created();
+	}
+@@ end

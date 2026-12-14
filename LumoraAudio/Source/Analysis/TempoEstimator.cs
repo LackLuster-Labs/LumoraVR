@@ -5,21 +5,9 @@ using System;
 
 namespace Lumora.Audio;
 
-// Beats per minute from an onset strength envelope, one value per analysis frame.
-//
-// The last few seconds of the envelope, mean removed and lightly smoothed, are autocorrelated over the lags
-// a beat can take. A beat rarely lasts a whole number of frames, so candidate periods are tried in quarter
-// frames with the correlation interpolated between lags; scoring only whole lags lets a period of 37.5
-// frames split its peak across 37 and 38 and lose to its own double, which lands on 75 exactly. A period's
-// score is its correlation plus half the correlation at twice the period, which favours the true beat over
-// its double (a steady pulse correlates at every multiple, and the half-tempo candidate never collects the
-// extra term the right one does), weighted by a log-normal preference one octave wide around 120 BPM for
-// what the correlation cannot decide. The best candidate is refined by a parabola through its neighbours.
-// Confidence is the correlation at that period over the envelope's energy: a steady pulse reads near 1,
-// music with a clear beat around 0.3 to 0.7, noise near 0.
-//
-// Re-estimated a few times a second rather than every frame; allocation free once built. Tempos above
-// about 170 BPM read as half of themselves, which is where a listener starts to count them that way too.
+// quarter-frame periods because whole lags split a 37.5 frame peak across 37 and 38 and it loses to its double at 75,
+// annoying as hell
+// tempos above about 170 BPM read as half of themselves
 public sealed class TempoEstimator
 {
     private const double CenterBpm = 120.0;
@@ -61,7 +49,6 @@ public sealed class TempoEstimator
 
     public float MaxBpm { get; }
 
-    // 0 until there is enough history to say.
     public float Bpm { get; private set; }
 
     public float Confidence { get; private set; }
@@ -154,7 +141,7 @@ public sealed class TempoEstimator
         Confidence = (float)Math.Clamp(At(refined, top) / energy, 0.0, 1.0);
     }
 
-    // Correlation at a fractional lag, straight line between the lags either side.
+    // correlation at a fractional lag, linear between the lags either side
     private double At(double lag, int top)
     {
         if (lag < 0.0 || lag > top)

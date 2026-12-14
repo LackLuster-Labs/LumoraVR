@@ -1,0 +1,196 @@
+about: release transfer buffers above 4 MB after 120 frames without a large upload
+# rendering/rendering_device/staging_buffer/trim_transfer_workers: bool, default false
+
+@@ file: servers/rendering/rendering_device.h
+@@ hunk: worker stamps
+@@ in: struct TransferWorker {
+@@ find
+		uint32_t staging_buffer_size_allocated = 0;
+		RDD::CommandBufferID command_buffer;
+@@ replace
+		uint32_t staging_buffer_size_allocated = 0;
+		// lumora: frames_drawn at the last upload over the keep size and at the last submit, read by the staging trim -xlinka
+		uint64_t big_transfer_frame = 0;
+		uint64_t submitted_frame = 0;
+		RDD::CommandBufferID command_buffer;
+@@ end
+
+@@ hunk: trim setting
+@@ near: TightLocalVector<TransferWorker *> transfer_worker_pool;
+@@ find
+	uint32_t transfer_worker_pool_max_size = 1;
+@@ replace
+	uint32_t transfer_worker_pool_max_size = 1;
+	// lumora: rendering/rendering_device/staging_buffer/trim_transfer_workers, read once in initialize -xlinka
+	bool transfer_worker_trim_enabled = false;
+@@ end
+
+@@ hunk: trim declarations
+@@ near: void _free_transfer_workers();
+@@ find
+	void _free_transfer_workers();
+@@ replace
+	void _free_transfer_workers();
+	void _drop_transfer_worker_staging_buffer(TransferWorker *p_transfer_worker);
+	void _trim_transfer_workers();
+@@ end
+
+@@ file: servers/rendering/rendering_device.cpp
+@@ hunk: keep size and trim age
+@@ in: static uint32_t _get_alignment_offset(uint32_t p_offset, uint32_t p_required_align) {
+@@ find
+	return alignment_offset;
+}
+@@ replace
+	return alignment_offset;
+}
+
+// lumora: a staging buffer past the keep size goes back once no upload has needed it for this many frames -xlinka
+static constexpr uint32_t TRANSFER_WORKER_KEEP_SIZE = 4 * 1024 * 1024;
+static constexpr uint64_t TRANSFER_WORKER_TRIM_FRAMES = 120;
+@@ end
+
+@@ hunk: drop stale staging on pick up
+@@ in: RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint32_t p_transfer_size, uint32_t p_required_align, uint32_t &r_staging_offset) {
+@@ find
+		_wait_for_transfer_worker(transfer_worker);
+	}
+
+	uint32_t alignment_offset = _get_alignment_offset(transfer_worker->staging_buffer_size_in_use, p_required_align);
+	transfer_worker->max_transfer_size = MAX(transfer_worker->max_transfer_size, p_transfer_size);
+
+	uint32_t required_size = transfer_worker->staging_buffer_size_in_use + p_transfer_size + alignment_offset;
+	if (required_size > transfer_worker->staging_buffer_size_allocated) {
+@@ replace
+		_wait_for_transfer_worker(transfer_worker);
+	}
+
+	// lumora: under a steady stream of uploads a worker is mostly recording or just submitted when the frame trim looks,
+	// so a worker that grew for one big upload also drops that buffer here on a small one and the sizing below makes one
+	// that fits. nothing on the gpu reads it while the worker is not recording -xlinka
+	if (transfer_worker_trim_enabled) {
+		if (p_transfer_size > TRANSFER_WORKER_KEEP_SIZE) {
+			transfer_worker->big_transfer_frame = frames_drawn;
+		} else if (!transfer_worker->recording && transfer_worker->staging_buffer_size_allocated > TRANSFER_WORKER_KEEP_SIZE && frames_drawn >= transfer_worker->big_transfer_frame + TRANSFER_WORKER_TRIM_FRAMES) {
+			_drop_transfer_worker_staging_buffer(transfer_worker);
+		}
+	}
+
+	uint32_t alignment_offset = _get_alignment_offset(transfer_worker->staging_buffer_size_in_use, p_required_align);
+	transfer_worker->max_transfer_size = MAX(transfer_worker->max_transfer_size, p_transfer_size);
+
+	// lumora: a trimmed worker has no buffer at all, even a zero byte upload needs one to map -xlinka
+	uint32_t required_size = transfer_worker->staging_buffer_size_in_use + p_transfer_size + alignment_offset;
+	if (required_size > transfer_worker->staging_buffer_size_allocated || transfer_worker->staging_buffer.id == 0) {
+@@ end
+
+@@ hunk: recreate when there is no buffer
+@@ in: RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint32_t p_transfer_size, uint32_t p_required_align, uint32_t &r_staging_offset) {
+@@ find
+		if (expected_buffer_size > transfer_worker->staging_buffer_size_allocated) {
+@@ replace
+		if (expected_buffer_size > transfer_worker->staging_buffer_size_allocated || transfer_worker->staging_buffer.id == 0) {
+@@ end
+
+@@ hunk: submit stamp
+@@ in: void RenderingDevice::_submit_transfer_worker(TransferWorker *p_transfer_worker, VectorView<RDD::SemaphoreID> p_signal_semaphores) {
+@@ find
+	p_transfer_worker->submitted = true;
+@@ replace
+	p_transfer_worker->submitted = true;
+	p_transfer_worker->submitted_frame = frames_drawn;
+@@ end
+
+@@ hunk: frame trim
+@@ in: void RenderingDevice::_free_transfer_workers() {
+@@ find
+		driver->buffer_free(worker->staging_buffer);
+		driver->command_pool_free(worker->command_pool);
+		memdelete(worker);
+	}
+
+	transfer_worker_pool_size = 0;
+}
+@@ replace
+		_drop_transfer_worker_staging_buffer(worker);
+		driver->command_pool_free(worker->command_pool);
+		memdelete(worker);
+	}
+
+	transfer_worker_pool_size = 0;
+}
+
+void RenderingDevice::_drop_transfer_worker_staging_buffer(TransferWorker *p_transfer_worker) {
+	// lumora: caller holds the worker and knows the gpu is done with the buffer, a trimmed worker has none to free -xlinka
+	if (p_transfer_worker->staging_buffer.id != 0) {
+		driver->buffer_free(p_transfer_worker->staging_buffer);
+	}
+
+	p_transfer_worker->staging_buffer = RDD::BufferID();
+	p_transfer_worker->staging_buffer_size_allocated = 0;
+	p_transfer_worker->max_transfer_size = 0;
+}
+
+void RenderingDevice::_trim_transfer_workers() {
+	// lumora: staging buffers only ever grew, so each pooled worker kept the biggest upload it ever took in host memory
+	// for good. one past the keep size that no upload has needed for TRANSFER_WORKER_TRIM_FRAMES gets freed here, free
+	// workers only so no thread is mid upload on it, pool lock then worker lock like acquire, one free a frame so big
+	// frees never stack up in one frame -xlinka
+	if (!transfer_worker_trim_enabled) {
+		return;
+	}
+
+	MutexLock pool_lock(transfer_worker_pool_mutex);
+	for (uint32_t i = 0; i < transfer_worker_pool_available_list.size(); i++) {
+		TransferWorker *worker = transfer_worker_pool[transfer_worker_pool_available_list[i]];
+		if (worker->staging_buffer_size_allocated <= TRANSFER_WORKER_KEEP_SIZE || frames_drawn < worker->big_transfer_frame + TRANSFER_WORKER_TRIM_FRAMES) {
+			continue;
+		}
+
+		MutexLock lock(worker->thread_mutex);
+		if (worker->recording) {
+			continue;
+		}
+
+		if (worker->submitted) {
+			// only an end of frame submit sits on a free worker, that frame's draw waited on it and its fence got waited
+			// frames.size() frames on, so past that this wait is instant and anything newer is left for a later frame
+			if (frames_drawn < worker->submitted_frame + frames.size()) {
+				continue;
+			}
+
+			_wait_for_transfer_worker(worker);
+		}
+
+		_drop_transfer_worker_staging_buffer(worker);
+		break;
+	}
+}
+@@ end
+
+@@ hunk: trim each frame
+@@ in: void RenderingDevice::_begin_frame(bool p_presented) {
+@@ find
+	_free_pending_resources(frame);
+
+	// Advance staging buffers if used.
+@@ replace
+	_free_pending_resources(frame);
+
+	// lumora: must stay after the stall and the frames_drawn bump, the trim's submit age check leans on both -xlinka
+	GodotProfileZoneGrouped(_profile_zone, "_trim_transfer_workers");
+	_trim_transfer_workers();
+
+	// Advance staging buffers if used.
+@@ end
+
+@@ hunk: read setting
+@@ in: Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServerEnums::WindowID p_main_window) {
+@@ find
+	transfer_worker_pool_max_size = OS::get_singleton()->get_processor_count();
+@@ replace
+	transfer_worker_pool_max_size = OS::get_singleton()->get_processor_count();
+
+	// lumora: off = stock staging, read once since upload threads check it with no lock -xlinka
+	transfer_worker_trim_enabled = GLOBAL_DEF_RST("rendering/rendering_device/staging_buffer/trim_transfer_workers", false);
+@@ end

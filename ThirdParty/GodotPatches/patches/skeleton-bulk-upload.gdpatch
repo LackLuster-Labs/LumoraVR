@@ -1,0 +1,163 @@
+about: a skeleton sends all the bone transforms of a skin to the renderer in one call instead of one call per bone
+# with the renderer on its own thread every call is a queued command, so many avatars paid hundreds a frame each
+
+@@ file: servers/rendering/rendering_server.h
+@@ hunk: bulk setter
+@@ near: virtual void skeleton_bone_set_transform(RID p_skeleton, int p_bone, const Transform3D &p_transform) = 0;
+@@ find
+	virtual void skeleton_bone_set_transform(RID p_skeleton, int p_bone, const Transform3D &p_transform) = 0;
+@@ replace
+	virtual void skeleton_bone_set_transform(RID p_skeleton, int p_bone, const Transform3D &p_transform) = 0;
+	// lumora: 12 floats a bone from bone 0, each row of the basis then that row's origin value - xlinka
+	virtual void skeleton_bone_set_transforms(RID p_skeleton, const Vector<float> &p_transforms) = 0;
+@@ end
+
+@@ file: servers/rendering/rendering_server_default.h
+@@ hunk: bulk setter queued
+@@ near: FUNC3(skeleton_bone_set_transform, RID, int, const Transform3D &)
+@@ find
+	FUNC3(skeleton_bone_set_transform, RID, int, const Transform3D &)
+@@ replace
+	FUNC3(skeleton_bone_set_transform, RID, int, const Transform3D &)
+	FUNC2(skeleton_bone_set_transforms, RID, const Vector<float> &)
+@@ end
+
+@@ file: servers/rendering/storage/mesh_storage.h
+@@ hunk: bulk setter
+@@ near: virtual void skeleton_bone_set_transform(RID p_skeleton, int p_bone, const Transform3D &p_transform) = 0;
+@@ find
+	virtual void skeleton_bone_set_transform(RID p_skeleton, int p_bone, const Transform3D &p_transform) = 0;
+@@ replace
+	virtual void skeleton_bone_set_transform(RID p_skeleton, int p_bone, const Transform3D &p_transform) = 0;
+	virtual void skeleton_bone_set_transforms(RID p_skeleton, const Vector<float> &p_transforms) = 0;
+@@ end
+
+@@ file: servers/rendering/dummy/storage/mesh_storage.h
+@@ hunk: bulk setter
+@@ near: virtual void skeleton_bone_set_transform(RID p_skeleton, int p_bone, const Transform3D &p_transform) override {}
+@@ find
+	virtual void skeleton_bone_set_transform(RID p_skeleton, int p_bone, const Transform3D &p_transform) override {}
+@@ replace
+	virtual void skeleton_bone_set_transform(RID p_skeleton, int p_bone, const Transform3D &p_transform) override {}
+	virtual void skeleton_bone_set_transforms(RID p_skeleton, const Vector<float> &p_transforms) override {}
+@@ end
+
+@@ file: servers/rendering/renderer_rd/storage_rd/mesh_storage.h
+@@ hunk: bulk setter
+@@ near: virtual void skeleton_bone_set_transform(RID p_skeleton, int p_bone, const Transform3D &p_transform) override;
+@@ find
+	virtual void skeleton_bone_set_transform(RID p_skeleton, int p_bone, const Transform3D &p_transform) override;
+@@ replace
+	virtual void skeleton_bone_set_transform(RID p_skeleton, int p_bone, const Transform3D &p_transform) override;
+	virtual void skeleton_bone_set_transforms(RID p_skeleton, const Vector<float> &p_transforms) override;
+@@ end
+
+@@ file: servers/rendering/renderer_rd/storage_rd/mesh_storage.cpp
+@@ hunk: bulk setter
+@@ in: void MeshStorage::skeleton_bone_set_transform(RID p_skeleton, int p_bone, const Transform3D &p_transform) {
+@@ find
+	_skeleton_make_dirty(skeleton);
+}
+@@ replace
+	_skeleton_make_dirty(skeleton);
+}
+
+// lumora: every bone of a skin in one go, same 12 float rows the one bone setter writes, so a skin is one queued call - xlinka
+void MeshStorage::skeleton_bone_set_transforms(RID p_skeleton, const Vector<float> &p_transforms) {
+	Skeleton *skeleton = skeleton_owner.get_or_null(p_skeleton);
+
+	ERR_FAIL_NULL(skeleton);
+	ERR_FAIL_COND(skeleton->use_2d);
+	ERR_FAIL_COND(p_transforms.size() % 12 != 0);
+	ERR_FAIL_COND(p_transforms.size() > (int)skeleton->data.size());
+
+	memcpy(skeleton->data.ptr(), p_transforms.ptr(), p_transforms.size() * sizeof(float));
+
+	_skeleton_make_dirty(skeleton);
+}
+@@ end
+
+@@ file: drivers/gles3/storage/mesh_storage.h
+@@ hunk: bulk setter
+@@ near: virtual void skeleton_bone_set_transform(RID p_skeleton, int p_bone, const Transform3D &p_transform) override;
+@@ find
+	virtual void skeleton_bone_set_transform(RID p_skeleton, int p_bone, const Transform3D &p_transform) override;
+@@ replace
+	virtual void skeleton_bone_set_transform(RID p_skeleton, int p_bone, const Transform3D &p_transform) override;
+	virtual void skeleton_bone_set_transforms(RID p_skeleton, const Vector<float> &p_transforms) override;
+@@ end
+
+@@ file: drivers/gles3/storage/mesh_storage.cpp
+@@ hunk: bulk setter
+@@ in: void MeshStorage::skeleton_bone_set_transform(RID p_skeleton, int p_bone, const Transform3D &p_transform) {
+@@ find
+	_skeleton_make_dirty(skeleton);
+}
+@@ replace
+	_skeleton_make_dirty(skeleton);
+}
+
+// lumora: every bone of a skin in one go, same 12 float rows the one bone setter writes, so a skin is one queued call - xlinka
+void MeshStorage::skeleton_bone_set_transforms(RID p_skeleton, const Vector<float> &p_transforms) {
+	Skeleton *skeleton = skeleton_owner.get_or_null(p_skeleton);
+
+	ERR_FAIL_NULL(skeleton);
+	ERR_FAIL_COND(skeleton->use_2d);
+	ERR_FAIL_COND(p_transforms.size() % 12 != 0);
+	ERR_FAIL_COND(p_transforms.size() > (int)skeleton->data.size());
+
+	memcpy(skeleton->data.ptr(), p_transforms.ptr(), p_transforms.size() * sizeof(float));
+
+	_skeleton_make_dirty(skeleton);
+}
+@@ end
+
+@@ file: scene/3d/skeleton_3d.cpp
+@@ hunk: one call per skin
+@@ near: E->skeleton_version = version;
+@@ find
+				for (uint32_t i = 0; i < bind_count; i++) {
+					uint32_t bone_index = E->skin_bone_indices_ptrs[i];
+					ERR_CONTINUE(bone_index >= (uint32_t)len);
+					Transform3D bind_pose_transform = skin->get_bind_pose(i);
+					if (bonesptr[bone_index].is_skin_scaled) {
+						bind_pose_transform = bind_pose_transform.scaled(bonesptr[bone_index].skin_scale);
+					}
+					rs->skeleton_bone_set_transform(skeleton, i, bonesptr[bone_index].global_pose * bind_pose_transform);
+				}
+@@ replace
+				// lumora: the whole skin goes over in one call, one per bone was a queue push each with the renderer on its
+				// own thread and hundreds a frame per avatar. a bind past the bone count logs and sends identity - xlinka
+				Vector<float> transforms;
+				transforms.resize(bind_count * 12);
+				float *dataptr = transforms.ptrw();
+
+				for (uint32_t i = 0; i < bind_count; i++, dataptr += 12) {
+					uint32_t bone_index = E->skin_bone_indices_ptrs[i];
+					Transform3D xform;
+					if (likely(bone_index < (uint32_t)len)) {
+						Transform3D bind_pose_transform = skin->get_bind_pose(i);
+						if (bonesptr[bone_index].is_skin_scaled) {
+							bind_pose_transform = bind_pose_transform.scaled(bonesptr[bone_index].skin_scale);
+						}
+						xform = bonesptr[bone_index].global_pose * bind_pose_transform;
+					} else {
+						ERR_PRINT("Skin bind #" + itos(i) + " refers to bone index " + itos(bone_index) + ", which is greater than the skeleton bone count: " + itos(len) + ".");
+					}
+
+					dataptr[0] = xform.basis.rows[0][0];
+					dataptr[1] = xform.basis.rows[0][1];
+					dataptr[2] = xform.basis.rows[0][2];
+					dataptr[3] = xform.origin.x;
+					dataptr[4] = xform.basis.rows[1][0];
+					dataptr[5] = xform.basis.rows[1][1];
+					dataptr[6] = xform.basis.rows[1][2];
+					dataptr[7] = xform.origin.y;
+					dataptr[8] = xform.basis.rows[2][0];
+					dataptr[9] = xform.basis.rows[2][1];
+					dataptr[10] = xform.basis.rows[2][2];
+					dataptr[11] = xform.origin.z;
+				}
+
+				rs->skeleton_bone_set_transforms(skeleton, transforms);
+@@ end

@@ -12,7 +12,6 @@ public sealed class InspectorNoteEditor : Component
     private const float RefreshInterval = 0.25f;
     private float _refresh;
 
-    // The note component only exists once someone writes one, so an untouched component carries nothing.
     [SyncMethod]
     public void OnTyped(TextInput input, string text)
     {
@@ -31,7 +30,6 @@ public sealed class InspectorNoteEditor : Component
             note.Note.Value = text;
     }
 
-    // Picks up an edit from another panel or peer, never under the caret of the person typing here.
     public override void OnUpdate(float delta)
     {
         if ((_refresh += delta) < RefreshInterval)

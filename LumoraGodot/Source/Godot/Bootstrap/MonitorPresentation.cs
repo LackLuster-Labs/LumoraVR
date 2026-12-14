@@ -5,8 +5,8 @@ using Godot;
 
 namespace Lumora.Source.Godot.Bootstrap;
 
-// Composite camera feeds through the window's normal canvas. The window stays attached to its own
-// viewport, so resizing and capture software see one complete frame, including the letterbox bars.
+// camera feeds composite through the window's normal canvas
+// the window stays on its own viewport so resizing and capture software see one complete frame, letterbox bars included
 public partial class MonitorPresentation : CanvasLayer
 {
     private TextureRect? _picture;

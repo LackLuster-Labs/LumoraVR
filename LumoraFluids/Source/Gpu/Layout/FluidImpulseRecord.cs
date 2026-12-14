@@ -6,8 +6,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// The frame's summed impulse on one rigid body, linear and angular about the body origin.
-// std430, 32 B; FluidLayout.glsli declares the same bytes.
+// frame's summed impulse on one rigid body, linear and angular about the body origin
+// std430, 32 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidImpulseRecord
 {

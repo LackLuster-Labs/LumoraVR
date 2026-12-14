@@ -3,7 +3,6 @@
 
 namespace Lumora.Script;
 
-// Each value of a plus the one at the same place in b, as long as the shorter list.
 [Node("Data/Lists/Math/Add Lists", Description = "Each value of a plus the one at the same place in b, as long as the shorter list.",
     Keywords = "element-wise add, per item, zip")]
 public sealed class AddLists : ReadNode

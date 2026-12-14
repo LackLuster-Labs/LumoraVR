@@ -3,7 +3,6 @@
 
 namespace Lumora.Script;
 
-// What a JSON value is.
 public enum ScriptJsonKind : byte
 {
     Null,

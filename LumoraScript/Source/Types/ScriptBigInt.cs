@@ -7,14 +7,7 @@ using System.Numerics;
 
 namespace Lumora.Script;
 
-// A whole number of any size, the script type "bigint". It travels as a handle the way text does: it never
-// changes once made, and it is compared and hashed by value, so two equal numbers are one dictionary key. An
-// unset one reads as 0.
-//
-// One number holds at most MaxBits bits, and a node whose answer would be longer stops the call before it starts
-// working it out. That is a crash guard, not a limit: a node is one host call, which the per-call stop cannot
-// interrupt, and a number a few megabytes long takes seconds to multiply or write out as text, or runs the
-// machine out of memory on a Pow. 262,144 bits is about 79,000 digits. -xlinka
+// Cap integer size because host calls cannot be interrupted by the script budget; large multiplication, powers and formatting can stall or exhaust memory. - xlinka
 public sealed class ScriptBigInt : IEquatable<ScriptBigInt>, IComparable<ScriptBigInt>
 {
     public const int MaxBits = 1 << 18;
@@ -36,20 +29,19 @@ public sealed class ScriptBigInt : IEquatable<ScriptBigInt>, IComparable<ScriptB
         return new ScriptBigInt(value);
     }
 
-    // An unset handle is 0.
+    // an unset handle is 0
     public static BigInteger ValueOf(ScriptBigInt? number) => number?.Value ?? BigInteger.Zero;
 
     public static long Bits(ScriptBigInt? number) => number == null ? 0 : (long)number.Value.GetBitLength();
 
-    // Stops the call when an answer of that many bits would not fit.
     public static void Fits(long bits)
     {
         if (bits > MaxBits)
             throw new OverflowException($"the answer would be a big integer of more than {MaxBits:N0} bits");
     }
 
-    // Decimal, with a sign in front if any, or hexadecimal after 0x. Spaces round it and _ between digits are
-    // let through. Text that is not one, or one too long to fit, is not taken.
+    // decimal with optional sign, or hex after 0x. surrounding spaces and _ between digits allowed
+    // invalid or too long text is rejected
     public static bool TryParse(string? text, out ScriptBigInt number)
     {
         number = Zero;
@@ -70,7 +62,7 @@ public sealed class ScriptBigInt : IEquatable<ScriptBigInt>, IComparable<ScriptB
             var digits = trimmed[2..];
             if (digits.Length == 0 || (long)digits.Length * 4 > MaxBits + 4)
                 return false;
-            // A leading 0 keeps the top digit from reading as a sign.
+            // leading 0 stops the top hex digit reading as a sign
             if (!BigInteger.TryParse("0" + digits, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out value))
                 return false;
         }
@@ -92,9 +84,6 @@ public sealed class ScriptBigInt : IEquatable<ScriptBigInt>, IComparable<ScriptB
         return true;
     }
 
-    // What the math nodes do with them: an unset input is 0, division truncates toward zero and leaves the
-    // remainder the dividend's sign as whole numbers do, and dividing by zero stops the call as it does for
-    // an int.
     public static ScriptBigInt Add(ScriptBigInt? a, ScriptBigInt? b) => Of(ValueOf(a) + ValueOf(b));
 
     public static ScriptBigInt Subtract(ScriptBigInt? a, ScriptBigInt? b) => Of(ValueOf(a) - ValueOf(b));
@@ -105,9 +94,10 @@ public sealed class ScriptBigInt : IEquatable<ScriptBigInt>, IComparable<ScriptB
         return Of(ValueOf(a) * ValueOf(b));
     }
 
-    public static ScriptBigInt Divide(ScriptBigInt? a, ScriptBigInt? b) => Of(BigInteger.Divide(ValueOf(a), ValueOf(b)));
+    // x / 0 is zero, same as the other integer divisions
+    public static ScriptBigInt Divide(ScriptBigInt? a, ScriptBigInt? b) => ValueOf(b).IsZero ? Zero : Of(BigInteger.Divide(ValueOf(a), ValueOf(b)));
 
-    public static ScriptBigInt Remainder(ScriptBigInt? a, ScriptBigInt? b) => Of(BigInteger.Remainder(ValueOf(a), ValueOf(b)));
+    public static ScriptBigInt Remainder(ScriptBigInt? a, ScriptBigInt? b) => ValueOf(b).IsZero ? Zero : Of(BigInteger.Remainder(ValueOf(a), ValueOf(b)));
 
     public static ScriptBigInt Negate(ScriptBigInt? value) => Of(-ValueOf(value));
 
@@ -124,8 +114,7 @@ public sealed class ScriptBigInt : IEquatable<ScriptBigInt>, IComparable<ScriptB
     public static ScriptBigInt GreatestCommonDivisor(ScriptBigInt? a, ScriptBigInt? b)
         => Of(BigInteger.GreatestCommonDivisor(ValueOf(a), ValueOf(b)));
 
-    // A power below zero is the whole part of one over it: 0 for anything past 1 in size, and 1 over 0 stops
-    // the call.
+    // negative power gives the whole part of 1 over it, 0 for anything bigger than 1 in size, 1 over 0 stops the call
     public static ScriptBigInt Pow(ScriptBigInt? value, int power)
     {
         var x = ValueOf(value);
@@ -141,9 +130,9 @@ public sealed class ScriptBigInt : IEquatable<ScriptBigInt>, IComparable<ScriptB
         return Of(BigInteger.Pow(x, power));
     }
 
-    // value to the power, all modulo modulus, worked out without the full power: what keys and checksums
-    // need. A modulus of 0 stops the call, a power below zero is refused the same way. Each bit of the power
-    // squares a number the modulus' size, so both are held to PowModBits, the size of the largest keys in use.
+    // modular power without building the full power, for keys and checksums. modulus 0 or a negative power stops the
+    // call
+    // each power bit squares a modulus-sized number so both are capped at PowModBits, the largest keys in use
     public const int PowModBits = 4096;
 
     public static ScriptBigInt PowMod(ScriptBigInt? value, ScriptBigInt? power, ScriptBigInt? modulus)
@@ -155,7 +144,7 @@ public sealed class ScriptBigInt : IEquatable<ScriptBigInt>, IComparable<ScriptB
         return Of(BigInteger.ModPow(ValueOf(value), ValueOf(power), ValueOf(modulus)));
     }
 
-    // To a fixed-size number, held at the ends of its range when too big for it.
+    // clamps to the long range when too big
     public static long ToLong(ScriptBigInt? value)
     {
         var x = ValueOf(value);
@@ -168,10 +157,10 @@ public sealed class ScriptBigInt : IEquatable<ScriptBigInt>, IComparable<ScriptB
         return x > int.MaxValue ? int.MaxValue : x < int.MinValue ? int.MinValue : (int)x;
     }
 
-    // The nearest double, infinite past its range.
+    // nearest double, infinite past its range
     public static double ToDouble(ScriptBigInt? value) => (double)ValueOf(value);
 
-    // A double's whole part; one that is not a finite number is 0.
+    // whole part of a double, non-finite gives 0
     public static ScriptBigInt FromDouble(double value) => double.IsFinite(value) ? Of(new BigInteger(Math.Truncate(value))) : Zero;
 
     public override string ToString() => Value.ToString(CultureInfo.InvariantCulture);

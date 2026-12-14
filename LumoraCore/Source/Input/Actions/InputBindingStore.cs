@@ -10,16 +10,8 @@ using Lumora.Core.Logging;
 
 namespace Lumora.Core.Input.Actions;
 
-// Reads and writes the user's binding overrides as JSON.
-//
-// Only actions the user actually changed are written. That is not a size optimization: it means a
-// later build can move a default (fix a bad shipped binding, add a gamepad column) and everybody
-// picks it up, while the three keys somebody deliberately remapped stay remapped. An action that
-// was deliberately CLEARED is written as an empty list, which is why "absent" and "empty" have to
-// stay distinguishable.
-//
-// Control ids are written out longhand ("Keyboard/W", "Gamepad/FaceDown") rather than as numbers,
-// so the file is readable and survives us reordering an enum. -xlinka
+// persist only changed bindings with empty distinct from absent
+// string control IDs survive enum reordering - xlinka
 public static class InputBindingStore
 {
     public const string SettingsKey = "Engine.Input.Bindings";
@@ -70,9 +62,8 @@ public static class InputBindingStore
         writer.WriteEndObject();
     }
 
-    // Layer stored overrides onto a map that already holds the shipped defaults. Anything malformed
-    // is skipped and the default is kept: a corrupt binding file must never leave someone unable to
-    // walk. True when an override written by an older map was moved on, so the caller saves it back.
+    // onto shipped defaults. malformed entries skipped, default kept, a corrupt file must never block walking
+    // true when an older maps override migrated, caller saves it back
     public static bool Apply(InputBindingMap map, string? json)
     {
         if (map == null || string.IsNullOrWhiteSpace(json))
@@ -133,6 +124,10 @@ public static class InputBindingStore
                 moved |= MovePadColumn(map);
             if (storedVersion < 4)
                 moved |= MoveFlyDownOffCtrl(map);
+            if (storedVersion < 5)
+                moved |= KeepVoiceOffTakenKeys(map);
+            if (storedVersion < 6)
+                moved |= SeparateToolSecondary(map);
             return moved;
         }
         catch (Exception ex)
@@ -142,10 +137,45 @@ public static class InputBindingStore
         }
     }
 
-    // A backstep override saved before G opened the chat carries G with it whenever any part of the action
-    // was rebound, the pad half included, because an override stores the whole list. Left there, G would
-    // hop you backwards and open the chat at once. It goes to B with the stock map, unless the user already
-    // put B on something of their own, and then the backstep keeps only its other controls. -xlinka
+    // Overrides include every device family. A keyboard-only rebind can still carry the old VR defaults.
+    private static bool SeparateToolSecondary(InputBindingMap map)
+    {
+        bool changed = false;
+        foreach (var hand in new[] { map.Left, map.Right })
+        {
+            var secondary = hand.Secondary;
+            int vrCount = 0;
+            bool faceButton = false, menuTap = false;
+            foreach (var binding in secondary.Bindings)
+            {
+                if (binding.Control.Device != InputDeviceKind.VRController)
+                    continue;
+                vrCount++;
+                if (binding.Modifiers.Count != 0 || binding.Source != BindingAxis.Auto
+                    || binding.Target != BindingAxis.Auto || binding.Scale != 1f)
+                    continue;
+                faceButton |= binding.Control == ControlRef.VR(hand.Side, InputControlCatalog.VRSecondary);
+                menuTap |= binding.Control == ControlRef.VR(hand.Side, InputControlCatalog.VRMenuTap);
+            }
+            if (secondary.IsOverridden && vrCount == 2 && faceButton && menuTap)
+            {
+                secondary.ClearBindings(InputDeviceKind.VRController);
+                secondary.Bind(ControlRef.VR(hand.Side, InputControlCatalog.VRSelectPress));
+                changed = true;
+            }
+
+            var menu = hand.ContextMenu;
+            // VR had no dedicated menu bindings. Keep explicit clears and custom VR bindings.
+            if (menu.IsOverridden && menu.Bindings.Count > 0 && !menu.HasBindingFor(InputDeviceKind.VRController))
+            {
+                menu.Bind(ControlRef.VR(hand.Side, InputControlCatalog.VRSecondary));
+                menu.Bind(ControlRef.VR(hand.Side, InputControlCatalog.VRMenuTap));
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
     private static bool MoveBackstepOffChatKey(InputBindingMap map)
     {
         var backstep = map.Locomotion.BlinkBackstep;
@@ -188,10 +218,48 @@ public static class InputBindingStore
         return true;
     }
 
-    // Version 4 made ctrl the camera's chord key, so a saved free-camera altitude list that still sinks on the
-    // stock ctrl keys would drop the camera through the floor every time ctrl + right is held to look. The plain
-    // ctrl keys go and C comes in with the stock scale, unless the list already sinks on C. Anything else in it
-    // is the user's and stays. -xlinka
+    // the voice keys came in with version 5. a key already given to another action stays on it, or M bound to
+    // anything before would now mute on every press
+    private static bool KeepVoiceOffTakenKeys(InputBindingMap map)
+    {
+        bool changed = false;
+        foreach (var voice in map.Voice.Set.Actions)
+        {
+            if (voice.IsOverridden)
+                continue;
+            var kept = new List<InputBinding>();
+            foreach (var binding in voice.Bindings)
+            {
+                if (binding.Modifiers.Count > 0 || !TakenByOverride(map, voice, binding.Control))
+                    kept.Add(binding);
+            }
+            if (kept.Count == voice.Bindings.Count)
+                continue;
+            voice.ClearBindings();
+            foreach (var binding in kept)
+                voice.Bind(binding);
+            voice.IsOverridden = true;
+            changed = true;
+            Logger.Log($"InputBindingStore: left {voice.Path} off controls a rebound action already uses, it keeps {voice.DescribeBindings(InputDeviceKind.Keyboard, InputDeviceKind.Mouse)}.");
+        }
+        return changed;
+    }
+
+    private static bool TakenByOverride(InputBindingMap map, InputAction except, in ControlRef control)
+    {
+        foreach (var action in map.AllActions())
+        {
+            if (ReferenceEquals(action, except) || !action.IsOverridden)
+                continue;
+            foreach (var binding in action.Bindings)
+            {
+                if (binding.Control == control && binding.Modifiers.Count == 0)
+                    return true;
+            }
+        }
+        return false;
+    }
+
     private static bool MoveFlyDownOffCtrl(InputBindingMap map)
     {
         var fly = map.Camera.FlyVertical;
@@ -225,8 +293,6 @@ public static class InputBindingStore
         return true;
     }
 
-    // The pad column as it shipped before version 3, by action. Only the controls: the axes and scales on them
-    // never mattered to whether a control was the stock one.
     private static readonly Dictionary<string, string[]> PadColumnV2 = new(StringComparer.Ordinal)
     {
         ["Locomotion/Move"] = new[] { InputControlCatalog.PadLeftStick },
@@ -252,13 +318,8 @@ public static class InputBindingStore
 
     private static bool IsPad(InputBinding binding) => binding.Control.Device == InputDeviceKind.Gamepad;
 
-    // Version 3 moved most of the pad column, and an override stores an action's whole list, pad half and all,
-    // whichever half was rebound. So a keyboard rebind of crouch saved before carries LT along, which is the grab
-    // now. For each saved action: the stock pad controls that moved away go, and the new stock ones come in, but
-    // only where the user never touched the pad half (it still held exactly the old stock, or nothing because
-    // the action had no pad control before). A pad half they rebound or cleared is theirs and stays as it is.
-    // Then the other way round: a new stock control lands nowhere a rebound action in the same set already put
-    // one of the user's own choices, and that action keeps the rest of its stock. -xlinka
+    // migrate a pad binding only when it matches old stock or is empty; preserve rebound pad choices
+    // never assign a new stock control already used by another rebound action in the same set - xlinka
     private static bool MovePadColumn(InputBindingMap map)
     {
         bool changed = false;
@@ -345,8 +406,9 @@ public static class InputBindingStore
         return changed;
     }
 
-    // A plain binding on this control that another rebound action in the same set holds as the user's own pick
-    // rather than as stock carried along. Digital on both sides: analog overlaps are allowed on purpose.
+    // another rebound action in the same set holds a plain binding on this control as the user's own pick, not
+    // carried stock
+    // digital both sides only, analog overlaps are allowed on purpose
     private static bool TakenByOwnChoice(InputAction action, in ControlRef control)
     {
         if (action.Kind != InputActionKind.Digital || action.Set == null)
@@ -365,7 +427,7 @@ public static class InputBindingStore
         return false;
     }
 
-    // What the shipped map binds an action to, read off a scratch pass of the defaults and put back after.
+    // shipped bindings for the action, applies defaults to it, reads them, restores what it had
     private static List<InputBinding> StockBindings(InputBindingMap map, InputAction action)
     {
         var saved = new List<InputBinding>(action.Bindings);

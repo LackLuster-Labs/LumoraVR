@@ -5,7 +5,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// The 4x4 matrix that changes nothing it is multiplied with: no move, no turn, a scale of one.
 [Node("Math/Matrices/Identity 4x4", Description = "The 4x4 matrix that changes nothing it is multiplied with: no move, no turn, a scale of one.")]
 public sealed class Identity4x4 : ValueNode
 {

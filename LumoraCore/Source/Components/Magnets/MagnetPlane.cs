@@ -6,11 +6,10 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Magnets;
 
-// Infinite surface through this slot. The item drops onto it along the normal.
 [ComponentCategory("Interaction/Magnets")]
 public class MagnetPlane : MagnetGuide
 {
-    // In local space. Up makes this a table top.
+    // local space, Up makes it a table top
     public readonly Sync<float3> Normal;
 
     public MagnetPlane()
@@ -35,8 +34,7 @@ public class MagnetPlane : MagnetGuide
         var local = slot.GlobalPointToLocal(worldPosition);
         position = slot.LocalPointToGlobal(local - normal * float3.Dot(local, normal));
 
-        // Any direction lying in the plane will do for forward; take the guide's own forward and
-        // flatten it, falling back to its right when the two are parallel.
+        // any in-plane direction works for forward, flatten the guides forward and fall back to its right when parallel
         var forward = float3.Forward - normal * float3.Dot(float3.Forward, normal);
         if (forward.LengthSquared < 1e-8f)
             forward = float3.Right - normal * float3.Dot(float3.Right, normal);

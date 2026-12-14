@@ -19,14 +19,12 @@ public enum ImportStage
     Failed
 }
 
-// One value carrying everything the in-world readout needs: which stage, how far through, and the
-// N-of-M counts for the stages that HAVE counts (textures, mesh nodes). Reported from the importer,
-// which runs off the world thread, so it stays a struct with no references to the data model. -xlinka
+// Reported off the world thread; must contain no data-model references. Counts are optional per stage.
 public readonly struct ImportProgress
 {
     public readonly ImportStage Stage;
 
-    // 0..1 overall, or negative when the stage cannot say.
+    // 0..1 overall, negative when the stage can't tell
     public readonly float Fraction;
 
     public readonly int Done;

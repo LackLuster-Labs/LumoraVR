@@ -1,0 +1,26 @@
+about: when the render thread quits the main thread takes the rendering device back, so its finalize runs at exit instead of refusing
+# the render thread called make_current on the main device when it started and nothing gave it back when it quit,
+# so the display server deleting the device on the main thread hit the render thread guard in finalize. it flushed
+# nothing, never waited on the transfer workers, freed nothing and the context went away under a live device, on
+# every quit with the render on its own thread (every player from their second start). found 12-08 in the hdrcube
+# runs, the separate thread quits log 'finalize can only be called from the render thread' at shutdown
+
+@@ file: servers/rendering/rendering_server_default.cpp
+@@ hunk: hand the device back to the main thread
+@@ in: void RenderingServerDefault::finish() {
+@@ find
+		server_thread = Thread::MAIN_ID;
+	} else {
+		_finish();
+@@ replace
+		server_thread = Thread::MAIN_ID;
+#ifdef RD_ENABLED
+		// lumora: the render thread took the main device when it started, it is gone now so the main thread owns it
+		// again and finalize at exit can flush and free - xlinka
+		if (RenderingDevice *rd = RenderingDevice::get_singleton()) {
+			rd->make_current();
+		}
+#endif // RD_ENABLED
+	} else {
+		_finish();
+@@ end

@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Core.Math;
 
-// A 2x2 matrix, column-major like float4x4: c0 and c1 are its columns.
+// column-major like float4x4, c0 and c1 are columns
 [StructLayout(LayoutKind.Sequential)]
 public struct float2x2 : IEquatable<float2x2>
 {
@@ -22,7 +22,7 @@ public struct float2x2 : IEquatable<float2x2>
         this.c1 = c1;
     }
 
-    // Row by row, the way it is written down.
+    // args row by row, stored as columns
     public float2x2(float m00, float m01, float m10, float m11)
     {
         c0 = new float2(m00, m10);
@@ -55,7 +55,7 @@ public struct float2x2 : IEquatable<float2x2>
 
     public float Determinant => c0.x * c1.y - c1.x * c0.y;
 
-    // A singular matrix inverts to zero rather than to infinities.
+    // singular inverts to zero, not infinities
     public float2x2 Inverse
     {
         get
@@ -76,9 +76,8 @@ public struct float2x2 : IEquatable<float2x2>
 
     public static float2x2 Scale(float2 scale) => new(new float2(scale.x, 0f), new float2(0f, scale.y));
 
-    // An angle and a scale such that Rotation(radians) * Scale(scale) gives the matrix back when it has no
-    // shear. Scale is each column's length, x taken negative when the matrix mirrors; the angle is read
-    // from x, or from y when x has no length.
+    // Rotation(radians) * Scale(scale) rebuilds the matrix when it has no shear. scale is each column's length, x
+    // negative when it mirrors. angle read from x, or from y when x has no length
     public void Decompose(out float radians, out float2 scale)
     {
         scale = new float2(c0.Length, c1.Length);

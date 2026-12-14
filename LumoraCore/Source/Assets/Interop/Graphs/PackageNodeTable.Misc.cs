@@ -5,13 +5,21 @@ using System;
 
 namespace Lumora.Core.Assets.Interop;
 
-// Time kept since a reset, sounds played once, tweens, scoped variables, counters, and the components that
-// only remember what an on-change node saw last. -xlinka
 internal static partial class PackageNodeTable
 {
+    // theirs binds a named read on the slot the node stands on. a script here gathers nodes from several slots and its
+    // own slot can sit outside the space the variable lives in (a tool's functions under their own space) - xlinka
+    private static void FromOwnSlot(PackageNodeScope s, string node)
+    {
+        if (s.Index.LiveSlot(s.Node.SlotId, out _) is { } own)
+            s.Bind(node, "slot", own, "slot");
+        else
+            s.Wire(s.Add("SelfSlot"), "slot", node, "slot");
+    }
+
     private static void Misc()
     {
-        // A render with no camera never starts, there or here: flow stops and nothing is written.
+        // a render with no camera never starts, here or in the package, flow stops and nothing gets written
         On("RenderToTextureAsset", s =>
         {
             if (!s.Unset("Camera"))
@@ -24,10 +32,10 @@ internal static partial class PackageNodeTable
             s.OutConstant("RenderedAssetURL", null);
         });
 
-        // What a change node saw last; a Watch remembers its own.
+        // Watch already retains the last value so these proxies need no runtime node - xlinka
         Same(_ => { }, "ValueProxy", "RefProxy", "DynamicVariableInputProxy");
 
-        // Seconds since the last reset, counting on from what the package saved.
+        // seconds since the last reset, continuing from what the package saved
         On("ElapsedTimeFloat", s =>
         {
             double saved = 0;
@@ -61,39 +69,13 @@ internal static partial class PackageNodeTable
 
         On("PlayOneShot", s =>
         {
-            const string signature = "audioclip,float3,float,float,float,float,float,float,int,audioRolloffCurve,audioTypeGroup,audioDistanceSpace,float,float,bool,bool,slot";
-            string play = s.Add("PlayOneShot", signature);
-            if (s.WorldOf("Clip") is { } clip)
-                s.Bind(play, "clip", clip, "audioclip");
-            else
-                s.In("Clip", play, "clip");
-            s.In("Point", play, "point");
-            s.In("Volume", play, "volume", 1d);
-            s.In("Speed", play, "speed", 1d);
-            s.In("SpatialBlend", play, "spatialBlend", 1d);
-            s.In("Doppler", play, "doppler", 1d);
-            s.In("MinDistance", play, "minDistance", 1d);
-            s.In("MaxDistance", play, "maxDistance", 500d);
-            s.In("Priority", play, "priority", 128d);
-            if (s.Feeder("Rolloff") is { Class: "ValueInput" } rolloff && rolloff.Value("Value") is string curve)
-                s.Set(play, "rolloff", curve == "LogarithmicClamped" ? "Logarithmic" : curve);
-            else
-                s.In("Rolloff", play, "rolloff");
-            s.In("Group", play, "group");
-            s.In("DistanceSpace", play, "distanceSpace", "Global");
-            s.In("MinScale", play, "minScale");
-            s.In("MaxScale", play, "maxScale");
-            s.In("IgnoreAudioEffects", play, "ignoreEffects");
-            if (s.Wired("Root"))
-                s.In("Root", play, "parent");
-            else
-                s.Wire(s.Add("SelfSlot"), "slot", play, "parent");
+            string play = FamilyC.OneShot(s);
             s.Op("", play);
             s.Out("Audio", play, "sound");
             s.Exit("OnStartedPlaying", play, "next");
         });
 
-        // To unwired means where the field already is.
+        // unwired To = where the field already is
         On("TweenValue", s =>
         {
             if (s.Arg(0) is not { } type)
@@ -155,7 +137,7 @@ internal static partial class PackageNodeTable
             s.Exit("OnNotFound", found, "false");
         });
 
-        // A scoped variable read by a name the graph keeps as a value, from the script's own slot up.
+        // scoped variable read by a name the graph holds as a value, a named one from its node's own slot up
         Same(s =>
         {
             var type = s.Node.Class.Contains("Object") ? ObjectType(s.Node.Args.Count > 0 ? s.Node.Args[0] : null) : s.Arg(0);
@@ -165,7 +147,7 @@ internal static partial class PackageNodeTable
                 return;
             }
             bool named = s.Node.Class.StartsWith("DynamicVariable", StringComparison.Ordinal);
-            // No named variable here holds a list, so one of that name is never there to read.
+            // named variables here never hold a list, so it always reads as missing
             if (type.StartsWith("list<", StringComparison.Ordinal))
             {
                 s.Problem("reads a named variable holding a list, which named variables here never hold; it reads as not there");
@@ -176,6 +158,8 @@ internal static partial class PackageNodeTable
             string read = s.Add("ReadScopedVariable", type);
             if (!named && s.Wired("Source"))
                 s.In("Source", read, "slot");
+            else if (named)
+                FromOwnSlot(s, read);
             else
                 s.Wire(s.Add("SelfSlot"), "slot", read, "slot");
             s.In(named ? "VariableName" : "Path", read, "path");
@@ -191,7 +175,7 @@ internal static partial class PackageNodeTable
             s.OutWorld("", asset);
         });
 
-        // Something there and not gone: Is Null, then Not.
+        // exists = Is Null, then Not
         On("ElementExists", s =>
         {
             var feeder = s.Feeder("Element");
@@ -208,7 +192,7 @@ internal static partial class PackageNodeTable
 
         Map("GetTag", "SlotTag", null, ins: "Instance=slot", outs: "=tag");
 
-        // The item at an index of a list, the item type's default outside it.
+        // list item at index, the item type's default out of range
         On("GetAtValue", s =>
         {
             if (s.Arg(0) is not { } list || !list.StartsWith("list<", StringComparison.Ordinal) || s.Arg(1) is not { } item)
@@ -236,14 +220,14 @@ internal static partial class PackageNodeTable
             s.Set(head, "node", "Head");
             s.Out("", head, "slot");
         });
-        On("IsPlatformDashOpened", s =>
+        Same(s =>
         {
             string presence = s.Add("UserPresence");
             s.In("User", presence, "user");
-            s.Out("", presence, "dashOpen");
-        });
+            s.Out("", presence, "platformDashOpen");
+        }, "IsPlatformDashOpened", "IsPlatformDashOpen");
 
-        // What to leave out, as what to show; the flash root it gives back is not kept here.
+        // invert exclusion flags into visibility inputs and discard the returned flash root - xlinka
         On("FlashHighlightHierarchy", s =>
         {
             string flash = s.Add("FlashHighlight");
@@ -262,16 +246,20 @@ internal static partial class PackageNodeTable
             s.Exit("Next", flash, "next");
         });
 
-        // An element's id is the element itself here, and a drive of an id field a drive of the reference.
+        // an element's id is the element itself here, driving an id field drives the ref
         On("ReferenceID", s => s.OutThrough("", "Element"));
-
-        On("OpenWorld", s => s.Fail("opens a world by its address in the package; scripts here never take anyone to another world"));
     }
 
-    // One up or down on a number something writes into: a field, or a value the graph keeps.
+    // step +1 or -1 on a written number, a field or a value the graph keeps
     private static void Step(PackageNodeScope s, bool up)
     {
         var target = VariableOf(s, "Variable");
+        if (target == null && (s.Unset("Variable") || s.Lost("Variable")))
+        {
+            s.Problem("the counter has no target, so it always fails");
+            s.OpThrough("", "OnFail");
+            return;
+        }
         var type = WrittenType(s);
         if (target == null || type == null)
         {
@@ -303,7 +291,7 @@ internal static partial class PackageNodeTable
         AfterWrite(s, step, reports, "OnWritten", "OnFail");
     }
 
-    // A package curve preset as our curve and direction.
+    // package curve preset to our curve and direction
     private static (string Curve, string Direction) Curve(string preset)
     {
         foreach (var direction in new[] { "InOut", "In", "Out" })

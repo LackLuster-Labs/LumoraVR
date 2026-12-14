@@ -1,11 +1,3 @@
-// Two complete PBS surfaces blended into one by a factor: a clean and a dirty version of the same wall, a
-// texture fading into another. Each layer has its own albedo, emission, normal, occlusion and reflectance at
-// its own tiling, and everything is mixed by the same amount.
-//
-// The amount is lerp_amount, or the lerp texture's red at its own tiling. multiply_values multiplies the
-// texture by lerp_amount and scales each layer's metallic, smoothness or specular map by its values, where
-// otherwise the map replaces them. Occlusion is read from red. -xlinka
-
 #include "res://Shaders/PBS_Surface_Common.gdshaderinc"
 
 uniform float lerp_amount : hint_range(0.0, 1.0) = 0.0;

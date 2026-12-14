@@ -3,7 +3,7 @@
 
 namespace Lumora.Script;
 
-// A value in one range carried to the same place in another, unclamped. Both ranges default to 0 to 1.
+// both ranges default to 0..1
 [Node("Math/Interpolation/Remap", Description = "A value in one range carried to the same place in another, unclamped.",
     Keywords = "map range, rescale, range")]
 public sealed class Remap : ValueNode

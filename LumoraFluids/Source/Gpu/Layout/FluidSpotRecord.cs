@@ -6,12 +6,9 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// A residue spot as the residue kernel reads it: bone-local position, its current volume, the residue bone it
-// rides, tint, the packed normal and flatten, and meta. NormalShape: the octahedral normal in 12 + 12 bits (x in
-// bits 0-11, y in 12-23), then the flatten in bits 24-31 (0..1, the short axis over the long). Meta: wetness in
-// bits 0-7, cure in bits 8-15, and bit 24 set for a spot on the wearer's head. This is the one spot format: the
-// synced FluidSpot packs its own way, and the people gather converts.
-// std430, 32 B; FluidLayout.glsli declares the same bytes.
+// NormalShape = octahedral normal 12 + 12 bits, x 0-11 y 12-23, flatten in 24-31 as 0..1 short axis over long
+// Meta = wetness bits 0-7, cure bits 8-15, bit 24 set for a spot on the wearer's head
+// std430, 32 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidSpotRecord
 {

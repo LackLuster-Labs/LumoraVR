@@ -2,39 +2,34 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives this slot's position and rotation to sit on a user's body node, with an offset that scales
-// with that user.
-//
-// The offset is applied in the node's own space and multiplied by the user's global scale, so a panel
-// parked half a metre in front of the head stays half a metre in front of a shrunk or grown avatar
-// instead of ending up inside their skull. -xlinka
 [ComponentCategory("Utility/Transforms")]
 public class PlaceAtUser : Component
 {
     public readonly Sync<FacingUserMode> Mode;
 
-    // The user followed in SpecificUser mode.
+    // only used in SpecificUser mode
     public readonly SyncRef<User> User;
 
-    // Sit on the head rather than the body root.
+    // head instead of the body root
     public readonly Sync<bool> UseHead;
 
-    // In the node's own space, scaled by the user.
+    // node's own space, scaled with the user
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> Offset;
 
-    // Applied after the node's rotation.
+    // applied after the node's rotation
     public readonly Sync<floatQ> RotationOffset;
 
-    // Take the node's rotation too, not just its position.
     public readonly Sync<bool> FollowRotation;
 
-    // Defaults to this slot's local position.
+    // defaults to this slot's local position
     public readonly FieldDrive<float3> Position;
 
-    // Defaults to this slot's local rotation.
+    // defaults to this slot's local rotation
     public readonly FieldDrive<floatQ> Rotation;
 
     private readonly NearestUserTracker _nearest = new();

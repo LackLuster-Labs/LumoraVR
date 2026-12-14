@@ -7,10 +7,6 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// A texture slot and a read of it. The texture the slot holds becomes a property of the material, named
-// by name or else after this node, so it can be swapped on the material without touching the graph.
-// Color space says what the texture holds: a picture, plain numbers, or a normal map. Per vertex it reads
-// the full size image, since a vertex has no pixel size to pick a smaller one by. -xlinka
 [Node("Texture/Image Texture", Description = "Samples a named material texture at the given UV coordinates.")]
 public sealed class ImageTexture : ShaderNode
 {
@@ -19,8 +15,6 @@ public sealed class ImageTexture : ShaderNode
         [Setting] TextureColorSpace colorSpace = TextureColorSpace.Color, [Setting] TextureFilter filter = TextureFilter.Linear,
         [Setting] TextureWrap wrap = TextureWrap.Repeat) => throw GpuOnly;
 
-    // The material property a node's texture slot is: the name typed on it, made usable, or else one made
-    // from the node's id. The editor asks this too, to find the property a card's slot shows.
     public static string UniformName(string nodeId, string? name)
     {
         var own = "tex_" + new string((nodeId ?? string.Empty).ToLowerInvariant().Where(char.IsAsciiLetterOrDigit).Take(24).ToArray());

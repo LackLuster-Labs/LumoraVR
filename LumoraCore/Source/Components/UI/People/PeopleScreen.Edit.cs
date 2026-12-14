@@ -10,12 +10,8 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI;
 
-// YOUR OWN PROFILE, EDITED, and the inventory picker it and the chat share.
-//
-// The page edits drafts; Save sends only what moved, so a field nobody touched is never written back over
-// an edit made from another machine. Pictures come out of the inventory: a photo is an item whose picture is
-// the photo, so a saved thing's picture hash is the image itself, already stored on the service. Choosing one
-// sends that hash and the service keeps it for as long as the profile points at it. -xlinka
+// YOUR OWN PROFILE, EDITED
+// save sends only what moved, an untouched field must never overwrite an edit from another machine -xlinka
 public sealed partial class PeopleScreen
 {
     private static readonly string[] SettableModes = { StatusModes.Online, StatusModes.Away, StatusModes.Busy, StatusModes.Invisible };
@@ -25,6 +21,7 @@ public sealed partial class PeopleScreen
     private string _draftBio = string.Empty;
     private string _draftStatusText = string.Empty;
     private string _draftMode = StatusModes.Online;
+    private string _seedMode = StatusModes.Online;
     private readonly List<string> _draftLanguages = new();
     private string _draftZone = string.Empty;
     private string _draftPronouns = string.Empty;
@@ -39,7 +36,7 @@ public sealed partial class PeopleScreen
     private PersonTab _pickReturnTab = PersonTab.Profile;
     private InventoryPicker? _picker;
 
-    private InventoryPicker Picker => _picker ??= new InventoryPicker(() => InventorySource, () => World,
+    private InventoryPicker Picker => _picker ??= new InventoryPicker(() => _inventory, () => World,
         () => _pane == PaneView.Pick, () =>
         {
             _paneDirty = true;
@@ -59,7 +56,9 @@ public sealed partial class PeopleScreen
         var shown = Shown();
         _draftBio = shown?.Bio ?? string.Empty;
         _draftStatusText = shown?.StatusText ?? string.Empty;
-        _draftMode = shown != null && Array.IndexOf(SettableModes, shown.StatusMode) >= 0 ? shown.StatusMode : StatusModes.Online;
+        // service's live status first, the bar may have just changed it ahead of the profile copy
+        _draftMode = Social?.OwnStatusMode ?? (shown != null && Array.IndexOf(SettableModes, shown.StatusMode) >= 0 ? shown.StatusMode : StatusModes.Online);
+        _seedMode = _draftMode;
         _draftLanguages.Clear();
         if (shown != null)
             _draftLanguages.AddRange(shown.Languages);
@@ -87,6 +86,14 @@ public sealed partial class PeopleScreen
         SetTab(PersonTab.Profile, force: true);
     }
 
+    private void FollowOwnStatus()
+    {
+        if (!_drafting || _draftMode != _seedMode || Social?.OwnStatusMode is not { } own || own == _seedMode)
+            return;
+        _draftMode = _seedMode = own;
+        _paneDirty = true;
+    }
+
     private void BuildEditItems()
     {
         if (!_drafting)
@@ -94,7 +101,6 @@ public sealed partial class PeopleScreen
         var shown = Shown();
         string name = shown?.Username ?? string.Empty;
         var tint = PeopleFormat.NameColor(shown?.NameColor);
-        // A supporter sees a picked animation play; anyone else is told before Save that it will not go through.
         bool supporter = shown?.AnimatedPictures == true;
 
         _bodyItems.AddRoot(new PeoplePictureItem("edit.picture", PeopleLocale.EditSectionPicture)
@@ -185,7 +191,7 @@ public sealed partial class PeopleScreen
             .Add(PeopleLocale.Cancel.Resolve(), PeopleAction.CancelEdit));
     }
 
-    // Whatever is being typed goes into its draft first: a press on Save is also a click away from it.
+    // flush the focused field into its draft first, pressing Save is also a focus loss
     private void FlushTyping()
     {
         var typing = TextInput.Focused;
@@ -203,7 +209,7 @@ public sealed partial class PeopleScreen
         FlushTyping();
 
         string statusText = _draftStatusText.Trim();
-        // the service holds the same rule; saying so here keeps a refusal from costing the rest of the edit
+        // service enforces the same rule, checked here so a refusal cant cost the rest of the edit
         string? pronouns = Lumora.Core.Social.ProfilePronouns.Normalize(_draftPronouns);
         if (pronouns == null)
         {
@@ -215,7 +221,7 @@ public sealed partial class PeopleScreen
         {
             Bio = _draftBio != shown.Bio ? _draftBio : null,
             StatusText = statusText != shown.StatusText ? statusText : null,
-            StatusMode = _draftMode != shown.StatusMode ? _draftMode : null,
+            StatusMode = _draftMode != _seedMode ? _draftMode : null,
             Languages = SameLanguages(_draftLanguages, shown.Languages) ? null : new List<string>(_draftLanguages),
             TimeZone = _draftZone != shown.TimeZone ? _draftZone : null,
             Pronouns = pronouns != (shown.Pronouns ?? string.Empty) ? pronouns : null,
@@ -273,8 +279,6 @@ public sealed partial class PeopleScreen
         }
     }
 
-    // What a refused save says. The service's own codes get the game's words, and the supporter perk says where
-    // the perk comes from.
     private static string RefusalOf(ApiResponse result) => result.Error switch
     {
         SupporterPerkError => PeopleLocale.AnimatedPerk.Resolve(),
@@ -282,11 +286,11 @@ public sealed partial class PeopleScreen
         _ => string.IsNullOrWhiteSpace(result.Message) ? PeopleLocale.ActionFailed.Resolve() : result.Message!,
     };
 
-    // The codes PUT /api/user/me/profile refuses an animated picture with (SOCIAL.md).
+    // error codes PUT /api/user/me/profile returns for an animated picture
     public const string SupporterPerkError = "supporter-perk";
     public const string PictureCheckError = "picture-check";
 
-    // where the perk comes from; the refusal offers it under the error
+    // where the perk comes from, the refusal offers it under the error
     public static readonly Uri PatreonPage = new("https://www.patreon.com/LumoraVR");
 
     private static bool SameLanguages(List<string> a, List<string> b)
@@ -383,7 +387,7 @@ public sealed partial class PeopleScreen
         ModalHost.For(Slot)?.Open(request);
     }
 
-    // The common sets, and none at all. A typed set stays in the box; picking one replaces it.
+    // common sets plus none. a typed set stays in the box, picking one replaces it
     private void PickPronouns()
     {
         if (!_drafting)

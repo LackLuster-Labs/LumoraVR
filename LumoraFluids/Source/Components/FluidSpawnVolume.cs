@@ -6,9 +6,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// Fluid that is there from the start. The host fills ledger cells straight from the shape (FluidSpawnFill, CPU
-// geometry, so a headless host spawns puddles too) and sets Spawned, which is saved: a saved world never doubles
-// it, and a Clear stays clear. GPU machines then reseed their particles from the cells like any late joiner.
+// host fills ledger cells on the CPU so a headless host spawns puddles too
+// Spawned is saved so a saved world never doubles it and a Clear stays clear
 [ComponentCategory("Physics/Fluids")]
 public sealed class FluidSpawnVolume : Component
 {
@@ -17,7 +16,7 @@ public sealed class FluidSpawnVolume : Component
     public readonly Sync<FluidShape> Shape = new(FluidShape.Box);
     // m
     public readonly Sync<float3> Size = new(new float3(0.35f, 0.03f, 0.35f));
-    // L; 0 = fill the shape
+    // L, 0 = fill the shape
     public readonly Sync<float> Litres = new(0f);
     public readonly Sync<bool> SpawnOnStart = new(true);
     public readonly Sync<bool> StartSettled = new(true);
@@ -27,7 +26,7 @@ public sealed class FluidSpawnVolume : Component
 
     private bool _requested;
 
-    // Litres the last fill proposed to the ledger, on the host.
+    // litres the last fill proposed to the ledger, host only
     public double LastFillLitres { get; private set; }
 
     public override void OnStart()
@@ -42,8 +41,8 @@ public sealed class FluidSpawnVolume : Component
         base.OnDestroy();
     }
 
-    // Fills it again on top of what is there, on the host; Call Method and the inspector use it for a volume that
-    // does not spawn on start.
+    // host only, fills again on top of what's there. Call Method and the inspector use it for volumes that don't
+    // spawn on start
     public void SpawnNow()
     {
         if (World?.IsAuthority != true)
@@ -53,7 +52,7 @@ public sealed class FluidSpawnVolume : Component
             Spawned.Value = false;
     }
 
-    // Once, on the host, the first update the world is loaded and the system is there.
+    // once, on the host, on the first update with the world loaded and the system present
     internal void FillOnHost(FluidSpace space)
     {
         if (IsDestroyed || Spawned.Value || !Enabled.Value || !(SpawnOnStart.Value || _requested))

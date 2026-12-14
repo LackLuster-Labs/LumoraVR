@@ -13,27 +13,17 @@ using Logger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Assets.Interop;
 
-// A package's node graphs, made into scripts on the imported object.
-//
-// Every connected graph becomes one script. It sits where the graph's nodes sat: on a slot named after the
-// folder that held them, under the nearest slot of the package that came across, since the node slots
-// themselves are pruned once their nodes are gone. Each package node is converted by its entry in
-// PackageNodeTable; one with no entry stays in the graph as a placeholder, so the graph shows where it was.
-// The nodes are laid out afresh rather than where the package kept them: its spacing does not fit our cards,
-// and a node it had that became several of ours had them all in one place, so its places unpacked into a cloud
-// of cards over one another. A graph that compiles is packed and runs; one that does not is packed all the
-// same and says why it does not run, so its owner can open it and finish it. -xlinka
 internal static class PackageNodeGraphs
 {
     public static bool IsNodeType(string encoded) => PackageTypeMap.IsVisualScripting(encoded);
 
     public static async Task ConvertAsync(Slot root, PackageNodeInput input, IReadOnlyDictionary<string, IWorldElement> byId,
-        PackageImportResult result)
+        PackageImportResult result, bool createCloudVariables)
     {
         if (input.Nodes.Count == 0 || root.IsDestroyed)
             return;
         var registry = ScriptEnvironment.Registry;
-        var index = new PackageNodeIndex(input, byId);
+        var index = new PackageNodeIndex(input, byId, createCloudVariables);
         bool avatar = root.GetComponentsInChildren<Lumora.Core.Components.Avatar.HumanoidRig>().Any(r => r.IsHumanoid);
 
         foreach (var group in index.Groups)
@@ -78,47 +68,49 @@ internal static class PackageNodeGraphs
                 continue;
             }
             ScriptGraphLayout.Arrange(writer.Graph, GraphLanguage.Script);
-            await Pack(home, writer, ModeFor(writer.Graph, registry, avatar), result);
+            // the compile runs on a worker and the loop comes back into the world's update straight from it. a method
+            // awaited here would finish inside the update and hand the rest of the loop to whatever context that
+            // frame ran under, off the world - xlinka
+            CompileResult? compiled = null;
+            string? unreadable = null;
+            try
+            {
+                compiled = await ScriptEnvironment.CompileAsync(writer.Graph).ConfigureAwait(false);
+                if (ErrorLines(compiled) is { Count: > 0 } lines)
+                    ScriptGraphLayout.Arrange(writer.Graph, GraphLanguage.Script, lines);
+                // a graph that does not read back throws when its nodes go in and takes the whole import with it, so
+                // it stays out and the rest comes in. checked on the worker so the world's update never pays - xlinka
+                if (ScriptGraphPacking.FormatProblem(writer.Graph) is { } format)
+                {
+                    compiled = null;
+                    unreadable = format;
+                }
+            }
+            catch (Exception ex)
+            {
+                unreadable = ex.Message;
+            }
+            await WorldContext.ToWorld();
+            Pack(home, writer, result, compiled, unreadable);
         }
         Logger.Log($"Package import: {result.ScriptsRunning} of {result.ScriptsMade} node graphs became running scripts; "
                  + $"{result.ScriptNodesConverted} nodes converted, {result.ScriptNodesUnconverted} not");
     }
 
-    // Values and the components serving a node do nothing on their own: a graph of only those is left out.
     private static bool Inert(PackageNode node)
         => node.Class.Contains('+') || node.Class is "ValueInput" or "ValueObjectInput" or "RefObjectInput" or "GlobalValue"
             or "GlobalReference" or "ValueDisplay" or "ObjectDisplay" or "ValueRelay" or "ObjectRelay"
             || PackageNodeTable.IsButtonSender(node);
 
-    // Stores first, so a write met later already knows the value it writes into; buttons last, so the receivers
-    // they start have already said where the values they read come from.
+    // stores first so a later write can resolve its target value
+    // buttons last so the started receivers already have value sources mapped
     private static int Order(PackageNode node)
         => node.Class is "StoredValue" or "StoredObject" or "DataModelValueFieldStore" or "DataModelObjectFieldStore" or "DataModelObjectRefStore"
             or "DataModelBooleanToggle" ? 0 : PackageNodeTable.IsButtonSender(node) ? 2 : 1;
 
-    // Where a graph runs. A graph in an avatar that reads its wearer's devices or machine, connects out from
-    // it, does something to its wearer, or works something out every frame, ran on the wearer's machine, so it
-    // runs on its author's, who wears it. A graph elsewhere that reads devices ran for whoever was at each
-    // machine. One elsewhere that asks who is at the machine (who let go of it, whose arm to put it on) means
-    // the person using it, which for a thing of someone's own is its author, so it runs on theirs; a world's
-    // own runs on the host all the same. Anything else runs on the host.
-    private static ScriptMode ModeFor(ScriptGraph graph, NodeRegistry registry, bool avatar)
-    {
-        bool input = false, machine = false, ticking = false;
-        foreach (var node in graph.Nodes)
-        {
-            if (!registry.TryGetDefinition(node.Type, out var definition))
-                continue;
-            input |= definition.Capability is Capability.Input or Capability.UsersAffect;
-            machine |= node.Type is "MachineUser" or "IsMachineUser" or "ConnectWebSocket";
-            ticking |= node.Type == "OnUpdate";
-        }
-        if (avatar)
-            return input || machine || ticking ? ScriptMode.Author : ScriptMode.Shared;
-        return input ? ScriptMode.Local : machine ? ScriptMode.Author : ScriptMode.Shared;
-    }
-
-    private static async Task Pack(Slot home, PackageGraphWriter writer, ScriptMode mode, PackageImportResult result)
+    // inside the world's update, the compile already done on a worker, nodes go into the world with the cards put
+    // away - xlinka
+    private static void Pack(Slot home, PackageGraphWriter writer, PackageImportResult result, CompileResult? compiled, string? unreadable)
     {
         var graph = writer.Graph;
         var bindings = writer.Bindings;
@@ -126,34 +118,18 @@ internal static class PackageNodeGraphs
         foreach (var problem in writer.Problems)
             result.ScriptProblems[problem] = result.ScriptProblems.GetValueOrDefault(problem) + 1;
 
-        CompileResult compiled;
-        Uri? url;
-        try
+        if (compiled == null)
         {
-            compiled = await ScriptEnvironment.CompileAsync(graph);
-            // A card with errors on it is taller by their lines, so the graph is laid out again around them.
-            if (ErrorLines(compiled) is { Count: > 0 } lines)
-                ScriptGraphLayout.Arrange(graph, GraphLanguage.Script, lines);
-            url = await ScriptGraphAsset.StoreAsync(graph);
-        }
-        catch (Exception ex)
-        {
-            await WorldContext.ToWorld();
-            Logger.Warn($"Package import: script '{home.Name.Value}' could not be stored: {ex.Message}");
+            Logger.Warn($"Package import: script '{home.Name.Value}' could not be read: {unreadable}");
             return;
         }
-        // The compile and the store finish on workers; the script goes on in the world.
-        await WorldContext.ToWorld();
-        if (home.IsDestroyed || url == null)
+        if (home.IsDestroyed)
             return;
 
-        var provider = home.AttachComponent<ScriptGraphProvider>();
-        provider.URL.Value = url;
-        var host = home.AttachComponent<ScriptHost>();
-        host.Mode.Value = mode;
-        host.Graph.Target = provider;
-        foreach (var binding in bindings)
-            host.Bindings.Add(binding.IsDestroyed ? null! : binding);
+        var standing = new IWorldElement?[bindings.Count];
+        for (int i = 0; i < standing.Length; i++)
+            standing[i] = bindings[i].IsDestroyed ? null : bindings[i];
+        ScriptGraphPacking.MakeNodes(home, graph, standing, ScriptGraphPlacement.Above(home, ScriptGraphLayout.Extent(graph, GraphLanguage.Script)), packed: true);
 
         if (compiled.Success)
         {
@@ -177,8 +153,7 @@ internal static class PackageNodeGraphs
         return lines;
     }
 
-    // The slot a graph's script goes on: under the nearest slot of the package that came across, named after
-    // the folder its nodes shared.
+    // a graph's script goes under the nearest imported package slot, named after the folder its nodes shared
     private static Slot Home(string? top, PackageNodeInput input, Slot root)
     {
         var record = top != null && input.Slots.TryGetValue(top, out var found) ? found : null;
@@ -212,7 +187,7 @@ internal static class PackageNodeGraphs
         return common is { Count: > 0 } ? common[^1] : null;
     }
 
-    // Root first.
+    // root first
     private static List<string> Chain(string slot, PackageNodeInput input)
     {
         var chain = new List<string>();

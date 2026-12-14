@@ -12,7 +12,7 @@ public delegate void SyncListElementsEvent(ISyncList list, int index, int count)
 
 public delegate void SyncListEvent(ISyncList list);
 
-public interface ISyncList : ISyncMember
+public interface ISyncList : ISyncMember, IWorldElement
 {
     int Count { get; }
 
@@ -22,10 +22,13 @@ public interface ISyncList : ISyncMember
 
     ISyncMember AddElement();
 
-    // Undo needs this to put a removed element back where it was; without it a restore could only append.
+    // undo puts a removed element back at its index, without this a restore could only append
     ISyncMember InsertElement(int index);
 
     void RemoveElement(int index);
+
+    // one clear on the wire, not a removal per entry
+    void Clear();
 
     event SyncListElementsEvent ElementsAdded;
 

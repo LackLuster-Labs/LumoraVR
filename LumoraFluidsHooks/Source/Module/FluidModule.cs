@@ -9,15 +9,11 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Fluids.Hooks;
 
-// The module's boot, called by the game's module initializer (FluidsLink). In an exported game that initializer
-// runs inside Godot's own .NET entry point, before Godot's function pointers are set, so a Godot call here would be
-// an access violation on every launch; and the data folder is not pinned yet, so it logs nothing either. It only
-// fills static registries (hook types, Loom enums and nodes, Create New, the locale feed, the GPU seam), which
-// also loads both module assemblies before the protocol schema hash is first computed. The Godot half waits for
-// the first fluid hook (FluidGodotStart).
-//
-// A failure here must not take the launch down. It is kept and logged once the engine has its log, at the first
-// locale change, which the runner raises at start. -xlinka
+// runs inside godot's .NET entry point before its function pointers are set, so a godot call here is an access
+// violation on every bloody launch
+// data folder isnt pinned yet so no logging. loads both module assemblies before the protocol schema hash is first
+// computed
+// a failure must not stop the launch, logged at first locale change -xlinka
 public static class FluidModule
 {
     private static int _booted;

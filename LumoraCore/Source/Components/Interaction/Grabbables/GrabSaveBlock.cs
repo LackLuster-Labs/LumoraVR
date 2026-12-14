@@ -6,41 +6,19 @@ using Helio.UI;
 
 namespace Lumora.Core.Components.Interaction;
 
-// Keeps the object it sits on out of saves: never while it is in someone's hand, and optionally
-// never at all. Also refuses the held-object menu's save-to-inventory route, for game pieces that
-// are meant to be played with rather than pocketed.
-//
-// Not a security measure. An inspector or a tool can clear the flag or copy the object out from
-// under it; the point is to stop the ordinary routes, not to make the object uncopyable.
-//
-// The world save filter walks the hierarchy and keeps whatever reports itself persistent, which on
-// a slot is just its Persistent field. So blocking a save means clearing that field, not
-// intercepting the writer - there is no per-slot save callback to hook, and adding one would put a
-// virtual call on every slot in the world to serve a handful of props.
-//
-// While-held is the case that actually bites. A grabbed object hangs under the hand's holder slot,
-// so a save taken mid-grab either captures it parented to a piece of somebody's rig or loses it
-// because the rig is not saved either. Neither is a state worth reloading, so the object steps out
-// of the save for the length of the grab and steps back in on release.
-//
-// Everything runs through one suppress/restore pair with a record of what the flag was BEFORE we
-// touched it, so a slot the author had already marked unsaveable is not quietly turned back on when
-// this component is disabled or the grip ends. We only ever undo our own change.
-//
-// Persistent is itself a non-persisted field, so a loaded slot always comes back saveable no matter
-// what it was when the save was written. That is why the always-on case re-asserts from start and
-// from the slot's own change event rather than being set once at attach. -xlinka
+// this save filter is not a security boundary; tools and inspectors can clear it
+// mid-grab saves would persist hand-relative placement
+// restore the prior Persistent flag and reassert on load because that flag itself is not saved - xlinka
 [ComponentCategory("Interaction/Grabbables")]
 [SingleInstancePerSlot]
 public class GrabSaveBlock : GrabEventBehaviour, ICustomInspectorUI
 {
-    // Step out of world saves while the object is being carried.
+    // skip world saves while carried
     public readonly Sync<bool> BlockWhileHeld;
 
-    // Step out of world saves permanently, carried or not.
+    // skip world saves always, carried or not
     public readonly Sync<bool> BlockWorldSave;
 
-    // Refuse the held-object menu's save-to-inventory action.
     public readonly Sync<bool> BlockInventorySave;
 
     private bool _suppressed;
@@ -55,7 +33,6 @@ public class GrabSaveBlock : GrabEventBehaviour, ICustomInspectorUI
         BlockInventorySave = new Sync<bool>(this, true);
     }
 
-    // True when slot or anything above it refuses to be filed away.
     public static bool BlocksInventorySave(Slot? slot)
     {
         for (var current = slot; current != null && !current.IsDestroyed; current = current.Parent)
@@ -91,7 +68,6 @@ public class GrabSaveBlock : GrabEventBehaviour, ICustomInspectorUI
         if (_hookedSlot && slot != null)
             slot.PersistentChanged -= OnSlotPersistentChanged;
         _hookedSlot = false;
-        // Leave the world in the state it would have been in without us.
         Restore();
         base.OnDestroy();
     }
@@ -137,8 +113,7 @@ public class GrabSaveBlock : GrabEventBehaviour, ICustomInspectorUI
         var slot = Slot;
         if (_suppressed || slot == null || slot.IsDestroyed)
             return;
-        // A protected slot is forced saveable by whatever protected it, and fighting that would
-        // only produce a write the next MarkProtected undoes.
+        // protected slots are forced saveable, fighting it is a write the next MarkProtected undoes
         if (slot.ForcedPersistent)
             return;
 
@@ -160,10 +135,8 @@ public class GrabSaveBlock : GrabEventBehaviour, ICustomInspectorUI
             Write(slot, _restoreValue);
     }
 
-    // The peer running this is the one holding the object, which does not necessarily mean it may
-    // edit the slot's own fields - a grab is permitted through the grab surface, and this is not on
-    // it. A refusal is a normal outcome in somebody else's content, so it is reported once and
-    // dropped rather than thrown into the middle of a release.
+    // holding doesnt grant this write, a grab passes through the grab surface and this isnt on it
+    // a refusal is normal in foreign content, reported once and dropped, never thrown into a release
     private void Write(Slot slot, bool value)
     {
         try
@@ -179,13 +152,12 @@ public class GrabSaveBlock : GrabEventBehaviour, ICustomInspectorUI
         }
     }
 
-    // Only reacts to the flag coming back ON, so re-clearing it cannot loop through this handler.
+    // only reacts to the flag coming back ON so re-clearing it can't loop through here
     private void OnSlotPersistentChanged(Slot slot)
     {
         if (slot == null || !slot.Persistent.Value || !_suppressed)
             return;
-        // Something turned it back on while we were meant to be holding it off. Take the new value
-        // as the one to restore later and put it back down.
+        // turned back on while suppressed, restore to true later and clear it again now
         _restoreValue = true;
         Write(slot, false);
     }
@@ -193,14 +165,14 @@ public class GrabSaveBlock : GrabEventBehaviour, ICustomInspectorUI
     public void BuildInspectorBody(UIBuilder ui)
     {
         var slot = Slot;
-        string state = slot == null || slot.IsDestroyed
-            ? "no slot"
-            : slot.ForcedPersistent ? "protected slot, cannot block"
-            : slot.Persistent.Value ? "in saves" : "out of saves";
-        InspectorStats.AddRow(ui, "Slot", state);
-        InspectorStats.AddRow(ui, "Reason",
-            !_suppressed ? "not blocking" : BlockWorldSave.Value ? "always" : "held");
-        InspectorStats.AddRow(ui, "Inventory", BlockInventorySave.Value ? "refused" : "allowed");
-        InspectorStats.AddRow(ui, "Carrier", Carrier?.Slot?.SlotName.Value ?? "none");
+        var state = slot == null || slot.IsDestroyed
+            ? GrabLocale.NoSlot
+            : slot.ForcedPersistent ? GrabLocale.ProtectedSlot
+            : slot.Persistent.Value ? GrabLocale.InSaves : GrabLocale.OutOfSaves;
+        InspectorStats.AddRow(ui, GrabLocale.SlotRow, state);
+        InspectorStats.AddRow(ui, GrabLocale.Reason,
+            !_suppressed ? GrabLocale.NotBlocking : BlockWorldSave.Value ? GrabLocale.Always : GrabLocale.Held);
+        InspectorStats.AddRow(ui, GrabLocale.Inventory, BlockInventorySave.Value ? GrabLocale.Refused : GrabLocale.Allowed);
+        InspectorStats.AddRow(ui, GrabLocale.Carrier, Carrier?.Slot?.SlotName.Value is { } carrier ? carrier : GrabLocale.None);
     }
 }

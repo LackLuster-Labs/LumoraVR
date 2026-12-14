@@ -5,9 +5,7 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Fluids.Hooks;
 
-// One renderer's surface parameters as the surface kernels read them: FluidSurfaceParams in
-// Compute/Include/FluidSurface.glsli, std430, 304 B. Offsets are pinned here and checked against the shader by
-// a test that has a kernel echo every field back.
+// FluidSurfaceParams in Compute/Include/FluidSurface.glsli, std430, 304 B. offsets pinned, change both sides together
 [StructLayout(LayoutKind.Explicit, Size = Size)]
 public unsafe struct FluidSurfaceParams
 {
@@ -36,7 +34,7 @@ public unsafe struct FluidSurfaceParams
     [FieldOffset(36)] public float ToLocal21;
     [FieldOffset(40)] public float ToLocal22;
     [FieldOffset(44)] public float ToLocal23;
-    // renderer local, m: where brick (0, 0, 0) puts its node 0
+    // renderer local, m. where brick (0, 0, 0) puts its node 0
     [FieldOffset(48)] public float GridOriginX;
     [FieldOffset(52)] public float GridOriginY;
     [FieldOffset(56)] public float GridOriginZ;
@@ -81,13 +79,13 @@ public unsafe struct FluidSurfaceParams
     [FieldOffset(176)] public uint SprayQuadCapacity;
     [FieldOffset(180)] public uint SprayNormalWords;
     [FieldOffset(184)] public uint DirtyBoxCount;
-    // neighbours under which a particle splats heavier; 0 = never
+    // neighbours under which a particle splats heavier, 0 = never
     [FieldOffset(188)] public uint SoloNeighbours;
     // 256 origin bits
     [FieldOffset(192)] public fixed uint HiddenOrigins[8];
     [FieldOffset(224)] public fixed float DirtyBoxMin[8];
     [FieldOffset(256)] public fixed float DirtyBoxMax[8];
-    // s: a fast particle splats along where it was this long ago (fluidSurfTrail); 0 = no trails
+    // s, a fast particle splats along where it was this long ago via fluidSurfTrail, 0 = no trails
     [FieldOffset(288)] public float TrailTime;
     // m, the longest trail
     [FieldOffset(292)] public float TrailMax;

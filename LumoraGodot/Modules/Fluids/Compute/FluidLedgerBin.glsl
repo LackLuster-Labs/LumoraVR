@@ -41,7 +41,7 @@ layout(set = 0, binding = 45, std430) buffer LedgerState { uint v[]; } state;
 layout(set = 0, binding = 46, std430) readonly buffer LedgerSystems { vec4 v[]; } lsys;
 layout(push_constant, std430) uniform LedgerPush { FluidPushConstants c; } pc;
 
-// the solver's live count (FluidKernels.glsli's FLUID_C_LIVE)
+// the solver's live count, FluidKernels.glsli's FLUID_C_LIVE
 #define LEDGER_C_LIVE 16
 #define LEDGER_SLOT_WORDS 8
 #define LEDGER_PROBES 64
@@ -49,12 +49,12 @@ layout(push_constant, std430) uniform LedgerPush { FluidPushConstants c; } pc;
 #define LEDGER_MAX_SYSTEMS 16u
 #define LEDGER_ROUND_FLAG 1u
 #define LEDGER_PAGE 192u
-// a share whose particles average more than this (mm/s) is Moving
+// a share whose particles average more than this in mm/s is Moving
 #define LEDGER_MOVING_MM 50u
 #define LEDGER_FLAG_MOVING 1
 #define LEDGER_FLAG_ON_SURFACE 2
 
-// state words
+
 #define S_READY 0
 #define S_BINNING 1
 #define S_COUNT 2
@@ -99,7 +99,7 @@ float ledgerFromOrderedBits(uint b)
     return uintBitsToFloat((b & 0x80000000u) != 0u ? (b & 0x7FFFFFFFu) : ~b);
 }
 
-// The particle's key, its height and units in its system's space; false for a dead one or a system out of range.
+// key, height and units in its system's space, false for a dead particle or a system out of range
 bool keyOf(uint i, out uint k0, out uint k1, out uint k2, out float height, out uint units, out uint sys)
 {
     k0 = 0u;
@@ -188,7 +188,7 @@ void claim(uint i, uint mask)
         if (held != tag)
             continue;
         uint w1 = table.w[base + 1u], w2 = table.w[base + 2u], w3 = table.w[base + 3u];
-        // Claimed for this key's hash: the key itself may not be written yet in this pass; when it is, it must match.
+        // claimed for this key's hash, the key itself may not be written yet this pass and when it is it has to match
         if ((w1 == k0 && w2 == k1 && w3 == k2) || (w1 == 0u && w2 == 0u && w3 == 0u))
             return;
     }

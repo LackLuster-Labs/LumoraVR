@@ -6,15 +6,12 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Avatar.IK;
 
-// Alternating ground contacts with fixed swing endpoints. Positions are planar world coordinates;
-// the caller resolves the contact floor and adds ArcHeight. -xlinka
+// alternating ground contacts with fixed swing endpoints
+// positions are planar world coords, the caller resolves the floor and adds ArcHeight -xlinka
 internal struct BipedGaitParameters
 {
     public float ReferenceSpeed;                 // m/s at which FootTravelDistance is taken in full
-    // How close a landing foot may come to the one already down, in metres at avatar scale. The
-    // lateral rule below stops a sidestep crossing the support leg, but it only looks along one axis:
-    // a turn on the spot brings the two feet together along the OTHER one, and one paw walks straight
-    // through the other. A radius does not care which way they closed. -xlinka
+    // metres at avatar scale. the lateral rule covers one axis, a turn on the spot closes the feet along the other -xlinka
     public float AvoidanceRadius;
 
     public float MinOpposingProgress;            // swing progress at which the other foot lifts
@@ -102,6 +99,8 @@ internal sealed class GaitFoot
     public float3 Facing = float3.Backward;
     public float ArcHeight;                      // m above the caller's ground line
     public float StepLift;                       // 0..1 normalized arc, drives the toe curl
+    public float StepOffsetSide, StepOffsetAhead; // this step's landing off its rest, in metres at scale 1
+    public float StepOffsetYaw;                  // and its turn, radians
     public float Pitch;                          // deg about the foot's right axis, positive = toe down
     public float3 RestPosition = float3.Zero;
     public float3 RestFacing = float3.Backward;
@@ -117,26 +116,26 @@ internal sealed class GaitFoot
     internal float3 LocalRest = float3.Zero;
     internal float SwingDuration;
     internal float SwingHeight;
-    // A swing is clocked by the ground the body covers: RawProgress runs past 1 so the overshoot on the frame
-    // it crosses the handover gate can be given to the other foot, which keeps the pair phase-locked at any
-    // frame rate. SwingFloorTime drives the swing on when the body does not. -xlinka
+    // swing is clocked by ground the body covers. RawProgress runs past 1 so the overshoot on the frame it crosses
+    // the handover gate goes to the other foot
+    // keeps the pair phase-locked at any frame rate. SwingFloorTime drives the swing when the body doesnt -xlinka
     internal float RawProgress;
     internal float SwingDistance;
     internal float SwingFloorTime;
     internal float ProgressRate;
-    // Pitch state: the angle the foot lifted off with keeps integrating at LiftAngularVelocity through the swing
-    // and is blended into the landing pitch; GroundLerp carries the landing pitch into footing and fades as the
-    // body walks over the foot. -xlinka
+    // lift-off angle keeps integrating at LiftAngularVelocity through the swing and blends into the landing pitch
+    // GroundLerp carries the landing pitch into footing and fades as the body walks over the foot -xlinka
     internal float LiftAngle;
     internal float LiftAngularVelocity;
     internal float GroundLerp;
-    // The pitch the foot came down with; the planted pitch rolls away from it over the first moments of footing.
+    // landing pitch, the planted pitch rolls away from it over the first moments of footing
     internal float LandPitch;
-    // A walk keeps both feet down between swings. The foot that landed keeps its swing clock running after
-    // touch-down, and the other one lifts when that clock reaches the handover gate. -xlinka
+    // walk keeps both feet down between swings
+    // the landed foot keeps its swing clock running after touch-down, the other lifts when that clock hits the
+    // handover gate -xlinka
     internal bool Clocking;
-    // Radians the swing turns the foot, kept continuous from frame to frame: on a fast spin the landing facing
-    // swings past half a turn from where the foot left, and the short way round flipped sides in a frame. -xlinka
+    // radians the swing turns the foot, kept continuous frame to frame
+    // a fast spin takes the landing facing past half a turn, the short way round would flip sides in a frame -xlinka
     internal float SwingTurn;
 
     public bool IsPlanted => Initialized && !IsTravelling;
@@ -169,6 +168,11 @@ internal sealed class BipedGait
     private const float MovingMinFootingTime = 0.05f;
     private const float MinSwingTime = 0.12f;
     private const float StillSwingTime = 0.3f;
+    private const float StepOffsetReach = 0.05f;     // m each way a step may land off its rest, so no two land alike
+    private const float StepOffsetTurn = 0.105f;     // rad, about 6 degrees, the same for its facing
+    private readonly System.Random _stepRandom = new();
+    private const float ArcShrinkSpeed = 0.75f;      // m/s, how fast a stopping body brings a swing's arc down
+    private const float ArcPerSwingSquared = 1.6f;   // m/s^2, the tallest arc a swing of that time can make
     private const float SpinSwingTime = 0.2f;        // s, a turning step on a fast spin
     private const float FastSpinRate = 2.5f;         // rad/s of turn that takes the quickest turning steps
     private const float StillTurnLead = 0.15f;       // s of turn a standing turn step lands ahead by
@@ -181,7 +185,7 @@ internal sealed class BipedGait
     private const float DirectionSmoothTime = 0.08f;
     private const float ReachLookaheadTime = 0.5f;
     private const float FirstSwingScale = 0.6f;
-    private const float MaxHeadStart = 0.15f;        // of a swing; a late foot catches up through it, not by a jump
+    private const float MaxHeadStart = 0.15f;        // share of a swing, a late foot catches up through it, not by a jump
     private const float MaxLiftAngularSpeed = 650f;   // deg/s
     private const float MaxSwingPitch = 80f;          // deg
     private const float LandRollTime = 0.12f;         // s a landed foot takes to roll from its landing pitch
@@ -194,8 +198,7 @@ internal sealed class BipedGait
     public GaitFoot Right { get; } = new();
 
     public float SmoothSpeed { get; private set; }
-    // The pace the body carries itself at: the same smoothing without a run's hard stop, for the carriage and the
-    // arms, which ease out of a stride rather than drop it.
+    // same smoothing as SmoothSpeed without a run's hard stop, for the carriage and arms, which ease out of a stride
     public float BodySpeed { get; private set; }
     public float BodyRunBlend { get; private set; }
     private float _bodySpeedVelocity;
@@ -203,14 +206,18 @@ internal sealed class BipedGait
     public float3 SmoothVelocity => SmoothDirection * SmoothSpeed;
     public float YawRate { get; private set; }
     public bool IsStandingStill { get; private set; } = true;
-    // 0 standing, 1 once the body clearly walks; gates how much of the landing pitch a planted foot keeps.
+    // 0 standing, 1 once clearly walking, gates how much landing pitch a planted foot keeps
     public float MinVelocityLerp { get; private set; }
-    // 0..1 how far into a crouch the body is, set by the caller before Update.
+    // 0..1 crouch depth, caller sets it before Update
     public float Crouch { get; set; }
-    // 0 walking, 1 running: the stride, the timing and the arc all follow it.
+    // 0 while the hips are free to fall into a stride
+    // in a headset the real head holds them up, this is how far a planted foot can stand from under them at that
+    // height. caller sets it before Update
+    public float HeldFootReach { get; set; }
+    // 0 walking, 1 running, stride, timing and arc all follow it
     public float RunBlend { get; private set; }
-    // Ground one step covers at the current pace, and the share of a stride swing to swing that is the
-    // handover gate (above 1 both feet are down between swings, below 1 both are off the ground).
+    // ground one step covers at the current pace
+    // Gate = share of a stride that is the handover gate, above 1 both feet down between swings, below 1 both off the ground
     public float StepLength { get; private set; } = 0.3f;
     public float Gate => _gate;
 
@@ -227,8 +234,8 @@ internal sealed class BipedGait
     private float _yawVelocity;
     private bool _hasPreviousFrame;
     private float3 _prevForward = float3.Backward;
-    // Stride geometry for the current speed: a planted foot may stand up to _stepAllowance from its target,
-    // one swing spans _swingDistance of body travel, and a foot lands _reach ahead of its rest. -xlinka
+    // stride geometry for the current speed, planted foot up to _stepAllowance from its target, one swing =
+    // _swingDistance of body travel, foot lands _reach ahead of its rest -xlinka
     private float _stepAllowance;
     private float _swingDistance = 0.3f;
     private float _reach;
@@ -236,6 +243,9 @@ internal sealed class BipedGait
     private float _gate = 0.72f;
     private float _runShift;
     private const float RunStanceBack = 0.25f;   // of the reach, how far behind its rest a running stance sits
+    private const float HeldStepBase = 0.49f;    // of leg length, a held-hips running step at no pace
+    private const float HeldStepPerPace = 0.5f;  // and what each unit of pace adds, 4.3 steps a second at 5 m/s on a 0.86 m leg
+    private const float HeldTurnoverMost = 1.7f; // steps a second per natural leg swing so a strafes short step doesnt blur
     private GaitFoot? _nextFoot;
     private bool _wasMoving;
     private int _startupSteps;
@@ -246,7 +256,6 @@ internal sealed class BipedGait
         Right.Opposing = Left;
     }
 
-    // Stance taken from the rig: how far apart the feet rest and how far behind the body centre they sit.
     public void SetRest(float separation, float backwardsOffset, float leftSide)
     {
         _separation = MathF.Max(separation, 0.02f);
@@ -281,8 +290,6 @@ internal sealed class BipedGait
         RunBlend = 0f;
     }
 
-    // The whole root jumped (teleport, a world move): carry the feet with it rather than let them
-    // re-step from wherever they were left behind. -xlinka
     public void Carry(float3 delta)
     {
         delta.y = 0f;
@@ -299,8 +306,36 @@ internal sealed class BipedGait
         foot.TargetPosition += delta;
     }
 
-    // Feet off the ground: no stepping, they just trail their rest place so touch-down resumes from
-    // wherever they actually are.
+    // a resize not a walk, every point keeps its place against the root and no foot sees a step -xlinka
+    public void Resize(float3 fromRoot, float3 toRoot, float ratio)
+    {
+        fromRoot.y = toRoot.y = 0f;
+        ResizeFoot(Left, fromRoot, toRoot, ratio);
+        ResizeFoot(Right, fromRoot, toRoot, ratio);
+        _body = toRoot + (_body - fromRoot) * ratio;
+        SmoothSpeed *= ratio;
+        BodySpeed *= ratio;
+        _bodySpeedVelocity *= ratio;
+        _speedVelocity *= ratio;
+        _easedVelocity *= ratio;
+        _pace *= ratio;
+        _rawSpeed *= ratio;
+        _bodyDelta *= ratio;
+    }
+
+    private static void ResizeFoot(GaitFoot foot, in float3 fromRoot, in float3 toRoot, float ratio)
+    {
+        if (!foot.Initialized)
+            return;
+        foot.Position = toRoot + (foot.Position - fromRoot) * ratio;
+        foot.SourcePosition = toRoot + (foot.SourcePosition - fromRoot) * ratio;
+        foot.TargetPosition = toRoot + (foot.TargetPosition - fromRoot) * ratio;
+        foot.RestPosition = toRoot + (foot.RestPosition - fromRoot) * ratio;
+        foot.ArcHeight *= ratio;
+        foot.SwingHeight *= ratio;
+        foot.SwingDistance *= ratio;
+    }
+
     public void Glide(float3 bodyPlanar, float3 bodyForward, float dt)
     {
         if (_hasPreviousFrame)
@@ -409,19 +444,13 @@ internal sealed class BipedGait
         YawRate = SmoothDamp(YawRate, raw, ref _yawVelocity, YawRateSmoothTime, dt);
     }
 
-    // Separate rise and fall times: a walk that starts blends in, a stop blends out, and neither is the
-    // on/off flag that used to snap the whole stance the instant the stick moved. The raw speed still
-    // decides standing versus walking and clocks the swings; the smoothed one shapes the stride. -xlinka
     private void UpdateVelocity(float3 rawVelocity, float dt)
     {
         rawVelocity.y = 0f;
-        // Somebody else's root arrives at their send rate, not this frame rate, so one frame carries two updates of
-        // travel and the next none. Read raw, a body running at five metres a second stood still every third frame:
-        // every one of those restarted the stride, and remote avatars stepped twice as fast as they walked. A body
-        // does not stop inside a frame; a few hundredths of a second of easing is all it takes. Starts are taken at
-        // once all the same: from standing the easing starts at the frame's own velocity, and the body only counts as
-        // still once the frame and the eased velocity both say so, or an instant start dragged the planted feet for
-        // the frames the easing took to catch up. -xlinka
+        // remote root arrives at send rate so frames carry two updates or fuck all, ease speed or every gap restarts
+        // a
+        // stride
+        // from standing easing starts at the frames velocity. still only when frame and eased velocity both read still -xlinka
         float frameSpeed = rawVelocity.Length;
         bool fromStanding = IsStandingStill;
         if (fromStanding)
@@ -436,10 +465,6 @@ internal sealed class BipedGait
             _rawDirection = rawVelocity.Normalized;
         float still = 0.06f * scale;
         IsStandingStill = _rawSpeed < still && frameSpeed < still;
-        // The stride reads a pace with the arrival ripple taken out. Its rise and fall times differ, so a speed still
-        // swinging frame to frame settles off the true one, a third fast on the slow fall and a third slow on a run's
-        // quick one, and somebody else's avatar strides for a pace it is not keeping. A run's quick stop waits for
-        // the body to stand. -xlinka
         _pace = fromStanding ? _rawSpeed : _pace + (_rawSpeed - _pace) * SmoothingFactor(PaceTime, dt);
         float pace = IsStandingStill ? 0f : _pace;
         float smoothTime = pace > SmoothSpeed
@@ -454,9 +479,8 @@ internal sealed class BipedGait
         MinVelocityLerp = System.Math.Clamp((SmoothSpeed - still) / (0.1f * scale), 0f, 1f);
     }
 
-    // A stroll eases out of its stride, a run stops hard: the planted foot takes the whole of a running body's
-    // stop, so the stride it was set for has to go nearly at once, or the feet keep striding on after the body
-    // has stood still and shuffle back afterwards. -xlinka
+    // a walk eases out of its stride, a run stops hard and the planted foot takes the whole stop
+    // so the runs stride has to go nearly at once or the feet keep striding after the body stopped and shuffle back -xlinka
     private float StopEase(float scale)
     {
         float leg = MathF.Max(Parameters.LegLength, 0.1f) * scale;
@@ -485,18 +509,6 @@ internal sealed class BipedGait
 
     private float MaxSwing => MathF.Max(Parameters.MaxSwingTime, MinSwingTime);
 
-    // Stride from the pace and the leg, the way bodies of any size do it: speeds are measured against the leg
-    // (v / sqrt(g * leg)), a walk lengthens its step with the square root of that and a run holds its cadence
-    // near constant and lengthens the step instead, and the two hand over around RunSpeed. A walk keeps each
-    // foot down for WalkDutyFactor of the stride, so both feet are on the ground between swings; a run lifts
-    // one before the other lands. Whatever the pace asks for, a planted foot never stands further from its rest
-    // than the leg can reach without the hips dropping more than a stride's worth, so a short leg takes shorter,
-    // quicker steps instead of stretching. A crouch shortens and lowers the steps and only half breaks into a run.
-    //
-    // With the handover at a gate g of a swing, one swing spans stepLength / g of body travel and the feet meet
-    // the ground stepLength * (1 - 1 / 2g) ahead of rest, so a planted foot is exactly one allowance from its
-    // target when its turn comes. The reach itself fades to zero with the smoothed speed so a start or a stop
-    // never snaps a target. -xlinka
     private void ComputeTravelMetrics()
     {
         float scale = MathF.Max(Parameters.Scale, 1e-4f);
@@ -521,8 +533,7 @@ internal sealed class BipedGait
         float runStep = MathF.Max(SmoothSpeed / MathF.Max(cadence, 0.5f), walkStep);
         float stepLength = Lerp(walkStep, runStep, RunBlend) * ratio * Lerp(1f, Parameters.CrouchStride, crouch);
 
-        // A faster run spends less of the stride on the ground and reaches further, so the stride grows with the
-        // pace instead of the cadence running away.
+        // a faster run spends less of the stride on the ground and reaches further, so stride grows with pace, not cadence
         float sprint = SmoothStep(runPace, runPace * 3.5f, pace);
         float walkGate = 0.5f / MathF.Max(1f - System.Math.Clamp(Parameters.WalkDutyFactor, 0.5f, 0.8f), 0.2f);
         _gate = Lerp(walkGate, RunGate - 0.1f * sprint, RunBlend);
@@ -530,15 +541,34 @@ internal sealed class BipedGait
         float reachLimit = fullLeg * Lerp(Parameters.WalkReach, Parameters.RunReach + 0.06f * sprint, RunBlend);
         if (stepLength * reachShare > reachLimit)
             stepLength = reachLimit / reachShare;
+        if (HeldFootReach > 0f)
+        {
+            // held hips limit the ground a leg can cover, a long stride spends the rest in the air with nothing under
+            // it
+            // so a run takes the quicker turnover the shorter step needs and a foot stays down for all the ground the leg has
+            float shorter = ratio * Lerp(1f, Parameters.CrouchStride, crouch);
+            float heldRun = MathF.Max(fullLeg * (HeldStepBase + HeldStepPerPace * pace) * shorter,
+                SmoothSpeed / (froude / leg * HeldTurnoverMost));
+            float held = Lerp(walkStep * shorter, heldRun, RunBlend);
+            // sideways the other leg is in the way, reach is half of what it is along the body
+            float heldStance = 2f * MathF.Min(HeldFootReach, fullLeg * Parameters.WalkReach)
+                * Lerp(1f, Parameters.FootSidewaysDistanceRatio, MathF.Abs(local.x));
+            float heldGate = 1f / MathF.Max(2f - heldStance / MathF.Max(held, 1e-4f), 0.8f);
+            _gate = System.Math.Clamp(Lerp(walkGate, heldGate, RunBlend), RunGate - 0.1f, walkGate);
+            reachShare = 1f - 0.5f / _gate;
+            stepLength = held;
+            // a walk fits its step to the reach, a run on legs that barely reach stays a run with more air time
+            if (stepLength * reachShare > heldStance * 0.5f)
+                stepLength = Lerp(heldStance * 0.5f / MathF.Max(reachShare, 1e-3f), stepLength, RunBlend);
+        }
         StepLength = stepLength;
 
         _swingDistance = stepLength / _gate;
         float reach = stepLength * reachShare;
         _stepAllowance = MathF.Max(2f * reach, stepLength * 0.2f);
         _reach = MathF.Min(reach, SmoothSpeed * ReachLookaheadTime);
-        // A runner lands nearly under the hips and pushes off well behind them; a stance centred on the hips planted
-        // the foot so far ahead that the body had to sink half a leg to reach it. -xlinka
-        _runShift = _reach * RunStanceBack * RunBlend;
+        // held hips reach the same both ways, the stance sits under them
+        _runShift = HeldFootReach > 0f ? 0f : _reach * RunStanceBack * RunBlend;
     }
 
     private static float SmoothStep(float edge0, float edge1, float x)
@@ -549,6 +579,7 @@ internal sealed class BipedGait
 
     private void PlantAtRest(GaitFoot foot)
     {
+        foot.StepOffsetSide = foot.StepOffsetAhead = foot.StepOffsetYaw = 0f;
         foot.Position = foot.RestPosition;
         foot.Facing = foot.RestFacing;
         foot.SourcePosition = foot.Position;
@@ -595,10 +626,6 @@ internal sealed class BipedGait
         UpdateFootingPitch(foot);
     }
 
-    // A planted foot pitches by how far it stands from its rest along the body. Ahead of it the heel has just
-    // struck: the landing pitch carries over and the sole slaps flat quickly as the body comes over. Behind it
-    // the heel stays down until late and then rises toward the ground angle as the foot is left behind, the
-    // push-off. Standing still neither applies, a foot left out of place stands flat. -xlinka
     private void UpdateFootingPitch(GaitFoot foot)
     {
         float offset = ToLocal(foot.Position - _body).z - ToLocal(foot.RestPosition - _body).z;
@@ -612,13 +639,13 @@ internal sealed class BipedGait
         }
         else
         {
-            // A run pushes off harder, rising further onto the toes.
+            // a run pushes off harder, further onto the toes
             foot.Pitch = MathF.Pow(value, MathF.Max(Parameters.FootGroundPow, 0.05f)) * Parameters.FootGroundAngle
                 * (1f + 0.8f * RunBlend) * MinVelocityLerp;
         }
-        // The heel strike rolls onto the sole instead of slapping flat the frame after touch-down: the planted
-        // pitch above is a function of where the foot stands, and it did not start where the swing left off, so
-        // the ankle dropped a few centimetres in one frame on every landing. -xlinka
+        // heel strike rolls onto the sole over LandRollTime
+        // the planted pitch above depends on where the foot stands and doesnt start where the swing left off
+        // without the roll the ankle drops a few cm in one frame on every bloody landing -xlinka
         if (foot.FootingTime < LandRollTime)
             foot.Pitch = Lerp(foot.LandPitch, foot.Pitch, SmoothStep(0f, LandRollTime, foot.FootingTime));
     }
@@ -633,8 +660,6 @@ internal sealed class BipedGait
         foot.MovePriority = distance / allowance + angle / angleAllowance;
     }
 
-    // Standing still is not "walk in place slower": a foot only moves when the stance itself has gone
-    // wrong, so a body that shuffles a couple of centimetres takes no steps at all.
     private void UpdateStandingIntent(GaitFoot foot)
     {
         var other = foot.Opposing;
@@ -663,14 +688,8 @@ internal sealed class BipedGait
 
         if (wants && foot.FootingTime < StillMinFootingTime)
             wants = false;
-        // A TURN STEP GOES EVEN WHEN IT CROSSES.
-        //
-        // After a half turn on the spot every rest sits on the far side of the other leg and right
-        // next to it, so the crossing gate and the spacing gate below refused both feet forever: the
-        // feet stayed planted facing the old way, the solver takes its facing from the feet, and the
-        // wearer looked round at the back of their own body. So an angle error steps regardless of the
-        // crossing test; the landing itself is still pushed clear of the other foot in SetTarget, so the
-        // two never share a spot. -xlinka
+        // A TURN STEP GOES EVEN WHEN IT CROSSES
+        // after a half turn the crossing and spacing gates refuse both feet. SetTarget still pushes the landing clear -xlinka
         bool turning = angleError > MathF.Max(Parameters.FootMaxAngle, 1f);
         if (wants && !turning && MathF.Sign(restLocal.x - otherRestLocal.x) != MathF.Sign(restLocal.x - otherLocal.x))
             wants = false;   // stepping would cross the other leg
@@ -684,31 +703,29 @@ internal sealed class BipedGait
             foot.MovePriority = restError / allowance + angleError / MathF.Max(Parameters.FootMaxAngle, 1f);
     }
 
-    // Where the foot meets the ground: its rest carried by the anticipated turn, pushed along the travel by the
-    // reach plus whatever ground the body still covers before touch-down. Recomputed every frame so a swing
-    // follows a changing speed or heading instead of landing on a stale prediction. -xlinka
+    // landing point = rest carried by the anticipated turn, pushed along the travel by reach + ground the body still
+    // covers before touch-down
+    // recomputed every frame so a swing follows speed and heading changes, no stale prediction -xlinka
     private void SetTarget(GaitFoot foot, float timeToLand, float remaining)
     {
         float scale = MathF.Max(Parameters.Scale, 1e-4f);
         float turn = YawRate * timeToLand * System.Math.Clamp(Parameters.FootTurnInfluence, 0f, 1f);
-        // Turning on the spot a foot steps into the turn, landing where the body will face while it stands
-        // there rather than where it faces now; one that only caught up let the body trail the head by a
-        // quarter turn on a quick spin. -xlinka
         if (IsStandingStill)
             turn = System.Math.Clamp(YawRate * (timeToLand + StillTurnLead), -MaxStillTurnLead, MaxStillTurnLead);
         floatQ turnRotation = floatQ.AxisAngleRad(float3.Up, turn);
-        float3 target = _body + turnRotation * (foot.RestPosition - _body) + SmoothDirection * (_reach + remaining);
-        float3 facing = FlattenDir(turnRotation * foot.RestFacing, foot.RestFacing);
+        float3 target = _body + turnRotation * (foot.RestPosition - _body) + SmoothDirection * (_reach + remaining)
+            + (_right * foot.StepOffsetSide + _forward * foot.StepOffsetAhead) * scale;
+        float3 facing = FlattenDir(floatQ.AxisAngleRad(float3.Up, foot.StepOffsetYaw) * turnRotation * foot.RestFacing, foot.RestFacing);
 
-        // A trailing sidestep closes the gap without crossing the support leg. -xlinka
+        // a trailing sidestep closes the gap without crossing the support leg -xlinka
         float side = MathF.Sign(foot.LocalRest.x);
         float separation = float3.Dot(target - foot.Opposing.Position, _right) * side;
         float minimum = _separation * scale * 0.65f;
         if (separation < minimum)
             target += _right * side * (minimum - separation);
 
-        // And whatever is left after that, in any direction. Pushed out along the line between the
-        // two feet, which is the shortest way out and the one that disturbs the step least.
+        // any overlap left, in any direction, pushed out along the line between the feet, shortest way out and
+        // disturbs the step least
         float radius = Parameters.AvoidanceRadius * scale;
         if (radius > 1e-4f)
         {
@@ -717,8 +734,6 @@ internal sealed class BipedGait
             float distance = apart.Length;
             if (distance < radius)
             {
-                // Dead on top of each other: push along the body's right, away from the other foot,
-                // because there is no line between them to push along.
                 float3 away = distance > 1e-4f ? apart / distance : _right * side;
                 target += away * (radius - distance);
             }
@@ -728,11 +743,6 @@ internal sealed class BipedGait
         foot.TargetFacing = facing;
     }
 
-    // Walking, the pair is locked: the planted foot lifts when the other one's swing clock crosses the gate, with a
-    // head start equal to the ground covered past it that frame. A run's gate falls inside the swing, so the next
-    // foot leaves before this one lands; a walk's falls after touch-down, so the clock runs on through the double
-    // support. Both planted with no clock running only happens at a start, where the chosen foot goes at once
-    // rather than dragging a full allowance behind. -xlinka
     private void UpdateWalkingStarts(float dt)
     {
         if (Left.IsTravelling && Right.IsTravelling)
@@ -762,8 +772,9 @@ internal sealed class BipedGait
         }
     }
 
-    // Standing, a foot steps only to mend its stance. It may go while the other is still airborne once that
-    // swing is past the gate, so a walk that stops dead settles inside a second instead of queueing. -xlinka
+    // standing, a foot only steps to fix its stance
+    // it can go while the other is still airborne once that swing is past the gate, so a dead stop settles inside a
+    // second, no queueing -xlinka
     private void UpdateStandingStarts(float dt)
     {
         GaitFoot first = Left.MovePriority >= Right.MovePriority ? Left : Right;
@@ -786,6 +797,9 @@ internal sealed class BipedGait
     {
         float scale = MathF.Max(Parameters.Scale, 1e-4f);
         bool standing = IsStandingStill;
+        foot.StepOffsetSide = StepOffsetReach * (2f * (float)_stepRandom.NextDouble() - 1f);
+        foot.StepOffsetAhead = StepOffsetReach * (2f * (float)_stepRandom.NextDouble() - 1f);
+        foot.StepOffsetYaw = StepOffsetTurn * (2f * (float)_stepRandom.NextDouble() - 1f);
         float swingScale = !standing && _startupSteps > 0 ? FirstSwingScale : 1f;
         foot.SwingDistance = MathF.Max(_swingDistance * swingScale, 0.02f * scale);
         float spin = System.Math.Clamp(MathF.Abs(YawRate) / FastSpinRate, 0f, 1f);
@@ -796,10 +810,6 @@ internal sealed class BipedGait
         foot.TravelProgress = foot.RawProgress;
         foot.ProgressRate = ProgressRate(foot, dt);
         foot.SwingDuration = (1f - foot.RawProgress) / MathF.Max(foot.ProgressRate, 1e-4f);
-        // The foot leaves the ground with its planted pitch. A running foot keeps rotating that way, toe down off
-        // the back as the heel kicks up, at a rate the body speed sets; a walking one just eases from its toe-off
-        // pitch to its landing pitch. Capped, since at a sprint the rate read off the speed spun the foot forty
-        // degrees a frame. -xlinka
         foot.LiftAngle = foot.Pitch;
         foot.LiftAngularVelocity = System.Math.Clamp(SmoothSpeed / scale * Parameters.FootStepUpAngularVelocityMultiplier
             * RunBlend, 0f, MaxLiftAngularSpeed) * -MathF.Sign(ToLocal(foot.Position - foot.RestPosition).z);
@@ -813,28 +823,37 @@ internal sealed class BipedGait
 
         SetTarget(foot, foot.SwingDuration, foot.SwingDuration * SmoothSpeed);
         foot.SwingTurn = SignedFlatAngle(foot.SourceFacing, foot.TargetFacing);
+        foot.SwingHeight = SwingHeightNow(foot);
+        ApplyTravel(foot, 0f);
+        if (!standing)
+            _startupSteps = System.Math.Max(0, _startupSteps - 1);
+    }
+
+    private float SwingHeightNow(GaitFoot foot)
+    {
+        float scale = MathF.Max(Parameters.Scale, 1e-4f);
         float walkHeight = MathF.Max(Parameters.FootStepUpHeight, Parameters.FootStepDownHeight);
         float runHeight = MathF.Max(Parameters.RunStepHeight, 0f) * MathF.Max(Parameters.LegLength, 0.1f) / 0.9f;
         float maximum = MathF.Min(Lerp(walkHeight, MathF.Max(runHeight, walkHeight), RunBlend)
             * Lerp(1f, Parameters.CrouchStepHeight, System.Math.Clamp(Crouch, 0f, 1f)), Parameters.MaxStepHeight) * scale;
         float liftOff = Parameters.StepUpVelocityMultiplier * Parameters.StepUpVerticalRatio
             * SmoothSpeed * foot.SwingDuration * 0.5f;
-        foot.SwingHeight = MathF.Min(maximum, MathF.Max(liftOff,
-            StrideMotion.Height(foot.SourcePosition, foot.TargetPosition, maximum)));
-        ApplyTravel(foot, 0f);
-        if (!standing)
-            _startupSteps = System.Math.Max(0, _startupSteps - 1);
+        float height = MathF.Min(maximum, MathF.Max(liftOff, StrideMotion.Height(foot.SourcePosition, foot.TargetPosition, maximum)));
+        // a short swing has no time for a tall arc, otherwise a runs first step goes up a quarter metre and straight back down
+        return MathF.Min(height, ArcPerSwingSquared * foot.SwingDuration * foot.SwingDuration);
     }
 
-    // Progress per second: the ground the body covers, or the pace it had when it stopped so a foot already in
-    // the air keeps going, and never slower than the swing's floor time. -xlinka
+    // progress per second from ground covered, or the pace at the stop so a foot in the air keeps going
+    // never slower than the swings floor time -xlinka
     private float ProgressRate(GaitFoot foot, float dt)
     {
         if (dt <= 1e-6f)
             return 1f / foot.SwingFloorTime;
         float ground = MathF.Max(_bodyDelta, SmoothSpeed * dt);
-        float step = MathF.Max(ground, foot.SwingDistance * dt / foot.SwingFloorTime);
-        // Never quicker than a leg can swing: the short first step of a walk otherwise crossed in three frames.
+        // body stopping under a foot in the air shortens the swing to a standing step's, no hanging
+        float floorTime = Lerp(MathF.Min(foot.SwingFloorTime, StillSwingTime), foot.SwingFloorTime, MinVelocityLerp);
+        float step = MathF.Max(ground, foot.SwingDistance * dt / floorTime);
+        // never quicker than a leg can swing, the short first step of a walk otherwise crosses in three frames
         return MathF.Min(step / (foot.SwingDistance * dt), 1f / MinSwingTime);
     }
 
@@ -860,6 +879,11 @@ internal sealed class BipedGait
         float t = foot.TravelProgress;
         float timeToLand = (1f - t) / MathF.Max(foot.ProgressRate, 1e-4f);
         SetTarget(foot, timeToLand, timeToLand * SmoothSpeed);
+        // body slowing under a foot in the air takes the arc down with it, a runs arc finished standing still puts
+        // the foot up at the knee
+        // eased or the foot drops out of the air the frame the run ends -xlinka
+        float shrink = ArcShrinkSpeed * MathF.Max(Parameters.Scale, 1e-4f) * dt;
+        foot.SwingHeight = MathF.Max(MathF.Min(foot.SwingHeight, SwingHeightNow(foot)), foot.SwingHeight - shrink);
         float ease = StrideMotion.Ease(t);
         foot.Position = float3.Lerp(foot.SourcePosition, foot.TargetPosition, ease);
         float sweep = SignedFlatAngle(foot.SourceFacing, foot.TargetFacing);
@@ -875,16 +899,13 @@ internal sealed class BipedGait
         foot.ArcHeight = foot.SwingHeight * foot.StepLift * height;
         foot.LiftAngle = System.Math.Clamp(foot.LiftAngle + dt * foot.LiftAngularVelocity,
             Parameters.FootTiltMinAngle, Parameters.FootTiltMaxAngle);
-        // Never past pointing at the floor: a long jogging swing spun the foot beyond straight down, where it has no
-        // forward left to read, and the foot turned over in the air for a few frames. -xlinka
+        // clamped short of pointing straight down, a long jogging swing spins the foot past that
+        // it has no forward left to read there and flips the fuck over in the air for a few frames -xlinka
         foot.Pitch = System.Math.Clamp(Lerp(foot.LiftAngle, LandingPitch(foot), t), -MaxSwingPitch, MaxSwingPitch);
     }
 
-    // Heel first when the foot lands ahead of its rest, toe first behind it, as far as the step reaches along the body:
-    // a sidestep lands flat, where the sign alone landed it twenty degrees heel or toe first on rounding noise.
-    // Measured from the rest, the same as the planted pitch it hands over to: a crouch sets the rest well behind the
-    // body, and a landing judged against the body came down toe first and flipped to heel first the frame after.
-    // -xlinka
+    // along the body only, by sign alone a sidestep lands twenty degrees off on fucking rounding noise
+    // measured from the rest not the body, a crouch sets the rest behind the body and the landing flips a frame later -xlinka
     private float LandingPitch(GaitFoot foot)
     {
         float along = ToLocal(foot.TargetPosition - foot.RestPosition).z;
@@ -892,9 +913,6 @@ internal sealed class BipedGait
         return -share * Parameters.FootStepDownAngle;
     }
 
-    // A foot touching down is the one moment the body has that the world can hear, and it is known
-    // exactly here rather than guessed from a height threshold somewhere downstream. The speed it
-    // lands at rides along, because a stroll and a run are not the same sound. -xlinka
     public event System.Action<GaitFoot, bool, float>? Landed;
 
     private void Land(GaitFoot foot)
@@ -906,7 +924,7 @@ internal sealed class BipedGait
         foot.SourceFacing = foot.Facing;
         foot.ArcHeight = 0f;
         foot.StepLift = 0f;
-        // The swing ends exactly on its landing pitch, whatever frame the crossing fell on. -xlinka
+        // swing ends exactly on its landing pitch whatever frame the crossing falls on -xlinka
         foot.Pitch = LandingPitch(foot);
         foot.LandPitch = foot.Pitch;
         foot.LiftAngle = foot.Pitch;
@@ -914,8 +932,7 @@ internal sealed class BipedGait
         foot.IsTravelling = false;
         foot.TravelProgress = 0f;
         foot.Clocking = !IsStandingStill;
-        // One clock at a time, the last foot down. Two feet landing close together in a quick crouch walk both kept
-        // theirs, the older one won the handover and the foot that had just landed went again. -xlinka
+        // one clock at a time, last foot down. with two the older wins the handover and the fresh foot steps again -xlinka
         if (foot.Clocking)
             foot.Opposing.Clocking = false;
         if (!foot.Clocking)

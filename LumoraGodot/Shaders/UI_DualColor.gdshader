@@ -1,7 +1,5 @@
 shader_type spatial;
-// Dual-color UI: lerps between albedo_color (texture luminance 0) and second_color
-// (luminance 1) - for 2-tone icons painted as a grayscale mask. Models UI_Unlit
-// (unshaded, depth-disabled UI layer, render_priority ordering). - xlinka
+// Luminance 0 selects albedo_color, 1 selects second_color. Uses UI_Unlit layer conventions.
 render_mode unshaded, blend_mix, depth_draw_never, cull_front;
 
 uniform vec4 albedo_color : source_color = vec4(1.0);   // color at luminance 0
@@ -41,7 +39,7 @@ void fragment() {
 	float clip_alpha = rect_clip ? rect_alpha(local_pos, rect) : 1.0;
 
 	vec4 tex = use_albedo_texture ? texture(albedo_texture, UV) : vec4(1.0);
-	float t = dot(tex.rgb, vec3(0.299, 0.587, 0.114)); // luminance picks A..B
+	float t = dot(tex.rgb, vec3(0.299, 0.587, 0.114)); 
 	vec4 out_color = mix(albedo_color, second_color, t);
 	out_color.a *= tex.a;
 

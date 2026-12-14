@@ -6,8 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// A number, or each lane of a float vector, rounded down to a whole number. Past the ends of int it
-// holds at the end, and NaN is 0.
+// clamps past the ends of int, NaN is 0
 [Node("Math/Conversion/Floor To Int", Description = "A number, or each lane of a float vector, rounded down to a whole number.",
     Keywords = "integer, whole number, cast")]
 public sealed class FloorToInt : ValueNode

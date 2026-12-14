@@ -12,10 +12,7 @@ using Lumora.Nexus.Cloud;
 
 namespace Lumora.Nexus.Transport.LNT;
 
-// The TCP gate of an official NAT node (PROTOCOL.md, section 10). A joiner says which session it wants; the node
-// rings the host over the host's own registration, the host dials the gate back with the nonce it was given, and
-// the node joins the two sockets byte for byte. Each side reads one line of answer and nothing more, since the
-// session's own frames follow on the same socket. -xlinka
+// each side reads one reply line and no more, session frames follow on the same socket -xlinka
 internal static class LNTNodeGate
 {
     public const string Version = "2";
@@ -24,7 +21,7 @@ internal static class LNTNodeGate
     private const int MaxLineBytes = 256;
     private static readonly TimeSpan AnswerWithin = TimeSpan.FromSeconds(10);
 
-    // From the node's listing; a node listing none has no gate.
+    // from the node listing, no TCP port listed means no gate
     public static int TcpPortOf(NetworkNode node) => node.TcpPort;
 
     public static bool HasGate(NetworkNode node) => node.TcpPort > 0;
@@ -92,7 +89,7 @@ internal static class LNTNodeGate
             sent += await socket.SendAsync(bytes.AsMemory(sent), SocketFlags.None, cancellationToken).ConfigureAwait(false);
     }
 
-    // One byte at a time: whatever follows the line belongs to the session.
+    // one byte at a time, anything past the line belongs to the session
     private static async Task<string> ReadLineAsync(Socket socket, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

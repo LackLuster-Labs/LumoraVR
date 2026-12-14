@@ -5,7 +5,6 @@ using Lumora.Core.Components.Utility;
 
 namespace Lumora.Core.Components.Data;
 
-// Rows of a fixed width over the same flat buffer - a grid of tiles, a table of samples.
 [ComponentCategory("Data")]
 [ComponentGenericTypes(GenericTypeGroup.Values)]
 public class ValueGrid<T> : Component

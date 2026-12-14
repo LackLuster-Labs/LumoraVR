@@ -27,7 +27,7 @@ public interface ISyncDictionary
     IEnumerable<KeyValuePair<object, SyncElement>> BoxedEntries { get; }
 }
 
-// For a dictionary of plain value types use SyncValueDictionary.
+// plain value types go in SyncValueDictionary
 public class SyncElementDictionary<K, T> : ConflictingSyncElement, IEnumerable<KeyValuePair<K, T>>, ISyncDictionary, ISyncMemberCopy
     where K : notnull
     where T : SyncElement, new()
@@ -177,13 +177,14 @@ public class SyncElementDictionary<K, T> : ConflictingSyncElement, IEnumerable<K
         }
 
         BeginModification();
-        // A duplicate key throws from inside the block, and element Initialize can throw too; unwound by
-        // hand either one left the dictionary a modification level deep for good. -xlinka
+        // a duplicate key or element Initialize can throw inside the block, unwound by hand and the dictionary stays
+        // a
+        // modification level deep for good, ffs -xlinka
         try
         {
             if (_elements.ContainsKey(key))
             {
-                throw new ArgumentException($"The dictionary already contains key: {key}");
+                throw new ArgumentException($"Key {key} is in the dictionary already");
             }
 
             T element;
@@ -248,7 +249,7 @@ public class SyncElementDictionary<K, T> : ConflictingSyncElement, IEnumerable<K
     {
         if (IsInInitPhase)
         {
-            throw new InvalidOperationException("Cannot remove elements during initialization phase!");
+            throw new InvalidOperationException("Nothing can be removed until setup has finished");
         }
 
         if (!IsLoading)
@@ -373,7 +374,7 @@ public class SyncElementDictionary<K, T> : ConflictingSyncElement, IEnumerable<K
         }
         catch (Exception ex)
         {
-            Logger.Error($"Exception running ElementAdded. On Element:\n{this.ParentHierarchyToString()}\nException:\n{ex}");
+            Logger.Error($"ElementAdded handler threw on\n{this.ParentHierarchyToString()}\n{ex}");
         }
     }
 
@@ -385,7 +386,7 @@ public class SyncElementDictionary<K, T> : ConflictingSyncElement, IEnumerable<K
         }
         catch (Exception ex)
         {
-            Logger.Error($"Exception running ElementRemoved. On Element:\n{this.ParentHierarchyToString()}\nException:\n{ex}");
+            Logger.Error($"ElementRemoved handler threw on\n{this.ParentHierarchyToString()}\n{ex}");
         }
     }
 
@@ -397,7 +398,7 @@ public class SyncElementDictionary<K, T> : ConflictingSyncElement, IEnumerable<K
         }
         catch (Exception ex)
         {
-            Logger.Error($"Exception running Cleared. On Element:\n{this.ParentHierarchyToString()}\nException:\n{ex}");
+            Logger.Error($"Cleared handler threw on\n{this.ParentHierarchyToString()}\n{ex}");
         }
     }
 
@@ -409,15 +410,12 @@ public class SyncElementDictionary<K, T> : ConflictingSyncElement, IEnumerable<K
         }
         catch (Exception ex)
         {
-            Logger.Error($"Exception running BeforeClear. On Element:\n{this.ParentHierarchyToString()}\nException:\n{ex}");
+            Logger.Error($"BeforeClear handler threw on\n{this.ParentHierarchyToString()}\n{ex}");
         }
     }
 
     // PERSISTENCE
-    // Same shape as the object dictionary's: a list of { Key, Value } entries, so the two keyed
-    // collections read the same in a file and one can be swapped for the other without a format change.
-    // Without these the base class throws NotSupportedException the first time anything holding one is
-    // saved, which is a trap that only springs once someone declares a member of this type. -xlinka
+    // list of { Key, Value } entries like the object dictionary, so one swaps for the other with no format change -xlinka
 
     public override DataTreeNode Save(SaveControl control)
     {
@@ -449,8 +447,7 @@ public class SyncElementDictionary<K, T> : ConflictingSyncElement, IEnumerable<K
                 continue;
 
             var key = DataTreeCoder.Decode<K>(keyNode);
-            // A file with the same key twice would throw out of the element add and take the whole
-            // load down with it; the first one written wins instead.
+            // a file with a duplicate key would throw out of the add and kill the whole load, first one wins
             if (_elements.ContainsKey(key))
                 continue;
 
@@ -458,8 +455,8 @@ public class SyncElementDictionary<K, T> : ConflictingSyncElement, IEnumerable<K
         }
     }
 
-    // Entries live in a plain dictionary rather than an element list, so the generic duplication walk
-    // has no elements to enumerate and a cloned member comes out empty without this.
+    // entries live in a plain dictionary, not an element list, so the generic duplication walk finds nothing and a
+    // clone comes out empty without this
     public void CopyFromSource(ISyncMember source, Action<ISyncMember, ISyncMember> copyChild)
     {
         if (source is not SyncElementDictionary<K, T> other || ReferenceEquals(other, this))

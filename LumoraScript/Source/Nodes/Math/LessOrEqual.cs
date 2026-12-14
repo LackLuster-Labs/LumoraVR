@@ -6,7 +6,7 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// Dates compare by their ticks, whatever their kinds.
+// dates compare by ticks, Kind ignored
 [Node("Logic/Comparison/Less Or Equal", Description = "Checks whether the first value is less than or equal to the second.",
     Keywords = "at most")]
 public sealed class LessOrEqual : ValueNode
@@ -21,4 +21,7 @@ public sealed class LessOrEqual : ValueNode
     public static bool Run(TimeSpan a, TimeSpan b) => a <= b;
 
     public static bool Run(ScriptBigInt? a, ScriptBigInt? b) => ScriptBigInt.Compare(a, b) <= 0;
+
+    // ordinal so text compares the same on every machine
+    public static bool Run(string? a, string? b) => string.CompareOrdinal(a ?? string.Empty, b ?? string.Empty) <= 0;
 }

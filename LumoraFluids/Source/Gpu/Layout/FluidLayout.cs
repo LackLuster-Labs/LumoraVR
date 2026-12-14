@@ -3,8 +3,8 @@
 
 namespace Lumora.Fluids;
 
-// Constants the C# packers and the GLSL kernels share. FluidLayout.glsli carries each one as a FLUID_ define
-// with the same value; change both or neither.
+// shared by the C# packers and GLSL kernels, FluidLayout.glsli mirrors each as a FLUID_ define so change both or
+// neither or it all goes to shit
 public static class FluidLayout
 {
     // workgroup width of every particle kernel
@@ -18,7 +18,7 @@ public static class FluidLayout
     public const int MaxSubstances = 16;
     public const int MaxColliders = 512;
     public const int MaxImpulseBodies = 256;
-    // FluidForceRecords a frame (est.)
+    // FluidForceRecords a frame, estimated
     public const int MaxForces = 32;
     public const int BodyParts = 16;
     public const int Limbs = 4;
@@ -64,21 +64,21 @@ public static class FluidLayout
     public const int PersonLodShift = 2;
     public const uint PersonLocal = 32;
     public const uint PersonViewOnly = 64;
-    // Hidden or StandIn: anchors freeze
+    // Hidden or StandIn, anchors freeze
     public const uint PersonFrozen = 128;
     // teleport, avatar swap
     public const uint PersonDropAnchors = 0x100;
-    // FluidContactVertex.BoneN: the bone, relative to its person
+    // FluidContactVertex.BoneN, the bone relative to its person
     public const uint ContactBoneMask = 0xFFFF;
-    // FluidContactVertex.Bone0 bits 16-23: the vertex's FluidBodyParts index
+    // FluidContactVertex.Bone0 bits 16-23, the vertex's FluidBodyParts index
     public const int ContactPartShift = 16;
-    // a person's relative bones count the part bones first, so skin bones start here
+    // relative bones count the part bones first, so skin bones start here
     public const uint SkinBoneFirst = 16;
-    // FluidContactRecord.Part bits 8-15: the deepest contact's frame substance
+    // FluidContactRecord.Part bits 8-15, the deepest contact's frame substance
     public const int ContactSubstanceShift = 8;
-    // FluidContactVertex.Bone0 bits 24-31: the vertex's surface flags
+    // FluidContactVertex.Bone0 bits 24-31, the vertex's surface flags
     public const int ContactFlagShift = 24;
-    // Bone0 flag: an open surface (a hair card, a hem), collided from the side the fluid came from
+    // Bone0 flag for an open surface like a hair card or a hem, collided from whichever side the fluid came from
     public const uint ContactTwoSided = 0x1000000;
     // this machine keeps at least one system here
     public const uint FrameKeeper = 1;
@@ -86,7 +86,7 @@ public static class FluidLayout
     public const uint FrameBakes = 2;
     public const uint FrameFocused = 4;
     public const uint FrameBackground = 8;
-    // uploads and commands apply; clear on a repeated sub-frame of one block
+    // uploads and commands apply, clear on a repeated sub-frame of one block
     public const uint FrameFirstOfBlock = 16;
     // the keeper bins into the ledger
     public const uint FrameBin = 32;
@@ -97,7 +97,7 @@ public static class FluidLayout
     public const uint FrameRemoteRefineOff = 0x200;
     public const uint FrameHalfRateBricks = 0x400;
     public const uint FrameNoSurface = 0x800;
-    // a paused world: apply the commands, run no substep
+    // paused world, apply the commands and run no substep
     public const uint FrameCommandsOnly = 0x1000;
     public const uint SystemKept = 1;
     public const uint SystemPaused = 2;
@@ -106,9 +106,9 @@ public static class FluidLayout
     public const uint SystemPushBodies = 16;
     public const uint SystemMixColours = 32;
     public const uint SystemCollideWithWorld = 64;
-    // a container's frame; Container holds its index
+    // a container's frame, Container holds its index
     public const uint FrameRecordContainer = 1;
-    // under a rigid body: pushed back through the impulse table
+    // under a rigid body, pushed back through the impulse table
     public const uint ColliderDynamic = 1;
     public const uint ColliderTrigger = 2;
     // moved more than a millimetre since last frame
@@ -125,8 +125,8 @@ public static class FluidLayout
     public const uint SummaryNanReset = 4;
     public const uint SummaryEnergyRise = 8;
 
-    // The summary read back each frame: a header, then each section at a fixed offset, sized by its capacity.
-    // One async read of SummaryBytes a frame, which stays under 16 KB.
+    // per-frame readback summary, header then each section at a fixed offset sized by its capacity
+    // one async read of SummaryBytes a frame, under 16 KB
     public const int SummaryContactsCapacity = 64;
     public const int SummaryContactsOffset = 128;
     public const int SummaryLimbsCapacity = 32;

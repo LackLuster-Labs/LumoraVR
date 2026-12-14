@@ -1,0 +1,120 @@
+about: serialize microphone start and stop with WASAPI capture and device changes
+
+@@ file: drivers/wasapi/audio_driver_wasapi.h
+@@ hunk: input start helper
+@@ near: Error init_output_device(bool p_reinit = false);
+@@ find
+	Error init_input_device(bool p_reinit = false);
+@@ replace
+	Error init_input_device(bool p_reinit = false);
+	Error start_input_device(bool p_reinit = false);
+@@ end
+
+@@ file: drivers/wasapi/audio_driver_wasapi.cpp
+@@ hunk: reject missing input client before querying buffers
+@@ in: Error AudioDriverWASAPI::init_input_device(bool p_reinit) {
+@@ find
+	// Get the max frames
+	UINT32 max_frames;
+	HRESULT hr = audio_input.audio_client->GetBufferSize(&max_frames);
+@@ replace
+	ERR_FAIL_COND_V(audio_input.audio_client == nullptr, ERR_CANT_OPEN);
+	// Get the max frames
+	UINT32 max_frames;
+	HRESULT hr = audio_input.audio_client->GetBufferSize(&max_frames);
+@@ end
+
+@@ hunk: one initialization on driver reconnect
+@@ in: void AudioDriverWASAPI::thread_func(void *p_udata) {
+@@ find
+					Error err = ad->init_input_device(true);
+					if (err == OK) {
+						ad->input_start();
+					} else {
+						input_reinit_countdown = 1000;
+					}
+@@ replace
+					Error err = ad->start_input_device(true);
+					if (err != OK) {
+						input_reinit_countdown = 1000;
+					}
+@@ end
+
+@@ hunk: locked input start
+@@ near: Error AudioDriverWASAPI::input_start() {
+@@ find
+Error AudioDriverWASAPI::input_start() {
+	Error err = init_input_device();
+	if (err != OK) {
+		ERR_PRINT("WASAPI: init_input_device error");
+		return err;
+	}
+
+	if (audio_input.active.is_set()) {
+		return FAILED;
+	}
+
+	audio_input.audio_client->Start();
+	audio_input.active.set();
+	return OK;
+}
+@@ replace
+Error AudioDriverWASAPI::input_start() {
+	return start_input_device();
+}
+
+Error AudioDriverWASAPI::start_input_device(bool p_reinit) {
+	// capture and device teardown use this mutex too; no released COM client between init and Start - xlinka
+	MutexLock input_lock(mutex);
+	if (audio_input.active.is_set()) {
+		return ERR_ALREADY_IN_USE;
+	}
+
+	// an inactive input never reaches the driver's queued device-change branch - xlinka
+	audio_input.device_name = audio_input.new_device;
+	Error err = init_input_device(p_reinit);
+	if (err != OK || !audio_input.audio_client) {
+		finish_input_device();
+		if (!p_reinit) {
+			ERR_PRINT("WASAPI: init_input_device error");
+		}
+		return err != OK ? err : ERR_CANT_OPEN;
+	}
+
+	HRESULT hr = audio_input.audio_client->Start();
+	if (hr != S_OK) {
+		finish_input_device();
+		if (!p_reinit) {
+			ERR_PRINT("WASAPI: input Start failed with error 0x" + String::num_uint64(hr, 16) + ".");
+		}
+		return ERR_CANT_OPEN;
+	}
+	audio_input.active.set();
+	return OK;
+}
+@@ end
+
+@@ hunk: locked input stop
+@@ in: Error AudioDriverWASAPI::input_stop() {
+@@ find
+Error AudioDriverWASAPI::input_stop() {
+	if (audio_input.active.is_set()) {
+		audio_input.audio_client->Stop();
+		audio_input.active.clear();
+	}
+
+	return OK;
+}
+@@ replace
+Error AudioDriverWASAPI::input_stop() {
+	MutexLock input_lock(mutex);
+	if (audio_input.active.is_set()) {
+		if (audio_input.audio_client) {
+			audio_input.audio_client->Stop();
+		}
+		audio_input.active.clear();
+	}
+
+	return OK;
+}
+@@ end

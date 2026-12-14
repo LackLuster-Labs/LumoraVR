@@ -3,8 +3,7 @@
 
 namespace Lumora.Script;
 
-// The smallest value and where it is, the first if it comes more than once. A value that is not a number is
-// passed over. An empty list, or none, gives 0 at index -1.
+// NaN values are skipped. empty or null list gives 0 at index -1
 [Node("Data/Lists/Math/Min Of List", Description = "The smallest value and where it is, the first if it comes more than once.",
     Keywords = "smallest, lowest, argmin")]
 public sealed class MinOfList : ReadNode

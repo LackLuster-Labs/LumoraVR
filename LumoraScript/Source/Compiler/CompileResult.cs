@@ -8,8 +8,6 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// What a compile produced. On failure Module is null and the diagnostics say which nodes to fix; a graph
-// that fails to compile does not run.
 public sealed class CompileResult
 {
     public string GraphHash { get; }
@@ -23,45 +21,52 @@ public sealed class CompileResult
     public IReadOnlyList<ScriptBindingEntry> Bindings { get; }
     public IReadOnlyList<ScriptDisplayEntry> Displays { get; }
 
-    // Source map tag to node id: a trap reports the tag of the node it happened in.
+    // source map tag to node id, a trap reports the tag of the node it hit in
     public IReadOnlyList<string> TagNodes { get; }
 
-    // One per wired flow exit, for the editor's live view.
+    // one per wired flow exit, for the editor's live view
     public IReadOnlyList<ScriptTraceEntry> Traces { get; init; } = Array.Empty<ScriptTraceEntry>();
 
-    // One per Once, Toggle and Cooldown, for a live graph swap to carry over.
+    // one per Once, Toggle and Cooldown so a live graph swap carries their state over
     public IReadOnlyList<ScriptMemoryEntry> FlowMemory { get; init; } = Array.Empty<ScriptMemoryEntry>();
 
-    // One per await node, with the export each answer runs.
     public IReadOnlyList<ScriptAwaitEntry> Awaits { get; init; } = Array.Empty<ScriptAwaitEntry>();
 
-    // One per Function node, with the export it lowers to.
+    // one per loop or Waiting Sequence whose turns wait, indexed by its number in the module
+    public IReadOnlyList<ScriptLoopEntry> Loops { get; init; } = Array.Empty<ScriptLoopEntry>();
+
+    // one per Local Value
+    public IReadOnlyList<ScriptLocalEntry> Locals { get; init; } = Array.Empty<ScriptLocalEntry>();
+
+    // one per Function node, with the export it lowers to
     public IReadOnlyList<ScriptFunctionEntry> Functions { get; init; } = Array.Empty<ScriptFunctionEntry>();
 
-    // One per Call Script Function node, with the import that starts its call.
+    // one per Call Script Function node, with the import that starts its call
     public IReadOnlyList<ScriptCallEntry> ScriptCalls { get; init; } = Array.Empty<ScriptCallEntry>();
 
-    // One per drive node, in the order the drives function works them out.
+    // one per Call Method node, with the import that calls or starts it
+    public IReadOnlyList<ScriptMethodEntry> MethodCalls { get; init; } = Array.Empty<ScriptMethodEntry>();
+
+    // node ids of every shared Once, Toggle and Latch, indexed by their number in the module
+    public IReadOnlyList<string> SharedFlags { get; init; } = Array.Empty<string>();
+
+    // node ids of every Stopwatch, by number in the module
+    public IReadOnlyList<string> Stopwatches { get; init; } = Array.Empty<string>();
+
     public IReadOnlyList<ScriptDriveEntry> Drives { get; init; } = Array.Empty<ScriptDriveEntry>();
 
-    // When every drive is worked out from constants and stored values through plain-number math alone, the
-    // stored values they read; the drives come out the same for as long as those hold the same lanes. Null
-    // when any drive reads the world, the time, a handle or a remembered value.
     public IReadOnlyList<string>? DriveSources { get; init; }
 
-    // Whether those drives also read the world through Fixed, Tree or Field reads, whose answers the instance
-    // notes as the drives run and checks before running them again.
     public bool DrivesRead { get; init; }
 
-    // Globals that keep a handle from one call to the next, so the thing it names is not let go between them.
     public IReadOnlyList<string> HandleRoots { get; init; } = Array.Empty<string>();
 
-    // The module as the engine's validator decoded it when the compiler checked its own output. Nothing
-    // writes a module once it is decoded, so every instance of this graph runs this one, from any thread.
+    // module as the validator decoded it when the compiler checked its own output
+    // read-only once decoded, so every instance of this graph shares it from any thread
     internal WasmModule? Decoded { get; init; }
 
-    // Makes that module's native code on this thread, for a compile on a worker, so the script's first call
-    // does not wait for it. False where modules run in the interpreter.
+    // builds the modules native code on this thread, compile on a worker, so the first call doesnt wait
+    // false where modules run in the interpreter
     public bool PrepareNative()
     {
         foreach (var entry in Events)
@@ -69,14 +74,13 @@ public sealed class CompileResult
         return Decoded?.CompileNative() ?? false;
     }
 
-    // The payload's lane writer, made here rather than as its first event is raised.
+    // build the payload's lane writer now, not on its first event
     private static void WarmPayload(Type payload)
     {
         if (payload.IsValueType)
             System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(PayloadLanes<>).MakeGenericType(payload).TypeHandle);
     }
 
-    // Whether the module runs as native code now, and why not when its code could not be made.
     public bool IsNative => Decoded?.IsNative ?? false;
     public string? NativeRefusal => Decoded?.NativeRefusal;
 
@@ -103,7 +107,7 @@ public sealed class CompileResult
 
     public IEnumerable<CompileDiagnostic> Errors => Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error);
 
-    // A compile that could not run at all, and why.
+    // compile that couldn't run at all, with the reason
     public static CompileResult Unrun(string graphHash, string message)
         => Failed(graphHash, new[] { new CompileDiagnostic(DiagnosticSeverity.Error, null, message) });
 

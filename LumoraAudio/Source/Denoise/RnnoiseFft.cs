@@ -17,17 +17,17 @@ internal struct KissCpx
     internal float I;
 }
 
-// kiss_fft as RNNoise builds it: one 960-point mixed radix plan (5, 3, 4, 4, 4), forward only,
-// input scaled by 1/960 during the bit-reversed copy. Twiddles and the bit-reverse table come
-// from rnnoise_tables.c through the model resource, so no trig runs here.
+// kiss_fft as RNNoise builds it, one 960-point mixed radix plan (5, 3, 4, 4, 4), forward only, input scaled by 1/960
+// in the bit-reversed copy
+// twiddles and bitrev table come from rnnoise_tables.c via the model resource, no trig here
 internal sealed class KissFft
 {
     internal const int Size = 960;
 
-    // rnn_kfft.scale as printed in rnnoise_tables.c.
+    // rnn_kfft.scale as printed in rnnoise_tables.c
     private const float Scale = 0.0010416667f;
 
-    // kf_factor(960): radix, then the remaining length after that stage.
+    // kf_factor(960) = radix then remaining length after that stage
     private static ReadOnlySpan<short> Factors => [5, 192, 3, 64, 4, 16, 4, 4, 4, 1];
 
     private readonly KissCpx[] _twiddles;
@@ -53,7 +53,7 @@ internal sealed class KissFft
         _bitrev = bitrev;
     }
 
-    // rnn_fft_c. input and output must not overlap.
+    // rnn_fft_c. input and output must not overlap
     internal unsafe void Forward(ReadOnlySpan<KissCpx> input, Span<KissCpx> output)
     {
         input = input.Slice(0, Size);
@@ -70,7 +70,7 @@ internal sealed class KissFft
             Transform(fout, tw);
     }
 
-    // rnn_fft_impl.
+    // rnn_fft_impl
     private static unsafe void Transform(KissCpx* fout, KissCpx* tw)
     {
         int* fstride = stackalloc int[8];
@@ -117,7 +117,7 @@ internal sealed class KissFft
     {
         if (m == 1)
         {
-            // Every twiddle is 1.
+            // every twiddle is 1
             for (int i = 0; i < n; i++)
             {
                 KissCpx s0, s1;

@@ -6,50 +6,43 @@ using LiteNetLib;
 
 namespace Lumora.Nexus.Transport.LNL;
 
-// How each of our LNL endpoints is set up, and the bulk lanes of one peer.
-//
-// LNL holds every reliable channel to 64 packets in flight, so one channel moves one window per round trip
-// however fast the link is: about 90 KB, which is 0.45 MB/s at 200 ms. Bulk goes over the reliable
-// channels past the two the session uses, ordered and unordered both, so a long link carries many windows
-// at once. Each send takes the lane with the fewest of its packets still unacked, counted off as LNL
-// reports them delivered: a lane whose window is full holds whatever lands on it for a whole round trip.
-// How much is on the wire in all is the outbox's call (LNLOutbox), held to what the link carries.
-//
-// A build from before the lanes opened two channels and drops anything past them without a word, so bulk
-// only goes on lanes to a peer that has said it takes chunks out of order, and only a build with lanes says
-// that. -xlinka
+// Use wide windows and choose the least-unacknowledged lane. Bulk lanes require out-of-order chunk support; older peers open only two channels and discard the rest. - xlinka
 internal sealed class LNLLanes
 {
-    // How long a peer may be silent before it counts as gone. LNL pings every second on its own threads,
-    // whatever the main thread is doing, so this much silence is a machine or a link that went away, not a
-    // busy frame; thirty seconds left guests standing in a world whose host had vanished. -xlinka
+    // ms of silence before a peer counts as gone. LNL pings every second on its own threads whatever the main thread
+    // is doing
+    // so 10s of silence is a dead machine or link not a busy frame. 30s left guests stuck in a world whose host had
+    // fucked off -xlinka
     public const int SilenceTimeoutMs = 10000;
 
-    // Channels each endpoint opens: foreground, background, then the lanes. LNL's ceiling is 64.
+    // channels per endpoint, foreground, background, then the lanes. LNL caps it at 64
     public const byte Channels = 64;
-    private const byte FirstLane = 2;
+    // foreground and background, the channels live data rides
+    public const byte LiveChannels = 2;
+    private const byte FirstLane = LiveChannels;
     private const int LaneCount = (Channels - FirstLane) * 2;
     private const int FragmentHeader = 6;
-    // What one queued packet stands for when a backlog is counted in bytes.
+    // bytes per queued packet when counting a backlog in bytes
     public const int PacketBytes = 1400;
 
     public static void Configure(NetManager manager)
     {
-        // The longest the tick waits. A send, or a reliable arrival that owes an ack, wakes it at once.
+        // max tick wait in ms. a send or a reliable arrival that needs an ack wakes it at once
         manager.UpdateTime = 15;
         manager.ChannelsCount = Channels;
-        // Datagrams up to 1432 bytes where the path takes them, not 1024 everywhere: a 64 KB chunk is 47
-        // packets instead of 66, and each window carries that much more. A peer of any build answers the probe.
+        manager.WideChannels = FirstLane;
+        // datagrams up to 1432 bytes where the path allows, not 1024, so a 64 KB chunk is 47 packets instead of 66
+        // a peer of any build answers the probe
         manager.MtuDiscovery = true;
-        // Lane counts come down on the LNL thread the moment an ack lands, not at the next poll.
+        // lane counts drop on the LNL thread as soon as an ack lands, not at the next poll
         manager.UnsyncedDeliveryEvent = true;
     }
 
     private readonly int[] _unacked = new int[LaneCount];
     private int _next;
 
-    // The lane with the fewest of its packets still unacknowledged, and what this send costs it; the outbox hands
-    // the packet count back through Release when LNL reports the send delivered.
+    // picks the lane with the fewest unacked packets and returns this send's packet cost
+    // the outbox gives the count back through Release when LNL reports it delivered
     public int Choose(NetPeer peer, int length, out byte channel, out DeliveryMethod method, out int packets)
     {
         int best = 0, least = int.MaxValue;
@@ -81,8 +74,11 @@ internal sealed class LNLLanes
             Interlocked.Add(ref _unacked[lane], -packets);
     }
 
-    // Reliable packets LNL holds unsent on the foreground and background channels: what the next live message
-    // waits behind, bulk lanes left out.
+    // packets LNL keeps in flight on a channel before the rest queues
+    public static int WindowPackets(int channel)
+        => channel < FirstLane ? NetConstants.WideWindowSize : NetConstants.DefaultWindowSize;
+
+    // reliable packets LNL holds unsent on foreground and background, what the next live message waits behind. bulk lanes excluded
     public static int QueuedLive(NetPeer? peer)
     {
         if (peer == null)
@@ -93,7 +89,7 @@ internal sealed class LNLLanes
         return queued;
     }
 
-    // Bulk packets LNL holds and has not put on the wire yet, every lane.
+    // bulk packets LNL holds unsent, across every lane
     public static int QueuedBulk(NetPeer peer)
     {
         int queued = 0;
@@ -102,7 +98,7 @@ internal sealed class LNLLanes
         return queued;
     }
 
-    // Reliable packets waiting to go out on every channel.
+    // reliable packets queued on every channel
     public static int Queued(NetPeer? peer)
     {
         if (peer == null)

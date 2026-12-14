@@ -7,20 +7,13 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Interaction;
 
-// Stamped onto every copy a dispenser produces. It is what makes the dispenser's live count add
-// up, and it is what puts a copy away again when it is set back down where it came from.
-//
-// Attached to the copy's GRABBABLE slot, not its root, because that is where the release edge
-// arrives from - a mark on a root whose grabbable sits on a child would never hear anything. The
-// root is remembered separately so a put-back removes the whole copy rather than the one branch
-// that happened to carry the grab. -xlinka
 [ComponentCategory("Interaction/Grabbables")]
 [SingleInstancePerSlot]
 public class GrabSpawnMark : GrabEventBehaviour, ICustomInspectorUI
 {
     public readonly SyncRef<GrabSpawnerBase> Source;
 
-    // The root of the copy, which is what a put-back removes.
+    // copy root, what a put-back removes
     public readonly SyncRef<Slot> Instance;
 
     private GrabSpawnerBase? _registered;
@@ -34,9 +27,8 @@ public class GrabSpawnMark : GrabEventBehaviour, ICustomInspectorUI
     public override void OnAwake()
     {
         base.OnAwake();
-        // Runs on network-decoded instances too, unlike OnInit. On a remote peer the reference
-        // usually resolves after this component exists, so the count is joined on the edge rather
-        // than only at start.
+        // OnAwake runs on network-decoded instances too, unlike OnInit
+        // on a remote peer the ref usually resolves after this exists, so join the count on the change, not only at start
         Source.OnTargetChange += _ => Rejoin();
     }
 
@@ -76,10 +68,7 @@ public class GrabSpawnMark : GrabEventBehaviour, ICustomInspectorUI
         if (source == null || source.IsDestroyed || !source.DestroyOnReturn.Value)
             return;
 
-        // Same one-beat wait the magnets use, and for the same reason: a socket or a drop target
-        // that has just claimed this copy gets to keep it, and putting it back is only the answer
-        // when nothing else wanted it. Two updates rather than one, because the magnet's own
-        // resolve runs during the update pass of the beat after the release.
+        // two updates, magnet resolve runs in the update after release and a socket or drop target claim keeps the copy
         RunInUpdates(2, ResolveReturn);
     }
 
@@ -104,18 +93,15 @@ public class GrabSpawnMark : GrabEventBehaviour, ICustomInspectorUI
         if (float3.DistanceSquared(root.GlobalPosition, home.GlobalPosition) > radius * radius)
             return;
 
-        // Not undoable. Putting something back on the shelf is the shelf taking it, not an edit -
-        // and the dispenser will hand out another one the moment it is asked, so there is nothing
-        // to restore that a second grip would not produce for free.
         root.Destroy();
     }
 
     public void BuildInspectorBody(UIBuilder ui)
     {
         var source = Source.Target;
-        InspectorStats.AddRow(ui, "Dispenser", source?.Slot?.SlotName.Value ?? "orphaned");
-        InspectorStats.AddRow(ui, "Counted", _registered != null ? "yes" : "no");
-        InspectorStats.AddRow(ui, "Put-back",
-            source == null ? "n/a" : source.DestroyOnReturn.Value ? $"within {source.ReturnRadius.Value:0.##} m" : "off");
+        InspectorStats.AddRow(ui, GrabLocale.Dispenser, source?.Slot?.SlotName.Value is { } dispenser ? dispenser : GrabLocale.Orphaned);
+        InspectorStats.AddRow(ui, GrabLocale.Counted, _registered != null ? GrabLocale.Yes : GrabLocale.No);
+        InspectorStats.AddRow(ui, GrabLocale.PutBack,
+            source == null ? GrabLocale.NotApplicable : source.DestroyOnReturn.Value ? GrabLocale.Within(source.ReturnRadius.Value) : GrabLocale.Off);
     }
 }

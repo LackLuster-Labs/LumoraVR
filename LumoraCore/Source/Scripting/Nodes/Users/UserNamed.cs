@@ -6,9 +6,9 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// The user in the session with that username, capitals aside. Null when no one here has it. The second form
-// matches capitals too with ignoreCase off, and with partial on also takes a name that starts with the text:
-// a whole name still wins, then the shortest name that starts with it, the closest fit.
+// null when nobody here has it
+// the second form is case sensitive with ignoreCase off. partial also takes a prefix match, exact name first then the
+// shortest name starting with it
 [Node("Users/Searching/User From Name", Capability.UsersRead, Description = "The user in the session with that username, capitals aside.",
     Keywords = "find user by name, username lookup, user by name, player by name")]
 public sealed class UserNamed : ReadNode

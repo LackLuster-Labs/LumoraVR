@@ -6,27 +6,21 @@ using Lumora.Core.Math;
 
 namespace Lumora.Simulation.Particles.Emitters;
 
-// A flat XZ disc that throws particles upward with a horizontal scatter. Unlike the general shape
-// emitters this one writes the FINAL velocity rather than a direction to be scaled later: the upward
-// component is the speed and the horizontal components are the scatter, in units per second. That is
-// deliberate - it is what makes the spray widen with distance travelled instead of with speed, and it
-// is the shape a plain "sparks off a surface" effect wants without any initializer stack at all.
-//
-// Because it writes velocity directly it also writes lifetime, so it stands alone as the whole
-// emission side of a simple system. -xlinka
-public sealed class DiscSprayEmitter : ParticleSimEmitter
+// writes FINAL velocity in units per second not a direction, so the spray widens with distance not speed -xlinka
+// Transform places the disc in the simulation, identity while the simulation is the systems own space
+public sealed class DiscSprayEmitter : TransformableSimEmitter
 {
-    // Disc radius on X and Z. Y is ignored.
+    // disc radius on X and Z, Y ignored
     public float3 Extents = new float3(1f, 0f, 1f);
 
     public float SpawnHeight;
 
-    // Upward speed, before variance.
+    // upward speed, before variance
     public float Speed = 1f;
 
     public float SpeedVariance;
 
-    // Horizontal scatter in units per second, symmetric on X and Z.
+    // horizontal scatter, units/s, symmetric on X and Z
     public float Spread;
 
     public float Lifetime = 1f;
@@ -49,7 +43,7 @@ public sealed class DiscSprayEmitter : ParticleSimEmitter
         for (int i = 0; i < count; i++)
         {
             float angle = random.Value * MathF.PI * 2f;
-            // sqrt of a uniform draw keeps the disc evenly covered instead of clumping at the centre.
+            // sqrt of a uniform draw so the disc doesn't clump at the centre
             float radius = MathF.Sqrt(random.Value);
             positions[i] = new float3(
                 MathF.Cos(angle) * extents.x * radius,
@@ -59,6 +53,17 @@ public sealed class DiscSprayEmitter : ParticleSimEmitter
             float speed = MathF.Max(0.02f, Speed + random.Signed * SpeedVariance);
             directions[i] = new float3(random.Signed * spread, speed, random.Signed * spread);
             lifetimes[i] = MathF.Max(0.05f, Lifetime + random.Signed * LifetimeVariance);
+        }
+
+        // skipped at identity so a system-space disc stays bit for bit the same
+        var transform = Transform;
+        if (transform != float4x4.Identity)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                positions[i] = transform.MultiplyPoint(positions[i]);
+                directions[i] = transform.MultiplyVector(directions[i]);
+            }
         }
         return count;
     }

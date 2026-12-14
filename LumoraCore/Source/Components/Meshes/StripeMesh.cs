@@ -3,17 +3,19 @@
 
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// In the local XY plane facing +Z: a ribbon running along Y with an optional half-round cap at each
-// end. Length measures between the two cap centres, so the outer extent is Length + Width once the
-// caps are rounded.
-[ComponentCategory("Assets/Procedural Meshes")]
+// local XY plane facing +Z, ribbon along Y with optional half-round caps
+// Length is between the cap centres, outer extent is Length + Width with rounded caps
+[ComponentCategory("Assets/Meshes")]
 public class StripeMesh : ProceduralMesh
 {
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Width;
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Length;
 
     public readonly Sync<bool> RoundedEnds;
@@ -22,7 +24,8 @@ public class StripeMesh : ProceduralMesh
     [Range(2f, PhosStripe.MaxCapSegments, "0")]
     public readonly Sync<int> CapSegments;
 
-    public readonly Sync<bool> DualSided;
+    [OldName("DualSided")]
+    public readonly Sync<bool> DoubleSided;
 
     public readonly Sync<float2> UVScale;
 
@@ -39,7 +42,7 @@ public class StripeMesh : ProceduralMesh
         Length = new Sync<float>(this, 1f);
         RoundedEnds = new Sync<bool>(this, true);
         CapSegments = new Sync<int>(this, 8);
-        DualSided = new Sync<bool>(this, false);
+        DoubleSided = new Sync<bool>(this, false);
         UVScale = new Sync<float2>(this, float2.One);
     }
 
@@ -51,20 +54,22 @@ public class StripeMesh : ProceduralMesh
         SubscribeToChanges(Length);
         SubscribeToChanges(RoundedEnds);
         SubscribeToChanges(CapSegments);
-        SubscribeToChanges(DualSided);
+        SubscribeToChanges(DoubleSided);
         SubscribeToChanges(UVScale);
     }
+
+    protected override bool BuildsOffThread => true;
 
     protected override void PrepareAssetUpdateData()
     {
         _width = Width.Value;
         _length = Length.Value;
-        // A square end is the same fan with the arc collapsed to its two corners, so the two shapes
-        // share one code path and only the cap subdivision differs.
+        // a square end is the same fan with the arc collapsed to its two corners, one code path, only the cap
+        // subdivision differs
         _capSegments = RoundedEnds.Value
             ? System.Math.Clamp(CapSegments.Value, 2, PhosStripe.MaxCapSegments)
             : 1;
-        _dualSided = DualSided.Value;
+        _dualSided = DoubleSided.Value;
         _uvScale = UVScale.Value;
     }
 
@@ -72,7 +77,7 @@ public class StripeMesh : ProceduralMesh
     {
         bool rebuild = _stripe != null
             && (_stripe.CapSegments != _capSegments || _stripe.DualSided != _dualSided);
-        uploadHint[MeshUploadHint.Flag.Geometry] = _stripe == null || rebuild;
+        meshChanges[MeshChanges.Part.Geometry] = _stripe == null || rebuild;
 
         if (_stripe == null || rebuild)
         {

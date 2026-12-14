@@ -1,19 +1,6 @@
-// A depth camera's picture rebuilt in 3D. The mesh is only a grid of UVs: each vertex is pushed out along its
-// own ray, as far as the depth texture says, and coloured from the colour texture at the same UV. A grid a few
-// hundred points a side makes a skin over the scene the camera saw.
-//
-// Depth reads as 1 minus the red channel, or, encoded as a spectrum, as the hue: red nearest, round through the
-// colours to the far end, grey furthest. Each vertex averages its own sample with four neighbours
-// discard_offset away, eases it by log(d + 1) / log(depth_to + 1) * d, and spreads that from depth_from to
-// depth_to metres. The rays fan out as tan(field_of_view) across the whole grid, which is how the package's
-// content was tuned, so 60 degrees reads somewhat wider than a 60 degree camera.
-//
-// Where the five samples disagree by more than discard_threshold the grid tears: those triangles span a
-// silhouette and would be a sheet stretched between the foreground and what is behind it. near_clip and
-// far_clip cut by the averaged depth, 0 to 1, before the spread.
-//
-// u runs across the picture and v down it, as every picture's UVs do here. The rays look down +Z with the
-// picture's right toward -X, so it reads the right way round from behind the camera. -xlinka
+// depth = 1 minus red, or hue if spectrum encoded. near_clip, far_clip cut averaged 0-1 depth before the spread
+// rays fan as tan(field_of_view) across the grid, how the packages content was tuned, 60 degrees reads wider
+// rays look down +Z with picture right toward -X. u across, v down -xlinka
 
 uniform sampler2D color_texture : source_color, hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform bool use_color_texture = false;
@@ -26,7 +13,7 @@ uniform vec4 depth_texture_transform = vec4(1.0, 1.0, 0.0, 0.0);
 uniform int depth_encoding = 0;
 uniform float depth_from = 0.0;
 uniform float depth_to = 1.0;
-// Radians, across and down.
+// radians, across and down
 uniform vec2 field_of_view = vec2(1.0471976, 0.5890486);
 uniform float near_clip = 0.0;
 uniform float far_clip = 1.0;
@@ -50,7 +37,7 @@ float dp_sample(vec2 uv) {
 	if (chroma == 0.0) {
 		return 1.0;
 	}
-	// The red sector runs from -1/6 to 1/6 and is not wrapped round to the top.
+	// red sector runs from -1/6 to 1/6, not wrapped round to the top
 	if (high == c.r) {
 		return (c.g - c.b) / chroma / 6.0;
 	}

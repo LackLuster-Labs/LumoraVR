@@ -6,36 +6,24 @@ using Lumora.Core.Components.Magnets;
 
 namespace Lumora.Core.Components.Interaction;
 
-// Files the object away when it is let go: whatever hand it came out of and wherever it was
-// dropped, it ends up parented under NewParent. Useful for keeping a world tidy - tools that belong
-// in a drawer, parts that belong in an assembly - without the object having to be dropped anywhere
-// in particular.
-//
-// Waits two beats after the release before doing anything, and everything about that number is
-// deliberate. A magnet decides where a released object lands one beat later, from a pose captured at
-// the release, so acting on the same beat is a coin toss over component update order. Aimed beats
-// ambient and ambient beats housekeeping: a receiver the user pointed at claims the object
-// immediately, a socket claims it a beat later, and this only speaks up when neither did.
-//
-// A socketed object is left alone outright rather than merely deprioritised. Being in a socket is
-// where it now lives, and pulling it out to file it away would undo a placement the user made on
-// purpose. -xlinka
+// waits two updates, a magnet resolves one update after release, same-update order is a fucking coin toss
+// a socketed object is left alone outright -xlinka
 [ComponentCategory("Interaction/Grabbables")]
 public class GrabParenter : GrabEventBehaviour, ICustomInspectorUI
 {
-    // Empty parks it at the world root.
+    // empty = world root
     public readonly SyncRef<Slot> NewParent;
 
-    // Leave it alone when something else already claimed it on the way down.
+    // leave it alone when something already claimed it on release
     public readonly Sync<bool> ParentUnderReceiver;
 
     public readonly Sync<bool> KeepGlobalTransform;
 
-    // Empty moves the carrier's own slot.
+    // empty = the carrier's own slot
     public readonly SyncRef<Slot> Target;
 
     private Slot? _releaseParent;
-    private string _lastOutcome = "idle";
+    private Lumora.Core.Localization.LocaleText _lastOutcome = GrabLocale.Idle;
 
     public GrabParenter()
     {
@@ -58,8 +46,7 @@ public class GrabParenter : GrabEventBehaviour, ICustomInspectorUI
 
     protected override void OnReleased(Grabbable carrier)
     {
-        // The release has already put the object back under its restore parent, so this is where it
-        // sits if nothing else touches it.
+        // release already put it back under its restore parent, so this is where it sits if nothing else moves it
         _releaseParent = MovedSlot?.Parent;
         RunInUpdates(2, ResolveParenting);
     }
@@ -73,22 +60,22 @@ public class GrabParenter : GrabEventBehaviour, ICustomInspectorUI
         if (moved == null || moved.IsDestroyed)
             return;
 
-        // Picked straight back up. The next release will run its own resolve.
+        // re-grabbed, the next release runs its own resolve
         if (Carrier?.IsGrabbed == true)
         {
-            _lastOutcome = "regrabbed";
+            _lastOutcome = GrabLocale.Regrabbed;
             return;
         }
 
         if (MagnetHelper.IsSocketed(moved))
         {
-            _lastOutcome = "left in socket";
+            _lastOutcome = GrabLocale.LeftInSocket;
             return;
         }
 
         if (ParentUnderReceiver.Value && !ReferenceEquals(moved.Parent, _releaseParent))
         {
-            _lastOutcome = $"left under {moved.Parent?.SlotName.Value ?? "world"}";
+            _lastOutcome = GrabLocale.LeftUnder(moved.Parent?.SlotName.Value ?? GrabLocale.World.Resolve());
             return;
         }
 
@@ -100,26 +87,26 @@ public class GrabParenter : GrabEventBehaviour, ICustomInspectorUI
 
         if (ReferenceEquals(moved.Parent, parent))
         {
-            _lastOutcome = "already there";
+            _lastOutcome = GrabLocale.AlreadyThere;
             return;
         }
 
         if (!ReparentGuard.CanReparent(moved, parent))
         {
-            _lastOutcome = "blocked";
+            _lastOutcome = GrabLocale.Blocked;
             return;
         }
 
         var undo = SlotTransformUndoBatch.Begin(moved, UndoLocale.File(moved.SlotName.Value));
         moved.SetParent(parent, KeepGlobalTransform.Value);
         InspectorUndo.Record(this, undo?.Commit());
-        _lastOutcome = $"filed under {parent.SlotName.Value}";
+        _lastOutcome = GrabLocale.FiledUnder(parent.SlotName.Value);
     }
 
     public void BuildInspectorBody(UIBuilder ui)
     {
-        InspectorStats.AddRow(ui, "Moves", MovedSlot?.SlotName.Value ?? "nothing");
-        InspectorStats.AddRow(ui, "Files under", NewParent.Target?.SlotName.Value ?? "world root");
-        InspectorStats.AddRow(ui, "Last release", _lastOutcome);
+        InspectorStats.AddRow(ui, GrabLocale.Moves, MovedSlot?.SlotName.Value is { } moved ? moved : GrabLocale.Nothing);
+        InspectorStats.AddRow(ui, GrabLocale.FilesUnder, NewParent.Target?.SlotName.Value is { } under ? under : GrabLocale.WorldRoot);
+        InspectorStats.AddRow(ui, GrabLocale.LastRelease, _lastOutcome);
     }
 }

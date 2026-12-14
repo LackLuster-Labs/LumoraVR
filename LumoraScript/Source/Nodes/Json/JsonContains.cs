@@ -3,7 +3,6 @@
 
 namespace Lumora.Script;
 
-// Whether the array has an item equal to value, the way Index Of finds one.
 [Node("Data/JSON/Arrays/Contains", Description = "Whether the array has an item equal to value, the way Index Of finds one.")]
 public sealed class JsonContains<T> : ReadNode
 {

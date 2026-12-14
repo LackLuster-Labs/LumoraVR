@@ -14,8 +14,10 @@ public class WorldLoadingOperation
 {
     public string WorldName { get; set; } = null!;
     public Uri Address { get; set; } = null!;
-    // Every address the session can be reached at; Address is the first, kept for display.
+    // every address the session is reachable at, Address is the first, kept for display
     public IReadOnlyList<Uri> Addresses { get; set; } = Array.Empty<Uri>();
+    // the session directory's world id for the session, null when the join didn't come from its listing
+    public string? JoinedWorldId { get; internal set; }
     public World World { get; internal set; } = null!;
     public WorldLoadingPhase Phase { get; internal set; }
     public float Progress { get; internal set; }
@@ -24,17 +26,14 @@ public class WorldLoadingOperation
     public bool IsFailed { get; internal set; }
     public string? ErrorMessage { get; internal set; }
     public bool IsCancelled { get; internal set; }
-    // Waiting on the account, not the network: its email is not verified, so the join never started or the host
-    // turned it away for that. The loading panel says so; WorldLoadingService.Resume carries on with the same addresses.
     public bool IsHeld { get; internal set; }
-    // The host was the one that said no, rather than this side before connecting.
     public bool HeldByHost { get; internal set; }
     internal bool FocusWhenReady { get; set; }
     internal int Attempt { get; set; }
 
     internal TaskCompletionSource<World> CompletionSource { get; } = new();
 
-    // Resolves to null on failure or cancel.
+    // null on failure or cancel
     public Task<World> Task => CompletionSource.Task;
 
     public void Cancel()
@@ -53,7 +52,6 @@ public enum WorldLoadingPhase
     Ready                 // 100%
 }
 
-// The user stays in the current world while the new one loads.
 public class WorldLoadingService
 {
     private readonly Engine _engine;
@@ -68,14 +66,19 @@ public class WorldLoadingService
 
     public event Action<WorldLoadingOperation> OnLoadingFailed = null!;
 
-    // A join stopped to wait for a verified email; see WorldLoadingOperation.IsHeld.
+    // join held waiting for a verified email, see WorldLoadingOperation.IsHeld
     public event Action<WorldLoadingOperation> OnLoadingHeld = null!;
 
     public WorldLoadingOperation CurrentOperation => _currentOperation;
 
-    // A held join is not loading anything: another join may start, and replaces it.
+    // CurrentOperation clears as soon as a join ends, this keeps the last failure
+    public WorldLoadingOperation? LastFailed { get; private set; }
+    public DateTime LastFailedAt { get; private set; }
+
+    // a held join isn't loading, another join may start and replaces it. nor is a cancelled one, its task winds down
+    // on its own and drops its world, so a new join may start straight after a cancel
     public bool IsLoading => _currentOperation != null && !_currentOperation.IsComplete && !_currentOperation.IsFailed
-        && !_currentOperation.IsHeld;
+        && !_currentOperation.IsHeld && !_currentOperation.IsCancelled;
 
     public WorldLoadingOperation? HeldOperation
         => _currentOperation is { IsHeld: true, IsCancelled: false } held ? held : null;
@@ -85,7 +88,7 @@ public class WorldLoadingService
         _engine = engine;
     }
 
-    // Null when a load is already running.
+    // null when a load is already running
     public WorldLoadingOperation JoinSessionAsync(string name, string address, ushort port, bool focusWhenReady = true)
     {
         if (IsLoading)
@@ -101,9 +104,9 @@ public class WorldLoadingService
     public WorldLoadingOperation JoinSessionAsync(string name, Uri uri, bool focusWhenReady = true)
         => JoinSessionAsync(name, new[] { uri }, focusWhenReady);
 
-    // Every address a session advertised: the join tries them nearest first and falls through on failure,
-    // which is how a joiner outside the host's network ends up on Steam.
-    public WorldLoadingOperation JoinSessionAsync(string name, IReadOnlyList<Uri> uris, bool focusWhenReady = true)
+    // listedWorldId only from SessionListEntry.ListedWorldId, it keys what a guest keeps per world
+    public WorldLoadingOperation JoinSessionAsync(string name, IReadOnlyList<Uri> uris, bool focusWhenReady = true,
+        string? listedWorldId = null)
     {
         if (IsLoading)
         {
@@ -121,6 +124,7 @@ public class WorldLoadingService
             WorldName = name,
             Address = uris[0],
             Addresses = uris,
+            JoinedWorldId = string.IsNullOrEmpty(listedWorldId) ? null : listedWorldId,
             Phase = WorldLoadingPhase.Connecting,
             Progress = 0f,
             StatusMessage = "Connecting...",
@@ -135,8 +139,8 @@ public class WorldLoadingService
         }
         replaced?.Cancel();
 
-        // Every join funnels through here (browser, invites, orbs and portals, links, Discord), so this is the one
-        // check. A read already in hand holds it before anything shows; one still out is waited on in the load.
+        // every join goes through here, browser, invites, orbs, portals, links, Discord, the one email check
+        // a known result holds it before anything shows, a pending one gets waited on in the load
         if (AccountEmail.Known && AccountEmail.JoinsHeld)
         {
             Hold(operation, byHost: false);
@@ -147,7 +151,7 @@ public class WorldLoadingService
         return operation;
     }
 
-    // Carries a held join on with the same name and addresses, checking the account again first.
+    // resumes a held join with the same name and addresses, rechecks the account first
     public bool Resume(WorldLoadingOperation operation)
     {
         lock (_gate)
@@ -165,7 +169,7 @@ public class WorldLoadingService
         return true;
     }
 
-    // Lets a held join go: nothing was loading, so nothing is left behind.
+    // drops a held join, nothing was loading so nothing to clean up
     public void Drop(WorldLoadingOperation operation)
     {
         if (operation == null)
@@ -221,12 +225,13 @@ public class WorldLoadingService
 
             UpdateProgress(operation, WorldLoadingPhase.Connecting, 0.05f, "Connecting to server...");
 
-            // Not in the world manager until it is running.
+            // not added to the world manager until it runs
             var world = new World();
             world.WorldName.Value = operation.WorldName;
-            world.SessionID.Value = "Unknown"; // Will be set by server
-            world.AuthorityID = 0; // Server is authority
-            world.LocalID = -1; // Will be assigned by server
+            world.SessionID.Value = "Unknown"; // server sets this
+            world.AuthorityID = 0; // 0 is the server
+            world.LocalID = -1; // server assigns this
+            world.JoinedWorldId = operation.JoinedWorldId;
             operation.World = world;
 
             world.Initialize(isAuthority: false);
@@ -296,8 +301,6 @@ public class WorldLoadingService
 
             _engine.WorldManager?.AddWorld(world);
 
-            // Focus if requested. The world manager holds that request while the world settles; the join
-            // stays on screen, saying what it is waiting on, until the world is the one in view.
             if (focusWhenReady)
             {
                 _engine.WorldManager?.FocusWorld(world);
@@ -308,8 +311,8 @@ public class WorldLoadingService
                     _engine.WorldManager?.DestroyWorld(world);
                     return;
                 }
-                // Lost while its focus was held (disconnected, closed by the host): a failed join, not a Ready
-                // one, and its focus request must not land on what is left of it.
+                // lost while focus was held, disconnect or host closed it, a failed join not Ready
+                // its focus request mustnt land on whats left of it
                 if (_engine.WorldManager?.FocusedWorld != world && (world.IsDestroyed || world.State != World.WorldState.Running))
                 {
                     _engine.WorldManager?.CancelFocus(world);
@@ -336,16 +339,15 @@ public class WorldLoadingService
         {
             lock (_gate)
             {
-                // A held join stays current for the panel, and a resumed one belongs to the run that resumed it.
+                // a held join stays current for the panel, a resumed one belongs to the attempt that resumed it
                 if (_currentOperation == operation && !operation.IsHeld && operation.Attempt == attempt)
                     _currentOperation = null!;
             }
         }
     }
 
-    // Until the world is focused, the request goes to another world, or the world goes away. The world
-    // manager gives up holding after its own timeout, so the safety stop here is only for a manager
-    // that never processes the request at all.
+    // waits until the world is focused, the request moves to another world, or the world goes away
+    // the world manager has its own hold timeout, the stop here only covers a manager that never processes the request
     private async Task WaitForFocusAsync(WorldLoadingOperation operation, World world)
     {
         var startTime = DateTime.UtcNow;
@@ -370,12 +372,11 @@ public class WorldLoadingService
         if (operation.IsComplete || operation.IsFailed || operation.IsCancelled)
             return;
 
-        // Failed is the load's to report once it sees the state: a refusal over the email holds the join
-        // rather than failing it, and only the load can wait on the account to tell which it was.
+        // Failed is the loads to report, an email refusal holds the join and only the load can wait on the account
         switch (newState)
         {
             case World.WorldState.WaitingForJoinGrant:
-                UpdateProgress(operation, WorldLoadingPhase.WaitingForJoinGrant, 0.30f, "Waiting for access grant...");
+                UpdateProgress(operation, WorldLoadingPhase.WaitingForJoinGrant, 0.30f, "Waiting for the host to let you in...");
                 break;
 
             case World.WorldState.InitializingDataModel:
@@ -399,12 +400,14 @@ public class WorldLoadingService
 
     private void FailOperation(WorldLoadingOperation operation, string error)
     {
-        // Once: a second call would put a vaguer reason over the one the person should read.
+        // once, a second call would overwrite the reason with a vaguer one
         if (operation.IsFailed || operation.IsCancelled)
             return;
         operation.IsFailed = true;
         operation.ErrorMessage = error;
         operation.StatusMessage = $"Failed: {error}";
+        LastFailedAt = DateTime.UtcNow;
+        LastFailed = operation;
 
         LumoraLogger.Error($"WorldLoadingService: {error}");
 

@@ -6,9 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Touch;
 
-// One sending shape frozen into world space for a frame: a sphere (A == B) or a capsule round the segment A..B,
-// with what it sends, whose it is and how fast it moved. The contact pass tests receivers against these and never
-// goes back to a slot.
+// World-space frame snapshot; A==B is a sphere, otherwise a capsule. Contact tests must not read live slots.
 public struct ContactShape
 {
     public float3 A;
@@ -21,10 +19,9 @@ public struct ContactShape
     public int[] Tags;
     public ulong TagMask;
 
-    // Who it belongs to: the user wearing it, or else the object it is part of. Null is the world.
+    // the wearing user, else the object it's part of, null = the world
     public object? Owner;
 
-    // On an avatar rather than a world object.
     public bool OnAvatar;
 
     public static ContactShape Make(in float3 a, in float3 b, float radius, int[] tags, ulong mask, object? owner, bool onAvatar, in float3 velocity)
@@ -45,8 +42,7 @@ public struct ContactShape
         return shape;
     }
 
-    // A sphere, or a capsule along the turned local Y whose Height is end to end, placed off an anchor slot. Lengths
-    // scale with the anchor.
+    // sphere, or capsule along the rotated local Y with Height end to end, off an anchor slot. lengths scale with the anchor
     public static bool Place(Slot anchor, float radius, float height, in float3 offset, in floatQ rotation, out float3 a, out float3 b, out float worldRadius)
     {
         var gs = anchor.GlobalScale;
@@ -67,7 +63,7 @@ public struct ContactShape
         return worldRadius > 0f && float.IsFinite(a.x) && float.IsFinite(b.x);
     }
 
-    // The nearest points of segments a0..a1 and b0..b1 (either may be a point).
+    // nearest points of segments a0..a1 and b0..b1, either may be a point
     public static void Closest(in float3 a0, in float3 a1, in float3 b0, in float3 b1, out float3 onA, out float3 onB)
     {
         float3 d1 = a1 - a0;

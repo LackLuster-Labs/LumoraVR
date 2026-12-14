@@ -10,16 +10,16 @@ using LiteNetLib.Utils;
 
 namespace Lumora.Nexus.Transport.LNL;
 
-// What a session socket says to a NAT/relay node and hears back, protocol 2. Requests to the node ride LNL's
-// introduce-request token; everything else is an unconnected message holding one string of fields joined by
-// ';', except the ping and pong, which carry binary fields after their tag. -xlinka
+// session socket to NAT/relay node, protocol 2. requests ride LNL's introduce-request token
+// everything else is an unconnected message of one string with fields joined by ';', except ping and pong: binary
+// fields after the tag -xlinka
 internal static class LNLNodeWire
 {
     public const int Version = 2;
 
     public const string Ping = "lumora-ping";
     public const string Pong = "lumora-pong";
-    // A ping shorter than this is ignored by the node, so its answer is never bigger than the question.
+    // the node ignores shorter pings, so the response is never bigger than the request
     private const int PingBytes = 48;
 
     public const string Registered = "registered";
@@ -31,8 +31,7 @@ internal static class LNLNodeWire
     public const string RelayPort = "relay-port";
     public const string RelayReady = "relay-ready";
     public const string RelayFail = "relay-fail";
-    // Host to joiner, from the session socket once the joiner's punch got through, so a joiner whose copy of
-    // the host's punch was lost still finds it.
+    // host to joiner from the session socket once the joiner's punch lands, so a joiner who lost the host's punch still connects
     public const string Punched = "punched";
 
     public static string HostToken(string sessionId, string secret) => $"host;{Version};{sessionId};{secret}";
@@ -62,7 +61,7 @@ internal static class LNLNodeWire
         socket.SendUnconnectedMessage(writer, to);
     }
 
-    // The leading string split on ';', or null for anything that does not start with one.
+    // leading string split on ';', null if there's no leading string
     public static string[]? ReadFields(NetDataReader reader)
     {
         try

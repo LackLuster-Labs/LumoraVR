@@ -8,14 +8,12 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// A shape on a slot as spheres, for kernels that only remove by sphere (a drain). Inside tests and volumes are the
-// ledger's (FluidSpawnFill.Inside, ShapeLitres), so a sensor, a spawn volume and a drain all mean the same shape:
-// Size is the full extent, a box's sides, an ellipsoid's diameters, a cylinder or disc Size.x by Size.z across and
-// Size.y tall, centred on the slot. -xlinka
+// Size is full extent, box sides, ellipsoid diameters, cylinder or disc Size.x by Size.z across and Size.y tall -xlinka
 public static class FluidShapes
 {
-    // At most `max` world-space spheres that cover the shape. A box or cylinder is tiled along its long axes with
-    // spheres sized to reach each tile's corners; a little outside the shape is taken too, which a drain does not mind.
+    // at most max world-space spheres covering the shape
+    // box or cylinder tiled along its long axes, spheres sized to reach each tile's corners. covers a bit outside the
+    // shape, fine for a drain
     public static void Spheres(FluidShape shape, float3 size, Slot slot, int max, List<(float3 Center, float Radius)> into)
     {
         into.Clear();

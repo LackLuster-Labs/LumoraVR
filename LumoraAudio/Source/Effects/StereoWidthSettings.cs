@@ -5,8 +5,8 @@ using System;
 
 namespace Lumora.Audio;
 
-// Stereo width as one number: the side signal is scaled by it, so 0 is mono, 1 leaves the image as it is and 2
-// doubles the difference between the sides. Clamped pulls it into range, and a NaN falls back to the default.
+// side signal scale, 0 = mono, 1 = unchanged, 2 doubles the side difference
+// Clamped pulls it into range, a NaN falls back to the default
 public struct StereoWidthSettings : IEquatable<StereoWidthSettings>
 {
     public const float MinWidth = 0f;

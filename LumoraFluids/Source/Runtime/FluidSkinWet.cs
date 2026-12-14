@@ -8,12 +8,10 @@ using Lumora.Core;
 
 namespace Lumora.Fluids;
 
-// A world's inbox for the skin collision's wet patches. The GPU side posts a decoded read-back from the render thread
-// (the device hands read-backs back inside its frame draw); the people link takes them on the world thread in its
-// update and hands the wearer's own to the baker. Nothing here touches the scene. -xlinka
+// GPU side posts from the render thread, FluidPeopleLink takes on the world thread. touches no scene objects -xlinka
 public sealed class FluidSkinWet
 {
-    // samples kept at most between two takes; a stalled world never grows without bound
+    // max samples kept between two takes so a stalled world can't grow it without bound
     public const int MaxQueued = 4096;
 
     private static readonly ConditionalWeakTable<World, FluidSkinWet> ByWorld = new();

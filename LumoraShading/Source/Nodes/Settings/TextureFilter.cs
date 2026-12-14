@@ -3,7 +3,6 @@
 
 namespace Lumora.Shading;
 
-// How a texture is read between its pixels: smoothly, or the nearest one for crisp pixel art.
 public enum TextureFilter : byte
 {
     Linear,

@@ -5,8 +5,7 @@ using System;
 
 namespace Lumora.Shading;
 
-// What an input reads when nothing is wired to it and no value is set, when that is not a constant: the
-// mesh's UV, the surface normal, or a default a C# signature cannot spell, like a white color.
+// unwired unset input value when it isnt a constant, like mesh UV, surface normal, or a default C# cant spell like white
 [AttributeUsage(AttributeTargets.Parameter, Inherited = false)]
 public sealed class GlslDefaultAttribute : Attribute
 {

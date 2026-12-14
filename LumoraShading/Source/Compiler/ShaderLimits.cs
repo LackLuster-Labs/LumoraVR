@@ -3,9 +3,7 @@
 
 namespace Lumora.Shading;
 
-// The shader sandbox's allowances, kept here too so a graph that would be refused says why on the node
-// that did it instead of the material going blank. The sandbox itself still checks every source on every
-// machine; these must never be looser than it is.
+// mirror of shader sandbox limits, never looser. sandbox still checks every source on every machine
 public static class ShaderLimits
 {
     public const int MaxNodes = 512;

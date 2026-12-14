@@ -7,12 +7,14 @@ using Lumora.Core.Localization;
 
 namespace Lumora.Core.Components.UI;
 
-// The Favourites part of General settings: a line per kind naming what stands in for the built-in one, and
-// Reset to have the built-in back, which is the way out when the item itself is gone from the inventory and
-// cannot be picked to take it back. Rebuilt whenever a favourite changes. -xlinka
+// Reset must remain available when the chosen inventory item is missing.
 internal static class FavouriteSettingsRows
 {
     private static readonly LocaleText ResetLabel = "Settings.General.FavouriteReset".AsLocale("Reset");
+    private static readonly LocaleText Row = "Settings.General.FavouriteRow".AsLocale("{0}: {1}");
+    private static readonly LocaleText DefaultAvatar = "Settings.General.FavouriteDefault".AsLocale("default");
+    private static readonly LocaleText HomeSpace = "Settings.General.FavouriteHomeSpace".AsLocale("home space");
+    private static readonly LocaleText BuiltIn = "Settings.General.FavouriteBuiltIn".AsLocale("built-in");
 
     public static void Build(ListingItemSource entries, string path, List<ListingItem> rows, long order)
     {
@@ -36,13 +38,13 @@ internal static class FavouriteSettingsRows
         {
             var item = Favourites.Get(kind);
             var picked = kind;
-            string now = item is { } favourite ? favourite.Name : kind switch
+            LocaleText now = item is { } favourite ? LocaleText.Plain(favourite.Name) : kind switch
             {
-                FavouriteKind.Avatar => "default",
-                FavouriteKind.Home => "home space",
-                _ => "built-in",
+                FavouriteKind.Avatar => DefaultAvatar,
+                FavouriteKind.Home => HomeSpace,
+                _ => BuiltIn,
             };
-            rows.Add(entries.Add(path, new ListingAction("favourites." + kind, LocaleText.Plain($"{kind.Title()}: {now}"))
+            rows.Add(entries.Add(path, new ListingAction("favourites." + kind, Row.WithArgs(kind.Title(), now))
             {
                 Invoke = () => Favourites.Clear(picked),
                 ButtonLabel = ResetLabel,

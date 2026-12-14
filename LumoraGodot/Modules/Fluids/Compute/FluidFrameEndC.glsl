@@ -1,16 +1,11 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Frame end C, one workgroup:
-//   1  accepts each valid contact from last frame's anchor list, using its particle's existing anchor slot.
-//      Anchoring lands one frame after candidacy; wetting and adhesive strength decide what sticks. -xlinka
-//   2  scans this frame's chunk counts of anchor and refine candidates, and grants refinement what the pool and
-//      the free stack allow; D places the midpoints at Live + rank.
-//   3  steps every sleep region: a region nobody fast touched gains quiet time, any other starts over.
-// Push constant Arg is the tier's refine pool. -xlinka
+// One workgroup accepts prior-frame anchors using existing slots and wetting/adhesion rules, scans candidates, and updates sleep regions. Refinement is limited by both free IDs and available refine-pool capacity (Arg).
 
-// Godot's import hashes this file alone and never its includes, so an include change recompiles nothing until
-// this stamp changes too. Include stamp 1.
+// HACKHACK godot hashes this file and fucking ignores its includes, an include change recompiles nothing till this
+// stamp changes too
+// include stamp 1
 
 #[compute]
 #version 450
@@ -36,7 +31,7 @@ FLUID_DECLARE_PUSH
 
 shared uint sSum[FLUID_SCAN_THREADS];
 
-// Exclusive scan of src[0..count) into dst by the whole workgroup; returns the total.
+// whole-workgroup exclusive scan of src[0..count) into dst, returns the total
 uint scanChunks(uint src, uint dst, uint count)
 {
     uint t = gl_LocalInvocationIndex;
@@ -84,7 +79,7 @@ void main()
             continue;
         if ((anchors.a[id].kindAge & FLUID_ANCHOR_KIND_MASK) != FLUID_ANCHOR_NONE)
             continue;
-        // A candidate waited one frame too; resolve its original collider before accepting it. -xlinka
+        // a candidate waited a frame too, resolve its original collider before accepting it -xlinka
         if (kind == FLUID_ANCHOR_STATIC || kind == FLUID_ANCHOR_RIGID)
         {
             uint identity = candidates.v[e + 3u];
@@ -104,7 +99,7 @@ void main()
             if ((colliders.c[target].flags & (FLUID_COLLIDER_DYNAMIC | FLUID_COLLIDER_MOVED)) != 0u)
                 kind = FLUID_ANCHOR_RIGID;
         }
-        // Each wet contact already owns an anchor slot; small old contacts must not block fresh coating. -xlinka
+        // each wet contact already owns an anchor slot, small old contacts must not block fresh coating -xlinka
         FluidSubstanceRecord sub = substances.s[fluidSubstanceOf(pa.p[slot].material)];
         float surface = 1.0;
         if (kind == FLUID_ANCHOR_STATIC || kind == FLUID_ANCHOR_RIGID)
@@ -143,7 +138,7 @@ void main()
         counters.v[FLUID_C_FREE] = free - accepted;
         counters.v[FLUID_C_LIVE] = live + accepted;
         counters.v[FLUID_C_POOL_EMPTY] = refineTotal > accepted ? 1u : 0u;
-        // B has read the ligament list; the next frame's A starts a fresh one
+        // B has read the ligament list, the next frame's A starts a fresh one
         candidates.v[FLUID_K_LIGAMENT_COUNT] = 0u;
         args.v[FLUID_ARGS_LIVE] = (live + accepted + FLUID_GROUP_SIZE - 1u) / FLUID_GROUP_SIZE;
         args.v[FLUID_ARGS_LIVE + 1u] = 1u;

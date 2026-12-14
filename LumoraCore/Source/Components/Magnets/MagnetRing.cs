@@ -3,17 +3,18 @@
 
 using System;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Magnets;
 
-// Circle of a given radius around an axis. The item swings out onto the rim.
 [ComponentCategory("Interaction/Magnets")]
 public class MagnetRing : MagnetGuide
 {
-    // In local space.
+    // in local space
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
 
-    // In local space.
+    // in local space
     public readonly Sync<float3> Axis;
 
     public MagnetRing()
@@ -38,7 +39,6 @@ public class MagnetRing : MagnetGuide
 
         var local = slot.GlobalPointToLocal(worldPosition);
         var radial = local - axis * float3.Dot(local, axis);
-        // Dead on the axis there is no angle to pick, so the ring has nothing to say.
         if (radial.LengthSquared < 1e-10f)
             return false;
 

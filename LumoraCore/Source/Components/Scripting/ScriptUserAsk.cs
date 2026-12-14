@@ -7,13 +7,10 @@ using Lumora.Core.Math;
 using Lumora.Core.Networking.Sync;
 using Lumora.Core.Persistence;
 using Lumora.Core.Scripting;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Scripting;
 
-// One thing a script on the host asks a person's machine to do to them: its number, its kind and what it
-// carries. A velocity or a place rides in Vector, a turn in Rotation, a scale and its seconds in Amount and
-// Seconds, a locomotion's name in Text, a seat or a source slot in Target, exact or clear in Flag, a hand in
-// Side. Only the host writes any of it. -xlinka
 public sealed class ScriptUserAsk : SyncElement
 {
     public override SyncMemberType MemberType => SyncMemberType.Object;
@@ -23,6 +20,7 @@ public sealed class ScriptUserAsk : SyncElement
     public readonly Sync<float3> Vector = new();
     public readonly Sync<floatQ> Rotation = new();
     public readonly Sync<float> Amount = new();
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> Seconds = new();
     public readonly Sync<string> Text = new();
     public readonly SyncRef<Slot> Target = new();

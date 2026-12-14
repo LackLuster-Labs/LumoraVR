@@ -8,34 +8,11 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// A GPU machine that does not keep a system pulls its own particles toward the ledger, every bin round (2 Hz). The
-// round is this machine's own GPU bins of its particles, cell by cell; the ledger is the cells the host wrote. A cell
-// whose local and ledger litres differ by more than max(10% of a cell, one particle) for two rounds in a row is acted
-// on, at most MaxParticles particles a round:
-//   - too much here: particles go from the top of the cell first (FluidLedgerReconcile on the GPU), all of them when
-//     the ledger has no such cell;
-//   - too little, with particles here: they grow toward the ledger's amount, at most half again (FluidReseed);
-//   - too little, with few or none here: the deficit is reseeded from the cell's bottom (the solver's Reseed command).
-// It leaves alone: cells the ledger marks Moving or Fading, cells whose particles here average more than 5 cm/s, cells
-// holding strand particles, cells within 30 cm of the local user's body and for 2 s after, cells acted on within the
-// last second, and any system still reseeding. Near me, my own simulation wins.
-//
-// The bins are read the way the keeper's become the ledger (FluidBinRound: shares added, what a cell holds past a whole
-// cell handed up its column), so pressed-together water here does not read as a cell too full and one too empty. And
-// it only ever moves a system's total toward the ledger's: while this machine holds clearly more in all than the
-// ledger, nothing is added anywhere, and while it holds clearly less, nothing is taken. Cells that cannot be acted on
-// (moving water) otherwise leave the rest one-sided, and the total runs away.
-//
-// The keeper reconciles too, but only its total, against the host's account rather than the ledger's cells (where
-// fluid is, it decides). Its reports never carry fluid its simulation made or lost (FluidKeeperReport), so those cells
-// stay different from the ledger; once its total stands clearly off the account (3% or a cell, plus the account's own
-// recent movement), it acts on them the same way, cells it has entries in flight for left out, and no further than
-// the total is off.
-//
-// Actions are ledger entries for the GPU: System the system index, Index the kind, Tint the amount (float bits:
-// the share to fade, or the growth factor), Flags the middle of the cell's fluid here in the system's space and
-// Cell.w half its height (float bits both), Cell x, y and z the cell's key. Each acted cell also gets a wake box, so
-// its sleeping particles take the change. -xlinka
+// cell acted on after two rounds off by over max(10% of a cell, one particle), at most MaxParticles a round
+// only moves a total toward the ledger's. cells that cant be acted on leave the rest one-sided and the total runs
+// away
+// keeper reconciles total only against the host's account, reports never carry fluid its sim made or lost
+// entry Index = kind, Tint = amount, Flags = fluid middle, Cell.w = half height, those 3 as float bits, Cell xyz key -xlinka
 public sealed class FluidReconcile
 {
     public const uint ActionTrim = 0;
@@ -48,9 +25,9 @@ public sealed class FluidReconcile
     public const int StrikesToAct = 2;
     public const int MaxParticles = 256;
     public const float MaxGrowth = 1.5f;
-    // A cell with less than this share of the ledger's amount here is reseeded rather than grown.
+    // below this share of the ledger's amount a cell gets reseeded, not grown
     public const float GrowFloor = 0.5f;
-    // How far a system's total here may be from the ledger's before one direction of action stops.
+    // how far this machine's system total may be off the ledger's before one direction of action stops
     public const float SystemTolerance = 0.03f;
 
     private readonly Dictionary<(FluidSystem, (int, int, int)), int> _strikes = new();
@@ -63,7 +40,6 @@ public sealed class FluidReconcile
     private readonly Dictionary<(int, int, int, int), (int4 Cell, int Fill, int Lead)> _stack = new();
     private readonly Dictionary<(int, int, int), (int Count, int Strands, float SpeedSum, float Top)> _extra = new();
 
-    // Off makes this machine keep its own simulation whatever the ledger says (the mutation control).
     public bool Enabled { get; set; } = true;
 
     public int Rounds { get; private set; }
@@ -76,25 +52,22 @@ public sealed class FluidReconcile
 
     public long Skipped { get; private set; }
 
-    // Rounds the keeper found its own total clearly off the account, and the actions it took on them.
     public long KeeperRounds { get; private set; }
 
     public long KeeperActions { get; private set; }
 
-    // Actions not taken because they would move the system's total away from the ledger's.
     public long Held { get; private set; }
 
-    // The last followed system's totals, here and in the ledger, as the last round saw them.
     public double LastLocalLitres { get; private set; }
 
     public double LastLedgerLitres { get; private set; }
 
-    // Cells whose two amounts agreed in the last round, and those that did not, over every followed system.
+    // cells whose two amounts agreed or not in the last round, across every followed system
     public int LastAgreed { get; private set; }
 
     public int LastDisagreed { get; private set; }
 
-    // Systems whose total stood clearly off in the last round (the ledger's, or for the keeper the account).
+    // systems clearly off in the last round (vs the ledger, or for the keeper vs the account)
     public int LastOff { get; private set; }
 
     public void Forget(FluidSystem system)
@@ -115,8 +88,8 @@ public sealed class FluidReconcile
                 map.Remove(key);
     }
 
-    // One complete round of this machine's bins. Actions for the GPU go to actions, wake boxes to wakes (system index,
-    // centre and half size in the system's frame) and refills to the plan.
+    // one complete round of this machine's bins. GPU actions go to actions, wake boxes to wakes as system index,
+    // centre, half size in the system's frame, refills to the plan
     public void Round(FluidSpace space, IReadOnlyList<FluidLedgerEntry> round, double now, FluidReseedPlan plan,
         List<FluidLedgerEntry> actions, List<FluidGpuCommand> wakes, FluidLedgerWorld? keeping = null)
     {
@@ -220,7 +193,7 @@ public sealed class FluidReconcile
         bool mayTake = systemDiff > -systemSlack;
         if (!mayAdd || !mayTake)
             LastOff++;
-        // The keeper: one way only, and only as far as its total is off the account.
+        // keeper goes one direction only and only as far as its total is off the account
         double room = double.PositiveInfinity;
         if (keeper is { } k)
         {
@@ -289,7 +262,7 @@ public sealed class FluidReconcile
             if (keeper != null)
                 KeeperActions++;
             int particles = (int)Math.Max(1, Math.Round(Math.Abs(diff) / particleLitres));
-            // The fluid here lies from about half a particle above the cell's floor up to its highest particle.
+            // fluid spans from about half a particle above the cell floor up to the highest particle
             float lowest = key.Item2 * size + 0.5f * d;
             float top = local.Count > 0 ? MathF.Max(local.Top, lowest) : centre.y;
             float middle = 0.5f * (lowest + top);

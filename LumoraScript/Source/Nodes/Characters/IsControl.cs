@@ -3,7 +3,6 @@
 
 namespace Lumora.Script;
 
-// Whether the character is a control character, such as a tab, a line break or the null character.
 [Node("Strings/Characters/Is Control", Description = "Whether the character is a control character, such as a tab, a line break or the null character.")]
 public sealed class IsControl : ValueNode
 {

@@ -1,0 +1,82 @@
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Reflection;
+using Lumora.Script;
+
+namespace Lumora.Core.Scripting;
+
+// Source defaults to the script slot when unbound; Until callbacks run on stop or graph change
+// Raise must run on the world thread and queues execution for the script phase - xlinka
+public sealed class EventHearing<T> where T : struct
+{
+    private readonly ScriptGroupRuntime _runtime;
+    private readonly string _node;
+    private readonly List<Action> _undo;
+
+    internal EventHearing(ScriptGroupRuntime runtime, string node, object? source, List<Action> undo)
+    {
+        _runtime = runtime;
+        _node = node;
+        Source = source;
+        _undo = undo;
+    }
+
+    public object? Source { get; }
+
+    public Slot? Slot => Source as Slot;
+
+    public Slot? Home => _runtime.Group.Slot;
+
+    // the listening group, for an event whose payload depends on whose graph hears it
+    internal ScriptNodeGroup Group => _runtime.Group;
+
+    public void Raise(T payload) => _runtime.Enqueue(runner => runner.Raise(_node, payload));
+
+    // payload computed when the call runs, not here. null runs nothing
+    public void Raise(Func<T?> atCall)
+        => _runtime.Enqueue(runner => atCall() is { } payload
+            ? runner.Raise(_node, payload)
+            : new ScriptCallResult(ScriptCallStatus.NoSuchEvent, _node, "nothing to hear after all", 0));
+
+    // undo runs when the script stops listening, unsubscribe whatever Listen hooked up
+    public void Until(Action undo) => _undo.Add(undo);
+}
+
+internal static class EventListeners
+{
+    private static readonly ConcurrentDictionary<Type, MethodInfo?> _listen = new();
+
+    public static bool TryListen(ScriptGroupRuntime runtime, ScriptEventEntry entry, object? source, List<Action> undo)
+    {
+        var nodeType = entry.Overload.Definition.ClrType;
+        var listen = _listen.GetOrAdd(nodeType, static type =>
+        {
+            var method = type.GetMethod("Listen", BindingFlags.Public | BindingFlags.Static);
+            if (method == null || method.ReturnType != typeof(void))
+                return null;
+            var parameters = method.GetParameters();
+            return parameters.Length == 1 && parameters[0].ParameterType.IsGenericType
+                && parameters[0].ParameterType.GetGenericTypeDefinition() == typeof(EventHearing<>) ? method : null;
+        });
+        if (listen == null)
+            return false;
+        var hearingType = typeof(EventHearing<>).MakeGenericType(entry.PayloadType);
+        if (listen.GetParameters()[0].ParameterType != hearingType)
+            return false;
+        var hearing = Activator.CreateInstance(hearingType, BindingFlags.NonPublic | BindingFlags.Instance, null,
+            new object?[] { runtime, entry.NodeId, source, undo }, null);
+        try
+        {
+            listen.Invoke(null, new[] { hearing });
+        }
+        catch (TargetInvocationException ex) when (ex.InnerException != null)
+        {
+            runtime.Runner.Context.Warn(ScriptWarning.Fault, $"{entry.Overload.Definition.Name} could not listen: {ex.InnerException.Message}");
+        }
+        return true;
+    }
+}

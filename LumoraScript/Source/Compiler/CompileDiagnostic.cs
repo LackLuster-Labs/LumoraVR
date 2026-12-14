@@ -3,12 +3,12 @@
 
 namespace Lumora.Script;
 
-// A problem with a graph, pinned to the node that caused it so the editor can badge that node. NodeId
-// is null for a problem with the graph as a whole. NeedsNewerBuild marks a node this build does not
-// have, or has only in an older version: the graph is fine, the machine reading it is behind.
+// Null NodeId means a graph-wide diagnostic. NeedsNewerBuild marks missing or newer node versions; Unfinished warns about an omitted node while allowing the rest to run. - xlinka
 public sealed record CompileDiagnostic(DiagnosticSeverity Severity, string? NodeId, string Message)
 {
     public bool NeedsNewerBuild { get; init; }
+
+    public bool Unfinished { get; init; }
 
     public override string ToString() => NodeId == null ? $"{Severity}: {Message}" : $"{Severity} at {NodeId}: {Message}";
 }

@@ -6,8 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// A random point of a square of side size centred on zero, every point as likely: anywhere inside, or
-// on its edge alone when edge is true.
 [Node("Math/Random/Points/Random Point In Square", Description = "A random point of a square of side size centred on zero, every point as likely: anywhere inside, or on its edge alone when edge is true.",
     Keywords = "on edge")]
 public sealed class RandomPointInSquare : ReadNode
@@ -19,7 +17,6 @@ public sealed class RandomPointInSquare : ReadNode
         if (!edge)
             return new float2((random.NextSingle() - 0.5f) * size, (random.NextSingle() - 0.5f) * size);
 
-        // The four sides laid end to end, one draw along all of them.
         float around = random.NextSingle() * 4f;
         int side = Math.Min(3, (int)around);
         float along = (around - side - 0.5f) * size;

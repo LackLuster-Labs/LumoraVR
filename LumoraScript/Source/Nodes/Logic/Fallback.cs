@@ -3,7 +3,6 @@
 
 namespace Lumora.Script;
 
-// value, or fallback when value holds nothing.
 [Node("Logic/Fallback", Description = "Uses the fallback value when the first value is null.",
     Keywords = "coalesce, or else, if null, default")]
 public sealed class Fallback<T> : ValueNode

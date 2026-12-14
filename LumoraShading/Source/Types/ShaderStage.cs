@@ -5,7 +5,6 @@ using System;
 
 namespace Lumora.Shading;
 
-// Where a piece of shader code runs: once per vertex, once per pixel, or either.
 [Flags]
 public enum ShaderStage : byte
 {

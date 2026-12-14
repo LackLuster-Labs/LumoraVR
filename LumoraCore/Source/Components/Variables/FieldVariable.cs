@@ -5,19 +5,13 @@ using Helio.UI;
 
 namespace Lumora.Core.Components.Variables;
 
-// Exposes an EXISTING field under a variable name instead of owning a value of its own. The field
-// stays the single source of truth: reads through the scope report what the field holds, writes
-// through the scope land in the field.
-//
-// Use this to publish something the content already has - a slider's value, a light's intensity -
-// without duplicating it into a second member that then has to be kept in step. -xlinka
 [ComponentCategory("Data/Variables")]
 [ComponentGenericTypes(GenericTypeGroup.Values)]
 public class FieldVariable<T> : VariableBase<T>
 {
     public readonly SyncRef<IField<T>> TargetField;
 
-    // Adopt the identity's existing value on binding, or push the field's own value into it.
+    // false adopts the identity's existing value on bind, true pushes the field's own value into it
     public readonly Sync<bool> OverrideOnBind;
 
     private IField<T>? _watched;
@@ -28,26 +22,23 @@ public class FieldVariable<T> : VariableBase<T>
         OverrideOnBind = new Sync<bool>(this, false);
     }
 
-    // See Variables.IsSupportedValueType.
     public static bool IsValidGenericType => Variables.IsSupportedValueType(typeof(T));
 
     public override bool IsWriteOnly => false;
 
     public override bool OverridesOnBind => OverrideOnBind.Value;
 
-    // A field that is read-only, or already driven by something else, will not take the write, and
-    // the scope reports that instead of pretending the write landed.
+    // read-only or already driven fields won't take the write, the scope reports it refused
     public override bool AcceptsWrites
     {
         get
         {
             var field = TargetField.Target;
-            return field != null && field.CanWrite && !field.IsDriven;
+            return field != null && field.CanWrite && Variables.TakesWrites(field);
         }
     }
 
-    // With no target there is nothing to publish, so the variable exists but contributes nothing
-    // until the reference resolves.
+    // no target = nothing to publish, the variable exists but contributes nothing until the ref resolves
     protected override bool HasLocalValue => TargetField.Target != null;
 
     protected override T LocalValue
@@ -68,7 +59,7 @@ public class FieldVariable<T> : VariableBase<T>
 
     public override void OnStart()
     {
-        // Watch before the first bind so the field's current value is what gets published.
+        // watch before the first bind so the field's current value is what gets published
         RewatchTarget();
         base.OnStart();
     }
@@ -83,15 +74,13 @@ public class FieldVariable<T> : VariableBase<T>
     protected override void BuildExtraInspectorRows(UIBuilder ui)
     {
         var field = TargetField.Target;
-        InspectorStats.AddRow(ui, "Backing field", field == null ? "none" : field.ParentHierarchyToString());
+        InspectorStats.AddRow(ui, VariablesLocale.BackingField, field == null ? VariablesLocale.None : field.ParentHierarchyToString());
         if (field != null && !AcceptsWrites)
-            InspectorStats.AddRow(ui, "Writes", field.IsDriven ? "refused (field is driven)" : "refused (read only)");
+            InspectorStats.AddRow(ui, VariablesLocale.Writes, field.IsDriven ? VariablesLocale.FieldDriven : VariablesLocale.ReadOnly);
     }
 
     private void OnTargetReferenceChanged(SyncRef<IField<T>> reference) => RewatchTarget();
 
-    // The field is the store, so its own change event is what tells this variable to republish. No
-    // polling, and no per-frame read of a field that may not have moved.
     private void RewatchTarget()
     {
         var next = TargetField.Target;

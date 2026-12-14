@@ -1,7 +1,7 @@
-// Ported from Poiyomi Toon Shader 10.0.24 (MIT, Poiyomi Labs); see LICENSE.txt.
-// Poiyomi's outline pass, for the material's next_pass: the same program with POI_PASS_OUTLINE, which turns
-// on the hull extrusion in vertex() and the outline color in fragment(). The material shader defines the
-// same features as the base pass; the ones the outline pass never compiles are dropped here.
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+// Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
+// material shader defines the base pass features, ones the outline pass never compiles are dropped here
 
 #define POI_PASS_OUTLINE
 

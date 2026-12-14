@@ -5,7 +5,7 @@ using System.Runtime.CompilerServices;
 
 namespace Lumora.Audio;
 
-// The bands of an equalizer held inline, so a whole EQ stays one plain value with no array behind it.
+// held inline so a whole EQ stays one plain value, no array behind it
 [InlineArray(EqualizerSettings.MaxBands)]
 public struct EqualizerBands
 {

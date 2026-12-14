@@ -3,8 +3,8 @@
 
 namespace Lumora.Script;
 
-// Whether an object input holds nothing: unbound, gone, or never set. A number is never null.
-[Node("Logic/Is Null", Description = "Whether an object input holds nothing: unbound, gone, or never set.",
+// a number is never null
+[Node("Logic/Is Null", Description = "Whether an object input holds nothing: unbound, gone, or never set. A JSON value has its own Is Null under JSON, which also counts a JSON null.",
     Keywords = "null check, exists, missing, valid")]
 public sealed class IsNull<T> : ValueNode
 {

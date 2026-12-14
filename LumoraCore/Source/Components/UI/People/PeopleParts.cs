@@ -10,7 +10,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// Showing or hiding a part, written only when it changes: a rebind sets every part each time.
+// writes ActiveSelf only on change, a rebind sets every part each time
 internal static class PeopleShow
 {
     public static void Set(Slot? slot, bool active)
@@ -21,14 +21,6 @@ internal static class PeopleShow
     }
 }
 
-// The pictures the People window is showing, by content hash: profile pictures, banners, badge and group
-// icons, inventory thumbnails in the picker. One provider per hash on a hidden slot for as long as the
-// window lives, because the same face shows on a row, the header and every chat bubble. A provider that
-// has not landed yet is remembered, so the window can rebind once when it does instead of polling every
-// row for ever. -xlinka
-//
-// Faces and banners load under a size cap. An animated one is every frame on one texture, and uncapped a
-// list of animated faces could hold a 4096 square sheet each; at these sizes on a panel nothing is lost. -xlinka
 internal sealed class PeoplePictureCache
 {
     public const int FaceMaxSize = 1024;
@@ -41,7 +33,7 @@ internal sealed class PeoplePictureCache
 
     public PeoplePictureCache(Slot host) => _host = host;
 
-    // maxSize only counts for the first ask of a hash, which makes its provider.
+    // maxSize only counts on the first call for a hash, which makes the provider
     public ImageProvider? Get(string? hash, int maxSize = 0)
     {
         if (!PeopleFormat.IsHash(hash) || _host == null || _host.IsDestroyed)
@@ -71,12 +63,11 @@ internal sealed class PeoplePictureCache
     public static bool Ready(IAssetProvider<TextureAsset>? provider)
         => provider is ImageProvider image && !image.IsDestroyed && image.Asset is { Width: > 0, Height: > 0 };
 
-    // Loaded, and more than one frame.
     public bool IsAnimated(string? hash)
         => PeopleFormat.IsHash(hash) && _byHash.TryGetValue(hash!, out var provider) && Ready(provider)
             && provider.Asset!.AnimationFrames > 1;
 
-    // True once for every batch of pictures that finished loading since the last call.
+    // true once per batch of pictures finished since the last call
     public bool Settle()
     {
         if (_pending.Count == 0)
@@ -104,11 +95,8 @@ internal sealed class PeoplePictureCache
     }
 }
 
-// Point a picture at a box so it covers it without stretching: crop the long axis, keep the short one whole.
 internal static class PeopleCrop
 {
-    // Cropped to cover by the image itself, at whatever size its box has now. animate: an animated picture plays
-    // rather than showing its first frame.
     public static void Show(RawImage image, Slot imageSlot, Slot box, Slot? placeholder, IAssetProvider<TextureAsset>? provider,
         bool animate = false)
     {
@@ -127,9 +115,6 @@ internal static class PeopleCrop
     }
 }
 
-// A face: a round picture, or the first letter of the name on a disc of the name's colour while there is
-// none. With a ring, the ring is the status colour; with a dot, the dot is. A face in a list wants the dot,
-// the big one at the top of a profile wants the ring.
 internal sealed class PeopleAvatar
 {
     private readonly RoundedPanel _ring;
@@ -158,18 +143,18 @@ internal sealed class PeopleAvatar
     {
         var ringPanel = SettingsUI.Panel(host, color.Transparent, color.Transparent, size * 0.5f);
         var face = SettingsUI.Child(host, "Face", float2.Zero, float2.One, new float2(ring, ring), new float2(-ring, -ring));
-        // The round shape only cuts; the colour is a disc inside it. A rounded panel drawn as a stencil mask's
-        // own graphic does not show, so the colour cannot live on the mask itself. -xlinka
+        // the round mask only cuts, the colour is a disc inside. a rounded panel drawn as a stencil masks own
+        // graphic doesnt fucking show -xlinka
         SettingsUI.Panel(face, color.White, color.Transparent, size * 0.5f - ring);
         var mask = face.AttachComponent<Mask>();
         mask.StencilMasking.Value = true;
-        mask.ShowMaskGraphic.Value = false;
+        mask.ShowShape.Value = false;
         var disc = SettingsUI.Child(face, "Disc", float2.Zero, float2.One, float2.Zero, float2.Zero);
         var facePanel = SettingsUI.Panel(disc, DashTheme.Field, color.Transparent, size * 0.5f - ring);
         var letters = SettingsUI.FillLabel(face, "Letters", font, letterSize, DashTheme.Text, TextHorizontalAlignment.Center);
         var imageSlot = SettingsUI.Child(face, "Image", float2.Zero, float2.One, float2.Zero, float2.Zero);
         var image = imageSlot.AttachComponent<RawImage>();
-        image.InteractionTarget.Value = false;
+        image.HitTarget.Value = false;
         imageSlot.ActiveSelf.Value = false;
 
         Slot? dotSlot = null;
@@ -184,8 +169,9 @@ internal sealed class PeopleAvatar
         return new PeopleAvatar(ringPanel, face, facePanel, letters, imageSlot, image, dotSlot, dotPanel);
     }
 
-    // mode null: no presence to show (a stranger, a search hit), so neither ring nor dot. animate: the account's
-    // pictures may play (PublicUserInfo.AnimatedPictures).
+    // mode null = no presence to show like a stranger or a search hit, so neither ring nor dot. animate = the
+    // accounts
+    // pictures can play, PublicUserInfo.AnimatedPictures
     public void Bind(PeoplePictureCache? cache, string? hash, string name, in color tint, string? mode, bool animate = false)
     {
         var provider = cache?.Get(hash, PeoplePictureCache.FaceMaxSize);
@@ -207,7 +193,47 @@ internal sealed class PeopleAvatar
     }
 }
 
-// The wide picture across the top of a profile, cropped to cover, or a wash of the name's colour.
+// Refresh reads the current profile state, signed out there is no picture
+internal sealed class PeopleOwnFace
+{
+    private readonly PeoplePictureCache _cache;
+    private readonly PeopleAvatar _avatar;
+    private readonly Slot _picture;
+    private readonly Slot _standIn;
+    private string? _hash;
+    private bool _animate;
+    private bool _bound;
+
+    public PeopleOwnFace(Slot disc, Slot standIn, IAssetProvider<FontSet>? font, float size, float inset, float letterSize)
+    {
+        _standIn = standIn;
+        _picture = SettingsUI.Fill(disc, "Picture", inset, inset, inset, inset);
+        _avatar = PeopleAvatar.Build(_picture, font, size - inset * 2f, 0f, 0f, letterSize);
+        _picture.ActiveSelf.Value = false;
+        _cache = new PeoplePictureCache(disc.AddSlot("Pictures"));
+    }
+
+    // true when the shown picture changed
+    public bool Refresh(string name)
+    {
+        var social = Engine.Current?.Social;
+        string? hash = social?.SelfId != null ? social.OwnAvatarHash : null;
+        bool animate = hash != null && social!.OwnAnimatedPictures;
+        if (!_cache.Settle() && _bound && hash == _hash && animate == _animate)
+            return false;
+        _bound = true;
+        _hash = hash;
+        _animate = animate;
+        _avatar.Bind(_cache, hash, name, DashTheme.Accent, null, animate);
+        bool ready = PeoplePictureCache.Ready(_cache.Get(hash, PeoplePictureCache.FaceMaxSize));
+        PeopleShow.Set(_picture, ready);
+        PeopleShow.Set(_standIn, !ready);
+        return true;
+    }
+
+    public void Clear() => _cache.Clear();
+}
+
 internal sealed class PeopleBanner
 {
     public readonly Slot Root;
@@ -225,20 +251,20 @@ internal sealed class PeopleBanner
         _image = image;
     }
 
-    // round: clip to rounded corners with the stencil. The profile header passes false: its face overlaps
-    // the banner, and two stencil masks that overlap let each other's pictures through, so the face came out
-    // squared off where it crosses the banner. A rectangle clip there costs the banner its corners. -xlinka
+    // round = stencil clip to rounded corners. the profile header passes false, its face overlaps the banner and
+    // overlapping stencil masks let each others pictures through and square off the face, ffs
+    // a rect clip there costs the banner its corners -xlinka
     public static PeopleBanner Build(Slot host, float radius, bool round = true)
     {
         SettingsUI.Panel(host, color.White, color.Transparent, radius);
         var mask = host.AttachComponent<Mask>();
         mask.StencilMasking.Value = round;
-        mask.ShowMaskGraphic.Value = false;
+        mask.ShowShape.Value = false;
         var placeholder = SettingsUI.Child(host, "Wash", float2.Zero, float2.One, float2.Zero, float2.Zero);
         var wash = placeholder.AttachComponent<GradientPanel>();
         var imageSlot = SettingsUI.Child(host, "Image", float2.Zero, float2.One, float2.Zero, float2.Zero);
         var image = imageSlot.AttachComponent<RawImage>();
-        image.InteractionTarget.Value = false;
+        image.HitTarget.Value = false;
         imageSlot.ActiveSelf.Value = false;
         return new PeopleBanner(host, placeholder, wash, imageSlot, image);
     }
@@ -261,8 +287,6 @@ internal sealed class PeopleBanner
     }
 }
 
-// A square picture for a tile, a badge or a group: the thumbnail cropped to cover, or a letter on a tint. One
-// built with a glyph can show an icon on a plain well instead.
 internal sealed class PeopleThumb
 {
     public readonly Slot Root;
@@ -289,7 +313,7 @@ internal sealed class PeopleThumb
         SettingsUI.Panel(host, color.White, color.Transparent, radius);
         var mask = host.AttachComponent<Mask>();
         mask.StencilMasking.Value = true;
-        mask.ShowMaskGraphic.Value = false;
+        mask.ShowShape.Value = false;
         var fill = SettingsUI.Child(host, "Fill", float2.Zero, float2.One, float2.Zero, float2.Zero);
         var panel = SettingsUI.Panel(fill, DashTheme.Field, color.Transparent, radius);
         var letters = SettingsUI.FillLabel(host, "Letters", font, letterSize, DashTheme.Text, TextHorizontalAlignment.Center, true);
@@ -301,13 +325,13 @@ internal sealed class PeopleThumb
                 new float2(-14f, -14f), new float2(14f, 14f));
             icon = glyphSlot.AttachComponent<Image>();
             icon.PreserveAspect.Value = true;
-            icon.InteractionTarget.Value = false;
+            icon.HitTarget.Value = false;
             icon.Tint.Value = DashTheme.TextDim;
             glyphSlot.ActiveSelf.Value = false;
         }
         var imageSlot = SettingsUI.Child(host, "Image", float2.Zero, float2.One, float2.Zero, float2.Zero);
         var image = imageSlot.AttachComponent<RawImage>();
-        image.InteractionTarget.Value = false;
+        image.HitTarget.Value = false;
         imageSlot.ActiveSelf.Value = false;
         return new PeopleThumb(host, panel, letters, imageSlot, image, glyphSlot, icon);
     }
@@ -320,8 +344,7 @@ internal sealed class PeopleThumb
         ListingStyle.SetText(_letters, PeopleFormat.Initials(name));
     }
 
-    // A saved thing's card, and the icon of its kind while there is no card to show: none was made, or it is
-    // still on its way, or it never comes. With no glyph to show, the letters.
+    // thumbnail, or the kind icon while there is none, not made, loading or never coming. no glyph = the letters
     public void Bind(PeoplePictureCache? cache, string? hash, string name, in color tint, IAssetProvider<TextureAsset>? glyph)
     {
         if (_glyphSlot == null || _glyph == null || glyph == null)
@@ -336,7 +359,7 @@ internal sealed class PeopleThumb
         PeopleCrop.Show(_image, _imageSlot, Root, _glyphSlot, cache?.Get(hash));
     }
 
-    // A glyph on a plain well in place of a picture: a folder, the way up.
+    // icon on a plain well in place of a picture, folder or go up
     public void BindGlyph(IAssetProvider<TextureAsset>? icon)
     {
         PeopleShow.Set(_imageSlot, false);
@@ -355,10 +378,9 @@ internal sealed class PeopleThumb
     }
 }
 
-// The bundled icon that says what a saved or sent thing is, for its card while it has no picture.
 internal static class PeopleKindIcon
 {
-    // The service takes no sound kind yet, so a saved sound is an object until it does.
+    // the service has no sound kind yet, saved sounds are objects until it does
     private const string AudioKind = "Audio";
 
     public static string Of(in InventoryEntry entry)
@@ -375,7 +397,6 @@ internal static class PeopleKindIcon
     private static bool Is(string? kind, string name) => string.Equals(kind, name, StringComparison.OrdinalIgnoreCase);
 }
 
-// A label on a little coloured plate, sized to its words. Says what something is; never pressable.
 internal sealed class PeopleTag
 {
     public readonly Slot Root;
@@ -401,8 +422,15 @@ internal sealed class PeopleTag
         return new PeopleTag(slot, SettingsUI.Rect(slot), panel, text);
     }
 
-    // Placed with its top-left at (x, -top) in its parent; returns its width so the next one can follow.
-    public float Place(string label, in color tint, float x, float top, float height)
+    // a tag only says something, so it sits quieter than the action pills, a dim fill and muted letters in its colour
+    // our own tags (staff, moderator, bot, a checked age) carry a bright ring so they read
+    // before anyone's flair - xlinka
+    private const float FillAlpha = 0.1f;
+    private const float RingAlpha = 0.6f;
+    private const float Ring = 1.25f;
+
+    // top-left at (x, -top) in the parent, returns width so the next one can follow
+    public float Place(string label, in color tint, float x, float top, float height, bool system = false)
     {
         bool on = label.Length > 0;
         PeopleShow.Set(Root, on);
@@ -410,14 +438,18 @@ internal sealed class PeopleTag
             return 0f;
         float width = Width(label);
         SettingsUI.SetOffsets(_rect, new float2(x, -(top + height)), new float2(x + width, -top));
-        SettingsUI.SetFill(_panel, new color(tint.r, tint.g, tint.b, 0.22f));
+        SettingsUI.SetPaint(_panel, new color(tint.r, tint.g, tint.b, FillAlpha),
+            system ? DashTheme.Text.WithAlpha(RingAlpha) : color.Transparent, Ring);
         ListingStyle.SetText(_text, label);
-        ListingStyle.SetTextColor(_text, Lighten(tint));
+        ListingStyle.SetTextColor(_text, Mute(tint));
         return width;
     }
 
     public static float Width(string label) => 16f + label.Length * DashTheme.FontLabel * 0.58f;
 
-    private static color Lighten(in color c)
-        => new color(c.r + (1f - c.r) * 0.35f, c.g + (1f - c.g) * 0.35f, c.b + (1f - c.b) * 0.35f, 1f);
+    private static color Mute(in color c)
+    {
+        var dim = color.Lerp(c, DashTheme.TextDim, 0.45f);
+        return new color(dim.r, dim.g, dim.b, 1f);
+    }
 }

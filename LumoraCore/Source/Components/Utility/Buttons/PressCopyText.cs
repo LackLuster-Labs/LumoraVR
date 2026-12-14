@@ -3,8 +3,6 @@
 
 namespace Lumora.Core.Components.Utility;
 
-// Puts a text field's value on the clipboard of whoever presses the button on this slot. The press runs on
-// their machine, which is the only clipboard it touches. -xlinka
 [ComponentCategory("Utility/Buttons")]
 public sealed class PressCopyText : ButtonAction
 {

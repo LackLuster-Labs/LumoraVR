@@ -3,7 +3,7 @@
 
 namespace Lumora.Script;
 
-// What a JSON value is: Null, Bool, Number, String, Array or Object. No value reads as Null.
+// no value reads as Null
 [Node("Data/JSON/Values/Kind", Description = "What a JSON value is: Null, Bool, Number, String, Array or Object.",
     Keywords = "type, typeof, value kind")]
 public sealed class JsonKindOf : ValueNode

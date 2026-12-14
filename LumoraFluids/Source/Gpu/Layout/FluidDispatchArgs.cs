@@ -5,8 +5,8 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Fluids;
 
-// Indirect dispatch arguments, written on the GPU so the CPU never reads a count back to record a frame.
-// std430, 12 B; FluidLayout.glsli declares the same bytes.
+// written on the GPU so the CPU never reads a count back to record a frame
+// std430, 12 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidDispatchArgs
 {

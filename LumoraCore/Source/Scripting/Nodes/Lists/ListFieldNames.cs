@@ -5,9 +5,8 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// The names of the value fields Field Named reaches on a component, in the inspector's order, as a new list.
-// Empty for a component the script cannot see.
-[Node("World/Fields/Field Names", Capability.WorldRead, Description = "The names of the value fields Field Named reaches on a component, in the inspector's order, as a new list.")]
+// empty for a component the script can't see
+[Node("World/Fields/Field Names", Capability.WorldRead, Hidden = true, Description = "Retired: the inspector and the field card menus list a component's fields. The names of the value fields Field Named reaches on a component, in the inspector's order, as a new list.")]
 public sealed class ListFieldNames : ReadNode
 {
     [return: Port("names")]

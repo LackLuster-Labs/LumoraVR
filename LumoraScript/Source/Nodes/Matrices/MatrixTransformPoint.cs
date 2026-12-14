@@ -5,8 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// A point carried through the matrix, translation included. A projective matrix divides by the w it
-// gives, except a w of zero, which leaves the point undivided rather than off at infinity.
+// projective matrices divide by w, except w = 0 which leaves the point undivided instead of at infinity
 [Node("Math/Matrices/Transform Point", Description = "A point carried through the matrix, translation included.",
     Keywords = "multiply point, apply matrix")]
 public sealed class MatrixTransformPoint : ValueNode

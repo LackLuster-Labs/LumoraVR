@@ -1,8 +1,6 @@
-// Shared body of the matcap material. Mat_Matcap is the blended, depth pre-passed state; an opaque, additive,
-// multiplied or premultiplied one comes as generated source over this body (MatcapMaterial), and only a
-// blended one defines TRANSPARENT_PASS and carries its alpha. -xlinka
+// Generated variants share this body. Only blended variants define TRANSPARENT_PASS and write ALPHA.
 
-// Sampled by the view-space normal, so the lit side follows the camera and never the world.
+// sampled by the view-space normal, the lit side follows the camera, never the world
 uniform sampler2D matcap_texture : source_color, filter_linear_mipmap, repeat_disable;
 uniform bool use_matcap_texture = false;
 uniform vec2 matcap_scale = vec2(1.0);
@@ -27,11 +25,12 @@ void vertex() {
 }
 
 void fragment() {
-	// NORMAL, TANGENT and BINORMAL are all view-space here, so the perturbed normal comes out in view
-	// space too and can index the matcap directly.
+	// NORMAL, TANGENT and BINORMAL are all view space here, so the perturbed normal is view space too and can index the
+	// matcap directly
 	vec3 n = NORMAL;
 	if (use_normal_map) {
 		vec3 tn = texture(normal_map, UV).xyz * 2.0 - 1.0;
+		tn.z = sqrt(max(1.0 - dot(tn.xy, tn.xy), 0.0));
 		tn.xy *= normal_scale;
 		n = normalize(TANGENT * tn.x + BINORMAL * tn.y + NORMAL * tn.z);
 	}

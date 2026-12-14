@@ -1,0 +1,250 @@
+about: expose runtime lightmap baking, in-memory atlases and desktop UV unwrapping
+
+@@ file: modules/lightmapper_rd/lightmapper_rd.cpp
+@@ hunk: runtime denoiser selection
+@@ near: int denoiser = GLOBAL_GET("rendering/lightmapping/denoising/denoiser");
+@@ find
+	String oidn_path = EDITOR_GET("filesystem/tools/oidn/oidn_denoise_path");
+@@ replace
+	String oidn_path;
+#ifdef TOOLS_ENABLED
+	if (EditorSettings::get_singleton()) {
+		oidn_path = EDITOR_GET("filesystem/tools/oidn/oidn_denoise_path");
+	} else {
+		denoiser = 0;
+	}
+#else
+	denoiser = 0; // The built-in GPU denoiser does not need an external executable.
+#endif
+@@ end
+
+@@ hunk: denoiser normal cache
+@@ in: LightmapperRD::BakeError LightmapperRD::_denoise_oidn(RenderingDevice *p_rd, RID p_source_light_tex, RID p_source_normal_tex, RID p_dest_light_tex, const Size2i &p_atlas_size, int p_atlas_slices, bool p_bake_sh, bool p_shadowmask, const String &p_exe) {
+@@ find
+		String fname_norm_in = EditorPaths::get_singleton()->get_cache_dir().path_join(vformat("temp_norm_%d.pfm", i));
+@@ replace
+		String fname_norm_in = OS::get_singleton()->get_cache_path().path_join(vformat("temp_norm_%d.pfm", i));
+@@ end
+
+@@ hunk: denoiser image cache
+@@ near: int index = i * (p_bake_sh ? 4 : 1) + j;
+@@ find
+			String fname_light_in = EditorPaths::get_singleton()->get_cache_dir().path_join(vformat("temp_light_%d.pfm", index));
+			String fname_out = EditorPaths::get_singleton()->get_cache_dir().path_join(vformat("temp_denoised_%d.pfm", index));
+@@ replace
+			String fname_light_in = OS::get_singleton()->get_cache_path().path_join(vformat("temp_light_%d.pfm", index));
+			String fname_out = OS::get_singleton()->get_cache_path().path_join(vformat("temp_denoised_%d.pfm", index));
+@@ end
+
+@@ file: modules/lightmapper_rd/config.py
+@@ hunk: runtime GPU baker
+@@ in: def can_build(env, platform):
+@@ find
+    return env.editor_build and env["rendering_device"]
+@@ replace
+    return env["rendering_device"] and platform not in ("android", "ios", "web")
+@@ end
+
+@@ file: modules/xatlas_unwrap/config.py
+@@ hunk: runtime unwrap
+@@ in: def can_build(env, platform):
+@@ find
+    return env.editor_build
+@@ replace
+    return platform not in ("android", "ios", "web")
+@@ end
+
+@@ file: scene/resources/mesh.cpp
+@@ hunk: allow runtime unwrap calls
+@@ near: ClassDB::bind_method(D_METHOD("lightmap_unwrap", "transform", "texel_size"), &ArrayMesh::lightmap_unwrap);
+@@ find
+	ClassDB::set_method_flags(get_class_static(), StringName("lightmap_unwrap"), METHOD_FLAGS_DEFAULT | METHOD_FLAG_EDITOR);
+@@ replace
+	ClassDB::set_method_flags(get_class_static(), StringName("lightmap_unwrap"), METHOD_FLAGS_DEFAULT);
+@@ end
+
+@@ file: scene/3d/lightmap_gi.h
+@@ hunk: runtime bake state
+@@ near: BakeQuality bake_quality = BAKE_QUALITY_MEDIUM;
+@@ find
+	BakeQuality bake_quality = BAKE_QUALITY_MEDIUM;
+@@ replace
+	BakeQuality bake_quality = BAKE_QUALITY_MEDIUM;
+	bool runtime_bake = false;
+@@ end
+
+@@ hunk: runtime bake entry
+@@ near: BakeError bake(Node *p_from_node, String p_image_data_path = "", Lightmapper::BakeStepFunc p_bake_step = nullptr, void *p_bake_userdata = nullptr);
+@@ find
+	BakeError bake(Node *p_from_node, String p_image_data_path = "", Lightmapper::BakeStepFunc p_bake_step = nullptr, void *p_bake_userdata = nullptr);
+@@ replace
+	BakeError bake(Node *p_from_node, String p_image_data_path = "", Lightmapper::BakeStepFunc p_bake_step = nullptr, void *p_bake_userdata = nullptr);
+	BakeError bake_runtime(Node *p_from_node, const Callable &p_progress);
+@@ end
+
+@@ file: scene/3d/lightmap_gi.cpp
+@@ hunk: keep runtime atlases in memory
+@@ in: LightmapGI::BakeError LightmapGI::_save_and_reimport_atlas_textures(const Ref<Lightmapper> p_lightmapper, const String &p_base_name, TypedArray<TextureLayered> &r_textures, bool p_is_shadowmask) const {
+@@ find
+	const int slice_count = images.size();
+@@ replace
+	if (runtime_bake) {
+		Ref<Texture2DArray> atlas;
+		atlas.instantiate();
+		ERR_FAIL_COND_V(atlas->create_from_images(images) != OK, BAKE_ERROR_CANT_CREATE_IMAGE);
+		r_textures.clear();
+		r_textures.push_back(atlas);
+		return BAKE_ERROR_OK;
+	}
+	const int slice_count = images.size();
+@@ end
+
+@@ hunk: avoid editor resource import and saving
+@@ in: LightmapGI::BakeError LightmapGI::bake(Node *p_from_node, String p_image_data_path, Lightmapper::BakeStepFunc p_bake_step, void *p_bake_userdata) {
+@@ find
+	gi_data->set_path(p_image_data_path, true);
+	Error err = ResourceSaver::save(gi_data);
+
+	if (err != OK) {
+		return BAKE_ERROR_CANT_CREATE_IMAGE;
+	}
+@@ replace
+	if (!runtime_bake) {
+		gi_data->set_path(p_image_data_path, true);
+		Error err = ResourceSaver::save(gi_data);
+		if (err != OK) {
+			return BAKE_ERROR_CANT_CREATE_IMAGE;
+		}
+	}
+@@ end
+
+@@ hunk: runtime bake wrapper
+@@ in: LightmapGI::BakeError LightmapGI::bake(Node *p_from_node, String p_image_data_path, Lightmapper::BakeStepFunc p_bake_step, void *p_bake_userdata) {
+@@ find
+	return BAKE_ERROR_OK;
+}
+@@ replace
+	return BAKE_ERROR_OK;
+}
+
+LightmapGI::BakeError LightmapGI::bake_runtime(Node *p_from_node, const Callable &p_progress) {
+	ERR_FAIL_COND_V(runtime_bake, BAKE_ERROR_USER_ABORTED);
+	runtime_bake = true;
+	Callable progress = p_progress;
+	auto step = [](float p_completion, const String &p_text, void *p_userdata, bool p_refresh) -> bool {
+		Callable *callback = static_cast<Callable *>(p_userdata);
+		return callback->is_valid() && (bool)callback->call(p_completion, p_text);
+	};
+	BakeError result = bake(p_from_node, "user://runtime-lightmap.lmbake", step, &progress);
+	runtime_bake = false;
+	return result;
+}
+@@ end
+
+@@ hunk: bind runtime bake and mesh assignments
+@@ near: ClassDB::bind_method(D_METHOD("set_bake_quality", "bake_quality"), &LightmapGI::set_bake_quality);
+@@ find
+	ClassDB::bind_method(D_METHOD("set_bake_quality", "bake_quality"), &LightmapGI::set_bake_quality);
+@@ replace
+	ClassDB::bind_method(D_METHOD("set_bake_quality", "bake_quality"), &LightmapGI::set_bake_quality);
+	ClassDB::bind_method(D_METHOD("bake_runtime", "from_node", "progress"), &LightmapGI::bake_runtime, DEFVAL(Callable()));
+@@ end
+
+@@ file: scene/3d/lightmap_gi.h
+@@ hunk: probe import entry
+@@ near: BakeError bake_runtime(Node *p_from_node, const Callable &p_progress);
+@@ find
+	BakeError bake_runtime(Node *p_from_node, const Callable &p_progress);
+@@ replace
+	BakeError bake_runtime(Node *p_from_node, const Callable &p_progress);
+	Error import_probe_data(const PackedVector3Array &p_points, const PackedColorArray &p_sh, bool p_interior);
+@@ end
+
+@@ file: scene/3d/lightmap_gi.cpp
+@@ hunk: build imported probe volumes
+@@ in: LightmapGI::BakeError LightmapGI::bake_runtime(Node *p_from_node, const Callable &p_progress) {
+@@ find
+	return result;
+}
+@@ replace
+	return result;
+}
+
+Error LightmapGI::import_probe_data(const PackedVector3Array &p_points, const PackedColorArray &p_sh, bool p_interior) {
+	ERR_FAIL_COND_V(p_points.size() < 4 || p_points.size() > 65536 || p_sh.size() != p_points.size() * 9, ERR_INVALID_DATA);
+	LocalVector<Vector3> points;
+	AABB bounds(p_points[0], Vector3());
+	HashSet<Vector3> unique;
+	for (const Vector3 &p : p_points) {
+		ERR_FAIL_COND_V(!p.is_finite() || unique.has(p), ERR_INVALID_DATA);
+		unique.insert(p);
+		points.push_back(p);
+		bounds.expand_to(p);
+	}
+	for (const Color &c : p_sh) {
+		ERR_FAIL_COND_V(!Math::is_finite(c.r) || !Math::is_finite(c.g) || !Math::is_finite(c.b), ERR_INVALID_DATA);
+	}
+	Vector<Delaunay3D::OutputSimplex> solved = Delaunay3D::tetrahedralize(p_points);
+	ERR_FAIL_COND_V(solved.is_empty(), ERR_INVALID_DATA);
+	LocalVector<BSPSimplex> simplices;
+	LocalVector<Plane> planes;
+	LocalVector<int32_t> indices;
+	PackedInt32Array tetrahedra;
+	static const int faces[4][3] = { { 0, 1, 2 }, { 0, 2, 3 }, { 0, 1, 3 }, { 1, 2, 3 } };
+	for (int i = 0; i < solved.size(); i++) {
+		BSPSimplex simplex;
+		for (int j = 0; j < 4; j++) {
+			simplex.vertices[j] = solved[i].points[j];
+			tetrahedra.push_back(simplex.vertices[j]);
+			Plane plane(points[solved[i].points[faces[j][0]]], points[solved[i].points[faces[j][1]]], points[solved[i].points[faces[j][2]]]);
+			int index = -1;
+			for (uint32_t k = 0; k < planes.size(); k++) {
+				if (planes[k].is_equal_approx_any_side(plane)) { index = k; break; }
+			}
+			if (index == -1) { index = planes.size(); planes.push_back(plane); }
+			simplex.planes[j] = index;
+		}
+		indices.push_back(simplices.size());
+		simplices.push_back(simplex);
+	}
+	LocalVector<BSPNode> nodes;
+	LocalVector<int32_t> tested;
+	tested.resize(planes.size());
+	for (int &index : tested) { index = INT32_MAX; }
+	if (simplices.size() == 1) {
+		BSPNode root;
+		root.plane = planes[0];
+		root.over = root.under = ~0;
+		nodes.push_back(root);
+	} else {
+		_compute_bsp_tree(points, planes, tested, simplices, indices, nodes);
+	}
+	PackedInt32Array bsp;
+	bsp.resize(nodes.size() * 6);
+	float *fp = (float *)bsp.ptrw();
+	int32_t *ip = bsp.ptrw();
+	for (uint32_t i = 0; i < nodes.size(); i++) {
+		fp[i * 6] = nodes[i].plane.normal.x;
+		fp[i * 6 + 1] = nodes[i].plane.normal.y;
+		fp[i * 6 + 2] = nodes[i].plane.normal.z;
+		fp[i * 6 + 3] = nodes[i].plane.d;
+		ip[i * 6 + 4] = nodes[i].over;
+		ip[i * 6 + 5] = nodes[i].under;
+	}
+	Ref<LightmapGIData> data = get_light_data();
+	if (data.is_null()) { data.instantiate(); }
+	data->set_capture_data(bounds.grow(0.01), p_interior, p_points, p_sh, tetrahedra, bsp, 1.0, 0);
+	set_light_data(data);
+	return OK;
+}
+@@ end
+
+@@ file: scene/3d/lightmap_gi.cpp
+@@ hunk: bind probe import
+@@ near: ClassDB::bind_method(D_METHOD("bake_runtime", "from_node", "progress"), &LightmapGI::bake_runtime, DEFVAL(Callable()));
+@@ find
+	ClassDB::bind_method(D_METHOD("bake_runtime", "from_node", "progress"), &LightmapGI::bake_runtime, DEFVAL(Callable()));
+@@ replace
+	ClassDB::bind_method(D_METHOD("bake_runtime", "from_node", "progress"), &LightmapGI::bake_runtime, DEFVAL(Callable()));
+	ClassDB::bind_method(D_METHOD("import_probe_data", "points", "sh", "interior"), &LightmapGI::import_probe_data, DEFVAL(false));
+@@ end

@@ -10,15 +10,6 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Photos;
 
-// Whether the streaming program on this machine is recording or streaming, for the mark over this user's
-// name. Every few seconds, on a pool thread and never on a frame: one look at the running processes, then
-// while the program is open the banners in its own log and whatever the link to it says. The link is this
-// machine's one link to that program, shared with the camera; when the program turns up it is tried once,
-// quietly, with the address and password the camera keeps, and never again until the program closes or
-// either of those changes. Open and idle is nothing.
-//
-// Self-reported like the live mark: this machine puts it on its own user record and nobody else can, but
-// a modified client can always leave it off. -xlinka
 public static class CaptureWatch
 {
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(4);
@@ -35,23 +26,22 @@ public static class CaptureWatch
 
     public static event Action? Changed;
 
-    // This machine's link to the streaming program. The camera works it; this only reads it, and opens it when
-    // the program turns up.
+    // link to the local OBS. the camera drives it, this only reads it and opens it when OBS shows up
     public static ObsLink Obs { get; } = new();
 
     public static ObsLogTail ObsLog { get; } = new();
 
-    // What looks at the running processes. Null where nothing can (phones and standalone headsets).
+    // process probe, null where theres none like phones and standalone headsets
     public static ICaptureProbe? Probe { get; set; } = DefaultProbe();
 
-    // What goes on this user's record: nothing while the setting is off.
+    // what goes on this user's record, None while the setting is off
     public static CaptureState State => EngineSettings.ShowCapture ? _detected : CaptureState.None;
 
     public static CaptureState Detected => _detected;
 
     public static TimeSpan LastPollCost => TimeSpan.FromTicks(Interlocked.Read(ref _lastPollTicks));
 
-    // post runs work on the engine update; Changed is raised there.
+    // post runs work on the engine update, Changed is raised there
     public static void Start(Action<Action> post)
     {
         lock (Gate)
@@ -100,7 +90,7 @@ public static class CaptureWatch
         Changed?.Invoke();
     }
 
-    // One look, on the caller's thread.
+    // one scan on the caller's thread
     public static CaptureState Poll()
     {
         lock (Gate)
@@ -116,7 +106,7 @@ public static class CaptureWatch
                 }
                 catch (Exception)
                 {
-                    // a probe that cannot look this time looks again next time
+                    // a probe that fails this time retries next poll
                 }
                 state = Scan.Strongest;
 
@@ -138,7 +128,7 @@ public static class CaptureWatch
                     _tried = 0;
                 }
 
-                // The link speaks for its program even on another machine: that is still this user's output.
+                // the OBS link counts even when OBS runs on another machine, it's still this user's output
                 if (Obs.IsConnected)
                 {
                     if (Obs.Streaming)
@@ -160,7 +150,7 @@ public static class CaptureWatch
         if (Obs.IsConnected || _connecting)
             return;
         var address = Settings.ReadValue(CameraDirector.ObsAddressKey, CameraDirector.DefaultObsAddress) ?? CameraDirector.DefaultObsAddress;
-        var password = Settings.ReadValue(CameraDirector.ObsPasswordKey, string.Empty) ?? string.Empty;
+        var password = Settings.ReadSecret(CameraDirector.ObsPasswordKey);
         int attempt = HashCode.Combine(address, password) | 1;
         if (attempt == _tried)
             return;

@@ -8,9 +8,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// The value of the named zones a world point stands in, picked the way a zone value driver on Highest Priority
-// picks it: the highest priority wins and the zone the point is deeper in breaks a tie. Outside them all, with
-// no name, or where only zones the script cannot see hold the point, it is the default.
+// default when outside all zones, unnamed, or only hidden zones hold the point
 [Node("Variables/Zones/Sample Zone", Capability.WorldRead, Description = "The value of the named zones a world point stands in, picked the way a zone value driver on Highest Priority picks it: the highest priority wins and the zone the point is deeper in breaks a tie.",
     Keywords = "area value, region, volume, zone value, inside area")]
 public sealed class SampleZone<T> : ReadNode

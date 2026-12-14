@@ -9,57 +9,48 @@ using Lumora.Core.Math;
 
 namespace Helio.UI;
 
-// one per slot in a UI tree. anchored offsets relative to parent rect; the actual rects are
-// computed by the Canvas (ComputeRects/ApplyLayout) each rebuild, and cached in LocalComputeRect.
+// Canvas caches rects in ArrangedRect after ComputeRects and ApplyLayout
 [SingleInstancePerSlot]
 [ComponentCategory("UI/Helio")]
 public class RectTransform : Component
 {
     [Flags]
-    public enum DataModelFlag
+    public enum RectDirty
     {
         None = 0,
-        RectChanged = 1 << 0,
-        LayoutChanged = 1 << 1,
-        ComponentsChanged = 1 << 2,
-        StructureChanged = 1 << 3,
-        ChildrenOrderChanged = 1 << 4,
+        Rect = 1 << 0,
+        Layout = 1 << 1,
+        Components = 1 << 2,
+        Structure = 1 << 3,
+        ChildOrder = 1 << 4,
     }
 
-    // anchors are in parent 0..1 space. offsets are in parent local units. - xlinka
+    // anchors are in parent 0..1 space, offsets in parent local units -xlinka
     public readonly Sync<float2> AnchorMin;
     public readonly Sync<float2> AnchorMax;
     public readonly Sync<float2> OffsetMin;
     public readonly Sync<float2> OffsetMax;
     public readonly Sync<float2> Pivot;
 
-    private Rect _localComputeRect;
-    // Where anchors or the parent's layout put this rect, before a RectLerp on the slot moved it.
-    private Rect _placedComputeRect;
+    private Rect _arrangedRect;
+    // rect from anchors or parent layout, before a RectLerp on the slot moves it
+    private Rect _placedRect;
     private RectLerp? _blend;
-    // Aggregated bounds: the union of this rect with every active descendant's bounds, computed bottom-up by
-    // the canvas AFTER the layout pass (see UpdateBounds). Used to size an optional canvas collider and to
-    // cheaply reject rays that miss all content. -xlinka
     private Rect _boundingRect;
-    private DataModelFlag _dataModelFlags;
-    // Cached-layout tracking. _layoutSelfDirty = this rect's own layout inputs changed; _descendantLayoutDirty
-    // = something below changed (bubbled up). Both start true so the first pass computes everything; the
-    // layout pass then skips any clean subtree (neither set) whose recomputed rect matches the cached one. -xlinka
+    private RectDirty _dirtyFlags;
+    // _layoutSelfDirty = own layout inputs changed, _descendantLayoutDirty = something below changed and bubbled up
+    // both start true so the first pass computes everything. the layout pass skips a clean subtree whose recomputed
+    // rect matches the cache -xlinka
     private bool _layoutSelfDirty = true;
     private bool _descendantLayoutDirty = true;
     private RectTransform? _rectParent;
     private readonly List<RectTransform> _rectChildren = new();
     private Canvas? _registeredCanvas;
-    // Bottom-up measured metrics (min/preferred/flexible per axis), populated by the canvas MEASURE pass
-    // before the top-down arrange so flexible/preferred sizing propagates through nested containers
-    // (without this, a flexible child inside a plain container collapses to 0). -xlinka
-    private LayoutMetrics _measuredHorizontal;
-    private LayoutMetrics _measuredVertical;
+    // bottom-up min/preferred/flexible per axis, filled by the canvas MEASURE pass before the top-down arrange
+    // without it a flexible child inside a plain container collapses to 0 -xlinka
+    private AxisSizes _measuredHorizontal;
+    private AxisSizes _measuredVertical;
     private bool _metricsValid;
-    // PER-AXIS measure track, PARALLEL to the combined _layoutSelfDirty/_descendantLayoutDirty above (which
-    // is left untouched - it still gates the whole-rect skip + arrange). These say which axis's cached metric
-    // is stale, so the measure pass can re-measure just the changed axis and reuse the clean one. Init true so
-    // the first pass measures both. A change sets BOTH unless it provably touches one axis. -xlinka
     private bool _metricsDirtyH = true;
     private bool _metricsDirtyV = true;
 
@@ -72,8 +63,8 @@ public class RectTransform : Component
         Pivot = new Sync<float2>(this, new float2(0.5f, 0.5f));
     }
 
-    public Rect LocalComputeRect => _localComputeRect;
-    public Rect PlacedComputeRect => _placedComputeRect;
+    public Rect ArrangedRect => _arrangedRect;
+    public Rect PlacedRect => _placedRect;
     internal RectLerp? BlendedBy => _blend;
 
     internal void SetBlend(RectLerp lerp)
@@ -95,13 +86,10 @@ public class RectTransform : Component
     public IReadOnlyList<RectTransform> RectChildren => _rectChildren;
     public int ChildrenCount => _rectChildren.Count;
 
-    // Bottom-up bounds aggregation: union of this rect with every active child's already-aggregated bounds.
-    // Called by the canvas AFTER ComputeRects so LocalComputeRect + RectChildren are final for every rect
-    // (calling it earlier would aggregate the 100x100 pre-layout default). Helio renders nested chunks in
-    // place (no per-chunk render-translate), so there's no offset to fold in. -xlinka
+    // call after ComputeRects, any earlier and it aggregates the 100x100 pre-layout default -xlinka
     internal void UpdateBounds()
     {
-        var bounds = _localComputeRect;
+        var bounds = _arrangedRect;
         for (int i = 0; i < _rectChildren.Count; i++)
         {
             var child = _rectChildren[i];
@@ -112,38 +100,33 @@ public class RectTransform : Component
         _boundingRect = bounds;
     }
 
-    // A position/size change (anchor/offset/pivot). Scoped: only this rect's chunk subtree needs
-    // re-laying-out (e.g. a slider handle moving), not the whole canvas.
+    // anchor/offset/pivot change. scoped, only this rects chunk subtree re-lays-out, like a slider handle moving, not
+    // the whole canvas
     public new void MarkChangeDirty()
     {
-        _dataModelFlags |= DataModelFlag.RectChanged | DataModelFlag.LayoutChanged;
+        _dirtyFlags |= RectDirty.Rect | RectDirty.Layout;
         SignalLayoutDirty(scoped: true);
-        // FAIL-SAFE: an anchor/offset/pivot move can resize EITHER axis, so both metrics are stale.
+        // an anchor/offset/pivot move can resize either axis, both metrics go stale
         BubbleMetricsDirty(true, true);
     }
 
-    public void MarkInvalidateHorizontalLayout()
+    public void DirtyHorizontal()
     {
-        _dataModelFlags |= DataModelFlag.LayoutChanged;
+        _dirtyFlags |= RectDirty.Layout;
         SignalLayoutDirty(scoped: true);
         BubbleMetricsDirty(true, false);
     }
 
-    public void MarkInvalidateVerticalLayout()
+    public void DirtyVertical()
     {
-        _dataModelFlags |= DataModelFlag.LayoutChanged;
+        _dirtyFlags |= RectDirty.Layout;
         SignalLayoutDirty(scoped: true);
         BubbleMetricsDirty(false, true);
     }
 
-    // called by UIComputeComponents on this slot when enable/disable/attach/destroy happens - xlinka
-    // Structure changes can resize this rect and reflow siblings, so a full LAYOUT recompute is
-    // needed - but only the chunks that actually MOVE re-tessellate. MarkStructuralDirty marks the
-    // changed chunk + root and lets the canvas re-mesh moved siblings only, instead of _fullDirty
-    // re-meshing every chunk (which flashed the whole panel on any add/remove). -xlinka
-    public void NotifyComponentsChanged()
+    public void RescanComponents()
     {
-        _dataModelFlags |= DataModelFlag.ComponentsChanged;
+        _dirtyFlags |= RectDirty.Components;
         MarkLayoutSelfDirty();
         var canvas = ResolveCanvas();
         if (canvas != null)
@@ -162,16 +145,10 @@ public class RectTransform : Component
     public override void OnAwake()
     {
         base.OnAwake();
-        // Showing/hiding a slot must re-render the canvas, so we dirty on active-state changes and
-        // subscribe in OnAwake - NOT OnStart, which can run after the content is first shown and miss
-        // it, leaving it blank until a tab swap. Slot.ActiveChanged
-        // is EFFECTIVE - it fires both on this slot's own ActiveSelf and (via Slot's descendant
-        // propagation) when an ANCESTOR flips, so content shown by reactivating any ancestor (a
-        // screen, a menu, the dashboard's render rig) re-renders.
+        // OnAwake not OnStart, OnStart can run after the content is first shown and miss it so its blank till a tab swap, ffs
         if (Slot != null)
         {
             Slot.ActiveChanged += OnSlotActiveChanged;
-            // Children changing places moves them in a layout and in draw order, like one coming or going.
             Slot.ChildOrderChanged += OnChildOrderChanged;
         }
     }
@@ -184,43 +161,34 @@ public class RectTransform : Component
             Slot.ChildOrderChanged -= OnChildOrderChanged;
         }
 
-        // Tell the PARENT the tree under it changed. NotifyComponentsChanged only ever fired on the rect
-        // whose own components moved, so destroying a subtree marked the chunk that was going away and
-        // told the surviving parent nothing: its layout never re-ran, the rows below kept the positions
-        // they had while the removed ones were still there, and the panel stayed wrong until some other
-        // edit forced a full pass. That is the inspector's "collapse a slot and it glitches until you
-        // reopen the parent" - reopening attaches components to a LIVE rect, which finally marks it.
-        // -xlinka
+        // mark the PARENT, RescanComponents only fires on the rect whose components moved so a destroyed
+        // subtree leaves the surviving parents layout stale and rows below keep old positions -xlinka
         var parent = _rectParent;
         if (parent != null && !parent.IsDestroyed)
-            parent.NotifyComponentsChanged();
+            parent.RescanComponents();
 
         base.OnDestroy();
     }
 
-    private void OnChildOrderChanged(Slot slot) => NotifyComponentsChanged();
+    private void OnChildOrderChanged(Slot slot) => RescanComponents();
 
     private void OnSlotActiveChanged(Slot slot)
     {
-        _dataModelFlags |= DataModelFlag.StructureChanged;
+        _dirtyFlags |= RectDirty.Structure;
         MarkLayoutSelfDirty();
         BubbleMetricsDirty(true, true);
         var canvas = ResolveCanvas();
         if (canvas == null)
             return;
 
-        // Showing/hiding a slot only reflows its SIBLINGS when a parent arranges it via a LayoutController.
-        // A free-anchored leaf (a checkbox/radio dot, a hover overlay) reflows nothing, so it just needs its
-        // own chunk re-meshed - not a full-canvas relayout + root rebuild (which churns, and used to drop,
-        // the whole panel). Layout-participating slots take the safe full path. -xlinka
         if (ParticipatesInParentLayout())
             canvas.MarkVisibilityDirty();
         else
             canvas.MarkVisibilityDirty(this);
     }
 
-    // True when a parent LayoutController arranges this slot, so showing/hiding it can move its siblings and
-    // a layout pass is required. False for free-anchored slots, which can't reflow anything. -xlinka
+    // true when a parent LayoutController arranges this slot, toggling it moves siblings and needs a layout pass
+    // free-anchored slots can't reflow anything -xlinka
     private bool ParticipatesInParentLayout()
     {
         var parent = Slot?.Parent;
@@ -230,16 +198,15 @@ public class RectTransform : Component
         return layout != null && layout.Enabled.Value;
     }
 
-    // A purely visual change to a graphic on this slot (tint/texture/etc.): re-mesh its chunk,
-    // but no layout recompute is needed. Keeps hover/press tints off the layout path.
+    // visual-only change like tint or texture, re-mesh the chunk, no layout. keeps hover/press tints off the layout path
     public void MarkGraphicDirty()
     {
-        _dataModelFlags |= DataModelFlag.RectChanged;
+        _dirtyFlags |= RectDirty.Rect;
         ResolveCanvas()?.MarkDirty(this);
     }
 
-    // scoped: re-lay-out only this rect's nearest built chunk subtree (cheap, for self-contained
-    // changes like a slider handle); false: recompute the whole canvas layout (structure changes).
+    // scoped = re-lay-out only the nearest built chunk subtree, for self-contained changes like a slider handle
+    // false = recompute the whole canvas layout, for structure changes
     private void SignalLayoutDirty(bool scoped)
     {
         MarkLayoutSelfDirty();
@@ -265,8 +232,6 @@ public class RectTransform : Component
         return null;
     }
 
-    // true if this rect or any descendant has a pending layout change (so the cached-layout pass
-    // must not skip it)
     public bool LayoutSubtreeDirty => _layoutSelfDirty || _descendantLayoutDirty;
 
     internal void ClearLayoutDirty()
@@ -275,9 +240,8 @@ public class RectTransform : Component
         _descendantLayoutDirty = false;
     }
 
-    // Mark this rect's own layout dirty and bubble a "descendant changed" flag up the slot tree, so the
-    // cached-layout pass won't skip any ancestor that contains us. Stops at the first ancestor already
-    // flagged (keeps it amortized cheap). -xlinka
+    // bubble a descendant-changed flag up so the cached-layout pass cant skip a containing ancestor. stops at the
+    // first flagged ancestor so its amortized cheap -xlinka
     private void MarkLayoutSelfDirty()
     {
         _layoutSelfDirty = true;
@@ -292,10 +256,6 @@ public class RectTransform : Component
         }
     }
 
-    // Mark this rect's measured metric(s) stale for the given axes and bubble that up the slot tree (a
-    // parent's metric aggregates its children's, so a child change invalidates the parent's metric for that
-    // axis). Separate from MarkLayoutSelfDirty so the combined dirty/reflow path is untouched. Early-stops at
-    // an ancestor that already covers the requested axes. -xlinka
     private void BubbleMetricsDirty(bool h, bool v)
     {
         if (h) _metricsDirtyH = true;
@@ -314,18 +274,46 @@ public class RectTransform : Component
         }
     }
 
-    // true if this rect's cached measured metric for the axis is stale and must be re-measured
+    // whether anything sizes or places a rect from this ones metrics, a fitter on this slot or a layout or scroll
+    // sizer on the parent, only those read a childs metrics. the canvas root counts as read
+    internal bool MetricsRead()
+    {
+        var slot = Slot;
+        var parent = slot?.Parent;
+        if (slot == null || parent == null || slot.GetComponent<Canvas>() != null || parent.GetComponent<RectTransform>() == null)
+            return true;
+        var fitter = slot.GetComponent<Helio.UI.Layout.SizeToContent>();
+        if (fitter != null && fitter.Enabled.Value)
+            return true;
+        foreach (var component in parent.Components)
+        {
+            if (component is LayoutController layout && layout.Enabled.Value)
+                return true;
+            if (component is Helio.UI.Layout.ScrollContentSizer)
+                return true;
+        }
+        return false;
+    }
+
+    // metrics moved where nothing reads them so no relayout and no bubbling, just the cache marked stale and the path
+    // to it kept open, so a reader that turns up later measures afresh -xlinka
+    internal void MarkMetricsStale()
+    {
+        _metricsDirtyH = true;
+        _metricsDirtyV = true;
+        MarkLayoutSelfDirty();
+    }
+
     public bool MetricsDirty(LayoutDirection direction)
         => direction == LayoutDirection.Horizontal ? _metricsDirtyH : _metricsDirtyV;
 
-    // true once the canvas measure pass has cached this rect's metrics
     public bool MetricsValid => _metricsValid;
 
-    // bottom-up measured metrics for an axis, valid only after the measure pass (see MetricsValid)
-    public LayoutMetrics GetMeasuredMetrics(LayoutDirection direction)
+    // valid only after the measure pass, check MetricsValid
+    public AxisSizes GetMeasuredMetrics(LayoutDirection direction)
         => direction == LayoutDirection.Horizontal ? _measuredHorizontal : _measuredVertical;
 
-    internal void SetMeasuredMetrics(LayoutDirection direction, in LayoutMetrics metrics)
+    internal void SetMeasuredMetrics(LayoutDirection direction, in AxisSizes metrics)
     {
         if (direction == LayoutDirection.Horizontal)
         {
@@ -340,24 +328,21 @@ public class RectTransform : Component
         _metricsValid = true;
     }
 
-    // Chunk geometry is canvas-absolute and bakes against this rect: a layout pass that moves a
-    // graphic inside an already-built chunk must re-mesh that chunk, or it keeps stale geometry
-    // until an unrelated dirty rebuilds it (the render-only-after-hover bug - ChunkMoved only
-    // watches the chunk ROOT's rect, so inner moves were invisible). Equality-gated so idle passes
-    // and scrolling (a render offset, never a rect write) cost nothing. -xlinka
-    internal void SetLocalComputeRect(in Rect placed)
+    // a graphic moved inside a built chunk has to re-mesh, ChunkMoved only watches the chunk roots rect
+    // equality-gated so idle passes and scrolling cost nothing -xlinka
+    internal void SetArrangedRect(in Rect placed)
     {
-        _placedComputeRect = placed;
+        _placedRect = placed;
         var rect = placed;
         if (_blend != null)
         {
             rect = _blend.Blend(placed);
             _registeredCanvas?.NoteBlended(this);
         }
-        if (_localComputeRect.Equals(rect))
+        if (_arrangedRect.Equals(rect))
             return;
-        bool widthChanged = _localComputeRect.width != rect.width;
-        _localComputeRect = rect;
+        bool widthChanged = _arrangedRect.width != rect.width;
+        _arrangedRect = rect;
         _registeredCanvas?.MarkDirty(this);
         if (widthChanged)
             _registeredCanvas?.NoteWidthChanged(this);
@@ -367,6 +352,6 @@ public class RectTransform : Component
     internal void AddRectChild(RectTransform child) => _rectChildren.Add(child);
     internal void RemoveRectChild(RectTransform child) => _rectChildren.Remove(child);
     internal void ClearRectChildren() => _rectChildren.Clear();
-    internal DataModelFlag DataModelFlags => _dataModelFlags;
-    internal void ClearDataModelFlags(DataModelFlag mask) => _dataModelFlags &= ~mask;
+    internal RectDirty DirtyFlags => _dirtyFlags;
+    internal void ClearDirtyFlags(RectDirty mask) => _dirtyFlags &= ~mask;
 }

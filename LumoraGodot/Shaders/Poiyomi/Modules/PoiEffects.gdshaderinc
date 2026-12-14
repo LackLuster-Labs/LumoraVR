@@ -1,9 +1,11 @@
-// Ported from Poiyomi Toon Shader 10.0.24 (MIT, Poiyomi Labs); see LICENSE.txt.
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+// Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
 // Pathing, mirror options, depth FX (touch glow), text, post processing and internal parallax.
 
 #if !defined(POI_FX_SMOOTHSTEP)
 #define POI_FX_SMOOTHSTEP
-// smoothstep as the source evaluates it: reversed or equal edges stay defined.
+// reversed or equal edges stay defined
 float poiFxSmoothstep(float edge0, float edge1, float x)
 {
 	float t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
@@ -14,12 +16,11 @@ float poiFxSmoothstep(float edge0, float edge1, float x)
 #if defined(POI_PATHING)
 void applyPathing(inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiMods poiMods)
 {
-	// Sample path source: texture-based gradient or UV-derived
 	vec4 pathSourceOrMask = vec4(1.0);
 #if defined(PROP_PATHINGMAP)
 	if (_PathPointSampling >= 0.5)
 	{
-		// The source's point_repeat sampler: nearest texel of the nearest mip, wrapped.
+		// point_repeat sampler = nearest texel of the nearest mip, wrapped
 		vec2 pointUV = poiUvToTexture(POI_PAN_UV(poiUV(poiMesh.uv[int(_PathingMapUV)], _PathingMap_ST), _PathingMapPan.xy));
 		int pointLevel = int(floor(textureQueryLod(_PathingMap, pointUV).x + 0.5));
 		vec2 pointSize = vec2(textureSize(_PathingMap, pointLevel));
@@ -43,13 +44,12 @@ void applyPathing(inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiMods 
 		path = mix(uv.xxxx, uv.yyyy, dirs);
 	}
 
-	// Merge channels if selected for texture source
 	if (_PathSource == 0.0 && _PathGradientType == 1.0)
 	{
 		path = vec4(dot(path, vec4(0.25)));
 	}
 
-	// Remapping: mask outside range and normalize inside
+	// remapping, mask outside the range and normalize inside
 	vec4 pathRemapMask = vec4(1.0);
 	if (_EnablePathRemapping >= 0.5)
 	{
@@ -217,7 +217,7 @@ void applyPathing(inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiMods 
 #endif
 
 #if defined(POI_MIRROR)
-// Both visibility modes test the camera itself: poiCam.isMirror (oblique projection).
+// both visibility modes test the camera itself, poiCam.isMirror aka the oblique projection
 void applyMirror(in PoiCam poiCam, inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiMods poiMods)
 {
 	bool inMirror = poiCam.isMirror;
@@ -236,7 +236,7 @@ void applyMirror(in PoiCam poiCam, inout PoiFragData poiFragData, in PoiMesh poi
 #endif
 
 #if defined(POI_DEPTH_FX)
-// The scene position behind the pixel comes from the depth texture through the inverse projection and view.
+// scene position behind the pixel = depth texture through inverse projection and view
 void applyDepthFX(inout PoiFragData poiFragData, in PoiCam poiCam, in PoiMesh poiMesh, in PoiMods poiMods)
 {
 	vec2 screenPos = vec2(poiCam.fragCoord.x / poiCam.screenSize.x, 1.0 - poiCam.fragCoord.y / poiCam.screenSize.y);
@@ -247,7 +247,7 @@ void applyDepthFX(inout PoiFragData poiFragData, in PoiCam poiCam, in PoiMesh po
 	}
 	float z = poiSampleScreenDepth(screenPos);
 
-	// Reversed depth: 0 is the far plane.
+	// reversed depth, 0 = far plane
 	if (z == 0.0)
 	{
 		return;
@@ -393,7 +393,7 @@ void DrawTextGlyph(inout PoiFragData poiFragData, inout vec3 globalTextEmission,
 	float cellWidth = 1.0 / totalCharacters;
 	vec2 startUV = vec2(cellWidth * glyphIndex, 0.0);
 	vec2 endUV = vec2(cellWidth * (glyphIndex + 1.0), 1.0);
-	// Capture derivatives while the text UV is still continuous.
+	// grab derivatives while the text UV is still continuous
 	vec2 textUvDx = dFdx(uv);
 	vec2 textUvDy = dFdy(uv);
 
@@ -412,7 +412,7 @@ void DrawTextGlyph(inout PoiFragData poiFragData, inout vec3 globalTextEmission,
 
 	uv = remapClamped(startUV, endUV, uv, glyphMin, glyphMax);
 
-	// Keep bilinear filtering inside the selected atlas cell at every scale.
+	// keep bilinear inside the selected atlas cell at every scale
 	vec4 glyphsTexelSize = poiTexelSize(_TextGlyphs);
 	vec2 atlasInset = max(glyphsTexelSize.xy * 0.5, vec2(0.001, 0.001));
 	if (uv.x >= glyphMax.x - atlasInset.x || uv.x <= glyphMin.x + atlasInset.x || uv.y >= glyphMax.y - atlasInset.y || uv.y <= glyphMin.y + atlasInset.y)
@@ -546,8 +546,8 @@ void ApplyTimeText(inout PoiFragData poiFragData, inout vec3 globalTextEmission,
 	DrawTextGlyph(poiFragData, globalTextEmission, poiMods, uv, timeArray[int(glyphIndex)], glyphIndex, totalCharacters, _TextTimePadding, _TextTimeColor, _TextTimeEmissionStrength, _TextTimeColorThemeIndex);
 }
 
-// No wall clock reaches the shader: both time zone modes count TIME (seconds since start, wrapping at the
-// time rollover) as the time of day, shifted by the offset.
+// no wall clock in the fucking shader so both time zone modes treat TIME, seconds since start that wraps at the
+// rollover, as time of day plus the offset
 void ApplyUTCTimeText(inout PoiFragData poiFragData, inout vec3 globalTextEmission, vec2 textUV, in PoiMods poiMods)
 {
 	vec2 uv = textUV;
@@ -593,7 +593,7 @@ void ApplyUTCTimeText(inout PoiFragData poiFragData, inout vec3 globalTextEmissi
 	DrawTextGlyph(poiFragData, globalTextEmission, poiMods, uv, utcArray[int(glyphIndex)], glyphIndex, totalCharacters, _TextUTCTimePadding, _TextUTCTimeColor, _TextUTCTimeEmissionStrength, _TextUTCTimeColorThemeIndex);
 }
 
-// The frame rate does not reach the shader: the digits read 000.
+// frame rate never reaches the shader, digits read 000
 void ApplyFPSText(inout PoiFragData poiFragData, inout vec3 globalTextEmission, vec2 textUV, in PoiMods poiMods)
 {
 	vec2 uv = textUV;
@@ -620,7 +620,6 @@ void ApplyFPSText(inout PoiFragData poiFragData, inout vec3 globalTextEmission, 
 void ApplyNumericText(inout PoiFragData poiFragData, inout vec3 globalTextEmission, vec2 textUV, in PoiMods poiMods)
 {
 	vec2 uv = textUV;
-	// If both digits are set to zero: exit.
 	if (_TextNumericWholeDigits == 0.0 && _TextNumericDecimalDigits == 0.0)
 	{
 		return;
@@ -633,7 +632,6 @@ void ApplyNumericText(inout PoiFragData poiFragData, inout vec3 globalTextEmissi
 	// 1 sign + 4 max whole digits + 1 decimal mark + 4 max decimal digits
 	float NumericArray[10] = float[10](ASCII_SPACE, ASCII_SPACE, ASCII_SPACE, ASCII_SPACE, ASCII_SPACE, ASCII_SPACE, ASCII_SPACE, ASCII_SPACE, ASCII_SPACE, ASCII_SPACE);
 	uint arrayIndex = 0u;
-	// Sign Character + Whole Digits + Decimal Digits
 	float totalCharacters = 1.0 + float(wholeDigits) + float(decimalDigits);
 
 	float charSign = _TextNumericValue >= 0.0 ? ASCII_SPACE : ASCII_NEGATIVE;
@@ -653,7 +651,7 @@ void ApplyNumericText(inout PoiFragData poiFragData, inout vec3 globalTextEmissi
 			int digit = int(floor(mod(float(wholeNumber) * pow(10.0, float(expIndex)), 10.0)));
 			NumericArray[int(arrayIndex)] = float(digit) + 48.0;
 
-			// Trim leading zeroes, but leave at least one.
+			// trim leading zeroes, leave at least one
 			if (_TextNumericTrimZeroes == 1.0)
 			{
 				if (digit == 0 && leadingZero && arrayIndex != wholeDigits)
@@ -788,9 +786,9 @@ vec4 poiPostProcessMask(in PoiMesh poiMesh)
 	return ppMask;
 }
 
-// The source grades the whole lit color. Here it arrives in parts (the lit albedo, the unlit sum, each
-// light's added share), each graded on its own: exact for the linear steps, per part for the hue, HDR
-// and posterize steps. The constant terms (contrast pivot, lightness) go to the unlit part only.
+// graded in parts, lit albedo, unlit sum and each lights share, each on its own. exact for the linear steps, per part
+// for hue, HDR and posterize
+// constant terms like contrast pivot and lightness go to the unlit part only
 vec3 poiPostProcessPart(vec3 color, vec4 ppMask, bool carriesConstants)
 {
 	vec3 col = color;
@@ -819,8 +817,8 @@ void applyPostProcessing(inout PoiFragData poiFragData, in PoiMesh poiMesh)
 	poiFragData.finalColor = poiPostProcessPart(poiFragData.finalColor, ppMask, true);
 }
 
-// Each light's added share (specular, rim and the like) gets the grading the fragment gave the rest;
-// the diffuse share is lit from the graded albedo already. Runs after every other light hook.
+// grades each lights added share, specular rim etc, the same way the fragment graded the rest
+// diffuse share is already lit from the graded albedo. has to run after every other bloody light hook
 #define POI_HAS_LIGHT_HOOK_EFFECTS
 void applyEffectsLight(inout PoiLight poiLight, inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiCam poiCam, inout PoiMods poiMods)
 {
@@ -856,7 +854,7 @@ void applyInternalParallax(inout PoiFragData poiFragData, in PoiMesh poiMesh, in
 		parallaxMask = maskBlend(parallaxMask, poiMods.globalMask[int(_ParallaxInternalMapMaskGlobalMask) - 1], _ParallaxInternalMapMaskGlobalMaskBlendType);
 	}
 
-	// Decal style placement of the map in the selected UV set
+	
 	vec2 placedUV = internalParallaxUV(_ParallaxInternalMapUV, _ParallaxInternalPosition.xy, _ParallaxInternalRotation, _ParallaxInternalScale.xy, _ParallaxInternalSideOffset, poiMesh);
 
 	if (parallaxMask <= 0.0)

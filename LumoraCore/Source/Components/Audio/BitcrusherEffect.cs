@@ -2,11 +2,11 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Audio;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Audio;
 
-// Lo-fi: every sample rounded to Bits of resolution and held at a Rate of that many hertz, aliasing and all. Mix
-// crossfades from dry (0) to fully crushed (1).
+// samples rounded to Bits and held at Rate Hz, aliasing and all. Mix 0 dry, 1 fully crushed
 [ComponentCategory("Audio")]
 public class BitcrusherEffect : AudioEffect
 {
@@ -14,6 +14,7 @@ public class BitcrusherEffect : AudioEffect
     public readonly Sync<float> Bits;
 
     [Range(BitcrusherSettings.MinRate, BitcrusherSettings.MaxRate, "0", exponential: true)]
+    [Quantity(typeof(FrequencyKind))]
     public readonly Sync<float> Rate;
 
     [Range(BitcrusherSettings.MinMix, BitcrusherSettings.MaxMix, "0.00")]
@@ -26,7 +27,7 @@ public class BitcrusherEffect : AudioEffect
         Mix = new Sync<float>(this, BitcrusherSettings.DefaultMix);
     }
 
-    // The fields as stored; the filter clamps what it is given.
+    // raw field values, the filter clamps them
     public BitcrusherSettings Settings => new()
     {
         Bits = Bits.Value,

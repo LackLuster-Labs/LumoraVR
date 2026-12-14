@@ -3,18 +3,20 @@
 
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// Three bars through one centre, one along each axis: a marker for a point in space.
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class CrossMesh : ProceduralMesh
 {
-    // End to end length of each bar.
+    // end to end length of each bar
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Size;
 
-    // Bar thickness as a share of Size.
-    public readonly Sync<float> BarRatio;
+    // bar thickness as a fraction of Size
+    [OldName("BarRatio")]
+    public readonly Sync<float> BarWidth;
 
     private PhosBox? _x, _y, _z;
     private float _size, _bar;
@@ -22,27 +24,29 @@ public class CrossMesh : ProceduralMesh
     public CrossMesh()
     {
         Size = new Sync<float>(this, 0.1f);
-        BarRatio = new Sync<float>(this, 0.2f);
+        BarWidth = new Sync<float>(this, 0.2f);
     }
 
-    public float BarThickness => Size.Value * BarRatio.Value;
+    public float BarThickness => Size.Value * BarWidth.Value;
 
     public override void OnAwake()
     {
         base.OnAwake();
         SubscribeToChanges(Size);
-        SubscribeToChanges(BarRatio);
+        SubscribeToChanges(BarWidth);
     }
+
+    protected override bool BuildsOffThread => true;
 
     protected override void PrepareAssetUpdateData()
     {
         _size = Size.Value;
-        _bar = Size.Value * BarRatio.Value;
+        _bar = Size.Value * BarWidth.Value;
     }
 
     protected override void UpdateMeshData(PhosMesh mesh)
     {
-        uploadHint[MeshUploadHint.Flag.Geometry] = _x == null;
+        meshChanges[MeshChanges.Part.Geometry] = _x == null;
         if (_x == null)
         {
             var submesh = new PhosTriangleSubmesh(mesh);

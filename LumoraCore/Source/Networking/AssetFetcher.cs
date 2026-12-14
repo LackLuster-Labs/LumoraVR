@@ -13,38 +13,26 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Networking;
 
-// Supported URI schemes
-//   local://machineId/hash - served from LocalDB; if not held locally, requested
-//                             from the active session peer via SessionAssetTransferer.
-//   file:///abs/path - direct disk read.
-//   http:// / https:// - HTTP download.
-//   builtin://... - built-in engine assets.
-//   test://... - local test assets (editor/dev only).
+// local:// reads LocalDB or requests the missing asset from a session peer
+// file:// reads disk, HTTP(S) downloads and builtin:// resolves bundled assets - xlinka
 public static class AssetFetcher
 {
     private static readonly HttpClient Http = new();
 
-    // In-flight tasks keyed by URI string: (task, pending callbacks)
+    // in-flight tasks keyed by URI string = (task, pending callbacks)
     private static readonly Dictionary<string, (Task<byte[]> task, List<Action<byte[]>> callbacks)> _active = new();
 
-    // _active is written from WORKER threads (FetchAsset/FetchLocalAsset run inside each asset's LoadSelf Task.Run)
-    // and read+removed from the WORLD thread (ProcessQueue). A plain Dictionary mutated from multiple threads
-    // silently corrupts/drops entries - which intermittently dropped one of two model textures (white body), and
-    // got worse once more concurrent loads (the import indicator's font/text textures) were in flight. Serialize
-    // every access through this lock; callbacks are invoked OUTSIDE the lock (a TCS continuation can run inline and
-    // re-enter FetchAsset). -xlinka
+    // _active, written on worker threads, read and removed on the world thread. every access through this lock
+    // callbacks run OUTSIDE it, a TCS continuation can run inline and re-enter FetchAsset -xlinka
     private static readonly object _lock = new();
 
-    // Installed by the platform layer. A res:// path in, the bytes its file holds in the resource pack
-    // out, or null when the pack has nothing under that path in any form. Left null there is no pack
-    // to ask (tests, tools without a platform) and a missing file is simply missing. -xlinka
     public static Func<string, byte[]?>? ResourcePackReader { get; set; }
 
-    // Calls callback with the raw bytes on the calling thread once the fetch task completes (via ProcessQueue).
-    // Returns immediately; duplicate requests share a single in-flight task.
+    // callback gets the raw bytes on the calling thread once the fetch completes, via ProcessQueue
+    // returns at once, duplicate requests share one in-flight task
     public static void FetchAsset(string uri, Action<byte[]> callback)
     {
-        // local:// - may need peer-to-peer transfer
+        // local:// may need peer-to-peer transfer
         if (uri.StartsWith("local://", StringComparison.Ordinal))
         {
             FetchLocalAsset(uri, callback);
@@ -59,12 +47,12 @@ public static class AssetFetcher
                 return;
             }
 
-            var task = Task.Run(() => FetchSync(uri));
+            var task = Task.Run(() => FetchAsync(uri));
             _active[uri] = (task, [callback]);
         }
     }
 
-    // Gathers still running, for background work that should keep off the disk while something loads.
+    // fetches still running, background work checks it to stay off the disk while something loads
     public static int InFlight
     {
         get
@@ -74,16 +62,19 @@ public static class AssetFetcher
         }
     }
 
-    // Must be called every frame by the platform driver update loop.
+    // call every frame from the platform driver update loop
     public static void ProcessQueue()
     {
         if (_active.Count == 0)
             return;
 
-        // Collect completed fetches + remove them UNDER the lock, then fire callbacks OUTSIDE it (a callback is a
-        // TCS completion whose continuation can run inline and re-enter FetchAsset -> deadlock if held). -xlinka
+        // collect completed fetches + remove them UNDER the lock, then fire callbacks OUTSIDE it, a callback is a TCS
+        // completion whose continuation can run inline and re-enter FetchAsset -> deadlock if held -xlinka
         List<(Action<byte[]> cb, byte[] result, string uri)> ready = null!;
-        lock (_lock)
+        // the frame never waits on this. taken, the next world or the next frame collects what finished
+        if (!System.Threading.Monitor.TryEnter(_lock))
+            return;
+        try
         {
             if (_active.Count == 0)
                 return;
@@ -105,6 +96,10 @@ public static class AssetFetcher
                 foreach (var uri in done)
                     _active.Remove(uri);
         }
+        finally
+        {
+            System.Threading.Monitor.Exit(_lock);
+        }
 
         if (ready != null)
             foreach (var (cb, result, uri) in ready)
@@ -119,41 +114,30 @@ public static class AssetFetcher
         var engine = Engine.Current;
         var localDB = engine?.LocalDB;
 
-        // 1. Served from our own LocalDB?
+        // 1. served from our own LocalDB?
         if (localDB != null)
         {
             if (localDB.Exists(uri))
             {
                 lock (_lock)
                 {
-                    // Coalesce: a blind overwrite here would drop a prior requester's callback for the same URI.
+                    // coalesce, a blind overwrite drops an earlier requester's callback for the same URI
                     if (_active.TryGetValue(uri, out var existing))
                     {
                         existing.callbacks.Add(callback);
                         return;
                     }
-                    // ASYNC IO, NOT A POOL THREAD HOLDING A BLOCKING READ.
-                    //
-                    // Task.Run(File.ReadAllBytes) occupies a thread-pool thread for the whole read.
-                    // An import asks for well over a hundred assets at once, every one of them also
-                    // owning a pool thread for its own ProcessUpdate and another later for its decode,
-                    // and the pool only grows past its minimum at a rate of about one thread a second.
-                    // So the reads queued behind each other and the whole pipeline moved at a trickle:
-                    // measured 67 texture loads started, 34 reads finished, 13 uploaded in 44 seconds.
-                    // ReadAllBytesAsync holds no thread while the disk works. -xlinka
-                    //
-                    // The file is sealed: each batch is decrypted on the thread its read completes on, straight
-                    // into the array the decoder gets, so the plaintext never touches the disk.
-                    var task = ReadHeld(localDB, uri);
+                    // async file open can run before the first await so start outside this lock on a worker
+                    // keep reads asynchronous and decrypt directly into decoder buffers - xlinka
+                    var task = Task.Run(() => ReadHeld(localDB, uri));
                     _active[uri] = (task, [callback]);
                 }
                 return;
             }
         }
 
-        // 2. Request from session peer. The read goes off the thread that finished the transfer, which is
-        // the session's sync thread holding the data model: reading a large file there held every world's
-        // frame. -xlinka
+        // 2. from the session peer. read off the thread that finished the transfer
+        // thats the session sync thread holding the data model, a large read there holds every worlds frame -xlinka
         GatherFromSession(uri, cachedPath =>
         {
             if (cachedPath == null)
@@ -183,13 +167,9 @@ public static class AssetFetcher
     private static async Task<byte[]> ReadHeld(LocalDB db, string uri)
         => (await db.ReadAssetBytesAsync(uri).ConfigureAwait(false))!;
 
-    // Fetch a local:// asset from the session into the store and answer its file, or null. Adopted under
-    // the hash the URI already carries, before reading a byte: importing instead would re-read and re-hash
-    // the whole file to rediscover an address we were handed, and it wrote the record asynchronously - so
-    // the decoder that runs straight after could look the asset up, find no record, and be unable to tell
-    // what format it just received. Adoption is synchronous and keeps the extension the sender declared,
-    // which is exactly what that lookup needs. -xlinka
-    private static void GatherFromSession(string uri, Action<string?> onFile, double deadline = 0)
+    // adopted under the URI's hash, an import re-hashes and writes its record async, so the decoder after it finds no
+    // record and no format. adoption is synchronous and keeps the extension the sender declared -xlinka
+    private static void GatherFromSession(string uri, Action<string?> onFile, double deadline = 0, Action<long, long>? progress = null)
     {
         var engine = Engine.Current;
         var localDB = engine?.LocalDB;
@@ -202,7 +182,7 @@ public static class AssetFetcher
         }
 
         LumoraLogger.Debug($"AssetFetcher: requesting remote asset '{uri}' from session");
-        transferer.RequestAsset(new Uri(uri), (_, localPath) =>
+        RequestInTurn(transferer, new Uri(uri), (_, localPath) =>
         {
             if (localPath == null)
             {
@@ -231,16 +211,48 @@ public static class AssetFetcher
                 cachedPath = null;
             }
             onFile(cachedPath);
-        });
+        }, progress == null ? null : (_, total, received) => progress(received, total));
+    }
+
+    // issue a bounded number of priority-ordered peer requests and start timeout only when each is sent - xlinka
+    private static void RequestInTurn(SessionAssetTransferer transferer, Uri uri, Action<Uri, string> onGathered,
+        Action<Uri, long, long>? onProgress)
+    {
+        var waiting = Nexus.Cloud.Cdn.ContentTurns.ForSession(transferer.TurnsKey).WaitAsync(Nexus.Cloud.Cdn.ContentAsk.Current);
+        if (waiting.IsCompletedSuccessfully)
+        {
+            Send(waiting.Result);
+            return;
+        }
+        waiting.ContinueWith(t =>
+        {
+            if (t.IsCompletedSuccessfully)
+                Send(t.Result);
+            else
+                onGathered(uri, null!);
+        }, TaskScheduler.Default);
+
+        void Send(Nexus.Cloud.Cdn.ContentTurns.Turn turn)
+        {
+            try
+            {
+                transferer.RequestAsset(uri, (gathered, path) =>
+                {
+                    turn.Dispose();
+                    onGathered(gathered, path);
+                }, onProgress);
+            }
+            catch
+            {
+                turn.Dispose();
+                throw;
+            }
+        }
     }
 
     // OWNER AWAY
-    //
-    // An asset whose owner was in the session and has gone (a dropped link, a crash, a rejoin) is not an
-    // asset that does not exist. Failing it there left it broken on every machine for the rest of the
-    // session, even after the owner came straight back. It waits instead, as a load still in progress, and
-    // is asked for again the moment a session has its owner in it; only after the window does it fail. An
-    // owner nobody has seen here is answered at once, so an address that names nobody still fails fast. -xlinka
+    // owner seen and gone (drop, crash, rejoin) stays in progress, re-requested on return, fails after the window
+    // failing early stays broken all session even after a rejoin. never-seen owner fails at once -xlinka
     internal static double OwnerAwaySeconds = 600;
 
     private sealed class ParkedFetch
@@ -254,8 +266,8 @@ public static class AssetFetcher
 
     private static double Now => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
 
-    // A fetch asked again after its owner seemed back, and lost again, keeps the deadline it first had: an
-    // owner whose user lingers here a moment after leaving must not stretch the wait. -xlinka
+    // a fetch retried after its owner seemed back then lost again keeps its first deadline
+    // an owners user hanging about after leaving mustnt stretch the wait -xlinka
     private static void Park(string uri, Action<string?> onFile, double deadline = 0)
     {
         lock (_parked)
@@ -307,30 +319,25 @@ public static class AssetFetcher
         }
     }
 
-    // A local:// asset held in the store, fetched from the session into it first when it is not. For whatever
-    // reads an asset as it goes rather than decoding it whole, a video above all, which can be gigabytes and
-    // has no business passing through memory: it then opens the address through LocalDB.OpenRead. False when
-    // nobody could provide it.
-    public static Task<bool> EnsureLocalAsync(string uri)
+    // progress = received, total. off the sessions thread
+    public static Task<bool> EnsureLocalAsync(string uri, Action<long, long>? progress = null)
     {
         var localDB = Engine.Current?.LocalDB;
         if (localDB != null && localDB.Exists(uri))
             return Task.FromResult(true);
 
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        GatherFromSession(uri, file => done.TrySetResult(file != null));
+        GatherFromSession(uri, file => done.TrySetResult(file != null), 0, progress);
         return done.Task;
     }
 
-    private static byte[] FetchSync(string uri)
+    // await downloads without blocking pool threads or queued continuations can starve behind waiting requests - xlinka
+    private static async Task<byte[]> FetchAsync(string uri)
     {
         try
         {
             if (BuiltinAssetHelper.ValidPath(uri))
                 return BuiltinAssetHelper.GetBuiltinAssetData(uri);
-
-            if (LocalTestAssetHelper.ValidPath(uri))
-                return LocalTestAssetHelper.GetLocalTestAssetData(uri);
 
             var u = new Uri(uri);
 
@@ -339,14 +346,13 @@ public static class AssetFetcher
 
             if (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps)
             {
-                // Route remote downloads through the shared content cache (concurrent-request
-                // dedup, disk LRU, persistence). Only fall back to a direct, uncached download
-                // if the cache isn't up yet (early init / tests).
+                // remote downloads go through the shared content cache, dedup, disk LRU, persistence
+                // direct uncached download only while the cache isnt up yet, early init
                 var cache = Engine.Current?.ContentCache;
                 if (cache != null)
-                    return cache.Get(u).GetAwaiter().GetResult()!;
+                    return (await cache.Get(u).ConfigureAwait(false))!;
 
-                return Http.GetByteArrayAsync(u).GetAwaiter().GetResult();
+                return await Http.GetByteArrayAsync(u).ConfigureAwait(false);
             }
 
             LumoraLogger.Warn($"AssetFetcher: unsupported URI scheme '{u.Scheme}' in '{uri}'");
@@ -359,11 +365,8 @@ public static class AssetFetcher
         }
     }
 
-    // A res:// asset arrives here already resolved to a disk path under ResourceRoot. In the editor that
-    // file is real and the read is the whole story. An export has no such file: the pack holds either
-    // the raw file (a file no importer claims, or one kept as-is) or only what the importer made of it,
-    // and the platform reader gets bytes out of whichever is there. Both names go in the warning so
-    // a miss can be found from either side. -xlinka
+    // an export has no res:// file on disk, the pack holds the raw file or only the importers output
+    // the platform reader gets bytes from either. both names in the warning -xlinka
     private static byte[] ReadFile(Uri u, string uri)
     {
         var path = u.LocalPath;

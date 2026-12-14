@@ -6,9 +6,7 @@ using System.Collections.Generic;
 
 namespace Lumora.Script;
 
-// A script's dictionary. Keys keep the order they were first added in, so walking the keys gives the same
-// order on every machine. A null key is refused. One that loses most of its keys lets go of the room they
-// took.
+// insertion-ordered so key walks match on every machine. null keys refused
 public sealed class ScriptDictionary<TKey, TValue> : ScriptCollection, IScriptBoxedDictionary where TKey : notnull
 {
     private static readonly bool HoldsCollections = Nests<TKey>() || Nests<TValue>();
@@ -35,7 +33,7 @@ public sealed class ScriptDictionary<TKey, TValue> : ScriptCollection, IScriptBo
 
     public bool ContainsKey(TKey? key) => key is not null && _values.ContainsKey(key);
 
-    // Adds only a key that is not there yet.
+    // only adds a key that isn't there yet
     public bool Add(TKey? key, TValue value)
     {
         if (key is null || _values.ContainsKey(key))
@@ -46,7 +44,6 @@ public sealed class ScriptDictionary<TKey, TValue> : ScriptCollection, IScriptBo
         return true;
     }
 
-    // Adds or replaces.
     public void Set(TKey? key, TValue value)
     {
         if (key is null)

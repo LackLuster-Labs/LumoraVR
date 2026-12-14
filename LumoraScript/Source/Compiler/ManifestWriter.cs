@@ -7,11 +7,6 @@ using System.Text.Json;
 
 namespace Lumora.Script;
 
-// The "lumora.manifest" custom section: what a module needs and offers, readable without running it.
-// Events and their payloads, the Delay continuations, the awaits and what their answers carry, every
-// import with its capability, the binding
-// slots, the Displays and Pulses, the stored variables, the Functions and their ports, the Functions of other
-// scripts it calls, and the hash of the graph it was built from.
 internal static class ManifestWriter
 {
     public const string FormatName = "loom.manifest/1";

@@ -6,9 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// The slot for a body node at or under a slot, an avatar lying in the world as much as one being worn: the
-// bone the first rig found there maps it to, else a socket or a tracked positioner that names it. Null when
-// nothing there does.
+// null when nothing there names it
 [Node("Avatars/Find Bone", Capability.WorldRead, Description = "The slot for a body node at or under a slot, an avatar lying in the world as much as one being worn: the bone the first rig found there maps it to, else a socket or a tracked positioner that names it.",
     Keywords = "bone in children, find body node, avatar bone search")]
 public sealed class FindBoneSlot : ReadNode

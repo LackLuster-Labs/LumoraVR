@@ -1,10 +1,10 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using System.Collections.Generic;
+
 namespace Lumora.Core.Input.Actions;
 
-// Typed handles onto one set's actions. Call sites go through these, so an action rename is a
-// compile error rather than a string that silently stops matching anything.
 public abstract class InputActionGroup
 {
     public InputActionSet Set { get; }
@@ -36,7 +36,6 @@ public abstract class InputActionGroup
     }
 }
 
-// Moving the body: walk, fly, turn, jump, and the blink module's aim/backstep.
 public sealed class LocomotionActions : InputActionGroup
 {
     public readonly Analog2DAction Move;
@@ -49,6 +48,7 @@ public sealed class LocomotionActions : InputActionGroup
     public readonly DigitalAction Crouch;
     public readonly DigitalAction SlowWalk;
     public readonly DigitalAction ToggleMouseCapture;
+    public readonly DigitalAction FreeLook;
     public readonly AnalogAction ScaleUser;
     public readonly Analog2DAction LeftStick;
     public readonly Analog2DAction RightStick;
@@ -65,13 +65,12 @@ public sealed class LocomotionActions : InputActionGroup
         Jump = Digital("Jump", "Jump");
         Sprint = Digital("Sprint", "Sprint");
         SprintToggle = Digital("SprintToggle", "Sprint (Click)", "Runs until you stop moving or crouch.");
-        Crouch = Digital("Crouch", "Crouch");
+        Crouch = Digital("Crouch", "Crouch", "Hold to crouch. A quick tap stays down until the next press.");
         SlowWalk = Digital("SlowWalk", "Slow Walk", "Toggles walking at a quarter of the pace. Sprint turns it off.");
         ToggleMouseCapture = Digital("ToggleMouseCapture", "Release Mouse", "Frees the cursor from mouse look.");
+        FreeLook = Digital("FreeLook", "Free Look", "Hold to turn your head and view on a screen while your body keeps facing the same way. Settings can make it a toggle.");
         ScaleUser = Analog("ScaleUser", "Resize Self", "Grow or shrink yourself.");
 
-        // The two sticks verbatim, before any of the composites above touch them. Blink reads these
-        // because it wants each hand's raw tilt with its own hysteresis, not a merged movement axis.
         LeftStick = Analog2D("LeftStick", "Left Stick (raw)", "Raw left-hand VR stick, used by aim gestures.");
         RightStick = Analog2D("RightStick", "Right Stick (raw)", "Raw right-hand VR stick, used by aim gestures.");
 
@@ -79,13 +78,12 @@ public sealed class LocomotionActions : InputActionGroup
         BlinkBackstep = Digital("BlinkBackstep", "Blink Backstep", "Short hop backwards.");
         Respawn = Digital("Respawn", "Respawn", "A fresh body at a spawn point in the world in focus.");
 
-        // The pad's thumbsticks wear and rest a little off centre; the driver's floor takes the worst of it and
-        // this is the look's own ring past it, cut radially so a diagonal keeps its angle.
+        // pad sticks wear and rest off centre. the driver's floor takes the worst, this is Look's own ring past it
+        // radial so a diagonal keeps its angle
         Look.Deadzone = 0.05f;
     }
 }
 
-// One hand's tools: click, grab, tool secondary, context menu, and held-object handling.
 public sealed class InteractionActions : InputActionGroup
 {
     public Chirality Side => Set.Side;
@@ -101,9 +99,17 @@ public sealed class InteractionActions : InputActionGroup
     public readonly Analog2DAction HoldLook;
     public readonly Analog2DAction HoldAxis;
     public readonly Analog2DAction Pointer;
+    public readonly DigitalAction TouchScroll;
+    public readonly DigitalAction DesktopLeftClick;
+    public readonly DigitalAction DesktopRightClick;
+    public readonly Analog2DAction DesktopScroll;
     public readonly Analog2DAction Stick;
     public readonly DigitalAction NextTool;
     public readonly DigitalAction PreviousTool;
+    public readonly AnalogAction Strength;
+
+    // 0 to 1, how far the use press goes in. with nothing bound its the press itself
+    public float PressStrength => Strength.Bindings.Count > 0 ? Strength.Value : Primary.Held ? 1f : 0f;
 
     public InteractionActions(InputActionSet set) : base(set)
     {
@@ -118,21 +124,27 @@ public sealed class InteractionActions : InputActionGroup
         HoldLook = Analog2D("HoldLook", "Held Rotation", "Pointer motion applied to a carried object.");
         HoldAxis = Analog2D("HoldAxis", "Held Axis", "Stick axis for distance (Y) and twist (X).");
         Pointer = Analog2D("Pointer", "Pointer Scroll", "Scrolls whatever the laser is pointing at.");
+        TouchScroll = Digital("TouchScroll", "Touchpad Scroll", "Slide your finger on the touchpad to scroll UI.");
+        DesktopLeftClick = Digital("DesktopLeftClick", "Desktop Tab • Left Click");
+        DesktopRightClick = Digital("DesktopRightClick", "Desktop Tab • Right Click");
+        DesktopScroll = Analog2D("DesktopScroll", "Desktop Tab • Scroll");
         Stick = Analog2D("Stick", "Menu Flick", "Deflect toward a context menu action, release to take it.");
         NextTool = Digital("NextTool", "Next Tool", "Takes out the next of the number-key tools, and puts it away after the last.");
         PreviousTool = Digital("PreviousTool", "Previous Tool", "Takes out the number-key tool before this one.");
+        Strength = Analog("Strength", "Use Strength", "How far the use press is pulled in a headset. Wakes the laser and sets brush pressure.");
 
-        // Distance/rotation on the same hand read the same wheel and the same stick on purpose - what
-        // they mean depends on the modifier - so a radial cut is wrong here.
+        // distance/rotation share wheel and stick on purpose, the modifier picks the meaning, a radial cut is wrong here
         HoldAxis.PerAxisDeadzone = true;
         HoldAxis.Deadzone = 0.15f;
         Pointer.PerAxisDeadzone = true;
         Pointer.Deadzone = 0.20f;
+        DesktopScroll.PerAxisDeadzone = true;
+        DesktopScroll.Deadzone = Pointer.Deadzone;
         HoldLook.ClampToUnit = false;
     }
 }
 
-// The dashboard and the world's chat. Live above locomotion, so opening the dash stops the body dead.
+// menu input consumes only used controls so unused sticks retain locomotion - xlinka
 public sealed class MenuActions : InputActionGroup
 {
     public readonly DigitalAction ToggleDashboard;
@@ -141,14 +153,19 @@ public sealed class MenuActions : InputActionGroup
     public readonly DigitalAction Back;
     public readonly Analog2DAction Point;
     public readonly Analog2DAction Scroll;
+    public readonly DigitalAction NextWorld;
+    public readonly DigitalAction PreviousWorld;
+    public readonly DigitalAction LeaveWorld;
 
     public MenuActions(InputActionSet set) : base(set)
     {
         ToggleDashboard = Digital("ToggleDashboard", "Dashboard", "Open or close the dashboard.");
         OpenChat = Digital("OpenChat", "Open Chat", "Type into the world's chat on a screen. Enter sends, Escape closes.");
+        NextWorld = Digital("NextWorld", "Next World", "Focus the next open world, in the order the dash lists them.");
+        PreviousWorld = Digital("PreviousWorld", "Previous World", "Focus the open world before this one.");
+        LeaveWorld = Digital("LeaveWorld", "Leave World", "Leave the world you're in and go home. A world you host with others in it or unsaved changes asks first. At home it opens Exit.");
 
-        // A pad on the dash: the cursor, a click, a way back, and a scroll. The mouse and keyboard already
-        // have all four, so these are the pad's column only.
+        // pad-only dash controls, cursor, click, back, scroll. mouse and keyboard already have all four
         Click = Digital("Click", "Dash Click", "Clicks what the dash cursor is on. In a text field, brings the on-screen keyboard back.");
         Back = Digital("Back", "Back", "Backs out of a dash screen, then closes the dash; closes a text field or the radial menu.");
         Point = Analog2D("Point", "Dash Cursor", "Moves the cursor over the dash.");
@@ -158,7 +175,6 @@ public sealed class MenuActions : InputActionGroup
     }
 }
 
-// Desktop camera modes and the free-cam flight controls.
 public sealed class CameraActions : InputActionGroup
 {
     public readonly DigitalAction ThirdPerson;
@@ -175,6 +191,8 @@ public sealed class CameraActions : InputActionGroup
     public readonly DigitalAction Drag;
     public readonly DigitalAction Orbit;
     public readonly AnalogAction Zoom;
+    public readonly DigitalAction ZoomView;
+    public readonly AnalogAction ZoomAmount;
 
     public CameraActions(InputActionSet set) : base(set)
     {
@@ -192,16 +210,20 @@ public sealed class CameraActions : InputActionGroup
         Drag = Digital("Drag", "Camera Drag", "Hold to look with the free camera, pan a focused panel, or move the third-person shoulder.");
         Orbit = Digital("Orbit", "Camera Orbit", "Hold to swing the free camera round what it is focused on.");
         Zoom = Analog("Zoom", "Camera Zoom", "Nearer to or further from a focused panel, or the free camera's focus.");
+        ZoomView = Digital("ZoomView", "Zoom View", "Hold to look closer on a screen. Settings can make it a toggle.");
+        ZoomAmount = Analog("ZoomAmount", "Zoom Amount", "Closer or wider while the view is zoomed. Nothing else gets these controls meanwhile.");
     }
 }
 
-// World editing shortcuts that are not a tool press.
 public sealed class EditingActions : InputActionGroup
 {
     public readonly DigitalAction Paste;
     public readonly DigitalAction Copy;
     public readonly DigitalAction Undo;
     public readonly DigitalAction Redo;
+    public readonly DigitalAction DeleteHeld;
+    public readonly DigitalAction Inspect;
+    public readonly DigitalAction DuplicateHeld;
 
     public EditingActions(InputActionSet set) : base(set)
     {
@@ -209,5 +231,52 @@ public sealed class EditingActions : InputActionGroup
         Copy = Digital("Copy", "Copy", "Copy a held or selected object to the clipboard.");
         Undo = Digital("Undo", "Undo", "Undo the last edit; hold Shift to redo.");
         Redo = Digital("Redo", "Redo", "Redo the last undone edit.");
+        DeleteHeld = Digital("DeleteHeld", "Delete Held", "Deletes what the desktop hand is carrying. Undo brings it back.");
+        Inspect = Digital("Inspect", "Open Inspector", "Opens an inspector on what the dev tool has selected. With the node tool out, opens or closes its node browser.");
+        DuplicateHeld = Digital("DuplicateHeld", "Duplicate Held", "Copies what the desktop hand is carrying, like Duplicate in its menu. Undo takes the copy away.");
+    }
+}
+
+public sealed class VoiceActions : InputActionGroup
+{
+    public readonly DigitalAction Talk;
+    public readonly DigitalAction ToggleMute;
+
+    public VoiceActions(InputActionSet set) : base(set)
+    {
+        Talk = Digital("Talk", "Push to Talk", "Hold to talk while the microphone mode is Push to Talk.");
+        ToggleMute = Digital("ToggleMute", "Mute Microphone", "Mutes or unmutes your microphone.");
+    }
+}
+
+public sealed class ToolActions : InputActionGroup
+{
+    public readonly DigitalAction Glue;
+    public readonly DigitalAction PutAway;
+    public readonly DigitalAction DevTool;
+    public readonly DigitalAction NodeGraph;
+    public readonly DigitalAction Material;
+    public readonly DigitalAction Shape;
+    public readonly DigitalAction Light;
+    public readonly DigitalAction Microphone;
+    public readonly DigitalAction MeshCollider;
+    public readonly DigitalAction Meter;
+
+    // stock number key order, 0 first. HandTool's tool table is indexed the same
+    public IReadOnlyList<DigitalAction> ByKey { get; }
+
+    public ToolActions(InputActionSet set) : base(set)
+    {
+        Glue = Digital("Glue", "Glue Gun");
+        PutAway = Digital("PutAway", "Put Tool Away");
+        DevTool = Digital("DevTool", "Dev Tool");
+        NodeGraph = Digital("NodeGraph", "Node Graph Tool");
+        Material = Digital("Material", "Material Brush");
+        Shape = Digital("Shape", "Shape Maker");
+        Light = Digital("Light", "Light Placer");
+        Microphone = Digital("Microphone", "Voice Recorder", "Records your voice into a clip.");
+        MeshCollider = Digital("MeshCollider", "Mesh Collider Tool");
+        Meter = Digital("Meter", "Tape Measure");
+        ByKey = new[] { Glue, PutAway, DevTool, NodeGraph, Material, Shape, Light, Microphone, MeshCollider, Meter };
     }
 }

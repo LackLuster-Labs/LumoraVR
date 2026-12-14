@@ -5,14 +5,7 @@ using System;
 
 namespace Lumora.Core.Math;
 
-// Deterministic seeded random source. Same seed, same call sequence, same numbers, on every machine
-// and every run - which is the whole point: simulations that run per peer (particles, cloth) stay
-// visually identical across a session without shipping a single byte of state over the wire, as long
-// as they are driven from a shared seed. System.Random gives no such guarantee across runtimes.
-//
-// PCG-XSH-RR (32-bit output, 64-bit state): one multiply-add per draw, passes the usual statistical
-// batteries, and unlike a raw LCG the low bits are not garbage - which matters because half the
-// shape sampling below uses them. -xlinka
+// PCG-XSH-RR: 32-bit output, 64-bit state. Seed and call sequence are deterministic across runtimes, unlike System.Random. - xlinka
 public sealed class SeededRandom
 {
     private const ulong Multiplier = 6364136223846793005ul;
@@ -52,7 +45,7 @@ public sealed class SeededRandom
 
     public float Range(float min, float max) => min + (max - min) * Value;
 
-    // [min, max); returns min when the range is empty
+    // [min, max), min when the range is empty
     public int Range(int min, int max)
     {
         if (max <= min)
@@ -102,7 +95,7 @@ public sealed class SeededRandom
         };
     }
 
-    // analytic (no rejection loop), so the cost is fixed
+    // analytic, no rejection loop, so the cost is fixed
     public float3 OnUnitSphere
     {
         get
@@ -129,10 +122,7 @@ public sealed class SeededRandom
     // sqrt radius keeps the density even
     public float2 InsideUnitCircle => OnUnitCircle * MathF.Sqrt(Value);
 
-    // Y-up cone with the apex down at -height/2 and the base up at +height/2, the way a jet flares from its
-    // nozzle (the cone mesh stands the other way up). A slice's area grows with the square of its distance
-    // from the apex, so the height is drawn by the cube root: the points spread evenly through the volume
-    // instead of bunching at the tip.
+    // apex at -height/2, base at +height/2, the cone mesh stands the other way up. height by cube root for even volume
     public float3 InsideCone(float height, float baseRadius)
     {
         float t = MathF.Cbrt(Value);

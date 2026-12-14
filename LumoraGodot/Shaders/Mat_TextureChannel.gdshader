@@ -1,7 +1,4 @@
 shader_type spatial;
-// One channel of a texture shown as grey: texture_channel 0 red, 1 green, 2 blue, 3 alpha. Any other value
-// shows the texture as it is. Colour channels are shown as they are stored; alpha, which is never gamma
-// encoded, reads a little brighter for it. Opaque and unlit. -xlinka
 render_mode unshaded, blend_mix, cull_back;
 
 uniform sampler2D channel_texture : source_color, filter_linear_mipmap, repeat_enable;

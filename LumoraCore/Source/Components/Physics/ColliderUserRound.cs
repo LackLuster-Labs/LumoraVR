@@ -8,9 +8,6 @@ using System.Runtime.CompilerServices;
 
 namespace Lumora.Core.Components;
 
-// One per world: every ColliderUserTracker looked at every fifth update, a fifth of them on each update,
-// from one coroutine. A tracker used to take a turn in the per-frame update only to count to five, and a
-// world with six hundred of them paid six hundred calls a frame for a hundred and twenty looks. -xlinka
 internal sealed class ColliderUserRound
 {
     public const int Interval = 5;
@@ -18,7 +15,7 @@ internal sealed class ColliderUserRound
     private static readonly ConditionalWeakTable<World, ColliderUserRound> Rounds = new();
 
     private readonly World _world;
-    private readonly List<ColliderUserTracker> _trackers = new();
+    private readonly List<ColliderOccupancy> _trackers = new();
     private int _turn;
     private bool _running;
 
@@ -29,7 +26,7 @@ internal sealed class ColliderUserRound
 
     public static ColliderUserRound For(World world) => Rounds.GetValue(world, static w => new ColliderUserRound(w));
 
-    public void Add(ColliderUserTracker tracker)
+    public void Add(ColliderOccupancy tracker)
     {
         if (_trackers.Contains(tracker))
             return;
@@ -40,7 +37,7 @@ internal sealed class ColliderUserRound
         _world.StartCoroutine(Run());
     }
 
-    public void Remove(ColliderUserTracker tracker) => _trackers.Remove(tracker);
+    public void Remove(ColliderOccupancy tracker) => _trackers.Remove(tracker);
 
     private IEnumerator Run()
     {
@@ -56,7 +53,7 @@ internal sealed class ColliderUserRound
                 }
                 catch (Exception ex)
                 {
-                    Logging.Logger.Error($"ColliderUserTracker: look failed on {_trackers[i].Slot?.Name.Value}: {ex.Message}");
+                    Logging.Logger.Error($"ColliderOccupancy: look failed on {_trackers[i].Slot?.Name.Value}: {ex.Message}");
                 }
             }
             yield return null;

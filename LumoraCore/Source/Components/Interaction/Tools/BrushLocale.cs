@@ -26,7 +26,6 @@ public static class BrushLocale
         _ => LocaleText.Keyed("Tools.Brush.Tip.Eraser", "Eraser"),
     };
 
-    // What the hub says under a tip while it is hovered.
     public static LocaleText TipDetail(BrushTip tip) => tip switch
     {
         BrushTip.Ribbon => LocaleText.Keyed("Tools.Brush.Detail.Ribbon", "flat, turns with the brush"),

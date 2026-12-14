@@ -1,11 +1,8 @@
 shader_type spatial;
-// Mesh data shown as colour: clamp(data * data_scale + data_offset, 0, 1) for one of the vertex attributes, in
-// the mesh's own space. Normalize shows a vector's direction alone. A set the mesh does not have reads as zero
-// (white for the vertex colour). Opaque and unlit. -xlinka
+// Missing attributes read zero, except vertex color which defaults to white.
 render_mode unshaded, blend_mix, cull_back;
 
-// 0 position, 1 colour, 2 colour alpha, 3 normal, 4 tangent, 5 tangent handedness, 6 bitangent, 7 to 10 the
-// four UV sets.
+// 0 position, 1 colour, 2 colour alpha, 3 normal, 4 tangent, 5 tangent handedness, 6 bitangent, 7 to 10 the four UV sets
 uniform int visualize = 3;
 uniform bool normalize_data = false;
 uniform float data_scale = 1.0;
@@ -24,7 +21,7 @@ void vertex() {
 	} else if (visualize == 4) {
 		data = TANGENT;
 	} else if (visualize == 5) {
-		// The handedness is not handed over on its own; it is which way the binormal turned out.
+		// handedness isn't passed on its own, it's which way the binormal turned out
 		data = vec3(dot(cross(NORMAL, TANGENT), BINORMAL) < 0.0 ? -1.0 : 1.0);
 	} else if (visualize == 6) {
 		data = BINORMAL;

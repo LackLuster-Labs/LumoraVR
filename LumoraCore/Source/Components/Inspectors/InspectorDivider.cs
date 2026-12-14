@@ -4,10 +4,9 @@ using Helio.UI;
 
 namespace Lumora.Core.Components;
 
-// The bar between the hierarchy and the component list. LocalPoint is canvas space, so measuring the drag
-// against the press point stays steady while the bar itself moves under the pointer.
+// LocalPoint is canvas space so a moving divider cant shift the drag origin
 [ComponentCategory("Hidden")]
-public sealed class InspectorDivider : InteractionElement
+public sealed class InspectorDivider : PointerElement
 {
     public readonly SyncRef<SceneInspectorPanel> Panel = new();
     private float _startX, _startWidth;

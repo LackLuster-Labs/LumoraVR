@@ -6,10 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// A FluidForce on one system (fans, whirlpools, drag), in the space of the system's frame. Mode is FluidForceMode
-// (FLUID_FORCE_*); Direction is the push or the axis; it acts within Radius of Center. The header's Forces counts
-// them, at most FLUID_MAX_FORCES.
-// std430, 48 B; FluidLayout.glsli declares the same bytes.
+// system frame space. std430, 48 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidForceRecord
 {

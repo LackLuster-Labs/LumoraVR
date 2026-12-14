@@ -1,15 +1,5 @@
-// A rectangle in the surface's UV square: inner_color inside rect, outer_color outside, with a hard edge between
-// them. rect and clip_rect are (min u, min v, max u, max v) on this side's UVs, V down from the top. With
-// RECT_CLIP everything outside clip_rect is cut away.
-//
-// Mat_UVRect is the opaque file; every other state is source the material writes over this body
-// (SpecialMaterialSource). Defines a variant sets before including:
-//   TRANSPARENT_PASS  writes ALPHA
-//   BLEND_ADDITIVE    adds the colour whatever its alpha
-//   RECT_CLIP         discards outside clip_rect
-//   ZTEST_NEVER       draws nothing
-//   DEPTH_OFFSET      writes a biased depth, see DepthOffset.gdshaderinc
-// A cutout blend draws as opaque: there is no alpha test in this one. -xlinka
+// rect and clip_rect = (min u, min v, max u, max v), V down from the top
+// cutout blend draws as opaque, no alpha test here -xlinka
 
 #ifdef DEPTH_OFFSET
 #include "res://Shaders/DepthOffset.gdshaderinc"
@@ -20,7 +10,7 @@ uniform vec4 outer_color : source_color = vec4(0.0, 0.0, 0.0, 1.0);
 uniform vec4 inner_color : source_color = vec4(1.0);
 uniform vec4 clip_rect = vec4(0.0, 0.0, 1.0, 1.0);
 
-// 1 inside r, edges included, 0 outside.
+
 float uv_rect_inside(vec2 uv, vec4 r) {
 	vec2 inside = step(r.xy, uv) * step(uv, r.zw);
 	return inside.x * inside.y;

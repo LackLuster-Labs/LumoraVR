@@ -3,9 +3,7 @@
 
 namespace Lumora.Core.Audio;
 
-// How far a voice carries. Declared in order of reach, which is what makes a permission cap a plain
-// comparison: anything above the cap is clamped down to it, and Mute is the floor everything falls to.
-// -xlinka
+// declared in order of reach so a permission cap is a plain compare, above the cap clamps to it and Mute is the floor -xlinka
 public enum VoiceMode
 {
     Mute,

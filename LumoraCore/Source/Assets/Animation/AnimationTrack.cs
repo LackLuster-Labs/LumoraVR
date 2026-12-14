@@ -6,23 +6,20 @@ using System.IO;
 
 namespace Lumora.Core.Assets.Animation;
 
-// One animated channel. A track names WHAT it animates by string, never by reference: a node name
-// (a bone or slot) plus a property path. Binding those names to real fields is somebody else's job,
-// which is what lets one clip drive any hierarchy whose names line up. -xlinka
 public abstract class AnimationTrack
 {
     private string _node = string.Empty;
     private string _property = string.Empty;
 
-    // A bone or slot name as authored in the source file.
+    // bone or slot name as authored in the source file
     public string Node
     {
         get => _node;
         set => _node = value ?? string.Empty;
     }
 
-    // Either a bare member name ("Position", "Rotation", "Scale", "BlendShape.Smile") or
-    // "Component.Member" to reach into a component on the node's slot.
+    // bare member name like "Position", "Rotation", "Scale", "BlendShape.Smile" or "Component.Member" for a component
+    // on the nodes slot
     public string Property
     {
         get => _property;
@@ -37,10 +34,10 @@ public abstract class AnimationTrack
 
     public abstract int KeyCount { get; }
 
-    // In seconds. Zero for an empty track.
+    // seconds, 0 for an empty track
     public abstract float Duration { get; }
 
-    // Convenience for inspectors; the typed path allocates nothing.
+    // for inspectors, boxes. the typed path allocates nothing
     public abstract object? EvaluateBoxed(float time);
 
     internal abstract void EncodeBody(BinaryWriter bw);
@@ -62,29 +59,21 @@ public abstract class AnimationTrack
     public override string ToString() => $"{GetType().Name}({_node}.{_property}, {KeyCount} keys)";
 }
 
-// Typed sampling face, so a binder that knows the field type can skip boxing.
 public interface IAnimationTrack<T>
 {
-    // Time already wrapped into the clip range. Returns false only when the track holds no keys,
-    // in which case value is the type default.
+    // time already wrapped to the clip range. false only when there are no keys, value is then the type default
     bool Evaluate(float time, out T value);
 }
 
-// Shared key-index search for both track families.
-//
-// Playback is overwhelmingly sequential, so the cached index makes the common step O(1): from the
-// last hit, walking forward one key covers a normal frame advance. The binary search is the fallback
-// for a seek, a loop wrap, or a scrub, which is exactly when the cache is useless anyway. Keeping the
-// cursor per TRACK rather than per clip matters because tracks have wildly different key densities. -xlinka
 public abstract class AnimationTrackBase : AnimationTrack
 {
-    // Index of the key at or before the last sampled time. Mutable playback state, not file data.
+    // key at or before the last sampled time, playback state, not file data
     private int _cursor;
 
-    // Times of every key, ascending. Kept sorted by the insert path.
+    // ascending, kept sorted by the insert path
     protected float[] _times = Array.Empty<float>();
 
-    // Live key count; _times may be longer while a track is being built.
+    // live key count, _times can be longer while building
     protected int _count;
 
     public override int KeyCount => _count;
@@ -93,12 +82,12 @@ public abstract class AnimationTrackBase : AnimationTrack
 
     public float KeyTime(int index) => _times[index];
 
-    // Call after editing keys.
+    // call after editing keys
     protected void ResetCursor() => _cursor = 0;
 
-    // Returns -1 when time precedes the first key. Advances the cursor, so it is NOT safe to sample
-    // one track from two threads at once - a clip is shared between requesters, so binders sample
-    // on the world thread only.
+    // -1 when time is before the first key
+    // advances the cursor, NOT safe from two threads. clips are shared between requesters, so binders sample on the
+    // world thread only
     protected int FindKey(float time)
     {
         int count = _count;
@@ -123,7 +112,7 @@ public abstract class AnimationTrackBase : AnimationTrack
             c = count - 1;
         }
 
-        // Sequential fast path: same key, or the very next one.
+        // sequential fast path, same key or the next one
         if (_times[c] <= time)
         {
             if (c + 1 >= count || time < _times[c + 1])
@@ -138,7 +127,7 @@ public abstract class AnimationTrackBase : AnimationTrack
             }
         }
 
-        // Seek / wrap / scrub: binary search for the last key <= time.
+        // seek/wrap/scrub, binary search for the last key <= time
         int lo = 0;
         int hi = count - 1;
         while (lo < hi)
@@ -157,7 +146,7 @@ public abstract class AnimationTrackBase : AnimationTrack
         return lo;
     }
 
-    // Keeps _times ascending; appends when time is at the end.
+    // keeps _times ascending, appends when time is at the end
     protected int InsertIndexFor(float time)
     {
         if (_count == 0 || time >= _times[_count - 1])

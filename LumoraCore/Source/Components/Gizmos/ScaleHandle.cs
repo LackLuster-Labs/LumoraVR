@@ -7,8 +7,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// dragging the hand toward/away from the center shrinks/grows the target proportionally - same feel as
-// the two-hand resize gesture, one-handed
 [ComponentCategory("Hidden")]
 public class ScaleHandle : TransformHandle
 {
@@ -37,8 +35,6 @@ public class ScaleHandle : TransformHandle
         target.LocalScale.Value = _startScale * factor;
     }
 
-    // Hand position when available (natural push/pull feel); the ray origin is the fallback and on
-    // desktop they're the same thing.
     private float HandDistance(float3 rayOrigin)
     {
         var handSlot = ActiveGrabber?.Slot;

@@ -2,18 +2,13 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
-using System.Collections.Generic;
 using Godot;
 
 namespace Lumora.Fluids.Hooks;
 
-// GPU time of the fluid chain. In the game, two timestamps bracket the whole chain and come back frame_queue_size
-// frames later; their names come from a small ring made once, so marking costs no allocation. PerKernel (tests,
-// and the inspector's Measure GPU) adds a mark after every dependent kernel; each sits between compute
-// lists, the only place the device accepts one. Godot's own profiler shares the pool, so marks are found by name.
-// A reading counts only when a slot's begin and end come back in one batch (FluidChainTimer's rule): a mid-frame
-// flush of the device (a synchronous read, a full staging buffer, a resize) resolves marks early and splits pairs,
-// and a begin and end from different frames read as a stall. Until a reading lands the time is NaN. -xlinka
+// marks only between compute lists, the only place the device accepts one
+// godot's profiler shares the bloody pool so marks are found by name. NaN until a reading lands
+// a reading counts only when begin and end return in one batch, a mid-frame flush splits pairs and reads as a stall -xlinka
 public sealed class FluidGpuTimers
 {
     private const int Ring = 4;
@@ -42,20 +37,13 @@ public sealed class FluidGpuTimers
 
     public RenderingDevice Device { get; }
 
-    public bool PerKernel { get; set; }
-
-    // The last reading, NaN before the first.
+    // NaN before the first reading
     public double LastGpuMs { get; private set; } = double.NaN;
 
     public long Readings { get; private set; }
 
-    // Ends that came back without their begin: a flush split the pair.
+    // ends that came back without their begin, a flush split the pair
     public long Splits { get; private set; }
-
-    // Per kernel GPU ms of the last frame that came back, in recording order (tests only).
-    public IReadOnlyList<(string Kernel, double Ms)> LastKernels => _lastKernels;
-
-    private readonly List<(string Kernel, double Ms)> _lastKernels = new();
 
     public void Begin()
     {
@@ -63,19 +51,12 @@ public sealed class FluidGpuTimers
         Device.CaptureTimestamp(_begin[_ring]);
     }
 
-    public void Mark(string kernel)
-    {
-        if (!PerKernel)
-            return;
-        Device.CaptureTimestamp(_prefix + _ring + "|k|" + kernel);
-    }
-
     public void End()
     {
         Device.CaptureTimestamp(_end[_ring]);
     }
 
-    // Reads whatever of ours the device has handed back since the last call.
+    // reads our timestamps the device returned since the last call
     public void Collect()
     {
         uint count = Device.GetCapturedTimestampsCount();
@@ -114,25 +95,11 @@ public sealed class FluidGpuTimers
             if (_seenEnd[r] >= _seenBegin[r] && (best < 0 || _seenBegin[r] > _seenBegin[best]))
                 best = r;
         }
-        // the same batch can be read twice before its slot comes round again; it counts once
+        // same batch can be read twice before its slot comes round again, it counts once
         if (best < 0 || _seenBegin[best] == _lastBegin)
             return;
         _lastBegin = _seenBegin[best];
         LastGpuMs = _seenEnd[best] - _seenBegin[best];
         Readings++;
-        if (!PerKernel)
-            return;
-        _lastKernels.Clear();
-        double previous = _seenBegin[best];
-        string kernelPrefix = _prefix + best + "|k|";
-        for (uint i = 0; i < count; i++)
-        {
-            string name = Device.GetCapturedTimestampName(i);
-            if (!name.StartsWith(kernelPrefix, StringComparison.Ordinal))
-                continue;
-            double t = Device.GetCapturedTimestampGpuTime(i) / 1e6;
-            _lastKernels.Add((name[kernelPrefix.Length..], t - previous));
-            previous = t;
-        }
     }
 }

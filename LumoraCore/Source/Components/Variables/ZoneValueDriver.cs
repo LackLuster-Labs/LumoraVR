@@ -8,11 +8,6 @@ using Lumora.Core.Components.Utility;
 
 namespace Lumora.Core.Components.Variables;
 
-// Drives a field with the value of the named zones this slot stands in, or DefaultValue outside them all.
-//
-// Worked out on every machine and written locally: a zone that follows the local user (a light culling
-// sphere around the viewer, say) gives every viewer a different answer, and none of them is anyone
-// else's business. One pass over the zones under one name per frame, nothing allocated. -xlinka
 [ComponentCategory("Data/Variables")]
 [ComponentGenericTypes(GenericTypeGroup.Values)]
 public class ZoneValueDriver<T> : Component
@@ -35,7 +30,7 @@ public class ZoneValueDriver<T> : Component
         public RefID Id;
     }
 
-    // Lowest priority first, then the shallower, so a blend lays the strongest zone down last.
+    // lowest priority first, then shallower, so the strongest zone blends last
     private static readonly Comparison<Hit> Ascending = static (a, b) =>
     {
         int c = a.Priority.CompareTo(b.Priority);
@@ -54,7 +49,7 @@ public class ZoneValueDriver<T> : Component
         Target = new FieldDrive<T>(this) { LocalValueOnly = true };
         ZoneName = new Sync<string>(this, string.Empty);
         DefaultValue = new Sync<T>(this, Networking.Sync.SyncCoder.GetDefault<T>());
-        Mode = new Sync<ZoneValueMode>(this, ZoneValueMode.HighestPriority);
+        Mode = new Sync<ZoneValueMode>(this, ZoneValueMode.TopPriority);
     }
 
     public override void OnUpdate(float delta)
@@ -79,8 +74,8 @@ public class ZoneValueDriver<T> : Component
             return fallback;
 
         var mode = Mode.Value;
-        if (mode != ZoneValueMode.HighestPriority && ValueOps<T>.Blend == null)
-            mode = ZoneValueMode.HighestPriority;
+        if (mode != ZoneValueMode.TopPriority && ValueOps<T>.Blend == null)
+            mode = ZoneValueMode.TopPriority;
 
         bool found = false;
         Hit best = default;
@@ -90,7 +85,7 @@ public class ZoneValueDriver<T> : Component
             if (zones[i] is not IValueZone<T> zone || !zone.TrySample(in point, out var value, out float weight))
                 continue;
             var hit = new Hit { Value = value, Weight = weight, Priority = zone.Priority, Id = zone.ReferenceID };
-            if (mode == ZoneValueMode.HighestPriority)
+            if (mode == ZoneValueMode.TopPriority)
             {
                 if (!found || Ascending(hit, best) > 0)
                     best = hit;
@@ -102,7 +97,7 @@ public class ZoneValueDriver<T> : Component
             }
         }
 
-        if (mode == ZoneValueMode.HighestPriority)
+        if (mode == ZoneValueMode.TopPriority)
             return found ? best.Value : fallback;
         if (_hits.Count == 0)
             return fallback;
@@ -126,7 +121,7 @@ public class ZoneValueDriver<T> : Component
                     result = total < 1f ? blend(fallback, mean, total) : mean;
                 break;
             }
-            case ZoneValueMode.PrioritySortedBlend:
+            case ZoneValueMode.BlendByPriority:
                 _hits.Sort(Ascending);
                 foreach (var hit in _hits)
                     result = blend(result, hit.Value, hit.Weight);

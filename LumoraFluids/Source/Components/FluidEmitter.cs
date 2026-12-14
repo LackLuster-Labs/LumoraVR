@@ -6,10 +6,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// A source that pours while Flowing. Every GPU machine emits the stream itself, seeded by (RefID, FlowStartedAt,
-// particle number), so the stream is never sent; the ledger catches what settles. Whoever turns it on stamps
-// FlowStartedAt on the session clock in the same change, so every machine seeds the same stream from the same
-// instant, a late joiner included. -xlinka
+// stream never sent, each GPU machine seeds it from (RefID, FlowStartedAt, particle number)
+// stamp FlowStartedAt on the session clock in the same change so late joiners seed the same stream -xlinka
 [ComponentCategory("Physics/Fluids")]
 public sealed class FluidEmitter : Component
 {
@@ -48,7 +46,6 @@ public sealed class FluidEmitter : Component
         base.OnDestroy();
     }
 
-    // Only the machine that turned it on stamps the start; everyone else receives the stamp with the flag.
     protected override void OnSyncMemberChanged(IChangeable member)
     {
         base.OnSyncMemberChanged(member);

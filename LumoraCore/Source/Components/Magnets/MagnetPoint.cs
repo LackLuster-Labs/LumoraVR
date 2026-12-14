@@ -6,12 +6,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Magnets;
 
-// Convention across every shape here: a SURFACE guide (plane, sphere) hands back a rotation whose
-// UP is the surface normal, because you set things down on a surface. A DIRECTIONAL guide (line,
-// ring) hands back one whose FORWARD runs along the rail or out along the radius, because you line
-// things up with a direction. Nothing else has to remember which is which. -xlinka
+// surface guides (plane, sphere) UP is the normal. directional guides (line, ring) FORWARD along rail or radius -xlinka
 
-// Single fixed pose. The item lands exactly on this slot.
 [ComponentCategory("Interaction/Magnets")]
 public class MagnetPoint : MagnetGuide
 {

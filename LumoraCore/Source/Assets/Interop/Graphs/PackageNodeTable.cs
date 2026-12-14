@@ -4,18 +4,16 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using Lumora.Core.Scripting;
 using Lumora.Script;
 
 namespace Lumora.Core.Assets.Interop;
 
-// How each kind of package node becomes ours, by its class name. Most are a node of ours with the ports
-// renamed, written with Map; the rest are handlers of their own, by family, in the partial files beside this
-// one. A node with no entry is not converted and stays a placeholder in its graph. -xlinka
 internal static partial class PackageNodeTable
 {
     private static readonly Dictionary<string, Action<PackageNodeScope>> Handlers = new(StringComparer.Ordinal);
 
-    // The generated maps first, so a handler written for a node replaces its map.
+    // generated maps first, so a hand-written handler replaces its map
     static PackageNodeTable()
     {
         Maps();
@@ -39,6 +37,16 @@ internal static partial class PackageNodeTable
         Text();
         Playback();
         Session();
+        TailMath();
+        TailOps();
+        TailData();
+        TailWorld();
+        TailCloud();
+        TailLanes();
+        TailCasts();
+        TailRest();
+        TailVolume();
+        TypeNames();
     }
 
     public static bool TryGet(string cls, out Action<PackageNodeScope> handler) => Handlers.TryGetValue(cls, out handler!);
@@ -53,12 +61,9 @@ internal static partial class PackageNodeTable
             Handlers[cls] = handler;
     }
 
-    // A node of ours standing in for a package node port for port. Signature: null for our default overload, a
-    // literal, or a template where {T}, {T0}, {T1} are the package node's generic arguments in our types and
-    // {T}* repeats {T} once per entry of the list input. Ports are "Package=ours" pairs, "" for the node itself
-    // and "List[]=" for a list input spread over our lettered inputs. Values are what an unwired package input
-    // means where ours would differ: numbers, true or false, [lists], or "identity". Set gives our ports that
-    // have nothing on the package side a value.
+    // signature templates substitute {T} or numbered generic arguments and {T}* repeats per list item
+    // port pairs use imported=local names and an empty name targets the node
+    // values supplies unwired defaults and set supplies local-only inputs - xlinka
     private static void Map(string cls, string ours, string? signature, string ins = "", string outs = "", string ops = "",
         string exits = "", string values = "", string set = "")
     {
@@ -71,10 +76,14 @@ internal static partial class PackageNodeTable
         On(cls, s =>
         {
             int listCount = 0;
+            string? list = null;
             foreach (var (theirs, _) in inputs)
             {
                 if (theirs.EndsWith("[]", StringComparison.Ordinal))
-                    listCount = s.Node.Refs(theirs[..^2]).Count;
+                {
+                    list = theirs[..^2];
+                    listCount = s.Node.Refs(list).Count;
+                }
             }
             string? sig = Signature(s, signature, listCount);
             if (signature != null && sig == null)
@@ -82,7 +91,10 @@ internal static partial class PackageNodeTable
                 s.Fail($"its type {string.Join(",", s.Node.Args)} has no counterpart here");
                 return;
             }
-            string node = s.Add(ours, sig);
+            // a repeated signature is a variadic node, so the list goes in chained in case it runs past the node's most
+            // inputs - xlinka
+            bool chained = list != null && signature != null && signature.EndsWith('*') && !signature.Contains(',');
+            string node = chained ? ChainedList(s, ours, Signature(s, signature![..^1], 0)!, list!) : s.Add(ours, sig);
             foreach (var (port, raw) in fixedValues)
             {
                 if (Value(raw, s) is { } fixedValue)
@@ -92,7 +104,8 @@ internal static partial class PackageNodeTable
             {
                 if (theirs.EndsWith("[]", StringComparison.Ordinal))
                 {
-                    s.InList(theirs[..^2], node, Lettered);
+                    if (!chained)
+                        s.InList(theirs[..^2], node, Lettered);
                     continue;
                 }
                 unwired.TryGetValue(theirs, out var raw);
@@ -108,6 +121,35 @@ internal static partial class PackageNodeTable
     }
 
     private static string Lettered(int index) => ((char)('a' + index)).ToString();
+
+    // our variadic nodes take a limited number of inputs (lettered a to p), a longer run goes on from the result so
+    // far, each next node taking the one before as a. same left to right order as one node with them all - xlinka
+    private static string Chained(PackageNodeScope s, string ours, string type, int count, Action<string, string, int> feed)
+    {
+        int most = ScriptEnvironment.Registry.TryGetDefinition(ours, out var definition) && definition.IsVariadic
+            ? definition.MaxInputs : VariadicAttribute.Limit;
+        string? last = null;
+        int at = 0;
+        do
+        {
+            int take = System.Math.Min(count - at, last == null ? most : most - 1);
+            var parts = new string[System.Math.Max(take + (last == null ? 0 : 1), 2)];
+            Array.Fill(parts, type);
+            string node = s.Add(ours, string.Join(",", parts));
+            int port = 0;
+            if (last != null)
+                s.Wire(last, "result", node, Lettered(port++));
+            for (int k = 0; k < take; k++)
+                feed(node, Lettered(port++), at + k);
+            at += take;
+            last = node;
+        }
+        while (at < count);
+        return last;
+    }
+
+    private static string ChainedList(PackageNodeScope s, string ours, string type, string theirList)
+        => Chained(s, ours, type, s.Node.Refs(theirList).Count, (node, port, i) => s.InAt(theirList, i, node, port));
 
     private static Dictionary<string, string> Pairs(string text)
     {
@@ -151,7 +193,6 @@ internal static partial class PackageNodeTable
         return template;
     }
 
-    // A value written in the table, shaped for the node at hand.
     private static object? Value(string text, PackageNodeScope s)
     {
         if (text == "true" || text == "false")
@@ -171,7 +212,6 @@ internal static partial class PackageNodeTable
         return text;
     }
 
-    // What multiplying by leaves alone, for a type.
     private static object? Identity(string? type) => type switch
     {
         "float2" or "int2" => new[] { 1d, 1d },

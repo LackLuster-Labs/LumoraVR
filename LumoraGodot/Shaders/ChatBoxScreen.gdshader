@@ -1,9 +1,4 @@
 shader_type canvas_item;
-// The chat box's capture over the window. The capture's colour arrives multiplied by its own coverage; where
-// a card or the pane covers the frame behind it, that frame shows softened and pulled toward a dark tint, so
-// the lines stay readable over a bright sky without the box being a solid block. opacity fades the whole of
-// it, glass and all, as the box goes quiet. Mixed in linear like the dash composite, since the window canvas
-// is sRGB. - xlinka
 render_mode unshaded, blend_mix;
 
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear, repeat_disable;

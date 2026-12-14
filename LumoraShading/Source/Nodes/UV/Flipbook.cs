@@ -6,7 +6,6 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// One tile of a sheet of columns by rows, counted from the top left across.
 [Node("UV/Flipbook", Description = "One tile of a sheet of columns by rows, counted from the top left across.")]
 public sealed class Flipbook : ShaderNode
 {

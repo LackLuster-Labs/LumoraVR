@@ -6,7 +6,6 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// Lays detail normal b over base normal a, both tangent space.
 [Node("Math/Vectors/Normal Blend", Description = "Lays detail normal b over base normal a, both tangent space.")]
 public sealed class NormalBlend : ShaderNode
 {

@@ -3,8 +3,7 @@
 
 namespace Lumora.Script;
 
-// True for a list with no items, and for no list.
-[Node("Data/Lists/Is Empty", Description = "True for a list with no items, and for no list.",
+[Node("Data/Lists/Is Empty", Description = "True for a list with no items, and for no list. This one takes a list made in the graph; the Is Empty under World/Lists reads a component's list, and the one under IDs checks a guid.",
     Keywords = "has items, zero length")]
 public sealed class ListIsEmpty<T> : ReadNode
 {

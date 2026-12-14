@@ -6,9 +6,8 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// The instructions a [Wasm] overload may name: plain per-lane numeric operations, no memory, no
-// control, no calls. Checked against the overload's types when the registry reads it, so a node that
-// names the wrong instruction fails at startup instead of producing a module the validator rejects.
+// opcodes a [Wasm] overload can name, per-lane numeric ops only, no memory, control or calls
+// checked against the overloads types at registry load so a wrong opcode fails at startup not in the validator
 internal static class InlineOps
 {
     internal readonly record struct Op(int Arity, WasmValueType Operand, WasmValueType Result);
@@ -54,7 +53,7 @@ internal static class InlineOps
         Add(f64, f64, 1, WasmOp.F64Abs, WasmOp.F64Neg, WasmOp.F64Ceil, WasmOp.F64Floor, WasmOp.F64Trunc,
             WasmOp.F64Nearest, WasmOp.F64Sqrt);
 
-        // Conversions that cannot trap. Float to int is left to host calls, which saturate instead.
+        // conversions that can't trap. float to int goes through host calls, which saturate
         Add(i32, f32, 1, WasmOp.F32ConvertI32S);
         Add(i64, f32, 1, WasmOp.F32ConvertI64S);
         Add(f64, f32, 1, WasmOp.F32DemoteF64);

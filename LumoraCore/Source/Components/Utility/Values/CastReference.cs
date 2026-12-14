@@ -3,10 +3,6 @@
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives a reference of one kind with a reference of another, when what the source holds is that kind too: the
-// texture a player shows onto everything that wants its transport, which is the same video. Anything the source
-// holds that is not a TTo drives null. With WriteBack, something written to the target is taken back into the
-// source when it fits there, so a picker on either side moves both.
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(-100)]
 public class CastReference<TFrom, TTo> : Component

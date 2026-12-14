@@ -8,16 +8,10 @@ using System.Text.RegularExpressions;
 
 namespace Lumora.Shading;
 
-// Names people type (a property's name) turned into names shader code can use. Lower case letters,
-// digits and single underscores, starting with a letter, never a word the language or its built-in
-// functions own or the helper library uses, never one of the compiler's own prefixes. What cannot be
-// made usable falls back to the given fallback. -xlinka
 public static class GlslNames
 {
     public const int MaxLength = 32;
 
-    // Keywords, types and built-in function names of the Godot shading language, plus words the sandbox
-    // refuses to see at all (while, do).
     private static readonly HashSet<string> Reserved = new(StringComparer.Ordinal)
     {
         "attribute", "break", "case", "const", "continue", "default", "discard", "do", "else", "false", "flat",
@@ -44,9 +38,8 @@ public static class GlslNames
         "vertex", "fragment", "light",
     };
 
-    // Every word the helper library's code uses. Its parameters and locals share a scope with the uniforms,
-    // and Godot refuses a uniform that one of them would redefine: a property called Power broke every
-    // graph with a Fresnel in it. Read from the code itself, so a helper added later is covered too.
+    // fucking godot puts helper params and locals in the same scope as uniforms and refuses a redefinition, so Power
+    // breaks every Fresnel
     private static readonly Lazy<HashSet<string>> LibraryWords = new(() =>
     {
         var words = new HashSet<string>(StringComparer.Ordinal);
@@ -64,7 +57,7 @@ public static class GlslNames
     public static bool IsReserved(string name)
         => Reserved.Contains(name) || Reserved.Contains(name.ToLowerInvariant()) || LibraryWords.Value.Contains(name);
 
-    // The compiler's own names start with these; a property never takes one.
+    // compiler names start with these, a property never takes one
     public static bool IsCompilerName(string name)
         => name.StartsWith("lm_", StringComparison.Ordinal) || name.StartsWith("gl_", StringComparison.Ordinal)
             || name.StartsWith("tex_", StringComparison.Ordinal) || IsLocalName(name);
@@ -95,7 +88,7 @@ public static class GlslNames
         return IsReserved(name) ? name + "_value" : name;
     }
 
-    // n12_result: a node's output, local to the stage function.
+    // n12_result = a nodes output, local to the stage function
     private static bool IsLocalName(string name)
     {
         if (name.Length < 3 || name[0] != 'n' || !char.IsAsciiDigit(name[1]))

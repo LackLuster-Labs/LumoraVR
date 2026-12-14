@@ -1,0 +1,357 @@
+about: triangles no texel centre or wire diamond landed on fill the empty texels they touch, counted by a coverage raster, so thin grass blades stop reading unlit texels
+
+@@ file: modules/lightmapper_rd/lm_raster.glsl
+@@ hunk: raster versions
+@@ near: #[vertex]
+@@ find
+#[vertex]
+
+@@ replace
+#[versions]
+
+primary = "";
+coverage = "#define MODE_COVERAGE";
+conservative = "#define MODE_CONSERVATIVE";
+
+#[vertex]
+
+@@ end
+
+@@ hunk: vertex outputs
+@@ near: layout(location = 5) flat out vec3 face_normal;
+@@ find
+layout(location = 5) flat out vec3 face_normal;
+layout(location = 6) flat out uint fragment_action;
+
+layout(push_constant, std430) uniform Params {
+@@ replace
+layout(location = 5) flat out vec3 face_normal;
+layout(location = 6) flat out uint fragment_action;
+#if defined(MODE_COVERAGE) || defined(MODE_CONSERVATIVE)
+layout(location = 7) flat out uint triangle_index;
+#endif
+#ifdef MODE_CONSERVATIVE
+layout(set = 1, binding = 0, std430) restrict readonly buffer Coverage {
+	uint data[];
+}
+coverage;
+#endif
+
+layout(push_constant, std430) uniform Params {
+@@ end
+
+@@ hunk: texel box for uncovered triangles
+@@ near: fragment_action = (dot(norm_a, norm_b) < FLAT_THRESHOLD || dot(norm_a, norm_c) < FLAT_THRESHOLD || dot(norm_b, norm_c) < FLAT_THRESHOLD) ? FA_SMOOTHEN_POSITION : FA_NONE;
+@@ find
+
+	gl_Position = vec4((uv_interp + params.uv_offset) * 2.0 - 1.0, 0.0001, 1.0);
+}
+
+@@ replace
+
+	gl_Position = vec4((uv_interp + params.uv_offset) * 2.0 - 1.0, 0.0001, 1.0);
+#if defined(MODE_COVERAGE) || defined(MODE_CONSERVATIVE)
+	triangle_index = triangle_idx;
+#endif
+#ifdef MODE_CONSERVATIVE
+	// thin triangles the plain and wire passes never landed on draw their texel box instead, the rest draw nothing - xlinka
+	if (coverage.data[triangle_idx] != 0u) {
+		gl_Position = vec4(-2.0, -2.0, 0.0001, 1.0);
+	} else {
+		vec2 corner_a = (vertices.data[vertex_indices.x].uv + params.uv_offset) * params.atlas_size;
+		vec2 corner_b = (vertices.data[vertex_indices.y].uv + params.uv_offset) * params.atlas_size;
+		vec2 corner_c = (vertices.data[vertex_indices.z].uv + params.uv_offset) * params.atlas_size;
+		vec2 box_from = min(corner_a, min(corner_b, corner_c)) - vec2(1.0);
+		vec2 box_size = max(corner_a, max(corner_b, corner_c)) + vec2(1.0) - box_from;
+		vec2 corner = box_from;
+		if (triangle_subidx == 1u) {
+			corner.x += 2.0 * box_size.x;
+		} else if (triangle_subidx == 2u) {
+			corner.y += 2.0 * box_size.y;
+		}
+		gl_Position = vec4(corner / params.atlas_size * 2.0 - 1.0, 0.0001, 1.0);
+	}
+#endif
+}
+
+@@ end
+
+@@ hunk: fragment inputs
+@@ near: layout(location = 5) in flat vec3 face_normal;
+@@ find
+layout(location = 5) in flat vec3 face_normal;
+layout(location = 6) in flat uint fragment_action;
+
+layout(location = 0) out vec4 position;
+layout(location = 1) out vec4 normal;
+layout(location = 2) out vec4 unocclude;
+
+void main() {
+@@ replace
+layout(location = 5) in flat vec3 face_normal;
+layout(location = 6) in flat uint fragment_action;
+#if defined(MODE_COVERAGE) || defined(MODE_CONSERVATIVE)
+layout(location = 7) in flat uint triangle_index;
+#endif
+#ifdef MODE_COVERAGE
+layout(set = 1, binding = 0, std430) restrict buffer Coverage {
+	uint data[];
+}
+coverage;
+#endif
+
+layout(location = 0) out vec4 position;
+layout(location = 1) out vec4 normal;
+layout(location = 2) out vec4 unocclude;
+
+#ifdef MODE_CONSERVATIVE
+// closest point of triangle abc to p as barycentric weights, the usual region tests - xlinka
+vec3 closest_barycentric(vec2 p, vec2 a, vec2 b, vec2 c) {
+	vec2 ab = b - a;
+	vec2 ac = c - a;
+	vec2 ap = p - a;
+	float d1 = dot(ab, ap);
+	float d2 = dot(ac, ap);
+	if (d1 <= 0.0 && d2 <= 0.0) {
+		return vec3(1.0, 0.0, 0.0);
+	}
+	vec2 bp = p - b;
+	float d3 = dot(ab, bp);
+	float d4 = dot(ac, bp);
+	if (d3 >= 0.0 && d4 <= d3) {
+		return vec3(0.0, 1.0, 0.0);
+	}
+	float vc = d1 * d4 - d3 * d2;
+	if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) {
+		float v = d1 / (d1 - d3);
+		return vec3(1.0 - v, v, 0.0);
+	}
+	vec2 cp = p - c;
+	float d5 = dot(ab, cp);
+	float d6 = dot(ac, cp);
+	if (d6 >= 0.0 && d5 <= d6) {
+		return vec3(0.0, 0.0, 1.0);
+	}
+	float vb = d5 * d2 - d1 * d6;
+	if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) {
+		float w = d2 / (d2 - d6);
+		return vec3(1.0 - w, 0.0, w);
+	}
+	float va = d3 * d6 - d5 * d4;
+	if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0) {
+		float w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+		return vec3(0.0, 1.0 - w, w);
+	}
+	float sum = va + vb + vc;
+	if (abs(sum) < 1e-12) {
+		return vec3(1.0, 0.0, 0.0);
+	}
+	float v = vb / sum;
+	float w = vc / sum;
+	return vec3(1.0 - v - w, v, w);
+}
+
+void main() {
+	vec2 uv_a = vertices.data[vertex_indices.x].uv * params.atlas_size;
+	vec2 uv_b = vertices.data[vertex_indices.y].uv * params.atlas_size;
+	vec2 uv_c = vertices.data[vertex_indices.z].uv * params.atlas_size;
+	vec2 sample_point = gl_FragCoord.xy - params.uv_offset * params.atlas_size;
+	vec3 bary = closest_barycentric(sample_point, uv_a, uv_b, uv_c);
+	// the texel square (sample point in the plain pass's units) has to reach the triangle - xlinka
+	if (distance(uv_a * bary.x + uv_b * bary.y + uv_c * bary.z, sample_point) > 0.7072) {
+		discard;
+	}
+	// sampled a little inside, a point right on the edge shades against the quad's other half - xlinka
+	bary = mix(bary, vec3(1.0 / 3.0), 0.1);
+
+	vec3 pos_a = vertices.data[vertex_indices.x].position;
+	vec3 pos_b = vertices.data[vertex_indices.y].position;
+	vec3 pos_c = vertices.data[vertex_indices.z].position;
+	vec3 norm_a = vec3(vertices.data[vertex_indices.x].normal_xy, vertices.data[vertex_indices.x].normal_z);
+	vec3 norm_b = vec3(vertices.data[vertex_indices.y].normal_xy, vertices.data[vertex_indices.y].normal_z);
+	vec3 norm_c = vec3(vertices.data[vertex_indices.z].normal_xy, vertices.data[vertex_indices.z].normal_z);
+	vec3 vertex_pos = pos_a * bary.x + pos_b * bary.y + pos_c * bary.z;
+	vec3 frag_normal = norm_a * bary.x + norm_b * bary.y + norm_c * bary.z;
+
+	if (fragment_action == FA_SMOOTHEN_POSITION) {
+		// the plain pass's smoothing, at the closest point - xlinka
+		vec3 center = (pos_a + pos_b + pos_c) * 0.3333333;
+		vec3 sn_a = norm_a;
+		vec3 sn_b = norm_b;
+		vec3 sn_c = norm_c;
+		{
+			vec3 dir_a = normalize(pos_a - center);
+			float d_a = dot(dir_a, sn_a);
+			if (d_a < 0) {
+				sn_a = normalize(sn_a - dir_a * d_a);
+			}
+		}
+		{
+			vec3 dir_b = normalize(pos_b - center);
+			float d_b = dot(dir_b, sn_b);
+			if (d_b < 0) {
+				sn_b = normalize(sn_b - dir_b * d_b);
+			}
+		}
+		{
+			vec3 dir_c = normalize(pos_c - center);
+			float d_c = dot(dir_c, sn_c);
+			if (d_c < 0) {
+				sn_c = normalize(sn_c - dir_c * d_c);
+			}
+		}
+		vec3 proj_a = vertex_pos - sn_a * (dot(sn_a, vertex_pos) - dot(sn_a, pos_a));
+		vec3 proj_b = vertex_pos - sn_b * (dot(sn_b, vertex_pos) - dot(sn_b, pos_b));
+		vec3 proj_c = vertex_pos - sn_c * (dot(sn_c, vertex_pos) - dot(sn_c, pos_c));
+		vec3 smooth_position = proj_a * bary.x + proj_b * bary.y + proj_c * bary.z;
+		if (dot(face_normal, smooth_position) > dot(face_normal, vertex_pos)) {
+			vertex_pos = smooth_position;
+		}
+	}
+
+	// world length of one texel along the edges, never longer than the triangle - xlinka
+	float texel_size = 0.0;
+	float longest = max(distance(pos_a, pos_b), max(distance(pos_b, pos_c), distance(pos_c, pos_a)));
+	if (distance(uv_a, uv_b) > 0.01) {
+		texel_size = max(texel_size, distance(pos_a, pos_b) / distance(uv_a, uv_b));
+	}
+	if (distance(uv_b, uv_c) > 0.01) {
+		texel_size = max(texel_size, distance(pos_b, pos_c) / distance(uv_b, uv_c));
+	}
+	if (distance(uv_c, uv_a) > 0.01) {
+		texel_size = max(texel_size, distance(pos_c, pos_a) / distance(uv_c, uv_a));
+	}
+	texel_size = (texel_size > 0.0 ? min(texel_size, longest) : longest) * sqrt(2.0);
+
+	unocclude.xyz = face_normal;
+	unocclude.w = texel_size;
+	position = vec4(vertex_pos, 1.0);
+	normal = vec4(normalize(frag_normal), 1.0);
+}
+#elif defined(MODE_COVERAGE)
+void main() {
+	atomicAdd(coverage.data[triangle_index], 1u);
+}
+#else
+
+void main() {
+@@ end
+
+@@ hunk: coverage and conservative fragments
+@@ near: normal = vec4(normalize(normal_interp), 1.0);
+@@ find
+	normal = vec4(normalize(normal_interp), 1.0);
+}
+
+@@ replace
+	normal = vec4(normalize(normal_interp), 1.0);
+}
+#endif
+
+@@ end
+
+@@ file: modules/lightmapper_rd/lightmapper_rd.cpp
+@@ hunk: coverage buffer and pipelines
+@@ near: raster_pipeline_wire = rd->render_pipeline_create(rasterize_shader, rd->framebuffer_get_format(framebuffers[0]), RD::INVALID_FORMAT_ID, RD::RENDER_PRIMITIVE_TRIANGLES, rw, RD::PipelineMultisampleState(), ds, RD::PipelineColorBlendState::create_disabled(3), 0);
+@@ find
+	}
+
+	uint32_t triangle_offset = 0;
+	BakeRate raster_rate;
+@@ replace
+	}
+
+	// far grass blades miss every texel centre and wire diamond and read unlit texels, so a raster counts each triangle's texels and the zero ones fill only untouched texels last - xlinka
+	uint32_t triangle_total = 0;
+	for (int i = 0; i < atlas_slices; i++) {
+		triangle_total += slice_triangle_count[i];
+	}
+	Vector<uint8_t> coverage_zero;
+	coverage_zero.resize_initialized(MAX(triangle_total, 1u) * sizeof(uint32_t));
+	RID coverage_buffer = rd->storage_buffer_create(coverage_zero.size(), coverage_zero);
+	Vector<RD::Uniform> coverage_uniforms;
+	{
+		RD::Uniform u;
+		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
+		u.binding = 0;
+		u.append_id(coverage_buffer);
+		coverage_uniforms.push_back(u);
+	}
+	RID coverage_set = rd->uniform_set_create(coverage_uniforms, rasterize_coverage_shader, 1);
+	RID conservative_set = rd->uniform_set_create(coverage_uniforms, rasterize_conservative_shader, 1);
+	RD::PipelineColorBlendState no_writes = RD::PipelineColorBlendState::create_disabled(3);
+	for (int i = 0; i < 3; i++) {
+		no_writes.attachments.write[i].write_r = false;
+		no_writes.attachments.write[i].write_g = false;
+		no_writes.attachments.write[i].write_b = false;
+		no_writes.attachments.write[i].write_a = false;
+	}
+	RID coverage_pipeline = rd->render_pipeline_create(rasterize_coverage_shader, rd->framebuffer_get_format(framebuffers[0]), RD::INVALID_FORMAT_ID, RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), no_writes, 0);
+	RID coverage_pipeline_wire;
+	{
+		RD::PipelineRasterizationState rw;
+		rw.wireframe = true;
+		coverage_pipeline_wire = rd->render_pipeline_create(rasterize_coverage_shader, rd->framebuffer_get_format(framebuffers[0]), RD::INVALID_FORMAT_ID, RD::RENDER_PRIMITIVE_TRIANGLES, rw, RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), no_writes, 0);
+	}
+	RID conservative_pipeline = rd->render_pipeline_create(rasterize_conservative_shader, rd->framebuffer_get_format(framebuffers[0]), RD::INVALID_FORMAT_ID, RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), ds, RD::PipelineColorBlendState::create_disabled(3), 0);
+	const RID pass_pipelines[5] = { raster_pipeline, raster_pipeline_wire, coverage_pipeline, coverage_pipeline_wire, conservative_pipeline };
+	const RID pass_sets[5] = { RID(), RID(), coverage_set, coverage_set, conservative_set };
+
+	uint32_t triangle_offset = 0;
+	BakeRate raster_rate;
+@@ end
+
+@@ hunk: free the coverage buffer
+@@ near: last = MAX(last, count);
+@@ find
+		triangle_offset += slice_triangle_count[i];
+	}
+}
+
+@@ replace
+		triangle_offset += slice_triangle_count[i];
+	}
+
+	rd->free_rid(coverage_buffer);
+}
+
+@@ end
+
+@@ hunk: create the extra shaders
+@@ near: raster_shader->print_errors("raster_shader");
+@@ find
+	ERR_FAIL_COND_V(err != OK, BAKE_ERROR_LIGHTMAP_CANT_PRE_BAKE_MESHES);
+
+	RID rasterize_shader = rd->shader_create_from_spirv(raster_shader->get_spirv_stages());
+
+	ERR_FAIL_COND_V(rasterize_shader.is_null(), BAKE_ERROR_LIGHTMAP_CANT_PRE_BAKE_MESHES); //this is a bug check, though, should not happen
+
+	RID sampler;
+@@ replace
+	ERR_FAIL_COND_V(err != OK, BAKE_ERROR_LIGHTMAP_CANT_PRE_BAKE_MESHES);
+
+	RID rasterize_shader = rd->shader_create_from_spirv(raster_shader->get_spirv_stages("primary"));
+	RID rasterize_coverage_shader = rd->shader_create_from_spirv(raster_shader->get_spirv_stages("coverage"));
+	RID rasterize_conservative_shader = rd->shader_create_from_spirv(raster_shader->get_spirv_stages("conservative"));
+
+	ERR_FAIL_COND_V(rasterize_shader.is_null(), BAKE_ERROR_LIGHTMAP_CANT_PRE_BAKE_MESHES); //this is a bug check, though, should not happen
+	ERR_FAIL_COND_V(rasterize_coverage_shader.is_null() || rasterize_conservative_shader.is_null(), BAKE_ERROR_LIGHTMAP_CANT_PRE_BAKE_MESHES);
+
+	RID sampler;
+@@ end
+
+@@ hunk: free them with the raster
+@@ near: #define FREE_RASTER_RESOURCES \
+@@ find
+#define FREE_RASTER_RESOURCES \
+	rd->free_rid(rasterize_shader); \
+	rd->free_rid(sampler); \
+	rd->free_rid(area_light_atlas_sampler); \
+@@ replace
+#define FREE_RASTER_RESOURCES \
+	rd->free_rid(rasterize_shader); \
+	rd->free_rid(rasterize_coverage_shader); \
+	rd->free_rid(rasterize_conservative_shader); \
+	rd->free_rid(sampler); \
+	rd->free_rid(area_light_atlas_sampler); \
+@@ end

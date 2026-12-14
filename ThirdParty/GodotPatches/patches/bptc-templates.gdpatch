@@ -1,0 +1,11 @@
+about: build the CPU BPTC encoder into export templates, runtime lightmap layers are stored as BC6H
+
+@@ file: modules/cvtt/config.py
+@@ hunk: on in templates
+@@ near: "cvtt_export_templates",
+@@ find
+            False,
+@@ replace
+            # runtime lightmap layers compress to BC6H on the CPU in the game - xlinka
+            True,
+@@ end

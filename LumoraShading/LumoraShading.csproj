@@ -11,14 +11,14 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <Description>LumoraShading - shader graphs: the shader nodes and the graph to Godot shader source compiler. Reads Loom graph documents, knows nothing about the datamodel or the renderer.</Description>
+    <Description>Shader graphs and Godot shader generation.</Description>
     <Company>Lumora Project</Company>
     <Product>LumoraShading</Product>
     <Version>0.1.0</Version>
   </PropertyGroup>
 
-  <!-- Loom for the graph document, the registry and the port types; the math types for constants.
-       The texture port type is a stand-in LumoraCore maps onto its own texture handle. -xlinka -->
+  <!-- Loom for the graph document, registry and port types, math for constants. the texture port type is a stand-in
+       LumoraCore maps onto its own texture handle -xlinka -->
   <ItemGroup>
     <ProjectReference Include="..\LumoraScript\LumoraScript.csproj" />
     <ProjectReference Include="..\LumoraMath\LumoraMath.csproj" />

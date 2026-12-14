@@ -7,10 +7,8 @@ using Lumora.Core.Localization;
 
 namespace Lumora.Fluids;
 
-// The wearer's own fluid items on their Self ring: "Clean off" while their coat is over 5 mL, and the stick mode as a
-// small topic page (Sticky, Wet, Off). Only ever for the user whose root it sits on, on their own machine. -xlinka
 [ComponentCategory("Users")]
-public sealed class FluidContextActions : ContextMenuItemSource
+public sealed class FluidContextActions : ContextMenuOffer
 {
     public const float CleanOffAboveMl = 5f;
 
@@ -48,6 +46,9 @@ public sealed class FluidContextActions : ContextMenuItemSource
         {
             Label = Name(mode),
             FillColor = mode == current ? PickedColour : GooColour,
+            IsToggle = true,
+            IsChoice = true,
+            IsToggled = mode == current,
             OnPressed = _ => FluidPersonPublisher.SetStickMode(mode),
         });
     }

@@ -1,14 +1,6 @@
-// PBS moved by maps. Three of them, each with its own scale, offset, magnitude and bias:
-//
-//   the vertex map pushes every vertex along its normal by the map's red channel,
-//   the UV map shifts where the surface samples its textures by the map's red and green,
-//   the world map shifts where the vertex map is read, from the world position of the object's origin, or of
-//   each vertex with WorldspaceOffsetPerVertex. A floor that ripples as you walk across it is this one.
-//
-// A bias with no map still offsets: a missing map reads as black.
-//
-// Package space has X mirrored and texture rows running bottom-up, so a position becomes (-x, z) and the V of
-// both a lookup and a shift flips; an imported ripple runs the way its author saw it. -xlinka
+// a bias with no map still offsets, a missing map reads as black
+// package space is X mirrored, rows bottom-up, cursed, so a position becomes (-x, z) and the V of a lookup and a
+// shift flips -xlinka
 #define PBS_DISPLACE
 
 uniform sampler2D vertex_displace_map : filter_linear_mipmap, repeat_enable;
@@ -32,7 +24,7 @@ uniform vec2 worldspace_vertex_offset_map_scale = vec2(1.0);
 uniform vec2 worldspace_vertex_offset_map_offset = vec2(0.0);
 uniform bool worldspace_offset_per_vertex = false;
 
-// Distance along the normal, from the raw mesh UV.
+// distance along the normal, from the raw mesh UV
 float displace_vertex_offset(vec2 uv, vec3 vertex, mat4 model) {
 	if (use_worldspace_vertex_offset_map) {
 		vec3 anchor = worldspace_offset_per_vertex ? (model * vec4(vertex, 1.0)).xyz : model[3].xyz;
@@ -48,7 +40,7 @@ float displace_vertex_offset(vec2 uv, vec3 vertex, mat4 model) {
 	return height * vertex_displace_magnitude + vertex_displace_bias;
 }
 
-// Added to the transformed main UV, so every map of the surface moves together.
+// added to the transformed main UV so every map of the surface moves together
 vec2 displace_uv_offset(vec2 uv) {
 	vec2 shift = vec2(0.0);
 	if (use_uv_displace_map) {

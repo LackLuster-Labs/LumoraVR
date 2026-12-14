@@ -5,8 +5,8 @@ using Lumora.Core;
 
 namespace Lumora.Fluids;
 
-// Draws the systems' stain grids, on the world's local fluid slot: decals on Forward+, quads laid on the surface
-// on the Mobile renderer. Stains are coarse surface cells (a footprint adds to its cell), at most 1024 a system.
+// lives on the worlds local fluid slot. decals on Forward+, surface quads on Mobile
+// stains are coarse surface cells, a footprint adds to its cell, max 1024 per system
 [ComponentCategory("Hidden")]
 public sealed class FluidStainPool : ImplementableComponent
 {

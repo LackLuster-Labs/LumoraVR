@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 
 namespace Lumora.Nexus.Transport.PortMapping;
 
-// NAT-PMP (RFC 6886): the router's public address, and a UDP or TCP forward with a lifetime. -xlinka
+// NAT-PMP, RFC 6886. the routers public address and a UDP or TCP forward with a lifetime -xlinka
 internal sealed class NatPmpClient
 {
     private const byte OpAddress = 0;

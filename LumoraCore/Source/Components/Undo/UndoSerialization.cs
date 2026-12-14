@@ -8,22 +8,12 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Components;
 
-// Shared plumbing for undo records that reverse a destroy by serializing what they removed.
-//
-// The whole scheme rests on ONE ReferenceTranslator living for the life of the undo
-// record. Saving mints a GUID for every RefID the snapshot touched, so restoring resolves a
-// reference to a still-live element straight back to it.
-//
-// That same map is a trap on the way back. A GUID minted for an element the operation then
-// DESTROYED still resolves - to the dead RefID. Anything restored before its target gets that dead
-// ID handed to it instead of waiting, and the reference lands empty. So every identity that is
-// about to die is collected while it still exists and forgotten before the restore begins: the GUID
-// goes back to unresolved, the request queues, and the rebuilt element's own Associate satisfies
-// it. Order inside the restore stops mattering. -xlinka
+// one ReferenceTranslator for the records life. GUIDs of elements about to die still resolve to dead RefIDs, fun
+// so collect them first and forget before the restore and requests queue until the rebuilt elements Associate -xlinka
 internal static class UndoSerialization
 {
-    // every RefID inside a worker: the worker itself, its members, and nested collection
-    // elements; collect BEFORE the destroy, feed to Forget before the restore
+    // every RefID inside a worker, the worker itself, its members and nested collection
+    // elements. collect BEFORE the destroy, feed to Forget before the restore
     public static void CollectIdentities(Worker worker, List<RefID> into)
     {
         if (worker == null)
@@ -65,7 +55,6 @@ internal static class UndoSerialization
             translator.Forget(id);
     }
 
-    // null when the component can't be captured, which the caller must treat as "not undoable"
     public static DataTreeNode? SaveComponent(Component component, ReferenceTranslator translator)
     {
         try

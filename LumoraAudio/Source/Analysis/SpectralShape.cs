@@ -5,13 +5,12 @@ using System;
 
 namespace Lumora.Audio;
 
-// Single numbers that describe where a spectrum's energy sits. DC is left out of all three: an offset is
-// not a sound. A spectrum with no energy gives 0 for each.
+// DC is left out of all three, an offset isn't a sound. no energy gives 0 for each
 public static class SpectralShape
 {
     private const double Silence = 1e-24;
 
-    // Hz: the magnitude-weighted mean frequency, the spectrum's centre of mass. Bright sounds sit high.
+    // Hz, magnitude-weighted mean frequency. bright sounds sit high
     public static float Centroid(ReadOnlySpan<float> magnitudes, float binWidth)
     {
         double weighted = 0.0;
@@ -24,7 +23,7 @@ public static class SpectralShape
         return total > Silence ? (float)(weighted / total * binWidth) : 0f;
     }
 
-    // Geometric over arithmetic mean of the powers: near 1 for noise, near 0 for a few clean tones.
+    // geometric over arithmetic mean of powers, ~1 for noise, ~0 for a few clean tones
     public static float Flatness(ReadOnlySpan<float> powers)
     {
         int count = powers.Length - 1;
@@ -44,7 +43,7 @@ public static class SpectralShape
         return (float)Math.Clamp(Math.Exp(logSum / count) / mean, 0.0, 1.0);
     }
 
-    // Hz below which fraction of the power lies, interpolated inside the bin that crosses it.
+    // Hz below which fraction of the power lies, interpolated in the crossing bin
     public static float Rolloff(ReadOnlySpan<float> powers, float binWidth, float fraction = 0.85f)
     {
         double total = 0.0;

@@ -14,8 +14,7 @@ using System.Runtime.Intrinsics;
 
 namespace Lumora.Audio;
 
-// Scratch for one denoiser's pitch analysis, sized for RNNoise's 960-sample pitch frame and
-// 768-sample maximum period.
+// pitch scratch for one denoiser, sized for the 960-sample pitch frame and 768-sample max period
 internal sealed class RnnoisePitchScratch
 {
     internal readonly float[] XLp4 = new float[RnnoisePitch.FrameSize >> 2];
@@ -24,9 +23,9 @@ internal sealed class RnnoisePitchScratch
     internal readonly float[] YyLookup = new float[RnnoisePitch.MaxPeriod + 1];
 }
 
-// The float build of CELT's pitch search as RNNoise uses it. Every correlation is summed in
-// sample order, one accumulator per lag, like xcorr_kernel and celt_inner_prod; the vector paths
-// only run several lags side by side.
+// float build of CELT's pitch search as RNNoise uses it
+// every correlation sums in sample order, one accumulator per lag like xcorr_kernel and celt_inner_prod, vector paths
+// only run several lags side by side
 internal static class RnnoisePitch
 {
     internal const int MinPeriod = 60;
@@ -36,8 +35,8 @@ internal static class RnnoisePitch
 
     private static ReadOnlySpan<int> SecondCheck => [0, 0, 3, 2, 3, 2, 5, 2, 3, 2, 3, 2, 5, 2, 3, 2];
 
-    // rnn_pitch_downsample for one channel: 2x decimation, then a 4th order LPC whitening filter
-    // with an added zero. x holds len samples, xLp receives len / 2.
+    // rnn_pitch_downsample one channel, 2x decimation then 4th order LPC whitening with an added zero
+    // x holds len samples, xLp gets len / 2
     internal static void Downsample(ReadOnlySpan<float> x, Span<float> xLp, int len)
     {
         int half = len >> 1;
@@ -48,7 +47,7 @@ internal static class RnnoisePitch
         Span<float> ac = stackalloc float[5];
         Autocorr(xLp.Slice(0, half), ac, 4);
 
-        // Noise floor -40 dB, then lag windowing.
+        // noise floor -40 dB, then lag windowing
         ac[0] *= 1.0001f;
         for (int i = 1; i <= 4; i++)
             ac[i] -= ac[i] * (.008f * i) * (.008f * i);
@@ -71,7 +70,7 @@ internal static class RnnoisePitch
         Fir5(xLp.Slice(0, half), lpc0, lpc1, lpc2, lpc3, lpc4);
     }
 
-    // celt_fir5 in place, zero initial memory.
+    // celt_fir5 in place, zero initial memory
     private static void Fir5(Span<float> x, float num0, float num1, float num2, float num3, float num4)
     {
         float mem0 = 0, mem1 = 0, mem2 = 0, mem3 = 0, mem4 = 0;
@@ -92,7 +91,7 @@ internal static class RnnoisePitch
         }
     }
 
-    // rnn_autocorr without a window: lags 0..lag over all of x.
+    // rnn_autocorr without a window, lags 0..lag over all of x
     private static void Autocorr(ReadOnlySpan<float> x, Span<float> ac, int lag)
     {
         int n = x.Length;
@@ -107,7 +106,7 @@ internal static class RnnoisePitch
         }
     }
 
-    // rnn_lpc, float build: Levinson-Durbin, stopping once the error drops 30 dB.
+    // rnn_lpc float build, Levinson-Durbin, stops once the error drops 30 dB
     private static void Lpc(Span<float> lpc, ReadOnlySpan<float> ac, int p)
     {
         float error = ac[0];
@@ -135,7 +134,7 @@ internal static class RnnoisePitch
         }
     }
 
-    // rnn_pitch_xcorr: xcorr[i] = sum over j < len of x[j] * y[i + j], for i < maxPitch.
+    // rnn_pitch_xcorr, xcorr[i] = sum over j < len of x[j] * y[i + j] for i < maxPitch
     internal static void Xcorr(ReadOnlySpan<float> x, ReadOnlySpan<float> y, Span<float> xcorr, int len, int maxPitch)
     {
         int i = 0;
@@ -172,7 +171,7 @@ internal static class RnnoisePitch
                 a0.StoreUnsafe(ref cr, (nuint)i);
             }
         }
-        // Four lags at a time like xcorr_kernel, then one at a time.
+        // four lags at a time like xcorr_kernel, then one at a time
         for (; i + 4 <= maxPitch; i += 4)
         {
             float s0 = 0, s1 = 0, s2 = 0, s3 = 0;
@@ -215,7 +214,7 @@ internal static class RnnoisePitch
         xy2 = b;
     }
 
-    // find_best_pitch, float build: the two lags with the best normalized correlation.
+    // find_best_pitch float build, the two lags with the best normalized correlation
     private static void FindBestPitch(ReadOnlySpan<float> xcorr, ReadOnlySpan<float> y, int len, int maxPitch, out int best0, out int best1)
     {
         float syy = 1;
@@ -229,7 +228,7 @@ internal static class RnnoisePitch
         {
             if (xcorr[i] > 0)
             {
-                // Scaled so squaring stays clear of both underflow and overflow.
+                // scaled so squaring stays clear of underflow and overflow
                 float xcorr16 = xcorr[i];
                 xcorr16 *= 1e-12f;
                 float num = xcorr16 * xcorr16;
@@ -257,8 +256,9 @@ internal static class RnnoisePitch
         }
     }
 
-    // rnn_pitch_search: coarse search at 4x decimation, refinement at 2x around the two best
-    // coarse lags, then pseudo-interpolation. Returns the lag in 2x-decimated samples times two.
+    // rnn_pitch_search, coarse at 4x decimation, refine at 2x round the two best coarse lags, then
+    // pseudo-interpolation
+    // returns the lag in 2x-decimated samples times two
     internal static int Search(ReadOnlySpan<float> xLp, ReadOnlySpan<float> y, int len, int maxPitch, RnnoisePitchScratch scratch)
     {
         int lag = len + maxPitch;
@@ -294,7 +294,7 @@ internal static class RnnoisePitch
         return 2 * best0 - offset;
     }
 
-    // The lags within 2 of center, each max(-1, correlation); lags the C loop skips stay 0.
+    // lags within 2 of center, each max(-1, correlation), lags the C loop skips stay 0
     private static void FineCorrelation(ReadOnlySpan<float> xLp, ReadOnlySpan<float> y, Span<float> xcorr, int len, int center)
     {
         int lo = Math.Max(0, center - 2);
@@ -308,9 +308,9 @@ internal static class RnnoisePitch
 
     private static float PitchGain(float xy, float xx, float yy) => (float)(xy / Math.Sqrt(1 + xx * yy));
 
-    // rnn_remove_doubling: checks whether a submultiple of the period explains the signal as
-    // well, favouring continuity with the previous frame. x holds maxPeriod + n 2x-decimated
-    // samples; period is in full-rate samples on the way in and out. Returns the pitch gain.
+    // rnn_remove_doubling, checks if a submultiple of the period fits as well, favouring continuity with the previous
+    // frame
+    // x holds maxPeriod + n 2x-decimated samples, period is full-rate samples in and out. returns the pitch gain
     internal static float RemoveDoubling(ReadOnlySpan<float> x, int maxPeriod, int minPeriod, int n, ref int period, int prevPeriod, float prevGain, RnnoisePitchScratch scratch)
     {
         int minPeriod0 = minPeriod;
@@ -322,7 +322,7 @@ internal static class RnnoisePitch
         if (t0 >= maxPeriod)
             t0 = maxPeriod - 1;
 
-        // x[k] here is x[maxPeriod + k] in the C code, where x was advanced by maxPeriod.
+        // x[k] here is x[maxPeriod + k] in the C code, which advanced x by maxPeriod
         ReadOnlySpan<float> cur = x.Slice(maxPeriod);
         Span<float> yyLookup = scratch.YyLookup;
 
@@ -343,7 +343,7 @@ internal static class RnnoisePitch
         float g0 = PitchGain(xy, xx, yy);
         float g = g0;
 
-        // Look for a pitch at t0 / k.
+        // pitch at t0 / k
         for (int k = 2; k <= 15; k++)
         {
             int t1 = (2 * t0 + k) / (2 * k);
@@ -366,7 +366,7 @@ internal static class RnnoisePitch
             else
                 cont = 0;
             float thresh = Max(.3f, .7f * g0 - cont);
-            // Bias against very short periods, where short-term correlation fakes a pitch.
+            // bias against very short periods, short-term correlation fakes a pitch there
             if (t1 < 3 * minPeriod)
                 thresh = Max(.4f, .85f * g0 - cont);
             else if (t1 < 2 * minPeriod)

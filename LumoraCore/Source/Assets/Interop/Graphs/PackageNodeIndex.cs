@@ -9,10 +9,6 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Assets.Interop;
 
-// Every node of a package by id, every member of a node by id, the components that serve a node from beside
-// it (a proxy holding its drive target, a store holding its value), what any id points at, and the graphs:
-// nodes joined by any reference between them, a node to what serves it, and a sent impulse to every receiver
-// it reaches (PackageNodeIndex.Impulses.cs). -xlinka
 internal sealed partial class PackageNodeIndex
 {
     public readonly Dictionary<string, PackageNode> Nodes = new(StringComparer.OrdinalIgnoreCase);
@@ -20,14 +16,17 @@ internal sealed partial class PackageNodeIndex
     public readonly Dictionary<PackageNode, List<PackageNode>> Helpers = new();
     public readonly List<List<PackageNode>> Groups = new();
 
-    // Every id some node's member holds: what is read, called or written somewhere.
+    // every id held by some node member, read, called or written somewhere
     public readonly HashSet<string> Read = new(StringComparer.OrdinalIgnoreCase);
+
+    public bool CreateCloudVariables { get; }
 
     private readonly PackageNodeInput _input;
     private readonly IReadOnlyDictionary<string, IWorldElement> _byId;
 
-    public PackageNodeIndex(PackageNodeInput input, IReadOnlyDictionary<string, IWorldElement> byId)
+    public PackageNodeIndex(PackageNodeInput input, IReadOnlyDictionary<string, IWorldElement> byId, bool createCloudVariables)
     {
+        CreateCloudVariables = createCloudVariables;
         _input = input;
         _byId = byId;
         foreach (var record in input.Nodes)
@@ -69,7 +68,48 @@ internal sealed partial class PackageNodeIndex
         Group();
     }
 
-    // The helper whose Drive points at this id: a drive's proxy aimed at a member inside the package's graph.
+    private Dictionary<PackageNode, List<(PackageNode Reader, string Member)>>? _readers;
+
+    // nodes reading this node, each with the member of its own that holds the node or one of its outputs
+    public IReadOnlyList<(PackageNode Reader, string Member)> Readers(PackageNode node)
+    {
+        if (_readers == null)
+        {
+            var readers = new Dictionary<PackageNode, List<(PackageNode Reader, string Member)>>();
+            void Note(PackageNode reader, string member, string id)
+            {
+                if (id.Length == 0 || !TryNode(id, out var target, out _) || ReferenceEquals(target, reader))
+                    return;
+                if (!readers.TryGetValue(target, out var list))
+                    readers[target] = list = new List<(PackageNode Reader, string Member)>();
+                list.Add((reader, member));
+            }
+            foreach (var reader in Nodes.Values)
+            {
+                foreach (var (name, value) in reader.Data.Children)
+                {
+                    if (value is not DataTreeDictionary member)
+                        continue;
+                    switch (member.TryGetNode("Data"))
+                    {
+                        case DataTreeValue { Value: string id }:
+                            Note(reader, name, id);
+                            break;
+                        case DataTreeList entries:
+                            for (int i = 0; i < entries.Count; i++)
+                            {
+                                if (((entries[i] as DataTreeDictionary)?.TryGetNode("Data") as DataTreeValue)?.Value is string itemId)
+                                    Note(reader, $"{name}[{i}]", itemId);
+                            }
+                            break;
+                    }
+                }
+            }
+            _readers = readers;
+        }
+        return _readers.TryGetValue(node, out var found) ? found : Array.Empty<(PackageNode Reader, string Member)>();
+    }
+
     public PackageNode? DriverOf(string id)
     {
         foreach (var list in Helpers.Values)
@@ -83,8 +123,7 @@ internal sealed partial class PackageNodeIndex
         return null;
     }
 
-    // The component beside a node that serves it, by class ("FieldDriveBase+Proxy"), or the first one when
-    // no class is given.
+    // null class selects the first helper beside the node - xlinka
     public PackageNode? Helper(PackageNode node, string? cls = null)
     {
         if (!Helpers.TryGetValue(node, out var list))
@@ -97,7 +136,7 @@ internal sealed partial class PackageNodeIndex
         return null;
     }
 
-    // A node, or a node and one of its members, for an id that names one.
+    // node, or node plus member, for an id that names one
     public bool TryNode(string? id, out PackageNode node, out string member)
     {
         member = string.Empty;
@@ -114,13 +153,13 @@ internal sealed partial class PackageNodeIndex
         return false;
     }
 
-    // Whether the package holds anything under an id: a node, something built, a member, a slot, or a part that
-    // did not come across. An id it holds nothing under points at what the package itself had already lost.
+    // true if the package has anything under the id, node, built element, member, slot or a non-imported part
+    // an id with nothing under it points at something the package already lost
     public bool Holds(string id)
         => Nodes.ContainsKey(id) || MemberOwners.ContainsKey(id) || _byId.ContainsKey(id) || _input.Members.ContainsKey(id)
             || _input.Unattached.ContainsKey(id) || _input.Slots.ContainsKey(id);
 
-    // The short name of a type the package stored as an index into its type table.
+    // short type name for a stored type table index
     public string? TypeName(object? stored)
     {
         if (stored == null)
@@ -131,14 +170,13 @@ internal sealed partial class PackageNodeIndex
         return index >= 0 && index < _input.TypeNames.Count ? PackageNode.ShortType(_input.TypeNames[index]) : null;
     }
 
-    // The world object an id names, built by the importer: a slot, a component, or one of their members.
     public IWorldElement? World(string? id)
     {
         if (id == null)
             return null;
         if (_byId.TryGetValue(id, out var element))
         {
-            // The package's clock is a value in itself, read straight off the component; ours keeps it in a field.
+            // package clock is read straight off the component, ours keeps it in a field
             if (element is Components.Utility.TimeCounter clock)
                 element = clock.Value;
             return element is { IsDestroyed: false } ? element : null;
@@ -151,13 +189,41 @@ internal sealed partial class PackageNodeIndex
         return found;
     }
 
-    // The package's name for a member it resolved, which says what a vector in it is.
     public string? FieldName(IWorldElement element) => _fieldNames.TryGetValue(element, out var name) ? name : null;
+
+    // the field each field variable of the package points at, by its name with and without the scope
+    // a name pointing at fields of different names says nothing - xlinka
+    public string? VariableField(string path)
+    {
+        if (_variableFields == null)
+        {
+            _variableFields = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach (var element in _byId.Values)
+            {
+                if (element is not Components.Variables.IVariableParticipant { VariablePath: { Length: > 0 } name } variable
+                    || variable.GetType() is not { IsGenericType: true } type
+                    || type.GetGenericTypeDefinition() != typeof(Components.Variables.ReferenceVariable<>)
+                    || type.GetGenericArguments()[0] is not { IsGenericType: true } held
+                    || held.GetGenericTypeDefinition() != typeof(IField<>)
+                    || (element as Worker)?.SyncMembers.FirstOrDefault(m => m.Name == "Reference") is not ISyncRef { Target: { } target })
+                    continue;
+                string field = FieldName(target) ?? (target as ISyncMember)?.Name ?? string.Empty;
+                int cut = name.LastIndexOf('/');
+                foreach (var key in cut >= 0 ? new[] { name, name[(cut + 1)..] } : new[] { name })
+                    _variableFields[key] = _variableFields.TryGetValue(key, out var was) && was != field ? null : field;
+            }
+        }
+        int slash = path.LastIndexOf('/');
+        if (_variableFields.TryGetValue(path, out var found) || (slash >= 0 && _variableFields.TryGetValue(path[(slash + 1)..], out found)))
+            return found;
+        return null;
+    }
+
+    private Dictionary<string, string?>? _variableFields;
 
     private readonly Dictionary<IWorldElement, string> _fieldNames = new(ReferenceEqualityComparer.Instance);
 
-    // The slot or component a member id belongs to, and the package's name for the member, even where ours has
-    // no member of that name.
+    // slot or component owning a member id, plus the package's member name, even where ours has no such member
     public IWorldElement? OwnerOf(string? id, out string member)
     {
         member = string.Empty;
@@ -167,8 +233,6 @@ internal sealed partial class PackageNodeIndex
         return record.Owner;
     }
 
-    // What an id that did not resolve was, for saying why: a member of a component that did not come across, a
-    // member we have under no such name, or nothing the package kept.
     public string Describe(string? id)
     {
         if (id == null)
@@ -185,21 +249,18 @@ internal sealed partial class PackageNodeIndex
 
     public PackageSlotRecord? SlotRecord(string? id) => id != null && _input.Slots.TryGetValue(id, out var record) ? record : null;
 
-    // A component that did not come across, with what it stored, by its id.
+    // non-imported component and its stored data, by id
     public (string Type, DataTreeDictionary Data)? UnattachedPart(string? id)
         => id != null && _input.UnattachedParts.TryGetValue(id, out var part) ? part : null;
 
-    // Every one of them, for a graph that names one by what it stored rather than by id.
     public IEnumerable<KeyValuePair<string, (string Type, DataTreeDictionary Data)>> UnattachedParts => _input.UnattachedParts;
 
-    // Everything the importer built, for the same.
     public IEnumerable<IWorldElement> Built => _byId.Values;
 
-    // A member id that names an entry of the package's interface palette: its colour as a hex code, and whether
-    // the entry is that code as text.
+    // member id naming a package palette entry, gives its colour as hex and whether the entry is that code as text
     public bool PaletteEntry(string? id, out string code, out bool hex) => WorldUi.TryPaletteEntry(_input, id, out code, out hex);
 
-    // Our member under the package's member name. A slot names its members differently.
+    // our member for a package member name, slots name their members differently
     public static IWorldElement? MemberOf(IWorldElement owner, string name, int index, string? within = null)
     {
         ISyncMember? member = null;
@@ -220,10 +281,23 @@ internal sealed partial class PackageNodeIndex
         }
         else if (owner is Worker worker)
         {
+            // a press element's tint drivers come in as StateTint components beside it, entry i is the i-th one made
+            // for it and a field inside the entry is that driver's own - xlinka
+            if (worker is Helio.UI.PointerElement element && name == "ColorDrivers" && index >= 0)
+            {
+                var driver = element.StateTints.Where(d => ReferenceEquals(d.Interaction.Target, element)).ElementAtOrDefault(index);
+                if (driver == null || within == null)
+                    return driver;
+                return Within(driver, within switch
+                {
+                    "NormalColor" => "RestColor", "HighlightColor" => "HoverColor", "PressColor" => "PushedColor",
+                    "TintColorMode" => "Blend", "ColorDrive" => "Target", _ => within,
+                });
+            }
             if (worker is Component component)
             {
-                // A member the importer fills in by hand is kept from the plain copy under a mark, and to a graph
-                // it is still the member of that name.
+                // members the importer fills by hand are hidden from the plain copy under a mark, a graph still sees
+                // the member of that name
                 string resolved = PackageMemberMapper.ResolveMemberName(component, name);
                 if (resolved.Length == 0 || resolved[0] != '\0')
                     name = resolved;
@@ -237,14 +311,16 @@ internal sealed partial class PackageNodeIndex
                 }
             }
         }
-        if (member == null || index < 0)
-            return member as IWorldElement;
+        if (member == null)
+            return null;
+        if (index < 0)
+            return within == null ? member as IWorldElement : Within(member as IWorldElement, within);
         var entry = member is ISyncList list && index < list.Count ? list.GetElement(index) as IWorldElement : null;
         return within == null ? entry : Within(entry, within);
     }
 
-    // A member of a list entry by the package's path inside it. A user the package keeps as a record (the user, and
-    // the ids it finds them again by) is one reference here, so a step naming the reference it stands on stays.
+    // a user the package keeps as a record of user + lookup ids is one reference here
+    // so a step naming that reference stays
     private static IWorldElement? Within(IWorldElement? entry, string path)
     {
         var at = entry;
@@ -264,6 +340,10 @@ internal sealed partial class PackageNodeIndex
 
     private static IWorldElement? NamedMember(IWorldElement owner, string name)
     {
+        // a record inside a list goes by our member names too, a caption case's Tint for the package's Color - xlinka
+        string resolved = PackageMemberMapper.ResolveMemberName(owner.GetType(), name);
+        if (resolved.Length == 0 || resolved[0] != '\0')
+            name = resolved;
         if (owner is Worker worker)
         {
             for (int i = 0; i < worker.SyncMemberCount; i++)
@@ -305,8 +385,6 @@ internal sealed partial class PackageNodeIndex
             }
         }
 
-        // A sender and every receiver it reaches are one graph: the send becomes flow wires. A button joins as
-        // the press that starts them.
         foreach (var node in Nodes.Values)
         {
             foreach (var receiver in Reached(node))
@@ -317,7 +395,6 @@ internal sealed partial class PackageNodeIndex
             Groups.Add(group.OrderBy(n => n.Id, StringComparer.Ordinal).ToList());
     }
 
-    // Every id a node's members hold.
     public static IEnumerable<string> References(PackageNode node)
     {
         foreach (var (name, value) in node.Data.Children)
@@ -340,7 +417,7 @@ internal sealed partial class PackageNodeIndex
         }
     }
 
-    // The text a constant node or a global value holds, for a tag that has to be known before converting.
+    // text a constant node or global value holds, for tags needed before converting
     public string? ConstantText(string? id)
     {
         if (!TryNode(id, out var node, out _))

@@ -3,19 +3,22 @@
 
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-// Lies flat in the local XZ plane around Y, extruded to Height. Hard edges and a square
-// cross-section, so it reads as a bezel or a dial rather than a torus.
-[ComponentCategory("Assets/Procedural Meshes")]
+// square cross section in the local XZ plane, extruded along Y
+[ComponentCategory("Assets/Meshes")]
 public class RingMesh : ProceduralMesh
 {
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> InnerRadius;
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> OuterRadius;
 
     // 0 gives a flat washer
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Height;
 
     public readonly Sync<int> Segments;
@@ -49,6 +52,8 @@ public class RingMesh : ProceduralMesh
         SubscribeToChanges(UVScale);
     }
 
+    protected override bool BuildsOffThread => true;
+
     protected override void PrepareAssetUpdateData()
     {
         _innerRadius = InnerRadius.Value;
@@ -61,7 +66,7 @@ public class RingMesh : ProceduralMesh
     protected override void UpdateMeshData(PhosMesh mesh)
     {
         bool rebuild = _ring != null && _ring.Segments != _segments;
-        uploadHint[MeshUploadHint.Flag.Geometry] = _ring == null || rebuild;
+        meshChanges[MeshChanges.Part.Geometry] = _ring == null || rebuild;
 
         if (_ring == null || rebuild)
         {

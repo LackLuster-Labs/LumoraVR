@@ -7,19 +7,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// One ring per LOD level at the distance that level stops being used, in the horizontal plane through
-// the group, plus a pad per level on the ring. Each level gets its own shade so which ring belongs to
-// which row is readable without labels.
-//
-// Drawn in WORLD metres, not the group's local units, so this opts out of the scale mirror: a LOD
-// switch distance is already a real distance, and the group's own scale is folded into it by
-// DistanceScale together with the engine's LOD bias. Re-applying the slot scale on top would put every
-// ring in the wrong place, and a non-uniformly scaled group would draw ellipses for what is a sphere
-// of viewer distance.
-//
-// Rings lie flat rather than being drawn as spheres: a stack of four concentric spheres around an
-// object is unreadable, and the number that matters is a radius you can pace out. The pads therefore
-// run along +X, which is the one place a ring is guaranteed not to be edge-on to itself. -xlinka
+// world metres, opts out of the scale mirror cos DistanceScale already folds in the groups scale and the LOD bias -xlinka
 [ComponentCategory("Utility/Gizmos")]
 [GizmoForComponent(typeof(LodGroup))]
 public class LodGroupGizmo : ComponentGizmo
@@ -28,7 +16,7 @@ public class LodGroupGizmo : ComponentGizmo
 
     protected override bool ShapeUsesTargetScale => false;
 
-    // Levels come and go, and each carries its own distance field.
+    // levels come and go, each with its own distance field
     protected override bool ShapeFieldsVary => true;
 
     protected override color BaseTint => new(0.85f, 0.75f, 1f, 0.8f);
@@ -37,10 +25,7 @@ public class LodGroupGizmo : ComponentGizmo
     {
         if (TargetAs<LodGroup>() is not { } group)
             return;
-        // The level LIST itself carries no change event - sync lists do not raise one and do not mark
-        // their owner - so only the per-level distances can be watched here. A level added or removed
-        // therefore reaches the rings on the group's next change rather than immediately, which is the
-        // honest limit of what the datamodel offers today. -xlinka
+        // sync lists raise no change event or owner mark, ffs, so a level added or removed shows on the groups next change -xlinka
         fields.Add(group.CullBeyondLast);
         fields.Add(group.IgnoreScale);
         for (int i = 0; i < group.Levels.Count; i++)
@@ -64,8 +49,7 @@ public class LodGroupGizmo : ComponentGizmo
 
             wire.Tint = ShadeFor(i, count);
             wire.Circle(float3.Zero, float3.Up, end, RingSegments);
-            // A short riser at the pad's bearing, so a ring lying in the floor is still findable when
-            // the viewer is standing on it.
+            // short riser at the pad's bearing so a ring lying in the floor is still findable when standing on it
             wire.Line(new float3(end, 0f, 0f), new float3(end, RiserHeight, 0f));
         }
         wire.Tint = BaseTint;
@@ -91,17 +75,15 @@ public class LodGroupGizmo : ComponentGizmo
                 continue;
             }
 
-            // The pad drags the AUTHORED distance, but sits at the scaled one, so the ratio between the
-            // two is what a hand movement has to be divided by.
+            // the pad drags the AUTHORED distance but sits at the scaled one, so hand movement divides by their ratio
             handle.FloatField.Target = level.Distance;
             handle.DistancePerUnit.Value = MathF.Max(scale, 1e-4f);
             PlaceHandle(handle, new float3(MathF.Max(0f, level.Distance.Value) * scale, RiserHeight, 0f));
         }
     }
 
-    // Pads are built up to a fixed ceiling and shown per level, rather than created and destroyed as
-    // levels are added: a slot rebuild mid-drag would drop the drag, and eight is already more levels
-    // than anything sane authors.
+    // pads built up to a fixed ceiling and shown per level, never created and destroyed as levels change
+    // a slot rebuild mid-drag drops the drag and eight is more levels than anything sane authors
     private void RebuildLevelHandles()
     {
         if (TargetAs<LodGroup>() is not { } group)
@@ -117,7 +99,6 @@ public class LodGroupGizmo : ComponentGizmo
         }
     }
 
-    // Later levels read dimmer, which matches what they are: the ones that only matter far away.
     private static color ShadeFor(int index, int count)
     {
         float t = count <= 1 ? 0f : index / (float)(count - 1);

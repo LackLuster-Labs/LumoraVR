@@ -30,7 +30,7 @@ public class WasmException : Exception
     }
 }
 
-// The bytes are not a WebAssembly module at all.
+// not a wasm module at all
 public sealed class WasmFormatException : WasmException
 {
     public WasmFormatException(string message) : base(message)
@@ -38,7 +38,7 @@ public sealed class WasmFormatException : WasmException
     }
 }
 
-// Well formed, but breaks a typing or structural rule.
+// well formed but breaks a typing or structural rule
 public sealed class WasmValidationException : WasmException
 {
     public WasmValidationException(string message) : base(message)
@@ -46,7 +46,7 @@ public sealed class WasmValidationException : WasmException
     }
 }
 
-// Valid, but its imports cannot be satisfied by what the linker offers.
+// valid but the linker can't satisfy its imports
 public sealed class WasmLinkException : WasmException
 {
     public WasmLinkException(string message) : base(message)
@@ -58,10 +58,8 @@ public sealed class WasmTrapException : WasmException
 {
     public WasmTrapCode Code { get; }
 
-    // Where the innermost WebAssembly frame was when it trapped: the module function index and the byte
-    // offset of the instruction in the module. -1 when the trap happened outside any function body
-    // (instantiation, a direct host call). A compiler's source map turns the offset back into its own
-    // terms, a graph node for Loom.
+    // innermost frame at trap, function index, byte offset of the instruction in the module
+    // -1 when trapped outside any function body, instantiation or a direct host call
     public int FunctionIndex { get; private set; } = -1;
     public int ByteOffset { get; private set; } = -1;
     public WasmModule? Module { get; private set; }
@@ -81,7 +79,7 @@ public sealed class WasmTrapException : WasmException
         ByteOffset = byteOffset;
     }
 
-    // What the call that trapped still had to spend when it stopped.
+    // fuel left when the call trapped
     public long FuelLeft { get; internal set; }
 
     public static string Describe(WasmTrapCode code) => code switch

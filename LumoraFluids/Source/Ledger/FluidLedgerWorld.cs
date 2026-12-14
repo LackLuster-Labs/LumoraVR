@@ -8,25 +8,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// One world's ledger work on this machine, called once per update from the world's fluid pass. On the host it mirrors
-// every system's cells, elects the keeper, reads everyone's rings (requests, pours, releases, the keeper's report),
-// judges them, writes commands and keeps the shares. On the keeper it turns its own bins into reports and coat
-// proposals. On every machine it hands out each system's commands once, by sequence. It holds no Godot state and
-// simulates nothing, so a headless host runs all of it.
-//
-// What it needs from the rest of the module: Track each system as it wakes (and Untrack it), TrackEmitter for
-// emitters, Spawn for a spawn volume due to fill, OfferBins with a complete set of bins per system on the machine that
-// keeps it, OfferEvent for drains and prop touches, and TakeCommands before packing a frame.
-//
-// Standing alone it also owns each system's mirror, the permission rule, the command ring and the 4 Hz passes. When
-// the world's fluid space already runs those, UseHost hands it the space's mirrors and command path instead, and this
-// keeps to the election, the rings and the judges.
-//
-// On a GPU machine it also runs the ledger's side of the simulation through the space's events: every round of this
-// machine's own bins (FluidBinRound), the reseeds (FluidReseedPlan: a whole system when the packer asks, the cells the
-// host wrote on its own that the keeper never held, the reconcile's refills) and the reconcile toward the ledger
-// (FluidReconcile) for every system it does not keep. The GPU half (FluidLedgerKernels) reads GpuSystems and Actions.
-// -xlinka
 public sealed class FluidLedgerWorld
 {
     public const double PassInterval = 0.25;
@@ -67,10 +48,9 @@ public sealed class FluidLedgerWorld
     private readonly List<List<FluidReportEntry>> _complete = new();
     private readonly List<FluidReportEntry> _events = new();
 
-    // The GPU side.
     public const int GpuSystemFloats = 16;
     public const int MaxLedgerChanges = 512;
-    // Rounds a ledger change keeps a sleeping block stepping for, so the reconcile sees it twice and acts.
+    // rounds a ledger change keeps a sleeping block stepping, so the reconcile sees it twice and acts
     public const int ReconcileRoundsAfterChange = 3;
     private readonly Dictionary<FluidSystem, HashSet<(int, int, int, int)>> _held = new();
     private readonly Dictionary<FluidSystem, int> _keptRounds = new();
@@ -83,7 +63,7 @@ public sealed class FluidLedgerWorld
     private readonly Dictionary<FluidSystem, int4[]> _offered = new();
     private readonly HashSet<FluidSystem> _inherited = new();
     private readonly Dictionary<FluidSystem, double[]> _changedAt = new();
-    // A keeper taking over answers for cells older than this; newer ones its reconcile may not have reached.
+    // takeover keeper covers cells older than this, its reconcile may not have reached newer ones
     public const double InheritAfter = 3.0;
     private readonly Dictionary<(int, int, int, int), (int4 Cell, int Fill, int Lead)> _merged = new();
     private readonly Dictionary<int, double> _originBins = new();
@@ -91,10 +71,10 @@ public sealed class FluidLedgerWorld
     private int _gpuSystemCount;
     private int _wakeUntilRound = -1;
     private FluidSpace? _space;
-    // The account as this machine saw it over the last AccountWindow seconds, per system: its spread is the flow.
+    // per system account samples over the last AccountWindow seconds, the spread is the flow
     public const double AccountWindow = 2.0;
     private readonly Dictionary<FluidSystem, Queue<(double At, double Litres)>> _accounts = new();
-    // Evaporate and FadeOrigin commands handed to the packer this frame, per system, in order (see Restore).
+    // Evaporate and FadeOrigin commands given to the packer this frame per system in order, see Restore
     private readonly Dictionary<FluidSystem, Queue<FluidCommand>> _handed = new();
     public const int MaxOffRounds = 20;
     private int _offRounds;
@@ -119,7 +99,7 @@ public sealed class FluidLedgerWorld
 
     public FluidLedgerRule? Rule { get; private set; }
 
-    // The world's fluid space runs the mirrors, the rule, the command ring and the passes; this only reads and judges.
+    // the world's fluid space runs the mirrors, rule, command ring and passes, this only reads and judges
     public bool Hosted => _hostLedgers != null;
 
     public FluidKeeperElection Election { get; }
@@ -136,36 +116,34 @@ public sealed class FluidLedgerWorld
 
     public IReadOnlyList<FluidSystem> Systems => _systems;
 
-    // Prop touches and snaps from the keeper's reports, on the host, for Loom.
+    // host only, prop touches and snaps from the keeper's reports, for Loom
     public event Action<FluidSystem, FluidReportEntry>? PropEvent;
 
     public int ReportsDropped { get; private set; }
 
     public int ForeignReportsIgnored { get; private set; }
 
-    // Command ring entries this machine missed because it fell further behind than the ring holds.
+    // command ring entries missed by falling further behind than the ring holds
     public int RingGaps { get; private set; }
 
-    // GPU machines: this machine's own bin rounds, its reseeds and its reconcile.
+    // GPU machines only, own bin rounds reseeds and reconcile
     public FluidBinRound Bins { get; } = new();
 
     public FluidReseedPlan Reseeds { get; } = new();
 
     public FluidReconcile Reconcile { get; } = new();
 
-    // Complete rounds of the keeper's own bins that went into its ledger or report.
+    // complete rounds of the keeper's own bins that went into its ledger or report
     public long OffersTaken { get; private set; }
 
-    // Cells reseeded because the host wrote them on its own and the keeper's simulation never held them.
     public long ForeignReseeds { get; private set; }
 
-    // The reconcile's cell actions for the GPU, replaced each round that has any; ActionsVersion moves with them.
     public IReadOnlyList<FluidLedgerEntry> Actions => _actions;
 
     public int ActionsVersion { get; private set; }
 
-    // Per system index, GpuSystemFloats floats: three rows taking a point in the system's frame to the system's own
-    // space, then 1 / cell size, cell size, the volume unit the bins add up in (m3), and fill per unit.
+    // GpuSystemFloats floats per system index. 3 rows taking a point from the system's frame to its own space, then 1
+    // / cell size, cell size, bin volume unit in m3, fill per unit
     public ReadOnlySpan<float> GpuSystems => _gpuSystems.AsSpan(0, _gpuSystemCount * GpuSystemFloats);
 
     public int GpuSystemCount => _gpuSystemCount;
@@ -253,7 +231,7 @@ public sealed class FluidLedgerWorld
         }
         if (ledger != null)
             _judges[system] = new FluidReportJudge(ledger);
-        // Made by a guest: its session members land unjudged in the creation, so the host starts them over.
+        // guest-made, session members land unjudged in the creation so the host starts them over
         if (system.ReferenceID.GetUserByte() != RefIDConstants.AUTHORITY_BYTE)
         {
             using (World.DataModelPermissions?.EnterSystemBypass())
@@ -282,9 +260,9 @@ public sealed class FluidLedgerWorld
         _shadow.Remove(system);
     }
 
-    // A machine that starts keeping takes the cells as they stand for its own: what its first reports leave out of
-    // them is emptied, and none of them is reseeded as written by the host on its own. Not the ones written in the
-    // last few seconds: its reconcile may not have laid those in yet, so they stay the host's until it does.
+    // new keeper adopts current cells, anything missing from its first reports gets emptied and none reseeded as
+    // host-only
+    // cells written in the last few seconds stay the host's until its reconcile lays them in
     private void Inherit(FluidSystem system)
     {
         if (!_held.TryGetValue(system, out var held))
@@ -362,7 +340,7 @@ public sealed class FluidLedgerWorld
 
     public bool Keeps(FluidSystem system) => World.LocalUser is { } me && ReferenceEquals(system.Keeper.Target, me);
 
-    // Host: a spawn volume fills its system's cells once.
+    // host only, fills the volume's system cells once
     public double Spawn(FluidSpawnVolume volume)
     {
         if (!World.IsAuthority || volume?.System.Target is not { } system)
@@ -371,8 +349,8 @@ public sealed class FluidLedgerWorld
         return LedgerOf(system) is { } ledger ? FluidSpawnFill.Fill(volume, ledger) : 0;
     }
 
-    // Host: a command every GPU machine applies once (a Loom emit, a clear, a settle). Emits and removes it makes
-    // count toward the keeper's account.
+    // host only, every GPU machine applies the command once, Loom emit clear settle
+    // its emits and removes count toward the keeper's account
     public void Command(FluidSystem system, in FluidCommand command)
     {
         if (system == null || !World.IsAuthority)
@@ -387,8 +365,6 @@ public sealed class FluidLedgerWorld
             judge.Known(Expected(system, command), World.Time.TotalTime);
     }
 
-    // What a command will do to a system's volume, from the cells as they stand: the keeper's report of it should show
-    // about this much, and the judge expects it.
     public double Expected(FluidSystem system, in FluidCommand command)
     {
         if (command.Kind is FluidCommandKind.Emit or FluidCommandKind.Burst)
@@ -415,8 +391,8 @@ public sealed class FluidLedgerWorld
             if (match)
                 total += FluidCell.Litres(cell, size);
         }
-        // The ledger lags the keeper: fluid still on its way into the cells (the judge's open balance) may belong to what
-        // the command takes. An evaporation asks for an amount the shares computed, and takes that.
+        // ledger lags the keeper so fluid still entering the cells, the judge's open balance, may belong to the
+        // command's take. evaporation takes the amount the shares computed
         if (command.Kind == FluidCommandKind.Evaporate)
             return -command.Litres;
         total += Math.Max(0, JudgeOf(system)?.Credit ?? 0);
@@ -427,10 +403,6 @@ public sealed class FluidLedgerWorld
 
     // KEEPER INPUT
 
-    // A complete set of this machine's bins for a system. Used only while this machine keeps it. The space hands over
-    // each round's cells as the round completes; the same summary then reaches this coordinator whole (TakeSummary),
-    // with what each share holds past a whole cell, so the offer is taken from there. A round this coordinator did not
-    // see whole goes in with the cells it was given, at the next update.
     public void OfferBins(FluidSystem system, ReadOnlySpan<int4> cells)
     {
         if (!Keeps(system))
@@ -440,8 +412,7 @@ public sealed class FluidLedgerWorld
 
     private void TakeOffers(FluidSpace? space, bool fromRound)
     {
-        // A whole round covers every system this machine keeps, the ones it found nothing for included (the space
-        // hands over only rounds with bins in them): a kept system with no share in it is empty here.
+        // a whole round covers every kept system, so no share means empty here. only rounds with bins are handed over
         if (fromRound && space != null)
             foreach (var system in space.Systems)
                 if (!system.IsDestroyed && Keeps(system) && !_offered.ContainsKey(system))
@@ -451,9 +422,10 @@ public sealed class FluidLedgerWorld
         double now = World.Time.TotalTime;
         foreach (var (system, cells) in _offered)
         {
-            // While the whole system is still being laid in (a fresh device world, a new tier), a round is only part of
-            // it: offering it would empty every cell not reached yet. Single cells being laid in are safe to offer
-            // around: a cell the keeper never held is never reported empty, and the host holds what it wrote itself.
+            // while the whole system is still being laid in, fresh device world or new tier, a round is only part of
+            // it and offering it would empty every cell not reached yet
+            // single cells being laid in are safe, a cell the keeper never held is never reported empty and the host
+            // holds what it wrote
             if (system.IsDestroyed || !Keeps(system) || Reseeds.Rebuilding(system, now))
                 continue;
             _merged.Clear();
@@ -496,9 +468,7 @@ public sealed class FluidLedgerWorld
         Report.Offer(system, merged);
     }
 
-    // Keeper: the cells of a system it keeps that the host wrote on its own (a spawn fill, a load) and that its own
-    // simulation has not held since it began keeping, by ledger index. Empty until its first complete round. These are
-    // what it reseeds before its next bin; a cell its simulation emptied is never among them.
+    // empty until the first complete round. reseed before the next bin, cells the simulation emptied never show up
     public int ForeignCells(FluidSystem system, List<int> output)
     {
         int before = output.Count;
@@ -527,7 +497,7 @@ public sealed class FluidLedgerWorld
             Report.AddEvent(system, kind, payload);
     }
 
-    // Every machine: this system's commands since the last take, oldest first, then the keeper's own removals.
+    // every machine, commands since the last take oldest first, then the keeper's own removals
     public int TakeCommands(FluidSystem system, List<FluidCommand> output)
     {
         int before = output.Count;
@@ -550,7 +520,6 @@ public sealed class FluidLedgerWorld
         return output.Count - before;
     }
 
-    // UPDATE
 
     public void Update()
     {
@@ -702,7 +671,7 @@ public sealed class FluidLedgerWorld
         }
     }
 
-    // Pours ride on the holder's own record. A pour counts when its holder may pour and really holds the tool.
+    // pours live on the holder's own record, a pour counts only if the holder may pour and actually holds the tool
     private void ReadPours(User user, FluidPerson person, double now, double dt, FluidWorldRules? rules)
     {
         for (int hand = 0; hand * 2 + 1 < person.Pour.Count; hand++)
@@ -760,8 +729,8 @@ public sealed class FluidLedgerWorld
         }
     }
 
-    // A keeper's own bake already removed its particles. Remote proposals name exact particles; only a scoop or
-    // another unclaimed share falls back to removing fluid from the ledger cell. -xlinka
+    // keeper's own bake already removed its particles. remote proposals name exact particles
+    // only a scoop or another unclaimed share falls back to taking fluid out of the ledger cell -xlinka
     private void RemovePickup(User wearer, FluidSystem system, int cell, double litres)
     {
         if (cell == FluidRelease.NoCell)
@@ -771,8 +740,8 @@ public sealed class FluidLedgerWorld
             LocalCommands(system).Add(FluidPickupBook.Removal(system, cell, left));
     }
 
-    // What a person last published as on them, in litres: spots at birth plus held goo. Drying only lowers it, so the
-    // clamp errs toward letting an honest release through.
+    // litres last published by the wearer, spots at birth plus held goo. drying only lowers it so the clamp errs
+    // toward letting an honest release through
     public static double CoatOf(FluidPerson person)
     {
         double litres = 0;
@@ -783,7 +752,6 @@ public sealed class FluidLedgerWorld
         return litres;
     }
 
-    // The system a person's entry names through their Touched list.
     public FluidSystem? SystemOf(FluidPerson person, int touched)
     {
         if (touched < 0 || touched >= person.Touched.Count)
@@ -871,7 +839,6 @@ public sealed class FluidLedgerWorld
         return list;
     }
 
-    // The keeper's side: its report when it is not the host, and its own share of everyone's Pickups.
     private void KeeperUpdate(double now, FluidWorldRules? rules)
     {
         var me = World.LocalUser;
@@ -894,11 +861,11 @@ public sealed class FluidLedgerWorld
                     ForgetKeeping(system);
             }
         }
-        // The host keeping a system itself proposes its cells straight to its ledger, within the account.
+        // host keeping a system itself proposes cells straight to its ledger, within the account
         if (World.IsAuthority && kept.Count > 0)
             Report.Propose(now, kept, _people, LedgerOf, JudgeOf);
         bool keeping = kept.Count > 0 && !World.IsAuthority;
-        // A machine that starts keeping reads Pickups from now on: entries from before were some other keeper's.
+        // new keeper reads Pickups from here on, earlier entries were another keeper's
         if (keeping && !_keeping)
         {
             foreach (var key in new List<(FluidPerson, int)>(_cursors.Keys))
@@ -931,10 +898,11 @@ public sealed class FluidLedgerWorld
             Report.Write(now, mine, kept, rules?.LedgerBytesPerSecond.Value ?? 4096, _people, Proposals);
     }
 
-    // THE GPU SIDE, on a machine that simulates, inside the space's update (summaries) and late update (packing).
+    // THE GPU SIDE
+    // simulating machines only, runs in the space's update for summaries and late update for packing
 
-    // Each round of this machine's own bins: the reconcile for every system it does not keep. The keeper's share of the
-    // same round reaches OfferBins through the space.
+    // each round of this machine's own bins, reconciles every system it doesn't keep
+    // the keeper's share of the same round goes to OfferBins via the space
     private void TakeSummary(FluidSpace space, FluidSummaryView summary)
     {
         if (!Bins.Take(summary))
@@ -942,9 +910,7 @@ public sealed class FluidLedgerWorld
         TakeOffers(space, fromRound: true);
         _roundActions.Clear();
         Reconcile.Round(space, Bins.Entries, World.Time.TotalTime, Reseeds, _roundActions, _wakes, this);
-        // A system whose total here stands clearly off (the ledger's, or for the keeper the account) keeps the block
-        // stepping for its reconcile, MaxOffRounds rounds at most in a row: past that, what is left is fluid it may not
-        // touch (moving, near someone), and the block may sleep.
+        // off total keeps the block stepping MaxOffRounds at most, the rest is untouchable fluid thats moving or near a user
         if (Reconcile.LastOff > 0 && _offRounds < MaxOffRounds)
         {
             _offRounds++;
@@ -962,9 +928,8 @@ public sealed class FluidLedgerWorld
         }
     }
 
-    // After the space packed its block: the reseeds this frame asks for, the keeper's reseed of what the host wrote on
-    // its own, the ledger changes since the last frame (they keep a sleeping block stepping until the reconcile has
-    // seen them), the reconcile's wake boxes, and each system's space for the bin kernel.
+    // after the space packs its block. ledger changes since the last frame keep a sleeping block stepping
+    // until the reconcile has seen the changes
     private void PackGpu(FluidSpace space, FluidFrameBlock block)
     {
         if (!space.Simulating)
@@ -973,8 +938,8 @@ public sealed class FluidLedgerWorld
         var head = World.LocalUser?.Root?.HeadPosition ?? float3.Zero;
         var systems = space.Systems;
 
-        // The packer's whole-system reseed (a fresh device world, a new layout or tier, an epoch) is a Reseed with no
-        // particles; this lays the system's cells in.
+        // packer's whole-system reseed for a fresh device world, new layout or tier, or an epoch is a Reseed with no
+        // particles, this lays the system's cells in
         int packed = block.Commands.Count;
         for (int c = 0; c < packed; c++)
         {
@@ -998,9 +963,9 @@ public sealed class FluidLedgerWorld
                 continue;
             if (!_foreignDone.TryGetValue(system, out var done))
                 _foreignDone[system] = done = new Dictionary<(int, int, int, int), int4>();
-            // Only what this simulation lacks in each cell, and only while that keeps its total within the account:
-            // water a reseed lays over water already here, or the account already covers elsewhere, is fluid made
-            // from nothing. A cell held back is tried again next frame.
+            // only what this sim lacks per cell, and only while the total stays within the account
+            // water laid over water already here, or that the account covers elsewhere, is fluid from nothing
+            // a held back cell retries next frame
             float size = FluidLedger.CellSizeOf(system);
             bool hasAccount = AccountOf(system, out double account);
             double holds = Report.BinsLitres(system) + Reseeds.QueuedLitres(system);
@@ -1009,7 +974,7 @@ public sealed class FluidLedgerWorld
             {
                 var cell = system.Cells[i];
                 var key = FluidCell.Key(cell);
-                // Once per value: a cell that does not show up in the bins after its reseed is not laid in twice.
+                // once per value, a cell missing from the bins after its reseed isn't laid in twice
                 if (done.TryGetValue(key, out var was) && was == cell)
                     continue;
                 if (Reseeded(block, space.SystemIndex(system), cell, size, space))
@@ -1063,8 +1028,8 @@ public sealed class FluidLedgerWorld
         }
         if (changed)
             _wakeUntilRound = Bins.Rounds + ReconcileRoundsAfterChange;
-        // The packer decided the block sleeps before this ran; ledger changes, or a reconcile still owed rounds, keep it
-        // stepping (a sleeping block records nothing, bins included).
+        // packer decided sleep before this, ledger changes or owed reconcile rounds keep it stepping
+        // a sleeping block records nothing, bins included
         if (block.LedgerChanges.Count > 0 || Bins.Rounds < _wakeUntilRound)
             block.Asleep = false;
 
@@ -1078,10 +1043,8 @@ public sealed class FluidLedgerWorld
         PackSystems(space, block);
     }
 
-    // Evaporate carries litres in A.x (or a share in A.y) and FadeOrigin its seconds in A.x, with no point; the packer
-    // converts every command's A.xyz from the system's space to the frame's, which turns those into a position (an
-    // evaporation then takes whatever share the frame's y happens to be). They are put back here, in the order they
-    // were handed out, until the packer converts points only for the commands that have one.
+    // Evaporate (litres in A.x, share in A.y) and FadeOrigin (seconds in A.x) carry no point
+    // but the packer converts every A.xyz to frame space anyway, daft thing, so they get put back here in hand-out order
     private void Restore(FluidSpace space, FluidFrameBlock block)
     {
         if (_handed.Count == 0)
@@ -1105,7 +1068,7 @@ public sealed class FluidLedgerWorld
 
     public int CommandsRestored { get; private set; }
 
-    // The litres a system should hold: the host's own account, or the one it published.
+    // litres the system should hold, host's own account or the published one
     public bool AccountOf(FluidSystem system, out double account)
     {
         account = 0;
@@ -1119,9 +1082,6 @@ public sealed class FluidLedgerWorld
 
     public int ForeignHeld { get; private set; }
 
-    // A system this machine keeps: the litres the host's account says it should hold, and how far its own simulation
-    // may stand from that before its reconcile acts (3% or a cell, plus the account's own movement over the last
-    // AccountWindow seconds, which is fluid on its way). False with no account.
     public bool KeeperAccount(FluidSystem system, out double account, out double tolerance)
     {
         tolerance = 0;
@@ -1156,7 +1116,6 @@ public sealed class FluidLedgerWorld
         return written + 1;
     }
 
-    // Someone else in this block already reseeds that cell (a lane that lays the keeper's cells in itself).
     private static bool Reseeded(FluidFrameBlock block, int index, int4 cell, float size, FluidSpace space)
     {
         if (index < 0)
@@ -1176,7 +1135,7 @@ public sealed class FluidLedgerWorld
         return false;
     }
 
-    // Each system's frame space to its own space, and the units its bins add up in.
+    // per system frame space to own space, plus the unit its bins add up in
     private void PackSystems(FluidSpace space, FluidFrameBlock block)
     {
         var systems = space.Systems;
@@ -1200,7 +1159,7 @@ public sealed class FluidLedgerWorld
             float size = FluidLedger.CellSizeOf(system);
             float scale = MathF.Abs(slot.GlobalScale.x);
             double cellVolume = Math.Pow(size * Math.Max(scale, 1e-6f), 3);
-            // A cell adds up to about a billion units at most, well inside the kernel's 32 bits.
+            // a cell sums to about 1e9 units at most, well inside the kernel's 32 bits
             double unit = Math.Max(1e-15, cellVolume / 1e9);
             _gpuSystems[at + 0] = ex.x; _gpuSystems[at + 1] = ey.x; _gpuSystems[at + 2] = ez.x; _gpuSystems[at + 3] = o.x;
             _gpuSystems[at + 4] = ex.y; _gpuSystems[at + 5] = ey.y; _gpuSystems[at + 6] = ez.y; _gpuSystems[at + 7] = o.y;

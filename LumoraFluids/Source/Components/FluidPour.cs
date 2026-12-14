@@ -6,9 +6,9 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// A held tool's live pour, as one hand's pair in FluidPerson.Pour. a = tool RefID low and high, flow in uL/s 28 |
-// mode 4, seed; b = start time (session seconds, double bits low and high), pour number, 0. A zero tool is no pour.
-// Flow is fixed point so a slider wiggle that changes nothing visible sends nothing. -xlinka
+// one hand's pair in FluidPerson.Pour. a = tool RefID low and high, flow in uL/s 28 | mode 4, seed
+// b = start time (session seconds, double bits low and high), pour number, 0. tool 0 = no pour
+// flow is fixed point so a slider wiggle that changes nothing visible sends nothing -xlinka
 public readonly struct FluidPour
 {
     public readonly ulong Tool;

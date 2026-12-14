@@ -3,11 +3,9 @@
 
 namespace Lumora.Core.Components.Interaction;
 
-// implemented by any Component that wants to receive laser interaction. the laser
-// walks the slot's parent chain and selects the highest-priority target. - xlinka
 public interface IInteractionTarget
 {
     int InteractionTargetPriority { get; }
 
-    InteractionDescription GetInteractionDescription(InteractionLaser laser);
+    InteractionDescription GetInteractionDescription(InteractionBeam laser);
 }

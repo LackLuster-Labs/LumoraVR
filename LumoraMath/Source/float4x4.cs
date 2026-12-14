@@ -9,7 +9,7 @@ namespace Lumora.Core.Math;
 [StructLayout(LayoutKind.Sequential)]
 public struct float4x4 : IEquatable<float4x4>
 {
-    // Column-major.
+    // column-major
     public float4 c0;
     public float4 c1;
     public float4 c2;
@@ -37,7 +37,7 @@ public struct float4x4 : IEquatable<float4x4>
         this.c3 = c3;
     }
 
-    // Arguments run column by column.
+    // args column by column
     public float4x4(
         float m00, float m10, float m20, float m30,
         float m01, float m11, float m21, float m31,
@@ -146,9 +146,8 @@ public struct float4x4 : IEquatable<float4x4>
         return Translate(translation) * Rotate(rotation) * Scale(scale);
     }
 
-    // Written out element by element: the indexed loop went through two switches per read and a column
-    // copy per write, and every transform in the world goes through here. Same sums in the same order, so
-    // the same bits come out. -xlinka
+    // unrolled, an indexed loop does two switches per read and a column copy per write and every transform goes
+    // through here. same sums in the same order, same bits out -xlinka
     public static float4x4 operator *(float4x4 a, float4x4 b)
     {
         return new float4x4(Column(a, b.c0), Column(a, b.c1), Column(a, b.c2), Column(a, b.c3));
@@ -162,7 +161,7 @@ public struct float4x4 : IEquatable<float4x4>
 
     public static float4 operator *(float4x4 m, float4 v) => Column(m, v);
 
-    // w = 1, and the result is divided back by w.
+    // w = 1, result divided back by w
     public float3 MultiplyPoint(float3 point)
     {
         float4 v = this * new float4(point.x, point.y, point.z, 1);
@@ -175,7 +174,7 @@ public struct float4x4 : IEquatable<float4x4>
         return new float3(v.x / v.w, v.y / v.w, v.z / v.w);
     }
 
-    // w = 0: translation does not apply.
+    // w = 0, no translation
     public float3 MultiplyVector(float3 vector)
     {
         float4 v = this * new float4(vector.x, vector.y, vector.z, 0);
@@ -224,7 +223,7 @@ public struct float4x4 : IEquatable<float4x4>
         }
     }
 
-    // Affine only: assumes the bottom row is 0,0,0,1. A singular matrix gives the identity.
+    // affine only, assumes bottom row 0,0,0,1. singular gives identity
     public float4x4 Inverse
     {
         get
@@ -237,10 +236,8 @@ public struct float4x4 : IEquatable<float4x4>
                       - m01 * (m10 * m22 - m12 * m20)
                       + m02 * (m10 * m21 - m11 * m20);
 
-            // Singular relative to the matrix's own size, not to a fixed number: a UI canvas at 0.0003
-            // metres per unit has a determinant of 2.7e-11 and is perfectly invertible, and the old flat
-            // 1e-10 cut-off handed it back the identity, which put every ray that canvas was asked about
-            // in the wrong place. -xlinka
+            // singular relative to the matrix size, a 0.0003 m/unit UI canvas has determinant 2.7e-11 and is still
+            // invertible -xlinka
             float size = System.Math.Max(System.Math.Max(System.Math.Max(System.Math.Abs(m00), System.Math.Abs(m01)),
                     System.Math.Max(System.Math.Abs(m02), System.Math.Abs(m10))),
                 System.Math.Max(System.Math.Max(System.Math.Abs(m11), System.Math.Abs(m12)),
@@ -275,8 +272,8 @@ public struct float4x4 : IEquatable<float4x4>
         }
     }
 
-    // The inverse of any matrix that has one, bottom row and all, where Inverse assumes an affine matrix;
-    // the zero matrix when there is none. Worked from the 2x2 minors of the top and bottom row pairs.
+    // full inverse, bottom row included (Inverse assumes affine). zero matrix when singular. built from the 2x2
+    // minors of the top and bottom row pairs
     public float4x4 GeneralInverse
     {
         get
@@ -330,9 +327,7 @@ public struct float4x4 : IEquatable<float4x4>
         }
     }
 
-    // Position, rotation and scale such that TRS(position, rotation, scale) gives the matrix back when it
-    // has no shear and no projection. Rotation and scale are those of the upper 3x3, as
-    // float3x3.Decompose reads them.
+    // TRS(position, rotation, scale) gives the matrix back only without shear or projection
     public void Decompose(out float3 position, out floatQ rotation, out float3 scale)
     {
         position = c3.xyz;

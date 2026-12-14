@@ -12,8 +12,6 @@ namespace Lumora.Core.Localization;
 public readonly struct LocaleInfo
 {
     public readonly string Code;
-    // Shown in the language picker, in the language itself - somebody who cannot read the current
-    // interface language still has to be able to find their own.
     public readonly string NativeName;
     public readonly int MessageCount;
 
@@ -25,23 +23,12 @@ public readonly struct LocaleInfo
     }
 }
 
-// Loads the JSON locale tables and answers lookups against the active one.
-//
-// Static rather than a component because the interface language is a machine preference, not world
-// state: the dashboard, the context menu and a world's own UI all read the same answer, and none of
-// them should have to find a component first.
-//
-// Resolution order for a keyed value, first hit wins:
-//   active locale table -> en table -> the English fallback at the call site -> the key itself
-// A label never comes back empty. The key is a deliberately ugly last resort - if "Settings.Foo.Bar"
-// is on screen, somebody shipped a key with no English behind it, and that should be obvious. -xlinka
 public static class LocaleManager
 {
     public const string BaseLocale = "en";
 
-    // Written straight through the shared config store rather than EngineSettings, for the same reason
-    // the colour swatches are: this is a machine preference that has to survive a crash, not a preview
-    // value waiting on the exit screen's Commit.
+    // written straight to the shared config store, not EngineSettings, like the colour swatches
+    // machine preference that must survive a crash, not a preview value waiting on the exit screen's Commit
     public const string SettingsKey = "Engine.Interface.Locale";
 
     private const string LocaleFolder = "Locale";
@@ -55,14 +42,12 @@ public static class LocaleManager
         ["en"] = "English",
         [PseudoLocale.Code] = "Pseudo (test)",
     };
-    private static readonly List<string> _searchPaths = new();
     private static readonly List<LocaleInfo> _available = new();
 
     private static bool _loaded;
     private static string _current = BaseLocale;
 
-    // Raised after the active locale changes and the tables behind it are in place. Anything holding
-    // resolved text re-resolves here; nothing polls.
+    // after the locale changes and its tables are loaded. anything holding resolved text re-resolves here, nothing polls
     public static event Action? Changed;
 
     public static string CurrentLocale
@@ -83,34 +68,54 @@ public static class LocaleManager
         }
     }
 
-    // Extra directory to scan for <code>.json; a test points it wherever it wrote its fixtures.
-    public static void AddSearchPath(string? directory)
-    {
-        if (string.IsNullOrWhiteSpace(directory))
-            return;
-        lock (_lock)
-        {
-            foreach (var existing in _searchPaths)
-            {
-                if (string.Equals(existing, directory, StringComparison.OrdinalIgnoreCase))
-                    return;
-            }
-            _searchPaths.Add(directory!);
-            _loaded = false;
-        }
-    }
-
     public static void Reload()
     {
         lock (_lock)
+        {
             _loaded = false;
+            _english = null;
+        }
         EnsureLoaded();
         Changed?.Invoke();
     }
 
-    // Load a table from JSON text rather than a path. The platform layer uses this for the tables that
-    // ship inside the export's resource pack: those have no on-disk file to scan, so the only thing that
-    // can read them is the platform's own resource API. Additive and first-wins, exactly like a file. -xlinka
+    private static Dictionary<string, string>? _english;
+    private static string? _englishFor;
+
+    // a line shown on this machine back to its English, for code that only ever gets the shown text
+    // lines with arguments or plural forms never match, they come back null
+    public static string? EnglishOf(string? shown)
+    {
+        if (string.IsNullOrEmpty(shown))
+            return null;
+        EnsureLoaded();
+        lock (_lock)
+        {
+            string lookup = LookupLocaleUnlocked;
+            if (string.Equals(lookup, BaseLocale, StringComparison.OrdinalIgnoreCase))
+                return shown;
+            if (_english == null || !string.Equals(_englishFor, lookup, StringComparison.OrdinalIgnoreCase))
+            {
+                _english = new Dictionary<string, string>(StringComparer.Ordinal);
+                _englishFor = lookup;
+                if (_tables.TryGetValue(BaseLocale, out var baseTable))
+                {
+                    foreach (var code in new[] { MainLanguage(lookup), lookup })
+                    {
+                        if (!_tables.TryGetValue(code, out var table))
+                            continue;
+                        foreach (var pair in table)
+                        {
+                            if (baseTable.TryGetValue(pair.Key, out var line))
+                                _english[pair.Value] = line;
+                        }
+                    }
+                }
+            }
+            return _english.TryGetValue(shown!, out var found) ? found : null;
+        }
+    }
+
     public static void LoadJson(string? json, string? sourceName = null)
     {
         if (string.IsNullOrWhiteSpace(json))
@@ -120,6 +125,7 @@ public static class LocaleManager
         {
             if (!Ingest(json!, sourceName ?? "memory"))
                 return;
+            _english = null;
             RebuildAvailable();
             if (!_tables.ContainsKey(_current) && !string.Equals(_current, PseudoLocale.Code, StringComparison.OrdinalIgnoreCase))
                 _current = BaseLocale;
@@ -186,45 +192,116 @@ public static class LocaleManager
     public static string Resolve(in LocaleText text)
     {
         if (!text.IsKey)
-            return Format(text.Fallback ?? string.Empty, text.Args);
+            return LocaleFormat.Format(text.Fallback ?? string.Empty, text.Args, BaseLocale);
 
+        if (!TryFindLine(text.Key!, out var pattern, out var language))
+        {
+            pattern = string.IsNullOrEmpty(text.Fallback) ? text.Key! : text.Fallback!;
+            language = BaseLocale;
+        }
+        return FormatLine(pattern, language, text.Args);
+    }
+
+    // the English line whatever this machine reads, the text a world keeps under a translated field so every machine
+    // saves and sends the same thing
+    public static string ResolveEnglish(in LocaleText text)
+    {
+        string pattern;
+        if (!text.IsKey)
+        {
+            pattern = text.Fallback ?? string.Empty;
+        }
+        else
+        {
+            EnsureLoaded();
+            lock (_lock)
+                pattern = Lookup(BaseLocale, text.Key!) ?? (string.IsNullOrEmpty(text.Fallback) ? text.Key! : text.Fallback!);
+        }
+        return LocaleFormat.Format(pattern, text.Args, BaseLocale);
+    }
+
+    // this machine's line for a key, its language then that language without the region so pt-BR reads pt, then
+    // English. language is the table it came from, plural forms follow that one
+    public static bool TryFindLine(string? key, out string pattern, out string language)
+    {
+        pattern = string.Empty;
+        language = BaseLocale;
+        if (string.IsNullOrEmpty(key))
+            return false;
         EnsureLoaded();
-        string key = text.Key!;
-        string? pattern;
-        bool pseudo;
         lock (_lock)
         {
-            pseudo = string.Equals(_current, PseudoLocale.Code, StringComparison.OrdinalIgnoreCase);
-            string lookup = pseudo ? BaseLocale : _current;
-            pattern = Lookup(lookup, key) ?? Lookup(BaseLocale, key);
+            string lookup = LookupLocaleUnlocked;
+            if (Lookup(lookup, key!) is { } own)
+            {
+                pattern = own;
+                language = lookup;
+                return true;
+            }
+            string main = MainLanguage(lookup);
+            if (!string.Equals(main, lookup, StringComparison.OrdinalIgnoreCase) && Lookup(main, key!) is { } plain)
+            {
+                pattern = plain;
+                language = main;
+                return true;
+            }
+            if (Lookup(BaseLocale, key!) is { } english)
+            {
+                pattern = english;
+                return true;
+            }
         }
-
-        pattern ??= string.IsNullOrEmpty(text.Fallback) ? key : text.Fallback;
-        // Pseudo transforms the PATTERN, before the arguments land, so a user name or a number pasted
-        // into the string stays readable and only the translatable wording is mangled.
-        if (pseudo)
-            pattern = PseudoLocale.Transform(pattern);
-        return Format(pattern, text.Args);
+        return false;
     }
+
+    // formats a line found for this machine. pseudo mangles the PATTERN before args land, so user names and numbers
+    // stay readable
+    public static string FormatLine(string? pattern, string? language, object?[]? args)
+    {
+        string line = pattern ?? string.Empty;
+        if (IsPseudo)
+            line = PseudoLocale.Transform(line);
+        return LocaleFormat.Format(line, args, language ?? BaseLocale);
+    }
+
+    public static bool IsPseudo
+    {
+        get
+        {
+            EnsureLoaded();
+            lock (_lock)
+                return string.Equals(_current, PseudoLocale.Code, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    // the table this machine reads lines from, pseudo reads English
+    public static string LookupLocale
+    {
+        get
+        {
+            EnsureLoaded();
+            lock (_lock)
+                return LookupLocaleUnlocked;
+        }
+    }
+
+    private static string LookupLocaleUnlocked
+        => string.Equals(_current, PseudoLocale.Code, StringComparison.OrdinalIgnoreCase) ? BaseLocale : _current;
+
+    // de-AT -> de, pt_BR -> pt, lower case
+    public static string MainLanguage(string? code)
+    {
+        if (string.IsNullOrWhiteSpace(code))
+            return BaseLocale;
+        string trimmed = code!.Trim();
+        int cut = trimmed.IndexOfAny(RegionSeparators);
+        return (cut > 0 ? trimmed.Substring(0, cut) : trimmed).ToLowerInvariant();
+    }
+
+    private static readonly char[] RegionSeparators = { '-', '_' };
 
     private static string? Lookup(string code, string key)
         => _tables.TryGetValue(code, out var table) && table.TryGetValue(key, out var value) ? value : null;
-
-    private static string Format(string pattern, object[]? args)
-    {
-        if (args == null || args.Length == 0 || pattern.Length == 0)
-            return pattern;
-        try
-        {
-            return string.Format(pattern, args);
-        }
-        catch (FormatException)
-        {
-            // A translator wrote {1} into a one-argument string. Show the raw pattern rather than
-            // taking the screen down with them.
-            return pattern;
-        }
-    }
 
     private static void EnsureLoaded()
     {
@@ -264,8 +341,7 @@ public static class LocaleManager
         }
     }
 
-    // User overrides first so a dropped-in file beats the shipped table for the same key; the loader is
-    // first-wins per key, additively.
+    // user overrides first, the loader is first-wins per key so a dropped-in file beats the shipped table
     private static IEnumerable<string> ResolveDirectories()
     {
         string? user = null;
@@ -280,18 +356,14 @@ public static class LocaleManager
         if (!string.IsNullOrEmpty(user))
             yield return user!;
 
-        for (int i = 0; i < _searchPaths.Count; i++)
-            yield return _searchPaths[i];
-
-        // The source tree's Locale folder beside the game project, so an edited table shows on the next reload
-        // without a rebuild. An export has no such folder and gets the built-in copies instead.
+        // source tree Locale folder beside the game project, edited tables show on the next reload without a rebuild
+        // exports have no such folder and use the built-in copies
         var root = Engine.Current?.ResourceRoot;
         if (!string.IsNullOrWhiteSpace(root))
             yield return Path.Combine(root!, "..", LocaleFolder);
     }
 
-    // The repo's Locale/*.json are built into this assembly, so every platform and every export carries them
-    // with no file to find. Loaded after the folders: first-wins per key, so a dropped-in file still beats them.
+    // loaded after the folders, first-wins per key so a dropped-in file beats the built-in tables
     private static void LoadBuiltIn()
     {
         var assembly = typeof(LocaleManager).Assembly;
@@ -381,7 +453,7 @@ public static class LocaleManager
             {
                 if (message.Value.ValueKind != JsonValueKind.String)
                     continue;
-                // First table wins so a user override loaded earlier is not clobbered by the shipped one.
+                // first table wins, an earlier user override isn't clobbered by the shipped one
                 if (!table.ContainsKey(message.Name))
                     table[message.Name] = message.Value.GetString() ?? string.Empty;
             }
@@ -412,7 +484,7 @@ public static class LocaleManager
             _available.Add(new LocaleInfo(code, NativeNameOf(code), _tables[code].Count));
         }
 
-        // The pseudo locale is generated from the en table, never shipped as a file, and always last.
+        // pseudo locale is generated from en, never shipped as a file, always last
         _available.Add(new LocaleInfo(PseudoLocale.Code, NativeNameOf(PseudoLocale.Code), baseCount));
     }
 

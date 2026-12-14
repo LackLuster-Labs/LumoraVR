@@ -4,12 +4,11 @@
 using System;
 using System.Collections.Generic;
 using Lumora.Core.Assets;
+using Lumora.Core.Math;
 using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Persistence;
 
-// Context threaded through a world save. Provides GUID-stable reference encoding (via
-// ReferenceTranslator) and collects type versions so a load can migrate older data.
 public sealed class SaveControl
 {
     private readonly Dictionary<Type, int> _typeVersions = new();
@@ -19,17 +18,17 @@ public sealed class SaveControl
 
     public IWorldElement SaveRoot { get; }
 
-    // false (default) saves only persistent content; graph saves set this true while writing
-    // collected asset dependencies so they're emitted regardless of their slot's persistence
+    // false by default and saves only persistent content, graph saves set this true while writing
+    // collected asset dependencies so theyre emitted whatever their slots persistence
     public bool SaveNonPersistent { get; set; }
 
-    // Optional filter applied to every saved reference; return RefID.Null to drop a reference. A
-    // graph save uses this to null out references pointing outside the saved subtree (and its
-    // collected dependencies), keeping the produced graph self-contained.
+    // applied to every saved reference, return RefID.Null to drop it. graph saves null refs leaving the subtree and
+    // its collected dependencies
     public Func<RefID, RefID>? ReferenceFilter { get; set; }
 
-    // Slots a save leaves out whole, and asset components it leaves out unless something it does write points at
-    // them: what a world save may not carry, another account's protected objects and the files only they use.
+    // bones a chain swings on the saving machine and what each holds at rest, Slot.Save writes that over the swing -xlinka
+    internal Dictionary<Slot, (floatQ? Turn, float3? Position)>? SwungBones { get; set; }
+
     private HashSet<Slot>? _leftOutSlots;
     private HashSet<Component>? _leftOutAssets;
 
@@ -43,16 +42,33 @@ public sealed class SaveControl
     public bool LeavesOut(Slot slot) => _leftOutSlots != null && _leftOutSlots.Contains(slot);
 
     public bool LeavesOut(Component component)
-        => _leftOutAssets != null && _leftOutAssets.Contains(component)
-            && !(component is IAssetProvider provider && _referencedAssets != null && _referencedAssets.Contains(provider));
+        => (_leftOutComponents != null && _leftOutComponents.Contains(component))
+            || (_leftOutAssets != null && _leftOutAssets.Contains(component)
+                && !(component is IAssetProvider provider && _referencedAssets != null && _referencedAssets.Contains(provider)));
 
-    // The object a save was asked for is written whether or not it is kept with its world: a panel kept out of
-    // world saves still goes into an inventory whole, its own components with it. Its own children, and
-    // everything else, by their persistence as ever. -xlinka
-    public bool Writes(Slot slot) => slot.IsPersistent || ReferenceEquals(slot, SaveRoot);
+    private HashSet<Component>? _leftOutComponents;
+
+    // components left out, the slots holding them still go. call before ReserveSubtreeIdentities
+    public void LeaveOutComponents(IEnumerable<Component> components)
+    {
+        _leftOutComponents ??= new HashSet<Component>();
+        _leftOutComponents.UnionWith(components);
+    }
+
+    // undo snapshot of a delete, everything shared comes back and a non persistent slot or component gets marked
+    // "Transient"
+    // so it comes back non persistent. the Persistent flags themselves are never saved -xlinka
+    public bool KeepAll { get; set; }
+
+    public const string TransientKey = "Transient";
+
+    // save target written whatever its persistence so a panel kept out of world saves still reaches inventory whole
+    // children and everything else follow persistence -xlinka
+    public bool Writes(Slot slot) => slot.IsPersistent || ReferenceEquals(slot, SaveRoot) || KeepAll && !slot.IsLocalElement;
 
     public bool Writes(Component component)
-        => component.IsPersistent || component.Persistent && component.Slot != null && ReferenceEquals(component.Slot, SaveRoot);
+        => component.IsPersistent || component.Persistent && component.Slot != null && ReferenceEquals(component.Slot, SaveRoot)
+            || KeepAll && !component.IsLocalElement;
 
     public SaveControl(IWorldElement saveRoot, ReferenceTranslator referenceTranslator)
     {
@@ -72,18 +88,9 @@ public sealed class SaveControl
 
 
     // REFERENCE IDENTITY RESERVATION
-    // A sync member's saved value carries no identity of its own, so Worker.Save only writes the
-    // "<name>-ID" beside it for members something is known to point at. "Known" comes from the
-    // translator, which holds an entry only once a reference has ALREADY been written - so a plain ref
-    // that happens to serialize AFTER its target leaves that target with no identity in the file and
-    // loads back empty. Whether it does is an accident of where the two sit in the tree, which nobody
-    // authoring content can see or control.
-    //
-    // Fix it up front: before a byte is written, walk the references under the save root and claim the
-    // GUID for whatever each one points at. Every referenced member then reaches its own Save with an
-    // identity already reserved and writes it, whichever side of the referrer it sits on. Only
-    // reference TARGETS get claimed, never every member, so the extra keys scale with how many
-    // references a world holds rather than with how big it is. -xlinka
+    // Worker.Save only writes "<name>-ID" for members known to be referenced so a ref serialized AFTER its target
+    // loads back fucking empty. before writing walk references under the save root and claim each targets GUID
+    // targets only, extra keys scale with reference count not world size -xlinka
 
     // call once, before saving
     public void ReserveSubtreeIdentities(Slot root)
@@ -109,17 +116,16 @@ public sealed class SaveControl
         if (worker == null)
             return;
 
-        // The reserve walk is the one pass that sees every worker a save is about to write, so the
-        // version stamps ride along with it rather than costing a second traversal. Types that declare
-        // no version add no entry and no work beyond a memoised lookup. -xlinka
+        // the reserve walk sees every worker the save will write so version stamps ride along, no second traversal
+        // types with no declared version cost one memoised lookup -xlinka
         RegisterTypeVersion(worker.WorkerType, TypeVersioning.GetDeclaredVersion(worker.WorkerType));
 
-        // A preserved component is written back out under the type it came from, so the version stamp
-        // that type had in the ORIGINAL file has to be written back out with it. Losing it would leave
-        // the build that can read the type reading it as version 0 and migrating data that was already
-        // current. -xlinka
+        // keep the ORIGINAL files version stamp or the build reads this as version 0 and migrates current data, total mess -xlinka
         if (worker is UnresolvedComponent { HasPreservedData: true } preserved)
+        {
             RegisterSavedTypeVersion(preserved.MissingType.Value, preserved.MissingTypeVersion.Value);
+            preserved.NameIdentities(ReferenceTranslator);
+        }
 
         for (int i = 0; i < worker.SyncMemberCount; i++)
         {
@@ -132,22 +138,20 @@ public sealed class SaveControl
     // for a save rooted at a single member rather than a worker, e.g. an undo record of one list element
     public void ReserveMemberIdentities(ISyncMember member)
     {
-        // A member whose value never reaches the tree has nothing to resolve on load either.
+        // non-persistent member never reaches the tree, nothing to resolve on load
         if (member is SyncElement { IsPersistent: false })
             return;
 
         switch (member)
         {
             case ISyncRef syncRef:
-                // The raw RefID, not the resolved target: it is exactly what SyncRef.Save writes, and it
-                // costs no registry lookup.
+                // raw RefID not the resolved target, its what SyncRef.Save writes and costs no registry lookup
                 Reserve(syncRef.Value);
                 if (_referencedAssets != null && syncRef.Target is IAssetProvider asset)
                     _referencedAssets.Add(asset);
                 break;
             default:
-                // Lists, sync objects and composite entries: a texture on a material's property is a
-                // reference inside a list element.
+                // lists, sync objects and composite entries. a texture on a material property is a reference inside a list element
                 foreach (var (_, child) in Worker.InnerMembers(member))
                     ReserveMemberIdentities(child);
                 break;
@@ -155,20 +159,14 @@ public sealed class SaveControl
     }
 
     // ASSETS THE TREE DOES NOT HOLD
-    // A world save writes the persistent tree and nothing else, but a persistent surface can wear a material
-    // that lives where the save never goes: an orb seated in a tool someone is holding (users are not saved),
-    // an orb parked by an undoable delete, anything on a non-persistent slot. Every one of those references
-    // loaded back empty. The reserve walk already visits every reference the save writes, so it notes the
-    // providers they point at, and the save writes the ones its tree does not hold beside it. -xlinka
+    // a persistent ref can point at a provider outside the save like an orb in a held tool or one parked by undo
+    // reserve walk notes the providers, the save writes the ones its tree doesnt hold beside it -xlinka
     private HashSet<IAssetProvider>? _referencedAssets;
 
     // call before ReserveSubtreeIdentities
     public void TrackReferencedAssets() => _referencedAssets ??= new HashSet<IAssetProvider>();
 
-    // What a save of root has to write beside its tree: the tracked providers it does not write, the unwritten
-    // providers those point at in turn (a kept material needs its texture too), and whole the slots a kept asset
-    // is nothing without (a shader graph's nodes). A kept asset living in a carried slot goes with that slot.
-    // Both lists come out ordered by RefID so an unchanged world hashes the same.
+    // both lists ordered by RefID so an unchanged world hashes the same
     public void CollectUnsavedAssets(Slot root, List<Component> kept, List<Slot> carried)
     {
         if (_referencedAssets == null || root == null)
@@ -238,7 +236,7 @@ public sealed class SaveControl
 
     private static int ByRefID(IWorldElement a, IWorldElement b) => a.ReferenceID.RawValue.CompareTo(b.ReferenceID.RawValue);
 
-    // Whether a save of root writes this slot: it hangs from root down a line of persistent, shared slots.
+    // true when a save of root writes this slot, ie it hangs from root through persistent, shared slots only
     private static bool SlotWrittenUnder(Slot? slot, Slot root)
     {
         while (slot != null && !ReferenceEquals(slot, root))
@@ -255,8 +253,8 @@ public sealed class SaveControl
         if (target == RefID.Null)
             return;
 
-        // A graph save nulls references that leave the subtree, and nothing they point at gets written,
-        // so reserving for them would burn GUIDs on elements the file never mentions.
+        // graph saves null refs leaving the subtree and never write their targets, reserving would burn GUIDs the
+        // file never mentions
         if (ReferenceFilter != null && ReferenceFilter(target) == RefID.Null)
             return;
 
@@ -270,8 +268,7 @@ public sealed class SaveControl
             _typeVersions.TryAdd(type, version);
     }
 
-    // For a stamp that has no local Type behind it - a preserved component carrying forward the version
-    // its own file recorded.
+    // stamp with no local Type behind it, a preserved component carrying its original file's version
     public void RegisterSavedTypeVersion(string typeName, int version)
     {
         if (version <= 0 || string.IsNullOrEmpty(typeName))
@@ -293,8 +290,7 @@ public sealed class SaveControl
 
         foreach (var (typeName, version) in _savedTypeVersions)
         {
-            // A live type that resolves under the same name has already spoken for it; the carried
-            // stamp only fills names this build has nothing for.
+            // a live type with the same name already set it, the carried stamp only fills names this build has nothing for
             if (!dictionary.ContainsKey(typeName))
                 dictionary.Add(typeName, version);
         }

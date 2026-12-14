@@ -5,8 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// A transform matrix: scaled, then turned, then moved, the way a slot is placed in its parent. The
-// rotation is normalized first, and a zero rotation turns nothing.
+// rotation normalised first, a zero rotation turns nothing
 [Node("Math/Matrices/Compose TRS", Description = "A transform matrix: scaled, then turned, then moved, the way a slot is placed in its parent.",
     Keywords = "transform matrix, position rotation scale, translation, local to parent")]
 public sealed class ComposeTRS : ValueNode

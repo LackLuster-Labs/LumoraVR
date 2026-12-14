@@ -4,6 +4,7 @@
 using Lumora.Core;
 using Lumora.Core.Math;
 using Lumora.Core.Physics;
+using Lumora.Script;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components;
@@ -13,6 +14,7 @@ public class BoxCollider : Collider
 {
     // SYNC FIELDS
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> Size;
 
     // INITIALIZATION
@@ -37,10 +39,9 @@ public class BoxCollider : Collider
         return new BoundingBox(Offset.Value - half, Offset.Value + half);
     }
 
-    // Offset and Size to the exact box around the meshes drawn at and under this slot, measured in this
-    // slot's own space, so it sits on the geometry whatever the slot's scale and rotation.
+    // sets Offset and Size to the exact box around meshes at and under this slot, in this slot's space, so it fits at
+    // any slot scale and rotation
     [SyncMethod]
-    [ScriptMethod]
     public void FitToMesh()
     {
         if (!SlotBoundsHelper.TryComputeGeometryBounds(Slot, Slot, out var bounds))

@@ -15,8 +15,8 @@ public class DestroyWhenUserLeaves : Component
 
     public override void OnUserLeft(User user)
     {
-        // RawTarget, not Target: the departing user is already being torn down, so the filtered getter
-        // has started reading as null and the comparison would never match.
+        // RawTarget not Target, the leaving user is already being torn down so the filtered getter reads null and
+        // would never bloody match
         if (World?.IsAuthority != true || user != TargetUser.RawTarget)
             return;
 

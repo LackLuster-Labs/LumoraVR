@@ -6,7 +6,6 @@ using Lumora.Core.Localization;
 
 namespace Lumora.Core.Components;
 
-// One curve gesture on a component field, undone by putting the whole list back as it was.
 public sealed class FieldCurveUndoBatch : IUndoBatch
 {
     private readonly FieldCurveSource _source;

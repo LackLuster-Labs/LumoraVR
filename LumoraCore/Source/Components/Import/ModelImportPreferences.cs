@@ -6,9 +6,7 @@ using System.Globalization;
 
 namespace Lumora.Core.Components.Import;
 
-// What someone picked in the model import dialog's advanced settings, kept in the settings store and following
-// their account, so the next import starts from their own answers. A key exists only while its answer differs
-// from the default: nothing stored is the plain import, and putting an answer back removes it. -xlinka
+// key only exists while it differs from default, empty = plain import, restoring a default removes the key -xlinka
 public static class ModelImportPreferences
 {
     public const string Prefix = "Import.Model.";
@@ -33,7 +31,7 @@ public static class ModelImportPreferences
     public static void Set<T>(string name, T value, T fallback) where T : struct, Enum
         => Store(name, value.Equals(fallback) ? null : value.ToString());
 
-    // Only an answer that moved is written: every write saves the whole store.
+    // only write on change, every write saves the whole bloody store
     private static void Store(string name, string? value)
     {
         string key = Prefix + name;

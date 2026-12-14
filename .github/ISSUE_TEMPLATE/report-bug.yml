@@ -1,5 +1,5 @@
 name: Bug Report
-description: When a feature is not behaving as expected.
+description: Report something that isn't working.
 type: Bug
 
 body:
@@ -7,14 +7,14 @@ body:
     id: Describe
     attributes:
       label: Describe the bug
-      description: A clear and concise description of what the bug is.
+      description: What went wrong?
     validations:
       required: true
   - type: textarea
     id: reproduction
     attributes:
       label: Steps to Reproduce
-      description: Steps to replicate the issue. Provide specific details, screenshots, videos or links to demonstrate the problem.
+      description: How can we reproduce it? Screenshots or a video help.
     validations:
       required: true
   - type: textarea
@@ -55,7 +55,7 @@ body:
     id: application-type
     attributes:
       label: Application Type
-      description: Select the context this bug appears on.
+      description: Where did it happen?
       options:
         - "Main Application"
         - "Debug Window"
@@ -78,18 +78,18 @@ body:
     id: log-files
     attributes:
       label: Log Files
-      description: Attach logs replicating the issue.
+      description: Attach the log from when it happened.
     validations:
       required: false
   - type: textarea
     id: additional-context
     attributes:
       label: Additional Context
-      description: Add any extra details relevant to the issue.
+      description: Anything else we should know?
     validations:
       required: false
   - type: textarea
     id: reporters
     attributes:
       label: Reporter Credits
-      description: List usernames of anyone who discovered the bug (including yourself) for credit in release notes.
+      description: Who should we credit in the release notes?

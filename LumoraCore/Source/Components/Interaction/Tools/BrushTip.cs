@@ -3,7 +3,6 @@
 
 namespace Lumora.Core.Components.Interaction;
 
-// What a brush stroke turns into. Eraser makes nothing; it takes strokes away.
 public enum BrushTip
 {
     Ribbon,

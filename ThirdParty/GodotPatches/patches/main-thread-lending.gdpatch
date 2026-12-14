@@ -1,0 +1,1002 @@
+about: transfer the engine's main-thread role between threads
+# OS.release_main_role() returns false unless called by the current main thread
+# OS.take_main_role(force = false) returns false while another thread holds the role
+# force is for shutdown after a hang; node and server thread checks follow the role
+# Windows keeps native windows on their creating thread and defers engine event handling
+# borrowers cannot create native windows
+
+@@ file: core/os/thread.h
+@@ hunk: role state
+@@ near: static thread_local ID caller_id;
+@@ find
+	static thread_local ID caller_id;
+@@ replace
+	static thread_local ID caller_id;
+	// lumora: a thread holding the lent main role goes back to these when it hands it on -xlinka
+	static thread_local ID id_outside_main_role;
+	static thread_local bool node_safe_outside_main_role;
+@@ end
+
+@@ file: core/os/thread.h
+@@ hunk: role calls
+@@ near: static void release_main_thread();
+@@ find
+	static void release_main_thread();
+@@ replace
+	static void release_main_thread();
+	// lumora: hands the main role between threads while the engine runs, see thread.cpp -xlinka
+	static bool release_main_role();
+	static bool take_main_role(bool p_force = false);
+@@ end
+
+@@ file: core/os/thread.h
+@@ hunk: role calls without threads
+@@ near: static void release_main_thread() {}
+@@ find
+	static void release_main_thread() {}
+@@ replace
+	static void release_main_thread() {}
+	static bool release_main_role() { return false; }
+	static bool take_main_role(bool p_force = false) { return true; }
+@@ end
+
+@@ file: core/os/thread.cpp
+@@ hunk: role include
+@@ near: #include "core/object/script_language.h"
+@@ find
+#include "core/object/script_language.h"
+@@ replace
+#include "core/object/script_language.h"
+#include "core/os/thread_safe.h"
+@@ end
+
+@@ file: core/os/thread.cpp
+@@ hunk: role state
+@@ near: thread_local Thread::ID Thread::caller_id = Thread::id_counter.increment();
+@@ find
+thread_local Thread::ID Thread::caller_id = Thread::id_counter.increment();
+@@ replace
+thread_local Thread::ID Thread::caller_id = Thread::id_counter.increment();
+thread_local Thread::ID Thread::id_outside_main_role = Thread::UNASSIGNED_ID;
+thread_local bool Thread::node_safe_outside_main_role = false;
+@@ end
+
+@@ file: core/os/thread.cpp
+@@ hunk: role calls
+@@ in: void Thread::release_main_thread() {
+@@ find
+void Thread::release_main_thread() {
+	CRASH_COND_MSG(caller_id != MAIN_ID, "Trying to release main thread from a thread that isn't main.");
+	CRASH_COND(!is_main_thread_assigned.clear_if_set());
+	caller_id = id_counter.increment();
+}
+@@ replace
+void Thread::release_main_thread() {
+	CRASH_COND_MSG(caller_id != MAIN_ID, "Trying to release main thread from a thread that isn't main.");
+	CRASH_COND(!is_main_thread_assigned.clear_if_set());
+	caller_id = id_counter.increment();
+}
+
+// lumora: the main role as a baton. whoever holds it is the main thread to every check in the engine and node safe, a
+// release gives the thread its own id back and a take only works while nobody holds it. the caller makes sure the two
+// threads never run engine code at once, that's the whole deal -xlinka
+bool Thread::release_main_role() {
+	if (caller_id != MAIN_ID) {
+		return false;
+	}
+	if (id_outside_main_role == UNASSIGNED_ID) {
+		id_outside_main_role = id_counter.increment();
+	}
+	set_current_thread_safe_for_nodes(node_safe_outside_main_role);
+	caller_id = id_outside_main_role;
+	is_main_thread_assigned.clear();
+	return true;
+}
+
+bool Thread::take_main_role(bool p_force) {
+	if (caller_id == MAIN_ID) {
+		return true;
+	}
+	if (!is_main_thread_assigned.set_if_clear() && !p_force) {
+		return false;
+	}
+	id_outside_main_role = caller_id;
+	node_safe_outside_main_role = is_current_thread_safe_for_nodes();
+	caller_id = MAIN_ID;
+	set_current_thread_safe_for_nodes(true);
+	return true;
+}
+@@ end
+
+@@ file: drivers/apple/thread_apple.h
+@@ hunk: role state
+@@ near: static thread_local ID caller_id;
+@@ find
+	static thread_local ID caller_id;
+@@ replace
+	static thread_local ID caller_id;
+	static thread_local ID id_outside_main_role;
+	static thread_local bool node_safe_outside_main_role;
+@@ end
+
+@@ file: drivers/apple/thread_apple.h
+@@ hunk: role calls
+@@ near: static void release_main_thread();
+@@ find
+	static void release_main_thread();
+@@ replace
+	static void release_main_thread();
+	static bool release_main_role();
+	static bool take_main_role(bool p_force = false);
+@@ end
+
+@@ file: drivers/apple/thread_apple.cpp
+@@ hunk: role include
+@@ near: #include "core/string/ustring.h"
+@@ find
+#include "core/string/ustring.h"
+@@ replace
+#include "core/string/ustring.h"
+#include "core/os/thread_safe.h"
+@@ end
+
+@@ file: drivers/apple/thread_apple.cpp
+@@ hunk: role state
+@@ near: thread_local Thread::ID Thread::caller_id = Thread::id_counter.increment();
+@@ find
+thread_local Thread::ID Thread::caller_id = Thread::id_counter.increment();
+@@ replace
+thread_local Thread::ID Thread::caller_id = Thread::id_counter.increment();
+thread_local Thread::ID Thread::id_outside_main_role = Thread::UNASSIGNED_ID;
+thread_local bool Thread::node_safe_outside_main_role = false;
+@@ end
+
+@@ file: drivers/apple/thread_apple.cpp
+@@ hunk: role calls
+@@ in: void Thread::release_main_thread() {
+@@ find
+void Thread::release_main_thread() {
+	CRASH_COND_MSG(caller_id != MAIN_ID, "Trying to release main thread from a thread that isn't main.");
+	CRASH_COND(!is_main_thread_assigned.clear_if_set());
+	caller_id = id_counter.increment();
+}
+@@ replace
+void Thread::release_main_thread() {
+	CRASH_COND_MSG(caller_id != MAIN_ID, "Trying to release main thread from a thread that isn't main.");
+	CRASH_COND(!is_main_thread_assigned.clear_if_set());
+	caller_id = id_counter.increment();
+}
+
+// lumora: the main role as a baton. whoever holds it is the main thread to every check in the engine and node safe, a
+// release gives the thread its own id back and a take only works while nobody holds it. the caller makes sure the two
+// threads never run engine code at once, that's the whole deal -xlinka
+bool Thread::release_main_role() {
+	if (caller_id != MAIN_ID) {
+		return false;
+	}
+	if (id_outside_main_role == UNASSIGNED_ID) {
+		id_outside_main_role = id_counter.increment();
+	}
+	set_current_thread_safe_for_nodes(node_safe_outside_main_role);
+	caller_id = id_outside_main_role;
+	is_main_thread_assigned.clear();
+	return true;
+}
+
+bool Thread::take_main_role(bool p_force) {
+	if (caller_id == MAIN_ID) {
+		return true;
+	}
+	if (!is_main_thread_assigned.set_if_clear() && !p_force) {
+		return false;
+	}
+	id_outside_main_role = caller_id;
+	node_safe_outside_main_role = is_current_thread_safe_for_nodes();
+	caller_id = MAIN_ID;
+	set_current_thread_safe_for_nodes(true);
+	return true;
+}
+@@ end
+
+@@ file: core/core_bind.h
+@@ hunk: role declarations
+@@ near: ::Thread::ID get_main_thread_id() const;
+@@ find
+	::Thread::ID get_main_thread_id() const;
+@@ replace
+	::Thread::ID get_main_thread_id() const;
+	bool release_main_role();
+	bool take_main_role(bool p_force = false);
+@@ end
+
+@@ file: core/core_bind.cpp
+@@ hunk: role calls
+@@ in: ::Thread::ID OS::get_main_thread_id() const {
+@@ find
+::Thread::ID OS::get_main_thread_id() const {
+	return ::Thread::get_main_id();
+}
+@@ replace
+::Thread::ID OS::get_main_thread_id() const {
+	return ::Thread::get_main_id();
+}
+
+bool OS::release_main_role() {
+	return ::Thread::release_main_role();
+}
+
+bool OS::take_main_role(bool p_force) {
+	return ::Thread::take_main_role(p_force);
+}
+@@ end
+
+@@ file: core/core_bind.cpp
+@@ hunk: role bindings
+@@ near: ClassDB::bind_method(D_METHOD("get_main_thread_id"), &OS::get_main_thread_id);
+@@ find
+	ClassDB::bind_method(D_METHOD("get_main_thread_id"), &OS::get_main_thread_id);
+@@ replace
+	ClassDB::bind_method(D_METHOD("get_main_thread_id"), &OS::get_main_thread_id);
+	ClassDB::bind_method(D_METHOD("release_main_role"), &OS::release_main_role);
+	ClassDB::bind_method(D_METHOD("take_main_role", "force"), &OS::take_main_role, DEFVAL(false));
+@@ end
+
+@@ file: platform/windows/display_server_windows.h
+@@ hunk: lent role state
+@@ near: bool in_dispatch_input_event = false;
+@@ find
+	bool in_dispatch_input_event = false;
+@@ replace
+	bool in_dispatch_input_event = false;
+
+	// lumora: the main role can be lent to another thread, see Thread::release_main_role. windows stay with the thread
+	// that made them so the window thread only answers sends while it is lent and a borrower queues its window calls
+	// for the next process_events -xlinka
+	struct LentMessage {
+		HWND hwnd = nullptr;
+		UINT msg = 0;
+		WPARAM wparam = 0;
+		LPARAM lparam = 0;
+		WINDOWPOS pos = {};
+		bool own_pos = false;
+	};
+	static constexpr uint32_t LENT_MESSAGES_MAX = 256;
+	DWORD window_thread_os_id = 0;
+	LocalVector<LentMessage> lent_messages;
+	uint32_t lent_messages_dropped = 0;
+	Mutex window_thread_calls_mutex;
+	LocalVector<Callable> window_thread_calls;
+	bool _borrowing_main_role() const;
+	void _call_on_window_thread(const Callable &p_call);
+	void _run_lent_backlog();
+	LRESULT _wnd_proc_while_lent(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread calls
+@@ near: #define WM_INDICATOR_CALLBACK_MESSAGE (WM_USER + 1)
+@@ find
+#define WM_INDICATOR_CALLBACK_MESSAGE (WM_USER + 1)
+@@ replace
+#define WM_INDICATOR_CALLBACK_MESSAGE (WM_USER + 1)
+
+// lumora: a window call from a borrower of the main role runs at the window thread's next process_events -xlinka
+#define WINDOW_THREAD_CALL_0(m_method) \
+	if (unlikely(_borrowing_main_role())) { \
+		_call_on_window_thread(callable_mp(this, &DisplayServerWindows::m_method)); \
+		return; \
+	}
+#define WINDOW_THREAD_CALL(m_method, ...) \
+	if (unlikely(_borrowing_main_role())) { \
+		_call_on_window_thread(callable_mp(this, &DisplayServerWindows::m_method).bind(__VA_ARGS__)); \
+		return; \
+	}
+#define WINDOW_THREAD_CALL_V(m_ret, m_method, ...) \
+	if (unlikely(_borrowing_main_role())) { \
+		_call_on_window_thread(callable_mp(this, &DisplayServerWindows::m_method).bind(__VA_ARGS__)); \
+		return m_ret; \
+	}
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread tts_speak
+@@ in: void DisplayServerWindows::tts_speak(const String &p_text, const String &p_voice, int p_volume, float p_pitch, float p_rate, int64_t p_utterance_id, bool p_interrupt) {
+@@ find
+void DisplayServerWindows::tts_speak(const String &p_text, const String &p_voice, int p_volume, float p_pitch, float p_rate, int64_t p_utterance_id, bool p_interrupt) {
+	if (unlikely(!tts)) {
+@@ replace
+void DisplayServerWindows::tts_speak(const String &p_text, const String &p_voice, int p_volume, float p_pitch, float p_rate, int64_t p_utterance_id, bool p_interrupt) {
+	WINDOW_THREAD_CALL(tts_speak, p_text, p_voice, p_volume, p_pitch, p_rate, p_utterance_id, p_interrupt)
+	if (unlikely(!tts)) {
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread tts_pause
+@@ in: void DisplayServerWindows::tts_pause() {
+@@ find
+void DisplayServerWindows::tts_pause() {
+	if (unlikely(!tts)) {
+@@ replace
+void DisplayServerWindows::tts_pause() {
+	WINDOW_THREAD_CALL_0(tts_pause)
+	if (unlikely(!tts)) {
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread tts_resume
+@@ in: void DisplayServerWindows::tts_resume() {
+@@ find
+void DisplayServerWindows::tts_resume() {
+	if (unlikely(!tts)) {
+@@ replace
+void DisplayServerWindows::tts_resume() {
+	WINDOW_THREAD_CALL_0(tts_resume)
+	if (unlikely(!tts)) {
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread tts_stop
+@@ in: void DisplayServerWindows::tts_stop() {
+@@ find
+void DisplayServerWindows::tts_stop() {
+	if (unlikely(!tts)) {
+@@ replace
+void DisplayServerWindows::tts_stop() {
+	WINDOW_THREAD_CALL_0(tts_stop)
+	if (unlikely(!tts)) {
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread mouse_set_mode
+@@ in: void DisplayServerWindows::mouse_set_mode(DisplayServerEnums::MouseMode p_mode) {
+@@ find
+void DisplayServerWindows::mouse_set_mode(DisplayServerEnums::MouseMode p_mode) {
+	ERR_FAIL_INDEX(p_mode, DisplayServerEnums::MouseMode::MOUSE_MODE_MAX);
+@@ replace
+void DisplayServerWindows::mouse_set_mode(DisplayServerEnums::MouseMode p_mode) {
+	WINDOW_THREAD_CALL(mouse_set_mode, p_mode)
+	ERR_FAIL_INDEX(p_mode, DisplayServerEnums::MouseMode::MOUSE_MODE_MAX);
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread mouse_set_mode_override
+@@ in: void DisplayServerWindows::mouse_set_mode_override(DisplayServerEnums::MouseMode p_mode) {
+@@ find
+void DisplayServerWindows::mouse_set_mode_override(DisplayServerEnums::MouseMode p_mode) {
+	ERR_FAIL_INDEX(p_mode, DisplayServerEnums::MouseMode::MOUSE_MODE_MAX);
+@@ replace
+void DisplayServerWindows::mouse_set_mode_override(DisplayServerEnums::MouseMode p_mode) {
+	WINDOW_THREAD_CALL(mouse_set_mode_override, p_mode)
+	ERR_FAIL_INDEX(p_mode, DisplayServerEnums::MouseMode::MOUSE_MODE_MAX);
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread mouse_set_mode_override_enabled
+@@ in: void DisplayServerWindows::mouse_set_mode_override_enabled(bool p_override_enabled) {
+@@ find
+void DisplayServerWindows::mouse_set_mode_override_enabled(bool p_override_enabled) {
+	if (p_override_enabled == mouse_mode_override_enabled) {
+@@ replace
+void DisplayServerWindows::mouse_set_mode_override_enabled(bool p_override_enabled) {
+	WINDOW_THREAD_CALL(mouse_set_mode_override_enabled, p_override_enabled)
+	if (p_override_enabled == mouse_mode_override_enabled) {
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread clipboard_set
+@@ in: void DisplayServerWindows::clipboard_set(const String &p_text) {
+@@ find
+void DisplayServerWindows::clipboard_set(const String &p_text) {
+	_THREAD_SAFE_METHOD_
+@@ replace
+void DisplayServerWindows::clipboard_set(const String &p_text) {
+	WINDOW_THREAD_CALL(clipboard_set, p_text)
+	_THREAD_SAFE_METHOD_
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread screen_set_keep_on
+@@ in: void DisplayServerWindows::screen_set_keep_on(bool p_enable) {
+@@ find
+void DisplayServerWindows::screen_set_keep_on(bool p_enable) {
+	if (keep_screen_on == p_enable) {
+@@ replace
+void DisplayServerWindows::screen_set_keep_on(bool p_enable) {
+	WINDOW_THREAD_CALL(screen_set_keep_on, p_enable)
+	if (keep_screen_on == p_enable) {
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread show_window
+@@ in: void DisplayServerWindows::show_window(DisplayServerEnums::WindowID p_id) {
+@@ find
+void DisplayServerWindows::show_window(DisplayServerEnums::WindowID p_id) {
+	ERR_FAIL_COND(!windows.has(p_id));
+@@ replace
+void DisplayServerWindows::show_window(DisplayServerEnums::WindowID p_id) {
+	WINDOW_THREAD_CALL(show_window, p_id)
+	ERR_FAIL_COND(!windows.has(p_id));
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread delete_sub_window
+@@ in: void DisplayServerWindows::delete_sub_window(DisplayServerEnums::WindowID p_window) {
+@@ find
+void DisplayServerWindows::delete_sub_window(DisplayServerEnums::WindowID p_window) {
+	_THREAD_SAFE_METHOD_
+@@ replace
+void DisplayServerWindows::delete_sub_window(DisplayServerEnums::WindowID p_window) {
+	WINDOW_THREAD_CALL(delete_sub_window, p_window)
+	_THREAD_SAFE_METHOD_
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread window_set_title
+@@ in: void DisplayServerWindows::window_set_title(const String &p_title, DisplayServerEnums::WindowID p_window) {
+@@ find
+void DisplayServerWindows::window_set_title(const String &p_title, DisplayServerEnums::WindowID p_window) {
+	_THREAD_SAFE_METHOD_
+@@ replace
+void DisplayServerWindows::window_set_title(const String &p_title, DisplayServerEnums::WindowID p_window) {
+	WINDOW_THREAD_CALL(window_set_title, p_title, p_window)
+	_THREAD_SAFE_METHOD_
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread window_set_mouse_passthrough
+@@ in: void DisplayServerWindows::window_set_mouse_passthrough(const Vector<Vector2> &p_region, DisplayServerEnums::WindowID p_window) {
+@@ find
+void DisplayServerWindows::window_set_mouse_passthrough(const Vector<Vector2> &p_region, DisplayServerEnums::WindowID p_window) {
+	_THREAD_SAFE_METHOD_
+@@ replace
+void DisplayServerWindows::window_set_mouse_passthrough(const Vector<Vector2> &p_region, DisplayServerEnums::WindowID p_window) {
+	WINDOW_THREAD_CALL(window_set_mouse_passthrough, p_region, p_window)
+	_THREAD_SAFE_METHOD_
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread window_set_current_screen
+@@ in: void DisplayServerWindows::window_set_current_screen(int p_screen, DisplayServerEnums::WindowID p_window) {
+@@ find
+void DisplayServerWindows::window_set_current_screen(int p_screen, DisplayServerEnums::WindowID p_window) {
+	_THREAD_SAFE_METHOD_
+@@ replace
+void DisplayServerWindows::window_set_current_screen(int p_screen, DisplayServerEnums::WindowID p_window) {
+	WINDOW_THREAD_CALL(window_set_current_screen, p_screen, p_window)
+	_THREAD_SAFE_METHOD_
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread window_set_position
+@@ in: void DisplayServerWindows::window_set_position(const Point2i &p_position, DisplayServerEnums::WindowID p_window) {
+@@ find
+void DisplayServerWindows::window_set_position(const Point2i &p_position, DisplayServerEnums::WindowID p_window) {
+	_THREAD_SAFE_METHOD_
+@@ replace
+void DisplayServerWindows::window_set_position(const Point2i &p_position, DisplayServerEnums::WindowID p_window) {
+	WINDOW_THREAD_CALL(window_set_position, p_position, p_window)
+	_THREAD_SAFE_METHOD_
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread window_set_exclusive
+@@ in: void DisplayServerWindows::window_set_exclusive(DisplayServerEnums::WindowID p_window, bool p_exclusive) {
+@@ find
+void DisplayServerWindows::window_set_exclusive(DisplayServerEnums::WindowID p_window, bool p_exclusive) {
+	_THREAD_SAFE_METHOD_
+@@ replace
+void DisplayServerWindows::window_set_exclusive(DisplayServerEnums::WindowID p_window, bool p_exclusive) {
+	WINDOW_THREAD_CALL(window_set_exclusive, p_window, p_exclusive)
+	_THREAD_SAFE_METHOD_
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread window_set_transient
+@@ in: void DisplayServerWindows::window_set_transient(DisplayServerEnums::WindowID p_window, DisplayServerEnums::WindowID p_parent) {
+@@ find
+void DisplayServerWindows::window_set_transient(DisplayServerEnums::WindowID p_window, DisplayServerEnums::WindowID p_parent) {
+	_THREAD_SAFE_METHOD_
+@@ replace
+void DisplayServerWindows::window_set_transient(DisplayServerEnums::WindowID p_window, DisplayServerEnums::WindowID p_parent) {
+	WINDOW_THREAD_CALL(window_set_transient, p_window, p_parent)
+	_THREAD_SAFE_METHOD_
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread window_set_max_size
+@@ in: void DisplayServerWindows::window_set_max_size(const Size2i p_size, DisplayServerEnums::WindowID p_window) {
+@@ find
+void DisplayServerWindows::window_set_max_size(const Size2i p_size, DisplayServerEnums::WindowID p_window) {
+	_THREAD_SAFE_METHOD_
+@@ replace
+void DisplayServerWindows::window_set_max_size(const Size2i p_size, DisplayServerEnums::WindowID p_window) {
+	WINDOW_THREAD_CALL(window_set_max_size, p_size, p_window)
+	_THREAD_SAFE_METHOD_
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread window_set_min_size
+@@ in: void DisplayServerWindows::window_set_min_size(const Size2i p_size, DisplayServerEnums::WindowID p_window) {
+@@ find
+void DisplayServerWindows::window_set_min_size(const Size2i p_size, DisplayServerEnums::WindowID p_window) {
+	_THREAD_SAFE_METHOD_
+@@ replace
+void DisplayServerWindows::window_set_min_size(const Size2i p_size, DisplayServerEnums::WindowID p_window) {
+	WINDOW_THREAD_CALL(window_set_min_size, p_size, p_window)
+	_THREAD_SAFE_METHOD_
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread window_set_size
+@@ in: void DisplayServerWindows::window_set_size(const Size2i p_size, DisplayServerEnums::WindowID p_window) {
+@@ find
+void DisplayServerWindows::window_set_size(const Size2i p_size, DisplayServerEnums::WindowID p_window) {
+	_THREAD_SAFE_METHOD_
+@@ replace
+void DisplayServerWindows::window_set_size(const Size2i p_size, DisplayServerEnums::WindowID p_window) {
+	WINDOW_THREAD_CALL(window_set_size, p_size, p_window)
+	_THREAD_SAFE_METHOD_
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread window_set_mode
+@@ in: void DisplayServerWindows::window_set_mode(DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::WindowID p_window) {
+@@ find
+void DisplayServerWindows::window_set_mode(DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::WindowID p_window) {
+	_THREAD_SAFE_METHOD_
+@@ replace
+void DisplayServerWindows::window_set_mode(DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::WindowID p_window) {
+	WINDOW_THREAD_CALL(window_set_mode, p_mode, p_window)
+	_THREAD_SAFE_METHOD_
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread window_set_flag
+@@ in: void DisplayServerWindows::window_set_flag(DisplayServerEnums::WindowFlags p_flag, bool p_enabled, DisplayServerEnums::WindowID p_window) {
+@@ find
+void DisplayServerWindows::window_set_flag(DisplayServerEnums::WindowFlags p_flag, bool p_enabled, DisplayServerEnums::WindowID p_window) {
+	_THREAD_SAFE_METHOD_
+@@ replace
+void DisplayServerWindows::window_set_flag(DisplayServerEnums::WindowFlags p_flag, bool p_enabled, DisplayServerEnums::WindowID p_window) {
+	WINDOW_THREAD_CALL(window_set_flag, p_flag, p_enabled, p_window)
+	_THREAD_SAFE_METHOD_
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread window_request_attention
+@@ in: void DisplayServerWindows::window_request_attention(DisplayServerEnums::WindowID p_window) {
+@@ find
+void DisplayServerWindows::window_request_attention(DisplayServerEnums::WindowID p_window) {
+	_THREAD_SAFE_METHOD_
+@@ replace
+void DisplayServerWindows::window_request_attention(DisplayServerEnums::WindowID p_window) {
+	WINDOW_THREAD_CALL(window_request_attention, p_window)
+	_THREAD_SAFE_METHOD_
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread window_move_to_foreground
+@@ in: void DisplayServerWindows::window_move_to_foreground(DisplayServerEnums::WindowID p_window) {
+@@ find
+void DisplayServerWindows::window_move_to_foreground(DisplayServerEnums::WindowID p_window) {
+	_THREAD_SAFE_METHOD_
+@@ replace
+void DisplayServerWindows::window_move_to_foreground(DisplayServerEnums::WindowID p_window) {
+	WINDOW_THREAD_CALL(window_move_to_foreground, p_window)
+	_THREAD_SAFE_METHOD_
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread window_set_ime_active
+@@ in: void DisplayServerWindows::window_set_ime_active(const bool p_active, DisplayServerEnums::WindowID p_window) {
+@@ find
+void DisplayServerWindows::window_set_ime_active(const bool p_active, DisplayServerEnums::WindowID p_window) {
+	_THREAD_SAFE_METHOD_
+@@ replace
+void DisplayServerWindows::window_set_ime_active(const bool p_active, DisplayServerEnums::WindowID p_window) {
+	WINDOW_THREAD_CALL(window_set_ime_active, p_active, p_window)
+	_THREAD_SAFE_METHOD_
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread window_set_ime_position
+@@ in: void DisplayServerWindows::window_set_ime_position(const Point2i &p_pos, DisplayServerEnums::WindowID p_window) {
+@@ find
+void DisplayServerWindows::window_set_ime_position(const Point2i &p_pos, DisplayServerEnums::WindowID p_window) {
+	_THREAD_SAFE_METHOD_
+@@ replace
+void DisplayServerWindows::window_set_ime_position(const Point2i &p_pos, DisplayServerEnums::WindowID p_window) {
+	WINDOW_THREAD_CALL(window_set_ime_position, p_pos, p_window)
+	_THREAD_SAFE_METHOD_
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread window_set_ime_rect
+@@ in: void DisplayServerWindows::window_set_ime_rect(const Rect2i &p_rect, DisplayServerEnums::WindowID p_window) {
+@@ find
+void DisplayServerWindows::window_set_ime_rect(const Rect2i &p_rect, DisplayServerEnums::WindowID p_window) {
+	_THREAD_SAFE_METHOD_
+@@ replace
+void DisplayServerWindows::window_set_ime_rect(const Rect2i &p_rect, DisplayServerEnums::WindowID p_window) {
+	WINDOW_THREAD_CALL(window_set_ime_rect, p_rect, p_window)
+	_THREAD_SAFE_METHOD_
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread cursor_set_shape
+@@ in: void DisplayServerWindows::cursor_set_shape(DisplayServerEnums::CursorShape p_shape) {
+@@ find
+void DisplayServerWindows::cursor_set_shape(DisplayServerEnums::CursorShape p_shape) {
+	_THREAD_SAFE_METHOD_
+@@ replace
+void DisplayServerWindows::cursor_set_shape(DisplayServerEnums::CursorShape p_shape) {
+	WINDOW_THREAD_CALL(cursor_set_shape, p_shape)
+	_THREAD_SAFE_METHOD_
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread cursor_set_custom_image
+@@ in: void DisplayServerWindows::cursor_set_custom_image(const Ref<Resource> &p_cursor, DisplayServerEnums::CursorShape p_shape, const Vector2 &p_hotspot) {
+@@ find
+void DisplayServerWindows::cursor_set_custom_image(const Ref<Resource> &p_cursor, DisplayServerEnums::CursorShape p_shape, const Vector2 &p_hotspot) {
+	_THREAD_SAFE_METHOD_
+@@ replace
+void DisplayServerWindows::cursor_set_custom_image(const Ref<Resource> &p_cursor, DisplayServerEnums::CursorShape p_shape, const Vector2 &p_hotspot) {
+	WINDOW_THREAD_CALL(cursor_set_custom_image, p_cursor, p_shape, p_hotspot)
+	_THREAD_SAFE_METHOD_
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread dialog_show
+@@ in: Error DisplayServerWindows::dialog_show(String p_title, String p_description, Vector<String> p_buttons, const Callable &p_callback) {
+@@ find
+Error DisplayServerWindows::dialog_show(String p_title, String p_description, Vector<String> p_buttons, const Callable &p_callback) {
+	_THREAD_SAFE_METHOD_
+@@ replace
+Error DisplayServerWindows::dialog_show(String p_title, String p_description, Vector<String> p_buttons, const Callable &p_callback) {
+	WINDOW_THREAD_CALL_V(OK, dialog_show, p_title, p_description, p_buttons, p_callback)
+	_THREAD_SAFE_METHOD_
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread dialog_input_text
+@@ in: Error DisplayServerWindows::dialog_input_text(String p_title, String p_description, String p_partial, const Callable &p_callback) {
+@@ find
+Error DisplayServerWindows::dialog_input_text(String p_title, String p_description, String p_partial, const Callable &p_callback) {
+#pragma pack(push, 1)
+@@ replace
+Error DisplayServerWindows::dialog_input_text(String p_title, String p_description, String p_partial, const Callable &p_callback) {
+	WINDOW_THREAD_CALL_V(OK, dialog_input_text, p_title, p_description, p_partial, p_callback)
+#pragma pack(push, 1)
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread keyboard_set_current_layout
+@@ in: void DisplayServerWindows::keyboard_set_current_layout(int p_index) {
+@@ find
+void DisplayServerWindows::keyboard_set_current_layout(int p_index) {
+	int layout_count = GetKeyboardLayoutList(0, nullptr);
+@@ replace
+void DisplayServerWindows::keyboard_set_current_layout(int p_index) {
+	WINDOW_THREAD_CALL(keyboard_set_current_layout, p_index)
+	int layout_count = GetKeyboardLayoutList(0, nullptr);
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread set_native_icon
+@@ in: void DisplayServerWindows::set_native_icon(const String &p_filename) {
+@@ find
+void DisplayServerWindows::set_native_icon(const String &p_filename) {
+	for (const KeyValue<DisplayServerEnums::WindowID, WindowData> &E : windows) {
+@@ replace
+void DisplayServerWindows::set_native_icon(const String &p_filename) {
+	WINDOW_THREAD_CALL(set_native_icon, p_filename)
+	for (const KeyValue<DisplayServerEnums::WindowID, WindowData> &E : windows) {
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread set_icon
+@@ in: void DisplayServerWindows::set_icon(const Ref<Image> &p_icon) {
+@@ find
+void DisplayServerWindows::set_icon(const Ref<Image> &p_icon) {
+	for (const KeyValue<DisplayServerEnums::WindowID, WindowData> &E : windows) {
+@@ replace
+void DisplayServerWindows::set_icon(const Ref<Image> &p_icon) {
+	WINDOW_THREAD_CALL(set_icon, p_icon)
+	for (const KeyValue<DisplayServerEnums::WindowID, WindowData> &E : windows) {
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread window_start_drag
+@@ in: void DisplayServerWindows::window_start_drag(DisplayServerEnums::WindowID p_window) {
+@@ find
+void DisplayServerWindows::window_start_drag(DisplayServerEnums::WindowID p_window) {
+	_THREAD_SAFE_METHOD_
+@@ replace
+void DisplayServerWindows::window_start_drag(DisplayServerEnums::WindowID p_window) {
+	WINDOW_THREAD_CALL(window_start_drag, p_window)
+	_THREAD_SAFE_METHOD_
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread window_start_resize
+@@ in: void DisplayServerWindows::window_start_resize(DisplayServerEnums::WindowResizeEdge p_edge, DisplayServerEnums::WindowID p_window) {
+@@ find
+void DisplayServerWindows::window_start_resize(DisplayServerEnums::WindowResizeEdge p_edge, DisplayServerEnums::WindowID p_window) {
+	_THREAD_SAFE_METHOD_
+@@ replace
+void DisplayServerWindows::window_start_resize(DisplayServerEnums::WindowResizeEdge p_edge, DisplayServerEnums::WindowID p_window) {
+	WINDOW_THREAD_CALL(window_start_resize, p_edge, p_window)
+	_THREAD_SAFE_METHOD_
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: no windows from a borrower
+@@ in: DisplayServerEnums::WindowID DisplayServerWindows::create_sub_window(DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::VSyncMode p_vsync_mode, uint32_t p_flags, const Rect2i &p_rect, bool p_exclusive, DisplayServerEnums::WindowID p_transient_parent) {
+@@ find
+DisplayServerEnums::WindowID DisplayServerWindows::create_sub_window(DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::VSyncMode p_vsync_mode, uint32_t p_flags, const Rect2i &p_rect, bool p_exclusive, DisplayServerEnums::WindowID p_transient_parent) {
+	_THREAD_SAFE_METHOD_
+@@ replace
+DisplayServerEnums::WindowID DisplayServerWindows::create_sub_window(DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::VSyncMode p_vsync_mode, uint32_t p_flags, const Rect2i &p_rect, bool p_exclusive, DisplayServerEnums::WindowID p_transient_parent) {
+	// lumora: a window belongs to the thread that makes it and only the window thread pumps -xlinka
+	ERR_FAIL_COND_V_MSG(_borrowing_main_role(), DisplayServerEnums::INVALID_WINDOW_ID, "Native windows can only be made on the window thread while the main role is lent out, embed subwindows instead.");
+	_THREAD_SAFE_METHOD_
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: pump only on the window thread
+@@ in: void DisplayServerWindows::process_events() {
+@@ find
+void DisplayServerWindows::process_events() {
+	ERR_FAIL_COND(!Thread::is_main_thread());
+@@ replace
+void DisplayServerWindows::process_events() {
+	ERR_FAIL_COND(!Thread::is_main_thread());
+	// lumora: the window queue belongs to the window thread, a borrower of the main role has nothing to pump -xlinka
+	if (_borrowing_main_role()) {
+		return;
+	}
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: lent backlog
+@@ in: void DisplayServerWindows::process_events() {
+@@ find
+	_THREAD_SAFE_LOCK_
+
+	bool has_touch_events
+@@ replace
+	_THREAD_SAFE_LOCK_
+
+	_run_lent_backlog();
+
+	bool has_touch_events
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: drop only on the window thread
+@@ in: void DisplayServerWindows::force_process_and_drop_events() {
+@@ find
+void DisplayServerWindows::force_process_and_drop_events() {
+	ERR_FAIL_COND(!Thread::is_main_thread());
+@@ replace
+void DisplayServerWindows::force_process_and_drop_events() {
+	ERR_FAIL_COND(!Thread::is_main_thread());
+	if (_borrowing_main_role()) {
+		return;
+	}
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window procedure while lent
+@@ in: LRESULT DisplayServerWindows::WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
+@@ find
+LRESULT DisplayServerWindows::WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
+	if (drop_events) {
+@@ replace
+LRESULT DisplayServerWindows::WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
+	// lumora: the window thread without the main role, answering a send while another thread runs the engine -xlinka
+	if (unlikely(!Thread::is_main_thread())) {
+		return _wnd_proc_while_lent(hWnd, uMsg, wParam, lParam);
+	}
+	if (drop_events) {
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: lent window helpers
+@@ in: LRESULT CALLBACK WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
+@@ find
+	} else {
+		return DefWindowProcW(hWnd, uMsg, wParam, lParam);
+	}
+}
+@@ replace
+	} else {
+		return DefWindowProcW(hWnd, uMsg, wParam, lParam);
+	}
+}
+
+bool DisplayServerWindows::_borrowing_main_role() const {
+	return Thread::is_main_thread() && GetCurrentThreadId() != window_thread_os_id;
+}
+
+void DisplayServerWindows::_call_on_window_thread(const Callable &p_call) {
+	MutexLock lock(window_thread_calls_mutex);
+	window_thread_calls.push_back(p_call);
+}
+
+// lumora: window thread with the role back, the sends it answered while lent go through the window procedure now in
+// arrival order, then the calls borrowers handed over -xlinka
+void DisplayServerWindows::_run_lent_backlog() {
+	if (!lent_messages.is_empty()) {
+		LocalVector<LentMessage> messages(lent_messages);
+		lent_messages.clear();
+		for (LentMessage &m : messages) {
+			bool known = false;
+			for (const KeyValue<DisplayServerEnums::WindowID, WindowData> &E : windows) {
+				if (E.value.hWnd == m.hwnd) {
+					known = true;
+					break;
+				}
+			}
+			if (known) {
+				WndProc(m.hwnd, m.msg, m.wparam, m.own_pos ? reinterpret_cast<LPARAM>(&m.pos) : m.lparam);
+			}
+		}
+		if (lent_messages_dropped > 0) {
+			WARN_PRINT(vformat("%d window messages sent while the main role was lent out were dropped.", lent_messages_dropped));
+			lent_messages_dropped = 0;
+		}
+	}
+	LocalVector<Callable> calls;
+	{
+		MutexLock lock(window_thread_calls_mutex);
+		calls = window_thread_calls;
+		window_thread_calls.clear();
+	}
+	for (const Callable &call : calls) {
+		call.call();
+	}
+}
+
+// lumora: nothing of the engine runs in here, it belongs to the thread holding the role. whatever the engine has to see
+// waits for the next process_events, the rest gets the default answer so no sender hangs on a parked main -xlinka
+LRESULT DisplayServerWindows::_wnd_proc_while_lent(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
+	LentMessage m;
+	m.hwnd = hWnd;
+	m.msg = uMsg;
+	m.wparam = wParam;
+	m.lparam = lParam;
+	bool keep = false;
+	switch (uMsg) {
+		case WM_SETCURSOR: {
+			if (LOWORD(lParam) == HTCLIENT) {
+				return TRUE;
+			}
+		} break;
+		case WM_ERASEBKGND: {
+			return 1;
+		}
+		case WM_IME_NOTIFY: {
+			return 0;
+		}
+		case WM_SYSCOMMAND: {
+			if (wParam == SC_SCREENSAVE || wParam == SC_MONITORPOWER) {
+				return 0;
+			}
+			keep = true;
+		} break;
+		case WM_SETTINGCHANGE: {
+			bool color_set = lParam && CompareStringOrdinal(reinterpret_cast<LPCWCH>(lParam), -1, L"ImmersiveColorSet", -1, true) == CSTR_EQUAL;
+			m.lparam = color_set ? reinterpret_cast<LPARAM>(L"ImmersiveColorSet") : 0;
+			keep = true;
+		} break;
+		case WM_WINDOWPOSCHANGED: {
+			if (lParam) {
+				m.pos = *reinterpret_cast<const WINDOWPOS *>(lParam);
+				m.own_pos = true;
+				m.lparam = 0;
+				keep = true;
+			}
+		} break;
+		case WM_ACTIVATEAPP:
+		case WM_ACTIVATE:
+		case WM_CLOSE:
+		case WM_DISPLAYCHANGE:
+		case WM_THEMECHANGED:
+		case WM_SYSCOLORCHANGE:
+		case WM_MENUCOMMAND:
+		case WM_INDICATOR_CALLBACK_MESSAGE:
+		case WM_MOUSELEAVE:
+		case WM_IME_COMPOSITION:
+		case WM_IME_STARTCOMPOSITION:
+		case WM_IME_ENDCOMPOSITION: {
+			keep = true;
+		} break;
+		default:
+			break;
+	}
+	if (keep) {
+		if (lent_messages.size() < LENT_MESSAGES_MAX) {
+			lent_messages.push_back(m);
+		} else {
+			lent_messages_dropped++;
+		}
+		return 0;
+	}
+	if (user_proc) {
+		return CallWindowProcW(user_proc, hWnd, uMsg, wParam, lParam);
+	}
+	return DefWindowProcW(hWnd, uMsg, wParam, lParam);
+}
+@@ end
+
+@@ file: platform/windows/display_server_windows.cpp
+@@ hunk: window thread id
+@@ in: DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::VSyncMode p_vsync_mode, uint32_t p_flags, const Vector2i *p_position, const Vector2i &p_resolution, int p_screen, DisplayServerEnums::Context p_context, int64_t p_parent_window, Error &r_error) {
+@@ find
+	drop_events = false;
+	key_event_pos = 0;
+@@ replace
+	drop_events = false;
+	key_event_pos = 0;
+	window_thread_os_id = GetCurrentThreadId();
+@@ end
+
+@@ file: platform/windows/drop_target_windows.cpp
+@@ hunk: thread include
+@@ near: #include "core/os/time.h"
+@@ find
+#include "core/os/time.h"
+@@ replace
+#include "core/os/time.h"
+#include "core/os/thread.h"
+@@ end
+
+@@ file: platform/windows/drop_target_windows.cpp
+@@ hunk: refuse while lent DragEnter
+@@ in: HRESULT STDMETHODCALLTYPE DropTargetWindows::DragEnter(IDataObject *pDataObj, DWORD grfKeyState, POINTL pt, DWORD *pdwEffect) {
+@@ find
+HRESULT STDMETHODCALLTYPE DropTargetWindows::DragEnter(IDataObject *pDataObj, DWORD grfKeyState, POINTL pt, DWORD *pdwEffect) {
+	(void)grfKeyState;
+@@ replace
+HRESULT STDMETHODCALLTYPE DropTargetWindows::DragEnter(IDataObject *pDataObj, DWORD grfKeyState, POINTL pt, DWORD *pdwEffect) {
+	// lumora: drops come in on the window thread, while the main role is lent out it can't take them -xlinka
+	if (!Thread::is_main_thread()) {
+		*pdwEffect = DROPEFFECT_NONE;
+		return S_OK;
+	}
+	(void)grfKeyState;
+@@ end
+
+@@ file: platform/windows/drop_target_windows.cpp
+@@ hunk: refuse while lent DragOver
+@@ in: HRESULT STDMETHODCALLTYPE DropTargetWindows::DragOver(DWORD grfKeyState, POINTL pt, DWORD *pdwEffect) {
+@@ find
+HRESULT STDMETHODCALLTYPE DropTargetWindows::DragOver(DWORD grfKeyState, POINTL pt, DWORD *pdwEffect) {
+	(void)grfKeyState;
+@@ replace
+HRESULT STDMETHODCALLTYPE DropTargetWindows::DragOver(DWORD grfKeyState, POINTL pt, DWORD *pdwEffect) {
+	// lumora: drops come in on the window thread, while the main role is lent out it can't take them -xlinka
+	if (!Thread::is_main_thread()) {
+		*pdwEffect = DROPEFFECT_NONE;
+		return S_OK;
+	}
+	(void)grfKeyState;
+@@ end
+
+@@ file: platform/windows/drop_target_windows.cpp
+@@ hunk: refuse while lent Drop
+@@ in: HRESULT STDMETHODCALLTYPE DropTargetWindows::Drop(IDataObject *pDataObj, DWORD grfKeyState, POINTL pt, DWORD *pdwEffect) {
+@@ find
+HRESULT STDMETHODCALLTYPE DropTargetWindows::Drop(IDataObject *pDataObj, DWORD grfKeyState, POINTL pt, DWORD *pdwEffect) {
+	(void)grfKeyState;
+@@ replace
+HRESULT STDMETHODCALLTYPE DropTargetWindows::Drop(IDataObject *pDataObj, DWORD grfKeyState, POINTL pt, DWORD *pdwEffect) {
+	// lumora: drops come in on the window thread, while the main role is lent out it can't take them -xlinka
+	if (!Thread::is_main_thread()) {
+		*pdwEffect = DROPEFFECT_NONE;
+		return S_OK;
+	}
+	(void)grfKeyState;
+@@ end

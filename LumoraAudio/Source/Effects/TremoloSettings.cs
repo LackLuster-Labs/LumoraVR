@@ -5,9 +5,9 @@ using System;
 
 namespace Lumora.Audio;
 
-// A tremolo as plain numbers: the level swings Rate times a second between full and 1 - Depth, on a sine. Spread
-// moves the right side's swing up to half a cycle along (1 is opposite, which throws the sound from side to side).
-// Clamped pulls anything outside the limits in, and a NaN falls back to that number's default.
+// level swings Rate times a second between full and 1 - Depth on a sine
+// Spread moves the right sides swing up to half a cycle along, 1 = opposite and throws the sound side to side
+// Clamped pulls anything out of range in, a NaN falls back to that fields default
 public struct TremoloSettings : IEquatable<TremoloSettings>
 {
     public const float MinRate = 0.05f;

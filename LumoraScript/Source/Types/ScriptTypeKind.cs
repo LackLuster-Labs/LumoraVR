@@ -3,7 +3,6 @@
 
 namespace Lumora.Script;
 
-// How a script value travels as WebAssembly values.
 public enum ScriptTypeKind : byte
 {
     Bool,
@@ -12,15 +11,15 @@ public enum ScriptTypeKind : byte
     Float,
     Double,
 
-    // A struct of numbers, one lane per number in declaration order, nested structs flattened: float3,
-    // floatQ, color, int2, bool4, a matrix by its columns, a box by its corners.
+    // one lane per number in declaration order, nested structs flattened, so float3, floatQ, color, int2, bool4, a
+    // matrix by columns, a box by corners
     Vector,
 
-    // Something a script may hold and pass along but never look inside: an index into the instance's
-    // handle table. Strings, slots, users, lists and fields all travel this way. -xlinka
+    // opaque to scripts, an index into the instance's handle table. strings, slots, users, lists and fields all
+    // travel this way -xlinka
     Handle,
 
-    // A value whose lanes a codec states: one narrower than its lane (a byte, a char), one whose bits are
-    // its own business (a date, a span of time, a guid), a quantity with units, or one of an enum's names.
+    // lanes stated by a codec, narrower than its lane like byte or char, opaque bits like date, span or guid, a
+    // quantity with units, or an enum name
     Coded
 }

@@ -1,19 +1,13 @@
 shader_type canvas_item;
-// The dash capture over the desktop window, the same wet glass the headset gets on its panel. The capture's
-// colour arrives multiplied by its own coverage; what it leaves uncovered shows the frame behind it, softened
-// rather than frosted, bent a little by runs of water and the odd bead, and pulled toward a dark tint so text
-// on the glass stays readable over a bright sky. The water only ever bends the frame behind, never the UI.
-// The window canvas is sRGB, so both sides are taken to linear for the mix and back, or the world comes out
-// darker here than in the headset. - xlinka
+// capture colour arrives multiplied by its coverage. water bends the frame behind only, never the UI
+// window canvas is sRGB so both sides go linear for the mix and back, or the world comes out darker than headset - xlinka
 render_mode unshaded, blend_mix;
 
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear, repeat_disable;
 uniform float blur_radius : hint_range(0.0, 16.0) = 1.6;
-// Linear, like the mix it feeds.
+// linear, same as the mix it feeds
 uniform vec4 tint_color = vec4(0.0023, 0.0023, 0.004, 1.0);
-// How far the room is pulled toward the tint: hardly at all under the thin veil of the empty desk, fully
-// under a window, a bar or a card. The pull follows how much of the pixel the dash covers, so the room reads
-// plainly between windows and text still sits on dark glass.
+// Tint strength follows dash coverage, leaving uncovered room pixels unchanged.
 uniform float tint_thin : hint_range(0.0, 1.0) = 0.15;
 uniform float tint_strength : hint_range(0.0, 1.0) = 0.45;
 uniform float thin_below : hint_range(0.0, 1.0) = 0.2;
@@ -37,7 +31,7 @@ vec2 bead_hash(vec2 p) {
 	return fract(sin(p) * 43758.5453);
 }
 
-// Where the water on the glass sends the eye at this point, in px, and how far into a bead's rim it is.
+// px offset the water on the glass bends the view by at this point, and how far into a bead's rim it is
 vec3 water(vec2 uv, float aspect) {
 	vec2 bend = vec2(sin(uv.x * 91.0 + sin(uv.y * 5.0) * 2.4), 0.35 * sin(uv.y * 37.0 + uv.x * 11.0)) * run_bend;
 	vec2 p = vec2(uv.x * aspect, uv.y) * bead_density;

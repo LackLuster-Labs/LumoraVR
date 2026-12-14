@@ -17,18 +17,9 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Networking.Web;
 
-// THE HTTP CLIENT BEHIND A SCRIPT'S WEB REQUEST.
-//
-// A script can make this machine talk to the internet, so every request passes three gates before a
-// byte leaves: the URL is http or https, this machine's user has allowed the host (WebAccess, which may
-// prompt), and the socket only ever connects to a public address. That last check lives in the connect
-// step itself, after this client's own name resolution, so a name that resolves somewhere public while
-// the user is asked and somewhere local by the time the socket opens gets nothing. Redirects are
-// followed by hand so every hop passes all three again.
-//
-// Everything is capped: sizes both ways, time, requests running per requester and per machine, starts
-// per second. A request past a cap fails at once and says which one. Headers and bodies carry tokens,
-// so neither is ever logged. -xlinka
+// enforce HTTP(S), host consent and address checks before each redirect and during connection
+// local addresses require an explicitly local target; public hostnames cannot redirect or resolve into the LAN
+// fail immediately at request limits and never log headers or bodies containing credentials - xlinka
 public sealed class ScriptWebClient
 {
     public const int MaxRequestBodyChars = 65536;
@@ -45,42 +36,30 @@ public sealed class ScriptWebClient
 
     private const string DefaultContentType = "application/json; charset=utf-8";
     private const int ConnectionsPerServer = 8;
-    // KiB, and above the header cap on purpose: the cap below decides, with its own message.
+    // KiB, above the header cap on purpose so the cap below trips first with its own message
     private const int HandlerHeaderLimitKb = 128;
     private const int ReadChunk = 16 * 1024;
 
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan ConnectionLifetime = TimeSpan.FromMinutes(3);
 
-    // Carries the BOM as its preamble so a body that starts with one loses it; bad bytes become U+FFFD.
+    // BOM as preamble so a body starting with one loses it, bad bytes become U+FFFD
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: true, throwOnInvalidBytes: false);
 
-    // The stock replacement fallback writes "?", which reads as a real question mark. U+FFFD does not.
+    // stock replacement fallback writes "?" which reads as a real question mark, bloody useless. U+FFFD doesnt
     private static readonly DecoderFallback BadBytes = new DecoderReplacementFallback("\uFFFD");
 
-    private static readonly Lazy<ScriptWebClient> _shared = new(() =>
-        new ScriptWebClient(WebAccess.Shared, WebAddressFilter.IsPublic, null));
+    private static readonly Lazy<ScriptWebClient> _shared = new(() => new ScriptWebClient(WebAccess.Shared));
 
-    // A test hands a client with a looser filter to the script nodes here; nothing a script or a setting can
-    // reach sets it.
-    internal static ScriptWebClient? Replacement = null;
-
-    public static ScriptWebClient Shared => Replacement ?? _shared.Value;
+    public static ScriptWebClient Shared => _shared.Value;
 
     private readonly WebAccess _access;
-    private readonly Func<IPAddress, bool> _allowAddress;
-    private readonly Func<string, CancellationToken, Task<IPAddress[]>> _resolve;
     private readonly ScriptWebLimits _limits = new();
     private readonly HttpClient _http;
 
-    // The shared client passes the public-only filter and system resolution. A test builds a separate
-    // client with a looser filter or a fake resolver, and only through here.
-    internal ScriptWebClient(WebAccess access, Func<IPAddress, bool> allowAddress,
-        Func<string, CancellationToken, Task<IPAddress[]>>? resolve)
+    private ScriptWebClient(WebAccess access)
     {
         _access = access;
-        _allowAddress = allowAddress;
-        _resolve = resolve ?? ((host, token) => Dns.GetHostAddressesAsync(host, token));
 
         var handler = new SocketsHttpHandler
         {
@@ -91,7 +70,7 @@ public sealed class ScriptWebClient
             PooledConnectionLifetime = ConnectionLifetime,
             MaxConnectionsPerServer = ConnectionsPerServer,
             MaxResponseHeadersLength = HandlerHeaderLimitKb,
-            // A proxy would open the real connection itself, out of the address check's sight.
+            // a proxy opens the real connection itself, past the address check
             UseProxy = false,
             Credentials = null,
             DefaultProxyCredentials = null,
@@ -104,19 +83,17 @@ public sealed class ScriptWebClient
 
     internal int Running => _limits.Running;
 
-    // The approvals this client asks, for nodes that reach an address by other means and need the same
-    // leave, and for nodes that read a decision or ask ahead of a request.
     internal WebAccess Access => _access;
 
-    // Why a host can never be reached from here, or null when it might be.
+    // reason a host can never be reached from here, null when it might be
     internal string? Unreachable(string host) => RefuseLocal(host);
 
-    // The connect step every request takes, for a websocket's handshake: resolved here and filtered.
+    // same connect step as every request, for a websocket handshake, resolved here and filtered
     internal ValueTask<Stream> ConnectFiltered(SocketsHttpConnectionContext context, CancellationToken token)
         => ConnectAsync(context, token);
 
-    // Never throws. A cancelled request ends Failed with "Cancelled". requesterKey scopes the in-flight
-    // and start-rate limits; askerName and worldName are what the prompt shows.
+    // never throws, a cancelled request ends Failed with "Cancelled"
+    // requesterKey scopes the in-flight and start-rate limits, askerName and worldName go on the prompt
     public async Task<ScriptWebResult> SendAsync(ScriptWebRequest request, string requesterKey, string askerName,
         string worldName, CancellationToken cancel)
     {
@@ -161,8 +138,7 @@ public sealed class ScriptWebClient
         return System.Math.Clamp(seconds, MinTimeoutSeconds, MaxTimeoutSeconds);
     }
 
-    // One hop per pass. The timeout is a budget of network time across every hop; time spent waiting on
-    // the user's answer is not charged to it.
+    // one hop per pass. timeout is network time across all hops, time waiting on the user's answer doesn't count
     private async Task<ScriptWebResult> RunAsync(ScriptWebRequest request, Uri url, string askerName, string worldName,
         CancellationToken cancel)
     {
@@ -183,9 +159,8 @@ public sealed class ScriptWebClient
             var local = RefuseLocal(host);
             if (local != null)
                 return ScriptWebResult.Failed(at, local);
-            // A public site may not send a request on into the local network: that is a site reaching the
-            // router behind whoever allowed it, with a prompt the person would read as harmless. A local
-            // service redirecting within the local network is fine. -xlinka
+            // public site cant redirect into the local network, itd reach the router behind a harmless-looking prompt
+            // local service redirecting within the local network is fine -xlinka
             if (cameFrom != null && !WebAddressFilter.IsLocalHost(cameFrom) && WebAddressFilter.IsLocalHost(host))
                 return ScriptWebResult.Failed(at, $"A redirect from {cameFrom} into the local network was refused");
 
@@ -249,8 +224,8 @@ public sealed class ScriptWebClient
         }
     }
 
-    // An address written straight into the URL is checked before anyone is asked about it, so a prompt is
-    // never shown for one no socket can open. A local address or this machine goes to the prompt like any host.
+    // literal URL address checked before prompting so no prompt for one no socket can open
+    // local address or this machine goes to the prompt like any host
     private string? RefuseLocal(string host)
     {
         if (IPAddress.TryParse(host, out var literal) && !Allowed(host, literal))
@@ -258,12 +233,12 @@ public sealed class ScriptWebClient
         return null;
     }
 
-    // A public address always; a local one only for a host named as local (see WebAddressFilter).
+    // public address always, local only for a host named as local, see WebAddressFilter
     private bool Allowed(string host, IPAddress address)
-        => _allowAddress(address) || (WebAddressFilter.IsLocalHost(host) && WebAddressFilter.IsReachable(address));
+        => WebAddressFilter.IsPublic(address) || (WebAddressFilter.IsLocalHost(host) && WebAddressFilter.IsReachable(address));
 
-    // Resolves the host here rather than letting the socket layer do it, so the filter sees every
-    // address before a connection is attempted, and tries the allowed ones in the order they came back.
+    // resolve here, not in the socket layer, so the filter sees every address before connecting. allowed ones are
+    // tried in resolver order
     private async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken token)
     {
         var target = context.DnsEndPoint;
@@ -271,12 +246,12 @@ public sealed class ScriptWebClient
         if (host.Length > 2 && host[0] == '[' && host[^1] == ']')
             host = host.Substring(1, host.Length - 2);
 
-        // Anything under .localhost is this machine by definition; not every resolver says so.
+        // .localhost is this machine by definition, not every fucking resolver returns that
         IPAddress[] addresses = IPAddress.TryParse(host, out var literal)
             ? new[] { literal }
             : host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase)
                 ? new[] { IPAddress.Loopback, IPAddress.IPv6Loopback }
-                : await _resolve(host, token).ConfigureAwait(false);
+                : await Dns.GetHostAddressesAsync(host, token).ConfigureAwait(false);
         if (addresses.Length == 0)
             throw new SocketException((int)SocketError.HostNotFound);
 
@@ -317,8 +292,8 @@ public sealed class ScriptWebClient
             VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
         };
 
-        // One content object per message, and every content header goes on that same object. Content
-        // headers live on the content, so a second copy built after they were applied would drop them.
+        // one content object per message with every content header on it, a second copy built after the headers went
+        // on would drop them
         var content = body != null ? new ByteArrayContent(body) : null;
         bool typed = false;
         foreach (var (name, value) in headers)
@@ -356,8 +331,8 @@ public sealed class ScriptWebClient
             if (response.Content.Headers.ContentLength > MaxResponseBodyBytes)
                 return ScriptWebResult.Failed(url, TooLarge());
 
-            // Read against the byte cap and stop the moment it is crossed. With decompression on, this
-            // counts decompressed bytes, which is the number that matters.
+            // stop the moment the byte cap is crossed. with decompression on this counts decompressed bytes, the
+            // number that matters
             var buffer = new MemoryStream();
             var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
             await using (stream.ConfigureAwait(false))
@@ -390,8 +365,6 @@ public sealed class ScriptWebClient
         return encoding.GetString(bytes, start, length - start);
     }
 
-    // The charset the response names, UTF-8 when it names none or one this runtime does not know. Bytes
-    // that do not decode become U+FFFD rather than failing the request.
     private static Encoding EncodingFor(string? charset)
     {
         var name = charset?.Trim().Trim('"', '\'');
@@ -416,9 +389,7 @@ public sealed class ScriptWebClient
         return Utf8;
     }
 
-    // Short, and never a stack trace or anything the request carried. hopExpired says the hop's own
-    // budget ran out, which is a timeout whatever the stack reported it as: a body cut off mid-read can
-    // surface as a plain IO error.
+    // never a stack trace or request contents. hopExpired = timeout even if a cut-off body surfaced as an IO error
     private static ScriptWebResult Failure(Exception ex, string url, string host, TimeSpan timeout, CancellationToken cancel,
         bool hopExpired)
     {
@@ -493,8 +464,8 @@ public sealed class ScriptWebClient
     private static bool IsRedirect(HttpStatusCode status)
         => (int)status is 301 or 302 or 303 or 307 or 308;
 
-    // 301 and 302 turn a POST into a GET, and 303 turns anything but GET and HEAD into one, dropping the
-    // body. 307 and 308 repeat the request as it was.
+    // 301/302 turn POST into GET, 303 turns anything but GET/HEAD into GET and drops the body. 307/308 repeat the
+    // request as is
     private static (WebMethod Method, byte[]? Body) Redirected(HttpStatusCode status, WebMethod method, byte[]? body)
     {
         switch ((int)status)
@@ -514,7 +485,7 @@ public sealed class ScriptWebClient
            && string.Equals(a.IdnHost, b.IdnHost, StringComparison.OrdinalIgnoreCase)
            && a.Port == b.Port;
 
-    // Credentials the script meant for one origin are not handed to whatever origin it redirects to.
+    // credentials for one origin never follow a redirect to another
     private static void DropCredentials(List<KeyValuePair<string, string>> headers)
     {
         headers.RemoveAll(header =>

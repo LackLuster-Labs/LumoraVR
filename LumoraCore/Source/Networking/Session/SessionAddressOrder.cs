@@ -10,31 +10,13 @@ using System.Net.Sockets;
 
 namespace Lumora.Core.Networking.Session;
 
-// The order a joiner dials a session's addresses in.
-//
-// A host advertises every address it listens on: one direct address per network card, its public IPv6 address,
-// the address its router forwards, its NAT node (over IPv4, and IPv6 where the node has it), then Steam. A direct
-// address on a private range only answers from inside the host's own network, and each one that does not
-// answer costs a full connect timeout, so dialling them in advertised order left a remote joiner waiting out
-// every dead LAN card before Steam was ever tried. The order, ties keeping the host's:
-//   0  same network (cheap direct UDP), and this machine
-//   1  public direct addresses: a forwarded port, or IPv6, which has no NAT in the way
-//   2  the NAT node over IPv6, where a punch has only firewalls to get through
-//   3  the NAT node over IPv4: punch, then relay through the same node
-//   3.3 QUIC straight to the host (before LNL to the same address when preferred)
-//   3.5 TCP straight to the host, 3.7 TCP through the node's gate: only once no UDP way in has worked
-//   4  Steam, and transports this order does not know
-//   5  private addresses from some other network
-// IPv6 addresses are only dialled with IPv6 allowed and a public IPv6 address of our own, and QUIC and TCP only
-// where their transport is here and the settings allow it.
-//
-// Before dialling, every node named among the addresses gets the node's own UDP ping. A node that answers it
-// is dialled as usual. One that stays silent is behind a network that drops UDP: its punch and relay are passed
-// over, every other UDP address gets a second instead of five, and TCP through the node comes up within a few
-// seconds instead of after twenty. A node address with a TCP gate is also dialled over TCP, so a single address
-// (an invite, a link) still carries the TCP way in. -xlinka
+// try the node's TCP gate after punching and before UDP relay; retain relay for networks blocking TCP
+// when the node probe indicates blocked UDP, skip punch and relay and shorten other UDP attempts - xlinka
 public static class SessionAddressOrder
 {
+    private const string PunchOnly = Lumora.Nexus.Transport.LNL.LNLNetworkManager.PunchOnlyTag;
+    private const string RelayOnly = Lumora.Nexus.Transport.LNL.LNLNetworkManager.RelayOnlyTag;
+
     private const string NatScheme = Lumora.Nexus.Transport.LNL.LNLNetworkManager.NAT_SCHEME;
     private const string DirectScheme = Lumora.Nexus.Transport.LNL.LNLNetworkManager.SCHEME;
     private const string QuicScheme = Lumora.Nexus.Transport.LNQ.LNQSupport.Scheme;
@@ -42,14 +24,15 @@ public static class SessionAddressOrder
     private const string TcpNodeScheme = Lumora.Nexus.Transport.LNT.LNTNetworkManager.NAT_SCHEME;
     private const string SteamScheme = "steam";
 
-    // The network settings have the last word: a node address goes when neither punching nor relaying is
-    // allowed, Steam goes first, last or not at all as picked, and IPv6 goes when it is off or not here.
+    // network settings win, node addresses drop when punch and relay are both off and Steam goes first, last or not
+    // at all as picked
+    // IPv6 drops when its off or unavailable
     public static List<Uri> Order(IEnumerable<Uri> addresses)
     {
         var given = WithNodeTcp(addresses.Where(a => a != null).ToList());
         CheckNodeUdp(given);
         var networks = LocalNetworks();
-        return given
+        var ordered = given
             .Where(a => a != null && Allowed(a))
             .Distinct()
             .Select((address, index) => (address, index, rank: Rank(address, networks)))
@@ -57,25 +40,47 @@ public static class SessionAddressOrder
             .ThenBy(t => t.index)
             .Select(t => t.address)
             .ToList();
+        return TcpBeforeRelay(ordered);
     }
 
-    // How long one address gets before the next is tried. A host on the same network answers within
-    // milliseconds, so a private address still silent after a few seconds belongs to some other network
-    // (home routers share the same ranges, so it can even look like ours). A public address answers in one
-    // round trip, LNL answering from its own thread whatever the host's frame is doing, so five seconds of
-    // silence is a forward or a firewall that is not open. Steam gets its whole first-connect window: finding
-    // a relay route can take most of it. A NAT node address punches for five seconds, then sets up a relay
-    // through the node, which takes a few more; a node that does not know the session says so at once.
+    // node over udp with the same sessions tcp gate listed = punch alone, then tcp, then the udp relay alone
+    private static List<Uri> TcpBeforeRelay(List<Uri> ordered)
+    {
+        var result = new List<Uri>(ordered.Count + 2);
+        var placed = new HashSet<Uri>();
+        foreach (var address in ordered)
+        {
+            if (placed.Contains(address))
+                continue;
+            placed.Add(address);
+            var tcp = Is(address, NatScheme)
+                ? ordered.FirstOrDefault(a => Is(a, TcpNodeScheme) && !placed.Contains(a)
+                    && string.Equals(a.AbsolutePath, address.AbsolutePath, StringComparison.Ordinal))
+                : null;
+            if (tcp == null)
+            {
+                result.Add(address);
+                continue;
+            }
+            placed.Add(tcp);
+            if (Lumora.Nexus.Transport.NetworkOptions.AllowPunch)
+                result.Add(new UriBuilder(address) { Fragment = PunchOnly }.Uri);
+            result.Add(tcp);
+            result.Add(new UriBuilder(address) { Fragment = RelayOnly }.Uri);
+        }
+        return result;
+    }
+
+    // private addresses can refer to another LAN; local replies should arrive within milliseconds.
+    // direct public connections get five seconds. Relay route setup needs the full timeout - xlinka
     public static int ConnectTimeoutMs(Uri address)
     {
         if (Is(address, NatScheme))
             return 20000;
-        // A node gone silent over UDP says UDP is blocked here; another UDP address that answers at all does so
-        // within a round trip.
+        // a failed node UDP probe justifies a short direct-UDP timeout - xlinka
         if ((Is(address, DirectScheme) || Is(address, QuicScheme)) && Lumora.Nexus.Transport.NodeUdpCheck.UdpLooksBlocked)
             return BlockedUdpTimeoutMs;
-        // QUIC and direct TCP answer in a round trip or not at all; through the gate the node rings the host
-        // and waits up to ten seconds for it to call back.
+        // QUIC and direct TCP answer in a round trip or never, through the gate the node rings the host, up to 10 s
         if (Is(address, QuicScheme) || Is(address, TcpScheme))
             return 8000;
         if (Is(address, TcpNodeScheme))
@@ -84,8 +89,9 @@ public static class SessionAddressOrder
             return 16000;
         if (Is(address, DirectScheme) && IPAddress.TryParse(address.DnsSafeHost, out var ip))
         {
+            // private ranges overlap between networks so advertised LAN addresses need a short timeout - xlinka
             if (ip.AddressFamily == AddressFamily.InterNetwork && (IPAddress.IsLoopback(ip) || IsPrivate(ToUInt(ip))))
-                return 6000;
+                return 1500;
             return 5000;
         }
         return 10000;
@@ -123,7 +129,7 @@ public static class SessionAddressOrder
             return 3.7;
         if (Is(address, QuicScheme) || Is(address, TcpScheme))
         {
-            // Placed by where the same address would go over LNL: a foreign private one stays last.
+            // ranked like the same address over LNL, a foreign private one stays last
             var asDirect = new UriBuilder(address) { Scheme = DirectScheme }.Uri;
             int place = (int)Rank(asDirect, networks);
             if (place >= 5)
@@ -161,8 +167,7 @@ public static class SessionAddressOrder
             ? new System.Net.IPEndPoint(ip, address.Port)
             : null;
 
-    // Every node named gets its UDP ping, once a minute at most. Only off the main thread: the join runs on the
-    // thread pool, and a frame must never wait on a network answer.
+    // one UDP ping per node, once a minute at most. off the main thread only, a frame never waits on the network
     private static void CheckNodeUdp(List<Uri> addresses)
     {
         var nodes = addresses
@@ -183,7 +188,7 @@ public static class SessionAddressOrder
         }
     }
 
-    // An lnl-nat address whose node lists a TCP gate also goes in as lnt-nat, unless it is there already.
+    // lnl-nat addresses whose node lists a TCP gate also get an lnt-nat entry, unless already there
     private static List<Uri> WithNodeTcp(List<Uri> addresses)
     {
         if (Lumora.Nexus.Transport.NetworkManagerRegistry.FindForScheme(TcpNodeScheme) == null
@@ -214,7 +219,7 @@ public static class SessionAddressOrder
         return result;
     }
 
-    // 10/8, 172.16/12, 192.168/16, link-local 169.254/16 and carrier NAT 100.64/10.
+    // 10/8, 172.16/12, 192.168/16, link-local 169.254/16 and carrier NAT 100.64/10
     private static bool IsPrivate(uint ip)
         => (ip & 0xFF000000) == 0x0A000000
         || (ip & 0xFFF00000) == 0xAC100000
@@ -243,8 +248,7 @@ public static class SessionAddressOrder
         }
         catch
         {
-            // No card list means no address counts as same-network; the order still puts Steam ahead of
-            // private addresses.
+            // no NIC list, nothing counts as same-network. Steam still goes ahead of private addresses
         }
         return networks;
     }

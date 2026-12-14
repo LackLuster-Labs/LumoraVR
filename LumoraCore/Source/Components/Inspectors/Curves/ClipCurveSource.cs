@@ -13,17 +13,6 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components;
 
-// An animation clip opened in the curve editor, one track per animated property.
-//
-// A clip is an asset, so an edit is a new clip: the edited copy is encoded, stored in the local asset
-// store, and the provider's URL is pointed at it, the same path an audio edit takes. That URL write is
-// the only thing that replicates; every other machine fetches the new clip the way it fetched the old
-// one, and every animator playing it rebinds by itself. One undo step per edit, undoing the URL.
-//
-// Edits land on a private copy first, which is what this machine draws from until the saved clip has
-// loaded back. Saves queue behind each other on one machine and the last one wins, so a quick run of
-// edits costs a couple of stores rather than one per drag frame. A save that finds the URL moved under
-// it (an undo, someone else's edit) drops rather than writing over that change. -xlinka
 public sealed class ClipCurveSource : ICurveSource
 {
     private readonly AnimationProvider _provider;
@@ -40,7 +29,7 @@ public sealed class ClipCurveSource : ICurveSource
     private bool _saving;
     private bool _saveAgain;
     private LocaleText _step;
-    private Action<string>? _report;
+    private Action<LocaleText>? _report;
 
     public ClipCurveSource(AnimationProvider provider, Component owner)
     {
@@ -59,14 +48,14 @@ public sealed class ClipCurveSource : ICurveSource
         }
     }
 
-    public string Title
+    public LocaleText Title
     {
         get
         {
             var clip = Current;
             if (clip != null && !string.IsNullOrEmpty(clip.Name))
-                return clip.Name;
-            return _provider.Slot?.Name.Value ?? "Clip";
+                return LocaleText.Plain(clip.Name);
+            return _provider.Slot?.Name.Value is { } name ? LocaleText.Plain(name) : CurvesLocale.ClipUntitled;
         }
     }
 
@@ -85,17 +74,17 @@ public sealed class ClipCurveSource : ICurveSource
 
     public bool CanEdit => IsReady && !_provider.URL.IsBlockedByDrive && _provider.URL.IsWriteAllowed();
 
-    public string ReadOnlyReason
+    public LocaleText ReadOnlyReason
     {
         get
         {
             if (!IsReady)
-                return "the clip is loading";
+                return CurvesLocale.ClipLoading;
             if (_provider.URL.IsBlockedByDrive)
-                return "the clip is driven by something else";
+                return CurvesLocale.ClipDriven;
             if (!_provider.URL.IsWriteAllowed())
-                return "you may not change this clip here";
-            return "";
+                return CurvesLocale.ClipNotAllowed;
+            return LocaleText.Empty;
         }
     }
 
@@ -156,7 +145,7 @@ public sealed class ClipCurveSource : ICurveSource
         _workingVersion++;
     }
 
-    public void Commit(int track, IReadOnlyList<CurveKeyRow> before, IReadOnlyList<CurveKeyRow> after, LocaleText step, Action<string> report)
+    public void Commit(int track, IReadOnlyList<CurveKeyRow> before, IReadOnlyList<CurveKeyRow> after, LocaleText step, Action<LocaleText> report)
     {
         if (!CanEdit)
         {
@@ -181,8 +170,7 @@ public sealed class ClipCurveSource : ICurveSource
     {
     }
 
-    // The working copy goes once the clip it was saved into, or whatever replaced it, has loaded and no
-    // save is still on its way.
+    // drop the working copy once the clip it was saved into or its replacement has loaded and no save is pending
     private void Refresh()
     {
         var asset = AssetClip;
@@ -263,13 +251,13 @@ public sealed class ClipCurveSource : ICurveSource
                 var store = Engine.Current?.LocalDB;
                 if (store == null)
                 {
-                    report("there is no asset store to save into");
+                    report(CurvesLocale.NoStore);
                     break;
                 }
 
-                // Encoded here, on the world thread, so a drag landing mid-save cannot tear the copy.
+                // encoded on the world thread so a drag landing mid-save can't tear the copy
                 byte[] bytes = working.ToBytes();
-                report("Saving...");
+                report(CurvesLocale.Saving);
 
                 await WorldContext.ToBackground();
                 string? saved = await store.SaveAssetAsync(bytes, ".lanim").ConfigureAwait(false);
@@ -279,12 +267,12 @@ public sealed class ClipCurveSource : ICurveSource
                     break;
                 if (string.IsNullOrEmpty(saved))
                 {
-                    report("the clip could not be stored");
+                    report(CurvesLocale.NotStored);
                     break;
                 }
                 if (!SameUrl(_provider.URL.Value, baseUrl))
                 {
-                    report("the clip changed while saving; this edit was dropped");
+                    report(CurvesLocale.ChangedWhileSaving);
                     Drop();
                     break;
                 }
@@ -299,13 +287,13 @@ public sealed class ClipCurveSource : ICurveSource
                 _provider.URL.Value = edited;
                 if (!SameUrl(_provider.URL.Value, edited))
                 {
-                    report("the change was refused");
+                    report(CurvesLocale.ChangeRefused);
                     Drop();
                     break;
                 }
                 InspectorUndo.Record(_owner, new FieldEditUndoBatch(_provider.URL, baseUrl, edited, step));
                 _workingBase = edited;
-                report("Saved");
+                report(CurvesLocale.Saved);
             }
             while (_saveAgain);
         }
@@ -315,7 +303,7 @@ public sealed class ClipCurveSource : ICurveSource
         catch (Exception ex)
         {
             LumoraLogger.Error($"ClipCurveSource: saving the clip threw: {ex}");
-            _report?.Invoke($"saving failed: {ex.Message}");
+            _report?.Invoke(CurvesLocale.SaveFailed(ex.Message));
         }
         finally
         {
@@ -324,7 +312,7 @@ public sealed class ClipCurveSource : ICurveSource
         }
     }
 
-    // The machine id in a local:// address is case-sensitive and Uri equality lowercases it.
+    // fucking Uri equality lowercases it and the machine id in a local:// address is case-sensitive, compare OriginalString
     private static bool SameUrl(Uri? a, Uri? b)
         => ReferenceEquals(a, b) || (a != null && b != null && string.Equals(a.OriginalString, b.OriginalString, StringComparison.Ordinal));
 }

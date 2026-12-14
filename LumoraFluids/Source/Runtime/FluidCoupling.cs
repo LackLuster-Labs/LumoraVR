@@ -9,7 +9,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// The optional feel and two-way body response live beside the solver, through its existing world events. -xlinka
 public sealed class FluidCoupling
 {
     private static readonly ConditionalWeakTable<World, FluidCoupling> Worlds = new();
@@ -152,7 +151,7 @@ public sealed class FluidCoupling
     private float3 Position(int part) => _people.People.PartBone(_people.People.LocalSlot, part)?.GlobalPosition
         ?? _space.LocalRoot?.Slot.GlobalPosition ?? float3.Zero;
 
-    // View-only contact reports carry no substance index; a matching coat supplies its authored walking feel. -xlinka
+    // view-only contact reports carry no substance index, a matching coat supplies the authored walking feel -xlinka
     private FluidSubstance? SubstanceForPart(int part)
     {
         var substance = SubstanceAt(_people.Publisher.Substance[part]);

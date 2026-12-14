@@ -9,28 +9,26 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// One body of fluid: its substances, its ledger and one keeper. Particles live only on GPU machines and are never
-// sent; what every machine agrees on is the ledger, a sparse grid of settled cells the host writes. The saved
-// ledger members are guarded by FluidLedgerRule rather than marked host-only, so a saved cup a guest spawns still
-// arrives full; the session-only members are host-only and reset on load. -xlinka
+// particles stay on GPU machines, never sent. the ledger of settled host-written cells is the shared state
+// saved ledger members use FluidLedgerRule not host-only, so a guest-spawned saved cup arrives full -xlinka
 [ComponentCategory("Physics/Fluids")]
 public sealed class FluidSystem : Component, ICustomInspectorUI, IInspectorActionHandler
 {
-    // 64 commands, an entry pair each.
+    // 64 commands, an entry pair each
     public const int CommandRingLength = 128;
     public const float DefaultSpacing = 0.016f;
 
     [Group("Space")]
-    // m; 0 = the first substance's
+    // m, 0 = the first substances
     public readonly Sync<float> Spacing = new(0f);
-    // m; 0 = the thinnest spawn volume's depth over 3. Every tier keeps at least this fine a spacing.
+    // m, 0 = the thinnest spawn volume's depth / 3. every tier keeps at least this fine a spacing
     public readonly Sync<float> MaxSpacing = new(0f);
-    // m, half sizes are half of this; zero = unbounded
+    // m, half sizes are half of this, zero = unbounded
     public readonly Sync<float3> Bounds = new();
     public readonly Sync<float3> BoundsCenter = new();
     // m, local y
     public readonly Sync<float> KillBelow = new(-100f);
-    // m; 0 = always drawn
+    // m, 0 = always drawn
     public readonly Sync<float> MaxViewDistance = new(30f);
 
     [Group("Substances")]
@@ -45,15 +43,15 @@ public sealed class FluidSystem : Component, ICustomInspectorUI, IInspectorActio
     public readonly Sync<bool> MixColours = new(false);
     public readonly Sync<bool> KeepStains = new(true);
     public readonly Sync<int> ParticleHint = new(0);
-    // m; 0 = 3 x the ledger spacing
+    // m, 0 = 3 x the ledger spacing
     public readonly Sync<float> CellSize = new(0f);
 
-    // The saved ledger (int4 cells, see FluidCell), written by the host.
+    // saved ledger, int4 cells, see FluidCell, host-written
     [HideInInspector]
     public readonly SyncArray<int4> Cells = new();
     [HideInInspector]
     public readonly SyncArray<int> CellTint = new();
-    // x, y = packed RefID of a slot cells are keyed to; at most 255
+    // x, y = packed RefID of a slot cells are keyed to, at most 255
     [HideInInspector]
     public readonly SyncArray<int4> AnchorSlots = new();
     // at most 1024
@@ -66,8 +64,8 @@ public sealed class FluidSystem : Component, ICustomInspectorUI, IInspectorActio
     [HideInInspector]
     public readonly Sync<int> LedgerVersion = new(1);
 
-    // Host only. Index 0 is the world; every origin resets on load, so it is never saved either: a guest's saved
-    // cup whose load lands after the creation would otherwise carry it into a host-only member.
+    // host only. index 0 = the world. origins reset on load so this is never saved
+    // else a guest's saved cup whose load lands after the creation would carry it into a host-only member
     [NonPersistent]
     [HideInInspector]
     public readonly SyncArray<int4> Origins = new();
@@ -104,8 +102,8 @@ public sealed class FluidSystem : Component, ICustomInspectorUI, IInspectorActio
         FluidSpace.Ensure(World)?.Add(this);
     }
 
-    // Spacing, bounds and the substance list feed the packed records, and the substance records depend on the spacing.
-    // The ledger, keeper and ring members change all the time on the host and feed neither.
+    // spacing, bounds and substances feed the packed records, substance records depend on spacing
+    // ledger, keeper and ring members change constantly on the host and feed neither
     protected override void OnSyncMemberChanged(IChangeable member)
     {
         base.OnSyncMemberChanged(member);
@@ -128,8 +126,8 @@ public sealed class FluidSystem : Component, ICustomInspectorUI, IInspectorActio
         base.OnDestroy();
     }
 
-    // SPACING. The substance gives the spacing at the High tier; each tier scales it, never past the system's
-    // MaxSpacing; the ledger's cells are sized for the coarsest keeper, so every machine's bins resolve them.
+    // SPACING. each tier scales the substance's High spacing, never past MaxSpacing
+    // ledger cells are sized for the coarsest keeper, so every machine's bins resolve them
 
     public float HighSpacing
     {
@@ -142,8 +140,7 @@ public sealed class FluidSystem : Component, ICustomInspectorUI, IInspectorActio
         }
     }
 
-    // MaxSpacing, or when it is 0 the thinnest spawn volume's depth over 3, so a puddle is three layers deep on
-    // every tier.
+    // MaxSpacing, or at 0 the thinnest spawn volume's depth / 3 so a puddle is three layers deep on every tier
     public float EffectiveMaxSpacing
     {
         get
@@ -198,7 +195,7 @@ public sealed class FluidSystem : Component, ICustomInspectorUI, IInspectorActio
         }
     }
 
-    // The packed index of a substance among this system's live ones; 0 (the first) when it is not one of them.
+    // 0, the first, when its not one of this systems live substances
     public int SubstanceIndexOf(FluidSubstance? wanted)
     {
         if (wanted == null)
@@ -228,8 +225,7 @@ public sealed class FluidSystem : Component, ICustomInspectorUI, IInspectorActio
         return FirstSubstance?.Tint.Value ?? colorHDR.White;
     }
 
-    // Litres the ledger holds within radius of a world point. Every machine reads the same cells, the headless host
-    // included; anchored cells ride on props and people and are not counted where they lie.
+    // anchored cells ride on props and wearers and aren't counted where they lie
     public float LitresIn(float3 center, float radius)
     {
         if (Slot == null || radius <= 0f || !float.IsFinite(radius))
@@ -258,12 +254,11 @@ public sealed class FluidSystem : Component, ICustomInspectorUI, IInspectorActio
         return total;
     }
 
-    // Lets everything this machine simulates come to rest. The host puts it on the command ring, so every GPU machine
-    // settles it once and the keeper reports a full cell write.
+    // settles everything simulated. the host puts it on the command ring, every GPU machine settles once and the
+    // keeper reports a full cell write
     public void Settle() => FluidSpace.Find(World)?.Command(this, FluidCommandKind.Settle);
 
-    // Empties the system everywhere. Host-side only: a guest's machine has no right to the ring and asks through its
-    // own request ring instead.
+    // host only, a guest has no right to the ring and goes through its own request ring
     public void Clear() => FluidSpace.Find(World)?.Command(this, FluidCommandKind.ClearAll);
 
     public void BuildInspectorBody(UIBuilder ui)
@@ -299,7 +294,7 @@ public sealed class FluidSystem : Component, ICustomInspectorUI, IInspectorActio
                 Clear();
                 break;
             case "quality":
-                // Auto, then View only, then each tier up to Ultra, and round again.
+                // cycles Auto, View only, each tier up to Ultra, then wraps
                 int next = FluidQuality.Requested + 1;
                 FluidQuality.SetRequested(next > (int)FluidGpuTier.Ultra ? FluidQuality.Auto : next);
                 break;

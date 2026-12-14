@@ -10,31 +10,11 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// PACKING ONE WORLD'S GPU FRAME
-//
-// The world thread fills the frame block in late update, after held things have their final pose, and the device
-// steps it at the next drawn frame on the same thread, so nothing here is shared across threads. Lists keep their
-// capacity: past the first busy frame packing allocates nothing.
-//
-// What this packs: the header, the frames (the world, then one per container, whose liquid simulates in the
-// container's own space in the world's one chain), the systems, the substances, the colliders, the emitters' and
-// drains' commands and the reseeds a new layout or tier needs. The other lanes add theirs (people, bones, proxies,
-// spots, ledger changes, ring commands, queries) through FluidSpace.Packing, and Finish counts everything after them.
-//
-// Time. A focused world runs one sub-frame of min(Delta, 1/30 s): a hitch over 33 ms slows the fluid, it never
-// breaks it. A background world (10 Hz, Delta about 0.1 s) adds its Delta to PendingSeconds and the device runs ONE
-// sub-frame of at most 1/30 s per drawn frame out of it, with 2 substeps and no surface. Running ceil(Delta * 30)
-// at once would put three frames of simulation into one frame in nine. NextSubframe and ApplySubframe are that rule,
-// shared by the device and the headless checks. -xlinka
+// filled in late update once held things reach final pose, device steps it next drawn frame on the same thread
+// focused = one sub-frame of min(Delta, 1/30 s), a hitch slows the fluid but never breaks it
+// background = one sub-frame per drawn frame out of PendingSeconds, not ceil(Delta * 30) at once -xlinka
 public sealed class FluidFramePacker
 {
-    // FluidFrameHeader.Flags, FluidSystemRecord.Flags, FluidFrameRecord.Flags and FluidColliderRecord.Flags. The
-    // values live in L0's layout (FluidLayout and its GLSL mirror), which the kernels read, so these only name them.
-    // Keeper: this machine keeps at least one system here, and also bakes for view-only people. Bakes: bake
-    // candidates are collected this frame (4 Hz). FirstOfBlock: uploads and commands apply; a repeated background
-    // sub-frame of the same block has it clear. Bin: the keeper bins into the ledger table (4 Hz). Reconcile: a
-    // machine that does not keep compares its particles with the ledger (2 Hz). CommandsOnly: Delta was zero (a
-    // paused world), so the commands apply and no substep runs.
     public const uint FrameKeeper = FluidLayout.FrameKeeper;
     public const uint FrameBakes = FluidLayout.FrameBakes;
     public const uint FrameFocused = FluidLayout.FrameFocused;
@@ -57,24 +37,25 @@ public sealed class FluidFramePacker
     public const uint SystemMixColours = FluidLayout.SystemMixColours;
     public const uint SystemCollideWithWorld = FluidLayout.SystemCollideWithWorld;
 
-    // A container frame carries its container's index in Container.
+    // container frame carries its container's index in Container
     public const uint FrameRecordContainer = FluidLayout.FrameRecordContainer;
 
-    // Dynamic: under a rigid body, kinematic inside each substep and pushed back through the impulse table. Moved:
-    // more than a millimetre since last frame. NoStick: a FluidSurface with no stickiness, touched and never anchored.
+    // Dynamic = under a rigid body, kinematic inside each substep, pushed back through the impulse table
+    // Moved = over 1 mm since last frame
+    // NoStick = FluidSurface with no stickiness, touched but never anchored
     public const uint ColliderDynamic = FluidLayout.ColliderDynamic;
     public const uint ColliderTrigger = FluidLayout.ColliderTrigger;
     public const uint ColliderMoved = FluidLayout.ColliderMoved;
     public const uint ColliderDrain = FluidLayout.ColliderDrain;
     public const uint ColliderNoStick = FluidLayout.ColliderNoStick;
 
-    // FluidVolumeRecord.Kind in the summary: a drain's litres removed since the last summary (Index = drain index in
-    // FluidSpace.Drains), and a container's litres now (Index = container index in FluidSpace.Containers).
+    // FluidVolumeRecord.Kind. drain = litres removed since the last summary, Index into FluidSpace.Drains
+    // container = litres now, Index into FluidSpace.Containers
     public const uint VolumeDrain = 0;
     public const uint VolumeContainer = 1;
 
     public const float MaxSubframe = 1f / 30f;
-    // A background world never banks more than four sub-frames: past that the fluid slows instead of catching up.
+    // background world banks 4 sub-frames max, past that the fluid slows down instead of catching up
     public const float MaxPending = 4f * MaxSubframe;
     public const float SkinFraction = 0.3f;
     public const int BackgroundSubsteps = 2;
@@ -82,13 +63,13 @@ public sealed class FluidFramePacker
     public const double BinInterval = 0.25;
     public const double ReconcileInterval = 0.5;
     public const double BakeInterval = 0.25;
-    // Drains, being spheres on the GPU, cover a box with at most this many.
+    // drains are spheres on the GPU, a box drain uses at most this many
     public const int MaxDrainSpheres = 8;
-    // A wake box this big round the system's origin takes in every particle it has (FluidSpace.Wake).
+    // wake box this big round the system origin covers every particle, FluidSpace.Wake
     public const float WakeAllHalfSize = 1e6f;
 
     private readonly FluidSpace _space;
-    // Held: GPU seconds since the emitter last released a layer.
+    // Held = GPU seconds since the emitter last released a layer
     private readonly Dictionary<FluidEmitter, (double Carry, long Emitted, double StartedAt, bool WasFlowing, double Owed, double Held)> _emitters = new();
     private readonly Dictionary<FluidContainer, (float3 Position, floatQ Rotation, float Scale, float3 Velocity, float3 Spin, double At)> _containerPoses = new();
     private readonly List<FluidSystemRecord> _lastSystems = new();
@@ -113,7 +94,7 @@ public sealed class FluidFramePacker
         _space = space;
     }
 
-    // At least one block went to the device.
+    // true once a block went to the device
     public bool HasRun { get; private set; }
 
     public int Reseeds { get; private set; }
@@ -124,16 +105,16 @@ public sealed class FluidFramePacker
 
     public int RingCommands { get; private set; }
 
-    // Packs that woke every system (FluidSpace.Wake).
+    // packs that woke every system via FluidSpace.Wake
     public int WakeAlls { get; private set; }
 
-    // Ring entries lost to a gap wider than the ring (a machine that stopped updating for a while).
+    // ring entries lost to a gap wider than the ring, machine stopped updating for a while
     public int RingGaps { get; private set; }
 
-    // The frame index a system's particles carry: 0 for the world, a container's own otherwise.
+    // 0 for the world frame, else the container's frame index
     public int FrameOf(int systemIndex) => (uint)systemIndex < (uint)_frameOfSystem.Length ? _frameOfSystem[systemIndex] : 0;
 
-    // A world point or direction in a frame's space. The world frame is the world itself.
+    // world point or direction into a frame's space, frame 0 is the world itself
     public float3 PointToFrame(int frame, float3 global)
         => frame > 0 && frame < _frameSlots.Count && _frameSlots[frame] is { IsDestroyed: false } slot ? slot.GlobalPointToLocal(global) : global;
 
@@ -153,8 +134,7 @@ public sealed class FluidFramePacker
         _frameSlots.Clear();
     }
 
-    // The device's rule for one drawn frame: whether this block steps now, by how much, and whether this is its
-    // first sub-frame (the only one that uploads and applies commands).
+    // only a first sub-frame uploads and applies commands
     public static bool NextSubframe(FluidFrameBlock block, ref int steppedSequence, out float dt, out bool firstOfBlock)
     {
         dt = 0f;
@@ -172,7 +152,7 @@ public sealed class FluidFramePacker
         }
         if (block.PendingSeconds <= 1e-6)
         {
-            // Nothing to simulate (a paused world), but a fresh block's commands still apply once.
+            // nothing to simulate in a paused world but a fresh block's commands still apply once
             block.PendingSeconds = 0;
             return commands;
         }
@@ -181,7 +161,7 @@ public sealed class FluidFramePacker
         return true;
     }
 
-    // Writes the per-sub-frame header fields NextSubframe decided; the device calls it right before recording.
+    // writes the per-sub-frame header fields from NextSubframe, the device calls this right before recording
     public static void ApplySubframe(FluidFrameBlock block, float dt, bool firstOfBlock)
     {
         ref var header = ref block.Header;
@@ -190,7 +170,7 @@ public sealed class FluidFramePacker
         header.Sequence = (uint)block.Sequence;
         header.Commands = firstOfBlock ? (uint)block.Commands.Count : 0u;
         header.LedgerChanges = firstOfBlock ? (uint)block.LedgerChanges.Count : 0u;
-        // A block bins or reconciles once: on its first sub-frame, not on each repeat a background world spreads.
+        // bin and reconcile only on a block's first sub-frame, not on each repeat a background world spreads out
         uint once = firstOfBlock ? 0u : FrameBin | FrameReconcile;
         header.Flags = (header.Flags & ~(FrameFirstOfBlock | FrameCommandsOnly | once))
                        | (firstOfBlock ? FrameFirstOfBlock : 0u)
@@ -205,7 +185,7 @@ public sealed class FluidFramePacker
         bool focused = _space.Focused;
         double now = world.Time.TotalTime;
 
-        // Seconds this pack adds to the GPU's timeline; emitters and drains move exactly this much fluid.
+        // seconds this pack adds to the GPU timeline, emitters and drains move exactly this much fluid
         float step = float.IsFinite(delta) ? MathF.Max(0f, delta) : 0f;
         float added;
         if (focused)
@@ -277,7 +257,7 @@ public sealed class FluidFramePacker
         _substeps = focused ? Substeps(tier, added) : BackgroundSubsteps;
     }
 
-    // After every lane has packed: the header's counts, and whether the device may record nothing at all.
+    // after every lane packed, header counts and whether the device can skip recording entirely
     internal void Finish(FluidFrameBlock block)
     {
         var world = _space.World;
@@ -294,14 +274,14 @@ public sealed class FluidFramePacker
         h.Substeps = (uint)_substeps;
         h.DtSubstep = h.DtFrame / _substeps;
         h.Time = (float)world.Time.TotalTime;
-        // One hash grid serves every system, so it is cut for the coarsest: neighbours within h + skin always sit in
-        // the 27 cells around a particle.
+        // one hash grid for every system, sized for the coarsest, so neighbours within h + skin always sit in the 27
+        // cells around a particle
         float smoothing = 2f * coarsest;
         h.Skin = SkinFraction * smoothing;
         h.CellSize = smoothing + h.Skin;
         h.InvCellSize = 1f / h.CellSize;
         h.Capacity = (uint)FluidQuality.TotalCap(tier);
-        // Zero asks the solver to keep every allocated particle eligible to wake. -xlinka
+        // zero keeps every allocated particle eligible to wake -xlinka
         h.AwakeCapacity = 0;
         h.Substances = (uint)block.Substances.Count;
         h.Systems = (uint)block.Systems.Count;
@@ -333,14 +313,14 @@ public sealed class FluidFramePacker
         h.GridMask = grid - 1;
         h.SleepScale = _space.Budget.SleepScale;
 
-        // Asleep: the last summary said every region sleeps and nothing this frame wakes one (every wake source is a
-        // command: a wake box, an emit, a release). The device then records nothing, not even the summary read.
+        // every wake source is a command, wake box emit release
+        // asleep block means the device records nothing, not even the summary read
         block.Asleep = _space.SummariesTaken > 0 && _space.AllAsleep && block.Commands.Count == 0 && block.LedgerChanges.Count == 0;
         HasRun = true;
     }
 
-    // The substep count for the frame: enough that nothing moves more than 0.4 h per substep at the speed the last
-    // summary saw (or a fast collider brings), at least 2, at most the tier's less the ladder's cut.
+    // substeps so nothing moves over 0.4 h per substep at the last summary's speed or a fast collider's
+    // min 2, max the tier's minus the ladder's cut
     private int Substeps(FluidGpuTier tier, float dt)
     {
         float finest = float.MaxValue;
@@ -390,8 +370,8 @@ public sealed class FluidFramePacker
                 Flags = FrameRecordContainer,
                 Container = (uint)c,
             };
-            // The fictitious accelerations come from the pose history: linear from the second difference of the
-            // position, spin from the rotation delta, and its change for the Euler term.
+            // fictitious accelerations from the pose history, linear from the position's second difference, spin from
+            // the rotation delta and its change for the Euler term
             if (_containerPoses.TryGetValue(container, out var last) && now > last.At)
             {
                 float dt = (float)(now - last.At);
@@ -415,7 +395,7 @@ public sealed class FluidFramePacker
         }
     }
 
-    // Angular velocity taking `from` to `to` in dt, along the shortest way round.
+    // angular velocity that turns from into to over dt, shortest way round
     private static float3 Spin(floatQ from, floatQ to, float dt)
     {
         var delta = (to * from.Inverse).Normalized;
@@ -434,7 +414,7 @@ public sealed class FluidFramePacker
         var systems = _space.Systems;
         var head = _space.World.LocalUser?.Root?.HeadPosition;
         uint substanceBase = 0;
-        // Repacked every frame (a system's slot may move) and sent only when the bytes differ from what went up.
+        // repacked every frame since a system's slot can move, only sent when the bytes differ from the last upload
         block.Systems.Clear();
         for (int i = 0; i < systems.Count; i++)
         {
@@ -443,7 +423,7 @@ public sealed class FluidFramePacker
             var slot = system.Slot;
             if (system.IsDestroyed || slot == null || slot.IsDestroyed)
             {
-                // Going away this frame: it keeps its index until the space drops it, and simulates nothing.
+                // going away this frame, keeps its index until the space drops it and simulates nothing
                 block.Systems.Add(new FluidSystemRecord { Flags = SystemPaused, SubstanceBase = substanceBase, Frame = (uint)frame });
                 continue;
             }
@@ -453,8 +433,8 @@ public sealed class FluidFramePacker
             float kill = system.KillBelow.Value;
             if (frame == 0)
             {
-                // The kernels clamp to an axis-aligned box in the frame's space, so a turned system gets the box round
-                // its own: never tighter than what was authored.
+                // kernels clamp to an axis-aligned box in frame space, so a turned system gets the box around its
+                // own, never tighter than authored
                 var scale = slot.GlobalScale;
                 center = slot.LocalPointToGlobal(center);
                 half = TurnedHalf(slot.GlobalRotation, new float3(MathF.Abs(half.x * scale.x), MathF.Abs(half.y * scale.y), MathF.Abs(half.z * scale.z)));
@@ -518,7 +498,7 @@ public sealed class FluidFramePacker
         }
     }
 
-    // Half sizes of the axis-aligned box round a box turned by rotation.
+    // half sizes of the AABB around a box turned by rotation
     private static float3 TurnedHalf(floatQ rotation, float3 half)
     {
         var x = rotation * new float3(half.x, 0f, 0f);
@@ -530,8 +510,8 @@ public sealed class FluidFramePacker
             MathF.Abs(x.z) + MathF.Abs(y.z) + MathF.Abs(z.z));
     }
 
-    // A system this machine does not keep pauses past its MaxViewDistance and reseeds from its cells on return; one
-    // it keeps never pauses, since the keeper reports the same puddle from anywhere.
+    // systems this machine doesn't keep pause past MaxViewDistance and reseed from their cells on return
+    // a kept one never pauses, the keeper reports the same puddle from anywhere
     private bool DistancePaused(int index, FluidSystem system, float3? head, FluidGpuTier tier)
     {
         float far = system.MaxViewDistance.Value;
@@ -563,8 +543,9 @@ public sealed class FluidFramePacker
         _space.SubstancesDirty = false;
     }
 
-    // A new layout, a new tier or a fresh device world: the particles are rebuilt from the ledger, nearest-first, at
-    // this machine's spacing. The ledger table itself goes up with the ledger lane's changes.
+    // new layout, new tier or fresh device world means particles rebuilt from the ledger nearest first at this
+    // machine's spacing
+    // ledger table goes up with the ledger lane's changes
     private void PackReseeds(FluidFrameBlock block)
     {
         _reseed = false;
@@ -579,10 +560,6 @@ public sealed class FluidFramePacker
         Reseeds++;
     }
 
-    // The host's command ring, applied once on every GPU machine by sequence. A new reader starts at the current
-    // sequence, since what came before is already in the cells it reseeds from. The ledger lane's coordinator is the
-    // one reader (TakeCommands also hands the keeper its own Pickup removals); the packer reads the ring itself only
-    // when the coordinator could not start.
     private void PackRings(FluidFrameBlock block, FluidGpuTier tier)
     {
         var systems = _space.Systems;
@@ -617,7 +594,7 @@ public sealed class FluidFramePacker
             {
                 if (command.Kind == FluidCommandKind.Epoch)
                 {
-                    // A new epoch drops the loose bulk and starts again from the cells.
+                    // new epoch drops the loose bulk and restarts from the cells
                     block.Commands.Add(new FluidGpuCommand { Op = (uint)FluidGpuOp.ClearAll, System = (uint)i });
                     if (system.Cells.Count > 0)
                         block.Commands.Add(new FluidGpuCommand { Op = (uint)FluidGpuOp.Reseed, System = (uint)i, A = new float4(0f, system.Cells.Count, 0f, 0f) });
@@ -629,7 +606,7 @@ public sealed class FluidFramePacker
                 var gpu = command.ToGpu((uint)i, particles);
                 if (gpu.Op == (uint)FluidGpuOp.None)
                     continue;
-                // The ring speaks in the system's space; the kernels in the frame's.
+                // ring points are in system space, kernels want frame space
                 var point = PointToFrame(frame, slot.LocalPointToGlobal(command.Point));
                 gpu.A = new float4(point, gpu.A.w);
                 if (command.Kind is FluidCommandKind.Emit or FluidCommandKind.Burst)
@@ -644,14 +621,8 @@ public sealed class FluidFramePacker
         }
     }
 
-    // A stream, as the commands kernel lays it: each emit's particles fill disc layers one spacing apart behind the
-    // nozzle, perLayer = pi r^2 / d^2 to a layer. Two rules keep layers from landing on each other:
-    // - the carry is held until the stream has carried the last release a spacing out of the nozzle. At a high frame
-    //   rate a frame's share is one particle or less, and each would start on top of the last (1 m/s at 800 fps
-    //   moves 1.25 mm, a tenth of a spacing). Releasing on a full layer instead lets a leftover carry bring one a
-    //   frame early;
-    // - a nozzle too slow for its rate runs at rate / area instead (one layer a spacing apart is all a nozzle can
-    //   pass at its speed), so the stream still carries what was asked of it, about a layer each release. -xlinka
+    // hold the carry till the last release is a spacing out of the nozzle or high frame rates stack particles up, ffs
+    // a nozzle too slow for its rate runs at rate / area, about one layer a release -xlinka
     private void PackEmitters(FluidFrameBlock block, float added, FluidGpuTier tier)
     {
         var emitters = _space.Emitters;
@@ -688,7 +659,7 @@ public sealed class FluidFramePacker
             float speed = MathF.Max(0f, emitter.Speed.Value);
             float passes = (float)(Math.Max(0f, emitter.Rate.Value) * 1e-3 / (perLayer * (double)d * d));
             float streamSpeed = MathF.Max(speed, passes);
-            // How fast the last release clears the nozzle: the stream's speed, or gravity's from rest over d.
+            // speed the last release clears the nozzle at, stream speed or gravity from rest over d
             float clears = MathF.Max(streamSpeed, MathF.Sqrt(0.5f * gravity * d));
             double hold = clears > 1e-4f ? d / clears : double.MaxValue;
             var velocity = direction * speed;
@@ -714,7 +685,6 @@ public sealed class FluidFramePacker
             if (flowing && added > 0f)
             {
                 double litres = Math.Max(0f, emitter.Rate.Value) * (double)added;
-                // The last ladder rung before a tier drop: emit half now and owe the rest, paid back as room frees.
                 if (throttle)
                 {
                     state.Owed += litres * 0.5;
@@ -729,7 +699,7 @@ public sealed class FluidFramePacker
                 state.Carry += litres;
                 state.Held += added;
                 int count = (int)Math.Floor(state.Carry / particleLitres);
-                // No speed and no gravity: nothing carries a release away, so whole layers go as they fill.
+                // no speed and no gravity means nothing carries a release away, so whole layers go as they fill
                 bool cleared = hold < double.MaxValue ? state.Held >= hold : count >= perLayer;
                 if (count > 0 && cleared)
                 {
@@ -739,7 +709,7 @@ public sealed class FluidFramePacker
             }
             else if (!flowing && state.WasFlowing)
             {
-                // The whole particles still held go out with the last frame of the pour, so a pour is never short.
+                // whole particles still held go out on the pour's last frame so a pour is never short
                 int count = (int)Math.Floor(state.Carry / particleLitres);
                 if (count > 0)
                     Emit(block, emitter, index, startedAt, ref state, count, particleLitres, point, streamVelocity, spread, c);
@@ -774,7 +744,6 @@ public sealed class FluidFramePacker
         EmitCommands++;
     }
 
-    // A wake box round everything, per system: FluidSpace.Wake's answer to a seed.
     internal void WakeAll(FluidFrameBlock block)
     {
         var half = new float4(WakeAllHalfSize, WakeAllHalfSize, WakeAllHalfSize, 0f);
@@ -792,7 +761,7 @@ public sealed class FluidFramePacker
             var drain = drains[j];
             if (drain.IsDestroyed || !drain.Enabled.Value || drain.Slot is not { IsDestroyed: false } slot || !slot.IsActive)
                 continue;
-            // A rate of zero takes everything inside at once (B.x 0 = all); otherwise this pack's share of the rate.
+            // rate 0 takes everything inside at once, B.x 0 = all, else this pack's share of the rate
             float litres = drain.Rate.Value > 0f ? drain.Rate.Value * added : 0f;
             if (drain.Rate.Value > 0f && litres <= 0f)
                 continue;
@@ -821,8 +790,8 @@ public sealed class FluidFramePacker
         }
     }
 
-    // Deterministic on every machine: (RefID, FlowStartedAt, particle number), mixed so neighbouring particle numbers
-    // land far apart.
+    // deterministic on every machine from (RefID, FlowStartedAt, particle number), mixed so neighbouring particle
+    // numbers land far apart
     private static uint Seed(Component emitter, double startedAt, long particle)
     {
         ulong h = emitter.ReferenceID.RawValue * 0x9E3779B97F4A7C15UL;
@@ -836,7 +805,7 @@ public sealed class FluidFramePacker
 
     private static float MaxComponent(float3 v) => MathF.Max(MathF.Abs(v.x), MathF.Max(MathF.Abs(v.y), MathF.Abs(v.z)));
 
-    // RGBA8, r in the low byte, the way the kernels unpack a tint.
+    // RGBA8, r in the low byte, matches how the kernels unpack a tint
     public static uint PackRgba8(colorHDR c)
     {
         static uint Channel(float v) => (uint)Math.Clamp((int)MathF.Round((float.IsFinite(v) ? v : 0f) * 255f), 0, 255);

@@ -6,9 +6,7 @@ using System.Collections.Generic;
 
 namespace Lumora.Script;
 
-// A script's list. Out-of-range reads give the type's default and out-of-range writes do nothing, the
-// same as every other node that is handed something that is not there. A list that loses most of its
-// items lets go of the room they took, so emptying one keeps nothing the budget no longer counts.
+// trims storage after losing most items, so nothing stays held outside the budget
 public sealed class ScriptList<T> : ScriptCollection, IScriptBoxedList
 {
     private static readonly bool HoldsCollections = Nests<T>();
@@ -65,7 +63,7 @@ public sealed class ScriptList<T> : ScriptCollection, IScriptBoxedList
         return index >= 0 && RemoveAt(index);
     }
 
-    // One pass to count what goes and one to take it out, however many match.
+    // two passes however many match, one to count and one to remove
     public int RemoveAll(T item)
     {
         var comparer = EqualityComparer<T>.Default;
@@ -91,6 +89,21 @@ public sealed class ScriptList<T> : ScriptCollection, IScriptBoxedList
     }
 
     public int IndexOf(T item) => _items.IndexOf(item);
+
+    // stable, so every machine lands on the same list
+    public void Sort(IComparer<T> order, bool descending)
+    {
+        var kept = new (T Item, int At)[_items.Count];
+        for (int i = 0; i < kept.Length; i++)
+            kept[i] = (_items[i], i);
+        Array.Sort(kept, (a, b) =>
+        {
+            int by = order.Compare(a.Item, b.Item);
+            return by != 0 ? (descending ? -by : by) : a.At.CompareTo(b.At);
+        });
+        for (int i = 0; i < kept.Length; i++)
+            _items[i] = kept[i].Item;
+    }
 
     public bool Contains(T item) => _items.Contains(item);
 

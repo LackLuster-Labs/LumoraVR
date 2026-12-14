@@ -6,20 +6,13 @@ using System.Threading;
 using System.Threading.Tasks;
 using Lumora.Audio;
 using Lumora.Core.Assets;
+using Lumora.Script;
 using Room = Lumora.Audio.ImpulseResponse;
 
 namespace Lumora.Core.Components.Audio;
 
-// A recorded room carried by a listener, the way ReverbEffect carries a made one: everything the listener
-// hears plays through the impulse response in the clip, apart from sounds that skip effects. Mix runs from
-// the dry signal alone (0) through both at full level (0.5) to the room alone (1), Level is decibels on the
-// room only, PreDelay milliseconds before it starts.
-//
-// Once the clip has loaded it is prepared on a worker, converted to the mixer's rate and cut into blocks the
-// size of the mixer's frame, and handed to the filter, which fades it in. Until then the room is silent and
-// the dry signal passes; a new clip replaces the old room only once it is ready. Every machine prepares its
-// own from the same clip, so nothing but the fields crosses the wire. The response is normalised to unit
-// energy, so a room recorded hot and one recorded quiet come back at the level of what goes in. -xlinka
+// Level is decibels on the room only, PreDelay milliseconds. Mix 0 dry, 0.5 both at full level, 1 room alone
+// prepared per machine from the clip, only the fields cross the wire. response normalised to unit energy -xlinka
 [ComponentCategory("Audio")]
 public class ConvolutionReverbEffect : AudioEffect
 {
@@ -28,11 +21,12 @@ public class ConvolutionReverbEffect : AudioEffect
     [Range(ConvolutionSettings.MinMix, ConvolutionSettings.MaxMix, "0.00")]
     public readonly Sync<float> Mix;
 
-    // On the room only; the dry signal is never touched by it.
+    // room only, dry signal untouched
     [Range(ConvolutionSettings.MinLevel, ConvolutionSettings.MaxLevel, "0.0")]
     public readonly Sync<float> Level;
 
     [Range(ConvolutionSettings.MinPreDelay, ConvolutionSettings.MaxPreDelay, "0")]
+    [Quantity(typeof(TimeKind), "ms", Stored = "ms")]
     public readonly Sync<float> PreDelay;
 
     private readonly object _prepareLock = new();
@@ -52,7 +46,7 @@ public class ConvolutionReverbEffect : AudioEffect
         PreDelay = new Sync<float>(this, ConvolutionSettings.DefaultPreDelay);
     }
 
-    // The fields as stored; the filter clamps what it is given.
+    // raw field values, the filter clamps them
     public ConvolutionSettings Settings => new()
     {
         Mix = Mix.Value,
@@ -60,12 +54,12 @@ public class ConvolutionReverbEffect : AudioEffect
         PreDelay = PreDelay.Value,
     };
 
-    // The room handed to the filter: null until the clip has loaded and been prepared on this machine.
+    // null until the clip has loaded and been prepared on this machine
     public Room? PreparedResponse => _convolution?.Response;
 
     public bool IsPreparing => _preparing;
 
-    // Why the last clip could not be made into a room, or null.
+    // why the last clip failed to prepare, or null
     public string? PrepareFailure => _failure;
 
     private static int MixerFrameSize => Engine.Current?.AudioSystem?.Simulator.FrameSize ?? AudioSimulator.DefaultFrameSize;
@@ -76,14 +70,31 @@ public class ConvolutionReverbEffect : AudioEffect
         return _convolution;
     }
 
+    // a pair filter starts on the already prepared room, the main filter's preparation pushes every later one to it
+    protected override IAudioDspFilter CreatePairFilter()
+    {
+        var pair = new ConvolutionFilter(MixerSampleRate, Settings);
+        lock (_prepareLock)
+            pair.SetResponse(_convolution?.Response);
+        return pair;
+    }
+
+    private void SetResponseEverywhere(ConvolutionFilter filter, Room? room)
+    {
+        filter.SetResponse(room);
+        foreach (var pair in PairFilters)
+            ((ConvolutionFilter)pair).SetResponse(room);
+    }
+
     protected override void ApplySettings(IAudioDspFilter filter)
     {
         var convolution = (ConvolutionFilter)filter;
         convolution.Settings = Settings;
-        Refresh(convolution);
+        if (ReferenceEquals(convolution, _convolution))
+            Refresh(convolution);
     }
 
-    // The clip's own change reaches OnChanges; a new mixer frame size does not, so it is looked for here.
+    // clip changes reach OnChanges, a new mixer frame size doesn't, so check it here
     public override void OnCommonUpdate()
     {
         base.OnCommonUpdate();
@@ -98,8 +109,8 @@ public class ConvolutionReverbEffect : AudioEffect
         base.OnDestroy();
     }
 
-    // World thread. Starts a preparation when the clip, the mixer's rate or its frame has moved since the
-    // last one; a preparation overtaken by a newer one is dropped when it finishes.
+    // world thread. re-prepares when the clip, mixer rate or frame size changed, an overtaken preparation is dropped
+    // when it finishes
     private void Refresh(ConvolutionFilter filter)
     {
         var clip = ImpulseResponse.Asset;
@@ -114,7 +125,7 @@ public class ConvolutionReverbEffect : AudioEffect
                 lock (_prepareLock)
                 {
                     _generation++;
-                    filter.SetResponse(null);
+                    SetResponseEverywhere(filter, null);
                 }
                 _preparing = false;
                 _failure = null;
@@ -143,7 +154,7 @@ public class ConvolutionReverbEffect : AudioEffect
             lock (_prepareLock)
             {
                 if (generation == _generation)
-                    filter.SetResponse(room);
+                    SetResponseEverywhere(filter, room);
             }
         }
         catch (Exception ex)

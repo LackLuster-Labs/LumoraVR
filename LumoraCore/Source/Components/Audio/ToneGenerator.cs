@@ -4,13 +4,15 @@
 using System;
 using System.Threading;
 using Lumora.Audio;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Audio;
 
 [ComponentCategory("Audio")]
-public sealed class ToneGenerator : Component, IWorldAudioDataSource
+public sealed class ToneGenerator : Component, IWorldAudioFeed
 {
     [Range(0f, 24000f, "0.00")]
+    [Quantity(typeof(FrequencyKind))]
     public readonly Sync<float> Frequency = new(440f);
     [Range(0f, 1f, "0.000")]
     public readonly Sync<float> Amplitude = new(0.1f);
@@ -70,8 +72,8 @@ public sealed class ToneGenerator : Component, IWorldAudioDataSource
             _gain = 0f;
             return;
         }
-        // A source can feed several outputs in one mixer frame. Anchor its phase to DSP time so each
-        // gets the same samples, and changing frequency does not restart the wave. -xlinka
+        // one source can feed several outputs per mixer frame, phase anchored to DSP time so each gets the same
+        // samples and a frequency change doesnt restart the wave -xlinka
         if (now != _lastDsp)
         {
             double elapsed = double.IsNaN(_lastDsp) ? 0 : System.Math.Max(0, now - _lastDsp);

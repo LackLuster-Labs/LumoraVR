@@ -1,41 +1,107 @@
-﻿<Project Sdk="Godot.NET.Sdk/4.8.0-beta.1">
+﻿<Project Sdk="Godot.NET.Sdk/4.8.0">
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <!-- android uses mono and stays on .NET 10 - xlinka -->
+    <TargetFramework>net11.0</TargetFramework>
+    <TargetFramework Condition="'$(GodotTargetPlatform)' == 'android'">net10.0</TargetFramework>
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <LangVersion>preview</LangVersion>
     <Nullable>enable</Nullable>
     <UseAppLocalIcu>false</UseAppLocalIcu>
   </PropertyGroup>
-  <PropertyGroup>
-    <VlcWindowsX86Enabled>false</VlcWindowsX86Enabled>
-    <VlcWindowsArm64Enabled>false</VlcWindowsArm64Enabled>
-  </PropertyGroup>
   <Import Project="../MsbuildProps/AutoDetactPlatformDefines.props"/>
-  <Import Project="../MsbuildProps/DetectWindowsVlcNatives.props" Condition="$(Windows)"/>
+  <PropertyGroup>
+    <LumoraIsMac>$(macOS)</LumoraIsMac>
+    <LumoraIsLinuxArm64 Condition="$(Linux) And $(ISARM)">true</LumoraIsLinuxArm64>
+  </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="DiscordRichPresence" Version="1.2.1.24" />
-    <PackageReference Include="Steamworks.NET" Version="2024.8.0" Condition="$(Desktop)" />
-    <PackageReference Include="LiteNetLib" Version="2.0.2" />
-    <!-- libvlc natives for the desktop video backend. The Windows package drops libvlc/win-x64 next to
-         the assemblies; Linux has no package, so tools/libvlc_linux.py builds the bundle below. -xlinka -->
-    <PackageReference Include="LibVLCSharp" Version="3.10.1" Condition="$(Desktop)" />
+    <PackageReference Include="Steamworks.NET" Version="2024.8.0" Condition="'$(GodotTargetPlatform)' != 'android' And '$(GodotTargetPlatform)' != 'ios' And '$(LumoraIsMac)' != 'true' And '$(LumoraIsLinuxArm64)' != 'true'" />
+    <ProjectReference Include="../ThirdParty/Steamworks/Steamworks.NET.csproj" Condition="$(macOS)" />
+    <ProjectReference Include="../ThirdParty/SteamworksFrame/SteamworksFrame.csproj" Condition="'$(LumoraIsLinuxArm64)' == true" />
+    <ProjectReference Include="..\ThirdParty\LiteNetLib\LiteNetLib.csproj" />
+    <!-- linux gets its bundle from ThirdParty/LibVlc - xlinka -->
+    <PackageReference Include="LibVLCSharp" Version="3.10.1" Condition="'$(GodotTargetPlatform)' != 'android' And '$(GodotTargetPlatform)' != 'ios'" />
     <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.23.1" Condition="$(Windows)" />
   </ItemGroup>
-  <!-- The Linux libvlc bundle (python tools/libvlc_linux.py) rides in data_*/libvlc/linux-x64. Players
-       on SteamOS, the Frame and most distros have no libvlc to fall back on, so a Linux export without
-       it plays nothing but Theora. -xlinka -->
-  <ItemGroup Condition="$(Linux) And Exists('..\.natives\libvlc-linux-x64\lib\libvlc.so.5')">
-    <None Include="..\.natives\libvlc-linux-x64\**" LinkBase="libvlc\linux-x64" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  <!-- otherwise the package ships three architectures we cant use - xlinka -->
+  <PropertyGroup>
+    <VlcWindowsX86Enabled>false</VlcWindowsX86Enabled>
+    <VlcWindowsX64Enabled>false</VlcWindowsX64Enabled>
+    <VlcWindowsArm64Enabled>false</VlcWindowsArm64Enabled>
+  </PropertyGroup>
+  <Import Project="../MsbuildProps/DetectWindowsVlcNatives.props" Condition="$(Windows)" />
+  <PropertyGroup>
+    <LumoraNativeRoot Condition="'$(LumoraNativeRoot)' == '' And '$(LUMORA_NATIVE_ROOT)' != ''">$(LUMORA_NATIVE_ROOT)</LumoraNativeRoot>
+    <LumoraNativeRoot Condition="'$(LumoraNativeRoot)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/../../LumoraBuildCache/native'))</LumoraNativeRoot>
+    <LumoraToolsRid>$(RuntimeIdentifier)</LumoraToolsRid> <!-- this will always be the target -->
+    <LumoraToolsRid Condition="'$(LumoraToolsRid)' == ''">$([System.Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier)</LumoraToolsRid> <!-- this sets it to the host rid if one is not provided -->
+    <LumoraRequireNativeDependencies Condition="'$(LumoraRequireNativeDependencies)' == '' And '$(Configuration)' == 'ExportRelease' And '$(GodotTargetPlatform)' != 'android' And '$(GodotTargetPlatform)' != 'ios' And ('$(RuntimeIdentifier)' == 'win-x64' Or '$(RuntimeIdentifier)' == 'linux-x64' Or '$(LumoraIsMac)' == 'true')">true</LumoraRequireNativeDependencies>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(LumoraIsLinuxArm64)' == 'true' And Exists('$(LumoraNativeRoot)/libvlc-linux-x64/lib/libvlc.so.5')">
+    <None Include="$(LumoraNativeRoot)/libvlc-linux-x64/**" LinkBase="libvlc/linux-x64" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- executables and shared libraries cant load from the PCK - xlinka -->
+  <ItemGroup Condition="!$(Mobile) And Exists('$(LumoraNativeRoot)/tools/$(LumoraToolsRid)')">
+    <None Include="$(LumoraNativeRoot)/tools/$(LumoraToolsRid)/**" LinkBase="tools" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup Condition="!$(Mobile) And '$(GodotTargetPlatform)' != 'ios' And Exists('$(LumoraNativeRoot)/ffmpeg/$(LumoraToolsRid)')">
+    <None Include="$(LumoraNativeRoot)/ffmpeg/$(LumoraToolsRid)/**" LinkBase="ffmpeg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="ValidateNativeDependencies" BeforeTargets="PrepareForBuild" Condition="'$(LumoraRequireNativeDependencies)' == 'true' And '$(GodotTargetPlatform)' != 'android' And '$(GodotTargetPlatform)' != 'ios'">
+    <Error Condition="'$(LumoraToolsRid)' != 'win-x64' And '$(LumoraToolsRid)' != 'linux-x64' And '$(LumoraToolsRid)' != 'osx-x64' And '$(LumoraToolsRid)' != 'osx-arm64'" Text="No complete media bundle is configured for $(LumoraToolsRid)." />
+    <ItemGroup>
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/tools/$(LumoraToolsRid)/LICENSE-deno.md" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/tools/$(LumoraToolsRid)/LICENSE-yt-dlp.txt" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/tools/$(LumoraToolsRid)/yt-dlp.version" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/ffmpeg/$(LumoraToolsRid)/LICENSE-ffmpeg.txt" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/ffmpeg/$(LumoraToolsRid)/SOURCE-ffmpeg.txt" />
+    </ItemGroup>
+    <ItemGroup Condition="$(Windows)">
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/tools/win-x64/yt-dlp.exe" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/tools/win-x64/deno.exe" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/ffmpeg/win-x64/avcodec-62.dll" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/ffmpeg/win-x64/avutil-60.dll" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/ffmpeg/win-x64/swresample-6.dll" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/ffmpeg/win-x64/swscale-9.dll" />
+    </ItemGroup>
+    <ItemGroup Condition="$(Linux)">
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/tools/linux-x64/yt-dlp" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/tools/linux-x64/deno" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/ffmpeg/linux-x64/libavcodec.so.62" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/ffmpeg/linux-x64/libavutil.so.60" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/ffmpeg/linux-x64/libswresample.so.6" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/ffmpeg/linux-x64/libswscale.so.9" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/libvlc-linux-x64/lib/libvlc.so.5" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/libvlc-linux-x64/lib/load-order.txt" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/libvlc-linux-x64/manifest.json" />
+      <!-- a bundle older than the lock has no rtsp module and no global load list, so no h264 picture on most hosts - xlinka -->
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/libvlc-linux-x64/lib/global.txt" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/libvlc-linux-x64/plugins/access/liblive555_plugin.so" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/libvlc-linux-x64/plugins/codec/libsubsdec_plugin.so" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/libvlc-linux-x64/plugins/codec/libsubsusf_plugin.so" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/libvlc-linux-x64/plugins/codec/libsubstx3g_plugin.so" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/libvlc-linux-x64/plugins/codec/libwebvtt_plugin.so" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/libvlc-linux-x64/plugins/codec/liblibass_plugin.so" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/libvlc-linux-x64/plugins/codec/libcc_plugin.so" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/libvlc-linux-x64/plugins/codec/libdvbsub_plugin.so" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/libvlc-linux-x64/plugins/codec/libscte27_plugin.so" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/libvlc-linux-x64/plugins/codec/libspudec_plugin.so" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/libvlc-linux-x64/plugins/demux/libsubtitle_plugin.so" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/libvlc-linux-x64/plugins/text_renderer/libfreetype_plugin.so" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/libvlc-linux-x64/plugins/video_filter/libblend_plugin.so" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/libvlc-linux-x64/fonts/fonts.conf" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/libvlc-linux-x64/fonts/DejaVuSans.ttf" />
+      <LumoraRequiredNative Include="$(LumoraNativeRoot)/libvlc-linux-x64/fonts/DejaVuSans-Bold.ttf" />
+    </ItemGroup>
+    <Error Condition="!Exists('%(LumoraRequiredNative.Identity)')" Text="Missing native dependency: %(LumoraRequiredNative.Identity). Prepare the desktop dependencies before exporting." />
+  </Target>
   <ItemGroup>
     <ProjectReference Include="..\LumoraCore\LumoraCore.csproj" />
+    <ProjectReference Include="..\LumoraDesktop\LumoraDesktop.csproj" />
     <ProjectReference Include="..\LumoraHooks\LumoraHooks.csproj" />
     <ProjectReference Include="..\LumoraFluidsHooks\LumoraFluidsHooks.csproj" />
   </ItemGroup>
-  <!-- Garbage collection for a game. Past nine tenths of the machine's memory in use (the game, the browser,
-       everything else open) the runtime switched to full collections that stop every thread to compact, and with
-       a crowd in each was a 400 to 600 ms frame. It waits for the last few percent now. Workstation and concurrent are the defaults, spelled out so a later
-       setting elsewhere cannot flip them. -xlinka -->
+  <!-- hold off full collections until system memory pressure reaches 95% - xlinka -->
   <PropertyGroup>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
@@ -43,36 +109,27 @@
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="System.GC.HighMemoryPercent" Value="95" />
   </ItemGroup>
-  <!-- Desktop exports ship their code precompiled. Compiled on first call instead, the first open of
-       anything in a session cost two to four times its later opens: measured headless, the shader gallery's
-       first build took 974 ms against 480 ms precompiled, and the scratch space's worst first frame 175 ms
-       against 87 ms. Hot code is still recompiled at full optimisation later, so steady state is the same.
-       Only applies to publish, so editor builds are untouched; Android exports run on Mono and are left
-       alone. -xlinka -->
+  <!-- ReadyToRun cuts the first-use compilation stalls - xlinka -->
   <PropertyGroup Condition="'$(RuntimeIdentifier)' != '' And ($(RuntimeIdentifier.StartsWith('win-')) Or $(RuntimeIdentifier.StartsWith('linux-'))) And !$(RuntimeIdentifier.Contains('bionic'))">
     <PublishReadyToRun>true</PublishReadyToRun>
   </PropertyGroup>
-  <!-- for steam rt 4 builds -->
-  <!-- run with env vars UseAppLocalIcu=true IcuVersion="72.1.0.3" replace with current version -->
+  <!-- Steam Runtime builds supply their required ICU version - xlinka -->
   <ItemGroup Condition="$(Linux) And $(UseAppLocalIcu) And '$(IcuVersion)' != ''">
     <PackageReference Include="Microsoft.ICU.ICU4C.Runtime" Version="$(IcuVersion)" />
     <RuntimeHostConfigurationOption Include="System.Globalization.AppLocalIcu" Value="$(IcuVersion)" />
   </ItemGroup>
-  <!-- Copy LumoraCore.dll to addons folder after build -->
   <Target Name="CopyLumoraCoreToAddons" AfterTargets="Build">
     <MakeDir Directories="$(ProjectDir)addons\lumora\bin" />
     <Copy SourceFiles="$(OutputPath)LumoraCore.dll" DestinationFolder="$(ProjectDir)addons\lumora\bin" />
     <Copy SourceFiles="$(OutputPath)LumoraCore.pdb" DestinationFolder="$(ProjectDir)addons\lumora\bin" Condition="Exists('$(OutputPath)LumoraCore.pdb')" />
   </Target>
 
-  <!-- Copy LumoraHooks.dll to addons folder after build -->
   <Target Name="CopyLumoraHooksToAddons" AfterTargets="Build">
     <MakeDir Directories="$(ProjectDir)addons\lumora\bin" />
     <Copy SourceFiles="$(OutputPath)LumoraHooks.dll" DestinationFolder="$(ProjectDir)addons\lumora\bin" />
     <Copy SourceFiles="$(OutputPath)LumoraHooks.pdb" DestinationFolder="$(ProjectDir)addons\lumora\bin" Condition="Exists('$(OutputPath)LumoraHooks.pdb')" />
   </Target>
 
-  <!-- Copy LumoraMath.dll to addons folder after build -->
   <Target Name="CopyLumoraMathToAddons" AfterTargets="Build">
     <MakeDir Directories="$(ProjectDir)addons\lumora\bin" />
     <Copy SourceFiles="$(OutputPath)LumoraMath.dll" DestinationFolder="$(ProjectDir)addons\lumora\bin" />
@@ -85,8 +142,10 @@
   <ItemGroup Condition="$(Linux)">
     <None Remove="steam_api64.dll;libsteam_api.so" />
     <None Include="steam_api64.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
-          Condition="Exists('steam_api64.dll') And ('$(RuntimeIdentifier)' == '' Or $(RuntimeIdentifier.StartsWith('win')))" />
+          Condition="'$(LumoraIsMac)' != 'true' And Exists('steam_api64.dll') And ('$(RuntimeIdentifier)' == '' Or $(RuntimeIdentifier.StartsWith('win')))" />
     <None Include="libsteam_api.so" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
-          Condition="Exists('libsteam_api.so') And ('$(RuntimeIdentifier)' == '' Or $(RuntimeIdentifier.StartsWith('linux')))" />
+          Condition="'$(LumoraIsMac)' != 'true' And '$(LumoraIsLinuxArm64)' != 'true' And Exists('libsteam_api.so') And ('$(RuntimeIdentifier)' == '' Or $(RuntimeIdentifier.StartsWith('linux')))" />
+    <None Include="$(LumoraNativeRoot)/steamworks/linux-arm64/libsteam_api.so" Link="libsteam_api.so" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+          Condition="'$(LumoraIsLinuxArm64)' == 'true' And Exists('$(LumoraNativeRoot)/steamworks/linux-arm64/libsteam_api.so')" />
   </ItemGroup>
 </Project>

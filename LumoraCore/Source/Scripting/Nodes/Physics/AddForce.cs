@@ -6,8 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Pushes the rigid body the slot is part of, its own or the nearest above it, for this step, in newtons,
-// world space.
+// the body is the slot's own or the nearest one above it
 [Node("Physics/Forces/Add Force", Capability.Physics, Description = "Pushes the rigid body the slot is part of for this step, in newtons, world space.",
     Keywords = "push, thrust, physics force, propel")]
 public sealed class AddForce : ActionNode

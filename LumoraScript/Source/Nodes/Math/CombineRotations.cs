@@ -5,8 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Turning by first and then by then, as one rotation. A zero rotation counts as no turn, so an unwired
-// side leaves the other as it is rather than giving a rotation of no size.
+// a zero quat counts as identity, so an unwired side leaves the other as is instead of a zero rotation
 [Node("Math/Rotations/Combine", Description = "Turning by first and then by then, as one rotation.",
     Keywords = "multiply rotation, add rotation, quaternion multiply, rotate rotation")]
 public sealed class CombineRotations : ValueNode

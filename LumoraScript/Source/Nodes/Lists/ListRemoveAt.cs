@@ -3,8 +3,7 @@
 
 namespace Lumora.Script;
 
-// Takes out the item at index and moves the rest back. Outside the list nothing changes, removed is false
-// and the call fails, as it does without a list.
+// out of range changes nothing, removed is false and the call fails, same as no list
 [Node("Data/Lists/Remove At", Description = "Takes out the item at index and moves the rest back.",
     Keywords = "delete at, erase at")]
 public sealed class ListRemoveAt<T> : ActionNode

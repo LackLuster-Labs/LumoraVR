@@ -3,9 +3,7 @@
 
 namespace Lumora.Script;
 
-// A value with a memory. Build declares the ports and a Follow or FrameDelta shape, which the compiler
-// lowers. It computes wherever a value node could, and what it remembers lives in the script's instance,
-// so every machine running the script remembers its own. -xlinka
+// State belongs to each script instance and is local to its machine; values can be read anywhere a ValueNode can. - xlinka
 public abstract class MemoryNode : ScriptNode
 {
     public abstract void Build(FlowBuilder f);

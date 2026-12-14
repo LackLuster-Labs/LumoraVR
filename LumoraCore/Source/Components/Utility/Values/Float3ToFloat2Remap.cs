@@ -5,8 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives a float2 from two picked channels of a float3: the width and height of a box onto the size of a
-// quad. Picking W reads zero, as there is none.
+// picking W reads 0, a float3 has none
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(-100)]
 public class Float3ToFloat2Remap : Component

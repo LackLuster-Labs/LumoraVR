@@ -5,10 +5,7 @@ using System;
 
 namespace Lumora.Audio;
 
-// A chorus as plain numbers: the delay swings Depth milliseconds either side of Delay, Rate times a second.
-// Spread moves the right side's sweep up to half a cycle away from the left's (1 is opposite), Mix crossfades from
-// the dry signal (0) through equal parts (0.5) to the swept copy alone (1). Clamped pulls anything outside the
-// limits in, and a NaN falls back to that number's default.
+// Depth = ms either side of Delay. Rate = per second. Spread = 1 is opposite sweeps. Mix = 0 dry, 0.5 equal, 1 swept
 public struct ChorusSettings : IEquatable<ChorusSettings>
 {
     public const float MinRate = 0.01f;

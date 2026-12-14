@@ -7,8 +7,7 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// Dates compare by their ticks, whatever their kinds. Vectors, colors and rotations are equal when every
-// lane is; a NaN lane never is, and a rotation and its negation, which turn alike, are not equal here.
+// dates by ticks, Kind ignored. a NaN lane is never equal, and a rotation and its negation aren't equal here
 [Node("Logic/Comparison/Is Equal", Description = "Checks whether the two values are equal.",
     Keywords = "equals, same, equality")]
 public sealed class IsEqual : ValueNode

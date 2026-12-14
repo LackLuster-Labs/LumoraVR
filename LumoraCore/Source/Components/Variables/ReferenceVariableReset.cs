@@ -3,12 +3,11 @@
 
 namespace Lumora.Core.Components.Variables;
 
-// Resets a named reference variable to a fixed target on load and on duplicate.
 [ComponentCategory("Data/Variables")]
 [ComponentGenericTypes(GenericTypeGroup.WorldElements)]
 public class ReferenceVariableReset<T> : VariableResetBase<T> where T : class, IWorldElement
 {
-    // Empty clears the variable.
+    // empty clears the variable
     public readonly SyncRef<T> ResetTarget;
 
     public ReferenceVariableReset()

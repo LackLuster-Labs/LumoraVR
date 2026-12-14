@@ -9,7 +9,6 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// One graph node as the compiler resolved it: its overload, its behaviour and what feeds its inputs.
 internal sealed class ShaderNodeEntry
 {
     public GraphNode Node { get; }
@@ -36,12 +35,10 @@ internal sealed class ShaderNodeEntry
     private static readonly IReadOnlyDictionary<string, ShaderPortInfo> NoPorts = new Dictionary<string, ShaderPortInfo>();
     private static readonly ConcurrentDictionary<MethodInfo, IReadOnlyDictionary<string, ShaderPortInfo>> PortCache = new();
 
-    // A node method's ports read once, not on every compile: a gallery load compiles each graph and then a
-    // preview per node, every one of them walking the same methods for the same parameters and attributes,
-    // about 25 MB of reflection garbage a load. -xlinka
+    // cached, a gallery load walks the same methods per graph and per preview, about 25 MB of fucking reflection
+    // garbage -xlinka
     private static IReadOnlyDictionary<string, ShaderPortInfo> PortsOf(MethodInfo method) => PortCache.GetOrAdd(method, static m =>
     {
-        // Port names are the parameter names with the first letter lowered, or what [Port] says.
         var ports = new Dictionary<string, ShaderPortInfo>(StringComparer.Ordinal);
         foreach (var parameter in m.GetParameters())
         {

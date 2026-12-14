@@ -1,0 +1,39 @@
+about: occlusion and indirect lighting rebuild depth through an off centre eye frustum
+# a headset eye's frustum is off centre and columns[2] of its projection holds the shift
+# stock read only the focal terms, so each eye rebuilt its depth sheared sideways by its own shift (about 14 degrees
+# on common headsets) and the two eyes darkened and lit different sides of every wall and object
+# a centred camera has zero there, so desktop values come out bit for bit the same
+# the release script greps the binary for xr_screen_effects_offcentre, a verbose line the binary keeps
+
+@@ file: servers/rendering/renderer_rd/effects/ss_effects.cpp
+@@ hunk: marker
+@@ in: SSEffects::SSEffects() {
+@@ find
+	singleton = this;
+@@ replace
+	singleton = this;
+	// the release script looks for this line in the binary - xlinka
+	print_verbose("xr_screen_effects_offcentre: occlusion and indirect lighting follow each eye's frustum shift");
+@@ end
+
+@@ hunk: indirect lighting off centre
+@@ near: ssil.gather_push_constant.half_screen_pixel_size_x025[1] = ssil.gather_push_constant.half_screen_pixel_size[1] * 0.75;
+@@ find
+		ssil.gather_push_constant.NDC_to_view_add[0] = tan_half_fov_x * -1.0;
+		ssil.gather_push_constant.NDC_to_view_add[1] = tan_half_fov_y;
+@@ replace
+		// the eye's frustum shift, zero for a centred camera - xlinka
+		ssil.gather_push_constant.NDC_to_view_add[0] = (p_projection.columns[2][0] - 1.0f) * tan_half_fov_x;
+		ssil.gather_push_constant.NDC_to_view_add[1] = (p_projection.columns[2][1] + 1.0f) * tan_half_fov_y;
+@@ end
+
+@@ hunk: occlusion off centre
+@@ near: ssao.gather_push_constant.half_screen_pixel_size_x025[1] = ssao.gather_push_constant.half_screen_pixel_size[1] * 0.75;
+@@ find
+		ssao.gather_push_constant.NDC_to_view_add[0] = tan_half_fov_x * -1.0;
+		ssao.gather_push_constant.NDC_to_view_add[1] = tan_half_fov_y;
+@@ replace
+		// the eye's frustum shift, zero for a centred camera - xlinka
+		ssao.gather_push_constant.NDC_to_view_add[0] = (p_projection.columns[2][0] - 1.0f) * tan_half_fov_x;
+		ssao.gather_push_constant.NDC_to_view_add[1] = (p_projection.columns[2][1] + 1.0f) * tan_half_fov_y;
+@@ end

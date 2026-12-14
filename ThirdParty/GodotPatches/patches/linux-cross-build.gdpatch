@@ -1,0 +1,191 @@
+about: cross-compile platform=linuxbsd on Windows with clang, lld and llvm-ar
+# linux_sysroot=<path> enables this path
+# GCC SDK layout: <sdk>/<triple>/sysroot and <sdk>/lib/gcc/<triple>
+# other sysroots use <arch>-linux-gnu; target libraries and crash handling remain Linux-specific
+# Windows uses response files and invokes wayland-scanner without shell pipes
+
+@@ file: platform/linuxbsd/detect.py
+@@ hunk: sysroot and tools
+@@ near: def get_name():
+@@ find
+def get_name():
+    return "LinuxBSD"
+@@ replace
+def get_name():
+    return "LinuxBSD"
+
+
+def get_linux_sysroot():
+    # lumora: can_build runs before the options get read so it looks at the command line itself -xlinka
+    from SCons.Script import ARGUMENTS
+
+    return ARGUMENTS.get("linux_sysroot", "")
+
+
+def get_tools(env: "SConsEnvironment"):
+    # lumora: scons hands a windows host msvc's tools, the cross build wants clang's like android does -xlinka
+    if os.name == "nt":
+        return ["clang", "clang++", "as", "ar", "link"]
+    return ["default"]
+@@ end
+
+@@ hunk: build from windows
+@@ near: def can_build():
+@@ find
+def can_build():
+    if os.name != "posix" or sys.platform == "darwin":
+        return False
+@@ replace
+def can_build():
+    # lumora: a windows host builds for linux once its got a linux sysroot, no pkg-config needed with the
+    # builtin libraries and use_sowrap -xlinka
+    if os.name == "nt" and get_linux_sysroot():
+        return True
+
+    if os.name != "posix" or sys.platform == "darwin":
+        return False
+@@ end
+
+@@ hunk: sysroot option
+@@ near: BoolVariable("execinfo", "Use libexecinfo on systems where glibc is not available", False),
+@@ find
+        BoolVariable("execinfo", "Use libexecinfo on systems where glibc is not available", False),
+@@ replace
+        BoolVariable("execinfo", "Use libexecinfo on systems where glibc is not available", False),
+        (
+            "linux_sysroot",
+            "Linux sysroot to build against with clang, lld and llvm-ar from PATH, also lets a Windows host build",
+            "",
+        ),
+@@ end
+
+@@ hunk: cross toolchain
+@@ near: ## Compiler configuration
+@@ find
+    ## Compiler configuration
+
+    if "CXX" in env and "clang" in os.path.basename(env["CXX"]):
+@@ replace
+    ## Compiler configuration
+
+    # lumora: a gcc sdk keeps the sysroot at <sdk>/<triple>/sysroot with its gcc next to it, clang gets that gcc's
+    # libstdc++, libgcc and crt files through --gcc-toolchain. godot's sdk has no libatomic.a so it only gets asked
+    # for when there is one, anything that really needs it fails to link instead of grabbing the .so -xlinka
+    static_atomic = True
+    if env["linux_sysroot"]:
+        sysroot = os.path.abspath(env["linux_sysroot"]).replace("\\", "/")
+        triple = {
+            "x86_32": "i686-linux-gnu",
+            "x86_64": "x86_64-linux-gnu",
+            "arm32": "arm-linux-gnueabihf",
+            "arm64": "aarch64-linux-gnu",
+            "rv64": "riscv64-linux-gnu",
+            "ppc64": "powerpc64le-linux-gnu",
+            "loongarch64": "loongarch64-linux-gnu",
+        }[env["arch"]]
+        sdk_triple = os.path.basename(os.path.dirname(sysroot))
+        sdk = os.path.dirname(os.path.dirname(sysroot))
+        cross = [f"--sysroot={sysroot}"]
+        lib_dirs = [sysroot + d for d in ("/usr/lib", "/usr/lib64", "/lib", "/lib64")]
+        if sdk_triple.split("-")[0] == triple.split("-")[0] and os.path.isdir(os.path.join(sdk, "lib", "gcc", sdk_triple)):
+            triple = sdk_triple
+            cross.append(f"--gcc-toolchain={sdk}")
+            lib_dirs += [f"{sdk}/{sdk_triple}/lib", f"{sdk}/{sdk_triple}/lib64"]
+        cross.insert(0, f"--target={triple}")
+        static_atomic = any(os.path.isfile(d + "/libatomic.a") for d in lib_dirs)
+        env.Append(CCFLAGS=cross, LINKFLAGS=cross, ASFLAGS=cross + ["-c"])
+        env["use_llvm"] = True
+        if env["linker"] == "default":
+            env["linker"] = "lld"
+        env["AS"] = "clang"
+        env["AR"] = "llvm-ar"
+        env["RANLIB"] = "llvm-ranlib"
+
+        if os.name == "nt":
+            # fucking windows. scons set up win32 suffixes and cmd.exe's 8k line limit, godot's link and archive
+            # lines are miles past it so they go through response files. forward slashes in there or clang's gnu
+            # style parsing eats every backslash
+            from SCons.Subst import quote_spaces
+
+            env.use_windows_spawn_fix()
+            env["PROGSUFFIX"] = ""
+            env["OBJSUFFIX"] = ".o"
+            env["SHOBJSUFFIX"] = ".os"
+            env["SHLIBPREFIX"] = "lib"
+            env["SHLIBSUFFIX"] = ".so"
+            env["TEMPFILEARGESCFUNC"] = lambda arg: quote_spaces(arg).replace("\\", "/")
+            for com in ("ARCOM", "LINKCOM", "SHLINKCOM"):
+                env[com] = "${TEMPFILE('%s', '$%sSTR')}" % (env[com], com)
+
+    if "CXX" in env and "clang" in os.path.basename(env["CXX"]):
+@@ end
+
+@@ hunk: udev on a linux target
+@@ near: "libxkbcommon development libraries not found. Disabling dead key composition and key label support."
+@@ find
+    if platform.system() == "Linux":
+        if env["udev"]:
+@@ replace
+    # lumora: a linux sysroot means a linux target whatever the host is -xlinka
+    if platform.system() == "Linux" or env["linux_sysroot"]:
+        if env["udev"]:
+@@ end
+
+@@ hunk: libdl and crash handler
+@@ near: env.Append(LIBS=["pthread"])
+@@ find
+    if platform.system() == "Linux":
+        env.Append(LIBS=["dl"])
+
+    if platform.libc_ver()[0] != "glibc":
+@@ replace
+    if platform.system() == "Linux" or env["linux_sysroot"]:
+        env.Append(LIBS=["dl"])
+
+    if platform.libc_ver()[0] != "glibc" and not env["linux_sysroot"]:
+@@ end
+
+@@ hunk: libatomic.a only if there is one
+@@ near: # Link those statically for portability
+@@ find
+        if env["use_llvm"] and platform.system() != "FreeBSD":
+            env["LINKCOM"] = env["LINKCOM"] + " -l:libatomic.a"
+@@ replace
+        if env["use_llvm"] and platform.system() != "FreeBSD" and static_atomic:
+            env["LINKCOM"] = env["LINKCOM"] + " -l:libatomic.a"
+@@ end
+
+@@ file: platform/linuxbsd/wayland/SCsub
+@@ hunk: scanner without a shell
+@@ near: env.Append(BUILDERS=WAYLAND_BUILDERS)
+@@ find
+    env.Append(BUILDERS=WAYLAND_BUILDERS)
+@@ replace
+    env.Append(BUILDERS=WAYLAND_BUILDERS)
+
+# lumora: windows has no shell to pipe wayland-scanner through sed, so run whichever one is on PATH straight from
+# here and do sed's swap after -xlinka
+import os
+
+if os.name == "nt":
+    import subprocess
+
+    def wayland_scanner(mode, swap):
+        def run(target, source, env):
+            ret = subprocess.run([env.WhereIs("wayland-scanner"), "-c", mode, str(source[0]), str(target[0])]).returncode
+            if ret == 0 and env["use_sowrap"]:
+                with open(str(target[0]), encoding="utf-8", newline="\n") as f:
+                    lines = f.read().split("\n")
+                with open(str(target[0]), "w", encoding="utf-8", newline="\n") as f:
+                    f.write("\n".join(l.replace(swap, "../dynwrappers/wayland-client-core-so_wrap.h", 1) for l in lines))
+            return ret
+
+        return env.Run(run)
+
+    env.Append(
+        BUILDERS={
+            "WAYLAND_API_HEADER": Builder(action=wayland_scanner("client-header", "wayland-client-core.h"), single_source=True),
+            "WAYLAND_API_CODE": Builder(action=wayland_scanner("private-code", "wayland-util.h"), single_source=True),
+        }
+    )
+@@ end

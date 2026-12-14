@@ -2,15 +2,16 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Audio;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Audio;
 
-// A throbbing level: it swings Rate times a second between full and 1 - Depth. Spread turns the two sides' swings
-// apart, up to opposite at 1, which throws the sound from side to side.
+// Rate is Hz; gain ranges from 1-Depth to 1. Spread=1 puts the two channels in opposite phases.
 [ComponentCategory("Audio")]
 public class TremoloEffect : AudioEffect
 {
     [Range(TremoloSettings.MinRate, TremoloSettings.MaxRate, "0.00", exponential: true)]
+    [Quantity(typeof(FrequencyKind))]
     public readonly Sync<float> Rate;
 
     [Range(TremoloSettings.MinDepth, TremoloSettings.MaxDepth, "0.00")]
@@ -26,7 +27,7 @@ public class TremoloEffect : AudioEffect
         Spread = new Sync<float>(this, TremoloSettings.DefaultSpread);
     }
 
-    // The fields as stored; the filter clamps what it is given.
+    // raw field values, the filter clamps them
     public TremoloSettings Settings => new()
     {
         Rate = Rate.Value,

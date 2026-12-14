@@ -6,16 +6,12 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Variables;
 
-// Reads a named colorHDR variable and drives a plain color field with it: one scene-wide colour onto every light
-// and every tint that takes a plain colour. The same contract as ValueVariableDriver, for the one pair of types
-// a variable cannot cross, since a variable binds by its exact type. The colour carries over as it is; nothing
-// is clamped.
 [ComponentCategory("Data/Variables")]
 public class ColorVariableDriver : VariableBase<colorHDR>
 {
     public readonly FieldDrive<color> Target;
 
-    // Written to the target whenever the named variable does not exist.
+    // written to the target when the variable doesn't exist
     public readonly Sync<colorHDR> DefaultValue;
 
     public ColorVariableDriver()
@@ -57,9 +53,9 @@ public class ColorVariableDriver : VariableBase<colorHDR>
 
     protected override void BuildExtraInspectorRows(UIBuilder ui)
     {
-        InspectorStats.AddRow(ui, "Target", Target.Field == null
-            ? "none"
-            : Target.IsLinkValid ? Target.Field.ParentHierarchyToString() : "linked, not granted");
-        InspectorStats.AddRow(ui, "Source", HasVariable ? "variable" : "default value");
+        InspectorStats.AddRow(ui, VariablesLocale.Target, Target.Field == null
+            ? VariablesLocale.None
+            : Target.IsLinkValid ? Target.Field.ParentHierarchyToString() : VariablesLocale.NotGranted);
+        InspectorStats.AddRow(ui, VariablesLocale.Source, HasVariable ? VariablesLocale.FromVariable : VariablesLocale.DefaultValue);
     }
 }

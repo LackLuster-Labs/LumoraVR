@@ -9,8 +9,6 @@ using Lumora.Script;
 
 namespace Lumora.Fluids;
 
-// What a person holds in one hand, in millilitres: a scoop of goo, or what a sponge in that hand has soaked up, from
-// what they publish themselves. Tint is its colour when it has one.
 [Node("Physics/Fluids/Held Fluid", Capability.UsersRead, Description = "Reads how much fluid a person holds in a hand, including fluid held in a sponge, in millilitres.")]
 public sealed class HeldFluid : ReadNode
 {

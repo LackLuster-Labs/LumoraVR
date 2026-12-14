@@ -3,22 +3,19 @@
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives the entry the index picks. Works when something it reads changed: the index, an entry, or somebody
-// writing over the field it drives.
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(-100)]
 [ComponentGenericTypes(GenericTypeGroup.Values)]
 public class ValueSelector<T> : Component
 {
-    // Out-of-range indices wrap.
+    // out-of-range indices wrap
     public readonly Sync<int> Index;
 
     public readonly SyncFieldList<T> Values;
 
     public readonly HoldingFieldDrive<T> Target;
 
-    // A write that lands on the target goes into the entry it is showing, so editing the shown value edits
-    // the list.
+    // a write to the target goes into the shown entry, so editing the shown value edits the list
     public readonly Sync<bool> WriteBack;
 
     public static bool IsValidGenericType => DrivenValueTypes.IsPrimitive(typeof(T));
@@ -42,7 +39,7 @@ public class ValueSelector<T> : Component
             Values[SelectionIndex.Wrap(Index.Value, count)] = value;
     }
 
-    // The type default when the list is empty.
+    // type default when the list is empty
     public T Selected
     {
         get

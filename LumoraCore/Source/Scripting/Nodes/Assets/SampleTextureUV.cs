@@ -7,13 +7,9 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// The texture's colour at uv, blended from the four nearest texels of mip level mip: 0,0 is the top left
-// corner and 1,1 the bottom right, the way meshes lay pictures on. Past the edge the wrap decides:
-// repeat, clamp to the edge, mirror, or clear black past it. ok is false, and the colour clear black, for
-// a level it does not keep here, a texture with no pixels to read, or while a loaded picture's pixels
-// come back from its file: the first read starts that and they are there a moment later.
-[Node("Assets/Textures/Sample Texture UV", Capability.WorldRead, Description = "The texture's colour at uv, blended from the four nearest texels of mip level mip: 0,0 is the top left corner and 1,1 the bottom right, the way meshes lay pictures on.",
-    Keywords = "sample texture, color at uv, texture lookup, image color")]
+[Node("Assets/Textures/Sample Texture", Capability.WorldRead, Description = "The texture's colour at uv, blended from the four nearest texels of mip level mip: 0,0 is the top left corner and 1,1 the bottom right, the way meshes lay pictures on. A volume texture is read at uvw, 0 to 1 across each axis with texel centres at half steps: blended from the eight nearest texels, or the nearest one when filter is Point.",
+    Keywords = "sample texture, color at uv, texture lookup, image color, 3d texture, sample 3d texture, volume lookup, voxel, trilinear, density")]
+[FormerName("SampleVolumeUVW", Signature = "volumeTexture,float3,textureWrapMode,textureFilter,int")]
 public sealed class SampleTextureUV : ReadNode
 {
     [return: Port("color")]
@@ -25,5 +21,18 @@ public sealed class SampleTextureUV : ReadNode
             return default;
         ok = true;
         return level.Sample(uv, wrap);
+    }
+
+    [return: Port("color")]
+    public static color Run(ScriptContext ctx, IAssetProvider<VolumeTextureAsset>? texture, float3 uvw, out bool ok,
+        TextureWrapMode wrap = TextureWrapMode.Repeat, TextureFilter filter = TextureFilter.Linear, int mip = 0)
+    {
+        ok = false;
+        var texels = ScriptVolumes.Texels(ctx, texture);
+        if (texels == null || !float.IsFinite(uvw.x) || !float.IsFinite(uvw.y) || !float.IsFinite(uvw.z) || mip < 0 || mip >= texels.Levels)
+            return default;
+        ok = true;
+        var sampled = texels.Sample(uvw, filter == TextureFilter.Point ? VolumeFilter.Nearest : VolumeFilter.Trilinear, ScriptVolumes.WrapOf(wrap), mip);
+        return ScriptVolumes.ToColor(sampled);
     }
 }

@@ -9,24 +9,14 @@ using System.Threading;
 
 namespace Lumora.Audio.Wasapi;
 
-// Every audio endpoint the machine has, as capture sources.
-//
-// The engine's own audio layer captures one input device and has never heard of a loopback, so the only
-// way anybody could share what their PC was playing was to turn on Stereo Mix or install a virtual cable.
-// Windows has had loopback on every output since forever; this reads it directly:
-//   - "System audio": everything the machine plays EXCEPT this process. The one that matters. Loopback
-//     on the speakers also hears the room coming out of them, and streaming that back into the room is
-//     an echo with a delay on it. Windows 11 and newer only; left off the list where it cannot work.
-//   - every active output device, read back.
-//   - every active capture device, so a second mic or a line in can go out while voice stays on the first.
-// -xlinka
+// "System audio" = all output except this process, Windows 11+. speaker loopback would echo the room back -xlinka
 public static class WasapiEndpoints
 {
     public const string SystemAudioName = "System audio";
 
     private const int SystemSampleRate = 48000;
 
-    // Where the warnings go; the audio library has no logger of its own.
+    // audio lib has no logger of its own, warnings go here
     public static Action<string>? Warn { get; set; }
 
     internal static void Report(string message)
@@ -40,7 +30,7 @@ public static class WasapiEndpoints
         }
     }
 
-    // Process loopback arrived in build 20348; anything older fails the activation outright.
+    // process loopback needs build 20348+, older fails activation outright
     public static bool SystemLoopbackAvailable
         => OperatingSystem.IsWindows() && Environment.Is64BitProcess && Environment.OSVersion.Version.Build >= 20348;
 
@@ -91,9 +81,9 @@ public static class WasapiEndpoints
                 {
                     collection.Item(i, out device);
                     device.GetId(out string id);
-                    int rate = ProbeSampleRate(device);
-                    if (rate > 0)
-                        found.Add(new WasapiEndpointInput(id, FriendlyName(device) ?? id, kind, rate));
+                    var layout = ProbeLayout(device);
+                    if (layout is { } probed && probed.SampleRate > 0)
+                        found.Add(new WasapiEndpointInput(id, FriendlyName(device) ?? id, kind, probed.SampleRate, probed.Channels, probed.ChannelMask));
                 }
                 catch (Exception ex)
                 {
@@ -136,9 +126,9 @@ public static class WasapiEndpoints
         }
     }
 
-    // The rate is all the engine needs up front; the client is opened for real when capture starts.
+    // only rate and channels needed up front, the real client opens when capture starts
     [SupportedOSPlatform("windows")]
-    private static int ProbeSampleRate(IMMDevice device)
+    private static WasapiSampleLayout? ProbeLayout(IMMDevice device)
     {
         IAudioClient? client = null;
         IntPtr format = IntPtr.Zero;
@@ -148,11 +138,11 @@ public static class WasapiEndpoints
             device.Activate(ref iid, WasapiConstants.ClsctxAll, IntPtr.Zero, out object instance);
             client = (IAudioClient)instance;
             client.GetMixFormat(out format);
-            return WasapiSampleLayout.From(format).SampleRate;
+            return WasapiSampleLayout.From(format);
         }
         catch
         {
-            return 0;
+            return null;
         }
         finally
         {
@@ -162,8 +152,8 @@ public static class WasapiEndpoints
         }
     }
 
-    // Every active output device as somewhere to play: a second pair of speakers, or a virtual cable a
-    // streaming program captures. The id is what WasapiEndpointOutput opens.
+    // every active output device like second speakers or a virtual cable for streaming software. id is what
+    // WasapiEndpointOutput opens
     public static IReadOnlyList<AudioOutputEndpoint> EnumerateOutputs()
     {
         var found = new List<AudioOutputEndpoint>();
@@ -216,7 +206,7 @@ public static class WasapiEndpoints
         }
     }
 
-    // A machine with every output unplugged has no default, which is not worth a warning.
+    // no default when every output is unplugged, not worth a warning
     [SupportedOSPlatform("windows")]
     private static string? DefaultOutputId(IMMDeviceEnumerator enumerator)
     {
@@ -262,8 +252,7 @@ public static class WasapiEndpoints
         }
     }
 
-    // Asks for a capture of every process except this one and its children. The answer arrives on a
-    // callback, which is waited for here: the caller is the capture thread and has nothing else to do.
+    // every process except this one and its children. blocks on the callback, caller is the capture thread
     [SupportedOSPlatform("windows")]
     internal static IAudioClient? ActivateSystemLoopback()
     {
@@ -314,6 +303,91 @@ public static class WasapiEndpoints
         }
     }
 
+    // WAVEFORMATEXTENSIBLE, float, the layouts own channel mask. 40 bytes, the tail after the header is the valid
+    // bits, the mask, then the subformat guid
+    internal static IntPtr AllocateFloatLayout(int sampleRate, AudioSpeakerLayout layout)
+    {
+        int channels = layout.ChannelCount;
+        var pointer = Marshal.AllocHGlobal(40);
+        Marshal.StructureToPtr(new WaveFormat
+        {
+            FormatTag = WasapiConstants.FormatExtensible,
+            Channels = (ushort)channels,
+            SamplesPerSecond = (uint)sampleRate,
+            AverageBytesPerSecond = (uint)(sampleRate * 4 * channels),
+            BlockAlign = (ushort)(4 * channels),
+            BitsPerSample = 32,
+            ExtraSize = 22,
+        }, pointer, false);
+        Marshal.WriteInt16(pointer, 18, 32);
+        Marshal.WriteInt32(pointer, 20, unchecked((int)layout.Mask));
+        Marshal.Copy(WasapiConstants.SubtypeIeeeFloat.ToByteArray(), 0, pointer + 24, 16);
+        return pointer;
+    }
+
+    // output picker name to endpoint, exact name match else the default. null when theres no output at all
+    public static AudioOutputEndpoint? FindOutput(string? name)
+    {
+        var outputs = EnumerateOutputs();
+        AudioOutputEndpoint? fallback = null;
+        for (int i = 0; i < outputs.Count; i++)
+        {
+            var output = outputs[i];
+            if (!string.IsNullOrEmpty(name) && string.Equals(output.Name, name, StringComparison.Ordinal))
+                return output;
+            if (output.IsDefault)
+                fallback = output;
+        }
+        return fallback;
+    }
+
+    // speaker mask from the device's shared mode mix format. 0 if the device can't be queried, no mask in the format
+    // = default mask for the channel count
+    public static uint ProbeSpeakerMask(string endpointId)
+    {
+        uint mask = 0;
+        if (OperatingSystem.IsWindows())
+            ProbeOnMta(endpointId, ref mask);
+        return mask;
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void ProbeOnMta(string endpointId, ref uint result)
+    {
+        uint found = 0;
+        OnMtaThread(() => found = ProbeMask(endpointId));
+        result = found;
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static uint ProbeMask(string endpointId)
+    {
+        IAudioClient? client = null;
+        IntPtr format = IntPtr.Zero;
+        try
+        {
+            client = ActivateEndpoint(endpointId);
+            if (client == null)
+                return 0;
+            client.GetMixFormat(out format);
+            var header = Marshal.PtrToStructure<WaveFormat>(format);
+            uint mask = header.FormatTag == WasapiConstants.FormatExtensible && header.ExtraSize >= 22
+                ? unchecked((uint)Marshal.ReadInt32(format, 20))
+                : 0;
+            return mask != 0 ? mask : AudioSpeakerLayout.DefaultMask(header.Channels);
+        }
+        catch
+        {
+            return 0;
+        }
+        finally
+        {
+            if (format != IntPtr.Zero)
+                Marshal.FreeCoTaskMem(format);
+            Release(client);
+        }
+    }
+
     internal static IntPtr AllocateFloatStereo(int sampleRate)
     {
         var pointer = Marshal.AllocHGlobal(Marshal.SizeOf<WaveFormat>());
@@ -330,9 +404,9 @@ public static class WasapiEndpoints
         return pointer;
     }
 
-    // Straight to the interface, never through a class type: the enumerator is one object per process,
-    // so if anything else here already holds it the runtime hands back that holder's wrapper, and a cast
-    // to our own class type throws where a cast to the interface is only a QueryInterface.
+    // fucking COM interop, the enumerator is one object per process and if anything else already holds it the runtime
+    // returns that holders wrapper
+    // so cast straight to the interface, a plain QueryInterface, a cast to our own class type throws
     [SupportedOSPlatform("windows")]
     private static IMMDeviceEnumerator CreateEnumerator()
         => (IMMDeviceEnumerator)Activator.CreateInstance(Type.GetTypeFromCLSID(EnumeratorClassId, throwOnError: true)!)!;
@@ -346,8 +420,8 @@ public static class WasapiEndpoints
             Marshal.ReleaseComObject(instance);
     }
 
-    // COM wants the enumerator, and any client the audio thread calls, on a multithreaded apartment, and
-    // the caller may be the engine's main thread, which is whatever the host made it.
+    // COM needs the enumerator and any client the audio thread calls on a multithreaded apartment
+    // caller may be the engine's main thread, whatever the host made it
     [SupportedOSPlatform("windows")]
     internal static void OnMtaThread(Action action)
     {

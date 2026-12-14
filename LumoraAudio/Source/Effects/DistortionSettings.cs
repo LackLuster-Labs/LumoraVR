@@ -5,10 +5,7 @@ using System;
 
 namespace Lumora.Audio;
 
-// A distortion as plain numbers: Drive is the gain into the curve and Level the gain after it, both in decibels;
-// Tone is the corner of the low-pass on the distorted signal in hertz; Mix crossfades from the dry signal (0) to
-// the distorted one alone (1). Clamped pulls anything outside the limits in, and a NaN falls back to that number's
-// default.
+// Drive into the curve and Level after it are dB. Tone = Hz, low-pass on the distorted signal. Mix = 0 dry, 1 wet
 public struct DistortionSettings : IEquatable<DistortionSettings>
 {
     public const float MinDrive = 0f;

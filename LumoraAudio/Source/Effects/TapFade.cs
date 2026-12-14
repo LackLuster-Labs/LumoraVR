@@ -6,9 +6,8 @@ using System.Runtime.CompilerServices;
 
 namespace Lumora.Audio;
 
-// A delay line's read head that moves by crossfading from the old tap to the new one instead of sliding along,
-// so a change of delay time neither clicks nor bends the pitch. One move at a time: a target that changes
-// during a crossfade is taken up once it is done.
+// read head that moves by crossfading old tap to new, never sliding, so a delay change doesn't click or bend pitch
+// one move at a time, a target that changes mid-crossfade is picked up when it's done
 internal struct TapFade
 {
     public int Tap;
@@ -22,7 +21,7 @@ internal struct TapFade
 
     public readonly bool Settled => !Fading && Tap == Target;
 
-    // At control rate.
+    // control rate
     public void Begin()
     {
         if (Fading || Tap == Target)
@@ -40,7 +39,7 @@ internal struct TapFade
         Fading = false;
     }
 
-    // Once per sample while fading, after both taps have been read and blended by Fade.
+    // once per sample while fading, after Fade has read and blended both taps
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Advance()
     {

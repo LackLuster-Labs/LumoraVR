@@ -3,7 +3,6 @@
 
 namespace Lumora.Script;
 
-// Whether the character is a lower case letter.
 [Node("Strings/Characters/Is Lower", Description = "Whether the character is a lower case letter.")]
 public sealed class IsLower : ValueNode
 {

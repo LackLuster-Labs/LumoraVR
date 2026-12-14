@@ -18,11 +18,6 @@ using Lumora.Core.Twitch;
 
 namespace Lumora.Core.Components.Twitch;
 
-// The chat column: channel name and connection state on top, a scrolling list of wrapped rows below.
-// Everything under the slot is LOCAL. Each peer reads the channel itself, so a replicated row set
-// would arrive twice on every machine and cost the session traffic for text it already has. The
-// panel follows the newest row until the reader scrolls up, and picks the tail back up when they
-// scroll down again. -xlinka
 [ComponentCategory("Media/Twitch")]
 public sealed class TwitchChatPanel : Component
 {
@@ -32,18 +27,18 @@ public sealed class TwitchChatPanel : Component
     public readonly Sync<bool> ShowEvents;
     public readonly Sync<bool> ShowBadges;
 
-    // Authored in pixels and scaled by whoever places the panel, the way the player's controls are.
+    // pixels, scaled at placement like the player's controls
     public const float PanelWidth = 520f;
     public const float PanelHeight = 900f;
     private const float HeaderHeight = 46f;
     private const float Padding = 12f;
     private const float RowSpacing = 6f;
-    // The frame behind the panel, in the same pixel space, so it scales with the column.
-    private const float FrameMargin = 30f;
+    // backing frame, same pixel space so it scales with the column
+    public const float FrameMargin = 30f;
     private const float FrameRadius = 30f;
     private const float FrameDepth = 6f;
-    // Glyph width as a share of the font size, for the row height estimate. Generous on purpose:
-    // a row that is a line too tall is padding, a row that is a line too short clips its text.
+    // glyph width as a fraction of font size, for the row height estimate
+    // generous on purpose, a line too tall is padding, a line too short clips text
     private const float GlyphWidthRatio = 0.5f;
     private const float LineHeightRatio = 1.3f;
     private const float RowPadX = 12f;
@@ -70,13 +65,10 @@ public sealed class TwitchChatPanel : Component
     private Slot? _spriteRoot;
     private SpriteSet? _spriteSet;
     private readonly HashSet<string> _spriteNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-    // Pictures still on their way: once one lands the rows re-shape for its true width, and an
-    // animated one gets a material that plays its strip.
     private readonly Dictionary<string, (ImageProvider image, Sprite sprite)> _pendingSprites = new Dictionary<string, (ImageProvider, Sprite)>(StringComparer.OrdinalIgnoreCase);
     private float _spritePoll;
-    // Enough for a busy channel's active set; past this, an emote shows as its name.
+    // enough for a busy channel, past this an emote shows as its name
     private const int MaxSprites = 600;
-    // Emotes stand taller than the text the way a web chat draws them; the line grows with them.
     private const string SpriteOpen = "<size=150%><sprite=";
     private const string SpriteClose = "></size>";
     private readonly List<Row> _rowList = new List<Row>();
@@ -84,11 +76,10 @@ public sealed class TwitchChatPanel : Component
 
     private TwitchChat? _bound;
     private bool _built;
-    private bool _followTail = true;
+    private ScrollFollow? _follow;
     private bool _contentDirty;
-    private bool _pinTail;
-    private bool _applyingScroll;
-    private float _lastPinned = -1f;
+    // rows taken off above a view scrolled back since the last height pin, it moves up by as much to stay on its lines
+    private float _cutAbove;
 
     private struct Row
     {
@@ -141,7 +132,7 @@ public sealed class TwitchChatPanel : Component
         frameMesh.Size.Value = new float2(PanelWidth + FrameMargin * 2f, PanelHeight + FrameMargin * 2f);
         frameMesh.CornerRadius.Value = FrameRadius;
         frameMesh.CornerSegments.Value = 4;
-        frameMesh.DualSided.Value = false;
+        frameMesh.DoubleSided.Value = false;
         var frameMaterial = DashGlass.Attach(frameSlot);
         var frameRenderer = frameSlot.AttachComponent<MeshRenderer>();
         frameRenderer.Mesh.Target = frameMesh;
@@ -159,7 +150,7 @@ public sealed class TwitchChatPanel : Component
 
         var fontSlot = _root.AddSlot("Font");
         _font = fontSlot.AttachComponent<FontProvider>();
-        _font.URL.Value = ImportDialog.ResolveFontUrl(World) ?? DashTheme.FontRegular;
+        _font.URL.Value = ImportPanel.ResolveFontUrl(World) ?? DashTheme.FontRegular;
         if (_font.FallbackURLs.Count == 0)
             _font.FallbackURLs.Add(DashTheme.FontRegular);
         _titleFont = fontSlot.AttachComponent<FontProvider>();
@@ -169,17 +160,16 @@ public sealed class TwitchChatPanel : Component
 
         var content = _root.AddSlot("Content");
         Fill(content.AttachComponent<RectTransform>());
-        // Its own chunk, drawn above the root's backdrop: inside one chunk a rounded panel's mesh
-        // lands after the images and would paint over them.
-        content.AttachComponent<GraphicChunkRoot>();
+        // own chunk, in a shared one a rounded panel mesh lands after the images and paints over, ffs
+        content.AttachComponent<DrawBatchRoot>();
         var column = content.AttachComponent<VerticalLayout>();
         column.Spacing.Value = 8f;
         column.PaddingLeft.Value = Padding;
         column.PaddingRight.Value = Padding;
         column.PaddingTop.Value = Padding;
         column.PaddingBottom.Value = Padding;
-        column.ForceExpandWidth.Value = true;
-        column.ForceExpandHeight.Value = false;
+        column.StretchWidth.Value = true;
+        column.StretchHeight.Value = false;
 
         var header = content.AddSlot("Header");
         header.AttachComponent<RectTransform>();
@@ -191,20 +181,20 @@ public sealed class TwitchChatPanel : Component
         headerLayout.PaddingRight.Value = 8f;
         headerLayout.PaddingTop.Value = 7f;
         headerLayout.PaddingBottom.Value = 7f;
-        headerLayout.ForceExpandWidth.Value = false;
-        headerLayout.ForceExpandHeight.Value = true;
+        headerLayout.StretchWidth.Value = false;
+        headerLayout.StretchHeight.Value = true;
 
         var ui = new UIBuilder(header);
         ui.Font(_titleFont);
         ui.TextColor(DashTheme.Text);
         ui.PushStyle().MinWidth(0f).PreferredWidth(0f).FlexibleWidth(1f);
-        _title = ui.Text("Chat", 21f, DashTheme.Text);
+        _title = ui.Text(TwitchLocale.Title, 21f, DashTheme.Text);
         _title.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
         _title.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         _title.WordWrap.Value = false;
         ui.PopStyle();
 
-        // Connection state as a chip on the right, the way the dash marks a state.
+        // connection state chip on the right, same as the dash
         var chip = header.AddSlot("Status");
         chip.AttachComponent<RectTransform>();
         Metrics(chip, 128f, 128f, 0f, 0f, 0f, 1f);
@@ -223,12 +213,12 @@ public sealed class TwitchChatPanel : Component
         var close = closeUi.Button("×", OnClosePressed, DashTheme.Field);
         closeUi.PopStyle();
         close.Slot.Name.Value = "Close";
-        foreach (var driver in close.ColorDrivers)
+        foreach (var driver in close.StateTints)
         {
             if (driver == null || driver.IsDestroyed)
                 continue;
-            driver.HighlightColor.Value = DashTheme.Negative;
-            driver.PressedColor.Value = DashTheme.SurfacePressed;
+            driver.HoverColor.Value = DashTheme.Negative;
+            driver.PushedColor.Value = DashTheme.SurfacePressed;
             driver.Apply();
         }
 
@@ -237,19 +227,19 @@ public sealed class TwitchChatPanel : Component
         Metrics(body, 0f, 0f, 1f, 0f, 0f, 1f);
         var bodyLayout = body.AttachComponent<HorizontalLayout>();
         bodyLayout.Spacing.Value = 6f;
-        bodyLayout.ForceExpandWidth.Value = false;
-        bodyLayout.ForceExpandHeight.Value = true;
+        bodyLayout.StretchWidth.Value = false;
+        bodyLayout.StretchHeight.Value = true;
 
         var viewport = body.AddSlot("Viewport");
         _viewportRect = viewport.AttachComponent<RectTransform>();
         Metrics(viewport, 0f, 0f, 1f, 0f, 0f, 1f);
-        viewport.AttachComponent<Mask>().ShowMaskGraphic.Value = false;
+        viewport.AttachComponent<Mask>().ShowShape.Value = false;
         _scroll = viewport.AttachComponent<ScrollRect>();
-        _scroll.ScrollChanged += OnScrolled;
+        _follow = new ScrollFollow(_scroll);
 
         _rows = viewport.AddSlot("Rows");
         _rowsRect = _rows.AttachComponent<RectTransform>();
-        // Top-anchored; the height is pinned from the rows so the scroll range is always right.
+        // top-anchored, height pinned from the rows so the scroll range stays right
         _rowsRect.AnchorMin.Value = new float2(0f, 1f);
         _rowsRect.AnchorMax.Value = new float2(1f, 1f);
         _rowsRect.OffsetMin.Value = new float2(0f, -PanelHeight);
@@ -257,22 +247,19 @@ public sealed class TwitchChatPanel : Component
         var rowsLayout = _rows.AttachComponent<VerticalLayout>();
         rowsLayout.Spacing.Value = RowSpacing;
         rowsLayout.PaddingRight.Value = 2f;
-        rowsLayout.ForceExpandWidth.Value = true;
-        rowsLayout.ForceExpandHeight.Value = false;
+        rowsLayout.StretchWidth.Value = true;
+        rowsLayout.StretchHeight.Value = false;
         _scroll.Content.Target = _rowsRect;
 
         _bar = DashScrollbar.InColumn(body);
-        _bar.Bind(_scroll, _viewportRect, _rowsRect, OnScrolled);
+        _bar.Bind(_scroll, _viewportRect, _rowsRect);
 
-        // The pictures behind the rows' sprite tags: one child slot per emote or badge, made the first
-        // time a message needs it and kept for the life of the panel.
+        // images behind the rows' sprite tags, one child slot per emote or badge
+        // made on first use, kept for the panel's life
         _spriteRoot = _root.AddSlot("Sprites");
         _spriteSet = _spriteRoot.AttachComponent<SpriteSet>();
     }
 
-    // A video player's chat goes back behind the player's Chat button. A chat standing on its own (put in the
-    // world from the camera, or popped out next to you) is removed. The canvas is local, so this runs on the
-    // machine of whoever pressed it; a press on something they may not change does nothing.
     public void OnClosePressed(Button button, UIInteractionContext context)
     {
         if (Slot is not { IsDestroyed: false } slot)
@@ -319,7 +306,7 @@ public sealed class TwitchChatPanel : Component
         chat.StatusChanged += OnStatus;
         chat.HistoryReset += OnHistoryReset;
 
-        // A panel that opens late still gets the recent past.
+        // a late panel still gets recent history
         var history = chat.History;
         int start = System.Math.Max(0, history.Count - System.Math.Max(1, MaxRows.Value));
         for (int i = start; i < history.Count; i++)
@@ -366,7 +353,7 @@ public sealed class TwitchChatPanel : Component
         if (clear.TargetUserId == null)
         {
             ClearRows();
-            AddSystemRow("Chat cleared", TagMuted);
+            AddSystemRow(TwitchLocale.Cleared.Resolve(), TagMuted);
             return;
         }
         for (int i = _rowList.Count - 1; i >= 0; i--)
@@ -381,13 +368,13 @@ public sealed class TwitchChatPanel : Component
         UpdateHeader();
         string status = chat.Status;
         if (status == "Live")
-            AddSystemRow("Connected to twitch.tv/" + chat.ConnectedChannel, "#4AD98A");
+            AddSystemRow(TwitchLocale.ConnectedTo(chat.ConnectedChannel ?? string.Empty).Resolve(), "#4AD98A");
         else if (status == "Connecting")
-            AddSystemRow("Connecting to twitch.tv/" + chat.ConnectedChannel + "...", TagMuted);
+            AddSystemRow(TwitchLocale.ConnectingTo(chat.ConnectedChannel ?? string.Empty).Resolve(), TagMuted);
         else if (status.StartsWith("Reconnecting", StringComparison.Ordinal))
-            AddSystemRow("Connection lost, reconnecting...", "#F5B54A");
+            AddSystemRow(TwitchLocale.Lost.Resolve(), "#F5B54A");
         else if (status.StartsWith("Failed", StringComparison.Ordinal) || status.Length > 0 && status != "Idle")
-            AddSystemRow(status, "#F05570");
+            AddSystemRow(TwitchLocale.Shown(status).Resolve(), "#F05570");
     }
 
     private void OnHistoryReset(TwitchChat chat)
@@ -400,9 +387,11 @@ public sealed class TwitchChatPanel : Component
     {
         var chat = _bound;
         string channel = chat?.ConnectedChannel ?? string.Empty;
-        SetText(_title, channel.Length > 0 ? "twitch.tv/" + channel : "TwitchChat.Title".AsLocale("Chat").Resolve());
-        string status = chat?.Status ?? "No channel";
-        SetText(_status, status);
+        if (_title != null && !_title.IsDestroyed)
+            LocaleTextRegistry.Bind(_title, channel.Length > 0 ? LocaleText.Plain("twitch.tv/" + channel) : TwitchLocale.Title);
+        string status = chat?.Status ?? string.Empty;
+        if (_status != null && !_status.IsDestroyed)
+            LocaleTextRegistry.Bind(_status, TwitchLocale.Shown(chat?.Status));
         if (_status != null && !_status.IsDestroyed)
         {
             color tint = status == "Live" ? DashTheme.Positive
@@ -441,7 +430,7 @@ public sealed class TwitchChatPanel : Component
         AddRow(sb.ToString(), message.Id, message.UserId, DashTheme.Text);
     }
 
-    // Badge pictures where the art is known, the coloured text tags where it is not.
+    // badge images where the art is known, coloured text tags otherwise
     private void AppendBadges(StringBuilder sb, TwitchChatMessage message)
     {
         bool drewAny = false;
@@ -475,8 +464,7 @@ public sealed class TwitchChatPanel : Component
         return false;
     }
 
-    // The message text with the platform's own emotes swapped in by position and third-party ones
-    // by whole word, everything else escaped.
+    // twitch emotes swapped in by position, third-party ones by whole word, everything else escaped
     private void AppendBody(StringBuilder sb, TwitchChatMessage message)
     {
         string text = message.Text ?? string.Empty;
@@ -534,8 +522,8 @@ public sealed class TwitchChatPanel : Component
         }
     }
 
-    // One picture per name: a child slot of the sprite set carrying the image and the sprite that
-    // reads it. Returns the sprite name to put in the tag, or null when the cache is full.
+    // one child slot of the sprite set per name, image plus sprite
+    // returns the sprite name for the tag, null when the cache is full
     private string? SpriteFor(string name, string url)
     {
         if (_spriteRoot == null || _spriteRoot.IsDestroyed || _spriteSet == null)
@@ -549,7 +537,7 @@ public sealed class TwitchChatPanel : Component
 
         var slot = _spriteRoot.AddSlot(name);
         var image = slot.AttachComponent<ImageProvider>();
-        // A frame strip must not be mipmapped, or the frames bleed into each other.
+        // no mipmaps on a frame strip or the frames bleed into each other
         image.GenerateMipmaps.Value = false;
         image.URL.Value = uri;
         var sprite = slot.AttachComponent<Sprite>();
@@ -559,7 +547,7 @@ public sealed class TwitchChatPanel : Component
         return name;
     }
 
-    // Sprite names ride inside a tag, so only characters that cannot close or confuse one survive.
+    // sprite names sit inside a tag, keep only chars that can't close or break it
     private static string SafeName(string word)
     {
         var sb = new StringBuilder(word.Length);
@@ -620,7 +608,6 @@ public sealed class TwitchChatPanel : Component
         var row = _rows.AddSlot("Row");
         row.AttachComponent<RectTransform>();
         Metrics(row, 0f, 0f, 1f, height, height, 0f);
-        // Every message is its own card; system rows stay bare text so they read as the panel talking.
         if (highlight)
             SettingsUI.Panel(row, DashTheme.SurfaceHover, DashTheme.OutlineStrong, DashTheme.RadiusControl);
         else if (!centered)
@@ -649,13 +636,13 @@ public sealed class TwitchChatPanel : Component
             RemoveRow(0);
 
         _contentDirty = true;
-        if (_followTail)
-            _pinTail = true;
     }
 
     private void RemoveRow(int index)
     {
         var row = _rowList[index];
+        if (_follow is { Following: false } && _scroll is { IsDestroyed: false } && RowBottom(index) <= _scroll.AbsolutePosition.y)
+            _cutAbove += row.Height + RowSpacing;
         _rowList.RemoveAt(index);
         if (row.Slot != null && !row.Slot.IsDestroyed)
             row.Slot.Destroy();
@@ -672,7 +659,16 @@ public sealed class TwitchChatPanel : Component
         }
         _rowList.Clear();
         _contentDirty = true;
-        _followTail = true;
+        _cutAbove = 0f;
+        _follow?.Follow();
+    }
+
+    private float RowBottom(int index)
+    {
+        float bottom = 0f;
+        for (int i = 0; i <= index && i < _rowList.Count; i++)
+            bottom += _rowList[i].Height + (i > 0 ? RowSpacing : 0f);
+        return bottom;
     }
 
     // PER-FRAME
@@ -691,12 +687,10 @@ public sealed class TwitchChatPanel : Component
         }
         if (_contentDirty)
             PinContentHeight();
-        if (_pinTail && !_contentDirty)
-            PinTail();
+        if (_follow != null && _follow.Tick())
+            _bar?.Refresh();
     }
 
-    // Pictures arrive after the rows that use them were shaped, so each landing re-shapes the rows
-    // once, for the true width and, for a strip, the first-frame window.
     private void PollSprites()
     {
         bool landed = false;
@@ -726,8 +720,8 @@ public sealed class TwitchChatPanel : Component
         }
     }
 
-    // Row heights are decided when the row is made, so the content rect the scroll reads its range
-    // from is exact the same frame a message lands; nothing waits on a layout pass.
+    // row heights are set when the row is made, so the scroll's content rect is exact the frame a message lands, no
+    // waiting on layout
     private void PinContentHeight()
     {
         if (_rowsRect == null || _rowsRect.IsDestroyed)
@@ -744,49 +738,28 @@ public sealed class TwitchChatPanel : Component
         }
         total += 4f;
 
-        float viewportHeight = _viewportRect != null && !_viewportRect.IsDestroyed ? _viewportRect.LocalComputeRect.height : 0f;
+        float viewportHeight = _viewportRect != null && !_viewportRect.IsDestroyed ? _viewportRect.ArrangedRect.height : 0f;
         if (total < viewportHeight)
             total = viewportHeight;
 
         _rowsRect.OffsetMin.Value = new float2(0f, -total);
         _rowsRect.OffsetMax.Value = float2.Zero;
         _contentDirty = false;
-        _bar?.Refresh();
-    }
-
-    private void PinTail()
-    {
-        _pinTail = false;
-        if (_scroll == null || _scroll.IsDestroyed)
-            return;
-        _applyingScroll = true;
-        try
+        // the scroll hears the height now not a layout pass later, a view scrolled back holds its place on it
+        if (_scroll is { IsDestroyed: false } scroll)
         {
-            _scroll.NormalizedPosition = new float2(_scroll.NormalizedPosition.x, 1f);
-            _lastPinned = _scroll.NormalizedPosition.y;
+            scroll.SetContentExtent(total);
+            if (_cutAbove > 0f && _follow is { Following: false })
+                scroll.AbsolutePosition = new float2(scroll.AbsolutePosition.x, MathF.Max(0f, scroll.AbsolutePosition.y - _cutAbove));
         }
-        finally
-        {
-            _applyingScroll = false;
-        }
+        _cutAbove = 0f;
         _bar?.Refresh();
-    }
-
-    private void OnScrolled(ScrollRect scroll, float2 position) => OnScrolled();
-
-    private void OnScrolled()
-    {
-        if (_applyingScroll || _scroll == null || _scroll.IsDestroyed)
-            return;
-        float y = _scroll.NormalizedPosition.y;
-        // Within a hair of the end counts as the end, so a wheel notch back down re-arms the follow.
-        _followTail = y >= 0.985f || (_lastPinned >= 0f && MathF.Abs(y - _lastPinned) < 0.001f);
     }
 
     // HELPERS
 
-    // Lines from characters and width: tags are not glyphs, a newline always starts a line, and a word
-    // longer than a line still gets one.
+    // line count from chars and width. tags aren't glyphs, a newline always starts a line, a word longer than a line
+    // still gets one
     private float EstimateRowHeight(string content)
     {
         int visible = 0;
@@ -814,7 +787,7 @@ public sealed class TwitchChatPanel : Component
         float rowWidth = PanelWidth - Padding * 2f - 4f - DashScrollbar.Width - 6f - RowPadX * 2f;
         int perLine = System.Math.Max(8, (int)(rowWidth / (size * GlyphWidthRatio)));
         int lines = System.Math.Max(1, (visible + perLine - 1) / perLine) + newlines;
-        // A line carrying a sprite is half again as tall; the estimate errs on the tall side.
+        // a line with a sprite is 1.5x tall, the estimate errs tall
         float lineHeight = size * LineHeightRatio * (content.Contains("<sprite", StringComparison.Ordinal) ? 1.5f : 1f);
         return lines * lineHeight + 4f;
     }
@@ -834,8 +807,7 @@ public sealed class TwitchChatPanel : Component
         return hex;
     }
 
-    // A viewer who types a tag must not restyle the panel, so the one character that opens a tag is
-    // swapped for a look-alike the parser ignores.
+    // chat text must not restyle the panel, swap '<' for a look-alike the parser ignores
     private static string Escape(string? text)
         => string.IsNullOrEmpty(text) ? string.Empty : text.Replace('<', '‹');
 

@@ -13,7 +13,6 @@ public class PressEraseText : ButtonAction
 
     public readonly Sync<int> Count;
 
-    // Remove from the front instead of the end.
     public readonly Sync<bool> FromStart;
 
     public PressEraseText()
@@ -33,8 +32,7 @@ public class PressEraseText : ButtonAction
         if (current.Length == 0)
             return;
 
-        // Clamp the count so a backspace held past the start of the string is a no-op rather than a
-        // range exception on the pressing user's peer.
+        // clamp so a backspace past the start is a no-op, not a range exception on the presser's peer
         int count = LuminaMath.Clamp(Count.Value, 0, current.Length);
         target.Value = FromStart.Value ? current[count..] : current[..(current.Length - count)];
     }

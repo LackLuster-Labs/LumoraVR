@@ -5,12 +5,6 @@ using System;
 
 namespace Lumora.Audio;
 
-// A noise gate with a range, stereo-linked. Any sample on either channel at or above the threshold opens it and
-// restarts the hold; once the hold has run out with nothing over the threshold it closes. The gain follows with
-// one-poles in linear gain, the attack one on the way up to unity and the release one on the way down to the
-// range, and lands exactly on each, so an open gate hands the signal back bit for bit. A range of 0 dB is a gate
-// that never shuts. A change of range glides, so a gate pulled open by its setting while shut does not snap open
-// at attack speed. -xlinka
 public sealed class GateFilter : IAudioDspFilter
 {
     private const double RangeSeconds = 0.02;
@@ -57,7 +51,7 @@ public sealed class GateFilter : IAudioDspFilter
 
     public int SampleRate => _sampleRate;
 
-    // Audio thread: whether the gate is open or holding.
+    // audio thread. open or holding
     public bool IsOpen => _holdLeft > 0;
 
     public void Reset() => _resetRequested = true;
@@ -99,8 +93,8 @@ public sealed class GateFilter : IAudioDspFilter
             if (range != rangeTarget)
                 range = DspMath.Approach(range, rangeTarget, rangeCoefficient, GainSnap);
 
-            // The +1 makes an open gate count the sample that opened it, so it stays open for exactly the hold
-            // after the last sample over the threshold.
+            // +1 counts the sample that opened it, so the gate stays open exactly the hold time after the last sample
+            // over threshold
             if (MathF.Max(MathF.Abs(x.left), MathF.Abs(x.right)) >= threshold)
                 holdLeft = holdSamples + 1;
             else if (holdLeft > 0)
@@ -136,7 +130,7 @@ public sealed class GateFilter : IAudioDspFilter
         ClearState();
     }
 
-    // Shut, at the range, with nothing held.
+    // shut, at the range, nothing held
     private void ClearState()
     {
         Retarget();

@@ -4,24 +4,26 @@
 using System;
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-/// <summary>
-/// Procedural beam that eases from a direct target point to an actual target point.
-/// Builds a curved interaction beam mesh without depending on platform-specific builders.
-/// </summary>
-[ComponentCategory("Assets/Procedural Meshes")]
+[ComponentCategory("Assets/Meshes")]
 public class CurvedBeamMesh : ProceduralMesh
 {
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
     public readonly Sync<int> Sides;
     public readonly Sync<int> Segments;
     public readonly Sync<float3> StartPoint;
-    public readonly Sync<float3> DirectTargetPoint;
-    public readonly Sync<float3> ActualTargetPoint;
-    public readonly Sync<color> StartPointColor;
-    public readonly Sync<color> EndPointColor;
+    [OldName("DirectTargetPoint")]
+    public readonly Sync<float3> AimPoint;
+    [OldName("ActualTargetPoint")]
+    public readonly Sync<float3> EndPoint;
+    [OldName("StartPointColor")]
+    public readonly Sync<color> StartColor;
+    [OldName("EndPointColor")]
+    public readonly Sync<color> EndColor;
     public readonly Sync<bool> Capped;
 
     private PhosTriangleSubmesh? _submesh;
@@ -43,10 +45,10 @@ public class CurvedBeamMesh : ProceduralMesh
         Sides = new Sync<int>(this, 6);
         Segments = new Sync<int>(this, 16);
         StartPoint = new Sync<float3>(this, float3.Zero);
-        DirectTargetPoint = new Sync<float3>(this, float3.Forward);
-        ActualTargetPoint = new Sync<float3>(this, float3.Forward + float3.Right);
-        StartPointColor = new Sync<color>(this, color.White);
-        EndPointColor = new Sync<color>(this, color.White);
+        AimPoint = new Sync<float3>(this, float3.Forward);
+        EndPoint = new Sync<float3>(this, float3.Forward + float3.Right);
+        StartColor = new Sync<color>(this, color.White);
+        EndColor = new Sync<color>(this, color.White);
         Capped = new Sync<bool>(this, true);
     }
 
@@ -58,12 +60,14 @@ public class CurvedBeamMesh : ProceduralMesh
         SubscribeToChanges(Sides);
         SubscribeToChanges(Segments);
         SubscribeToChanges(StartPoint);
-        SubscribeToChanges(DirectTargetPoint);
-        SubscribeToChanges(ActualTargetPoint);
-        SubscribeToChanges(StartPointColor);
-        SubscribeToChanges(EndPointColor);
+        SubscribeToChanges(AimPoint);
+        SubscribeToChanges(EndPoint);
+        SubscribeToChanges(StartColor);
+        SubscribeToChanges(EndColor);
         SubscribeToChanges(Capped);
     }
+
+    protected override bool BuildsOffThread => true;
 
     protected override void PrepareAssetUpdateData()
     {
@@ -71,10 +75,10 @@ public class CurvedBeamMesh : ProceduralMesh
         _sides = System.Math.Clamp(Sides.Value, 3, 64);
         _segments = System.Math.Clamp(Segments.Value, 3, 256);
         _startPoint = FilterInvalid(StartPoint.Value);
-        _directTargetPoint = FilterInvalid(DirectTargetPoint.Value);
-        _actualTargetPoint = FilterInvalid(ActualTargetPoint.Value);
-        _startPointColor = StartPointColor.Value;
-        _endPointColor = EndPointColor.Value;
+        _directTargetPoint = FilterInvalid(AimPoint.Value);
+        _actualTargetPoint = FilterInvalid(EndPoint.Value);
+        _startPointColor = StartColor.Value;
+        _endPointColor = EndColor.Value;
         _capped = Capped.Value;
     }
 
@@ -109,10 +113,10 @@ public class CurvedBeamMesh : ProceduralMesh
         }
 
         BuildTube(mesh, _submesh!);
-        uploadHint[MeshUploadHint.Flag.Geometry] = topologyChanged;
-        uploadHint[MeshUploadHint.Flag.Normals] = true;
-        uploadHint[MeshUploadHint.Flag.Colors] = true;
-        uploadHint[MeshUploadHint.Flag.UV0] = true;
+        meshChanges[MeshChanges.Part.Geometry] = topologyChanged;
+        meshChanges[MeshChanges.Part.Normals] = true;
+        meshChanges[MeshChanges.Part.Colors] = true;
+        meshChanges[MeshChanges.Part.UV0] = true;
     }
 
     protected override void ClearMeshData()

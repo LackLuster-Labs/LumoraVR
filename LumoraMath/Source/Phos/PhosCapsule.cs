@@ -6,14 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Phos;
 
-// A cylindrical body along Y capped by a hemisphere at each end. Height is the cylindrical section
-// only, so the total extent along Y is Height + 2 * Radius; the capsule mesh component measures tip to tip
-// and hands this the straight part.
-//
-// One continuous latitude grid covers both hemispheres and the body. The two rows at the equator sit
-// at -Height/2 and +Height/2 and share a horizontal normal, so the band between them is the cylinder
-// and shades as one surface with the caps instead of showing a seam. Segment and ring counts are
-// baked per instance (rebuild to change); radius and height update in place. -xlinka
+// Height excludes hemispherical ends; total Y length is Height + 2 * Radius. Segment and ring counts require rebuilding. - xlinka
 public class PhosCapsule : PhosShape
 {
     public PhosVertex FirstVertex;
@@ -35,14 +28,12 @@ public class PhosCapsule : PhosShape
     private readonly int _totalVertices;
     private readonly int _totalTriangles;
 
-    // Constructors
-
     public PhosCapsule(PhosTriangleSubmesh submesh, int segments = 24, int rings = 8) : base(submesh.Mesh)
     {
         Segments = System.Math.Max(3, segments);
         Rings = System.Math.Max(1, rings);
 
-        // Two hemispheres of Rings bands each, plus the duplicated equator pair that bounds the body.
+        // two hemispheres of Rings bands each, plus the duplicated equator pair around the body
         _rows = 2 * Rings + 2;
         _cols = Segments + 1;
         _totalVertices = _rows * _cols;
@@ -94,8 +85,8 @@ public class PhosCapsule : PhosShape
                 int tl = bl + _cols;
                 int tr = tl + 1;
 
-                // Same winding as the cylinder's side band: rows run bottom to top and columns follow
-                // increasing angle, so this is the outward-facing order.
+                // same winding as the cylinder side band, rows bottom to top, columns by increasing angle, so this
+                // order faces out
                 submesh.SetTriangle(triIndex++, bl, br, tr);
                 submesh.SetTriangle(triIndex++, bl, tr, tl);
             }
@@ -111,9 +102,8 @@ public class PhosCapsule : PhosShape
 
         for (int row = 0; row < _rows; row++)
         {
-            // Rows 0..Rings walk the bottom cap from its pole to the equator; rows Rings+1..2*Rings+1
-            // walk the top cap from the equator to its pole. Both equator rows sit at the same
-            // latitude, which is what gives the body its own band.
+            // rows 0..Rings = bottom cap, pole to equator. rows Rings+1..2*Rings+1 = top cap, equator to pole
+            // both equator rows share a latitude which gives the body its own band
             bool bottom = row <= Rings;
             int localRow = bottom ? row : row - (Rings + 1);
             float lat = (float)localRow / Rings * (MathF.PI * 0.5f);

@@ -6,12 +6,11 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Turns and the axes they turn about, worked out in double so a tiny turn keeps its axis. A rotation is read
-// the shorter way round: a quaternion and its negative turn a thing the same, and the one kept has w of 0 or
-// more, which puts its angle between 0 and 180 degrees. -xlinka
+// double so a tiny turn keeps its axis. the kept quaternion has w of 0 or more so the angle is between 0 and 180
+// degrees -xlinka
 internal static class RotationMath
 {
-    // A turn of radians about axis. An axis of no length, or none that is finite, turns nothing.
+    // turn of radians about axis. a zero-length or non-finite axis turns nothing
     public static floatQ FromAxis(double x, double y, double z, double radians)
     {
         double length = Math.Sqrt(x * x + y * y + z * z);
@@ -21,8 +20,7 @@ internal static class RotationMath
         return new floatQ((float)(x * s), (float)(y * s), (float)(z * s), (float)Math.Cos(radians * 0.5d));
     }
 
-    // The axis, of length one, and the angle in radians, 0 to pi. No turn at all has no axis of its own and
-    // gets +z, forward.
+    // unit axis and angle in radians, 0..pi. identity has no axis and gets +z, forward
     public static void ToAxis(floatQ rotation, out double x, out double y, out double z, out double radians)
     {
         double qx = rotation.x, qy = rotation.y, qz = rotation.z, qw = rotation.w;

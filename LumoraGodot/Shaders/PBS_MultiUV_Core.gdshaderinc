@@ -1,8 +1,3 @@
-// PBS whose maps each pick their own UV set and tiling: a tiling albedo on the first set over a baked
-// occlusion or glow on the second. A secondary albedo multiplies the first, a secondary
-// emission map adds its own tinted glow on top. UV sets 1 to 4; 3 and 4 come in through CUSTOM1 (MeshUV).
-// Maps replace the values they stand for; occlusion is read from red. -xlinka
-
 #include "res://Shaders/PBS_Surface_Common.gdshaderinc"
 #include "res://Shaders/MeshUV.gdshaderinc"
 

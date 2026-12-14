@@ -5,12 +5,9 @@ using System;
 
 namespace Lumora.Script;
 
-// An event that happens ON something in the world, a press on a button for one. The graph may name that
-// something with a "source" binding; without one, the host listens where the script itself sits. The
-// compiler only carries the binding along; what listening means is the host's business.
-//
-// SourceType is the script type the source is bound as: a slot unless said otherwise, and an event whose
-// source is not a slot has nothing to listen to without one.
+// "source" binding names it, else the host listens where the script sits. compiler only carries the binding
+// SourceType = bindings script type, slot by default. a non-slot source has nothing to listen to without one
+// source null = it was bound and what it named didnt come back from a save, so it listens to nothing
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 public sealed class SourcedEventAttribute : Attribute
 {

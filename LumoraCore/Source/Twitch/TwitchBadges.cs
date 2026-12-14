@@ -10,11 +10,7 @@ using System.Threading.Tasks;
 
 namespace Lumora.Core.Twitch;
 
-// Badge art for a channel: the global set plus the channel's own (custom subscriber tiers, bits
-// tiers, gifter ranks), as a map from "set/version" to image URL. The public site endpoint answers
-// this with a client id and no account, the same id the video resolver's downloader already sends
-// for stream lookups. Cached per channel for the process; a failure caches as empty so the stock
-// badge table takes over instead of the request repeating. -xlinka
+// cache per channel for the process; failed fetches use the stock table without retrying - xlinka
 public static class TwitchBadges
 {
     private const string Endpoint = "https://gql.twitch.tv/gql";
@@ -75,7 +71,7 @@ public static class TwitchBadges
             var map = new Dictionary<string, string>(StringComparer.Ordinal);
             if (data.TryGetProperty("badges", out var global))
                 Read(global, map);
-            // The channel's art replaces the stock art for the same set and version.
+            // channel art replaces stock art for the same set and version
             if (data.TryGetProperty("user", out var user) && user.ValueKind == JsonValueKind.Object
                 && user.TryGetProperty("broadcastBadges", out var channel))
                 Read(channel, map);

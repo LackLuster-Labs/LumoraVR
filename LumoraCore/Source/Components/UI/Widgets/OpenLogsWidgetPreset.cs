@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.IO;
 using Lumora.Core.Localization;
 using Lumora.Core.Logging;
+using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
@@ -14,6 +15,7 @@ public sealed class OpenLogsWidgetPreset : ActionWidgetPreset
 {
     protected override string Title => "Widget.Logs.Title".AsLocale("Open logs folder").Resolve();
     protected override string? Icon => "files";
+    protected override color IconTint => ActionColour.Of(ActionColour.Logs);
     protected override string? Unavailable => Engine.IsMobilePlatform
         ? "Widget.Logs.DesktopOnly".AsLocale("Available on desktop").Resolve() : null;
 
@@ -25,7 +27,7 @@ public sealed class OpenLogsWidgetPreset : ActionWidgetPreset
         string directory = Logger.LogDirectory;
         try
         {
-            // The logger can fall back to a temporary folder if its normal location is unwritable.
+            // logger falls back to a temp folder when its normal location is unwritable
             directory = Path.GetDirectoryName(Logger.LogFile) ?? directory;
             Directory.CreateDirectory(directory);
             Process.Start(new ProcessStartInfo(directory) { UseShellExecute = true })?.Dispose();

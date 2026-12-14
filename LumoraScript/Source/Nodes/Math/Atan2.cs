@@ -6,8 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// The angle of the point (x, y) from the +x axis, in radians, -pi to pi. Vectors and colors go lane by
-// lane: each lane of y with the same lane of x.
+// vectors and colors per lane, each y lane with the same x lane
 [Node("Math/Trigonometry/Atan2", Description = "The angle of the point (x, y) from the +x axis, in radians, -pi to pi.",
     Keywords = "arctangent, atan, angle of vector, heading")]
 public sealed class Atan2 : ValueNode
@@ -20,7 +19,7 @@ public sealed class Atan2 : ValueNode
     [return: Port("radians")] public static color Run(color y, color x) => new(Run(y.r, x.r), Run(y.g, x.g), Run(y.b, x.b), Run(y.a, x.a));
     [return: Port("radians")] public static colorHDR Run(colorHDR y, colorHDR x) => new(Run(y.r, x.r), Run(y.g, x.g), Run(y.b, x.b), Run(y.a, x.a));
 
-    // A single number on either side goes with every lane of the other.
+    // a scalar on either side applies to every lane of the other
     [return: Port("radians")] public static float2 Run(float2 y, float x) => new(Run(y.x, x), Run(y.y, x));
     [return: Port("radians")] public static float3 Run(float3 y, float x) => new(Run(y.x, x), Run(y.y, x), Run(y.z, x));
     [return: Port("radians")] public static float4 Run(float4 y, float x) => new(Run(y.x, x), Run(y.y, x), Run(y.z, x), Run(y.w, x));

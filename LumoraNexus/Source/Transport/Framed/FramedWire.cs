@@ -7,16 +7,13 @@ using System.Text;
 
 namespace Lumora.Nexus.Transport.Framed;
 
-// The frames our stream transports (TCP, QUIC) carry. A byte stream has no messages of its own, so every
-// message is cut into frames of at most MaxFragment bytes, each tagged with the lane it belongs to: a large
-// world state on one lane never holds a pose on another for longer than one frame. A frame is four bytes of
-// header, then its payload:
-//
-//   kind (1) | lane (1) | payload length (2, little endian) | payload
-//
-// Lanes stand in for LNL's channels: 0 foreground and 1 background, both reliable and ordered; 2 unreliable,
-// which the sender drops rather than queues behind a backlog; 3 and up bulk, reliable and in any order with each
-// other. Each lane is ordered within itself and owes nothing to the others. -xlinka
+// frames for our stream transports, TCP and QUIC. a byte stream has no messages so every message gets cut into frames
+// of at most MaxFragment bytes tagged with their lane, a big world state on one lane never holds a pose on another
+// for more than one frame
+// frame = 4 byte header then payload
+// kind (1) | lane (1) | payload length (2, little endian) | payload
+// lanes stand in for LNL's channels. 0 foreground and 1 background both reliable ordered. 2 unreliable, sender drops
+// it behind a backlog. 3 and up bulk, reliable, any order between each other. each lane is only ordered within itself -xlinka
 internal static class FramedWire
 {
     public const int HeaderBytes = 4;
@@ -29,24 +26,23 @@ internal static class FramedWire
     public const byte FirstBulkLane = 3;
     public const int MaxLanes = 16;
 
-    // Data frames: Part when more of the message follows, Last for its final frame.
+    // data frames, Part when more follows, Last on the final one
     public const byte KindPart = 0;
     public const byte KindLast = 1;
     public const byte KindHello = 2;
     public const byte KindPing = 3;
     public const byte KindPong = 4;
     public const byte KindClose = 5;
-    // Total bytes read so far, from a receiver to a paced sender.
+    // receiver to paced sender, total bytes read so far
     public const byte KindAck = 6;
 
     public const byte Version = 1;
     private const int MaxAppIdBytes = 64;
     public const int MaxCloseReasonBytes = 200;
 
-    // What a message may grow to: the largest frame the session decodes, plus the crypto envelope.
+    // largest frame the session decodes plus the crypto envelope
     public const int MaxMessageBytes = NetworkLimits.MaxDecompressedFrameBytes + 64;
 
-    // Before the crypto handshake is done only its hellos may arrive, and they are small.
     public const int MaxHandshakeMessageBytes = 4096;
 
     public static void WriteHeader(Span<byte> into, byte kind, byte lane, int length)

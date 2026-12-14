@@ -8,9 +8,9 @@ using System.Security.Cryptography;
 
 namespace Lumora.Nexus.Storage;
 
-// The front of a sealed file: magic, version, flags, chunk shift, a random nonce prefix and, for a file that
-// carries its own key, that key wrapped under the master. The whole header is the associated data of every
-// chunk, so no field of it can be swapped without every chunk failing. -xlinka
+// magic, version, flags, chunk shift, random nonce prefix, and the key wrapped under the master if the file carries
+// its own
+// whole header is the AAD of every chunk, swapping any field fails every chunk -xlinka
 internal sealed class SealedHeader
 {
     public const int BaseLength = 16;
@@ -30,7 +30,7 @@ internal sealed class SealedHeader
         Key = key;
     }
 
-    // A fresh header. With no key given a random one is made and wrapped into the header.
+    // null key makes a random one wrapped into the header
     public static SealedHeader Create(byte[]? key)
     {
         bool wrap = key == null;
@@ -56,8 +56,8 @@ internal sealed class SealedHeader
 
     public const int MaxLength = BaseLength + WrapLength;
 
-    // Reads and checks the header at the stream's start and leaves the stream at the first chunk. The given key
-    // wins over a wrapped one; a file with neither cannot be opened.
+    // reads and checks the header, leaves the stream at the first chunk
+    // a passed key wins over a wrapped one, a file with neither can't be opened
     public static SealedHeader Read(Stream stream, byte[]? key)
     {
         var head = new byte[MaxLength];
@@ -103,8 +103,8 @@ internal sealed class SealedHeader
         return new SealedHeader(bytes, key);
     }
 
-    // Nonce of a chunk: the header's seven random bytes, the chunk's index, and whether it is the last. The last
-    // flag is what makes a file cut short at a chunk boundary fail instead of reading as a shorter file.
+    // chunk nonce = headers 7 random bytes, chunk index, last flag
+    // the last flag makes a file cut at a chunk boundary fail, not read as a shorter file
     public void Nonce(long index, bool final, Span<byte> nonce)
     {
         if ((ulong)index > uint.MaxValue)

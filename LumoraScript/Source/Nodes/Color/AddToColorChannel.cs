@@ -5,9 +5,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// The color with the amount added to one part. RGB adds to red, green and blue alike; hue, saturation and
-// brightness are the HSV ones. Alpha is kept unless it is the part. The sum lands in range: 0 to 1 on a
-// color; on an HDR color red, green, blue and brightness from 0 up and alpha 0 to 1; hue wraps round.
+// RGB adds to all three, hue/saturation/brightness are HSV. alpha kept unless its the channel
+// result clamped, 0..1 on a color. on HDR rgb and brightness 0 and up, alpha 0..1. hue wraps
 [Node("Color/Channels/Add To Channel", Description = "The color with the amount added to one part.",
     Keywords = "hue, shift hue, saturation, brightness, value, alpha, opacity, tint, red, green, blue")]
 public sealed class AddToColorChannel : ValueNode

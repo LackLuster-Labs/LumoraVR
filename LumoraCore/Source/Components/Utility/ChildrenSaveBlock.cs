@@ -5,10 +5,6 @@ using System.Collections.Generic;
 
 namespace Lumora.Core.Components;
 
-// Keeps whatever is put under this slot out of world saves for as long as it stays there: a box things are
-// dropped into for now, a platform something rides on. A child's own setting comes back when it leaves, and
-// every one of them when this goes or is switched off. Only children it turned off are turned back on, and
-// only the authority writes them. -xlinka
 [ComponentCategory("Utility")]
 [SingleInstancePerSlot]
 public sealed class ChildrenSaveBlock : Component

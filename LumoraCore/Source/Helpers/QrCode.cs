@@ -8,11 +8,11 @@ namespace Lumora.Core.Helpers;
 
 public enum QrErrorLevel { L, M, Q, H }
 
-// Byte-mode QR encoder, enough for otpauth URIs and other short text. Modules come back [row, column],
-// true = dark, with no quiet zone: the caller pads 4 light modules on every side. -xlinka
+// byte-mode QR, enough for otpauth URIs and short text. modules come back [row, column], true = dark
+// no quiet zone, the caller pads 4 light modules on every side -xlinka
 public static class QrCode
 {
-    // ISO/IEC 18004 ECC bytes per block and block count, [level L/M/Q/H, version], column 0 unused.
+    // ISO/IEC 18004 ECC bytes per block and block count, [level L/M/Q/H, version], column 0 unused
     private static readonly byte[,] EccPerBlock =
     {
         { 0,  7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28, 28, 28, 30, 30, 26, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30 },
@@ -29,7 +29,7 @@ public static class QrCode
         { 0, 1, 1, 2, 4, 4, 4, 5, 6, 8, 8, 11, 11, 16, 16, 18, 16, 19, 21, 25, 25, 25, 34, 30, 32, 35, 37, 40, 42, 45, 48, 51, 54, 57, 60, 63, 66, 70, 74, 77, 81 },
     };
 
-    // Format-info level codes are not in enum order.
+    // format-info level codes aren't in enum order
     private static readonly int[] LevelBits = { 1, 0, 3, 2 };
 
     public static bool[,]? Encode(string text, QrErrorLevel level = QrErrorLevel.M)
@@ -74,7 +74,6 @@ public static class QrCode
         DrawFunctionPatterns(grid, fixedMod, version, size);
         PlaceCodewords(grid, fixedMod, codewords, size);
 
-        // Try all 8 masks with their real format bits in place and keep the lowest penalty.
         int best = 0, bestScore = int.MaxValue;
         for (int m = 0; m < 8; m++)
         {
@@ -142,7 +141,7 @@ public static class QrCode
         return result;
     }
 
-    // Generator with roots a^0..a^(degree-1), highest term first, leading 1 dropped.
+    // generator with roots a^0..a^(degree-1), highest term first, leading 1 dropped
     private static byte[] RsDivisor(int degree)
     {
         byte[] r = new byte[degree];
@@ -174,7 +173,7 @@ public static class QrCode
         }
     }
 
-    // GF(256) over x^8 + x^4 + x^3 + x^2 + 1.
+    // GF(256) over x^8 + x^4 + x^3 + x^2 + 1
     private static int GfMul(int x, int y)
     {
         int z = 0;
@@ -244,7 +243,7 @@ public static class QrCode
         }
     }
 
-    // Finder plus its light separator ring.
+    // finder plus its light separator ring
     private static void DrawFinder(bool[,] grid, bool[,] fixedMod, int size, int row, int col)
     {
         for (int dy = -4; dy <= 4; dy++)
@@ -281,7 +280,7 @@ public static class QrCode
         Set(grid, fixedMod, size - 8, 8, true);
     }
 
-    // Column-pair zigzag from the bottom right, hopping the timing column; remainder bits stay light.
+    // column-pair zigzag from the bottom right hopping the timing column, remainder bits stay light
     private static void PlaceCodewords(bool[,] grid, bool[,] fixedMod, byte[] codewords, int size)
     {
         int i = 0, total = codewords.Length * 8;
@@ -328,7 +327,7 @@ public static class QrCode
             }
     }
 
-    // The 4 standard rules; off-symbol counts as light, which is what the quiet zone shows a scanner.
+    // the 4 standard rules. off-symbol counts as light, that's what the quiet zone shows a scanner
     private static int Penalty(bool[,] grid, int n)
     {
         int score = 0;

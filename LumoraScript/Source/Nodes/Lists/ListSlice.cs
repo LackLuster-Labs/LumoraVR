@@ -3,8 +3,7 @@
 
 namespace Lumora.Script;
 
-// A new list of count items from start on, 0 first; what runs past either end is left out, so a slice can
-// come back shorter. A count below 0 takes everything from start.
+// a count below 0 takes everything from start
 [Node("Data/Lists/Slice", Description = "A new list of count items from start on, 0 first; what runs past either end is left out, so a slice can come back shorter.",
     Keywords = "sublist, subarray, range, take, skip")]
 public sealed class ListSlice<T> : ReadNode

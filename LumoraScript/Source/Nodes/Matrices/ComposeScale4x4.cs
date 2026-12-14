@@ -5,7 +5,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Stretches x, y and z, each by its own amount or all by one, as a 4x4 matrix that moves nothing.
 [Node("Math/Matrices/Compose Scale 4x4", Description = "Stretches x, y and z, each by its own amount or all by one, as a 4x4 matrix that moves nothing.")]
 public sealed class ComposeScale4x4 : ValueNode
 {

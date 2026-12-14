@@ -6,9 +6,8 @@ using System.Linq;
 
 namespace Lumora.Script;
 
-// A unit named on a quantity node, found the way text with units is read: its symbol or a name, exact
-// case first. Blank is the base unit; a unit the kind does not have faults the call, naming the ones it
-// does.
+// unit lookup, same rules as reading text with units, see ScriptQuantities.FindUnit
+// blank is the base unit, an unknown unit faults the call and lists the valid ones
 internal static class QuantityUnitLookup
 {
     private const int MaxShown = 32;

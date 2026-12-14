@@ -1,0 +1,565 @@
+about: build collision shapes on workers and load them on the physics server
+# PhysicsServer3D.shape_prebuild_tag() identifies compatible physics versions, formats and settings
+# shape_prebuild(type, data, margin = -1): any thread, shape_set_data input, negative margin uses default
+# supports concave, convex and heightmap shapes; empty bytes mean unsupported or failed
+# shape_prebuilt_load(bytes): any thread, returns a ticket or 0 for incompatible or damaged bytes
+# shape_set_prebuilt(shape, ticket): server thread, matching shape type, consumes the ticket on success or failure
+# shape_prebuilt_free(ticket): any thread, releases an unused ticket
+# resending unchanged or empty shape data keeps the loaded shape; new data replaces it
+
+@@ file: servers/physics_3d/physics_server_3d.h
+@@ hunk: prebuild declarations
+@@ near: virtual real_t shape_get_custom_solver_bias(RID p_shape) const = 0;
+@@ find
+	virtual real_t shape_get_custom_solver_bias(RID p_shape) const = 0;
+@@ replace
+	virtual real_t shape_get_custom_solver_bias(RID p_shape) const = 0;
+
+	// lumora: shapes built on any thread and handed over in one call, a server that can't says so with an empty tag -xlinka
+	virtual String shape_prebuild_tag() const { return String(); }
+	virtual PackedByteArray shape_prebuild(int p_type, const Variant &p_data, real_t p_margin) { return PackedByteArray(); }
+	virtual int64_t shape_prebuilt_load(const PackedByteArray &p_bytes) { return 0; }
+	virtual bool shape_set_prebuilt(RID p_shape, int64_t p_ticket) { return false; }
+	virtual void shape_prebuilt_free(int64_t p_ticket) {}
+@@ end
+
+@@ file: servers/physics_3d/physics_server_3d.cpp
+@@ hunk: prebuild binding
+@@ near: ClassDB::bind_method(D_METHOD("shape_get_data", "shape"), &PhysicsServer3D::shape_get_data);
+@@ find
+	ClassDB::bind_method(D_METHOD("shape_get_data", "shape"), &PhysicsServer3D::shape_get_data);
+@@ replace
+	ClassDB::bind_method(D_METHOD("shape_get_data", "shape"), &PhysicsServer3D::shape_get_data);
+	ClassDB::bind_method(D_METHOD("shape_prebuild_tag"), &PhysicsServer3D::shape_prebuild_tag);
+	ClassDB::bind_method(D_METHOD("shape_prebuild", "type", "data", "margin"), &PhysicsServer3D::shape_prebuild, DEFVAL(-1.0));
+	ClassDB::bind_method(D_METHOD("shape_prebuilt_load", "bytes"), &PhysicsServer3D::shape_prebuilt_load);
+	ClassDB::bind_method(D_METHOD("shape_set_prebuilt", "shape", "ticket"), &PhysicsServer3D::shape_set_prebuilt);
+	ClassDB::bind_method(D_METHOD("shape_prebuilt_free", "ticket"), &PhysicsServer3D::shape_prebuilt_free);
+@@ end
+
+@@ file: servers/physics_3d/physics_server_3d_wrap_mt.h
+@@ hunk: prebuild calls
+@@ near: FUNC1RC(real_t, shape_get_custom_solver_bias, RID);
+@@ find
+	FUNC1RC(real_t, shape_get_custom_solver_bias, RID);
+@@ replace
+	FUNC1RC(real_t, shape_get_custom_solver_bias, RID);
+
+	// lumora: building and loading touch no server state so every thread calls straight through, only the hand over
+	// goes the normal way -xlinka
+	virtual String shape_prebuild_tag() const override { return physics_server_3d->shape_prebuild_tag(); }
+	virtual PackedByteArray shape_prebuild(int p_type, const Variant &p_data, real_t p_margin) override { return physics_server_3d->shape_prebuild(p_type, p_data, p_margin); }
+	virtual int64_t shape_prebuilt_load(const PackedByteArray &p_bytes) override { return physics_server_3d->shape_prebuilt_load(p_bytes); }
+	FUNC2R(bool, shape_set_prebuilt, RID, int64_t);
+	virtual void shape_prebuilt_free(int64_t p_ticket) override { physics_server_3d->shape_prebuilt_free(p_ticket); }
+@@ end
+
+@@ file: modules/jolt_physics/jolt_physics_server_3d.h
+@@ hunk: prebuilt ticket table
+@@ near: JoltTempAllocator *temp_allocator = nullptr;
+@@ find
+	JoltTempAllocator *temp_allocator = nullptr;
+@@ replace
+	JoltTempAllocator *temp_allocator = nullptr;
+
+	// lumora: shapes loaded from prebuilt bytes waiting to be handed to a shape, by ticket -xlinka
+	struct PrebuiltShapes;
+	PrebuiltShapes *prebuilt_shapes = nullptr;
+@@ end
+
+@@ file: modules/jolt_physics/jolt_physics_server_3d.h
+@@ hunk: prebuild declarations
+@@ near: virtual real_t shape_get_margin(RID p_shape) const override;
+@@ find
+	virtual real_t shape_get_margin(RID p_shape) const override;
+@@ replace
+	virtual real_t shape_get_margin(RID p_shape) const override;
+
+	virtual String shape_prebuild_tag() const override;
+	virtual PackedByteArray shape_prebuild(int p_type, const Variant &p_data, real_t p_margin) override;
+	virtual int64_t shape_prebuilt_load(const PackedByteArray &p_bytes) override;
+	virtual bool shape_set_prebuilt(RID p_shape, int64_t p_ticket) override;
+	virtual void shape_prebuilt_free(int64_t p_ticket) override;
+@@ end
+
+@@ file: modules/jolt_physics/jolt_physics_server_3d.cpp
+@@ hunk: prebuilt bytes
+@@ near: #include "spaces/jolt_temp_allocator.h"
+@@ find
+#include "spaces/jolt_temp_allocator.h"
+@@ replace
+#include "spaces/jolt_temp_allocator.h"
+
+#include "jolt_project_settings.h"
+
+#include "core/io/marshalls.h"
+#include "core/templates/hashfuncs.h"
+
+#include <Jolt/Core/StreamIn.h>
+#include <Jolt/Core/StreamOut.h>
+#include <Jolt/Core/StreamUtils.h>
+
+// lumora: a prebuilt shape travels as a 52 byte header, then the physics library's own binary state for the shape and
+// its children. header is magic, format, tag hash, shape type, flags, aabb position and size, body length, body hash
+// all little endian. nothing reads the body before the tag and the hash match -xlinka
+struct JoltPhysicsServer3D::PrebuiltShapes {
+	struct Entry {
+		JPH::ShapeRefC shape;
+		AABB aabb;
+		int type = 0;
+		bool back_face_collision = false;
+	};
+
+	Mutex mutex;
+	HashMap<int64_t, Entry> entries;
+	int64_t next = 1;
+};
+
+namespace {
+
+constexpr uint32_t PREBUILT_MAGIC = 0x4253504c;
+constexpr uint32_t PREBUILT_FORMAT = 1;
+constexpr int PREBUILT_HEADER_SIZE = 52;
+
+class PrebuiltStreamOut final : public JPH::StreamOut {
+public:
+	LocalVector<uint8_t> bytes;
+
+	virtual void WriteBytes(const void *p_data, size_t p_size) override {
+		const uint32_t at = bytes.size();
+		bytes.resize(at + (uint32_t)p_size);
+		memcpy(bytes.ptr() + at, p_data, p_size);
+	}
+
+	virtual bool IsFailed() const override { return false; }
+};
+
+class PrebuiltStreamIn final : public JPH::StreamIn {
+	const uint8_t *data = nullptr;
+	size_t size = 0;
+	size_t at = 0;
+	bool overrun = false;
+
+public:
+	PrebuiltStreamIn(const uint8_t *p_data, size_t p_size) :
+			data(p_data), size(p_size) {}
+
+	virtual void ReadBytes(void *p_out, size_t p_size) override {
+		if (overrun || p_size > size - at) {
+			overrun = true;
+			memset(p_out, 0, p_size);
+			return;
+		}
+		memcpy(p_out, data + at, p_size);
+		at += p_size;
+	}
+
+	// end of stream the way the library means it, a read went past the end, not sitting right on it
+	virtual bool IsEOF() const override { return overrun; }
+	virtual bool IsFailed() const override { return overrun; }
+
+	bool is_used_up() const { return !overrun && at == size; }
+};
+
+bool _prebuilt_root_fits(int p_type, JPH::EShapeSubType p_root) {
+	switch (p_type) {
+		case PS3DE::SHAPE_CONVEX_POLYGON:
+			return p_root == JPH::EShapeSubType::ConvexHull;
+		case PS3DE::SHAPE_CONCAVE_POLYGON:
+			return p_root == JPH::EShapeSubType::Mesh;
+		case PS3DE::SHAPE_HEIGHTMAP:
+			return p_root == JPH::EShapeSubType::Scaled || p_root == JPH::EShapeSubType::Mesh;
+		default:
+			return false;
+	}
+}
+
+} // namespace
+@@ end
+
+@@ file: modules/jolt_physics/jolt_physics_server_3d.cpp
+@@ hunk: resource data through the prebuilt check
+@@ in: void JoltPhysicsServer3D::shape_set_data(RID p_shape, const Variant &p_data) {
+@@ find
+	shape->set_data(p_data);
+@@ replace
+	shape->receive_data(p_data);
+@@ end
+
+@@ file: modules/jolt_physics/jolt_physics_server_3d.cpp
+@@ hunk: prebuilt table made
+@@ in: JoltPhysicsServer3D::JoltPhysicsServer3D(bool p_on_separate_thread) :
+@@ find
+	singleton = this;
+@@ replace
+	singleton = this;
+	prebuilt_shapes = memnew(PrebuiltShapes);
+@@ end
+
+@@ file: modules/jolt_physics/jolt_physics_server_3d.cpp
+@@ hunk: prebuilt table freed
+@@ in: JoltPhysicsServer3D::~JoltPhysicsServer3D() {
+@@ find
+	if (singleton == this) {
+		singleton = nullptr;
+	}
+@@ replace
+	if (singleton == this) {
+		singleton = nullptr;
+	}
+
+	if (prebuilt_shapes != nullptr) {
+		memdelete(prebuilt_shapes);
+		prebuilt_shapes = nullptr;
+	}
+@@ end
+
+@@ file: modules/jolt_physics/jolt_physics_server_3d.cpp
+@@ hunk: prebuild calls
+@@ in: real_t JoltPhysicsServer3D::shape_get_margin(RID p_shape) const {
+@@ find
+	return (real_t)shape->get_margin();
+}
+@@ replace
+	return (real_t)shape->get_margin();
+}
+
+String JoltPhysicsServer3D::shape_prebuild_tag() const {
+	// lumora: everything that changes what a build makes, bytes from another engine build or other settings never load -xlinka
+	uint32_t edge = 0;
+	uint32_t margin = 0;
+	const float edge_cos = JoltProjectSettings::active_edge_threshold_cos;
+	const float margin_fraction = JoltProjectSettings::collision_margin_fraction;
+	memcpy(&edge, &edge_cos, sizeof(edge));
+	memcpy(&margin, &margin_fraction, sizeof(margin));
+#ifdef JPH_CROSS_PLATFORM_DETERMINISTIC
+	const int deterministic = 1;
+#else
+	const int deterministic = 0;
+#endif
+#ifdef JPH_DOUBLE_PRECISION
+	const int wide = 1;
+#else
+	const int wide = 0;
+#endif
+	return vformat("jolt %d.%d.%d format %d edge %x margin %x faces %d deterministic %d double %d", JPH_VERSION_MAJOR, JPH_VERSION_MINOR, JPH_VERSION_PATCH, (int)PREBUILT_FORMAT, (int64_t)edge, (int64_t)margin, JoltProjectSettings::enable_ray_cast_face_index ? 1 : 0, deterministic, wide);
+}
+
+PackedByteArray JoltPhysicsServer3D::shape_prebuild(int p_type, const Variant &p_data, real_t p_margin) {
+	// lumora: any thread. a throwaway shape no server list knows runs the very build a body would run on first use -xlinka
+	JoltShape3D *shape = nullptr;
+	switch (p_type) {
+		case PS3DE::SHAPE_CONVEX_POLYGON: {
+			shape = memnew(JoltConvexPolygonShape3D);
+		} break;
+		case PS3DE::SHAPE_CONCAVE_POLYGON: {
+			shape = memnew(JoltConcavePolygonShape3D);
+		} break;
+		case PS3DE::SHAPE_HEIGHTMAP: {
+			shape = memnew(JoltHeightMapShape3D);
+		} break;
+		default: {
+			ERR_FAIL_V_MSG(PackedByteArray(), vformat("Shape type %d can't be built ahead.", p_type));
+		}
+	}
+
+	if (p_margin >= 0.0) {
+		shape->set_margin((float)p_margin);
+	}
+	shape->set_data(p_data);
+	const JPH::ShapeRefC built = shape->try_build();
+	const AABB aabb = shape->get_aabb();
+	const bool back_face_collision = shape->has_back_face_collision();
+	memdelete(shape);
+
+	if (built == nullptr) {
+		return PackedByteArray();
+	}
+
+	PrebuiltStreamOut out;
+	JPH::Shape::ShapeToIDMap shape_ids;
+	JPH::Shape::MaterialToIDMap material_ids;
+	built->SaveWithChildren(out, shape_ids, material_ids);
+	ERR_FAIL_COND_V_MSG(out.bytes.size() > (uint32_t)(INT32_MAX - PREBUILT_HEADER_SIZE), PackedByteArray(), "Built shape is too big to hand over.");
+
+	PackedByteArray result;
+	result.resize(PREBUILT_HEADER_SIZE + (int64_t)out.bytes.size());
+	uint8_t *w = result.ptrw();
+	encode_uint32(PREBUILT_MAGIC, w + 0);
+	encode_uint32(PREBUILT_FORMAT, w + 4);
+	encode_uint32(shape_prebuild_tag().hash(), w + 8);
+	encode_uint32((uint32_t)p_type, w + 12);
+	encode_uint32(back_face_collision ? 1 : 0, w + 16);
+	encode_float((float)aabb.position.x, w + 20);
+	encode_float((float)aabb.position.y, w + 24);
+	encode_float((float)aabb.position.z, w + 28);
+	encode_float((float)aabb.size.x, w + 32);
+	encode_float((float)aabb.size.y, w + 36);
+	encode_float((float)aabb.size.z, w + 40);
+	encode_uint32(out.bytes.size(), w + 44);
+	encode_uint32(hash_murmur3_buffer(out.bytes.ptr(), (int)out.bytes.size()), w + 48);
+	memcpy(w + PREBUILT_HEADER_SIZE, out.bytes.ptr(), out.bytes.size());
+	return result;
+}
+
+int64_t JoltPhysicsServer3D::shape_prebuilt_load(const PackedByteArray &p_bytes) {
+	ERR_FAIL_NULL_V(prebuilt_shapes, 0);
+	const int64_t size = p_bytes.size();
+	ERR_FAIL_COND_V_MSG(size < PREBUILT_HEADER_SIZE + 5, 0, "Built shape bytes are too short.");
+	const uint8_t *r = p_bytes.ptr();
+	ERR_FAIL_COND_V_MSG(decode_uint32(r) != PREBUILT_MAGIC || decode_uint32(r + 4) != PREBUILT_FORMAT, 0, "Built shape bytes are in another format.");
+
+	// lumora: another engine build or other physics settings made these, the caller builds again, nothing wrong -xlinka
+	if (decode_uint32(r + 8) != shape_prebuild_tag().hash()) {
+		return 0;
+	}
+
+	const int type = (int)decode_uint32(r + 12);
+	const uint32_t body_size = decode_uint32(r + 44);
+	ERR_FAIL_COND_V_MSG((int64_t)body_size != size - PREBUILT_HEADER_SIZE, 0, "Built shape bytes are cut short or padded.");
+	const uint8_t *body = r + PREBUILT_HEADER_SIZE;
+	ERR_FAIL_COND_V_MSG(hash_murmur3_buffer(body, (int)body_size) != decode_uint32(r + 48), 0, "Built shape bytes are damaged.");
+
+	// the root's id and sub type come first, a kind nobody asked for is turned away before the library looks one up
+	ERR_FAIL_COND_V_MSG(decode_uint32(body) != 0 || !_prebuilt_root_fits(type, (JPH::EShapeSubType)body[4]), 0, "Built shape bytes hold another kind of shape.");
+
+	PrebuiltStreamIn in(body, body_size);
+	JPH::Shape::IDToShapeMap shapes;
+	JPH::Shape::IDToMaterialMap materials;
+	const JPH::Shape::ShapeResult restored = JPH::Shape::sRestoreWithChildren(in, shapes, materials);
+	ERR_FAIL_COND_V_MSG(restored.HasError() || !in.is_used_up(), 0, "Built shape bytes didn't read back whole.");
+	const JPH::ShapeRefC shape = restored.Get();
+	ERR_FAIL_COND_V_MSG(shape == nullptr || !_prebuilt_root_fits(type, shape->GetSubType()), 0, "Built shape bytes read back as another kind of shape.");
+
+	PrebuiltShapes::Entry entry;
+	entry.shape = shape;
+	entry.type = type;
+	entry.back_face_collision = (decode_uint32(r + 16) & 1) != 0;
+	entry.aabb = AABB(Vector3(decode_float(r + 20), decode_float(r + 24), decode_float(r + 28)), Vector3(decode_float(r + 32), decode_float(r + 36), decode_float(r + 40)));
+
+	MutexLock lock(prebuilt_shapes->mutex);
+	const int64_t ticket = prebuilt_shapes->next++;
+	prebuilt_shapes->entries.insert(ticket, entry);
+	return ticket;
+}
+
+bool JoltPhysicsServer3D::shape_set_prebuilt(RID p_shape, int64_t p_ticket) {
+	ERR_FAIL_NULL_V(prebuilt_shapes, false);
+	PrebuiltShapes::Entry entry;
+	{
+		MutexLock lock(prebuilt_shapes->mutex);
+		PrebuiltShapes::Entry *found = prebuilt_shapes->entries.getptr(p_ticket);
+		ERR_FAIL_NULL_V_MSG(found, false, vformat("No built shape waits under ticket %d.", p_ticket));
+		entry = *found;
+		prebuilt_shapes->entries.erase(p_ticket);
+	}
+
+	JoltShape3D *shape = shape_owner.get_or_null(p_shape);
+	ERR_FAIL_NULL_V(shape, false);
+	ERR_FAIL_COND_V_MSG((int)shape->get_type() != entry.type, false, vformat("A built shape of type %d can't stand in for a shape of type %d.", entry.type, (int)shape->get_type()));
+
+	return shape->take_prebuilt(entry.shape, entry.aabb, entry.back_face_collision);
+}
+
+void JoltPhysicsServer3D::shape_prebuilt_free(int64_t p_ticket) {
+	if (prebuilt_shapes == nullptr) {
+		return;
+	}
+	MutexLock lock(prebuilt_shapes->mutex);
+	prebuilt_shapes->entries.erase(p_ticket);
+}
+@@ end
+
+@@ file: modules/jolt_physics/jolt_physics_server_3d.cpp
+@@ hunk: prebuilt tickets dropped on finish
+@@ in: void JoltPhysicsServer3D::finish() {
+@@ find
+	if (temp_allocator != nullptr) {
+@@ replace
+	if (prebuilt_shapes != nullptr) {
+		MutexLock lock(prebuilt_shapes->mutex);
+		prebuilt_shapes->entries.clear();
+	}
+
+	if (temp_allocator != nullptr) {
+@@ end
+
+@@ file: modules/jolt_physics/shapes/jolt_shape_3d.h
+@@ hunk: prebuilt shape kept
+@@ near: JPH::ShapeRefC jolt_ref;
+@@ find
+	JPH::ShapeRefC jolt_ref;
+@@ replace
+	JPH::ShapeRefC jolt_ref;
+	// lumora: built off the server thread and handed over, stands in for _build until data comes in that builds
+	// something else. the resource sends its data again whenever a debug build or a debug colour touches it -xlinka
+	JPH::ShapeRefC prebuilt_ref;
+	Variant given_data;
+@@ end
+
+@@ file: modules/jolt_physics/shapes/jolt_shape_3d.h
+@@ hunk: prebuilt helpers
+@@ near: String _owners_to_string() const;
+@@ find
+	String _owners_to_string() const;
+@@ replace
+	String _owners_to_string() const;
+
+	void _install_prebuilt(const JPH::ShapeRefC &p_shape);
+	void _forget_prebuilt();
+	virtual bool _builds_nothing(const Variant &p_data) const { return false; }
+@@ end
+
+@@ file: modules/jolt_physics/shapes/jolt_shape_3d.h
+@@ hunk: prebuilt hand over
+@@ near: JPH::ShapeRefC try_build();
+@@ find
+	JPH::ShapeRefC try_build();
+@@ replace
+	JPH::ShapeRefC try_build();
+
+	void receive_data(const Variant &p_data);
+	virtual bool take_prebuilt(const JPH::ShapeRefC &p_shape, const AABB &p_aabb, bool p_back_face_collision) { return false; }
+@@ end
+
+@@ file: modules/jolt_physics/shapes/jolt_shape_3d.cpp
+@@ hunk: prebuilt first
+@@ in: JPH::ShapeRefC JoltShape3D::try_build() {
+@@ find
+		jolt_ref = _build();
+@@ replace
+		jolt_ref = prebuilt_ref != nullptr ? prebuilt_ref : _build();
+@@ end
+
+@@ file: modules/jolt_physics/shapes/jolt_shape_3d.cpp
+@@ hunk: prebuilt install
+@@ in: float JoltShape3D::get_solver_bias() const {
+@@ find
+	return DEFAULT_SOLVER_BIAS;
+}
+@@ replace
+	return DEFAULT_SOLVER_BIAS;
+}
+
+void JoltShape3D::receive_data(const Variant &p_data) {
+	// lumora: with a prebuilt shape in, the resource sending what it sent before, or nothing to build, keeps it -xlinka
+	if (prebuilt_ref != nullptr && (p_data == given_data || _builds_nothing(p_data))) {
+		return;
+	}
+	given_data = p_data;
+	set_data(p_data);
+}
+
+void JoltShape3D::_install_prebuilt(const JPH::ShapeRefC &p_shape) {
+	jolt_ref_mutex.lock();
+	prebuilt_ref = p_shape;
+	jolt_ref = p_shape;
+	jolt_ref_mutex.unlock();
+
+	for (const KeyValue<JoltShapedObject3D *, int> &E : ref_counts_by_owner) {
+		E.key->_shapes_changed();
+	}
+}
+
+void JoltShape3D::_forget_prebuilt() {
+	jolt_ref_mutex.lock();
+	prebuilt_ref = nullptr;
+	jolt_ref_mutex.unlock();
+}
+@@ end
+
+@@ file: modules/jolt_physics/shapes/jolt_concave_polygon_shape_3d.h
+@@ hunk: prebuilt hand over
+@@ near: virtual AABB get_aabb() const override { return aabb; }
+@@ find
+	virtual AABB get_aabb() const override { return aabb; }
+@@ replace
+	virtual AABB get_aabb() const override { return aabb; }
+
+	virtual bool take_prebuilt(const JPH::ShapeRefC &p_shape, const AABB &p_aabb, bool p_back_face_collision) override {
+		aabb = p_aabb;
+		back_face_collision = p_back_face_collision;
+		_install_prebuilt(p_shape);
+		return true;
+	}
+
+	virtual bool _builds_nothing(const Variant &p_data) const override {
+		return p_data.get_type() == Variant::DICTIONARY && PackedVector3Array(Dictionary(p_data).get("faces", PackedVector3Array())).is_empty();
+	}
+@@ end
+
+@@ file: modules/jolt_physics/shapes/jolt_concave_polygon_shape_3d.cpp
+@@ hunk: new data replaces a prebuilt shape
+@@ in: void JoltConcavePolygonShape3D::set_data(const Variant &p_data) {
+@@ find
+	aabb = _calculate_aabb();
+
+	destroy();
+@@ replace
+	aabb = _calculate_aabb();
+
+	_forget_prebuilt();
+	destroy();
+@@ end
+
+@@ file: modules/jolt_physics/shapes/jolt_convex_polygon_shape_3d.h
+@@ hunk: prebuilt hand over
+@@ near: virtual AABB get_aabb() const override { return aabb; }
+@@ find
+	virtual AABB get_aabb() const override { return aabb; }
+@@ replace
+	virtual AABB get_aabb() const override { return aabb; }
+
+	virtual bool take_prebuilt(const JPH::ShapeRefC &p_shape, const AABB &p_aabb, bool p_back_face_collision) override {
+		aabb = p_aabb;
+		_install_prebuilt(p_shape);
+		return true;
+	}
+
+	virtual bool _builds_nothing(const Variant &p_data) const override {
+		return p_data.get_type() == Variant::PACKED_VECTOR3_ARRAY && PackedVector3Array(p_data).is_empty();
+	}
+@@ end
+
+@@ file: modules/jolt_physics/shapes/jolt_convex_polygon_shape_3d.cpp
+@@ hunk: new data replaces a prebuilt shape
+@@ in: void JoltConvexPolygonShape3D::set_data(const Variant &p_data) {
+@@ find
+	aabb = _calculate_aabb();
+
+	destroy();
+@@ replace
+	aabb = _calculate_aabb();
+
+	_forget_prebuilt();
+	destroy();
+@@ end
+
+@@ file: modules/jolt_physics/shapes/jolt_height_map_shape_3d.h
+@@ hunk: prebuilt hand over
+@@ near: virtual AABB get_aabb() const override { return aabb; }
+@@ find
+	virtual AABB get_aabb() const override { return aabb; }
+@@ replace
+	virtual AABB get_aabb() const override { return aabb; }
+
+	virtual bool take_prebuilt(const JPH::ShapeRefC &p_shape, const AABB &p_aabb, bool p_back_face_collision) override {
+		aabb = p_aabb;
+		_install_prebuilt(p_shape);
+		return true;
+	}
+@@ end
+
+@@ file: modules/jolt_physics/shapes/jolt_height_map_shape_3d.cpp
+@@ hunk: new data replaces a prebuilt shape
+@@ in: void JoltHeightMapShape3D::set_data(const Variant &p_data) {
+@@ find
+	aabb = _calculate_aabb();
+
+	destroy();
+@@ replace
+	aabb = _calculate_aabb();
+
+	_forget_prebuilt();
+	destroy();
+@@ end

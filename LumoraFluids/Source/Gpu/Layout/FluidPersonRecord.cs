@@ -5,17 +5,14 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Fluids;
 
-// One person near fluid: where their bones, proxies, contact mesh and residue bones sit in the frame's arrays.
-// Flags pack the stick mode, the view LOD and the local, view-only, frozen and drop-anchor bits (FluidLayout). The
-// bones are two ranges: the frame range (the part bones in FluidBodyParts order, then the proxy frames) and the
-// skin range the contact vertices are weighted to, both filled at every bone upload.
-// std430, 80 B; FluidLayout.glsli declares the same bytes.
+// frame range is part bones in FluidBodyParts order then proxy frames, both ranges filled at every bone upload
+// std430, 80 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidPersonRecord
 {
     public const int Size = 80;
 
-    // frame range: part bones, then proxy frames
+    // frame range, part bones then proxy frames
     public uint BoneStart;
     public uint BoneCount;
     public uint ProxyStart;
@@ -35,10 +32,10 @@ public struct FluidPersonRecord
     public float SoleInset;
     public uint ResidueBoneStart;
     public uint ResidueBoneCount;
-    // skin range: contact vertex bone r is Bones[SkinBoneStart + r - FLUID_SKIN_BONE_FIRST]
+    // skin range, contact vertex bone r is Bones[SkinBoneStart + r - FLUID_SKIN_BONE_FIRST]
     public uint SkinBoneStart;
     public uint SkinBoneCount;
-    // x the substance's, on this person's skin (FluidSkinCollide)
+    // x the substance's on this person's skin, FluidSkinCollide
     public float SkinFriction;
     // x the substance's adhesion, on this person's skin
     public float SkinWetting;

@@ -5,10 +5,8 @@ using System;
 
 namespace Lumora.Audio;
 
-// An echo as plain numbers: milliseconds between repeats, the fraction of each repeat fed back into the next,
-// and the corners of the low-pass (HighCut) and high-pass (LowCut) in the feedback loop, in hertz. Mix runs from
-// the dry signal alone (0) through both at full level (0.5) to the echoes alone (1). Clamped pulls anything
-// outside the limits in, and a NaN falls back to that number's default.
+// Time = ms between repeats. HighCut and LowCut = Hz, low-pass and high-pass corners in the feedback loop
+// Mix = 0 dry, 0.5 both at full level, 1 echoes only
 public struct DelaySettings : IEquatable<DelaySettings>
 {
     public const float MinTime = 1f;
@@ -34,7 +32,7 @@ public struct DelaySettings : IEquatable<DelaySettings>
     public float HighCut;
     public float LowCut;
 
-    // Repeats bounce left, right, left from a mono sum of the input instead of each side echoing itself.
+    // repeats bounce L, R, L from a mono sum of the input, sides don't echo themselves
     public bool PingPong;
 
     public float Mix;

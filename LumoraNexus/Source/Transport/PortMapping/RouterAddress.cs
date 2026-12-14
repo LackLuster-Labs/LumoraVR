@@ -7,8 +7,7 @@ using System.Net.Sockets;
 
 namespace Lumora.Nexus.Transport.PortMapping;
 
-// The router in front of this machine: the IPv4 gateway of the card that traffic to the internet leaves by,
-// and this machine's address on that card, which is what a forward points at. -xlinka
+// IPv4 gateway of the NIC internet traffic leaves by, and this machines address on it which is what a forward points at -xlinka
 internal static class RouterAddress
 {
     public static bool TryFind(out IPAddress gateway, out IPAddress local)
@@ -17,7 +16,7 @@ internal static class RouterAddress
         local = IPAddress.None;
         try
         {
-            // Connecting a UDP socket sends nothing; it only asks the system which card and address it would use.
+            // connecting a UDP socket sends nothing, it just picks the card and address the system would use
             using (var probe = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
             {
                 probe.Connect(new IPEndPoint(IPAddress.Parse("1.1.1.1"), 53));
@@ -52,7 +51,7 @@ internal static class RouterAddress
         return false;
     }
 
-    // An address the internet can reach: not private, not carrier NAT, not link-local, loopback or unset.
+    // internet reachable = not private, CGNAT, link-local, loopback or unset
     public static bool IsPublic(IPAddress address)
     {
         if (address.AddressFamily != AddressFamily.InterNetwork)

@@ -8,39 +8,16 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// The keeper's report ring writer, on the keeper's own FluidPerson, when the keeper is not the host. At 4 Hz while
-// anything is awake it compares its own binned cells with the ledger every peer holds and writes the differences
-// that matter: past 2% of a cell settled or 10% Moving, or a changed kind; largest first, nearest people first, within
-// half of LedgerBytesPerSecond. Nothing while settled. A new keeper's first report is therefore a full diff of its bins
-// against the cells, and it is already small, because every GPU machine reconciles toward the ledger. The host keeping
-// a system itself picks its cells the same way and proposes them straight to its ledger.
-//
-// Entries are absolute cell states, so one the host already wrote changes nothing. An entry stays in flight until the
-// ledger cell it was sent against changes (or 10 s, for a report the host dropped), and the keeper reads the ledger as
-// it will be once its entries land, so it never sends the same change twice. A ledger cell the keeper's simulation
-// never held (the host wrote it on its own, a spawn fill, and the reseed has not reached it yet) is not reported
-// empty: only a cell it binned at some point since it began keeping can be emptied by it. Each report fits the ring
-// whole (at most 63 entries) and carries its own number and size, so the host can judge it whole. Events (drains,
-// container volumes, prop touches) and coat proposals ride in the same reports.
-//
-// A keeper that takes over inherits the settled cells the last one left (unchanged for 3 s): they count as held, so
-// its first reports empty the ones its own simulation does not have, and nothing reseeds them.
-//
-// The keeper decides where fluid is; it never decides how much there is. The host publishes the system's account (what
-// it should hold: the cells plus every known flow no report has shown yet, FluidLedger.PublishAccount), and the
-// reports' total change goes toward it: the ledger moves no further from the account than AccountShare of it (or
-// AccountFloor), and a ledger already outside that only moves back. Differences that would push it further wait.
-// Fluid the keeper's simulation made or lost on its own (a reseed laid over water already there, a fade the solver
-// merged back, a copy that stalled) therefore never reaches the ledger, however often the keeper changes; the
-// keeper's own reconcile takes its simulation back to the account instead. A pour still reaches the ledger as fast as
-// the bandwidth allows, because it is in the account. With no account published (an older host) reports aim at the
-// keeper's own bins total within the judge's slack, as before. -xlinka
+// 4 Hz while awake, diffs past 2% settled, 10% Moving or a changed kind, within half of LedgerBytesPerSecond
+// absolute cell states, in flight till the ledger cell changes or 10 s. a report fits the ring, 63 entries max
+// only a cell binned since keeping began can be emptied. a new keeper counts cells settled 3 s as held
+// keeper decides where fluid is never how much, total change moves toward the host's account via PublishAccount -xlinka
 public sealed class FluidKeeperReport
 {
     public const double Interval = 0.25;
     public const double InflightSeconds = 10.0;
     public const int MaxEntries = FluidPerson.ReportCount / 2 - 1;
-    // How far the ledger may stand from the account while fluid moves between cells: this share of it, or the floor.
+    // allowed ledger drift from the account while fluid moves between cells, this share of it or the floor
     public const double AccountShare = 0.0025;
     public const double AccountFloor = 0.002;
 
@@ -56,7 +33,6 @@ public sealed class FluidKeeperReport
     private readonly List<(FluidSystem System, int4 Cell)> _chosen = new();
     private readonly Dictionary<FluidSystem, double> _net = new();
     private readonly List<(FluidSystem, (int, int, int, int))> _landed = new();
-    // the replicated cells as they stand, per kept system, from the last report
     private readonly Dictionary<FluidSystem, Dictionary<(int, int, int, int), int4>> _raw = new();
     private double _lastWrite = double.NegativeInfinity;
     private double _lastPropose = double.NegativeInfinity;
@@ -74,16 +50,15 @@ public sealed class FluidKeeperReport
 
     public int EntriesWritten { get; private set; }
 
-    // Differences held for a later report to keep the ledger's total on the account.
+    // diffs held for a later report to keep the ledger total on the account
     public int Deferred { get; private set; }
 
-    // Litres in entries sent and not landed yet, over every system, as the last report saw them.
     public double InflightLitres { get; private set; }
 
-    // The last report's distance from the ledger (as it will be) to the account, for the last kept system.
+    // last report's distance from the expected ledger to the account, for the last kept system
     public double LastTarget { get; private set; }
 
-    // A complete set of this machine's bins for a system, replacing the last.
+    // complete bin set for a system from this machine, replaces the last one
     public void Offer(FluidSystem system, ReadOnlySpan<int4> cells)
     {
         if (!_bins.TryGetValue(system, out var list))
@@ -103,7 +78,7 @@ public sealed class FluidKeeperReport
         }
     }
 
-    // Complete per-origin bin totals, before mixed cells choose a display substance and origin. -xlinka
+    // complete per-origin bin totals, before mixed cells pick a display substance and origin -xlinka
     public void OfferOrigins(FluidSystem system, IReadOnlyDictionary<int, double> litres)
     {
         if (!_origins.TryGetValue(system, out var values))
@@ -115,7 +90,7 @@ public sealed class FluidKeeperReport
 
     public bool HasBins(FluidSystem system) => _bins.ContainsKey(system);
 
-    // What this machine's last bins hold in one cell, and in all.
+    // litres in this machine's last bins, one cell and total
     public double BinLitres(FluidSystem system, (int, int, int, int) key)
         => _binMap.TryGetValue(system, out var map) && map.TryGetValue(key, out var cell) ? FluidCell.Litres(cell, FluidLedger.CellSizeOf(system)) : 0;
 
@@ -131,11 +106,9 @@ public sealed class FluidKeeperReport
         return total;
     }
 
-    // A cell this keeper sent and the ledger has not taken yet.
+    // cell this keeper sent that the ledger hasn't taken yet
     public bool InFlight(FluidSystem system, (int, int, int, int) key) => _inflight.ContainsKey((system, key));
 
-    // Cells this keeper answers for although it never binned them: the ones the last keeper left when this one took
-    // over.
     public void Hold(FluidSystem system, IEnumerable<(int, int, int, int)> keys)
     {
         if (!_held.TryGetValue(system, out var held))
@@ -172,8 +145,7 @@ public sealed class FluidKeeperReport
         _landed.Clear();
     }
 
-    // The differences between bins and the ledger as cells, for every system this machine keeps, against the ledger as
-    // it stands.
+    // bins vs the current ledger as cells, for every system this machine keeps
     public void Diff(FluidSystem system, List<(FluidSystem System, int4 Cell, float Score)> output, IReadOnlyList<float3>? people, double now)
     {
         var ledger = new Dictionary<(int, int, int, int), int4>();
@@ -222,8 +194,7 @@ public sealed class FluidKeeperReport
         output.Add((system, cell, Math.Max(diff, kind ? 1f : 0f) / (1f + distance)));
     }
 
-    // The ledger as this keeper will see it once its entries land: the cells, each one in flight as it was sent.
-    // Entries whose cell changed since they were sent have landed (or were overtaken) and stop counting.
+    // entries whose cell changed since sending have landed or been overtaken so they stop counting
     private Dictionary<(int, int, int, int), int4> GuestView(FluidSystem system, double now, out double inflight)
     {
         if (!_raw.TryGetValue(system, out var raw))
@@ -258,8 +229,9 @@ public sealed class FluidKeeperReport
         return cells;
     }
 
-    // Where the ledger may end up after this report: no further from the account than the band round it, and only
-    // back toward it when already outside. Without an account, toward the bins within the judge's slack.
+    // where the ledger may land after this report, inside the band round the account and only back toward it when
+    // already outside
+    // no account means toward the bins within the judge's slack
     private (double Low, double High) Band(FluidSystem system, double ledgerLitres, bool hasAccount, double account)
     {
         float size = FluidLedger.CellSizeOf(system);
@@ -276,8 +248,6 @@ public sealed class FluidKeeperReport
         return (Math.Min(0, toBins) - slack, Math.Max(0, toBins) + slack);
     }
 
-    // Picks this round's entries for every kept system into _chosen, at most budget of them, each system's total
-    // change kept inside its band; an entry that does not fit now is tried again after each one that does.
     private void Choose(int budget)
     {
         _chosen.Clear();
@@ -326,14 +296,14 @@ public sealed class FluidKeeperReport
         return true;
     }
 
-    // Keeper, not host: writes one report into its own ring at 4 Hz. Returns how many entries it wrote.
+    // keeper, not host. one report into its own ring at 4 Hz, returns entries written
     public int Write(double now, FluidPerson me, IReadOnlyList<FluidSystem> kept, int ledgerBytesPerSecond, IReadOnlyList<float3>? people,
         FluidCoatProposals? proposals = null)
     {
         if (me == null || me.Report.Count < FluidPerson.ReportCount || now - _lastWrite < Interval)
             return 0;
-        // The host holds a keeper to half the ledger's bytes over any one second, plus a quarter. A bucket that may only
-        // save up half a report more than its share never bursts past that.
+        // host caps a keeper at half the ledger bytes per second plus a quarter. a bucket that saves at most half a
+        // report over its share never bursts past that
         double rate = Math.Max(256, ledgerBytesPerSecond * 0.5);
         _tokens = double.IsNegativeInfinity(_lastWrite) ? rate * Interval : Math.Min(rate * Interval * 1.5, _tokens + rate * (now - _lastWrite));
         _lastWrite = now;
@@ -348,7 +318,7 @@ public sealed class FluidKeeperReport
             }
         }
         proposals?.Drain(entries);
-        // Origin measurements share the report budget and remain queued until a later round has room. -xlinka
+        // origin measurements share the report budget and stay queued until a later round has room -xlinka
         int originBudget = Math.Min(MaxEntries, (int)Math.Floor(_tokens / FluidReportJudge.EntryBytes));
         originBudget = Math.Min(originBudget, entries.Count + Math.Max(1, originBudget / 3));
         foreach (var system in kept)
@@ -401,7 +371,7 @@ public sealed class FluidKeeperReport
             entries.RemoveRange(MaxEntries, entries.Count - MaxEntries);
 
         _number++;
-        // One report per system, so the host can judge each against its own system's account.
+        // one report per system so the host checks each against that system's account
         var bySystem = new Dictionary<ulong, List<FluidReportEntry>>();
         foreach (var e in entries)
         {
@@ -427,8 +397,8 @@ public sealed class FluidKeeperReport
         return written;
     }
 
-    // The host keeping a system itself, at 4 Hz: the same choice against its ledger as it will be once written, no
-    // byte budget, each chosen cell proposed straight away and its change drawn from the account. Returns the cells.
+    // host keeping a system itself at 4 Hz, same choice against the expected ledger but no byte budget, each chosen
+    // cell proposed straight away and its change drawn from the account. returns the cells
     public int Propose(double now, IReadOnlyList<FluidSystem> kept, IReadOnlyList<float3>? people, Func<FluidSystem, FluidLedger?> ledgerOf,
         Func<FluidSystem, FluidReportJudge?> judgeOf)
     {
@@ -470,8 +440,9 @@ public sealed class FluidKeeperReport
         return proposed;
     }
 
-    // Host side: assembles whole reports from the entries read off a keeper's ring. A report is complete once every
-    // entry of its number arrived; a number that a newer one overtook is dropped incomplete.
+    // host side, assembles whole reports from a keeper's ring entries, complete once every entry of its number
+    // arrived
+    // a number overtaken by a newer one gets dropped incomplete
     public static void Assemble(List<FluidReportEntry> incoming, Dictionary<(ulong System, int Number), List<FluidReportEntry>> partial,
         List<List<FluidReportEntry>> complete)
     {

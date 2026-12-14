@@ -13,15 +13,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// Typing into a text in the world, at the text. A small card docks under it with a field holding what it says,
-// and every keystroke lands in the text straight away, so the sign changes as you type and everyone in the
-// session sees it change. Done, a press anywhere else, the pencil again or the headset keyboard's Close keep it
-// as one undo step; Escape or Cancel put back what was there.
-//
-// The card is this machine's own (a local slot nobody else receives) and only one text is edited at a time,
-// the way only one field holds the keyboard. Whether the person may edit it at all is asked of the permission
-// gate before anything opens: a text somebody else built in a world that keeps it theirs, one a drive owns
-// (a nameplate) or one that is locked says why and stays shut. -xlinka
 [ComponentCategory("Hidden")]
 public sealed class TextEditSession : Component, IKeepsTextFocus
 {
@@ -29,7 +20,7 @@ public sealed class TextEditSession : Component, IKeepsTextFocus
     private const float CardHeight = 178f;
     private const float FieldHeight = 104f;
     private const float Pad = 12f;
-    // World panels' size (0.65 mm a unit), so the card reads like every other panel at the same distance.
+    // world panel size, 0.65 mm a unit, so the card reads like every other panel at the same distance
     private const float PixelSize = 0.00065f;
     private const float GapBelowText = 0.015f;
     private const float ButtonWidth = 96f;
@@ -52,7 +43,7 @@ public sealed class TextEditSession : Component, IKeepsTextFocus
 
     public TextInput? Field => _field;
 
-    // Wound down already: the field let go and the close is queued for this world's next update.
+    // already winding down, field released and the close queued for this worlds next update
     public bool IsEnding => _closing;
 
     public static bool IsEditing(TextRenderer? text)
@@ -98,7 +89,6 @@ public sealed class TextEditSession : Component, IKeepsTextFocus
 
     // OPEN AND CLOSE
 
-    // Null when the person may not edit it, after saying why where they are looking.
     public static TextEditSession? Begin(TextRenderer? text, User? editor = null, bool explain = true)
     {
         var world = text?.World;
@@ -119,7 +109,7 @@ public sealed class TextEditSession : Component, IKeepsTextFocus
         return session;
     }
 
-    // Keep what was typed.
+    // keep what was typed
     public void Done()
     {
         if (_closing)
@@ -133,7 +123,7 @@ public sealed class TextEditSession : Component, IKeepsTextFocus
         QueueClose();
     }
 
-    // Put the text back as it was.
+    // restore the text as it was
     public void Cancel()
     {
         if (_closing)
@@ -157,8 +147,9 @@ public sealed class TextEditSession : Component, IKeepsTextFocus
         _field?.Focus();
     }
 
-    // FocusLost runs first on every way out and EditingFinished only after a blur that typed something (the
-    // field submits on blur), so by the time the queued close runs both have spoken.
+    // FocusLost runs first on every way out, EditingFinished only after a blur that typed something since the field
+    // submits on blur
+    // so both have fired by the time the queued close runs
     private void OnFocusLost(TextInput field, string value) => QueueClose();
 
     private void OnSubmitted(TextInput field, string value) => _submitted = true;
@@ -214,7 +205,7 @@ public sealed class TextEditSession : Component, IKeepsTextFocus
             return;
         if (!Write(value))
         {
-            // The role changed under the edit, or something took the text over.
+            // role changed under the edit, or something took the text over
             ToolNotice.Say(World, RefusedTitle.Resolve(),
                 "Gizmo.Text.Refused.Midway".AsLocale("You can no longer change this text.").Resolve());
             _submitted = false;
@@ -230,7 +221,7 @@ public sealed class TextEditSession : Component, IKeepsTextFocus
         _writing = true;
         try
         {
-            // Asked quietly first: a write the gate turns down is logged and counted against the writer.
+            // check quietly first, a refused write gets logged and counted against the writer
             using (World?.DataModelPermissions?.EnterActor(World.LocalUser))
             {
                 if (text.Text.IsDriven || !text.Text.IsWriteAllowedQuietly())
@@ -261,7 +252,7 @@ public sealed class TextEditSession : Component, IKeepsTextFocus
         if (text == null || text.IsDestroyed || text.Slot is not { IsDestroyed: false } slot
             || !slot.IsActive || UndoGraveyard.Holds(slot))
         {
-            // Nothing left to keep it on: let go of the keys and close without writing anything.
+            // nothing left to keep it on so release the keys and close without writing
             _target = null;
             _field?.Cancel();
             QueueClose();
@@ -270,8 +261,6 @@ public sealed class TextEditSession : Component, IKeepsTextFocus
         Follow();
     }
 
-    // Under the text, the way it reads, turned round when the person is on its back side. Sized for the
-    // distance it is read from, so a sign across the room gets a card that can still be read.
     private void Follow()
     {
         var text = _target;

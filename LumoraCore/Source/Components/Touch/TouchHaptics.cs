@@ -6,36 +6,29 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components.Touch;
 
-// Named strengths for touch feedback. Authors pick a feel, not an amplitude and a duration - the
-// mapping to actual pulse parameters belongs to the runtime, not to every button in every world.
+// Runtime maps named haptics to device pulse parameters.
 public enum TouchHaptics
 {
     None,
 
-    // Barely-there tick. Hover.
+    // tick, hover
     Light,
 
-    // Noticeable bump. Contact.
+    // bump, contact
     Medium,
 
-    // Heavy thump. Something committed.
+    // thump, something committed
     Strong,
 
-    // Very short, sharp snap. A switch throwing over.
+    // short sharp snap, a switch throwing over
     Click,
 }
 
-// Fire-and-forget controller feedback for touch controls.
-//
-// Only ever pulses the LOCAL user's own hardware: haptics are a property of the machine holding the
-// controller, so a remote user's contact events must not reach into this at all. Every entry point
-// is a no-op when there is no VR hardware behind it, and says so once instead of per frame. -xlinka
 public static class Haptics
 {
     private static bool _loggedMissingDriver;
 
-    // Silently does nothing unless user is the local user, VR is live, and the side resolves to a
-    // controller.
+    // no-op unless user is local and the side resolves to a headset controller, or on a screen the pad in use
     public static void Pulse(User? user, Chirality hand, TouchHaptics preset)
     {
         if (preset == TouchHaptics.None || user == null || hand == Chirality.None)
@@ -50,17 +43,36 @@ public static class Haptics
 
     public static void Pulse(Chirality hand, TouchHaptics preset)
     {
-        if (preset == TouchHaptics.None || hand == Chirality.None)
+        if (preset == TouchHaptics.None)
             return;
+        var (amplitude, duration) = Describe(preset);
+        Pulse(Engine.Current?.InputInterface, hand, amplitude, duration);
+    }
 
-        // Off in Settings. Above zero the controller scales every pulse by the same strength, this one
-        // included.
+    // amplitude 0..1 for duration seconds on that side, a graph's Haptic Pulse comes through here too. true when
+    // something was pulsed
+    public static bool Pulse(InputInterface? input, Chirality hand, float amplitude, float duration)
+    {
+        if (hand == Chirality.None || !(amplitude > 0f) || !(duration > 0f))
+            return false;
+
+        // 0 = off in settings. above zero the controller scales every pulse by it, this one too
         if (EngineSettings.HapticsStrength <= 0f)
-            return;
+            return false;
 
-        var input = Engine.Current?.InputInterface;
-        if (input == null || !input.IsVRActive)
-            return;
+        if (input == null)
+            return false;
+        if (!input.IsVRActive)
+        {
+            // on a screen the pad in use drives the desktop hand, so it feels whichever side asked. a pad sat idle
+            // while the mouse is in use stays still
+            if (input.Actions?.HintDevice == Lumora.Core.Input.Actions.InputDeviceKind.Gamepad && input.Gamepad is { IsConnected: true } pad)
+            {
+                pad.Pulse(amplitude, duration);
+                return true;
+            }
+            return false;
+        }
 
         var controller = hand == Chirality.Left ? input.LeftController : input.RightController;
         if (controller == null)
@@ -70,17 +82,16 @@ public static class Haptics
                 _loggedMissingDriver = true;
                 LumoraLogger.Log("Haptics: VR is active but no controller device is registered on that side; touch feedback is silent.");
             }
-            return;
+            return false;
         }
 
-        var (amplitude, duration) = Describe(preset);
-
-        // Frequency 0 hands the choice to the XR runtime. Naming one here gets silence on any
-        // controller that cannot do it, and controllers disagree about what is usable. -xlinka
+        // frequency 0 = XR runtime picks. pass a real one and any controller that cant do it goes dead silent
+        // and no two fucking controllers agree on whats usable -xlinka
         controller.TriggerHaptic(amplitude, duration, 0f);
+        return true;
     }
 
-    // Amplitude (0..1) and duration in seconds for a preset.
+    // amplitude 0..1, duration in seconds
     public static (float amplitude, float duration) Describe(TouchHaptics preset)
         => preset switch
         {

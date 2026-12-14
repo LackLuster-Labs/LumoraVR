@@ -6,10 +6,6 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// What the material shows. Base color, metallic and roughness are always written; the rest only when
-// something is wired or typed in, so an unused input costs nothing. Normal takes a tangent space normal
-// (Normal Map, Bump). Alpha only shows on a Cutout or see-through surface; typing or wiring an alpha clip
-// clips on any surface. Vertex offset moves each vertex in the object's own space. -xlinka
 [Node("Output/Material Output", Description = "Connects the shader's colour, surface properties and other outputs to the material.")]
 public sealed class MaterialOutput : ShaderNode
 {
@@ -18,7 +14,8 @@ public sealed class MaterialOutput : ShaderNode
     public static void Run([GlslDefault("vec4(0.8, 0.8, 0.8, 1.0)")] color baseColor, float alpha = 1f, float metallic = 0f,
         float roughness = 0.5f, colorHDR emission = default, float3 normal = default, float occlusion = 1f, float alphaClip = 0.5f,
         [VertexStage] float3 vertexOffset = default, [Setting] ShaderSurface surface = ShaderSurface.Opaque,
-        [Setting] ShaderLighting lighting = ShaderLighting.Lit, [Setting] ShaderCull cull = ShaderCull.Back) => throw GpuOnly;
+        [Setting] ShaderLighting lighting = ShaderLighting.Lit, [Setting] ShaderCull cull = ShaderCull.Back,
+        [Setting] ShaderZWrite zWrite = ShaderZWrite.Auto) => throw GpuOnly;
 
     public override void Emit(ShaderNodeContext context)
     {
@@ -38,6 +35,15 @@ public sealed class MaterialOutput : ShaderNode
         });
         if (context.Option<ShaderLighting>("lighting") == ShaderLighting.Unlit)
             context.RenderMode("unshaded");
+        switch (context.Option<ShaderZWrite>("zWrite"))
+        {
+            case ShaderZWrite.On:
+                context.RenderMode("depth_draw_always");
+                break;
+            case ShaderZWrite.Off:
+                context.RenderMode("depth_draw_never");
+                break;
+        }
         switch (surface)
         {
             case ShaderSurface.Transparent:

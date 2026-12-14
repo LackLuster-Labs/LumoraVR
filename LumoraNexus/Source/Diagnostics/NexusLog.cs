@@ -13,14 +13,9 @@ public enum NexusLogLevel
     Debug
 }
 
-// Logging seam for this assembly. Nexus sits below the engine and cannot see the engine's logger,
-// so every line goes through a swappable sink instead. The host installs one at startup and the
-// lines land in the same file/console as everything else; standalone consumers (tools, a headless
-// relay, tests) get the console default and need no wiring at all. -xlinka
 public static class NexusLog
 {
-    // Assign at startup, before any transport spins up. Null restores the console default rather
-    // than silently dropping lines.
+    // set at startup before any transport starts. null goes back to the console sink, never drops lines
     public static Action<NexusLogLevel, string> Sink
     {
         get => _sink;
@@ -45,7 +40,7 @@ public static class NexusLog
 
     private static void WriteConsole(NexusLogLevel level, string message)
     {
-        // A sink must never throw back into the transport thread that emitted the line.
+        // a sink must never throw into the transport thread that logged the line
         try
         {
             if (level == NexusLogLevel.Error)

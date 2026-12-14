@@ -8,8 +8,7 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Nexus.Protocol;
 
-// Writes unsigned values bit by bit (MSB first), packing them into bytes. Quantized stream encoding
-// uses this so a value quantized to N bits costs ~N bits on the wire, not a whole int. -xlinka
+// MSB first. a value quantized to N bits costs ~N bits on the wire, not a whole int -xlinka
 public sealed class BitWriter
 {
     private readonly List<byte> _bytes = new();
@@ -32,21 +31,20 @@ public sealed class BitWriter
         }
     }
 
-    // Flushes any partial byte, then returns the packed bytes.
     public byte[] ToArray()
     {
         Flush();
         return _bytes.ToArray();
     }
 
-    // Flushes any partial byte; the packed bytes, good until the next write or reset.
+    // span is only valid until the next write or reset
     public ReadOnlySpan<byte> Packed()
     {
         Flush();
         return CollectionsMarshal.AsSpan(_bytes);
     }
 
-    // Back to empty, keeping the storage, for a writer used again frame after frame.
+    // clears but keeps the storage, for a writer reused every frame
     public void Reset()
     {
         _bytes.Clear();
@@ -65,7 +63,7 @@ public sealed class BitWriter
     }
 }
 
-// Reads unsigned values bit by bit (MSB first) from a byte buffer. Pair of BitWriter. -xlinka
+// MSB first, pairs with BitWriter -xlinka
 public sealed class BitReader
 {
     private byte[] _bytes;
@@ -78,7 +76,7 @@ public sealed class BitReader
         _length = bytes.Length;
     }
 
-    // The first count bytes of a buffer, read from the start.
+    // reads the first count bytes of the buffer from the start
     public void Reset(byte[] bytes, int count)
     {
         _bytes = bytes;
@@ -101,9 +99,7 @@ public sealed class BitReader
     }
 }
 
-// One writer, one reader and one byte buffer a thread, for the stream coders that pack values every frame:
-// each packed value used to cost a writer, its list and an array going out, and an array and a reader coming
-// in. Whatever one hands out is only good until the next call on the same thread. -xlinka
+// one writer, reader and byte buffer per thread. results are valid only until the next call on that thread -xlinka
 public static class BitScratch
 {
     [ThreadStatic] private static BitWriter? t_writer;
@@ -117,8 +113,8 @@ public static class BitScratch
         return writer;
     }
 
-    // The next length bytes of the stream behind this thread's reader; fewer when the stream ends first, as
-    // ReadBytes gave. A length past what the stream holds is cut to it before anything is sized from it.
+    // next length bytes into this thread's reader, fewer if the stream ends first (same as ReadBytes)
+    // length gets clamped to what the stream holds before anything is sized from it
     public static BitReader Read(BinaryReader reader, int length)
     {
         if (length < 0)
@@ -143,8 +139,7 @@ public static class BitScratch
     }
 }
 
-// Scalar quantization: map a float in [min, max] to an N-bit unsigned integer and back. The byte cost
-// is implied by the bit count (which is synced), so the wire carries no length. -xlinka
+// float in [min, max] to an N-bit uint and back. bit count is synced so the wire carries no length -xlinka
 internal static class Quantization
 {
     public static uint Quantize(float value, float min, float max, int bits)

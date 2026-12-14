@@ -16,9 +16,16 @@ public sealed class GraphNode
     public int Version { get; set; } = 1;
     public string? Signature { get; set; }
     public float3 Position { get; set; }
-    // In its graph's frame. A node square to its graph writes none.
+    // in the graph's frame. identity rotation isn't written
     public floatQ Rotation { get; set; } = floatQ.Identity;
     public Dictionary<string, GraphValue> Values { get; } = new(StringComparer.Ordinal);
+
+    // editor extras the text form reads and writes, never in the canonical form so a comment or a name never changes
+    // the hash or what compiles. Note is the // lines above the node's statement, EndNote the one at the end of its
+    // line, Name the symbol the text called it
+    public string? Note { get; set; }
+    public string? EndNote { get; set; }
+    public string? Name { get; set; }
 
     public GraphNode(string id, string type)
     {

@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Radians. Vectors and colors go lane by lane.
+// radians. vectors and colors per lane
 [Node("Math/Trigonometry/Cos", Description = "Returns the cosine of an angle in radians.",
     Keywords = "cosine, radians")]
 public sealed class Cos : ValueNode

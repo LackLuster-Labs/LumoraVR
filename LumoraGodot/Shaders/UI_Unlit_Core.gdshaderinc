@@ -1,19 +1,4 @@
-// Shared body of the UI image material.
-//
-// UI_Unlit (read from its face only), UI_UnlitZWrite (a panel backing that writes depth) and UI_UnlitOverlay
-// (drawn over everything) include this, and so does the source a UI material writes for a state those three
-// do not cover: the other face, both faces, or a depth bias. One body keeps the uniforms of every variant in
-// lockstep, so values set on the material survive a swap between them.
-//
-// Helio winds its quads so the side a canvas is read from is Godot's back face: cull_front shows the reading
-// side only, cull_back the side behind it.
-//
-// Defines a variant can set before including:
-//   DEPTH_OFFSET   writes a biased depth, see DepthOffset.gdshaderinc
-//   BACKING_PUSH   moves the surface a few millimetres away from the camera so the panel's own coplanar UI
-//                  still passes the depth test against the depth it lays down
-//   HIDDEN_TINT    multiplies what lies behind the scene's opaque depth by hidden_tint
-// -xlinka
+// helio winds quads so the readable side is godots back face, ffs. cull_front shows it, cull_back shows the side behind -xlinka
 
 #ifdef DEPTH_OFFSET
 #include "res://Shaders/DepthOffset.gdshaderinc"
@@ -25,34 +10,32 @@ uniform sampler2D scene_depth : hint_depth_texture, filter_nearest, repeat_disab
 uniform vec4 hidden_tint : source_color = vec4(1.0, 1.0, 1.0, 0.73);
 #endif
 
-// 0 shows the picture's colours, 1 shows a normal map as its directions. The sampler decodes colour, so a
-// normal map is put back the way it was stored before its axes are read.
+// 0 = picture colours, 1 = normal map shown as its directions
+// sampler decodes colour, so a normal map gets put back to its stored values before its axes are read
 uniform int texture_mode = 0;
 
 uniform vec4 albedo_color : source_color = vec4(1.0);
-// Mipmapped AND anisotropic. Plain trilinear drops to a coarse mip at a glancing angle (the screen-space
-// derivatives grow along the foreshortened axis), so rounded-rect sprites lost their shape and tinted
-// grounds washed toward grey; aniso picks the level off the short axis and keeps them. Mips stay so a far
-// icon does not shimmer. - xlinka
+// anisotropic cos trilinear drops to a shit coarse mip at glancing angles, rounded rects lose shape and tints wash
+// grey
+// mips stay so a far icon doesnt shimmer - xlinka
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform bool use_albedo_texture = false;
 
 uniform vec2 uv_scale = vec2(1.0);
 uniform vec2 uv_offset = vec2(0.0);
-// A texture that is a sheet of frames, frame_columns to a row: the quad's UV covers the first frame and the
-// clock picks which one shows, so an animated picture costs no mesh update. One frame means a still. -xlinka
+// sprite sheet, frame_columns per row. quad UV covers frame 0 and the clock picks the frame, so animation needs no
+// mesh update
+// frame_count 1 = still -xlinka
 uniform int frame_count = 1;
 uniform int frame_columns = 1;
 uniform float frame_rate = 10.0;
 uniform bool use_vertex_color = true;
 
-// Anything fainter than the cutoff is not drawn at all, depth included: a backing with see-through corners
-// lays down depth only where it shows.
+// under the cutoff nothing draws, depth included, so a backing with see-through corners writes depth only where it shows
 uniform bool alpha_clip = false;
 uniform float alpha_cutoff : hint_range(0.0, 1.0) = 0.01;
 
-// A second picture whose alpha cuts this one, on the quad's own UV: multiplied in (mask_mode 0) or as a hard
-// edge at the cutoff (mask_mode 1).
+// mask texture alpha on the quads own UV, mask_mode 0 multiplies, 1 = hard edge at the cutoff
 uniform sampler2D mask_texture : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform bool use_mask_texture = false;
 uniform vec2 mask_scale = vec2(1.0);
@@ -61,9 +44,7 @@ uniform int mask_mode = 0;
 
 uniform bool rect_clip = false;
 uniform vec4 rect = vec4(0.0);
-// Added to the vertex position before the rect test. For scrolled content whose chunk is moved by a
-// transform (not re-tessellated), rect stays fixed in canvas space and this carries the scroll offset,
-// so the clip window stays pinned to the viewport while content slides under it. Zero for static UI. -xlinka
+// Apply scroll offset before the fixed canvas-space clip test; scrolled chunks move without retessellation.
 uniform vec2 clip_offset = vec2(0.0);
 
 uniform int color_mask = 15;
@@ -76,7 +57,7 @@ uniform int z_write = 0;
 uniform int z_test = 4;
 
 #ifdef BACKING_PUSH
-// View-space push away from the camera (meters) so the panel's own coplanar UI wins the depth test.
+// view-space push away from the camera in metres so the panel's own coplanar UI wins the depth test
 uniform float depth_bias = 0.004;
 #endif
 
@@ -93,14 +74,14 @@ float rect_alpha(vec2 pos, vec4 clip_rect) {
 }
 
 void vertex() {
-	// Scroll offset: move the vertex AND clip against it from the SAME uniform, so a scrolled chunk's
-	// position and clip window can never desync (that caused content to leak past the viewport). -xlinka
+	// move the vertex AND clip off the SAME uniform so a scrolled chunk's position and clip window can't desync and leak
+	// past the viewport -xlinka
 	VERTEX.xy += clip_offset;
 	local_pos = VERTEX.xy;
 	mask_uv = UV * mask_scale + mask_offset;
 	UV = UV * uv_scale + uv_offset;
 #ifdef BACKING_PUSH
-	// View space looks down -Z: subtracting pushes the vertex farther from the camera.
+	// view space looks down -Z, subtracting pushes the vertex away from the camera
 	VERTEX = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	VERTEX.z -= depth_bias;
 	POSITION = PROJECTION_MATRIX * vec4(VERTEX, 1.0);
@@ -146,7 +127,7 @@ void fragment() {
 	out_color.a *= clip_alpha;
 
 #ifdef HIDDEN_TINT
-	// Reversed depth: what is farther than the scene's opaque surface here stores less.
+	// reversed depth, farther than the scene's opaque surface stores a smaller value
 	if (FRAGCOORD.z < texture(scene_depth, SCREEN_UV).r) {
 		out_color *= hidden_tint;
 	}

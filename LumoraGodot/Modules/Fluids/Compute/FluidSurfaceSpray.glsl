@@ -1,16 +1,12 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Spray quads (water, High and up). pc.pass picks the step:
-//   0 build  per spray particle: four vertices on its centre and one quad, at fixed slots (particle i owns
-//            vertices 4i..4i+3 and quad i). CUSTOM0 carries the radius and the corner (w = 2 + corner); the edge
-//            material turns the quad to face each view in its vertex shader, so both eyes and every mirror get a
-//            billboard of their own. A dead particle writes an all-zero quad.
-//   1 tail   per quad: zero what last frame drew past this frame's count.
-// -xlinka
+// Pass 0: particle i owns vertices 4i..4i+3 and quad i; dead particles write zeroes.
+// CUSTOM0.w=2+corner lets each rendered view orient its own billboard. Pass 1 zeros the old tail.
 
-// Godot's import hashes this file alone and never its includes, so an include change recompiles nothing until
-// this stamp changes too. Include stamp 1.
+// HACKHACK godot only hashes this file, never its includes, so an include change recompiles bugger all till this
+// stamp changes
+// include stamp 1
 
 #[compute]
 #version 450

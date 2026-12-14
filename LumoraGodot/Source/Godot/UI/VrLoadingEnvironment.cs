@@ -10,16 +10,7 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Source.Godot.UI;
 
-// The headset twin of LoadingScreen. OpenXR composites only the 3D viewport, so the 2D Control never
-// reaches a Pico or Quest and the whole boot was a black void with no way to tell "loading" from "dead".
-// This builds a dome around the head plus a progress panel out of plain Godot nodes, reads the same
-// status/progress the 2D screen shows, and is freed with it.
-//
-// Rendering model: every piece lives in the transparent pass with the depth test off and a fixed
-// render_priority ladder (dome lowest, labels highest). That makes it a true overlay: it draws over
-// whatever the shared World3D already holds, in a deterministic order, without touching any camera's
-// cull mask or the Environment. Nothing here needs Forward+; it is unshaded quads, one inverted
-// sphere and Label3D. -xlinka
+// OpenXR composites only the 3D viewport, the 2D Control never reaches a headset -xlinka
 public partial class VrLoadingEnvironment : Node3D
 {
 	private const string DomeShaderPath = "res://Shaders/LoadingDome.gdshader";
@@ -38,7 +29,7 @@ public partial class VrLoadingEnvironment : Node3D
 	private const float ProgressSmoothSpeed = 2.0f;
 	private const float LabelPixelSize = 0.0005f;
 
-	// Transparent-pass ladder; higher draws later. Range is -128..127.
+	// transparent-pass ladder, higher draws later. range -128..127
 	private const int PriorityDome = -120;
 	private const int PriorityBackdrop = -110;
 	private const int PriorityBarBorder = -100;
@@ -117,16 +108,15 @@ public partial class VrLoadingEnvironment : Node3D
 			label.Modulate = new Color(color, color.A * opacity);
 	}
 
-	// Start the bar where the 2D one already is instead of sweeping up from zero when we attach
-	// mid-boot.
+	// start the bar where the 2D one is instead of sweeping up from zero when attached mid-boot
 	public void SnapProgress(float percentage)
 	{
 		_currentProgress = Mathf.Clamp(percentage, 0f, 100f);
 		ApplyProgress(_currentProgress);
 	}
 
-	// Hide for good. _Process re-derives Visible from the XR state every frame, so a plain Visible =
-	// false from the owner would be undone on the very next tick, before the queued free lands.
+	// hide for good. _Process re-derives Visible from XR state every frame so a plain Visible = false gets undone next
+	// tick before the queued free lands, bloody annoying
 	public void Dismiss()
 	{
 		_dismissed = true;
@@ -140,8 +130,7 @@ public partial class VrLoadingEnvironment : Node3D
 		{
 			Build();
 			_built = true;
-			// Place it on the head now rather than one frame late: the first XR frame is rendered before
-			// our first _Process, and we attach in the same frame UseXR flips on.
+			// first XR frame renders before our first _Process and attach happens the frame UseXR flips on, so place now
 			if (_camera != null && GodotObject.IsInstanceValid(_camera) && _camera.IsInsideTree())
 				FollowHead(0f);
 		}
@@ -154,6 +143,7 @@ public partial class VrLoadingEnvironment : Node3D
 
 	public override void _Process(double delta)
 	{
+		using var godotSideCost = global::Lumora.Godot.Hooks.GodotSideCost.Time("VrLoadingEnvironment");
 		if (!_built || _dismissed)
 			return;
 
@@ -181,8 +171,6 @@ public partial class VrLoadingEnvironment : Node3D
 			ApplyProgress(_currentProgress);
 		}
 
-		// The sweep moves whether or not progress does. A stuck phase still shows a moving frame, a
-		// hung process shows a frozen one; that distinction is what the person in the headset needs.
 		if (_sweep != null)
 		{
 			_sweep.Visible = !_failed && _currentProgress < 100f;
@@ -212,11 +200,11 @@ public partial class VrLoadingEnvironment : Node3D
 
 		var head = _camera.GlobalTransform;
 
-		// Dome: position-locked, rotation-free, so looking around actually looks around.
+		// dome is position-locked, no rotation, so looking around actually looks around
 		_dome.GlobalPosition = head.Origin;
 
-		// Panel: yaw-only lazy follow. Pitch and roll are dropped so the panel stays upright and level;
-		// yaw eases so it trails a head turn and settles in front again instead of riding the eyes.
+		// panel = yaw-only lazy follow. pitch and roll dropped so it stays upright and level
+		// yaw eases so it trails a head turn and settles in front again, not glued to the eyes
 		var forward = -head.Basis.Z;
 		forward.Y = 0f;
 		if (forward.LengthSquared() > 1e-4f)
@@ -258,7 +246,6 @@ public partial class VrLoadingEnvironment : Node3D
 
 	private void Build()
 	{
-		// DOME
 		Material domeMaterial;
 		var domeShader = ResourceLoader.Exists(DomeShaderPath) ? GD.Load<Shader>(DomeShaderPath) : null;
 		if (domeShader != null)
@@ -270,8 +257,8 @@ public partial class VrLoadingEnvironment : Node3D
 		}
 		else
 		{
-			// Flat fallback so a packaging miss on the shader still leaves a lit space with a readable
-			// panel instead of the black void this whole thing exists to replace.
+			// flat fallback so a shader missing from the package still gives a lit space with a readable panel, not the black
+			// void this replaces
 			LumoraLogger.Warn($"VrLoadingEnvironment: '{DomeShaderPath}' not found, dome falls back to a flat colour.");
 			domeMaterial = new StandardMaterial3D
 			{
@@ -296,14 +283,12 @@ public partial class VrLoadingEnvironment : Node3D
 				Rings = 16,
 			},
 			MaterialOverride = domeMaterial,
-			// Bootstrap.tscn's DirectionalLight3D has shadows on. A 30 m shell casting a shadow would
-			// darken everything inside it, and shadow casters are not exempt just because the material
-			// never writes depth.
+			// Bootstrap.tscns DirectionalLight3D has shadows on. a 30 m shell casting a shadow darkens everything inside it
+			// and a shadow caster isnt exempt just cos its material never writes depth, cheers godot
 			CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
 		};
 		AddChild(_dome);
 
-		// PANEL
 		_pivot = new Node3D { Name = "PanelPivot" };
 		AddChild(_pivot);
 
@@ -316,7 +301,7 @@ public partial class VrLoadingEnvironment : Node3D
 		AddQuad(_pivot, "BarBorder", new Vector2(BarWidth + 0.012f, BarHeight + 0.012f), new Vector3(0f, barY, z + 0.003f), BarBorderColor, PriorityBarBorder);
 		AddQuad(_pivot, "BarTrack", new Vector2(BarWidth, BarHeight), new Vector3(0f, barY, z + 0.005f), BarTrackColor, PriorityBarTrack);
 
-		// Unit quad scaled per frame; the left edge stays put by shifting the centre with the width.
+		// unit quad scaled per frame, shift the centre with the width so the left edge stays put
 		_barFill = AddQuad(_pivot, "BarFill", Vector2.One, new Vector3(-BarWidth * 0.5f, barY, z + 0.007f), AccentColor, PriorityBarFill);
 		_barFill.Scale = new Vector3(0.0005f, BarHeight - 0.008f, 1f);
 		_barFill.Visible = false;

@@ -3,5 +3,5 @@
 
 namespace Lumora.Core.Networking.Web;
 
-// A decided host, as Settings lists it.
-public readonly record struct WebAccessEntry(string Host, bool Allowed);
+// ForSession marks consent without durable world identity and Reason is untrusted world text - xlinka
+public readonly record struct WebAccessEntry(string Host, bool Allowed, AccessScope Scope, string Shown, string Reason, string World = "", bool ForSession = false);

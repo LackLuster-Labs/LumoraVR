@@ -1,8 +1,9 @@
-// Ported from Poiyomi Toon Shader 10.0.24 (MIT, Poiyomi Labs); see LICENSE.txt.
-// Poiyomi's vertex program. vert() is the source's vert with its early outs (a culled vertex leaves as
-// NaN so its triangles drop, as the source's POI_NAN return); vertex() feeds it the engine's attributes and
-// writes the result back in model space. The engine runs vertex() for shadow maps and the depth prepass too:
-// IN_SHADOW_PASS stands in for the source's POI_PASS_SHADOW.
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+// Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
+// The POI_PASS_LILFUR parts from Poiyomi Toon + Lil Fur 10.0.32, its fur from lilToon (MIT, lilxyzw, see ThirdPartyLicenses/LIL_LICENSE.txt).
+// culled vertex leaves as NaN so its triangles drop.
+// engine runs vertex() for shadow maps and the depth prepass too: IN_SHADOW_PASS stands in for POI_PASS_SHADOW
 
 // Uzumore view clip prevention (sigmal00)
 float sdPlane(vec3 p, vec3 n, float h)
@@ -20,8 +21,7 @@ vec3 calcIntrudePos(in PoiMesh poiMesh, in PoiCam poiCam, vec3 pos, vec3 normalO
 	vec3 axisZ = poiMesh.modelMatrix[2].xyz;
 	float objectScale = sqrt((dot(axisX, axisX) + dot(axisY, axisY) + dot(axisZ, axisZ)) / 3.0) * _UzumoreObjectScale;
 
-	// Keep the viewing camera's direction when the current view belongs to a shadow map (vertex() puts
-	// the viewing camera into poiCam there).
+	// keeps the viewing cameras direction in a shadow map view, vertex() puts the viewing camera into poiCam there
 	vec3 camDir = poiCam.forwardDir;
 	vec3 camPos = getCameraPosition(poiCam, false);
 	float near = poiCam.nearPlane;
@@ -51,7 +51,7 @@ vec3 calcIntrudePos(in PoiMesh poiMesh, in PoiCam poiCam, vec3 pos, vec3 normalO
 }
 
 #if defined(POI_UDIMDISCARD)
-// shouldPerformUDIMDiscard lives in Modules/PoiMain, which is included after vertex(); the same test.
+// same test as shouldPerformUDIMDiscard in Modules/PoiMain, included after vertex(), ffs
 float shouldPerformUDIMDiscardVertex(vec2 udim, vec4 UDIMDiscardRows[4])
 {
 	float shouldDiscard = 0.0;
@@ -67,7 +67,7 @@ float shouldPerformUDIMDiscardVertex(vec2 udim, vec4 UDIMDiscardRows[4])
 
 	shouldDiscard *= float(udim.y >= 0.0 || udim.y < 4.0 || udim.x >= 0.0 || udim.x < 4.0); // never discard outside 4x4 grid in pos coords
 
-	// Use a threshold so that there's some room for animations to be close to 0, but not exactly 0
+	// threshold so animations get some room to be close to 0 but not exactly 0
 	const float threshold = 0.001;
 	return threshold - shouldDiscard;
 }
@@ -89,19 +89,78 @@ VertexOut VertexOut_nan()
 	return r;
 }
 
+#if defined(POI_PASS_LILFUR)
+// the strand from this vertex, root to tip in world space, as the reference vertex and geometry stages build it. the
+// randomize and length mask the geometry stage worked out per triangle corner come per vertex here
+vec3 poiFurVector(in appdata v, in PoiMesh poiMesh, vec3 worldPos)
+{
+	vec3 bitangent = normalize(cross(v.normal, v.tangent.xyz)) * v.tangent.w;
+	vec3 fur = _FurVector.xyz + vec3(0.0, 0.0, 0.001);
+	if (_VertexColor2FurVector >= 0.5)
+	{
+		vec3 colorVector = v.color.xyz * 2.0 - 1.0;
+		fur = vec3(fur.xy + colorVector.xy, fur.z * colorVector.z);
+	}
+#if defined(PROP_FURVECTORTEX)
+	vec3 furTex = poiUnpackNormal(poiTexLod(_FurVectorTex, POI_PAN_UV(poiUV(v.uv0, _FurVectorTex_ST), _FurVectorPan), 0.0), _FurVectorScale);
+	fur = vec3(fur.xy + furTex.xy, fur.z * furTex.z);
+#endif
+	fur = normalize(fur);
+	fur = fur.x * v.tangent.xyz + fur.y * bitangent + fur.z * v.normal;
+	fur *= _FurVector.w;
+#if defined(POI_FUR_PRE)
+	fur *= _FurCutoutLength;
+#endif
+	vec3 furWS = mat3(poiMesh.modelMatrix) * fur;
+	float furLength = length(furWS);
+	furWS.y -= _FurGravity * furLength;
+	if (_FurWindEnabled >= 0.5)
+	{
+		vec3 furWindPrimaryDir = normalize(_FurWindPrimaryDirection.xyz);
+		vec3 furWindDetailDir = normalize(_FurWindDetailDirection.xyz);
+		float furWindPrimaryWave = sin(POI_TIME.y * _FurWindPrimarySpeed + dot(worldPos, furWindPrimaryDir) * _FurWindPrimaryFrequency);
+		float furWindDetailWave = sin(POI_TIME.y * _FurWindDetailSpeed + dot(worldPos, furWindDetailDir) * _FurWindDetailFrequency);
+		vec3 furWindOffset = furWindPrimaryWave * furWindPrimaryDir * _FurWindPrimaryAmplitude + furWindDetailWave * furWindDetailDir * _FurWindDetailAmplitude;
+		furWS += furWindOffset * furLength;
+	}
+
+	float randScale = _FurVector.w * _FurRandomize * (2.0 / 4294967295.0);
+	float randBias = _FurVector.w * _FurRandomize;
+	vec3 randOS = vec3(uvec3(v.vertexId * 5u) * uvec3(1597334677u, 3812015801u, 2912667907u)) * randScale - randBias;
+	furWS += mat3(poiMesh.modelMatrix) * randOS;
+
+#if defined(PROP_FURMASK)
+	if (_FurLengthChannel <= 3)
+	{
+		vec4 furStrengths = vec4(_FurMaskStrengthR, _FurMaskStrengthG, _FurMaskStrengthB, _FurMaskStrengthA);
+		vec4 furMask = poiTexLod(_FurMask, POI_PAN_UV(poiUV(v.uv0, _FurMask_ST), _FurMaskPan), 0.0);
+		furWS *= mix(1.0, furMask[_FurLengthChannel], furStrengths[_FurLengthChannel]);
+	}
+#endif
+	return furWS;
+}
+#endif
+
 VertexOut vert(inout appdata v, in PoiMesh poiMesh, in PoiCam poiCam, bool inShadowPass)
 {
 	VertexOut o;
 	PoiInitStruct(VertexOut, o)
 
+#if defined(POI_PASS_LILFUR)
+	// fur casts no shadow, Poiyomi's shadow caster only draws the surface
+	if (inShadowPass)
+	{
+		return VertexOut_nan();
+	}
+#endif
+
 #if defined(POI_PASS_OUTLINE)
-	// SRPDefaultUnlit outline pass: discard when Render Feature mode is active
+	// outline pass, discard when Render Feature mode is on
 	if (_EnableOutlinesRenderFeature > 0.5)
 	{
 		return VertexOut_nan();
 	}
-	// The source's outline pass has no shadow caster; the engine draws every material of the surface into
-	// shadow maps.
+	// outline pass has no shadow caster, the bloody engine draws every material of the surface into shadow maps
 	if (inShadowPass)
 	{
 		return VertexOut_nan();
@@ -134,7 +193,6 @@ VertexOut vert(inout appdata v, in PoiMesh poiMesh, in PoiCam poiCam, bool inSha
 	{
 		// Branchless (inspired by s-ilent)
 		vec2 udim = vec2(0.0);
-		// Select UV
 		udim += (v.uv0.xy * float(_UDIMDiscardUV == 0.0));
 		udim += (v.uv1.xy * float(_UDIMDiscardUV == 1.0));
 		udim += (v.uv2.xy * float(_UDIMDiscardUV == 2.0));
@@ -148,7 +206,7 @@ VertexOut vert(inout appdata v, in PoiMesh poiMesh, in PoiCam poiCam, bool inSha
 
 		float shouldDiscard = shouldPerformUDIMDiscardVertex(udim, UDIMDiscardRows);
 
-		if (shouldDiscard < 0.0) // Early Return skips rest of vertex shader
+		if (shouldDiscard < 0.0) 
 		{
 			return VertexOut_nan();
 		}
@@ -173,8 +231,7 @@ VertexOut vert(inout appdata v, in PoiMesh poiMesh, in PoiCam poiCam, bool inSha
 		v.color.a
 	);
 
-	// The channel selectors are declared with their mask textures only; without the texture the
-	// property default (R) applies.
+	// channel selectors only exist with their mask textures, no texture means the property default R applies
 #if defined(PROP_VERTEXBASICSMASK)
 	float basicsMask = vertexEffectsMask[int(_VertexBasicsMaskChannel)];
 #else
@@ -210,7 +267,7 @@ VertexOut vert(inout appdata v, in PoiMesh poiMesh, in PoiCam poiCam, bool inSha
 		heightOffset *= vertexEffectsMask[0] * o.normal.w;
 #endif
 	}
-	// Fix z fighting issue with projectors maybe probably I hope
+	// Depth bias for projectors.
 	heightOffset -= 1e-05 * o.normal.xyz;
 
 	if (_VertexBarrelMode >= 0.5)
@@ -310,15 +367,15 @@ VertexOut vert(inout appdata v, in PoiMesh poiMesh, in PoiCam poiCam, bool inSha
 		float notVisible = 0.0;
 		if (_LookAtVisibilityMode == 1.0) // per-view flags
 		{
-			// No mirror or camera mode globals here: a mirror view (oblique projection) counts as both mirror
-			// kinds, and the handheld and photo camera modes never match.
+			// no mirror or camera mode globals here so a mirror view, oblique projection, counts as both mirror kinds and the
+			// handheld and photo camera modes never match
 			bool inMirror = IsInMirror(poiCam);
 
 			notVisible += float(_LookAtVisibilityVRCRegular < 0.5 && !inMirror);
 			notVisible += float(_LookAtVisibilityVRCMirrorVR < 0.5 && inMirror);
 			notVisible += float(_LookAtVisibilityVRCMirrorDesktop < 0.5 && inMirror);
 		}
-		else if (_LookAtVisibilityMirror != 0.0) // plain mirror flag
+		else if (_LookAtVisibilityMirror != 0.0) 
 		{
 			notVisible += float((_LookAtVisibilityMirror == 1.0) != IsInMirror(poiCam));
 		}
@@ -530,20 +587,20 @@ VertexOut vert(inout appdata v, in PoiMesh poiMesh, in PoiCam poiCam, bool inSha
 
 	if (_VisibilityMode == 1.0) // per-view flags
 	{
-		// No mirror or camera mode globals here: a mirror view (oblique projection) counts as both mirror
-		// kinds, and the handheld and photo camera modes never match.
+		// no mirror or camera mode globals here so a mirror view, oblique projection, counts as both mirror kinds and the
+		// handheld and photo camera modes never match
 		bool inMirror = IsInMirror(poiCam);
 
 		notVisible += float(_VisibilityVRCRegular < 0.5 && !inMirror);
 		notVisible += float(_VisibilityVRCMirrorVR < 0.5 && inMirror);
 		notVisible += float(_VisibilityVRCMirrorDesktop < 0.5 && inMirror);
 	}
-	else if (_Mirror != 0.0) // plain mirror flag
+	else if (_Mirror != 0.0) 
 	{
 		notVisible += float((_Mirror == 1.0) != IsInMirror(poiCam));
 	}
 
-	if (notVisible != 0.0) // Early Return skips rest of vertex shader
+	if (notVisible != 0.0) 
 	{
 		return VertexOut_nan();
 	}
@@ -619,8 +676,8 @@ VertexOut vert(inout appdata v, in PoiMesh poiMesh, in PoiCam poiCam, bool inSha
 
 	if (_OutlineExpansionMode == 2.0)
 	{
-		// The source takes the main light plus the ambient's dominant direction. vertex() sees no light,
-		// so the ambient's usual dominant direction, straight up, stands in.
+		// wants the main light plus the ambients dominant direction but vertex() sees no light, so straight up stands in as
+		// the usual dominant direction
 		vec3 lightDirection = vec3(0.0, 1.0, 0.0);
 		offsetMultiplier = clamp(dot(lightDirection, outlineNormal), 0.0, 1.0);
 		offset *= offsetMultiplier;
@@ -703,6 +760,13 @@ VertexOut vert(inout appdata v, in PoiMesh poiMesh, in PoiCam poiCam, bool inSha
 	}
 #endif
 
+#if defined(POI_PASS_LILFUR)
+	// this shell sits poi_fur_layer of the way up the strand where the geometry stage spanned a fin from root to tip
+	vec3 furOffset = poiFurVector(v, poiMesh, o.worldPos.xyz + worldOffset) * poi_fur_layer;
+	worldOffset += furOffset;
+	localOffset += mat3(poiMesh.invModelMatrix) * furOffset;
+#endif
+
 	o.localPos.xyz += localOffset;
 	o.worldPos.xyz += worldOffset;
 
@@ -716,7 +780,7 @@ VertexOut vert(inout appdata v, in PoiMesh poiMesh, in PoiCam poiCam, bool inSha
 	o.pos = PoiObjectToClipPos(poiMesh, poiCam, o.localPos.xyz);
 
 #if defined(POI_PASS_OUTLINE)
-	// Reversed depth, as Unity's DirectX path.
+	// reversed depth
 	o.pos.z += _Offset_Z * outLineZOffset * -0.0001;
 #endif
 
@@ -742,8 +806,7 @@ void vertex()
 	POI_CAPTURE_CAMERA(poiCam)
 	if (IN_SHADOW_PASS)
 	{
-		// A shadow map's view and projection are the light's, but the source still sees the viewing
-		// camera's position and axes there (_WorldSpaceCameraPos, unity_WorldToCamera).
+		// in a shadow map the view and projection are the lights but the shader still needs the viewing cameras position and axes
 		poiCam.invViewMatrix = MAIN_CAM_INV_VIEW_MATRIX;
 		poiCam.worldPos = MAIN_CAM_INV_VIEW_MATRIX[3].xyz;
 		poiCam.centerEyePos = MAIN_CAM_INV_VIEW_MATRIX[3].xyz;
@@ -752,13 +815,13 @@ void vertex()
 
 	VertexOut o = vert(v, poiMesh, poiCam, IN_SHADOW_PASS);
 
-	// The engine carries these to the fragment the way the source built o: the normal by the normal matrix,
-	// the tangent by the model matrix, the position as o.localPos. BINORMAL only carries the handedness.
+	// engine carries these to the fragment, normal by the normal matrix, tangent by the model matrix, position as
+	// o.localPos. BINORMAL only carries the handedness
 	VERTEX = o.localPos.xyz;
 	NORMAL = v.normal;
 	TANGENT = v.tangent.xyz;
 	BINORMAL = cross(v.normal, v.tangent.xyz) * v.tangent.w;
-	// Every path writes POSITION once vertex() writes it at all.
+	// once vertex() writes POSITION at all every path has to, godot being a pain in the arse
 	POSITION = o.pos;
 	POI_VERTEX_OUT_WRITE(o)
 }

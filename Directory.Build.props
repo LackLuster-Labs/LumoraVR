@@ -1,18 +1,14 @@
 <Project>
   <!--
-    The optimizer, set once for every project in the tree.
-
-    ExportRelease: Godot builds its own project as ExportRelease and hands that name on to every project
-    it references, and a library only turns the optimizer on for a configuration called Release, so a
-    released build ran all of the engine's own code unoptimized.
-
-    Debug: optimized too. The game is played from the editor's Debug build, and unoptimized the engine
-    spent more than twice as long on a busy world's update as the same code built for release. Symbols
-    stay, portable, so stack traces still name files and lines. LumoraDebugCode=true, as a property or
-    an environment variable, turns the optimizer off for stepping through code; the number crunching
-    (math, simulation, audio, shading, the script runtime) stays optimized even then, since nobody steps
-    through a spline or the wasm interpreter. LumoraOptimize=true optimizes everything whatever else
-    says. -xlinka
+    optimizer on for every project in the tree
+    ExportRelease: godot builds its own project as ExportRelease and hands that config name to everything it
+    references, and a library only optimizes for a config called Release, so without this a release build runs
+    the engine unoptimized
+    Debug: optimized too. the game is played from the editor's Debug build and unoptimized a busy world's update
+    takes over twice as long. symbols stay (portable) so stack traces keep files and lines
+    LumoraDebugCode=true (property or env var) turns it off for stepping through code, the number crunching
+    (math, sim, audio, shading, script runtime) stays optimized anyway since nobody steps through a spline.
+    LumoraOptimize=true optimizes everything regardless -xlinka
   -->
   <PropertyGroup Condition="'$(LumoraDebugCode)' != 'true' Or '$(LumoraOptimize)' == 'true'">
     <Optimize>true</Optimize>

@@ -9,7 +9,7 @@ using Lumora.Core.Logging;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// live gizmo instances are tracked in WorldGizmos, one table per world; this only maps component types to gizmo types
+// live gizmo instances are tracked in WorldGizmos, one table per world. this only maps component types to gizmo types
 public static class GizmoRegistry
 {
     private static readonly Dictionary<Type, Type> _gizmoTypes = new();
@@ -23,9 +23,9 @@ public static class GizmoRegistry
 
         foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
         {
-            // Only an assembly that references this one can carry the attribute, so the runtime, Godot and
-            // third-party assemblies never get walked. Steamworks.NET in particular holds explicit-layout
-            // structs the runtime refuses to load, and one such type fails GetTypes for the whole assembly.
+            // Steamworks.NET has explicit-layout structs the runtime wont load and one fails GetTypes for the whole
+            // fucking assembly
+            // only assemblies referencing this one can carry the attribute so skip the rest
             if (assembly.IsDynamic || !ReferencesCore(assembly))
                 continue;
             try
@@ -66,7 +66,7 @@ public static class GizmoRegistry
         }
         catch (ReflectionTypeLoadException ex)
         {
-            // The loadable half is still worth scanning; the nulls are the types that failed.
+            // the loadable half is still worth scanning, the nulls are the types that failed
             types = ex.Types;
         }
         foreach (var type in types)
@@ -115,10 +115,6 @@ public static class GizmoRegistry
         return null!;
     }
 
-    // Filtered rather than kept in a second table: the map also holds the slot gizmo, which is not a
-    // component gizmo and must never be spawned onto a component. The base-type walk in
-    // GetGizmoType is what makes one registration cover a family - a renderer gizmo
-    // registered for MeshRenderer also serves the skinned one. -xlinka
     public static Type? GetComponentGizmoType(Type componentType)
     {
         if (componentType == null)

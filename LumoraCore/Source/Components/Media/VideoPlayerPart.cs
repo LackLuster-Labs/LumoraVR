@@ -6,19 +6,16 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Components.Media;
 
-// One of a video player's companions: the chat column, the stats readout or the 360 orb. It rides beside
-// the screen as the player's own child until somebody carries it off. Its grab never hands it back, so from
-// then on it is an object of its own and stays wherever it was put. It still answers to its player: it is
-// removed with the player, and hides while the player is put away (an undone spawn, a hidden parent). -xlinka
 [ComponentCategory("Media")]
 public sealed class VideoPlayerPart : Component
 {
     public readonly SyncRef<VideoPlayer> Owner;
     public readonly Sync<VideoPlayerPartKind> Kind;
 
-    // Set only when this part hid itself because its player went away, so the player brings back exactly
-    // that and never one somebody switched off by hand. Local: every peer hides it for itself.
+    // only set when it hid itself because the player went away, so manual switch-offs stay off
+    // per machine through a local drive so a viewer who cant edit the part hides it too and nothing gets sent -xlinka
     private bool _hiddenForOwner;
+    private LocalDriveSet? _shown;
 
     public VideoPlayerPart()
     {
@@ -28,10 +25,10 @@ public sealed class VideoPlayerPart : Component
 
     public VideoPlayer? Player => Owner.Target is { IsDestroyed: false } player ? player : null;
 
-    // Still beside the screen as the player's child, placed by it whenever the picture changes size.
+    // still a child of the player, which places it beside the screen on resize
     public bool Docked => Player is { } player && Slot is { IsDestroyed: false } slot && ReferenceEquals(slot.Parent, player.Slot);
 
-    // The player keeps this one: a copy of it (duplicated, pasted) still names the player but is not its own.
+    // a duplicated or pasted copy still names the player but isn't tracked
     public bool Tracked => Player is { } player && player.Tracks(this);
 
     public override void Load(DataTreeNode node, LoadControl control)
@@ -40,8 +37,7 @@ public sealed class VideoPlayerPart : Component
         control.OnLoaded(DropIfStranded);
     }
 
-    // Saved while hidden for a player that was put away and was not saved with it: nothing would ever show
-    // it again, so it does not come back at all.
+    // saved hidden with its player put away and not saved, nothing would ever show it again so drop it
     private void DropIfStranded()
     {
         if (World is not { IsAuthority: true } || Owner.RawTarget != null || Slot is not { IsDestroyed: false } slot || slot.ActiveSelf.Value)
@@ -55,8 +51,14 @@ public sealed class VideoPlayerPart : Component
         if (!_hiddenForOwner || Slot is not { IsDestroyed: false } slot)
             return;
         _hiddenForOwner = false;
-        if (!slot.ActiveSelf.Value)
-            slot.ActiveSelf.SetValueSilently(true);
+        _shown?.Release(slot.ActiveSelf, true);
+    }
+
+    public override void OnDestroy()
+    {
+        _shown?.Dispose();
+        _shown = null;
+        base.OnDestroy();
     }
 
     public override void OnCommonUpdate()
@@ -65,8 +67,8 @@ public sealed class VideoPlayerPart : Component
         if (Slot is not { IsDestroyed: false } slot || World == null)
             return;
 
-        // A part whose player was deleted goes with it. One that never had a player (saved on its own and
-        // spawned again) is left alone: it works without one, and its close button removes it.
+        // player deleted, the part goes too. one that never had a player, saved alone or respawned, stays since it
+        // works alone and its close button removes it
         var raw = Owner.RawTarget;
         if (raw != null && raw.IsDestroyed)
         {
@@ -82,9 +84,6 @@ public sealed class VideoPlayerPart : Component
         if (player == null)
             return;
 
-        // A copy the player does not keep stands on its own from here, even one made right beside the
-        // screen: it no longer hides with the player, and its close button removes it instead of the
-        // player's own.
         if (!player.Tracks(this))
         {
             if (World.IsAuthority)
@@ -97,13 +96,13 @@ public sealed class VideoPlayerPart : Component
         if (Docked)
             return;
 
-        // Off on its own, so the player's slot going inactive does not reach it: follow it by hand. The
-        // player turns it back on from its own update once it is active again.
+        // carried off so the players slot going inactive doesnt reach it, follow by hand
+        // player turns it back on from its own update once its active again
         bool ownerLive = player.Slot is { IsDestroyed: false } playerSlot && playerSlot.IsActive;
         if (!ownerLive && !_hiddenForOwner && slot.ActiveSelf.Value)
         {
             _hiddenForOwner = true;
-            slot.ActiveSelf.SetValueSilently(false);
+            (_shown ??= new LocalDriveSet(this)).Set(slot.ActiveSelf, false);
         }
     }
 }

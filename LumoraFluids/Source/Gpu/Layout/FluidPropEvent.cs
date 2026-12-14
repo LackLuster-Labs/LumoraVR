@@ -6,14 +6,13 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// A touch or strand snap on a prop, on the keeper, for its report.
-// std430, 32 B; FluidLayout.glsli declares the same bytes.
+// touch or strand snap on a prop, keeper side, for its report
+// std430, 32 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidPropEvent
 {
     public const int Size = 32;
 
-    // m
     public float3 Point;
     // L, or m for a snap
     public float Amount;

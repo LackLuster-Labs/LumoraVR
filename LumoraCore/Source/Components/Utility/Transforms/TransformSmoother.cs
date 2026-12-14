@@ -3,35 +3,31 @@
 
 using System;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives this slot's transform to trail another slot's pose with damping, instead of snapping onto it.
-//
-// Positive update order on purpose: the source has to have moved before the follower reads it, or the
-// follower chases last frame's pose and lags by a frame on top of the damping it is supposed to add.
-//
-// Rates are exp-based so the same setting converges at the same real speed at 30fps and at 144fps.
-// -xlinka
+// positive update order, the followed slot has to move first or this lags a frame on top of the damping -xlinka
 [ComponentCategory("Utility/Transforms")]
 [DefaultUpdateOrder(100)]
 public class TransformSmoother : Component
 {
     public readonly SyncRef<Slot> Source;
 
-    // In the source's own space.
+    // source's own space
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> Offset;
 
-    // Applied after the source's rotation.
+    // applied after the source's rotation
     public readonly Sync<floatQ> RotationOffset;
 
-    // Zero pins the follower where it is.
+    // 0 pins the follower where it is
     public readonly Sync<float> PositionSpeed;
 
-    // Zero pins the follower where it is.
+    // 0 pins the follower where it is
     public readonly Sync<float> RotationSpeed;
 
-    // Zero pins the follower where it is.
+    // 0 pins the follower where it is
     public readonly Sync<float> ScaleSpeed;
 
     public readonly Sync<bool> FollowPosition;
@@ -40,13 +36,13 @@ public class TransformSmoother : Component
 
     public readonly Sync<bool> FollowScale;
 
-    // Defaults to this slot's local position.
+    // defaults to this slot's local position
     public readonly FieldDrive<float3> Position;
 
-    // Defaults to this slot's local rotation.
+    // defaults to this slot's local rotation
     public readonly FieldDrive<floatQ> Rotation;
 
-    // Defaults to this slot's local scale.
+    // defaults to this slot's local scale
     public readonly FieldDrive<float3> Scale;
 
     public TransformSmoother()
@@ -81,7 +77,17 @@ public class TransformSmoother : Component
         var source = Source.Target;
         var parent = Slot?.Parent;
         if (source == null || source.IsDestroyed || parent == null || delta <= 0f)
+        {
+            _trailing = false;
             return;
+        }
+
+        if (ReferenceEquals(source, parent))
+        {
+            Trail(parent, delta);
+            return;
+        }
+        _trailing = false;
 
         var sourceRotation = source.GlobalRotation;
 
@@ -101,6 +107,42 @@ public class TransformSmoother : Component
         {
             var goal = parent.GlobalScaleToLocal(source.GlobalScale);
             Scale.SetValue(float3.Lerp(Scale.DrivenValue, goal, Factor(ScaleSpeed.Value, delta)));
+        }
+    }
+
+    // a follower parented to its own source moves with it, its goal never moves and nothing would ever ease
+    // that one keeps where it was in the world and eases to the offset in its parent from there - xlinka
+    private bool _trailing;
+    private float3 _trailPosition;
+    private floatQ _trailRotation;
+    private float3 _trailScale;
+
+    private void Trail(Slot parent, float delta)
+    {
+        if (!_trailing)
+        {
+            _trailPosition = Slot.GlobalPosition;
+            _trailRotation = Slot.GlobalRotation;
+            _trailScale = Slot.GlobalScale;
+            _trailing = true;
+        }
+
+        if (FollowPosition.Value && Position.IsLinkValid)
+        {
+            _trailPosition = float3.Lerp(_trailPosition, parent.LocalPointToGlobal(Offset.Value), Factor(PositionSpeed.Value, delta));
+            Position.SetValue(parent.GlobalPointToLocal(_trailPosition));
+        }
+
+        if (FollowRotation.Value && Rotation.IsLinkValid)
+        {
+            _trailRotation = floatQ.Slerp(_trailRotation, parent.GlobalRotation * RotationOffset.Value, Factor(RotationSpeed.Value, delta));
+            Rotation.SetValue(parent.GlobalRotationToLocal(_trailRotation));
+        }
+
+        if (FollowScale.Value && Scale.IsLinkValid)
+        {
+            _trailScale = float3.Lerp(_trailScale, parent.GlobalScale, Factor(ScaleSpeed.Value, delta));
+            Scale.SetValue(parent.GlobalScaleToLocal(_trailScale));
         }
     }
 

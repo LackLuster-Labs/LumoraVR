@@ -3,7 +3,7 @@
 
 namespace Lumora.Fluids;
 
-// A request on a person's ring, judged by the host. Packed into ints, so only append.
+// packed into ints so append only
 public enum FluidRequestKind
 {
     Remove = 0,

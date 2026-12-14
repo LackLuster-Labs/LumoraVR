@@ -14,12 +14,12 @@ using Lumora.Source.UI;
 
 namespace Lumora.Source.Godot.Input;
 
-// Phone controls feed the existing action map, so movement permissions, dashboard gates and tool
-// behavior stay shared with desktop/VR. Each finger keeps its role until released or canceled.
+// phone controls feed the shared action map so movement permissions, dash gates and tools match desktop/VR.
+// a finger keeps its role until released or canceled
 public partial class TouchControls : Control, IInputDriver
 {
     [Flags]
-    private enum ActionButton { None = 0, Use = 1, Grab = 2, Jump = 4, Crouch = 8, Run = 16, Tools = 32, Menu = 64, Camera = 128, Pointer = 256 }
+    private enum ActionButton { None = 0, Use = 1, Grab = 2, Jump = 4, Crouch = 8, Run = 16, Tools = 32, Menu = 64, Camera = 128, Pointer = 256, Back = 512 }
     private enum FingerRole { Move, Look, Pointer, Scroll, Button }
     private readonly record struct Finger(FingerRole Role, ActionButton Button = ActionButton.None);
     private readonly record struct HitButton(ActionButton Action, Rect2 Rect);
@@ -31,6 +31,8 @@ public partial class TouchControls : Control, IInputDriver
     private Font _font = null!;
     private bool _alive;
     private bool _focused = true;
+    private bool _controllerActive;
+    private ulong _padActivity;
     private bool _pointerMode;
     private bool _dashboard;
     private bool _oldQuitOnBack;
@@ -47,9 +49,40 @@ public partial class TouchControls : Control, IInputDriver
     private int _pointerFinger = -1;
     private object? _focusedWorld;
     private Vector2 _layoutSize;
+    private int _pointerSettle;
+
+    // a real mouse sends mouse events, a desktop mode one sends touches, so the event says what's in hand. the mouse
+    // keeps the screen like on a computer until a finger lands, and presses the controls here as a finger no touch
+    // index uses - xlinka
+    private const int MouseFinger = -1;
+    private bool _mouseActive;
+
+    // tap clicks under the finger, drag looks. steps are aim the beam, press, release
+    private const ulong TapMilliseconds = 250;
+    private const float TapReach = 14f;
+    private const int TapSteps = 6;
+    private const int TapPressStep = 3;
+    private int _tapStep;
+    private ulong _lookStartedAt;
+    private float _lookTravel;
+
+    private readonly PhoneKeyboardLink _keyboard = new(new SystemKeyboard());
+    private bool _pointerLifted;
+
+    // an in-world field has nothing to lift it above the keyboard, so typed text shows on a strip over it
+    private const float StripHeight = 44f;
+    private const float StripPad = 12f;
+    private const int StripFontSize = 18;
+    private bool _stripShown;
+    private float _stripBottom;
+    private string _stripBefore = string.Empty;
+    private string _stripAfter = string.Empty;
+    private bool _stripIsHint;
 
     public static TouchControls? Instance { get; private set; }
-    public bool PointerActive => _alive && _focused && _pointerMode;
+    public bool ControllerActive => _controllerActive;
+    public bool MouseActive => _alive && _focused && _mouseActive;
+    public bool PointerActive => _alive && _focused && !_controllerActive && !_mouseActive && (_pointerMode || _tapStep > 0);
     public Vector2 PointerPosition { get; private set; }
     public int UpdateOrder => 100;
 
@@ -80,7 +113,14 @@ public partial class TouchControls : Control, IInputDriver
     {
         _alive = false;
         ResetTouches();
-        if (_mouse != null) _mouse.TouchEnabled = false;
+        _keyboard.Close();
+        Drivers.GodotKeyboardDriver.TextSink = null;
+        KeyboardLift.Share = 0f;
+        if (_mouse != null)
+        {
+            _mouse.TouchEnabled = false;
+            _mouse.AppFocused = true;
+        }
         if (Instance == this) Instance = null;
         Resized -= Reflow;
         GetTree().QuitOnGoBack = _oldQuitOnBack;
@@ -92,19 +132,25 @@ public partial class TouchControls : Control, IInputDriver
         {
             _focused = false;
             ResetTouches();
+            if (_mouse != null) _mouse.AppFocused = false;
         }
         else if (what == NotificationApplicationFocusIn || what == NotificationApplicationResumed)
+        {
             _focused = true;
+            if (_mouse != null) _mouse.AppFocused = true;
+        }
         else if (what == NotificationWMGoBackRequest && _alive)
         {
             ResetTouches();
-            if (_pointerMode && !_dashboard) _pending |= ActionButton.Tools;
+            if (_keyboard.HasTarget) _pending |= ActionButton.Back;
+            else if (_pointerMode && !_dashboard) _pending |= ActionButton.Tools;
             else _pending |= ActionButton.Menu;
         }
     }
 
     public override void _Process(double delta)
     {
+        using var godotSideCost = global::Lumora.Godot.Hooks.GodotSideCost.Time("TouchControls");
         RefreshMode();
         var world = Lumora.Core.Engine.Current?.WorldManager?.FocusedWorld;
         if (!ReferenceEquals(world, _focusedWorld))
@@ -113,13 +159,128 @@ public partial class TouchControls : Control, IInputDriver
             ResetTouches();
         }
         if (Size != _layoutSize) Reflow();
+        UpdateKeyboard((float)delta);
+    }
+
+    // THE PHONE'S KEYBOARD
+    // PhoneKeyboardLink picks the field, this drives the system keyboard. while a field is held every key goes to it,
+    // none reach the game
+    private void UpdateKeyboard(float delta)
+    {
+        _keyboard.Update(_pointerLifted || (_controllerActive && _input?.Actions?.Menu.Click.Pressed == true));
+        _pointerLifted = false;
+        Drivers.GodotKeyboardDriver.TextSink = _keyboard.HasTarget ? _takeKey ??= TakeKey : null;
+        UpdateLift(delta);
+    }
+
+    private Action<InputEventKey>? _takeKey;
+
+    private void UpdateLift(float delta)
+    {
+        int keyboard = _keyboard.HasTarget ? DisplayServer.VirtualKeyboardGetHeight() : 0;
+        int window = DisplayServer.WindowGetSize().Y;
+        float share = keyboard > 0 && window > 0 ? (float)keyboard / window : 0f;
+        float target = 0f;
+        bool strip = false;
+        if (share > 0f)
+        {
+            if (_keyboard.TryFieldSpan(out float top, out float bottom))
+                target = KeyboardLift.For(top, bottom, share);
+            else
+                strip = true;
+        }
+        KeyboardLift.Share = KeyboardLift.Ease(KeyboardLift.Share, target, delta);
+        UpdateStrip(strip, share);
+    }
+
+    private void UpdateStrip(bool wanted, float keyboardShare)
+    {
+        float bottom = Size.Y * (1f - keyboardShare);
+        string before = string.Empty;
+        string after = string.Empty;
+        bool hint = false;
+        bool shown = wanted && _keyboard.TryStrip(out before, out after, out hint);
+        if (shown == _stripShown && bottom == _stripBottom && hint == _stripIsHint && before == _stripBefore && after == _stripAfter)
+            return;
+        _stripShown = shown;
+        _stripBottom = bottom;
+        _stripIsHint = hint;
+        _stripBefore = before;
+        _stripAfter = after;
+        QueueRedraw();
+    }
+
+    private sealed class SystemKeyboard : IPhoneKeyboard
+    {
+        public int HeightPixels => DisplayServer.VirtualKeyboardGetHeight();
+
+        public void Show(string text, KeyboardFieldKind kind, int maxLength, int caret)
+        {
+            if (!DisplayServer.HasFeature(DisplayServer.Feature.VirtualKeyboard))
+                return;
+            var type = kind switch
+            {
+                KeyboardFieldKind.Password => DisplayServer.VirtualKeyboardType.Password,
+                KeyboardFieldKind.Digits => DisplayServer.VirtualKeyboardType.Number,
+                KeyboardFieldKind.Email => DisplayServer.VirtualKeyboardType.EmailAddress,
+                KeyboardFieldKind.Multiline => DisplayServer.VirtualKeyboardType.Multiline,
+                _ => DisplayServer.VirtualKeyboardType.Default,
+            };
+            // caret not a selection. give android a selection and it sends ONE Backspace for the next edit no matter
+            // how much it replaced
+            // and autocorrect comes out garbled, fucking android
+            DisplayServer.VirtualKeyboardShow(text, null, type, maxLength, caret, -1);
+        }
+
+        public void Hide()
+        {
+            if (DisplayServer.HasFeature(DisplayServer.Feature.VirtualKeyboard))
+                DisplayServer.VirtualKeyboardHide();
+        }
+    }
+
+    private void TakeKey(InputEventKey key)
+    {
+        if (!key.Pressed)
+            return;
+        long unicode = (long)key.Unicode;
+        if (key.Keycode == global::Godot.Key.Backspace) _keyboard.TakeKey(PhoneKey.Backspace);
+        else if (key.Keycode == global::Godot.Key.Delete) _keyboard.TakeKey(PhoneKey.Delete);
+        else if (key.Keycode is global::Godot.Key.Enter or global::Godot.Key.KpEnter || unicode == '\n')
+            _keyboard.TakeKey(key.ShiftPressed ? PhoneKey.ShiftEnter : PhoneKey.Enter);
+        else if (key.Keycode == global::Godot.Key.Left) _keyboard.TakeKey(PhoneKey.Left);
+        else if (key.Keycode == global::Godot.Key.Right) _keyboard.TakeKey(PhoneKey.Right);
+        else _keyboard.TakeCharacter(unicode);
+    }
+
+    private void RefreshController()
+    {
+        if (_input?.GetGamepadDriver() is not GodotGamepadDriver driver || driver.ConnectedPadCount == 0)
+        {
+            SetControllerActive(false);
+            return;
+        }
+        if (driver.ActivityVersion != _padActivity)
+        {
+            _padActivity = driver.ActivityVersion;
+            SetControllerActive(true);
+        }
+    }
+
+    private void SetControllerActive(bool active)
+    {
+        if (_controllerActive == active)
+            return;
+        ResetTouches();
+        _controllerActive = active;
     }
 
     private void RefreshMode()
     {
+        RefreshController();
         bool enabled = _alive && _focused && _input?.IsVRActive != true;
         Visible = enabled;
-        if (_mouse != null) _mouse.TouchEnabled = enabled;
+        if (_mouse != null) _mouse.TouchEnabled = enabled && !_mouseActive;
         if (!enabled)
         {
             ResetTouches();
@@ -127,10 +288,9 @@ public partial class TouchControls : Control, IInputDriver
         }
         bool dashboard = _input?.IsDashboardOpen == true || DashboardToggle.IsDashboardVisible;
         var state = UserInputState.ForFocusedLocalUser;
-        // A focused field keeps a phone's screen a pointer: touches go to the panel being typed on, not
-        // to the view.
+        // a focused field keeps the screen in pointer mode, touches go to the panel being typed on, not the view
         bool pointer = dashboard || state?.DesktopInputSuppressed == true || state?.ViewHeld == true
-            || Helio.UI.TextInput.Focused is { IsDestroyed: false }
+            || _keyboard.HasTarget
             || (state?.MouseLookSuppressed == true && !state.ExternalCameraActive);
         if (pointer != _pointerMode || dashboard != _dashboard)
         {
@@ -146,7 +306,7 @@ public partial class TouchControls : Control, IInputDriver
     {
         ResetTouches();
         _layoutSize = Size;
-        // Use logical viewport units; density and render resolution must not shrink the touch targets.
+        // logical viewport units, density and render resolution must not shrink touch targets
         _unit = Mathf.Clamp(Mathf.Min(Size.X / 800f, Size.Y / 450f), 0.65f, 2.5f);
         Rect2 safe = new(Vector2.Zero, Size);
         if (OS.HasFeature("android"))
@@ -182,10 +342,21 @@ public partial class TouchControls : Control, IInputDriver
     public override void _Input(InputEvent @event)
     {
         if (!_alive || _input == null) return;
+        if (@event is InputEventMouse mouse && mouse.Device != InputEvent.DeviceIdEmulation)
+            SetMouseActive(true);
+        else if (@event is InputEventScreenTouch { Pressed: true, Canceled: false })
+            SetMouseActive(false);
         RefreshMode();
         if (!Visible) return;
+        if (@event is InputEventMouseButton button)
+        {
+            MouseOnControls(button);
+            return;
+        }
         if (@event is InputEventScreenTouch touch)
         {
+            if (touch.Pressed && !touch.Canceled)
+                SetControllerActive(false);
             if (touch.Canceled)
             {
                 if (_fingers.TryGetValue(touch.Index, out var canceled))
@@ -196,7 +367,15 @@ public partial class TouchControls : Control, IInputDriver
                 ReleaseFinger(touch.Index);
                 _mouse?.ClearTouchInput();
             }
-            else if (!touch.Pressed) ReleaseFinger(touch.Index);
+            else if (!touch.Pressed)
+            {
+                if (touch.Index == _lookFinger && _lookTravel <= TapReach * _unit
+                    && global::Godot.Time.GetTicksMsec() - _lookStartedAt <= TapMilliseconds)
+                    BeginTap(touch.Position);
+                if (touch.Index == _pointerFinger)
+                    _pointerLifted = true;
+                ReleaseFinger(touch.Index);
+            }
             else BeginFinger(touch.Index, touch.Position);
             GetViewport().SetInputAsHandled();
         }
@@ -205,7 +384,10 @@ public partial class TouchControls : Control, IInputDriver
             switch (finger.Role)
             {
                 case FingerRole.Move: MoveStick(drag.Position); break;
-                case FingerRole.Look: AddLook(drag.Relative); break;
+                case FingerRole.Look:
+                    _lookTravel += drag.Relative.Length();
+                    AddLook(drag.Relative);
+                    break;
                 case FingerRole.Pointer: PointerPosition = drag.Position; break;
                 case FingerRole.Scroll:
                     Lumora.Core.Components.UI.UserspaceDashboard.LocalInstance?.FeedAxis(new float2(0f, drag.Relative.Y / (40f * _unit)));
@@ -215,9 +397,41 @@ public partial class TouchControls : Control, IInputDriver
         }
     }
 
-    private void BeginFinger(int id, Vector2 position)
+    private void SetMouseActive(bool active)
     {
-        ReleaseFinger(id);
+        if (_mouseActive == active)
+            return;
+        ResetTouches();
+        _mouseActive = active;
+        if (active)
+            _mouse?.WaitForClick();
+    }
+
+    // a free arrow presses the controls here like a finger, a captured one belongs to the view
+    private void MouseOnControls(InputEventMouseButton button)
+    {
+        if (button.ButtonIndex != MouseButton.Left)
+            return;
+        bool captured = global::Godot.Input.MouseMode == global::Godot.Input.MouseModeEnum.Captured;
+        if (button.Pressed)
+        {
+            if (captured || !PressButton(MouseFinger, button.Position))
+                return;
+            _mouse?.TakeLeftPress();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (_fingers.ContainsKey(MouseFinger))
+        {
+            ReleaseFinger(MouseFinger);
+            GetViewport().SetInputAsHandled();
+        }
+        else if (!captured)
+            _pointerLifted = true;
+    }
+
+    private bool PressButton(int id, Vector2 position)
+    {
         foreach (var button in _buttons)
         {
             if (!button.Rect.HasPoint(position)) continue;
@@ -230,14 +444,26 @@ public partial class TouchControls : Control, IInputDriver
                 _pending |= button.Action;
             }
             QueueRedraw();
-            return;
+            return true;
         }
+        return false;
+    }
+
+    private void BeginFinger(int id, Vector2 position)
+    {
+        ReleaseFinger(id);
+        if (PressButton(id, position))
+            return;
         if (_pointerMode)
         {
             if (_pointerFinger < 0)
             {
                 _pointerFinger = id;
                 PointerPosition = position;
+                // finger moves and presses in the same frame but the hit comes from last frames ray so the press
+                // waits for the ray to catch up
+                // a quick tap still clicks
+                _pointerSettle = 2;
                 _held |= ActionButton.Pointer;
                 _pending |= ActionButton.Pointer;
                 _fingers[id] = new Finger(FingerRole.Pointer);
@@ -254,6 +480,8 @@ public partial class TouchControls : Control, IInputDriver
         else if (_lookFinger < 0)
         {
             _lookFinger = id;
+            _lookStartedAt = global::Godot.Time.GetTicksMsec();
+            _lookTravel = 0f;
             _fingers[id] = new Finger(FingerRole.Look);
         }
     }
@@ -275,6 +503,13 @@ public partial class TouchControls : Control, IInputDriver
         QueueRedraw();
     }
 
+    private void BeginTap(Vector2 position)
+    {
+        PointerPosition = position;
+        _tapStep = TapSteps;
+        _input?.SetCursorFree(this, true);
+    }
+
     private void MoveStick(Vector2 position)
     {
         _stickOffset = (position - _stickCenter).LimitLength(_stickRadius);
@@ -284,7 +519,7 @@ public partial class TouchControls : Control, IInputDriver
 
     private void AddLook(Vector2 relative)
     {
-        // Match the existing camera's reference resolution, independent of phone density/stretch.
+        // match the camera's 1080 reference height, independent of phone density/stretch
         var motion = relative * (1080f / Mathf.Max(Size.Y, 1f));
         _mouse?.AddTouchMotion(motion);
         _camera?.AddTouchMotion(motion);
@@ -296,6 +531,12 @@ public partial class TouchControls : Control, IInputDriver
         _moveFinger = _lookFinger = _pointerFinger = -1;
         _move = _stickOffset = Vector2.Zero;
         _held = _pending = _toggles = ActionButton.None;
+        _pointerSettle = 0;
+        if (_tapStep > 0)
+        {
+            _tapStep = 0;
+            _input?.SetCursorFree(this, false);
+        }
         _mouse?.ClearTouchInput();
         if (IsInsideTree()) QueueRedraw();
     }
@@ -303,13 +544,23 @@ public partial class TouchControls : Control, IInputDriver
     public void UpdateInputs(float deltaTime)
     {
         if (!_alive || !_focused || _input == null || _input.IsVRActive) return;
+        RefreshController();
         var actions = _input.Actions;
         if (actions == null) return;
         var buttons = _held | _pending | _toggles;
         _pending = ActionButton.None;
+        if (_pointerSettle > 0 && (buttons & ActionButton.Pointer) != 0)
+        {
+            _pointerSettle--;
+            _pending |= ActionButton.Pointer;
+            buttons &= ~ActionButton.Pointer;
+        }
+        bool tapPress = _tapStep == TapPressStep;
+        if (_tapStep > 0 && --_tapStep == 0)
+            _input.SetCursorFree(this, false);
         bool Has(ActionButton button) => (buttons & button) != 0;
         static void Press(DigitalAction action, bool held) { if (held) action.ExternalInput = true; }
-        if (!_pointerMode)
+        if (!_pointerMode && !_controllerActive)
         {
             actions.Locomotion.Move.ExternalInput = (actions.Locomotion.Move.ExternalInput ?? float2.Zero) + new float2(_move.X, _move.Y);
             actions.Camera.FlyMove.ExternalInput = new float2(_move.X, _move.Y);
@@ -320,10 +571,35 @@ public partial class TouchControls : Control, IInputDriver
             Press(actions.Right.Grab, Has(ActionButton.Grab));
             Press(actions.Camera.ThirdPerson, Has(ActionButton.Camera));
         }
-        Press(actions.Right.Primary, Has(ActionButton.Use) || Has(ActionButton.Pointer));
+        Press(actions.Right.Primary, Has(ActionButton.Use) || Has(ActionButton.Pointer) || tapPress);
         Press(actions.Right.ContextMenu, Has(ActionButton.Tools));
         Press(actions.Menu.ToggleDashboard, Has(ActionButton.Menu));
-        _mouse?.SetTouchPointer(PointerPosition, _pointerMode && Has(ActionButton.Pointer));
+        Press(actions.Menu.Back, Has(ActionButton.Back));
+        _mouse?.SetTouchPointer(PointerPosition, (_pointerMode && Has(ActionButton.Pointer)) || tapPress);
+    }
+
+    private void DrawStrip(Color ink, Color accent)
+    {
+        float height = StripHeight * _unit;
+        float pad = StripPad * _unit;
+        int fontSize = Mathf.RoundToInt(StripFontSize * _unit);
+        DrawRect(new Rect2(0f, _stripBottom - height, Size.X, height), new Color(0.075f, 0.071f, 0.11f, 0.96f));
+        // keep the typing end visible when the text is wider than the screen
+        string before = _stripBefore;
+        float room = Size.X - pad * 2f;
+        while (before.Length > 0 && _font.GetStringSize(before, fontSize: fontSize).X > room)
+            before = before.Substring(char.IsSurrogatePair(before, 0) ? 2 : 1);
+        float baseline = _stripBottom - height * 0.5f + _font.GetAscent(fontSize) * 0.35f;
+        float x = pad;
+        if (before.Length > 0)
+        {
+            DrawString(_font, new Vector2(x, baseline), before, fontSize: fontSize, modulate: ink);
+            x += _font.GetStringSize(before, fontSize: fontSize).X;
+        }
+        if (!_stripIsHint)
+            DrawLine(new Vector2(x, _stripBottom - height * 0.8f), new Vector2(x, _stripBottom - height * 0.2f), accent, Mathf.Max(1f, 1.5f * _unit));
+        if (_stripAfter.Length > 0)
+            DrawString(_font, new Vector2(x, baseline), _stripAfter, fontSize: fontSize, modulate: _stripIsHint ? new Color(ink, 0.45f) : ink);
     }
 
     public override void _Draw()
@@ -332,13 +608,20 @@ public partial class TouchControls : Control, IInputDriver
         var accent = LoadingScreen.ThemeColor(Lumora.Core.Components.UI.DashTheme.Accent);
         var ink = new Color(1f, 1f, 1f, 0.82f);
         var fill = new Color(0.075f, 0.071f, 0.11f, 0.48f);
+        if (_stripShown)
+            DrawStrip(ink, accent);
         if (!_pointerMode)
         {
-            DrawCircle(_stickCenter, _stickRadius, fill);
-            DrawArc(_stickCenter, _stickRadius, 0f, Mathf.Tau, 64, new Color(ink, 0.3f), 1.5f * _unit, true);
-            DrawCircle(_stickCenter + _stickOffset * 0.65f, 23f * _unit, new Color(accent, 0.6f));
+            if (!_controllerActive)
+            {
+                DrawCircle(_stickCenter, _stickRadius, fill);
+                DrawArc(_stickCenter, _stickRadius, 0f, Mathf.Tau, 64, new Color(ink, 0.3f), 1.5f * _unit, true);
+                DrawCircle(_stickCenter + _stickOffset * 0.65f, 23f * _unit, new Color(accent, 0.6f));
+            }
             DrawCircle(Size * 0.5f, 2f * _unit, ink);
         }
+        if (_controllerActive)
+            return;
         int fontSize = Mathf.RoundToInt(14f * _unit);
         foreach (var button in _buttons)
         {

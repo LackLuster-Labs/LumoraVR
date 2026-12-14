@@ -3,7 +3,7 @@
 
 namespace Lumora.Nexus.Transport.PortMapping;
 
-// What a router forward carries: LNL and QUIC sessions are UDP, TCP sessions TCP.
+// LNL and QUIC sessions forward UDP, TCP sessions forward TCP
 public enum PortProtocol
 {
     Udp,

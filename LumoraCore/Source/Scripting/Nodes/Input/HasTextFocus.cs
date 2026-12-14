@@ -5,8 +5,8 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Whether this machine is typing into the text field on the slot.
-[Node("UI/Text Input/Has Focus", Capability.Input, Description = "Whether this machine is typing into the text field on the slot.")]
+[Node("UI/Text Input/Has Focus", Capability.Input, Description = "Whether this machine is typing into the text field on the slot. Retired: compare Focused Field with the slot using Is Equal.",
+    Hidden = true)]
 public sealed class HasTextFocus : ReadNode
 {
     [return: Port("focused")]

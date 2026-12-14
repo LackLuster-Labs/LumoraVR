@@ -9,9 +9,9 @@ using LumoraLogger = Lumora.Nexus.Diagnostics.NexusLog;
 
 namespace Lumora.Nexus.Transport.LNT;
 
-// The joining end of a TCP link. lnt:// dials the host itself; lnt-nat:// goes through the TCP gate of the
-// host's NAT node, for a network that lets no UDP out. Only a node on the official list is ever dialled.
-// -xlinka
+// joining end of a TCP link. lnt:// dials the host, lnt-nat:// goes through the host's NAT node TCP gate for networks
+// with no UDP out
+// only official-list nodes are ever dialled -xlinka
 public sealed class LNTConnection : LNTLink
 {
     private readonly bool _viaNode;

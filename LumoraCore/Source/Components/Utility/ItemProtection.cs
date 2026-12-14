@@ -1,69 +1,127 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using System;
 using Helio.UI;
+using Lumora.Core.Localization;
 using Lumora.Core.Security;
 using Lumora.Warden;
 
 namespace Lumora.Core.Components;
 
-// Marks what it sits on as not-yours-to-take. The datamodel gate reads it on the copy path and
-// refuses a SaveCopy or an Export of the marked object for anyone who does not own it.
-//
-// THE OWNER ALWAYS PASSES, and that is decided in the gate, not here: AuthorizeCopy answers yes for a
-// target the actor owns before it ever looks for a marker, and yes for the authority (a host is
-// already holding every byte of the world in its own memory, so a marker that claimed to stop it
-// would be theatre). So marking your own prop costs you nothing, and marking world content stops
-// visitors rather than the person who built it.
-//
-// Nearest marker wins: the gate walks component -> slot -> slot lineage and takes the FIRST one it
-// finds, so marking a container covers everything inside it without every child carrying its own.
-// The flip side is that a DISABLED marker low in the tree shadows an enabled one above it - an
-// authoring foot-gun, not a hole, since attaching a component to content you do not own is refused
-// well before any of this.
-//
-// Persisted on purpose. A protection that evaporated on save/load would protect the object exactly
-// until someone reloaded the world, which is not a protection. -xlinka
+// a host already holds every byte, a marker cant stop it
+// nearest marker wins, a DISABLED marker low down shadows an enabled one above
+// attaching to unowned content is refused -xlinka
 [ComponentCategory("Utility")]
 [SingleInstancePerSlot]
 public class ItemProtection : Component, IDataModelCopyProtection, ICustomInspectorUI
 {
-    // Keep it out of other people's inventories.
     public readonly Sync<bool> BlockSaveCopy;
 
-    // Keep it off other people's disks. Separate from the above because "keep it" and "take it off
-    // this machine" are different asks and a world may want to allow the first and never the second.
     public readonly Sync<bool> BlockExport;
+
+    // owner key as PermissionEngine.OwnerKeyOf writes it. copies keep it so whoever made a copy isnt its
+    // owner and cant switch the copys marker off
+    // declared LAST on bloody purpose, duplicate copies fields in declaration order, once this lands the copys
+    // maker is locked out of the marker -xlinka
+    [HideInInspector] public readonly Sync<string> Owner;
 
     public ItemProtection()
     {
         BlockSaveCopy = new Sync<bool>(this, true);
         BlockExport = new Sync<bool>(this, true);
+        Owner = new Sync<string>(this, string.Empty);
     }
 
     public bool BlocksSaveCopy => IsActive && BlockSaveCopy.Value;
 
     public bool BlocksExport => IsActive && BlockExport.Value;
 
+    public string? OwnerKey => string.IsNullOrEmpty(Owner.Value) ? null : Owner.Value;
+
     private bool IsActive => !IsDestroyed && Enabled.Value;
 
-    // THE COPY GATE, for the call sites that take content out of a world (save to inventory, export
-    // to a file). Composes the action with the acting user and asks the world's gate, which is the
-    // only thing that decides: ownership, the role's copy caps, the host's toggles and the marker
-    // above all resolve in there. A world with no gate (or a slot with no world) answers yes, which
-    // is the local single-player case and has no one to protect anything from.
-    //
-    // A null actor resolves to the local user, because every route into here is a thing the person at
-    // this machine just asked for. Filled in HERE rather than left for the gate: a registered rule is
-    // handed the request before the gate resolves the actor, so a rule would see nobody at all.
+    public override void OnAwake()
+    {
+        base.OnAwake();
+        Enabled.MarkNonDrivable();
+        BlockSaveCopy.MarkNonDrivable();
+        BlockExport.MarkNonDrivable();
+        Owner.MarkNonDrivable();
+    }
+
+    // only on the attaching machine, never on a copy, paste or load
+    public override void OnAttach()
+    {
+        base.OnAttach();
+        Name();
+    }
+
+    // markers from older saves have no owner so the authority sets it to the user whose byte the object is in
+    public override void OnStart()
+    {
+        base.OnStart();
+        if (World?.IsAuthority == true)
+            Name();
+    }
+
+    private void Name()
+    {
+        if (!string.IsNullOrEmpty(Owner.Value) || Slot == null || World == null)
+            return;
+        var key = OwnerKeyFor(Slot);
+        if (key == null)
+            return;
+        try
+        {
+            Owner.Value = key;
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            Logging.Logger.Log($"ItemProtection: couldn't name the owner on '{Slot.Name.Value}' yet: {ex.Message}");
+        }
+    }
+
+    public static string? OwnerKeyFor(Slot slot)
+    {
+        byte owner = slot.ReferenceID.GetUserByte();
+        if (owner == RefIDConstants.AUTHORITY_BYTE)
+            return PermissionEngine.WorldOwnerKey;
+        var world = slot.World;
+        if (world == null)
+            return null;
+        foreach (var user in world.GetAllUsers())
+        {
+            if (user.HoldsByte(owner))
+                return PermissionEngine.OwnerKeyOf(user);
+        }
+        return PermissionEngine.OwnerKeyOf(world.LocalUser);
+    }
+
+    // no gate or world = allowed, solo
+    // null actor = local user, resolved HERE cos a registered rule gets the request before the gate resolves the actor
     public static bool AllowsSaveCopy(Slot? slot, User? actor, out string? reason)
-        => AllowsSealed(slot, actor, SealRule.SaveCopy, out reason) && Allows(slot, actor, DataModelPermissionAction.SaveCopy, out reason);
+        => !PublishedWorldCopies.RefusesObject(slot, actor, out reason) && AllowsSealed(slot, actor, SealRule.SaveCopy, out reason)
+            && Allows(slot, actor, DataModelPermissionAction.SaveCopy, out reason) && !RefusedInside(slot, actor, export: false, out reason);
 
     public static bool AllowsExport(Slot? slot, User? actor, out string? reason)
-        => AllowsSealed(slot, actor, SealRule.Export, out reason) && Allows(slot, actor, DataModelPermissionAction.Export, out reason);
+        => !PublishedWorldCopies.RefusesObject(slot, actor, out reason) && AllowsSealed(slot, actor, SealRule.Export, out reason)
+            && Allows(slot, actor, DataModelPermissionAction.Export, out reason) && !RefusedInside(slot, actor, export: true, out reason);
 
-    // An account's seal in or over the object answers first, and it binds the host as much as anyone (AvatarProtection).
-    // A seal still being checked refuses too: nothing on these paths can wait.
+    // user files are handed user to user so the roles compiled Export mask doesnt apply. every other refusal still
+    // does, copies-off world, seal, marker, a role the host switched off. other objects use AllowsExport
+    public static bool AllowsFileTake(Slot? slot, User? actor, out string? reason)
+        => !PublishedWorldCopies.RefusesObject(slot, actor, out reason) && AllowsSealed(slot, actor, SealRule.Export, out reason) && AllowsHanded(slot, actor, out reason);
+
+    private static bool AllowsHanded(Slot? slot, User? actor, out string? reason)
+    {
+        reason = null;
+        var world = slot?.World;
+        var permissions = world?.DataModelPermissions;
+        return slot == null || slot.IsDestroyed || permissions == null || permissions.AllowsHandedFile(actor ?? world!.LocalUser, slot, out reason);
+    }
+
+    // a seal still being checked refuses, nothing on these paths can wait
     private static bool AllowsSealed(Slot? slot, User? actor, SealRule rule, out string? reason)
     {
         reason = null;
@@ -78,16 +136,13 @@ public class ItemProtection : Component, IDataModelCopyProtection, ICustomInspec
         reason = null;
         if (slot == null || slot.IsDestroyed)
         {
-            reason = "no object";
+            reason = "ItemProtection.Refused.NoObject".AsLocale("no object").Resolve();
             return false;
         }
 
-        // The world root is not an item. Taking a copy of it would pack the entire session - every other
-        // user's body included - into one inventory entry, and the "item" would carry the world's
-        // settings and permission config with it. -xlinka
         if (slot.IsRootSlot)
         {
-            reason = "the world root is not an object you can take";
+            reason = "ItemProtection.Refused.WorldRoot".AsLocale("the world root is not an object you can take").Resolve();
             return false;
         }
 
@@ -96,16 +151,50 @@ public class ItemProtection : Component, IDataModelCopyProtection, ICustomInspec
         if (world == null || permissions == null)
             return true;
 
+        // held, a thing hangs off the holders hand and the hand is the holders, so as the parent it would read as
+        // owning
+        // the thing. holding never grants a copy -xlinka
+        var who = actor ?? world.LocalUser;
+        var parent = who != null && ((IPermissionTarget)slot).IsCarriedBy(who) ? slot : slot.Parent;
         var request = new DataModelPermissionRequest(
-            world, actor ?? world.LocalUser, slot, slot.Parent, slot,
+            world, who, slot, parent, slot,
             DataModelPermissionSurface.Slot, action, isNetwork: false);
         return permissions.Authorize(request, out reason);
     }
 
+    // a marked thing inside an object still isn't the outer owner's, saving the outer object would carry it along.
+    // the gate only checks the slot and up -xlinka
+    private static bool RefusedInside(Slot? slot, User? actor, bool export, out string? reason)
+    {
+        reason = null;
+        var world = slot?.World;
+        var who = actor ?? world?.LocalUser;
+        if (slot == null || world?.DataModelPermissions == null || who == null || who.IsHost)
+            return false;
+        foreach (var marker in OwnParts.Components<ItemProtection>(slot))
+        {
+            if (ReferenceEquals(marker.Slot, slot) || !(export ? marker.BlocksExport : marker.BlocksSaveCopy))
+                continue;
+            bool owns = marker.OwnerKey is { } key
+                ? PermissionEngine.IsKeyOf(who, key)
+                : who.HoldsByte(marker.Slot.ReferenceID.GetUserByte());
+            if (owns)
+                continue;
+            reason = (export
+                ? "ItemProtection.Refused.NotExportable".AsLocale("this object is marked as not exportable")
+                : "ItemProtection.Refused.NotCopyable".AsLocale("this object is marked as not copyable")).Resolve();
+            return true;
+        }
+        return false;
+    }
+
     public void BuildInspectorBody(UIBuilder ui)
     {
-        InspectorStats.AddRow(ui, "Save copy", BlocksSaveCopy ? "blocked" : "allowed");
-        InspectorStats.AddRow(ui, "Export", BlocksExport ? "blocked" : "allowed");
-        InspectorStats.AddRow(ui, "Owner", "always exempt");
+        var blocked = "Inspector.ItemProtection.Blocked".AsLocale("blocked");
+        var allowed = "Inspector.ItemProtection.Allowed".AsLocale("allowed");
+        InspectorStats.AddRow(ui, "Inspector.ItemProtection.SaveCopy".AsLocale("Save copy"), BlocksSaveCopy ? blocked : allowed);
+        InspectorStats.AddRow(ui, "Inspector.ItemProtection.Export".AsLocale("Export"), BlocksExport ? blocked : allowed);
+        InspectorStats.AddRow(ui, "Protection.Inspector.Owner".AsLocale("Owner"),
+            "Inspector.ItemProtection.Exempt".AsLocale("always exempt"));
     }
 }

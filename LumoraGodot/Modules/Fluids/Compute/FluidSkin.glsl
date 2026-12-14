@@ -1,17 +1,13 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Skins every contact vertex of the people near fluid, at the current and the last pose, the way the drawn avatar
-// is skinned: rest position plus the blendshape deltas at the current weights, then four bone weights. Shares the
-// first compute list with the commands kernel. A vertex finds its person by range (at most 32), then its deltas by
-// binary search: each person's deltas are sorted by vertex index (FluidBlendDelta's low 20 bits, counted in the
-// frame's contact vertex array). The contact mesh goes up once per equip but the bone list is rebuilt every frame,
-// so a vertex names its bones relative to its person (low 16 bits): the part bones first, from BoneStart, then the
-// skin bones from SkinBoneStart. Bits 16-23 of the first bone word carry the vertex's body part, which the skinned
-// vertex keeps as its region. -xlinka
+// Apply current blendshape weights before both current and previous four-bone poses. Shares the first compute list with commands.
+// Deltas are sorted by vertex index in the low 20 bits. Bone indices are person-relative in the low 16 bits:
+// part bones start at boneStart; skin bones start at skinBoneStart. First bone word bits 16-23 retain the body-part region.
 
-// Godot's import hashes this file alone and never its includes, so an include change recompiles nothing until
-// this stamp changes too. Include stamp 1.
+// HACKHACK godot only hashes this file, never its includes, so an include change recompiles bugger all till this
+// stamp changes
+// include stamp 1
 
 #[compute]
 #version 450

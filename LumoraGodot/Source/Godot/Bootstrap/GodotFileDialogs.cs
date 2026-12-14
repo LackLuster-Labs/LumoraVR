@@ -8,8 +8,8 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Source.Godot.Bootstrap;
 
-// The OS open and save dialogs off DisplayServer. Desktop only: on a phone the picker hands back a content URI
-// that plain file reads cannot open, so there the callers keep to a typed path. -xlinka
+// OS open/save dialogs via DisplayServer, desktop only. on a phone the picker returns a content URI plain file reads
+// cant open, ffs, so callers use a typed path there -xlinka
 public sealed class GodotFileDialogs : IFileDialogs
 {
 	public static bool Available

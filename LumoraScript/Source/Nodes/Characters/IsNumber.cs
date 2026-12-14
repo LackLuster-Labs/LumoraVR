@@ -3,8 +3,6 @@
 
 namespace Lumora.Script;
 
-// Whether the character is a number of any kind: decimal digits, and also fractions, superscripts and
-// numerals such as ½, ² and Ⅻ.
 [Node("Strings/Characters/Is Number", Description = "Whether the character is a number of any kind: decimal digits, and also fractions, superscripts and numerals such as ½, ² and Ⅻ.")]
 public sealed class IsNumber : ValueNode
 {

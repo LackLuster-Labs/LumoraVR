@@ -8,7 +8,6 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Assets.Interop;
 
-// What kind of file an asset payload turned out to be, decided from its leading bytes.
 public enum PackageAssetKind
 {
     Unknown,
@@ -39,9 +38,11 @@ public sealed class PackageTypeSummary
     public PackageTypeFate Fate { get; init; }
     public int Instances { get; set; }
     public string? MappedTo { get; init; }
+
+    // package visual scripting node gets stripped, the scripts carry it
+    public bool IsNode { get; init; }
 }
 
-// Everything a package reports about itself before anything is built in the world.
 public sealed class PackageInspection
 {
     public string SourcePath { get; init; } = string.Empty;
@@ -54,16 +55,14 @@ public sealed class PackageInspection
     public int SlotCount { get; set; }
     public int ComponentInstances { get; set; }
 
-    // Slots that would hold nothing once stripped components are dropped, and that have no surviving
-    // descendant either. Scaffolding for scripted behaviour, in other words - worth pruning, because
-    // importing hundreds of empty slots is its own kind of broken.
+    // slots left empty once stripped components go, with no surviving descendant either
+    // scripted-behaviour scaffolding, pruned because hundreds of empty slots is its own kind of broken
     public int PrunableSlots { get; set; }
 
     public List<PackageTypeSummary> Types { get; } = new();
     public List<PackageAssetSummary> Assets { get; } = new();
 
-    // References that point somewhere other than into this package. We never fetch these; they are
-    // listed so it is obvious when a package expects content it did not bring with it.
+    // never fetched, only listed
     public List<string> ExternalReferences { get; } = new();
 
     public int VariantCount { get; init; }
@@ -74,14 +73,15 @@ public sealed class PackageInspection
 
     public int AssetsOfKind(PackageAssetKind kind) => Assets.Count(a => a.Kind == kind);
 
+    // stripped entries include script nodes and components handled by avatar setup - xlinka
+    public int NodeInstances => Types.Where(t => t.Fate == PackageTypeFate.Stripped && t.IsNode).Sum(t => t.Instances);
+
+    public int HandledInstances => Types.Where(t => t.Fate == PackageTypeFate.Stripped && !t.IsNode).Sum(t => t.Instances);
+
     public float ConvertibleFraction =>
         ComponentInstances <= 0 ? 0f : (float)InstancesOfFate(PackageTypeFate.Mapped) / ComponentInstances;
 }
 
-// Reads a package and reports what it contains and what would survive conversion, without building
-// anything in a world. This is the pass behind the import panel's readout, and it is deliberately
-// separate from any actual import: knowing what will be lost is useful on its own, and it is the only
-// honest way to show it before the user commits. -xlinka
 public static class PackageInspector
 {
     public static PackageInspection Inspect(string file)
@@ -142,14 +142,14 @@ public static class PackageInspector
                 SimpleName = resolution.SimpleName,
                 Fate = resolution.Fate,
                 MappedTo = resolution.Target?.Name,
+                IsNode = resolution.Fate == PackageTypeFate.Stripped && PackageTypeMap.IsVisualScripting(encoded),
             });
         }
 
         CountInstances(root, summaries, inspection);
         CollectExternalReferences(root, inspection);
 
-        // Types that never actually appear are noise in a readout; a package's table routinely carries
-        // entries the saved subtree does not use.
+        // skip types with zero instances, the package's type table often lists types the saved subtree never uses
         inspection.Types.AddRange(summaries.Where(s => s.Instances > 0)
             .OrderByDescending(s => s.Instances));
         return inspection;
@@ -183,16 +183,9 @@ public static class PackageInspector
         return list;
     }
 
-    // Every component in the graph is a dictionary carrying a "Type" index into the table and a "Data"
-    // payload; every slot is a dictionary with an "ID" and a "Children" list.
-    //
-    // The walk is slot-AWARE rather than a flat sweep, because deciding whether a slot survives means
-    // knowing which components are its own and which belong to its children. A slot lives if it keeps
-    // at least one component of its own, or if any descendant does - so structural parents holding a
-    // surviving subtree are never pruned out from under it.
     private static void CountInstances(DataTreeDictionary root, List<PackageTypeSummary> types, PackageInspection into)
     {
-        // Returns true when this slot (or something under it) survives stripping.
+        // true if this slot or anything under it survives stripping
         bool WalkSlot(DataTreeDictionary slot)
         {
             into.SlotCount++;
@@ -216,9 +209,8 @@ public static class PackageInspector
                 }
             }
 
-            // Matches the importer: only scaffolding that STRIPPING emptied is prunable. A slot that
-            // never held a component is structure - a bone, most importantly - and counting those as
-            // prunable both overstates the tidy-up and describes a rig deletion as a feature.
+            // same rule as the importer, only slots that stripping emptied are prunable
+            // a slot that never held a component is structure, mostly bones; counting it would sell deleting the fucking rig as cleanup - xlinka
             bool survives = kept > 0 || survivingChildren > 0;
             if (!survives && strippedHere > 0)
                 into.PrunableSlots++;
@@ -228,7 +220,7 @@ public static class PackageInspector
         if (root.TryGetNode("Object") is DataTreeDictionary obj)
             WalkSlot(obj);
 
-        // Dependency assets hang outside the slot tree and are counted, never pruned.
+        // dependency assets sit outside the slot tree, counted, never pruned
         if (root.TryGetNode("Assets") is { } extra)
         {
             int ignored = 0;
@@ -238,8 +230,6 @@ public static class PackageInspector
         into.ComponentInstances = types.Sum(t => t.Instances);
     }
 
-    // Tally every component under this node WITHOUT descending into nested slots, and report how many
-    // of them would survive a strip.
     private static int CountComponents(DataTreeNode node, List<PackageTypeSummary> types, ref int stripped)
     {
         int kept = 0;
@@ -320,8 +310,8 @@ public static class PackageInspector
         return list;
     }
 
-    // Container sniffing from the leading bytes. Textures and audio in a package are almost always the
-    // creator's original files, which is why so much of a conversion needs no decoder at all.
+    // sniff the container from the leading bytes. package textures and audio are almost always the original files, so
+    // most of it needs no decoder
     private static PackageAssetKind Sniff(ReadOnlySpan<byte> head, out int meshVersion)
     {
         meshVersion = 0;
@@ -333,7 +323,7 @@ public static class PackageInspector
                 return PackageAssetKind.Png;
             if (head[0] == 0xFF && head[1] == 0xD8 && head[2] == 0xFF)
                 return PackageAssetKind.Jpeg;
-            // RIFF is a container: audio and WebP images share it, told apart at offset 8.
+            // RIFF is shared by audio and WebP, told apart at offset 8
             if (head[0] == 'R' && head[1] == 'I' && head[2] == 'F' && head[3] == 'F')
             {
                 if (head.Length >= 12 && head[8] == 'W' && head[9] == 'E' && head[10] == 'B' && head[11] == 'P')
@@ -346,7 +336,7 @@ public static class PackageInspector
                 return PackageAssetKind.OpenExr;
         }
 
-        // Mesh payloads start with a length-prefixed "MeshX" tag followed by an int32 version.
+        // mesh payloads start with a length-prefixed "MeshX" tag then int32 version
         if (head.Length >= 10 && head[0] == 5
             && head[1] == 'M' && head[2] == 'e' && head[3] == 's' && head[4] == 'h' && head[5] == 'X')
         {

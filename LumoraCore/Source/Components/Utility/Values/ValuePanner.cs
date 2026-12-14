@@ -3,35 +3,27 @@
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives a float that climbs at a constant rate and wraps over a span, or swings back down it: a progress
-// that loops, a gradient that cycles. The one-number sibling of UVPanner, on the same session clock, so every
-// peer sees the same value at the same moment and a late joiner does not start from zero.
-//
-// A span with no end (infinity, or the largest float) never wraps: the value climbs from Origin, the session
-// second it was started at, rather than from the clock's own zero, which is billions of seconds back.
-//
-// Something else writing the field it drives does not fight it: the write moves Offset so the run carries on
-// from the written value. A button that sets a progress back to zero restarts the sweep from there. -xlinka
+// endless span climbs from Origin, the session second at start, since the clocks zero is billions of seconds back
+// an outside write to the driven field moves Offset so the run carries on from the written value -xlinka
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(-100)]
 public class ValuePanner : Component
 {
-    // Units per second.
+    // units per second
     public readonly Sync<float> Speed;
 
-    // Added before the value wraps, for running several of these out of step.
+    // added before the wrap, for running several out of step
     public readonly Sync<float> StartOffset;
 
-    // The span the value wraps over. Zero or less wraps over one; no end never wraps.
+    // span the value wraps over. <= 0 wraps over 1, float.MaxValue means no end and never wraps
     public readonly Sync<float> Repeat;
 
-    // Run back down the span instead of jumping to its start.
     public readonly Sync<bool> PingPong;
 
-    // Added after the value wraps.
+    // added after the wrap
     public readonly Sync<float> Offset;
 
-    // The session second the run counts from.
+    // session second the run counts from
     public readonly Sync<double> Origin;
 
     public readonly HoldingFieldDrive<float> Target;
@@ -56,7 +48,7 @@ public class ValuePanner : Component
 
     public bool Wraps => Repeat.Value < float.MaxValue;
 
-    // Before the offset after the wrap.
+    // after the wrap, before Offset
     public float Wrapped
     {
         get
@@ -64,7 +56,7 @@ public class ValuePanner : Component
             double run = (UtilityClock.Seconds(World) - Origin.Value) * Speed.Value + StartOffset.Value;
             if (!Wraps)
                 return (float)run;
-            // Wrapped in double before narrowing: the run since the clock's zero is huge.
+            // wrap in double before narrowing, the run since the clock's zero is huge
             double span = Repeat.Value > 0f ? Repeat.Value : 1.0;
             bool pingPong = PingPong.Value;
             double period = pingPong ? span * 2.0 : span;

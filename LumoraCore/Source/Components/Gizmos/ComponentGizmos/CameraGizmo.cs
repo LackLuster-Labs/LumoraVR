@@ -7,16 +7,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// The camera's view volume: near and far rectangles joined at the corners, tapering for a perspective
-// camera and parallel for an orthographic one. Pads on both clip planes.
-//
-// Opens along the slot's local -Z, which is where a camera looks. FieldOfView is the full VERTICAL
-// angle and OrthographicSize the vertical extent in world units, both matching what the platform
-// camera is fed, so the width comes from the camera's own aspect rather than a guess - a frustum drawn
-// square when the viewport is not would be worse than drawing nothing.
-//
-// The far pad refuses to cross the near plane and the near pad refuses to cross the far one, because
-// an inverted volume is not a shape and the projection built from it is undefined. -xlinka
+// FieldOfView = full vertical angle, OrthographicSize = vertical world extent, width from the cameras aspect
+// each pad refuses to cross the other plane, an inverted volume leaves the projection fucking undefined -xlinka
 [ComponentCategory("Utility/Gizmos")]
 [GizmoForComponent(typeof(Camera))]
 public class CameraGizmo : ComponentGizmo
@@ -24,7 +16,7 @@ public class CameraGizmo : ComponentGizmo
     private ExtentHandle? _near;
     private ExtentHandle? _far;
 
-    // Cool blue-white, distinct from the light and collider gizmos.
+    // cool blue-white, apart from the light and collider gizmos
     protected override color BaseTint => new(0.55f, 0.8f, 1f, 0.85f);
 
     protected override void CollectShapeFields(List<IChangeable> fields)
@@ -39,7 +31,7 @@ public class CameraGizmo : ComponentGizmo
         fields.Add(camera.RotationOffset);
     }
 
-    // The lens's own turn from its slot (see Camera.RotationOffset); the volume and pads follow it.
+    // the lenses own turn from its slot, see Camera.RotationOffset. volume and pads follow it
     private static floatQ Turn(Camera camera)
     {
         var q = camera.RotationOffset.Value;
@@ -67,8 +59,6 @@ public class CameraGizmo : ComponentGizmo
                 camera.FieldOfView.Value, aspect, near, far);
         }
 
-        // A tick at the eye point, so the apex is findable when the near plane is far enough out that
-        // the volume no longer reads as coming from anywhere.
         wire.Cross(float3.Zero, EyeMarkerSize);
     }
 
@@ -91,13 +81,11 @@ public class CameraGizmo : ComponentGizmo
         float near = MathF.Max(camera.NearClip.Value, MinimumClip);
         float far = MathF.Max(camera.FarClip.Value, near + MinimumClip);
 
-        // Each plane clamps against the other, re-applied on every layout so the limit tracks whatever
-        // the other pad was just dragged to.
+        // each plane clamps against the other, re-applied every layout so the limit tracks where the other pad was just dragged
         _near!.MaxValue.Value = MathF.Max(far - MinimumClip, MinimumClip);
         _far!.MinValue.Value = near + MinimumClip;
 
-        // On the bottom edge of each rectangle rather than the middle: the centre of a near plane is
-        // usually inside the camera's own body.
+        // on the bottom edge of each rectangle not the middle, a near planes centre is usually inside the camera body
         var turn = Turn(camera);
         _near.LocalAxis.Value = turn * float3.Backward;
         _far.LocalAxis.Value = turn * float3.Backward;

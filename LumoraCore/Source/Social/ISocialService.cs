@@ -8,13 +8,8 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Social;
 
-// The signed-in account's people: friends with where they are, requests, blocks and chats, kept current by the
-// cloud's live hub, and the calls that change them. The People window, every name that opens a profile and the
-// session door all read it through Engine.Social.
-//
-// The lists are snapshots, replaced whole when anything in them changes, so a reader never sees one half-way.
-// Events are raised on the engine's update, never on a network thread, so a listener may touch the dash
-// directly. Every call answers with the service's ApiResponse; nothing throws for an expected refusal.
+// lists get replaced whole, no half-updated reads. events fire on the engine update not a network thread
+// calls return ApiResponse, expected refusals dont throw
 public interface ISocialService
 {
     // signed in and the first lists have arrived
@@ -27,6 +22,10 @@ public interface ISocialService
     IReadOnlyList<BlockInfo> Blocks { get; }
     int UnreadTotal { get; }
 
+    string? OwnStatusMode => null;
+    string? OwnAvatarHash => null;
+    bool OwnAnimatedPictures => false;
+
     FriendInfo? FindFriend(string userId);
     bool IsFriend(string userId);
     bool IsBlocked(string userId);
@@ -36,22 +35,24 @@ public interface ISocialService
     event Action? Changed;
     // userId
     event Action<string>? PresenceChanged;
-    // userId: their profile was edited, a cached copy is stale
+    // userId = a friend went from offline to Online. away, busy and coming back from either are status changes -xlinka
+    event Action<string>? FriendCameOnline { add { } remove { } }
+    // userId = profile edited, cached copy is stale
     event Action<string>? ProfileChanged;
     event Action<FriendRequestInfo>? RequestReceived;
     event Action<ChatMessageInfo>? MessageReceived;
-    // userId read your messages to them, every one up to the time given
+    // userId read this account's messages up to the given time
     event Action<string, DateTime>? MessagesRead;
-    // A friend is typing to you: once per ping, a few seconds apart while they type. Nothing says they stopped;
-    // a listener lets it lapse, or drops it when their message lands.
+    // friend typing, a ping every few seconds. no stop event so let it lapse or clear it when the message lands
     event Action<string>? Typing;
-    // A message left one of this account's chats: hidden by this account on any of its machines, this one
-    // included, or taken back by whoever sent it. Once per message, as the feed brings it; the unread counts
-    // have already moved when it is raised.
+    // message removed from a chat, hidden by this account on any machine or retracted by its sender
+    // once per message from the feed. unread counts already updated when raised
     event Action<ChatMessageDeletedInfo>? MessageDeleted;
 
     Task<ApiResponse<ProfileInfo>> GetProfileAsync(string userId);
     Task<ApiResponse<ProfileInfo>> UpdateProfileAsync(ProfileUpdate update);
+    // optimistic, reads the new mode straight away and reverts on refusal. rapid presses apply in order, last one stays
+    Task<ApiResponse> SetOwnStatusModeAsync(string mode) => Task.FromResult(ApiResponse.Fail(System.Net.HttpStatusCode.NotImplemented));
     Task<ApiResponse<List<UserSearchResult>>> SearchAsync(string query, int skip = 0, int take = 20);
     // empty or null text clears the note
     Task<ApiResponse> SetNoteAsync(string userId, string? text);
@@ -66,22 +67,24 @@ public interface ISocialService
     Task<ApiResponse> UnblockAsync(string userId);
 
     Task<ApiResponse<List<ChatSummaryInfo>>> GetChatsAsync();
-    // newest last; before is a message id to page back from
+    // newest last, before is a message id to page back from
     Task<ApiResponse<List<ChatMessageInfo>>> GetMessagesAsync(string userId, string? before = null, int take = 50);
     Task<ApiResponse<ChatMessageInfo>> SendTextAsync(string userId, string text);
     Task<ApiResponse<ChatMessageInfo>> SendItemAsync(string userId, ChatItemInfo item);
-    // An invite to a session in the directory that this account is in; the service fills in the world, the host
-    // and the addresses. Whether they get in is the session host's call (SessionInvites), made before this goes.
+    // a recording, up to the content store then sent as a voice item (VoiceMessages) -xlinka
+    Task<ApiResponse<ChatMessageInfo>> SendVoiceAsync(string userId, byte[] audio, string extension, double seconds)
+        => Task.FromResult(ApiResponse<ChatMessageInfo>.Fail(System.Net.HttpStatusCode.NotImplemented, SocialLocale.NoVoice.Resolve()));
+    // fetches voice message audio, verified against its hash -xlinka
+    Task<ApiResponse<byte[]>> FetchVoiceAsync(string hash)
+        => Task.FromResult(ApiResponse<byte[]>.Fail(System.Net.HttpStatusCode.NotImplemented, SocialLocale.NoVoice.Resolve()));
+    // service fills world, host and addresses. session host decides entry through SessionInvites before this is sent
     Task<ApiResponse<ChatMessageInfo>> SendInviteAsync(string userId, string sessionId, string? thumbnailHash);
-    // Whether the sessions some invites in the chat with userId name still run; one answer per id, 20 at most.
+    // one result per id, 20 at most
     Task<ApiResponse<List<ChatInviteStateInfo>>> GetInviteStatesAsync(string userId, IReadOnlyList<string> messageIds);
     Task<ApiResponse> MarkReadAsync(string userId);
     Task<ApiResponse> ClearChatAsync(string userId);
-    // Hides one message of the chat with userId on every machine of this account, or with forBoth takes one of
-    // this account's own back from both sides. One already gone answers as done.
+    // forBoth removes an own message from both sides. already gone returns success
     Task<ApiResponse> DeleteMessageAsync(string userId, string messageId, bool forBoth);
-    // One ping that you are typing to a friend; the caller paces them. Nothing goes to anyone else, or across a
-    // block. False when it did not go.
     Task<bool> SendTypingAsync(string userId);
 
     // fetch every list again, as after a reconnect

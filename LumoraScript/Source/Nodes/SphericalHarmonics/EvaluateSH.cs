@@ -7,15 +7,14 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// The value the harmonics hold toward a direction: each coefficient times its real basis function there,
-// summed. The direction is normalized first; a zero direction leaves only band 0. Harmonics of a number give
-// a number, and of a color a color, alpha summed like the rest.
+// direction normalised first, a zero direction leaves only band 0
+// number harmonics give a number, color ones a color, alpha summed like the rest
 [Node("Math/Spherical Harmonics/Evaluate", Description = "The value the harmonics hold toward a direction: each coefficient times its real basis function there, summed.",
     Keywords = "SH, sample sh, ambient light, irradiance, lighting")]
 public sealed class EvaluateSH : ValueNode
 {
-    // Normalized, a zero direction is zero, and there the zonal terms of bands 2 and 4 do not vanish; band 0
-    // is all that has a meaning without a direction. -xlinka
+    // a zero direction normalises to zero, where the zonal terms of bands 2 and 4 don't vanish
+    // only band 0 means anything without a direction -xlinka
     private const float Band0 = 0.2820948f;
 
     [return: Port("value")] public static float3 Run(SphericalHarmonicsL1 sh, float3 direction) => Toward(direction) ? sh.Evaluate(direction) : sh.sh0 * Band0;
@@ -55,7 +54,7 @@ public sealed class EvaluateSH : ValueNode
     public static color Run(SphericalHarmonicsL4<color> sh, float3 direction)
         => Sum(direction, Coefficients(ref sh.sh0, SphericalHarmonicsL4<color>.Count));
 
-    // The coefficients of a harmonics value as a run, first to last; every field of one is the same type.
+    // span of coefficients, needs every struct field the same type, dont fuck with it
     private static ReadOnlySpan<T> Coefficients<T>(ref T first, int count) where T : unmanaged
         => MemoryMarshal.CreateReadOnlySpan(ref first, count);
 

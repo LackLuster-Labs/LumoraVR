@@ -11,7 +11,6 @@ namespace Lumora.Core.Phos;
 
 public class PhosMesh
 {
-    // Vertex Data Arrays
     internal float3[] positions = Array.Empty<float3>();
     internal float3[] normals = Array.Empty<float3>();
     internal float4[] tangents = Array.Empty<float4>();
@@ -19,16 +18,13 @@ public class PhosMesh
     internal PhosUVArray[] uvChannels = new PhosUVArray[4];
     internal PhosBoneBinding[] boneBindings = Array.Empty<PhosBoneBinding>();
     internal List<PhosBone> bones = new List<PhosBone>();
-    internal BitArray flags = new BitArray(0);
+    // nothing writes a mesh's flags till it has them, so one empty set stands in for every mesh without
+    private static readonly BitArray NoFlags = new(0);
+    internal BitArray flags = NoFlags;
 
-    // Vertex Tracking
-    internal int[] vertexIDs = Array.Empty<int>();  // For version tracking
+    internal int[] vertexIDs = Array.Empty<int>();
     private int _currentVertexID = 0;
 
-    // Arrays a Clear let go of. A procedural mesh whose topology changes clears and builds again, and a big
-    // one (a canvas chunk, a graph's wires) used to drop and regrow every channel each time: about 10 MB of
-    // large-object garbage a rebuild for one graph's wires. The next build takes them back, filled exactly
-    // as a new array would be, so nothing reads what the last build left. -xlinka
     private float3[] _sparePositions = Array.Empty<float3>();
     private float3[] _spareNormals = Array.Empty<float3>();
     private float4[] _spareTangents = Array.Empty<float4>();
@@ -38,23 +34,22 @@ public class PhosMesh
     private readonly List<int[]> _spareIndices = new List<int[]>();
     private const int SpareIndexArrays = 4;
 
-    // Room the channels are kept at, grown geometrically. Its own number, not positions.Length: a channel
-    // that took back a big spare must not drag every other channel up to that size.
+    // channel capacity, grown geometrically. kept apart from positions.Length so a channel that took back a big spare
+    // doesn't drag the others up to its size
     private int _capacity;
 
-    // Bumped by every Clear. A cleared mesh can hand the same array back with other contents, so anything
-    // that caches on an array's identity keys on this as well.
+    // bumped by every Clear. a cleared mesh can hand back the same array with other contents, so caches keyed on
+    // array identity must key on this too
     public int ClearCount { get; private set; }
 
     public int VertexCount { get; private set; }
 
-    // Changes on every vertex removal.
+    // changes on every vertex removal
     internal int VerticesVersion { get; private set; } = -1;
 
-    // Required for vertex and triangle removal.
+    // needed for vertex and triangle removal
     public bool TrackRemovals { get; set; }
 
-    // Metadata Flags
     public bool HasNormals { get; set; }
 
     public bool HasTangents { get; set; }
@@ -65,7 +60,7 @@ public class PhosMesh
 
     public bool HasFlags { get; set; }
 
-    // 0..4.
+    // 0..4
     public int UVChannelCount { get; private set; }
 
     public bool HasUV0s
@@ -80,7 +75,7 @@ public class PhosMesh
         set => SetHasUV(1, value);
     }
 
-    // The live backing arrays, no copies. They run past VertexCount, so read up to VertexCount only.
+    // live backing arrays, no copies. they run past VertexCount, only read up to it
     public float3[] RawPositions => positions;
 
     public float3[] RawNormals => normals;
@@ -107,17 +102,13 @@ public class PhosMesh
     {
     }
 
-    // Vertex Management
-
     public void IncreaseVertexCount(int count)
     {
         int oldCount = VertexCount;
         VertexCount += count;
 
-        // Grow backing arrays geometrically. Emitters (UI glyphs/quads) call this once per quad,
-        // so resizing to the exact VertexCount every time made buffer growth O(n^2): each quad
-        // reallocated and copied the whole buffer. Over-allocate to amortize to O(n). VertexCount
-        // stays exact and every consumer reads up to VertexCount, never array.Length. - xlinka
+        // emitters call this once per quad so grow geometrically. VertexCount stays exact, read up to it, never
+        // array.Length -xlinka
         if (_capacity < VertexCount)
         {
             _capacity = System.Math.Max(VertexCount, System.Math.Max(_capacity * 2, 64));
@@ -144,7 +135,6 @@ public class PhosMesh
             flags = newFlags;
         }
 
-        // Track vertex IDs for removal detection
         if (TrackRemovals)
         {
             EnsureArray(true, ref vertexIDs, VertexCount, 0);
@@ -196,7 +186,7 @@ public class PhosMesh
     {
         if (vertices.Count == 0) return;
 
-        // Back to front, so the indices still to go stay valid.
+        // back to front so the remaining indices stay valid
         var sorted = vertices.OrderByDescending(v => v.Index).ToList();
 
         foreach (var vertex in sorted)
@@ -239,10 +229,12 @@ public class PhosMesh
         Keep(ref _spareTangents, ref tangents);
         Keep(ref _spareColors, ref colors);
         Keep(ref _spareBoneBindings, ref boneBindings);
-        flags = new BitArray(0);
+        // a fresh empty set on every clear was a young object hung on an old mesh, each one scanned by every young
+        // collection after. a pack clears thousands of card meshes -xlinka
+        flags = NoFlags;
         vertexIDs = Array.Empty<int>();
 
-        // Reset metadata flags so arrays get properly recreated
+        // reset the Has* flags so the arrays get recreated
         HasNormals = false;
         HasTangents = false;
         HasColors = false;
@@ -265,8 +257,6 @@ public class PhosMesh
         _mappedBlendShapeCount = 0;
         bones.Clear();
     }
-
-    // UV Channel Management
 
     public void SetHasUV(int channel, bool state)
     {
@@ -292,7 +282,7 @@ public class PhosMesh
             SetHasUV(channel, true);
     }
 
-    // Creates the channel when missing.
+    // creates the channel when missing
     internal float2[] GetRawUVs(int channel)
     {
         CheckUV(channel);
@@ -308,15 +298,13 @@ public class PhosMesh
         }
     }
 
-    // Never creates the channel.
+    // never creates the channel
     internal PhosUVArray TryGetRawUV_Array(int channel)
     {
         if (channel < 0 || channel >= 4)
             return new PhosUVArray();
         return uvChannels[channel];
     }
-
-    // Normals/Tangents/Colors Management
 
     internal void CheckNormals()
     {
@@ -363,14 +351,10 @@ public class PhosMesh
         }
     }
 
-    // Submesh Management
-
     public int IndexOfSubmesh(PhosSubmesh submesh)
     {
         return Submeshes.IndexOf(submesh);
     }
-
-    // Bone Management
 
     public int BoneCount => bones.Count;
 
@@ -382,7 +366,7 @@ public class PhosMesh
 
     public float4x4 GetBoneBindPose(int index) => bones[index].BindPose;
 
-    // BindPose starts as identity.
+    // BindPose starts as identity
     public PhosBone AddBone(string name = "Bone")
     {
         var bone = new PhosBone(name);
@@ -390,27 +374,19 @@ public class PhosMesh
         return bone;
     }
 
-    // Ensure the per-vertex bone-binding array exists, sized to VertexCount. Thin public wrapper over
-    // the internal CheckBoneBindings so the asset path can request bindings without reaching into
-    // internals. - xlinka
+    // public wrapper over CheckBoneBindings for the asset path, sized to VertexCount -xlinka
     public void EnsureBoneBindings() => CheckBoneBindings();
 
-    // Blend Shape Management
-
-    // A delta smaller than this in every component of every channel is one the exporter wrote out for
-    // completeness and nothing can ever see. Facial sources ship hundreds of them per mesh.
+    // deltas below this in every channel component cant be seen, facial sources ship hundreds of the bloody things per mesh
     public const float BlendShapeDeltaEpsilon = 0.001f;
 
-    // BlendShapes stays a plain List because its ORDER is the public contract (renderers and drivers
-    // address shapes by index). The map is a lookup cache over that list, never a second source of
-    // truth: name lookup used to be a linear scan and decode does one lookup per shape, so a face mesh
-    // with 756 shapes burned a quarter of a million string compares before reading a single delta.
-    // Callers still append to the list directly, so a count that disagrees with the map rebuilds it.
-    // -xlinka
+    // list ORDER is the contract, renderers and drivers address shapes by index so dont fuck with it. the map is only
+    // a lookup cache
+    // callers append to the list directly so a count mismatch rebuilds the map -xlinka
     private readonly Dictionary<string, PhosBlendShape> _blendShapeByName = new Dictionary<string, PhosBlendShape>(StringComparer.Ordinal);
     private int _mappedBlendShapeCount = -1;
 
-    // Rename or in-place replacement leaves the count unchanged, so it cannot be detected; say so here.
+    // call after a rename or in-place replacement, count stays the same so neither can be detected
     public void InvalidateBlendShapeMap() => _mappedBlendShapeCount = -1;
 
     private Dictionary<string, PhosBlendShape> BlendShapeMap()
@@ -429,13 +405,12 @@ public class PhosMesh
         return _blendShapeByName;
     }
 
-    // Look up without creating, which the create-on-miss GetBlendShape cannot express.
+    // lookup without creating, GetBlendShape creates on a miss
     public bool TryGetBlendShape(string name, out PhosBlendShape shape)
         => BlendShapeMap().TryGetValue(name ?? string.Empty, out shape!);
 
-    // Frames come back unsized on purpose: the producer already holds packed delta arrays and assigns
-    // them whole, so allocating VertexCount here would only be overwritten and thrown away. Use
-    // PhosBlendShapeFrame.Allocate when the frame really is filled per vertex.
+    // frames come back unsized, the producer assigns packed delta arrays whole
+    // use PhosBlendShapeFrame.Allocate when filling per vertex
     public PhosBlendShape AddBlendShape(string name, int frameCount = 1)
     {
         var shape = new PhosBlendShape(name, frameCount);
@@ -451,7 +426,7 @@ public class PhosMesh
         return shape;
     }
 
-    // Creates the shape on a miss.
+    // creates the shape on a miss
     public PhosBlendShape GetBlendShape(string name)
     {
         if (TryGetBlendShape(name, out var existing))
@@ -459,23 +434,23 @@ public class PhosMesh
         return AddBlendShape(name, 1);
     }
 
-    // Drop every shape whose deltas are all below the epsilon, returning how many went. Reported
-    // indices are the ORIGINAL positions, ascending, because a caller remapping animation tracks needs
-    // to know where a shape used to sit, not where it ended up.
-    //
-    // Half of a real avatar's shapes are dead weight: the incident file carried 756 attachments of
-    // which 387 never moved a vertex, and every one of them was costing a dense per-vertex array in
-    // memory and a full block on disk. -xlinka
-    //
-    // epsilon is the caller's, because only the caller knows the model's scale: a delta that is noise on a
-    // metre-authored mesh is real motion on the same mesh authored in centimetres. Default keeps the old
-    // absolute behaviour for callers that have no bounds to hand.
+    public void CompactBlendShapes()
+    {
+        foreach (var shape in BlendShapes)
+        {
+            foreach (var frame in shape.Frames)
+                frame.Compact();
+        }
+    }
+
+    // reported indices are original positions ascending, a caller remaps animation tracks
+    // epsilon is the callers since only it has the models scale. noise in metres is real motion in centimetres
     public int StripEmptyBlendShapes(List<int>? removedIndices = null, float epsilon = BlendShapeDeltaEpsilon)
     {
         int reportStart = removedIndices?.Count ?? 0;
         int removed = 0;
 
-        // Back to front: each removal then shifts only entries already examined.
+        // back to front, each removal only shifts entries already checked
         for (int i = BlendShapes.Count - 1; i >= 0; i--)
         {
             if (!IsBlendShapeEmpty(BlendShapes[i], epsilon))
@@ -488,7 +463,7 @@ public class PhosMesh
 
         if (removed > 0)
         {
-            // Duplicate names make per-entry map removal ambiguous, and the map is only a cache.
+            // duplicate names make per-entry map removal ambiguous, the map is only a cache anyway
             InvalidateBlendShapeMap();
             removedIndices?.Reverse(reportStart, removedIndices.Count - reportStart);
         }
@@ -506,9 +481,8 @@ public class PhosMesh
             var frame = frames[f];
             if (frame == null)
                 continue;
-            // Normals and tangents are unit vectors whatever the model's units are, so a scale-derived
-            // epsilon does not apply to them: take whichever threshold is stricter and never let a large
-            // model's positional epsilon swallow real shading motion.
+            // normals and tangents are unit vectors whatever the models units so take the stricter threshold, a large
+            // models positional epsilon cant swallow shading motion
             float directional = System.Math.Min(epsilon, BlendShapeDeltaEpsilon);
             if (AnyDeltaAboveEpsilon(frame.positions, epsilon)
                 || AnyDeltaAboveEpsilon(frame.normals, directional)
@@ -540,8 +514,6 @@ public class PhosMesh
 
     public bool HasBlendShape(string name) => BlendShapeMap().ContainsKey(name ?? string.Empty);
 
-    // Utility Methods
-
     public BoundingBox CalculateBoundingBox()
     {
         var bounds = new BoundingBox();
@@ -552,8 +524,6 @@ public class PhosMesh
 
         return bounds;
     }
-
-    // Internal Helper Methods
 
     internal void EnsureArray<T>(bool condition, ref T[] array, int size, T defaultValue)
     {
@@ -569,8 +539,8 @@ public class PhosMesh
         }
     }
 
-    // Growth that takes a channel's spare back when it is big enough. Whatever the live array held stays where
-    // it was and the rest is the default, the same as a resize gives.
+    // grows, taking the channel's spare back when it's big enough. existing contents stay put, the rest is default,
+    // same as a resize
     internal void EnsureArray<T>(bool condition, ref T[] array, int size, T defaultValue, ref T[] spare)
     {
         if (!condition || array.Length >= size)
@@ -589,8 +559,7 @@ public class PhosMesh
         EnsureArray(true, ref array, size, defaultValue);
     }
 
-    // A channel switched on with this many vertices already in place: all default, from its spare when that
-    // is big enough.
+    // a channel switched on with this many vertices already there, all default, from its spare when its big enough
     private static T[] Fresh<T>(ref T[] spare, int size, T value)
     {
         if (size == 0)
@@ -631,8 +600,7 @@ public class PhosMesh
         _spareIndices.RemoveAt(smallest);
     }
 
-    // A submesh's index room, from the smallest spare that fits when there is one. Zeroed past what it held,
-    // as a new array is.
+    // submesh index room, from the smallest spare that fits if any. zeroed past what it held, like a new array
     internal void EnsureIndices(ref int[] indices, int size)
     {
         if (indices.Length >= size)

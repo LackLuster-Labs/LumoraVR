@@ -12,7 +12,7 @@ namespace Lumora.Source.Godot.Bootstrap;
 
 public static class DiscordManager
 {
-    // Called on the main thread. False keeps the invite pending while another world is loading.
+    // main thread. false keeps the invite pending while another world loads
     public static Func<Uri, bool>? JoinRequested;
     public static bool ExitAfterHandoff { get; private set; }
     public static bool Initialized => _client is { IsDisposed: false, IsInitialized: true };
@@ -26,7 +26,7 @@ public static class DiscordManager
     private static bool _joinRequestsAllowed;
     private static readonly DiscordInviteQueue Invites = new();
 
-    // Runs in the first autoload, before Lumora opens its stores or starts the world bootstrap.
+    // runs in the first autoload, before the stores open or the world bootstrap starts
     public static bool PrepareLaunch(string dataDirectory)
     {
         if (!OS.HasFeature("pc") || LaunchArgs.HasFlag("--Lumora-DebugConsole") || LaunchArgs.HasFlag("--headless"))
@@ -63,7 +63,7 @@ public static class DiscordManager
         if (Initialized || !OS.HasFeature("pc") || LaunchArgs.HasFlag("--headless")) return;
         try
         {
-            // Event delivery is owned by Poll, so world state and join callbacks stay on the main thread.
+            // autoEvents off, Poll delivers events so world state and join callbacks stay on main
             _client = new DiscordRpcClient(DiscordJoinLink.AppId, autoEvents: false);
             string command = DiscordJoinLink.LaunchCommand(OS.GetExecutablePath(),
                 OS.HasFeature("editor") ? ProjectSettings.GlobalizePath("res://") : null,
@@ -112,8 +112,8 @@ public static class DiscordManager
             if (DiscordJoinLink.TryParse(activation, out var uri)) Invites.Enqueue(uri);
             else
             {
-                // Some Discord launch URIs carry no secret. Reconnect the existing process so Discord
-                // can deliver its pending ACTIVITY_JOIN after the new RPC handshake.
+                // some Discord launch URIs carry no secret, cheers Discord. reconnect so it delivers its pending
+                // ACTIVITY_JOIN after the new RPC handshake
                 CloseClient();
                 Initialize();
             }
@@ -147,7 +147,7 @@ public static class DiscordManager
             var presence = DiscordPresence.Build(state, _sessionStart, Lumora.Core.EngineVersion.VersionString);
             if (!_client!.HasRegisteredUriScheme) presence.Secrets = null;
             _joinRequestsAllowed = presence.Secrets != null && presence.Party.Privacy == Party.PrivacySetting.Public;
-            // Include session identity, address and timestamps: equally named worlds can be different sessions.
+            // key includes session id, address and timestamps, worlds with the same name can be different sessions
             string key = JsonConvert.SerializeObject(presence);
             if (key == _lastPresenceKey) return;
             _client.SetPresence(presence);

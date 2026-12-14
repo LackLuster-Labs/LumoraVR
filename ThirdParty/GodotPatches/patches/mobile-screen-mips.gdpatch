@@ -1,0 +1,97 @@
+about: skip screen-copy mipmaps on Mobile when no visible material samples them; keep compositor and Forward+ copies unchanged
+
+@@ file: servers/rendering/renderer_rd/renderer_scene_render_rd.h
+@@ hunk: optional mip generation
+@@ near: void _render_buffers_ensure_screen_texture(const RenderDataRD *p_render_data);
+@@ find
+	void _render_buffers_copy_screen_texture(const RenderDataRD *p_render_data);
+@@ replace
+	void _render_buffers_copy_screen_texture(const RenderDataRD *p_render_data, bool p_generate_mipmaps = true);
+@@ end
+
+@@ file: servers/rendering/renderer_rd/renderer_scene_render_rd.cpp
+@@ hunk: screen copy option
+@@ near: void RendererSceneRenderRD::_render_buffers_ensure_screen_texture(const RenderDataRD *p_render_data) {
+@@ find
+void RendererSceneRenderRD::_render_buffers_copy_screen_texture(const RenderDataRD *p_render_data) {
+@@ replace
+void RendererSceneRenderRD::_render_buffers_copy_screen_texture(const RenderDataRD *p_render_data, bool p_generate_mipmaps) {
+@@ end
+
+@@ hunk: keep the base copy without unused mips
+@@ near: RD::get_singleton()->draw_command_begin_label("Copy Screen Texture");
+@@ find
+		for (int i = 1; i < mipmaps; i++) {
+@@ replace
+		// linear-only screen reads still need the copy, not a mip chain for both eyes - xlinka
+		for (int i = 1; p_generate_mipmaps && i < mipmaps; i++) {
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h
+@@ hunk: visible mip use
+@@ near: bool used_screen_texture = false;
+@@ find
+		bool used_screen_texture = false;
+@@ replace
+		bool used_screen_texture = false;
+		bool used_screen_texture_mipmaps = false;
+@@ end
+
+@@ hunk: surface mip flag
+@@ near: FLAG_USES_STENCIL = 131072,
+@@ find
+			FLAG_USES_STENCIL = 131072,
+@@ replace
+			FLAG_USES_STENCIL = 131072,
+			FLAG_USES_SCREEN_TEXTURE_MIPMAPS = 262144,
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+@@ hunk: reset for each view
+@@ near: void RenderForwardMobile::_fill_render_list(RenderListType p_render_list, const RenderDataRD *p_render_data, PassMode p_pass_mode, bool p_append) {
+@@ find
+		scene_state.used_screen_texture = false;
+@@ replace
+		scene_state.used_screen_texture = false;
+		scene_state.used_screen_texture_mipmaps = false;
+@@ end
+
+@@ hunk: collect every visible surface pass
+@@ near: if (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE) {
+@@ find
+				if (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE) {
+					scene_state.used_screen_texture = true;
+				}
+@@ replace
+				if (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE) {
+					scene_state.used_screen_texture = true;
+					scene_state.used_screen_texture_mipmaps |= (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE_MIPMAPS) != 0;
+				}
+@@ end
+
+@@ hunk: retain shader sampler requirement
+@@ near: void RenderForwardMobile::_geometry_instance_add_surface_with_material(GeometryInstanceForwardMobile *ginstance, uint32_t p_surface, SceneShaderForwardMobile::MaterialData *p_material, uint32_t p_material_id, uint32_t p_shader_id, RID p_mesh) {
+@@ find
+	if (p_material->shader_data->uses_screen_texture) {
+		flags |= GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE;
+		global_surface_data.screen_texture_used = true;
+	}
+@@ replace
+	if (p_material->shader_data->uses_screen_texture) {
+		flags |= GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE;
+		if (p_material->shader_data->uses_screen_texture_mipmaps) {
+			flags |= GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE_MIPMAPS;
+		}
+		global_surface_data.screen_texture_used = true;
+	}
+@@ end
+
+@@ hunk: preserve compositor mip access
+@@ near: if (scene_state.used_screen_texture) {
+@@ find
+					_render_buffers_copy_screen_texture(p_render_data);
+@@ replace
+					// compositor code can read the buffer directly, keep its existing mip chain - xlinka
+					const bool generate_mipmaps = scene_state.used_screen_texture_mipmaps || _has_compositor_effect(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_ANY, p_render_data);
+					_render_buffers_copy_screen_texture(p_render_data, generate_mipmaps);
+@@ end

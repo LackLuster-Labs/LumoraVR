@@ -3,8 +3,8 @@
 
 namespace Lumora.Core.Components.Touch;
 
-// What a contact receiver reports. Constant: 1 while anything it listens for touches it. Enter: 1 for the one frame
-// something arrives fast enough. Depth: how far in the nearest one reaches, 0 at the edge and 1 at the middle.
+// Constant: 1 while anything it listens for touches it. Enter: 1 for the frame something arrives fast enough
+// Depth: how far in the nearest one reaches, 0 at the edge, 1 at the middle
 public enum ContactReceiverMode
 {
     Constant,

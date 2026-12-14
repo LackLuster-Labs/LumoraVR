@@ -8,13 +8,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-// One key of a track as the curve editor sees it: a time, the shape of the segment that leaves it, and
-// one float per channel (X/Y/Z of a position, R/G/B/A of a color, the single value of a weight).
-// Tangents are value per second per channel, the same units the clip stores.
-//
-// A rotation key shows as three Euler channels in degrees but keeps the quaternion it was read as, and
-// that quaternion is what gets written back unless a channel was actually moved: going through Euler
-// and back would nudge every untouched key by float error on each save. -xlinka
+// tangents = value per second per channel. a rotation key keeps its quaternion unless a channel moved
+// Euler and back nudges every untouched key by bloody float error on each save -xlinka
 public sealed class CurveKeyRow
 {
     public float Time;
@@ -83,7 +78,7 @@ public sealed class CurveKeyRow
         return true;
     }
 
-    // Where a new key at this time goes among rows already sorted by time.
+    // insert index for a key at this time in time-sorted rows
     public static int InsertIndex(IReadOnlyList<CurveKeyRow> rows, float time)
     {
         int i = 0;

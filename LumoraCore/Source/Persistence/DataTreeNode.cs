@@ -12,14 +12,13 @@ public enum DataTreeNodeType
     Dictionary,
 }
 
-// The on-disk encoding is handled separately so the tree stays format-independent.
 public abstract class DataTreeNode
 {
     public abstract DataTreeNodeType NodeType { get; }
 
-    // Depth first: this node, then its descendants in order. One walk with its own stack; nested iterators
-    // passed every node up through each of its ancestors, which on a package of a few hundred thousand
-    // slots was 13 s to find the assets it uses. -xlinka
+    // depth first, this node then its descendants in order. one walk with its own stack
+    // nested iterators pass every node up through each ancestor, 13 s to find the assets of a
+    // few-hundred-thousand-slot package, a fucking joke -xlinka
     public IEnumerable<DataTreeNode> EnumerateTree()
     {
         var pending = new Stack<DataTreeNode>();

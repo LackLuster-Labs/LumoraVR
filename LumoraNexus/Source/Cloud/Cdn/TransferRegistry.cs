@@ -7,10 +7,6 @@ using System.Collections.Generic;
 
 namespace Lumora.Nexus.Cloud.Cdn;
 
-// Every transfer between this client and the content service, while it is in flight: what is
-// coming down, what is going up, how far along each is. The client reports into it from its own
-// fetch and upload loops, so a caller never has to wire a progress reporter to be seen. The Debug
-// screen lists it and the in-world load readout sums it. Finished rows drop out on their own. -xlinka
 public static class TransferRegistry
 {
     public sealed class Entry
@@ -34,7 +30,7 @@ public static class TransferRegistry
 
     private static string Key(string hash, bool upload) => (upload ? "up|" : "down|") + hash;
 
-    // Called by the client on every progress step. A terminal state removes the row.
+    // called on every progress step, a terminal state removes the row
     public static void Report(TransferProgress state, bool upload)
     {
         if (state == null || string.IsNullOrEmpty(state.Hash))
@@ -64,16 +60,16 @@ public static class TransferRegistry
         }
     }
 
-    // For paths that stream without byte progress: mark a download as in flight, then done.
+    // for streams without byte progress, mark a download in flight then done
     public static void BeginDownload(string hash, long totalBytes = 0)
         => Report(new TransferProgress { Hash = hash, TotalBytes = totalBytes, State = TransferState.Active }, upload: false);
 
     public static void EndDownload(string hash, bool ok)
         => Report(new TransferProgress { Hash = hash, State = ok ? TransferState.Completed : TransferState.Error }, upload: false);
 
-    // One download, for a readout that follows particular assets: the key comes from DownloadKey with the hash
-    // it is filed under (a content hash, or the hash of a link), worked out once by the follower. Takes no
-    // lock and copies nothing.
+    // single download lookup for readouts tracking specific assets. key from DownloadKey(content hash or link hash),
+    // compute it once
+    // no lock, no copy
     public static string DownloadKey(string hash) => Key(hash, upload: false);
 
     public static bool TryGetDownload(string downloadKey, out long transferred, out long total)
@@ -97,9 +93,8 @@ public static class TransferRegistry
         return list;
     }
 
-    // Downloads in flight and the bytes still to come, for a readout in the world.
-    // Read every frame by the world's load readout. Values and Count take every lock in the dictionary and
-    // Values copies it besides; walking the pairs takes none. -xlinka
+    // in-flight downloads and remaining bytes, read every frame by the world load readout
+    // Values and Count take every lock in the dictionary and Values copies too, cheers .NET, walking the pairs takes none -xlinka
     public static (int downloads, int uploads, long remainingBytes, long totalBytes) Totals()
     {
         int downloads = 0, uploads = 0;

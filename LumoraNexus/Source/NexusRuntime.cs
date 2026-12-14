@@ -3,13 +3,10 @@
 
 namespace Lumora.Nexus;
 
-// Facts about the running host that this assembly has to put on the wire but cannot look up itself.
-// Nexus sits below the engine, so the host pushes them down at startup instead. Keep this to values
-// that are fixed for the process; anything that can change while a session runs belongs behind a
-// provider on the type that needs it, not a snapshot here. -xlinka
+// values fixed for the process only, Nexus sits below the engine and the host pushes these at startup
+// anything that can change during a session belongs behind a provider on the type that needs it -xlinka
 public static class NexusRuntime
 {
-    // Build version published to session directories and browsers. The host sets it during startup;
-    // the placeholder only shows up if something ran a transport before the engine came up.
+    // set by the host at startup. the placeholder only shows if a transport ran before the engine came up
     public static string AppVersion { get; set; } = "0.0.0-unknown";
 }

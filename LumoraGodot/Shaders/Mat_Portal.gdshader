@@ -1,8 +1,4 @@
 shader_type spatial;
-// Portal face: the destination's picture inside an ellipse, a crackling crystal rim around it, a soft
-// glow past that and twinkling sparks in the glow. One quad, one material. The ellipse is the unit
-// circle of UV space, so the quad's own proportions decide the ellipse and the picture is cover-fitted
-// to it. Unshaded and additive-looking on purpose: a door should read from across a room. -xlinka
 render_mode unshaded, blend_mix, depth_prepass_alpha, cull_disabled;
 
 uniform sampler2D picture : source_color, filter_linear, repeat_disable;
@@ -22,10 +18,9 @@ uniform float flicker : hint_range(0.0, 1.0) = 0.6;
 uniform float sparkle : hint_range(0.0, 2.0) = 0.8;
 uniform float speed : hint_range(0.0, 4.0) = 1.0;
 uniform float seed = 0.0;
-// Width over height of the quad this is on; the picture keeps its own shape inside that.
+// quad width over height, the picture keeps its own shape inside it
 uniform float quad_aspect = 0.76;
-// The material layer writes these on every shader material. The render modes above are fixed, so
-// they are accepted and ignored.
+// written by the material layer on every shader material, render modes above are fixed so its ignored
 uniform int blend_mode = 0;
 uniform int cull_mode = 0;
 
@@ -38,10 +33,6 @@ float hash12(vec2 p) {
 	return fract(sin(dot(p, vec2(12.9898, 78.233)) + seed) * 43758.5453);
 }
 
-// Voronoi cells laid along the rim: x runs round the circumference (wrapped, so the seam is
-// invisible), y runs across the band. Cell centres drift with time, which is what makes the crystal
-// "crackle" as the cracks between cells slide. f1 is the nearest centre, f2 the second nearest, so
-// f2 - f1 is zero exactly on a crack.
 void voronoi(vec2 p, float t, out float f1, out float f2, out float id) {
 	vec2 cell = floor(p);
 	vec2 frac = fract(p);
@@ -69,9 +60,8 @@ void voronoi(vec2 p, float t, out float f1, out float f2, out float id) {
 void fragment() {
 	vec2 uv = UV;
 	vec2 p = uv * 2.0 - 1.0;
-	// The ellipse sits inside the quad with room for the glow and the sparks past it, so nothing is
-	// cut off at the quad's edge: everything below works in a space where the ellipse is the unit
-	// circle and the quad edge is a little beyond the outer halo.
+	// ellipse sits inside the quad with room for the glow and sparks past it so nothing gets cut at the quad edge
+	// everything below works in a space where the ellipse is the unit circle and the quad edge is a bit beyond the outer halo
 	float fit = 1.0 + glow_width * 2.0 + 0.04;
 	float r = length(p) * fit;
 	float t = TIME * speed;
@@ -81,7 +71,7 @@ void fragment() {
 	vec3 col = fill_color.rgb;
 	float alpha = 1.0;
 
-	// The doorway: the picture, cover-fitted, darkened toward the rim so the crystal reads as a frame.
+	
 	if (r < inner + aa) {
 		if (use_picture) {
 			vec2 ts = vec2(textureSize(picture, 0));
@@ -102,7 +92,6 @@ void fragment() {
 		col *= mix(0.5, 1.0, vig);
 	}
 
-	// The crystal rim.
 	float band = smoothstep(inner - aa, inner + aa, r) * (1.0 - smoothstep(1.0 - aa, 1.0 + aa, r));
 	if (band > 0.0) {
 		float ang = atan(p.y, p.x) / 6.2831853 + 0.5;
@@ -120,7 +109,7 @@ void fragment() {
 		col = mix(col, rim, band);
 	}
 
-	// Past the rim: glow that falls off, with sparks that twinkle in it.
+	
 	if (r > 1.0 - aa) {
 		float g = 1.0 - smoothstep(1.0, 1.0 + glow_width, r);
 		g *= g;

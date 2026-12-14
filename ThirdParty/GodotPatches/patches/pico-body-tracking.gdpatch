@@ -1,0 +1,399 @@
+about: expose Pico Motion Tracker body joints to OpenXR positional trackers on request
+
+@@ create: modules/openxr/extensions/openxr_pico_body_tracking_extension.h
+#pragma once
+
+#include "openxr_extension_wrapper.h"
+#include "servers/xr/xr_positional_tracker.h"
+
+class OpenXRPicoBodyTrackingExtension : public OpenXRExtensionWrapper {
+	GDCLASS(OpenXRPicoBodyTrackingExtension, OpenXRExtensionWrapper);
+
+	static OpenXRPicoBodyTrackingExtension *singleton;
+	bool available = false;
+	bool functions_ready = false;
+	bool enabled = false;
+	bool running = false;
+	bool focused = false;
+	bool create_attempted = false;
+	bool tracking = false;
+	XrResult last_result = XR_SUCCESS;
+	XrSession session = XR_NULL_HANDLE;
+	XrBodyTrackerBD body = XR_NULL_HANDLE;
+	XrSystemBodyTrackingPropertiesBD properties = { XR_TYPE_SYSTEM_BODY_TRACKING_PROPERTIES_BD, nullptr, XR_FALSE };
+	PFN_xrCreateBodyTrackerBD create_body = nullptr;
+	PFN_xrDestroyBodyTrackerBD destroy_body = nullptr;
+	PFN_xrLocateBodyJointsBD locate_joints = nullptr;
+	Ref<XRPositionalTracker> trackers[7];
+
+	void invalidate_poses();
+	void close_body();
+	bool open_body();
+	static bool valid_pose(const XrBodyJointLocationBD &p_joint);
+
+protected:
+	static void _bind_methods() {}
+
+public:
+	OpenXRPicoBodyTrackingExtension();
+	~OpenXRPicoBodyTrackingExtension() override;
+	static OpenXRPicoBodyTrackingExtension *get_singleton() { return singleton; }
+
+	HashMap<String, bool *> get_requested_extensions(XrVersion p_version) override;
+	void *set_system_properties_and_get_next_pointer(void *p_next) override;
+	void on_instance_created(XrInstance p_instance) override;
+	void on_instance_destroyed() override;
+	void on_session_created(XrSession p_session) override;
+	void on_session_destroyed() override;
+	void on_state_ready() override;
+	void on_state_focused() override;
+	void on_state_visible() override;
+	void on_state_synchronized() override;
+	void on_state_stopping() override;
+	void on_state_loss_pending() override;
+	void on_process() override;
+
+	void set_enabled(bool p_enabled);
+	bool is_supported() const;
+	int get_status() const;
+};
+@@ end
+
+@@ create: modules/openxr/extensions/openxr_pico_body_tracking_extension.cpp
+#include "openxr_pico_body_tracking_extension.h"
+
+#include "../openxr_api.h"
+#include "core/config/project_settings.h"
+#include "core/os/thread.h"
+
+OpenXRPicoBodyTrackingExtension *OpenXRPicoBodyTrackingExtension::singleton = nullptr;
+
+OpenXRPicoBodyTrackingExtension::OpenXRPicoBodyTrackingExtension() {
+	singleton = this;
+}
+
+OpenXRPicoBodyTrackingExtension::~OpenXRPicoBodyTrackingExtension() {
+	close_body();
+	singleton = nullptr;
+}
+
+HashMap<String, bool *> OpenXRPicoBodyTrackingExtension::get_requested_extensions(XrVersion p_version) {
+	HashMap<String, bool *> extensions;
+	if (GLOBAL_GET("xr/openxr/extensions/pico_body_tracking")) {
+		extensions[XR_BD_BODY_TRACKING_EXTENSION_NAME] = &available;
+	}
+	return extensions;
+}
+
+void *OpenXRPicoBodyTrackingExtension::set_system_properties_and_get_next_pointer(void *p_next) {
+	properties.supportsBodyTracking = XR_FALSE;
+	if (!available) {
+		return p_next;
+	}
+	properties.next = p_next;
+	return &properties;
+}
+
+void OpenXRPicoBodyTrackingExtension::on_instance_created(XrInstance p_instance) {
+	if (!available) {
+		return;
+	}
+	OpenXRAPI *api = OpenXRAPI::get_singleton();
+	functions_ready = XR_SUCCEEDED(api->get_instance_proc_addr("xrCreateBodyTrackerBD", (PFN_xrVoidFunction *)&create_body)) &&
+			XR_SUCCEEDED(api->get_instance_proc_addr("xrDestroyBodyTrackerBD", (PFN_xrVoidFunction *)&destroy_body)) &&
+			XR_SUCCEEDED(api->get_instance_proc_addr("xrLocateBodyJointsBD", (PFN_xrVoidFunction *)&locate_joints)) &&
+			create_body && destroy_body && locate_joints;
+}
+
+void OpenXRPicoBodyTrackingExtension::on_instance_destroyed() {
+	on_session_destroyed();
+	available = false;
+	functions_ready = false;
+	properties.supportsBodyTracking = XR_FALSE;
+	create_body = nullptr;
+	destroy_body = nullptr;
+	locate_joints = nullptr;
+}
+
+void OpenXRPicoBodyTrackingExtension::on_session_created(XrSession p_session) {
+	close_body();
+	session = p_session;
+	create_attempted = false;
+}
+
+void OpenXRPicoBodyTrackingExtension::on_session_destroyed() {
+	on_state_stopping();
+	session = XR_NULL_HANDLE;
+}
+
+void OpenXRPicoBodyTrackingExtension::on_state_ready() {
+	running = true;
+	focused = false;
+	create_attempted = false;
+	last_result = XR_SUCCESS;
+}
+
+void OpenXRPicoBodyTrackingExtension::on_state_focused() {
+	focused = true;
+	if (body == XR_NULL_HANDLE) {
+		create_attempted = false;
+	}
+}
+
+void OpenXRPicoBodyTrackingExtension::on_state_visible() {
+	focused = false;
+	invalidate_poses();
+}
+
+void OpenXRPicoBodyTrackingExtension::on_state_synchronized() {
+	on_state_visible();
+}
+
+void OpenXRPicoBodyTrackingExtension::on_state_stopping() {
+	running = false;
+	focused = false;
+	close_body();
+	create_attempted = false;
+	last_result = XR_SUCCESS;
+}
+
+void OpenXRPicoBodyTrackingExtension::on_state_loss_pending() {
+	on_state_stopping();
+}
+
+void OpenXRPicoBodyTrackingExtension::set_enabled(bool p_enabled) {
+	ERR_FAIL_COND_MSG(!Thread::is_main_thread(), "Pico body tracking must be changed on the main thread.");
+	if (enabled == p_enabled) {
+		return;
+	}
+	enabled = p_enabled;
+	create_attempted = false;
+	last_result = XR_SUCCESS;
+	if (!enabled) {
+		close_body();
+	}
+}
+
+bool OpenXRPicoBodyTrackingExtension::is_supported() const {
+	return available && functions_ready && properties.supportsBodyTracking;
+}
+
+int OpenXRPicoBodyTrackingExtension::get_status() const {
+	if (!is_supported()) {
+		return 0;
+	}
+	if (!enabled || !running || !focused) {
+		return 1;
+	}
+	if (XR_FAILED(last_result)) {
+		return 3;
+	}
+	return tracking ? 2 : 1;
+}
+
+void OpenXRPicoBodyTrackingExtension::invalidate_poses() {
+	tracking = false;
+	for (Ref<XRPositionalTracker> &tracker : trackers) {
+		if (tracker.is_valid()) {
+			tracker->invalidate_pose(SNAME("default"));
+		}
+	}
+}
+
+void OpenXRPicoBodyTrackingExtension::close_body() {
+	invalidate_poses();
+	XRServer *server = XRServer::get_singleton();
+	for (Ref<XRPositionalTracker> &tracker : trackers) {
+		if (tracker.is_valid()) {
+			if (server) {
+				server->remove_tracker(tracker);
+			}
+			tracker.unref();
+		}
+	}
+	if (body != XR_NULL_HANDLE) {
+		if (destroy_body) {
+			destroy_body(body);
+		}
+		body = XR_NULL_HANDLE;
+	}
+}
+
+bool OpenXRPicoBodyTrackingExtension::open_body() {
+	if (body != XR_NULL_HANDLE) {
+		return true;
+	}
+	if (create_attempted || !is_supported() || session == XR_NULL_HANDLE) {
+		return false;
+	}
+	create_attempted = true;
+	XrBodyTrackerCreateInfoBD info = { XR_TYPE_BODY_TRACKER_CREATE_INFO_BD, nullptr, XR_BODY_JOINT_SET_FULL_BODY_JOINTS_BD };
+	last_result = create_body(session, &info, &body);
+	if (XR_FAILED(last_result) || body == XR_NULL_HANDLE) {
+		body = XR_NULL_HANDLE;
+		if (XR_SUCCEEDED(last_result)) {
+			last_result = XR_ERROR_RUNTIME_FAILURE;
+		}
+		WARN_PRINT("Pico body tracking could not start: " + OpenXRAPI::get_singleton()->get_error_string(last_result));
+		return false;
+	}
+	static const char *roles[] = { "waist", "left_foot", "right_foot", "left_knee", "right_knee", "left_elbow", "right_elbow" };
+	XRServer *server = XRServer::get_singleton();
+	for (int i = 0; i < 7; i++) {
+		trackers[i].instantiate();
+		trackers[i]->set_tracker_type(XRServer::TRACKER_BODY);
+		trackers[i]->set_tracker_name(String("/user/pico_body_tracking/role/") + roles[i]);
+		trackers[i]->set_tracker_desc(String("Pico body ") + roles[i]);
+		trackers[i]->set_tracker_profile("/interaction_profiles/bytedance/body_tracking");
+		server->add_tracker(trackers[i]);
+	}
+	return true;
+}
+
+bool OpenXRPicoBodyTrackingExtension::valid_pose(const XrBodyJointLocationBD &p_joint) {
+	const XrSpaceLocationFlags valid = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+	if ((p_joint.locationFlags & valid) != valid) {
+		return false;
+	}
+	const XrPosef &pose = p_joint.pose;
+	Vector3 position(pose.position.x, pose.position.y, pose.position.z);
+	Quaternion orientation(pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w);
+	real_t length_squared = orientation.length_squared();
+	return position.is_finite() && orientation.is_finite() && Math::is_finite(length_squared) && length_squared >= 0.5 && length_squared <= 1.5;
+}
+
+void OpenXRPicoBodyTrackingExtension::on_process() {
+	if (!enabled || !running || !focused || !is_supported()) {
+		invalidate_poses();
+		return;
+	}
+	OpenXRAPI *api = OpenXRAPI::get_singleton();
+	XrSpace space = api->get_play_space();
+	XrTime time = api->get_predicted_display_time();
+	if (space == XR_NULL_HANDLE || time <= 0 || !open_body()) {
+		invalidate_poses();
+		return;
+	}
+	XrBodyJointLocationBD joints[XR_BODY_JOINT_COUNT_BD] = {};
+	XrBodyJointLocationsBD locations = { XR_TYPE_BODY_JOINT_LOCATIONS_BD, nullptr, XR_FALSE, XR_BODY_JOINT_COUNT_BD, joints };
+	XrBodyJointsLocateInfoBD info = { XR_TYPE_BODY_JOINTS_LOCATE_INFO_BD, nullptr, space, time };
+	XrResult result = locate_joints(body, &info, &locations);
+	if (XR_FAILED(result) && result != last_result) {
+		WARN_PRINT("Pico body tracking could not locate joints: " + api->get_error_string(result));
+	}
+	last_result = result;
+	if (XR_FAILED(last_result)) {
+		invalidate_poses();
+		return;
+	}
+	static const XrBodyJointBD role_joints[] = {
+		XR_BODY_JOINT_PELVIS_BD, XR_BODY_JOINT_LEFT_ANKLE_BD, XR_BODY_JOINT_RIGHT_ANKLE_BD,
+		XR_BODY_JOINT_LEFT_KNEE_BD, XR_BODY_JOINT_RIGHT_KNEE_BD, XR_BODY_JOINT_LEFT_ELBOW_BD, XR_BODY_JOINT_RIGHT_ELBOW_BD
+	};
+	const XrSpaceLocationFlags tracked = XR_SPACE_LOCATION_POSITION_TRACKED_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+	tracking = false;
+	for (int i = 0; i < 7; i++) {
+		const XrBodyJointLocationBD &joint = joints[role_joints[i]];
+		if (!valid_pose(joint)) {
+			trackers[i]->invalidate_pose(SNAME("default"));
+			continue;
+		}
+		Quaternion orientation(joint.pose.orientation.x, joint.pose.orientation.y, joint.pose.orientation.z, joint.pose.orientation.w);
+		// poses stay in the same unscaled play space as the headset; XRPose applies world scale/reference frame - xlinka
+		Transform3D pose(Basis(orientation.normalized()), Vector3(joint.pose.position.x, joint.pose.position.y, joint.pose.position.z));
+		bool high_confidence = (joint.locationFlags & tracked) == tracked;
+		trackers[i]->set_pose(SNAME("default"), pose, Vector3(), Vector3(), high_confidence ? XRPose::XR_TRACKING_CONFIDENCE_HIGH : XRPose::XR_TRACKING_CONFIDENCE_LOW);
+		tracking = true;
+	}
+}
+@@ end
+
+@@ file: modules/openxr/register_types.cpp
+@@ hunk: Pico body extension include
+@@ near: #include "extensions/openxr_pico_controller_extension.h"
+@@ find
+#include "extensions/openxr_pico_controller_extension.h"
+@@ replace
+#include "extensions/openxr_pico_controller_extension.h"
+#include "extensions/openxr_pico_body_tracking_extension.h"
+@@ end
+
+@@ file: modules/openxr/register_types.cpp
+@@ hunk: register optional Pico body extension
+@@ near: _register_extension(memnew(OpenXRPicoControllerExtension));
+@@ find
+			_register_extension(memnew(OpenXRPicoControllerExtension));
+@@ replace
+			_register_extension(memnew(OpenXRPicoControllerExtension));
+			_register_extension(memnew(OpenXRPicoBodyTrackingExtension));
+@@ end
+
+@@ file: main/main.cpp
+@@ hunk: Pico extension startup gate
+@@ near: GLOBAL_DEF_BASIC("xr/openxr/extensions/user_presence", false);
+@@ find
+	GLOBAL_DEF_BASIC("xr/openxr/extensions/user_presence", false);
+@@ replace
+	GLOBAL_DEF_BASIC("xr/openxr/extensions/user_presence", false);
+	GLOBAL_DEF_RST_BASIC("xr/openxr/extensions/pico_body_tracking", true);
+@@ end
+
+@@ file: modules/openxr/openxr_interface.h
+@@ hunk: Pico body public interface
+@@ near: bool is_hand_tracking_supported();
+@@ find
+	bool is_hand_tracking_supported();
+@@ replace
+	bool is_hand_tracking_supported();
+	void set_pico_body_tracking_enabled(bool p_enabled);
+	bool is_pico_body_tracking_supported() const;
+	int get_pico_body_tracking_status() const;
+@@ end
+
+@@ file: modules/openxr/openxr_interface.cpp
+@@ hunk: Pico body interface include
+@@ near: #include "extensions/openxr_user_presence_extension.h"
+@@ find
+#include "extensions/openxr_user_presence_extension.h"
+@@ replace
+#include "extensions/openxr_user_presence_extension.h"
+#include "extensions/openxr_pico_body_tracking_extension.h"
+@@ end
+
+@@ file: modules/openxr/openxr_interface.cpp
+@@ hunk: Pico body interface bindings
+@@ near: ClassDB::bind_method(D_METHOD("is_hand_tracking_supported"), &OpenXRInterface::is_hand_tracking_supported);
+@@ find
+	ClassDB::bind_method(D_METHOD("is_hand_tracking_supported"), &OpenXRInterface::is_hand_tracking_supported);
+@@ replace
+	ClassDB::bind_method(D_METHOD("is_hand_tracking_supported"), &OpenXRInterface::is_hand_tracking_supported);
+	ClassDB::bind_method(D_METHOD("set_pico_body_tracking_enabled", "enabled"), &OpenXRInterface::set_pico_body_tracking_enabled);
+	ClassDB::bind_method(D_METHOD("is_pico_body_tracking_supported"), &OpenXRInterface::is_pico_body_tracking_supported);
+	ClassDB::bind_method(D_METHOD("get_pico_body_tracking_status"), &OpenXRInterface::get_pico_body_tracking_status);
+@@ end
+
+@@ file: modules/openxr/openxr_interface.cpp
+@@ hunk: Pico body interface accessors
+@@ near: bool OpenXRInterface::is_hand_tracking_supported() {
+@@ find
+bool OpenXRInterface::is_hand_tracking_supported() {
+@@ replace
+void OpenXRInterface::set_pico_body_tracking_enabled(bool p_enabled) {
+	OpenXRPicoBodyTrackingExtension *extension = OpenXRPicoBodyTrackingExtension::get_singleton();
+	if (extension) {
+		extension->set_enabled(p_enabled);
+	}
+}
+
+bool OpenXRInterface::is_pico_body_tracking_supported() const {
+	OpenXRPicoBodyTrackingExtension *extension = OpenXRPicoBodyTrackingExtension::get_singleton();
+	return extension && extension->is_supported();
+}
+
+int OpenXRInterface::get_pico_body_tracking_status() const {
+	OpenXRPicoBodyTrackingExtension *extension = OpenXRPicoBodyTrackingExtension::get_singleton();
+	return extension ? extension->get_status() : 0;
+}
+
+bool OpenXRInterface::is_hand_tracking_supported() {
+@@ end

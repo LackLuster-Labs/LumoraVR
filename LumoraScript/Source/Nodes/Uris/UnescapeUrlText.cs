@@ -5,8 +5,6 @@ using System;
 
 namespace Lumora.Script;
 
-// Text with its %XX codes read back into the characters they stand for. Anything that is not a whole
-// code is left as it is.
 [Node("Network/URLs/Unescape URL Text", Description = "Text with its %XX codes read back into the characters they stand for.",
     Keywords = "uri, url decode, urldecode, percent decode")]
 public sealed class UnescapeUrlText : ValueNode

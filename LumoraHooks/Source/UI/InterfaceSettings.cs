@@ -7,10 +7,6 @@ using Lumora.Core;
 
 namespace Lumora.Source.Godot.UI;
 
-// Platform-side view of the interface settings. The VALUES live in EngineSettings (core): the settings
-// screen is a core component and cannot see this assembly, and two independent stores meant the mouse
-// sliders moved GodotMouseDriver but not DesktopCameraController, which read this one. Everything here
-// forwards, so there is a single source of truth and one Changed event to hang the cursor redraw off. -xlinka
 public static class InterfaceSettings
 {
     public enum ReticleStyle
@@ -21,8 +17,7 @@ public static class InterfaceSettings
         Off
     }
 
-    // Hover tint is platform-only: nothing persists or configures it yet, so it stays a local default
-    // rather than pretending to be a setting.
+    // local default, nothing persists or configures the hover tint yet
     private static Color _reticleHoverColor = new(0.4f, 1f, 0.4f, 0.85f);
 
     public static event Action Changed = null!;
@@ -44,8 +39,7 @@ public static class InterfaceSettings
         set => EngineSettings.ReticleThickness = value;
     }
 
-    // No user-facing control yet; the drawer reads it, so it stays a constant white rather than a
-    // slider that writes nowhere.
+    // no user control yet, constant white for the drawer
     public static Color ReticleColor => new(1f, 1f, 1f, 0.6f);
 
     public static Color ReticleHoverColor

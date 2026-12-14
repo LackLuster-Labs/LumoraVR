@@ -5,9 +5,8 @@ using System;
 
 namespace Lumora.Script;
 
-// What the date and time math shares. A result past the first or last date there is, or past the
-// longest span of time either way, holds at that end where DateTime and TimeSpan would throw; the sum
-// is taken wide first, so nothing wraps on the way. -xlinka
+// date/time results clamp to the DateTime and TimeSpan limits where those would throw
+// sums are taken in Int128 first so nothing wraps on the way -xlinka
 internal static class ClampedTime
 {
     public static DateTime Date(Int128 ticks, DateTimeKind kind)
@@ -16,7 +15,7 @@ internal static class ClampedTime
     public static TimeSpan Span(Int128 ticks)
         => new((long)Int128.Clamp(ticks, long.MinValue, long.MaxValue));
 
-    // Rounded to the nearest tick, halves to even. NaN has no length and gives zero.
+    // rounded to the nearest tick, halves to even. NaN gives zero
     public static TimeSpan Span(double ticks)
     {
         ticks = Math.Round(ticks);

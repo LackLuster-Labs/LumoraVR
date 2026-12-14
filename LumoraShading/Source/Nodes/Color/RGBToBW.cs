@@ -6,7 +6,6 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// Brightness as people see it.
 [Node("Color/RGB to BW", Description = "Brightness as people see it.")]
 public sealed class RGBToBW : ShaderNode
 {

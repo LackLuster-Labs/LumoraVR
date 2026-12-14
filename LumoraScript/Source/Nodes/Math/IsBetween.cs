@@ -7,10 +7,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Whether value lies between min and max, both ends included. Bounds given the wrong way round are taken the
-// right way round rather than holding nothing. NaN is between nothing, and nothing is between a NaN bound.
-// Vectors and colors need every lane between the same lanes of min and max. Dates compare by ticks alone,
-// whatever kind they are. Unwired, the bounds are 0 and 1, in every lane of a vector or a color.
 [Node("Logic/Comparison/Is Between", Description = "Whether value lies between min and max, both ends included.",
     Keywords = "in range, within, inside, range check")]
 public sealed class IsBetween : ValueNode

@@ -8,22 +8,12 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Components.Variables;
 
-// Declares a named variable scope on this slot's subtree. Variables under it bind by NAME instead
-// of by reference, which is what lets an item or an avatar expose a knob that anything inside it
-// can read or drive without either side holding a ref to the other.
-//
-// The manager table is derived, per-peer, local state. Nothing in it replicates or saves: the
-// variable components and their synced values are the truth, and every peer rebuilds the same table
-// from them. That is also why the table is rebuilt lazily off a dirty flag rather than per frame -
-// a scope with a hundred variables under it must cost nothing when nothing moved. -xlinka
 [ComponentCategory("Data/Variables")]
 public class VariableScope : Component, ICustomInspectorUI
 {
-    // Empty means the scope is only reachable as "the nearest unnamed-binding scope above me".
     public readonly Sync<string> ScopeName;
 
-    // When set, this scope only serves variables that name it explicitly, and a variable with no
-    // scope prefix looks straight past it to the next scope up.
+    // only serves variables that name it, unprefixed variables skip to the next scope up
     public readonly Sync<bool> DirectBindingOnly;
 
     private readonly Dictionary<VariableIdentity, VariableManager> _managers = new();
@@ -35,12 +25,12 @@ public class VariableScope : Component, ICustomInspectorUI
     {
         ScopeName = new Sync<string>(this, "");
         DirectBindingOnly = new Sync<bool>(this, false);
-        // A lookup reads the flag as it is, not as last applied, so it moves the epoch at once.
+        // lookups read the live flag, not the last applied one, so bump the epoch right away
         DirectBindingOnly.OnChanged += _ => ScopesMoved();
     }
 
-    // Moves whenever a scope comes, goes, takes another name or changes its binding rule anywhere: what a
-    // cached scope lookup checks, with the slot hierarchy's own, before it trusts what it found.
+    // bumped when any scope is added, removed, renamed or changes its binding rule
+    // cached scope lookups check this plus the hierarchy's own before trusting the hit
     private static int s_scopeEpoch;
 
     internal static int ScopeEpoch => System.Threading.Volatile.Read(ref s_scopeEpoch);
@@ -53,16 +43,15 @@ public class VariableScope : Component, ICustomInspectorUI
         ScopesMoved();
     }
 
-    // Null when ScopeName holds characters a variable path could never spell, so a bad name binds
-    // nothing instead of binding something surprising.
+    // null when ScopeName has chars no variable path can contain, so a bad name binds nothing
     public string? ActiveName => _activeName;
 
     public int VariableCount => _managers.Count;
 
     public IEnumerable<VariableManager> LiveVariables => _managers.Values;
 
-    // Moves whenever a variable here changes value, comes, goes, or the scope's name or binding rule
-    // changes, so a watcher can skip a scope that has not moved since it last looked.
+    // bumped when a variable here changes, is added or removed, or the scope name or binding rule changes
+    // watchers skip a scope whose revision hasn't moved
     internal int Revision { get; private set; }
 
     internal void Touch() => Revision++;
@@ -84,9 +73,7 @@ public class VariableScope : Component, ICustomInspectorUI
         base.OnDuplicate();
         RefreshScopeState();
 
-        // A clone's variables copied their paths verbatim but bound (if at all) against the SOURCE
-        // tree's scopes. Every duplicated component's data is already in place by the time this runs,
-        // so rebinding the whole subtree here lands them on the clone's own scope.
+        // a clones variables bound against the SOURCE trees scopes, so rebind the whole bloody subtree onto the clones scope
         Slot?.ForeachComponentInChildren<Component>(component =>
         {
             if (component is IVariableParticipant participant)
@@ -98,9 +85,8 @@ public class VariableScope : Component, ICustomInspectorUI
     {
         base.Load(node, control);
 
-        // Order matters across the whole system on load: scopes settle their names first (0),
-        // variables bind second (5), resets write third (10). A reset that fired before its variable
-        // had registered would silently write nothing. -xlinka
+        // load order is scopes name 0, variables bind 5, resets write 10
+        // a reset before its variable registers silently writes fuck all -xlinka
         control.OnLoaded(RefreshScopeState, VariableLoadOrder.Scope);
     }
 
@@ -113,8 +99,6 @@ public class VariableScope : Component, ICustomInspectorUI
         base.OnDestroy();
     }
 
-    // False when nothing readable is registered under that identity, which includes "only drivers
-    // are listening".
     public bool TryRead<T>(string? name, out T value)
     {
         var manager = GetManager<T>(name, createIfMissing: false);
@@ -135,8 +119,6 @@ public class VariableScope : Component, ICustomInspectorUI
         var manager = GetManager<T>(name, createIfMissing: false);
         if (manager == null || manager.ReadableCount == 0)
         {
-            // Distinguish "nobody declared this" from "somebody declared it as another type", which
-            // is the single most confusing way for a variable write to fail.
             return HasNameUnderAnyType(name!) ? VariableWriteResult.TypeMismatch : VariableWriteResult.NotFound;
         }
 
@@ -150,7 +132,6 @@ public class VariableScope : Component, ICustomInspectorUI
         return VariableWriteResult.Success;
     }
 
-    // Creates the identity if it is new.
     internal VariableManager<T>? Register<T>(string name, IVariableParticipant<T> participant)
     {
         var manager = GetManager<T>(name, createIfMissing: true);
@@ -196,10 +177,6 @@ public class VariableScope : Component, ICustomInspectorUI
         return false;
     }
 
-    // Both of a scope's members change WHICH variables resolve to it, so either one moving re-homes
-    // the whole subtree: the name decides who can address it by name, and the direct-binding flag
-    // decides whether unprefixed variables see it at all. Guarded on an actual change, since
-    // OnChanges fires for any member write including Enabled. -xlinka
     private void RefreshScopeState()
     {
         var processed = Variables.ProcessName(ScopeName.Value);
@@ -227,54 +204,24 @@ public class VariableScope : Component, ICustomInspectorUI
 
     public void BuildInspectorBody(UIBuilder ui)
     {
-        InspectorStats.AddRow(ui, "Scope name", string.IsNullOrEmpty(_activeName) ? "<unnamed>" : _activeName!);
+        InspectorStats.AddRow(ui, VariablesLocale.ScopeName, string.IsNullOrEmpty(_activeName) ? VariablesLocale.Unnamed : _activeName!);
         if (!Variables.IsValidName(ScopeName.Value))
-            InspectorStats.AddRow(ui, "Name", "REJECTED (illegal characters)");
-        InspectorStats.AddRow(ui, "Binding", DirectBindingOnly.Value ? "direct only" : "default + direct");
-        InspectorStats.AddRow(ui, "Live variables", _managers.Count.ToString());
+            InspectorStats.AddRow(ui, VariablesLocale.Name, VariablesLocale.Rejected);
+        InspectorStats.AddRow(ui, VariablesLocale.Binding, DirectBindingOnly.Value ? VariablesLocale.DirectOnly : VariablesLocale.DefaultAndDirect);
+        InspectorStats.AddRow(ui, VariablesLocale.LiveVariables, _managers.Count.ToString());
 
         int shown = 0;
         foreach (var manager in _managers.Values)
         {
             if (shown >= 12)
             {
-                InspectorStats.AddRow(ui, "", $"+{_managers.Count - shown} more");
+                InspectorStats.AddRow(ui, "", VariablesLocale.More(_managers.Count - shown));
                 break;
             }
             shown++;
             InspectorStats.AddRow(ui,
                 $"{manager.ValueType.Name} {manager.Name}",
-                $"{manager.ValueToString()}  ({manager.ReadableCount}/{manager.ParticipantCount} readable)");
+                VariablesLocale.ManagerValue(manager.ValueToString(), manager.ReadableCount, manager.ParticipantCount));
         }
     }
-}
-
-// A variable is identified by its value TYPE as well as its name, so "Size" as a float and "Size"
-// as a float3 are two variables and neither one silently receives the other's writes.
-internal readonly struct VariableIdentity : IEquatable<VariableIdentity>
-{
-    public readonly Type Type;
-    public readonly string Name;
-
-    public VariableIdentity(Type type, string name)
-    {
-        Type = type;
-        Name = name;
-    }
-
-    public bool Equals(VariableIdentity other)
-        => Type == other.Type && string.Equals(Name, other.Name, StringComparison.Ordinal);
-
-    public override bool Equals(object? obj) => obj is VariableIdentity other && Equals(other);
-
-    public override int GetHashCode() => HashCode.Combine(Type, StringComparer.Ordinal.GetHashCode(Name));
-}
-
-// Post-load ordering for the variable system. Deferred load actions run lowest first, and these
-// three steps only produce the right answer in this order.
-internal static class VariableLoadOrder
-{
-    public const int Scope = 0;
-    public const int Binding = 5;
-    public const int Reset = 10;
 }

@@ -5,9 +5,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// The color with one part multiplied by the amount. RGB scales red, green and blue alike; hue, saturation
-// and brightness are the HSV ones. Alpha is kept unless it is the part. The product lands in range: 0 to 1
-// on a color; on an HDR color red, green, blue and brightness from 0 up and alpha 0 to 1; hue wraps round.
+// RGB scales all three, hue/saturation/brightness are HSV. alpha kept unless its the channel
+// result clamped, 0..1 on a color. on HDR rgb and brightness 0 and up, alpha 0..1. hue wraps
 [Node("Color/Channels/Multiply Channel", Description = "The color with one part multiplied by the amount.",
     Keywords = "hue, shift hue, saturation, brightness, value, alpha, opacity, tint, red, green, blue")]
 public sealed class MultiplyColorChannel : ValueNode

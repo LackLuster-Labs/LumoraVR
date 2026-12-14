@@ -4,62 +4,50 @@
 using Lumora.Core.Assets;
 using Lumora.Core.Math;
 using Lumora.Simulation.Particles;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-// Streaks a ribbon behind whatever slot it sits on. The sword trail, the motion streak, the tyre mark.
-//
-// Same shape of data as a particle system's trail module and drawn by exactly the same geometry code -
-// the difference is where the points come from. A particle trail has one strand per particle and the
-// simulation lays the points; this has one strand, and the points are where this slot has BEEN.
-//
-// Points are recorded in a chosen SPACE, not in this slot's own frame, and that is the whole trick: a
-// trail recorded in local space would ride along with the object and never streak at all. World space
-// is the default and is right for a swung blade; a reference slot is for a trail that has to travel
-// with something else, like a streak on a prop held inside a moving vehicle. -xlinka
-//
-// Recording happens in the late pass, after every driver and IK solver has finished posing the slot for
-// the frame. A backgrounded world skips that pass entirely, which is correct: nobody is looking, and
-// the trail resumes from where it left off rather than laying a straight line across the gap. -xlinka
 [ComponentCategory("Rendering")]
 public sealed class TrailRenderer : ImplementableComponent
 {
-    // Points past this are dropped oldest first. Changing it RESETS the trail.
+    // points past this drop oldest first. changing it RESETS the trail
     public const int MaxPointLimit = 512;
 
     [Group("Recording")]
-    // False stops laying new points. What is already down still ages out, so the trail dies off
-    // instead of vanishing.
+    // false stops new points, existing ones still age out so the trail dies off, doesn't vanish
     public readonly Sync<bool> Emit = new();
 
-    // Space the points are recorded and drawn in. Empty means world space.
+    // empty = world space
     public readonly SyncRef<Slot> Space = new();
 
-    // Metres this slot has to travel before another point is committed. The head point is glued to the
-    // slot every frame regardless, so the tip never detaches from the object.
+    // metres of travel before another point commits
+    // the head point follows the slot every frame anyway so the tip stays on the object
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> MinVertexDistance = new();
 
-    // Seconds a point survives after being laid.
+    // seconds a point lives
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> MaxPointAge = new();
 
     public readonly Sync<int> MaxPoints = new();
 
     [Group("Shape")]
-    // World diameter at the head, before the curve below.
+    // world diameter at the head, before the curve below
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Width = new();
 
-    // Key positions, 0 at the head (on the object) to 1 at the oldest end. An empty curve is a
-    // constant width.
+    // keys 0 at the head on the object to 1 at the oldest end, empty = constant width
     public readonly SyncFieldList<float> WidthTimes = new();
     public readonly SyncFieldList<float> WidthValues = new();
 
-    // Drawn vertices per control segment. 1 draws the raw polyline.
+    // drawn vertices per control segment, 1 = raw polyline
     public readonly Sync<int> Smoothing = new();
 
     [Group("Color")]
     public readonly Sync<colorHDR> Color = new();
 
-    // Same 0-at-the-head convention as the width curve. An empty gradient leaves the tint alone.
+    // 0 at the head like the width curve, empty leaves the tint alone
     public readonly SyncFieldList<float> ColorTimes = new();
     public readonly SyncFieldList<colorHDR> ColorValues = new();
 
@@ -68,27 +56,28 @@ public sealed class TrailRenderer : ImplementableComponent
     [Group("Rendering")]
     public readonly Sync<StrandUVMode> UVMode = new();
 
-    // World length of one texture repeat under TilePerSegment.
+    // world length of one texture repeat under TilePerSegment
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> TileLength = new();
 
     public readonly Sync<StrandAlignment> Alignment = new();
 
-    // Face normal of the band under VelocityAligned, in the recording space.
+    // band face normal under VelocityAligned, in recording space
     public readonly Sync<float3> AlignmentUp = new();
 
     public readonly AssetRef<TextureAsset> Texture = new();
 
     public readonly Sync<int> RenderQueue = new();
 
-    // Metres past which the renderer stops drawing it. 0 never stops.
+    // metres, 0 = always drawn
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> MaxViewDistance = new();
 
     private static readonly float3[] EmptyPositions = System.Array.Empty<float3>();
     private static readonly colorHDR[] EmptyColors = System.Array.Empty<colorHDR>();
     private static readonly float[] EmptyWidths = System.Array.Empty<float>();
 
-    // Committed points as a ring, newest at _head. Nothing is ever moved, so a trail at capacity does
-    // not shuffle its whole history one slot along every time it lays a point.
+    // committed points as a ring, newest at _head, so a full trail never shifts its whole history per new point
     private float3[] _ringPositions = System.Array.Empty<float3>();
     private double[] _ringTimes = System.Array.Empty<double>();
     private int _head;
@@ -109,21 +98,20 @@ public sealed class TrailRenderer : ImplementableComponent
     private bool _haveHead;
     private Slot? _lastSpace;
 
-    // Ordered head first, oldest last, in the recording space. Valid entries are [0, PointCount).
+    // head first, oldest last, recording space, valid [0, PointCount)
     public float3[] Positions => _positions;
 
     public colorHDR[] Colors => _colors;
 
-    // Diameters, like the simulation publishes. The renderer offsets by half.
+    // diameters like the particle sim publishes, the renderer offsets by half
     public float[] Widths => _widths;
 
     public int PointCount => _pointCount;
 
-    // Bumped when the published points actually changed. A parked, non-emitting trail stops bumping it
-    // and the renderer stops rebuilding.
+    // bumped only when published points change, a parked non-emitting trail costs the renderer no rebuilds
     public int Version { get; private set; }
 
-    // Null means world space.
+    // null = world space
     public Slot? RecordingSpace => Space.Target;
 
     public override void OnInit()
@@ -144,8 +132,7 @@ public sealed class TrailRenderer : ImplementableComponent
         MaxViewDistance.Value = 0f;
     }
 
-    // Throws away the history. Anything that teleports the object has to call this or the trail draws a
-    // streak across the map from where it used to be.
+    // anything teleporting the object has to call this or the trail streaks right across the bloody map
     public void ResetTrail()
     {
         _head = 0;
@@ -179,9 +166,8 @@ public sealed class TrailRenderer : ImplementableComponent
         bool changed = Expire(now);
         changed |= Record(head, now);
 
-        // A trail whose object has stopped and whose points have not expired is drawing the same
-        // ribbon it drew last frame. Bumping the version anyway would rebuild it every frame for
-        // nothing, which is the one cost this component is meant to be free of when idle.
+        // stopped object with unexpired points draws the same ribbon as last frame, bumping anyway rebuilds it every
+        // frame for nothing
         changed |= !_haveHead || (head - _lastHead).LengthSquared > 1e-10f;
         _lastHead = head;
         _haveHead = true;
@@ -251,9 +237,8 @@ public sealed class TrailRenderer : ImplementableComponent
         return dropped;
     }
 
-    // Head first, so index 0 is the end sitting on the object and the curves read 0 there - the same
-    // convention the simulation publishes strands in, which is what lets one geometry builder draw
-    // both. -xlinka
+    // head first, index 0 sits on the object and the curves read 0 there, same as the particle sims strands
+    // so one geometry builder draws both -xlinka
     private void Publish(in float3 head)
     {
         int points = _count > 0 ? _count + 1 : 0;

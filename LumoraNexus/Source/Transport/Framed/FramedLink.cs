@@ -14,11 +14,6 @@ using LumoraLogger = Lumora.Nexus.Diagnostics.NexusLog;
 
 namespace Lumora.Nexus.Transport.Framed;
 
-// A session link over our stream transports. Both ends say hello with the app id first, so a mismatched build is
-// turned away by name; then the same crypto handshake LNL runs, so everything after it is end to end, through a
-// node or not. Sends are encrypted into pooled buffers and queued on their lane's leg; arrivals are put back
-// together per lane, decrypted and handed up one at a time, whichever leg they came on. Each side pings every
-// second; ten seconds of silence closes the link, as on LNL. -xlinka
 public abstract class FramedLink : IConnection
 {
     private const int PingEveryMs = 1000;
@@ -52,7 +47,7 @@ public abstract class FramedLink : IConnection
     private bool _loggedNotOpen;
     private readonly FramedPacer? _pacer;
 
-    // paced: the link keeps its unconfirmed bytes near one round trip of the path.
+    // paced = unconfirmed bytes stay near one round trip of the path
     protected FramedLink(bool isClient, string appId, Uri address, string identifier, bool paced = false)
     {
         _isClient = isClient;
@@ -72,7 +67,11 @@ public abstract class FramedLink : IConnection
     public ulong SentBytes => (ulong)Interlocked.Read(ref _sentBytes);
     public int Ping => _rttMs < 0 ? -1 : (int)Math.Round(_rttMs);
     public bool IsEncrypted => _crypto.IsEstablished;
+    public byte[]? LinkBinding => _crypto.Transcript;
     public abstract string TransportName { get; }
+
+    // before Begin, the transport underneath this links keys get tied to
+    protected void BindOuter(byte[] outer) => _crypto.BindOuter(outer);
     public bool ViaRelay { get; protected set; }
     public bool IsClosed => _closed;
 
@@ -87,8 +86,8 @@ public abstract class FramedLink : IConnection
         }
     }
 
-    // Unreliable messages dropped unsent behind a backlog. Not loss: the stream never loses anything once
-    // written, and what the network drops is resent below us, out of sight.
+    // unreliable messages dropped unsent behind a backlog. not loss, written stream data never gets lost and network
+    // drops get resent below us
     public long DroppedUnreliable
     {
         get
@@ -127,7 +126,7 @@ public abstract class FramedLink : IConnection
     public event Action<IConnection> ConnectionFailed = null!;
     public event Action<byte[], int> DataReceived = null!;
 
-    // Server side: the crypto handshake is done and the link can be handed to the session.
+    // server side, crypto handshake done so the link can go to the session
     internal Action<FramedLink>? Ready;
 
     protected CancellationToken Token => _cts.Token;
@@ -140,7 +139,7 @@ public abstract class FramedLink : IConnection
             return _legs.ToArray();
     }
 
-    // Legs are added before Begin; leg 0 carries the control frames and the foreground lane.
+    // add legs before Begin. leg 0 carries control frames and the foreground lane
     private protected FramedLeg AddLeg(int index, IReadOnlyList<byte> lanes)
     {
         var leg = new FramedLeg(this, index, lanes);
@@ -296,13 +295,12 @@ public abstract class FramedLink : IConnection
         ControlLeg?.Outbox.EnqueueControl(FramedWire.Control(FramedWire.KindAck, payload));
     }
 
-    // Where a link has several legs, the foreground one may run a little past the window, so a backlog on another
-    // leg that took the window first never holds it.
+    // multi-leg links, the foreground leg can run up to 128 KB past the window so another legs backlog cant block it
     private const long ForegroundReserve = 128 * 1024;
 
     private readonly object _takeGate = new();
 
-    // The leg's next batch, counted as sent as it is taken, so legs writing at once never take the same room twice.
+    // counted as sent when taken, so legs writing at the same time never claim the same window space twice
     internal int TakeFor(FramedLeg leg, byte[] batch)
     {
         if (_pacer == null)
@@ -330,7 +328,7 @@ public abstract class FramedLink : IConnection
             CloseCore(reason, sendClose: false);
     }
 
-    // False ends the leg's reader.
+    // false ends the leg's reader
     internal bool OnFrame(FramedLeg leg, byte kind, byte lane, byte[] buffer, int offset, int length)
     {
         Volatile.Write(ref _lastHeardMs, NowMs);

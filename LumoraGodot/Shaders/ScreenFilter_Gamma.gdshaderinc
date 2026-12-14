@@ -1,6 +1,3 @@
-// Gamma over whatever is behind the surface: each channel raised to the power gamma. Above 1 sinks the
-// mid tones toward black, below 1 lifts them; black and white stay where they are. -xlinka
-
 #include "res://Shaders/ScreenFilter_Raster.gdshaderinc"
 
 uniform float gamma = 2.2;

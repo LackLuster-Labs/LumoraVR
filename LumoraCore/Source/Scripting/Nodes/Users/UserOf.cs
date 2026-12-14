@@ -5,10 +5,9 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// The user whose body or hands a slot is in: themselves for their user root, and anything they wear or
-// hold; nobody otherwise. A component asks for the slot it is on.
-[Node("Users/Searching/User Of", Capability.UsersRead, Description = "The user whose body or hands a slot is in: themselves for their user root, and anything they wear or hold; nobody otherwise.",
-    Keywords = "owner, who is holding, holder, wearer, user from slot")]
+[Node("Users/Searching/User Of", Capability.UsersRead, Description = "The user whose body or hands a slot is in: themselves for their user root, and anything they wear or hold; nobody otherwise. With wornOnly, only their body counts: the user root, which is what a ray for people strikes and a trigger names, and what they wear, not what they hold. Found says whether there was anyone.",
+    Keywords = "owner, who is holding, holder, wearer, user from slot, whose body, user from collider, user hit, who is this")]
+[FormerName("BodyOwner", Signature = "slot,bool", Values = "wornOnly=true", Ports = "body=found")]
 public sealed class UserOf : ReadNode
 {
     [return: Port("user")]
@@ -23,4 +22,17 @@ public sealed class UserOf : ReadNode
     [return: Port("user")]
     public static User? Run(ScriptContext ctx, Component? component)
         => ScriptReads.Visible(ctx, component) ? Run(ctx, component!.Slot) : null;
+
+    [return: Port("user")]
+    public static User? Run(ScriptContext ctx, Slot? slot, bool wornOnly, out bool found)
+    {
+        found = false;
+        if (!ScriptReads.Visible(ctx, slot))
+            return null;
+        var user = !wornOnly || ScriptReads.IsWornPart(slot!) ? slot!.ActiveUser : null;
+        if (!ScriptReads.Visible(ctx, user))
+            return null;
+        found = true;
+        return user;
+    }
 }

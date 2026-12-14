@@ -5,7 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Rows become columns. For a pure rotation matrix this is also its inverse.
+// for a pure rotation matrix this is also its inverse
 [Node("Math/Matrices/Transpose", Description = "Rows become columns.")]
 public sealed class MatrixTranspose : ValueNode
 {

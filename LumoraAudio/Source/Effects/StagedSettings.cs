@@ -6,9 +6,8 @@ using System.Threading;
 
 namespace Lumora.Audio;
 
-// Settings on their way from the world thread to the audio thread: an immutable box swapped by reference, so
-// the audio thread never waits and never sees half a change. A value equal to the one already staged is
-// dropped, which makes pushing the same settings every frame free. One writer at a time.
+// box swapped by reference so the audio thread never waits or sees half a change
+// one writer at a time. pushing an equal value is free
 internal sealed class StagedSettings<T> where T : struct, IEquatable<T>
 {
     private sealed class Box
@@ -27,10 +26,10 @@ internal sealed class StagedSettings<T> where T : struct, IEquatable<T>
         _taken = _staged;
     }
 
-    // Any thread: the value most recently written.
+    // any thread, last written value
     public T Value => Volatile.Read(ref _staged).Value;
 
-    // Audio thread: what the last Take picked up.
+    // audio thread, what the last Take picked up
     public ref readonly T Current => ref _taken.Value;
 
     public void Write(in T value)
@@ -40,7 +39,7 @@ internal sealed class StagedSettings<T> where T : struct, IEquatable<T>
         Volatile.Write(ref _staged, new Box(value));
     }
 
-    // Audio thread: true when something written since the last call has become Current.
+    // audio thread. true if something written since the last call became Current
     public bool Take()
     {
         var box = Volatile.Read(ref _staged);

@@ -8,10 +8,6 @@ using Lumora.Script;
 
 namespace Lumora.Fluids;
 
-// A strand snapped. Bound to a slot holding a fluid system, it hears that system's strands; bound to a person's root,
-// that person's; bound to a prop, the strands that ran off it. With nothing bound it hears every snap in the world,
-// unless the script sits on one of those itself. A person's snaps are heard on every machine, from the counter each
-// wearer publishes, with the length they published; snaps between props come from the keeper's report. -xlinka
 [Node("Physics/Fluids/On Strand Snap", Description = "Starts flow when a fluid strand breaks, optionally limited to a source person, object or fluid system.")]
 [SourcedEvent]
 public sealed class OnStrandSnap : EventNode<StrandSnapped>
@@ -32,7 +28,6 @@ public sealed class OnStrandSnap : EventNode<StrandSnapped>
         hearing.Until(() => FluidEvents.Snapped -= heard);
     }
 
-    // The script's own slot names something only when it holds a fluid system or is a person's root.
     private static bool Bound(Slot slot)
         => slot.GetComponent<FluidSystem>() != null || FluidScriptReach.RootOf(slot.ActiveUser) is { } root && ReferenceEquals(root.Slot, slot);
 

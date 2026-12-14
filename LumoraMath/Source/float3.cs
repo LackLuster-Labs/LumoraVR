@@ -6,10 +6,6 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Core.Math;
 
-/// <summary>
-/// 3-component vector of 32-bit floating point values.
-/// Pure C# implementation for 3D vector math (LumoraMath).
-/// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct float3 : IEquatable<float3>
 {
@@ -20,7 +16,6 @@ public struct float3 : IEquatable<float3>
     public static readonly float3 Zero = new float3(0f, 0f, 0f);
     public static readonly float3 One = new float3(1f, 1f, 1f);
 
-    // Direction constants
     public static readonly float3 Forward = new float3(0f, 0f, 1f);
     public static readonly float3 Backward = new float3(0f, 0f, -1f);
     public static readonly float3 Up = new float3(0f, 1f, 0f);
@@ -40,9 +35,6 @@ public struct float3 : IEquatable<float3>
         x = y = z = value;
     }
 
-    /// <summary>
-    /// Gets or sets the component at the specified index.
-    /// </summary>
     public float this[int index]
     {
         get
@@ -67,19 +59,18 @@ public struct float3 : IEquatable<float3>
         }
     }
 
-    /// <summary>
-    /// Returns the length (magnitude) of this vector.
-    /// </summary>
-    public float Length => MathF.Sqrt(x * x + y * y + z * z);
+    // past about 1e19 or under 1e-19 the squares leave float range and read as inf or 0, those go through double
+    public float Length
+    {
+        get
+        {
+            float square = x * x + y * y + z * z;
+            return square >= 1e-30f && square <= 1e30f ? MathF.Sqrt(square) : (float)System.Math.Sqrt((double)x * x + (double)y * y + (double)z * z);
+        }
+    }
 
-    /// <summary>
-    /// Returns the squared length of this vector (faster than Length).
-    /// </summary>
     public float LengthSquared => x * x + y * y + z * z;
 
-    /// <summary>
-    /// Returns a normalized copy of this vector.
-    /// </summary>
     public float3 Normalized
     {
         get
@@ -91,9 +82,6 @@ public struct float3 : IEquatable<float3>
         }
     }
 
-    /// <summary>
-    /// Normalizes this vector in place.
-    /// </summary>
     public void Normalize()
     {
         float len = Length;
@@ -105,17 +93,11 @@ public struct float3 : IEquatable<float3>
         }
     }
 
-    /// <summary>
-    /// Dot product of two vectors.
-    /// </summary>
     public static float Dot(float3 a, float3 b)
     {
         return a.x * b.x + a.y * b.y + a.z * b.z;
     }
 
-    /// <summary>
-    /// Cross product of two vectors.
-    /// </summary>
     public static float3 Cross(float3 a, float3 b)
     {
         return new float3(
@@ -125,41 +107,26 @@ public struct float3 : IEquatable<float3>
         );
     }
 
-    /// <summary>
-    /// Distance between two points.
-    /// </summary>
     public static float Distance(float3 a, float3 b)
     {
         return (a - b).Length;
     }
 
-    /// <summary>
-    /// Squared distance between two points (faster than Distance).
-    /// </summary>
     public static float DistanceSquared(float3 a, float3 b)
     {
         return (a - b).LengthSquared;
     }
 
-    /// <summary>
-    /// Linear interpolation between two vectors.
-    /// </summary>
     public static float3 Lerp(float3 a, float3 b, float t)
     {
         return a + (b - a) * t;
     }
 
-    /// <summary>
-    /// Reflects a vector off a surface with the given normal.
-    /// </summary>
     public static float3 Reflect(float3 vector, float3 normal)
     {
         return vector - 2f * Dot(vector, normal) * normal;
     }
 
-    /// <summary>
-    /// Projects a vector onto another vector.
-    /// </summary>
     public static float3 Project(float3 vector, float3 onNormal)
     {
         float sqrMag = Dot(onNormal, onNormal);
@@ -168,9 +135,7 @@ public struct float3 : IEquatable<float3>
         return onNormal * Dot(vector, onNormal) / sqrMag;
     }
 
-    /// <summary>
-    /// Returns the angle in radians between two vectors.
-    /// </summary>
+    // radians
     public static float Angle(float3 a, float3 b)
     {
         float denominator = MathF.Sqrt(a.LengthSquared * b.LengthSquared);
@@ -180,10 +145,7 @@ public struct float3 : IEquatable<float3>
         return MathF.Acos(dot);
     }
 
-    // Swing `from` toward `to` but never further than maxAngle radians away from it: the result sits on
-    // the cone of half-angle maxAngle around `to`, in the plane the two already span. This is the shape a
-    // neck has - the body may trail the head by so much and no more - and it is what a plain lerp cannot
-    // express, because a lerp has no notion of "close enough already, leave it alone". -xlinka
+    // maxAngle in radians -xlinka
     public static float3 LimitSwing(float3 from, float3 to, float maxAngle)
     {
         float lenSq = from.LengthSquared;
@@ -196,12 +158,11 @@ public struct float3 : IEquatable<float3>
 
         float3 axis = Cross(to, from);
         if (axis.LengthSquared < 1e-12f)
-            return from;   // exactly opposed: no unique plane, so leave it where it is
+            return from;   // exactly opposed, no unique plane so leave it where it is
 
         return floatQ.AxisAngleRad(axis.Normalized, maxAngle) * to.Normalized * MathF.Sqrt(lenSq);
     }
 
-    // Operators
     public static float3 operator +(float3 a, float3 b) => new float3(a.x + b.x, a.y + b.y, a.z + b.z);
     public static float3 operator -(float3 a, float3 b) => new float3(a.x - b.x, a.y - b.y, a.z - b.z);
     public static float3 operator *(float3 a, float3 b) => new float3(a.x * b.x, a.y * b.y, a.z * b.z);
@@ -218,20 +179,4 @@ public struct float3 : IEquatable<float3>
     public override bool Equals(object? obj) => obj is float3 other && Equals(other);
     public override int GetHashCode() => HashCode.Combine(x, y, z);
     public override string ToString() => $"({x}, {y}, {z})";
-
-    /// <summary>
-    /// Conversion to Godot Vector3 (for rendering/platform layer).
-    /// </summary>
-
-    /// <summary>
-    /// Conversion from Godot Vector3.
-    /// </summary>
-
-    /// <summary>
-    /// Implicit conversion to Godot Vector3.
-    /// </summary>
-
-    /// <summary>
-    /// Implicit conversion from Godot Vector3.
-    /// </summary>
 }

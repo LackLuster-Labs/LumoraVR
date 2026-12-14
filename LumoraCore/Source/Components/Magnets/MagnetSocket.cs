@@ -6,64 +6,53 @@ using System.Collections.Generic;
 using Helio.UI;
 using Lumora.Core.Components.Interaction;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Magnets;
 
-// A receptacle a carried item drops into: on release, an item whose Magnet passes the whitelists,
-// tag list, filters, distance and angle gates is reparented under this slot and settled onto the
-// socket pose. Holds one item at a time.
-//
-// Occupancy is BOTH a stored ref and a structural fact, and the structural fact wins. A guest that
-// snaps into a socket sitting in host-owned content can reparent the item (the gate treats a
-// grabbable's parent/pose write as grab traffic) but cannot necessarily write this component's
-// fields, so a purely stored occupancy would read "free" on the very socket that visibly holds
-// something and the next drop would stack a second item into it. Resolving through the children
-// when the ref is empty or stale costs a short scan and cannot disagree with what the world shows.
-//
-// Taken out and let go anywhere else, an item does not return under the socket: the socket refuses a
-// release's return to its own slot (IReleaseReturnBlock), so the item goes to the world root unless some
-// socket or surface takes it there. -xlinka
+// hierarchy overrides the stored occupancy reference because guests may reparent without permission to write it - xlinka
 [ComponentCategory("Interaction/Magnets")]
 public class MagnetSocket : Component, ICustomInspectorUI, IReparentBlock, IReleaseReturnBlock
 {
-    // How far an item's snap point may sit from this socket, in the socket's local scale.
+    // max snap point distance, socket's local scale
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> MaxDistance;
 
-    // Largest angle in degrees between the item and this socket that still snaps. 180 accepts any.
+    // max angle in degrees that still snaps, 180 = any
+    [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> MaxAngle;
 
-    // Seconds the item takes to glide onto the socket pose. 0 places it instantly.
+    // glide seconds, 0 places instantly
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> SettleTime;
 
-    // Take an item the moment it comes into range while it is still being carried.
+    // takes an item as soon as it's in range, even while carried
     public readonly Sync<bool> AutoAttach;
 
-    // Only accept a magnet sitting on the released object itself, never one on a child of it.
+    // only a magnet on the released object itself, never on a child
     public readonly Sync<bool> DirectOnly;
 
-    // When non-empty, only these magnets may attach.
+    // non-empty = only these magnets attach
     public readonly SyncRefList<Magnet> MagnetWhitelist;
 
-    // When non-empty, an item needs at least one of these tags.
+    // non-empty = item needs at least one of these tags
     public readonly SyncFieldList<string> TagWhitelist;
 
-    // Every referenced filter has to accept the item.
+    // every filter must accept
     public readonly SyncRefList<IMagnetFilter> Filters;
 
-    // Written by whoever snapped it; read through CurrentItem.
     public readonly SyncRef<Magnet> Attached;
 
-    // Lift the item out of this socket's hierarchy when it is grabbed away, instead of letting a
-    // release with no new target drop it back in here.
+    // lift the item out of this socket's hierarchy when grabbed away, so a release with no target doesn't drop it back in
     public readonly Sync<bool> UnparentOnDetach;
 
-    // Keep the item's own up axis pointing at world up and only take yaw from this socket.
+    // item up stays world up, only yaw from the socket
     public readonly Sync<bool> KeepItemUpright;
 
-    // The item settles at a local scale of one under this socket, whatever size it was carried at.
+    // item settles at local scale 1 under the socket, whatever size it was carried at
     public readonly Sync<bool> ResetItemScale;
 
-    // Found only by magnets whose SocketWhitelist names it, never by the world scan.
+    // only found by magnets whose SocketWhitelist lists it, never by the world scan
     public readonly Sync<bool> ListedOnly;
 
     private MagnetRegistry? _registry;
@@ -89,11 +78,10 @@ public class MagnetSocket : Component, ICustomInspectorUI, IReparentBlock, IRele
 
     int IReleaseReturnBlock.ReturnBlockDepth => 0;
 
-    // MaxDistance in world units.
+    // MaxDistance in world units
     public float WorldMaxDistance => Slot != null ? Slot.LocalScaleToGlobal(System.Math.Max(0f, MaxDistance.Value)) : 0f;
 
-    // The stored ref when it still points at a live child, otherwise whichever child magnet is
-    // actually sitting here.
+    // stored ref if it still points at a live child, else the child magnet actually sitting here
     public Magnet? CurrentItem
     {
         get
@@ -107,13 +95,9 @@ public class MagnetSocket : Component, ICustomInspectorUI, IReparentBlock, IRele
 
     public bool Occupied => CurrentItem != null;
 
-    // An occupied socket owns its child's parentage; other systems must leave it alone.
+    // occupied socket owns its child's parentage, nothing else may reparent it
     public bool BlocksReparent => Occupied;
 
-    // Refuses to have its own item moved elsewhere. Only a grab takes it out.
-    //
-    // Scoped to the item itself rather than everything underneath the socket: moving a part out of
-    // a socketed assembly is somebody rearranging the assembly, and none of the socket's business.
     public bool AllowsReparent(Slot target, Slot newParent)
     {
         var item = CurrentItem;
@@ -134,7 +118,7 @@ public class MagnetSocket : Component, ICustomInspectorUI, IReparentBlock, IRele
         base.OnDestroy();
     }
 
-    // Ignoring where it currently is. Position and angle are checked separately by CanAttach.
+    // ignores pose, CanAttach checks position and angle
     public bool Accepts(Magnet? magnet)
     {
         if (magnet == null || magnet.IsDestroyed || !magnet.Enabled.Value)
@@ -146,18 +130,15 @@ public class MagnetSocket : Component, ICustomInspectorUI, IReparentBlock, IRele
         if (itemSlot == null || itemSlot.IsDestroyed)
             return false;
 
-        // A socket underneath the item it would swallow is a cycle waiting to happen, and an item
-        // cannot hold itself.
+        // a socket under the item it would take is a cycle, and an item can't hold itself
         if (ReferenceEquals(itemSlot, Slot) || Slot.IsDescendantOf(itemSlot))
             return false;
 
-        // Already holding something else.
         var current = CurrentItem;
         if (current != null && !ReferenceEquals(current, magnet))
             return false;
 
-        // DirectOnly means the magnet has to be on the object the hand actually let go of, so a
-        // pouch full of magnetised parts cannot dump one of its children into this socket.
+        // DirectOnly = magnet must be on the released object itself so a pouch of magnet parts cant drop a child in here
         if (DirectOnly.Value && !magnet.IsOnCarriedRoot)
             return false;
 
@@ -179,7 +160,7 @@ public class MagnetSocket : Component, ICustomInspectorUI, IReparentBlock, IRele
         return true;
     }
 
-    // Full gate: acceptance plus the pose test against the item's snap point and orientation.
+    // Accepts plus the pose test on the item's snap point and rotation
     public bool CanAttach(Magnet? magnet, in float3 worldPoint, in floatQ worldRotation, bool ignorePose = false)
     {
         if (!Accepts(magnet))
@@ -197,12 +178,11 @@ public class MagnetSocket : Component, ICustomInspectorUI, IReparentBlock, IRele
         return MagnetHelper.AngleDegrees(in worldRotation, Slot.GlobalRotation) <= limit;
     }
 
-    // For ranking candidates.
+    // for ranking candidates
     public float DistanceTo(in float3 worldPoint)
         => Slot == null ? float.MaxValue : (worldPoint - Slot.GlobalPosition).Length;
 
-    // Expressed in this socket's local space. The item's landing point lands exactly on the socket
-    // origin.
+    // socket local space, the item's landing point sits exactly on the socket origin
     public void ComputeItemPose(Magnet magnet, in float3 itemLocalScale, out float3 localPosition, out floatQ localRotation)
     {
         localRotation = ComputeItemRotation(magnet);
@@ -210,7 +190,7 @@ public class MagnetSocket : Component, ICustomInspectorUI, IReparentBlock, IRele
         localPosition = -(localRotation * offset);
     }
 
-    // Silently does nothing when the gate refuses the write.
+    // no-op when the gate refuses the write
     public void Claim(Magnet magnet)
     {
         if (magnet == null || magnet.IsDestroyed || IsDestroyed)
@@ -219,17 +199,16 @@ public class MagnetSocket : Component, ICustomInspectorUI, IReparentBlock, IRele
             Attached.Target = magnet;
     }
 
-    // Only if it is the one we think we are holding.
+    // only if it's the one we hold
     public void ReleaseItem(Magnet magnet)
     {
         if (IsDestroyed)
             return;
         if (Attached.Target == null || !ReferenceEquals(Attached.Target, magnet))
             return;
-        // Occupancy follows the children even when the grabbing user cannot update this cache. -xlinka
+        // occupancy follows the children even when the grabbing user can't write this cache -xlinka
         if (!Attached.IsWriteAllowedQuietly())
             return;
-        // The setter reads null as "clear the ref"; null! only quiets the annotation.
         Attached.Target = null!;
     }
 
@@ -239,8 +218,8 @@ public class MagnetSocket : Component, ICustomInspectorUI, IReparentBlock, IRele
         if (!upright || Slot == null)
             return floatQ.Identity;
 
-        // Level the socket's own orientation about world up, then bring it back into socket space.
-        // A shelf that is bolted on at an angle still parks its bottles standing straight. -xlinka
+        // level the socket rotation about world up, then back into socket space, so a tilted shelf still stands its
+        // bottles straight -xlinka
         var socketRotation = Slot.GlobalRotation;
         var forward = Flatten(socketRotation * float3.Forward);
         if (forward.LengthSquared < 1e-8f)
@@ -295,14 +274,13 @@ public class MagnetSocket : Component, ICustomInspectorUI, IReparentBlock, IRele
     public void BuildInspectorBody(UIBuilder ui)
     {
         var item = CurrentItem;
-        InspectorStats.AddRow(ui, "Holding", item?.Slot?.SlotName.Value ?? "empty");
-        InspectorStats.AddRow(ui, "Reach", $"{WorldMaxDistance:0.###} m world");
-        InspectorStats.AddRow(ui, "Angle limit", MaxAngle.Value >= 180f ? "any" : $"{MaxAngle.Value:0.#} deg");
-        InspectorStats.AddRow(ui, "Mode", AutoAttach.Value ? "auto-attach while carried" : "on release");
+        InspectorStats.AddRow(ui, MagnetLocale.Holding,
+            item?.Slot?.SlotName.Value is { } itemName ? itemName : MagnetLocale.Empty);
+        InspectorStats.AddRow(ui, MagnetLocale.Reach, MagnetLocale.WorldMetres(WorldMaxDistance));
+        InspectorStats.AddRow(ui, MagnetLocale.AngleLimit,
+            MaxAngle.Value >= 180f ? MagnetLocale.AnyAngle : MagnetLocale.Degrees(MaxAngle.Value));
+        InspectorStats.AddRow(ui, MagnetLocale.Mode, AutoAttach.Value ? MagnetLocale.AutoAttach : MagnetLocale.OnRelease);
 
-        // Counted by walking the world's magnets rather than the socket registry, which only knows
-        // about sockets. An inspector body is built once when the section opens, so the sweep is
-        // paid on a click and never per frame.
         int candidates = 0;
         if (Slot != null && !Slot.IsDestroyed)
         {
@@ -317,6 +295,6 @@ public class MagnetSocket : Component, ICustomInspectorUI, IReparentBlock, IRele
                     candidates++;
             }
         }
-        InspectorStats.AddRow(ui, "In range", candidates.ToString());
+        InspectorStats.AddRow(ui, MagnetLocale.InRange, candidates.ToString());
     }
 }

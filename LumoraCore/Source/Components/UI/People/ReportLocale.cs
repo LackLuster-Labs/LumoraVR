@@ -7,7 +7,6 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI;
 
-// Every string the report form and the Report buttons can put on screen.
 public static class ReportLocale
 {
     public static readonly LocaleText Report = "Report.Button".AsLocale("Report");
@@ -84,12 +83,11 @@ public static class ReportLocale
     public static LocaleText ThanksBody(string name) => "Report.Thanks.Body".AsLocale("Your report about {0} is with the moderators.", name);
     public static readonly LocaleText Done = "Report.Done".AsLocale("Back to profile");
 
-    // The categories as the form shows them, in the order ReportCategories.All sends them.
+    // same order as ReportCategories.All
     public static readonly LocaleText[] Categories = { Harassment, Hate, Sexual, Underage, Impersonation, Cheating, Spam, SelfHarm, Other };
     public static readonly LocaleText[] CategoryHints =
         { HarassmentHint, HateHint, SexualHint, UnderageHint, ImpersonationHint, CheatingHint, SpamHint, SelfHarmHint, OtherHint };
 
-    // What the form says when the service turns a report back.
     public static LocaleText Refusal(ApiResponse answer) => answer.Status switch
     {
         HttpStatusCode.BadRequest => Bad,

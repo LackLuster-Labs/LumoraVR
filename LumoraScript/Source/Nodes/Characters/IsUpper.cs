@@ -3,7 +3,6 @@
 
 namespace Lumora.Script;
 
-// Whether the character is an upper case letter.
 [Node("Strings/Characters/Is Upper", Description = "Whether the character is an upper case letter.")]
 public sealed class IsUpper : ValueNode
 {

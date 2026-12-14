@@ -6,60 +6,46 @@ using System.Collections.Generic;
 using Lumora.Core.Components.Interaction;
 using Lumora.Core.Input;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Touch;
 
-// A fingertip pressing Helio panels. One per hand per world with a local rig: the avatar's controller
-// node in a session world, the pointer hand in userspace. Every ITouchSurface in the world (each canvas
-// that accepts physical touch, the dash surface) is a candidate; the nearest one the tip ray meets gets a
-// pointer under UIInteractionSource.Touch, ids 900 and 901, so a laser on the same panel never shares
-// state with the poke and the canvas can tell the two apart.
-//
-// The tip is the avatar's index fingertip through the hand's FingertipProbe when there is one, the
-// tracked hand's index tip otherwise, and the controller origin as the last resort (a bare controller
-// with no hand feed). The ray starts MaxDepth behind the tip and runs along the finger, so the plane
-// distance reads as depth in one cast: negative while approaching, zero at the face, positive once
-// through it. Press and release sit at different depths on purpose: one threshold means a tip resting
-// exactly at the line machine-guns the key as tracking jitter crosses it. Past MaxDepth the tip has
-// punched through and the touch lets go.
-//
-// A hand only presses when it is ARMED. It disarms when it acquires a surface already past the release
-// line (a panel that appeared under the finger, a finger that slid on from the side, the panel it was
-// holding just let go) and when a press is cancelled by leaving the face, and it arms again only once
-// the tip is back in front of the face it was last on. So a hand pulled out of a key sideways cannot
-// re-press the next key over until it clears. -xlinka
+// touch uses pointer IDs 900/901 separately from laser state
+// depth is negative before the face and positive through it with separate press/release thresholds
+// rearm only after returning in front of the previous surface - xlinka
 [DefaultUpdateOrder(100)]
 [ComponentCategory("Interaction/Touch")]
 public sealed class CanvasTouchSource : Component
 {
     public const int PointerIdBase = 900;
 
-    // Metres along the finger, measured from the face.
+    // metres along the finger from the face
     public const float DefaultPressDepth = 0.005f;
     public const float DefaultReleaseDepth = 0.002f;
     public const float DefaultHoverDistance = 0.03f;
     public const float DefaultMaxDepth = 0.06f;
-    // The pointer ray handed to the surface starts this far in front of the contact and aims straight
-    // back at it, the shape Canvas.UpdatePointer wants.
+    // pointer ray starts this far in front of the contact aimed straight back, the shape Canvas.UpdatePointer needs
     public const float PointerLift = 0.5f;
-    // A pressed tip that leaves the hover band in one frame still counts as a withdrawal (a release, so
-    // the key fires) as long as its finger line still crosses the face within this reach; only a tip
-    // that has left the face sideways cancels.
+    // a pressed tip leaving the hover band in one frame still counts as a withdrawal, release + key fires
+    // while its finger line crosses the face within this reach. only a tip that left the face sideways cancels
     public const float WithdrawReach = 0.25f;
 
     public readonly SyncRef<User> Owner;
     public readonly Sync<Chirality> Hand;
-    // The controller node this hand hangs off. Surfaces under it, and surfaces held by a grabber under
-    // it, are never touched by this hand.
+    // this hand's controller node. surfaces under it, or held by a grabber under it, are never touched by this hand
     public readonly SyncRef<Slot> HandRoot;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> PressDepth;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> ReleaseDepth;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> HoverDistance;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> MaxDepth;
 
     private static readonly List<CanvasTouchSource> Live = new();
+    private readonly List<IInteractionTarget> _scan = new();
 
-    private readonly List<IInteractionTarget> _targets = new(64);
     private FingertipProbe? _probe;
     private double _nextProbeSearch;
     private const double ProbeSearchInterval = 0.5;
@@ -86,7 +72,7 @@ public sealed class CanvasTouchSource : Component
 
     public static int PointerIdFor(Chirality side) => PointerIdBase + (side == Chirality.Left ? 0 : 1);
 
-    // None for an id outside the band.
+    // None for ids outside the band
     public static Chirality SideOf(int pointerId) => pointerId switch
     {
         PointerIdBase => Chirality.Left,
@@ -100,8 +86,7 @@ public sealed class CanvasTouchSource : Component
     public bool IsPressed => _pressed;
     public bool IsArmed => _armed;
 
-    // Both hands in a world let go of whatever they are on and stay disarmed until each tip clears.
-    // The keyboard calls this when it is picked up or put down: a grab is a move, not a keypress.
+    // stays disarmed till each tip clears. keyboard calls this on pickup and putdown, a grab isnt a keypress
     public static void DisarmAll(World? world)
     {
         for (int i = 0; i < Live.Count; i++)
@@ -151,8 +136,7 @@ public sealed class CanvasTouchSource : Component
         var world = World;
         if (world == null || world.Focus == World.WorldFocus.Background)
             return false;
-        // Desktop has no tip: the controller slots are parked at fixed offsets by the locomotion
-        // controller, and one of them sitting inside a panel would type forever.
+        // desktop has no tip, locomotion parks the controller slots at fixed offsets and one inside a panel would type forever
         if (Engine.Current?.InputInterface?.IsVRActive != true)
             return false;
 
@@ -187,20 +171,23 @@ public sealed class CanvasTouchSource : Component
 
         ITouchSurface? best = null;
         TouchSurfaceHit bestHit = default;
-        world.CopyLiveInteractionTargetsTo(_targets);
-        for (int i = 0; i < _targets.Count; i++)
+        // a graph's cards from its view, only the ones near the fingertip, the rest from the world's list
+        _scan.Clear();
+        _scan.AddRange(world.LiveLooseInteractionTargets());
+        Scripting.ScriptGraphView.GatherBeam(world, origin, direction, length, 0f, _scan);
+        var targets = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_scan);
+        for (int i = 0; i < targets.Length; i++)
         {
-            if (_targets[i] is not ITouchSurface surface || !surface.AcceptsPhysicalTouch)
+            if (targets[i] is not ITouchSurface surface || !surface.AcceptsPhysicalTouch)
                 continue;
-            if (_targets[i] is not Component component || component.IsDestroyed || !component.Enabled.Value)
+            if (targets[i] is not Component component || component.IsDestroyed || !component.Enabled.Value)
                 continue;
             var slot = component.Slot;
             if (slot == null || slot.IsDestroyed || !slot.IsActive || IsOwnOrHeld(slot))
                 continue;
             if (!surface.TryTouchProject(in origin, in direction, length, out var hit))
                 continue;
-            // Into the face only: a ray arriving from behind a single-sided panel is a hand reaching
-            // through it, not a press on it.
+            // into the face only, a ray from behind a single-sided panel is a hand reaching through, not a press
             if (float3.Dot(direction, hit.Normal) >= 0f)
                 continue;
             if (best == null || hit.Distance < bestHit.Distance)
@@ -228,10 +215,6 @@ public sealed class CanvasTouchSource : Component
         float releaseDepth = ReleaseDepth.Value;
         if (!ReferenceEquals(best, _surface))
         {
-            // A press dragged onto another panel is cancelled, not carried. A hand that arrives on a
-            // surface from BEHIND its face (it slid in from the side, the panel appeared around it, or
-            // the panel it was holding let go) has to come back out before it may press; a fast stab
-            // that crossed the face this frame is a press like any other, so the last tip decides. -xlinka
             Release();
             float previousDepth = hadPreviousTip
                 ? -float3.Dot(previousTip - bestHit.Point, bestHit.Normal)
@@ -257,8 +240,8 @@ public sealed class CanvasTouchSource : Component
         _disarmPlaneValid = true;
     }
 
-    // With nothing under the tip, a disarmed hand arms again once it is back in front of the face it
-    // was last on; sliding off a key sideways keeps it inside that plane, and disarmed.
+    // nothing under the tip, a disarmed hand re-arms once back in front of the face it was last on
+    // sliding off a key sideways stays inside that plane so it stays disarmed
     private void UpdateArming(in float3 tip)
     {
         if (_armed)
@@ -273,9 +256,9 @@ public sealed class CanvasTouchSource : Component
             _armed = true;
     }
 
-    // Through ClearTouchPointer, never a pressed=false update, so a tip dragged sideways off a key
-    // cancels instead of typing it, the same thing a mouse does when you slide off a button before
-    // letting go. A straight withdraw still types, because that path comes through UpdateTouchPointer.
+    // ClearTouchPointer, never a pressed=false update, so dragging sideways off a key cancels like a mouse sliding
+    // off a button
+    // a straight withdraw still types, that path goes through UpdateTouchPointer
     public void Release()
     {
         var surface = _surface;
@@ -292,8 +275,7 @@ public sealed class CanvasTouchSource : Component
     private static bool IsGone(ITouchSurface surface)
         => surface is Component component && (component.IsDestroyed || component.Slot == null || component.Slot.IsDestroyed);
 
-    // The avatar's fingertip through this hand's probe, else the tracked hand's index tip, else the
-    // controller itself aiming down its -Z.
+    // avatar fingertip via this hand's probe, else the tracked index tip, else the controller aiming down its -Z
     private bool TryResolveTip(out float3 tip, out float3 direction)
     {
         var probe = ResolveProbe();
@@ -365,8 +347,7 @@ public sealed class CanvasTouchSource : Component
         return _probe;
     }
 
-    // A panel attached to this hand, or one this hand is holding: its tip is inside it for as long as
-    // the hold lasts, and a wrist panel cannot be poked by the wrist it is on.
+    // panels on or held by this hand, the tip sits inside them during a hold and a wrist panel cant be poked by its own wrist
     private bool IsOwnOrHeld(Slot surfaceSlot)
     {
         var root = HandRoot.Target ?? Slot?.Parent ?? Slot;

@@ -13,8 +13,8 @@ using System.Runtime.Intrinsics;
 
 namespace Lumora.Audio;
 
-// The RNNoise graph (compute_rnn) with its recurrent state and scratch: two conv1d layers of
-// kernel 3, three GRUs, then the 32 band gains and the voice probability from all four outputs.
+// compute_rnn with its recurrent state and scratch, two conv1d layers with kernel 3, three GRUs, then 32 band gains
+// and the voice probability from all four outputs
 internal sealed class RnnoiseNetwork
 {
     internal const int FeatureCount = 65;
@@ -55,7 +55,7 @@ internal sealed class RnnoiseNetwork
         Array.Clear(_gru3State);
     }
 
-    // Writes GainCount band gains and returns the voice probability.
+    // writes GainCount band gains, returns voice probability
     internal float Compute(ReadOnlySpan<float> features, Span<float> gains)
     {
         RnnoiseModel m = _model;
@@ -75,8 +75,7 @@ internal sealed class RnnoiseNetwork
         return _vad[0];
     }
 
-    // compute_generic_conv1d: the layer sees the two previous inputs followed by this one, the
-    // state keeps the last two, tanh on the way out.
+    // compute_generic_conv1d, layer sees the two previous inputs then this one, state keeps the last two, tanh on the way out
     private void Conv1d(FloatLinearLayer layer, Span<float> output, float[] state, ReadOnlySpan<float> input)
     {
         Span<float> tmp = ConvWindow(state, input);
@@ -101,7 +100,7 @@ internal sealed class RnnoiseNetwork
         return tmp;
     }
 
-    // compute_generic_gru, reset gate applied after the recurrent matrix.
+    // compute_generic_gru, reset gate applied after the recurrent matrix
     private void Gru(Int8LinearLayer inputWeights, Int8LinearLayer recurrentWeights, float[] state, ReadOnlySpan<float> input)
     {
         int n = state.Length;

@@ -7,7 +7,6 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components.Utility;
 
-// Advances a field to the next entry in a list when the control is worked, wrapping at the end.
 [ComponentCategory("Interaction/Touch")]
 [ComponentGenericTypes(GenericTypeGroup.Values)]
 public class TouchCycleValue<T> : TouchResponder
@@ -31,8 +30,7 @@ public class TouchCycleValue<T> : TouchResponder
         if (target == null || !target.CanWrite || count == 0)
             return;
 
-        // A value that is not in the list starts the cycle at the first entry, rather than being
-        // treated as index -1 and jumping to the last.
+        // a value not in the list starts at the first entry, not index -1 jumping to the last
         int index = Values.IndexOf(target.Value);
         index = index < 0 ? 0 : SelectionIndex.Wrap(index + 1, count);
         target.Value = Values[index];

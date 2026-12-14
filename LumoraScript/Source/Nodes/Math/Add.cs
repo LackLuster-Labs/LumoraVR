@@ -7,8 +7,7 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// Vectors and colors go lane by lane. A date or span of time pushed past the ends of its range holds at
-// the end.
+// vectors and colors per lane. dates and time spans clamp at the ends of their range
 [Variadic]
 [Node("Math/Add", Description = "Adds the input values together.",
     Keywords = "plus, sum, total")]

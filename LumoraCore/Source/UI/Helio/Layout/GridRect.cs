@@ -5,9 +5,8 @@ using System;
 
 namespace Helio.UI.Layout;
 
-// An integer rectangle in grid-cell coordinates: the placement record for a widget in a WidgetGrid.
-// (X,Y) is the min corner cell, Width/Height are in cells. This is what the 2D placement engine packs
-// and collision-checks, and what serializes as "[X=0;Y=0;W=2;H=1]" for authored default layouts. -xlinka
+// (X,Y) = min corner cell, Width/Height in cells. packed and collision-checked by the 2D placement engine
+// serializes as "[X=0;Y=0;W=2;H=1]" for authored default layouts -xlinka
 public readonly struct GridRect : IEquatable<GridRect>
 {
     public readonly int X;
@@ -26,7 +25,7 @@ public readonly struct GridRect : IEquatable<GridRect>
     public int Right => X + Width;
     public int Top => Y + Height;
 
-    // Half-open: rects sharing only an edge do not intersect.
+    // half-open, rects sharing only an edge don't intersect
     public bool Intersects(in GridRect other)
         => X < other.Right && other.X < Right && Y < other.Top && other.Y < Top;
 
@@ -38,7 +37,7 @@ public readonly struct GridRect : IEquatable<GridRect>
 
     public override string ToString() => $"[X={X};Y={Y};W={Width};H={Height}]";
 
-    // Parses "[X=0;Y=0;W=2;H=1]" (whitespace and brackets tolerant); false on malformed input.
+    // "[X=0;Y=0;W=2;H=1]", tolerant of whitespace and brackets, false on malformed input
     public static bool TryParse(string? s, out GridRect rect)
     {
         rect = default;

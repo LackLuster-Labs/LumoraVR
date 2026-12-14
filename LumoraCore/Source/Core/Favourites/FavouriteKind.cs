@@ -3,7 +3,7 @@
 
 namespace Lumora.Core;
 
-// What an inventory item can stand in for. Stored by name, so the order is free to change.
+// stored by name, order is free to change
 public enum FavouriteKind
 {
     Avatar,

@@ -10,9 +10,9 @@ public enum GraphValueKind : byte
     Number,
     String,
 
-    // {"binding": n}: the object bound in the host's slot n.
+    // {"binding": n} = the object bound in the hosts slot n
     Binding,
 
-    // A short list of numbers, the constant form of a vector.
+    // short list of numbers, the constant form of a vector
     Numbers
 }

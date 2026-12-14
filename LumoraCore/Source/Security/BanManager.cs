@@ -3,14 +3,18 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 
 namespace Lumora.Core.Security;
 
-// The authority checks IsBanned when a user tries to join.
+// callable from any thread; scope world bans by record identity, never display name - xlinka
 public static class BanManager
 {
     private const string GlobalBanRoot = "Security.Ban.Blacklist";
-    private const string WorldBanRoot = "Security.Ban.WorldBlacklist";
+    private const string WorldBanRoot = "Security.Ban.Worlds";
+    // lists from before bans went by record, keyed by world name. read once per record and copied over, never written
+    private const string NamedBanRoot = "Security.Ban.WorldBlacklist";
+    private const string MovedRoot = "Security.Ban.Moved";
 
     public readonly struct BanEntry
     {
@@ -30,7 +34,7 @@ public static class BanManager
     private static readonly HashSet<string> _tempUserIds = new(StringComparer.Ordinal);
     private static readonly HashSet<string> _tempMachineIds = new(StringComparer.Ordinal);
 
-    // TEMP BANS (this process only) - "keep them out until restart" without persisting.
+    // TEMP BANS (this process only): until restart, not persisted
 
     public static void TempBan(string? userId, string? machineId)
     {
@@ -50,94 +54,210 @@ public static class BanManager
         }
     }
 
-    // PERSISTENT BANS (via the Settings store). worldKey null/empty = a global ban.
+    // HOLD OUT after a kick, this world only, this process only, gone when the time runs out
+    // wall clock not world time, it has to keep counting while nobody is in -xlinka
+    public static readonly TimeSpan KickHold = TimeSpan.FromMinutes(5);
 
-    public static string BanRoot(string? worldKey)
-        => string.IsNullOrEmpty(worldKey) ? GlobalBanRoot : WorldBanRoot + "." + Sanitize(worldKey!);
+    private static readonly Dictionary<string, DateTime> _holds = new(StringComparer.Ordinal);
 
-    private static string BanEntryRoot(string banId, string? worldKey) => BanRoot(worldKey) + "." + banId;
-
-    public static void AddBan(string? username, string? userId, string? machineId, string? worldKey = null)
+    public static void HoldOut(World? world, string? userId, string? machineId, TimeSpan time)
     {
-        // Replace any existing ban for this user in this scope.
-        if (!string.IsNullOrEmpty(userId))
-            RemoveBanByUserId(userId, worldKey);
-
-        var root = BanEntryRoot(Guid.NewGuid().ToString("N"), worldKey) + ".";
-        Settings.WriteValue(root + "Username", username ?? "");
-        if (!string.IsNullOrWhiteSpace(userId)) Settings.WriteValue(root + "UserId", userId!);
-        if (!string.IsNullOrWhiteSpace(machineId)) Settings.WriteValue(root + "MachineId", machineId!);
-    }
-
-    public static bool RemoveBanByUserId(string userId, string? worldKey = null)
-    {
-        var banId = FindBanByProperty("UserId", userId, worldKey);
-        if (banId == null) return false;
-        Settings.ClearSettings(BanEntryRoot(banId, worldKey));
-        return true;
-    }
-
-    // A world that changes its name keeps its bans. The old name's list stays, in case another world still
-    // goes by it. -xlinka
-    public static void CopyWorldBans(string? fromWorldKey, string? toWorldKey)
-    {
-        if (string.IsNullOrEmpty(fromWorldKey) || string.IsNullOrEmpty(toWorldKey)
-            || BanRoot(fromWorldKey) == BanRoot(toWorldKey))
+        string key = KeyOf(world);
+        if (key.Length == 0 || time <= TimeSpan.Zero)
             return;
-        foreach (var ban in ListBans(fromWorldKey))
+        var until = DateTime.UtcNow + time;
+        lock (_lock)
         {
-            string? userId = ban.UserId.Length > 0 ? ban.UserId : null;
-            string? machineId = ban.MachineId.Length > 0 ? ban.MachineId : null;
-            if ((userId == null && machineId == null) || IsBannedIn(userId, machineId, toWorldKey))
-                continue;
-            AddBan(ban.Username, userId, machineId, toWorldKey);
+            if (!string.IsNullOrEmpty(userId)) _holds[key + "|u|" + userId] = until;
+            if (!string.IsNullOrEmpty(machineId)) _holds[key + "|m|" + machineId] = until;
         }
     }
 
-    public static bool IsBanned(string? userId, string? machineId, string? worldKey = null)
+    public static bool IsHeldOut(World? world, string? userId, string? machineId)
     {
-        if (IsTempBanned(userId, machineId)) return true;
-        if (IsBannedIn(userId, machineId, null)) return true;
-        return !string.IsNullOrEmpty(worldKey) && IsBannedIn(userId, machineId, worldKey);
+        string key = KeyOf(world);
+        if (key.Length == 0)
+            return false;
+        var now = DateTime.UtcNow;
+        lock (_lock)
+        {
+            return Held(key + "|u|", userId, now) || Held(key + "|m|", machineId, now);
+        }
     }
 
-    private static bool IsBannedIn(string? userId, string? machineId, string? worldKey)
+    private static bool Held(string prefix, string? id, DateTime now)
     {
-        foreach (var banId in Settings.ListSettings(BanRoot(worldKey)))
+        if (string.IsNullOrEmpty(id) || !_holds.TryGetValue(prefix + id, out var until))
+            return false;
+        if (until > now)
+            return true;
+        _holds.Remove(prefix + id);
+        return false;
+    }
+
+    // key priority: saved item, published world, session fallback; saving under a new key transfers bans
+    // network threads also read these fields; the table is locked - xlinka
+    private sealed class KeyState
+    {
+        public readonly string Fallback = "S-" + Guid.NewGuid().ToString("N");
+        public string? Last;
+    }
+
+    private static readonly ConditionalWeakTable<World, KeyState> _keys = new();
+
+    public static string KeyOf(World? world)
+    {
+        if (world == null)
+            return string.Empty;
+        var state = _keys.GetValue(world, _ => new KeyState());
+        string key = RecordKey(world) ?? state.Fallback;
+        string? from;
+        bool changed;
+        lock (_lock)
         {
-            var root = BanEntryRoot(banId, worldKey) + ".";
-            if (!string.IsNullOrEmpty(userId) && Settings.ReadValue<string?>(root + "UserId", null) == userId)
+            from = state.Last;
+            changed = !string.Equals(from, key, StringComparison.Ordinal);
+            if (changed)
+                state.Last = key;
+        }
+        if (changed)
+            Carry(world, from, key);
+        return key;
+    }
+
+    private static string? RecordKey(World world)
+    {
+        string? item = world.SavedItemId;
+        if (!string.IsNullOrEmpty(item))
+            return "I-" + item;
+        string? published = world.PublishedWorldId;
+        return string.IsNullOrEmpty(published) ? null : "P-" + published;
+    }
+
+    // a record seen the first time also takes the name keyed list it went by, once, so an unban after that sticks
+    // the name list stays put, it cant tell which of two same named worlds a ban was for -xlinka
+    private static void Carry(World world, string? from, string to)
+    {
+        if (!string.IsNullOrEmpty(from))
+            CopyBans(WorldRoot(from), to);
+        if (to.StartsWith("S-", StringComparison.Ordinal))
+            return;
+        string marker = MovedRoot + "." + Sanitize(to);
+        if (Settings.ReadValue<string?>(marker, null) != null)
+            return;
+        string name = world.WorldName?.Value ?? string.Empty;
+        if (name.Length > 0)
+            CopyBans(NamedBanRoot + "." + Sanitize(name), to);
+        Settings.WriteValue(marker, name.Length > 0 ? name : "-");
+    }
+
+    private static void CopyBans(string fromRoot, string to)
+    {
+        foreach (var ban in ListAt(fromRoot))
+        {
+            string? userId = ban.UserId.Length > 0 ? ban.UserId : null;
+            string? machineId = ban.MachineId.Length > 0 ? ban.MachineId : null;
+            if ((userId == null && machineId == null) || IsBannedAt(userId, machineId, WorldRoot(to)))
+                continue;
+            AddBanAt(ban.Username, userId, machineId, WorldRoot(to));
+        }
+    }
+
+    // PERSISTENT BANS via the Settings store
+
+    private static string WorldRoot(string worldKey) => WorldBanRoot + "." + Sanitize(worldKey);
+
+    public static void AddBan(string? username, string? userId, string? machineId, World? world)
+    {
+        string key = KeyOf(world);
+        if (key.Length > 0)
+            AddBanAt(username, userId, machineId, WorldRoot(key));
+    }
+
+    public static void AddGlobalBan(string? username, string? userId, string? machineId)
+        => AddBanAt(username, userId, machineId, GlobalBanRoot);
+
+    private static void AddBanAt(string? username, string? userId, string? machineId, string root)
+    {
+        if (!string.IsNullOrEmpty(userId))
+            RemoveAt("UserId", userId!, root);
+
+        var entry = root + "." + Guid.NewGuid().ToString("N") + ".";
+        Settings.WriteValue(entry + "Username", username ?? "");
+        if (!string.IsNullOrWhiteSpace(userId)) Settings.WriteValue(entry + "UserId", userId!);
+        if (!string.IsNullOrWhiteSpace(machineId)) Settings.WriteValue(entry + "MachineId", machineId!);
+    }
+
+    public static bool RemoveBanByUserId(string userId, World? world)
+    {
+        string key = KeyOf(world);
+        return key.Length > 0 && RemoveAt("UserId", userId, WorldRoot(key));
+    }
+
+    private static bool RemoveAt(string property, string value, string root)
+    {
+        var banId = FindBanByProperty(property, value, root);
+        if (banId == null) return false;
+        Settings.ClearSettings(root + "." + banId);
+        return true;
+    }
+
+    // world null checks the global list and the session wide temp bans only
+    public static bool IsBanned(string? userId, string? machineId, World? world)
+    {
+        if (IsTempBanned(userId, machineId)) return true;
+        if (IsBannedAt(userId, machineId, GlobalBanRoot)) return true;
+        if (world == null) return false;
+        if (IsHeldOut(world, userId, machineId)) return true;
+        string key = KeyOf(world);
+        return key.Length > 0 && IsBannedAt(userId, machineId, WorldRoot(key));
+    }
+
+    private static bool IsBannedAt(string? userId, string? machineId, string root)
+    {
+        foreach (var banId in Settings.ListSettings(root))
+        {
+            var entry = root + "." + banId + ".";
+            if (!string.IsNullOrEmpty(userId) && Settings.ReadValue<string?>(entry + "UserId", null) == userId)
                 return true;
-            if (!string.IsNullOrEmpty(machineId) && Settings.ReadValue<string?>(root + "MachineId", null) == machineId)
+            if (!string.IsNullOrEmpty(machineId) && Settings.ReadValue<string?>(entry + "MachineId", null) == machineId)
                 return true;
         }
         return false;
     }
 
-    private static string? FindBanByProperty(string property, string matchValue, string? worldKey)
+    private static string? FindBanByProperty(string property, string matchValue, string root)
     {
-        foreach (var banId in Settings.ListSettings(BanRoot(worldKey)))
+        foreach (var banId in Settings.ListSettings(root))
         {
-            if (Settings.ReadValue<string?>(BanEntryRoot(banId, worldKey) + "." + property, null) == matchValue)
+            if (Settings.ReadValue<string?>(root + "." + banId + "." + property, null) == matchValue)
                 return banId;
         }
         return null;
     }
 
-    public static List<BanEntry> ListBans(string? worldKey = null)
+    public static List<BanEntry> ListBans(World? world)
+    {
+        string key = KeyOf(world);
+        return key.Length == 0 ? new List<BanEntry>() : ListAt(WorldRoot(key));
+    }
+
+    public static List<BanEntry> ListGlobalBans() => ListAt(GlobalBanRoot);
+
+    private static List<BanEntry> ListAt(string root)
     {
         var result = new List<BanEntry>();
-        foreach (var banId in Settings.ListSettings(BanRoot(worldKey)))
+        foreach (var banId in Settings.ListSettings(root))
         {
-            var root = BanEntryRoot(banId, worldKey) + ".";
+            var entry = root + "." + banId + ".";
             result.Add(new BanEntry(
-                Settings.ReadValue<string?>(root + "UserId", null) ?? "",
-                Settings.ReadValue<string?>(root + "MachineId", null) ?? "",
-                Settings.ReadValue<string?>(root + "Username", null) ?? ""));
+                Settings.ReadValue<string?>(entry + "UserId", null) ?? "",
+                Settings.ReadValue<string?>(entry + "MachineId", null) ?? "",
+                Settings.ReadValue<string?>(entry + "Username", null) ?? ""));
         }
         return result;
     }
 
-    // World keys become part of a dotted settings path, so strip dots.
+    // world keys go into a dotted settings path, so no dots
     private static string Sanitize(string value) => value.Replace('.', '_');
 }

@@ -2,21 +2,14 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Core.Assets;
+using Lumora.Core.Math;
 using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// What a texture is on this machine: its size in pixels, how many mip levels a pixel read gives here,
-// whether it holds values past 1 (a half-float picture), and how many frames a strip stacks down it.
-// Readable says whether Get Texture Pixel and Sample Texture UV can read it: a camera's or a video's
-// picture lives on the graphics card alone. A loaded picture's pixels come back from its file on the
-// first read, so those nodes can answer not ok for a moment after readable says true. Nothing while it
-// loads. The size can differ between
-// machines, each loading the resolution its settings allow. format is how the picture is stored: as the
-// graphics card holds it once the renderer has said, else as it was decoded, and unknown for a camera's
-// or a video's picture.
-[Node("Assets/Textures/Texture Info", Capability.WorldRead, Description = "What a texture is on this machine: its size in pixels, how many mip levels a pixel read gives here, whether it holds values past 1 (a half-float picture), and how many frames a strip stacks down it.",
-    Keywords = "texture size, resolution, width, height, dimensions")]
+[Node("Assets/Textures/Texture Info", Capability.WorldRead, Description = "What a texture is on this machine: its size in pixels, how many mip levels a pixel read gives here, whether it holds values past 1 (a half-float picture), and how many frames a strip stacks down it. A volume texture gives its size in texels on each axis, its mip levels, whether it holds half floats, and its texel format.",
+    Keywords = "texture size, resolution, width, height, dimensions, 3d texture size, volume size, depth, texel format")]
+[FormerName("VolumeTextureInfo", Signature = "volumeTexture")]
 public sealed class TextureInfo : ReadNode
 {
     [return: Port("width")]
@@ -52,5 +45,25 @@ public sealed class TextureInfo : ReadNode
             default:
                 return 0;
         }
+    }
+
+    [return: Port("size")]
+    public static int3 Run(ScriptContext ctx, IAssetProvider<VolumeTextureAsset>? texture, out int mips, out bool hdr, out bool readable,
+        out TextureFormatKind format)
+    {
+        var texels = ScriptVolumes.Texels(ctx, texture);
+        if (texels == null)
+        {
+            mips = 0;
+            hdr = false;
+            readable = false;
+            format = TextureFormatKind.Unknown;
+            return default;
+        }
+        mips = texels.Levels;
+        hdr = texels.Format == VolumeTexelFormat.RgbaHalf;
+        readable = true;
+        format = hdr ? TextureFormatKind.RGBA16F : TextureFormatKind.RGBA8;
+        return texels.Size;
     }
 }

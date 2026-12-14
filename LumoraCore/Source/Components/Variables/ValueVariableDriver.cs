@@ -6,19 +6,14 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components.Variables;
 
-// Reads a named variable and drives a field with it. This is the consuming half of the system: no
-// reference to whoever declared the variable, just a name and a target.
-//
-// A driver never supplies a value, so a variable that only has drivers on it counts as absent and
-// every one of them falls back to its own DefaultValue. That is what makes a driver safe to author
-// against a variable the content might not carry. -xlinka
+// drivers supply no value so a variable with only drivers counts as absent and each falls back to its DefaultValue -xlinka
 [ComponentCategory("Data/Variables")]
 [ComponentGenericTypes(GenericTypeGroup.Values)]
 public class ValueVariableDriver<T> : VariableBase<T>
 {
     public readonly FieldDrive<T> Target;
 
-    // Written to the target whenever the named variable does not exist.
+    // written to the target when the variable doesn't exist
     public readonly Sync<T> DefaultValue;
 
     public ValueVariableDriver()
@@ -27,7 +22,6 @@ public class ValueVariableDriver<T> : VariableBase<T>
         DefaultValue = new Sync<T>(this, SyncCoder.GetDefault<T>());
     }
 
-    // See Variables.IsSupportedValueType.
     public static bool IsValidGenericType => Variables.IsSupportedValueType(typeof(T));
 
     public override bool IsWriteOnly => true;
@@ -52,8 +46,7 @@ public class ValueVariableDriver<T> : VariableBase<T>
     {
         base.OnChanges();
 
-        // Unconditional push on a changes pass, which only runs when something about this component
-        // actually moved: the bound value, the target link resolving, or the default being edited.
+        // push every time, changes only runs when the bound value, the target link or the default moved
         PushToTarget(binding != null ? binding.LastValue : DefaultValue.Value);
     }
 
@@ -62,15 +55,15 @@ public class ValueVariableDriver<T> : VariableBase<T>
         if (binding == null || !binding.HasVariable)
             value = DefaultValue.Value;
 
-        // A no-op unless the drive link was granted, so there is nothing to check first.
+        // no-op unless the drive link was granted, no need to check first
         Target.SetValue(value);
     }
 
     protected override void BuildExtraInspectorRows(UIBuilder ui)
     {
-        InspectorStats.AddRow(ui, "Target", Target.Field == null
-            ? "none"
-            : Target.IsLinkValid ? Target.Field.ParentHierarchyToString() : "linked, not granted");
-        InspectorStats.AddRow(ui, "Source", HasVariable ? "variable" : "default value");
+        InspectorStats.AddRow(ui, VariablesLocale.Target, Target.Field == null
+            ? VariablesLocale.None
+            : Target.IsLinkValid ? Target.Field.ParentHierarchyToString() : VariablesLocale.NotGranted);
+        InspectorStats.AddRow(ui, VariablesLocale.Source, HasVariable ? VariablesLocale.FromVariable : VariablesLocale.DefaultValue);
     }
 }

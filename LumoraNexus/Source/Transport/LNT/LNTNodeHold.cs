@@ -15,11 +15,6 @@ using LumoraLogger = Lumora.Nexus.Diagnostics.NexusLog;
 
 namespace Lumora.Nexus.Transport.LNT;
 
-// A hosted session held on a node over TCP, for a host whose UDP never reaches the node (PROTOCOL.md section
-// 11). It waits while the session's UDP registration comes up; if none has after a few seconds, it holds the
-// session on the first listed node with a TCP gate, with the session's own secret, and joiners are rung over this
-// connection. Once UDP registers it lets go again. A node that refuses or drops it rests for two minutes while the
-// next one is tried. -xlinka
 internal sealed class LNTNodeHold
 {
     private static readonly TimeSpan UdpGrace = TimeSpan.FromSeconds(4);
@@ -45,12 +40,12 @@ internal sealed class LNTNodeHold
         _udpHeld = udpHeld;
     }
 
-    // lnt-nat://<node>:<main port>/<sessionId> while held, null otherwise.
+    // lnt-nat://<node>:<main port>/<sessionId> while held, else null
     public Uri? Uri => _uri;
 
     public NetworkNode? Node => _uri != null ? _node : null;
 
-    // Raised off the main thread whenever Uri changes.
+    // raised off the main thread
     public event Action? Changed;
 
     public void Start()
@@ -241,7 +236,7 @@ internal sealed class LNTNodeHold
 
     private static string RestKey(NetworkNode node) => node.Id + "|" + node.Address + ":" + node.Port;
 
-    // Lines off the hold's socket. Nothing but lines ever comes on it, so it may read ahead.
+    // only lines ever arrive on the hold socket, so reading ahead is fine
     private sealed class LineReader
     {
         private readonly Socket _socket;

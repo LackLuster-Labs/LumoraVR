@@ -6,14 +6,6 @@ using System.IO;
 
 namespace Lumora.Core.Assets.Animation;
 
-// Keyframed track that blends between keys: the workhorse for transforms, blend-shape weights and
-// anything else with a meaningful midpoint.
-//
-// Interpolation is stored per key so one track can hold a stepped section next to a smooth one, but
-// the common case (every key the same mode) costs one byte for the whole track instead of one byte
-// per key - the per-key array only materializes when a key actually disagrees. Same trick for
-// tangents: no cubic keys, no tangent arrays. On a skeletal clip that is thousands of keys per bone
-// across dozens of bones, so it is worth the branch. -xlinka
 public sealed class CurveAnimationTrack<T> : AnimationTrackBase, IAnimationTrack<T>
 {
     private static readonly IAnimationValueCodec<T> Codec =
@@ -21,11 +13,11 @@ public sealed class CurveAnimationTrack<T> : AnimationTrackBase, IAnimationTrack
 
     private T[] _values = Array.Empty<T>();
 
-    // Null while every key shares _sharedInterpolation.
+    // null while every key shares _sharedInterpolation
     private KeyframeInterpolation[]? _interpolations;
     private KeyframeInterpolation _sharedInterpolation = KeyframeInterpolation.Linear;
 
-    // Null until a cubic key is added. Value-per-second, in the track's own units.
+    // null until a cubic key is added. value per second in the track's own units
     private T[]? _inTangents;
     private T[]? _outTangents;
 
@@ -42,14 +34,11 @@ public sealed class CurveAnimationTrack<T> : AnimationTrackBase, IAnimationTrack
     public KeyframeInterpolation KeyInterpolation(int index)
         => _interpolations != null ? _interpolations[index] : _sharedInterpolation;
 
-    // The type default on a track that has never held a cubic key.
+    // type default if the track never had a cubic key
     public T KeyInTangent(int index) => _inTangents != null ? _inTangents[index] : default!;
 
     public T KeyOutTangent(int index) => _outTangents != null ? _outTangents[index] : default!;
 
-    // Keys may arrive in any order; they are kept sorted by time. A type with no meaningful midpoint
-    // (bool, string) is forced to Step regardless of what is asked for, so the file can never claim
-    // an interpolation the sampler would have to ignore.
     public void AddKey(float time, T value,
         KeyframeInterpolation interpolation = KeyframeInterpolation.Linear,
         T inTangent = default!, T outTangent = default!)
@@ -69,7 +58,7 @@ public sealed class CurveAnimationTrack<T> : AnimationTrackBase, IAnimationTrack
 
         int index = InsertIndexFor(time);
 
-        // Materialize the per-key arrays lazily, the first time a key disagrees with the shared state.
+        // per-key arrays get created lazily the first time a key differs from the shared state
         if (_interpolations == null && interpolation != _sharedInterpolation)
         {
             if (_count == 0)
@@ -122,7 +111,7 @@ public sealed class CurveAnimationTrack<T> : AnimationTrackBase, IAnimationTrack
         int i = FindKey(time);
         if (i < 0)
         {
-            // Before the first key: hold the first value rather than extrapolating backwards.
+            // before the first key, hold the first value, no backwards extrapolation
             value = _values[0];
             return true;
         }
@@ -144,7 +133,7 @@ public sealed class CurveAnimationTrack<T> : AnimationTrackBase, IAnimationTrack
         float span = t1 - t0;
         if (span <= 0f)
         {
-            // Two keys at the same instant: a step, not a divide by zero.
+            // two keys at the same time = step, not a divide by zero
             value = _values[i + 1];
             return true;
         }

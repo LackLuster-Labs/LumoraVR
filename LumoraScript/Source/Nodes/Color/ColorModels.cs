@@ -6,9 +6,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// HSV and HSL for the color nodes, on top of the math library's HSV. A NaN never reaches a channel: NaN
-// going in reads as 0 and an infinity as the largest float, then the hue wraps and the rest clamp. HSL is
-// HSV seen another way: lightness l at saturation s is brightness l + s min(l, 1 - l). -xlinka
+// Sanitize NaN to zero and infinities to finite limits before hue wrapping or channel clamping. - xlinka
+// HSV brightness from HSL is l + s * min(l, 1 - l). - xlinka
 internal static class ColorModels
 {
     public static float Finite(float value)
@@ -18,17 +17,17 @@ internal static class ColorModels
 
     public static void ToHsv(float r, float g, float b, out float hue, out float saturation, out float brightness)
     {
-        (hue, saturation, brightness) = new colorHDR(r, g, b).ToHSV();
+        (hue, saturation, brightness) = new colorHDR(Finite(r), Finite(g), Finite(b)).ToHSV();
         if (float.IsNaN(hue))
             hue = 0f;
         saturation = Unit(saturation);
     }
 
     public static color FromHsv(float hue, float saturation, float brightness, float alpha)
-        => color.FromHSV(Finite(hue), Finite(saturation), Finite(brightness), alpha);
+        => color.FromHSV(Finite(hue), Finite(saturation), Finite(brightness), Unit(alpha));
 
     public static colorHDR FromHsvHdr(float hue, float saturation, float brightness, float alpha)
-        => colorHDR.FromHSV(Finite(hue), Finite(saturation), Finite(brightness), alpha);
+        => colorHDR.FromHSV(Finite(hue), Finite(saturation), Finite(brightness), Unit(alpha));
 
     public static void ToHsl(color value, out float hue, out float saturation, out float lightness)
     {

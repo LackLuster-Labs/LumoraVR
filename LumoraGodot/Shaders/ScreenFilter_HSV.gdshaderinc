@@ -1,6 +1,4 @@
-// Hue, saturation and value of whatever is behind the surface: each scaled by hsv_multiply, then
-// shifted by hsv_offset. Hue wraps, saturation clamps, value is left free so HDR survives. The
-// conversion pair works without clipping, so a package's offsets and multipliers land the same. -xlinka
+// Hue wraps, saturation clamps, value remains unclipped for HDR. Apply multiplication before offset.
 
 #include "res://Shaders/ScreenFilter_Raster.gdshaderinc"
 

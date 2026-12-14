@@ -3,11 +3,6 @@
 
 namespace Lumora.Core.Components.Data;
 
-// Storage components whose entries are world references rather than values: a set of spawn points, the
-// slots a tool cycles through, a named lookup something else drives off. Entries are real reference
-// members, so each one is a drop target, follows the clone on duplicate, and comes back resolved after
-// a save. See ReferenceHolder for the single-entry version. -xlinka
-
 [ComponentCategory("Data")]
 [ComponentGenericTypes(GenericTypeGroup.WorldElements, typeof(Component))]
 public class ReferenceList<T> : Component where T : class, IWorldElement

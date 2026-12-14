@@ -11,17 +11,9 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Social;
 
-// The signed-in account's people, kept in step with the cloud.
-//
-// On a sign in every list is fetched; from then on the live feed patches them, and every time the feed comes
-// back up they are fetched again, since it replays nothing it pushed while down. Answers to this machine's own
-// calls are applied at once rather than waiting for the feed's copy of the same news, and every change is
-// applied so that hearing it twice changes nothing.
-//
-// Every change lands on the update, handed over through the post action, and the events are raised there
-// right after it. The lists are replaced whole, never edited, so any thread can read them. A fetch that
-// overlaps feed events keeps them: whatever the feed said after the fetch began is applied again on top of
-// what came back. -xlinka
+// refetch on reconnect because the feed has no replay; apply all changes idempotently, including local call results
+// replace whole lists on the update thread so other threads can read snapshots
+// reapply feed events received after each fetch started - xlinka
 public sealed class SocialService : ISocialService, IDisposable
 {
     private static readonly TimeSpan[] RetryLadder =
@@ -53,13 +45,18 @@ public sealed class SocialService : ISocialService, IDisposable
     private volatile string? _selfId;
     private volatile bool _ready;
     private volatile string? _ownMode;
+    private volatile string? _ownAvatar;
+    private volatile bool _ownAnimated;
 
-    // Goes up on every sign in and out, on the update. Anything that went to the cloud for an older account
-    // drops its answer.
+    // update thread only. the mode the service holds, for a refused press to revert to
+    // and a count of local sets, so a profile read that started before a press doesn't clobber it
+    private string? _ownModeHeld;
+    private int _ownModeSets;
+
+    // bumped on each sign in and out, on the update. cloud replies for an older account get dropped
     private int _account;
 
-    // The update's own: messages already counted and raised, the same for messages gone again, and the feed
-    // events heard while a fetch was out.
+    // update-only state
     private readonly HashSet<string> _seenMessages = new(StringComparer.Ordinal);
     private readonly Queue<string> _seenOrder = new();
     private readonly HashSet<string> _goneMessages = new(StringComparer.Ordinal);
@@ -68,19 +65,19 @@ public sealed class SocialService : ISocialService, IDisposable
     private bool _recountAfterReplay;
 
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
+    private readonly SemaphoreSlim _modeGate = new(1, 1);
     private int _refreshWanted;
     private int _retryStep;
     private int _profileRefreshQueued;
     private bool _disposed;
 
-    // post runs an action on the engine's update. where builds this machine's presence report from the
-    // account's own status mode; without it nothing is reported.
-    public SocialService(ISocialBackend backend, Action<Action> post, Func<string?, PresenceReportBody>? where = null)
+    // post runs an action on the engine update. where builds this machine's presence report, null = no reporting
+    public SocialService(ISocialBackend backend, Action<Action> post, Func<PresenceReportBody>? where = null)
     {
         _backend = backend;
         _post = post;
         if (where != null)
-            _presence = new PresenceReporter(backend, () => where(_ownMode), post);
+            _presence = new PresenceReporter(backend, where, post);
 
         backend.SignedIn += OnSignedIn;
         backend.SignedOut += OnSignedOut;
@@ -109,10 +106,10 @@ public sealed class SocialService : ISocialService, IDisposable
     public IReadOnlyList<BlockInfo> Blocks => _blocks.List;
     public int UnreadTotal => _unread.Total;
 
-    // The account's own status mode as its profile last said, null until known.
     public string? OwnStatusMode => _ownMode;
+    public string? OwnAvatarHash => _ownAvatar;
+    public bool OwnAnimatedPictures => _ownAnimated;
 
-    // What was last told to the service about where this machine is, null before the first report lands.
     public PresenceReportBody? LastPresenceReport => _presence?.LastSent;
 
     public FriendInfo? FindFriend(string userId)
@@ -127,16 +124,15 @@ public sealed class SocialService : ISocialService, IDisposable
 
     public event Action? Changed;
     public event Action<string>? PresenceChanged;
+    public event Action<string>? FriendCameOnline;
     public event Action<string>? ProfileChanged;
     public event Action<FriendRequestInfo>? RequestReceived;
-    // Once per message, the ones this account sends included, from this game or another.
+    // once per message, including ones this account sent from here or another game
     public event Action<ChatMessageInfo>? MessageReceived;
     public event Action<string, DateTime>? MessagesRead;
     public event Action<string>? Typing;
     public event Action<ChatMessageDeletedInfo>? MessageDeleted;
 
-    // The focused world changed, or anything else the presence report reads: look again now rather than at
-    // the next tick.
     public void ReportPresenceSoon() => _presence?.Poke();
 
     // SIGNING IN AND OUT
@@ -155,10 +151,10 @@ public sealed class SocialService : ISocialService, IDisposable
         _selfId = accountId;
         _retryStep = 0;
         Raise(Changed);
-        // Another account straight after this one: its reports start over rather than carry the last one's.
+        // restart presence so a new account right after this one doesn't carry the last one's reports
         _presence?.Stop();
         _presence?.Start();
-        _ = LoadOwnModeAsync(Volatile.Read(ref _account), accountId);
+        _ = LoadOwnProfileAsync(Volatile.Read(ref _account), accountId);
         _ = RefreshAsync();
     });
 
@@ -181,6 +177,9 @@ public sealed class SocialService : ISocialService, IDisposable
         _unread = NoUnread;
         _ready = false;
         _ownMode = null;
+        _ownModeHeld = null;
+        _ownAvatar = null;
+        _ownAnimated = false;
         _journal = null;
         _recountAfterReplay = false;
         _seenMessages.Clear();
@@ -189,8 +188,9 @@ public sealed class SocialService : ISocialService, IDisposable
         _goneOrder.Clear();
     }
 
-    private async Task LoadOwnModeAsync(int account, string accountId)
+    private async Task LoadOwnProfileAsync(int account, string accountId)
     {
+        int sets = Volatile.Read(ref _ownModeSets);
         var profile = await Call(() => _backend.GetProfileAsync(accountId)).ConfigureAwait(false);
         if (profile.Failed || profile.Data == null)
             return;
@@ -198,9 +198,16 @@ public sealed class SocialService : ISocialService, IDisposable
         {
             if (account != _account)
                 return;
-            _ownMode = Settable(profile.Data.StatusMode);
-            _presence?.Poke();
+            KeepOwnPicture(profile.Data);
+            if (sets == Volatile.Read(ref _ownModeSets))
+                _ownMode = _ownModeHeld = Settable(profile.Data.StatusMode);
         }).ConfigureAwait(false);
+    }
+
+    private void KeepOwnPicture(ProfileInfo profile)
+    {
+        _ownAvatar = string.IsNullOrEmpty(profile.AvatarHash) ? null : profile.AvatarHash;
+        _ownAnimated = profile.AnimatedPictures;
     }
 
     private static string? Settable(string? mode) => mode switch
@@ -214,6 +221,9 @@ public sealed class SocialService : ISocialService, IDisposable
     private void OnFeedConnected()
     {
         _presence?.Resend();
+        // the first read of the profile did not get through
+        if (_ownMode == null && _selfId is { } self)
+            _ = LoadOwnProfileAsync(Volatile.Read(ref _account), self);
         _ = RefreshAsync();
     }
 
@@ -223,7 +233,6 @@ public sealed class SocialService : ISocialService, IDisposable
         await _refreshGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            // Asked for while another fetch was out: one fetch after it answers every one of them.
             if (Interlocked.Exchange(ref _refreshWanted, 0) == 0)
                 return;
             await FetchAllAsync().ConfigureAwait(false);
@@ -240,8 +249,7 @@ public sealed class SocialService : ISocialService, IDisposable
         if (_selfId == null || _disposed)
             return;
 
-        // The journal opens on the update before anything is asked, so every feed event the answers might
-        // not include is in it.
+        // journal opens on the update before any request, so it captures feed events the responses may miss
         await OnUpdate(() =>
         {
             if (account == _account)
@@ -328,8 +336,8 @@ public sealed class SocialService : ISocialService, IDisposable
         }, TaskScheduler.Default);
     }
 
-    // The newest message each chat had when the chats came back, while the journal is applied again: a
-    // message at or before it was counted by the service already.
+    // newest message per chat from the fetch, set while the journal replays. anything at or before it the service
+    // already counted
     private Dictionary<string, DateTime>? _replayLast;
 
     private void SetFriends(List<FriendInfo> list)
@@ -363,7 +371,6 @@ public sealed class SocialService : ISocialService, IDisposable
         _unread = new UnreadCounts(byUser, total);
     }
 
-    // pinned first, then online, then by name, the order the service lists them in
     private static int FriendOrder(FriendInfo a, FriendInfo b)
     {
         int order = b.Pinned.CompareTo(a.Pinned);
@@ -380,8 +387,7 @@ public sealed class SocialService : ISocialService, IDisposable
 
     // THE FEED
 
-    // Applied on the update, raising its events; kept in the journal while a fetch is out, to be applied again
-    // quietly on top of what the fetch brings back.
+    // applied on the update with events. while a fetch is out it's also journalled, then replayed silently over the fetch result
     private void Feed(Action<bool> apply) => _post(() =>
     {
         if (_selfId == null || _disposed)
@@ -409,8 +415,8 @@ public sealed class SocialService : ISocialService, IDisposable
         }
     });
 
-    // Not journalled: a ping is news for a few seconds, and one lost to a fetch is replaced by the next. Only a
-    // friend counts, so nothing from a block shows even if the service let it through.
+    // not journalled, a typing ping is only good for a few seconds and the next one replaces a lost one
+    // friends only, so a blocked user never shows even if the service lets it through
     private void OnTyping(string fromUserId) => _post(() =>
     {
         if (_selfId == null || _disposed || string.IsNullOrEmpty(fromUserId) || !IsFriend(fromUserId) || IsBlocked(fromUserId))
@@ -418,13 +424,11 @@ public sealed class SocialService : ISocialService, IDisposable
         Raise(Typing, fromUserId);
     });
 
-    // Read on another machine of this account, or answered here: either way nothing from them is waiting
-    // any more. One that lands after the read comes in as its own message and counts up again.
     private void OnChatRead(string withUserId, DateTime upTo) => Feed(live =>
     {
         if (string.IsNullOrEmpty(withUserId) || UnreadFrom(withUserId) == 0)
             return;
-        // replayed over a fetch that already counted something newer than the read: the fetch is right
+        // replayed over a fetch that already counted something newer than the read, the fetch is right
         if (!live && _replayLast != null && _replayLast.TryGetValue(withUserId, out var newest) && newest > upTo)
             return;
         Count(withUserId, 0);
@@ -437,8 +441,7 @@ public sealed class SocialService : ISocialService, IDisposable
         if (_selfId == null || _disposed || string.IsNullOrEmpty(userId))
             return;
         Raise(ProfileChanged, userId);
-        // A friend's row carries their status text and picture, so the friends list is read again shortly;
-        // several friends editing at once cost one fetch.
+        // friend rows carry status text and picture so refetch the list, concurrent edits coalesce into one fetch
         if (IsFriend(userId) && Interlocked.Exchange(ref _profileRefreshQueued, 1) == 0)
         {
             _ = Task.Delay(ProfileRefreshDelay).ContinueWith(_ =>
@@ -454,7 +457,6 @@ public sealed class SocialService : ISocialService, IDisposable
     {
         if (request == null || string.IsNullOrEmpty(request.Id))
             return;
-        // A request from or to someone already a friend or blocked is stale news.
         if (IsFriend(request.OtherId) || IsBlocked(request.OtherId))
             return;
         var list = new List<FriendRequestInfo>(_requests.Count + 1);
@@ -531,10 +533,12 @@ public sealed class SocialService : ISocialService, IDisposable
         SetFriends(list);
         if (!live)
             return;
-        // Coming online or going offline moves the row; anything else leaves the order alone.
+        // only an online/offline flip moves the row, nothing else touches the order
         if (Online(friend) != presence.IsOnline && !SameOrder(before, _friends.List))
             Raise(Changed);
         Raise(PresenceChanged, userId);
+        if (!Online(friend) && presence.Mode == StatusModes.Online)
+            Raise(FriendCameOnline, userId);
     }
 
     private static bool SameOrder(IReadOnlyList<FriendInfo> a, IReadOnlyList<FriendInfo> b)
@@ -558,7 +562,7 @@ public sealed class SocialService : ISocialService, IDisposable
 
         if (!live)
         {
-            // Applied again after a fetch: counted only when it is newer than what the service counted.
+            // on replay after a fetch, only count it if newer than what the service counted
             var last = _replayLast;
             if (last == null || !incoming)
                 return;
@@ -590,8 +594,8 @@ public sealed class SocialService : ISocialService, IDisposable
         return true;
     }
 
-    // Counted off once per message however often it is heard. Applied again over a fetch, it cannot tell
-    // whether the fetch counted the message or not, so one that was unread has the counts read again instead.
+    // decrement once per message
+    // replayed over a fetch it's unclear if the fetch counted it, so an unread one refetches counts
     private void DropMessage(ChatMessageDeletedInfo deleted, bool live)
     {
         if (deleted == null || string.IsNullOrEmpty(deleted.MessageId) || string.IsNullOrEmpty(deleted.WithUserId))
@@ -628,7 +632,7 @@ public sealed class SocialService : ISocialService, IDisposable
     public Task<ApiResponse<ProfileInfo>> GetProfileAsync(string userId)
     {
         if (string.IsNullOrWhiteSpace(userId))
-            return Task.FromResult(ApiResponse<ProfileInfo>.Fail(HttpStatusCode.BadRequest, "No account"));
+            return Task.FromResult(ApiResponse<ProfileInfo>.Fail(HttpStatusCode.BadRequest, SocialLocale.NoAccount.Resolve()));
         return Call(() => _backend.GetProfileAsync(userId));
     }
 
@@ -644,15 +648,61 @@ public sealed class SocialService : ISocialService, IDisposable
             {
                 if (account != _account)
                     return;
-                var mode = Settable(answer.Data?.StatusMode ?? update.StatusMode);
-                if (mode != null)
-                    _ownMode = mode;
-                _presence?.Poke();
+                if (answer.Data != null)
+                    KeepOwnPicture(answer.Data);
+                if (update.StatusMode != null && Settable(answer.Data?.StatusMode ?? update.StatusMode) is { } mode)
+                {
+                    _ownMode = _ownModeHeld = mode;
+                    Interlocked.Increment(ref _ownModeSets);
+                }
+                _presence?.Resend();
                 if (_selfId != null)
                     Raise(ProfileChanged, _selfId);
             }).ConfigureAwait(false);
         }
         return answer;
+    }
+
+    public async Task<ApiResponse> SetOwnStatusModeAsync(string mode)
+    {
+        if (SignedOut() is { } refused)
+            return refused;
+        if (Settable(mode) == null)
+            return ApiResponse.Fail(HttpStatusCode.BadRequest, SocialLocale.NoSuchStatus.Resolve());
+
+        int account = Volatile.Read(ref _account);
+        _ownMode = mode;
+        Interlocked.Increment(ref _ownModeSets);
+
+        await _modeGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            // a newer press took over while this one was queued
+            if (account != Volatile.Read(ref _account) || _ownMode != mode)
+                return ApiResponse.Ok();
+
+            var answer = await Call(() => _backend.UpdateProfileAsync(new ProfileUpdate { StatusMode = mode })).ConfigureAwait(false);
+            await OnUpdate(() =>
+            {
+                if (account != _account)
+                    return;
+                if (answer.Failed)
+                {
+                    if (_ownMode == mode)
+                        _ownMode = _ownModeHeld;
+                    return;
+                }
+                _ownModeHeld = mode;
+                _presence?.Resend();
+                if (_selfId != null)
+                    Raise(ProfileChanged, _selfId);
+            }).ConfigureAwait(false);
+            return answer;
+        }
+        finally
+        {
+            _modeGate.Release();
+        }
     }
 
     public Task<ApiResponse<List<UserSearchResult>>> SearchAsync(string query, int skip = 0, int take = 20)
@@ -783,8 +833,7 @@ public sealed class SocialService : ISocialService, IDisposable
         return answer;
     }
 
-    // The service ends the friendship and any request with them too, and answers with nothing, so the row is
-    // made here from what is known of them and the list is read back for the real one.
+    // service also ends the friendship and any request and returns fuck all, so build the row here then refetch the list
     public async Task<ApiResponse> BlockAsync(string userId)
     {
         if (SignedOut() is { } refused)
@@ -855,7 +904,6 @@ public sealed class SocialService : ISocialService, IDisposable
         return answer;
     }
 
-    // The service's list is the whole truth about unread counts, so it replaces them.
     public async Task<ApiResponse<List<ChatSummaryInfo>>> GetChatsAsync()
     {
         if (SignedOut<List<ChatSummaryInfo>>() is { } refused)
@@ -904,21 +952,59 @@ public sealed class SocialService : ISocialService, IDisposable
     {
         string body = text?.Trim() ?? string.Empty;
         if (body.Length == 0)
-            return Task.FromResult(ApiResponse<ChatMessageInfo>.Fail(HttpStatusCode.BadRequest, "Nothing to send"));
+            return Task.FromResult(ApiResponse<ChatMessageInfo>.Fail(HttpStatusCode.BadRequest, SocialLocale.NothingToSend.Resolve()));
         return Send(userId, new SendMessageBody { Body = body });
     }
 
     public Task<ApiResponse<ChatMessageInfo>> SendItemAsync(string userId, ChatItemInfo item)
     {
         if (item == null)
-            return Task.FromResult(ApiResponse<ChatMessageInfo>.Fail(HttpStatusCode.BadRequest, "Nothing to send"));
+            return Task.FromResult(ApiResponse<ChatMessageInfo>.Fail(HttpStatusCode.BadRequest, SocialLocale.NothingToSend.Resolve()));
         return Send(userId, new SendMessageBody { Item = item });
+    }
+
+    // don't upload anything for a user the service would refuse the message to -xlinka
+    public async Task<ApiResponse<ChatMessageInfo>> SendVoiceAsync(string userId, byte[] audio, string extension, double seconds)
+    {
+        if (SignedOut<ChatMessageInfo>() is { } refused)
+            return refused;
+        if (audio == null || audio.Length == 0 || string.IsNullOrEmpty(userId))
+            return ApiResponse<ChatMessageInfo>.Fail(HttpStatusCode.BadRequest, SocialLocale.NothingToSend.Resolve());
+        if (!IsFriend(userId) || IsBlocked(userId))
+            return ApiResponse<ChatMessageInfo>.Fail(HttpStatusCode.Forbidden, SocialLocale.FriendsOnly.Resolve());
+        string type = MimeTypes.FromExtension(extension ?? VoiceMessages.Extension);
+        var uploaded = await Call(() => _backend.UploadContentAsync(audio, extension ?? VoiceMessages.Extension, type)).ConfigureAwait(false);
+        if (uploaded.Failed || !VoiceMessages.IsContentHash(uploaded.Data))
+            return ApiResponse<ChatMessageInfo>.Fail(uploaded.Status, uploaded.Message ?? SocialLocale.UploadFailed.Resolve());
+        var item = new ChatItemInfo
+        {
+            Name = VoiceMessages.NameFor(seconds),
+            Kind = VoiceMessages.Kind,
+            FileHash = uploaded.Data!,
+            FileBytes = audio.LongLength,
+        };
+        return await Send(userId, new SendMessageBody { Item = item }).ConfigureAwait(false);
+    }
+
+    // bytes that don't hash to the name they came under are not the recording -xlinka
+    public async Task<ApiResponse<byte[]>> FetchVoiceAsync(string hash)
+    {
+        if (SignedOut<byte[]>() is { } refused)
+            return refused;
+        if (!VoiceMessages.IsContentHash(hash))
+            return ApiResponse<byte[]>.Fail(HttpStatusCode.BadRequest, SocialLocale.NoSuchRecording.Resolve());
+        var fetched = await Call(() => _backend.FetchContentAsync(hash)).ConfigureAwait(false);
+        if (fetched.Failed || fetched.Data == null)
+            return ApiResponse<byte[]>.Fail(fetched.Status, fetched.Message ?? SocialLocale.FetchFailed.Resolve());
+        if (!string.Equals(VoiceMessages.HashOf(fetched.Data), hash, StringComparison.Ordinal))
+            return ApiResponse<byte[]>.Fail(HttpStatusCode.BadGateway, SocialLocale.Damaged.Resolve());
+        return fetched;
     }
 
     public Task<ApiResponse<ChatMessageInfo>> SendInviteAsync(string userId, string sessionId, string? thumbnailHash)
     {
         if (string.IsNullOrWhiteSpace(sessionId))
-            return Task.FromResult(ApiResponse<ChatMessageInfo>.Fail(HttpStatusCode.BadRequest, "Nothing to send"));
+            return Task.FromResult(ApiResponse<ChatMessageInfo>.Fail(HttpStatusCode.BadRequest, SocialLocale.NothingToSend.Resolve()));
         return Send(userId, new SendMessageBody { Invite = new SendInviteBody { SessionId = sessionId, ThumbnailHash = thumbnailHash } });
     }
 
@@ -931,8 +1017,7 @@ public sealed class SocialService : ISocialService, IDisposable
         return Call(() => _backend.GetInviteStatesAsync(userId, messageIds));
     }
 
-    // The answer is raised as MessageReceived here and the feed's copy of it is skipped, so a chat view only
-    // ever listens to the one event.
+    // raise MessageReceived here and skip the feed's copy, so a chat view needs only the one event
     private async Task<ApiResponse<ChatMessageInfo>> Send(string userId, SendMessageBody message)
     {
         if (SignedOut<ChatMessageInfo>() is { } refused)
@@ -970,14 +1055,13 @@ public sealed class SocialService : ISocialService, IDisposable
     public Task<ApiResponse> ClearChatAsync(string userId)
         => ChatCleared(userId, () => _backend.ClearChatAsync(userId));
 
-    // The feed brings it back to this machine as to the account's others, saying what it did to the unread
-    // count, so the answer moves nothing here.
+    // feed echoes it here with the unread delta, so the response changes nothing locally
     public Task<ApiResponse> DeleteMessageAsync(string userId, string messageId, bool forBoth)
     {
         if (SignedOut() is { } refused)
             return Task.FromResult(refused);
         if (string.IsNullOrEmpty(userId) || string.IsNullOrEmpty(messageId))
-            return Task.FromResult(ApiResponse.Fail(HttpStatusCode.BadRequest, "No message"));
+            return Task.FromResult(ApiResponse.Fail(HttpStatusCode.BadRequest, SocialLocale.NoMessage.Resolve()));
         return Call(() => _backend.DeleteMessageAsync(userId, messageId, forBoth));
     }
 
@@ -1002,12 +1086,11 @@ public sealed class SocialService : ISocialService, IDisposable
     // PLUMBING
 
     private ApiResponse? SignedOut()
-        => _selfId == null ? ApiResponse.Fail(HttpStatusCode.Unauthorized, "Not signed in") : null;
+        => _selfId == null ? ApiResponse.Fail(HttpStatusCode.Unauthorized, SocialLocale.SignedOut.Resolve()) : null;
 
     private ApiResponse<T>? SignedOut<T>()
-        => _selfId == null ? ApiResponse<T>.Fail(HttpStatusCode.Unauthorized, "Not signed in") : null;
+        => _selfId == null ? ApiResponse<T>.Fail(HttpStatusCode.Unauthorized, SocialLocale.SignedOut.Resolve()) : null;
 
-    // A backend that throws answers like one that failed, so nothing here ever throws at a caller.
     private static async Task<T> Call<T>(Func<Task<T>> call) where T : ApiResponse, new()
     {
         try
@@ -1020,8 +1103,7 @@ public sealed class SocialService : ISocialService, IDisposable
         }
     }
 
-    // A change made from this machine's own call: applied on the update for the account that made the call,
-    // with Changed raised when it changed anything.
+    // result of a local call, applied on the update only for the account that made it, raises Changed if anything changed
     private Task Apply(Func<bool> change)
     {
         int account = Volatile.Read(ref _account);
@@ -1032,8 +1114,6 @@ public sealed class SocialService : ISocialService, IDisposable
         });
     }
 
-    // Runs on the update; the task ends once it has, so a caller that awaits a call reads the lists as they
-    // are after it.
     private Task OnUpdate(Action action)
     {
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1095,6 +1175,7 @@ public sealed class SocialService : ISocialService, IDisposable
         _backend.Typing -= OnTyping;
         _backend.MessageDeleted -= OnMessageDeleted;
         _presence?.Dispose();
+        _modeGate.Dispose();
         (_backend as IDisposable)?.Dispose();
     }
 }

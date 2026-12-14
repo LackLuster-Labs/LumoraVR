@@ -8,22 +8,21 @@ using LumoraLogger = Lumora.Nexus.Diagnostics.NexusLog;
 
 namespace Lumora.Nexus.Transport.LNL;
 
-// INetworkManager facade for the existing LNL transport. Owns an internal LNLManager and exposes
-// scheme-routing so sessions can dispatch by URI without knowing they're talking to LiteNetLib. - xlinka
 public sealed class LNLNetworkManager : INetworkManager
 {
     public const string SCHEME = "lnl";
-    // lnl-nat://<node address>:<port>/<sessionId>: punch through the host's NAT node, relayed through the same
-    // node when the punch does not get through.
+    // lnl-nat://<node address>:<port>/<sessionId> = punch through the hosts NAT node, relay through the same node if
+    // the punch fails
     public const string NAT_SCHEME = "lnl-nat";
+    // fragment tags on an lnl-nat address, punch and give up or relay without punching again
+    public const string PunchOnlyTag = "punch";
+    public const string RelayOnlyTag = "relay";
 
     private readonly LNLManager _inner = new();
     private readonly List<IListener> _listeners = new();
-    private readonly List<IConnection> _connections = new();
     private bool _disposed;
 
-    // Direct UDP at neutral priority. Steam relay can opt in higher when
-    // present; loopback transports can opt in lower. - xlinka
+    // direct UDP at neutral priority. Steam relay can go higher, loopback transports lower -xlinka
     public int Priority => 0;
 
     public bool UsesPort => true;
@@ -31,9 +30,7 @@ public sealed class LNLNetworkManager : INetworkManager
     public IConnection CreateConnection(Uri uri)
     {
         if (uri == null) throw new ArgumentNullException(nameof(uri));
-        var connection = _inner.CreateConnection(uri);
-        _connections.Add(connection);
-        return connection;
+        return _inner.CreateConnection(uri);
     }
 
     public IListener CreateListener(ushort port, string sessionId)
@@ -80,9 +77,7 @@ public sealed class LNLNetworkManager : INetworkManager
 
     public void Update()
     {
-        // LNLManager.PollEvents drives connections registered via its own
-        // CreateConnection (which we delegate to). Listeners are owned here, so
-        // poll them directly. - xlinka
+        // inner PollEvents only drives its own CreateConnection links, listeners are owned here so poll them directly -xlinka
         _inner.PollEvents();
         for (int i = 0; i < _listeners.Count; i++)
         {
@@ -95,9 +90,7 @@ public sealed class LNLNetworkManager : INetworkManager
         if (_disposed) return;
         _inner.Stop();
         foreach (var listener in _listeners) listener.Close();
-        foreach (var connection in _connections) connection.Close();
         _listeners.Clear();
-        _connections.Clear();
     }
 
     public void Dispose()

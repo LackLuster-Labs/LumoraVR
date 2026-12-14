@@ -13,51 +13,28 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Fluids;
 
-// People near fluid, packed into the frame block in late update: their bones now and last frame, their proxies, and
-// the contact meshes the GPU skins. One per world.
-//
-// Each person holds a slot for as long as they stay near, and the GPU keys anchors by that slot, so a slot never
-// changes under a live anchor: a new occupant, a vacated slot, an avatar swap, a re-cut contact mesh and a jump of
-// more than 0.5 m all drop that slot's anchors with a command in the same frame.
-//
-// The People list runs by slot, so a person's index on the GPU is their slot. Per person the bone records are two
-// ranges, written back to back: the frame range (BoneStart, BoneCount: the 16 part bones in FluidBodyParts order, all
-// zero where the rig has no such bone, then one frame per proxy, part bone x the proxy's frame) and the skin range
-// (SkinBoneStart, SkinBoneCount: the contact mesh's skin bones, bone x bind). Everything the GPU keeps across frames
-// counts from the person's own starts, because the lists are rebuilt every frame and move when anyone else's count
-// changes: a contact vertex's bones (low 16 bits; below SkinBoneFirst a part bone, from it a skin bone; the part in
-// bits 16-23 of the first), a bone anchor's frame record, a skin anchor's triangle. So a person's own layout only
-// changes with their fit or contact mesh, and either change drops their anchors. Proxies, rebuilt with the bones,
-// name their frame's absolute record. Contact indices and blend delta vertices are absolute in the frame's contact
-// arrays, rewritten at every repack. Bake candidates come back in part-bone space (BoneStart + part), the space spots
-// live in.
-//
-// Call order each late update: block.BeginFrame(), GatherResidue, then Gather. The contact mesh lists of the block
-// (ContactVertices, ContactIndices, BlendDeltas) belong to this class; it repacks them whole whenever a mesh comes or
-// goes and sets ContactMeshesChanged.
-//
-// Skin. A person whose contact mesh goes up this frame (their triangles in the record) collides with and sticks to
-// that whole-body surface on the GPU (FluidSkinCollide), whatever their stick mode: Off only stops the sticking. Their
-// proxies then go up as the inner backstop (FluidProxyFit.Inner), inside the skin. Everyone else keeps the outer
-// proxies. Who gets skin: the wearer always; on Low the four nearest others at Full; Medium and up everyone at Full
-// (Standalone tiers never simulate). -xlinka
+// order is block.BeginFrame(), GatherResidue, Gather. contact lists repack whole and set ContactMeshesChanged
+// slot-keyed anchors drop the same frame on new occupant, vacated slot, avatar swap, re-cut mesh or 0.5 m jump
+// per slot a frame range of 16 parts plus proxy frames, then a skin range. GPU state counts from these starts, lists
+// move
+// skin users hit FluidSkinCollide, proxies inner. wearer always, Low 4 nearest at Full, Medium up all at Full -xlinka
 public sealed class FluidPeopleGather
 {
     public const int MaxPeople = 32;
     // m, past the systems' bounds
     public const float Reach = 0.5f;
-    // m in one frame: a teleport, a seat, a respawn
+    // m in one frame, a teleport, a seat, a respawn
     public const float JumpDistance = 0.5f;
-    // m a part bone moves before its person wakes the fluid around them
+    // m a part bone moves before waking the fluid around it
     public const float WakeDistance = 0.001f;
     public const double LeaveAfter = 1.0;
     public const double CheckInterval = 1.0;
     public const int MaxBuildRetries = 30;
     // m around a coated person's part bones that the residue bounds take in
     public const float ResidueMargin = 0.35f;
-    // FluidSpotRecord.Meta bit for a spot on the wearer's own head: the residue renderer draws it on the head band
+    // FluidSpotRecord.Meta bit for a spot on the wearer's own head, the residue renderer draws it on the head band
     public const uint SpotOnOwnHead = 0x01000000;
-    // others skinned on Low besides the wearer, nearest first (est.)
+    // others skinned on Low besides the wearer, nearest first, rough guess
     public const int LowSkinnedOthers = 4;
 
     private static readonly ConditionalWeakTable<World, FluidPeopleGather> ByWorld = new();
@@ -92,8 +69,8 @@ public sealed class FluidPeopleGather
     private readonly FluidPersonRecord[] _records = new FluidPersonRecord[MaxPeople];
     private readonly bool[] _packedNow = new bool[MaxPeople];
 
-    // Where each slot's contact mesh sits in the block's persistent lists, after the last repack, and the proxy frame
-    // count its vertices' skin bones were counted past.
+    // per slot start of its contact mesh in the block's persistent lists after the last repack, plus the proxy frame
+    // count its skin bones were counted past
     private readonly int[] _vertexStart = new int[MaxPeople];
     private readonly int[] _triangleStart = new int[MaxPeople];
     private readonly int[] _blendStart = new int[MaxPeople];
@@ -105,7 +82,6 @@ public sealed class FluidPeopleGather
     private FluidFrameBlock? _gatheredBlock;
     private double _gatheredAt = double.NaN;
 
-    // Residue bones written this frame per user, so a gathered person's record can point at them.
     private readonly Dictionary<User, int> _residueStart = new();
     private readonly Dictionary<User, (HumanoidRig? rig, double until)> _rigCache = new();
     private readonly Dictionary<(ulong system, int substance), (float dry, float cure)> _substanceTimes = new();
@@ -129,15 +105,9 @@ public sealed class FluidPeopleGather
 
     public FluidGpuTier Tier { get; set; } = FluidGpuTier.High;
 
-    // This machine keeps the systems being gathered for: everyone near is simulated at Full, whatever their view LOD.
     public bool Keeper { get; set; }
 
-    // Build contact meshes on the calling thread instead of a worker (tests, for repeatable runs).
-    public bool BuildInline { get; set; }
-
-    // The GPU collides with skinned people's contact meshes (FluidSkinCollidePass says so each frame it runs). While
-    // it does not (its kernel failed, or it was switched off), skinned people keep their outer proxies: the inner
-    // backstop alone would let fluid sink into them.
+    // false = skinned bodies keep outer proxies, the inner backstop alone would let fluid sink in
     public bool SkinCollides { get; set; } = true;
 
     public int LocalSlot { get; private set; } = -1;
@@ -153,23 +123,15 @@ public sealed class FluidPeopleGather
         }
     }
 
-    // World-space boxes (min, max pairs) around people whose bones moved this frame: L3 turns them into wake boxes.
+    // world-space min, max pairs
     public readonly List<float3> MovedBounds = new();
 
-    // What GatherResidue found this frame: a box around every coated person in view, for the residue renderer.
+    // GatherResidue result this frame, box round every coated user in view for the residue renderer
     public bool HasResidue { get; private set; }
 
     public float3 ResidueMin { get; private set; }
 
     public float3 ResidueMax { get; private set; }
-
-    // Counters for the inspector and tests.
-    public int DropCommands { get; private set; }
-    public int FreezeCommands { get; private set; }
-    public int Builds { get; private set; }
-    public int BuildFailures { get; private set; }
-    public int Repacks { get; private set; }
-    public readonly List<string> Events = new();
 
     public User? UserAt(int slot) => slot >= 0 && slot < MaxPeople ? _users[slot] : null;
 
@@ -196,10 +158,10 @@ public sealed class FluidPeopleGather
     public Slot? PartBone(int slot, int part)
         => slot >= 0 && slot < MaxPeople && part >= 0 && part < FluidBodyParts.Count ? _partBones[slot][part] : null;
 
-    // Where a slot's bones start in this frame's Bones list; -1 when it was not packed.
+    // start of a slot's bones in this frame's Bones list, -1 if it wasn't packed
     public int BoneStartOf(int slot) => slot >= 0 && slot < MaxPeople ? _boneStart[slot] : -1;
 
-    // The worn avatar under a user root and its rig: what AvatarEquipManager wears, else whatever rig is under the root.
+    // worn avatar and rig under a user root, AvatarEquipManager's avatar else any rig under the root
     public static Slot? WornAvatar(UserRoot root, out HumanoidRig? rig)
     {
         rig = null;
@@ -216,10 +178,9 @@ public sealed class FluidPeopleGather
         return rig?.Slot;
     }
 
-    // Every coated person in view, near fluid or not: their 16 part bones as residue bones and their spots after
-    // drying, the largest first up to the tier's cap. Runs on every machine, view-only ones included. The spot records
-    // carry the residue renderer's own packing: octahedral normal 12 + 12 bits and flatten 8 in NormalShape; wetness
-    // 8, cure 8 and bit 24 for a spot on the wearer's own head in Meta.
+    // NormalShape = octahedral normal 12 + 12 bits, flatten 8. Meta = wetness 8, cure 8, bit 24 = on the wearer's
+    // head
+    // runs on every machine, view-only ones included
     public void GatherResidue(FluidFrameBlock block)
     {
         _residueStart.Clear();
@@ -313,7 +274,7 @@ public sealed class FluidPeopleGather
         }
     }
 
-    // The residue renderer's packing of a spot's normal and shape: octahedral 12 + 12 bits, flatten in the top 8.
+    // residue renderer packing, octahedral normal 12 + 12 bits, flatten in the top 8
     public static uint DrawnNormalShape(float3 normal, float flatten)
     {
         float len = MathF.Sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z);
@@ -338,8 +299,6 @@ public sealed class FluidPeopleGather
         | ((uint)System.Math.Clamp((int)(cured * 255f), 0, 255) << 8)
         | (onOwnHead ? SpotOnOwnHead : 0u);
 
-    // People within Reach of the box: slots, avatars, bones, proxies and contact meshes, into the block. Called again
-    // for a block it already filled this frame, it adds nothing.
     public void Gather(FluidFrameBlock block, in float3 boundsMin, in float3 boundsMax)
     {
         double now = _world.Time.TotalTime;
@@ -368,7 +327,6 @@ public sealed class FluidPeopleGather
             Repack(block);
         FillWeights(block);
 
-        // Skin triangles: your own body always; on Low the four nearest others too; Medium and up everyone at Full.
         int nearestAllowed = Tier switch
         {
             FluidGpuTier.Standalone => 0,
@@ -390,8 +348,8 @@ public sealed class FluidPeopleGather
             }
         }
 
-        // Every occupied slot is packed every frame, near this frame or about to leave, so a slot's records exist for
-        // as long as anchors can name it.
+        // every occupied slot packs every frame, near or about to leave, so a slot's records exist as long as anchors
+        // can name it
         Array.Clear(_packedNow);
         for (int k = 0; k < MaxPeople; k++)
         {
@@ -405,9 +363,8 @@ public sealed class FluidPeopleGather
             Pack(block, k, lod, local, _skinNow[k] && lod == AvatarViewLod.Level.Full);
         }
 
-        // The GPU knows a person by their place in this list, and anchors keep that index across frames, so the list
-        // runs by slot: a slot nobody fills this frame is an empty record that collides with nothing and freezes
-        // whatever anchors might still name it.
+        // GPU identifies a user by list index and anchors keep that index across frames so the list runs by slot
+        // an unfilled slot is an empty record that collides with nothing and freezes anchors naming it
         int last = -1;
         for (int k = 0; k < MaxPeople; k++)
         {
@@ -424,13 +381,13 @@ public sealed class FluidPeopleGather
         }
     }
 
-    // Everything let go at once: world teardown, or the fluid leaving this world.
+    // drops everything at once, world teardown or the fluid leaving this world
     public void Clear(FluidFrameBlock block)
     {
         for (int k = 0; k < MaxPeople; k++)
         {
             if (_users[k] != null)
-                Free(block, k, "cleared");
+                Free(block, k);
         }
         block.ContactVertices.Clear();
         block.ContactIndices.Clear();
@@ -454,7 +411,6 @@ public sealed class FluidPeopleGather
             if (root == null || root.IsDestroyed)
                 continue;
             float d = float3.Distance(root.Slot.GlobalPosition, centre);
-            // The local user first: their own body never loses its slot to a crowd.
             _ranked.Add((user == _world.LocalUser ? -1f : d, user));
         }
         _ranked.Sort((a, b) => a.distance.CompareTo(b.distance));
@@ -481,7 +437,7 @@ public sealed class FluidPeopleGather
                 continue;
             bool gone = user.IsDestroyed || user.Root == null || user.Root.IsDestroyed;
             if (gone || now - _lastSeen[k] > LeaveAfter)
-                Free(block, k, gone ? "left" : "walked away");
+                Free(block, k);
         }
     }
 
@@ -512,13 +468,13 @@ public sealed class FluidPeopleGather
         _generation[k]++;
         _jobs[k] = null;
         Array.Clear(_partBones[k]);
-        // A slot can still hold a previous occupant's anchors on the GPU.
-        Drop(block, k, "slot taken");
+        // slot can still hold the previous occupant's anchors on the GPU
+        Drop(block, k);
     }
 
-    private void Free(FluidFrameBlock block, int k, string why)
+    private void Free(FluidFrameBlock block, int k)
     {
-        Drop(block, k, why);
+        Drop(block, k);
         _users[k] = null;
         _roots[k] = null;
         _avatars[k] = null;
@@ -535,7 +491,7 @@ public sealed class FluidPeopleGather
         }
     }
 
-    // The avatar, its renderers and its position: a swap, a toggled renderer or a jump drops the slot's anchors.
+    // checks avatar, renderers and position, a swap or a toggled renderer or a jump drops the slot's anchors
     private void Refresh(FluidFrameBlock block, int k, double now)
     {
         var user = _users[k]!;
@@ -550,7 +506,7 @@ public sealed class FluidPeopleGather
             if (avatar != _avatars[k] || rig != _rigs[k])
             {
                 if (_avatars[k] != null)
-                    Drop(block, k, "avatar swap");
+                    Drop(block, k);
                 _avatars[k] = avatar;
                 _rigs[k] = rig;
                 _contacts[k] = contact;
@@ -565,7 +521,7 @@ public sealed class FluidPeopleGather
                 if (hash != _hashes[k] || waiting)
                 {
                     if (hash != _hashes[k])
-                        Drop(block, k, "renderers changed");
+                        Drop(block, k);
                     _retries[k] = hash != _hashes[k] ? 0 : _retries[k] + 1;
                     Prepare(block, k);
                 }
@@ -574,7 +530,7 @@ public sealed class FluidPeopleGather
 
         var position = root.Slot.GlobalPosition;
         if (!_fresh[k] && float3.Distance(position, _lastRoot[k]) > JumpDistance)
-            Drop(block, k, "jump");
+            Drop(block, k);
         _lastRoot[k] = position;
     }
 
@@ -600,7 +556,7 @@ public sealed class FluidPeopleGather
         var mesh = FluidContactMesh.Prepare(avatar, rig, contact);
         var fit = FluidProxyFit.Prepare(avatar, rig, contact);
         _hashes[k] = FluidContactMesh.RendererHash(avatar, contact);
-        // Rig defaults until the fit lands; no skin triangles until then, so anchors are bone-local meanwhile.
+        // rig defaults until the fit lands, no skin triangles until then so anchors are bone-local meanwhile
         _fits[k] = fit;
         if (_meshes[k] != null)
         {
@@ -609,22 +565,7 @@ public sealed class FluidPeopleGather
         }
         int generation = ++_generation[k];
         _jobGeneration[k] = generation;
-        Builds++;
-        if (BuildInline)
-        {
-            try
-            {
-                _jobs[k] = Task.FromResult(Build(mesh, fit));
-            }
-            catch (Exception ex)
-            {
-                _jobs[k] = Task.FromException<(FluidContactMesh, FluidProxyFit)>(ex);
-            }
-        }
-        else
-        {
-            _jobs[k] = Task.Run(() => Build(mesh, fit));
-        }
+        _jobs[k] = Task.Run(() => Build(mesh, fit));
     }
 
     private static (FluidContactMesh mesh, FluidProxyFit fit) Build(FluidContactMesh mesh, FluidProxyFit prepared)
@@ -647,20 +588,16 @@ public sealed class FluidPeopleGather
                 continue;
             if (job.IsFaulted || job.IsCanceled)
             {
-                BuildFailures++;
                 LumoraLogger.Warn($"Fluids: contact mesh for {_users[k]?.UserName.Value} failed, bone-local anchors only: {job.Exception?.GetBaseException().Message}");
                 continue;
             }
             var (mesh, fit) = job.Result;
-            // Bone anchors name a proxy frame by its place in the person's range and hold a point in it; a fit that
-            // lands with other frames would move every one of them.
+            // bone anchors name a proxy frame by range position so a fit with other frames would move every bloody one
             if (!SameFrames(_fits[k], fit))
-                Drop(block, k, "proxies fitted");
+                Drop(block, k);
             _fits[k] = fit;
             _meshes[k] = mesh;
             _repack = true;
-            if (mesh.Legacy > 0)
-                Events.Add($"slot {k}: {mesh.Legacy} renderer(s) without a mesh asset; their skin is bone-local");
         }
     }
 
@@ -685,13 +622,10 @@ public sealed class FluidPeopleGather
         return true;
     }
 
-    // The block's persistent contact lists rebuilt from every slot's mesh, in slot order. Vertices go as the mesh
-    // wrote them, person-relative. Shape indices are rebased onto the frame's BlendWeights, so FillWeights writes them
-    // in the same order every frame until the next repack.
+    // shape indices rebased onto the frame's BlendWeights, FillWeights keeps the same order till the next repack
     private void Repack(FluidFrameBlock block)
     {
         _repack = false;
-        Repacks++;
         block.ContactVertices.Clear();
         block.ContactIndices.Clear();
         block.BlendDeltas.Clear();
@@ -760,7 +694,7 @@ public sealed class FluidPeopleGather
             Freeze(block, k, frozen);
         }
 
-        // Bones: the frame range (parts, proxy frames), then the skin range.
+        // Bones = frame range of parts and proxy frames, then skin range
         int frames = fit?.Proxies.Count ?? 0;
         int skinBones = mesh?.SkinBones.Count ?? 0;
         int frameCount = FluidBodyParts.Count + frames;
@@ -803,11 +737,10 @@ public sealed class FluidPeopleGather
         Array.Copy(nowBones, lastBones, count);
         _fresh[k] = false;
 
-        // Skinned this frame: the whole-body mesh collides, and the proxies shrink to the inner backstop.
+        // skinned this frame so the whole-body mesh collides and proxies shrink to the inner backstop
         bool useSkin = skin && mesh != null && !frozen;
 
-        // Proxies by LOD: everything at Full, soles and hands at Reduced, soles at Distant, none frozen. Inner and outer
-        // share their frames, so a person moving between the two keeps every bone anchor.
+        // inner and outer share frames, so moving between the two keeps every bone anchor
         int proxyStart = block.Proxies.Count;
         if (fit != null && !frozen)
         {
@@ -828,8 +761,6 @@ public sealed class FluidPeopleGather
             }
         }
 
-        // The person's own choice, then the world's: the world can turn sticking off, never on for someone who chose
-        // Off. A distant person only pushes.
         var stick = person?.Stick.Value ?? FluidStickMode.Sticky;
         if (!WorldSticks() && stick == FluidStickMode.Sticky)
             stick = FluidStickMode.Wet;
@@ -909,16 +840,12 @@ public sealed class FluidPeopleGather
         MovedBounds.Add(hi + new float3(grow));
     }
 
-    // One drop a slot a frame: its anchors are gone after the first.
-    private void Drop(FluidFrameBlock block, int k, string why)
+    // one drop per slot per frame, its anchors are gone after the first
+    private void Drop(FluidFrameBlock block, int k)
     {
         if (_dropNow[k])
-        {
-            Note($"slot {k}: drop anchors ({why}, already dropped)");
             return;
-        }
         _dropNow[k] = true;
-        DropCommands++;
         block.Commands.Add(new FluidGpuCommand
         {
             Op = (uint)FluidGpuOp.DropAnchors,
@@ -926,12 +853,10 @@ public sealed class FluidPeopleGather
             Count = FluidLayout.AnchorBone,
             Seed = (uint)k,
         });
-        Note($"slot {k}: drop anchors ({why})");
     }
 
     private void Freeze(FluidFrameBlock block, int k, bool freeze)
     {
-        FreezeCommands++;
         block.Commands.Add(new FluidGpuCommand
         {
             Op = (uint)FluidGpuOp.FreezeAnchors,
@@ -940,14 +865,6 @@ public sealed class FluidPeopleGather
             Seed = (uint)k,
             C = new float4(freeze ? 1f : 0f, 0f, 0f, 0f),
         });
-        Note($"slot {k}: {(freeze ? "freeze" : "thaw")} anchors");
-    }
-
-    private void Note(string line)
-    {
-        if (Events.Count >= 64)
-            Events.RemoveAt(0);
-        Events.Add(line);
     }
 
     private HumanoidRig? CachedRig(User user, UserRoot root, double clock)
@@ -961,7 +878,7 @@ public sealed class FluidPeopleGather
         return rig;
     }
 
-    // A spot's substance times, through the system its Touched entry names.
+    // dry and cure times of a spot's substance, via the system its Touched entry names
     private void Times(FluidPerson person, in FluidSpot spot, out float dry, out float cure)
     {
         dry = 900f;
@@ -985,7 +902,7 @@ public sealed class FluidPeopleGather
         _substanceTimes[key] = (dry, cure);
     }
 
-    // Spots drawn per avatar, by tier (11.2).
+    // spots drawn per avatar, by tier
     private static int SpotsDrawn(FluidGpuTier tier) => tier switch
     {
         FluidGpuTier.Medium => 24,

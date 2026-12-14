@@ -5,9 +5,8 @@ using System;
 
 namespace Lumora.Audio;
 
-// One filter as plain numbers: hertz for the corner, decibels for the gain. Q is the cookbook's; on a
-// low-pass or high-pass 1/sqrt(2) is flat to the corner and higher values ring. Clamped pulls anything outside
-// the limits in, and a NaN falls back to that number's default.
+// Hz for the corner, dB for the gain. Q is the cookbook's, on LP/HP 1/sqrt(2) is flat to the corner and higher rings
+// Clamped pulls anything out of range in, a NaN falls back to that field's default
 public struct BiquadSettings : IEquatable<BiquadSettings>
 {
     public const float MinFrequency = 10f;
@@ -27,7 +26,7 @@ public struct BiquadSettings : IEquatable<BiquadSettings>
     public float Frequency;
     public float Q;
 
-    // Peaking and shelves only.
+    // peaking and shelves only
     public float Gain;
 
     public FilterSlope Slope;
@@ -50,7 +49,7 @@ public struct BiquadSettings : IEquatable<BiquadSettings>
         Slope = (uint)Slope <= (uint)FilterSlope.Slope48 ? Slope : DefaultSlope,
     };
 
-    // Sections a slope takes for this type.
+    // biquad sections this slope takes for this type
     public readonly int Stages => StagesFor(Type, Slope);
 
     public readonly bool IsFinite => float.IsFinite(Frequency) && float.IsFinite(Q) && float.IsFinite(Gain);

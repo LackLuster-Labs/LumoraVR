@@ -7,8 +7,8 @@ using System.Text;
 
 namespace Lumora.Nexus.Storage;
 
-// Every key a sealed file needs comes from one machine-bound master key the engine holds and seals with the
-// OS keystore. This assembly only ever sees the derived keys, never how the master is kept. -xlinka
+// every sealed file key derives from one machine-bound master key the engine seals with the OS keystore
+// this assembly only sees derived keys, never how the master is stored -xlinka
 public static class SealedKeys
 {
     private static readonly object Gate = new();
@@ -49,7 +49,7 @@ public static class SealedKeys
         }
     }
 
-    // Must be called under Gate.
+    // call under Gate
     private static byte[] Derive(string info)
     {
         var source = _source ?? throw new InvalidOperationException("Sealed files have no key source yet.");
@@ -57,8 +57,6 @@ public static class SealedKeys
         return HKDF.DeriveKey(HashAlgorithmName.SHA256, master, 32, null, Encoding.ASCII.GetBytes(info));
     }
 
-    // A file name that says nothing about what it holds: the same scope and key always give the same name, and
-    // without the master key nobody can tell which key a name stands for.
     public static string NameFor(string scope, string key)
     {
         byte[] names;
@@ -68,9 +66,8 @@ public static class SealedKeys
         return Convert.ToHexString(mac, 0, 16).ToLowerInvariant();
     }
 
-    // A content hash turned into a name only this machine can turn back, for a cache that has to rebuild its
-    // index from file names alone. Two AES blocks over the 32 hash bytes, written as base32 so a hidden name
-    // can never be mistaken for a plain hex hash.
+    // content hash to a file name only this machine can reverse, so a cache can rebuild its index from names alone
+    // two AES blocks over the 32 hash bytes, base32 so it can't be mistaken for a plain hex hash
     public static string? HideHash(string hex)
     {
         if (hex == null || hex.Length != 64)
@@ -103,7 +100,7 @@ public static class SealedKeys
         return Convert.ToHexString(plain).ToLowerInvariant();
     }
 
-    // Must be called under Gate.
+    // call under Gate
     private static Aes HashCipher()
     {
         if (_hashCipher != null)

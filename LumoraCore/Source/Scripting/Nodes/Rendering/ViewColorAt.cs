@@ -6,12 +6,8 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// The colour this machine's view shows at a point in the world, averaged over a few pixels round it: what is
-// drawn there, lit and composited, whatever stands in front of the point included, so alpha is always 1.
-// seen is false, and the colour clear black, for a point behind the view, off the screen, not a finite
-// number, or on a machine with no view; the last two fail as well. Each read pulls the frame back off the
-// graphics card, which stalls it: this is for a press, not for every frame, and a script reading more than
-// ten a second is warned.
+// each read pulls the frame off the graphics card which stalls it, for a press not every bloody frame
+// over ten reads a second warns
 [Node("Rendering/Sample View Color", Capability.Input, Description = "Samples the colour rendered near a world position in this machine's view, including anything in front of it.",
     Keywords = "pick colour, eyedropper, screen colour, colour picker")]
 public sealed class ViewColorAt : ActionNode

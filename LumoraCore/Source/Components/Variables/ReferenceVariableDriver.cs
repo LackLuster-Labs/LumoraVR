@@ -5,16 +5,14 @@ using Helio.UI;
 
 namespace Lumora.Core.Components.Variables;
 
-// Reads a named reference variable and drives a reference field with it. Reference-typed twin of
-// ValueVariableDriver<T>, with the same write-only contract: it never supplies a value, and falls
-// back to its own default when the variable is absent.
+// Write-only participant. Missing variables use DefaultValue.
 [ComponentCategory("Data/Variables")]
 [ComponentGenericTypes(GenericTypeGroup.WorldElements)]
 public class ReferenceVariableDriver<T> : VariableBase<T> where T : class, IWorldElement
 {
     public readonly DriveRef<T> Target;
 
-    // Written to the target whenever the named variable does not exist.
+    // written to the target when the variable doesn't exist
     public readonly SyncRef<T> DefaultValue;
 
     public ReferenceVariableDriver()
@@ -60,9 +58,9 @@ public class ReferenceVariableDriver<T> : VariableBase<T> where T : class, IWorl
 
     protected override void BuildExtraInspectorRows(UIBuilder ui)
     {
-        InspectorStats.AddRow(ui, "Target", Target.Target == null
-            ? "none"
-            : Target.IsLinkValid ? Target.Target.ParentHierarchyToString() : "linked, not granted");
-        InspectorStats.AddRow(ui, "Source", HasVariable ? "variable" : "default target");
+        InspectorStats.AddRow(ui, VariablesLocale.Target, Target.Target == null
+            ? VariablesLocale.None
+            : Target.IsLinkValid ? Target.Target.ParentHierarchyToString() : VariablesLocale.NotGranted);
+        InspectorStats.AddRow(ui, VariablesLocale.Source, HasVariable ? VariablesLocale.FromVariable : VariablesLocale.DefaultTarget);
     }
 }

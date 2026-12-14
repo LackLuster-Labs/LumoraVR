@@ -3,11 +3,11 @@
 
 namespace Lumora.Script;
 
-// A time from 0 to 1 eased with an overshoot: Out runs past 1 and comes back to it, In first pulls back below
-// 0, and InOut and OutIn join the two the way Ease does. overshoot sets how far: the default goes a tenth
-// past, 0 not at all. Time outside 0 to 1 holds at the nearer end.
-[Node("Math/Easing/Ease Rebound", Description = "Turns a blend amount into motion that overshoots its endpoint and comes back.",
-    Keywords = "back, overshoot, ease back, rebound")]
+// Out runs past 1 and comes back, In dips below 0 first, InOut and OutIn join them like Ease
+// overshoot default goes a tenth past, 0 not at all. time outside 0..1 clamps
+// filed as Ease Back, the Back curve of Ease with its overshoot tunable. class name stays so saved graphs keep it -xlinka
+[Node("Math/Easing/Ease Back", Description = "Ease's Back curve with its overshoot set here: turns a blend amount into motion that overshoots its endpoint and comes back.",
+    Keywords = "overshoot, rebound")]
 public sealed class EaseRebound : ValueNode
 {
     public static float Run(float time, EaseDirection direction = EaseDirection.Out, float overshoot = 1.70158f)

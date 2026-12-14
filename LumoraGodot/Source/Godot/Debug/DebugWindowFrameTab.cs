@@ -12,25 +12,14 @@ namespace Lumora.Godot.Debug;
 
 #nullable enable
 
-// The Frame tab: where a frame's time actually went, and the CSV that lets someone hand us the evidence.
-//
-// Everything on this tab is measured rather than derived. The world's six update phases were already
-// being timed every frame and thrown away unless the frame broke 25 ms, at which point they became a
-// sentence in a log; render CPU/GPU come from the renderer with measurement explicitly enabled; draw
-// calls arrive split by pass. The old Profiler tab plots a "frame time" that is really 1000/fps off a
-// rounded, replicated value, which is why a world can sit at 40 fps with nothing on screen looking
-// wrong and no number to point at.
-//
-// Separate file because DebugWindow.cs is already 1500 lines and none of this needs to touch it beyond
-// four call sites. -xlinka
 public partial class DebugWindow
 {
-    // 0.25 s per sample, so this is a little over 20 minutes of history. The cap matters: a session left
-    // recording overnight must not grow until it is the thing eating the memory it is reporting on.
+    // 0.25 s a sample, a bit over 20 min of history. capped so an overnight session doesn't become the memory hog
+    // it's reporting on
     private const int MaxFrameSamples = 5000;
 
-    // Bump whenever the FRAM layout changes. Mismatch is reported, never guessed at.
-    private const int FrameFieldCount = 44;
+    // bump when the FRAM layout changes, a mismatch is reported, never guessed at
+    private const int FrameFieldCount = 52 + DebugUdpSender.FrameTailFields;
     private bool _warnedFrameLayout;
 
     private readonly List<FrameSample> _frameSamples = new();
@@ -112,10 +101,27 @@ public partial class DebugWindow
         public long DriverAllocationCount;
         public long DriverTotalMemBytes;
         public string PerfReport = string.Empty;
+        // godots own stages with our hook code taken out, -1 when the game didn't see the frame whole
+        public double GodotAfterMs;
+        public double GodotDrawMs;
+        public double GodotBetweenMs;
+        public double GodotPhysicsMs;
+        public double GodotBeforeMs;
+        public double RunnerMs;
+        public double OursGodotMs;
+        public double[] GpuPassMs = new double[DebugUdpSender.GpuPassFields];
+        public double OtherWorldsMs;
         public List<HookCost> Hooks = new();
+        public List<HookCost> GodotSide = new();
         public List<ViewportCost> Viewports = new();
 
         public long PipelineTotal => PipeCanvas + PipeMesh + PipeSurface + PipeDraw + PipeSpecialization;
+
+        public bool StagesSeen => GodotAfterMs >= 0 && GodotDrawMs >= 0 && GodotBetweenMs >= 0 && GodotPhysicsMs >= 0
+            && GodotBeforeMs >= 0;
+
+        // the old single row, whatever our measured parts don't cover
+        public double GodotRemainderMs => System.Math.Max(0.0, CpuFrameMs - (HostEngineMs + HostNetworkMs + HostTailMs + RenderCpuMs));
     }
 
     private sealed class ViewportCost
@@ -166,10 +172,6 @@ public partial class DebugWindow
         _frameClearBtn?.Connect("pressed", Callable.From(ClearFrameSamples));
     }
 
-    // Folded across the whole capture, from the PROF packet. The frame CSV says WHICH PHASE the time
-    // went to; this says which component type. Without it a capture can prove that 40% of the frame is
-    // the queued input work and still not name the component doing it, which is where the answer
-    // actually lives. -xlinka
     private readonly Dictionary<string, HookCost> _componentTotals = new(StringComparer.Ordinal);
     private readonly Dictionary<string, double> _componentPeaks = new(StringComparer.Ordinal);
     private int _componentSamples;
@@ -232,11 +234,7 @@ public partial class DebugWindow
     //     |drawsVis|drawsShadow|drawsCanvas|objVis|objShadow|gpuTex|gpuBuf|gpuTotal|hookList
     private void HandleFramePacket(string[] parts)
     {
-        // EXACT count, not ">=". A stale debug console left running against a newer game parsed a longer
-        // packet at its own older indices and produced a CSV full of confident nonsense - draw calls read
-        // from a float field and came out zero, the hook list read from a number and came out empty, and
-        // pipeline counts read from byte totals and came out in the billions. A minimum-length check
-        // cannot detect a layout change, only a truncation. -xlinka
+        // EXACT count, a minimum-length check cant catch a layout change, only a truncation -xlinka
         if (parts.Length != FrameFieldCount)
         {
             if (!_warnedFrameLayout)
@@ -295,7 +293,30 @@ public partial class DebugWindow
             DriverTotalMemBytes = ParseL(parts[39]),
             PerfReport = parts[42],
             ScriptsMs = ParseD(parts[43]),
+            GodotAfterMs = ParseD(parts[44]),
+            GodotDrawMs = ParseD(parts[45]),
+            GodotBetweenMs = ParseD(parts[46]),
+            GodotPhysicsMs = ParseD(parts[47]),
+            GodotBeforeMs = ParseD(parts[48]),
+            RunnerMs = ParseD(parts[49]),
+            OursGodotMs = ParseD(parts[50]),
         };
+        for (int pass = 0; pass < DebugUdpSender.GpuPassFields; pass++)
+            sample.GpuPassMs[pass] = ParseD(parts[52 + pass]);
+        sample.OtherWorldsMs = ParseD(parts[52 + DebugUdpSender.GpuPassFields]);
+
+        foreach (var entry in parts[51].Split(',', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var fields = entry.Split(':');
+            if (fields.Length != 3)
+                continue;
+            sample.GodotSide.Add(new HookCost
+            {
+                Name = fields[0],
+                Ms = ParseD(fields[1]),
+                Count = TryInt(fields[2], out int calls) ? calls : 0,
+            });
+        }
 
         foreach (var row in parts[41].Split(';', StringSplitOptions.RemoveEmptyEntries))
         {
@@ -378,9 +399,6 @@ public partial class DebugWindow
         RebuildViewportTree(sample);
     }
 
-    // Pipeline compilations are the one number that explains a hitch nothing else in the profile
-    // accounts for: the driver stopped to build a shader. On a warm frame this is zero, so anything
-    // above it during play is worth saying out loud rather than burying in a grid. -xlinka
     private void UpdateStutterHint(FrameSample sample)
     {
         if (_frameStutterHint == null)
@@ -448,9 +466,6 @@ public partial class DebugWindow
         }
     }
 
-    // The one piece of interpretation on the tab, and only because the number is easy to read past.
-    // Shadow draw calls are a whole second pass over the geometry, so a scene where they dominate is
-    // paying for shadows rather than for anything the player can see.
     private void UpdateShadowHint(FrameSample sample)
     {
         long total = sample.DrawsVisible + sample.DrawsShadow + sample.DrawsCanvas;
@@ -485,9 +500,7 @@ public partial class DebugWindow
         _framePhaseTree.Clear();
         var root = _framePhaseTree.CreateItem();
 
-        // Denominator is the world total, not the process delta: these seven are the parts OF the world
-        // update, and dividing them by the whole frame would quietly hide how much of the update one of
-        // them owns whenever the renderer is the thing that is slow.
+        // world total not process delta, these seven are parts of the world update
         double denominator = sample.WorldTotalMs > 0.0001 ? sample.WorldTotalMs : 1.0;
 
         void Row(string name, double ms, bool emphasise = false)
@@ -509,10 +522,6 @@ public partial class DebugWindow
             System.Math.Max(sample.CompMs, System.Math.Max(sample.ChangeMs,
             System.Math.Max(sample.HooksMs, System.Math.Max(sample.EndMs, sample.LateMs)))))));
 
-        // Named for what is ACTUALLY in it. Every IInputUpdateReceiver - particles, cloth, dynamic bones,
-        // IK - is queued by the input pass and drains here, so a scene heavy on simulation shows up in
-        // this row and reads as a networking cost unless the label says otherwise. The Profiler tab's
-        // component list breaks it down by type, suffixed "(input)".
         Row("sync (queued input work: particles, cloth, bones, IK + transport)", sample.SyncMs, sample.SyncMs >= worst);
         Row("pre (assets, events, input, coroutines)", sample.PreMs, sample.PreMs >= worst);
         Row("scripts (queued events + per-frame updates)", sample.ScriptsMs, sample.ScriptsMs >= worst);
@@ -526,12 +535,13 @@ public partial class DebugWindow
         engine.SetText(0, "-- outside the world update --");
         engine.SetCustomColor(0, new Color(0.55f, 0.55f, 0.62f));
 
-        void Flat(string name, double ms)
+        TreeItem Flat(string name, double ms, TreeItem? under = null)
         {
-            var item = _framePhaseTree.CreateItem(root);
+            var item = _framePhaseTree.CreateItem(under ?? root);
             item.SetText(0, name);
             item.SetText(1, Ms(ms));
             item.SetText(2, sample.CpuFrameMs > 0.0001 ? $"{ms * 100.0 / sample.CpuFrameMs:F1}% of frame" : "-");
+            return item;
         }
 
         Flat("engine: input pass (poll + queue)", sample.EngineInputMs);
@@ -539,14 +549,38 @@ public partial class DebugWindow
         Flat("engine: fixed updates", sample.EngineFixedMs);
         Flat("engine: assets", sample.EngineAssetsMs);
         Flat("host: network pump", sample.HostNetworkMs);
-        Flat("host: overlays + telemetry", sample.HostTailMs);
-        Flat("render submit (CPU)", sample.RenderCpuMs);
+        Flat("host: overlays, telemetry, platform polls", sample.HostTailMs);
 
-        // Everything above is OURS and measured. What is left is Godot's own frame - scene tree
-        // processing, servers, presentation - plus any vsync wait. If this row dominates, the cost is
-        // not in engine code and no amount of profiling our own phases will find it.
-        double named = sample.HostEngineMs + sample.HostNetworkMs + sample.HostTailMs + sample.RenderCpuMs;
-        Flat("GODOT + vsync (not our code)", System.Math.Max(0.0, sample.CpuFrameMs - named));
+        if (sample.StagesSeen)
+        {
+            // the whole frame in stages that add up, our hook code taken out of godots and listed on its own
+            // vsync blocks in present so it lands in draw, an fps cap sleeps between frames -xlinka
+            var ours = Flat("ours, called by godot (frame signals + hook nodes)", sample.OursGodotMs);
+            sample.GodotSide.Sort((a, b) => b.Ms.CompareTo(a.Ms));
+            foreach (var entry in sample.GodotSide)
+            {
+                var child = Flat(entry.Name, entry.Ms, ours);
+                child.SetText(2, $"{entry.Count} call{(entry.Count == 1 ? "" : "s")}");
+            }
+            ours.Collapsed = sample.GodotSide.Count > 8;
+            Flat("godot: nodes before ours", sample.GodotBeforeMs);
+            Flat("godot: physics step", sample.GodotPhysicsMs);
+            Flat("godot: nodes after ours + deferred calls", sample.GodotAfterMs);
+            var draw = Flat("godot: draw + present (GPU and vsync waits land here)", sample.GodotDrawMs);
+            Flat("render submit, main view (CPU)", sample.RenderCpuMs, draw);
+            Flat("godot: between frames (OS events, input, audio, fps cap)", sample.GodotBetweenMs);
+            double counted = sample.RunnerMs + sample.OursGodotMs + sample.GodotBeforeMs + sample.GodotPhysicsMs
+                + sample.GodotAfterMs + sample.GodotDrawMs + sample.GodotBetweenMs;
+            double untimed = System.Math.Max(0.0, sample.RunnerMs - (sample.HostEngineMs + sample.HostNetworkMs + sample.HostTailMs))
+                + System.Math.Max(0.0, sample.CpuFrameMs - counted);
+            Flat("unaccounted (runner glue, rounding)", untimed);
+        }
+        else
+        {
+            // stages not seen whole, render thread on or an older game build
+            Flat("render submit (CPU)", sample.RenderCpuMs);
+            Flat("GODOT + vsync (not split this frame)", sample.GodotRemainderMs);
+        }
 
         var totalItem = _framePhaseTree.CreateItem(root);
         totalItem.SetText(0, "world update total");
@@ -583,11 +617,6 @@ public partial class DebugWindow
         }
     }
 
-    // Export
-
-    // Two files, because they answer two different questions. The timeline is one row per sample and is
-    // what you scrub to find the stutter; the hook table is the whole capture folded down and is what
-    // says which type to go and look at. Both are plain CSV so they open in anything. -xlinka
     private void ExportFrameCsv()
     {
         if (_frameSamples.Count == 0)
@@ -635,7 +664,12 @@ public partial class DebugWindow
             + "gpu_texture_bytes,gpu_buffer_bytes,gpu_total_bytes,"
             + "orphan_nodes,static_mem_bytes,physics_active,physics_pairs,physics_islands,"
             + "pipeline_compilations,driver_allocations,driver_total_bytes,"
-            + "viewport_count,busiest_viewport,busiest_viewport_gpu_ms,top_hook,top_hook_ms");
+            + "viewport_count,busiest_viewport,busiest_viewport_gpu_ms,top_hook,top_hook_ms,"
+            + "runner_ms,ours_called_by_godot_ms,godot_before_ms,godot_physics_ms,godot_after_ms,godot_draw_present_ms,"
+            + "godot_between_frames_ms,top_godot_side,top_godot_side_ms,"
+            + "pipelines_canvas,pipelines_mesh,pipelines_surface,pipelines_draw,pipelines_specialization,"
+            + "gpu_prepass_ms,gpu_shadows_opaque_ms,gpu_sky_ms,gpu_before_transparent_ms,gpu_transparent_ms,gpu_post_2d_ms,"
+            + "other_worlds_ms");
 
         double start = _frameSamples[0].WallClockSeconds;
         for (int i = 0; i < _frameSamples.Count; i++)
@@ -699,7 +733,33 @@ public partial class DebugWindow
             sb.Append(Csv(busiest?.Name ?? "")).Append(',');
             sb.Append(F(busiest?.GpuMs ?? 0.0)).Append(',');
             sb.Append(Csv(top?.Name ?? "")).Append(',');
-            sb.AppendLine(F(top?.Ms ?? 0.0));
+            sb.Append(F(top?.Ms ?? 0.0)).Append(',');
+
+            HookCost? topSide = null;
+            foreach (var entry in s.GodotSide)
+            {
+                if (topSide == null || entry.Ms > topSide.Ms)
+                    topSide = entry;
+            }
+            // -1 stages stay -1 so a spreadsheet can tell an unsplit frame from a free one
+            sb.Append(F(s.RunnerMs)).Append(',');
+            sb.Append(F(s.OursGodotMs)).Append(',');
+            sb.Append(F(s.GodotBeforeMs)).Append(',');
+            sb.Append(F(s.GodotPhysicsMs)).Append(',');
+            sb.Append(F(s.GodotAfterMs)).Append(',');
+            sb.Append(F(s.GodotDrawMs)).Append(',');
+            sb.Append(F(s.GodotBetweenMs)).Append(',');
+            sb.Append(Csv(topSide?.Name ?? "")).Append(',');
+            sb.Append(F(topSide?.Ms ?? 0.0)).Append(',');
+            sb.Append(s.PipeCanvas).Append(',');
+            sb.Append(s.PipeMesh).Append(',');
+            sb.Append(s.PipeSurface).Append(',');
+            sb.Append(s.PipeDraw).Append(',');
+            sb.Append(s.PipeSpecialization);
+            // -1 is a pass the game didnt see that sample, not a free one
+            for (int pass = 0; pass < s.GpuPassMs.Length; pass++)
+                sb.Append(',').Append(F(s.GpuPassMs[pass]));
+            sb.Append(',').AppendLine(F(s.OtherWorldsMs));
         }
         return sb.ToString();
     }
@@ -763,14 +823,10 @@ public partial class DebugWindow
         }
     }
 
-    // Helpers
-
     private static string Ms(double value) => value.ToString("F2", CultureInfo.InvariantCulture) + " ms";
 
     private static string F(double value) => value.ToString("F4", CultureInfo.InvariantCulture);
 
-    // A hook type name cannot contain a comma or a quote today, but the CSV is going to be opened by
-    // someone else's spreadsheet and a name is still text off the wire.
     private static string Csv(string value)
     {
         if (value.IndexOf(',') < 0 && value.IndexOf('"') < 0 && value.IndexOf('\n') < 0)

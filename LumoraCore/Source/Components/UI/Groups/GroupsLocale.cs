@@ -5,11 +5,6 @@ using Lumora.Core.Localization;
 
 namespace Lumora.Core.Components.UI;
 
-// Every string the Groups window can put on screen, in one place, so a locale sweep can walk it by
-// reflection and prove nothing ships a key with no English behind it.
-//
-// The wording stays out of the service's vocabulary. Nobody knows what "visibility: Private" means the
-// first time they read it, so the chip says what happens instead: Open, Request, Invite only. -xlinka
 public static class GroupsLocale
 {
     public static readonly LocaleText Title = "Groups.Title".AsLocale("Groups");
@@ -43,11 +38,15 @@ public static class GroupsLocale
     public static readonly LocaleText Decline = "Groups.Decline".AsLocale("Decline");
 
     public static readonly LocaleText VisibilityOpen = "Groups.Visibility.Open".AsLocale("Open");
-    public static readonly LocaleText VisibilityRequest = "Groups.Visibility.Request".AsLocale("Request");
+    // a state not an action, the tag sits right over the Request pill and a bare "Request" reads like a button
+    public static readonly LocaleText VisibilityRequest = "Groups.Visibility.Request".AsLocale("By request");
     public static readonly LocaleText VisibilityInvite = "Groups.Visibility.Invite".AsLocale("Invite only");
 
     public static readonly LocaleText Join = "Groups.Join".AsLocale("Join");
     public static readonly LocaleText RequestToJoin = "Groups.Request".AsLocale("Request");
+    public static readonly LocaleText RequestPending = "Groups.Request.Pending".AsLocale("Request pending");
+    public static readonly LocaleText RequestPendingNote =
+        "Groups.Request.PendingNote".AsLocale("Request sent. It is waiting for someone in the group to approve it.");
     public static readonly LocaleText Member = "Groups.Member".AsLocale("Member");
     public static readonly LocaleText Leave = "Groups.Leave".AsLocale("Leave");
     public static readonly LocaleText Represent = "Groups.Represent".AsLocale("Represent this group");
@@ -85,6 +84,8 @@ public static class GroupsLocale
     public static readonly LocaleText AnnouncementsEmpty =
         "Groups.Announcements.Empty".AsLocale("Nothing posted yet.");
     public static readonly LocaleText MembersEmpty = "Groups.Members.Empty".AsLocale("No members listed.");
+    public static readonly LocaleText LibraryStaffMembers = "Groups.Library.StaffMembers".AsLocale(
+        "Members come from staff roles. Getting one puts you in and losing it takes you out. Nobody joins, leaves or gets moved here.");
     public static readonly LocaleText RequestsEmpty = "Groups.Requests.Empty".AsLocale("Nobody waiting.");
     public static readonly LocaleText InvitesEmpty = "Groups.Invites.Empty".AsLocale("No invites out.");
     public static readonly LocaleText BansEmpty = "Groups.Bans.Empty".AsLocale("Nobody banned.");
@@ -115,6 +116,9 @@ public static class GroupsLocale
     public static readonly LocaleText FieldColor = "Groups.Field.Color".AsLocale("Colour");
     public static readonly LocaleText FieldColorHint = "Groups.Field.ColorHint".AsLocale("#6F5FF0");
     public static readonly LocaleText FieldVisibility = "Groups.Field.Visibility".AsLocale("Who can join");
+    public static readonly LocaleText Mature = "Groups.Mature".AsLocale("18+");
+    public static readonly LocaleText MatureHint = "Groups.Mature.Hint".AsLocale("Only accounts marked 18+ can find, view or join this group.");
+    public static readonly LocaleText MatureUnavailable = "Groups.Mature.Unavailable".AsLocale("Your account must be marked 18+ to use this setting.");
     public static readonly LocaleText FieldWorldAccess = "Groups.Field.WorldAccess".AsLocale("Who can join its worlds");
     public static readonly LocaleText Save = "Groups.Save".AsLocale("Save");
     public static readonly LocaleText NothingToSave = "Groups.NothingToSave".AsLocale("Nothing changed.");
@@ -122,6 +126,12 @@ public static class GroupsLocale
     public static readonly LocaleText InviteById = "Groups.Invite.ById".AsLocale("Invite by user id");
     public static readonly LocaleText InviteHint = "Groups.Invite.Hint".AsLocale("U-...");
     public static readonly LocaleText Invite = "Groups.Invite".AsLocale("Invite");
+    public static readonly LocaleText InviteFriend = "Groups.Invite.Friend".AsLocale("Invite friend");
+    public static readonly LocaleText InviteSending = "Groups.Invite.Sending".AsLocale("Sending...");
+    public static readonly LocaleText InviteSent = "Groups.Invite.Sent".AsLocale("Invite sent");
+    public static readonly LocaleText NoFriendsToInvite = "Groups.Invite.NoFriends".AsLocale("No friends to invite. Friends already in this group or with a pending invite are hidden.");
+    public static LocaleText PickFriendFor(string group) => "Groups.Invite.PickFriend".AsLocale("Choose a friend to invite to {0}.", group);
+    public static LocaleText InvitedFriend(string friend, string group) => "Groups.Invite.SentTo".AsLocale("Invited {0} to {1}.", friend, group);
     public static readonly LocaleText Withdraw = "Groups.Withdraw".AsLocale("Withdraw");
     public static readonly LocaleText Approve = "Groups.Approve".AsLocale("Approve");
     public static readonly LocaleText Deny = "Groups.Deny".AsLocale("Deny");
@@ -197,4 +207,25 @@ public static class GroupsLocale
     public static LocaleText AskedOn(string when) => "Groups.Asked.When".AsLocale("Asked {0}", when);
 
     public static LocaleText JoinedOn(string when) => "Groups.Joined.When".AsLocale("Joined {0}", when);
+
+    public static readonly LocaleText SectionPermissions = "Groups.Section.Permissions".AsLocale("Permissions");
+    public static readonly LocaleText SectionRoleRights = "Groups.Section.RoleRights".AsLocale("What each role can do");
+    public static readonly LocaleText PermitsHint = "Groups.Permissions.Hint".AsLocale(
+        "Each permission is open to the role picked and every role above it. Unpublished worlds also need Open group worlds, deleting also needs Save.");
+    public static readonly LocaleText PermitsUnpublished = "Groups.Permissions.Unpublished".AsLocale(
+        "A world counts as unpublished until it is published as listed or unlisted, and again once it is saved over.");
+    public static readonly LocaleText PermitHeld = "Groups.Permissions.Held".AsLocale("Only someone ranked higher can change this");
+    public static readonly LocaleText PermitOwnerOnly = "Groups.Permissions.OwnerOnly".AsLocale("Owner only");
+    public static LocaleText PermitAndUp(string role) => "Groups.Permissions.AndUp".AsLocale("{0} and up", role);
+    public static readonly LocaleText PermitOpenWorlds = "Groups.Permission.OpenWorlds".AsLocale("Open group worlds");
+    public static readonly LocaleText PermitOpenUnpublished = "Groups.Permission.OpenUnpublishedWorlds".AsLocale("Open unpublished worlds");
+    public static readonly LocaleText PermitSpawnItems = "Groups.Permission.SpawnItems".AsLocale("Spawn and wear group items");
+    public static readonly LocaleText PermitSaveItems = "Groups.Permission.SaveItems".AsLocale("Save and arrange in the group inventory");
+    public static readonly LocaleText PermitDeleteItems = "Groups.Permission.DeleteItems".AsLocale("Delete without asking");
+    public static readonly LocaleText PermitShareItems = "Groups.Permission.ShareItems".AsLocale("Share group items and make worlds public");
+    public static readonly LocaleText PermitPostNews = "Groups.Permission.PostNews".AsLocale("Post events and announcements");
+    public static readonly LocaleText PermitManageRequests = "Groups.Permission.ManageRequests".AsLocale("Invite people and answer join requests");
+    public static readonly LocaleText PermitKickMembers = "Groups.Permission.KickMembers".AsLocale("Remove members ranked below");
+    public static readonly LocaleText PermitBanMembers = "Groups.Permission.BanMembers".AsLocale("Ban members ranked below");
+    public static readonly LocaleText PermitSetStorage = "Groups.Permission.SetStorage".AsLocale("Set members' storage");
 }

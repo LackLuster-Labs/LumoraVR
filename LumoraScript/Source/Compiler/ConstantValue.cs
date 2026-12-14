@@ -6,15 +6,15 @@ using System.Globalization;
 
 namespace Lumora.Script;
 
-// A constant already converted to the port's type. Strings and addresses become handle globals set by
-// the start function; a binding is the fixed handle of its slot.
+// constant already converted to the port type. strings and addresses become handle globals set by the start function
+// a binding is the fixed handle of its slot
 internal sealed class ConstantValue
 {
     public ScriptType Type { get; }
     public object? Value { get; }
     public int Binding { get; }
 
-    // For an address, the global holding the handle the start function made of it.
+    // for an address, the global holding the handle the start function made from it
     public int Global { get; set; } = -1;
 
     private ulong[]? _raw;
@@ -32,9 +32,17 @@ internal sealed class ConstantValue
 
     public static ConstantValue OfBoxed(ScriptType type, object? value) => new(type, value, -1);
 
+    // an input with no wire on a port that can tell unwired from wired. a handle carries the unwired handle, a value
+    // its default
+    // the call site passes the bit that marks it
+    public static ConstantValue Unwired(ScriptType type, object? fallback = null)
+        => new(type, type.IsHandle ? null : fallback ?? type.DefaultValue, -1) { IsUnwired = true };
+
+    public bool IsUnwired { get; private init; }
+
     public bool IsString => Type.Kind == ScriptTypeKind.Handle && Value is string;
 
-    // A value type's lanes as raw bits, for the instructions that put it on the stack.
+    // value type lanes as raw bits, for the instructions that push it
     public ulong[] RawLanes
     {
         get
@@ -50,7 +58,6 @@ internal sealed class ConstantValue
         }
     }
 
-    // A document value on a port of this type, or an error saying why it does not fit.
     public static bool TryConvert(GraphValue value, ScriptType type, out ConstantValue constant, out string error)
     {
         constant = null!;
@@ -149,7 +156,7 @@ internal sealed class ConstantValue
                 constant = new(type, value.String, -1);
                 return true;
             case ScriptTypeKind.Handle when value.Kind == GraphValueKind.String && type.ClrType == typeof(Uri):
-                // An address is written as its text, by the same rule Text To URL reads text by.
+                // an address is stored as text, parsed by the same rule as Text To URL
                 if (TextToUrl.Run(value.String, out _) is { } url)
                 {
                     constant = new(type, url, -1);
@@ -159,7 +166,7 @@ internal sealed class ConstantValue
                 return false;
             case ScriptTypeKind.Handle when type.ClrType == typeof(ScriptBigInt) && value.Kind is GraphValueKind.String or GraphValueKind.Number:
             {
-                // A big integer is written as its digits, or as a whole number a document states exactly.
+                // a big integer comes as digits or as a whole number the document holds exactly, |n| <= 2^53
                 string? digits = value.Kind == GraphValueKind.String ? value.String
                     : value.Number == Math.Floor(value.Number) && Math.Abs(value.Number) <= 9007199254740992d
                         ? ((long)value.Number).ToString(CultureInfo.InvariantCulture) : null;

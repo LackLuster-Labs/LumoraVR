@@ -3,8 +3,6 @@
 
 namespace Lumora.Script;
 
-// A whole number as a big integer, and a double's whole part, cut toward zero; one that is not a finite number
-// is 0.
 [Node("Math/Big Integers/To Big Integer", Description = "A whole number as a big integer, and a double's whole part, cut toward zero; one that is not a finite number is 0.",
     Keywords = "bignum, arbitrary precision, large number")]
 public sealed class ToBigInteger : ValueNode

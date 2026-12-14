@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Core;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
@@ -9,17 +10,16 @@ namespace Lumora.Core.Components;
 public class PerformanceMetrics : Component
 {
     public readonly Sync<float> FPS;
-    public readonly Sync<float> ImmediateFPS;
+    [OldName("ImmediateFPS")]
+    public readonly Sync<float> InstantFPS;
     public readonly Sync<float> AverageFPS;
+    [Quantity(typeof(TimeKind))]
     public readonly Sync<float> FrameTime;
-
-    private double _windowTime;
-    private int _windowFrames;
 
     public PerformanceMetrics()
     {
         FPS = new Sync<float>(this, 0f);
-        ImmediateFPS = new Sync<float>(this, 0f);
+        InstantFPS = new Sync<float>(this, 0f);
         AverageFPS = new Sync<float>(this, 0f);
         FrameTime = new Sync<float>(this, 0f);
     }
@@ -31,19 +31,11 @@ public class PerformanceMetrics : Component
         if (metrics == null)
             return;
 
-        ImmediateFPS.Value = (float)metrics.CurrentFPS;
-        AverageFPS.Value = (float)metrics.AverageFPS;
-        FrameTime.Value = (float)metrics.LastFrameTime;
-
-        // Count frames over a fixed window so the displayed value is stable instead of
-        // recomputed every frame; refresh roughly twice a second. - xlinka
-        _windowFrames++;
-        _windowTime += metrics.LastFrameTime;
-        if (_windowTime >= 0.5)
-        {
-            FPS.Value = (float)(_windowFrames / _windowTime);
-            _windowFrames = 0;
-            _windowTime = 0;
-        }
+        double frameTime = metrics.HasViewFrames ? metrics.ViewFrameTime : metrics.LastFrameTime;
+        double average = metrics.HasViewFrames ? metrics.ViewFPS : metrics.AverageFPS;
+        InstantFPS.Value = (float)(frameTime > 0 ? 1.0 / frameTime : 0);
+        AverageFPS.Value = (float)average;
+        FrameTime.Value = (float)frameTime;
+        FPS.Value = (float)average;
     }
 }

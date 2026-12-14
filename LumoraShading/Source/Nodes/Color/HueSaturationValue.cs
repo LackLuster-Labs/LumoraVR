@@ -6,8 +6,6 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// Hue 0.5 leaves the hue alone and turns it either way from there; saturation and value
-// multiply; factor fades the change in.
 [Node("Color/Hue Saturation Value", Description = "Hue 0.5 leaves the hue alone and turns it either way from there; saturation and value multiply; factor fades the change in.")]
 public sealed class HueSaturationValue : ShaderNode
 {

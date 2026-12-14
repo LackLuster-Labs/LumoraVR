@@ -3,7 +3,7 @@
 
 namespace Lumora.Script;
 
-// A big integer as text: decimal, or hexadecimal after 0x with hex on. Text To Big Integer reads either back.
+// Text To Big Integer reads either form back
 [Node("Math/Big Integers/Big Integer To Text", Description = "A big integer as text: decimal, or hexadecimal after 0x with hex on.",
     Keywords = "bignum, arbitrary precision, large number")]
 public sealed class BigIntegerToText : ValueNode

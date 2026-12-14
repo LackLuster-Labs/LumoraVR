@@ -14,23 +14,15 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI;
 
-// REPORTING SOMEONE
-//
-// Report sits on the face at the top of anybody's profile but your own. The form takes the person's place in
-// the pane: what happened as one of nine, what they did in words, and a picture if there is one, either the
-// view right now (filmed by a camera of this machine's, which never sees the dash) or one of your photos.
-// Either picture is written out again small before it goes. What was typed stays while the form is backed
-// out of, until it is sent or someone else is reported. The session you are in when it opens goes with it.
-// -xlinka
+// REPORTING
+// view picture comes from a local camera that never sees the dash. both kinds get rewritten small before upload -xlinka
 public sealed partial class PeopleScreen
 {
-    private const float ReportPillHeight = 20f;
-
     private enum ReportStage { Form, Sending, Sent }
 
     private enum ReportPictureState { None, Taking, Getting, Ready, Failed }
 
-    // Written from the connection's thread, read on the update.
+    // written on the connection thread, read on update
     private sealed class SendProgress : IProgress<float>
     {
         private float _value;
@@ -41,9 +33,6 @@ public sealed partial class PeopleScreen
     }
 
     private Slot? _pictureHost;
-    private Slot? _reportPill;
-    private RectTransform? _reportPillRect;
-    private Text? _reportPillText;
 
     private string _reportFor = string.Empty;
     private ReportStage _reportStage;
@@ -69,54 +58,6 @@ public sealed partial class PeopleScreen
     private ReportCategoriesItem? _reportCategoryItem;
     private ReportPictureItem? _reportPictureItem;
     private ReportSendItem? _reportSendItem;
-
-    // THE BUTTON ON THE FACE
-
-    // Across the foot of the profile picture, on a chunk of its own so it draws over the face.
-    private void BuildReportPill(Slot face)
-    {
-        var pill = SettingsUI.Child(face, "Report", new float2(0.5f, 0f), new float2(0.5f, 0f),
-            new float2(-36f, -ReportPillHeight * 0.5f), new float2(36f, ReportPillHeight * 0.5f));
-        pill.AttachComponent<GraphicChunkRoot>();
-        var plate = SettingsUI.Panel(pill, DashTheme.Panel, DashTheme.OutlineStrong, ReportPillHeight * 0.5f);
-        var button = pill.AttachComponent<Button>();
-        button.Clicked += (_, _) => OpenReport(_personId);
-        var hover = Blend(DashTheme.Panel, DashTheme.Negative, 0.3f);
-        var fill = button.AddColorDriver(plate.Color, DashTheme.Panel, InteractionColorMode.Direct);
-        fill.NormalColor.Value = DashTheme.Panel;
-        fill.HighlightColor.Value = hover;
-        fill.PressedColor.Value = Blend(DashTheme.Panel, DashTheme.Negative, 0.45f);
-        fill.DisabledColor.Value = DashTheme.Panel;
-        fill.Apply();
-        var glyph = SettingsUI.Child(pill, "Glyph", new float2(0f, 0.5f), new float2(0f, 0.5f), new float2(8f, -5.5f), new float2(19f, 5.5f));
-        var image = glyph.AttachComponent<Image>();
-        if (_dashboard != null)
-            image.Texture.Target = _dashboard.IconProvider("alert");
-        image.PreserveAspect.Value = true;
-        image.InteractionTarget.Value = false;
-        image.Tint.Value = DashTheme.Warning;
-        _reportPillText = SettingsUI.Label(pill, "Text", _fonts.Medium, DashTheme.FontLabel, DashTheme.Text, TextHorizontalAlignment.Left,
-            float2.Zero, float2.One, new float2(23f, 0f), new float2(-7f, 0f));
-        _reportPillText.Ellipsis.Value = false;
-        _reportPill = pill;
-        _reportPillRect = SettingsUI.Rect(pill);
-        pill.ActiveSelf.Value = false;
-    }
-
-    private static color Blend(in color a, in color b, float t)
-        => new(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, 1f);
-
-    private void BindReportPill()
-    {
-        bool show = _pane == PaneView.Person && Reports.CanReport(_personId, SelfId);
-        PeopleShow.Set(_reportPill, show);
-        if (!show || _reportPillText == null || _reportPillRect == null)
-            return;
-        string label = ReportLocale.Report.Resolve();
-        ListingStyle.SetText(_reportPillText, label);
-        float half = MathF.Ceiling(30f + label.Length * DashTheme.FontLabel * 0.58f) * 0.5f;
-        SettingsUI.SetOffsets(_reportPillRect, new float2(-half, -ReportPillHeight * 0.5f), new float2(half, ReportPillHeight * 0.5f));
-    }
 
     // OPENING AND LEAVING
 
@@ -214,7 +155,7 @@ public sealed partial class PeopleScreen
         PaintReport();
     }
 
-    // The live state into the form's items. Nothing here changes a row's height, so a rebind shows it.
+    // nothing here changes row heights, so a rebind is enough
     private void PaintReport()
     {
         if (_reportCategoryItem is { } categories)
@@ -262,13 +203,11 @@ public sealed partial class PeopleScreen
         MarkDirty();
     }
 
-    // Each frame while the form shows: a taken picture landing in its preview, and how far the sending is.
+    // per frame while the form shows, picks up a taken picture for the preview and the send progress
     private void TickReport()
     {
         if (_pane != PaneView.Report)
             return;
-        // A window resized narrower or wider lays the categories out again: their rows are as tall as the
-        // number of lines they take at the width the pane has once it has settled.
         if (_reportCategoryItem is { } categories && ReportCategoriesItem.ColumnsFor(BodyWidth()) != categories.Columns)
             _paneDirty = true;
         bool repaint = false;
@@ -290,7 +229,7 @@ public sealed partial class PeopleScreen
             RepaintReport();
     }
 
-    // A change of whether there is an error at all moves the rows under it, so the page is built again.
+    // error appearing or clearing moves the rows under it, so rebuild the page
     private void SetReportError(string text)
     {
         bool reshape = text.Length > 0 != _reportError.Length > 0;
@@ -376,8 +315,7 @@ public sealed partial class PeopleScreen
         OpenPicker(PickPurpose.Report);
     }
 
-    // A photo picked out of the inventory: shown straight away by its hash, fetched and made fit to send
-    // behind it.
+    // inventory photo shows at once by hash, fetched and resized for sending in the background
     private void UseReportPhoto(string hash)
     {
         DropReportPicture();
@@ -433,7 +371,7 @@ public sealed partial class PeopleScreen
         RepaintReport();
     }
 
-    // Lets go of any picture, and of one still on its way.
+    // drops the picture, including one still loading
     private void DropReportPicture()
     {
         _reportTicket++;
@@ -445,8 +383,8 @@ public sealed partial class PeopleScreen
         DropShot();
     }
 
-    // The taken picture is previewed from the local store, the one place an image provider reads bytes this
-    // machine made; it is taken out again as soon as the report lets go of it.
+    // taken picture is previewed from the local store, the only place an image provider reads bytes made on this
+    // machine. removed once the report drops it
     private void ShowShot(string address)
     {
         Uri url;

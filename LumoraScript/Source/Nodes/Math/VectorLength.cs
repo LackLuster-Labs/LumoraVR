@@ -24,7 +24,7 @@ public sealed class VectorLength : ValueNode
     public static float Run(int4 vector)
         => (float)Math.Sqrt((double)vector.x * vector.x + (double)vector.y * vector.y + (double)vector.z * vector.z + (double)vector.w * vector.w);
 
-    // The root of the squares summed in lane order, as Length does it.
+    // root of the squares summed in lane order, same as Length
     private static void Lanes(WasmBodyWriter w, int lanes)
     {
         for (int lane = 0; lane < lanes; lane++)

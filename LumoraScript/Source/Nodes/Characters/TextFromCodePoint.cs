@@ -5,8 +5,7 @@ using System.Text;
 
 namespace Lumora.Script;
 
-// The character with that Unicode number, as text; past U+FFFF that is two UTF-16 units. Empty for a
-// number that names no character: below 0, past U+10FFFF, or a surrogate half.
+// empty for a number that names no character, below 0, past U+10FFFF or a surrogate half
 [Node("Strings/Characters/Text From Code Point", Description = "The character with that Unicode number, as text; past U+FFFF that is two UTF-16 units.",
     Keywords = "utf32, unicode, chr, emoji, character from number")]
 public sealed class TextFromCodePoint : ValueNode

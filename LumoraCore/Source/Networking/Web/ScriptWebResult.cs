@@ -3,9 +3,8 @@
 
 namespace Lumora.Core.Networking.Web;
 
-// Status is the HTTP status for a Response and 0 otherwise. Headers is one "Name: value" per line,
-// content headers included. FinalUrl is the last URL requested, after any redirects. Error is empty
-// for a Response and one short sentence otherwise.
+// Status is HTTP status for a response, otherwise 0; Headers includes content headers as one Name: value per line
+// FinalUrl is the last requested URL; Error is empty for responses and a short failure reason otherwise - xlinka
 public sealed record ScriptWebResult(WebOutcome Outcome, int Status, string Body, string Headers, string FinalUrl, string Error)
 {
     internal static ScriptWebResult Failed(string url, string error)

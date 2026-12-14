@@ -8,11 +8,9 @@ using System.Text;
 
 namespace Lumora.Core.Assets.Poiyomi;
 
-// The shader text a Poiyomi material compiles. Poiyomi turns a feature's code on with a shader keyword set
-// from the feature's switch property; here each switch becomes the port's define, each assigned texture a
-// PROP_ define (the source samples only textures a material has), and the render state Godot render modes,
-// all ahead of the shared include. Materials with the same switches, textures and render state produce the
-// same text, so they share one compiled shader. -xlinka
+// FurPre and Fur draw FurPreShells and FurShells times, null when the material has no such coat
+public readonly record struct PoiyomiSources(string Main, string? Second, string? Outline, string? FurPre, int FurPreShells, string? Fur, int FurShells);
+
 public static class PoiyomiShaderSource
 {
     public const string MainInclude = "res://Shaders/Poiyomi/PoiyomiToon.gdshaderinc";
@@ -81,7 +79,7 @@ public static class PoiyomiShaderSource
         ("_EnableEmission3", "POI_EMISSION_3"),
     };
 
-    // KeywordEnum properties: the value picks the define by index.
+    // KeywordEnum properties, the value picks the define by index
     private static readonly (string Property, string Requires, string[] Defines)[] Enums =
     {
         ("_LightingMode", "_ShadingEnabled", new[] { "POI_LIGHTING_TEXTURERAMP", "POI_LIGHTING_MULTILAYER_MATH", "POI_LIGHTING_WRAPPED", "POI_LIGHTING_SKIN", "POI_LIGHTING_SHADEMAP", "POI_LIGHTING_FLAT", "POI_LIGHTING_REALISTIC", "POI_LIGHTING_CLOTH", "POI_LIGHTING_SDF" }),
@@ -92,8 +90,8 @@ public static class PoiyomiShaderSource
 
     private static readonly string[] StochasticModes = { "POI_STOCHASTIC_DELIOT_HEITZ", "POI_STOCHASTIC_HEXTILE", "POI_STOCHASTIC_NONE" };
 
-    // The mode compiles in only when a texture samples stochastically. With a mode in, every fetch that can be
-    // stochastic carries the three-fetch path behind a uniform switch, all of them off or not. -xlinka
+    // mode only compiles in when a texture samples stochastically. with a mode in every fetch that can be stochastic
+    // drags the three-fetch path along behind a uniform switch -xlinka
     private static readonly string[] StochasticToggles =
     {
         "_MainTexStochastic", "_BumpMapStochastic", "_Bump2ndMapStochastic", "_BentNormalMapStochastic",
@@ -105,10 +103,10 @@ public static class PoiyomiShaderSource
         "_MochieMetallicMapsStochastic", "_PBRSplitMaskStochastic", "_ClearCoatMapsStochastic", "_PBRMapsStochastic",
     };
 
-    // value: a property's value (its x component), or Poiyomi's default when the material leaves it alone.
-    // textures: the texture properties the material assigns. Returns the main pass and, when outlines are on,
-    // the outline pass (null otherwise).
-    public static (string Main, string? Outline) Build(Func<string, float> value, IEnumerable<string> textures)
+    // value = a propertys value, the x component, or Poiyomi's default when the material leaves it alone
+    // textures = texture properties the material assigns. returns the main pass, the 2nd pass when twoPass asks for
+    // one, the outline pass, null when outlines are off, and the fur shell sources with how many shells draw each
+    public static PoiyomiSources Build(Func<string, float> value, IEnumerable<string> textures, bool twoPass, PoiyomiFur fur)
     {
         var defines = new StringBuilder();
         foreach (var (property, define) in Toggles)
@@ -130,31 +128,98 @@ public static class PoiyomiShaderSource
         }
         if (PicksDerivedUv(value))
             Define(defines, "POI_NEEDS_DERIVED_UVS");
+        if (PicksTheme(value))
+            Define(defines, "POI_GLOBAL_THEMES");
         DefineLightHooks(defines, value);
+        // fur maps only reach the fur shells, a surface carrying one with its fur off compiles as it did without
         var props = new List<string>();
+        var furProps = new List<string>();
         foreach (var texture in textures)
-            props.Add("PROP_" + texture.TrimStart('_').ToUpperInvariant());
+            (texture.StartsWith(FurPrefix, StringComparison.Ordinal) ? furProps : props).Add("PROP_" + texture.TrimStart('_').ToUpperInvariant());
         props.Sort(StringComparer.Ordinal);
         foreach (var prop in props)
             Define(defines, prop);
 
-        string main = Pass(defines.ToString(), MainInclude, value,
+        string main = Pass(MainDefines(defines.ToString(), value, twoPass), MainInclude, value,
             "_Cull", "_ZWrite", "_ZTest", "_SrcBlend", "_DstBlend",
-            "_StencilRef", "_StencilPassOp", "_StencilZFailOp", "_StencilCompareFunction", cutout: true);
+            "_StencilRef", "_StencilPassOp", "_StencilZFailOp", "_StencilCompareFunction", "_StencilWriteMask", "_Mode");
+        string? second = twoPass ? SecondPass(defines.ToString(), value) : null;
         string? outline = value("_EnableOutlines") != 0f
             ? Pass(defines.ToString(), OutlineInclude, value,
                 "_OutlineCull", "_OutlineZWrite", "_OutlineZTest", "_OutlineSrcBlend", "_OutlineDstBlend",
-                "_OutlineStencilRef", "_OutlineStencilPassOp", "_OutlineStencilZFailOp", "_OutlineStencilCompareFunction", cutout: false)
+                "_OutlineStencilRef", "_OutlineStencilPassOp", "_OutlineStencilZFailOp", "_OutlineStencilCompareFunction", "_OutlineStencilWriteMask", null)
             : null;
-        return (main, outline);
+        if (fur == PoiyomiFur.Off)
+            return new PoiyomiSources(main, second, outline, null, 0, null, 0);
+
+        string furDefines = FurDefines(defines.ToString(), furProps, value);
+        int layers = System.Math.Clamp((int)MathF.Round(value("_FurLayerNum")), 1, 3);
+        string? furPre = null;
+        int preShells = 0, shells;
+        if (fur == PoiyomiFur.LilFurTwoPass)
+        {
+            // Poiyomi's first fur pass, always opaque and depth writing, cut at _FurCutoutLength
+            preShells = shells = TwoPassShellsBase + TwoPassShellsPerLayer * layers;
+            float Pre(string name) => name switch { "_FurZWrite" => 1f, "_FurSrcBlend" => 1f, "_FurDstBlend" => 0f, _ => value(name) };
+            furPre = FurPass(furDefines + "#define POI_FUR_PRE\n", Pre);
+        }
+        else
+        {
+            shells = ShellsBase + ShellsPerLayer * layers;
+        }
+        return new PoiyomiSources(main, second, outline, furPre, preShells, FurPass(furDefines, value), shells);
+    }
+
+    public const string FurPrefix = "_Fur";
+
+    // the geometry stage grew fins out of every triangle, 3 to 12 by layer count. shells along the strand stand in for
+    // them here, a fixed count per layer count. two pass splits a smaller count over both coats so main, 2nd pass,
+    // outline and both coats stay inside the 32 passes a material can chain. never fewer for anyone's frame rate -xlinka
+    public const int ShellsBase = 4, ShellsPerLayer = 4, TwoPassShellsBase = 4, TwoPassShellsPerLayer = 3;
+
+    private static string FurDefines(string defines, List<string> furProps, Func<string, float> value)
+    {
+        var sb = new StringBuilder(defines);
+        furProps.Sort(StringComparer.Ordinal);
+        foreach (var prop in furProps)
+            Define(sb, prop);
+        if ((value("_FurMaskUV") >= 4f || value("_FurNoiseMaskUV") >= 4f) && !defines.Contains("#define POI_NEEDS_DERIVED_UVS\n", StringComparison.Ordinal))
+            Define(sb, "POI_NEEDS_DERIVED_UVS");
+        Define(sb, "POI_PASS_LILFUR");
+        return sb.ToString();
+    }
+
+    // every shell of a coat shares this source, each passes its height as poi_fur_layer so one compile draws them all
+    private static string FurPass(string defines, Func<string, float> value)
+        => Pass(defines, MainInclude, value,
+            "_FurCull", "_FurZWrite", "_FurZTest", "_FurSrcBlend", "_FurDstBlend",
+            "_FurStencilRef", "_FurStencilPass", "_FurStencilZFail", "_FurStencilComp", "_FurStencilWriteMask", null);
+
+    // the first pass of a two-pass material marks the 2nd pass masks its own way round, only once one is picked so a
+    // two-pass material without them shares the plain main shader -xlinka
+    private static string MainDefines(string defines, Func<string, float> value, bool twoPass)
+    {
+        if (!twoPass || (value("_TwoPassFirstPassGlobalMaskIndex") == 0f && value("_TwoPassSecondPassGlobalMaskIndex") == 0f))
+            return defines;
+        return defines + "#define POI_TWOPASS_MASKS\n";
+    }
+
+    // the same surface again with its own render state, colour override and cutoff, all under POI_PASS_BASETWO
+    // its cutoff lives in the pass code so no cutout mode here, POI_ALPHA_CUTOUT would clip it a second time on _Cutoff
+    private static string SecondPass(string defines, Func<string, float> value)
+    {
+        var sb = new StringBuilder(defines);
+        // only this pass reads its theme so only this pass pays for themes -xlinka
+        if (value("_TwoPassColorThemeIndex") != 0f && !defines.Contains("#define POI_GLOBAL_THEMES\n", StringComparison.Ordinal))
+            Define(sb, "POI_GLOBAL_THEMES");
+        Define(sb, "POI_PASS_BASETWO");
+        return Pass(sb.ToString(), MainInclude, value,
+            "_Cull2", "_ZWrite2", "_ZTest2", "_SrcBlend2", "_DstBlend2",
+            "_Stencil2Ref", "_Stencil2PassOp", "_Stencil2ZFailOp", "_Stencil2CompareFunction", "_Stencil2WriteMask", null);
     }
 
     private static void Define(StringBuilder sb, string name) => sb.Append("#define ").Append(name).Append('\n');
 
-    // UV selectors pick 0-3 for the mesh UVs and 4 and up for the sets the shader works out per pixel
-    // (panosphere, world, polar, distorted, local, view normal, screen), which compile in only when a selector
-    // picks one. Every float or int property with "uv" in its name is checked: a superset of the selectors.
-    // -xlinka
     private static string[]? _uvSelectors;
 
     private static bool PicksDerivedUv(Func<string, float> value)
@@ -163,9 +228,10 @@ public static class PoiyomiShaderSource
         if (selectors == null)
         {
             var names = new List<string>();
+            // the fur maps pick theirs for the fur shells alone, see FurDefines
             foreach (var property in PoiyomiProperties.All)
                 if ((property.Type == ShaderUniformType.Float || property.Type == ShaderUniformType.Int)
-                    && property.Name.Contains("uv", StringComparison.OrdinalIgnoreCase))
+                    && property.Name.Contains("uv", StringComparison.OrdinalIgnoreCase) && !property.Name.StartsWith(FurPrefix, StringComparison.Ordinal))
                     names.Add(property.Name);
             _uvSelectors = selectors = names.ToArray();
         }
@@ -175,10 +241,31 @@ public static class PoiyomiShaderSource
         return false;
     }
 
-    // Emission, rim, matcap, cubemap and glitter run again per light in light(), each returning at once unless
-    // the material's values make it read the light. The hook compiles in only when they do: one compiled in and
-    // skipped still costs every pixel, since the GPU sizes the shader for its heaviest path. The conditions are
-    // the hooks' own early-outs. -xlinka
+    private static string[]? _themeSelectors;
+
+    // theme color gets worked out at every color that can pick one and once per light too, with none picked thats
+    // most of the bloody shader
+    // so picking a theme counts as a feature and recompiles -xlinka
+    private static bool PicksTheme(Func<string, float> value)
+    {
+        var selectors = _themeSelectors;
+        if (selectors == null)
+        {
+            var names = new List<string>();
+            // the 2nd pass picks its own, see SecondPass
+            foreach (var property in PoiyomiProperties.All)
+                if (property.Name.Contains("ThemeIndex", StringComparison.Ordinal) && !property.Name.StartsWith("_TwoPass", StringComparison.Ordinal))
+                    names.Add(property.Name);
+            _themeSelectors = selectors = names.ToArray();
+        }
+        foreach (var name in selectors)
+            if (value(name) != 0f)
+                return true;
+        return false;
+    }
+
+    // per-light hook compiled in but skipped still costs every pixel cos the GPU sizes the shader for its heaviest
+    // path, great -xlinka
     private static readonly string[] EmissionSlots = { "", "1", "2", "3" };
     private static readonly string[] MatcapSlots = { "", "2", "3", "4" };
 
@@ -215,15 +302,16 @@ public static class PoiyomiShaderSource
         if (glitter) Define(defines, "POI_GLITTER_READS_LIGHT");
     }
 
+    // modeProp = the rendering preset that picks a cutout, null for a pass that never clips on _Cutoff
     private static string Pass(string defines, string include, Func<string, float> value,
         string cullProp, string zWriteProp, string zTestProp, string srcProp, string dstProp,
-        string stencilRefProp, string stencilPassProp, string stencilZFailProp, string stencilCompareProp, bool cutout)
+        string stencilRefProp, string stencilPassProp, string stencilZFailProp, string stencilCompareProp, string stencilWriteMaskProp, string? modeProp)
     {
         var modes = new List<string>();
         var extra = new StringBuilder();
 
-        // Unity BlendMode: 0 Zero, 1 One, 2 DstColor, 3 SrcColor, 4 OneMinusDstColor, 5 SrcAlpha,
-        // 6 OneMinusSrcColor, 7 DstAlpha, 8 OneMinusDstAlpha, 9 SrcAlphaSaturate, 10 OneMinusSrcAlpha.
+        // blend mode values: 0 Zero, 1 One, 2 DstColor, 3 SrcColor, 4 OneMinusDstColor, 5 SrcAlpha,
+        // 6 OneMinusSrcColor, 7 DstAlpha, 8 OneMinusDstAlpha, 9 SrcAlphaSaturate, 10 OneMinusSrcAlpha
         int src = (int)value(srcProp), dst = (int)value(dstProp);
         bool blended = true;
         switch (src, dst)
@@ -241,7 +329,8 @@ public static class PoiyomiShaderSource
             case (1, 1):
             case (4, 1):
             case (6, 1):
-                // Color is added as is; Godot's add weighs it by the output alpha, so that alpha is 1.
+                // colour gets added as is but godots add weighs it by output alpha, cheers godot, so that alpha is
+                // forced to 1
                 modes.Add("blend_add");
                 extra.Append("#define POI_ALPHA_OVERRIDE 1.0\n");
                 break;
@@ -251,7 +340,7 @@ public static class PoiyomiShaderSource
                 break;
             case (2, 3):
             case (3, 2):
-                // 2x Multiplicative: the shader doubles its color under a plain multiply.
+                // 2x multiplicative, the shader doubles its colour under a plain multiply
                 modes.Add("blend_mul");
                 extra.Append("#define POI_BLEND_2X\n");
                 break;
@@ -261,28 +350,29 @@ public static class PoiyomiShaderSource
         }
         if (blended)
             extra.Append("#define POI_ALPHA_BLENDED\n");
-        float mode = value("_Mode");
-        bool clip = cutout && (mode == 1f || mode == 9f);
+        float mode = modeProp != null ? value(modeProp) : -1f;
+        bool clip = mode == 1f || mode == 9f;
         if (clip)
             extra.Append("#define POI_ALPHA_CUTOUT\n");
         bool coverage = clip && value("_AlphaToCoverage") != 0f;
         if (coverage)
             extra.Append("#define POI_ALPHA_TO_COVERAGE\n");
 
-        // Godot copies the depth buffer for the alpha pass only, so a surface that reads it (depth rim, depth
-        // FX, depth bulge) moves there, with a depth prepass so the copy holds the surface itself, as the
-        // source's camera depth texture holds opaque objects.
+        // fucking godot only copies the depth buffer for the alpha pass so depth rim, depth FX and depth bulge
+        // surfaces that read it move there
+        // plus a depth prepass so the copy holds the surface itself like a camera depth texture holds opaque objects
         bool readsDepth = !blended && (value("_EnableDepthRimLighting") != 0f || value("_EnableTouchGlow") != 0f
             || value("_EnableDepthBulge") != 0f);
         if (readsDepth)
             extra.Append("#define POI_FORCE_ALPHA_PASS\n");
 
-        // Stencil (Unity CompareFunction: 0 Disabled, 1 Never, 2 Less, 3 Equal, 4 LessEqual, 5 Greater,
-        // 6 NotEqual, 7 GreaterEqual, 8 Always; StencilOp 2 Replace). Godot writes only by replacing.
+        // stencil compare values = 0 Disabled, 1 Never, 2 Less, 3 Equal, 4 LessEqual, 5 Greater, 6 NotEqual, 7
+        // GreaterEqual, 8 Always. StencilOp 2 Replace
+        // godot only writes by replacing, of course. Disabled is no stencil at all whatever the ops are set to
         int compare = (int)value(stencilCompareProp);
         bool read = compare is >= 1 and <= 7;
-        bool write = (int)value(stencilPassProp) == 2;
-        bool writeDepthFail = (int)value(stencilZFailProp) == 2;
+        bool write = compare != 0 && (int)value(stencilPassProp) == 2;
+        bool writeDepthFail = compare != 0 && (int)value(stencilZFailProp) == 2;
         string stencil = string.Empty;
         if (read || write || writeDepthFail)
         {
@@ -290,6 +380,12 @@ public static class PoiyomiShaderSource
             if (read) flags.Add("read");
             if (write) flags.Add("write");
             if (writeDepthFail) flags.Add("write_depth_fail");
+            int reference = System.Math.Clamp((int)value(stencilRefProp), 0, 255);
+            // HACKHACK godot has no fucking stencil write mask and stores the reference whole
+            // a mask storing less than the ref lets a greater-than test pass again over the surfaces own pixels
+            // here the first triangle drawn at a pixel would lock out every nearer one so let equal pass too -xlinka
+            if (compare == 5 && write && (reference & (int)value(stencilWriteMaskProp)) < reference)
+                compare = 7;
             string cmp = compare switch
             {
                 1 => "compare_never",
@@ -301,15 +397,17 @@ public static class PoiyomiShaderSource
                 7 => "compare_greater_or_equal",
                 _ => "compare_always",
             };
-            int reference = System.Math.Clamp((int)value(stencilRefProp), 0, 255);
             stencil = $"stencil_mode {string.Join(", ", flags)}, {cmp}, {reference.ToString(CultureInfo.InvariantCulture)};\n";
         }
 
-        // Godot only lets a pass in the alpha queue read the stencil; an opaque one gives up its depth write.
-        bool zWrite = value(zWriteProp) != 0f && !(read && !blended);
+        // godot shoves any pass that reads the stencil in its alpha queue opaque or not, and only depth_draw_always
+        // writes depth there
+        // without it the surface draws in triangle order, back faces over front, a hull chained after it paints over
+        // the lot and no shadow is cast, ffs -xlinka
+        bool zWrite = value(zWriteProp) != 0f;
         if (readsDepth && zWrite)
             modes.Add("depth_prepass_alpha");
-        modes.Add(!zWrite ? "depth_draw_never" : blended || readsDepth ? "depth_draw_always" : "depth_draw_opaque");
+        modes.Add(!zWrite ? "depth_draw_never" : blended || readsDepth || read ? "depth_draw_always" : "depth_draw_opaque");
 
         modes.Add((int)value(cullProp) switch { 0 => "cull_disabled", 1 => "cull_front", _ => "cull_back" });
 

@@ -8,15 +8,14 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// Reading and writing the int4 rings: commands, releases, requests, reports. A ring is a fixed array of entry pairs
-// with one writer and a sequence beside it. The writer puts a pair at (sequence mod N) and bumps the sequence in the
-// same frame, so both land in one batch on every peer. A reader keeps the last sequence it saw: a new reader starts at
-// the current one and replays nothing, a gap wider than the ring skips the lost entries, and a sequence that went
-// backwards (the writer's record was made again, after a respawn) restarts the cursor there. Only changed entries
-// travel, as sparse values, so a quiet ring costs nothing. -xlinka
+// int4 rings for commands, releases, requests, reports. fixed array of entry pairs, one writer, a sequence beside it
+// writer puts a pair at sequence mod N and bumps the sequence the same frame so both land in one batch on every peer
+// reader keeps the last sequence seen. a new reader starts at the current one and replays nothing, a gap wider than
+// the ring skips the lost entries, a sequence that went backwards because the writer's record got remade after a
+// respawn restarts the cursor there
+// only changed entries travel as sparse values so a quiet ring costs nothing -xlinka
 public static class FluidRings
 {
-    // A cursor that has not read anything yet.
     public const int NewCursor = -1;
 
     public static int Bits(float value) => BitConverter.SingleToInt32Bits(value);
@@ -35,7 +34,7 @@ public static class FluidRings
 
     public static double JoinDouble(int low, int high) => BitConverter.Int64BitsToDouble((long)Join(low, high));
 
-    // m/s in steps of 1/16, 10 signed bits an axis: about 32 m/s either way, which nothing thrown by hand passes.
+    // m/s in 1/16 steps, 10 signed bits per axis, about 32 m/s either way, nothing thrown by hand gets near that
     public static int PackVelocity(float3 v) => Axis(v.x) | (Axis(v.y) << 10) | (Axis(v.z) << 20);
 
     public static float3 UnpackVelocity(int packed) => new(Unaxis(packed), Unaxis(packed >> 10), Unaxis(packed >> 20));
@@ -52,7 +51,7 @@ public static class FluidRings
 
     public static int Entries(SyncArray<int4> ring) => ring.Count / 2;
 
-    // The writer sizes its ring once, in a send with nothing else in the array, before its first entry.
+    // writer sizes the ring once, before its first entry, in a send with nothing else in the array
     public static bool EnsureLength(SyncArray<int4> ring, int length)
     {
         if (ring.Count == length)
@@ -77,8 +76,8 @@ public static class FluidRings
         return true;
     }
 
-    // Appends what was written since cursor to output, oldest first, and moves the cursor to the sequence. Returns
-    // how many entries were lost to a gap wider than the ring (the caller logs that once).
+    // appends entries since cursor to output oldest first and moves cursor to sequence
+    // returns entries lost to a gap wider than the ring, the caller logs that once
     public static int Read(SyncArray<int4> ring, int sequence, ref int cursor, List<(int4 A, int4 B)> output)
     {
         int n = Entries(ring);

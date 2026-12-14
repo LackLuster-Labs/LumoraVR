@@ -1,13 +1,11 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Substep, kernel 2 of 4: the volume-weighted fill and lambda of the one-sided density constraint, gathered from the
-// neighbour list at the predicted positions (asleep neighbours sit still at their A position). Strand particles
-// count their neighbours, which the frame end's classifier reads, but take no lambda: a thread is held by its
-// bonds, not by pressure. -xlinka
+// One-sided volume-weighted density constraint at predicted positions. Sleeping neighbors use A; strands count neighbors but receive no lambda.
 
-// Godot's import hashes this file alone and never its includes, so an include change recompiles nothing until
-// this stamp changes too. Include stamp 1.
+// HACKHACK godot only hashes this file, never its includes, so an include change recompiles bugger all till this
+// stamp changes too
+// include stamp 1
 
 #[compute]
 #version 450
@@ -30,7 +28,7 @@ FLUID_DECLARE_PUSH
 shared vec4 sA[FLUID_GROUP_SIZE];
 shared vec4 sB[FLUID_GROUP_SIZE];
 
-// lambda's relaxation, scaled by the lattice's own sum of squared gradients (about 0.37 / d^2)
+// lambda's relaxation, scaled by the lattice's own sum of squared gradients, about 0.37 / d^2
 #define LAMBDA_EPSILON 0.01
 
 void main()

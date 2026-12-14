@@ -5,10 +5,8 @@ using System;
 
 namespace Lumora.Audio;
 
-// A bitcrusher as plain numbers: Bits of resolution across full scale (fractions allowed, so it can glide), the
-// rate in hertz a sample is taken and held at, and Mix crossfading from the dry signal (0) to the crushed one alone
-// (1). A rate at or above the mixer's takes every sample. Clamped pulls anything outside the limits in, and a NaN
-// falls back to that number's default.
+// Bits across full scale, fractions allowed. Mix = 0 dry, 1 crushed only
+// Rate = Hz held, at or above the mixers takes every sample
 public struct BitcrusherSettings : IEquatable<BitcrusherSettings>
 {
     public const float MinBits = 1f;

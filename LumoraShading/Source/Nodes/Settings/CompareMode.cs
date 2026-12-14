@@ -3,7 +3,6 @@
 
 namespace Lumora.Shading;
 
-// How Compare tests its two numbers.
 public enum CompareMode : byte
 {
     Less,

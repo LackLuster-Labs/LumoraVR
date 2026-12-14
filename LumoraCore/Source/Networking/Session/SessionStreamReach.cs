@@ -15,9 +15,7 @@ using Lumora.Nexus.Transport.PortMapping;
 
 namespace Lumora.Core.Networking.Session;
 
-// What a listed session offers joiners over TCP and QUIC, beside what its LNL listener holds: TCP through the node
-// its UDP registered on when that node has a gate, or through a node it holds over TCP when its UDP never got
-// there, and its TCP and QUIC ports forwarded on the router like the LNL one. -xlinka
+// prefer the existing nodes TCP gate and use a TCP-held node when UDP registration failed - xlinka
 internal sealed class SessionStreamReach
 {
     private readonly LNLListener _lnl;
@@ -33,7 +31,7 @@ internal sealed class SessionStreamReach
         _forwarded = listeners.OfType<IRouterForwarded>().ToList();
     }
 
-    // The node the session is held on over TCP alone, while it is.
+    // node holding the session over TCP only, null otherwise
     public NetworkNode? NodeHeldOverTcp => _tcp?.NodeHeld;
 
     public void Start(bool forward)
@@ -61,7 +59,6 @@ internal sealed class SessionStreamReach
         TakeForwardsBack();
     }
 
-    // Turned off, the forwards go back off the calling thread: the router can take a while to answer.
     public void Forwarding(bool on)
     {
         if (on)
@@ -75,7 +72,6 @@ internal sealed class SessionStreamReach
         }
     }
 
-    // All at once, so the whole lot takes no longer than one forward does.
     private void TakeForwardsBack()
     {
         var stopping = _forwarded.Where(l => l.PortMapper != null).Select(l => Task.Run(l.StopPortMapping)).ToArray();

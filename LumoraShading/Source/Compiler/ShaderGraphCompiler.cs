@@ -6,9 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// Loom graph document in, Godot shader source out. Each machine compiles the graph it was sent, so no
-// shader text ever travels: what reaches the GPU is only ever code this compiler wrote from its own
-// nodes, and the sandbox checks it again anyway. Safe to call from any thread. -xlinka
+// Compile received graphs locally; this path exchanges graphs rather than shader text. Generated source still passes through the shader sandbox before GPU use. Safe from any thread. - xlinka
 public static class ShaderGraphCompiler
 {
     public static ShaderProgram Compile(ScriptGraph graph) => Compile(graph, ShaderNodes.Registry);
@@ -19,8 +17,7 @@ public static class ShaderGraphCompiler
         return new ShaderBuild(graph, registry).Compile();
     }
 
-    // A shader showing one node's output on its own, for the preview on its card. Port null is the
-    // node's first output.
+    // one node's output alone, for its card preview. null port is the node's first output
     public static ShaderProgram CompilePreview(ScriptGraph graph, string nodeId, string? port = null)
         => CompilePreview(graph, ShaderNodes.Registry, nodeId, port);
 

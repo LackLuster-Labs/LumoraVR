@@ -1,13 +1,11 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Sort, step 2: the exclusive scan of the cell counts, one 1024-cell block per workgroup. Each cell's Start is its
-// offset inside its block and each block's sum goes in the grid's tail; the scatter adds the block offsets up in
-// shared memory. One level, so 32k particles (a 128k-cell grid) cost one dispatch, not one workgroup walking it all.
-// -xlinka
+// Exclusive scan, one 1024-cell block per workgroup. Cell starts are block-relative; scatter adds block sums from the grid tail.
 
-// Godot's import hashes this file alone and never its includes, so an include change recompiles nothing until
-// this stamp changes too. Include stamp 1.
+// HACKHACK godot only hashes this file and never its bloody includes, so an include change recompiles nothing till
+// this stamp changes
+// include stamp 1
 
 #[compute]
 #version 450

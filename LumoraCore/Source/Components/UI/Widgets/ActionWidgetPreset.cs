@@ -8,37 +8,31 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// One-line action card: a title on the left, the reason it cannot run right now on the right, and the
-// whole card is the click target. Each action is its own type rather than one configurable preset with
-// a label field, because popping a widget off the grid rebuilds it from its TYPE alone - a configured
-// instance would come back blank and wired to nothing. -xlinka
+// one type per action, a popped widget rebuilds from its TYPE alone so a configured instance comes back blank -xlinka
 public abstract class ActionWidgetPreset : HomeWidgetPreset
 {
     protected abstract string Title { get; }
 
-    // The one accent card on the screen. Everything else stays neutral, or nothing reads as primary.
+    // the one accent card per screen. everything else stays neutral or nothing reads as primary
     protected virtual bool Primary => false;
 
-    // For a card whose action cannot be taken back: it waits for the press to let go over it.
+    // for actions that cant be undone, fires on release over the card
     protected virtual bool CardActsOnRelease => false;
 
-    // Null means the action can run. Anything else is shown on the card and disables it.
+    // null = can run, anything else shows on the card and disables it
     protected virtual string? Unavailable => null;
 
-    // Bundled icon name for the tile at the left of the card, or none for a plain card.
+    // bundled icon name for the left tile, null for a plain card
     protected virtual string? Icon => null;
-    protected virtual color IconTint => DashTheme.Accent;
 
     protected abstract void Invoke();
 
-    // Under this width the card is a tile: the reason it cannot run goes (the greyed fill still says it)
-    // and the title takes the whole width beside the icon.
     private const float CompactWidth = 210f;
 
     private Text? _title;
     private Text? _hint;
     private Button? _button;
-    private ColorDriver? _driver;
+    private StateTint? _driver;
     private string? _lastHint;
     private string? _lastTitle;
     private bool _stateKnown;
@@ -78,7 +72,7 @@ public abstract class ActionWidgetPreset : HomeWidgetPreset
             TextHorizontalAlignment.Left, new float2(0f, 0f), new float2(0.62f, 1f),
             new float2(titleLeft, 0f), float2.Zero, SemiboldFont);
         _title.AutoSizeHorizontal.Value = true;
-        _title.AutoSizeMin.Value = 11f;
+        _title.AutoSizeFloor.Value = 11f;
 
         _hint = Label(root, "Hint", string.Empty, DashTheme.FontSmall, DashTheme.TextMuted,
             TextHorizontalAlignment.Right, new float2(0.62f, 0f), new float2(1f, 1f),
@@ -90,8 +84,7 @@ public abstract class ActionWidgetPreset : HomeWidgetPreset
         Refresh();
     }
 
-    // Repainted on the press as well as on the poll: a card whose press switches screens is hidden before
-    // the next poll, and would come back still showing the old state.
+    // repaint on press too, a press that switches screens hides the card before the next poll and it would come back stale
     private void Press()
     {
         if (!IsExecutionAllowed)
@@ -112,7 +105,7 @@ public abstract class ActionWidgetPreset : HomeWidgetPreset
 
     private void ApplyCompact()
     {
-        float width = Slot.GetComponent<RectTransform>()?.LocalComputeRect.width ?? 0f;
+        float width = Slot.GetComponent<RectTransform>()?.ArrangedRect.width ?? 0f;
         if (width <= 1f || _title == null || _title.IsDestroyed)
             return;
         bool compact = width < CompactWidth;
@@ -129,7 +122,6 @@ public abstract class ActionWidgetPreset : HomeWidgetPreset
     private void Refresh()
     {
         string? reason = Unavailable;
-        // Read every poll: a card whose title says which way the press goes (on, off) changes it.
         string title = Title;
         bool available = reason == null;
         if (_stateKnown && available == _available && string.Equals(reason, _lastHint, System.StringComparison.Ordinal)

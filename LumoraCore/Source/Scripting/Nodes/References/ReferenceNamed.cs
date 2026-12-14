@@ -6,9 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// A component's reference field by its name, exact and case sensitive: Clip on a clip player, Source on
-// an audio output, Texture on a material. Nothing when the component has no reference by that name, or
-// it is host-only.
+// null when there's no reference by that name, or it's host-only
 [Node("World/References/Reference Named", Capability.WorldRead, Description = "A component's reference field by its name, exact and case sensitive: Clip on a clip player, Source on an audio output, Texture on a material.",
     Keywords = "pointer, reference by name")]
 public sealed class ReferenceNamed : ReadNode
@@ -18,11 +16,9 @@ public sealed class ReferenceNamed : ReadNode
     {
         if (!ScriptReads.Visible(ctx, component) || string.IsNullOrEmpty(name))
             return null;
-        for (int i = 0; i < component!.SyncMemberCount; i++)
-        {
-            if (component.GetSyncMemberName(i) == name)
-                return component.GetSyncMember(i) is ISyncRef reference and not ConflictingSyncElement { IsHostOnly: true } ? reference : null;
-        }
-        return null;
+        int index = ScriptComponents.Find(component!, name);
+        if (index < 0)
+            return null;
+        return component!.GetSyncMember(index) is ISyncRef reference and not ConflictingSyncElement { IsHostOnly: true } ? reference : null;
     }
 }

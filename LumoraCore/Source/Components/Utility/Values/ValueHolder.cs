@@ -5,11 +5,6 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components.Utility;
 
-// A bare synchronized value with nothing attached to it.
-//
-// Somewhere to point copies, drives and button actions at when the value does not belong to any
-// existing component: a shared counter, a mode flag, a colour several materials read. Without one,
-// building anything stateful without code means hijacking an unrelated component's field. -xlinka
 [ComponentCategory("Utility/Values")]
 [ComponentGenericTypes(GenericTypeGroup.Values)]
 public class ValueHolder<T> : Component

@@ -6,7 +6,6 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// Radians, around center.
 [Node("UV/Rotate", Description = "Rotates texture coordinates around a centre point by an angle in radians.")]
 public sealed class RotateUV : ShaderNode
 {

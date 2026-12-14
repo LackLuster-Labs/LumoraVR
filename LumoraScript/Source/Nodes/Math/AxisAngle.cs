@@ -6,8 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// A turn of degrees about axis, the same way From Euler turns about each of its axes. The axis's length does
-// not matter; one of no length turns nothing. Unwired, axis is up.
+// axis length doesn't matter, a zero axis turns nothing. unwired axis is up
 [Node("Math/Rotations/Axis Angle", Description = "A turn of degrees about axis, the same way From Euler turns about each of its axes.")]
 public sealed class AxisAngle : ValueNode
 {

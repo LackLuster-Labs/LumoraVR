@@ -8,10 +8,6 @@ using Lumora.Core.Input;
 
 namespace Lumora.Fluids;
 
-// The fixed list of contact parts behind FluidPerson.Touching's bits and the GPU's part indices, and the four
-// limbs behind FluidPerson.Limbs. Every bone of a rig folds into one of the 16 parts: fingers into their hand, the
-// spine and shoulders into the chest, the jaw and eyes into the head. The region a bone belongs to is finer than
-// its part (a finger is part Hand, region Fingers), because AvatarFluidContact switches regions, not parts. -xlinka
 public static class FluidBodyParts
 {
     public const int Count = 16;
@@ -54,7 +50,6 @@ public static class FluidBodyParts
 
     public static bool IsLeft(int part) => part < Chest && (part & 1) == 0;
 
-    // The limb a part's stickiness counts toward: toes and lower legs pull on their foot, lower arms on their hand.
     public static int LimbOf(int part) => part switch
     {
         LeftFoot or LeftToes or LeftLowerLeg => LimbLeftFoot,
@@ -73,7 +68,7 @@ public static class FluidBodyParts
         _ => -1,
     };
 
-    // A part's own region. Fingers never come out of this: they are a region of the hand part, found per bone.
+    // fingers never come out of this, theyre a region of the hand part found per bone
     public static FluidBodyRegions RegionOf(int part) => part switch
     {
         LeftFoot or RightFoot or LeftToes or RightToes => FluidBodyRegions.Feet,
@@ -83,7 +78,7 @@ public static class FluidBodyParts
         _ => FluidBodyRegions.Torso,
     };
 
-    // The part and region a rig node folds into, or -1 for nodes that carry no body (controllers, the view).
+    // part and region a rig node folds into, -1 for nodes with no body like controllers or the view
     public static int PartOf(BodyNode node, out FluidBodyRegions region)
     {
         int n = (int)node;
@@ -110,7 +105,7 @@ public static class FluidBodyParts
         return part;
     }
 
-    // Every rig bone and its node, built once per equip so walking a mesh's bones stays a lookup.
+    // rig bone -> node, built once per equip so walking a mesh's bones is a lookup
     public static Dictionary<Slot, BodyNode> RigMap(HumanoidRig? rig)
     {
         var map = new Dictionary<Slot, BodyNode>();
@@ -125,8 +120,8 @@ public static class FluidBodyParts
         return map;
     }
 
-    // The part a bone slot belongs to: its own rig node, else the nearest rig bone above it (a twist bone, a shoe
-    // bone parented under the foot). -1 when nothing above it, up to the avatar root, is in the rig.
+    // own rig node, else the nearest rig bone above it like a twist bone or a shoe bone under the foot
+    // -1 when nothing up to the avatar root is in the rig
     public static int PartOfBone(Dictionary<Slot, BodyNode> rigMap, Slot? bone, Slot? stopAt, out FluidBodyRegions region)
     {
         region = FluidBodyRegions.None;
@@ -141,8 +136,6 @@ public static class FluidBodyParts
         return -1;
     }
 
-    // The rig bone that carries a part. Toes ride the foot and the chest the nearest spine bone when the rig has no
-    // bone of their own; anything else missing is missing.
     public static Slot? BoneOf(HumanoidRig? rig, int part)
     {
         if (rig == null || rig.IsDestroyed || part < 0 || part >= Count)

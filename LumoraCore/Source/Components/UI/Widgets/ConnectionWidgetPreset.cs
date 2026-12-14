@@ -17,13 +17,10 @@ public sealed class ConnectionWidgetPreset : WidgetPreset
     public readonly Sync<color> DotColor;
     public readonly Sync<color> LabelColor;
 
-    // Status colors. Green = other people are here, violet = a session with only you in it, muted
-    // grey = no session at all.
     private static readonly color ConnectedDot = DashTheme.Positive;
     private static readonly color SoloDot = DashTheme.Accent;
     private static readonly color OfflineDot = DashTheme.TextMuted;
 
-    // Live elements rebuilt by Build(); driven each update from the real session state.
     private Image? _dotImage;
     private Text? _text;
 
@@ -75,13 +72,11 @@ public sealed class ConnectionWidgetPreset : WidgetPreset
         RefreshStatus();
     }
 
-    // What the label last showed: -1 offline, 0 solo, -2 a guest, N hosting N others. The label is only
-    // rebuilt when that moves, not formatted every frame.
+    // what the label last showed -1 offline 0 solo -2 guest N hosting N others, only rebuilt when it changes
     private int _shownState = int.MinValue;
 
-    // Reflect the real network state of the active session (mirrors DebugScreen.BuildNetworkInfo:
-    // reads Engine.Current.ActiveSessionTransferer.Session). No session = offline; a session with
-    // only the local user = solo; otherwise connected with a peer count.
+    // same source as DebugScreen.BuildNetworkInfo, Engine.Current.ActiveSessionTransferer.Session. no session =
+    // offline, only the local user = solo, else connected with a peer count
     private void RefreshStatus()
     {
         if (_dotImage == null || _text == null || _dotImage.IsDestroyed || _text.IsDestroyed)
@@ -108,18 +103,17 @@ public sealed class ConnectionWidgetPreset : WidgetPreset
         color dot;
         if (state == -1)
         {
-            label = "Offline";
+            label = WidgetLocale.Offline.Resolve();
             dot = OfflineDot;
         }
         else if (state == 0)
         {
-            // A session exists but nobody else is in it: solo (your own hosted/home world).
-            label = "Solo";
+            label = WidgetLocale.Solo.Resolve();
             dot = SoloDot;
         }
         else
         {
-            label = state > 0 ? $"Hosting ({state})" : "Connected";
+            label = (state > 0 ? WidgetLocale.Hosting(state) : WidgetLocale.Connected).Resolve();
             dot = ConnectedDot;
         }
 

@@ -1,9 +1,11 @@
-// Ported from Poiyomi Toon Shader 10.0.24 (MIT, Poiyomi Labs); see LICENSE.txt.
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+// Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
 // Voronoi and truchet patterns.
 
 #if !defined(POI_FX_SMOOTHSTEP)
 #define POI_FX_SMOOTHSTEP
-// smoothstep as the source evaluates it: reversed or equal edges stay defined.
+// reversed or equal edges stay defined
 float poiFxSmoothstep(float edge0, float edge1, float x)
 {
 	float t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
@@ -25,7 +27,6 @@ vec3 Permutation(vec3 x)
 
 vec3 inoise(vec3 Pin, float jitter, out vec3 randomPoint)
 {
-	// Scale adjustment
 	vec3 P = Pin * 0.7;
 	vec3 Pi = mod(floor(P), 289.0);
 	vec3 Pf = fract(P);
@@ -45,7 +46,7 @@ vec3 inoise(vec3 Pin, float jitter, out vec3 randomPoint)
 		{
 			for (int k = 0; k < 3; k++)
 			{
-				// pij1, pij2, pij3
+				
 				vec3 p = Permutation(px[i] + py[j] + pz[k] + oi);
 
 				vec3 ox = fract(p * VoronoiK) - VoronoiKo;
@@ -190,7 +191,7 @@ float voronoi3D(in vec3 xIn, float scale, vec3 speed, out vec3 randomPoint)
 	return md;
 }
 
-// fracal sum, range -1.0 - 1.0. One octave, as in the source.
+// fractal sum, range -1.0 to 1.0. one octave
 float VoronoiNoise_Octaves(vec3 p, float scale, vec3 speed, int octaveNumber, float octaveScale, float octaveAttenuation, float jitter, float time, out vec3 randomPoint)
 {
 	float freq = scale;

@@ -7,9 +7,6 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Persistence;
 
-// Persists a World to and from bytes/files: World.SaveWorld -> data tree -> DataTreeConverter bytes,
-// and back. Used for the local home save; richer record/cloud storage and asset bundling can layer
-// on top later.
 public static class WorldStorage
 {
     public static byte[] Serialize(World world) => DataTreeConverter.SaveToBytes(world.SaveWorld());
@@ -20,13 +17,11 @@ public static class WorldStorage
         ObjectAssetHolders.SweepRoot(world);
     }
 
-    // Write the world to path, creating directories as needed. When encrypt is set the blob is AES-GCM
-    // encrypted at rest (saved worlds / inventory). The local home is left plain so it loads at startup
-    // before anything else.
+    // encrypt = AES-GCM at rest for saved worlds and inventory. the local home stays plain so it loads at startup
+    // before anything else
     public static bool SaveToFile(World world, string path, bool encrypt = false)
     {
-        // A world whose content is still being parsed off-thread is EMPTY. Saving it would write that
-        // emptiness over the file it is loading from. -xlinka
+        // a world still being parsed off-thread is EMPTY, saving it would write fuck all over the file its loading from -xlinka
         if (world == null || world.IsSessionStartPending)
         {
             LumoraLogger.Warn($"WorldStorage: refusing to save '{world?.Name}' to '{path}' - it hasn't finished loading.");
@@ -44,10 +39,8 @@ public static class WorldStorage
             if (encrypt)
                 bytes = LocalEncryption.Encrypt(bytes);
 
-            // Write to a temp sibling and move, so a crash mid-write can't corrupt the save.
-            var temp = path + ".tmp";
-            File.WriteAllBytes(temp, bytes);
-            File.Move(temp, path, overwrite: true);
+            // on disk beside it before it swaps in, the last save stays as .bak, a crash or a pulled plug keeps one whole
+            DurableFile.Write(path, bytes);
             CloudAssetPacker.KeepLocalFiles(tree, Engine.Current?.LocalDB);
             WriteThumbnailSidecar(path, encrypt);
             return true;
@@ -59,15 +52,9 @@ public static class WorldStorage
         }
     }
 
-    // A picture of the world as it looked when you saved it, written beside the save. The world browser
-    // shows it on the saved-world card and there is no other source for one: a .lworld carries geometry,
-    // not a render.
-    //
-    // Never fails the save. No view at all (headless, or a build with no capture service wired) just
-    // means no sidecar and the card falls back to its placeholder art. -xlinka
     public static string ThumbnailSidecarPath(string savePath) => savePath + ".jpg";
 
-    // An encrypted save gets its picture sealed too; the local home's stays plain like the home itself.
+    // encrypted save gets its thumbnail sealed too, the local home's stays plain like the home
     private static void WriteThumbnailSidecar(string path, bool encrypt)
     {
         try
@@ -92,25 +79,45 @@ public static class WorldStorage
         }
     }
 
-    // Same 256x144 the session thumbnail publishes, so both feed the browser's 16:9 card art.
+    // same 256x144 as the session thumbnail, both feed the browser's 16:9 card art
     private const int ThumbnailWidth = 256;
     private const int ThumbnailHeight = 144;
 
-    // Load the world from path; returns false if absent or on failure.
+    // false if absent or on failure
     public static bool LoadFromFile(World world, string path)
         => IntegrateTree(world, ReadTree(path), path);
 
-    // Read half of a load: file read, decrypt, decompress and parse. Touches nothing but the file, so it
-    // can run on a task while the main thread keeps drawing frames. Returns null if the file is absent or
-    // unreadable (the failure is logged here, exactly as the one-shot load used to log it). -xlinka
     public static DataTreeDictionary? ReadTree(string path)
     {
         try
         {
-            if (!File.Exists(path))
+            if (!DurableFile.Exists(path))
                 return null;
-            // Transparently handle both encrypted and plain (local-home / legacy) saves.
-            return (DataTreeDictionary)DataTreeConverter.LoadFromBytes(LocalEncryption.Decrypt(File.ReadAllBytes(path)));
+            // Decrypt passes plain saves through, local home and legacy. a save that won't read falls back to the
+            // one before it
+            DataTreeDictionary? tree = null;
+            string? failure = null;
+            DurableFile.Read(path, bytes =>
+            {
+                try
+                {
+                    tree = DataTreeConverter.LoadFromBytes(LocalEncryption.Decrypt(bytes)) as DataTreeDictionary;
+                    return tree != null;
+                }
+                catch (Exception ex)
+                {
+                    failure ??= ex.Message;
+                    return false;
+                }
+            }, out var from);
+            if (tree == null)
+            {
+                LumoraLogger.Error($"WorldStorage: failed to load from '{path}': {failure ?? "no readable copy"}");
+                return null;
+            }
+            if (!string.Equals(from, path, StringComparison.Ordinal))
+                LumoraLogger.Warn($"WorldStorage: '{path}' would not read, loaded the copy from the save before");
+            return tree;
         }
         catch (Exception ex)
         {
@@ -119,9 +126,6 @@ public static class WorldStorage
         }
     }
 
-    // IntegrateTree for a world held before it runs: the tree goes back a slot at a time over the next frames,
-    // pumped by the deferred session start. whenDone hears whether it all went back, false straight away
-    // when there is no tree. -xlinka
     public static void IntegrateTreeStaged(World world, DataTreeDictionary? tree, string path, Action<bool>? whenDone = null)
     {
         if (tree == null)
@@ -139,7 +143,7 @@ public static class WorldStorage
         });
     }
 
-    // Integration half: everything that touches the world. Must run on the world's own thread.
+    // the half that touches the world, world thread only
     public static bool IntegrateTree(World world, DataTreeDictionary? tree, string path)
     {
         if (tree == null)

@@ -6,9 +6,7 @@ using Lumora.Core.Assets.Animation;
 
 namespace Lumora.Core.Components;
 
-// Straight lines between points, flat past either end: how every curve field on a component reads
-// itself (a bone chain's falloff, a particle curve, gradient stops). No points reads as the field's
-// own default, which differs by field.
+// Linear between keys, constant beyond the endpoints. An empty curve uses its field default.
 public sealed class LinearRowSampler : ICurveSampler
 {
     private readonly IReadOnlyList<CurveKeyRow> _rows;

@@ -5,7 +5,7 @@ using System;
 
 namespace Lumora.Script;
 
-// Rounds toward zero. Below 0 it is 0, past 65535 it holds there, and NaN is 0.
+// saturates, below 0 gives 0, past 65535 gives 65535, NaN gives 0
 [Node("Math/Conversion/To UShort", Description = "Converts a value to an unsigned 16-bit integer, dropping any fractional part toward zero.",
     Keywords = "cast, convert, number type")]
 public sealed class ToUShort : ValueNode
@@ -20,4 +20,6 @@ public sealed class ToUShort : ValueNode
     public static ushort Run(short value) => ushort.CreateSaturating(value);
     public static ushort Run(uint value) => ushort.CreateSaturating(value);
     public static ushort Run(ulong value) => ushort.CreateSaturating(value);
+
+    public static ushort Run(bool value) => value ? (ushort)1 : (ushort)0;
 }

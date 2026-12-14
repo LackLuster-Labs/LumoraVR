@@ -3,17 +3,15 @@
 
 using System;
 using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading;
+using Lumora.Core.Components.Audio;
 using Lumora.Core.Scripting;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core;
 
-// What the first world open of a session otherwise does on the world thread, done once on a low priority
-// thread while the engine comes up: the Loom and shader node scans and every worker type's member table.
-// Each is a reflection read into a cache built under its own lock and never changed after, and a world that
-// gets there first just builds its own entry. Measured on the shader gallery: 248 ms of node scans and the
-// member tables of every type it uses left its first open. -xlinka
 public static class EngineWarmUp
 {
     private static int _started;
@@ -39,16 +37,32 @@ public static class EngineWarmUp
             _ = ScriptEnvironment.Registry;
             _ = ShaderGraphLanguage.Instance.Registry;
             int types = WorkerInitializer.WarmUp(typeof(Worker).Assembly);
+            if (RuntimeFeature.IsDynamicCodeCompiled)
+                PrepareOneShot();
             LumoraLogger.Log($"Warm-up: node registries and {types} worker types ready in {Stopwatch.GetElapsedTime(start).TotalMilliseconds:0} ms");
         }
         catch (Exception ex)
         {
-            // A static constructor or a reflection call fails as "Exception has been thrown by the target of an
-            // invocation", which names nothing; the inner one says what broke and where (seen on a Frame 10-30).
             var cause = ex;
             while (cause is System.Reflection.TargetInvocationException or TypeInitializationException && cause.InnerException != null)
                 cause = cause.InnerException;
             LumoraLogger.Warn($"Warm-up stopped early: {cause.GetType().Name}: {cause.Message}\n{cause.StackTrace}");
+        }
+    }
+
+    private static void PrepareOneShot()
+    {
+        const BindingFlags methods = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly;
+        foreach (var type in new[] { typeof(PlayOneShot), typeof(ScriptSounds) })
+        {
+            foreach (var method in type.GetMethods(methods))
+                if (!method.ContainsGenericParameters)
+                    RuntimeHelpers.PrepareMethod(method.MethodHandle);
+        }
+        foreach (var type in new[] { typeof(AudioClipPlayer), typeof(AudioOutput), typeof(OneShotSound) })
+        {
+            if (type.GetConstructor(Type.EmptyTypes) is { } constructor)
+                RuntimeHelpers.PrepareMethod(constructor.MethodHandle);
         }
     }
 }

@@ -10,8 +10,6 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Components.Utility;
 
-// One case of a ReferenceCaption: the element it stands for, and the words, colour and icon it shows then. Its
-// fields replicate and save one by one like any others.
 public sealed class ReferenceCaptionCase<T> : SyncElement, ISyncMemberCopy where T : class, IWorldElement
 {
     public override SyncMemberType MemberType => SyncMemberType.Object;

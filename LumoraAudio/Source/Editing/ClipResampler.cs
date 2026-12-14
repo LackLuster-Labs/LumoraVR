@@ -7,15 +7,6 @@ using System.Threading.Tasks;
 
 namespace Lumora.Audio;
 
-// Sample rate conversion for whole clips. Each output sample is a Kaiser-windowed sinc centred on its exact
-// position in the input, so the result is linear phase with no delay: output frame j lines up with input
-// time j * from / to. The kernel is tabulated per phase. Any two of the usual rates from 8 kHz to 192 kHz
-// reduce to at most a few thousand phases, and those are tabulated exactly; an odd pair that needs more
-// phases than the table holds interpolates linearly between neighbouring phases, fine enough to stay under
-// the stopband.
-//
-// The transition band ends at the lower of the two Nyquist frequencies, so nothing above it folds back, and
-// starts at PassbandFraction of it. At 44.1 kHz that is flat to 19.8 kHz. -xlinka
 public static class ClipResampler
 {
     public const double StopbandAttenuationDb = 120.0;
@@ -25,7 +16,7 @@ public static class ClipResampler
     private const int MaxTableFloats = 1 << 22;
     private const int BlockFrames = 1 << 15;
 
-    // Frames a clip of inputFrames has at the new rate: its duration, rounded to the nearest frame.
+    // same duration at the new rate, rounded to the nearest frame
     public static int OutputFrames(int inputFrames, int fromRate, int toRate)
     {
         ClipProcessing.RequireRate(fromRate);
@@ -40,8 +31,8 @@ public static class ClipResampler
     public static float[] Resample(ReadOnlySpan<float> samples, int channels, int fromRate, int toRate)
         => Resample(samples, channels, fromRate, toRate, -1);
 
-    // outputFrames pins the length, for a round trip that has to land on the frame count it left from;
-    // frames past the end of the input read silence. Negative takes OutputFrames.
+    // outputFrames pins the length, for a round trip that must land on its original frame count
+    // frames past the input's end read silence. negative = OutputFrames
     public static float[] Resample(ReadOnlySpan<float> samples, int channels, int fromRate, int toRate, int outputFrames)
     {
         int frames = ClipProcessing.FrameCount(samples, channels);
@@ -66,9 +57,9 @@ public static class ClipResampler
             throw new ArgumentOutOfRangeException(nameof(outputFrames), outputFrames, "far more frames than the input can fill");
         var kernel = Kernel.For(fromRate, toRate);
 
-        // Each channel is copied out once into a zero-padded run, so the kernel never has to test the clip's
-        // ends and the dot product reads contiguous memory. The tail also covers a pinned length that runs
-        // past the input.
+        // each channel is copied once into a zero-padded run, so the kernel never tests the clip ends and the dot
+        // product reads contiguous memory
+        // the tail also covers a pinned length that runs past the input
         int pad = kernel.Stride + 1;
         int tail = pad + (int)Math.Max(0, overrun);
         var padded = new float[channels][];
@@ -130,7 +121,7 @@ public static class ClipResampler
         {
             Reduce(fromRate, toRate, out int up, out int down);
 
-            // All in cycles per input sample.
+            // all in cycles per input sample
             double stop = 0.5 * Math.Min(1.0, (double)up / down);
             double pass = stop * PassbandFraction;
             double cutoff = 0.5 * (pass + stop);
@@ -138,7 +129,7 @@ public static class ClipResampler
             double beta = 0.1102 * (StopbandAttenuationDb - 8.7);
             double halfWidth = (StopbandAttenuationDb - 7.95) / (14.36 * transition) * 0.5;
 
-            // One spare tap each side keeps the whole support inside the window for any phase in [0, 1].
+            // one spare tap each side keeps the whole support inside the window for any phase in [0, 1]
             int taps = 2 * ((int)Math.Ceiling(halfWidth) + 1);
             int width = Vector<float>.Count;
             int stride = (taps + width - 1) / width * width;
@@ -170,7 +161,7 @@ public static class ClipResampler
                     row[k] = value;
                     sum += value;
                 }
-                // Each phase sums to exactly one, so a constant passes through unchanged whatever the phase.
+                // each phase sums to exactly 1, so a constant passes unchanged at any phase
                 double normalize = sum != 0.0 ? 1.0 / sum : 0.0;
                 int at = p * stride;
                 for (int k = 0; k < taps; k++)

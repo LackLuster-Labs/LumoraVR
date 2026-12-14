@@ -5,19 +5,16 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives true while the source equals the reference. Works when something it reads changed: its own
-// members, the source field, or somebody writing over the flag it drives.
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(-100)]
 [ComponentGenericTypes(GenericTypeGroup.Values)]
 public class ValueEquals<T> : Component
 {
-    // A cleared reference compares as the type default.
+    // cleared reference compares as the type default
     public readonly SyncRef<IField<T>> Source;
 
     public readonly Sync<T> Reference;
 
-    // Drive true when they DIFFER instead.
     public readonly Sync<bool> Invert;
 
     public readonly FieldDrive<bool> Target;
@@ -51,8 +48,6 @@ public class ValueEquals<T> : Component
         follow.End();
 
         var value = source != null ? source.Value : SyncCoder.GetDefault<T>();
-        // Same comparison the sync layer uses to decide a field changed, so "equal" here means exactly
-        // what "no delta was sent" means.
         bool equal = SyncCoder.Equals(value, Reference.Value);
         follow.BeginQuiet();
         try

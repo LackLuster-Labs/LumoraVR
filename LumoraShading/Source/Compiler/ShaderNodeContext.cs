@@ -10,9 +10,6 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// What a node sees while it writes itself: its inputs as shader code, its settings as constants, and the
-// ways to add outputs, lines, uniforms, varyings, helper functions and render modes. One per node per
-// stage.
 public sealed class ShaderNodeContext
 {
     private static readonly Regex Placeholder = new(@"\{([A-Za-z][A-Za-z0-9_]*)\}", RegexOptions.Compiled);
@@ -33,12 +30,12 @@ public sealed class ShaderNodeContext
     public GraphNode Node => _entry.Node;
     public NodeOverload Overload => _entry.Overload;
 
-    // A short, stable word for this node, for names it makes: n4.
+    // short stable name prefix for this node, e.g. n4
     public string Prefix => _entry.Prefix;
 
     public bool IsWired(string port) => _build.IsWired(_entry, port);
 
-    // Whether the port holds a value typed on the node, as opposed to its default.
+    // true when the port holds a value typed on the node, not its default
     public bool IsSet(string port) => _build.Constant(_entry, port) != null;
 
     public ShaderStage PortStage(string port) => _build.PortStage(_entry, port);
@@ -47,7 +44,7 @@ public sealed class ShaderNodeContext
 
     public GlslValue Input(string port, ShaderType type) => _build.Input(_entry, port, type);
 
-    // A setting: an enum typed on the node, or the signature's default.
+    // an enum typed on the node, or the signature's default
     public T Option<T>(string port) where T : struct, Enum
     {
         var input = _build.InputPort(_entry, port);
@@ -72,7 +69,6 @@ public sealed class ShaderNodeContext
         return input.Default as string ?? string.Empty;
     }
 
-    // A number that has to be known now, like a slider's range. A wire gives no such number.
     public double Number(string port, double fallback)
     {
         var input = _build.InputPort(_entry, port);
@@ -90,8 +86,7 @@ public sealed class ShaderNodeContext
         };
     }
 
-    // The value typed on the node as shader code, or null when it has none, for a node that declares a
-    // uniform's default from it.
+    // the value typed on the node as shader code, null if none, for nodes declaring a uniform default from it
     public GlslValue? ConstantValue(string port, ShaderType type)
     {
         var value = _build.Constant(_entry, port);
@@ -101,7 +96,7 @@ public sealed class ShaderNodeContext
         return input.HasDefault ? GlslLiteral.FromDefault(input.Default, type) : null;
     }
 
-    // The binding slot a texture input holds, or null when it holds none.
+    // null when the texture input holds no binding
     public int? Binding(string port)
     {
         var value = _build.Constant(_entry, port);
@@ -144,10 +139,10 @@ public sealed class ShaderNodeContext
 
     public void Warning(string message) => _build.Report(DiagnosticSeverity.Warning, _entry.Id, message);
 
-    // What a node without its own Emit does: the [Glsl] on its overload, with its ports filled in.
+    // default Emit = the overloads [Glsl] with its ports filled in
     public void EmitGlsl()
     {
-        // A Loom node's [Gpu] code runs in either stage.
+        // Loom node [Gpu] code runs in either stage
         var glsl = Overload.Method?.GetCustomAttribute<GlslAttribute>();
         var gpu = glsl == null ? Overload.Method?.GetCustomAttribute<GpuAttribute>() : null;
         if (glsl == null && gpu == null)

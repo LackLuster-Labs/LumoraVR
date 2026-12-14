@@ -5,7 +5,11 @@ using System;
 
 namespace Lumora.Script;
 
-// One event node's entry point: the export the host invokes with the payload lanes, and for a sourced
-// event the binding naming what it listens to (-1: wherever the script sits).
+// event entry point, export the host calls with the payload lanes
+// SourceBinding for a sourced event, -1 the scripts own slot, NoSource nothing
 public sealed record ScriptEventEntry(string NodeId, string EventName, string Export, Type PayloadType, NodeOverload Overload,
-    int SourceBinding = -1, float IntervalSeconds = 0f);
+    int SourceBinding = -1, float IntervalSeconds = 0f)
+{
+    // bound to something that didnt survive the save. falling back to the scripts own slot would fire on the wrong bloody object
+    public const int NoSource = -2;
+}

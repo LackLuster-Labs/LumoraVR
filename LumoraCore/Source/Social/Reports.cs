@@ -10,15 +10,12 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Social;
 
-// Telling the moderators about an account, through the client the engine signs in with. Only a signed-in
-// account can, and never about itself; the service refuses both anyway, this just never asks.
 public static class Reports
 {
     public static bool CanReport(string? targetId, string? selfId)
         => !string.IsNullOrEmpty(targetId) && !string.IsNullOrEmpty(selfId) && !string.Equals(targetId, selfId, StringComparison.Ordinal);
 
-    // The session a world is, for the report's context: its name and id, or neither when it is no session.
-    // Every session counts, private ones too: this goes to the moderators, not to anybody's friends list.
+    // name and id, or neither when not a session. private sessions count too, it goes to moderators not friends lists
     public static (string? WorldName, string? SessionId) Where(World? world)
     {
         if (world == null || world.IsDestroyed || world.IsDisposed || world.IsUserspace)
@@ -35,7 +32,7 @@ public static class Reports
     {
         var client = Engine.Current?.CDNClient;
         if (client == null || !client.IsAuthenticated)
-            return ApiResponse<ReportReceipt>.Fail(HttpStatusCode.Unauthorized, "Not signed in");
+            return ApiResponse<ReportReceipt>.Fail(HttpStatusCode.Unauthorized, SocialLocale.SignedOut.Resolve());
         try
         {
             return await client.SubmitReport(report, progress).ConfigureAwait(false);

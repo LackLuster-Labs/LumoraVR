@@ -16,7 +16,6 @@ public static class SerializationHelpers
 
     #region SerializeDirtyFlags
 
-    //DirtyFlags
     public static DirtyFlags8 ReadDirtyFlags8(this BinaryReader reader) => new(reader.ReadByte());
     public static DirtyFlags16 ReadDirtyFlags16(this BinaryReader reader) => new(reader.ReadUInt16());
     public static DirtyFlags32 ReadDirtyFlags32(this BinaryReader reader) => new(reader.ReadUInt32());

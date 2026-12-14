@@ -10,46 +10,27 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Persistence;
 
-// Where a sync puts the blobs it uploads and the variants it registers: the service in a real sync,
-// something standing in for it in a test.
 public interface ICloudUploadSink
 {
-    // Stores bytes under their own sha256, skipping a blob the service already has. The hash, or null and why.
     Task<(string? Hash, string? Error)> StoreAsync(byte[] bytes, string extension, CancellationToken ct);
 
-    // The ids of the variants registered for the blob baseHash, empty when there are none, null when the
-    // service could not say.
     Task<IReadOnlyList<string>?> ListVariantsAsync(string baseHash, CancellationToken ct);
 
-    // Records that a variant of the blob baseHash is the stored blob resultHash. Status is the service's
-    // answer, 0 when none came: 404 when either blob is not stored, 403 when the caller is not who first
-    // uploaded the base.
+    // Status 0 = no reply. 404 = either blob not stored. 403 = caller isnt the first uploader of the base
     Task<(bool Ok, int Status, string? Error)> RegisterVariantAsync(string baseHash, string variantId, string resultHash, long size,
         CancellationToken ct);
 }
 
-// The variants of a texture a save takes up with it, made on the machine that saves: the service only
-// stores and hands them out, it never makes one.
+// made on the saving machine, the service only stores and hands out
 public static class CloudVariantUploader
 {
     private const int NoContent = 404;
     private const int NotUploader = 403;
 
-    // For one texture the save uploaded under baseHash from localUri: makes the variants this machine
-    // has not made yet, stores each with its metadata and registers them against baseHash. The stored
-    // blobs come back for the item's manifest, so they count toward its owner's storage.
-    //
-    // The service is asked first. Registered rungs stay as they are; missing rungs of the current encoding
-    // are filled in, including when an older encoding is already registered. Otherwise each variant
-    // is registered before it is stored, and only a 404 (the service lacks the blob) stores it and
-    // registers again. A 403 means someone else uploaded the texture first and only they may register
-    // its variants, so nothing more of it goes.
-    //
-    // The base is already up, so a variant that does not make it only costs its readers the original:
-    // it is logged and the rest still go. The sidecar goes first, alone, since a reader wants it before any
-    // rung and its answer says whether this account may send the rest; then the rungs all go together,
-    // each read from the database as it is sent. Cancellation stops it with the usual
-    // OperationCanceledException. -xlinka
+    // include stored variant blobs in the item manifest so they count toward owner storage
+    // retain registered variants; register missing current encodings, upload only on 404, then register again
+    // process the sidecar alone first; 403 means this account cannot publish variants and stops the upload
+    // upload remaining rungs together and retain successes when another rung fails - xlinka
     public static async Task<IReadOnlyList<CloudAssetEntry>> UploadAsync(LocalDB db, string localUri, string baseHash, ICloudUploadSink sink,
         CancellationToken ct)
     {
@@ -98,8 +79,9 @@ public static class CloudVariantUploader
         return sent;
     }
 
-    // One variant read, registered, and stored when the service lacks it; null, with why logged, when any of
-    // that did not happen. Refused when the service takes no variants of this texture from this account.
+    // reads, registers and stores one variant if the service lacks it. null with the reason logged when any step
+    // fails
+    // Refused when the service takes no variants of this texture from this account
     private static async Task<(CloudAssetEntry? Entry, bool Refused)> SendAsync(LocalDB db, string? uri, string baseHash, string variantId,
         string extension, ICloudUploadSink sink, CancellationToken ct)
     {

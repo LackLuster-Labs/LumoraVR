@@ -5,32 +5,26 @@ using System.Collections.Generic;
 using Lumora.Core.Components.Meshes;
 using Lumora.Core.Math;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-// Collider shaped as the convex hull of a mesh or a point list. Unlike the mesh collider's convex
-// mode, which hands the whole vertex buffer to the physics backend and lets it work the hull out, the
-// hull is solved here and only the hull points cross to the hook. That keeps the cook small on dense
-// imports and, more importantly, keeps the result identical on every peer: the shape a remote client
-// collides against comes out of the same solver with the same input, not out of whatever the local
-// backend decided. -xlinka
-//
-// The hull is cached and only re-solved when the source reference, the point list or the tolerance
-// changes, or when a procedural source builds itself again. Geometry edited in place behind any other
-// reference raises no event here, so that case has the Rebuild Hull action.
+// hull solved here not by the backend so every peer collides against the same shape
+// geometry edited in place behind other references raises no event, thats what the Rebuild Hull action is for
 [ComponentCategory("Physics/Colliders")]
 public class ConvexHullCollider : Collider
 {
     // optional if Points is filled instead
     public readonly SyncRef<Component> Mesh;
 
-    // local space; used on their own or on top of Mesh
+    // local space, used alone or on top of Mesh
     public readonly SyncFieldList<float3> Points;
 
     // 0 falls back to a tolerance scaled to the cloud's own size
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> MinPointDistance;
 
-    // bumped whenever the cached hull stops being valid; the hook keys its bake on this
+    // bumped whenever the cached hull goes stale, the hook keys its bake on it
     public int HullVersion { get; private set; }
 
     private readonly List<float3> _gathered = new();
@@ -50,9 +44,11 @@ public class ConvexHullCollider : Collider
             if (!IsDestroyed)
                 MarkHullDirty();
         });
+        _pointChanged = _ => MarkHullDirty();
     }
 
     private readonly MeshSourceWatch _watch;
+    private readonly System.Action<float3> _pointChanged;
 
     public override void OnDestroy()
     {
@@ -91,8 +87,25 @@ public class ConvexHullCollider : Collider
             MarkHullDirty();
             ArmMeshReadyRetry();
         };
+        Points.ElementsAdded += (_, index, count) => FollowPoints(index, count, true);
+        Points.ElementsRemoving += (_, index, count) => FollowPoints(index, count, false);
         Points.OnChanged += _ => MarkHullDirty();
+        FollowPoints(0, Points.Count, true);
         MinPointDistance.OnChanged += _ => MarkHullDirty();
+    }
+
+    // the list only reports adds and removes, a point written in place needs its own listener
+    private void FollowPoints(int index, int count, bool follow)
+    {
+        for (int i = index; i < index + count && i < Points.Count; i++)
+        {
+            var point = Points.GetElement(i);
+            if (point == null)
+                continue;
+            point.OnChanged -= _pointChanged;
+            if (follow)
+                point.OnChanged += _pointChanged;
+        }
     }
 
     public override void OnStart()
@@ -104,7 +117,6 @@ public class ConvexHullCollider : Collider
     // for geometry that changed behind the reference without the reference itself changing, which
     // raises no event on this side
     [SyncMethod]
-    [ScriptMethod]
     public void RebuildHull()
     {
         MarkHullDirty();
@@ -116,8 +128,8 @@ public class ConvexHullCollider : Collider
         RunApplyChanges();
     }
 
-    // A provider's mesh arrives through the watch; a procedural mesh builds on its own within a frame or
-    // two and is looked at again a few frames apart until it has. -xlinka
+    // provider meshes arrive through the watch. a procedural mesh builds within a frame or two, recheck a few frames
+    // apart until it has -xlinka
     private void ArmMeshReadyRetry()
     {
         if (IsDestroyed || World == null)
@@ -141,8 +153,8 @@ public class ConvexHullCollider : Collider
         World.RunInUpdates(10, ArmMeshReadyRetry);
     }
 
-    // local space; solved on first request after a change and cached - the hook calls this every time
-    // it rebuilds a shape, so it must not re-solve on every call
+    // local space, solved on first request after a change and cached
+    // the hook calls this every time it rebuilds a shape so it mustnt re-solve on every call
     public IReadOnlyList<float3> GetHullPoints()
     {
         if (_cachedVersion != HullVersion)
@@ -153,6 +165,7 @@ public class ConvexHullCollider : Collider
                 System.Math.Max(MinPointDistance.Value, 0f),
                 _hull,
                 _hullIndices);
+            _pointBounds = BoundsOf(_gathered);
             _cachedVersion = HullVersion;
         }
 
@@ -162,7 +175,34 @@ public class ConvexHullCollider : Collider
     // read after GetHullPoints
     public ConvexHullSolver.Result LastResult => _cachedResult;
 
-    // The hull collider over mesh on slot: the one already there for that mesh, or a new one.
+    // every gathered point, also when they sit on a line or one spot and the hull comes out empty. null with no points
+    public BoundingBox? PointBounds
+    {
+        get
+        {
+            GetHullPoints();
+            return _pointBounds;
+        }
+    }
+
+    private BoundingBox? _pointBounds;
+
+    private static BoundingBox? BoundsOf(List<float3> points)
+    {
+        if (points.Count == 0)
+            return null;
+        float3 min = points[0];
+        float3 max = points[0];
+        for (int i = 1; i < points.Count; i++)
+        {
+            float3 p = points[i];
+            min = new float3(System.Math.Min(min.x, p.x), System.Math.Min(min.y, p.y), System.Math.Min(min.z, p.z));
+            max = new float3(System.Math.Max(max.x, p.x), System.Math.Max(max.y, p.y), System.Math.Max(max.z, p.z));
+        }
+        return new BoundingBox(min, max);
+    }
+
+    // existing hull collider for this mesh on the slot, or a new one
     public static ConvexHullCollider Ensure(Slot slot, Component mesh)
     {
         foreach (var component in slot.Components)
@@ -180,9 +220,11 @@ public class ConvexHullCollider : Collider
         var hull = GetHullPoints();
         if (hull.Count == 0)
         {
-            // Nothing solved yet (or nothing solvable). Report a zero-extent box at the offset rather
-            // than inventing a size.
-            return new BoundingBox(Offset.Value, Offset.Value);
+            // points on a line or all in one spot still collide as a thin box over them. none at all is a zero-size box
+            // at the offset, don't invent a size
+            return _pointBounds is { } points
+                ? new BoundingBox(points.Min + Offset.Value, points.Max + Offset.Value)
+                : new BoundingBox(Offset.Value, Offset.Value);
         }
 
         float3 min = hull[0];

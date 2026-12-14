@@ -9,8 +9,7 @@ using System.Threading.Tasks;
 
 namespace Lumora.Nexus.Transport.PortMapping;
 
-// One request to the router's port control port (5351) and the first answer that fits, sent again at 250 ms,
-// 500 ms and 1 s the way both protocols ask. Null when the router said nothing. -xlinka
+// port 5351. resent at 250 ms, 500 ms and 1 s per both protocols. null when the router stays silent -xlinka
 internal static class RouterUdp
 {
     public const int ControlPort = 5351;
@@ -40,7 +39,7 @@ internal static class RouterUdp
             }
             catch (SocketException)
             {
-                // A port-unreachable from the router: nothing listens there.
+                // router answered port unreachable, nothing listens there
                 return null;
             }
         }

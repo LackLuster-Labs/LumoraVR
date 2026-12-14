@@ -8,35 +8,24 @@ using System.Text;
 
 namespace Lumora.Core.Assets.Animation;
 
-// A named set of animated channels with a duration. The clip owns no references into the world: it
-// is pure data, so the same decoded clip is shared by every requester and every peer, and one clip
-// can be bound to any hierarchy whose node names match.
-//
-// SERIALIZATION SHAPE. Header fields (magic, version, name, duration, framerate, track count) are
-// written UNCOMPRESSED and up front so a reader can identify a clip and report its length without
-// decoding the keys. Each track then writes its own type tags before its body, which is what lets a
-// newer file carrying a value type this build does not know be SKIPPED rather than corrupting the
-// stream: the tag pair plus the byte length prefix is enough to step over it. Everything is
-// little-endian - BinaryWriter is little-endian on every runtime we target, so no byte swapping
-// happens anywhere and a clip written on one machine reads byte-identical on another. -xlinka
+// SERIALIZATION SHAPE. header uncompressed up front with magic, version, name, duration, framerate, track count
+// each track leads with type tags plus byte length so an unknown value type gets skipped. little-endian -xlinka
 public sealed class AnimationClip
 {
-    // Four ASCII bytes, no length prefix.
+    // four ASCII bytes, no length prefix
     public static readonly byte[] Magic = { (byte)'L', (byte)'A', (byte)'N', (byte)'M' };
 
-    // A reader accepts anything at or below this; a higher version is a hard failure because the
-    // header layout itself could have moved.
+    // readers take anything at or below this, a higher version is a hard fail since the header layout itself could have moved
     public const ushort Version = 1;
 
     private readonly List<AnimationTrack> _tracks = new();
 
     public string Name { get; set; } = string.Empty;
 
-    // Normally the longest track's duration, but stored explicitly so a clip can hold trailing
-    // silence that no key reaches.
+    // usually the longest track's duration, stored so a clip can hold trailing time no key reaches
     public float Duration { get; set; }
 
-    // Informational: sampling is continuous in seconds and never quantizes to this.
+    // informational only, sampling is continuous in seconds and never quantizes to this
     public float Framerate { get; set; }
 
     public int TrackCount => _tracks.Count;
@@ -79,8 +68,8 @@ public sealed class AnimationClip
         return track;
     }
 
-    // Same slot, so a binding that names this track by index keeps naming it. An editor rebuilds a
-    // track from its edited keys and swaps it in here rather than mutating the one it read.
+    // same index so bindings by track index stay valid. editors rebuild a track from its keys and swap it in here,
+    // never mutate the one they read
     public void ReplaceTrack(int index, AnimationTrack track)
     {
         if (track == null)
@@ -90,8 +79,8 @@ public sealed class AnimationClip
         _tracks[index] = track;
     }
 
-    // A deep copy through the file format, so every track type round-trips without a copy routine of its
-    // own. A track this build cannot read is left out, the same as loading the file would.
+    // deep copy through the file format, every track type round-trips with no copy routine
+    // a track this build can't read is dropped, same as loading the file
     public AnimationClip Clone() => FromBytes(ToBytes());
 
     public AnimationTrack? FindTrack(string node, string property)
@@ -106,7 +95,7 @@ public sealed class AnimationClip
         return null;
     }
 
-    // Ignores the stored Duration.
+    // ignores the stored Duration
     public float GetMaxTrackDuration()
     {
         float max = 0f;
@@ -121,14 +110,14 @@ public sealed class AnimationClip
         return max;
     }
 
-    // Called by importers once keys are in.
+    // importers call this once keys are in
     public void RecalculateDuration() => Duration = GetMaxTrackDuration();
 
     public float Wrap(float time, PlaybackLoopMode mode) => PlaybackLoop.Wrap(time, Duration, mode);
 
     // SERIALIZATION
 
-    // Leaves the stream open.
+    // leaves the stream open
     public void Encode(Stream stream)
     {
         using var bw = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
@@ -140,9 +129,9 @@ public sealed class AnimationClip
         bw.Write(Framerate);
         bw.Write7BitEncodedInt(_tracks.Count);
 
-        // Each track body is length-prefixed so an unknown element type can be skipped instead of
-        // desynchronizing everything after it. Costs a few bytes per track and buys forward
-        // compatibility for every type added later.
+        // track bodies are length-prefixed so an unknown element type gets skipped instead of desyncing everything
+        // after it
+        // a few bytes per track for forward compat with every type added later
         using var scratch = new MemoryStream();
         foreach (var track in _tracks)
         {
@@ -171,7 +160,7 @@ public sealed class AnimationClip
         return ms.ToArray();
     }
 
-    // Throws InvalidDataException on a malformed clip.
+    // throws InvalidDataException on a malformed clip
     public static AnimationClip Decode(Stream stream)
     {
         using var br = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
@@ -217,9 +206,8 @@ public sealed class AnimationClip
             var track = CreateTrack(trackType, elementType);
             if (track == null)
             {
-                // Unknown element or track type from a newer writer. Step over the body and keep the
-                // rest of the clip: a clip with one channel this build cannot represent is still worth
-                // playing.
+                // unknown element or track type from a newer writer, skip the body and keep the rest. a clip with one
+                // unreadable channel is still worth playing
                 Skip(br, bodyLength);
                 continue;
             }
@@ -255,7 +243,7 @@ public sealed class AnimationClip
         return Decode(ms);
     }
 
-    // Cheap sniff, no full decode.
+    // cheap sniff, no full decode
     public static bool LooksLikeClip(byte[] data)
         => data != null && data.Length >= 6
            && data[0] == Magic[0] && data[1] == Magic[1] && data[2] == Magic[2] && data[3] == Magic[3];
@@ -279,7 +267,7 @@ public sealed class AnimationClip
         }
     }
 
-    // Null when this build has no codec for that element type.
+    // null when this build has no codec for the element type
     private static AnimationTrack? CreateTrack(AnimationTrackType trackType, AnimationElementType elementType)
     {
         var valueType = AnimationCodecs.TypeFor(elementType);

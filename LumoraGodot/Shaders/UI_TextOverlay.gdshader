@@ -1,13 +1,9 @@
 shader_type spatial;
-// OVERLAY variant of UI_Text: depth test DISABLED so glyphs always draw above world geometry -
-// context menu labels and other overlay UI whose text must never be cut into by session content.
-// Swapped in by the material hook when a UI text material asks for ZTest Always/Disabled; keep the
-// uniforms in lockstep with UI_Text.gdshader or values silently stop applying after a swap. - xlinka
+// keep uniforms in lockstep with UI_Text.gdshader or values quietly stop applying after a swap, ffs - xlinka
 render_mode unshaded, blend_mix, depth_draw_never, depth_test_disabled, cull_front;
 
 uniform vec4 albedo_color : source_color = vec4(1.0);
-// Sample MIP 0 only (no mipmaps) - see UI_Text.gdshader for the full story: MSDF is resolution
-// independent and mipmaps pre-average the distance field into blur. - xlinka
+// MIP 0 only, see UI_Text.gdshader. mips pre-average the distance field into blur -xlinka
 uniform sampler2D albedo_texture : filter_linear, repeat_disable;
 uniform bool use_albedo_texture = true;
 uniform bool use_vertex_color = true;
@@ -18,7 +14,7 @@ uniform vec2 uv_offset = vec2(0.0);
 uniform float pixel_range = 8.0;
 uniform float coverage_gamma : hint_range(0.5, 2.0) = 0.9;
 uniform bool use_msdf = false;
-// SDF styling, same units/semantics as UI_Text.gdshader. -xlinka
+// SDF styling, same units as UI_Text.gdshader -xlinka
 uniform vec4 outline_color : source_color = vec4(0.0, 0.0, 0.0, 1.0);
 uniform float outline_thickness = 0.0;
 uniform float face_dilate = 0.0;
@@ -44,7 +40,7 @@ uniform int z_write = 0;
 uniform int z_test = 4;
 
 varying vec2 local_pos;
-// Per-glyph edge push for bold letters, from UV2.x; 0 for regular text.
+// per-glyph bold edge push from UV2.x, 0 for regular text
 varying float glyph_dilate;
 
 float rect_alpha(vec2 pos, vec4 clip_rect) {
@@ -66,7 +62,7 @@ float msdf_screen_range(vec2 uv) {
 	return max(0.5 * dot(unit_range, screen_tex_size), 1.0);
 }
 
-// Four samples once a pixel spans more than two atlas texels, same as UI_Text.gdshader. -xlinka
+// four samples once a pixel spans more than two atlas texels, same as UI_Text.gdshader -xlinka
 float msdf_face(vec2 uv, float edge, float aa, float softness) {
 	vec2 dx = dFdx(uv);
 	vec2 dy = dFdy(uv);
@@ -110,8 +106,8 @@ void fragment() {
 			float face = msdf_face(UV, face_edge, aa, face_softness);
 			if (outline_thickness > 0.0) {
 				float outer = msdf_face(UV, face_edge - min(outline_thickness, 0.45), aa, face_softness);
-				// Inside the face the face colour shows, in the ring the outline's, and the alpha follows the colour
-				// that shows: a face with almost no alpha leaves an outlined glyph hollow. -xlinka
+				// face colour inside the face, outline colour in the ring, alpha follows whichever shows
+				// so a near-zero alpha face leaves an outlined glyph hollow -xlinka
 				vec4 ringed = mix(out_color, outline_color, 1.0 - face);
 				out_color = vec4(ringed.rgb, ringed.a * outer);
 			} else {
@@ -127,7 +123,7 @@ void fragment() {
 				out_color = vec4((out_color.rgb * out_color.a + underlay_color.rgb * u_a) / max(total, 0.0001), total);
 			}
 		} else {
-			// Crisped on the glyph's own coverage, before the colour, same as UI_Text.gdshader. -xlinka
+			// crisp on raw glyph coverage before the colour, same as UI_Text.gdshader -xlinka
 			float coverage = pow(clamp(texture(albedo_texture, UV).a, 0.0, 1.0), coverage_gamma);
 			if (alpha_clip) {
 				float width = max(fwidth(coverage), 0.001);

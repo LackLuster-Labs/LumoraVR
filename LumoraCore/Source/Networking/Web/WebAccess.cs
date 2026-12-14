@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -15,31 +16,28 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Networking.Web;
 
-// WHICH SITES SCRIPTS MAY REACH, ANSWERED BY THIS MACHINE'S OWN USER.
-//
-// The machine that makes a request is the one that asks, and it asks the person sitting at it. A
-// shared script runs on the session host, so the host's user decides for it; a local script runs on
-// every machine and each machine's user decides for that machine. Nothing here replicates.
-//
-// A host nobody has decided yet goes to the user as a prompt. Asks for the same host share one prompt,
-// one prompt is on screen at a time, and a machine with nobody to ask (a server, a headless run) says
-// no without remembering it. A prompt that is dismissed or left alone for two minutes is not kept, so
-// the next request asks again.
-//
-// Allow and Deny live in the settings store, one key per site (WebAccess.Sites.<host>), edited from
-// Settings and following the account to every computer it signs in on. -xlinka
+// consent belongs to the requesting machine: host for Shared, each peer for Local; nothing replicates
+// sites follow the account, ThisMachine scopes stay local, and worlds without durable identity keep session-only grants
+// queue one prompt per target and show one at a time; absent users, dismissal and timeout do not persist a decision
+// explicit allow and deny persist by target, with world-provided reason and display name stored separately - xlinka
 public sealed class WebAccess
 {
-    // Where decisions were kept before they moved into the settings store; read once and removed.
     public const string LegacyFileName = "web_access.json";
 
-    // Distinct hosts that may wait for an answer at once, the one on screen included. A new host past
-    // this is refused on the spot, so a script cannot stack up a wall of prompts.
     public const int MaxWaitingHosts = 5;
 
     public static readonly TimeSpan PromptTimeout = TimeSpan.FromMinutes(2);
 
     private const int MaxPromptText = 200;
+
+    // prompting port after port wears a user down into clicking Allow. outside the Web scope 12 new questions a
+    // minute,
+    // a dismissed target held back a while, past that the answer is Ignored with no prompt
+    private const int ScopedAsksPerMinute = 12;
+    private const string ReasonSuffix = "#reason";
+    private const string WorldSuffix = "#world";
+    private const int MaxDismissedRemembered = 256;
+    private static readonly TimeSpan DismissedHold = TimeSpan.FromMinutes(1);
 
     private static readonly Lazy<WebAccess> _shared = new(() =>
         new WebAccess(new WebAccessDashboardPrompter(), PromptTimeout, PathResolver.Resolve(LegacyFileName)));
@@ -49,48 +47,137 @@ public sealed class WebAccess
     private readonly object _lock = new();
     private readonly IWebAccessPrompter? _prompter;
     private readonly TimeSpan _promptTimeout;
-    // Hosts waiting for a turn on screen, oldest first. The one on screen is _showing and not in here.
+    // hosts waiting for the screen, oldest first. the one showing is _showing, not in here
     private readonly List<Pending> _queue = new();
     private Pending? _showing;
     private int _version;
+    private readonly Queue<long> _scopedAsks = new();
+    private readonly Dictionary<string, long> _dismissed = new(StringComparer.Ordinal);
 
-    // Shared is the only instance the engine makes. A test builds one with a fake prompter and a short
-    // timeout, on a scratch data folder.
-    internal WebAccess(IWebAccessPrompter? prompter, TimeSpan promptTimeout, string? legacyFile = null)
+    // decisions for a world with no lasting identity, never in the store, session only
+    private static readonly Dictionary<string, SessionDecision> SessionKept = new(StringComparer.Ordinal);
+    private static event Action? SessionKeptChanged;
+
+    private WebAccess(IWebAccessPrompter? prompter, TimeSpan promptTimeout, string? legacyFile)
     {
         _prompter = prompter;
         _promptTimeout = promptTimeout;
         Settings.Changed += (key, _) =>
         {
-            if (key.StartsWith(AccountSettings.WebAccessSites, StringComparison.Ordinal))
+            if (key.StartsWith(AccountSettings.WebAccessSites, StringComparison.Ordinal)
+                || key.StartsWith(AccountSettings.WebAccessThisMachine, StringComparison.Ordinal))
                 Interlocked.Increment(ref _version);
         };
+        SessionKeptChanged += () => Interlocked.Increment(ref _version);
         if (legacyFile != null)
             Migrate(legacyFile);
     }
 
-    // Bumped on every change to the saved decisions, whichever computer made it. Settings polls it to
-    // know when to rebuild its rows.
     public int Version => Volatile.Read(ref _version);
 
     // STORE
 
-    private static string KeyOf(string host) => AccountSettings.WebAccessSites + host;
+    // sites follow the account, anything scoped to a port or local address stays on this machine
+    private static string KeyOf(string host)
+        => (host.Contains('@') ? AccountSettings.WebAccessThisMachine : AccountSettings.WebAccessSites) + host;
 
-    // True or false for a decided host, null for one nobody has decided.
-    private static bool? Decision(string host) => Settings.ReadValue(KeyOf(host), string.Empty) switch
+    private static bool? Decision(string host)
     {
-        "allow" => true,
-        "deny" => false,
-        _ => null,
-    };
+        if (IsSessionKey(host))
+        {
+            lock (SessionKept)
+                return SessionKept.TryGetValue(host, out var kept) ? kept.Allowed : null;
+        }
+        return Settings.ReadValue(KeyOf(host), string.Empty) switch
+        {
+            "allow" => true,
+            "deny" => false,
+            _ => null,
+        };
+    }
 
-    private static void Store(string host, bool allowed) => Settings.WriteValue(KeyOf(host), allowed ? "allow" : "deny");
+    private static void Store(string host, bool allowed)
+    {
+        if (!IsSessionKey(host))
+        {
+            Settings.WriteValue(KeyOf(host), allowed ? "allow" : "deny");
+            return;
+        }
+        lock (SessionKept)
+        {
+            SessionKept.TryGetValue(host, out var kept);
+            SessionKept[host] = kept with { Allowed = allowed };
+        }
+        SessionKeptChanged?.Invoke();
+    }
+
+    private static string ReasonKeyOf(string key) => KeyOf(key) + ReasonSuffix;
+
+    private static string WorldKeyOf(string key) => KeyOf(key) + WorldSuffix;
+
+    private static string ReasonOf(string key)
+    {
+        if (!IsSessionKey(key))
+            return Settings.ReadValue(ReasonKeyOf(key), string.Empty);
+        lock (SessionKept)
+            return SessionKept.TryGetValue(key, out var kept) ? kept.Reason : string.Empty;
+    }
+
+    private static string WorldNameOf(string key)
+    {
+        if (!IsSessionKey(key))
+            return Settings.ReadValue(WorldKeyOf(key), string.Empty);
+        lock (SessionKept)
+            return SessionKept.TryGetValue(key, out var kept) ? kept.WorldName : string.Empty;
+    }
+
+    private static bool IsSessionKey(string key)
+    {
+        int at = key.LastIndexOf('@');
+        return at > 0 && key.AsSpan(at + 1).StartsWith(AccessWorld.SessionPrefix, StringComparison.Ordinal);
+    }
+
+    private static void NoteBeside(string key, WebAccessQuestion question)
+    {
+        if (IsSessionKey(key))
+        {
+            lock (SessionKept)
+            {
+                SessionKept.TryGetValue(key, out var kept);
+                SessionKept[key] = kept with { Reason = question.StatedReason, WorldName = question.WorldName };
+            }
+            SessionKeptChanged?.Invoke();
+            return;
+        }
+        if (question.StatedReason.Length > 0)
+            Settings.WriteValue(ReasonKeyOf(key), question.StatedReason);
+        if (question.Scope.PerWorld)
+            Settings.WriteValue(WorldKeyOf(key), question.WorldName);
+    }
+
+    // world gone, drop every decision that was session-only for it
+    public static void ForgetSession(string worldId)
+    {
+        bool changed = false;
+        lock (SessionKept)
+        {
+            foreach (var key in new List<string>(SessionKept.Keys))
+            {
+                int at = key.LastIndexOf('@');
+                if (at > 0 && key.AsSpan(at + 1).SequenceEqual(worldId))
+                    changed |= SessionKept.Remove(key);
+            }
+        }
+        if (changed)
+            SessionKeptChanged?.Invoke();
+    }
+
+    // bare host, or any other scope's key
+    private static string? KeyFrom(string? text) => AccessTarget.TryParse(text, out var target) ? target.Key : null;
 
     // HOST KEYS
 
-    // What a decision is stored under: the host alone, lowercased, an international name in punycode.
-    // Scheme and port are not part of it. Null when there is no usable host.
+    // stored key = host only, lowercased, IDN in punycode. no scheme or port. null when theres no usable host
     public static string? HostKey(Uri? url)
     {
         if (url == null || !url.IsAbsoluteUri)
@@ -143,17 +230,22 @@ public sealed class WebAccess
 
     public bool IsAllowed(string host)
     {
-        var key = NormalizeHost(host);
+        var key = KeyFrom(host);
         if (key == null)
             return false;
         return Decision(key) == true;
     }
 
-    // False for a host nobody has decided.
+    public bool TryGetDecision(AccessTarget target, out bool allowed)
+    {
+        allowed = false;
+        return target.Key is { } key && TryGetDecision(key, out allowed);
+    }
+
     public bool TryGetDecision(string host, out bool allowed)
     {
         allowed = false;
-        var key = NormalizeHost(host);
+        var key = KeyFrom(host);
         if (key == null)
             return false;
         var decision = Decision(key);
@@ -161,25 +253,40 @@ public sealed class WebAccess
         return decision != null;
     }
 
-    // Every decided host, sorted by name.
+    // every decision, sites first by name, then the other scopes
     public IReadOnlyList<WebAccessEntry> Entries()
     {
         var list = new List<WebAccessEntry>();
-        foreach (var key in Settings.KeysUnder(AccountSettings.WebAccessSites))
+        foreach (var prefix in new[] { AccountSettings.WebAccessSites, AccountSettings.WebAccessThisMachine })
         {
-            string host = key.Substring(AccountSettings.WebAccessSites.Length);
-            if (Decision(host) is bool allowed)
-                list.Add(new WebAccessEntry(host, allowed));
+            foreach (var key in Settings.KeysUnder(prefix))
+            {
+                string host = key.Substring(prefix.Length);
+                if (AccessTarget.TryParse(host, out var target) && Decision(host) is bool allowed)
+                    list.Add(new WebAccessEntry(host, allowed, target.Scope, target.Shown, ReasonOf(host), WorldNameOf(host)));
+            }
         }
-        list.Sort((a, b) => string.CompareOrdinal(a.Host, b.Host));
+        lock (SessionKept)
+        {
+            foreach (var pair in SessionKept)
+            {
+                if (AccessTarget.TryParse(pair.Key, out var target))
+                    list.Add(new WebAccessEntry(pair.Key, pair.Value.Allowed, target.Scope, target.Shown, pair.Value.Reason, pair.Value.WorldName, ForSession: true));
+            }
+        }
+        list.Sort((a, b) =>
+        {
+            int scope = string.CompareOrdinal(a.Scope.Id, b.Scope.Id);
+            return scope != 0 ? scope : string.CompareOrdinal(a.Host, b.Host);
+        });
         return list;
     }
 
-    // Saved exactly as if the user had answered a prompt with it, and anyone already waiting on that
-    // host gets the answer now.
+    public bool Set(AccessTarget target, bool allowed) => target.Key is { } key && Set(key, allowed);
+
     public bool Set(string host, bool allowed)
     {
-        var key = NormalizeHost(host);
+        var key = KeyFrom(host);
         if (key == null)
             return false;
 
@@ -218,12 +325,26 @@ public sealed class WebAccess
         return true;
     }
 
-    // Forgets a decision, so the next request for that host asks again.
+    public bool Remove(AccessTarget target) => target.Key is { } key && Remove(key);
+
     public bool Remove(string host)
     {
-        var key = NormalizeHost(host);
+        var key = KeyFrom(host);
         if (key == null)
             return false;
+        if (IsSessionKey(key))
+        {
+            bool had;
+            lock (SessionKept)
+                had = SessionKept.Remove(key);
+            if (had)
+                SessionKeptChanged?.Invoke();
+            return had;
+        }
+        if (Settings.HasValue(ReasonKeyOf(key)))
+            Settings.DeleteValue(ReasonKeyOf(key));
+        if (Settings.HasValue(WorldKeyOf(key)))
+            Settings.DeleteValue(WorldKeyOf(key));
         if (!Settings.HasValue(KeyOf(key)))
             return false;
         Settings.DeleteValue(KeyOf(key));
@@ -232,16 +353,31 @@ public sealed class WebAccess
 
     // ASKING
 
-    // A decided host answers at once. Otherwise the local user is asked and the task completes with
-    // what they said: Denied at once when nobody can be asked or too many hosts are already waiting,
-    // Ignored when the prompt is dismissed or times out. Cancelling takes this caller out of the wait
-    // (its task ends cancelled) and leaves the prompt up while anyone else still waits on the host.
+    // decided host returns at once. no local user or too many hosts waiting = Denied. dismissal or timeout = Ignored
+    // cancel only removes this caller, prompt stays up while other callers wait on the host
+    // statedReason = a worlds own text, shown marked as such. reason = client text only
     public Task<WebAccessAnswer> AskAsync(string host, string askerName, string worldName, string reason,
-        CancellationToken cancel)
+        CancellationToken cancel, string? statedReason = null)
     {
         var key = NormalizeHost(host);
         if (key == null)
             return Task.FromResult(WebAccessAnswer.Denied);
+        return Ask(key, AccessTarget.ToHost(AccessScope.Web, key), askerName, worldName, reason, statedReason, cancel);
+    }
+
+    // any scope, the line for what allowing means comes from the scope
+    public Task<WebAccessAnswer> AskAsync(AccessTarget target, string askerName, string worldName, string? statedReason,
+        CancellationToken cancel)
+    {
+        var key = target.Key;
+        if (key == null)
+            return Task.FromResult(WebAccessAnswer.Denied);
+        return Ask(key, target, askerName, worldName, target.Scope.Means.Resolve(), statedReason, cancel);
+    }
+
+    private Task<WebAccessAnswer> Ask(string key, AccessTarget target, string askerName, string worldName, string reason,
+        string? statedReason, CancellationToken cancel)
+    {
         if (cancel.IsCancellationRequested)
             return Task.FromCanceled<WebAccessAnswer>(cancel);
 
@@ -256,10 +392,12 @@ public sealed class WebAccess
             var existing = FindLocked(key);
             if (existing == null)
             {
+                if (target.Scope != AccessScope.Web && !TakeScopedAskLocked(key))
+                    return Task.FromResult(WebAccessAnswer.Ignored);
                 if (WaitingCountLocked() >= MaxWaitingHosts || !CanAskLocked())
                     return Task.FromResult(WebAccessAnswer.Denied);
-                existing = new Pending(key, new WebAccessQuestion(this, key,
-                    Clean(askerName), Clean(worldName), Clean(reason)));
+                existing = new Pending(key, new WebAccessQuestion(this, target,
+                    Clean(askerName), Clean(worldName), Clean(reason), Clean(statedReason)));
                 _queue.Add(existing);
             }
             pending = existing;
@@ -270,8 +408,8 @@ public sealed class WebAccess
 
         Present(next);
 
-        // Registered outside the lock: a token cancelled in the meantime runs the callback right here,
-        // and the callback takes the lock itself.
+        // register outside the lock, an already-cancelled token runs the callback right here and the callback takes
+        // the bloody lock
         if (cancel.CanBeCanceled)
         {
             var registration = cancel.Register(() => CancelWaiter(pending, waiter, cancel));
@@ -305,8 +443,13 @@ public sealed class WebAccess
                 return;
             _showing = null;
             shown.StopTimer();
-            if (remember && answer != WebAccessAnswer.Ignored)
+            if (answer == WebAccessAnswer.Ignored)
+                NoteDismissedLocked(shown);
+            else if (remember)
+            {
                 Store(shown.Host, answer == WebAccessAnswer.Allowed);
+                NoteBeside(shown.Host, shown.Question);
+            }
             ResolveLocked(shown, answer);
             next = TakeNextLocked();
         }
@@ -322,6 +465,7 @@ public sealed class WebAccess
                 return;
             _showing = null;
             pending.StopTimer();
+            NoteDismissedLocked(pending);
             ResolveLocked(pending, WebAccessAnswer.Ignored);
             next = TakeNextLocked();
         }
@@ -357,8 +501,6 @@ public sealed class WebAccess
         Present(next);
     }
 
-    // Puts the oldest waiting host on screen. Decisions are read again first: a host decided while it
-    // waited is answered from that and never shown.
     private Pending? TakeNextLocked()
     {
         while (_showing == null && _queue.Count > 0)
@@ -379,9 +521,8 @@ public sealed class WebAccess
         return null;
     }
 
-    // Hands the question now on screen to the prompter, outside the lock, because a prompter may
-    // answer straight back into this class. One it cannot show at all is a no that is not remembered,
-    // and the next host gets its turn.
+    // invoke prompts outside the lock because they can answer synchronously
+    // inability to display means an unremembered denial, then try the next prompt - xlinka
     private void Present(Pending? pending)
     {
         while (pending != null)
@@ -451,6 +592,32 @@ public sealed class WebAccess
 
     private int WaitingCountLocked() => _queue.Count + (_showing != null ? 1 : 0);
 
+    private bool TakeScopedAskLocked(string key)
+    {
+        long now = Stopwatch.GetTimestamp();
+        if (_dismissed.TryGetValue(key, out long at))
+        {
+            if (Stopwatch.GetElapsedTime(at, now) < DismissedHold)
+                return false;
+            _dismissed.Remove(key);
+        }
+        while (_scopedAsks.Count > 0 && Stopwatch.GetElapsedTime(_scopedAsks.Peek(), now) >= TimeSpan.FromMinutes(1))
+            _scopedAsks.Dequeue();
+        if (_scopedAsks.Count >= ScopedAsksPerMinute)
+            return false;
+        _scopedAsks.Enqueue(now);
+        return true;
+    }
+
+    private void NoteDismissedLocked(Pending pending)
+    {
+        if (pending.Question.Scope == AccessScope.Web)
+            return;
+        if (_dismissed.Count >= MaxDismissedRemembered)
+            _dismissed.Clear();
+        _dismissed[pending.Host] = Stopwatch.GetTimestamp();
+    }
+
     private static void ResolveLocked(Pending pending, WebAccessAnswer answer)
     {
         foreach (var waiter in pending.Waiters)
@@ -461,8 +628,7 @@ public sealed class WebAccess
         pending.Waiters.Clear();
     }
 
-    // Names end up on a prompt. A line break in one could forge a line of that prompt, so control
-    // characters become spaces, and the length is capped.
+    // names go on a prompt and a line break could forge a prompt line, so control chars become spaces and length is capped
     private static string Clean(string? text)
     {
         if (string.IsNullOrEmpty(text))
@@ -478,10 +644,8 @@ public sealed class WebAccess
     }
 
     // THE OLD FILE
-    //
-    // {"version":1,"hosts":{"example.com":"allow","other.example":"deny"}}, from before decisions lived
-    // in the settings store. Taken in once, without overriding anything the store already decided, then
-    // removed so there is one place they live. A file that will not parse is left alone, and said so.
+    // {"version":1,"hosts":{"example.com":"allow","other.example":"deny"}} predates the settings store
+    // imported once, never overriding store decisions, then removed. an unparseable file stays and gets reported
 
     private static void Migrate(string path)
     {
@@ -520,6 +684,8 @@ public sealed class WebAccess
             LumoraLogger.Warn($"WebAccess: could not bring {LegacyFileName} into the settings: {ex.Message}");
         }
     }
+
+    private readonly record struct SessionDecision(bool Allowed, string Reason, string WorldName);
 
     private sealed class Waiter
     {

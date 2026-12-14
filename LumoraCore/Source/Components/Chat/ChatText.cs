@@ -9,28 +9,28 @@ using Lumora.Core.Assets;
 
 namespace Lumora.Core.Components.Chat;
 
-// What a chat line may hold, and how a user's record carries their last few.
-//
-// A line is one row of plain text: no control characters, no direction overrides, nothing a text renderer
-// reads as a tag, at most MaxLength UTF-16 units. Cleaned where it is typed AND wherever it is read back,
-// because the record is written by the other machine and a modified client sends whatever it likes.
-//
-// The record is the last LogDepth lines, oldest first, "number space text", one per line. A newline can
-// never be inside a line, the clean takes it out, so the split is unambiguous. -xlinka
+// one wire row per message, even when its text has line breaks. sanitise received rows too - xlinka
 public static class ChatText
 {
     public const int MaxLength = 300;
 
-    // Lines one record carries. A burst this deep between two reads of the record still all arrives.
+    // lines per record. a burst this deep between two reads still all arrives
     public const int LogDepth = 4;
 
-    // What a record may run to before the rest of it is not read at all.
+    // record size cap, past this the rest isn't read at all
     private const int MaxLogChars = LogDepth * (MaxLength + 16);
     private const int MaxSeqDigits = 9;
 
     private const string Ellipsis = "...";
 
-    public static string Clean(string? raw)
+    private const char WorldMark = 'w';
+    private const char WireBreak = '\u2028';
+
+    public static string Clean(string? raw) => Clean(raw, multiline: true);
+
+    public static string CleanName(string? raw) => Clean(raw, multiline: false);
+
+    private static string Clean(string? raw, bool multiline)
     {
         if (string.IsNullOrEmpty(raw))
             return string.Empty;
@@ -54,7 +54,17 @@ public static class ChatText
 
             if (IsBreak(codepoint))
             {
-                space = builder.Length > 0;
+                if (multiline && IsLineBreak(codepoint))
+                {
+                    builder.Append('\n');
+                    space = false;
+                    if (c == '\r' && i + 1 < raw.Length && raw[i + 1] == '\n')
+                        i++;
+                }
+                else
+                {
+                    space = builder.Length > 0 && builder[builder.Length - 1] != '\n';
+                }
                 continue;
             }
             if (Dropped(codepoint))
@@ -75,9 +85,9 @@ public static class ChatText
         }
 
         string text = StripMarkup(builder.ToString()).Trim();
-        // A tag taken out from between two words leaves both their spaces behind.
         while (text.Contains("  ", StringComparison.Ordinal))
             text = text.Replace("  ", " ", StringComparison.Ordinal);
+        text = text.Replace(" \n", "\n", StringComparison.Ordinal).Replace("\n ", "\n", StringComparison.Ordinal);
         if (text.Length > MaxLength)
         {
             int cut = MaxLength;
@@ -88,12 +98,13 @@ public static class ChatText
         return text;
     }
 
-    // Spaces, tabs and every kind of line break all become one space.
     private static bool IsBreak(int codepoint)
         => codepoint is ' ' or '\t' or '\n' or '\r' or '\v' or '\f' or 0x85 or 0x2028 or 0x2029 or 0x3000;
 
-    // Control characters, the marks that turn text round or hide it, and the placeholder the shaper draws an
-    // inline picture in place of.
+    private static bool IsLineBreak(int codepoint)
+        => codepoint is '\n' or '\r' or 0x85 or 0x2028 or 0x2029;
+
+    // control chars, the marks that reverse or hide text, and the shapers inline picture placeholder
     private static bool Dropped(int codepoint)
     {
         if (codepoint < 0x20 || codepoint is >= 0x7F and <= 0x9F)
@@ -102,9 +113,9 @@ public static class ChatText
             or 0xFEFF or 0xFFFC or 0xFFFD;
     }
 
-    // Anything between angle brackets that opens with a word, a slash and a word, or a '#' is a tag to the rich
-    // text reader, known or not, and goes whole. Run again until nothing goes, so "<<b>b>" cannot leave a tag
-    // behind once its inside is taken out. A '<' that starts no tag ("<3", "a < b") stays. -xlinka
+    // anything in angle brackets opening with a word, slash + word, or '#' is a rich text tag, known or not, and goes
+    // whole
+    // loops until nothing goes so "<<b>b>" cant leave a tag behind. a '<' that starts no tag like "<3" or "a < b" stays -xlinka
     private static string StripMarkup(string text)
     {
         if (text.IndexOf('<') < 0)
@@ -156,7 +167,7 @@ public static class ChatText
 
     // THE RECORD
 
-    public static string Pack(IReadOnlyList<(int Seq, string Text)> lines)
+    public static string Pack(IReadOnlyList<(int Seq, string Text, bool World)> lines)
     {
         if (lines == null || lines.Count == 0)
             return string.Empty;
@@ -166,14 +177,18 @@ public static class ChatText
         {
             if (builder.Length > 0)
                 builder.Append('\n');
-            builder.Append(lines[i].Seq.ToString(CultureInfo.InvariantCulture)).Append(' ').Append(Clean(lines[i].Text));
+            builder.Append(lines[i].Seq.ToString(CultureInfo.InvariantCulture));
+            if (lines[i].World)
+                builder.Append(WorldMark);
+            // old clients flatten this separator, a literal LF would start another record - xlinka
+            builder.Append(' ').Append(Clean(lines[i].Text).Replace('\n', WireBreak));
         }
         return builder.ToString();
     }
 
-    // The lines a record holds, oldest first, each cleaned again. Returns the highest number in it, 0 for none.
-    // A record line that does not start with a number and a space is skipped, not guessed at.
-    public static int Parse(string? log, List<(int Seq, string Text)> into)
+    // a records lines, oldest first, each cleaned again. returns the highest number, 0 for none
+    // a line not starting with a number and a space is skipped not guessed at
+    public static int Parse(string? log, List<(int Seq, string Text, bool World)> into)
     {
         into.Clear();
         if (string.IsNullOrEmpty(log))
@@ -194,10 +209,12 @@ public static class ChatText
                 seq = seq * 10 + (log[start + digits] - '0');
                 digits++;
             }
-            if (digits > 0 && start + digits < end && log[start + digits] == ' ' && seq > 0)
+            bool world = digits > 0 && start + digits < end && log[start + digits] == WorldMark;
+            int gap = start + digits + (world ? 1 : 0);
+            if (digits > 0 && gap < end && log[gap] == ' ' && seq > 0)
             {
-                string text = Clean(log.Substring(start + digits + 1, end - start - digits - 1));
-                into.Add((seq, text));
+                string text = Clean(log.Substring(gap + 1, end - gap - 1));
+                into.Add((seq, text, world));
                 if (seq > highest)
                     highest = seq;
             }
@@ -211,9 +228,9 @@ public static class ChatText
 
     // WRAPPING
 
-    // Breaks a line into at most maxLines rows no wider than maxWidth, the last one cut with dots when it
-    // does not all fit. With a font the rows are the shaper's own; without one (still loading) the widths
-    // are guessed from a typical glyph so a bubble can be laid out before its face arrives.
+    // breaks a line into at most maxLines rows no wider than maxWidth, the last cut with dots if it doesnt fit
+    // with a font the rows are the shapers, without one while its still loading widths are guessed from a typical
+    // glyph so a bubble can lay out before the font arrives
     public static string Wrap(TextShaper shaper, FontSet? font, string text, float size, float maxWidth, int maxLines,
         out float width, out int lines)
     {
@@ -246,7 +263,11 @@ public static class ChatText
         {
             var line = shaped[i];
             if (line.Glyphs.Count == 0)
+            {
+                rows.Add(string.Empty);
+                widths.Add(0f);
                 continue;
+            }
             int from = line.Glyphs[0].SourceIndex;
             int last = line.Glyphs[line.Glyphs.Count - 1].SourceIndex;
             int to = last + (char.IsHighSurrogate(text[last]) && last + 1 < text.Length ? 2 : 1);
@@ -262,7 +283,7 @@ public static class ChatText
         widths.RemoveRange(maxLines, widths.Count - maxLines);
         string tail = rows[maxLines - 1];
         float tailWidth = 0f;
-        for (int attempt = 0; attempt < 64; attempt++)
+        while (true)
         {
             string candidate = tail.TrimEnd() + Ellipsis;
             shaper.Shape(font, candidate, size, wrap: false, maxWidth: 0f);
@@ -286,25 +307,35 @@ public static class ChatText
         widths.Clear();
         float glyph = size * 0.5f;
         int perRow = System.Math.Max(4, (int)(maxWidth / glyph));
-        int index = 0;
-        while (index < text.Length)
+        foreach (string paragraph in text.Split('\n'))
         {
-            int take = System.Math.Min(perRow, text.Length - index);
-            if (index + take < text.Length)
+            string content = paragraph.Trim();
+            if (content.Length == 0)
             {
-                int space = text.LastIndexOf(' ', index + take, take);
-                if (space > index)
-                    take = space - index;
+                rows.Add(string.Empty);
+                widths.Add(0f);
+                continue;
             }
-            string row = text.Substring(index, take).Trim();
-            if (row.Length > 0)
+
+            int index = 0;
+            while (index < content.Length)
             {
+                int take = System.Math.Min(perRow, content.Length - index);
+                if (index + take < content.Length)
+                {
+                    int space = content.LastIndexOf(' ', index + take, take);
+                    if (space > index)
+                        take = space - index;
+                    else if (char.IsHighSurrogate(content[index + take - 1]))
+                        take--;
+                }
+                string row = content.Substring(index, take).TrimEnd();
                 rows.Add(row);
                 widths.Add(row.Length * glyph);
+                index += take;
+                while (index < content.Length && content[index] == ' ')
+                    index++;
             }
-            index += take;
-            while (index < text.Length && text[index] == ' ')
-                index++;
         }
         if (rows.Count <= maxLines)
             return;
@@ -312,12 +343,13 @@ public static class ChatText
         widths.RemoveRange(maxLines, widths.Count - maxLines);
         string tail = rows[maxLines - 1];
         int keep = System.Math.Max(0, System.Math.Min(tail.Length, perRow - Ellipsis.Length));
+        if (keep > 0 && char.IsHighSurrogate(tail[keep - 1]))
+            keep--;
         rows[maxLines - 1] = tail.Substring(0, keep).TrimEnd() + Ellipsis;
         widths[maxLines - 1] = rows[maxLines - 1].Length * glyph;
     }
 
-    // A face that has loaded but holds none of the line's glyphs yet shapes it to nothing, and the rows have to
-    // come from somewhere until they arrive.
+    // a loaded face can hold none of the lines glyphs yet and shape it to fuck all
     private static bool ShapesAny(FontSet font, string text, float size)
     {
         for (int i = 0; i < text.Length; i++)

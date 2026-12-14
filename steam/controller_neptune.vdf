@@ -3,7 +3,7 @@
 	"version"		"3"
 	"revision"		"1"
 	"title"		"Lumora (Steam Deck)"
-	"description"		"Lumora's own layout. Left stick walks, right stick looks, gyro adds fine aim, right trackpad is the mouse and its click a left click. A jump, B crouch and back, X hold a carried object to turn it, Y radial menu. R2 use, L2 grab, R1 tool secondary, L1 blink aim and resize. L3 run, R3 hop back. Menu opens the dash, View the chat. Back grips: L4 third person, L5 free camera, R4 the same as X, R5 photo."
+	"description"		"Lumora's own layout. Left stick walks, right stick looks, gyro adds fine aim, right trackpad is the mouse and its click a left click, left trackpad swiped up and down is the wheel: a carried object nearer or further, panels scroll. A jump, B crouch and back, X hold a carried object to turn it, Y radial menu. R2 use, L2 grab, R1 tool secondary, L1 blink aim and resize. L3 run, R3 hop back. Menu opens the dash, View the chat. Back grips: L4 third person, L5 free camera, R4 the same as X, R5 photo."
 	"progenitor"		"template://controller_neptune_gamepad_mouse_gyro.vdf"
 	"controller_type"		"controller_neptune"
 	"controller_caps"		"23117823"
@@ -14,7 +14,7 @@
 		"english"
 		{
 			"title"		"Lumora (Steam Deck)"
-			"description"		"Lumora's own layout. Left stick walks, right stick looks, gyro adds fine aim, right trackpad is the mouse and its click a left click. A jump, B crouch and back, X hold a carried object to turn it, Y radial menu. R2 use, L2 grab, R1 tool secondary, L1 blink aim and resize. L3 run, R3 hop back. Menu opens the dash, View the chat. Back grips: L4 third person, L5 free camera, R4 the same as X, R5 photo."
+			"description"		"Lumora's own layout. Left stick walks, right stick looks, gyro adds fine aim, right trackpad is the mouse and its click a left click, left trackpad swiped up and down is the wheel: a carried object nearer or further, panels scroll. A jump, B crouch and back, X hold a carried object to turn it, Y radial menu. R2 use, L2 grab, R1 tool secondary, L1 blink aim and resize. L3 run, R3 hop back. Menu opens the dash, View the chat. Back grips: L4 third person, L5 free camera, R4 the same as X, R5 photo."
 		}
 	}
 	"group"
@@ -662,6 +662,59 @@
 		}
 
 	}
+	"group"
+	{
+		"id"		"19"
+		"mode"		"scrollwheel"
+		"inputs"
+		{
+			"scroll_clockwise"
+			{
+				"activators"
+				{
+					"Full_Press"
+					{
+						"bindings"
+						{
+							"binding"		"mouse_wheel SCROLL_UP"
+						}
+						"settings"
+						{
+							"interruptable"		"0"
+						}
+					}
+				}
+			}
+			"scroll_counterclockwise"
+			{
+				"activators"
+				{
+					"Full_Press"
+					{
+						"bindings"
+						{
+							"binding"		"mouse_wheel SCROLL_DOWN"
+						}
+						"settings"
+						{
+							"interruptable"		"0"
+						}
+					}
+				}
+			}
+		}
+		"gameactions"
+		{
+		}
+		"settings"
+		{
+			"scroll_angle"		"137"
+			"haptic_intensity"		"1"
+			"scroll_type"		"2"
+			"scroll_invert"		"1"
+			"scroll_friction"		"1"
+		}
+	}
 	"preset"
 	{
 		"id"		"0"
@@ -670,7 +723,8 @@
 		{
 			"7"		"switch active"
 			"0"		"button_diamond active"
-			"1"		"left_trackpad active"
+			"1"		"left_trackpad inactive"
+			"19"		"left_trackpad active"
 			"11"		"left_trackpad inactive"
 			"2"		"right_trackpad inactive"
 			"6"		"right_trackpad inactive"

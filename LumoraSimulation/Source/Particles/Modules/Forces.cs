@@ -6,35 +6,33 @@ using Lumora.Core.Math;
 
 namespace Lumora.Simulation.Particles.Modules;
 
-// How a force combines with the velocity it is applied to.
-public enum ParticleForceMode
+public enum ForceBlend
 {
-    // Classic acceleration: velocity += force * strength * dt.
-    Additive,
+    // velocity += force * strength * dt
+    Add,
 
-    // Steer without accelerating: direction bends, speed is preserved.
-    MaintainSpeed,
+    // bends direction, keeps speed
+    Bend,
 
-    // Turn toward the force direction at a rate set by strength, keeping speed.
-    AlterDirection,
+    // turns toward the force direction at a rate set by strength, keeps speed
+    Steer,
 
-    OverrideVelocity,
+    SetVelocity,
 
-    // Keep the current speed, take the force's direction.
-    OverrideDirection,
+    // keeps current speed, takes the force's direction
+    SetDirection,
 }
 
-// Shared force-combination math, so every force module means the same thing by a mode.
 public static class ParticleForceHelper
 {
-    public static void Apply(ref float3 velocity, ParticleForceMode mode, in float3 force, float strength, float deltaTime)
+    public static void Apply(ref float3 velocity, ForceBlend mode, in float3 force, float strength, float deltaTime)
     {
         switch (mode)
         {
-            case ParticleForceMode.Additive:
+            case ForceBlend.Add:
                 velocity += force * (strength * deltaTime);
                 break;
-            case ParticleForceMode.MaintainSpeed:
+            case ForceBlend.Bend:
             {
                 float speed = velocity.Length;
                 var steered = velocity + force * (strength * deltaTime);
@@ -42,7 +40,7 @@ public static class ParticleForceHelper
                 velocity = len > 1e-6f ? steered * (speed / len) : velocity;
                 break;
             }
-            case ParticleForceMode.AlterDirection:
+            case ForceBlend.Steer:
             {
                 float speed = velocity.Length;
                 if (speed < 1e-6f)
@@ -56,10 +54,10 @@ public static class ParticleForceHelper
                 velocity = len > 1e-6f ? blended * (speed / len) : velocity;
                 break;
             }
-            case ParticleForceMode.OverrideVelocity:
+            case ForceBlend.SetVelocity:
                 velocity = force * strength;
                 break;
-            case ParticleForceMode.OverrideDirection:
+            case ForceBlend.SetDirection:
             {
                 float forceLen = force.Length;
                 if (forceLen > 1e-6f)
@@ -69,7 +67,7 @@ public static class ParticleForceHelper
         }
     }
 
-    // Zero out anything non-finite. A single NaN velocity poisons a particle forever.
+    // zero anything non-finite, one NaN velocity poisons a particle forever
     public static float3 FilterInvalid(in float3 v)
     {
         return new float3(
@@ -79,11 +77,11 @@ public static class ParticleForceHelper
     }
 }
 
-// Uniform directional force in simulation space. Wind, updraft, sideways drift.
-public sealed class LinearForce : PositionModuleBase
+// uniform force in sim space
+public sealed class SteadyForce : PositionPassBase
 {
     public float3 Force;
-    public ParticleForceMode Mode = ParticleForceMode.Additive;
+    public ForceBlend Mode = ForceBlend.Add;
     public float Strength = 1f;
 
     public override ParticleSimPhase Phase => ParticleSimPhase.Force;
@@ -93,7 +91,7 @@ public sealed class LinearForce : PositionModuleBase
         if (PositionModule == null)
             return;
         var velocities = PositionModule.Velocities.Slice(offset, count);
-        if (Mode == ParticleForceMode.Additive)
+        if (Mode == ForceBlend.Add)
         {
             var step = Force * (Strength * deltaTime);
             for (int i = 0; i < count; i++)
@@ -105,9 +103,8 @@ public sealed class LinearForce : PositionModuleBase
     }
 }
 
-// Gravity as a single signed magnitude along an axis. Separate from LinearForce because the
-// overwhelmingly common case is one number on one axis and a scalar field is easier to drive.
-public sealed class GravityForce : PositionModuleBase
+// one signed magnitude along an axis. separate from SteadyForce because one number is easier to drive
+public sealed class FallForce : PositionPassBase
 {
     public float3 Axis = float3.Up;
     public float Magnitude = -9.81f;
@@ -127,10 +124,8 @@ public sealed class GravityForce : PositionModuleBase
     }
 }
 
-// Bleeds speed off every particle. Framed as a per-second fraction of the current speed, so Drag = 1
-// means "lose all of it in a second" no matter the frame rate, and clamped at zero so a long frame
-// can never flip a particle into reverse.
-public sealed class VelocityDrag : PositionModuleBase
+// per second fraction of current speed, clamped at zero so a long frame cant reverse a particle
+public sealed class SpeedDrag : PositionPassBase
 {
     public float Drag = 1f;
 
@@ -147,8 +142,7 @@ public sealed class VelocityDrag : PositionModuleBase
     }
 }
 
-// Same idea as VelocityDrag, applied to spin instead of travel.
-public sealed class AngularVelocityDrag : RotationModuleBase
+public sealed class SpinDrag : RotationPassBase
 {
     public float Drag = 1f;
 
@@ -165,10 +159,10 @@ public sealed class AngularVelocityDrag : RotationModuleBase
     }
 }
 
-// Continuously feeds spin in. Paired with angular drag it settles at a terminal spin rate.
-public sealed class ConstantAngularVelocityForce : RotationModuleBase
+// with angular drag it settles at a terminal spin rate
+public sealed class SteadySpin : RotationPassBase
 {
-    // Radians per second per second, per axis.
+    // rad/s^2, per axis
     public float3 Force;
 
     public override ParticleSimPhase Phase => ParticleSimPhase.Force;
@@ -184,27 +178,22 @@ public sealed class ConstantAngularVelocityForce : RotationModuleBase
     }
 }
 
-// How a radial force's magnitude varies with distance from its centre.
-public enum RadialForceMode
+public enum FalloffCurve
 {
-    // Gravity-like. Violent up close, which is what the distance clamps are for.
-    InverseSquared,
-    InverseLinear,
-    Squared,
+    // gravity like, violent as fuck up close, hence the distance clamps
+    InverseSquare,
+    Inverse,
+    Square,
     Linear,
 
-    // Same pull everywhere inside the clamp range.
+    // same pull everywhere inside the clamp range
     Constant,
 }
 
-// Shared body of the pull/push forces: work out the offset from a centre, turn distance into a
-// magnitude by the chosen falloff, and push along it. Distance is clamped BEFORE the falloff so an
-// inverse-square force cannot divide by a near-zero distance and fling a particle to infinity - the
-// classic way a gravity well turns into a particle cannon. -xlinka
-public abstract class RadialForceBase : PositionModuleBase
+public abstract class PointForceBase : PositionPassBase
 {
     public float Force = 1f;
-    public RadialForceMode Mode = RadialForceMode.InverseSquared;
+    public FalloffCurve Mode = FalloffCurve.InverseSquare;
     public float MinDistance = 0.01f;
     public float MaxDistance = float.PositiveInfinity;
     public float MinForce = float.NegativeInfinity;
@@ -226,7 +215,7 @@ public abstract class RadialForceBase : PositionModuleBase
         _maxDistInv = MaxDistance > 0f ? 1f / MaxDistance : 0f;
     }
 
-    // Vector from the force's centre to the particle, in simulation space.
+    // centre to particle, sim space
     protected abstract float3 GetOffset(int particleIndex);
 
     public override void SimulateChunk(int offset, int count, float deltaTime)
@@ -248,21 +237,20 @@ public abstract class RadialForceBase : PositionModuleBase
 
             float magnitude = Mode switch
             {
-                RadialForceMode.InverseSquared => scaled / System.Math.Clamp(sqrDistance, _minDistSqr, _maxDistSqr),
-                RadialForceMode.InverseLinear => scaled * System.Math.Clamp(invDistance, _maxDistInv, _minDistInv),
-                RadialForceMode.Squared => scaled * System.Math.Clamp(sqrDistance, _minDistSqr, _maxDistSqr),
-                RadialForceMode.Linear => scaled * System.Math.Clamp(distance, MinDistance, MaxDistance),
-                RadialForceMode.Constant => scaled,
+                FalloffCurve.InverseSquare => scaled / ParticleMath.Clamp(sqrDistance, _minDistSqr, _maxDistSqr),
+                FalloffCurve.Inverse => scaled * ParticleMath.Clamp(invDistance, _maxDistInv, _minDistInv),
+                FalloffCurve.Square => scaled * ParticleMath.Clamp(sqrDistance, _minDistSqr, _maxDistSqr),
+                FalloffCurve.Linear => scaled * ParticleMath.Clamp(distance, MinDistance, MaxDistance),
+                FalloffCurve.Constant => scaled,
                 _ => 0f,
             };
-            magnitude = System.Math.Clamp(magnitude, MinForce, MaxForce);
+            magnitude = ParticleMath.Clamp(magnitude, MinForce, MaxForce);
             velocities[i] += ParticleForceHelper.FilterInvalid(direction * magnitude);
         }
     }
 }
 
-// Pushes particles away from a fixed point. Negative Force pulls them in.
-public sealed class RadialForce : RadialForceBase
+public sealed class PointForce : PointForceBase
 {
     public float3 Center;
 
@@ -270,23 +258,19 @@ public sealed class RadialForce : RadialForceBase
         => Simulation.RenderPositions[particleIndex] - Center;
 }
 
-// Pulls each particle back toward the exact point it was BORN at, not toward a shared centre. Good
-// for effects that wander and snap back - dust disturbed and resettling, sparks tethered to a surface.
-public sealed class OriginRadialForce : RadialForceBase
+// pulls each particle back to where it was BORN, not a shared centre
+public sealed class OriginForce : PointForceBase
 {
     protected override float3 GetOffset(int particleIndex)
         => Simulation.StartingPositions[particleIndex] - Simulation.RenderPositions[particleIndex];
 }
 
-// Pull (or push, with a negative Strength) toward a moving point, with a linear falloff to nothing at
-// Range. Simpler and more predictable than RadialForce's falloff curves, which is what you want when
-// the attractor is something a user is dragging around by hand.
-public sealed class AttractorForce : PositionModuleBase
+public sealed class AttractorForce : PositionPassBase
 {
     public float3 Center;
     public float Strength = 4f;
 
-    // Distance where the pull reaches zero. 0 means no falloff at all.
+    // distance where the pull hits zero, 0 means no falloff
     public float Range;
 
     public override ParticleSimPhase Phase => ParticleSimPhase.Force;
@@ -312,18 +296,14 @@ public sealed class AttractorForce : PositionModuleBase
     }
 }
 
-// Procedural churn from three phase-shifted sine octaves of the particle position, scrolled over time.
-// It is a sine lattice, not gradient noise - it has visible structure if you sample it on a grid at
-// low frequency - but at particle scale and particle density it reads as wind turbulence and costs a
-// handful of sin() per particle instead of a full noise evaluation. -xlinka
-public sealed class TurbulentForce : PositionModuleBase
+public sealed class TurbulentForce : PositionPassBase
 {
-    public ParticleForceMode Mode = ParticleForceMode.Additive;
+    public ForceBlend Mode = ForceBlend.Add;
     public float Strength = 1f;
     public float Frequency = 2f;
     public float ScrollSpeed = 0.6f;
 
-    // Scroll phase in seconds. Advanced by ScrollSpeed each step; set directly to sync two systems.
+    // scroll phase, seconds. advanced by ScrollSpeed each step, set it directly to sync two systems
     public float TimeOffset;
 
     private float _phase;

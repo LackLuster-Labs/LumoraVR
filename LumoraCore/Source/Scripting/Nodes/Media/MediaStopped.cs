@@ -3,5 +3,5 @@
 
 namespace Lumora.Core.Scripting;
 
-// Where a watched player was, in seconds, when it stopped running.
+// seconds, the player's position when it stopped
 public readonly record struct MediaStopped(float Position);

@@ -6,7 +6,6 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components;
 
-// ImplementableComponent so it can carry platform-specific hooks
 [ComponentCategory("Users")]
 public class HeadOutput : ImplementableComponent
 {
@@ -34,7 +33,7 @@ public class HeadOutput : ImplementableComponent
         {
             if (!_loggedMissingUser)
             {
-                LumoraLogger.Warn("HeadOutput: UserRoot has no ActiveUser yet");
+                LumoraLogger.Debug("HeadOutput: UserRoot has no ActiveUser yet");
                 _loggedMissingUser = true;
             }
             return;
@@ -47,7 +46,7 @@ public class HeadOutput : ImplementableComponent
     {
         base.OnStart();
 
-        // Hook will handle camera creation
+        // the hook creates the camera
         LumoraLogger.Debug($"HeadOutput: OnStart called for slot '{Slot.SlotName.Value}'");
     }
 

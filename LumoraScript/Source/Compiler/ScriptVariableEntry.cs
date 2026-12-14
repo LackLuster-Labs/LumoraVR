@@ -5,6 +5,5 @@ using System.Collections.Generic;
 
 namespace Lumora.Script;
 
-// A stored variable and the exported globals holding its lanes. A live graph swap carries a value over
-// by name and type; the handle collector reads the handle-typed ones as roots.
+// live graph swap carries values over by name and type. the handle collector treats handle-typed ones as roots
 public sealed record ScriptVariableEntry(string NodeId, string Name, ScriptType Type, IReadOnlyList<string> Exports);

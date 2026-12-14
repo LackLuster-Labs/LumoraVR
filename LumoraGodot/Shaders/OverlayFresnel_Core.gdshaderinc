@@ -1,27 +1,18 @@
-// Shared body of the overlay fresnel: a fresnel in two colour sets, Front where the surface is in view and
-// Behind where the scene covers it, drawn with the depth test off so both show.
-//
-// The depth test is off, so "in front" and "behind" cannot come from the rasteriser. The opaque pass's depth
-// is read back instead and view-space distances compared: a real occlusion answer, unlike splitting on face
-// orientation. Surfaces that never wrote depth (other blended overlays, the sky) count as not occluding. A
-// depth bias (offset_factor, offset_units) moves where the surface sits for that test. -xlinka
-//
-// Mat_OverlayFresnel is the additive, two-sided, never depth-written state. Other blends, culling and a depth
-// write come as generated source over this body (OverlayFresnelMaterial); OVERLAY_OPAQUE writes full alpha.
+// opaque pass depth is read back so surfaces without depth (overlays, sky) dont occlude
 
 #include "res://Shaders/PolarUV.gdshaderinc"
 #include "res://Shaders/DepthOffset.gdshaderinc"
 
-// Near = facing the viewer, far = at a grazing angle.
+// near = facing the viewer, far = grazing
 uniform float exponent : hint_range(0.1, 16.0) = 3.0;
-// Bends the front set's falloff after the exponent; the behind set keeps the plain one.
+// bends the front set's falloff after the exponent, the behind set keeps the plain one
 uniform float gamma_curve = 1.0;
 uniform vec4 front_near_color : source_color = vec4(0.0, 0.0, 0.0, 1.0);
 uniform vec4 front_far_color : source_color = vec4(1.0);
 uniform vec4 behind_near_color : source_color = vec4(0.0, 0.0, 0.0, 1.0);
 uniform vec4 behind_far_color : source_color = vec4(0.25, 0.25, 0.25, 1.0);
 
-// One texture shared by every colour, under the front or behind transform.
+// one texture shared by every colour, under the front or behind transform
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool use_albedo_texture = false;
 uniform vec2 front_uv_scale = vec2(1.0);
@@ -29,7 +20,7 @@ uniform vec2 front_uv_offset = vec2(0.0);
 uniform vec2 behind_uv_scale = vec2(1.0);
 uniform vec2 behind_uv_offset = vec2(0.0);
 
-// A colour's own texture under its own transform, in place of the shared one.
+// a colour's own texture under its own transform, replaces the shared one
 uniform sampler2D front_near_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool use_front_near_texture = false;
 uniform vec2 front_near_texture_scale = vec2(1.0);
@@ -47,7 +38,7 @@ uniform bool use_behind_far_texture = false;
 uniform vec2 behind_far_texture_scale = vec2(1.0);
 uniform vec2 behind_far_texture_offset = vec2(0.0);
 
-// Wraps every texture around the centre of the UV square, each under its own tiling.
+// wraps every texture around the centre of the UV square, each under its own tiling
 uniform bool polar_mapping = false;
 uniform float polar_power = 1.0;
 
@@ -56,13 +47,11 @@ uniform bool use_normal_map = false;
 
 uniform bool use_vertex_color = false;
 
-// Metres of slack on the occlusion test. Without it a surface resting exactly on the geometry behind
-// it flickers between the two colour sets as depth precision wobbles.
+// metres of slack on the occlusion test. without it a surface resting exactly on the geometry behind flickers between
+// the two colour sets as depth precision wobbles
 uniform float depth_bias : hint_range(0.0, 0.5) = 0.005;
 
-// The engine fills this one in; it is not a material parameter. Godot 4 dropped the DEPTH_TEXTURE
-// builtin, so the opaque pass's depth has to be asked for by hint. Nearest filtering because an
-// interpolated depth between two surfaces is a distance nothing is actually at.
+// filled by the engine, not a material parameter. nearest cos an interpolated depth is a distance nothing is at
 uniform sampler2D scene_depth : hint_depth_texture, filter_nearest;
 
 vec4 overlay_sample(sampler2D tex, vec2 uv, vec2 scale, vec2 offset) {
@@ -75,7 +64,7 @@ vec4 overlay_sample(sampler2D tex, vec2 uv, vec2 scale, vec2 offset) {
 	return texture(tex, uv * scale + offset);
 }
 
-// Every branch here turns on a uniform, so all four colours sample in step and keep the derivatives.
+// every branch here turns on a uniform, so all four colours sample in step and keep their derivatives
 vec4 overlay_layer(bool own, sampler2D own_texture, vec2 own_scale, vec2 own_offset, vec2 shared_scale, vec2 shared_offset, vec2 uv) {
 	if (own) {
 		return overlay_sample(own_texture, uv, own_scale, own_offset);
@@ -100,6 +89,7 @@ void fragment() {
 	vec3 n = normalize(NORMAL);
 	if (use_normal_map) {
 		vec3 tn = texture(normal_map, UV).xyz * 2.0 - 1.0;
+		tn.z = sqrt(max(1.0 - dot(tn.xy, tn.xy), 0.0));
 		n = normalize(TANGENT * tn.x + BINORMAL * tn.y + NORMAL * tn.z);
 	}
 	float rim = 1.0 - clamp(dot(n, normalize(VIEW)), 0.0, 1.0);

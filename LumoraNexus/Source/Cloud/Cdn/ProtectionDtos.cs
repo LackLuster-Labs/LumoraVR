@@ -7,10 +7,6 @@ using System.Text.Json.Serialization;
 
 namespace Lumora.Nexus.Cloud.Cdn;
 
-// The Avatar Protection routes, as the accounts service sends them. The signing keys stay on the
-// accounts service; a game only ever sees the public halves and the seals made with them.
-
-// What a seal keeps people other than its owner from doing. The game asks for All.
 public static class ProtectionRules
 {
     public const int Equip = 1;
@@ -20,7 +16,7 @@ public static class ProtectionRules
     public const int All = Equip | SaveCopy | Export | Inspect;
 }
 
-// GET /api/users/{id}/protection-keys. Retired keys stay listed so seals made with them still check out.
+// GET /api/users/{id}/protection-keys. retired keys stay listed so their old seals still verify
 public record ProtectionKeySet
 {
     [JsonPropertyName("userId")] public string UserId { get; init; } = "";
@@ -30,13 +26,13 @@ public record ProtectionKeySet
 public record ProtectionKey
 {
     [JsonPropertyName("keyId")] public string KeyId { get; init; } = "";
-    // SPKI DER, base64.
+    // SPKI DER, base64
     [JsonPropertyName("publicKey")] public string PublicKey { get; init; } = "";
     [JsonPropertyName("createdAt")] public DateTime? CreatedAt { get; init; }
     [JsonPropertyName("retiredAt")] public DateTime? RetiredAt { get; init; }
 }
 
-// POST /api/protection/seal: the signed seal the game writes onto the item.
+// POST /api/protection/seal, the signed seal written onto the item
 public record SealGrant
 {
     [JsonPropertyName("ownerId")] public string OwnerId { get; init; } = "";

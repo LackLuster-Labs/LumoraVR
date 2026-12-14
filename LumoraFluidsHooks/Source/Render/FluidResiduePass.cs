@@ -8,12 +8,9 @@ using RDUniformArray = global::Godot.Collections.Array<Godot.RDUniform>;
 
 namespace Lumora.Fluids.Hooks;
 
-// Spots on people, drawn by the GPU: two MultiMeshes of one flattened-ellipsoid mesh (the main one, and the
-// wearer's own head on the local head layer), whose instance buffers the residue kernel writes from the uploaded
-// spots and residue bones. Spot i is instance i in both; the visible count is set from the CPU, which knows how
-// many spots it uploaded. No CPU setter ever touches the instance data: one would turn on motion vectors for the
-// MultiMesh under FSR2 and move it to a new, doubled buffer. The buffer RID is asked for again every frame anyway
-// and a new one rebuilds the uniform set, and a doubled buffer gets both copies written. -xlinka
+// no CPU instance setter, under FSR2 it quietly turns on motion vectors and moves the MultiMesh to a doubled buffer,
+// cheers godot
+// buffer RID gets fetched every frame, a new one rebuilds the uniform set and a doubled one gets both copies written -xlinka
 public sealed class FluidResiduePass : IDisposable
 {
     public const int InstanceFloats = 20;
@@ -69,7 +66,7 @@ public sealed class FluidResiduePass : IDisposable
 
     public bool MainDoubled => _mainDoubled;
 
-    // Times the instance buffer came back as a different RID and the set was rebuilt.
+    // times the instance buffer came back as a different RID and the set got rebuilt
     public int Refetches { get; private set; }
 
     private Rid MakeMultimesh()
@@ -81,8 +78,8 @@ public sealed class FluidResiduePass : IDisposable
         return mm;
     }
 
-    // Fine coats need a round silhouette when viewed against the skin at close range. The mesh is shared by
-    // every spot; light tiers and view-only blobs keep the smaller mesh. Front faces wind clockwise. -xlinka
+    // fine coats need a round silhouette against the skin up close. mesh shared by every spot
+    // light tiers and view-only blobs keep the smaller mesh. front faces wind clockwise -xlinka
     public static Rid BuildSpotMesh(bool fine)
     {
         int sides = fine ? 24 : 6;
@@ -161,7 +158,7 @@ public sealed class FluidResiduePass : IDisposable
         }
     }
 
-    // Records the residue kernel for the spots uploaded last.
+    // records the residue kernel for the last uploaded spots
     public void Record()
     {
         int count = Math.Max(_visible, 0);
@@ -208,9 +205,9 @@ public sealed class FluidResiduePass : IDisposable
         _rd.ComputeListEnd();
     }
 
-    // meta bit 25: the spot is a liquid's film (FluidResidue.glsl)
+    // meta bit 25 = the spot is a liquid's film, see FluidResidue.glsl
     public const uint FilmFlag = 0x02000000;
-    // mL, m: what makes a film and how it spreads; the same numbers as FluidResidue.glsl
+    // mL, m. what makes a film and how it spreads, same numbers as FluidResidue.glsl
     public const float FilmMaxMl = 0.105f;
     public const float FilmThick = 0.00015f;
     public const float FilmMinRadius = 0.008f;
@@ -218,7 +215,6 @@ public sealed class FluidResiduePass : IDisposable
     public const float FilmLens = 0.0008f;
     public const float FilmLift = 0.0006f;
 
-    // A spot of at most a soaked patch in a light, nearly grey colour, or one the people side marked: a film.
     public static bool IsFilm(in FluidSpotRecord spot)
     {
         if ((spot.Meta & FilmFlag) != 0)
@@ -228,9 +224,9 @@ public sealed class FluidResiduePass : IDisposable
         return spot.VolumeMl <= FilmMaxMl && lo >= 0.75f && hi - lo <= 0.2f;
     }
 
-    // The same instance on the CPU, for the view-only path and tests: the bone times the spot's frame (a coat's
-    // flattened ellipsoid, or a film spread thin and run downhill, the mesh's pole on the normal), written as the 20
-    // floats of a MultiMesh instance (3x4 rows, colour, custom).
+    // same instance on the CPU for the view-only path, the bone times the spot's frame, a coat's flattened ellipsoid
+    // or a film spread thin and run downhill with the mesh's pole on the normal
+    // written as the 20 floats of a MultiMesh instance, 3x4 rows then colour then custom
     public static bool SpotInstance(in Transform3D bone, in FluidSpotRecord spot, Span<float> instance)
     {
         instance[..InstanceFloats].Clear();

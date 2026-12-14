@@ -1,5 +1,5 @@
 shader_type spatial;
-// The bar under a moving tier's name: the same three colours as its ring, flowing along the bar. -xlinka
+
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled;
 
 uniform vec4 warm_color : source_color = vec4(1.0, 0.8, 0.36, 1.0);

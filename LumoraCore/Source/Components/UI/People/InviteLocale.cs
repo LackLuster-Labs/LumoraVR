@@ -6,7 +6,6 @@ using Lumora.Core.Networking.Session;
 
 namespace Lumora.Core.Components.UI;
 
-// Every string an invite puts on screen: the buttons that send one, the friend picker, the card in a chat.
 public static class InviteLocale
 {
     public static readonly LocaleText Invite = "Invite.Button".AsLocale("Invite");
@@ -64,7 +63,7 @@ public static class InviteLocale
         _ => BarNoSession,
     };
 
-    // The level as the directory names it, in the words every screen uses for it.
+    // directory level name to the shared access label
     public static LocaleText Access(string? level) => level switch
     {
         "Public" => AccessLabels.Anyone,

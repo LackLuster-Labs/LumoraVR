@@ -7,10 +7,6 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Fluids.Hooks;
 
-// The module's Godot half, run once on the main thread by the first fluid hook to initialize. It says what the
-// renderer is, runs the device check (a main RenderingDevice and the limits the kernels need) and, on the GPU path,
-// hooks the device into the frame at FramePreDraw. The answer holds for the session and is logged once. A session
-// with no fluid in it never gets here and never makes a Godot call from the module. -xlinka
 public static class FluidGodotStart
 {
     private static bool _started;
@@ -41,6 +37,10 @@ public static class FluidGodotStart
             gpu.BeginViewOnly(FluidPlatform.StandaloneReason);
         else if (device == null)
             gpu.BeginViewOnly("no RenderingDevice");
+        // the device only takes calls from the thread that draws and the steps record from main at pre draw, with the
+        // renderer on its own thread every call got refused while the status still said ready
+        else if (!RenderingServer.IsOnRenderThread())
+            gpu.BeginViewOnly("the renderer draws on its own thread");
         else if (!FluidGpuGate.Check(device, out var tier, out var reason))
             gpu.BeginViewOnly(reason);
         else

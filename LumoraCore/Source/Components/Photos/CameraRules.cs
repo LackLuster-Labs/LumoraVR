@@ -5,10 +5,6 @@ using System.Collections.Generic;
 
 namespace Lumora.Core.Components;
 
-// A world's say over cameras, on the world's root: which ways a camera may move (the listed modes are the
-// only ones allowed, or the ones refused), and whether a camera may frame anyone but the person running it.
-// The host puts a camera back inside the rules the moment it steps out: framing its own operator again, in
-// the first mode allowed, or gone when no mode is. -xlinka
 [ComponentCategory("World")]
 public class CameraRules : Component
 {
@@ -27,9 +23,35 @@ public class CameraRules : Component
         return root == null || root.IsDestroyed ? null : root.GetComponent<CameraRules>();
     }
 
-    public static bool ModeAllowed(World? world, PhotoCameraMode mode) => For(world)?.Allows(mode) ?? true;
+    // the worlds rule, then the role of whoever runs the camera. no user given = this machines own
+    public static bool ModeAllowed(World? world, PhotoCameraMode mode, User? user = null)
+        => (For(world)?.Allows(mode) ?? true) && RoleAllows(world, user, FeatureOf(mode));
 
-    public static bool FramingOthersAllowed(World? world) => For(world)?.FramingOthers.Value ?? true;
+    public static bool FramingOthersAllowed(World? world, User? user = null)
+        => (For(world)?.FramingOthers.Value ?? true) && RoleAllows(world, user, DataModelPermissionFeature.FrameOthers);
+
+    private static bool RoleAllows(World? world, User? user, DataModelPermissionFeature feature)
+        => world?.DataModelPermissions?.AllowsFeature(user ?? world.LocalUser, feature) != false;
+
+    public static DataModelPermissionFeature FeatureOf(PhotoCameraMode mode) => mode switch
+    {
+        PhotoCameraMode.FirstPerson => DataModelPermissionFeature.CameraFirstPerson,
+        PhotoCameraMode.ThirdPerson => DataModelPermissionFeature.CameraThirdPerson,
+        PhotoCameraMode.Group => DataModelPermissionFeature.CameraGroup,
+        PhotoCameraMode.Stationary => DataModelPermissionFeature.CameraStationary,
+        _ => DataModelPermissionFeature.CameraManual,
+    };
+
+    // first mode both the world and this operators role allow
+    private PhotoCameraMode? FirstAllowedFor(User? user)
+    {
+        foreach (var mode in AllModes)
+        {
+            if (Allows(mode) && RoleAllows(World, user, FeatureOf(mode)))
+                return mode;
+        }
+        return null;
+    }
 
     public bool Allows(PhotoCameraMode mode)
     {
@@ -66,11 +88,13 @@ public class CameraRules : Component
         {
             if (camera.IsDestroyed)
                 continue;
-            if (!FramingOthers.Value && camera.Subject.Target != null && !ReferenceEquals(camera.Subject.Target, camera.Operator.Target))
+            var operatorUser = camera.Operator.Target;
+            if (!FramingOthersAllowed(world, operatorUser) && camera.Subject.Target != null
+                && !ReferenceEquals(camera.Subject.Target, operatorUser))
                 camera.Subject.Target = null!;
-            if (Allows(camera.Mode.Value))
+            if (ModeAllowed(world, camera.Mode.Value, operatorUser))
                 continue;
-            if (FirstAllowed() is { } mode)
+            if (FirstAllowedFor(operatorUser) is { } mode)
                 camera.Mode.Value = mode;
             else
                 (gone ??= new List<PhotoCamera>()).Add(camera);

@@ -3,8 +3,7 @@
 
 namespace Lumora.Script;
 
-// A list as a JSON array, each item in its JSON form. Later changes to the list do not reach it. No list
-// gives an empty array.
+// a copy, later list changes don't reach it. null list gives an empty array
 [Node("Data/JSON/Arrays/From List", Description = "A list as a JSON array, each item in its JSON form.")]
 public sealed class JsonFromList<T> : ReadNode
 {

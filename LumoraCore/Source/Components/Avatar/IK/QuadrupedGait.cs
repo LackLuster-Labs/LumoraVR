@@ -7,17 +7,15 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Avatar.IK;
 
-// Which corners move together, and when.
 public enum QuadGaitMode
 {
-    // Diagonal pairs. Front-right with rear-left, then front-left with rear-right. The default, and
-    // what a fox or a horse does at speed.
+    // diagonal pairs, FR with RL then FL with RR. default, a fox or horse at speed
     Trot = 0,
-    // Four-beat sequence with overlapping swings and at least two supporting paws.
+    // four-beat, overlapping swings, at least two paws down
     Walk = 1,
-    // Lateral pairs - both left legs, then both right. Camels and some horses.
+    // lateral pairs, both left then both right. camels and some horses
     Pace = 2,
-    // Both fronts, then both rears. A bounding run.
+    // both fronts then both rears, a bounding run
     Bound = 3,
 }
 
@@ -32,20 +30,19 @@ internal struct QuadLimbGait
     public floatQ StepFromRot;
     public floatQ StepToRot;
     public float StepLift;
-    // Metres of arc for the swing in progress, fixed at lift with the rest of the step.
+    // metres of arc for the current swing, fixed at lift
     public float StepArc;
     public float3 GroundNormal;
     public floatQ CurrentRot;
     public float3 CurrentPos;
     public float SwingT;
     public float SwingRate;
-    // Travel direction the swing was aimed with, and whether it has already re-aimed once.
+    // swing aim direction, ReAimed = already re-aimed once
     public float3 StepDir;
     public bool ReAimed;
-    // Flat distance from the planted point to this frame's home point. Drives the step trigger and
-    // the settle, and is what the diagnostic line prints.
+    // flat distance from the planted point to this frames home point, drives the step trigger and the settle
     public float DistFromHome;
-    // Extension diagnostics; they do not trigger repeated steps to unreachable homes.
+    // extension diagnostics, they dont trigger repeated steps to unreachable homes
     public float Stretch;
     public float HomeStretch;
 }
@@ -61,11 +58,11 @@ internal struct QuadGaitInput
     public float StepHeight;
     public float StepThreshold;
     public float StepAngleThresholdDeg;
-    // Seconds of travel the touch-down lead may not exceed; 0 = only the leg's reach caps it.
+    // max touch-down lead in seconds of travel, 0 = only the legs reach caps it
     public float StepPrediction;
-    // Nominal swing duration; the cadence allows up to 1.6 times this at a slow walk.
+    // nominal swing duration, cadence allows up to 1.6x this at a slow walk
     public float StepDuration;
-    // Stride and lead scale for travel across the body and against its axis, 1 = as long as forward.
+    // stride and lead scale sideways and backwards, 1 = same as forward
     public float SidewaysRatio;
     public float BackwardsRatio;
     public float MaxStepVelocity;
@@ -77,15 +74,16 @@ internal struct QuadGaitInput
     public float3[] HomeDelta;          // [4] how far each home point moved since the last tick, flat
     public float3[] LimbRoots;          // [4] live limb root, for the stretch test
     public float[] LimbReach;           // [4] root-to-paw distance the leg may not exceed, 0 = no test
+    public float[]? PawClearance;       // [4] paw bone over the floor when planted, the leg ends there not at the floor
     public Slot?[] Proxies;             // [4]
     public float ConformScale;
 }
 
-// Four-beat walking and synchronized paired gaits, with at least two supporting paws. -xlinka
+// four-beat walk and paired gaits, always at least two paws down -xlinka
 internal sealed class QuadrupedGait
 {
-    // Indexed by QuadLimbId: FrontLeft, FrontRight, RearLeft, RearRight. Two limbs sharing an offset
-    // form a pair group and are allowed in the air together.
+    // indexed by QuadLimbId: FrontLeft, FrontRight, RearLeft, RearRight
+    // limbs sharing an offset are a pair group and may be airborne together
     private static readonly float[][] PhaseOffsets =
     {
         new[] { 0.5f, 0.0f, 0.0f, 0.5f },     // Trot:  FR + RL together, then FL + RR
@@ -94,8 +92,8 @@ internal sealed class QuadrupedGait
         new[] { 0.0f, 0.0f, 0.5f, 0.5f },     // Bound: both front, then both rear
     };
 
-    // Fraction of the cycle a limb spends in the air at speed. Only feeds the swing rate floor while
-    // moving fast; trot is capped at 0.5 so two pairs can never both be airborne.
+    // fraction of the cycle a limb is airborne at speed, only feeds the swing rate floor when moving fast
+    // trot capped at 0.5 so both pairs can never be airborne
     private static readonly float[] DutyFactors = { 0.42f, 0.28f, 0.42f, 0.48f };
 
     public float Phase;
@@ -110,14 +108,9 @@ internal sealed class QuadrupedGait
 
     private readonly float3[] _landing = new float3[QuadLimb.Count];
     private readonly bool[] _wants = new bool[QuadLimb.Count];
-    // Seconds until a paw whose group has already lifted leaves the ground itself; 0 = not waiting.
+    // seconds until a paw whose group already lifted lifts itself, 0 = not waiting
     private readonly float[] _liftDelay = new float[QuadLimb.Count];
     private float _stepCooldown;
-    // Seconds since the last moving lift, and the interval that lift was scheduled with. A moving
-    // group is due when the time since the lift reaches the shorter of that interval and the current
-    // one: a turn of the stick shortens the stride under a fixed countdown, and the planted paws on
-    // the side the body now moves toward were dragged toward the midline waiting for a forward-length
-    // interval to run out. Never later than the countdown, so steady travel is unchanged. -xlinka
     private float _sinceLift = 1e3f;
     private float _liftInterval;
     private int _nextGroup;
@@ -139,14 +132,8 @@ internal sealed class QuadrupedGait
     private const float SwingToeDip = 0.22f;
     private const float GlideFollow = 12f;
 
-    // Sideways rules, the two-foot model's constants carried to four legs.
-    //
-    // A landing keeps MidlineMargin of its pair's track on its own side of the girdle's sagittal plane;
-    // a front and rear paw of one side keep SameSideAvoidance of the body length between them along
-    // the body axis. Across the body, the paw on the side the body moves toward lifts first and its
-    // groupmate follows TrailingLiftDelay of the swing later; that ordering fades in between
-    // LateralOrderStart and LateralOrderFull of the travel direction's lateral component, so travel
-    // within 30 degrees of the body axis is ordered exactly as before. -xlinka
+    // shares = MidlineMargin of the pairs track, SameSideAvoidance of body length, TrailingLiftDelay of the swing
+    // LateralOrderStart/Full = of the travel directions lateral component -xlinka
     private const float MidlineMargin = 0.25f;
     private const float PairGapRatio = 0.5f;
     private const float SameSideAvoidance = 0.2f;
@@ -156,38 +143,28 @@ internal sealed class QuadrupedGait
     private const float SideStepTrackRatio = 0.55f;
     private const float MinSideInterval = 0.14f;
 
-    // Forward cadence. The stride is the body travel between two lifts of one limb: the authored
-    // length at 1.4 body lengths a second, growing with the square root of speed and never below
-    // MinStrideRatio of it so a slow walk still steps. A start shortens the first swing of each group,
-    // not the interval, so the first stance is never shorter than the swing. The landing sits half the
-    // stance travel ahead of home at touch-down, so a paw works as far ahead of its root as behind it,
-    // and never further than the leg reaches sideways less ReachMargin of that reach. A swing that
-    // straddles a turn of more than 45 degrees (ReAimCos) re-aims exactly once, as a fresh swing from
-    // where the paw is to the landing the new direction gives. -xlinka
     private const float ReferenceSpeedRatio = 1.4f;
     private const float MinStrideRatio = 0.4f;
     private const float FirstSwingScale = 0.6f;
     private const float ReachMargin = 0.2f;
     private const float ReAimCos = 0.7071f;
-    // Shortest time between two lifts, and the shortest swing: below it a pair would leave before the other
-    // landed. A tenth of a second keeps the stance inside the legs' reach up to the desktop walk of an animal
-    // worn at twice size, ten metres a second; at 0.16 its hind paws skated a metre a stride. -xlinka
+    // min time between lifts and min swing, below it a pair leaves before the other lands
+    // 0.1 s keeps the stance in reach up to a 2x size animals desktop walk at 10 m/s, at 0.16 the hind paws skate a
+    // fucking metre a stride -xlinka
     private const float MinInterval = 0.1f;
     private const float MinSwing = 0.1f;
 
-    // Each paw's own travel. The body is rigid but it does not move as one point: turned about the head, the
-    // rear girdle sweeps sideways at the length of the animal times the turn while the front barely moves, and
-    // one velocity read off the middle of the body gave every paw the same lead. The rear landed short and on
-    // the inside of the turn, then was dragged under the body until it crossed its pair. -xlinka
     private readonly float3[] _limbVel = new float3[QuadLimb.Count];
     private readonly float3[] _limbDir = new float3[QuadLimb.Count];
 
-    // Lifts whose lead the reach clamp shortened, for the diagnostics line and tests.
+    // lifts whose lead the reach clamp shortened, for the diagnostics line
     public int ReachClampBites { get; private set; }
     private readonly bool[] _leadClamped = new bool[QuadLimb.Count];
 
     private World? _world;
     private Slot? _userSlot;
+
+    public UprightFrame? Upright;
 
     public void Bind(World? world, Slot? userSlot)
     {
@@ -237,7 +214,7 @@ internal sealed class QuadrupedGait
         float3 direction = moving ? gaitVelocity.Normalized : input.BodyForward;
         float speed = MathF.Max(float3.Dot(LimitSideVelocity(_smoothedVel, right, maxSideSpeed), direction), gaitVelocity.Length);
         _travelDir = direction;
-        // The cadence follows whichever paw has furthest to go, so a turn in place steps as fast as its rear needs.
+        // cadence follows the paw with furthest to go, so a turn in place steps as fast as the rear needs
         float cadenceSpeed = speed;
         for (int i = 0; i < QuadLimb.Count; i++)
         {
@@ -248,8 +225,7 @@ internal sealed class QuadrupedGait
         }
         float lateral = float3.Dot(direction, right);
         float facing = float3.Dot(direction, input.BodyForward);
-        // Stride scale for the travel direction: 1 ahead, the backwards ratio behind, the sideways
-        // ratio across, blended by how much of the travel is each.
+        // stride scale by travel direction, 1 ahead, BackwardsRatio behind, SidewaysRatio across, blended by share
         float sidewaysRatio = input.SidewaysRatio > 0f ? input.SidewaysRatio : 1f;
         float backwardsRatio = input.BackwardsRatio > 0f ? input.BackwardsRatio : 1f;
         float ratio = Lerp(Lerp(1f, backwardsRatio, MathF.Max(0f, -facing)), sidewaysRatio, MathF.Abs(lateral));
@@ -283,12 +259,8 @@ internal sealed class QuadrupedGait
         if (!moving)
             _swingDuration = MathF.Min(_swingDuration, 0.22f);
         _swingHeight = MathF.Max(input.StepHeight, 0f);
-        // Lead at touch-down, per paw off its own travel: half the stance travel, so the paw is dragged as
-        // far behind home as it landed ahead of it. The cycle comes off the ratio-scaled stride, so the
-        // sideways and backwards ratios are already in it. StepPrediction, when set, caps it at that many
-        // seconds of travel. The swing travel is added on top only because the landing is measured from the
-        // home at LIFT and the body keeps moving until the paw is down; it pays for nothing else. Less one
-        // frame: the swing clock advances on the lift frame before the body moves again.
+        // swing travel on top only because the landing is measured from home at lift and the body keeps moving
+        // less one frame, the swing clock advances on the lift frame before the body moves again
         bool leading = moving && input.Grounded;
         float avoidance = bodyLength * SameSideAvoidance;
         float threshold = MathF.Max(input.StepThreshold, 0.001f);
@@ -299,9 +271,12 @@ internal sealed class QuadrupedGait
             ref var gait = ref Limbs[i];
             if (gait.Init)
             {
-                // Above the lateral stepping speed the contact path rides with the excess of its OWN home's
-                // travel. This read the user root's, and the user root is not under the animal: turned about the
-                // head it swings round on a wide arc, and every planted paw slid with it. -xlinka
+                // above lateral stepping speed the contact path rides with the excess of its OWN homes travel, not
+                // the
+                // user roots
+                // the user root isnt under the animal, turning about the head swings it on a wide arc and every
+                // bloody
+                // planted paw slides with it -xlinka
                 float3 carry;
                 if (teleported || !input.Grounded || !_wasGrounded)
                 {
@@ -354,7 +329,7 @@ internal sealed class QuadrupedGait
                 gait.CurrentRot = desiredRot;
                 gait.Init = true;
             }
-            // Probe the contact itself while planted; a future landing cannot move the support floor.
+            // probe the contact itself while planted, a future landing cant move the support floor
             if (!gait.Stepping)
             {
                 bool contactHit = TryGroundHeight(gait.Planted.x, gait.Planted.z, input.GroundY, out float contactY, out float3 contactNormal);
@@ -363,9 +338,9 @@ internal sealed class QuadrupedGait
                 float supportY = input.GroundY + (contactY - input.GroundY) * contactConform;
                 gait.Planted.y += (supportY - gait.Planted.y) * (1f - MathF.Exp(-dt * GlideFollow));
             }
-            // A planted paw the body has run past the leg's reach of stays on the ground at the edge of it. Left
-            // where it was, the leg stretched toward it and the paw came up off the floor and hung behind the body
-            // half a metre in the air; held at the edge it slides, on the floor, until its swing comes round.
+            // a planted paw the body ran past stays on the floor at the edge of the legs reach and slides there
+            // until its swing comes round
+            // left in place the leg stretches toward it and the paw lifts off the floor behind the body
             if (!gait.Stepping && reach > 1e-4f)
             {
                 float3 away = gait.Planted - input.LimbRoots[i];
@@ -461,12 +436,6 @@ internal sealed class QuadrupedGait
         _wasGrounded = input.Grounded;
     }
 
-    // One group leaves the ground. Travelling across the body, the paw on the side the body moves
-    // toward goes now and reaches; its groupmate on the other side stays down to push and follows a
-    // fraction of the swing later. A lift offset inside the group, not another mode: the pairing and
-    // the cadence are whatever the mode already has, and travel along the body axis gives an offset
-    // of zero. A group entirely on the trailing side (a pace) has nobody to follow and lifts at once.
-    // -xlinka
     private void LiftGroup(int group, float lateralWeight, bool movingRight, floatQ desiredRot, in QuadGaitInput input)
     {
         bool anyLeading = false;
@@ -487,16 +456,6 @@ internal sealed class QuadrupedGait
         }
     }
 
-    // Where a paw may land. Two rules from the two-foot model, one per girdle and one per side.
-    //
-    // Midline: the landing keeps MidlineMargin of the pair's track on its own side of the sagittal
-    // plane through the girdle centre at touchdown, so a sideways lead can bring a paw in under the body but never
-    // across it into the other leg.
-    //
-    // Same side: the front and rear paw of one side keep SameSideAvoidance of the body length between
-    // them along the body axis, measured against the other paw's planted point, or its landing while
-    // it is in the air. The landing gives way toward its own home and no further, so the rule can only
-    // shorten a step, never push a paw past where it rests. -xlinka
     private float3 ConstrainLanding(int index, float3 landing, float3 swingTravel, in QuadGaitInput input, float3 right, float avoidance)
     {
         int opposite = index ^ 1;
@@ -508,8 +467,6 @@ internal sealed class QuadrupedGait
         if (lateral < margin)
             landing += right * (side * (margin - lateral));
 
-        // Across its pair too, wherever that paw stands. The midline rule knows only where the body will be; a
-        // pair paw planted a while ago can be anywhere under it, and a wide side step landed past it. -xlinka
         ref var pair = ref Limbs[opposite];
         if (pair.Init)
         {
@@ -558,9 +515,7 @@ internal sealed class QuadrupedGait
         AimSwing(index, desiredRot, in input);
     }
 
-    // The one re-target a swing gets. A landing chosen for the old travel direction would be dragged
-    // toward the midline for a whole cycle after touch-down; a fresh swing from where the paw is now
-    // keeps the target continuous, and the arc restarts from the paw's current height. -xlinka
+    // one re-target per swing, a landing picked for the old direction drags toward the midline for a whole cycle -xlinka
     private void ReAim(int index, floatQ desiredRot, in QuadGaitInput input)
     {
         ref var gait = ref Limbs[index];
@@ -587,19 +542,22 @@ internal sealed class QuadrupedGait
             ReachClampBites++;
     }
 
-    // How far from the point under its root a paw can be planted, off the leg's straight length and
-    // the root's height over the ground plane. Negative when the rig gave no reach to test against.
+    // horizontal plant reach from the point under the root, off the legs straight length and root height over the
+    // ground plane
+    // negative when the rig gave no reach to test against
     private static float HorizontalReach(int index, in QuadGaitInput input)
     {
         float reach = input.LimbReach[index];
         if (reach <= 1e-4f)
             return -1f;
-        float height = input.LimbRoots[index].y - input.GroundY;
+        // the leg reaches the paw bone, which stands its pad over the floor. measured to the floor a hoof with a
+        // real pad had no reach left at all, the clamp came on all at once and threw a planted hoof 30 cm -xlinka
+        float clearance = input.PawClearance != null ? input.PawClearance[index] : 0f;
+        float height = input.LimbRoots[index].y - input.GroundY - clearance;
         return MathF.Sqrt(MathF.Max(reach * reach - height * height, 0f));
     }
-    // In the air, or committed to leaving the ground as soon as its lift delay runs out. A waiting paw
-    // is as unavailable as a swinging one: counting it as planted let the scheduler start a third
-    // step on top of it.
+    // busy = swinging or waiting out its lift delay. a waiting paw counts as busy or the scheduler starts a third
+    // step on top of it
     private bool IsBusy(int index) => Limbs[index].Stepping || _liftDelay[index] > 0f;
 
     private bool AnyBusy()
@@ -612,14 +570,11 @@ internal sealed class QuadrupedGait
         return false;
     }
 
-    // Pair groups are the phase offsets: limbs sharing one lift together. Encoded as the offset in
-    // hundredths so a group is an int and two groups compare with ==.
+    // group = phase offset in hundredths, limbs sharing one lift together. int so two groups compare with ==
     private static int GroupOf(int index, QuadGaitMode mode)
         => (int)MathF.Round(PhaseOffsets[(int)mode][index] * 100f);
 
-    // The clock. Advanced by how far the body actually travelled, plus a turn term so spinning in place
-    // still orders the groups. It no longer gates anything; it only breaks ties between groups that
-    // want to lift on the same frame.
+    // only breaks lift ties between groups, gates nothing. turn term orders the groups when spinning in place
     private void AdvancePhase(in QuadGaitInput input, float dt)
     {
         float3 bodyXZ = new float3(input.BodyCentre.x, 0f, input.BodyCentre.z);
@@ -647,14 +602,11 @@ internal sealed class QuadrupedGait
         float stride = MathF.Max(input.StrideLength, 0.05f);
         float travel = _smoothedVel.Length * dt + yawDelta * MathF.Max(input.BodyLength, 0.1f) * 0.5f;
 
-        // Cap the per-frame advance so a teleport or a frame spike cannot skip a whole cycle and
-        // scramble which group is first.
+        // cap the per-frame advance, a teleport or frame spike would skip a whole cycle and scramble which group leads
         float advance = MathF.Min(travel / stride, 0.25f);
         Phase = Frac(Phase + advance);
     }
 
-    // How many limbs would still be down if THIS one lifted. Counts the others only, because the
-    // question is what remains after the step starts, not what is down right now.
     private int PlantedWithout(int lifting)
     {
         int planted = 0;
@@ -668,7 +620,6 @@ internal sealed class QuadrupedGait
         return planted;
     }
 
-    // One limb's arc, on its own clock.
     private static void StepLimb(ref QuadLimbGait gait, float dt, Slot? proxy)
     {
         if (gait.Stepping)
@@ -712,8 +663,8 @@ internal sealed class QuadrupedGait
         WriteProxy(proxy, gait.Planted);
     }
 
-    // Airborne: no arcs, the paw eases toward its landing point and the planted state follows, so
-    // stepping resumes on touch-down from wherever the paw actually is instead of snapping.
+    // airborne = no arcs, the paw eases toward its landing and planted follows so stepping resumes on touch-down from
+    // where the paw is, no snap
     private static void GlideLimb(ref QuadLimbGait gait, float3 landing, floatQ desiredRot, float k, Slot? proxy)
     {
         if (!gait.Init)
@@ -737,10 +688,7 @@ internal sealed class QuadrupedGait
 
     // CHASSIS QUERIES
 
-    // Mean CONTACT height of one girdle's two paws. The body hangs off these, so it pitches when the
-    // front and rear pairs are at different heights without anything animating a pitch. Planted, not
-    // CurrentPos: CurrentPos carries the swing arc and would lift the body every time a paw lifts.
-    // Returns false until both limbs have planted at least once. -xlinka
+    // Planted not CurrentPos, CurrentPos carries the swing arc and would lift the body on every paw lift -xlinka
     public bool TryGirdleGroundHeight(bool front, out float height)
     {
         var a = front ? QuadLimbId.FrontLeft : QuadLimbId.RearLeft;
@@ -781,7 +729,9 @@ internal sealed class QuadrupedGait
         _rayExclude.Add(_userSlot);
 
         var origin = new float3(x, fallbackY + GroundProbeUp, z);
-        var hit = _world.Physics.Raycast(origin, new float3(0f, -1f, 0f), _rayExclude, GroundProbeUp + GroundProbeDown);
+        var hit = Upright != null
+            ? Upright.Raycast(_world, origin, new float3(0f, -1f, 0f), _rayExclude, GroundProbeUp + GroundProbeDown)
+            : _world.Physics.Raycast(origin, new float3(0f, -1f, 0f), _rayExclude, GroundProbeUp + GroundProbeDown);
         if (!hit.HasValue)
             return false;
 
@@ -790,9 +740,9 @@ internal sealed class QuadrupedGait
         return true;
     }
 
-    // Asymmetric on purpose: a floor ABOVE the root plane always conforms (uphill, a step), and only a
-    // floor falling away below fades out (a ledge, a jump). The fade completes inside the probe reach,
-    // so a probe MISS lands where the blend is already zero and a hit/miss flicker changes nothing.
+    // asymmetric on purpose, a floor ABOVE the root plane always conforms, uphill or a step, only a floor falling
+    // away fades out, ledge or jump
+    // the fade completes inside the probe reach so a probe MISS lands at zero blend and hit/miss flicker changes nothing
     private static float GroundConformance(float deltaY, float scale, float bodyLength)
     {
         if (deltaY >= 0f)
@@ -861,16 +811,35 @@ internal sealed class QuadrupedGait
     {
         if (proxy == null || proxy.IsDestroyed)
             return;
-        // A paw proxy that carries an equipped pose driver has its transform driven from the socket,
-        // and a driven field refuses a plain write at BeginModification. The refusal is silent, so
-        // this was a wasted conversion and a wasted call per limb per frame; the gait keeps its own
-        // planted state and never reads the proxy back, so nothing is lost by skipping it.
+        // driven field silently refuses a plain write at BeginModification, cheers
+        // gait never reads the proxy back so skipping loses nothing
         if (proxy.LocalPosition.IsDriven)
             return;
         var parent = proxy.Parent;
         var local = parent != null ? parent.GlobalPointToLocal(worldPos) : worldPos;
         if ((proxy.LocalPosition.Value - local).LengthSquared > 1e-10f)
             proxy.LocalPosition.SetValueSilently(local, change: true);
+    }
+
+    // a resize not a walk, every point keeps its place against the root and no paw sees a step -xlinka
+    public void Resize(in float3 fromRoot, in float3 toRoot, float ratio)
+    {
+        for (int i = 0; i < QuadLimb.Count; i++)
+        {
+            _limbVel[i] *= ratio;
+            ref var limb = ref Limbs[i];
+            if (!limb.Init)
+                continue;
+            limb.Planted = toRoot + (limb.Planted - fromRoot) * ratio;
+            limb.StepFrom = toRoot + (limb.StepFrom - fromRoot) * ratio;
+            limb.StepTo = toRoot + (limb.StepTo - fromRoot) * ratio;
+            limb.CurrentPos = toRoot + (limb.CurrentPos - fromRoot) * ratio;
+            limb.StepArc *= ratio;
+        }
+        _prevBodyXZ = new float3(toRoot.x, 0f, toRoot.z) + (_prevBodyXZ - new float3(fromRoot.x, 0f, fromRoot.z)) * ratio;
+        _smoothedVel *= ratio;
+        _instantVel *= ratio;
+        _swingHeight *= ratio;
     }
 
     public void Reset()

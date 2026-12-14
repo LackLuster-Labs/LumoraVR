@@ -7,9 +7,8 @@ using Godot;
 
 namespace Lumora.Fluids.Hooks;
 
-// The solver's compute pipelines on one device, from the imported SPIR-V (never runtime glslang). Shared by every
-// world on that device. In the game they are made one per frame during the first fluid world's load hold, never in
-// a burst mid-frame; a test on its own device makes them all at once. -xlinka
+// imported SPIR-V, never runtime glslang. shared per device
+// in game one per frame during the first fluid world's load hold, never a burst mid-frame -xlinka
 public sealed class FluidGpuPipelines
 {
     public const int Commands = 0;
@@ -71,7 +70,7 @@ public sealed class FluidGpuPipelines
         return pipelines;
     }
 
-    // A test frees its local device after a check; its pipelines go with it.
+    // a device's kernels, freed at quit with its last world
     public static void Forget(RenderingDevice device)
     {
         ulong key = device.GetInstanceId();
@@ -83,7 +82,7 @@ public sealed class FluidGpuPipelines
 
     public Rid Pipeline(int kernel) => _pipelines[kernel];
 
-    // One kernel per call; true once all are made.
+    // one kernel per call, true once all are made
     public bool CreateNext()
     {
         if (Ready || Failed)
@@ -119,13 +118,6 @@ public sealed class FluidGpuPipelines
         _shaders[k] = shader;
         _pipelines[k] = pipeline;
         _made++;
-        return Ready;
-    }
-
-    public bool CreateAll()
-    {
-        while (!Ready && !Failed)
-            CreateNext();
         return Ready;
     }
 

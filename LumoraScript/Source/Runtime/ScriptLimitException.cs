@@ -5,11 +5,18 @@ using System;
 
 namespace Lumora.Script;
 
-// A script hit one of its runtime caps. Thrown out of a host call, so the engine turns it into a trap
-// and the current call ends there.
-public sealed class ScriptLimitException : Exception
+// thrown out of a host call so the engine turns it into a trap and the current call ends there
+public class ScriptLimitException : Exception
 {
     public ScriptLimitException(string message) : base(message)
+    {
+    }
+}
+
+// JSON built past MaxDepth. nodes with a way to report it catch this, otherwise it's the trap above
+public sealed class ScriptJsonTooDeepException : ScriptLimitException
+{
+    public ScriptJsonTooDeepException(string message) : base(message)
     {
     }
 }

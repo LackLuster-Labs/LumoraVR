@@ -3,8 +3,7 @@
 
 namespace Lumora.Warden;
 
-// One access the gate is asked about. A struct passed by in: this is built on every field write and
-// every collection touch, so it must not allocate.
+// struct passed by in, built on every field write and collection touch, must not allocate
 public readonly struct PermissionRequest
 {
     public readonly IPermissionWorldFacts? World;

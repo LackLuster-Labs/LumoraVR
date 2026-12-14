@@ -21,7 +21,7 @@ public sealed class LNTNetworkManager : INetworkManager
 
     public int Priority => -200;
 
-    // The TCP address through the node a session holds an lnl-nat address on, or null when that node has no gate.
+    // TCP address through the node behind an lnl-nat address, null if that node has no gate
     public static Uri? NodeUriFor(Uri natUri, Lumora.Nexus.Cloud.NetworkNode? node)
     {
         if (natUri == null || node == null || !LNTNodeGate.HasGate(node))
@@ -82,9 +82,12 @@ public sealed class LNTNetworkManager : INetworkManager
         return result;
     }
 
-    // Links run on their own tasks; nothing to pump.
+    // links run on their own tasks, nothing to pump
+    // not only at the next join, a closed connection's handlers keep the world it joined alive
     public void Update()
     {
+        lock (_gate)
+            _connections.RemoveAll(static c => c.IsClosed);
     }
 
     public void Stop()

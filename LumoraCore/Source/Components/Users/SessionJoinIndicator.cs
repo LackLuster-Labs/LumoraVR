@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using Lumora.Core;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 using Lumora.Core.Networking.Session;
 using LumoraLogger = Lumora.Core.Logging.Logger;
@@ -49,10 +50,9 @@ public class SessionJoinIndicator : Component
     {
         base.OnInit();
 
-        // Build the visual hierarchy in OnInit, NOT OnAwake. OnAwake runs inside the ReferenceController's
-        // allocation soft-block, so creating slots/components/text there logs a "RefID allocation during OnAwake"
-        // warning for EVERY allocation (the text setup alone floods dozens of lines). OnInit runs after that block
-        // is released - it's the correct place to spawn child objects. -xlinka
+        // build in OnInit not OnAwake, OnAwake runs inside the allocation soft-block and every allocation there spams
+        // a
+        // "RefID allocation during OnAwake" warning -xlinka
         Visual.Target = Slot.AddSlot("SessionJoinVisual");
 
         var fontProvider = Visual.Target.AttachComponent<Lumora.Core.Components.Assets.FontProvider>();
@@ -60,7 +60,7 @@ public class SessionJoinIndicator : Component
 
         var statusSlot = Visual.Target.AddSlot("StatusText");
         var statusRenderer = statusSlot.AttachComponent<TextRenderer>();
-        statusRenderer.Text.Value = "Joining session...";
+        Show(statusRenderer, UsersLocale.JoinJoining);
         statusRenderer.Size.Value = 0.1f;
         statusRenderer.Color.Value = color.White;
         statusRenderer.Font.Target = fontProvider;
@@ -69,7 +69,7 @@ public class SessionJoinIndicator : Component
         var progressSlot = Visual.Target.AddSlot("ProgressText");
         progressSlot.LocalPosition.Value = new float3(0, -0.15f, 0);
         var progressRenderer = progressSlot.AttachComponent<TextRenderer>();
-        progressRenderer.Text.Value = "Connecting...";
+        Show(progressRenderer, UsersLocale.JoinConnecting);
         progressRenderer.Size.Value = 0.05f;
         progressRenderer.Color.Value = new color(0.8f, 0.8f, 0.8f, 1f);
         progressRenderer.Font.Target = fontProvider;
@@ -98,9 +98,8 @@ public class SessionJoinIndicator : Component
             return;
         }
 
-        // Once the world runs, the join is not over until it is the world in view: the world manager may
-        // hold its focus while it settles, and this stays up with what it is still waiting on. It goes when
-        // the world is focused, or a second after the focus request went somewhere else or never came.
+        // running isnt joined until the world is focused, the world manager may hold focus while it settles so stay
+        // up showing what its waiting on. hide on focus, or a second after the focus request went elsewhere or never came
         if (TargetWorld.State == World.WorldState.Running)
         {
             var manager = Engine.Current?.WorldManager;
@@ -139,8 +138,8 @@ public class SessionJoinIndicator : Component
 
     private void UpdateProgress()
     {
-        // The session connects a moment after we're created, so pick up the sync manager lazily from the target
-        // world once it exists, rather than relying solely on an external setter that can race our creation. -xlinka
+        // the session connects just after this is created, so grab the sync manager lazily from the target world. the
+        // external setter can race creation -xlinka
         if (SessionSync == null)
             SessionSync = TargetWorld?.Session?.Sync!;
 
@@ -152,7 +151,6 @@ public class SessionJoinIndicator : Component
             var progress = SessionSync.GetInitializationProgress();
             var status = SessionSync.GetInitializationStatus();
 
-            // Only update if changed to reduce performance impact
             if (System.Math.Abs(progress - _lastProgress) > 0.01f || status != _lastStatus)
             {
                 _lastProgress = progress;
@@ -160,20 +158,20 @@ public class SessionJoinIndicator : Component
 
                 if (StatusText?.Target != null)
                 {
-                    StatusText.Target.Text.Value = GetMainStatusText();
+                    Show(StatusText.Target, GetMainStatusText());
                 }
 
                 if (ProgressText?.Target != null)
                 {
                     var progressPercent = (int)(progress * 100f);
-                    var progressText = $"{status}";
-                    
+                    LocaleText progressText = status;
+
                     if (progress > 0f && TargetWorld?.InitState == World.InitializationState.InitializingDataModel)
                     {
-                        progressText = $"Loading world components... {progressPercent}%\n{status}";
+                        progressText = UsersLocale.JoinComponents(progressPercent, status);
                     }
 
-                    ProgressText.Target.Text.Value = progressText;
+                    Show(ProgressText.Target, progressText);
                 }
             }
         }
@@ -183,7 +181,6 @@ public class SessionJoinIndicator : Component
         }
     }
 
-    // The world is running and waiting for its focus: say what it is still setting up.
     private void UpdateSettleProgress(float delta)
     {
         _settleRefreshIn -= delta;
@@ -192,37 +189,40 @@ public class SessionJoinIndicator : Component
         _settleRefreshIn = SettleRefreshSeconds;
 
         var waiting = TargetWorld.DescribeSettle();
-        var status = string.IsNullOrEmpty(waiting) ? "Finishing up..." : waiting;
-        if (status == _lastStatus)
+        bool finishing = string.IsNullOrEmpty(waiting);
+        var seen = finishing ? UsersLocale.JoinFinishing.Key! : waiting;
+        if (seen == _lastStatus)
             return;
-        _lastStatus = status;
+        _lastStatus = seen;
 
         if (StatusText?.Target != null)
-            StatusText.Target.Text.Value = "Almost there...";
+            Show(StatusText.Target, UsersLocale.JoinAlmostThere);
         if (ProgressText?.Target != null)
-            ProgressText.Target.Text.Value = status;
+            Show(ProgressText.Target, finishing ? UsersLocale.JoinFinishing : waiting);
     }
 
-    private string GetMainStatusText()
+    private static void Show(TextRenderer renderer, in LocaleText text) => Helio.UI.LocaleTextRegistry.Bind(renderer.Text, in text);
+
+    private LocaleText GetMainStatusText()
     {
         if (TargetWorld == null)
         {
-            return "Joining session...";
+            return UsersLocale.JoinJoining;
         }
 
         if (TargetWorld.State == World.WorldState.Running)
         {
-            return "Ready!";
+            return UsersLocale.JoinReady;
         }
 
         return TargetWorld.InitState switch
         {
-            World.InitializationState.InitializingNetwork => "Connecting to session...",
-            World.InitializationState.WaitingForJoinGrant => "Requesting permission...",
-            World.InitializationState.InitializingDataModel => "Loading world...",
-            World.InitializationState.Finished => "Ready!",
-            World.InitializationState.Failed => "Connection failed",
-            _ => "Joining session..."
+            World.InitializationState.InitializingNetwork => UsersLocale.JoinConnectingSession,
+            World.InitializationState.WaitingForJoinGrant => UsersLocale.JoinPermission,
+            World.InitializationState.InitializingDataModel => UsersLocale.JoinLoadingWorld,
+            World.InitializationState.Finished => UsersLocale.JoinReady,
+            World.InitializationState.Failed => UsersLocale.JoinFailed,
+            _ => UsersLocale.JoinJoining
         };
     }
 
@@ -230,7 +230,7 @@ public class SessionJoinIndicator : Component
     {
         try
         {
-            // Head comes from InputInterface: LocalUser may not exist in userspace.
+            // head from InputInterface, LocalUser may not exist in userspace
             var inputInterface = Engine.Current?.InputInterface;
             var headDevice = inputInterface?.HeadDevice;
             if (headDevice == null || !headDevice.IsTracked)
@@ -247,11 +247,10 @@ public class SessionJoinIndicator : Component
             var forward = headRot * float3.Forward;
             var targetPosition = headPos + forward * 1.5f + float3.Down * 0.3f;
 
-            // Face the user: build the yaw directly so the readable +Z front
-            // of the text quads points at the viewer (floatQ.LookRotation
-            // returns inverse rotations - see FaceLocalUser).
+            // build the yaw by hand so the readable +Z front of the text faces the viewer. floatQ.LookRotation
+            // returns the bloody INVERSE rotation, yes really, see FaceLocalUser
             var toUser = headPos - targetPosition;
-            toUser.y = 0; // Keep level
+            toUser.y = 0;
             floatQ targetRotation;
             if (toUser.LengthSquared > 0.001f)
             {
@@ -272,7 +271,7 @@ public class SessionJoinIndicator : Component
             }
             else
             {
-                // Immediate positioning for initial setup
+                // first placement snaps
                 Slot.GlobalPosition = targetPosition;
                 Slot.GlobalRotation = targetRotation;
             }
@@ -291,7 +290,8 @@ public class SessionJoinIndicator : Component
         {
             try
             {
-                var indicatorSlot = currentWorld.AddSlot("SessionJoinIndicator");
+                // local, the world being left has people in it and this follows only our own head
+                var indicatorSlot = currentWorld.RootSlot.AddLocalSlot("SessionJoinIndicator");
                 indicator = indicatorSlot.AttachComponent<SessionJoinIndicator>();
                 indicator.TargetWorld = targetWorld;
                 indicator.SessionSync = sessionSync;
@@ -316,7 +316,7 @@ public class SessionJoinIndicator : Component
             return;
         }
 
-        // Queue creation on current world's main thread
+        // runs on currentWorld's main thread
         currentWorld.RunSynchronously(() =>
         {
             var indicator = CreateIndicator(currentWorld, targetWorld, sessionSync);

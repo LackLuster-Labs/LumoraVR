@@ -1,17 +1,13 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Splats particles into the field of every dirty brick they reach, volume weighted, in fixed point. Integer sums
-// do not care about order, so the same particles give the same field on any frame and in both bricks of a seam.
-// Every particle reads the table, asleep ones too: a dirty brick needs all of its particles, not just the movers.
-// A particle with few neighbours (a drop, a strand end) splats heavier, or it would fall under the iso level and
-// vanish. A fast particle splats along its trail (fluidSurfTrail), so a stream laid down a packet a frame, or
-// pulled into drops, draws as one rope; a slow one with few neighbours spreads sideways (fluidSurfSpread), so water
-// run out into one thin layer draws as a sheet. Thread 0 first settles the brick pops of the alloc pass and writes
-// the nets' dispatch size. -xlinka
+// Fixed-point volume splats make overlapping brick fields deterministic. Include sleeping particles in dirty bricks.
+// Sparse particles need additional weight to reach the iso level. Trails/spread preserve streams and subcell sheets.
+// Thread 0 settles brick allocation and writes nets dispatch arguments.
 
-// Godot's import hashes this file alone and never its includes, so an include change recompiles nothing until
-// this stamp changes too. Include stamp 1.
+// HACKHACK godot hashes this file and fucking ignores its includes, an include change recompiles nothing till this
+// stamp changes
+// include stamp 1
 
 #[compute]
 #version 450
@@ -37,11 +33,11 @@ FLUID_SURF_DECLARE_LIVE
 #include "Include/FluidSurfaceCoat.glsli"
 #include "Include/FluidSurfaceShape.glsli"
 
-// A lone particle peaks at about 0.2 of a filled lattice, so it is weighted up to reach the iso level with a
-// sphere close to its own volume.
+// a lone particle peaks at about 0.2 of a filled lattice, weighted up so it reaches the iso level with a sphere close
+// to its own volume
 #define FLUID_SOLO_BOOST 3.4
-// The kernel's integral grows by 1 + 1.231 L / R swept a length L (its cross-section integrates to 1.231 / R); a
-// crowded particle divides by the square root, so a rope grows a little fatter at speed but never doubles.
+// kernel integral grows by 1 + 1.231 L / R swept over a length L, cross-section integrates to 1.231 / R
+// a crowded particle divides by the square root so a rope gets a bit fatter at speed but never doubles
 #define FLUID_TRAIL_SPREAD 1.231
 
 uint findBrick(uint key)
@@ -60,7 +56,7 @@ uint findBrick(uint key)
 
 void main()
 {
-    // Sixteen lanes share each particle's samples without changing the fixed-point sums. -xlinka
+    // sixteen lanes share each particle's samples without changing the fixed-point sums -xlinka
     uint invocation = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * gl_NumWorkGroups.x * gl_WorkGroupSize.x;
     uint i = invocation / 16u;
     int lane = int(invocation % 16u);
@@ -75,7 +71,7 @@ void main()
         netsArgs[1] = 1u;
         netsArgs[2] = 1u;
     }
-    // a settled frame has no field to fill: nobody walks the table
+    // settled frame has no field to fill, nothing walks the table
     if (i >= FLUID_SURF_LIVE || counters[FLUID_SC_DIRTY] == 0u)
         return;
     FluidParticle p = particles[i];
@@ -112,9 +108,10 @@ void main()
             continue;
         if (lane == 0) atomicAdd(bricks[slot].particles, 1u);
         uint base = fieldSlot * uint(FLUID_FIELD_INTS);
-        // Distances run from the grid-wide node, an exact integer, so both bricks of a seam weigh a shared node
-        // with the same bits. A node at the edge of the range sits at the kernel's edge, where the weight rounds
-        // to 0 in either brick, so the range needs no margin.
+        // distances run from the grid-wide node, an exact integer, so both bricks of a seam weigh a shared node with
+        // the same bits
+        // a node at the edge of the range sits at the kernel edge where the weight rounds to 0 in either brick, so
+        // the range needs no margin
         ivec3 origin = b * FLUID_BRICK_CELLS;
         vec3 local = u - vec3(origin);
         ivec3 n0 = max(ivec3(ceil(ua - vec3(origin))), ivec3(-2));
@@ -131,7 +128,7 @@ void main()
             if (iw != 0)
                 atomicAdd(field[base + fluidFieldNode(ivec3(nx, ny, nz))], iw);
         }
-        // Attributes sample the same support as density, including stretched and subcell sheets. -xlinka
+        // attributes sample the same support as density, stretched and subcell sheets included -xlinka
         ivec3 a0 = max(ivec3(ceil((ua - vec3(origin) + 2.0) * 0.5)), ivec3(0));
         ivec3 a1 = min(ivec3(floor((ub - vec3(origin) + 2.0) * 0.5)), ivec3(FLUID_ATTR_DIM - 1));
         size = max(a1 - a0 + 1, ivec3(0));
@@ -148,7 +145,7 @@ void main()
                 int iv = int(w * channel[c] * sp.fieldScale + 0.5);
                 if (iv != 0) atomicAdd(field[at + uint(c)], iv);
             }
-            // An undeformed sample contributes exactly zero to all nine mapping channels. -xlinka
+            // an undeformed sample adds exactly zero to all nine mapping channels -xlinka
             if (shape.compression != 1.0)
             {
                 mat3 compression;

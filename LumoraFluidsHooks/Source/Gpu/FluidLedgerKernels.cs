@@ -9,22 +9,9 @@ using Lumora.Core;
 
 namespace Lumora.Fluids.Hooks;
 
-// The ledger's kernels for one world on one device, recorded inside the solver's frame through its RecordLedger hook:
-// after frame end, before the summary, with the frame's particles final.
-//
-//   FluidLedgerBin        on a bin or reconcile frame (FluidLayout.FrameBin, FrameReconcile; first sub-frame only):
-//                         begin, claim, add, compact, into this world's round; then, every recorded frame, the next
-//                         page of the round into the summary (FluidBinRound reads it back on the data side)
-//   FluidLedgerReconcile  the frame after the reconcile acted: fades the top of cells that hold too much here
-//   FluidReseed           the same frame: grows the particles of cells that hold too little here
-//
-// The data side (FluidLedgerWorld) hands over each system's space and the reconcile's actions; this only uploads them
-// and dispatches. Its own buffers sit at bindings 43-47, after the solver's table (FluidKernels.glsli's 0-42), in one
-// uniform set per kernel offering both, rebuilt when the solver's buffers are made again. Every dispatch is direct over
-// the capacity and stops at the live count, so no args buffer is shared. The kernels are made one per frame, after the
-// solver's own.
-//
-// The device world attaches it when it opens (FluidGpuDevice.Open calls Attach). -xlinka
+// recorded through RecordLedger after frame end and before the summary, with the frame's particles final
+// bindings 43-47 after the solver's 0-42 in FluidKernels.glsli. uniform sets rebuild with the solver's buffers
+// dispatches are direct over the capacity and stop at the live count, no shared args buffer -xlinka
 public sealed class FluidLedgerKernels
 {
     public const int Bin = 0;
@@ -46,7 +33,7 @@ public sealed class FluidLedgerKernels
     public const int MaxTableSlots = 131072;
     public const int SystemVec4s = 4;
 
-    // State words (the kernels' S_*).
+    // state words, the kernels' S_*
     public const int StateReady = 0;
     public const int StateBinning = 1;
     public const int StateCount = 2;
@@ -95,7 +82,7 @@ public sealed class FluidLedgerKernels
 
     public string Error { get; private set; } = string.Empty;
 
-    // Frames that ran the bin passes, frames that applied reconcile actions, and frames recorded at all.
+    // frames that ran the bin passes, applied reconcile actions, or recorded at all
     public long BinFrames { get; private set; }
 
     public long ActionFrames { get; private set; }
@@ -110,7 +97,6 @@ public sealed class FluidLedgerKernels
         + (_systems.IsValid ? FluidSpace.MaxSystems * SystemVec4s * 16 : 0)
         + (_actions.IsValid ? ActionSlots * SlotWords * 4 : 0);
 
-    // The device world's ledger kernels, recording through its solver from now on.
     public static FluidLedgerKernels Attach(FluidDeviceWorld gpu)
     {
         var kernels = For(gpu.World, gpu.Solver.Device);
@@ -135,10 +121,7 @@ public sealed class FluidLedgerKernels
 
     public static FluidLedgerKernels? Find(World world) => world != null && ByWorld.TryGetValue(world, out var k) ? k : null;
 
-    // A test's own, with no world: it passes the systems and actions itself (Record's second form).
-    public static FluidLedgerKernels Standalone(RenderingDevice device) => new(null, device);
-
-    // The solver's hook.
+    // RecordLedger hook
     public void Record(FluidGpuSolver solver)
     {
         var ledgers = World != null ? FluidLedgerWorld.Find(World) : null;
@@ -150,7 +133,7 @@ public sealed class FluidLedgerKernels
         Record(solver, ledgers.GpuSystems, ledgers.GpuSystemCount, ledgers.Actions, ledgers.ActionsVersion);
     }
 
-    public void Record(FluidGpuSolver solver, ReadOnlySpan<float> systems, int systemCount, IReadOnlyList<FluidLedgerEntry> actions, int actionsVersion)
+    private void Record(FluidGpuSolver solver, ReadOnlySpan<float> systems, int systemCount, IReadOnlyList<FluidLedgerEntry> actions, int actionsVersion)
     {
         if (_disposed || !EnsurePipelines())
             return;
@@ -196,11 +179,10 @@ public sealed class FluidLedgerKernels
             }
         }
 
-        // The page runs every recorded frame: it hands out the round a page at a time, and says so when there is none.
         Dispatch(Bin, 4, (uint)_tableSlots, mask, 1);
     }
 
-    // The kernels' key for an action: x, z, then y in the low 16 bits and the system in the top 4.
+    // kernel key for an action, x, z, then y in the low 16 bits, system in the top 4
     private void BuildActions(IReadOnlyList<FluidLedgerEntry> actions)
     {
         Array.Clear(_actionWords);
@@ -263,7 +245,7 @@ public sealed class FluidLedgerKernels
         Device.ComputeListEnd();
     }
 
-    // One kernel per call, shared by every world on the device; true once all are made.
+    // one kernel per call, shared by every world on the device, true once all are made
     private bool EnsurePipelines()
     {
         ulong key = Device.GetInstanceId();
@@ -389,10 +371,6 @@ public sealed class FluidLedgerKernels
             _sets[k] = default;
         }
     }
-
-    // For checks: the state words (a synchronous read; never in the product's frame).
-    public uint[] ReadState()
-        => _state.IsValid ? MemoryMarshal.Cast<byte, uint>(Device.BufferGetData(_state, 0, StateWords * 4).AsSpan()).ToArray() : Array.Empty<uint>();
 
     public void Dispose()
     {

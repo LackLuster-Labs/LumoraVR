@@ -10,11 +10,6 @@ using System.Threading.Tasks;
 
 namespace Lumora.Nexus.Transport.Framed;
 
-// What one stream still has to write, by lane. Control frames go first. The lanes then take turns, each a
-// quantum of bytes per turn (deficit round robin), so a backlog on one never shuts another out: foreground and
-// unreliable get the most, bulk a fair share, background the least. Unreliable messages wait under a budget of
-// their own and are dropped, oldest first, rather than queued behind a slow link, and one that sat too long is
-// dropped unsent: a pose that late is worse than none. A message already started always finishes. -xlinka
 internal sealed class FramedOutbox
 {
     private const int UnreliableBudget = 256 * 1024;
@@ -109,7 +104,7 @@ internal sealed class FramedOutbox
 
     public bool Carries(byte lane) => lane < FramedWire.MaxLanes && _byId[lane] != null;
 
-    // Takes the buffer over: a pooled one goes back to the pool once written or dropped.
+    // takes ownership of the buffer, a pooled one goes back to the pool once written or dropped
     public bool Enqueue(byte lane, byte[] data, int count, bool pooled)
     {
         var target = lane < FramedWire.MaxLanes ? _byId[lane] : null;
@@ -146,7 +141,7 @@ internal sealed class FramedOutbox
         Wake();
     }
 
-    // The last control frame (a close) goes out; data still waiting is dropped.
+    // sends the last control frame, a close, and drops any waiting data
     public void Seal(byte[]? last)
     {
         lock (_gate)
@@ -188,8 +183,7 @@ internal sealed class FramedOutbox
 
     public Task WaitAsync(CancellationToken cancellationToken) => _signal.WaitAsync(cancellationToken);
 
-    // Fills the batch with frames to write next; 0 when there is nothing. Control frames always go; data only up to
-    // the budget.
+    // fills the batch with the next frames, 0 when empty. control frames always go, data only up to budget
     public int Take(byte[] batch, long budget = long.MaxValue)
     {
         Volatile.Write(ref _signaled, 0);

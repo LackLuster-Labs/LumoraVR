@@ -6,25 +6,18 @@ using Lumora.Core.Math;
 
 namespace Helio.UI;
 
-// A subtree drawn and hit as one sheet that slides and stacks without being laid out again. Offset moves
-// every chunk under it across the canvas and takes its hit area along; Lift raises those chunks toward the
-// reader. A layer on a chunk root whose first graphic writes depth makes that graphic the sheet's wall: the
-// canvas draws every wall before anything else of any sheet, the highest first, so a sheet covers whatever
-// of a lower one lies under it, that one's own wall included. A lift step has to clear the push such a wall
-// gives its depth (4 mm in view space) at the canvas's scale.
-// Neither touches a rect: dragging or raising a whole window is a transform write per chunk, not a relayout
-// and a re-mesh of everything in it. Layers nest by adding up. Scale grows or shrinks the drawn sheet about
-// Pivot for the moment a window opens, closes or goes to the dock; the hit area does not follow it, so it is
-// for motion, not for a size anything is used at. -xlinka
+// a chunk root layer whose first graphic writes depth makes it the sheets wall. walls draw first, highest first
+// a lift step has to clear the walls depth push, 4 mm in view space, at the canvas scale. Scale doesnt move the hit
+// area, motion only -xlinka
 [ComponentCategory("UI/Helio/Layout")]
 public sealed class StackLayer : UIComponent
 {
-    // Canvas units, the same space as the rects underneath.
+    // canvas units, same space as the rects under it
     public readonly Sync<float2> Offset;
-    // Canvas units toward the side the canvas is read from.
+    // canvas units toward the viewing side
     public readonly Sync<float> Lift;
     public readonly Sync<float> Scale;
-    // Canvas units, before Offset: the point the sheet scales about.
+    // scale pivot, canvas units, before Offset
     public readonly Sync<float2> Pivot;
 
     public StackLayer()

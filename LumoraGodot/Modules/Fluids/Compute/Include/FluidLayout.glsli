@@ -1,10 +1,7 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// The fluid GPU layouts, std430, byte for byte the structs in LumoraFluids/Source/Gpu/Layout/. Every kernel
-// includes this first: Godot pastes an include in as text and does not follow an include inside it, so
-// FluidKernels.glsli and FluidThinning.glsli are included after it, never from it. Buffers and bindings are
-// declared by each kernel. -xlinka
+// std430 layouts match LumoraFluids/Source/Gpu/Layout byte-for-byte. Include first; nested includes are not expanded. Kernels declare their own bindings.
 
 #ifndef FLUID_LAYOUT_GLSLI
 #define FLUID_LAYOUT_GLSLI
@@ -140,7 +137,7 @@
 #define FLUID_SUMMARY_BINS_OFFSET 9600
 #define FLUID_SUMMARY_BYTES 15744
 
-// The summary buffer's members in order; std430 puts each section at its FLUID_SUMMARY_*_OFFSET:
+// summary buffer members in order, std430 puts each section at its FLUID_SUMMARY_*_OFFSET:
 // layout(set = 0, binding = N, std430) buffer FluidSummaryBuffer { FLUID_SUMMARY_MEMBERS } summary;
 #define FLUID_SUMMARY_MEMBERS \
     FluidSummaryHeader header; \

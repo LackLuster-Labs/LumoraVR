@@ -10,32 +10,31 @@ using Lumora.Core.Phos;
 
 namespace Lumora.Core.Components;
 
-// Visual bounds of a slot's subtree: unions the geometry bounds of every enabled mesh renderer
-// (skinned included). Colliders serve as the fallback when nothing renders, so invisible objects
-// still get usable bounds.
+// Includes enabled skinned meshes. Falls back to colliders only when no renderer contributes bounds.
 public static class SlotBoundsHelper
 {
     public static bool TryComputeWorldBounds(Slot slot, out BoundingBox bounds)
         => TryComputeBounds(slot, space: null, out bounds, sources: null, out _);
 
-    // expressed in slot's own local space, so moving or rotating the slot does not change the answer
-    // and the box can be cached across frames; sources receives every component the measurement
-    // actually read, which is the exact set worth watching for changes to know when the cache went stale
+    // slot-local so the box caches across moves and rotations
+    // sources gets every component read, watch those for staleness
     public static bool TryComputeLocalBounds(Slot slot, out BoundingBox bounds, List<Component>? sources = null)
         => TryComputeBounds(slot, space: slot, out bounds, sources, out _);
 
-    // As above, and reports whether anything under the slot can move the geometry WITHOUT changing
-    // the structure or firing a component change: an animator driving child slots, a skinned mesh on
-    // live bones, a soft body rewriting its own vertices. None of those invalidate a cached box, so a
-    // caller that wants to stay correct on them has to re-measure on a clock, and this is what tells
-    // it whether that clock is worth running at all. Free to ask: the walk that measures the bounds
-    // is already visiting every component. -xlinka
+    // also reports geometry that moves with no structure or component change, animator, skinned mesh, soft body
+    // none of those invalidate a cached box so a caller has to re-measure on a clock, annoying -xlinka
     public static bool TryComputeLocalBounds(Slot slot, out BoundingBox bounds, List<Component>? sources,
         out bool animated)
         => TryComputeBounds(slot, space: slot, out bounds, sources, out animated);
 
+    // this machines local slots too when the synced subtree has nothing to measure
+    // a panel built per machine like a stream panel or a carried file is local slots under a synced root -xlinka
+    public static bool TryComputeShownLocalBounds(Slot slot, out BoundingBox bounds)
+        => TryComputeBounds(slot, space: slot, out bounds, sources: null, out _)
+           || TryComputeBounds(slot, space: slot, out bounds, sources: null, out _, withLocal: true);
+
     private static bool TryComputeBounds(Slot slot, Slot? space, out BoundingBox bounds,
-        List<Component>? sources, out bool animated)
+        List<Component>? sources, out bool animated, bool withLocal = false)
     {
         bounds = default;
         bounds.MakeEmpty();
@@ -44,27 +43,25 @@ public static class SlotBoundsHelper
         if (slot == null || slot.IsDestroyed)
             return false;
 
-        AccumulateRenderers(slot, space, ref bounds, sources, ref animated);
+        AccumulateRenderers(slot, space, ref bounds, sources, ref animated, withLocal);
         if (!IsValid(bounds))
-            AccumulateColliders(slot, space, ref bounds, sources);
+            AccumulateColliders(slot, space, ref bounds, sources, withLocal);
         return IsValid(bounds);
     }
 
-    // Cheap presence test, not a "is it moving right now" test: an animator that is enabled and idle
-    // still counts. Getting that wrong costs one extra measurement every half second on a selected
-    // object, and getting the other direction wrong leaves a stale box on screen. -xlinka
+    // presence test not motion, an enabled idle animator counts
+    // false positive = extra measurement per 0.5 s, false negative = stale box -xlinka
     private static bool IsAnimatedSource(Component component)
         => component is SkinnedMeshRenderer or Animator or SquishyBody;
 
     private static bool IsValid(in BoundingBox box)
         => box.Min.x <= box.Max.x && box.Min.y <= box.Max.y && box.Min.z <= box.Max.z;
 
-    // Inactive branches below the queried slot are pruned by their OWN flag, so the result is the
-    // same whether or not some far ancestor happens to be disabled right now. - xlinka
+    // inactive branches pruned by their own flag, a disabled far ancestor doesnt change the result -xlinka
     private static void AccumulateRenderers(Slot slot, Slot? space, ref BoundingBox bounds,
-        List<Component>? sources, ref bool animated, bool isRoot = true)
+        List<Component>? sources, ref bool animated, bool withLocal, bool isRoot = true)
     {
-        if (slot.IsDestroyed || (!isRoot && !slot.ActiveSelf.Value))
+        if (slot.IsDestroyed || (!isRoot && (!slot.ActiveSelf.Value || OwnParts.IsBody(slot))))
             return;
 
         foreach (var component in slot.Components)
@@ -79,13 +76,17 @@ public static class SlotBoundsHelper
             sources?.Add(component);
         }
         foreach (var child in slot.Children)
-            AccumulateRenderers(child, space, ref bounds, sources, ref animated, isRoot: false);
+            AccumulateRenderers(child, space, ref bounds, sources, ref animated, withLocal, isRoot: false);
+        if (!withLocal)
+            return;
+        foreach (var child in slot.LocalChildren)
+            AccumulateRenderers(child, space, ref bounds, sources, ref animated, withLocal, isRoot: false);
     }
 
     private static void AccumulateColliders(Slot slot, Slot? space, ref BoundingBox bounds,
-        List<Component>? sources, bool isRoot = true)
+        List<Component>? sources, bool withLocal, bool isRoot = true)
     {
-        if (slot.IsDestroyed || (!isRoot && !slot.ActiveSelf.Value))
+        if (slot.IsDestroyed || (!isRoot && (!slot.ActiveSelf.Value || OwnParts.IsBody(slot))))
             return;
 
         foreach (var component in slot.Components)
@@ -100,11 +101,14 @@ public static class SlotBoundsHelper
             }
         }
         foreach (var child in slot.Children)
-            AccumulateColliders(child, space, ref bounds, sources, isRoot: false);
+            AccumulateColliders(child, space, ref bounds, sources, withLocal, isRoot: false);
+        if (!withLocal)
+            return;
+        foreach (var child in slot.LocalChildren)
+            AccumulateColliders(child, space, ref bounds, sources, withLocal, isRoot: false);
     }
 
-    // in its own slot's local space; false when the component is not a renderer, or is one whose mesh
-    // has not arrived yet
+    // in its slot's local space. false when it's not a renderer or the mesh hasn't arrived yet
     public static bool TryGetRendererLocalBounds(Component component, out BoundingBox bounds)
     {
         switch (component)
@@ -122,7 +126,7 @@ public static class SlotBoundsHelper
                 break;
 
             case SkinnedMeshRenderer skinned when skinned.MeshAsset.Asset != null:
-                // Bind-pose bounds; live deformation is not baked into the asset.
+                // bind-pose bounds, live deformation isn't in the asset
                 bounds = skinned.MeshAsset.Asset.Bounds;
                 return IsValid(bounds);
         }
@@ -132,10 +136,6 @@ public static class SlotBoundsHelper
 
     // EXACT GEOMETRY
 
-    // Every vertex of every enabled mesh renderer at and under the slot, carried into space's local frame,
-    // skinned meshes at their bind pose. The renderer bounds above are boxes around boxes, and those grow with
-    // every rotation between a mesh and the space they are measured in; fitting a collider wants the geometry
-    // itself. A switched-off child does not count, the same as the renderer walk. -xlinka
     public static void ForEachGeometryPoint(Slot slot, Slot space, Action<float3> visit)
     {
         if (slot == null || slot.IsDestroyed || space == null || space.IsDestroyed)
@@ -151,8 +151,7 @@ public static class SlotBoundsHelper
         return IsValid(box);
     }
 
-    // The sphere around the geometry from the middle of its box: every vertex inside, no further out than
-    // the farthest one.
+    // sphere centred on the box middle, radius = farthest vertex
     public static bool TryFitSphere(Slot slot, out float3 centre, out float radius)
     {
         radius = 0f;
@@ -169,8 +168,7 @@ public static class SlotBoundsHelper
         return radius > 0f;
     }
 
-    // An upright cylinder around the geometry along the slot's Y axis: the box's middle, the farthest vertex
-    // from that axis for the radius, the box's height for the height.
+    // upright cylinder on the slots Y axis, box middle, radius = farthest vertex from the axis, height = box height
     public static bool TryFitUpright(Slot slot, out float3 centre, out float radius, out float height)
     {
         radius = 0f;
@@ -195,7 +193,7 @@ public static class SlotBoundsHelper
 
     private static void VisitGeometry(Slot slot, Slot space, Action<float3> visit, bool isRoot)
     {
-        if (slot.IsDestroyed || (!isRoot && !slot.ActiveSelf.Value))
+        if (slot.IsDestroyed || (!isRoot && (!slot.ActiveSelf.Value || OwnParts.IsBody(slot))))
             return;
 
         foreach (var component in slot.Components)
@@ -230,8 +228,8 @@ public static class SlotBoundsHelper
         _ => null,
     };
 
-    // Transform all 8 corners rather than min/max alone, so rotated slots still produce a correct
-    // box. A null space means world space; otherwise the corners land in that slot's local space.
+    // transform all 8 corners, min/max alone breaks on rotated slots
+    // null space = world, else the corners land in that slot's local space
     private static void Encapsulate(Slot slot, Slot? space, in BoundingBox local, ref BoundingBox bounds)
     {
         bool sameSpace = ReferenceEquals(slot, space);

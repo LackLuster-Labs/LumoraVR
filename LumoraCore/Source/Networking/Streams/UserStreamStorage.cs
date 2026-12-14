@@ -7,39 +7,24 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Networking.Streams;
 
-/// <summary>
-/// Synchronized Dictionary of streams for a user.
-/// Streams are synced over the network so clients receive streams with matching RefIDs.
-/// User handles initialization via OnElementAdded event.
-/// </summary>
+// synced so clients get streams with matching RefIDs. User sets them up through OnElementAdded
 public class UserStreamStorage : ReplicatedObjectCollection<Stream>
 {
-    /// <summary>
-    /// The user that owns the streams contained here.
-    /// </summary>
     public User Owner { get; private set; } = null!;
 
     public UserStreamStorage()
     {
     }
 
-    // The storage is one of the user's own members and is initialised with the user. Initialising it a
-    // second time here gave it a second id and put it back in its init phase for good, so no stream added
-    // after that replicated: a guest's voice, fingers, eyes and mouth never reached the host, and a later
-    // joiner's tracking never reached the peers already in the session. -xlinka
+    // initialised with the user, a second init gives a second id and a stuck init phase and no later stream
+    // replicates -xlinka
     public void Initialize(User user)
     {
         Owner = user;
     }
 
-    /// <summary>
-    /// All streams stored here.
-    /// </summary>
     public System.Collections.Generic.IEnumerable<Stream> Streams => Values;
 
-    /// <summary>
-    /// Update all streams.
-    /// </summary>
     public void Update()
     {
         foreach (var stream in Values)
@@ -72,9 +57,9 @@ public class UserStreamStorage : ReplicatedObjectCollection<Stream>
         return InstantiateStream(reader.ReadString());
     }
 
-    // Reconstruct a received stream from its type name. Resolved by reflection so any stream subtype
-    // replicates, but guarded: the resolved type must be a concrete Stream subclass with a public
-    // parameterless ctor, else we reject it - the network can't make us instantiate arbitrary types. -xlinka
+    // by reflection so any stream subtype replicates, but only a concrete Stream subclass with a public parameterless
+    // ctor
+    // the network doesnt get to instantiate arbitrary types -xlinka
     private static Stream InstantiateStream(string typeName)
     {
         var type = ResolveStreamType(typeName);
@@ -89,7 +74,7 @@ public class UserStreamStorage : ReplicatedObjectCollection<Stream>
         if (string.IsNullOrEmpty(typeName))
             return null;
 
-        // Calling assembly + corelib first (covers the built-in streams), then loaded assemblies.
+        // calling assembly + corelib first for built-in streams, then loaded assemblies
         var type = Type.GetType(typeName) ?? typeof(Stream).Assembly.GetType(typeName);
         if (type == null)
         {

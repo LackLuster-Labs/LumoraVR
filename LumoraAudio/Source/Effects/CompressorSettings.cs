@@ -5,9 +5,9 @@ using System;
 
 namespace Lumora.Audio;
 
-// A compressor as plain numbers: decibels for threshold, knee and makeup, milliseconds for the times. Attack and
-// release are time constants: the gain covers 1 - 1/e of a change in that long. Clamped pulls anything outside
-// the limits in, and a NaN falls back to that number's default.
+// dB for threshold, knee and makeup, ms for the times
+// attack and release are time constants, the gain covers 1 - 1/e of a change in that long
+// Clamped pulls anything out of range in, a NaN falls back to that field's default
 public struct CompressorSettings : IEquatable<CompressorSettings>
 {
     public const float MinThreshold = -60f;
@@ -37,7 +37,7 @@ public struct CompressorSettings : IEquatable<CompressorSettings>
     public float Threshold;
     public float Ratio;
 
-    // Width of the soft corner around the threshold; 0 is a hard knee.
+    // width of the soft corner around the threshold, 0 = hard knee
     public float Knee;
 
     public float Attack;
@@ -45,8 +45,8 @@ public struct CompressorSettings : IEquatable<CompressorSettings>
     public float Makeup;
     public CompressorDetector Detector;
 
-    // Delays the sound behind the detector so the gain is already down when a transient arrives. Adds exactly
-    // this much latency (CompressorFilter.LatencySamples).
+    // delays the sound behind the detector so the gain is already down when a transient hits
+    // adds exactly this much latency, see CompressorFilter.LatencySamples
     public float Lookahead;
 
     public static CompressorSettings Default => new()
@@ -77,8 +77,8 @@ public struct CompressorSettings : IEquatable<CompressorSettings>
         => float.IsFinite(Threshold) && float.IsFinite(Ratio) && float.IsFinite(Knee) && float.IsFinite(Attack)
            && float.IsFinite(Release) && float.IsFinite(Makeup) && float.IsFinite(Lookahead);
 
-    // Decibels of gain the static curve applies to a level in decibels, makeup left out: 0 below the knee,
-    // a quadratic through the knee, (1/ratio - 1) of the overshoot above it.
+    // static curve gain in dB for a level in dB, no makeup. 0 below the knee, quadratic through it, (1/ratio - 1) of
+    // the overshoot above
     public readonly float CurveAt(float levelDb)
     {
         float slope = 1f / Ratio - 1f;

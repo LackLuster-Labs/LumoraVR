@@ -8,18 +8,14 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// The first collider along a ray from origin, no further than range metres, triggers only when asked.
-// Users only strikes people instead, by the bodies the searches find them by, and nothing else stops
-// it; the slot it gives is the person's user root. Ignore leaves out a slot and everything under it.
-// With a root, origin, direction and range are in that slot's space and the hit still comes back in
-// world space. Hit Mesh Point turns a hit into the triangle and texture spot it struck.
 [Node("Physics/Queries/Raycast", Capability.Physics, Description = "The first collider along a ray from origin, no further than range metres, triggers only when asked.",
     Keywords = "ray, hit test, cast, shoot, laser, line of sight")]
+[Evaluates(Evaluation.Held)]
 public sealed class CastRay : ReadNode
 {
     [return: Port("hit")]
     public static bool Run(ScriptContext ctx, float3 origin, [Default(0, 0, 1)] float3 direction, out Slot? slot, out float3 point, out float3 normal,
-        out float distance, float range = 10f, bool triggers = false, bool usersOnly = false, Slot? ignore = null, Slot? root = null)
+        out float distance, float range = 10f, bool triggers = false, bool usersOnly = false, Slot? ignore = null, [TellsUnwired] Slot? root = null)
     {
         if (!ScriptRaySpace.ToWorld(ctx, root, ref origin, ref direction, ref range) || !ScriptPhysics.CanCast(origin, direction, range))
             return ScriptPhysics.Report(ctx, false, default, out slot, out point, out normal, out distance);

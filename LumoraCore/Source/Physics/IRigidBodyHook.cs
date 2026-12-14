@@ -3,9 +3,8 @@
 
 namespace Lumora.Core.Physics;
 
-// What a rigid body tells its platform body straight away rather than through the hook queue: its object
-// moved, called on the world thread for every move it hears of, so it only takes a note; and something is
-// about to read where the object is (a grab), so the last physics step goes into it now.
+// calls that skip the hook queue. object moved runs on the world thread every move so it only takes a note
+// object about to be read like a grab, the last physics step goes in right away
 public interface IRigidBodyHook
 {
     void SlotMoved();

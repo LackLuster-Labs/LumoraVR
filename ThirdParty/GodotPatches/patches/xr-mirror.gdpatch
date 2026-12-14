@@ -1,0 +1,411 @@
+about: copy the rendered left eye into a desktop mirror texture
+# RenderingServer.viewport_set_xr_mirror_texture(viewport, texture): 2D color attachment, empty RID disables
+# viewport_set_xr_mirror_warp(viewport, warp): texture UV to rendered-eye UV homography, y down
+# basis rows dot (u, v, 1); zero basis restores the middle crop with 10% trimmed
+# sample only the rendered region because unused swapchain pixels can contain older frames
+
+@@ file: servers/rendering/rendering_server.h | servers/rendering_server.h
+@@ hunk: server declaration
+@@ near: virtual RID viewport_create() = 0;
+@@ find
+	virtual void viewport_set_size(RID p_viewport, int p_width, int p_height, int p_view_count = 1) = 0;
+@@ replace
+	virtual void viewport_set_size(RID p_viewport, int p_width, int p_height, int p_view_count = 1) = 0;
+	// lumora: copies the left eye of an xr viewport into a texture each frame for the window -xlinka
+	virtual void viewport_set_xr_mirror_texture(RID p_viewport, RID p_texture) = 0;
+	virtual void viewport_set_xr_mirror_warp(RID p_viewport, const Basis &p_warp) = 0;
+@@ end
+
+@@ file: servers/rendering/rendering_server_default.h
+@@ hunk: server call
+@@ near: FUNCRIDSPLIT(viewport)
+@@ find
+	FUNC2(viewport_set_use_xr, RID, bool)
+#endif // XR_DISABLED
+@@ replace
+	FUNC2(viewport_set_use_xr, RID, bool)
+#endif // XR_DISABLED
+	FUNC2(viewport_set_xr_mirror_texture, RID, RID)
+	FUNC2(viewport_set_xr_mirror_warp, RID, const Basis &)
+@@ end
+
+@@ file: servers/rendering/rendering_server.cpp | servers/rendering_server.cpp
+@@ hunk: server binding
+@@ near: ClassDB::bind_method(D_METHOD("viewport_create"), &RenderingServer::viewport_create);
+@@ find
+	ClassDB::bind_method(D_METHOD("viewport_set_size", "viewport", "width", "height", "view_count"), &RenderingServer::viewport_set_size, DEFVAL(1));
+@@ replace
+	ClassDB::bind_method(D_METHOD("viewport_set_size", "viewport", "width", "height", "view_count"), &RenderingServer::viewport_set_size, DEFVAL(1));
+	ClassDB::bind_method(D_METHOD("viewport_set_xr_mirror_texture", "viewport", "texture"), &RenderingServer::viewport_set_xr_mirror_texture);
+	ClassDB::bind_method(D_METHOD("viewport_set_xr_mirror_warp", "viewport", "warp"), &RenderingServer::viewport_set_xr_mirror_warp);
+@@ end
+
+@@ file: servers/rendering/renderer_viewport.h
+@@ hunk: mirror target
+@@ near: // use xr interface to override camera positioning and projection matrices and control output
+@@ find
+		bool use_xr = false;
+@@ replace
+		bool use_xr = false;
+		// lumora: texture the left eye is copied into after each xr draw for the window, and the game's warp for it -xlinka
+		RID xr_mirror_texture;
+		Basis xr_mirror_warp;
+		bool xr_mirror_warp_set = false;
+@@ end
+
+@@ hunk: mirror call
+@@ near: void viewport_set_use_xr(RID p_viewport, bool p_use_xr);
+@@ find
+	void viewport_set_use_xr(RID p_viewport, bool p_use_xr);
+#endif // XR_DISABLED
+@@ replace
+	void viewport_set_use_xr(RID p_viewport, bool p_use_xr);
+#endif // XR_DISABLED
+	void viewport_set_xr_mirror_texture(RID p_viewport, RID p_texture);
+	void viewport_set_xr_mirror_warp(RID p_viewport, const Basis &p_warp);
+@@ end
+
+@@ file: servers/rendering/renderer_viewport.cpp
+@@ hunk: copy the eye after the xr draw
+@@ near: // render...
+@@ find
+				// and draw viewport
+				_draw_viewport(vp);
+
+				// commit our eyes
+@@ replace
+				// and draw viewport
+				_draw_viewport(vp);
+
+				// lumora: the window's copy of the left eye, taken while the eye image is still ours to read. the region
+				// is the part of the swapchain the headset drew this frame, in its own pixels -xlinka
+				if (vp->xr_mirror_texture.is_valid()) {
+					RSG::texture_storage->render_target_copy_view_to_texture(vp->render_target, 0, vp->xr_mirror_texture, xr_interface->get_render_region(), vp->xr_mirror_warp_set ? &vp->xr_mirror_warp : nullptr);
+				}
+
+				// commit our eyes
+@@ end
+
+@@ hunk: mirror setter
+@@ near: void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::ViewportScaling3DMode p_mode) {
+@@ find
+void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::ViewportScaling3DMode p_mode) {
+@@ replace
+void RendererViewport::viewport_set_xr_mirror_texture(RID p_viewport, RID p_texture) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+	viewport->xr_mirror_texture = p_texture;
+}
+
+void RendererViewport::viewport_set_xr_mirror_warp(RID p_viewport, const Basis &p_warp) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+	// lumora: a zero or broken matrix means none, the copy goes back to the plain middle crop -xlinka
+	viewport->xr_mirror_warp = p_warp;
+	viewport->xr_mirror_warp_set = p_warp.is_finite() && p_warp.determinant() != 0;
+}
+
+void RendererViewport::viewport_set_scaling_3d_mode(RID p_viewport, RSE::ViewportScaling3DMode p_mode) {
+@@ end
+
+@@ file: servers/rendering/storage/texture_storage.h
+@@ hunk: copy call
+@@ near: virtual RID render_target_get_override_color(RID p_render_target) const = 0;
+@@ find
+	virtual RID render_target_get_override_color(RID p_render_target) const = 0;
+@@ replace
+	virtual RID render_target_get_override_color(RID p_render_target) const = 0;
+	// lumora: copies one view of a render target into a texture, only the region of it that was drawn, through the warp
+	// when there is one. renderers without it do nothing -xlinka
+	virtual void render_target_copy_view_to_texture(RID p_render_target, uint32_t p_view, RID p_texture, const Rect2i &p_region, const Basis *p_warp) {}
+@@ end
+
+@@ file: servers/rendering/renderer_rd/storage_rd/texture_storage.h
+@@ hunk: mirror framebuffer
+@@ near: struct RenderTarget {
+@@ find
+		bool use_hdr = false;
+		bool use_debanding = false;
+@@ replace
+		bool use_hdr = false;
+		bool use_debanding = false;
+
+		// lumora: framebuffer over the texture one view gets copied into, and which texture it was made for -xlinka
+		RID copy_view_framebuffer;
+		RID copy_view_texture;
+@@ end
+
+@@ hunk: mirror shader slot
+@@ near: struct TexBlitPushConstant {
+@@ find
+public:
+	static TextureStorage *get_singleton();
+@@ replace
+	// lumora: shader for the window's copy of an xr eye, made the first time a copy runs -xlinka
+	struct XrMirrorCopy;
+	XrMirrorCopy *xr_mirror_copy = nullptr;
+	void _xr_mirror_copy_free();
+
+public:
+	static TextureStorage *get_singleton();
+@@ end
+
+@@ hunk: copy declaration
+@@ near: virtual RID render_target_get_override_color(RID p_render_target) const override;
+@@ find
+	virtual RID render_target_get_override_color(RID p_render_target) const override;
+@@ replace
+	virtual RID render_target_get_override_color(RID p_render_target) const override;
+	virtual void render_target_copy_view_to_texture(RID p_render_target, uint32_t p_view, RID p_texture, const Rect2i &p_region, const Basis *p_warp) override;
+@@ end
+
+@@ file: servers/rendering/renderer_rd/storage_rd/texture_storage.cpp
+@@ hunk: free the mirror shader
+@@ in: TextureStorage::~TextureStorage() {
+@@ find
+	rt_sdf.shader.version_free(rt_sdf.shader_version);
+@@ replace
+	rt_sdf.shader.version_free(rt_sdf.shader_version);
+	_xr_mirror_copy_free();
+@@ end
+
+@@ hunk: copy one view
+@@ near: RID TextureStorage::render_target_get_override_depth(RID p_render_target) const {
+@@ find
+RID TextureStorage::render_target_get_override_depth(RID p_render_target) const {
+@@ replace
+// lumora: the window's copy of one xr eye. a full screen triangle sends each pixel of the texture through the game's
+// homography into the part of the eye the headset drew. a runtime that lowers its eye size keeps the bigger swapchain
+// and draws into its top left, the rest of the image is whatever older frames left there, so anything outside the
+// drawn part comes out black and samples clamp half a texel inside it. shrinking past 1.5 texels a pixel takes four
+// taps so the window doesnt shimmer -xlinka
+class XrMirrorShaderRD : public ShaderRD {
+public:
+	XrMirrorShaderRD() {
+		static const char vertex_code[] = R"lumora(
+#version 450
+
+#VERSION_DEFINES
+
+layout(location = 0) out vec2 uv_interp;
+
+void main() {
+	vec2 base_arr[3] = vec2[](vec2(-1.0, -1.0), vec2(-1.0, 3.0), vec2(3.0, -1.0));
+	gl_Position = vec4(base_arr[gl_VertexIndex], 0.0, 1.0);
+	uv_interp = base_arr[gl_VertexIndex] * 0.5 + 0.5;
+}
+)lumora";
+		static const char fragment_code[] = R"lumora(
+#version 450
+
+#VERSION_DEFINES
+
+#define FLAG_LINEAR_SOURCE (1 << 0)
+
+layout(location = 0) in vec2 uv_interp;
+
+layout(set = 0, binding = 0) uniform sampler2D source_color;
+
+layout(push_constant, std430) uniform Params {
+	vec4 warp_x;
+	vec4 warp_y;
+	vec4 warp_z;
+	vec4 region;
+	vec4 inner;
+	vec2 source_size;
+	uint flags;
+	uint pad;
+}
+params;
+
+layout(location = 0) out vec4 frag_color;
+
+vec3 linear_to_srgb(vec3 color) {
+	const vec3 a = vec3(0.055f);
+	return mix((vec3(1.0f) + a) * pow(color.rgb, vec3(1.0f / 2.4f)) - a, 12.92f * color.rgb, lessThan(color.rgb, vec3(0.0031308f)));
+}
+
+vec4 tap(vec2 uv) {
+	return textureLod(source_color, clamp(uv, params.inner.xy, params.inner.zw), 0.0);
+}
+
+void main() {
+	vec3 p = vec3(uv_interp, 1.0);
+	vec3 h = vec3(dot(params.warp_x.xyz, p), dot(params.warp_y.xyz, p), dot(params.warp_z.xyz, p));
+	bool ahead = h.z > 1e-6;
+	vec2 eye_uv = h.xy / (ahead ? h.z : 1e-6);
+	vec2 uv = params.region.xy + eye_uv * params.region.zw;
+
+	vec2 du = dFdx(uv);
+	vec2 dv = dFdy(uv);
+	float footprint = max(length(du * params.source_size), length(dv * params.source_size));
+
+	vec4 color;
+	if (footprint > 1.5) {
+		du *= 0.25;
+		dv *= 0.25;
+		color = (tap(uv - du - dv) + tap(uv + du - dv) + tap(uv - du + dv) + tap(uv + du + dv)) * 0.25;
+	} else {
+		color = tap(uv);
+	}
+
+	bool inside = ahead && all(greaterThanEqual(eye_uv, vec2(0.0))) && all(lessThanEqual(eye_uv, vec2(1.0)));
+	if (!inside) {
+		color = vec4(0.0);
+	}
+	if (bool(params.flags & FLAG_LINEAR_SOURCE)) {
+		color.rgb = linear_to_srgb(clamp(color.rgb, vec3(0.0), vec3(1.0)));
+	}
+	frag_color = vec4(color.rgb, 1.0);
+}
+)lumora";
+		setup(vertex_code, fragment_code, nullptr, "XrMirrorShaderRD");
+	}
+};
+
+struct TextureStorage::XrMirrorCopy {
+	XrMirrorShaderRD shader;
+	RID version;
+	PipelineCacheRD pipeline;
+	bool tried = false;
+};
+
+struct XrMirrorPushConstant {
+	float warp[3][4];
+	float region[4];
+	float inner[4];
+	float source_size[2];
+	uint32_t flags;
+	uint32_t pad;
+};
+static_assert(sizeof(XrMirrorPushConstant) == 96, "xr mirror push constant has to match the shader");
+
+void TextureStorage::_xr_mirror_copy_free() {
+	if (xr_mirror_copy == nullptr) {
+		return;
+	}
+	if (xr_mirror_copy->version.is_valid()) {
+		xr_mirror_copy->shader.version_free(xr_mirror_copy->version);
+	}
+	memdelete(xr_mirror_copy);
+	xr_mirror_copy = nullptr;
+}
+
+void TextureStorage::render_target_copy_view_to_texture(RID p_render_target, uint32_t p_view, RID p_texture, const Rect2i &p_region, const Basis *p_warp) {
+	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
+	ERR_FAIL_NULL(rt);
+	RID dest = texture_get_rd_texture(p_texture);
+	if (dest.is_null()) {
+		return;
+	}
+
+	RID source;
+	if (rt->overridden.color.is_valid() && rt->view_count > 1) {
+		ERR_FAIL_UNSIGNED_INDEX(p_view, rt->view_count);
+		RenderTarget::RTOverridden::SliceKey key(rt->overridden.color, p_view);
+		if (!rt->overridden.cached_slices.has(key)) {
+			rt->overridden.cached_slices[key] = RD::get_singleton()->texture_create_shared_from_slice(RD::TextureView(), rt->overridden.color, p_view, 0);
+		}
+		source = rt->overridden.cached_slices[key];
+	} else if (rt->overridden.color.is_valid()) {
+		source = rt->overridden.color;
+	} else {
+		source = render_target_get_rd_texture_slice(p_render_target, p_view);
+	}
+	ERR_FAIL_COND(source.is_null());
+
+	if (rt->copy_view_texture != dest || !RD::get_singleton()->framebuffer_is_valid(rt->copy_view_framebuffer)) {
+		Vector<RID> attachments;
+		attachments.push_back(dest);
+		rt->copy_view_framebuffer = RD::get_singleton()->framebuffer_create(attachments);
+		rt->copy_view_texture = dest;
+	}
+	ERR_FAIL_COND(rt->copy_view_framebuffer.is_null());
+
+	RD::TextureFormat dest_format = RD::get_singleton()->texture_get_format(dest);
+	Size2i dest_size(dest_format.width, dest_format.height);
+	RD::TextureFormat source_format = RD::get_singleton()->texture_get_format(source);
+	Size2i source_size(source_format.width, source_format.height);
+	ERR_FAIL_COND(dest_size.x <= 0 || dest_size.y <= 0 || source_size.x <= 0 || source_size.y <= 0);
+
+	// the part the headset drew, all of it when the interface doesnt say
+	Rect2i drawn(Point2i(), source_size);
+	if (p_region.has_area()) {
+		Rect2i clipped = p_region.intersection(drawn);
+		if (clipped.has_area()) {
+			drawn = clipped;
+		}
+	}
+
+	// a float swapchain holds linear colour, the 8 bit ones already hold what a screen shows
+	bool linear = source_format.format == RD::DATA_FORMAT_R16G16B16A16_SFLOAT || source_format.format == RD::DATA_FORMAT_R32G32B32A32_SFLOAT || source_format.format == RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32;
+
+	// no warp from the game, the middle of the drawn part cut to the texture's shape with a tenth trimmed off for the
+	// corners a lens mask leaves undrawn
+	const float keep = 0.9f;
+	float drawn_aspect = float(drawn.size.x) / float(drawn.size.y);
+	float dest_aspect = float(dest_size.x) / float(dest_size.y);
+	Size2 section = dest_aspect > drawn_aspect ? Size2(keep, keep * drawn_aspect / dest_aspect) : Size2(keep * dest_aspect / drawn_aspect, keep);
+	Point2 corner = (Size2(1.0, 1.0) - section) * 0.5;
+	Basis warp = p_warp ? *p_warp : Basis(section.x, 0, corner.x, 0, section.y, corner.y, 0, 0, 1);
+
+	if (xr_mirror_copy == nullptr) {
+		xr_mirror_copy = memnew(XrMirrorCopy);
+	}
+	XrMirrorCopy &mirror = *xr_mirror_copy;
+	if (!mirror.tried) {
+		mirror.tried = true;
+		Vector<String> modes;
+		modes.push_back("\n");
+		mirror.shader.initialize(modes);
+		mirror.version = mirror.shader.version_create();
+		RID made = mirror.version.is_valid() ? mirror.shader.version_get_shader(mirror.version, 0) : RID();
+		if (made.is_valid()) {
+			mirror.pipeline.setup(made, RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), RD::PipelineDepthStencilState(), RD::PipelineColorBlendState::create_disabled(), 0);
+		} else {
+			WARN_PRINT("xr mirror: the copy shader did not build, the window gets a plain crop of the eye");
+		}
+	}
+	RID shader = mirror.version.is_valid() ? mirror.shader.version_get_shader(mirror.version, 0) : RID();
+
+	Vector2 size_f(source_size);
+	if (shader.is_null()) {
+		// the plain copy still keeps to the drawn part
+		Rect2 rect((Vector2(drawn.position) + corner * Vector2(drawn.size)) / size_f, section * Vector2(drawn.size) / size_f);
+		CopyEffects::get_singleton()->copy_to_fb_rect(source, rt->copy_view_framebuffer, Rect2i(Point2i(), dest_size), false, false, false, linear, RID(), false, true, false, false, rect);
+		return;
+	}
+
+	XrMirrorPushConstant push = {};
+	for (int i = 0; i < 3; i++) {
+		push.warp[i][0] = warp.rows[i].x;
+		push.warp[i][1] = warp.rows[i].y;
+		push.warp[i][2] = warp.rows[i].z;
+	}
+	push.region[0] = drawn.position.x / size_f.x;
+	push.region[1] = drawn.position.y / size_f.y;
+	push.region[2] = drawn.size.x / size_f.x;
+	push.region[3] = drawn.size.y / size_f.y;
+	push.inner[0] = (drawn.position.x + 0.5f) / size_f.x;
+	push.inner[1] = (drawn.position.y + 0.5f) / size_f.y;
+	push.inner[2] = (drawn.position.x + drawn.size.x - 0.5f) / size_f.x;
+	push.inner[3] = (drawn.position.y + drawn.size.y - 0.5f) / size_f.y;
+	push.source_size[0] = size_f.x;
+	push.source_size[1] = size_f.y;
+	push.flags = linear ? 1 : 0;
+
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	ERR_FAIL_NULL(material_storage);
+	RID sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ sampler, source }));
+
+	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(rt->copy_view_framebuffer, RD::DRAW_IGNORE_ALL);
+	RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, mirror.pipeline.get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(rt->copy_view_framebuffer)));
+	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, UniformSetCacheRD::get_singleton()->get_cache(shader, 0, u_source), 0);
+	RD::get_singleton()->draw_list_set_push_constant(draw_list, &push, sizeof(XrMirrorPushConstant));
+	RD::get_singleton()->draw_list_draw(draw_list, false, 1u, 3u);
+	RD::get_singleton()->draw_list_end();
+}
+
+RID TextureStorage::render_target_get_override_depth(RID p_render_target) const {
+@@ end

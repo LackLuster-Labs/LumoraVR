@@ -8,7 +8,8 @@
         <DetectWindowsVlcNativesRuntimeIdentifier>$([System.Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier)</DetectWindowsVlcNativesRuntimeIdentifier>
     </PropertyGroup>
     <PropertyGroup>
-    <VlcWindowsX86Enabled Condition="!$(DetectWindowsVlcNativesRuntimeIdentifier.Contains('arm64'))">true</VlcWindowsX86Enabled>
-    <VlcWindowsArm64Enabled Condition="$(DetectWindowsVlcNativesRuntimeIdentifier.Contains('arm64'))">true</VlcWindowsArm64Enabled>
+        <VlcWindowsX64Enabled Condition="$(DetectWindowsVlcNativesRuntimeIdentifier.Contains('x64'))">true</VlcWindowsX64Enabled>
+        <VlcWindowsX86Enabled Condition="$(DetectWindowsVlcNativesRuntimeIdentifier.Contains('x86'))">true</VlcWindowsX86Enabled>
+        <VlcWindowsArm64Enabled Condition="$(DetectWindowsVlcNativesRuntimeIdentifier.Contains('arm64'))">true</VlcWindowsArm64Enabled>
     </PropertyGroup>
 </Project>

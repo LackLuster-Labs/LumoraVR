@@ -6,17 +6,10 @@ using Lumora.Core.Math;
 
 namespace Lumora.Simulation.SoftBody;
 
-// FACE SAMPLES. A body meets the world through its particles alone, and a particle is a vertex of the mesh it was
-// built from: a bevelled box's flat top is one quad with a particle at each corner and nothing between them. A 25 cm
-// box set on a 46 cm jelly cube fitted inside those four corners, rested on their edges for a moment, pushed them
-// aside and sank into the jelly; dropped from 1.5 m it fell straight through the face. So across any face wider than
-// a contact can bridge, points spread over the triangle are asked about too, each moving the three corners it sits
-// between. They are only asked where the host has marked a body that gives as near (the zones), since against the
-// static world a face lying between its corners was never a problem: the floor and a draped box are larger than the
-// gap. -xlinka
+// Sample faces near host-marked bodies because vertex-only contacts let small bodies pass through large triangles. - xlinka
 public sealed partial class SoftBodySolver
 {
-    // Three particles and three weights per sample.
+    // three particles and three weights per sample
     private int[]? _sampleCorners;
     private float3[]? _sampleWeights;
     private int[]? _sampledTriangles;
@@ -24,7 +17,7 @@ public sealed partial class SoftBodySolver
 
     public int FaceSampleCount { get; private set; }
 
-    // World boxes round the bodies that give, marked by the host for this frame's steps.
+    // world boxes round movable bodies, set by the host for this frame's steps
     private float3[] _zoneMin = new float3[2];
     private float3[] _zoneMax = new float3[2];
     private int _zoneCount;
@@ -45,8 +38,6 @@ public sealed partial class SoftBodySolver
 
     public int SampleZoneCount => _zoneCount;
 
-    // Lays the samples about spacing apart, no more than four for every particle (spacing grows until they fit),
-    // and keeps them while the triangles and spacing stay. Returns how many there are.
     public int EnsureFaceSamples(float spacing)
     {
         var triangles = _restIndices;
@@ -82,8 +73,6 @@ public sealed partial class SoftBodySolver
         return count;
     }
 
-    // A grid of barycentric points over every triangle whose longest edge is two spacings or more, corners left out
-    // (they are particles) and a point on an edge laid by only one of the two triangles that share it.
     private int LayFaceSamples(float spacing, int[]? corners, float3[]? weights)
     {
         var triangles = _restIndices!;
@@ -139,12 +128,8 @@ public sealed partial class SoftBodySolver
         return false;
     }
 
-    // Each sample inside a zone is pushed out like a particle (host index: particle count + sample), its corners
-    // moved by their weights so the point lands where the push put it, at the speed they had. Against a body that
-    // gives it then settles like a particle would (MeetMovable), giving as the three corners together give at that
-    // point; against anything else its corners stop as particles on the world stop (StopCorner). Handed the point's
-    // own stop as an impulse instead, a corner carrying most of a sample's weight was kicked past still, away from
-    // the box, every step, and came back on the shape: the jelly under a box held like the world never slept.
+    // host index = particle count + sample
+    // no point stop impulse, a heavily weighted corner is kicked past still each step, jelly never sleeps ffs
     private void ResolveFaceSamples(ISoftBodyCollisionHandler collision, float radius, float dt)
     {
         var particles = _particles!;
@@ -200,20 +185,15 @@ public sealed partial class SoftBodySolver
             }
             if (own != float3.Zero)
             {
-                // A push at the point reaches each corner by its weight.
+                // a push at the point goes to each corner by its weight
                 var change = own * (particleInverse * dt);
                 NudgeCorner(a, change * w.x);
                 NudgeCorner(b, change * w.y);
                 NudgeCorner(c, change * w.z);
             }
-            // And a face lying on something stops going into it at the corners too, as a particle on it would, each by
-            // how much of the touch it carries. Only the point's own closing was taken out before, and the shape kept
-            // pulling the corners into the box beside it every step and the push putting them back: the jelly under a
-            // resting box never slowed below the speed of that tug of war and never slept.
-            // Held like the world, every corner of a face lying on it stops going into it and, with any grip at all,
-            // along it too: the creep is the shape tugging the corners a fraction of a millimetre a step, which the
-            // static friction holds outright on a particle lying on the world, and loose it kept the jelly under a box
-            // asleep on it awake for good. Against a body that gives, the touch's own friction does it (MeetMovable).
+            // stop the corners, stopping only the point leaves shape and push fighting, a jelly under a box never
+            // sleeps
+            // held like the world with any grip, no slide either, else the shapes sub-mm tug keeps it bloody awake
             float slip = held && Friction > 0f ? 0f : 1f;
             StopCorner(a, normal, surfaceVelocity, held ? 1f : MathF.Min(1f, w.x * spread), slip, dt);
             StopCorner(b, normal, surfaceVelocity, held ? 1f : MathF.Min(1f, w.y * spread), slip, dt);
@@ -236,9 +216,7 @@ public sealed partial class SoftBodySolver
         particle.Prev -= change * dt;
     }
 
-    // Which way is into a closed body at a particle (host index below the particle count) or a face sample (above
-    // it): against the mean of the faces round the particle, or the sample's own face. Taken once a contact pass,
-    // the first time a host asks. False for an open sheet, which has no inside.
+    // host index under particle count = particle, above = face sample. computed once per contact pass on first use
     private float3[]? _inward;
     private bool _inwardReady;
 
@@ -285,9 +263,7 @@ public sealed partial class SoftBodySolver
         return true;
     }
 
-    // INSIDE. Whether a point is enclosed by this body's closed surface: seen from inside, its triangles cover the whole
-    // sphere of directions, from outside they cancel to nothing. And the nearest point of the surface to it, with the
-    // outward normal there. For a rigid body that ended up inside the jelly (SquishyBody.FreeTrapped).
+    // INSIDE. triangles cover the whole sphere of directions from inside, cancel to nothing from outside
     public bool Encloses(in float3 point)
     {
         var particles = _particles;
@@ -346,7 +322,7 @@ public sealed partial class SoftBodySolver
         particle.Prev += move;
     }
 
-    // Speeds a corner up by change/dt, without moving it.
+    // adds change/dt to a corner's speed without moving it
     private void NudgeCorner(int index, in float3 change)
     {
         ref var particle = ref _particles![index];

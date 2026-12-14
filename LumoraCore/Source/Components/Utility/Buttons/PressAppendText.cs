@@ -13,7 +13,6 @@ public class PressAppendText : ButtonAction
 
     public readonly Sync<string> Text;
 
-    // Add the text at the front instead of the end.
     public readonly Sync<bool> Prepend;
 
     public PressAppendText()

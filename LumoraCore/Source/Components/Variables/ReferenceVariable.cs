@@ -3,15 +3,14 @@
 
 namespace Lumora.Core.Components.Variables;
 
-// Declares a named variable holding a reference to a world element: the slot an item should follow,
-// the user who owns it, whatever the content wants to hand around by name.
 [ComponentCategory("Data/Variables")]
-[ComponentGenericTypes(GenericTypeGroup.WorldElements)]
+// any component's list goes in one list type, the one graphs read lists through -xlinka
+[ComponentGenericTypes(GenericTypeGroup.WorldElements, typeof(Networking.Sync.ISyncList))]
 public class ReferenceVariable<T> : VariableBase<T> where T : class, IWorldElement
 {
     public readonly SyncRef<T> Reference;
 
-    // Adopt the identity's existing target on binding, or replace it with this one.
+    // false adopts the identity's existing target on bind, true replaces it with this one
     public readonly Sync<bool> OverrideOnBind;
 
     public ReferenceVariable()
@@ -24,17 +23,15 @@ public class ReferenceVariable<T> : VariableBase<T> where T : class, IWorldEleme
 
     public override bool OverridesOnBind => OverrideOnBind.Value;
 
-    // A driven Reference would take the write and then lose it again on the drive's next pass, so
-    // the scope says the write was refused instead of pretending it landed.
-    public override bool AcceptsWrites => !Reference.IsDriven;
+    // a driven Reference loses the write on the drive's next pass, so report it refused, unless the drive takes it
+    public override bool AcceptsWrites => Variables.TakesWrites(Reference);
 
     protected override bool HasLocalValue => true;
 
     protected override T LocalValue
     {
         get => Reference.Target;
-        // A destroyed element is dropped rather than stored: the ref would read back null anyway,
-        // and keeping the dead RefID around makes the variable look bound when it isn't.
+        // drop destroyed elements, the ref reads back null anyway and a dead RefID makes the variable look bound when it isn't
         set => Reference.Target = (value is { IsDestroyed: false } ? value : null)!;
     }
 }

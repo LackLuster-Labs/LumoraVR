@@ -7,14 +7,13 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// Opens the create-world dialog that the Home screen owns. Works from a popped-out panel too: it brings
-// the dash to Home first, because the dialog is part of that screen.
+// creating a world lives on the Worlds screen, so from a popped-out panel switch the dash there first - xlinka
 [ComponentCategory("Hidden")]
 public sealed class NewWorldWidgetPreset : ActionWidgetPreset
 {
-    protected override string Title => "New World";
+    protected override string Title => WidgetLocale.NewWorld.Resolve();
     protected override string? Icon => "new-world";
-    protected override color IconTint => DashTheme.Positive;
+    protected override color IconTint => ActionColour.Of(ActionColour.NewWorld);
 
     protected override bool Primary => true;
 
@@ -25,10 +24,10 @@ public sealed class NewWorldWidgetPreset : ActionWidgetPreset
             return;
         foreach (var screen in dash.Screens)
         {
-            if (screen is not HomeScreen home)
+            if (screen is not WorldsScreen worlds)
                 continue;
-            dash.SwitchTo(home);
-            home.OpenCreateMenu();
+            dash.SwitchTo(worlds);
+            worlds.OpenNewWorld();
             return;
         }
     }

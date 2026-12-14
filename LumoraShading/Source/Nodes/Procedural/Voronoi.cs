@@ -6,8 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// Distance to the nearest of a field of points, and a random value per point's cell. Angle offset
-// moves the points.
+// angle offset moves the points
 [Node("Procedural/Voronoi", Description = "Distance to the nearest of a field of points, and a random value per point's cell.")]
 public sealed class Voronoi : ShaderNode
 {

@@ -9,19 +9,17 @@ using System.Text;
 
 namespace Lumora.Core.Networking.Web;
 
-// Header text in and out of a script: one "Name: value" per line.
+// script header text, one "Name: value" per line
 internal static class ScriptWebHeaders
 {
-    // Framing and connection headers belong to the client. A script that could set them could desync
-    // the connection or smuggle a second request down it. User-Agent is fixed too, so script traffic
-    // always says what it is.
+    // a script setting framing or connection headers could desync the connection or smuggle a second request
+    // User-Agent fixed so script traffic stays identifiable
     private static readonly HashSet<string> Refused = new(StringComparer.OrdinalIgnoreCase)
     {
         "Host", "Content-Length", "Transfer-Encoding", "Connection", "Keep-Alive", "Upgrade", "TE",
         "Trailer", "Expect", "User-Agent",
     };
 
-    // These describe the body, so they ride on the content object rather than the request.
     private static readonly HashSet<string> ContentHeaders = new(StringComparer.OrdinalIgnoreCase)
     {
         "Content-Type", "Content-Language", "Content-Encoding", "Content-Disposition", "Content-MD5",
@@ -33,8 +31,8 @@ internal static class ScriptWebHeaders
 
     public static bool IsContentHeader(string name) => ContentHeaders.Contains(name);
 
-    // Blank lines, lines with no colon, names that are not HTTP tokens and values with control or
-    // non-ASCII characters are skipped rather than failing the request, and so is every refused name.
+    // blank lines, no colon, non-token names, values with control or non-ASCII chars and refused names are skipped,
+    // the request doesn't fail
     public static List<KeyValuePair<string, string>> Parse(string? text)
     {
         var headers = new List<KeyValuePair<string, string>>();
@@ -56,8 +54,6 @@ internal static class ScriptWebHeaders
         return headers;
     }
 
-    // Response and content headers as the server sent them, one line per value. Stops early once past
-    // limit, so the caller can refuse an oversized block without building all of it.
     public static string Format(HttpResponseMessage response, int limit)
     {
         var builder = new StringBuilder();

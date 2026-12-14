@@ -7,10 +7,6 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components.Utility;
 
-// Steps a numeric field by a fixed amount when the control is worked, held inside a range.
-//
-// Rotations step by composing rather than adding, and have no component range, so Min, Max and Wrap
-// do nothing for a floatQ target. -xlinka
 [ComponentCategory("Interaction/Touch")]
 [ComponentGenericTypes(
     typeof(int), typeof(long), typeof(float), typeof(double),
@@ -20,17 +16,15 @@ public class TouchStepValue<T> : TouchResponder
 {
     public readonly SyncRef<IField<T>> TargetValue;
 
-    // Negative steps down.
+    // negative steps down
     public readonly Sync<T> Delta;
 
     public readonly Sync<T> Min;
 
     public readonly Sync<T> Max;
 
-    // Come round to the other end of the range instead of stopping at it.
     public readonly Sync<bool> Wrap;
 
-    // Whether the range limits are enforced at all.
     public readonly Sync<bool> UseRange;
 
     public static bool IsValidGenericType => DrivenValueTypes.SupportsStep(typeof(T));

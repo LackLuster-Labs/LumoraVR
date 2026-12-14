@@ -7,31 +7,23 @@ using Helio.UI;
 
 namespace Lumora.Core.Components.Utility;
 
-// A number typed into the TextInput on this slot. What is typed is read into ParsedValue, clamped and rounded,
-// and when typing ends the text is rewritten in Format; when ParsedValue changes from elsewhere (a slider
-// copied into it) the text follows. Wire ParsedValue to whatever the field edits.
-//
-// Typing happens on the typist's machine, so the parse does too. The text follows the value on the authority,
-// and only when the text no longer reads as the value: what someone is typing already reads as what it set,
-// so it is never written over under them. Nothing runs per frame. -xlinka
 [ComponentCategory("Utility/Text")]
 public sealed class TextInputFloatParser : Component
 {
     public readonly Sync<float> ParsedValue;
 
-    // Read the text on every change while typing, not only when typing ends.
+    // parse on every change while typing, not only when editing ends
     public readonly Sync<bool> ParseContinuously;
 
-    // Rewrite the text when ParsedValue changes from elsewhere.
     public readonly Sync<bool> UpdateTextFromValue;
 
     public readonly Sync<float> Min;
     public readonly Sync<float> Max;
 
-    // Seven or more keeps every digit.
+    // 7+ keeps every digit
     public readonly Sync<int> DecimalPlaces;
 
-    // A standard numeric format: N, F2, P0. Empty writes the shortest exact form.
+    // standard numeric format (N, F2, P0), empty = shortest exact form
     public readonly Sync<string> Format;
 
     private TextInput? _input;
@@ -116,7 +108,6 @@ public sealed class TextInputFloatParser : Component
             ParsedValue.Value = value;
     }
 
-    // The text follows the value, where it no longer reads as it.
     private void Follow()
     {
         float value = ParsedValue.Value;

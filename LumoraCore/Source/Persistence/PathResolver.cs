@@ -7,16 +7,7 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Core.Persistence;
 
-// Every file the engine writes lives under ONE folder: logs, the local asset database, the content
-// cache, config, the local home, keys, temp files, the video tools. The folder is Godot's user://
-// directory, which the project pins to a custom name so it reads <platform data dir>/LumoraVR instead
-// of the stock <platform data dir>/Godot/app_userdata/LumoraVR. Godot's own log and shader cache land
-// in the same place that way, so there is exactly one folder to open and one folder to wipe.
-//
-// The static default mirrors what Godot resolves on each desktop platform, so anything that runs
-// before the bootstrap autoload, or outside Godot entirely like the check harnesses, agrees with it.
-// Android has no stable rule from managed code, so there the bootstrap's Initialize call is the only
-// source of truth. -xlinka
+// bootstrap supplies the user directory and Android has no reliable pre-bootstrap fallback - xlinka
 public static class PathResolver
 {
     public const string FolderName = "LumoraVR";
@@ -27,7 +18,6 @@ public static class PathResolver
 
     public static bool IsInitialized => _initialized;
 
-    // The three-way split older code grew up on. All of them mean the same folder now.
     public static string LocalPath => Root;
     public static string RoamingPath => Root;
     public static string CachePath => Root;
@@ -55,8 +45,7 @@ public static class PathResolver
         _initialized = true;
     }
 
-    // The old entry point. The first folder is the one that survives; the other two were never
-    // anything but the same folder under a different name once everything moved in together.
+    // legacy entry point, only the first folder is used, the other two are the same folder
     public static void initialize(string localPath, string roamingPath, string cachePath) => Initialize(localPath);
 
     private static string DefaultRoot()

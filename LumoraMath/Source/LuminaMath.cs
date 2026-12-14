@@ -5,10 +5,6 @@ using System;
 
 namespace Lumora.Core.Math;
 
-/// <summary>
-/// Math helper functions for Lumora.
-/// Named after "Lumina" (light/luminosity) to match Lumora's theme.
-/// </summary>
 public static class LuminaMath
 {
     public const float PI = (float)System.Math.PI;

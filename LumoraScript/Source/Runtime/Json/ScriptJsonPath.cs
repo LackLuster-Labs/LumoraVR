@@ -9,18 +9,15 @@ using System.Text;
 
 namespace Lumora.Script;
 
-// A path to one value inside JSON: names and indexes, as in users[0].name, $.a["b.c"] or [2]. A leading $
-// is the value itself; a plain name runs to the next dot or bracket, and a bracketed one is quoted with '
-// or " and takes \ escapes. A negative index counts from the end.
-//
-// Setting makes what is missing on the way, an object for a name and an array for index 0, and an index
-// one past the end appends. It never replaces a value of the wrong kind to get through it: that fails and
-// leaves everything as it was. -xlinka
+// users[0].name, $.a["b.c"], [2]. leading $ is the value itself. bracketed names quote with ' or " and take \
+// escapes.
+// negative index counts from the end. set makes what's missing: object for a name, array for index 0.
+// one past the end appends. a value of the wrong kind on the way fails and changes nothing -xlinka
 public sealed class ScriptJsonPath
 {
     public const int MaxLength = 1024;
 
-    // What a path goes through; an index step has a null name.
+    // an index step has a null name
     public readonly record struct Step(string? Name, int Index);
 
     private static readonly ConcurrentDictionary<string, ScriptJsonPath> Recent = new(StringComparer.Ordinal);
@@ -34,7 +31,7 @@ public sealed class ScriptJsonPath
 
     public IReadOnlyList<Step> Steps => _steps;
 
-    // Read once per text: a script that walks the same path every frame parses it once.
+    // cached per text, a script walking the same path every frame parses it once
     public static bool TryParse(string? text, out ScriptJsonPath path, out string error)
     {
         path = null!;
@@ -208,7 +205,7 @@ public sealed class ScriptJsonPath
         return true;
     }
 
-    // container with the rest of the path from step on set to value; null container is one made to fit.
+    // container with the rest of the path from step on set to value, null container is one made to fit
     private bool TrySetAt(ScriptCollectionBudget budget, ScriptJson? container, int step, ScriptJson value, out ScriptJson result)
     {
         result = null!;

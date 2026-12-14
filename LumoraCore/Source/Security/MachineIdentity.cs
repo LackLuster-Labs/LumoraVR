@@ -9,29 +9,20 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Security;
 
-/// <summary>
-/// This install's cryptographic machine identity: an RSA keypair generated once and persisted, with
-/// the private half encrypted at rest. The MachineID is the hash of the PUBLIC key, so it's
-/// self-certifying. You can't claim a MachineID you don't hold the key for, and the join handshake
-/// makes you sign a fresh nonce with the private half to prove you actually hold it. That's what turns
-/// a MachineID from a free-text string anyone can type into something a ban can actually pin to.
-///
-/// This is the machine layer only. Proving WHICH logged-in account you are is a separate cloud-backed
-/// layer that sits on top of this later (the join handshake already leaves room for it). -xlinka
-/// </summary>
+// MachineID hashes the persistent RSA public key; nonce signatures prove key possession
+// encrypt the private key at rest; account identity is checked separately - xlinka
 public sealed class MachineIdentity
 {
     private static readonly Lazy<MachineIdentity> _local = new(LoadOrCreate);
 
-    /// <summary>The machine identity for this install, lazily loaded or created on first use.</summary>
     public static MachineIdentity Local => _local.Value;
 
     private readonly RSA _rsa;
 
-    /// <summary>Public key as DER-encoded SubjectPublicKeyInfo. Safe to hand to a host over the wire.</summary>
+    // DER SubjectPublicKeyInfo, safe to send over the wire
     public byte[] PublicKey { get; }
 
-    /// <summary>Self-certifying machine id: url-safe base64 of SHA256(public key).</summary>
+    // url-safe base64 of SHA256(public key)
     public string MachineId { get; }
 
     private MachineIdentity(RSA rsa)
@@ -41,35 +32,40 @@ public sealed class MachineIdentity
         MachineId = ComputeMachineId(PublicKey);
     }
 
-    /// <summary>Sign a challenge payload with our private machine key (RSA SHA256 PKCS1).</summary>
+    // RSA SHA256 PKCS1
     public byte[] SignChallenge(byte[] payload)
         => _rsa.SignData(payload, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
 
-    /// <summary>
-    /// Build the byte payload that actually gets signed/verified for one step of the join handshake.
-    /// Prefixing the nonce with a context label is domain separation: a signature made to prove one thing
-    /// (say, that you're the host) can't be lifted and replayed to prove another (that you're a joiner),
-    /// even if the nonces ever lined up. Both sides build this the same way. -xlinka
-    /// </summary>
-    public static byte[] BuildJoinPayload(byte[] nonce, string context)
+    // domain-separate nonce signatures by context; when supplied, bind the exact link key exchange against relayed proofs
+    // both ends must encode the same payload - xlinka
+    public static byte[] BuildJoinPayload(byte[] nonce, string context, byte[]? linkBinding)
     {
         var prefix = System.Text.Encoding.UTF8.GetBytes(context + ":");
-        var payload = new byte[prefix.Length + (nonce?.Length ?? 0)];
-        Buffer.BlockCopy(prefix, 0, payload, 0, prefix.Length);
-        if (nonce != null && nonce.Length > 0)
-            Buffer.BlockCopy(nonce, 0, payload, prefix.Length, nonce.Length);
+        int nonceLength = nonce?.Length ?? 0;
+        int bindingLength = linkBinding?.Length ?? 0;
+        var payload = new byte[prefix.Length + 2 + nonceLength + 2 + bindingLength];
+        int at = 0;
+        Buffer.BlockCopy(prefix, 0, payload, at, prefix.Length);
+        at += prefix.Length;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(payload.AsSpan(at, 2), (ushort)nonceLength);
+        at += 2;
+        if (nonceLength > 0)
+            Buffer.BlockCopy(nonce!, 0, payload, at, nonceLength);
+        at += nonceLength;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(payload.AsSpan(at, 2), (ushort)bindingLength);
+        at += 2;
+        if (bindingLength > 0)
+            Buffer.BlockCopy(linkBinding!, 0, payload, at, bindingLength);
         return payload;
     }
 
-    /// <summary>Compute the self-certifying machine id for a DER SPKI public key.</summary>
     public static string ComputeMachineId(byte[] publicKeySpki)
     {
         var hash = SHA256.HashData(publicKeySpki);
-        // url-safe base64, no padding. 32-byte hash lands at 43 chars, well under the 128 wire cap.
+        // url-safe base64, no padding. 32-byte hash lands at 43 chars, well under the 128 wire cap
         return Convert.ToBase64String(hash).Replace('+', '-').Replace('/', '_').TrimEnd('=');
     }
 
-    /// <summary>True if the claimed machine id really is the hash of the presented public key.</summary>
     public static bool IsMachineIdForKey(string? machineId, byte[]? publicKeySpki)
     {
         if (string.IsNullOrEmpty(machineId) || publicKeySpki == null || publicKeySpki.Length == 0)
@@ -77,11 +73,7 @@ public sealed class MachineIdentity
         return string.Equals(machineId, ComputeMachineId(publicKeySpki), StringComparison.Ordinal);
     }
 
-    /// <summary>
-    /// Verify a joiner's challenge answer. The signature has to be valid for the nonce under the
-    /// presented public key, AND that public key has to hash to the claimed MachineID. Both together
-    /// prove the joiner holds the private key behind the MachineID they're claiming, no more, no less.
-    /// </summary>
+    // valid signature for the nonce under the presented key AND that key hashes to the claimed MachineID. both together prove the private key is held, no more
     public static bool VerifyChallenge(string? claimedMachineId, byte[]? publicKeySpki, byte[]? nonce, byte[]? signature)
     {
         if (!IsMachineIdForKey(claimedMachineId, publicKeySpki))
@@ -89,11 +81,7 @@ public sealed class MachineIdentity
         return VerifyRsaSignature(publicKeySpki, nonce, signature);
     }
 
-    /// <summary>
-    /// Verify an RSA SHA256/PKCS1 signature over <paramref name="data"/> with a DER SubjectPublicKeyInfo
-    /// key. Used for the ACCOUNT signature at join, where the host verifies against the key it fetched
-    /// from the cloud for the joiner's account. Returns false (never throws) on any bad input. -xlinka
-    /// </summary>
+    // ACCOUNT signature at join, the host verifies against the key fetched from the cloud. false on bad input, never throws -xlinka
     public static bool VerifyRsaSignature(byte[]? publicKeySpki, byte[]? data, byte[]? signature)
     {
         if (publicKeySpki == null || publicKeySpki.Length == 0 || data == null || data.Length == 0
@@ -108,7 +96,7 @@ public sealed class MachineIdentity
         }
         catch (Exception ex)
         {
-            // Garbage key/signature should read as "nope", not blow up the join handler. -xlinka
+            // garbage key or signature is a plain false, never blow up the join handler -xlinka
             LumoraLogger.Warn($"MachineIdentity: RSA verify threw ({ex.Message}); treating as failed.");
             return false;
         }
@@ -117,29 +105,46 @@ public sealed class MachineIdentity
     private static MachineIdentity LoadOrCreate()
     {
         var path = KeyPath();
+        string? failure = null;
         try
         {
-            if (File.Exists(path))
+            // a key half written by a crash falls back to the copy the last write kept
+            RSA? loaded = null;
+            DurableFile.Read(path, bytes =>
             {
-                var pkcs8 = LocalEncryption.Decrypt(File.ReadAllBytes(path));
                 var rsa = RSA.Create();
-                rsa.ImportPkcs8PrivateKey(pkcs8, out _);
-                return new MachineIdentity(rsa);
-            }
+                try
+                {
+                    rsa.ImportPkcs8PrivateKey(LocalEncryption.Decrypt(bytes), out _);
+                    loaded = rsa;
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    rsa.Dispose();
+                    failure = ex.Message;
+                    return false;
+                }
+            });
+            if (loaded != null)
+                return new MachineIdentity(loaded);
         }
         catch (Exception ex)
         {
-            // A key we can't read (corruption, vault rotated) just means a new identity. The old
-            // MachineID stops working, which is the same as a reinstall. Not worth hard-failing. -xlinka
-            LumoraLogger.Warn($"MachineIdentity: couldn't load existing key ({ex.Message}); generating a new one.");
+            failure = ex.Message;
+        }
+        if (DurableFile.Exists(path))
+        {
+            // unreadable key, corrupt or vault rotated, means a new identity. old MachineID stops working like a
+            // reinstall. not worth hard failing -xlinka
+            LumoraLogger.Warn($"MachineIdentity: couldn't load existing key ({failure}); generating a new one.");
         }
 
         var created = RSA.Create(2048);
         try
         {
             var pkcs8 = created.ExportPkcs8PrivateKey();
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllBytes(path, LocalEncryption.Encrypt(pkcs8));
+            DurableFile.Write(path, LocalEncryption.Encrypt(pkcs8));
             if (OperatingSystem.IsWindows())
             {
                 try { File.SetAttributes(path, FileAttributes.Hidden); } catch { /* best effort */ }

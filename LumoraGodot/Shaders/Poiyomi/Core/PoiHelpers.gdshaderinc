@@ -1,9 +1,7 @@
-// Ported from Poiyomi Toon Shader 10.0.24 (MIT, Poiyomi Labs); see LICENSE.txt.
-// Poiyomi's shared helpers: color, blend, mask, random, rotation, edge and camera math, and the global
-// theme colors.
-// Helpers that read the camera or the object take PoiMesh / PoiCam first. Spherical harmonics, lightmaps,
-// shadow masks, baked GI and the camera-mode globals have no counterpart here: the environment supplies
-// ambient and reflections.
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+// Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
+// no SH, lightmaps, shadow masks, baked GI or camera-mode globals: environment supplies ambient and reflections
 
 #define EPSILON 0.000001
 #define PI_OVER_2 1.5707963
@@ -14,7 +12,6 @@
 #define INV_TWO_PI 0.15915494309
 #define DielectricSpec vec4(0.04, 0.04, 0.04, 1.0 - 0.04)
 
-// Unity's linear color space constants.
 #define POI_COLOR_SPACE_GREY vec4(0.214041144, 0.214041144, 0.214041144, 0.5)
 #define POI_COLOR_SPACE_DOUBLE vec4(4.59479380, 4.59479380, 4.59479380, 2.0)
 #define POI_COLOR_SPACE_DIELECTRIC_SPEC vec4(0.04, 0.04, 0.04, 1.0 - 0.04)
@@ -28,14 +25,13 @@
 #define POI_ERROR(poiMesh, gridSize) mix(vec3(1.0, 0.0, 1.0), vec3(0.0), float(mod(floor((poiMesh.worldPos.x) * gridSize) + floor((poiMesh.worldPos.y) * gridSize) + floor((poiMesh.worldPos.z) * gridSize), 2.0) == 0.0))
 #define POI_NAN uintBitsToFloat(4294967295u)
 
-// glsl_mod behaves better on negative numbers, and
-// in some situations actually outperforms HLSL's fmod()
+// glsl_mod behaves better on negative numbers and sometimes actually outperforms HLSL's fmod()
 #define glsl_mod(x, y) ((x) - (y) * floor((x) / (y)))
 
 // sin/cos handling for large values
 #define mod2pi(x) (fract((x) / TAU) * TAU)
 
-// HLSL's fmod: the result takes the sign of x.
+// HLSL's fmod, the result takes the sign of x
 float poiFmod(float x, float y)
 {
 	return x - y * trunc(x / y);
@@ -56,8 +52,7 @@ vec4 poiFmod(vec4 x, vec4 y)
 	return x - y * trunc(x / y);
 }
 
-// Clip position of the fragment (pixel xy from the top-left, depth, w) to a screen position whose xy / w
-// is Poiyomi's screen UV, y up.
+// fragment clip pos (pixel xy from top-left, depth, w) to a screen pos whose xy / w is the Poiyomi screen UV, y up
 vec4 poiTransformClipSpacetoScreenSpaceFrag(in PoiCam poiCam, vec4 clipPos)
 {
 	vec4 positionSS = vec4(clipPos.xyz * clipPos.w, clipPos.w);
@@ -88,7 +83,7 @@ float perceptualRoughnessToMipmapLevel(float perceptualRoughness)
 	return perceptualRoughness * POI_SPECCUBE_LOD_STEPS;
 }
 
-// Normal maps arrive as two- or three-channel textures; every unpack variant rebuilds z from xy.
+// normal maps come in as 2 or 3 channel textures, every unpack variant rebuilds z from xy
 vec3 UnpackScaleNormalDXT5nm(vec4 packednormal, float bumpScale)
 {
 	return poiUnpackNormal(packednormal, bumpScale);
@@ -152,14 +147,13 @@ vec3 BoxProjectedCubemapDirection(vec3 worldRefl, vec3 worldPos, vec4 cubemapCen
 	return worldRefl;
 }
 
-// Convert rgb to luminance
-// with rgb in linear space with sRGB primaries and D65 white point
+// linear rgb, sRGB primaries, D65 white point
 float LinearRgbToLuminance(vec3 linearRgb)
 {
 	return dot(linearRgb, vec3(0.2126729, 0.7151522, 0.0721750));
 }
 
-// Eye depth over the far plane for a raw (reversed) depth sample.
+// eye depth / far plane from a raw (reversed) depth sample
 float Linear01Depth(in PoiCam poiCam, float rawDepth)
 {
 	return poiLinearEyeDepth(poiCam, rawDepth) / poiCam.farPlane;
@@ -203,7 +197,7 @@ vec4 PoiWorldToClipPos(in PoiCam poiCam, vec3 pos)
 	return poiCam.projectionMatrix * (poiCam.viewMatrix * vec4(pos, 1.0));
 }
 
-// xy / w is Poiyomi's screen UV (y up) for a clip position from PoiObjectToClipPos / PoiWorldToClipPos.
+// xy / w = Poiyomi screen UV (y up), for a clip pos from PoiObjectToClipPos / PoiWorldToClipPos
 vec4 PoiComputeScreenPos(in PoiCam poiCam, vec4 pos)
 {
 	vec4 o = pos * 0.5;
@@ -212,7 +206,7 @@ vec4 PoiComputeScreenPos(in PoiCam poiCam, vec4 pos)
 	return o;
 }
 
-// Cubemaps are linear: no HDR decode.
+// cubemaps are linear, no HDR decode
 vec3 PoiDecodeHDR(vec4 data, vec4 decodeInstructions)
 {
 	return data.rgb;
@@ -243,7 +237,6 @@ vec2 poiUV(vec2 uv, vec4 tex_st)
 	return uv * tex_st.xy + tex_st.zw;
 }
 
-//Lighting Helpers
 float CalculateLuminance(vec3 color)
 {
 	return color.r * 0.299 + color.g * 0.587 + color.b * 0.114;
@@ -269,7 +262,6 @@ float dotToDegrees(float d)
 	return degrees(acos(d));
 }
 
-// Convenience overload: compute dot for you
 float dotToDegrees(vec3 a, vec3 b)
 {
 	return dotToDegrees(dot(normalize(a), normalize(b)));
@@ -288,7 +280,7 @@ bool IsInMirror(in PoiCam poiCam)
 	return poiCam.isMirror;
 }
 
-// Works with generic oblique-projection mirrors.
+// works with any oblique-projection mirror
 bool PoiIsMirrorCamera(in PoiCam poiCam)
 {
 	return IsInMirror(poiCam);
@@ -299,7 +291,7 @@ bool IsOrthographicCamera(in PoiCam poiCam)
 	return poiCam.isOrthographic;
 }
 
-// Unity's camera-to-world has +Z forward; origin minus its +Z point is the view's +Z axis (backward).
+// camera-to-world has +Z forward so origin minus its +Z point is the views +Z axis (backward)
 vec3 getCameraForward(in PoiCam poiCam)
 {
 	vec3 forward = vec3(0.0, 0.0, 1.0);
@@ -333,8 +325,7 @@ float poiMax(vec4 i)
 	return max(max(max(i.x, i.y), i.z), i.w);
 }
 
-// calculateNormal fetches at the call site: a function may only take textures that share one filter and
-// repeat setting.
+// calculateNormal fetches at the call site, a function can only take textures sharing one filter and repeat setting
 vec3 poiCalculateNormalFromTexel(in vec3 baseNormal, in PoiMesh poiMesh, in vec4 packedNormal, in float normalIntensity)
 {
 	vec3 normal = PoiUnpackNormalScale(packedNormal, normalIntensity);
@@ -466,7 +457,6 @@ vec4 poiBlend(float sourceFactor, vec4 sourceColor, float destinationFactor, vec
 	return mix(blendData[int(sourceFactor)] * sourceColor + blendData[int(destinationFactor)] * destinationColor, sourceColor, sA);
 }
 
-// Color burn
 float blendColorBurn(float base, float blend)
 {
 	return (blend == 0.0) ? blend : max((1.0 - ((1.0 - base) * (1.0 / blend))), 0.0);
@@ -477,7 +467,6 @@ vec3 blendColorBurn(vec3 base, vec3 blend)
 	return vec3(blendColorBurn(base.r, blend.r), blendColorBurn(base.g, blend.g), blendColorBurn(base.b, blend.b));
 }
 
-// Color Dodge
 float blendColorDodge(float base, float blend)
 {
 	return (blend == 1.0) ? blend : min(base / (1.0 - blend), 1.0);
@@ -488,7 +477,6 @@ vec3 blendColorDodge(vec3 base, vec3 blend)
 	return vec3(blendColorDodge(base.r, blend.r), blendColorDodge(base.g, blend.g), blendColorDodge(base.b, blend.b));
 }
 
-// Darken
 float blendDarken(float base, float blend)
 {
 	return min(blend, base);
@@ -499,7 +487,6 @@ vec3 blendDarken(vec3 base, vec3 blend)
 	return vec3(blendDarken(base.r, blend.r), blendDarken(base.g, blend.g), blendDarken(base.b, blend.b));
 }
 
-// Overlay
 float blendOverlay(float base, float blend)
 {
 	return base < 0.5 ? (2.0 * base * blend) : (1.0 - 2.0 * (1.0 - base) * (1.0 - blend));
@@ -510,7 +497,6 @@ vec3 blendOverlay(vec3 base, vec3 blend)
 	return vec3(blendOverlay(base.r, blend.r), blendOverlay(base.g, blend.g), blendOverlay(base.b, blend.b));
 }
 
-// Lighten
 float blendLighten(float base, float blend)
 {
 	return max(blend, base);
@@ -521,20 +507,18 @@ vec3 blendLighten(vec3 base, vec3 blend)
 	return vec3(blendLighten(base.r, blend.r), blendLighten(base.g, blend.g), blendLighten(base.b, blend.b));
 }
 
-// Linear Dodge
 float blendLinearDodge(float base, float blend)
 {
-	// Note : Same implementation as BlendAddf
+	// same as BlendAddf
 	return min(base + blend, 1.0);
 }
 
 vec3 blendLinearDodge(vec3 base, vec3 blend)
 {
-	// Note : Same implementation as BlendAdd
+	// same as BlendAdd
 	return base + blend;
 }
 
-// Multiply
 float blendMultiply(float base, float blend)
 {
 	return base * blend;
@@ -545,7 +529,6 @@ vec3 blendMultiply(vec3 base, vec3 blend)
 	return base * blend;
 }
 
-// Normal
 float blendNormal(float base, float blend)
 {
 	return blend;
@@ -556,7 +539,6 @@ vec3 blendNormal(vec3 base, vec3 blend)
 	return blend;
 }
 
-// Screen
 float blendScreen(float base, float blend)
 {
 	return 1.0 - ((1.0 - base) * (1.0 - blend));
@@ -567,7 +549,6 @@ vec3 blendScreen(vec3 base, vec3 blend)
 	return vec3(blendScreen(base.r, blend.r), blendScreen(base.g, blend.g), blendScreen(base.b, blend.b));
 }
 
-// Subtract
 float blendSubtract(float base, float blend)
 {
 	return max(base - blend, 0.0);
@@ -590,7 +571,6 @@ vec3 blendMixed(vec3 base, vec3 blend)
 
 vec3 customBlend(vec3 base, vec3 blend, float blendType, float alpha)
 {
-	// Compute all blend results
 	vec3 r0 = mix(base, blend, alpha);                         // Normal (0)
 	vec3 r1 = mix(base, blendDarken(base, blend), alpha);      // Darken (1)
 	vec3 r2 = base * mix(vec3(1.0), blend, alpha);             // Multiply (2)
@@ -601,7 +581,6 @@ vec3 customBlend(vec3 base, vec3 blend, float blendType, float alpha)
 	vec3 r9 = mix(base, blendOverlay(base, blend), alpha);     // Overlay (9)
 	vec3 r20 = mix(base, blendMixed(base, blend), alpha);      // Mixed (20)
 
-	// Branchless selection
 	float t = blendType;
 	float w0 = clamp(1.0 - abs(t - 0.0), 0.0, 1.0);
 	float w1 = clamp(1.0 - abs(t - 1.0), 0.0, 1.0);
@@ -623,7 +602,6 @@ vec3 customBlend(vec3 base, vec3 blend, float blendType)
 
 float customBlend(float base, float blend, float blendType, float alpha)
 {
-	// Compute all blend results
 	float r0 = mix(base, blend, alpha);                         // Normal (0)
 	float r2 = base * mix(1.0, blend, alpha);                   // Multiply (2)
 	float r5 = mix(base, blendLighten(base, blend), alpha);     // Lighten (5)
@@ -633,7 +611,6 @@ float customBlend(float base, float blend, float blendType, float alpha)
 	float r9 = mix(base, blendOverlay(base, blend), alpha);     // Overlay (9)
 	float r20 = mix(base, blendMixed(base, blend), alpha);      // Mixed (20)
 
-	// Branchless selection
 	float t = blendType;
 	float w0 = clamp(1.0 - abs(t - 0.0), 0.0, 1.0);
 	float w2 = clamp(1.0 - abs(t - 2.0), 0.0, 1.0);
@@ -652,10 +629,9 @@ float customBlend(float base, float blend, float blendType)
 	return customBlend(base, blend, blendType, 1.0);
 }
 
-// 0 replace, 1 subtract, 2 multiply, 3 divide, 4 min, 5 max, 6 average, 7 add.
+// 0 replace, 1 subtract, 2 multiply, 3 divide, 4 min, 5 max, 6 average, 7 add
 float maskBlend(float baseMask, float blendMask, float blendType)
 {
-	// Compute all blend results (GPU parallelism)
 	float replace = blendMask;
 	float subtract = baseMask - blendMask;
 	float multiply = baseMask * blendMask;
@@ -665,7 +641,6 @@ float maskBlend(float baseMask, float blendMask, float blendType)
 	float average = (baseMask + blendMask) * 0.5;
 	float add = baseMask + blendMask;
 
-	// Branchless selection using step functions
 	float t = blendType + 0.5;
 	float w0 = step(t, 1.0);
 	float w1 = step(1.0, t) * step(t, 2.0);
@@ -692,33 +667,25 @@ float globalMaskBlend(float baseMask, float globalMaskIndex, float blendType, Po
 	}
 }
 
-// Standardized mask processing with channel blending, remapping, gamma, and inversion
 float poiSampleMask(vec4 sampledTexture, vec4 channelStrengths, float blendMode, float invert, vec2 remapMinMax, float gamma, float strength, float offset)
 {
-	// Start with R channel weighted by its strength
 	float mask = sampledTexture.r * channelStrengths.x;
 
-	// Sequentially blend G, B, A channels
 	mask = mix(mask, maskBlend(mask, sampledTexture.g, blendMode), channelStrengths.y);
 	mask = mix(mask, maskBlend(mask, sampledTexture.b, blendMode), channelStrengths.z);
 	mask = mix(mask, maskBlend(mask, sampledTexture.a, blendMode), channelStrengths.w);
 
-	// Min/Max remapping (remap [min,max] to [0,1])
 	mask = clamp((mask - remapMinMax.x) / max(remapMinMax.y - remapMinMax.x, 0.0001), 0.0, 1.0);
 
-	// Gamma curve
 	mask = pow(mask, gamma);
 
-	// Strength and offset
 	mask = clamp(mask * strength + offset, 0.0, 1.0);
 
-	// Branchless inversion
 	mask = mix(mask, 1.0 - mask, invert);
 
 	return mask;
 }
 
-// Single channel selection overload (backward compatible)
 float poiSampleMask(vec4 sampledTexture, float channel, float invert)
 {
 	vec4 channelStrengths = vec4(
@@ -730,7 +697,6 @@ float poiSampleMask(vec4 sampledTexture, float channel, float invert)
 	return poiSampleMask(sampledTexture, channelStrengths, 0.0, invert, vec2(0.0, 1.0), 1.0, 1.0, 0.0);
 }
 
-// Single channel with strength and offset overload
 float poiSampleMask(vec4 sampledTexture, float channel, float invert, float strength, float offset)
 {
 	vec4 channelStrengths = vec4(
@@ -742,7 +708,7 @@ float poiSampleMask(vec4 sampledTexture, float channel, float invert, float stre
 	return poiSampleMask(sampledTexture, channelStrengths, 0.0, invert, vec2(0.0, 1.0), 1.0, strength, offset);
 }
 
-// Generic Poiyomi RNG helpers (deterministic across stages)
+// RNG helpers, deterministic across stages
 float poiRand(vec2 co)
 {
 	vec3 p3 = fract(vec3(co.xyx) * 0.1031);
@@ -805,7 +771,7 @@ vec3 poiRand3Range(vec2 Seed, float Range)
 	return (r * 2.0 - 1.0) * Range;
 }
 
-// Deprecated: use poiRand3Range instead of randomFloat3Range
+// deprecated, use poiRand3Range instead of randomFloat3Range
 vec3 randomFloat3WiggleRange(vec2 Seed, float Range, float wiggleSpeed, float timeOffset)
 {
 	vec3 rando = (vec3(
@@ -817,8 +783,7 @@ vec3 randomFloat3WiggleRange(vec2 Seed, float Range, float wiggleSpeed, float ti
 	return vec3(sin(((POI_TIME.x + timeOffset) + rando.x * PI) * speed), sin(((POI_TIME.x + timeOffset) + rando.y * PI) * speed), sin(((POI_TIME.x + timeOffset) + rando.z * PI) * speed)) * Range;
 }
 
-// The weights of RGB contributions to luminance.
-// Should sum to unity.
+// luminance weights for RGB, must sum to 1
 const vec3 HCYwts = vec3(0.299, 0.587, 0.114);
 const float HCLgamma = 3.0;
 const float HCLy0 = 100.0;
@@ -863,12 +828,12 @@ vec3 HSVtoRGB(vec3 c)
 
 void DecomposeHDRColor(in vec3 linearColorHDR, out vec3 baseLinearColor, out float exposure)
 {
-	// Optimization/adaptation of https://github.com/Unity-Technologies/UnityCsReference/blob/master/Editor/Mono/GUI/ColorMutator.cs#L23 but skips weird photoshop stuff
+	// skips the photoshop-compat adjustments
 	float maxColorComponent = max(linearColorHDR.r, max(linearColorHDR.g, linearColorHDR.b));
 	bool isSDR = maxColorComponent <= 1.0;
 
 	float scaleFactor = isSDR ? 1.0 : (1.0 / maxColorComponent);
-	exposure = isSDR ? 0.0 : log(maxColorComponent) * 1.44269504089; // ln(2)
+	exposure = isSDR ? 0.0 : log(maxColorComponent) * 1.44269504089; // 1 / ln(2)
 
 	baseLinearColor = scaleFactor * linearColorHDR;
 }
@@ -878,7 +843,7 @@ vec3 ApplyHDRExposure(vec3 linearColor, float exposure)
 	return linearColor * pow(2.0, exposure);
 }
 
-// Transforms an RGB color using a matrix. Note that S and V are absolute values here
+// S and V are absolute values here
 vec3 ModifyViaHSV(vec3 color, float h, float s, float v)
 {
 	vec3 colorHSV = RGBtoHSV(color);
@@ -893,7 +858,7 @@ vec3 ModifyViaHSV(vec3 color, vec3 HSVMod)
 	return ModifyViaHSV(color, HSVMod.x, HSVMod.y, HSVMod.z);
 }
 
-// Matrices are written row by row as in the source and transposed into place; colors multiply as row vectors.
+// matrices are written row by row and transposed into place, colors multiply as row vectors
 mat4 brightnessMatrix(float brightness)
 {
 	return transpose(mat4(
@@ -1022,18 +987,29 @@ vec3 hueShiftHSV(vec3 color, float hueOffset, float selectOrShift)
 	return HSVtoRGB(hsvCol);
 }
 
+// each color space once, the compiler inlines a full copy of this into every call site so it adds up fast -xlinka
 vec3 hueShift(vec3 color, float shift, float ColorSpace, float selectOrShift)
 {
 	float w = clamp(ColorSpace, 0.0, 1.0);
+	vec3 oklab = vec3(0.0);
+	vec3 hsv = vec3(0.0);
+	if (w < 1.0)
+	{
+		oklab = hueShiftOKLab(color, shift, selectOrShift);
+	}
+	if (w > 0.0)
+	{
+		hsv = hueShiftHSV(color, shift, selectOrShift);
+	}
 	if (w <= 0.0)
 	{
-		return hueShiftOKLab(color, shift, selectOrShift);
+		return oklab;
 	}
 	if (w >= 1.0)
 	{
-		return hueShiftHSV(color, shift, selectOrShift);
+		return hsv;
 	}
-	return mix(hueShiftOKLab(color, shift, selectOrShift), hueShiftHSV(color, shift, selectOrShift), w);
+	return mix(oklab, hsv, w);
 }
 
 vec3 hueShift(vec3 color, float shift, float ColorSpace)
@@ -1088,8 +1064,8 @@ mat4 poiRotationMatrixFromAngles(vec3 angles)
 	return poiRotationMatrixFromAngles(angles.x, angles.y, angles.z);
 }
 
-// Without useCenterEye this is the current eye, read from the view so it stays right after the fragment
-// setup moves poiCam.worldPos to the centre eye.
+// without useCenterEye it's the current eye, read from the view matrix so it stays right after fragment setup moves
+// poiCam.worldPos to the centre eye
 vec3 getCameraPosition(in PoiCam poiCam, bool useCenterEye)
 {
 	return useCenterEye ? poiCam.centerEyePos : poiCam.invViewMatrix[3].xyz;
@@ -1405,17 +1381,15 @@ vec3 RotateAroundAxis(vec3 original, vec3 axis, float radian)
 
 vec3 lilToneCorrection(vec3 c, vec4 hsvg)
 {
-	// gamma
 	c = pow(abs(c), vec3(hsvg.w));
-	// rgb - > hsv
+	// rgb -> hsv
 	vec4 p = (c.b > c.g) ? vec4(c.bg, -1.0, 2.0 / 3.0) : vec4(c.gb, 0.0, -1.0 / 3.0);
 	vec4 q = (p.x > c.r) ? vec4(p.xyw, c.r) : vec4(c.r, p.yzx);
 	float d = q.x - min(q.w, q.y);
 	const float e = 1.0e-4;
 	vec3 hsv = vec3(abs(q.z + (q.w - q.y) / (6.0 * d + e)), d / (q.x + e), q.x);
-	// shift
 	hsv = vec3(hsv.x + hsvg.x, clamp(hsv.y * hsvg.y, 0.0, 1.0), clamp(hsv.z * hsvg.z, 0.0, 1.0));
-	// hsv - > rgb
+	// hsv -> rgb
 	return hsv.z - hsv.z * hsv.y + hsv.z * hsv.y * clamp(abs(fract(hsv.x + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
 }
 
@@ -1424,10 +1398,10 @@ vec3 lilBlendColor(vec3 dstCol, vec3 srcCol, vec3 srcA, int blendMode)
 	vec3 ad = dstCol + srcCol;
 	vec3 mu = dstCol * srcCol;
 	vec3 outCol = vec3(0.0, 0.0, 0.0);
-	if (blendMode == 0) outCol = srcCol; // Normal
-	if (blendMode == 1) outCol = ad; // Add
-	if (blendMode == 2) outCol = max(ad - mu, dstCol); // Screen
-	if (blendMode == 3) outCol = mu; // Multiply
+	if (blendMode == 0) outCol = srcCol;
+	if (blendMode == 1) outCol = ad;
+	if (blendMode == 2) outCol = max(ad - mu, dstCol);
+	if (blendMode == 3) outCol = mu;
 	return mix(dstCol, outCol, srcA);
 }
 
@@ -1586,10 +1560,10 @@ float OpenLitGray(vec3 rgb)
 vec3 OpenLitComputeCustomLightDirection(in PoiMesh poiMesh, vec4 lightDirectionOverride)
 {
 	vec3 customDir = length(lightDirectionOverride.xyz) * normalize(mat3(poiMesh.modelMatrix) * lightDirectionOverride.xyz);
-	return lightDirectionOverride.w != 0.0 ? customDir : lightDirectionOverride.xyz; // .w isn't doc'd anywhere and is always 0 unless end user changes it
+	return lightDirectionOverride.w != 0.0 ? customDir : lightDirectionOverride.xyz; // Nonzero w selects a direction relative to the model transform.
 }
 
-// No SH here: the source's lightmapped branch, with the SH direction at zero.
+// no SH here, lightmapped branch with the SH direction at zero
 vec3 OpenLitLightingDirectionForSH9(vec3 mainDir)
 {
 	vec3 sh9Dir = vec3(0.0);
@@ -1607,7 +1581,7 @@ vec3 OpenLitLightingDirection(in PoiMesh poiMesh, vec4 lightDirectionOverride, v
 	return normalize(sh9DirAbs + mainDir + customDir);
 }
 
-// Unity's projection terms by row and column (_rc), read from the column-major matrix as [c][r].
+// projection terms by row and column (_rc), read from the column-major matrix as [c][r]
 vec4 CalculateFrustumCorrection(in PoiCam poiCam)
 {
 	mat4 P = poiCam.projectionMatrix;
@@ -1656,8 +1630,7 @@ vec2 sharpSample(vec4 texelSize, vec2 p)
 	return p;
 }
 
-// Quantize a UV to the center of its cell on a resolution x resolution grid.
-// Pair with poiSnapUVGradients + SampleGrad.
+// Snap UV to cell centers on a resolution x resolution grid; pair with poiSnapUVGradients and SampleGrad.
 vec2 poiSnapUVToGrid(vec2 uv, vec2 resolution)
 {
 	return (floor(uv * resolution) + 0.5) / resolution;
@@ -1669,14 +1642,12 @@ void poiSnapUVGradients(vec2 continuousUV, vec2 cellSize, out vec2 dx, out vec2 
 	dy = max(abs(dFdy(continuousUV)), vec2(0.0, cellSize.y));
 }
 
-// Quantize sampleUV to a grid that lives in a different UV space (gridUV). The grid is quantized in gridUV
-// and the screen-space Jacobian dSample/dGrid carries the sample to that cell's centre, so view-dependent
-// UVs (panosphere, matcap, screen space) stay welded to the surface. Exact for flat surfaces; where gridUV
-// does not vary across the quad it snaps in place. cellFootprint is how much of sampleUV one cell spans,
-// for the gradient floor that picks the mip.
+// gridUV anchors view-dependent samples to the surface through dSample/dGrid.
+// Exact on flat surfaces; constant gridUV leaves the sample in place.
+// cellFootprint is the sampleUV span of one grid cell, used as the mip gradient floor.
 vec2 poiSnapUVToForeignGrid(vec2 sampleUV, vec2 gridUV, vec2 resolution, out vec2 cellFootprint)
 {
-	// Every derivative is taken before the branch below; ddx/ddy under divergent flow is undefined.
+	// all derivatives taken before the branch, ddx/ddy under divergent flow is fucking undefined
 	vec2 dGdx = dFdx(gridUV);
 	vec2 dGdy = dFdy(gridUV);
 	vec2 dSdx = dFdx(sampleUV);
@@ -1695,8 +1666,8 @@ vec2 poiSnapUVToForeignGrid(vec2 sampleUV, vec2 gridUV, vec2 resolution, out vec
 	vec2 dSdu = (dGdy.y * dSdx - dGdx.y * dSdy) * rcpDet;
 	vec2 dSdv = (dGdx.x * dSdy - dGdy.x * dSdx) * rcpDet;
 
-	// One cell steps 1/resolution along each grid axis; both axes can move both components of
-	// sampleUV, so the footprint is their summed magnitude.
+	// one cell = 1/resolution along each grid axis and either axis can move both sampleUV components so the footprint is
+	// their summed magnitude
 	cellFootprint = abs(dSdu) / resolution.x + abs(dSdv) / resolution.y;
 
 	return sampleUV + toCellCenter.x * dSdu + toCellCenter.y * dSdv;
@@ -1719,7 +1690,7 @@ void applyToGlobalMask(inout PoiMods poiMods, int index, int blendType, float va
 	}
 }
 
-// The source's int parameters truncate the float uniforms callers pass.
+// int parameters truncate the float uniforms callers pass
 void applyToGlobalMask(inout PoiMods poiMods, float index, float blendType, float val)
 {
 	applyToGlobalMask(poiMods, int(index), int(blendType), val);
@@ -1743,7 +1714,6 @@ void assignValueToVectorFromIndex(inout vec4 vec_, float index, float value)
 	assignValueToVectorFromIndex(vec_, int(index), value);
 }
 
-// SNose
 vec3 mod289(vec3 x)
 {
 	return x - floor(x * (1.0 / 289.0)) * 289.0;
@@ -1789,7 +1759,7 @@ float snoise(vec2 v)
 	return 130.0 * dot(m, g);
 }
 
-// 8x8 ordered (Bayer) dither in [0,1). Bit/sin-free -> Quest/Adreno safe.
+// 8x8 ordered Bayer dither in [0,1), bit/sin free so Quest/Adreno dont shit themselves
 float PoiBayer2(vec2 a) { a = floor(a); return fract(a.x * 0.5 + a.y * a.y * 0.75); }
 float PoiBayer8(vec2 a) { return PoiBayer2(a * 0.25) * 0.0625 + PoiBayer2(a * 0.5) * 0.25 + PoiBayer2(a); }
 
@@ -1809,12 +1779,12 @@ vec3 lilTransformDirOStoWS(in PoiMesh poiMesh, vec3 directionOS, bool doNormaliz
 	else            return mat3(poiMesh.modelMatrix) * directionOS;
 }
 
-// sampler2D or sampler2DArray.
+// works on sampler2D or sampler2DArray
 #define poiGetWidthAndHeight(tex) vec2(textureSize(tex, 0).xy)
 
-// There is always a radiance source (sky, probe or flat ambient).
-// An omni or spot light the shading left black. The matcap light hook adds such a light's share times its
-// finalLighting, so there it has nothing to add and skips the work. -xlinka
+// scene always has a radiance source, sky, probe or flat ambient, see SceneHasReflections below
+// true for an omni or spot light the shading left black. matcap light hook adds share * finalLighting so theres
+// nothing to add and it skips the work -xlinka
 bool poiLightAddsNoShare(in PoiLight poiLight)
 {
 	return !poiLight.isDirectional && all(equal(poiLight.finalLighting, vec3(0.0)));
@@ -1825,7 +1795,7 @@ bool SceneHasReflections()
 	return true;
 }
 
-// Fog is applied after the material.
+// empty, fog is applied after the material
 void applyUnityFog(inout vec3 col, float fogCoord, float ignoreFog)
 {
 }
@@ -1866,10 +1836,6 @@ vec2 vertexUV(in appdata v, float index)
 	return vertexUV(v, int(index));
 }
 
-// Saturation for theme colors. Below 0 this is a plain OKLab chroma reduction toward grey. From 0 to 1
-// it strips the achromatic content out of the color, which is what "more saturated" conventionally
-// means. Past 1 there is no chroma left for sRGB to give at this hue, so the remainder deepens the color
-// by dropping its level instead of the slider going dead.
 vec3 poiThemeSaturation(vec3 color, float amount)
 {
 	if (amount <= 0.0)
@@ -1879,72 +1845,77 @@ vec3 poiThemeSaturation(vec3 color, float amount)
 	float minRgb = min(color.r, min(color.g, color.b));
 	float maxRgb = max(color.r, max(color.g, color.b));
 	float rangeRgb = maxRgb - minRgb;
-	// A greyscale color has no hue to push toward, so leave it alone.
+	// greyscale has no hue to push toward, leave it
 	vec3 pureHue = (rangeRgb > 0.0001) ? ((color - minRgb) / rangeRgb) * maxRgb : color;
 	vec3 saturated = mix(color, pureHue, clamp(amount, 0.0, 1.0));
 	return saturated / (1.0 + 0.35 * max(amount - 1.0, 0.0));
 }
 
-// One global theme; the source writes this out four times.
 vec4 poiCalculateGlobalTheme(vec4 themeColorHDR, float hue, float hueSpeed, float saturationMethod, float saturation, float value, float brightness, float hueShiftColorSpace)
 {
-	// Theme colors are defined as HDR; convert to SDR and do the HSV adjustment, then re-apply exposure
+	// theme colors are HDR so split to SDR + exposure, adjust HSV, put the exposure back
 	vec3 themeColor = vec3(0.0);
 	float themeColorExposure = 0.0;
 	DecomposeHDRColor(themeColorHDR.rgb, themeColor, themeColorExposure);
 
 	float themeHue = fract(hue + hueSpeed * POI_TIME.x);
 	int method = int(saturationMethod);
-	if (method == 0)
+	if (method == 0 || method == 1)
 	{
-		// Saturation/Value (old)
-		themeColor = ModifyViaHSV(themeColor, 0.0, saturation, value);
+		// Saturation/Value (old) adjusts before the hue shift, Saturation/Brightness (new) after it, one shift between them
+		if (method == 0)
+		{
+			themeColor = ModifyViaHSV(themeColor, 0.0, saturation, value);
+		}
 		themeColor = hueShift(themeColor, themeHue, hueShiftColorSpace, 1.0);
-	}
-	else if (method == 1)
-	{
-		// Saturation/Brightness (new)
-		themeColor = hueShift(themeColor, themeHue, hueShiftColorSpace, 1.0);
-		// Hue shifting in OKLab can land outside the sRGB gamut; clamp first so a negative channel never
-		// reaches linear_srgb_to_oklab (pow of a negative is NaN).
-		themeColor = max(vec3(0.0), themeColor);
-		themeColor = poiThemeSaturation(themeColor, saturation);
-		// Brightness rides on the exposure rather than the color: the peak rescale below would undo a
-		// gain on the color, so the slider could darken but never brighten.
-		themeColorExposure += log2(max(brightness + 1.0, 0.0001));
-		themeColor = max(vec3(0.0), themeColor);
+		if (method == 1)
+		{
+			// OKLab hue shift can land outside sRGB so clamp first, a negative channel into linear_srgb_to_oklab is pow of a
+			// negative and you get fucking NaN
+			themeColor = max(vec3(0.0), themeColor);
+			themeColor = poiThemeSaturation(themeColor, saturation);
+			// brightness goes on the exposure not the color. the peak rescale below undoes any gain on the color so the slider
+			// could only ever darken
+			themeColorExposure += log2(max(brightness + 1.0, 0.0001));
+			themeColor = max(vec3(0.0), themeColor);
+		}
 	}
 	else
 	{
 		themeColor = vec3(1.0, 0.0, 0.0);
 	}
-	// DecomposeHDRColor guarantees max(channel) <= 1; hue shift, saturation and brightness can each break
-	// that. Rescale by the peak instead of clamping per channel, so the hue survives and the authored HDR
-	// intensity stays the only source of overbrightness.
+	// DecomposeHDRColor gives max(channel) <= 1 and hue shift, saturation and brightness can each break that
+	// rescale by the peak not a per-channel clamp so the hue survives and HDR intensity stays the only overbright source
 	themeColor = max(vec3(0.0), themeColor);
 	themeColor /= max(1.0, max(themeColor.r, max(themeColor.g, themeColor.b)));
 	return vec4(ApplyHDRExposure(themeColor, themeColorExposure), themeColorHDR.a);
 }
 
-// A theme is worked out where a color picks it, from uniforms alone, so a material whose colors pick none
-// pays nothing for the four. -xlinka
+// themes are computed from uniforms only where a color picks one, a material that picks none pays nothing for the four -xlinka
 vec3 poiThemeColor(in PoiMods poiMods, in vec3 srcColor, in float themeIndex)
 {
+#if !defined(POI_GLOBAL_THEMES)
+	// no color of this material picks a theme, the generator reads every theme index
+	return srcColor;
+#else
 	float poiThemeIdx = clamp(max(themeIndex - 1.0, 0.0), 0.0, 11.0);
 	if (themeIndex == 0.0 || poiThemeIdx > 3.0)
 	{
 		return srcColor;
 	}
-	switch (int(poiThemeIdx))
-	{
-		case 0:
-			return poiCalculateGlobalTheme(_GlobalThemeColor0, _GlobalThemeHue0, _GlobalThemeHueSpeed0, _GlobalThemeSaturationMethod0, _GlobalThemeSaturation0, _GlobalThemeValue0, _GlobalThemeBrightness0, _GlobalThemeHueShiftColorSpace0).rgb;
-		case 1:
-			return poiCalculateGlobalTheme(_GlobalThemeColor1, _GlobalThemeHue1, _GlobalThemeHueSpeed1, _GlobalThemeSaturationMethod1, _GlobalThemeSaturation1, _GlobalThemeValue1, _GlobalThemeBrightness1, _GlobalThemeHueShiftColorSpace1).rgb;
-		case 2:
-			return poiCalculateGlobalTheme(_GlobalThemeColor2, _GlobalThemeHue2, _GlobalThemeHueSpeed2, _GlobalThemeSaturationMethod2, _GlobalThemeSaturation2, _GlobalThemeValue2, _GlobalThemeBrightness2, _GlobalThemeHueShiftColorSpace2).rgb;
-	}
-	return poiCalculateGlobalTheme(_GlobalThemeColor3, _GlobalThemeHue3, _GlobalThemeHueSpeed3, _GlobalThemeSaturationMethod3, _GlobalThemeSaturation3, _GlobalThemeValue3, _GlobalThemeBrightness3, _GlobalThemeHueShiftColorSpace3).rgb;
+	// pick the theme values first and work it out once, four inlined copies of the theme at every color that can pick
+	// one is most of the whole bloody toon shader -xlinka
+	int t = int(poiThemeIdx);
+	vec4 color = t == 0 ? _GlobalThemeColor0 : t == 1 ? _GlobalThemeColor1 : t == 2 ? _GlobalThemeColor2 : _GlobalThemeColor3;
+	float hue = t == 0 ? _GlobalThemeHue0 : t == 1 ? _GlobalThemeHue1 : t == 2 ? _GlobalThemeHue2 : _GlobalThemeHue3;
+	float hueSpeed = t == 0 ? _GlobalThemeHueSpeed0 : t == 1 ? _GlobalThemeHueSpeed1 : t == 2 ? _GlobalThemeHueSpeed2 : _GlobalThemeHueSpeed3;
+	float method = t == 0 ? _GlobalThemeSaturationMethod0 : t == 1 ? _GlobalThemeSaturationMethod1 : t == 2 ? _GlobalThemeSaturationMethod2 : _GlobalThemeSaturationMethod3;
+	float saturation = t == 0 ? _GlobalThemeSaturation0 : t == 1 ? _GlobalThemeSaturation1 : t == 2 ? _GlobalThemeSaturation2 : _GlobalThemeSaturation3;
+	float value = t == 0 ? _GlobalThemeValue0 : t == 1 ? _GlobalThemeValue1 : t == 2 ? _GlobalThemeValue2 : _GlobalThemeValue3;
+	float brightness = t == 0 ? _GlobalThemeBrightness0 : t == 1 ? _GlobalThemeBrightness1 : t == 2 ? _GlobalThemeBrightness2 : _GlobalThemeBrightness3;
+	float space = t == 0 ? _GlobalThemeHueShiftColorSpace0 : t == 1 ? _GlobalThemeHueShiftColorSpace1 : t == 2 ? _GlobalThemeHueShiftColorSpace2 : _GlobalThemeHueShiftColorSpace3;
+	return poiCalculateGlobalTheme(color, hue, hueSpeed, method, saturation, value, brightness, space).rgb;
+#endif
 }
 
 struct PoiSpriteSheetConfig

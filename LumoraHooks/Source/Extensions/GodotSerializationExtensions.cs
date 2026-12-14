@@ -9,7 +9,6 @@ namespace Lumora.Source.Godot.Extensions;
 
 public static class GodotSerializationExtensions
 {
-    // Vector2
     public static void Write(this BinaryWriter writer, Vector2 v)
     {
         writer.Write(v.X);
@@ -21,7 +20,6 @@ public static class GodotSerializationExtensions
         return new Vector2(reader.ReadSingle(), reader.ReadSingle());
     }
 
-    // Vector3
     public static void Write(this BinaryWriter writer, Vector3 v)
     {
         writer.Write(v.X);
@@ -34,7 +32,6 @@ public static class GodotSerializationExtensions
         return new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
     }
 
-    // Vector3I
     public static void Write(this BinaryWriter writer, Vector3I v)
     {
         writer.Write(v.X);
@@ -47,7 +44,6 @@ public static class GodotSerializationExtensions
         return new Vector3I(reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32());
     }
 
-    // Vector4
     public static void Write(this BinaryWriter writer, Vector4 v)
     {
         writer.Write(v.X);
@@ -61,7 +57,6 @@ public static class GodotSerializationExtensions
         return new Vector4(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
     }
 
-    // Vector4I
     public static void Write(this BinaryWriter writer, Vector4I v)
     {
         writer.Write(v.X);
@@ -75,7 +70,6 @@ public static class GodotSerializationExtensions
         return new Vector4I(reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32());
     }
 
-    // Color
     public static void Write(this BinaryWriter writer, Color c)
     {
         writer.Write(c.R);
@@ -89,10 +83,9 @@ public static class GodotSerializationExtensions
         return new Color(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
     }
 
-    // Transform3D
     public static void Write(this BinaryWriter writer, Transform3D t)
     {
-        // Basis (3x3 matrix stored as column vectors)
+        // basis as its three column vectors
         writer.Write(t.Basis.X);
         writer.Write(t.Basis.Y);
         writer.Write(t.Basis.Z);

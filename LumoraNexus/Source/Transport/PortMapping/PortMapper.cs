@@ -20,20 +20,23 @@ public enum PortMapState
     NotPublic,
 }
 
-// Asks the router to forward a hosted session's port (UDP for LNL and QUIC, TCP for TCP), so people outside reach
-// it directly: PCP first, then NAT-PMP on the same router port, then UPnP. The forward is leased for ten minutes and renewed at half that,
-// so one left by a crash lapses on its own; it is removed outright when the session ends. A router whose own
-// outside address is private (carrier NAT) is no use to forward on, and the forward is taken back. -xlinka
 public sealed class PortMapper : IDisposable
 {
     private const int LeaseSeconds = 600;
     private static readonly TimeSpan RetryAfter = TimeSpan.FromSeconds(60);
+
+    // Back off after repeated protocol refusals, but retry slowly for newly enabled routers. Network changes reset the backoff. - xlinka
+    private const int QuietAfter = 3;
+    private static readonly TimeSpan QuietRetry = TimeSpan.FromMinutes(30);
 
     private readonly int _port;
     private readonly PortProtocol _protocol;
     private readonly string _name;
     private CancellationTokenSource? _cts;
     private Func<CancellationToken, Task>? _unmap;
+    private int _failures;
+    private string _network = "";
+    private CancellationTokenSource? _wake;
 
     public PortMapper(int port, PortProtocol protocol = PortProtocol.Udp)
     {
@@ -46,15 +49,15 @@ public sealed class PortMapper : IDisposable
 
     public PortMapState State { get; private set; } = PortMapState.Off;
 
-    // "PCP", "NAT-PMP" or "UPnP" once mapped.
+    // "PCP", "NAT-PMP" or "UPnP" once mapped
     public string Method { get; private set; } = "";
 
-    // The router's outside address and the port it forwards, while mapped.
+    // router's external address and forwarded port, while mapped
     public IPEndPoint? External { get; private set; }
 
     public int InternalPort => _port;
 
-    // Raised off the main thread when the state or the outside address moves.
+    // raised off the main thread when the state or external address changes
     public event Action? Changed;
 
     public void Start()
@@ -63,15 +66,30 @@ public sealed class PortMapper : IDisposable
             return;
         _cts = new CancellationTokenSource();
         var token = _cts.Token;
+        try
+        {
+            System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += NetworkMoved;
+        }
+        catch (Exception)
+        {
+            // not every platform reports address changes, the slow ask still covers a router showing up later
+        }
         _ = Task.Run(() => RunAsync(token));
     }
 
-    // Takes the forward back before returning, up to two seconds, so quitting never leaves one standing.
+    // removes the forward before returning, up to 2s, so quitting never leaves one behind
     public void Stop()
     {
         var cts = Interlocked.Exchange(ref _cts, null);
         if (cts == null)
             return;
+        try
+        {
+            System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged -= NetworkMoved;
+        }
+        catch (Exception)
+        {
+        }
         cts.Cancel();
         var unmap = Interlocked.Exchange(ref _unmap, null);
         if (unmap != null)
@@ -102,10 +120,10 @@ public sealed class PortMapper : IDisposable
                 var (state, renewEvery) = await MapOnceAsync(cancellationToken).ConfigureAwait(false);
                 if (state != PortMapState.Mapped)
                 {
-                    await Task.Delay(state == PortMapState.NoRouter ? RetryAfter * 5 : RetryAfter, cancellationToken).ConfigureAwait(false);
+                    await RestAsync(WaitAfter(state, Volatile.Read(ref _failures)), cancellationToken).ConfigureAwait(false);
                     continue;
                 }
-                // Renewed with the same protocol for as long as the router keeps saying yes.
+                Interlocked.Exchange(ref _failures, 0);
                 while (!cancellationToken.IsCancellationRequested)
                 {
                     await Task.Delay(renewEvery, cancellationToken).ConfigureAwait(false);
@@ -120,10 +138,11 @@ public sealed class PortMapper : IDisposable
             }
             catch (Exception ex)
             {
-                LumoraLogger.Warn($"[lnl] Router forward of {_name} {_port}: {ex.Message}");
+                if (LogsFailure(Interlocked.Increment(ref _failures)))
+                    LumoraLogger.Warn($"[lnl] Router forward of {_name} {_port}: {ex.Message}");
                 try
                 {
-                    await Task.Delay(RetryAfter, cancellationToken).ConfigureAwait(false);
+                    await RestAsync(WaitAfter(PortMapState.Refused, Volatile.Read(ref _failures)), cancellationToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -151,8 +170,15 @@ public sealed class PortMapper : IDisposable
     {
         if (!RouterAddress.TryFind(out var gateway, out var local))
         {
+            Interlocked.Increment(ref _failures);
             Set(PortMapState.NoRouter, "", null);
             return (PortMapState.NoRouter, default);
+        }
+        string network = NetworkKey(gateway, local);
+        if (!string.Equals(network, Volatile.Read(ref _network), StringComparison.Ordinal))
+        {
+            Volatile.Write(ref _network, network);
+            Interlocked.Exchange(ref _failures, 0);
         }
 
         bool refused = false;
@@ -179,7 +205,7 @@ public sealed class PortMapper : IDisposable
             for (int external = _port; external < _port + 8 && external <= ushort.MaxValue; external++)
             {
                 result = await upnp.MapAsync(_port, external, lease, cancellationToken).ConfigureAwait(false);
-                // Some routers only take permanent forwards; the sweep on a later start covers a crash.
+                // 725 = shit router only takes permanent forwards. the sweep on a later start cleans up after a crash
                 if (result is { Mapped: false } && result.Detail.EndsWith(" 725", StringComparison.Ordinal))
                 {
                     lease = 0;
@@ -191,7 +217,7 @@ public sealed class PortMapper : IDisposable
                     int held = lease;
                     return Accept("UPnP", result, ct => upnp.MapAsync(_port, port, held, ct), ct => upnp.UnmapAsync(port, ct));
                 }
-                // 718: that outside port is forwarded to someone else already; try the next one up.
+                // 718 = outside port already forwarded elsewhere, try the next one up
                 if (result == null || !result.Detail.EndsWith(" 718", StringComparison.Ordinal))
                     break;
             }
@@ -204,9 +230,54 @@ public sealed class PortMapper : IDisposable
         }
 
         var state = refused ? PortMapState.Refused : PortMapState.NoRouter;
-        LumoraLogger.Log($"[lnl] Router forward of {_name} {_port}: {(refused ? "the router refused" : "no router answered")} ({string.Join(", ", answers)})");
+        if (LogsFailure(Interlocked.Increment(ref _failures)))
+            LumoraLogger.Log($"[lnl] Router forward of {_name} {_port}: {(refused ? "the router refused" : "no router answered")} ({string.Join(", ", answers)}), "
+                + $"asking {QuietAfter - 1} more times then every {QuietRetry.TotalMinutes:0} minutes or when the network changes");
         Set(state, "", null);
         return (state, default);
+    }
+
+    private static string NetworkKey(IPAddress gateway, IPAddress local) => gateway + "|" + local;
+
+    private static TimeSpan WaitAfter(PortMapState state, int failures)
+        => failures >= QuietAfter ? QuietRetry : state == PortMapState.NoRouter ? RetryAfter * 5 : RetryAfter;
+
+    private static bool LogsFailure(int failures) => failures == 1;
+
+    // any card changing an address fires this, a temporary IPv6 address rolling over too, so only another gateway or
+    // local address counts as a new network
+    private void NetworkMoved(object? sender, EventArgs e)
+    {
+        string network = RouterAddress.TryFind(out var gateway, out var local) ? NetworkKey(gateway, local) : "";
+        if (string.Equals(network, Volatile.Read(ref _network), StringComparison.Ordinal))
+            return;
+        Volatile.Write(ref _network, network);
+        Interlocked.Exchange(ref _failures, 0);
+        try
+        {
+            Volatile.Read(ref _wake)?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    // a network change cuts the wait short
+    private async Task RestAsync(TimeSpan wait, CancellationToken cancellationToken)
+    {
+        using var wake = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        Volatile.Write(ref _wake, wake);
+        try
+        {
+            await Task.Delay(wait, wake.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            Interlocked.CompareExchange(ref _wake, null, wake);
+        }
     }
 
     private (PortMapState, TimeSpan) Accept(string method, PortMapResult result,
@@ -217,8 +288,8 @@ public sealed class PortMapper : IDisposable
         var external = new IPEndPoint(result.External, result.ExternalPort);
         if (!RouterAddress.IsPublic(result.External))
         {
-            // Forwarding behind another NAT reaches nobody; take it back now.
-            LumoraLogger.Log($"[lnl] Router forward of {_name} {_port} by {method} lands on {external}, which is not public; taking it back");
+            if (LogsFailure(Interlocked.Increment(ref _failures)))
+                LumoraLogger.Log($"[lnl] Router forward of {_name} {_port} by {method} lands on {external}, which is not public; taking it back");
             var undo = Interlocked.Exchange(ref _unmap, null);
             if (undo != null)
                 _ = Task.Run(() => undo(CancellationToken.None));

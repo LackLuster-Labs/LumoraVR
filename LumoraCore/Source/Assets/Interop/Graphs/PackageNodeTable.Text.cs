@@ -5,9 +5,7 @@ using System;
 
 namespace Lumora.Core.Assets.Interop;
 
-// Text, casts, and the smaller maths and time nodes first seen in the media worlds. Text is compared exactly
-// here where the package compared by culture, which reads the same for the addresses, numbers and names
-// graphs work through. A length left unwired runs to the end of the text. -xlinka
+// text comparison is ordinal and unwired length reads to the end - xlinka
 internal static partial class PackageNodeTable
 {
     private const double ToTheEnd = int.MaxValue;
@@ -29,7 +27,7 @@ internal static partial class PackageNodeTable
             values: $"StartIndex=0 Length={ToTheEnd}");
         Map("ReplaceSubstring", "Replace", null, ins: "Str=text SearchFor=find ReplaceWith=with", outs: "=result");
 
-        // Nothing or nothing in it.
+        // null or empty
         On("IsStringEmpty", s =>
         {
             string length = s.Add("TextLength");
@@ -40,7 +38,7 @@ internal static partial class PackageNodeTable
             s.Out("", none, "result");
         });
 
-        // A number style or culture given to the parse is not carried: numbers read with a point for decimals.
+        // number style and culture on the parse are not carried, decimals always use a point
         foreach (var (cls, ours, signature, parsed) in new[]
                  {
                      ("Parse_Float", "ParseNumber", (string?)null, "ok"),
@@ -70,7 +68,6 @@ internal static partial class PackageNodeTable
         Map("Mul_Float2_Float", "Multiply", "float2,float", ins: "A=a B=b", outs: "=result", values: "A=[1,1] B=1");
         Map("Cos_Float", "Cos", "float", ins: "N=radians", outs: "=result");
 
-        // The value three times over.
         On("ValueCube", s =>
         {
             if (s.Arg(0) is not { } type)
@@ -88,8 +85,8 @@ internal static partial class PackageNodeTable
         Map("TimeSpanTotalHours", "SpanTotalHours", null, ins: "TimeSpan=span", outs: "=hours");
     }
 
-    // Text for whatever the cast in front of it carried: an address as written, a field as its value's text, a
-    // value in the form Parse reads back, and text as itself. A format given is not carried.
+    // text for whatever the cast before it carried, a URL as written, a field as its values text, a value in the
+    // form Parse reads back, text as is. format input isnt carried
     private static void ObjectToText(PackageNodeScope s)
     {
         string? carried = null;

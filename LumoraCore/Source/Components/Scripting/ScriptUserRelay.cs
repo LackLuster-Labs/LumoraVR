@@ -6,13 +6,9 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components.Scripting;
 
-// What a script on the host asks of this person, carried to their own machine. A Shared script runs on the
-// host, and this person's body, locomotion and hands are their machine's to move, so the host writes what it
-// wants here and their machine does it to them, as them.
-//
-// Each machine mints its person's relay in its own byte under their user root, as the undo relay is. Only the
-// host writes the asks. The owner takes only asks the host itself minted, newer than the last it took, at most
-// ScriptUserAsks.MaxAsksPerSecond a second beyond movement, and writes back the newest it took. -xlinka
+// body, locomotion and hands only move on the users machine so Shared scripts on the host write requests here
+// minted per machine in its own byte under the user root. only the host writes requests
+// owner takes only newer host minted ones, ScriptUserAsks.MaxAsksPerSecond past movement, writes back the newest -xlinka
 [ComponentCategory("Hidden")]
 public sealed class ScriptUserRelay : Component
 {
@@ -21,7 +17,7 @@ public sealed class ScriptUserRelay : Component
     [NonPersistent]
     public readonly SyncList<ScriptUserAsk> Asks = new();
 
-    // The newest ask the owner's machine took. Only the owner writes it.
+    // only the owner writes this
     [NonPersistent]
     public readonly Sync<int> Taken = new();
 
@@ -30,7 +26,6 @@ public sealed class ScriptUserRelay : Component
     private int _windowCount;
     private bool _loggedFlood;
 
-    // On the owner's machine: asks done, and asks that did nothing or came past the rate.
     public int Applied { get; private set; }
     public int Refused { get; private set; }
 
@@ -94,7 +89,8 @@ public sealed class ScriptUserRelay : Component
     private bool TakeSlot(ScriptUserAskKind kind)
     {
         if (kind is ScriptUserAskKind.Push or ScriptUserAskKind.SetVelocity or ScriptUserAskKind.Scale
-            or ScriptUserAskKind.PlaceHips or ScriptUserAskKind.TurnHips)
+            or ScriptUserAskKind.PlaceHips or ScriptUserAskKind.PlaceFeet or ScriptUserAskKind.PlaceHead
+            or ScriptUserAskKind.TurnHips or ScriptUserAskKind.SetGravity)
             return true;
         double now = World.Time.TotalTime;
         if (now - _windowStart >= 1.0)
@@ -112,7 +108,6 @@ public sealed class ScriptUserRelay : Component
         return false;
     }
 
-    // The person at this machine's relay in this world, made on first use.
     internal static ScriptUserRelay? For(World world)
     {
         var local = world.LocalUser;

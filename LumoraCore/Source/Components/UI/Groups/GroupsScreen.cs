@@ -11,17 +11,6 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI;
 
-// The Groups window: the groups on one side, one group on the other.
-//
-// The left half is the list: a search box, Browse and Mine as one switch with New group beside it, the
-// invites waiting on you, then the groups. The right half is the group: a header that always says which (a
-// wash of its colour, its mark, its name in that colour, its tag, who may join and where you stand), the
-// things you can do with it, and a switch between its pages: About for anyone, Members and Posts for its
-// members, Admin for those who run it, each offered only where the service would answer for it. A narrow
-// window stacks the two: the list, then the group with a way back.
-//
-// Every control calls a real route. Where the service has nothing to answer with (setting the icon, a
-// banner) there is no control, rather than one that looks pressable and does nothing. -xlinka
 [ComponentCategory("Hidden")]
 public sealed partial class GroupsScreen : WidgetScreen
 {
@@ -76,20 +65,15 @@ public sealed partial class GroupsScreen : WidgetScreen
     private List<GroupInfo> _mine = new();
     private List<GroupInviteSummary> _myInvites = new();
     private string? _listError;
-    // A refusal from something pressed on the list itself (an invite's answer), over the list.
     private string? _listProblem;
     private int _listTicket;
 
     private string _query = string.Empty;
     private float _searchCountdown = -1f;
 
-    // For a test or a capture: the account this window talks to. Null is the engine's own.
-    internal LumoraClient? ClientOverride { get; set; }
+    private readonly IInventorySource _inventory = new CloudInventorySource();
 
-    // For a test or a capture: where the picture picker gets the inventory from.
-    internal IInventorySource InventorySource = new CloudInventorySource();
-
-    private LumoraClient? Client => ClientOverride ?? Engine.Current?.CDNClient;
+    private LumoraClient? Client => Engine.Current?.CDNClient;
     private string MyId => Client?.AccountUserId ?? string.Empty;
     private bool SignedIn => Client is { IsAuthenticated: true };
 
@@ -99,7 +83,7 @@ public sealed partial class GroupsScreen : WidgetScreen
         _listDirty = true;
         _paneDirty = true;
         _headerDirty = true;
-        // The first show is picked up by the sign-in check on the next update; later ones refresh.
+        // first show is handled by the sign-in check next update, later shows refresh here
         if (_signedSeen == true)
         {
             LoadList();
@@ -169,7 +153,7 @@ public sealed partial class GroupsScreen : WidgetScreen
             _headerDirty = true;
         }
 
-        var rect = RectTransform?.LocalComputeRect ?? Slot.GetComponent<RectTransform>()?.LocalComputeRect;
+        var rect = RectTransform?.ArrangedRect ?? Slot.GetComponent<RectTransform>()?.ArrangedRect;
         if (rect.HasValue && rect.Value.width > 1f
             && (MathF.Abs(rect.Value.width - _laidWidth) > 0.5f || MathF.Abs(rect.Value.height - _laidHeight) > 0.5f))
         {
@@ -240,7 +224,7 @@ public sealed partial class GroupsScreen : WidgetScreen
         var root = builder.Current;
         _relay = root.AttachComponent<GroupsRelay>();
         _relay.Screen = this;
-        // Asset providers on their own hidden slot so a picture never sits in the middle of a layout.
+        // asset providers on their own hidden slot so pictures stay out of layouts
         var pictureHost = root.AddSlot("Pictures");
         pictureHost.ActiveSelf.Value = false;
         _pictures = new PeoplePictureCache(pictureHost);
@@ -283,13 +267,13 @@ public sealed partial class GroupsScreen : WidgetScreen
         HeaderText = DashTheme.TextMuted,
     };
 
-    // Every template either half can show. One mapper per list: a template instance owns a row pool. The
-    // note, the prose and the facts are the People window's own rows, so the two windows read alike.
+    // one mapper per list, a template instance owns a row pool
     private ListingTemplateMapper Templates()
     {
         var templates = new ListingTemplateMapper { DefaultHeight = SettingsMetrics.RowHeight };
         var note = new PeopleNoteTemplate(_fonts);
         templates.Map<ListingHeader>(new SettingsSectionTemplate(_fonts));
+        templates.Map<ListingToggle>(new SettingsToggleTemplate(_fonts));
         templates.MapKind(PeopleScreen.KindNote, note);
         templates.MapKind(PeopleScreen.KindProse, new PeopleProseTemplate(_fonts));
         templates.MapKind(PeopleScreen.KindFact, new PeopleFactTemplate(_fonts));
@@ -349,7 +333,6 @@ public sealed partial class GroupsScreen : WidgetScreen
         _listBar.Bind(_list.Scroll, SettingsUI.Rect(viewport), _list.ContentSlot == null ? null : SettingsUI.Rect(_list.ContentSlot), MarkDirty);
     }
 
-    // One side of a switch strip, at its share of the strip's width.
     private SettingsChip Segment(Slot strip, string name, int index, int count, Action onClick)
     {
         float from = index / (float)count;
@@ -361,16 +344,15 @@ public sealed partial class GroupsScreen : WidgetScreen
         return chip;
     }
 
-    // A glyph on a plate that lights under the pointer.
     private void IconButton(Slot cell, string icon, in color rest, Action onClick)
     {
         var plate = SettingsUI.Panel(cell, rest, color.Transparent, DashTheme.RadiusControl);
         var button = cell.AttachComponent<Button>();
         button.Clicked += (_, _) => onClick();
-        var fill = button.AddColorDriver(plate.Color, rest, InteractionColorMode.Direct);
-        fill.NormalColor.Value = rest;
-        fill.HighlightColor.Value = DashTheme.GlassCardHover;
-        fill.PressedColor.Value = DashTheme.GlassCardPressed;
+        var fill = button.AddStateTint(plate.Color, rest, TintBlend.Replace);
+        fill.RestColor.Value = rest;
+        fill.HoverColor.Value = DashTheme.GlassCardHover;
+        fill.PushedColor.Value = DashTheme.GlassCardPressed;
         fill.DisabledColor.Value = rest;
         fill.Apply();
         var glyph = SettingsUI.Child(cell, "Glyph", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f), new float2(-9f, -9f), new float2(9f, 9f));
@@ -378,12 +360,10 @@ public sealed partial class GroupsScreen : WidgetScreen
         if (_dashboard != null)
             image.Texture.Target = _dashboard.IconProvider(icon);
         image.PreserveAspect.Value = true;
-        image.InteractionTarget.Value = false;
+        image.HitTarget.Value = false;
         image.Tint.Value = DashTheme.Text;
     }
 
-    // The list filters as it is typed into; Browse also asks the service once typing pauses, because the
-    // first page of groups is not all of them.
     private void OnSearchTyped(string text)
     {
         string trimmed = (text ?? string.Empty).Trim();
@@ -501,6 +481,8 @@ public sealed partial class GroupsScreen : WidgetScreen
                 : members + "  ·  " + GroupsFormat.Visibility(group.Visibility),
             IsShown = IsShown,
         };
+        if (group.Mature)
+            row.Line = GroupsLocale.Mature.Resolve() + "  ·  " + row.Line;
         if (represented)
         {
             row.Chip = GroupsLocale.Represented.Resolve();
@@ -532,12 +514,12 @@ public sealed partial class GroupsScreen : WidgetScreen
 
     // LAYOUT
 
-    // Side by side when there is room for a list and a page; otherwise one at a time, the list first.
+    // side by side when list and page both fit, else one at a time, list first
     private void ApplyLayout()
     {
         if (_listPane == null || _groupPane == null || _divider == null)
             return;
-        float width = _laidWidth > 1f ? _laidWidth : (RectTransform?.LocalComputeRect.width ?? 0f);
+        float width = _laidWidth > 1f ? _laidWidth : (RectTransform?.ArrangedRect.width ?? 0f);
         _wide = width <= 1f || width >= GroupMetrics.SplitMinWidth;
         float pad = GroupMetrics.Pad;
         var listRect = SettingsUI.Rect(_listPane);
@@ -576,7 +558,6 @@ public sealed partial class GroupsScreen : WidgetScreen
     }
 
     // SIGNED OUT
-    // What a group is, the way in, and what the window shows once you are in, over a page with nothing to list.
     private void BuildSignedOut(Slot root)
     {
         _signedOut = SettingsUI.Fill(root, "SignedOut");
@@ -589,7 +570,7 @@ public sealed partial class GroupsScreen : WidgetScreen
         if (_dashboard != null)
             image.Texture.Target = _dashboard.IconProvider("groups");
         image.PreserveAspect.Value = true;
-        image.InteractionTarget.Value = false;
+        image.HitTarget.Value = false;
         image.Tint.Value = DashTheme.Accent;
 
         var title = SettingsUI.Label(column, "Title", _fonts.Strong, DashTheme.FontTitle, DashTheme.Text, TextHorizontalAlignment.Center,
@@ -604,10 +585,10 @@ public sealed partial class GroupsScreen : WidgetScreen
         var plate = SettingsUI.Panel(signIn, DashTheme.Accent, color.Transparent, DashTheme.RadiusControl);
         var button = signIn.AttachComponent<Button>();
         button.Clicked += (_, _) => SignInFromBar();
-        var fill = button.AddColorDriver(plate.Color, DashTheme.Accent, InteractionColorMode.Direct);
-        fill.NormalColor.Value = DashTheme.Accent;
-        fill.HighlightColor.Value = DashTheme.AccentHover;
-        fill.PressedColor.Value = DashTheme.AccentPressed;
+        var fill = button.AddStateTint(plate.Color, DashTheme.Accent, TintBlend.Replace);
+        fill.RestColor.Value = DashTheme.Accent;
+        fill.HoverColor.Value = DashTheme.AccentHover;
+        fill.PushedColor.Value = DashTheme.AccentPressed;
         fill.DisabledColor.Value = DashTheme.Accent;
         fill.Apply();
         var label = SettingsUI.FillLabel(signIn, "Text", _fonts.Medium, DashTheme.FontBody, OnFill(DashTheme.Accent), TextHorizontalAlignment.Center, true);
@@ -620,7 +601,7 @@ public sealed partial class GroupsScreen : WidgetScreen
         _signedOut.ActiveSelf.Value = false;
     }
 
-    // The sign-in dialog the top bar's profile opens, owned by Home.
+    // opens the same sign-in dialog as the top bar profile, owned by Home
     private void SignInFromBar()
     {
         var dash = Dashboard.Of(Slot);

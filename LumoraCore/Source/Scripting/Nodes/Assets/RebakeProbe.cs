@@ -6,11 +6,8 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Captures what a reflection probe sees again, on every machine, the way its Rebake button does. Each
-// capture is six scene renders, so it is for after the room has changed, not for every frame. Judged by
-// the gate like a write to the probe.
-[Node("Rendering/Rebake Probe", Capability.WorldWrite, Description = "Captures what a reflection probe sees again, on every machine, the way its Rebake button does.",
-    Keywords = "update reflections, refresh probe, bake reflections")]
+// each capture renders six faces; reserve rebakes for scene changes - xlinka
+[Node("Rendering/Rebake Probe", Capability.WorldWrite, Hidden = true, Description = "Retired: Call Method on the probe with method Rebake does the same. Captures what a reflection probe sees again, on every machine, the way its Rebake button does.")]
 public sealed class RebakeProbe : ActionNode
 {
     public static void Run(ScriptContext ctx, ReflectionProbe? probe)

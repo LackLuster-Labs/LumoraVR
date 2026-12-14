@@ -9,8 +9,6 @@ using Lumora.Core.Networking.Web;
 
 namespace Lumora.Core.Components.UI;
 
-// One site scripts have asked to reach: the host, an Allowed / Denied strip that flips the saved answer
-// in place, and Remove, which forgets it so the next request asks again. The item's Tag is the host.
 internal sealed class WebAccessRowTemplate : SettingsRowTemplate
 {
     private static readonly LocaleText AllowedLabel = "Settings.General.WebAccessAllowed".AsLocale("Allowed");
@@ -21,8 +19,6 @@ internal sealed class WebAccessRowTemplate : SettingsRowTemplate
 
     public WebAccessRowTemplate(SettingsFonts fonts, SettingsScreen screen) : base(fonts) => _screen = screen;
 
-    // Allowed and Denied beside Remove while two pills and the button fit across the control; narrower,
-    // the pills take the line and Remove drops under them.
     private static bool TwoLines(SettingsRowFit? fit)
         => fit is { Measured: true } && fit.ControlWidth < SettingsSegments.PillMin * 2f + SettingsMetrics.SegmentGap
             + SettingsMetrics.ActionWidth + SettingsMetrics.ValueGap;
@@ -62,8 +58,8 @@ internal sealed class WebAccessRowTemplate : SettingsRowTemplate
         public required RectTransform RemoveRect;
         public SettingsRowFit? Fit;
 
-        // One line: the strip ends where the button begins instead of taking the usual share of the
-        // column, so the two cannot overlap. Two lines: the strip on top, the button under its right end.
+        // one line = strip ends where the button starts so they cant overlap. two lines = strip on top, button under
+        // its right end
         private void Arrange()
         {
             float band = SettingsMetrics.ControlBand;
@@ -83,7 +79,7 @@ internal sealed class WebAccessRowTemplate : SettingsRowTemplate
             SettingsUI.SetOffsets(RemoveRect, new float2(-SettingsMetrics.ActionWidth, 0f), new float2(0f, band));
         }
 
-        // Reads the row's current item, never the one it was built for: rows are recycled.
+        // read the current item, not the one it was built for, rows are recycled
         public void Pick(int index)
         {
             if (Item is not { Interactable: true, Tag: string host })
@@ -110,7 +106,7 @@ internal sealed class WebAccessRowTemplate : SettingsRowTemplate
             Segments.Paint(1, DeniedLabel.Resolve(), decided && !allowed, item.Interactable);
 
             ListingStyle.SetText(Remove.Text, RemoveLabel.Resolve());
-            // Same treatment as a destructive action row: neutral chrome, the word carries the warning.
+            // styled like a destructive action row, neutral chrome and the word carries the warning
             Remove.SetPaint(DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.Outline,
                 item.Interactable ? DashTheme.Negative : DashTheme.TextMuted);
             Remove.SetInteractable(item.Interactable);

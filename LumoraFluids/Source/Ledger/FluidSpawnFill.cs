@@ -8,17 +8,12 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// Voxelises a spawn volume into ledger cells on the host's CPU. Pure geometry, so a headless host spawns puddles and
-// every GPU machine reseeds its particles from the cells. Each cell is sampled on a 6 x 6 x 6 grid, so an edge cell
-// gets the fraction of it the shape covers, and the whole is scaled down to Litres when the volume sets one. It runs
-// once: the volume's saved Spawned flag goes up with it, so a saved world never doubles a puddle and a Clear stays
-// clear. -xlinka
 public static class FluidSpawnFill
 {
     public const int Samples = 6;
 
-    // Whether a point in the shape's own space is inside it. Size is the shape's full extent: a disc or cylinder is
-    // Size.x by Size.z across and Size.y tall, a sphere is an ellipsoid of those diameters, all centred on the slot.
+    // p is in the shape's own space. size is the full extent, disc/cylinder is Size.x by Size.z across and Size.y
+    // tall, sphere is an ellipsoid of those diameters, all centred on the slot
     public static bool Inside(FluidShape shape, float3 size, float3 p)
     {
         float hx = Math.Max(size.x * 0.5f, 1e-6f);
@@ -47,7 +42,7 @@ public static class FluidSpawnFill
         }
     }
 
-    // The shape's volume in litres, analytically.
+    // litres, analytic
     public static double ShapeLitres(FluidShape shape, float3 size)
     {
         double v = shape switch
@@ -60,7 +55,6 @@ public static class FluidSpawnFill
         return v * 1000.0;
     }
 
-    // The cells a volume fills, in the system's space. Returns the litres they hold.
     public static double Cells(FluidSpawnVolume volume, FluidSystem system, float cellSize, int substance, int origin, List<int4> output)
     {
         output.Clear();
@@ -125,7 +119,7 @@ public static class FluidSpawnFill
         return written;
     }
 
-    // Host only: proposes the volume's cells to the ledger and sets Spawned, once. Returns the litres proposed.
+    // host only, proposes the volume's cells to the ledger and sets Spawned, once. returns litres proposed
     public static double Fill(FluidSpawnVolume volume, FluidLedger ledger)
     {
         if (volume == null || ledger == null || volume.Spawned.Value || volume.World is not { IsAuthority: true } world)

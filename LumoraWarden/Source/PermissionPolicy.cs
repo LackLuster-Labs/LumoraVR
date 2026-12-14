@@ -5,13 +5,8 @@ using System.Collections.Generic;
 
 namespace Lumora.Warden;
 
-// A host's configuration, as the gate reads it. These are plain carriers: they hold what the host typed,
-// never what it means. Every one of them is turned into a resolved decision by PermissionEngine, and the
-// engine takes a whole snapshot at once (ApplyPolicy) rather than reading the datamodel per request - so
-// a live config edit costs one rebuild, and Authorize keeps touching nothing but dictionaries. -xlinka
-
-// One user pinned to one role, keyed by durable identity. AccountKey wins when both sides have one,
-// because it survives the user changing machines; MachineKey is the fallback that always exists.
+// keyed by durable identity. AccountKey wins when both sides have one cos it survives a machine change. MachineKey is
+// the always there fallback
 public sealed class PermissionAssignment
 {
     public string? MachineKey;
@@ -19,8 +14,7 @@ public sealed class PermissionAssignment
     public string? RoleName;
 }
 
-// Per-role overrides of the compiled capability caps. Inherit leaves the compiled answer alone; the
-// scale bounds are inactive at zero or less.
+// scale bounds inactive at zero or less
 public sealed class PermissionRoleCap
 {
     public string? RoleName;
@@ -32,35 +26,34 @@ public sealed class PermissionRoleCap
     public PermissionToggle Script;
     public float MinScale;
     public float MaxScale;
+
+    // a feature missing here is Inherit
+    public readonly Dictionary<PermissionFeature, PermissionToggle> Features = new();
+
+    // loudest voice as the audio enums index plus one, zero inherits. the gate never sees the audio enum
+    public int VoiceCeiling;
+
+    // tool type names this role may pick up, null takes whatever Use tools allows
+    public string[]? Tools;
 }
 
-public sealed class PermissionEscalationSettings
+// one entry of the hosts role order. Id is the identifier saves, the wire and scripts carry, Label only what screens show
+public sealed class PermissionRoleSlot
 {
-    // How long a denial keeps counting. The score halves every this many seconds, so a peer that trips
-    // the gate once an hour never accumulates and one that trips it constantly climbs fast.
-    public double HalfLifeSeconds = 60.0;
-
-    // Log a warning for the host at this score. One ownership violation is worth 10.
-    public double WarnScore = 10.0;
-
-    public double KickScore = 50.0;
-
-    public double TempBanScore = 200.0;
-
-    // The most the host is willing to do about it. Kick by default: a temp ban is a real punishment and
-    // the host should have to ask for it. -xlinka
-    public PermissionViolationResponse Response = PermissionViolationResponse.Kick;
+    public string? Id;
+    public string? Label;
+    public string? ActsLike;
 }
 
 public sealed class PermissionPolicy
 {
-    // Role a joiner with no assignment lands on. Empty falls back to the per-access-class default the
-    // world mode baked in, which is never wider.
+    // role for a joiner with no assignment. empty falls back to the modes per access class default which is never wider
     public string? DefaultJoinerRole;
 
     public readonly List<PermissionAssignment> Assignments = new();
 
     public readonly List<PermissionRoleCap> Caps = new();
 
-    public PermissionEscalationSettings Escalation = new();
+    // highest first. empty keeps the built-in order, a built-in left out still comes back in its usual place
+    public readonly List<PermissionRoleSlot> Roles = new();
 }

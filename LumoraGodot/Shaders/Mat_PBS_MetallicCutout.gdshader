@@ -1,8 +1,5 @@
 shader_type spatial;
-// Metallic-workflow PBS, back-face culling, loaded when the blend mode is Cutout.
-//
-// The opaque file with the cutout discard compiled in. The opaque files leave it out, since a discard in a
-// shader at all costs it Godot's shared depth and shadow material. -xlinka
+// separate from the opaque file, any discard in a shader loses godots shared depth and shadow material, cheers -xlinka
 render_mode blend_mix, cull_back;
 
 #define ALPHA_CUTOUT

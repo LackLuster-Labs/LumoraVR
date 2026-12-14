@@ -5,7 +5,6 @@ using Lumora.Core.Localization;
 
 namespace Lumora.Core.Components.UI;
 
-// What the account card says while an account is made, gets its second lock and confirms its email.
 public static class AccountFlowLocale
 {
     public static readonly LocaleText CreatePill = LocaleText.Keyed("Account.Flow.CreatePill", "Create account");
@@ -43,6 +42,54 @@ public static class AccountFlowLocale
     public static readonly LocaleText ErrorFailed = LocaleText.Keyed("Account.Flow.ErrorFailed",
         "The account could not be made right now. Try again in a moment.");
     public static readonly LocaleText Offline = LocaleText.Keyed("Account.Flow.Offline", "You're offline.");
+    public static readonly LocaleText SignInCode = LocaleText.Keyed("Account.Flow.SignInCode", "App code or recovery code");
+
+    public static readonly LocaleText AgainTitle = LocaleText.Keyed("Account.Flow.AgainTitle", "Set up two-factor again");
+    public static readonly LocaleText AgainText = LocaleText.Keyed("Account.Flow.AgainText",
+        "A new authenticator and 8 new recovery codes. Your current app and codes keep working until the new app is confirmed.");
+    public static readonly LocaleText FieldCurrentPassword = LocaleText.Keyed("Account.Flow.FieldCurrentPassword", "Your password");
+    public static readonly LocaleText FieldCurrentPasswordHint = LocaleText.Keyed("Account.Flow.FieldCurrentPasswordHint", "The one you sign in with.");
+    public static readonly LocaleText FieldReplaceCode = LocaleText.Keyed("Account.Flow.FieldReplaceCode", "Code from your app, or a recovery code");
+    public static readonly LocaleText FieldReplaceCodeHint = LocaleText.Keyed("Account.Flow.FieldReplaceCodeHint", "A recovery code used here is spent, even if you stop.");
+    public static readonly LocaleText FieldReplaceCodeEmptyOk = LocaleText.Keyed("Account.Flow.FieldReplaceCodeEmptyOk",
+        "You signed in with a recovery code: you can leave this empty.");
+    public static readonly LocaleText Continue = LocaleText.Keyed("Account.Flow.Continue", "Continue");
+    public static readonly LocaleText EnterPassword = LocaleText.Keyed("Account.Flow.EnterPassword", "Enter your password.");
+    public static readonly LocaleText WrongPassword = LocaleText.Keyed("Account.Flow.WrongPassword", "That password isn't right.");
+    public static readonly LocaleText WrongCodeAgain = LocaleText.Keyed("Account.Flow.WrongCodeAgain", "That code isn't right.");
+    public static readonly LocaleText CodeNeeded = LocaleText.Keyed("Account.Flow.CodeNeeded", "Enter a code from your app or a recovery code.");
+    public static readonly LocaleText SwitchToNew = LocaleText.Keyed("Account.Flow.SwitchToNew", "Switch to the new app");
+    public static readonly LocaleText OldStillWorks = LocaleText.Keyed("Account.Flow.OldStillWorks", "Your current app still works until this is confirmed.");
+    public static readonly LocaleText StayOnPage = LocaleText.Keyed("Account.Flow.StayOnPage",
+        "Stop here and you can start again with no code for 24 hours. Stay signed in until the new app is confirmed.");
+    public static readonly LocaleText SetupGone = LocaleText.Keyed("Account.Flow.SetupGone", "That setup has ended. Start again.");
+    public static readonly LocaleText UseRecoveryCode = LocaleText.Keyed("Account.Flow.UseRecoveryCode",
+        "App codes can't be checked for this account right now. A recovery code still works.");
+    public static readonly LocaleText TooManyTries = LocaleText.Keyed("Account.Flow.TooManyTries", "Too many tries. Wait a little and try again.");
+
+    public static LocaleText TooManyWrongCodes(int seconds)
+    {
+        int minutes = System.Math.Max(1, (seconds + 59) / 60);
+        if (minutes == 1)
+            return LocaleText.Keyed("Account.Flow.WaitMinute", "Too many wrong codes. Try again in a minute.");
+        return minutes < 120
+            ? LocaleText.Keyed("Account.Flow.WaitMinutes", "Too many wrong codes. Try again in {0} minutes.", minutes)
+            : LocaleText.Keyed("Account.Flow.WaitHours", "Too many wrong codes. Try again in {0} hours.", (minutes + 59) / 60);
+    }
+
+    public static LocaleText CodesLeft(int count) => count switch
+    {
+        0 => LocaleText.Keyed("Account.Flow.CodesLeftNone", "No recovery codes left."),
+        1 => LocaleText.Keyed("Account.Flow.CodesLeftOne", "1 recovery code left."),
+        _ => LocaleText.Keyed("Account.Flow.CodesLeft", "{0} recovery codes left.", count),
+    };
+
+    public static LocaleText CodesLow(int count) => count switch
+    {
+        0 => LocaleText.Keyed("Account.Flow.CodesLowNone", "No recovery codes left. Press Two-factor for new ones."),
+        1 => LocaleText.Keyed("Account.Flow.CodesLowOne", "1 recovery code left. Press Two-factor for new ones."),
+        _ => LocaleText.Keyed("Account.Flow.CodesLow", "{0} recovery codes left. Press Two-factor for new ones.", count),
+    };
 
     public static LocaleText OfferTitle(string name) => LocaleText.Keyed("Account.Flow.OfferTitle", "You're in, {0}", name);
     public static readonly LocaleText OfferLead = LocaleText.Keyed("Account.Flow.OfferLead", "Add a second lock?");
@@ -70,6 +117,25 @@ public static class AccountFlowLocale
     public static readonly LocaleText CodesText = LocaleText.Keyed("Account.Flow.CodesText",
         "Recovery codes: each one signs you in once without your phone. Save them somewhere safe now; they are not shown again.");
     public static readonly LocaleText SavedThem = LocaleText.Keyed("Account.Flow.SavedThem", "I saved them");
+    public static readonly LocaleText CopyCodes = LocaleText.Keyed("Account.Flow.CopyCodes", "Copy codes");
+    public static readonly LocaleText SaveCodes = LocaleText.Keyed("Account.Flow.SaveCodes", "Save as file");
+    public static readonly LocaleText CodesCopied = LocaleText.Keyed("Account.Flow.CodesCopied", "Recovery codes copied.");
+    public static readonly LocaleText CodesCopiedHint = LocaleText.Keyed("Account.Flow.CodesCopiedHint", "Paste them somewhere safe, then clear your clipboard.");
+    public static readonly LocaleText CodesCopyFailed = LocaleText.Keyed("Account.Flow.CodesCopyFailed",
+        "The clipboard can't be reached here. Write the codes down instead.");
+    public static readonly LocaleText CodesSaveTitle = LocaleText.Keyed("Account.Flow.CodesSaveTitle", "Save your recovery codes");
+    public static readonly LocaleText CodesFileName = LocaleText.Keyed("Account.Flow.CodesFileName", "Lumora recovery codes");
+    public static readonly LocaleText CodesFileKind = LocaleText.Keyed("Account.Flow.CodesFileKind", "Text file");
+    public static LocaleText CodesFileHeader(string name) => LocaleText.Keyed("Account.Flow.CodesFileHeader",
+        "Lumora recovery codes for {0}. Each one signs you in once without your phone.", name);
+    public static readonly LocaleText CodesFileHeaderNoName = LocaleText.Keyed("Account.Flow.CodesFileHeaderNoName",
+        "Lumora recovery codes. Each one signs you in once without your phone.");
+    public static readonly LocaleText CodesSaved = LocaleText.Keyed("Account.Flow.CodesSaved", "Recovery codes saved.");
+    public static LocaleText CodesSavedHint(string path) => LocaleText.Keyed("Account.Flow.CodesSavedHint",
+        "They're in {0}. Keep that file somewhere only you can open.", path);
+    public static readonly LocaleText CodesSaveFailed = LocaleText.Keyed("Account.Flow.CodesSaveFailed", "The file couldn't be saved.");
+    public static readonly LocaleText CodesNoDialog = LocaleText.Keyed("Account.Flow.CodesNoDialog",
+        "The save window couldn't open here. Copy the codes instead.");
     public static readonly LocaleText TwoFactorPill = LocaleText.Keyed("Account.Flow.TwoFactorPill", "Two-factor");
 
     public static readonly LocaleText VerifyTitle = LocaleText.Keyed("Account.Flow.VerifyTitle", "Confirm your email");

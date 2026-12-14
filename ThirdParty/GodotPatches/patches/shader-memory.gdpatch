@@ -1,0 +1,92 @@
+about: parse shader stages on pipeline creation and retain only compact code
+# rendering/rendering_device/shaders/respv_parse_on_demand: bool, default false
+
+@@ file: drivers/vulkan/rendering_device_driver_vulkan.cpp
+@@ hunk: setting
+@@ near: #define RESPV_DONT_REMOVE_DEAD_CODE 0
+@@ find
+#define RESPV_DONT_REMOVE_DEAD_CODE 0
+@@ replace
+#define RESPV_DONT_REMOVE_DEAD_CODE 0
+
+// rendering/rendering_device/shaders/respv_parse_on_demand: keep each stage's compact code (smolv when it came that
+// way) and parse it while a pipeline is built, instead of keeping every stage's parsed and inlined copy for the
+// shader's life. Same pipelines, a fraction of the memory.
+static bool respv_parse_on_demand = false;
+@@ end
+
+@@ hunk: read setting
+@@ in: Error RenderingDeviceDriverVulkan::initialize(uint32_t p_device_index, uint32_t p_frame_count) {
+@@ find
+	max_descriptor_sets_per_pool = GLOBAL_GET("rendering/rendering_device/vulkan/max_descriptors_per_pool");
+@@ replace
+	max_descriptor_sets_per_pool = GLOBAL_GET("rendering/rendering_device/vulkan/max_descriptors_per_pool");
+	respv_parse_on_demand = GLOBAL_DEF_RST("rendering/rendering_device/shaders/respv_parse_on_demand", false);
+@@ end
+
+@@ hunk: keep compact code
+@@ in: RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container(const Ref<RenderingShaderContainer> &p_shader_container, const Vector<ImmutableSampler> &p_immutable_samplers) {
+@@ find
+		if (use_respv) {
+			const bool inline_data = store_respv || (RESPV_ONLY_INLINE_SHADERS_WITH_SPEC_CONSTANTS == 0);
+@@ replace
+		if (store_respv && respv_parse_on_demand) {
+			// An empty parsed slot means "parse from spirv_stage_bytes when a pipeline needs it".
+			shader_info.respv_stage_shaders.push_back(respv::Shader());
+			shader_info.spirv_stage_bytes.resize(i + 1);
+			if (shader.code_compression_flags & RenderingShaderContainerVulkan::COMPRESSION_FLAG_SMOLV) {
+				shader_info.spirv_stage_bytes[i].resize(smolv_input_size);
+				memcpy(shader_info.spirv_stage_bytes[i].ptrw(), smolv_input, smolv_input_size);
+			} else {
+				shader_info.spirv_stage_bytes[i] = decoded_spirv;
+			}
+		} else if (use_respv) {
+			const bool inline_data = store_respv || (RESPV_ONLY_INLINE_SHADERS_WITH_SPEC_CONSTANTS == 0);
+@@ end
+
+@@ hunk: parse per pipeline
+@@ in: RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
+@@ find
+			if ((i < shader_info->respv_stage_shaders.size()) && !shader_info->respv_stage_shaders[i].empty()) {
+@@ replace
+			const respv::Shader *respv_stage = nullptr;
+			respv::Shader respv_parsed;
+			if ((i < shader_info->respv_stage_shaders.size()) && !shader_info->respv_stage_shaders[i].empty()) {
+				respv_stage = &shader_info->respv_stage_shaders[i];
+			} else if (i < shader_info->spirv_stage_bytes.size() && shader_info->spirv_stage_bytes[i].size() >= 4) {
+				// Parse on demand from the kept code: raw SPIR-V starts with its magic number, anything else is smolv.
+				thread_local Vector<uint8_t> respv_decoded;
+				const Vector<uint8_t> &kept = shader_info->spirv_stage_bytes[i];
+				const uint8_t *code = kept.ptr();
+				size_t code_size = kept.size();
+				if (*(const uint32_t *)kept.ptr() != 0x07230203) {
+					respv_decoded.resize(smolv::GetDecodedBufferSize(kept.ptr(), kept.size()));
+					bool decoded = !respv_decoded.is_empty() && smolv::Decode(kept.ptr(), kept.size(), respv_decoded.ptrw(), respv_decoded.size());
+					code = decoded ? respv_decoded.ptr() : nullptr;
+					code_size = decoded ? respv_decoded.size() : 0;
+				}
+				if (code != nullptr) {
+					respv_parsed = respv::Shader(code, code_size, true);
+					if (!respv_parsed.empty()) {
+						respv_stage = &respv_parsed;
+					}
+				}
+			}
+			if (respv_stage != nullptr) {
+@@ end
+
+@@ hunk: optimize the picked stage
+@@ in: RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
+@@ find
+				if (respv::Optimizer::run(shader_info->respv_stage_shaders[i], respv_spec_constants.ptr(), respv_spec_constants.size(), respv_optimized_data, respv_options)) {
+@@ replace
+				if (respv::Optimizer::run(*respv_stage, respv_spec_constants.ptr(), respv_spec_constants.size(), respv_optimized_data, respv_options)) {
+@@ end
+
+@@ hunk: verbose print
+@@ in: RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
+@@ find
+					print_line(vformat("re-spirv transformed the shader from %d bytes to %d bytes with constants %s (%d).", shader_info->respv_stage_shaders[i].inlinedSpirvWords.size() * sizeof(uint32_t), respv_optimized_data.size(), spec_constants, p_shader.id));
+@@ replace
+					print_line(vformat("re-spirv transformed the shader from %d bytes to %d bytes with constants %s (%d).", respv_stage->inlinedSpirvWords.size() * sizeof(uint32_t), respv_optimized_data.size(), spec_constants, p_shader.id));
+@@ end

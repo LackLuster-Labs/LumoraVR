@@ -6,6 +6,5 @@ using Lumora.Core.Input;
 
 namespace Lumora.Fluids;
 
-// A strand let go: off whose limb (nobody's when it ran between props), how long it was when it snapped, in metres,
-// the prop it ran off when it was not a person's, and the system it belonged to.
+// user null for a strand between props. length in metres at snap, prop set when it didn't run off a user
 public readonly record struct StrandSnapped(User? User, BodyNode Part, float Length, Slot? Slot, Slot? System);

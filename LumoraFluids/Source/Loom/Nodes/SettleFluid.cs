@@ -8,8 +8,8 @@ using Lumora.Script;
 
 namespace Lumora.Fluids;
 
-// Lets a system come to rest at once: every machine relaxes it and the keeper writes its whole ledger again. Only a
-// script running on the host can; anywhere else it fails.
+// settles a system at once, every machine relaxes it and the keeper rewrites its whole ledger
+// host scripts only, fails anywhere else
 [Node("Physics/Fluids/Settle Fluid", Capability.Physics, Description = "Requests that a fluid system come to rest. This action must run on the host.")]
 public sealed class SettleFluid : ActionNode
 {

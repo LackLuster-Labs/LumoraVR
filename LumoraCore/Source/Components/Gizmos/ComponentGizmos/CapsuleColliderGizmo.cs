@@ -6,13 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// Capsule cage along the local Y axis: two rims, four uprights and four cap arcs, with radius pads on
-// X and Z and height pads on both ends.
-//
-// Height is the full tip-to-tip extent, caps included, which is the number the collider itself
-// carries. The height pads therefore ride the tips and not the rim of the straight section, so a
-// capsule dragged to its minimum reads as a sphere rather than collapsing through itself. Radius is
-// floored below half the height for the same reason. -xlinka
 [ComponentCategory("Utility/Gizmos")]
 [GizmoForComponent(typeof(CapsuleCollider))]
 public class CapsuleColliderGizmo : ColliderGizmo<CapsuleCollider>

@@ -1,15 +1,12 @@
-// Ported from Poiyomi Toon Shader 10.0.24 (MIT, Poiyomi Labs); see LICENSE.txt.
-// Poiyomi's light data. The source fills it once per pass from its main light (or the add pass's light)
-// and the SH ambient. fragment() has no light: PoiLightDataSetup fills the light-free options and the
-// ambient state, the engine's ambient standing in for the SH as a unit light that reaches no surface
-// directly (lightType 0). PoiCalculateShading turns that state into poiLight.ambientTint. In light(),
-// PoiLightDataSetupLight fills the data for each engine light: directional lights take the main light's
-// path, omni and spot lights the add pass's (PoiLightDataSetupAdd). There the SH terms are zero, since
-// the engine adds its ambient on its own. -xlinka
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+// Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
+// fragment() has no light: engine ambient stands in for SH, a unit light reaching no surface (lightType 0).
+// light(): directional takes the main path, omni and spot the add pass. SH zero, engine adds its ambient -xlinka
 
 const vec3 POI_LIGHT_FALLBACK_DIRECTION = vec3(0.4, 1.0, 0.4);
 
-// HLSL's smoothstep(0, edge, x) with a zero range is a step at 0; the engine's is undefined there.
+// HLSL smoothstep(0, edge, x) with zero range is a step at 0, godots is undefined there, of fucking course
 float poiSmoothstepFromZero(float edge, float x)
 {
 	if (edge <= 0.0)
@@ -19,15 +16,15 @@ float poiSmoothstepFromZero(float edge, float x)
 	return smoothstep(0.0, edge, x);
 }
 
-// The source's light direction modes. lightDirection and lightColor are the engine light's (zero in
-// fragment()). Forced directions turn the Poi light map into normalized nDotL, as in the source.
+// lightDirection and lightColor are the engine lights, zero in fragment(). forced directions turn the Poi light map
+// into normalized nDotL
 void poiLightDataDirection(inout PoiLight poiLight, in PoiMesh poiMesh, in PoiCam poiCam, vec3 lightDirection, vec3 lightColor, inout int lightMapMode)
 {
 	switch (int(_LightingDirectionMode))
 	{
 		case 0:
 		{
-			// The SH L1 gradient is dropped.
+			// SH L1 gradient is unavailable here.
 			poiLight.direction = CalculateLuminance(lightColor) * lightDirection;
 			break;
 		}
@@ -94,7 +91,7 @@ void poiLightDataDirection(inout PoiLight poiLight, in PoiMesh poiMesh, in PoiCa
 	}
 }
 
-// Half vector and dot products, main light form.
+
 void poiLightDataDots(inout PoiLight poiLight, in PoiMesh poiMesh, in PoiCam poiCam)
 {
 	poiLight.halfDir = normalize(poiLight.direction + poiCam.eyeViewDir);
@@ -113,8 +110,7 @@ void poiLightDataDots(inout PoiLight poiLight, in PoiMesh poiMesh, in PoiCam poi
 	poiLight.lDotH = max(0.00001, dot(poiLight.direction, poiLight.halfDir));
 }
 
-// The main light's color chain after the light map: floors, min brightness, grayscale, cap, forced color
-// and the post process lighting terms.
+
 void poiLightDataColors(inout PoiLight poiLight, in PoiMods poiMods)
 {
 	poiLight.directColor = max(poiLight.directColor, vec3(0.0001));
@@ -203,9 +199,9 @@ void poiLightDataDebugMain(in PoiLight poiLight, inout PoiShadingParams params)
 	//endex
 }
 
-// Omni and spot lights: the source's add pass. The engine's ATTENUATION folds the shadow into the
-// distance falloff, so both ride the attenuation curve and the cast shadow strength has nothing left to
-// scale. Directional lights never come here, so _DisableDirectionalInAdd has no effect.
+// omni and spot lights. godots ATTENUATION folds the shadow into the distance falloff, fucking great, so both ride
+// the attenuation curve and cast shadow strength has nothing to scale
+// directional lights never come here so _DisableDirectionalInAdd does nothing
 void PoiLightDataSetupAdd(inout PoiLight poiLight, inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiCam poiCam, in PoiMods poiMods, inout PoiShadingParams params, vec3 lightDirection, vec3 lightColor, float attenuation)
 {
 	if (_LightingAdditiveEnable < 0.5)
@@ -271,7 +267,7 @@ void PoiLightDataSetupAdd(inout PoiLight poiLight, inout PoiFragData poiFragData
 	poiLight.lightMap *= poiLight.detailShadow;
 	poiLight.lightMapNoAttenuation = poiLight.lightMap;
 	poiLight.lightMap *= CalculateLuminance(poiLight.lightCookie) * poiLight.attenShadowsStrength;
-	// backwards compatibility
+	// Older modules read these light-map aliases.
 	poiLight.attenuation = poiLight.lightMap;
 	poiLight.additiveShadow = poiLight.lightMap;
 
@@ -317,12 +313,6 @@ void PoiLightDataSetupAdd(inout PoiLight poiLight, inout PoiFragData poiFragData
 	params.exitCode = 0u;
 }
 
-// fragment(). Vertex lights and the SH are gone; the light is the ambient state (see the file header):
-// direct and indirect colors are how much of a unit ambient each color mode puts in them when no realtime
-// light exists (Standard keeps its with-a-light split: the ambient is indirect only), the direction is the
-// mode's no-light direction, and every surface is unlit by it (nDotL -1, light map 0, or 1 for Casted
-// Shadows Only, which has no N dot L term). The color chain then runs on it as on any light, so min
-// brightness, grayscale, the cap, the forced color and the post process terms reach the ambient tint.
 void PoiLightDataSetup(inout PoiLight poiLight, inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiCam poiCam, inout PoiMods poiMods, inout PoiShadingParams poiShadingParams)
 {
 	poiLight.lightType = 0;
@@ -347,7 +337,7 @@ void PoiLightDataSetup(inout PoiLight poiLight, inout PoiFragData poiFragData, i
 
 	switch (int(_LightingColorMode))
 	{
-		case 0: // Poi Custom: the SH blend and the SH sampled at the normal
+		case 0: // Poi Custom, the SH blend and the SH sampled at the normal
 		{
 			poiLight.directColor = vec3(1.0);
 			poiLight.indirectColor = vec3(1.0);
@@ -359,13 +349,13 @@ void PoiLightDataSetup(inout PoiLight poiLight, inout PoiFragData poiFragData, i
 			poiLight.indirectColor = vec3(1.0);
 			break;
 		}
-		case 2: // UTS style; the 0.05 floor and the clamp to 1 have no unit counterpart
+		case 2: // UTS style, the 0.05 floor and the clamp to 1 have no unit counterpart
 		{
 			poiLight.indirectColor = vec3(_Unlit_Intensity);
 			poiLight.directColor = poiLight.indirectColor;
 			break;
 		}
-		case 3: // OpenLit: SH toward and away from the light
+		case 3: // OpenLit, SH toward and away from the light
 		{
 			poiLight.directColor = vec3(1.0);
 			poiLight.indirectColor = vec3(1.0);
@@ -388,13 +378,13 @@ void PoiLightDataSetup(inout PoiLight poiLight, inout PoiFragData poiFragData, i
 
 	poiLight.lightMapNoAttenuation *= poiLight.detailShadow;
 	poiLight.lightMap *= poiLight.detailShadow;
-	// backwards compatibility
+	// Older modules read these light-map aliases.
 	poiLight.attenuation = poiLight.lightMap;
 	poiLight.additiveShadow = poiLight.lightMap;
 
 	poiLightDataColors(poiLight, poiMods);
 
-	// No light: the raw light color PoiCalculateShading reads from rampedLightMap is black.
+	// no light so the raw light color PoiCalculateShading reads from rampedLightMap is black
 	poiLight.rampedLightMap = vec3(0.0);
 
 	poiLightDataDebugMain(poiLight, poiShadingParams);
@@ -402,11 +392,8 @@ void PoiLightDataSetup(inout PoiLight poiLight, inout PoiFragData poiFragData, i
 	poiShadingParams.exitCode = 0u;
 }
 
-// light(), once per engine light. lightDirection: world space, toward the light. lightColor: LIGHT_COLOR / PI
-// (the source's _LightColor0 scale). attenuation: ATTENUATION (directional: the shadow; omni and spot:
-// distance falloff times shadow). Fills the source's main light data (directional) or add pass data.
-// The light's raw color travels to PoiCalculateShading in rampedLightMap, which every lighting mode
-// writes before reading.
+// lightDirection = world space toward the light, lightColor = LIGHT_COLOR / PI
+// raw light color reaches PoiCalculateShading in rampedLightMap, every lighting mode writes it before reading
 void PoiLightDataSetupLight(inout PoiLight poiLight, inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiCam poiCam, inout PoiMods poiMods, inout PoiShadingParams poiShadingParams, vec3 lightDirection, vec3 lightColor, float attenuation, bool isDirectional)
 {
 	poiLight.isDirectional = isDirectional;
@@ -414,7 +401,7 @@ void PoiLightDataSetupLight(inout PoiLight poiLight, inout PoiFragData poiFragDa
 	poiLight.isAdditive = 0;
 	poiShadingParams.exitCode = 0u;
 
-	// View terms the add pass keeps from the main setup.
+	// view terms the add pass keeps from the main setup
 	float rawNDotV = dot(poiMesh.normals[1], poiCam.eyeViewDir);
 	poiLight.nDotVSaturated = clamp(rawNDotV, 0.0, 1.0);
 
@@ -428,23 +415,23 @@ void PoiLightDataSetupLight(inout PoiLight poiLight, inout PoiFragData poiFragDa
 	bool lightExists = any(greaterThanEqual(lightColor, vec3(0.002)));
 
 	poiLight.attenStrength = _LightingCastedShadows;
-	// A directional light's attenuation is its shadow; cookies arrive in LIGHT_COLOR.
-	// _LightingShadowSoftness blurred the screen space shadow map: no counterpart.
+	// directional light attenuation = its shadow, cookies come in through LIGHT_COLOR
+	// _LightingShadowSoftness, the screen space shadow map blur, has fuck all to map to
 	poiLight.attenShadows = attenuation;
 	poiLight.attenDistance = 1.0;
 	poiLight.lightCookie = vec3(1.0);
 	poiLight.attenShadowsStrength = mix(1.0, poiLight.attenShadows, poiLight.attenStrength);
 
-	// The SH share of every mode is the engine's ambient, so the indirect color is zero here.
+	// every modes SH share is godots ambient so indirect color is zero here
 	poiLight.indirectColor = vec3(0.0);
 	switch (int(_LightingColorMode))
 	{
-		case 0: // Poi Custom Light Color: with the SH terms at zero the luminance blend keeps the light
+		case 0: // Poi Custom Light Color, SH terms at zero so the luminance blend keeps the light
 		{
 			poiLight.directColor = lightColor * poiLight.attenDistance;
 			break;
 		}
-		case 1: // More standard approach to light color
+		case 1: 
 		{
 			poiLight.directColor = lightExists ? lightColor * poiLight.attenDistance : vec3(0.0);
 			break;
@@ -468,7 +455,7 @@ void PoiLightDataSetupLight(inout PoiLight poiLight, inout PoiFragData poiFragDa
 	float lightCookieLuminance = CalculateLuminance(poiLight.lightCookie);
 	switch (lightMapMode)
 	{
-		// Poi special light map; the SH top, bottom and normal terms are zero.
+		// Poi special light map, SH top, bottom and normal terms are zero
 		case 0:
 		{
 			vec3 greyScaleVector = vec3(0.33333, 0.33333, 0.33333);
@@ -541,13 +528,13 @@ void PoiLightDataSetupLight(inout PoiLight poiLight, inout PoiFragData poiFragDa
 
 	poiLight.lightMapNoAttenuation *= poiLight.detailShadow;
 	poiLight.lightMap *= poiLight.detailShadow;
-	// backwards compatibility
+	// Older modules read these light-map aliases.
 	poiLight.attenuation = poiLight.lightMap;
 	poiLight.additiveShadow = poiLight.lightMap;
 
 	poiLightDataColors(poiLight, poiMods);
 
-	// The SH is the engine's: no indirect share per light.
+	// SH is godot's, no indirect share per light
 	poiLight.indirectColor = vec3(0.0);
 
 	poiLight.rampedLightMap = lightColor;

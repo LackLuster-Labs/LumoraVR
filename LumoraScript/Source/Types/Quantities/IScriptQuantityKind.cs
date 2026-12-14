@@ -3,7 +3,7 @@
 
 namespace Lumora.Script;
 
-// What a quantity measures: its script type name and its units, the base unit first.
+// script type name and units, base unit first
 public interface IScriptQuantityKind
 {
     static abstract string Name { get; }

@@ -3,8 +3,7 @@
 
 namespace Lumora.Script;
 
-// The largest value and where it is, the first if it comes more than once: the loudest bin of a spectrum. A
-// value that is not a number is passed over. An empty list, or none, gives 0 at index -1.
+// NaN values are skipped. empty or null list gives 0 at index -1
 [Node("Data/Lists/Math/Max Of List", Description = "The largest value and where it is, the first if it comes more than once: the loudest bin of a spectrum.",
     Keywords = "largest, highest, peak, argmax")]
 public sealed class MaxOfList : ReadNode

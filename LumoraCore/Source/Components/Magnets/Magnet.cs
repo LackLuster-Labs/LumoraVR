@@ -5,55 +5,48 @@ using System.Collections.Generic;
 using Helio.UI;
 using Lumora.Core.Components.Interaction;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Magnets;
 
-// Makes the object it sits on snap. Let go of it near a MagnetSocket that will have it and it drops
-// into the socket; let go near a MagnetGuide and it lines up with the shape instead. Grab it again
-// and it comes loose.
-//
-// The whole decision runs on the ONE peer whose hand let go, and only the outcome replicates: the
-// reparent, the socket's occupancy, and the final pose. Every peer running the search would have
-// them all racing to claim the same socket over a distance test that nobody agrees on to the
-// millimetre. That peer's hand is gone by the time the glide lands, so the magnet claims the placing on
-// the grabbable during the release (Grabbable.BeginPlacing) and gives it up once the object is down;
-// until then the gate still lets the releasing user write where it goes. -xlinka
+// decided only on the releasing peer, outcome replicated, peers searching alike would race over a socket
+// hand is gone when the glide lands hence Grabbable.BeginPlacing during the release -xlinka
 [ComponentCategory("Interaction/Magnets")]
 public class Magnet : Component, ICustomInspectorUI
 {
-    // Extra reach this item brings to a socket's own snap distance, in the item's local scale.
+    // extra reach added to a socket's snap distance, item's local scale
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
 
-    // Measure from the middle of the object's visual bounds instead of its slot origin.
+    // measure from the visual bounds centre, not the slot origin
     public readonly Sync<bool> UseBoundsCenter;
 
-    // With UseBoundsCenter, whether that middle is also what lands on the socket. Off, the search runs
-    // from the middle and the slot origin (plus SnapPoint) lands.
+    // with UseBoundsCenter, whether the bounds centre also lands on the socket. off = search from the centre, slot
+    // origin (plus SnapPoint) lands
     public readonly Sync<bool> BoundsCenterLands;
 
-    // Free-form labels a socket's tag whitelist can ask for.
     public readonly SyncFieldList<string> Tags;
 
-    // When non-empty, only these sockets are ever considered and the world scan is skipped.
+    // non-empty = only these sockets, no world scan
     public readonly SyncRefList<MagnetSocket> SocketWhitelist;
 
-    // The spot on this object that lands on the socket, in local space.
+    // local point on this object that lands on the socket
     public readonly Sync<float3> SnapPoint;
 
-    // Stay level when snapping: take yaw from the socket, keep the object's own up.
+    // yaw from the socket, keep the object's own up
     public readonly Sync<bool> KeepUpright;
 
-    // Let shape guides pull this object when no socket takes it.
+    // shape guides can pull it when no socket takes it
     public readonly Sync<bool> UseGuides;
 
-    // Let proximity sockets take this object out of the hand mid-carry.
+    // proximity sockets can take it out of the hand mid-carry
     public readonly Sync<bool> AllowAutoAttach;
 
-    // Ten checks a second while carrying is well under the noise floor next to what a held object
-    // already costs, and no hand moves far enough in 100 ms to overshoot a socket's reach. -xlinka
+    // 10 checks a second while carried, cheap next to what a held object costs and no hand moves far enough in 100 ms
+    // to overshoot a sockets reach -xlinka
     private const float AutoAttachInterval = 0.1f;
 
-    // How long a magnet that found no grabbable above it waits before looking again.
+    // seconds before a magnet with no grabbable above it looks again
     private const float RebindInterval = 0.5f;
 
     private Grabbable? _grabbable;
@@ -77,7 +70,7 @@ public class Magnet : Component, ICustomInspectorUI
     private float3 _settleStartScale;
     private float3 _settleEndScale;
 
-    // Holding the grabbable's placing claim from the release until the object is down.
+    // holds the grabbable's placing claim from release until the object is down
     private bool _placing;
 
     private MagnetPlacementUndo? _carryUndo;
@@ -99,7 +92,7 @@ public class Magnet : Component, ICustomInspectorUI
         AllowAutoAttach = new Sync<bool>(this, true);
     }
 
-    // Radius in world units.
+    // Radius in world units
     public float WorldRadius => Slot != null ? Slot.LocalScaleToGlobal(System.Math.Max(0f, Radius.Value)) : 0f;
 
     public float3 LocalSnapPoint
@@ -117,7 +110,7 @@ public class Magnet : Component, ICustomInspectorUI
         }
     }
 
-    // The point that ends up on a socket's origin, in local space.
+    // local point that lands on a socket's origin
     public float3 LocalLandingPoint => UseBoundsCenter.Value && !BoundsCenterLands.Value ? SnapPoint.Value : LocalSnapPoint;
 
     public float3 WorldSnapPoint
@@ -142,10 +135,10 @@ public class Magnet : Component, ICustomInspectorUI
 
     public Grabbable? Carrier => _grabbable;
 
-    // True when this magnet sits on the very slot the hand grabs, not on a child of it.
+    // true when this magnet is on the grabbed slot itself, not a child
     public bool IsOnCarriedRoot => _grabbable == null || ReferenceEquals(_grabbable.Slot, Slot);
 
-    // True while the settle glide is playing on this machine.
+    // true while the settle glide plays on this machine
     public bool IsSettling => _settling;
 
     public override void OnStart()
@@ -169,9 +162,8 @@ public class Magnet : Component, ICustomInspectorUI
         base.OnDestroy();
     }
 
-    // The settled pose is the one write that replicates, and it lands on the LAST frame of the
-    // glide. Stop ticking before that frame and every other peer is left looking at the drop pose
-    // forever, so anything that kills the glide early has to post the answer on its way out. -xlinka
+    // settled pose is the only replicated write, on the LAST glide frame, so an early stop must write it
+    // or every other peer stays on the drop pose -xlinka
     private void FinalizeInterruptedSettle()
     {
         if (!_settling)
@@ -200,7 +192,7 @@ public class Magnet : Component, ICustomInspectorUI
             PollAutoAttach(delta);
         }
 
-        // Down, or never going anywhere: the claim ends in the same update as the last write it covered.
+        // landed or going nowhere, the claim ends in the same update as its last write
         if (_placing && !_resolvePending && !_settling)
             EndPlacingClaim();
     }
@@ -215,12 +207,7 @@ public class Magnet : Component, ICustomInspectorUI
     }
 
     // CARRIER BINDING
-    // Walk up for the grabbable that governs this object, and then LEAVE IT ALONE while the object
-    // is in a hand: mid-carry the object hangs under the grabber's holder slot, so re-walking would
-    // find whatever grabbable the hand rig happens to carry instead of the one we started with.
-    //
-    // A magnet on something nobody can pick up never finds one, so the failed walk is rate limited
-    // rather than repeated every frame of every magnet in the world. -xlinka
+    // no re-walk while held, the object hangs under the holder slot and a walk finds the hand rigs grabbable -xlinka
     private void BindCarrier(float delta)
     {
         var slot = Slot;
@@ -243,7 +230,7 @@ public class Magnet : Component, ICustomInspectorUI
         _rebindTimer = RebindInterval;
 
         UnhookCarrier();
-        var found = slot.GetComponentInParents<Grabbable>();
+        var found = OwnParts.Above<Grabbable>(slot);
         if (found == null || found.IsDestroyed)
             return;
 
@@ -277,8 +264,7 @@ public class Magnet : Component, ICustomInspectorUI
         _placing = false;
         _autoAttachTimer = 0f;
 
-        // The grab already reparented us under the hand with the world pose preserved, so the
-        // pre-grab parent only survives in the grabbable's own restore ref.
+        // the grab already reparented us under the hand, the pre-grab parent only survives in the grabbable's restore ref
         var priorParent = carrier.LastParentRef.Target;
         var socket = priorParent?.GetComponent<MagnetSocket>();
         if (socket != null && !ReferenceEquals(socket.CurrentItem, this) && !ReferenceEquals(socket.Attached.Target, this))
@@ -293,8 +279,7 @@ public class Magnet : Component, ICustomInspectorUI
         if (!socket.UnparentOnDetach.Value)
             return;
 
-        // Otherwise a release with nothing in range would restore the socket as the parent and the
-        // object would slide back into the thing it was just pulled out of.
+        // or a release with nothing in range restores the socket as parent and the object slides back into it
         var fallback = priorParent?.Parent ?? World?.RootSlot;
         if (fallback != null && !fallback.IsDestroyed)
             carrier.LastParentRef.Target = fallback;
@@ -334,15 +319,8 @@ public class Magnet : Component, ICustomInspectorUI
             _placing = carrier.BeginPlacing();
     }
 
-    // The resolve deliberately waits a tick instead of running straight out of the release event.
-    //
-    // Grabber.ReleaseAll offers everything it just dropped to nearby IGrabbableReceivers, and
-    // HandTool offers it to an IProxyReceiver under the pointer, both SYNCHRONOUSLY after the
-    // grabbable has already raised its released event. A receiver is a target the user aimed at; a
-    // magnet is ambient scenery that happens to be in reach. Aimed beats ambient, so the magnet goes
-    // last, and one deferred tick is what puts it there without reaching into the grabber's flow at
-    // all. The pose used for the search is the one captured AT release, so a frame of physics
-    // between the drop and the resolve cannot drag the object out of a socket it had earned. -xlinka
+    // waits a tick, Grabber.ReleaseAll and HandTool offer to aimed receivers synchronously so magnets go last
+    // search pose is captured at release so a physics frame cant drag the object out of its socket -xlinka
     private void ResolvePlacement()
     {
         var slot = Slot;
@@ -352,16 +330,15 @@ public class Magnet : Component, ICustomInspectorUI
             return;
         }
 
-        // Still in someone's hand. Our own re-grab would have cleared the pending flag before we got
-        // here, so this is a steal: the drag belongs to the thief's machine now, and so does the
-        // undo step for it.
+        // still held. own re-grab clears the pending flag first so this is a steal
+        // drag and undo step belong to the thiefs machine
         if (_grabbable != null && _grabbable.IsGrabbed)
         {
             _carryUndo = null;
             return;
         }
 
-        // A receiver took it: reparented, consumed, or filed away. Leave it where it was put.
+        // a receiver took it (reparented, consumed, filed away), leave it
         if (!ReferenceEquals(slot.Parent, _releaseParent))
         {
             FinishCarry(null);
@@ -387,7 +364,7 @@ public class Magnet : Component, ICustomInspectorUI
         FinishCarry(null);
     }
 
-    // Gliding onto its pose. Callable from a tool or script.
+    // glides onto the socket pose. callable from tools and scripts
     public bool AttachTo(MagnetSocket socket)
     {
         var slot = Slot;
@@ -420,8 +397,7 @@ public class Magnet : Component, ICustomInspectorUI
             slot.SetParent(parent, preserveGlobalTransform: true);
         }
 
-        // A guide constrains the SNAP POINT, not the object origin, so back the object off by
-        // wherever its snap point sits under the orientation it is about to take.
+        // guides constrain the SNAP POINT, not the origin, so offset the object by its snap point under the end rotation
         var endWorldRotation = guide.AlignRotation.Value ? worldRotation : slot.GlobalRotation;
         var offset = endWorldRotation * (slot.GlobalScale * LocalSnapPoint);
         var endWorldPosition = worldPosition - offset;
@@ -445,12 +421,8 @@ public class Magnet : Component, ICustomInspectorUI
     }
 
     // SETTLE
-    // The glide is a LOCAL courtesy and nothing more: every frame of it goes in through the silent
-    // setters, which dirty the transform for rendering without queueing a delta, and the one write
-    // that replicates is the final pose at the end. Remote peers therefore see the drop pose for the
-    // length of the glide and then the settled pose, never the in-between frames. Writing the final
-    // up front instead would not work: the delta encodes the field's value at flush time, so the
-    // rewind that starts the glide would ship as the replicated answer. -xlinka
+    // glide is local through silent setters, only the final pose replicates
+    // cant write the final up front, delta encodes the value at flush time, bloody rewind would ship -xlinka
     private void BeginSettle(in float3 endPosition, in floatQ endRotation, float duration, float3? endScale = null)
     {
         var slot = Slot!;
@@ -480,8 +452,6 @@ public class Magnet : Component, ICustomInspectorUI
         var slot = Slot;
         if (slot == null || slot.IsDestroyed || !ReferenceEquals(slot.Parent, _settleParent))
         {
-            // Something else moved the object out from under us mid-glide. Its pose is now that
-            // system's business, not ours.
             _settling = false;
             return;
         }
@@ -513,11 +483,7 @@ public class Magnet : Component, ICustomInspectorUI
             slot.LocalScale.Value = _settleEndScale;
     }
 
-    // AUTO-ATTACH
-    // Polled from the item rather than pushed from a trigger volume on the socket. A contact-driven
-    // version needs a proxy collider per socket, kept in step with the snap distance field, in the
-    // broadphase forever. This costs a short list walk on the one object that is currently in a
-    // hand, and only in worlds that actually contain a proximity socket. -xlinka
+    // AUTO-ATTACH -xlinka
     private void PollAutoAttach(float delta)
     {
         if (!AllowAutoAttach.Value)
@@ -556,11 +522,8 @@ public class Magnet : Component, ICustomInspectorUI
         if (best == null)
             return;
 
-        // Take it out of the hand first, then place it. Going through the Grabber rather than the
-        // Grabbable is what drops it from the hand's own hold list too, so the next grip press does
-        // not try to let go of something it no longer has. The release raises the grabbable's event,
-        // which queues the ordinary deferred resolve; clearing that flag afterwards is what stops
-        // the same snap from being decided twice.
+        // through the Grabber not the Grabbable, also clears the hands hold list
+        // release queues the deferred resolve, clearing that flag stops the snap being decided twice
         carrier.Grabber?.Release(carrier);
 
         _carriedLocally = false;
@@ -579,7 +542,6 @@ public class Magnet : Component, ICustomInspectorUI
         if (slot == null || slot.IsDestroyed)
             return;
 
-        // Report the pose the object is HEADED for, not the mid-glide one it is wearing right now.
         var parent = _settling ? _settleParent : slot.Parent;
         var position = _settling ? _settleEndPosition : slot.LocalPosition.Value;
         var rotation = _settling ? _settleEndRotation : slot.LocalRotation.Value;
@@ -589,9 +551,11 @@ public class Magnet : Component, ICustomInspectorUI
     public void BuildInspectorBody(UIBuilder ui)
     {
         var socket = AttachedSocket;
-        InspectorStats.AddRow(ui, "Attached to", socket?.Slot?.SlotName.Value ?? "loose");
-        InspectorStats.AddRow(ui, "Carrier", _grabbable?.Slot?.SlotName.Value ?? "none");
-        InspectorStats.AddRow(ui, "Reach", $"{WorldRadius:0.###} m world");
+        InspectorStats.AddRow(ui, MagnetLocale.AttachedTo,
+            socket?.Slot?.SlotName.Value is { } socketName ? socketName : MagnetLocale.Loose);
+        InspectorStats.AddRow(ui, MagnetLocale.Carrier,
+            _grabbable?.Slot?.SlotName.Value is { } carrierName ? carrierName : MagnetLocale.None);
+        InspectorStats.AddRow(ui, MagnetLocale.Reach, MagnetLocale.WorldMetres(WorldRadius));
 
         var slot = Slot;
         int inRange = 0;
@@ -601,16 +565,17 @@ public class Magnet : Component, ICustomInspectorUI
             var rotation = slot.GlobalRotation;
             inRange = MagnetHelper.CollectSockets(this, in point, in rotation, _candidateScratch);
         }
-        InspectorStats.AddRow(ui, "Sockets in range", inRange.ToString());
+        InspectorStats.AddRow(ui, MagnetLocale.SocketsInRange, inRange.ToString());
 
-        string guideName = "none";
+        var guideName = MagnetLocale.None;
         if (slot != null && !slot.IsDestroyed && UseGuides.Value
             && MagnetHelper.TryConstrain(World, WorldSnapPoint, slot.GlobalRotation, WorldRadius,
                 out _, out _, out var guide) && guide != null)
         {
-            guideName = $"{guide.GetType().Name} on {guide.Slot?.SlotName.Value}";
+            guideName = MagnetLocale.GuideOn(guide.GetType().Name, guide.Slot?.SlotName.Value);
         }
-        InspectorStats.AddRow(ui, "Nearest guide", guideName);
-        InspectorStats.AddRow(ui, "State", _settling ? "settling" : _carriedLocally ? "carried" : "idle");
+        InspectorStats.AddRow(ui, MagnetLocale.NearestGuide, guideName);
+        InspectorStats.AddRow(ui, MagnetLocale.State,
+            _settling ? MagnetLocale.Settling : _carriedLocally ? MagnetLocale.Carried : MagnetLocale.Idle);
     }
 }

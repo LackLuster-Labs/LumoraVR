@@ -8,25 +8,19 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core;
 
-// Favourites a menu reaches for again and again in one sitting (an inspector), fetched once and kept read, so
-// every open after the first is a load from memory: no listing, no download, no parse. The fetch starts as
-// soon as the favourite is known (a sign in, a new pick), so the first open usually finds it waiting. A kept
-// copy is looked up again in the background now and then, which is how one saved over or deleted meanwhile is
-// noticed; the open that notices still gets the copy it had. -xlinka
 public static class FavouriteTrees
 {
     public enum State
     {
-        // No favourite of that kind.
+        // no favourite of that kind
         None,
-        // On its way; WhenFetched hears it.
         Fetching,
         Kept,
-        // The last fetch gave the reason instead of the item.
+        // last fetch returned a reason, not the item
         Failed,
     }
 
-    // Seconds a kept copy, or a failure, stands before the next open looks the item up again.
+    // seconds a kept copy or failure holds before the next open re-fetches
     private const double Recheck = 120.0;
 
     private sealed class Entry
@@ -51,8 +45,7 @@ public static class FavouriteTrees
         Favourites.Ready += OnReady;
     }
 
-    // What there is for kind right now. A kept tree is read by every open, so it is never changed: loading it
-    // reads it. Kept or failed long enough ago starts a background look.
+    // a kept tree is read by every open so never change it. kept or failed long enough ago starts a background fetch
     public static State Peek(FavouriteKind kind, out DataTreeDictionary? tree, out string? problem)
     {
         tree = null;
@@ -67,7 +60,6 @@ public static class FavouriteTrees
             tree = entry.Tree;
             problem = entry.Problem;
             bool stale = (DateTime.UtcNow - entry.FetchedAt).TotalSeconds > Recheck;
-            // Nothing kept and nothing failed means nothing asked yet, which this call asks.
             state = tree != null ? State.Kept : entry.Fetching || problem == null ? State.Fetching : State.Failed;
             start = !entry.Fetching && (tree == null && problem == null || stale);
         }
@@ -76,7 +68,6 @@ public static class FavouriteTrees
         return state;
     }
 
-    // True once per failure: the notice that a favourite could not be had is said once, not at every open.
     public static bool Tell(FavouriteKind kind)
     {
         lock (Gate)
@@ -89,8 +80,8 @@ public static class FavouriteTrees
         }
     }
 
-    // A kept copy that turned out unusable once loaded: dropped, and the reason stands as the failure until the
-    // next look, so the opens after this one go straight to the built-in.
+    // kept copy unusable once loaded, dropped, the reason stays as the failure till the next fetch so later opens go
+    // straight to the built-in
     public static void Refuse(FavouriteKind kind, string problem)
     {
         lock (Gate)
@@ -104,8 +95,7 @@ public static class FavouriteTrees
         }
     }
 
-    // done hears the fetch out now, or, while one is out, when it lands, on whatever thread it lands on. Null
-    // when there is no favourite.
+    // done fires now, or when an outstanding fetch lands, on whichever thread it lands. gets null with no favourite
     public static void WhenFetched(FavouriteKind kind, Action<FavouriteFetched?> done)
     {
         FavouriteFetched? now = null;
@@ -132,8 +122,6 @@ public static class FavouriteTrees
 
     private static bool Kept(FavouriteKind kind) => Array.IndexOf(_kinds, kind) >= 0;
 
-    // A new pick, a reset, or another account: what was kept is someone else's now. The new one is fetched
-    // straight away.
     private static void OnChanged(FavouriteKind kind)
     {
         if (!Kept(kind))
@@ -184,7 +172,7 @@ public static class FavouriteTrees
             catch (Exception ex)
             {
                 fetched = Favourites.Get(kind) is { } item
-                    ? new FavouriteFetched { Item = item, Problem = $"Your favourite {kind.Noun()} could not be fetched: {ex.Message}" }
+                    ? new FavouriteFetched { Item = item, Problem = FavouriteLocale.KindNotFetched(kind, ex.Message).Resolve() }
                     : null;
             }
             Landed(kind, generation, fetched);
@@ -201,7 +189,7 @@ public static class FavouriteTrees
                 return;
             entry.Fetching = false;
             entry.FetchedAt = DateTime.UtcNow;
-            string? problem = fetched?.Tree == null ? fetched?.Problem ?? $"Your favourite {kind.Noun()} could not be read." : null;
+            string? problem = fetched?.Tree == null ? fetched?.Problem ?? FavouriteLocale.KindUnreadable(kind).Resolve() : null;
             if (!string.Equals(problem, entry.Problem, StringComparison.Ordinal))
                 entry.Told = false;
             entry.Tree = fetched?.Tree;

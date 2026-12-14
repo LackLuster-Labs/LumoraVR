@@ -9,27 +9,17 @@ using Godot;
 
 namespace Lumora.Fluids.Hooks;
 
-// One world's simulation on a device. The device is injected, never fetched: the game hands it the main device, a
-// GPU test a local one it can Submit and Sync step by step (Local: the summary is then read straight after the
-// test's Sync instead of asynchronously).
-//
-// FluidGpuDevice calls Step at FramePreDraw on the main thread, once per sub-frame it decided to run (its
-// NextSubframe and ApplySubframe rule). The first sub-frame of a block (a sequence this solver has not stepped)
-// uploads the shapes and the per-frame lists and applies the commands; a repeat, a background world spreading one
-// block over several draws, re-runs the simulation only. An asleep block records nothing at all, and while the
-// pipelines are still being made (one a frame, the load hold) the block simply waits. dt is the header's, capped at
-// 1/30 s; 0 (a paused world) applies the commands and runs no substep. Substeps are the header's when the packer
-// set them, else from the speed the summary reported (n = ceil(1.5 vmax dt / 0.4 h), at least 2, at most the
-// tier's), and one mid-frame re-sort happens only when the fastest particle would cross half the list's skin first.
-//
-// The ledger lane's bins and the surface record into the same chain through RecordLedger and RecordSurface, inside
-// the two timestamps, so LastGpuMs is the whole fluid frame. -xlinka
+// Step runs at FramePreDraw on the main thread once per sub-frame. first uploads and applies commands, repeats only
+// simulate
+// dt capped at 1/30 s, 0 for a paused world applies commands and runs no substep
+// substeps = header's when set, else n = ceil(1.5 vmax dt / 0.4 h), at least 2, at most the tier's
+// RecordLedger and RecordSurface run inside the two timestamps so LastGpuMs is the whole fluid frame -xlinka
 public sealed class FluidGpuSolver : IFluidGpuWorld
 {
     private const int DefaultCapacity = 4096;
     private const double GrowCooldownSeconds = 1.0;
     private const float GrowAt = 0.75f;
-    // particles a ledger cell holds at most when the load hold sizes the buffers (a 3 cm cell at 1 cm spacing)
+    // particles a ledger cell holds at most when the load hold sizes the buffers, a 3 cm cell at 1 cm spacing
     private const int ParticlesPerCell = 27;
 
     private readonly FluidSummaryQueue _summaries = new();
@@ -45,22 +35,16 @@ public sealed class FluidGpuSolver : IFluidGpuWorld
     private int _stepped;
     private bool _disposed;
     private float _lastVmax;
-    // set by Seed: the next Step runs even on a block packed asleep. The space's last summary (an empty world reads
-    // as all asleep) would otherwise keep a seeded world asleep until some command woke it.
+    // set by Seed, next Step runs even on a block packed asleep
+    // else the space's last summary keeps a seeded world asleep till a command wakes it, an empty world reads as all asleep
     private bool _seeded;
     private uint _lastLive;
     private uint _lastAwake;
     private double _lastGrow = -1e9;
 
     public FluidGpuSolver(RenderingDevice device)
-        : this(device, local: false)
-    {
-    }
-
-    public FluidGpuSolver(RenderingDevice device, bool local)
     {
         Device = device;
-        Local = local;
         _buffers = new FluidGpuBuffers(device);
         _sets = new FluidUniformSets(device);
         _substances = new FluidSubstanceUpload(device);
@@ -71,28 +55,19 @@ public sealed class FluidGpuSolver : IFluidGpuWorld
 
     public RenderingDevice Device { get; }
 
-    public bool Local { get; }
-
     public FluidFrameBlock Block { get; } = new();
 
-    // Used when the block's header names no tier.
+    // used when the block header names no tier
     public FluidGpuTier Tier { get; set; } = FluidGpuTier.Medium;
 
     public FluidGpuBuffers Buffers => _buffers;
 
-    public FluidGpuTimers Timers => _timers;
-
-    // Recorded after frame end, before the summary, with the frame's particles final: the keeper's bins and the
-    // reconcile (they write the summary's bin section, so they must land before it is compacted).
+    // after frame end and before the summary, writes the summary's bin section and has to land before compaction
     public Action<FluidGpuSolver>? RecordLedger { get; set; }
 
-    // Recorded after the summary, still inside the chain's timestamps: the surface and the residue.
+    // recorded after the summary still inside the chain timestamps, surface and residue
     public Action<FluidGpuSolver>? RecordSurface { get; set; }
 
-    // Records into every substep right after predict/collide and before density, with the substep's index: the
-    // people lane's collision with the skinned body (FluidSkinCollide). Its dispatches see the predicted positions in
-    // the B buffer and the substep's push constant; they may move a particle out of a surface and write the contact
-    // slots, exactly as predict does.
     public Action<FluidGpuSolver, int>? RecordAfterCollide { get; set; }
 
     public string Error { get; private set; } = string.Empty;
@@ -111,7 +86,7 @@ public sealed class FluidGpuSolver : IFluidGpuWorld
 
     public double LastRecordMs { get; private set; }
 
-    // The last recorded sub-frame was its block's first (uploads and commands went with it).
+    // last recorded sub-frame was its block's first, uploads and commands went with it
     public bool LastWasFirst { get; private set; }
 
     public long Recorded { get; private set; }
@@ -122,10 +97,10 @@ public sealed class FluidGpuSolver : IFluidGpuWorld
 
     public float LastVmax => _lastVmax;
 
-    // True from a Seed until the next Step records: a device that skips asleep blocks steps this one anyway.
+    // true from a Seed until the next Step records, a device that skips asleep blocks steps this one anyway
     public bool Seeded => _seeded;
 
-    // Seeds so far: a device watching it wakes its world when it moves.
+    // seed count, a device watching it wakes its world when it changes
     public long Seeds { get; private set; }
 
     public int UniformSetRebuilds => _sets.Rebuilds;
@@ -143,7 +118,7 @@ public sealed class FluidGpuSolver : IFluidGpuWorld
 
     public FluidGpuTier TierNow => Block.Header.Tier != 0 ? FluidQuality.Clamp((FluidGpuTier)Block.Header.Tier) : Tier;
 
-    // Records one sub-frame. True when it recorded or held an asleep block; false while the pipelines are made.
+    // one sub-frame. true when it recorded or held an asleep block, false while pipelines are still being made
     public bool Step()
     {
         if (_disposed)
@@ -151,10 +126,7 @@ public sealed class FluidGpuSolver : IFluidGpuWorld
         var pipelines = FluidGpuPipelines.For(Device);
         if (!pipelines.Ready)
         {
-            if (Local)
-                pipelines.CreateAll();
-            else
-                pipelines.CreateNext();
+            pipelines.CreateNext();
             if (pipelines.Failed)
                 Error = pipelines.Error;
             if (!pipelines.Ready)
@@ -262,21 +234,18 @@ public sealed class FluidGpuSolver : IFluidGpuWorld
 
         _sets.Ensure(_buffers, pipelines);
         _step.Bind(_buffers, pipelines, _sets, _timers);
-        // Refinement shares the growing particle pool instead of stopping at a tier quota. -xlinka
+        // refinement shares the growing particle pool, no stopping at a tier quota -xlinka
         uint poolCap = (uint)_buffers.Capacity;
         _step.Record(n, resortAt, _substances.MaxViscousPasses, _substances.MaxBondPasses, table, spawnTotal, h.ContactVertices, poolCap, growFrom, growBy,
             _buffers.Capacity, commandsOnly, RecordLedger, RecordSurface, this, RecordAfterCollide);
         _seeded = false;
 
-        if (!Local)
+        if (!_callableMade)
         {
-            if (!_callableMade)
-            {
-                _onSummary = Callable.From<byte[]>(OnSummary);
-                _callableMade = true;
-            }
-            Device.BufferGetDataAsync(_buffers[FluidGpuBuffers.Summary], _onSummary, 0, FluidLayout.SummaryBytes);
+            _onSummary = Callable.From<byte[]>(OnSummary);
+            _callableMade = true;
         }
+        Device.BufferGetDataAsync(_buffers[FluidGpuBuffers.Summary], _onSummary, 0, FluidLayout.SummaryBytes);
         if (first)
             Block.ClearChanged();
         LastWasFirst = first;
@@ -288,7 +257,6 @@ public sealed class FluidGpuSolver : IFluidGpuWorld
         return true;
     }
 
-    // What changes every frame, plus the shapes the block marked changed. Only a block's first sub-frame sends them.
     private void UploadFrameLists()
     {
         _buffers.Upload(FluidGpuBuffers.Frames, Block.Frames);
@@ -318,7 +286,7 @@ public sealed class FluidGpuSolver : IFluidGpuWorld
             _buffers.Upload(FluidGpuBuffers.Hidden, Block.HiddenOrigins);
     }
 
-    // The load hold's size: room for twice what the ledger holds plus an emitter's headroom, never past the tier.
+    // load hold size: twice what the ledger holds plus an emitter's headroom, never past the tier
     private static int InitialCapacity(FluidGpuTier tier, uint ledgerCells)
     {
         long want = 2L * ledgerCells * ParticlesPerCell + DefaultCapacity;
@@ -336,7 +304,7 @@ public sealed class FluidGpuSolver : IFluidGpuWorld
         _buffers.Create(capacity, bondSlots, ListCapacityFor(capacity, tier));
     }
 
-    // Runs inside the device's frame draw, after every viewport: copy and go, the world thread reads it later.
+    // runs inside the device's frame draw after every viewport, copy and go, the world thread reads it later
     private void OnSummary(byte[] data)
     {
         if (_disposed || data == null)
@@ -355,19 +323,9 @@ public sealed class FluidGpuSolver : IFluidGpuWorld
         _lastAwake = header.Awake;
     }
 
-    // Local devices only, after the caller's Submit and Sync: the summary straight into the queue.
-    public void ReadSummaryNow()
-    {
-        if (!_buffers.Created)
-            return;
-        var data = _buffers.Read(FluidGpuBuffers.Summary, 0, FluidLayout.SummaryBytes);
-        Note(data);
-        _summaries.Push(data);
-    }
-
-    // Starts the world from a known state instead of from commands: particles in slot order with ids 0..n-1, bonds
-    // n x slots by id (partners are ids), anchors by id. Every other id goes on the free stack. Harnesses use it for
-    // exact scenes; it is also the shape a reseed from a saved state would take.
+    // starts the world from a known state instead of from commands. particles in slot order with ids 0..n-1, bonds n
+    // x slots by id with partners as ids, anchors by id
+    // every other id goes on the free stack, the shape a reseed from a saved state would take
     public void Seed(ReadOnlySpan<FluidParticle> particles, ReadOnlySpan<FluidBond> bonds, ReadOnlySpan<FluidAnchor> anchors, int capacity = 0)
     {
         var tier = TierNow;
@@ -432,7 +390,7 @@ public sealed class FluidGpuSolver : IFluidGpuWorld
     public uint[] ReadCounters()
         => MemoryMarshal.Cast<byte, uint>(_buffers.Read(FluidGpuBuffers.Counters, 0, FluidConstants.CounterWords * 4).AsSpan()).ToArray();
 
-    // The live particles in slot order, with the id of each.
+    // live particles in slot order, with each one's id
     public (FluidParticle[] Particles, uint[] Ids) ReadParticles()
     {
         var counters = ReadCounters();

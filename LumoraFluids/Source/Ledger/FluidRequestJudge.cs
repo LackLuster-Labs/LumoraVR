@@ -9,16 +9,8 @@ using Lumora.Warden;
 
 namespace Lumora.Fluids;
 
-// The host's check of a person's requests, read off their own request ring. An allowed request becomes a host
-// command; there is no answer channel, because the requester's machine runs the same checks first and shows its own
-// notice. Past 10 a second the extras are dropped as rate limiting, which never counts as a denial: a script spamming
-// Remove Fluid is not an attack on anyone.
-//
-//   Remove         the fluid is the requester's own pour; or they may edit the system; or they moderate
-//   UndoPour       it is their own pour
-//   ClearMine      always
-//   Emit, AdoptSubstance, EnsureLoose
-//                  they may spawn here and WhoMayPour lets them -xlinka
+// allowed request becomes a host command. no reply channel so the requester's machine runs the same checks first
+// past 10 a second extras drop as rate limiting, never a denial -xlinka
 public sealed class FluidRequestJudge
 {
     public const int PerSecond = 10;
@@ -38,11 +30,8 @@ public sealed class FluidRequestJudge
 
     public int RateLimited { get; private set; }
 
-    // AdoptSubstance and EnsureLoose make things on the host (a loose system, a substance under the host's Fluids
-    // slot); whoever builds those listens here.
     public event Action<User, FluidRequest>? Approved;
 
-    // One more request from this user this second, or false when they are past the limit.
     public bool Take(User user, double now)
     {
         double second = Math.Floor(now);
@@ -61,7 +50,7 @@ public sealed class FluidRequestJudge
 
     public void Forget(User user) => _rate.Remove(user);
 
-    // Judges one request against its system, adding the commands it allows. False when refused.
+    // adds the commands the request allows, false when refused
     public bool Judge(User requester, in FluidRequest request, FluidSystem? system, FluidLedger? ledger, FluidWorldRules? rules, List<FluidCommand> output)
     {
         if (requester == null || system == null || system.IsDestroyed || ledger == null || system.World != World)
@@ -138,8 +127,7 @@ public sealed class FluidRequestJudge
         }
     }
 
-    // Whether the user could write the system's own fields from their machine, asked the way the host asks of a write
-    // that arrives over the wire, and quietly: a question, not an attempt.
+    // same check the host runs on an incoming write but silent, its a query not an attempt
     public static bool MayEditSystem(World world, User user, FluidSystem system)
     {
         var permissions = world?.DataModelPermissions;

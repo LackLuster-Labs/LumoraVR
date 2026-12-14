@@ -7,9 +7,9 @@ using Lumora.Core.Components.Interaction;
 
 namespace Lumora.Core.Components;
 
-// A carry captures its original parent before entering the hand, then its final pose after release
-// receivers have run. Objects released together share a step, without leaving a history scope open
-// across frames. A drop surface may finish placing later; its settled pose belongs to the same move.
+// parent captured before the grab and the final pose after the release receivers run
+// objects let go together share one step, deferred placement updates it without holding a history scope open
+// across frames
 internal sealed class GrabMoveUndo
 {
     private const float PoseTolerance = 1e-5f;
@@ -32,8 +32,8 @@ internal sealed class GrabMoveUndo
     {
         var world = grab.World;
         if (world?.LocalUser is not { } user || !ReferenceEquals(hand.OwningUser, user)
-            || grab.DestroyOnRelease.Value
-            || user.Root?.Slot?.GetComponentInChildren<UndoManager>() is not { IsDestroyed: false } history
+            || grab.DiscardOnRelease.Value
+            || OwnParts.Component<UndoManager>(user.Root?.Slot) is not { IsDestroyed: false } history
             || SlotTransformUndoBatch.Begin(grab.Slot, UndoLocale.Move) is not { } pose)
             return null;
         return new GrabMoveUndo(grab, history, pose);
@@ -45,7 +45,7 @@ internal sealed class GrabMoveUndo
         if (world == null || _grab.IsDestroyed || _grab.IsGrabbed)
             return;
         _releasedRevision = _grab.GrabRevision;
-        // Keep this endpoint if the object is picked up again before deferred receivers finish.
+        // keep this endpoint if it's picked up again before deferred receivers finish
         _atRelease = _pose.Commit(PoseTolerance);
         var pending = Pending.GetValue(world, static _ => new List<GrabMoveUndo>());
         pending.Add(this);

@@ -10,19 +10,11 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Fluids;
 
-// The people side of a world's fluid, run through its space's events: the gather packs everyone near fluid into each
-// frame block, the wearer's summaries bake into their coat, the publisher and the hands keep FluidPerson current, and
-// a machine that does not simulate still gathers the coats in view for the residue renderer. One per space, attached
-// the first time the space attaches the wearer's FluidPerson, and gone with the space.
-//
-// Order inside a world's frame: the space's update takes the summaries (SummaryArrived: contacts, limbs and bakes),
-// then raises Updating (the coat, the members, the hands, and the view-only residue); its late update packs the block
-// and raises Packing (residue, people, wake boxes, and the particles the bakes took). -xlinka
 public sealed class FluidPeopleLink
 {
-    // Particle ids one RemoveParticles command carries (A, B and C, four each).
+    // particle ids per RemoveParticles command, A B and C four each
     public const int IdsPerCommand = 12;
-    // m around a system's slot that a system with no particles yet still gathers people in
+    // m around the slot of a system with no particles yet
     public const float EmptySystemReach = 1f;
 
     private static readonly ConditionalWeakTable<FluidSpace, FluidPeopleLink> BySpace = new();
@@ -54,11 +46,8 @@ public sealed class FluidPeopleLink
 
     public FluidHands Hands { get; }
 
-    // Coats for view-only people: proposed from this machine's GPU when it keeps, applied when this wearer is view only.
     public FluidCoatRelay Coats { get; }
 
-    // On a machine that does not simulate: the coats in view this update, in the residue renderer's records. On one
-    // that simulates they go into the frame block instead. Version moves each time either is gathered.
     public FluidFrameBlock Residue { get; } = new();
 
     public int ResidueVersion { get; private set; }
@@ -71,19 +60,17 @@ public sealed class FluidPeopleLink
 
     public int WakeBoxes { get; private set; }
 
-    // Wet patches that changed the wearer's coat.
+    // wet patches that changed the wearer's coat
     public int WetPatches { get; private set; }
 
     private readonly List<FluidWetSample> _wet = new();
 
-    // Raised on the world's thread each frame with that frame's coats in view, in the residue renderer's records
-    // (block.Spots and block.ResidueBones; the gather's ResidueMin and ResidueMax bound them). The residue renderer's
-    // hook takes them with SetSpots: this assembly draws nothing itself.
+    // raised on the world thread each frame
     public static event Action<World, FluidFrameBlock>? ResidueGathered;
 
     public static FluidPeopleLink? Find(World? world) => world != null && ByWorld.TryGetValue(world, out var link) ? link : null;
 
-    // Safe to call again: a space gets one.
+    // safe to call again, one per space
     public static FluidPeopleLink? Attach(FluidSpace? space)
     {
         if (space == null || space.IsDestroyed)
@@ -127,7 +114,6 @@ public sealed class FluidPeopleLink
                 Hands.AllowScooping = rules.AllowScooping.Value;
             }
             Publisher.Update(FluidGpu.Current, space.Focused, space.Budget.Healthy);
-            // Where fluid ran over the wearer's skin: water and the like leave their film.
             var wet = FluidSkinWet.Find(space.World);
             if (wet != null)
             {
@@ -170,7 +156,6 @@ public sealed class FluidPeopleLink
             if (Bounds(space, out var min, out var max))
                 People.Gather(block, min, max);
 
-            // Bones that moved wake the fluid around them.
             var moved = People.MovedBounds;
             for (int i = 0; i + 1 < moved.Count; i += 2)
             {
@@ -186,8 +171,6 @@ public sealed class FluidPeopleLink
                 WakeBoxes++;
             }
 
-            // What the bakes took leaves the simulation in the same frame the coat got it, and so does what a view-only
-            // wearer's Pickup claimed of the coats this machine proposed to them.
             var removes = Baker.PendingRemoves;
             if (Coats.PendingRemoves.Count > 0)
             {
@@ -238,8 +221,9 @@ public sealed class FluidPeopleLink
         }
     }
 
-    // The union of every system's particles (the summary's bounds, asleep ones included) and, for a system with none
-    // yet, the ground around its slot. The gather grows it by its own reach.
+    // union of every system's particles from summary bounds, asleep ones included, or the ground round the slot for a
+    // system with none yet
+    // the gather grows it by its own reach
     private static bool Bounds(FluidSpace space, out float3 min, out float3 max)
     {
         min = new float3(float.MaxValue);
@@ -255,7 +239,7 @@ public sealed class FluidPeopleLink
             if (i < status.Length && status[i].BoundsMax.x >= status[i].BoundsMin.x && float.IsFinite(status[i].BoundsMin.x + status[i].BoundsMax.x)
                 && (status[i].BoundsMax.x > status[i].BoundsMin.x || status[i].BoundsMax.y > status[i].BoundsMin.y))
             {
-                // Bounds come in the system's frame's space; a container's frame is its slot.
+                // bounds are in the system's frame space, a container's frame is its slot
                 lo = status[i].BoundsMin;
                 hi = status[i].BoundsMax;
                 if (space.ContainerOf(system) != null)
@@ -279,8 +263,7 @@ public sealed class FluidPeopleLink
         return any;
     }
 
-    // A frame substance index (the order the packer lays substances out: systems in order, each system's live
-    // substances in order) back to its component.
+    // frame substance index back to its component. packer order is systems in order, each system's live substances in order
     private FluidSubstance? FrameSubstance(int index)
     {
         if (index < 0)
@@ -302,7 +285,7 @@ public sealed class FluidPeopleLink
         return null;
     }
 
-    // Another lane's state that throws must not take the world's fluid pass down; logged once.
+    // a throwing lane must not take the world's fluid pass down, logged once
     private void Fail(Exception ex)
     {
         if (_failed)

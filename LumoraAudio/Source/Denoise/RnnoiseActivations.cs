@@ -13,8 +13,7 @@ using System.Runtime.Intrinsics.X86;
 
 namespace Lumora.Audio;
 
-// Kernel switches. Production code leaves both on; the test harness turns them off to check and
-// time the fallbacks on one machine.
+// leave on, off forces the fallbacks
 internal static class RnnoiseCpu
 {
     internal static bool AllowVectors = true;
@@ -25,11 +24,9 @@ internal static class RnnoiseCpu
     internal static bool SseReciprocal => AllowX86 && Sse.IsSupported;
 }
 
-// tanh and sigmoid as RNNoise's SSE build computes them: a rational fit clamped to the output
-// range, the division done as a multiply by _mm_rcp_ps, every fmadd a multiply then an add.
-// rcpps is a table lookup whose low bits differ between CPU vendors, so only the instruction
-// itself reproduces the C library bit for bit. Without SSE the reciprocal is an exact division,
-// within 1.5 * 2^-12 of it. -xlinka
+// matches RNNoise's SSE build. rcpps low bits differ between CPU vendors for fucks sake so only the instruction
+// itself reproduces the C library bit for bit. every fmadd is a multiply then an add. without SSE it does exact
+// division -xlinka
 internal static class RnnoiseActivations
 {
     private const float TanhN0 = 952.52801514f;

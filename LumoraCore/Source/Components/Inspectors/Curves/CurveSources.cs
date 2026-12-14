@@ -10,16 +10,6 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components;
 
-// What the curve editor can open, and the one place that decides it.
-//
-// A clip: an AnimationProvider, member left empty.
-// An imported avatar's animations: its ImportedAvatarAnimator, member empty or "clip:<name>".
-// A curve field, recognised by shape rather than listed by hand, so a component added later is covered
-// the day it uses one of these shapes:
-//   - a float2 list named ...Curve: (x, y) points (a bone chain's falloff curves)
-//   - a float list named ...Times beside a float list named ...Values: a paired curve (particle and
-//     trail curves). Either half opens the pair, under the Times name.
-//   - a list of GradientStop of a number, vector or color (gradients, curve drivers).
 public static class CurveSources
 {
     private const BindingFlags MemberFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
@@ -35,7 +25,7 @@ public static class CurveSources
         return CreateField(target, member);
     }
 
-    // The member name a list opens under, or null when the list is not a curve.
+    // member name the list opens under, null when it isn't a curve
     public static string? CurveMemberFor(Component owner, ISyncMember list)
     {
         if (owner == null || list == null)
@@ -67,7 +57,7 @@ public static class CurveSources
             }
         }
 
-        // SyncList<GradientStop<T>> for a T the editor can split into channels.
+        // SyncList<GradientStop<T>> for a T the editor can split into channels
         var type = value?.GetType();
         if (type == null || !type.IsGenericType || type.GetGenericTypeDefinition() != typeof(SyncList<>))
             return null;

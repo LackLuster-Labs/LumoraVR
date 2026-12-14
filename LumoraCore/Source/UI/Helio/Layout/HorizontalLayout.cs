@@ -7,7 +7,6 @@ using Lumora.Core.Math;
 
 namespace Helio.UI.Layout;
 
-// arranges children left-to-right within the layout's rect.
 [ComponentCategory("UI/Helio/Layout")]
 public class HorizontalLayout : LayoutController
 {
@@ -16,12 +15,14 @@ public class HorizontalLayout : LayoutController
     public readonly Sync<float> PaddingRight;
     public readonly Sync<float> PaddingTop;
     public readonly Sync<float> PaddingBottom;
-    public readonly Sync<bool> ForceExpandWidth;
-    public readonly Sync<bool> ForceExpandHeight;
+    [OldName("ForceExpandWidth")]
+    public readonly Sync<bool> StretchWidth;
+    [OldName("ForceExpandHeight")]
+    public readonly Sync<bool> StretchHeight;
     public readonly Sync<bool> CenterChildren;
-    // Where children sit on the cross (vertical) axis when not force-expanded. Default Center = prior behavior.
+    // vertical cross axis placement when not force-expanded, default Center
     public readonly Sync<LayoutAlignment> CrossAlignment;
-    // How children distribute along the main (horizontal) axis when not force-expanded (justify-content).
+    // horizontal main axis distribution when not force-expanded, like justify-content
     public readonly Sync<MainAxisAlignment> MainAlignment;
 
     private float _spacing;
@@ -29,12 +30,12 @@ public class HorizontalLayout : LayoutController
     private float _padRight;
     private float _padTop;
     private float _padBottom;
-    private bool _forceExpandWidth;
-    private bool _forceExpandHeight;
+    private bool _stretchWidth;
+    private bool _stretchHeight;
     private bool _centerChildren;
     private LayoutAlignment _crossAlignment;
     private MainAxisAlignment _mainAlignment;
-    private readonly List<LayoutMetrics> _metrics = new();
+    private readonly List<AxisSizes> _metrics = new();
     private readonly List<LayoutSizing.Element> _elements = new();
     private readonly List<RectTransform> _arranged = new();
 
@@ -45,30 +46,30 @@ public class HorizontalLayout : LayoutController
         PaddingRight = new Sync<float>(this, 0f);
         PaddingTop = new Sync<float>(this, 0f);
         PaddingBottom = new Sync<float>(this, 0f);
-        ForceExpandWidth = new Sync<bool>(this, true);
-        ForceExpandHeight = new Sync<bool>(this, true);
+        StretchWidth = new Sync<bool>(this, true);
+        StretchHeight = new Sync<bool>(this, true);
         CenterChildren = new Sync<bool>(this, false);
         CrossAlignment = new Sync<LayoutAlignment>(this, LayoutAlignment.Center);
         MainAlignment = new Sync<MainAxisAlignment>(this, MainAxisAlignment.Start);
     }
 
-    protected override void FlagChanges(RectTransform rect)
+    protected override void MarkRectDirty(RectTransform rect)
     {
-        // A HorizontalLayout also sizes children on the cross (vertical) axis (PaddingTop/Bottom,
-        // ForceExpandHeight, CrossAlignment), so a change invalidates BOTH axes' metrics. -xlinka
-        rect.MarkInvalidateHorizontalLayout();
-        rect.MarkInvalidateVerticalLayout();
+        // also sizes children on the vertical cross axis via PaddingTop/Bottom, StretchHeight and CrossAlignment,
+        // so invalidate both axes -xlinka
+        rect.DirtyHorizontal();
+        rect.DirtyVertical();
     }
 
-    public override void PrepareCompute()
+    public override void SnapshotState()
     {
         _spacing = Spacing.Value;
         _padLeft = PaddingLeft.Value;
         _padRight = PaddingRight.Value;
         _padTop = PaddingTop.Value;
         _padBottom = PaddingBottom.Value;
-        _forceExpandWidth = ForceExpandWidth.Value;
-        _forceExpandHeight = ForceExpandHeight.Value;
+        _stretchWidth = StretchWidth.Value;
+        _stretchHeight = StretchHeight.Value;
         _centerChildren = CenterChildren.Value;
         _crossAlignment = CrossAlignment.Value;
         _mainAlignment = MainAlignment.Value;
@@ -77,13 +78,13 @@ public class HorizontalLayout : LayoutController
     public override void ArrangeChildren(IReadOnlyList<RectTransform> all)
     {
         if (RectTransform == null) return;
-        // A child that ignores layout takes no place and no spacing; the canvas anchors it to this rect.
+        // a SkipLayout child takes no place or spacing, the canvas anchors it to this rect
         var children = LayoutSizing.Arranged(all, _arranged);
         if (children.Count == 0) return;
 
-        // Arranged in the rect as placed: a RectLerp on this slot moves the rect and what is anchored to it,
-        // not what this layout arranges.
-        var rect = RectTransform.PlacedComputeRect;
+        // arrange in the placed rect, a RectLerp on this slot moves the rect and whats anchored to it, not what this
+        // layout arranges
+        var rect = RectTransform.PlacedRect;
         float innerWidth = rect.width - _padLeft - _padRight;
         if (innerWidth < 0f) innerWidth = 0f;
 
@@ -108,11 +109,11 @@ public class HorizontalLayout : LayoutController
             _metrics.Add(m);
         }
 
-        LayoutSizing.Distribute(innerWidth, _spacing, _padLeft, _metrics, _elements, _forceExpandWidth);
+        LayoutSizing.Distribute(innerWidth, _spacing, _padLeft, _metrics, _elements, _stretchWidth);
 
-        if (!_forceExpandWidth)
+        if (!_stretchWidth)
         {
-            // CenterChildren stays as a back-compat shortcut for the common case.
+            // CenterChildren = back-compat shortcut, maps Start to Center
             var mainAlign = _mainAlignment;
             if (_centerChildren && mainAlign == MainAxisAlignment.Start)
                 mainAlign = MainAxisAlignment.Center;
@@ -136,25 +137,25 @@ public class HorizontalLayout : LayoutController
             float childHeight = cellHeight;
             float childY = yMin + margin.y;
 
-            if (!_forceExpandHeight)
+            if (!_stretchHeight)
             {
                 var vertical = LayoutSizing.Measured(children[i], LayoutDirection.Vertical);
                 childHeight = vertical.Flexible > 0f ? cellHeight : Max(vertical.Min, Min(vertical.Preferred, cellHeight));
-                // Per-metric rules let a child's minimum stand past the row; otherwise it is cut to the row.
+                // per-metric rules let a child's min overflow the row, otherwise it's clamped to the row
                 if (RectTransform.Canvas is not { PerMetricPriority.Value: true })
                     childHeight = Clamp(childHeight, 0f, cellHeight);
-                // Cross-axis (vertical, y-up): Start=top, End=bottom, Center=middle.
+                // cross axis is vertical, y-up, Start=top End=bottom Center=middle
                 float align = _crossAlignment switch { LayoutAlignment.Start => 1f, LayoutAlignment.End => 0f, _ => 0.5f };
                 childY = yMin + margin.y + (cellHeight - childHeight) * align;
             }
 
-            children[i].SetLocalComputeRect(new Rect(childX, childY, childWidth, childHeight));
+            children[i].SetArrangedRect(new Rect(childX, childY, childWidth, childHeight));
         }
     }
 
     private readonly List<RectTransform> _measureChildren = new();
 
-    public override void EnsureValidMetrics(LayoutDirection direction)
+    public override void MeasureSizes(LayoutDirection direction)
     {
         if (RectTransform == null) return;
 
@@ -199,8 +200,8 @@ public class HorizontalLayout : LayoutController
         {
             _minHeight = min + padding;
             _preferredHeight = preferred + padding;
-            // Cross-axis flexibility is the SUM of children's, not flexible/count (the divisor eroded a
-            // nested flexible child's pull to ~0 and collapsed it under a ForceExpand=false parent). -xlinka
+            // cross-axis flexible is the sum of the childrens not flexible/count. dividing erodes a nested flexible
+            // childs pull to ~0 and collapses the poor thing under a ForceExpand=false parent -xlinka
             _flexibleHeight = LayoutSizing.CrossFlexible(RectTransform, flexible, count);
         }
     }

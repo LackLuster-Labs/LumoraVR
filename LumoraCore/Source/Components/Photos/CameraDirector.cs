@@ -12,18 +12,6 @@ using Lumora.Core.Photos;
 
 namespace Lumora.Core.Components;
 
-// What this machine's camera does, kept on this machine. While on, one camera stands in whichever world has
-// focus: the local user's own if they have one there, otherwise a fresh one that is not saved with the world.
-// Every choice lives here and is pushed onto that camera, so it follows the user from world to world; the
-// framing, the smoothing and most switches are kept in the settings and follow the account. Who else may work
-// the camera, who is framed and who is in a group are not kept: they are about the people in the room.
-//
-// It also owns what goes with streaming: the camera on the desktop window (in a headset, or on a desktop while
-// the dash is shut), the camera's ears, the live mark, the link to the streaming program and the chat. The dash
-// widgets read and change all of it here.
-//
-// This runs in userspace. The camera lives in another world, so everything done to it is queued onto that
-// world's own update. -xlinka
 [ComponentCategory("Hidden")]
 public sealed class CameraDirector : Component
 {
@@ -55,7 +43,7 @@ public sealed class CameraDirector : Component
         }
     }
 
-    // Who is framed, by user key; empty frames the user at this machine.
+    // framed user by user key, empty frames the local user
     private string _subject = string.Empty;
     public string Subject { get => _subject; set => Set(ref _subject, value ?? string.Empty); }
 
@@ -77,7 +65,7 @@ public sealed class CameraDirector : Component
     public bool HideBody { get => _hideBody; set => Set(ref _hideBody, value); }
     private bool _showFrustum;
     public bool ShowFrustum { get => _showFrustum; set => Set(ref _showFrustum, value); }
-    // Photos from the panel go through the timer.
+    // panel photos go through the timer
     private bool _timed;
     public bool Timed { get => _timed; set => Set(ref _timed, value); }
     private bool _showLive;
@@ -92,7 +80,7 @@ public sealed class CameraDirector : Component
             StateChanged?.Invoke();
         }
     }
-    // What the camera's own trigger takes.
+    // photo shape for the camera's own trigger
     private PhotoShape _handShape = PhotoShape.Flat;
     public PhotoShape HandShape { get => _handShape; set => Set(ref _handShape, value); }
 
@@ -155,10 +143,9 @@ public sealed class CameraDirector : Component
     public bool AnchorLinear { get => _anchorLinear; set => Keep(ref _anchorLinear, value, "AnchorLinear"); }
     private bool _spawnPhotosInWorld = true;
     public bool SpawnPhotosInWorld { get => _spawnPhotosInWorld; set => Keep(ref _spawnPhotosInWorld, value, "SpawnPhotosInWorld"); }
-    // The stream carries the operator's own voice from where the camera hears it.
     private bool _ownVoiceOnStream = true;
     public bool OwnVoiceOnStream { get => _ownVoiceOnStream; set => Keep(ref _ownVoiceOnStream, value, "OwnVoiceOnStream"); }
-    // The camera goes on the desktop window when the streaming program starts streaming or recording.
+    // camera goes on the desktop window when OBS starts streaming or recording
     private bool _autoMirror;
     public bool AutoMirror { get => _autoMirror; set => Keep(ref _autoMirror, value, "AutoMirror"); }
     private string _chatChannel = string.Empty;
@@ -169,7 +156,7 @@ public sealed class CameraDirector : Component
     private volatile PhotoCamera? _camera;
     private World? _cameraWorld;
     private readonly Dictionary<World, PhotoCamera> _spawned = new();
-    // Worlds where a favourite camera is still coming down.
+    // worlds with a favourite camera still downloading
     private readonly HashSet<World> _fetching = new();
     private string _status = string.Empty;
     public string Status => _status;
@@ -187,7 +174,7 @@ public sealed class CameraDirector : Component
 
     // THE STREAMING PROGRAM
 
-    // This machine's one link, shared with the capture watch that puts the recording mark on the nametag.
+    // this machine's single OBS link, shared with the capture watch that shows the recording mark on the nametag
     public ObsLink Obs => CaptureWatch.Obs;
     private bool _wasOut;
     private double _obsPoll;
@@ -196,10 +183,11 @@ public sealed class CameraDirector : Component
         get => Settings.ReadValue(ObsAddressKey, DefaultObsAddress) ?? DefaultObsAddress;
         set => Settings.WriteValue(ObsAddressKey, value ?? string.Empty);
     }
+    // sealed at rest like the remembered sign in, a plain one from an older build gets sealed on first read
     public string ObsPassword
     {
-        get => Settings.ReadValue(ObsPasswordKey, string.Empty) ?? string.Empty;
-        set => Settings.WriteValue(ObsPasswordKey, value ?? string.Empty);
+        get => Settings.ReadSecret(ObsPasswordKey);
+        set => Settings.WriteSecret(ObsPasswordKey, value ?? string.Empty);
     }
     public bool ObsConnecting { get; private set; }
 
@@ -280,7 +268,7 @@ public sealed class CameraDirector : Component
         LiveStatus.IsLive = _active && (_mirror || _showLive || Obs.Streaming || Obs.Recording);
     }
 
-    // On the camera's world, once per frame of that world.
+    // runs on the camera's world, once per frame of that world
     private void Push()
     {
         _pushQueued = false;
@@ -368,7 +356,7 @@ public sealed class CameraDirector : Component
             return null;
         try
         {
-            // The user's favourite camera arrives after its fetch, and until then there is none to push to.
+            // favourite camera arrives after its fetch, nothing to push to until then
             PhotoCamera? made = null;
             _fetching.Add(world);
             FavouriteSpawn.Camera(world, keep: false, camera =>
@@ -389,7 +377,7 @@ public sealed class CameraDirector : Component
         catch (UnauthorizedAccessException)
         {
             _fetching.Remove(world);
-            _status = "This world does not let you add a camera";
+            _status = CameraLocale.CameraRefused.Resolve();
             return null;
         }
     }
@@ -415,9 +403,6 @@ public sealed class CameraDirector : Component
     }
 
     // THE CAMERA'S EARS
-    //
-    // With a stream device the camera's ears feed the stream and this machine keeps its own. Without one
-    // the camera's ears replace this machine's: you hear what the camera hears, minus your own voice.
 
     private Slot? _earSlot;
     private AudioListener? _ear;
@@ -478,7 +463,7 @@ public sealed class CameraDirector : Component
 
     // WHAT THE WIDGETS DO
 
-    // A click on the picture: the subject goes there. Clicks near the edge are ignored.
+    // click on the picture moves the subject there, clicks near the edge are ignored
     public void SetFraming(float x, float yFromTop)
     {
         if (x < 0.1f || x > 0.9f || yFromTop < 0.1f || yFromTop > 0.9f)
@@ -494,7 +479,7 @@ public sealed class CameraDirector : Component
 
     public enum Nudge { Closer, Farther, Up, Down, Left, Right }
 
-    // Held buttons move the camera at a steady rate until let go.
+    // held buttons move the camera at a steady rate until released
     public void Hold(Nudge nudge, bool down)
     {
         int bit = 1 << (int)nudge;
@@ -527,7 +512,6 @@ public sealed class CameraDirector : Component
 
     private bool Held(Nudge nudge) => (_nudges & (1 << (int)nudge)) != 0;
 
-    // Framing back to how it starts.
     public void ResetFraming()
     {
         FieldOfView = 60f;
@@ -558,7 +542,7 @@ public sealed class CameraDirector : Component
         StateChanged?.Invoke();
     }
 
-    // Glides the camera through the route from its first stop; the same route again starts it over.
+    // plays the route from its first stop, playing the same route again restarts it
     public void PlayRoute(CameraRoute route)
     {
         if (route == null || route.IsDestroyed)
@@ -578,8 +562,6 @@ public sealed class CameraDirector : Component
         StateChanged?.Invoke();
     }
 
-    // A route through every anchor in the focused world, in the order the anchors page lists them, timed at
-    // a walking pace, and the camera set off along it.
     public void CreateRoute()
     {
         var world = _cameraWorld ?? Engine.Current?.WorldManager?.FocusedWorld;
@@ -612,7 +594,6 @@ public sealed class CameraDirector : Component
         });
     }
 
-    // An anchor where the lens is now, at the width of view it has now.
     public void CreateAnchor()
     {
         var camera = Camera;
@@ -632,12 +613,11 @@ public sealed class CameraDirector : Component
             }
             catch (UnauthorizedAccessException)
             {
-                _status = "This world does not let you add an anchor";
+                _status = CameraLocale.AnchorRefused.Resolve();
             }
         });
     }
 
-    // From the panel: the photo comes out in front of whoever took it, through the timer when it is on.
     public void TakePhoto(PhotoShape shape)
     {
         var camera = Camera;
@@ -770,8 +750,7 @@ public sealed class CameraDirector : Component
         return true;
     }
 
-    // Statuses are polled each second while linked; going out (streaming or recording) can put the camera
-    // on the desktop window.
+    // polls OBS status every second while linked, going live by streaming or recording can put the camera on the desktop window
     private void WatchObs(float delta)
     {
         if (!Obs.IsConnected)
@@ -796,8 +775,7 @@ public sealed class CameraDirector : Component
     }
 
     // THE CHAT
-    //
-    // One chat reader for this machine, in userspace, reading the channel kept above.
+    // one chat reader for this machine, in userspace, on ChatChannel
 
     public TwitchChat? Chat
     {

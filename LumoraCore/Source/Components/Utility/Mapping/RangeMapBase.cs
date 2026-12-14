@@ -5,22 +5,14 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Utility;
 
-// Shared base for the components that map one float input range onto an output range.
-//
-// One float in, any shape out. A per-component input would need a separate component per output type
-// AND per input type, and the thing people actually wire up is a single number (a slider, a distance,
-// a progress) opening onto a position, a colour or a rotation. -xlinka
 public abstract class RangeMapBase : Component
 {
     public readonly SyncRef<IField<float>> Source;
 
-    // Input value that maps to the output minimum.
     public readonly Sync<float> SourceMin;
 
-    // Input value that maps to the output maximum.
     public readonly Sync<float> SourceMax;
 
-    // Hold the output at its ends when the input leaves the source range.
     public readonly Sync<bool> Clamp;
 
     protected RangeMapBase()
@@ -31,7 +23,7 @@ public abstract class RangeMapBase : Component
         Clamp = new Sync<bool>(this, true);
     }
 
-    // 0 at the minimum and 1 at the maximum.
+    // 0 at SourceMin, 1 at SourceMax
     protected float Progress
     {
         get
@@ -39,16 +31,15 @@ public abstract class RangeMapBase : Component
             var source = Source.Target;
             float value = source?.Value ?? 0f;
             float span = SourceMax.Value - SourceMin.Value;
-            // A zero-width source range has no position to report. Sit at the start rather than
-            // dividing by zero and driving the target to NaN, which propagates into transforms and is
-            // very hard to trace back here.
+            // zero-width range, sit at 0 instead of dividing by zero. a NaN target spreads into transforms and is a
+            // fucking nightmare to trace back here
             float unit = span == 0f ? 0f : (value - SourceMin.Value) / span;
             return Clamp.Value ? LuminaMath.Clamp(unit, 0f, 1f) : unit;
         }
     }
 
-    // The way back for a mapper whose output was written directly: the same position along the output range
-    // put into the source, so a grab or a slider on the output moves the input.
+    // reverse path when the output was written directly, the same position along the range goes into the source so
+    // grabbing or sliding the output moves the input
     protected void WriteSource(float unit)
     {
         var source = Source.Target;
@@ -59,8 +50,7 @@ public abstract class RangeMapBase : Component
         source.Value = SourceMin.Value + (SourceMax.Value - SourceMin.Value) * unit;
     }
 
-    // Where a value sits along the segment from min to max, 0 at min and 1 at max, measured on the segment's
-    // own direction so a value off the line still lands on the nearest point.
+    // 0 at min, 1 at max, projected onto the segment so a value off the line lands on the nearest point
     protected static float UnitAlong(float min, float max, float value)
     {
         float span = max - min;

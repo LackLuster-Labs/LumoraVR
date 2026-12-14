@@ -9,13 +9,12 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// Stop the dash snapping in front of the view every frame, so it can be placed and left there.
 [ComponentCategory("Hidden")]
 public sealed class FreeformDashWidgetPreset : ToggleWidgetPreset
 {
-    protected override string Title => "Freeform Dash";
+    protected override string Title => WidgetLocale.FreeformDash.Resolve();
     protected override string? Icon => "freeform";
-    protected override color IconTint => DashTheme.Warning;
+    protected override color IconTint => ActionColour.Of(ActionColour.Freeform);
 
     protected override bool Value
     {

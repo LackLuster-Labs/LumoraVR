@@ -5,7 +5,6 @@ using System;
 
 namespace Lumora.Script;
 
-// The all-zero guid, what an unset guid reads as.
 [Node("Data/IDs/Empty Guid", Description = "The all-zero guid, what an unset guid reads as.",
     Keywords = "uuid, zero, blank id, null guid")]
 public sealed class EmptyGuid : ValueNode

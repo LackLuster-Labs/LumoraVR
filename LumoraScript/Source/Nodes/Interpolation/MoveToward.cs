@@ -6,13 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// One step of moving current toward target at speed for delta seconds: at most speed times delta closer
-// and never past it, reached once the step lands on target. Wired from On Update, with a Stored Value
-// holding current and the event's delta, it moves a value at a steady speed whatever the frame rate.
-// Vectors and colors move in a straight line. A rotation turns the shorter way, speed in degrees a
-// second. A speed or delta below zero stands still, and a current that is not a number jumps to target,
-// so a broken stored value mends itself. reached sits before speed only so speed and delta can have
-// defaults; the port order is unchanged. -xlinka
+// reached sits before speed only so speed and delta can have defaults, port order is unchanged -xlinka
 [Node("Math/Interpolation/Move Toward", Description = "One step of moving current toward target at speed for delta seconds: at most speed times delta closer and never past it. Steady Follow does the same by itself every frame.",
     Keywords = "approach, step toward, towards")]
 public sealed class MoveToward : ValueNode
@@ -89,7 +83,7 @@ public sealed class MoveToward : ValueNode
         return step > 0f ? step : 0f;
     }
 
-    // A current with a NaN lane is not anywhere, so it goes straight to target.
+    // a NaN lane in current snaps straight to target
     private static float4 Straight(float4 current, float4 target, float step, out bool reached)
     {
         var gap = target - current;

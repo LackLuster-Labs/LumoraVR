@@ -46,6 +46,21 @@ public class StreamGroupManager
         if (oldGroupIndex.HasValue)
             RemoveFromGroup(stream, oldGroupIndex.Value);
 
+        // only the group its index names. one left in another group too goes out in that groups message as well,
+        // thats
+        // how a body stream ends up riding with the voice and the body never gets thinned, sneaky shit -xlinka
+        List<ushort>? stale = null;
+        foreach (var (index, group) in _groups)
+        {
+            if (index != stream.GroupIndex && group.Contains(stream))
+                (stale ??= new List<ushort>()).Add(index);
+        }
+        if (stale != null)
+        {
+            foreach (var index in stale)
+                RemoveFromGroup(stream, index);
+        }
+
         if (!_groups.TryGetValue(stream.GroupIndex, out var newGroup))
         {
             newGroup = new StreamGroup(this, stream.GroupIndex);

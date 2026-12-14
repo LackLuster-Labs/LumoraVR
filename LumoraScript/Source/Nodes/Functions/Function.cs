@@ -3,12 +3,8 @@
 
 namespace Lumora.Script;
 
-// A function of the graph's own. "sig" is its ports (see FunctionSignature): what it takes comes out of this
-// node as outputs for its body to read, and next runs the body, which ends at a Return. With nothing after
-// the bar it gives nothing back, and its body may simply end. "name" is what it is called by and exported as,
-// the node's id when unset. Lowered to a function of the module, so it costs a call, however many places use
-// it. -xlinka
-[Node("Flow/Functions/Function", Description = "Defines a reusable function in this graph, with its own inputs and outputs. End its body with Return.")]
+[Node("Flow/Functions/Function", Description = "Defines a reusable function in this graph, with its own inputs and outputs of any types, read off this card in its body. Type them in Ports under the card's options, like a:float,b:string|sum:float, or drop a wire on the title of this card, its Return or a call to add one of that wire's type. End its body with Return.",
+    Keywords = "parameters, arguments, inputs, outputs, return values, subroutine, procedure, define function")]
 public sealed class Function : ScriptNode
 {
 }

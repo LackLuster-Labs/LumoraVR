@@ -9,10 +9,6 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core;
 
-// One favourite per kind, each an item of the inventory, kept in the settings store as
-// Favourites.<account>.<Kind> and following the account like any other account setting. The account is in
-// the key so that whoever signs in on this machine next neither sees nor sends someone else's. Nothing
-// here works signed out: an item id means nothing without the inventory it is in. -xlinka
 public static class Favourites
 {
     public const string Prefix = "Favourites.";
@@ -24,14 +20,13 @@ public static class Favourites
     private static LumoraClient? _client;
     private static int _version;
 
-    // A favourite changed: set, cleared, brought in from the account, or the account changed under it. Any thread.
+    // set, cleared, synced from the account, or the account changed. any thread
     public static event Action<FavouriteKind>? Changed;
 
-    // The settings sync has had its go after a sign in, so the account's favourites are as known as they get.
-    // Any thread.
+    // any thread. raised once the settings sync has run after a sign in
     public static event Action? Ready;
 
-    // Moves whenever any favourite may read differently, for screens that poll.
+    // bumps whenever any favourite may read differently, for polling screens
     public static int Version => System.Threading.Volatile.Read(ref _version);
 
     public static string? Account => _account;
@@ -47,7 +42,6 @@ public static class Favourites
         AccountSettings.Pulled += () => Ready?.Invoke();
     }
 
-    // The settings sync asks before it pulls, so the account's own keys are known as its own when they land.
     internal static async Task KnowAccountAsync(LumoraClient client)
     {
         string? id = client.AccountUserId;
@@ -74,7 +68,7 @@ public static class Favourites
             Changed?.Invoke(kind);
     }
 
-    // Only the signed in account's favourites travel; another account's stay on this machine, unsent.
+    // only the signed-in account's favourites sync, other accounts' stay local
     public static bool Follows(string key)
     {
         var account = _account;
@@ -108,7 +102,7 @@ public static class Favourites
 
     public static bool Has(FavouriteKind kind) => Get(kind) != null;
 
-    // The kinds this row's item is the favourite of, usually none. A share or a link counts as what it leads to.
+    // kinds this row's item is favourite for, usually none. a share or link counts as its target
     public static List<FavouriteKind> KindsOf(in InventoryEntry entry)
     {
         var kinds = new List<FavouriteKind>();
@@ -140,8 +134,7 @@ public static class Favourites
             Settings.DeleteValue(KeyOf(account, kind));
     }
 
-    // Where the item turned out to be the last time it was looked for. Written only when that moved, so a
-    // spawn does not stamp the setting every time.
+    // where the item was last found. written only when it moved so a spawn doesn't rewrite the setting every time
     internal static void Seen(FavouriteKind kind, in InventoryEntry entry)
     {
         var account = _account;

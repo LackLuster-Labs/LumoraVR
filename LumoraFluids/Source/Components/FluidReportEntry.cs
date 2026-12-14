@@ -5,13 +5,14 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// One entry pair on the keeper's report ring: a header and a payload. Header: x = the system's RefID low 32 bits,
-// y = kind 8 | RefID bits 32..55, z = the keeper's report number, w = how many entries that report holds. The host
-// judges a report whole, so it waits until it has every entry of a number before it looks at any.
-//
-// Payloads: Cell is a ledger cell in FluidCell's format. Drained is (drain RefID low, high, uL, 0). ContainerLitres
-// is (container RefID low, high, mL, 0). PropTouch and PropSnap are (collider RefID low, high, amount bits, 0).
-// PendingRemote is (person allocation byte, cell index, nL, 0). CoatProposal: see FluidCoatProposals. -xlinka
+// one entry pair on the keepers report ring, a header and a payload
+// header x = the systems RefID low 32 bits, y = kind 8 | RefID bits 32..55, z = the keepers report number, w = how
+// many entries that report holds
+// the host judges a report whole so it waits till it has every entry of a number before it looks at any
+// payloads. Cell is a ledger cell in FluidCell's format. Drained is (drain RefID low, high, uL, 0). ContainerLitres
+// is (container RefID low, high, mL, 0)
+// PropTouch and PropSnap are (collider RefID low, high, amount bits, 0). PendingRemote is (person allocation byte,
+// cell index, nL, 0). CoatProposal see FluidCoatProposals -xlinka
 public readonly struct FluidReportEntry
 {
     public readonly ulong System;

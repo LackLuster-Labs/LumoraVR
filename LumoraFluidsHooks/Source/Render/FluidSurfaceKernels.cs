@@ -6,9 +6,6 @@ using Godot;
 
 namespace Lumora.Fluids.Hooks;
 
-// The surface and residue kernels on one device: shaders from the imported SPIR-V (no runtime compiler, which is
-// the safer road on every platform) and one pipeline each. Made once per device and kept; a pass only borrows
-// them. -xlinka
 public sealed class FluidSurfaceKernels : IDisposable
 {
     public const string Folder = "res://Modules/Fluids/Compute/";
@@ -40,7 +37,6 @@ public sealed class FluidSurfaceKernels : IDisposable
     public Rid Spray { get; private set; }
     public Rid Residue { get; private set; }
 
-    // The kernels for this device, loaded on first ask; null with the reason when one fails to load.
     public static FluidSurfaceKernels? For(RenderingDevice device, out string error)
     {
         error = string.Empty;

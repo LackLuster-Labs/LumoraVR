@@ -13,22 +13,8 @@ using Lumora.Godot.Hooks;
 
 namespace Lumora.Fluids.Hooks;
 
-// Draws a FluidRenderer: the module's own mesh (FluidSurfaceBuffers: bulk, tubes, spray) on a MeshInstance3D under
-// the slot's node, so it follows the slot like any renderer, with every buffer written on the GPU by the surface
-// pass. The device records each renderer of a world (InWorld, then SetBounds and Record) right after that world's
-// solver frame, from FluidSurfaceSource.FromSolver with the renderer's own system and frame. On a machine that does
-// not simulate it pulls its system's ledger cells itself and draws them as blobs (FluidViewOnlyBlobs).
-//
-// Material: the renderer's own, any provider; with none, the FluidMaterial beside the renderer or its system.
-// Strands and spray always wear the edge material, built here from that FluidMaterial's values. Godot never sees
-// the compute writes, so the bounds are set by hand; while the surface moves under a shadow-casting light the
-// custom AABB is set again at the moving-shadow rate, which is what makes a spot or omni light render its shadow
-// again (measured: stale without it, within 7 mm with it).
-//
-// Near the eyes: while the local head is within the cut radius of the fluid's bounds, the mesh moves onto the
-// local head band (every view but the eyes) and a twin of it on the eyes-only band draws in the Near variants,
-// which discard what is within 15 cm of the eye drawing it. Mirrors and cameras keep the whole fluid, and the rest
-// of the time nothing in the bulk discards, so it keeps early depth. -xlinka
+// godot never sees the compute writes so the bounds get set by hand
+// custom AABB re-set at the moving-shadow rate under a shadow-casting light or spot and omni shadows go stale, of course -xlinka
 [ImplementableHook(typeof(FluidRenderer))]
 public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeTarget
 {
@@ -44,7 +30,7 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
     private static FluidGpuPath _drawPath = FluidGpuPath.Pending;
 
     private MeshInstance3D? _node;
-    // the eyes-only twin: a raw instance of the same mesh, owned here and freed before the mesh
+    // eyes-only twin, a raw instance of the same mesh, owned here and freed before the mesh
     private Rid _nearInstance;
     private bool _nearVisible;
     private Transform3D _nearTransform;
@@ -87,15 +73,14 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
 
     public FluidSurfacePass? Pass => _pass;
 
-    // The view-only path's blobs, written from the system's ledger cells.
+    // view-only path blobs, written from the system's ledger cells
     public FluidViewOnlyBlobs? ViewOnlyBlobs => _blobs;
 
-    // Whether the eyes draw the near-cut twin right now.
     public bool NearEye => _near;
 
     public MeshInstance3D? SurfaceNode => _node;
 
-    // Whether the eyes-only twin is drawn, and the bands it is on.
+    // whether the eyes-only twin is drawn, and the bands it's on
     public bool NearEyeVisible => _nearVisible;
 
     public uint NearEyeLayers => (uint)RenderHelper.EYES_ONLY_LAYER;
@@ -121,25 +106,13 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
         }
     }
 
-    // Every renderer of a world from one source, as is (a seeded scene, a test). The device records each
-    // renderer itself, with its own system index, frame and bounds.
-    public static int RecordWorld(World world, in FluidSurfaceSource source)
-    {
-        if (!_byWorld.TryGetValue(world, out var list))
-            return 0;
-        int dispatches = 0;
-        foreach (var hook in list)
-            dispatches += hook.Record(source);
-        return dispatches;
-    }
-
     public static IReadOnlyList<FluidRendererHook> InWorld(World world)
         => _byWorld.TryGetValue(world, out var list) ? list : Array.Empty<FluidRendererHook>();
 
     private static FluidGpuTier CurrentTier() => FluidGpu.Current?.Tier ?? FluidGpuTier.None;
 
-    // The spacing the particles really have on this machine's tier, as the device sets it before every record; the
-    // system's own Spacing field is 0 unless set by hand.
+    // actual particle spacing on this machine's tier, the device sets it before every record
+    // the system's own Spacing field is 0 unless set by hand
     private float Spacing()
     {
         var system = Owner.System.Target;
@@ -148,8 +121,8 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
         return spacing > 0f && float.IsFinite(spacing) ? spacing : FluidSystem.DefaultSpacing;
     }
 
-    // s of trail behind a fast particle: this world's frame, at least a 90 Hz one, so at any frame rate a stream
-    // laid down a packet a frame closes up (FluidSurfacePass.TrailTime).
+    // s of trail behind a fast particle, this world's frame time at least 1/90, so a stream laid a packet per frame
+    // closes up at any frame rate. see FluidSurfacePass.TrailTime
     public const float TrailMinTime = 1f / 90f;
     public const float TrailMaxTime = 1f / 30f;
 
@@ -160,7 +133,6 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
         int sides = Owner.StrandSides.Value > 0 ? Owner.StrandSides.Value : c.TubeSides;
         float cell = Owner.CellScale.Value > 0f ? Owner.CellScale.Value : c.CellScale;
         int fields = Owner.SurfaceWorkLimit.Value > 0 ? Owner.SurfaceWorkLimit.Value : Math.Max(c.FieldSlots, _automaticFields);
-        // These bounds keep array byte counts representable. They do not depend on frame timing. -xlinka
         budget = Math.Clamp(budget, 64, int.MaxValue / 64);
         fields = Math.Clamp(fields, 1, int.MaxValue / (FluidSurfacePass.Cells * 16));
         sides = Math.Clamp(sides, 3, 64);
@@ -168,7 +140,7 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
         return new FluidSurfaceCapacity(budget, cell, sides, c.Strands, c.RadiusFloor, c.Spray, c.Smoothing, fields, c.TubeSegments, tubes);
     }
 
-    // The tail clears one quad per thread; use the actual dispatch and index-buffer address limits. -xlinka
+    // tail clears one quad per thread, so use the real dispatch and index-buffer address limits -xlinka
     private static int TubeVertexLimit()
     {
         var rd = RenderingServer.GetRenderingDevice();
@@ -265,8 +237,8 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
         {
             _blobs.SetLayers(_layers);
             _blobs.SetVisible(visible && attachedNode.IsVisibleInTree());
-            // Blobs always wear the cheap blob look, in the FluidMaterial's colours: whatever the bulk wears reads
-            // vertex data the blob mesh does not have.
+            // blobs always use the cheap blob look in the FluidMaterial colours, the bulk material reads vertex data
+            // the blob mesh doesn't have
             _blobMaterial ??= new ShaderMaterial { Shader = GD.Load<Shader>(FluidMaterial.BlobShader) };
             CopyLookValues(source, _blobMaterial);
             _blobs.SetMaterials(_blobMaterial.GetRid(), default);
@@ -274,7 +246,7 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
         }
     }
 
-    // The renderer's own material, else the FluidMaterial beside it or beside its system.
+    // renderer's own material, else a FluidMaterial next to it or next to its system
     private FluidMaterial? MaterialSource()
     {
         if (Owner.Material.Target is FluidMaterial own)
@@ -298,8 +270,7 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
         BuildNearMaterials();
     }
 
-    // The edge material follows the goo it came from; a FluidMaterial edit does not reach this hook, so the values
-    // are copied again now and then.
+    // a FluidMaterial edit doesn't reach this hook, so the values are recopied now and then
     private void CopyEdgeValues()
     {
         if (_edge == null)
@@ -316,8 +287,8 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
             CopyUniforms(bulk, _nearBulk);
     }
 
-    // The twin's materials: the edge with its cut on, and the bulk's own look in its Near file. A bulk material the
-    // module does not ship has no Near file, and the twin then wears it as it is: no cut, but nothing lost either.
+    // twin materials, edge with its cut on, bulk look from its Near file
+    // a bulk material the module doesnt ship has no Near file so the twin uses it as is, no cut, nothing lost
     private void BuildNearMaterials()
     {
         if (!_nearInstance.IsValid || _surfaces == null)
@@ -336,8 +307,8 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
         RenderingServer.InstanceSetSurfaceOverrideMaterial(instance, FluidSurfaceBuffers.Spray, _nearEdge.GetRid());
     }
 
-    // FluidMaterial's values by uniform name, into a material this hook built from one of the shipped looks. A
-    // liquid's spray, strands and view-only blobs take the clear look (liquid 1).
+    // copies FluidMaterial values by uniform name into a material this hook built from a shipped look
+    // liquid spray, strands and view-only blobs use the clear look, liquid 1
     private static void CopyLookValues(FluidMaterial? m, ShaderMaterial to)
     {
         if (m == null)
@@ -367,8 +338,9 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
         }
     }
 
-    // Normal bands, or near the eyes: the mesh on the local head band (every view but the eyes) and the twin on the
-    // eyes-only band. Only fluid on the public band takes the twin; a selective or private band keeps its own.
+    // normal bands, or near the eyes the mesh goes on the local head band, every view but the eyes, and the twin on
+    // the eyes-only band
+    // only fluid on the public band gets the twin, a selective or private band keeps its own
     private void ApplyLayers()
     {
         if (_node == null)
@@ -385,7 +357,7 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
         }
     }
 
-    // The twin follows the mesh node; only while it is drawn.
+    // twin follows the mesh node, only while drawn
     private void PlaceTwin()
     {
         if (_node == null || !_nearInstance.IsValid)
@@ -421,9 +393,9 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
         return size > 0f;
     }
 
-    // Bounds in the renderer's local space: FluidSystem.Bounds when set, else the read-back bounds grown by
-    // vmax x 4 frames + 0.25 m (5.2). While the surface moves, a shadow-casting light needs the AABB set again to
-    // render its shadow again; that happens at the user's moving-shadow rate, never faster.
+    // renderer-local bounds, FluidSystem.Bounds when set, else read-back bounds grown by vmax x 4 frames + 0.25 m
+    // while the surface moves a shadow-casting light needs the AABB re-set to redraw its shadow, daft as hell, done
+    // at the user's moving-shadow rate never faster
     public void SetBounds(Aabb localBounds, bool moving)
     {
         if (_node == null)
@@ -443,7 +415,6 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
         }
     }
 
-    // The per-origin hide table (blocked people's fluid) the source carries; a change re-extracts everything.
     private void HideOrigins(IReadOnlyList<uint>? words)
     {
         if (_pass == null)
@@ -467,8 +438,9 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
         => new(new Basis(new Vector3(m.c0.x, m.c0.y, m.c0.z), new Vector3(m.c1.x, m.c1.y, m.c1.z), new Vector3(m.c2.x, m.c2.y, m.c2.z)),
             new Vector3(m.c3.x, m.c3.y, m.c3.z));
 
-    // One frame of this renderer's surface. The particles' frame is the world for world systems (a container's
-    // own frame for container systems); the mesh lives in the slot's space.
+    // one frame of this renderer's surface. particle frame is the world for world systems, the container's frame for
+    // container systems
+    // the mesh lives in slot space
     public int Record(in FluidSurfaceSource source)
     {
         if (_pass == null || _node == null || !_node.IsInsideTree() || !Owner.Enabled)
@@ -529,7 +501,7 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
         return dispatches;
     }
 
-    // Surface work grows from its own counters. A small initial allocation is not a permanent mesh limit. -xlinka
+    // surface work grows from its own counters, the small initial allocation isn't a permanent mesh limit -xlinka
     private void ReadCapacityDemand()
     {
         var counts = _surfaceCounts;
@@ -569,7 +541,7 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
         if (!_retryCapacity && CurrentTier() == _tier && next.BulkTriangles == current.BulkTriangles && next.TubeSides == current.TubeSides
             && next.FieldSlots == current.FieldSlots && next.TubeVertices == current.TubeVertices)
             return;
-        // Land the small diagnostic read before replacing the buffers it refers to. -xlinka
+        // land the small diagnostic read before replacing the buffers it points at -xlinka
         if (_readingCounts)
             RenderingServer.GetRenderingDevice().BufferGetData(_pass.Counters, 0, 4);
         _surfaceCounts = null;
@@ -589,8 +561,9 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
         }
     }
 
-    // The near-eye twin while the local head is within the cut of the bounds (with two cells and 5 cm of slack, so
-    // it does not flicker on the edge). Only the focused world's head is the eye.
+    // near-eye twin on while the local head is inside the bounds cut, two cells + 5 cm slack so it doesnt flicker at
+    // the edge
+    // only the focused world's head counts
     private void UpdateNearEye()
     {
         if (_node == null || _pass == null)
@@ -613,7 +586,7 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
         ApplyLayers();
     }
 
-    // A FluidMaterial that updated before this machine reported its renderer picked blind; it updates again.
+    // a FluidMaterial that updated before this machine reported its renderer picked blind, ask it to update again
     private void AskForMaterialUpdate()
     {
         var source = MaterialSource();
@@ -628,7 +601,7 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
         });
     }
 
-    // A tier change rebuilds the surfaces at the new capacity; everything is extracted again next frame.
+    // tier change rebuilds the surfaces at the new capacity, everything re-extracts next frame
     private void Retier()
     {
         if (_surfaces == null || _pass == null)
@@ -644,11 +617,9 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
         BuildNearMaterials();
     }
 
-    // THE VIEW-ONLY PATH. Nothing records on a machine that does not simulate, so its renderers look at their
-    // system's ledger themselves, at FramePreDraw (after every world update, so the cells are not being written)
-    // and at 4 Hz, the rate the host writes them at. A changed ledger is drawn again as blobs: one per filled cell,
-    // flattened onto the system's up, its volume the cell's fill. Cells keyed to an anchor slot are left out.
-    // Blobs are raw instances in the shared scenario, so they follow the slot's visibility by hand.
+    // THE VIEW-ONLY PATH
+    // runs at FramePreDraw after every world update so cells arent being written, at 4 Hz, the host's write rate
+    // blobs are raw instances in the shared scenario so slot visibility gets followed by hand
     private static void ViewOnlyTick()
     {
         for (int i = _viewOnly.Count - 1; i >= 0; i--)
@@ -688,9 +659,9 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
         PullLedger();
     }
 
-    // The view-only pull: reads the system's ledger through the data side's own members (FluidSystem.Cells and
-    // CellTint, FluidLedger.CellSizeOf, FluidCell) and draws it again if it changed since the last pull. Main thread
-    // only. Returns the blobs drawn, or -1 when nothing changed or there is nothing to draw into.
+    // view-only pull, reads the ledger through the data side's members FluidSystem.Cells and CellTint,
+    // FluidLedger.CellSizeOf, FluidCell, redraws if it changed since the last pull
+    // main thread only. returns blobs drawn, -1 when nothing changed or nothing to draw into
     public int PullLedger()
     {
         var system = Owner.System.Target;
@@ -756,12 +727,11 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
 
     private static Color ToColor(in colorHDR c) => new(c.r, c.g, c.b, c.a);
 
-    // RGBA8, r in the low byte.
+    // RGBA8, r in the low byte
     private static Color Unpack(uint v)
         => new((v & 255) / 255f, ((v >> 8) & 255) / 255f, ((v >> 16) & 255) / 255f, ((v >> 24) & 255) / 255f);
 
-    // The quality pick can turn view only on or off mid-session. Every renderer then rebuilds the other way, from its
-    // own world's update.
+    // quality pick can flip view only mid-session, every renderer then rebuilds the other way from its own world's update
     private static void WatchDrawPath()
     {
         var path = FluidGpu.DrawPath;
@@ -787,10 +757,9 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
         });
     }
 
-    // Nothing may still draw the mesh when it goes: the twin is freed, the node lets go of it, then the mesh. The
-    // bulk material belongs to the material's asset, which a world teardown may already have freed, so every
-    // material reference is dropped first: an instance or surface left pointing at a freed material is read
-    // again when it is freed.
+    // order is material refs drop, then the twin gets freed, then the node releases, then the mesh
+    // bulk material belongs to its asset which a teardown may have already freed, an instance left on a freed
+    // material gets read again when freed, ffs
     private void DropSurfaces()
     {
         _air?.Dispose();
@@ -851,7 +820,7 @@ public sealed class FluidRendererHook : ComponentHook<FluidRenderer>, ILodRangeT
         }
         DropSurfaces();
         DropBlobs();
-        // Materials this hook made are let go now, while the renderer is still there, not by a finalizer later.
+        // released here while the renderer still exists, not by a finalizer later
         _edge?.Dispose();
         _edge = null;
         _nearEdge?.Dispose();

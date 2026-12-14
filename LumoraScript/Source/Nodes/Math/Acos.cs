@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Radians. A value outside -1 to 1 has no angle and gives NaN. Vectors and colors go lane by lane.
+// radians. outside -1..1 gives NaN. vectors and colors per lane
 [Node("Math/Trigonometry/Acos", Description = "Returns the angle whose cosine is the input, in radians.",
     Keywords = "arccosine, inverse cosine")]
 public sealed class Acos : ValueNode

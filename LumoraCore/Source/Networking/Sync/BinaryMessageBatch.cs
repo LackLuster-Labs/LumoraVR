@@ -19,8 +19,8 @@ public abstract class BinaryMessageBatch : SyncMessage
     private List<DataRecord> _dataRecords = new();
     private int _currentRecordIndex = -1;
 
-    // Encode() output sizing: a RefID plus a 7-bit length per record, and the fixed batch header. Slack on
-    // purpose - overshooting the capacity costs nothing, undershooting costs a grow-and-copy.
+    // Encode() sizing, a RefID plus 7-bit length per record and the fixed batch header
+    // slack on purpose, overshooting costs nothing, undershooting costs a grow-and-copy
     private const int RecordHeaderAllowance = 16;
     private const int BatchHeaderAllowance = 48;
 
@@ -31,22 +31,13 @@ public abstract class BinaryMessageBatch : SyncMessage
     public override bool Reliable => true;
     public override bool Background => false;
 
-    // Per-link delta sequence. On a Delta this is the batch's own position in the sender's stream and
-    // the receiver applies it only when it is exactly next. On a FULL-WORLD batch it is a tag meaning
-    // "this supersedes every delta up to and including N". A PARTIAL full batch - drive corrections, a
-    // single-element resync - leaves it at 0 so it never moves the receiver's cursor past deltas that
-    // are still in flight for other elements. A Confirmation carries the sequence of the relay the
-    // authority deliberately did not echo back to this peer, so the peer's run stays unbroken. -xlinka
+    // Delta = position in the senders stream, only applied when exactly next. FULL-WORLD = supersedes every delta
+    // up to and including N. PARTIAL full, drive corrections or single-element resync = 0, cursor stays behind
+    // in-flight deltas for other elements. Confirmation = sequence of the relay not echoed, keeps the run unbroken -xlinka
     public ulong LinkSequence { get; set; }
 
-    // Used to account for queued backlog by memory instead of by batch count, since batch count says nothing
-    // about what a backlog actually costs.
     public int PayloadByteSize => _stream != null ? (int)_stream.Length : 0;
 
-    // Batched state (Delta/Full, and large Confirmations) compresses well and isn't on the
-    // tightest latency path; 150 bytes is the floor below which the codec rarely pays off and
-    // a single-field delta would just expand. Small confirmations stay under this and ship
-    // raw. - xlinka
     public override int CompressionThreshold => 150;
 
     public BinaryMessageBatch(ulong stateVersion, ulong syncTick, IConnection sender = null!)
@@ -72,8 +63,9 @@ public abstract class BinaryMessageBatch : SyncMessage
 
         _dataRecords.Add(record);
         _currentRecordIndex = _dataRecords.Count - 1;
+        _index?.TryAdd(targetID, _currentRecordIndex);
 
-		// Just track the start - we'll write the header in FinishDataRecord
+		// track the start, the header goes in FinishDataRecord
         return _writer;
     }
 
@@ -92,16 +84,17 @@ public abstract class BinaryMessageBatch : SyncMessage
         _currentRecordIndex = -1;
     }
 
-	// Used when encoding fails: removes the record and resets the stream position.
+	// for a failed encode, drops the record and rewinds the stream
 	public void CancelDataRecord()
 	{
 		if (_currentRecordIndex < 0)
 			return; // Nothing to cancel
 
 		var record = _dataRecords[_currentRecordIndex];
-		_stream.Position = record.StartOffset; // Reset stream to before this record
+		_stream.Position = record.StartOffset;
 		_dataRecords.RemoveAt(_currentRecordIndex);
 		_currentRecordIndex = -1;
+		_index = null;
 	}
 
     public DataRecord GetDataRecord(int index)
@@ -111,6 +104,11 @@ public abstract class BinaryMessageBatch : SyncMessage
 
 	public int FindDataRecordIndex(RefID targetID)
 	{
+		if (_dataRecords.Count >= IndexFrom)
+		{
+			var index = _index ??= BuildIndex();
+			return index.TryGetValue(targetID, out int at) ? at : -1;
+		}
 		for (int i = 0; i < _dataRecords.Count; i++)
 		{
 			if (_dataRecords[i].TargetID == targetID)
@@ -118,6 +116,20 @@ public abstract class BinaryMessageBatch : SyncMessage
 		}
 		return -1;
 	}
+
+    // record by target for a big batch, validating one looks up the parent record of every slot it makes and the
+    // partner of every rule and without this that's a scan each. built on the decode thread for a received batch,
+    // dropped when records go -xlinka
+    private Dictionary<RefID, int>? _index;
+    private const int IndexFrom = 32;
+
+    private Dictionary<RefID, int> BuildIndex()
+    {
+        var index = new Dictionary<RefID, int>(_dataRecords.Count);
+        for (int i = 0; i < _dataRecords.Count; i++)
+            index.TryAdd(_dataRecords[i].TargetID, i);
+        return index;
+    }
 
     public BinaryReader SeekDataRecord(int index)
     {
@@ -130,12 +142,11 @@ public abstract class BinaryMessageBatch : SyncMessage
         var record = _dataRecords[index];
         _stream.Position = record.StartOffset;
 
-        // Just seek, don't skip anything
-        // The stored data doesn't include RefID/length headers - they were parsed during Decode()
+        // stored data has no RefID/length headers, they get parsed during Decode()
         return _reader;
     }
 
-    // One record into another batch as it stands, straight out of this batch's buffer.
+    // copies one record as-is into another batch, straight from this buffer
     public void CopyDataRecordTo(int index, BinaryMessageBatch target)
     {
         var record = _dataRecords[index];
@@ -190,7 +201,8 @@ public abstract class BinaryMessageBatch : SyncMessage
 
     public void RemoveInvalidRecords()
     {
-        _dataRecords.RemoveAll(r => r.Validity != MessageValidity.Valid);
+        if (_dataRecords.RemoveAll(r => r.Validity != MessageValidity.Valid) > 0)
+            _index = null;
     }
 
 	public void GetConflictingDataRecords(List<RefID> output)
@@ -204,20 +216,14 @@ public abstract class BinaryMessageBatch : SyncMessage
 
     // ENCODING/DECODING
 
-    // Encode this batch to bytes for transmission.
-    //
     // Header: [type][stateVersion:7bit][syncTick:7bit][senderTime:f64][linkSequence:7bit]
-    // [confirmTime:7bit, Confirmation only][expectedRecords:7bit, Full only][recordCount:7bit], then
+    // [confirmTime:7bit, Confirmation only][expectedRecords:7bit, Full only][writer:u8 part:u8, Delta only][recordCount:7bit], then
     // [RefID][len:7bit][data] per record.
-    // The link sequence is part of the header for every batch type - a build that does not write it
-    // misreads the record count as a sequence and produces garbage, so ProtocolCompatibility's
-    // protocol version is bumped alongside this and the join handshake refuses the mismatch outright
-    // rather than letting two builds trade unreadable frames. -xlinka
+    // header change: bump ProtocolCompatibility's protocol version, the join handshake refuses the mismatch -xlinka
     public override byte[] Encode()
     {
-        // Sized up front from the record payload plus a per-record header allowance, so a big batch does
-        // not grow-and-copy its way through the output stream; record bytes are then written straight out
-        // of this batch's own buffer instead of through a byte[] allocated per record. -xlinka
+        // sized up front from payload plus a per-record header allowance so a big batch doesnt grow-and-copy
+        // record bytes go straight from this batchs buffer, no byte[] per record -xlinka
         int payloadSize = 0;
         for (int i = 0; i < _dataRecords.Count; i++)
         {
@@ -253,6 +259,11 @@ public abstract class BinaryMessageBatch : SyncMessage
         {
             writer.Write7BitEncoded((ulong)full.ExpectedRecords);
         }
+        else if (this is DeltaBatch delta)
+        {
+            writer.Write(delta.WriterByte);
+            writer.Write(delta.Part);
+        }
 
         writer.Write7BitEncoded((ulong)_dataRecords.Count);
 
@@ -273,14 +284,13 @@ public abstract class BinaryMessageBatch : SyncMessage
 
     public static BinaryMessageBatch Decode(byte[] data) => Decode(data, 0, data.Length);
 
-    // The frame data[offset .. offset + length), read through the decoding thread's own reader.
+    // decodes data[offset .. offset + length) through the decoding thread's own reader
     internal static BinaryMessageBatch Decode(byte[] data, int offset, int length)
     {
         var reader = SyncMessage.ReaderOver(data, offset, length);
         var input = reader.BaseStream;
 
-        // Mask the compression flag defensively; callers hand us an already-unwrapped frame
-        // (high bit cleared), but never let a stray 0x80 corrupt the enum value. - xlinka
+        // mask the compression bit anyway, callers pass an unwrapped frame but a stray 0x80 mustnt fuck up the enum -xlinka
         var messageType = (MessageType)(reader.ReadByte() & 0x7F);
         var stateVersion = reader.Read7BitEncoded();
         var syncTick = reader.Read7BitEncoded();
@@ -288,6 +298,8 @@ public abstract class BinaryMessageBatch : SyncMessage
         var linkSequence = reader.Read7BitEncoded();
         var confirmTime = 0UL;
         var expectedRecords = 0UL;
+        var writerByte = RefIDConstants.RESERVED_BYTE;
+        byte part = DeltaBatch.Whole;
         if (messageType == MessageType.Confirmation)
         {
             confirmTime = reader.Read7BitEncoded();
@@ -296,13 +308,20 @@ public abstract class BinaryMessageBatch : SyncMessage
         {
             expectedRecords = reader.Read7BitEncoded();
         }
+        else if (messageType == MessageType.Delta)
+        {
+            writerByte = reader.ReadByte();
+            part = reader.ReadByte();
+            if (part > DeltaBatch.PartLast)
+                throw new InvalidDataException($"Delta part {part} is not a part");
+        }
         var recordCount = (int)reader.Read7BitEncoded();
         if (recordCount < 0)
             throw new InvalidDataException($"Record count {recordCount} is not a count");
 
         BinaryMessageBatch batch = messageType switch
         {
-            MessageType.Delta => new DeltaBatch(stateVersion, syncTick),
+            MessageType.Delta => new DeltaBatch(stateVersion, syncTick) { WriterByte = writerByte, Part = part },
             MessageType.Full => new FullBatch(stateVersion, syncTick) { ExpectedRecords = (int)System.Math.Min(expectedRecords, int.MaxValue) },
             MessageType.Confirmation => new ConfirmationMessage(confirmTime, stateVersion, syncTick),
             _ => throw new InvalidOperationException($"Unknown message type: {messageType}")
@@ -311,13 +330,12 @@ public abstract class BinaryMessageBatch : SyncMessage
         batch.SenderTime = senderTime;
         batch.LinkSequence = linkSequence;
 
-        // Sized to the frame and filled straight from it. A full world is tens of thousands of records, and
-        // a byte array read out per record plus a stream doubling its way up to the size was the bulk of
-        // what a join allocated before it applied anything. -xlinka
+        // sized to the frame and filled straight from it. a full world is tens of thousands of records,
+        // a byte[] per record plus a doubling stream is most of what a join allocates before applying anything -xlinka
         int remaining = System.Math.Max(0, length - (int)input.Position);
         batch._stream = new MemoryStream(remaining);
         batch._writer = new BinaryWriter(batch._stream);
-        // A record is two bytes at the least, so the count a frame can really hold caps what is reserved.
+        // a record is at least two bytes, cap the reserve at what the frame can actually hold
         batch._dataRecords.Capacity = System.Math.Min(recordCount, remaining / 2);
 
         for (int i = 0; i < recordCount; i++)
@@ -342,6 +360,10 @@ public abstract class BinaryMessageBatch : SyncMessage
             input.Position = from + dataLength;
         }
 
+        // here on the decode thread, not later under the data model lock
+        if (recordCount >= IndexFrom)
+            batch._index = batch.BuildIndex();
+
         batch._reader = new BinaryReader(batch._stream);
         return batch;
     }
@@ -357,6 +379,7 @@ public abstract class BinaryMessageBatch : SyncMessage
         _reader?.Dispose();
         _stream?.Dispose();
         _dataRecords.Clear();
+        _index = null;
     }
 }
 
@@ -367,11 +390,10 @@ public struct DataRecord
 	public int EndOffset;
 	public MessageValidity Validity;
 	public bool IsProcessed;
-	// Set once the authority has judged the record. A record whose target did not exist yet at that
-	// point is still unjudged and must be judged before it decodes. -xlinka
+	// unresolved targets remain unvalidated and must be checked before decoding - xlinka
 	public bool Validated;
-	// Never on the wire. The record is nothing but an element's current value, one that changes every few
-	// cycles, so a peer behind on its link may skip it for a newer one.
+	// never on the wire. the record is only an element's current value that changes every few cycles, a peer behind on
+	// its link may skip it for a newer one
 	public bool Coalescable;
 }
 
@@ -385,6 +407,8 @@ public enum MessageType : byte
     AsyncStream = 6,
     Ping = 7,
     Disconnect = 8,
-    RawFrame = 9
+    RawFrame = 9,
+    // every stream group due for one receiver in a sync cycle, from everyone, in one message
+    StreamBundle = 10
 }
 

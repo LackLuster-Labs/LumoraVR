@@ -5,9 +5,8 @@ using System;
 
 namespace Lumora.Audio;
 
-// An auto-pan as plain numbers: the balance swings Rate times a second on a sine, Depth of the way to each side
-// (1 reaches hard left and hard right). Clamped pulls anything outside the limits in, and a NaN falls back to that
-// number's default.
+// balance swings Rate times a second on a sine, Depth of the way to each side, 1 = hard left and right
+// Clamped pulls anything out of range in, a NaN falls back to that fields default
 public struct AutoPanSettings : IEquatable<AutoPanSettings>
 {
     public const float MinRate = 0.02f;

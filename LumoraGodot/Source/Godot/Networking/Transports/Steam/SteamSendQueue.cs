@@ -7,18 +7,14 @@ using System.Threading;
 
 namespace Lumora.Godot.Networking.Transports.Steam;
 
-// What one channel could not hand to Steam yet, in order, kept apart from every Steamworks type so it can be
-// checked on its own. A full send buffer means the link is behind, not gone: the host streaming a busy world to
-// a peer on a thin link filled it in seconds and closed the connection, every few seconds, all evening. Reliable
-// data now waits here and goes on as room opens, and nothing reliable on the channel may pass it or the stream
-// would arrive out of order. -xlinka
+// full send buffer = link behind, not gone. nothing reliable may pass this queue or the stream reorders and its fucked -xlinka
 internal sealed class SteamSendQueue
 {
     public enum Outcome { Sent, Full, Dead }
 
     public delegate Outcome Transmit(byte[] data, int offset, int count);
 
-    // A peer this far behind is not catching up; holding more only costs this machine memory.
+    // a peer this far behind isn't catching up, holding more only costs us memory
     public const long MaxBytes = 256L * 1024 * 1024;
 
     private readonly Queue<byte[]> _pieces = new();
@@ -28,7 +24,7 @@ internal sealed class SteamSendQueue
     public int Count => _pieces.Count;
     public long PeakBytes { get; private set; }
 
-    // One reliable piece, behind whatever already waits. What does not go is copied and kept.
+    // one reliable piece, behind whatever already waits. what doesn't go out is copied and kept
     public Outcome Send(byte[] data, int offset, int count, Transmit transmit)
     {
         if (_pieces.Count > 0)
@@ -43,7 +39,7 @@ internal sealed class SteamSendQueue
         return result == Outcome.Full ? Hold(data, offset, count) : result;
     }
 
-    // Hands over what waits, oldest first, until Steam has no room.
+    // sends what waits, oldest first, until steam has no room
     public Outcome Flush(Transmit transmit)
     {
         while (_pieces.Count > 0)

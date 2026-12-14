@@ -1,0 +1,424 @@
+about: generic trackers a runtime lists as its own devices (XR_MNDX_xdev_space) handed to the XR server as positional trackers
+# runtimes built on Monado, WiVRn among them, keep XR_HTCX_vive_tracker_interaction switched off and list their pucks as
+# devices instead, SlimeVR through SolarXR, headset paired pucks and lighthouse pucks. every listed device that can make a
+# space and calls itself a tracker becomes /user/xdev/<hash of its serial>, its device name as the description, its
+# pose located in the play space each frame like every other tracker. the serial itself never leaves the runtime side,
+# a hash keeps the name stable between sessions - xlinka
+
+@@ create: modules/openxr/extensions/openxr_xdev_tracker_extension.h
+#pragma once
+
+#include "openxr_extension_wrapper.h"
+#include "servers/xr/xr_positional_tracker.h"
+
+// XR_MNDX_xdev_space is not in the Khronos headers, the declarations below follow the extension's published ABI.
+// guarded so a header that brings them later wins - xlinka
+#ifndef XR_MNDX_xdev_space
+#define XR_MNDX_xdev_space 1
+#define XR_MNDX_XDEV_SPACE_EXTENSION_NAME "XR_MNDX_xdev_space"
+
+XR_DEFINE_ATOM(XrXDevIdMNDX)
+XR_DEFINE_HANDLE(XrXDevListMNDX)
+
+typedef struct XrSystemXDevSpacePropertiesMNDX {
+	XrStructureType type;
+	void *XR_MAY_ALIAS next;
+	XrBool32 supportsXDevSpace;
+} XrSystemXDevSpacePropertiesMNDX;
+
+typedef struct XrCreateXDevListInfoMNDX {
+	XrStructureType type;
+	const void *XR_MAY_ALIAS next;
+} XrCreateXDevListInfoMNDX;
+
+typedef struct XrGetXDevInfoMNDX {
+	XrStructureType type;
+	const void *XR_MAY_ALIAS next;
+	XrXDevIdMNDX id;
+} XrGetXDevInfoMNDX;
+
+typedef struct XrXDevPropertiesMNDX {
+	XrStructureType type;
+	void *XR_MAY_ALIAS next;
+	char name[256];
+	char serial[256];
+	XrBool32 canCreateSpace;
+} XrXDevPropertiesMNDX;
+
+typedef struct XrCreateXDevSpaceInfoMNDX {
+	XrStructureType type;
+	const void *XR_MAY_ALIAS next;
+	XrXDevListMNDX xdevList;
+	XrXDevIdMNDX id;
+	XrPosef offset;
+} XrCreateXDevSpaceInfoMNDX;
+
+typedef XrResult(XRAPI_PTR *PFN_xrCreateXDevListMNDX)(XrSession session, const XrCreateXDevListInfoMNDX *info, XrXDevListMNDX *xdevList);
+typedef XrResult(XRAPI_PTR *PFN_xrGetXDevListGenerationNumberMNDX)(XrXDevListMNDX xdevList, uint64_t *outGeneration);
+typedef XrResult(XRAPI_PTR *PFN_xrEnumerateXDevsMNDX)(XrXDevListMNDX xdevList, uint32_t xdevCapacityInput, uint32_t *xdevCountOutput, XrXDevIdMNDX *xdevs);
+typedef XrResult(XRAPI_PTR *PFN_xrGetXDevPropertiesMNDX)(XrXDevListMNDX xdevList, const XrGetXDevInfoMNDX *info, XrXDevPropertiesMNDX *properties);
+typedef XrResult(XRAPI_PTR *PFN_xrDestroyXDevListMNDX)(XrXDevListMNDX xdevList);
+typedef XrResult(XRAPI_PTR *PFN_xrCreateXDevSpaceMNDX)(XrSession session, const XrCreateXDevSpaceInfoMNDX *createInfo, XrSpace *space);
+#endif
+
+class OpenXRXDevTrackerExtension : public OpenXRExtensionWrapper {
+	GDCLASS(OpenXRXDevTrackerExtension, OpenXRExtensionWrapper);
+
+	struct Device {
+		XrSpace space = XR_NULL_HANDLE;
+		Ref<XRPositionalTracker> tracker;
+	};
+
+	bool available = false;
+	bool functions_ready = false;
+	bool running = false;
+	bool listed = false;
+	XrSession session = XR_NULL_HANDLE;
+	XrXDevListMNDX list = XR_NULL_HANDLE;
+	uint64_t generation = 0;
+	uint64_t next_generation_check = 0;
+	XrSystemXDevSpacePropertiesMNDX properties = {};
+	Vector<Device> devices;
+
+	PFN_xrCreateXDevListMNDX create_list = nullptr;
+	PFN_xrGetXDevListGenerationNumberMNDX list_generation = nullptr;
+	PFN_xrEnumerateXDevsMNDX enumerate = nullptr;
+	PFN_xrGetXDevPropertiesMNDX get_properties = nullptr;
+	PFN_xrDestroyXDevListMNDX destroy_list = nullptr;
+	PFN_xrCreateXDevSpaceMNDX create_space = nullptr;
+	PFN_xrLocateSpace locate_space = nullptr;
+	PFN_xrDestroySpace destroy_space = nullptr;
+
+	bool is_supported() const;
+	bool open_devices();
+	void close_devices();
+	bool generation_changed();
+	static String tracker_id(const String &p_serial, const String &p_name);
+
+protected:
+	static void _bind_methods() {}
+
+public:
+	OpenXRXDevTrackerExtension();
+	~OpenXRXDevTrackerExtension() override;
+
+	HashMap<String, bool *> get_requested_extensions(XrVersion p_version) override;
+	void *set_system_properties_and_get_next_pointer(void *p_next) override;
+	void on_instance_created(XrInstance p_instance) override;
+	void on_instance_destroyed() override;
+	void on_session_created(XrSession p_session) override;
+	void on_session_destroyed() override;
+	void on_state_ready() override;
+	void on_state_stopping() override;
+	void on_state_loss_pending() override;
+	void on_process() override;
+};
+@@ end
+
+@@ create: modules/openxr/extensions/openxr_xdev_tracker_extension.cpp
+#include "openxr_xdev_tracker_extension.h"
+
+#include "../openxr_api.h"
+#include "core/config/project_settings.h"
+#include "core/os/os.h"
+#include "servers/xr/xr_server.h"
+
+// structure types of the extension, numbered from its registry slot 445 - xlinka
+static const XrStructureType XDEV_SYSTEM_PROPERTIES = (XrStructureType)1000444001;
+static const XrStructureType XDEV_CREATE_LIST_INFO = (XrStructureType)1000444002;
+static const XrStructureType XDEV_GET_INFO = (XrStructureType)1000444003;
+static const XrStructureType XDEV_PROPERTIES = (XrStructureType)1000444004;
+static const XrStructureType XDEV_CREATE_SPACE_INFO = (XrStructureType)1000444005;
+
+// a runtime adding a puck mid session bumps the list generation, checked every two seconds not every frame
+static const uint64_t GENERATION_CHECK_USEC = 2000000;
+static const uint32_t MAX_DEVICES = 64;
+
+OpenXRXDevTrackerExtension::OpenXRXDevTrackerExtension() {
+}
+
+OpenXRXDevTrackerExtension::~OpenXRXDevTrackerExtension() {
+	close_devices();
+}
+
+HashMap<String, bool *> OpenXRXDevTrackerExtension::get_requested_extensions(XrVersion p_version) {
+	HashMap<String, bool *> extensions;
+	if (GLOBAL_GET("xr/openxr/extensions/xdev_trackers")) {
+		extensions[XR_MNDX_XDEV_SPACE_EXTENSION_NAME] = &available;
+	}
+	return extensions;
+}
+
+void *OpenXRXDevTrackerExtension::set_system_properties_and_get_next_pointer(void *p_next) {
+	properties.supportsXDevSpace = XR_FALSE;
+	if (!available) {
+		return p_next;
+	}
+	properties.type = XDEV_SYSTEM_PROPERTIES;
+	properties.next = p_next;
+	return &properties;
+}
+
+void OpenXRXDevTrackerExtension::on_instance_created(XrInstance p_instance) {
+	if (!available) {
+		return;
+	}
+	OpenXRAPI *api = OpenXRAPI::get_singleton();
+	functions_ready = XR_SUCCEEDED(api->try_get_instance_proc_addr("xrCreateXDevListMNDX", (PFN_xrVoidFunction *)&create_list)) &&
+			XR_SUCCEEDED(api->try_get_instance_proc_addr("xrGetXDevListGenerationNumberMNDX", (PFN_xrVoidFunction *)&list_generation)) &&
+			XR_SUCCEEDED(api->try_get_instance_proc_addr("xrEnumerateXDevsMNDX", (PFN_xrVoidFunction *)&enumerate)) &&
+			XR_SUCCEEDED(api->try_get_instance_proc_addr("xrGetXDevPropertiesMNDX", (PFN_xrVoidFunction *)&get_properties)) &&
+			XR_SUCCEEDED(api->try_get_instance_proc_addr("xrDestroyXDevListMNDX", (PFN_xrVoidFunction *)&destroy_list)) &&
+			XR_SUCCEEDED(api->try_get_instance_proc_addr("xrCreateXDevSpaceMNDX", (PFN_xrVoidFunction *)&create_space)) &&
+			XR_SUCCEEDED(api->try_get_instance_proc_addr("xrLocateSpace", (PFN_xrVoidFunction *)&locate_space)) &&
+			XR_SUCCEEDED(api->try_get_instance_proc_addr("xrDestroySpace", (PFN_xrVoidFunction *)&destroy_space)) &&
+			create_list && list_generation && enumerate && get_properties && destroy_list && create_space && locate_space && destroy_space;
+	if (!functions_ready) {
+		WARN_PRINT("OpenXR: the runtime lists XR_MNDX_xdev_space but its functions are missing, xdev trackers stay off.");
+	}
+}
+
+void OpenXRXDevTrackerExtension::on_instance_destroyed() {
+	on_session_destroyed();
+	available = false;
+	functions_ready = false;
+	properties.supportsXDevSpace = XR_FALSE;
+	create_list = nullptr;
+	list_generation = nullptr;
+	enumerate = nullptr;
+	get_properties = nullptr;
+	destroy_list = nullptr;
+	create_space = nullptr;
+	locate_space = nullptr;
+	destroy_space = nullptr;
+}
+
+void OpenXRXDevTrackerExtension::on_session_created(XrSession p_session) {
+	close_devices();
+	session = p_session;
+}
+
+void OpenXRXDevTrackerExtension::on_session_destroyed() {
+	running = false;
+	close_devices();
+	session = XR_NULL_HANDLE;
+}
+
+void OpenXRXDevTrackerExtension::on_state_ready() {
+	running = true;
+	listed = false;
+}
+
+void OpenXRXDevTrackerExtension::on_state_stopping() {
+	running = false;
+	close_devices();
+}
+
+void OpenXRXDevTrackerExtension::on_state_loss_pending() {
+	on_state_stopping();
+}
+
+bool OpenXRXDevTrackerExtension::is_supported() const {
+	return available && functions_ready && properties.supportsXDevSpace;
+}
+
+String OpenXRXDevTrackerExtension::tracker_id(const String &p_serial, const String &p_name) {
+	String key = p_serial.strip_edges();
+	if (key.is_empty()) {
+		key = p_name.strip_edges();
+	}
+	return String("/user/xdev/") + key.sha256_text().left(16);
+}
+
+// a list is made once per running session, kept while its generation holds. a failed listing is not retried till the
+// generation moves or the session restarts, a runtime that cant list would fail the same way every frame - xlinka
+bool OpenXRXDevTrackerExtension::open_devices() {
+	if (listed) {
+		return list != XR_NULL_HANDLE;
+	}
+	listed = true;
+	if (!is_supported() || session == XR_NULL_HANDLE) {
+		return false;
+	}
+	OpenXRAPI *api = OpenXRAPI::get_singleton();
+	XrCreateXDevListInfoMNDX list_info = { XDEV_CREATE_LIST_INFO, nullptr };
+	XrResult result = create_list(session, &list_info, &list);
+	if (XR_FAILED(result) || list == XR_NULL_HANDLE) {
+		list = XR_NULL_HANDLE;
+		WARN_PRINT("OpenXR: could not list xdev devices: " + api->get_error_string(result));
+		return false;
+	}
+	generation = 0;
+	list_generation(list, &generation);
+	next_generation_check = OS::get_singleton()->get_ticks_usec() + GENERATION_CHECK_USEC;
+
+	uint32_t count = 0;
+	result = enumerate(list, 0, &count, nullptr);
+	if (XR_FAILED(result)) {
+		WARN_PRINT("OpenXR: could not enumerate xdev devices: " + api->get_error_string(result));
+		return true;
+	}
+	if (count > MAX_DEVICES) {
+		count = MAX_DEVICES;
+	}
+	XrXDevIdMNDX ids[MAX_DEVICES] = {};
+	result = enumerate(list, count, &count, ids);
+	if (XR_FAILED(result)) {
+		WARN_PRINT("OpenXR: could not enumerate xdev devices: " + api->get_error_string(result));
+		return true;
+	}
+
+	XRServer *server = XRServer::get_singleton();
+	uint32_t seen = 0;
+	for (uint32_t i = 0; i < count && i < MAX_DEVICES; i++) {
+		XrGetXDevInfoMNDX info = { XDEV_GET_INFO, nullptr, ids[i] };
+		XrXDevPropertiesMNDX device_properties = {};
+		device_properties.type = XDEV_PROPERTIES;
+		if (XR_FAILED(get_properties(list, &info, &device_properties)) || !device_properties.canCreateSpace) {
+			continue;
+		}
+		device_properties.name[sizeof(device_properties.name) - 1] = 0;
+		device_properties.serial[sizeof(device_properties.serial) - 1] = 0;
+		String name = String::utf8(device_properties.name);
+		// headsets, controllers and hands make spaces too and never call themselves trackers
+		if (!name.containsn("tracker")) {
+			continue;
+		}
+		seen++;
+
+		XrCreateXDevSpaceInfoMNDX space_info = {};
+		space_info.type = XDEV_CREATE_SPACE_INFO;
+		space_info.xdevList = list;
+		space_info.id = ids[i];
+		space_info.offset.orientation.w = 1.0;
+		Device device;
+		result = create_space(session, &space_info, &device.space);
+		if (XR_FAILED(result) || device.space == XR_NULL_HANDLE) {
+			WARN_PRINT("OpenXR: could not make a space for an xdev tracker: " + api->get_error_string(result));
+			continue;
+		}
+
+		String id = tracker_id(String::utf8(device_properties.serial), name);
+		String unique = id;
+		for (int copy = 2; server && server->get_tracker(unique).is_valid(); copy++) {
+			unique = id + "_" + itos(copy);
+		}
+		device.tracker.instantiate();
+		device.tracker->set_tracker_type(XRServer::TRACKER_CONTROLLER);
+		device.tracker->set_tracker_name(unique);
+		device.tracker->set_tracker_desc(name);
+		device.tracker->set_tracker_profile("/interaction_profiles/mndx/xdev_space");
+		if (server) {
+			server->add_tracker(device.tracker);
+		}
+		devices.push_back(device);
+	}
+	print_line(vformat("OpenXR: %d xdev trackers of %d listed devices", devices.size(), count));
+	if ((uint32_t)devices.size() < seen) {
+		WARN_PRINT(vformat("OpenXR: %d xdev trackers could not get a space", seen - devices.size()));
+	}
+	return true;
+}
+
+void OpenXRXDevTrackerExtension::close_devices() {
+	XRServer *server = XRServer::get_singleton();
+	for (Device &device : devices) {
+		if (device.tracker.is_valid()) {
+			device.tracker->invalidate_pose(SNAME("default"));
+			if (server) {
+				server->remove_tracker(device.tracker);
+			}
+			device.tracker.unref();
+		}
+		if (device.space != XR_NULL_HANDLE && destroy_space) {
+			destroy_space(device.space);
+		}
+		device.space = XR_NULL_HANDLE;
+	}
+	devices.clear();
+	if (list != XR_NULL_HANDLE && destroy_list) {
+		destroy_list(list);
+	}
+	list = XR_NULL_HANDLE;
+	listed = false;
+	generation = 0;
+}
+
+bool OpenXRXDevTrackerExtension::generation_changed() {
+	if (list == XR_NULL_HANDLE) {
+		return false;
+	}
+	uint64_t now = OS::get_singleton()->get_ticks_usec();
+	if (now < next_generation_check) {
+		return false;
+	}
+	next_generation_check = now + GENERATION_CHECK_USEC;
+	uint64_t current = generation;
+	if (XR_FAILED(list_generation(list, &current))) {
+		return false;
+	}
+	return current != generation;
+}
+
+void OpenXRXDevTrackerExtension::on_process() {
+	if (!running || !is_supported()) {
+		return;
+	}
+	if (generation_changed()) {
+		close_devices();
+	}
+	if (!open_devices() || devices.is_empty()) {
+		return;
+	}
+	OpenXRAPI *api = OpenXRAPI::get_singleton();
+	XrSpace base = api->get_play_space();
+	XrTime time = api->get_predicted_display_time();
+	for (Device &device : devices) {
+		if (base == XR_NULL_HANDLE || time <= 0) {
+			device.tracker->invalidate_pose(SNAME("default"));
+			continue;
+		}
+		XrSpaceLocation location = { XR_TYPE_SPACE_LOCATION, nullptr, 0, { { 0.0, 0.0, 0.0, 1.0 }, { 0.0, 0.0, 0.0 } } };
+		XrResult result = locate_space(device.space, base, time, &location);
+		const XrSpaceLocationFlags valid = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+		if (XR_FAILED(result) || (location.locationFlags & valid) != valid) {
+			device.tracker->invalidate_pose(SNAME("default"));
+			continue;
+		}
+		// same unscaled play space as the headset, XRPose applies world scale and the reference frame - xlinka
+		Transform3D transform;
+		XRPose::TrackingConfidence confidence = api->transform_from_location(location, transform);
+		device.tracker->set_pose(SNAME("default"), transform, Vector3(), Vector3(), confidence);
+	}
+}
+@@ end
+
+@@ file: modules/openxr/register_types.cpp
+@@ hunk: xdev tracker extension include
+@@ near: #include "extensions/openxr_htc_vive_tracker_extension.h"
+@@ find
+#include "extensions/openxr_htc_vive_tracker_extension.h"
+@@ replace
+#include "extensions/openxr_htc_vive_tracker_extension.h"
+#include "extensions/openxr_xdev_tracker_extension.h"
+@@ end
+
+@@ file: modules/openxr/register_types.cpp
+@@ hunk: register xdev tracker extension
+@@ near: _register_extension(memnew(OpenXRHTCViveTrackerExtension));
+@@ find
+			_register_extension(memnew(OpenXRHTCViveTrackerExtension));
+@@ replace
+			_register_extension(memnew(OpenXRHTCViveTrackerExtension));
+			_register_extension(memnew(OpenXRXDevTrackerExtension));
+@@ end
+
+@@ file: main/main.cpp
+@@ hunk: xdev tracker setting
+@@ near: GLOBAL_DEF_BASIC("xr/openxr/extensions/render_model", false);
+@@ find
+	GLOBAL_DEF_BASIC("xr/openxr/extensions/render_model", false);
+@@ replace
+	GLOBAL_DEF_BASIC("xr/openxr/extensions/render_model", false);
+	GLOBAL_DEF_RST_BASIC("xr/openxr/extensions/xdev_trackers", true);
+@@ end

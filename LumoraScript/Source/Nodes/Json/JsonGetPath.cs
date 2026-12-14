@@ -3,9 +3,8 @@
 
 namespace Lumora.Script;
 
-// The value a path leads to, such as users[0].name, read as the node's type the way Get reads a key. found
-// is false when the path goes nowhere, is not a path, or its value does not read as that type. $ alone is
-// the value itself; a negative index counts from the end.
+// found is false when the path goes nowhere, isn't a path, or doesn't read as the type
+// $ alone is the value itself, a negative index counts from the end
 [Node("Data/JSON/Paths/Get Path", Description = "Reads a typed value at a JSON path, such as users[0].name, and reports whether it was found.")]
 public sealed class JsonGetPath<T> : ReadNode
 {

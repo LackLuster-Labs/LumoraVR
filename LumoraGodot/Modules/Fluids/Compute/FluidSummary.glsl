@@ -1,14 +1,12 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// The frame's summary, one workgroup: the header, per system status (bounds, vmax, energy, counts, the guards'
-// flags), and the sparse stats tables compacted into their sections in table order (contacts, limbs, impulses,
-// drained litres, query answers), so the same frame always reads back the same bytes. Bakes were appended by frame
-// end A; the keeper's bins belong to the ledger kernels and are left alone. One async read of this buffer is the
-// module's only read-back. -xlinka
+// Compact stats in table order for deterministic readback. Preserve frame-end bakes and ledger sections.
+// This buffer is the module's only readback, performed asynchronously.
 
-// Godot's import hashes this file alone and never its includes, so an include change recompiles nothing until
-// this stamp changes too. Include stamp 1.
+// HACKHACK godot hashes this file alone and bloody ignores its includes, an include change recompiles nothing till
+// this stamp changes
+// include stamp 1
 
 #[compute]
 #version 450
@@ -35,7 +33,7 @@ shared uint sEnergy;
 #define ENERGY_RISE 10.0
 #define ENERGY_FLOOR 1e-3
 
-// This thread's place among the flagged threads of one round, and the round's count.
+// rank of this thread among the round's flagged threads, total = the round's count
 uint compactRank(bool flag, out uint total)
 {
     uint t = gl_LocalInvocationIndex;
@@ -112,7 +110,7 @@ void main()
         atomicAdd(sEnergy, stats.v[s + FLUID_S_SYS_ENERGY]);
     }
 
-    // contacts: person x part
+    
     uint people_ = min(hdr.h.people, FLUID_S_PEOPLE_MAX);
     uint total;
     uint written = 0u;
@@ -135,7 +133,7 @@ void main()
     }
     uint contacts = min(written, uint(FLUID_SUMMARY_CONTACTS_CAPACITY));
 
-    // limbs: person x limb
+    
     uint limbsTotal = 0u;
     {
         uint e = t;
@@ -157,7 +155,7 @@ void main()
         }
     }
 
-    // impulses: rigid bodies
+    
     uint impulsesTotal = 0u;
     {
         uint s = FLUID_S_IMPULSES + t * 8u;
@@ -174,8 +172,8 @@ void main()
         }
     }
 
-    // Volumes: each drain's litres removed this frame (kind 0, Index = the drain's index, from Remove's B.y - 1), then
-    // each container's litres now (kind 1, Index = its frame record's container index, Reserved0).
+    // volumes = each drain's litres removed this frame (kind 0, Index = drain index, from Remove's B.y - 1), then
+    // each container's litres now (kind 1, Index = its frame record's container index, Reserved0)
     written = 0u;
     {
         uint c = t;
@@ -232,7 +230,7 @@ void main()
         if (counters.v[FLUID_C_POOL_EMPTY] != 0u)
             flags |= FLUID_SUMMARY_POOL_EMPTY;
         summary.header.frame = counters.v[FLUID_C_FRAME];
-        // Match delayed impulses to the body table submitted with this block. -xlinka
+        // so delayed impulses match up with the body table submitted with this block -xlinka
         summary.header.submittedSequence = hdr.h.sequence;
         summary.header.flags = flags;
         summary.header.awake = awake;

@@ -3,6 +3,10 @@
 
 namespace Lumora.Script;
 
-// What a Once, a Toggle or a Cooldown remembers between runs, in an exported global, so a live graph swap
-// can carry it to the same node of the same kind in the new graph.
-public sealed record ScriptMemoryEntry(string NodeId, FlowShapeKind Kind, string Export);
+// Once, Toggle or Cooldown state in an exported global so a live graph swap carries it to the same node and kind in
+// the new graph
+// also holds the extra globals for one that keeps more than one
+public sealed record ScriptMemoryEntry(string NodeId, FlowShapeKind Kind, string Export)
+{
+    public System.Collections.Generic.IReadOnlyList<string> Also { get; init; } = System.Array.Empty<string>();
+}

@@ -2,17 +2,14 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Core.Assets;
+using Lumora.Core.Components.Assets;
 using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// A property of a shader graph's or a shader's material as a field, for Get Field, Set Field, Tween Field and the
-// rest, which judge every write as the author's own. name is the property as the material lists it or as its
-// property node was named ("Base Color"). The material keeps each property in four numbers: a float is the first, a
-// colour all four, a switch is on from a half up. Nothing when the material has no property of that name and type,
-// or is no shader material. To hold one with Drive Field, drop the property's row from the material panel on the
-// drive's field. -xlinka
-[Node("Assets/Materials/Shader Property", Capability.WorldRead, Description = "Finds a named material property as a field so it can be read, changed or animated.",
+// a shader material's property by its name, a built-in material's own field by its member name or the name a
+// material file gives it, see MaterialFieldNames -xlinka
+[Node("Assets/Materials/Shader Property", Capability.WorldRead, Description = "Finds a named material property as a field so it can be read, changed or animated: a shader material's property, or a built-in material's own field by its name or the one material files give it.",
     Keywords = "material value, material color, shader parameter, material field")]
 public sealed class ShaderProperty<T> : ReadNode
 {
@@ -23,6 +20,11 @@ public sealed class ShaderProperty<T> : ReadNode
     {
         if (!ScriptReads.Visible(ctx, material as Component))
             return null;
+        if (material is not CustomShaderMaterial && material is Component builtIn)
+        {
+            int index = MaterialFieldNames.Find(builtIn, name);
+            return index >= 0 && ScriptComponents.IsValueField(builtIn, index, out var own, out _) ? own as IField<T> : null;
+        }
         var param = ShaderPropertyFields.Find(material, name);
         return param != null && ShaderPropertyLanes.Fits(typeof(T), param) ? ShaderPropertyFields.Of<T>(param) : null;
     }

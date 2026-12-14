@@ -1,7 +1,5 @@
 shader_type spatial;
-// The ring of a tier whose name tag moves: the tier's own colour, as the accounts service sent it, carried
-// round the plate with a warm gold and a violet flowing after it, and a spark circling the other way. The
-// tier colour arrives as the vertex colour, so the tier file picks the hue and this only moves it. -xlinka
+// Tier hue arrives in vertex COLOR; animation uses that hue without changing account data.
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled;
 
 uniform vec4 warm_color : source_color = vec4(1.0, 0.8, 0.36, 1.0);

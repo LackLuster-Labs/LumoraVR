@@ -95,7 +95,7 @@ public readonly struct WasmSizeRange
         Max = max;
     }
 
-    // Import matching: something whose current range is this satisfies a declaration of `declared`.
+    // import matching, true when this range satisfies the declared one
     public bool Satisfies(in WasmSizeRange declared)
     {
         if (Min < declared.Min)

@@ -8,19 +8,11 @@ using Lumora.Core.Phos;
 
 namespace Lumora.Core.Components.Meshes;
 
-// Shared point gathering for everything that hulls something: the hull mesh and the hull collider
-// both accept either a referenced mesh or a hand-written point list, and both need the same answer to
-// "is the source ready yet", so neither grows its own copy of it.
 public static class ConvexHullPointSource
 {
-    // Ceiling on how many source vertices are read. The hull of a dense mesh is decided by a handful
-    // of extreme points, but the solver still has to visit every input once, and an unbounded read off
-    // a multi-million-vertex import would stall the frame that changed the reference. Points past this
-    // are skipped with an even stride so the sample still spans the whole mesh instead of stopping at
-    // whatever the first chunk happened to cover. -xlinka
     public const int MaxSourcePoints = 65536;
 
-    // asset-backed meshes decode asynchronously, so a false here means "not yet", not "never"
+    // asset-backed meshes decode asynchronously, false means not yet, not never
     public static bool IsReady(Component? source)
     {
         return source switch
@@ -32,7 +24,7 @@ public static class ConvexHullPointSource
         };
     }
 
-    // The mesh component a hull is taken from: a mesh itself, or the one a renderer draws. Null for anything else.
+    // the mesh itself, or the one a renderer draws, null for anything else
     public static Component? Resolve(Component? source)
     {
         return source switch
@@ -54,8 +46,8 @@ public static class ConvexHullPointSource
         };
     }
 
-    // a referenced mesh contributes its vertex positions and an explicit list contributes its entries;
-    // both together contribute both, which is how you pad a mesh hull out to a few hand-placed extremes
+    // mesh vertex positions plus the explicit list, using both pads a mesh hull out to a few hand-placed extremes
+    // a graph can write NaN or infinity into Points and one of those poisons the whole solve so they get dropped here
     public static void Gather(Component? source, SyncFieldList<float3>? explicitPoints, List<float3> output)
     {
         output.Clear();
@@ -67,13 +59,22 @@ public static class ConvexHullPointSource
             int count = mesh.VertexCount;
             int stride = count > MaxSourcePoints ? (count + MaxSourcePoints - 1) / MaxSourcePoints : 1;
             for (int i = 0; i < count; i += stride)
-                output.Add(positions[i]);
+            {
+                if (Finite(positions[i]))
+                    output.Add(positions[i]);
+            }
         }
 
         if (explicitPoints != null)
         {
             for (int i = 0; i < explicitPoints.Count; i++)
-                output.Add(explicitPoints[i]);
+            {
+                float3 point = explicitPoints[i];
+                if (Finite(point))
+                    output.Add(point);
+            }
         }
     }
+
+    private static bool Finite(float3 p) => float.IsFinite(p.x) && float.IsFinite(p.y) && float.IsFinite(p.z);
 }

@@ -8,14 +8,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// The rows a group's pages are edited with: typed values, a choice of a few, a row of pills, and the
-// storage pool and the owner's share of it.
-
 // TYPED VALUES
-//
-// One card, a label over each field, one or two lines of them, and the pill that sends them on the last line.
-// Typing goes straight to the screen's buffer, so a pill pressed mid-word sends what is in the field; Enter
-// in any field is the same as the pill.
 internal sealed class GroupFormTemplate : ListingRowTemplate
 {
     private const int MaxCells = 4;
@@ -226,9 +219,6 @@ internal sealed class GroupFormTemplate : ListingRowTemplate
 }
 
 // THE ICON OR THE BANNER
-//
-// The label with where it stands on one line, then the picture as it is now beside the two ways to change it:
-// a square for the icon, a strip for the banner, so each previews in the shape it is drawn in.
 internal sealed class GroupPictureTemplate : ListingRowTemplate
 {
     private const float ChooseWidth = 190f;
@@ -316,10 +306,11 @@ internal sealed class GroupPictureTemplate : ListingRowTemplate
     }
 }
 
-// ONE OF A FEW: who may join.
+// ONE OF A FEW, who may join
 internal sealed class GroupSegmentTemplate : ListingRowTemplate
 {
-    private const int MaxOptions = 4;
+    // the permission rows offer every role on the ladder
+    private const int MaxOptions = 5;
     private const float StripTop = 8f + 18f + 6f;
 
     private readonly SettingsFonts _fonts;
@@ -438,11 +429,7 @@ internal sealed class GroupActionsTemplate : ListingRowTemplate
     }
 }
 
-// THE POOL
-//
-// One bar, two fills. The dark one is what the group has actually stored and the lighter one behind it is
-// what its members have been promised, because those are two different facts and a single bar can only
-// ever tell you one of them. -xlinka
+// THE POOL -xlinka
 internal sealed class GroupStorageTemplate : ListingRowTemplate
 {
     private readonly SettingsFonts _fonts;
@@ -501,11 +488,7 @@ internal sealed class GroupStorageTemplate : ListingRowTemplate
     }
 }
 
-// THE OWNER'S SHARE
-//
-// What this group gets out of the owner's one pool: the share and its value on top, the slider across, and
-// what its members already hold under it, since that is the floor. Same rhythm as a member's slice: the drag
-// moves the number, the release sends one request. -xlinka
+// THE OWNER'S SHARE -xlinka
 internal sealed class GroupShareTemplate : ListingRowTemplate
 {
     private const float ValueWidth = 96f;
@@ -536,9 +519,9 @@ internal sealed class GroupShareTemplate : ListingRowTemplate
         var sliderHost = SettingsUI.Child(row, "Share", new float2(0f, 1f), new float2(1f, 1f), new float2(14f, -60f), new float2(-14f, -36f));
         builder.PushStyle();
         builder.ForegroundColor(DashTheme.Accent);
-        builder.NestInto(sliderHost);
+        builder.DescendInto(sliderHost);
         var slider = builder.Slider(0f, 0f, 1f, null, DashTheme.Field);
-        builder.NestOut();
+        builder.Ascend();
         builder.PopStyle();
         var sliderRect = SettingsUI.Rect(slider.Slot);
         SettingsUI.SetAnchors(sliderRect, float2.Zero, float2.One);

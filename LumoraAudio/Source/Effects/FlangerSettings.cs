@@ -5,11 +5,8 @@ using System;
 
 namespace Lumora.Audio;
 
-// A flanger as plain numbers: the delay sweeps from Delay up to Delay + Depth milliseconds and back, Rate times a
-// second, and Feedback (either sign) sharpens the comb it makes. Spread moves the right side's sweep up to half a
-// cycle away from the left's, Mix crossfades from the dry signal (0) through equal parts (0.5, the deepest notches)
-// to the swept copy alone (1). Clamped pulls anything outside the limits in, and a NaN falls back to that number's
-// default.
+// Delay up to Delay + Depth in ms. Rate = per second. Feedback takes either sign
+// Mix = 0 dry, 0.5 equal parts for the deepest notches, 1 swept only
 public struct FlangerSettings : IEquatable<FlangerSettings>
 {
     public const float MinRate = 0.01f;

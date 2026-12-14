@@ -11,13 +11,24 @@ public class SessionListEntry
 {
     public string SessionId { get; set; } = null!;
 
+    // groups sessions on one world card, empty when the host named none
+    public string WorldId { get; set; } = "";
+
+    // WorldId only when the session directory vouched for it, a LAN copy carries the host's own word. the one id a
+    // guest may keep anything per world under - xlinka
+    public string? ListedWorldId => Source == SessionSource.Internet && !string.IsNullOrEmpty(WorldId) ? WorldId : null;
+
+    public bool Mature { get; set; }
+
+    public bool HostIsWorldOwner { get; set; }
+
     public string Name { get; set; } = null!;
 
     public string Description { get; set; } = null!;
 
     public string HostUsername { get; set; } = null!;
 
-    // The host's account, as the directory stamps it from their token. A LAN announcement carries none.
+    // stamped by the directory from the host's token. empty on LAN announcements
     public string HostUserId { get; set; } = "";
 
     public int ActiveUsers { get; set; }
@@ -28,8 +39,7 @@ public class SessionListEntry
 
     public Uri JoinUrl { get; set; } = null!;
 
-    // Every address the host advertised, JoinUrl among them. Joins hand over all of them: the first is
-    // usually the host's LAN card, which only answers inside the host's own network.
+    // joins pass all of these, the first is usually the hosts LAN card which only works inside its own network
     public List<Uri> JoinUrls { get; set; } = new();
 
     public IReadOnlyList<Uri> AllJoinUrls
@@ -41,10 +51,18 @@ public class SessionListEntry
 
     public List<string> Tags { get; set; } = new();
 
-    // The host's build identity; empty from a build that did not publish one.
+    public List<string> UserList { get; set; } = new();
+
+    // host build identity, empty from builds that don't publish one
     public string VersionHash { get; set; } = "";
 
     public SessionSource Source { get; set; } = SessionSource.Local;
+
+    // relay region of the node holding it, empty when the host named none
+    public string Region { get; set; } = "";
+
+    // when the directory first listed it, null for LAN copies
+    public DateTime? StartedUtc { get; set; }
 
     public bool HasSpace => ActiveUsers < MaxUsers;
 

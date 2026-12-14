@@ -11,27 +11,9 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components;
 
-// An account's seal on what it sits on and everything under it: signed by the accounts service with the owner's
-// key, checked by every machine against the owner's public keys. Unlike ItemProtection, which guards a world's
-// own content from its visitors and lets the host through, this one follows the item from session to session and
-// binds the host as much as anyone: only the owner, signed in, may wear it, save or copy it, export it, or look
-// inside it. The seal is the whole of it: no file of the item is claimed anywhere, so two people with the same
-// files never block each other.
-//
-// It goes on three ways only: attached by hand, by the Avatar Studio's box, or by the package importer on
-// everything it brings in. Each way the machine that attached it asks the accounts service for the signed
-// fields and fills them in when they come back; if they cannot be had the component comes off again, and the
-// person is told why (an import only logs it). Until it is signed it is inert: it blocks nobody, and the
-// authority never treats it as broken or takes anything out over it, so an empty one pasted or copied anywhere
-// does nothing at all.
-//
-// Saves from before the rename name it ItemSeal; WorkerManager loads those as this, fields and signature as they
-// were, so seals already issued keep checking out.
-//
-// The fields are what was signed and nothing else. They are not drivable, scripts may not write them, and the
-// inspector does not show them as fields, but nothing stops a determined edit, and nothing has to: any change
-// makes the signature fail, a failed seal blocks everyone including its owner, and the authority takes a broken
-// object out of the world. There is no off switch either. Enabled is ignored. -xlinka
+// binds the host, unlike ItemProtection. unsigned = inert, blocks nothing, never counted broken
+// any field change fails the signature, blocks the owner too and authority removes the object. Enabled is ignored
+// old saves name it ItemSeal, WorkerManager maps it -xlinka
 [ComponentCategory("Utility")]
 [SingleInstancePerSlot]
 public sealed class AvatarProtection : Component, ICustomInspectorUI, IInspectorActionContextHandler
@@ -43,12 +25,12 @@ public sealed class AvatarProtection : Component, ICustomInspectorUI, IInspector
     [HideInInspector] public readonly Sync<long> IssuedAt = new();
     [HideInInspector] public readonly Sync<string> Signature = new();
 
-    // Seconds between tries while the owner's keys cannot be had.
+    // retry delays in seconds while the owner's keys can't be fetched
     private static readonly float[] RetryAfter = { 5f, 15f, 60f, 300f };
 
     public SealState State { get; private set; } = SealState.Checking;
 
-    // On the world's thread, whenever State moves.
+    // world thread, on every State change
     public event Action<AvatarProtection>? StateChanged;
 
     private Fields _checked;
@@ -66,7 +48,7 @@ public sealed class AvatarProtection : Component, ICustomInspectorUI, IInspector
 
     public bool IsVerifiedOwner(User? user) => State == SealState.Verified && IsOwnedBy(ItemSeals.AccountOf(user));
 
-    // Signed, or at least carrying a signature to check. An unsigned seal is inert.
+    // has a signature to check, unsigned seals are inert
     public bool IsSigned => !string.IsNullOrEmpty(Signature.Value);
 
     public override void OnAwake()
@@ -81,7 +63,7 @@ public sealed class AvatarProtection : Component, ICustomInspectorUI, IInspector
         ItemSeals.Register(this);
     }
 
-    // Only on the machine that attached it, never on a copy, a paste or a load.
+    // only on the attaching machine, never on a copy, paste or load
     public override void OnAttach()
     {
         base.OnAttach();
@@ -102,8 +84,7 @@ public sealed class AvatarProtection : Component, ICustomInspectorUI, IInspector
         Recheck(force: false);
     }
 
-    // Runs as the component comes off its slot, inside the removal: a peer's removal is still being decoded here,
-    // which is the only moment that says whose it was.
+    // runs inside the removal, a peers removal is still decoding here and thats the only moment that shows whose it was
     public override void OnPrepareDestroy()
     {
         ItemSeals.Unregister(this);
@@ -178,7 +159,7 @@ public sealed class AvatarProtection : Component, ICustomInspectorUI, IInspector
             }
             catch (Exception ex)
             {
-                LumoraLogger.Warn($"Avatar Protection: checking a seal failed: {ex.Message}");
+                LumoraLogger.Warn($"Avatar Protection: checking one failed: {ex.Message}");
                 verdict = ProtectionDirectory.Verdict.Unreachable;
             }
             world.RunSynchronously(() => Settle(generation, verdict));
@@ -198,7 +179,7 @@ public sealed class AvatarProtection : Component, ICustomInspectorUI, IInspector
                 break;
             case ProtectionDirectory.Verdict.Broken:
                 _retries = 0;
-                LumoraLogger.Warn($"Avatar Protection: the seal on '{Slot?.Name.Value}' does not check out against {Owner}'s keys");
+                LumoraLogger.Warn($"Avatar Protection: the one on '{Slot?.Name.Value}' does not check out against {Owner}'s keys");
                 SetState(SealState.Broken);
                 break;
             default:
@@ -279,7 +260,6 @@ public sealed class AvatarProtection : Component, ICustomInspectorUI, IInspector
         return string.Join(", ", parts);
     }
 
-    // On the machine of whoever pressed, which is the only one that may speak for its owner.
     public void HandleInspectorAction(string argument, UIInteractionContext context)
     {
         if (argument == "remove")

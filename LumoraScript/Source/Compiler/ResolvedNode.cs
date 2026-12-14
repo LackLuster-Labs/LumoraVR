@@ -6,8 +6,7 @@ using System.Collections.Generic;
 
 namespace Lumora.Script;
 
-// A graph node bound to its overload, with every input's source and every flow exit's target filled
-// in. The tag is the node's index, which is also its source map tag.
+// Tag is both the resolved node index and its source-map tag. - xlinka
 internal sealed class ResolvedNode
 {
     public GraphNode Source { get; }
@@ -16,75 +15,108 @@ internal sealed class ResolvedNode
     public DataSource?[] Inputs { get; }
     public ResolvedNode?[] Exits { get; }
 
-    // Stored variables: the globals holding the lanes, the starting value and the swap name.
+    // stored variables = lane globals, starting value and swap name
     public int[] Globals { get; set; } = Array.Empty<int>();
     public ConstantValue? Initial { get; set; }
     public string? VariableName { get; set; }
 
-    // A variable write: the stored variable it writes.
+    // variable write = its target stored variable
     public ResolvedNode? Variable { get; set; }
 
-    // A Return, Call Function or Evaluate Function: the Function it returns from or calls.
+    // Return, Call Function or Evaluate Function = the Function it returns from or calls
     public ResolvedNode? Function { get; set; }
 
-    // A Function: the name it is called and exported by, the module function it lowers to, and, when its body
-    // is one Return of values that need no flow, that Return, which is what lets it be evaluated.
+    // Function = call/export name, module function index
+    // PureReturn is set when the body is one Return of flow-free values, thats what makes it evaluable
     public string? FunctionName { get; set; }
     public int FunctionIndex { get; set; } = -1;
     public ResolvedNode? PureReturn { get; set; }
 
     public bool IsPure => PureReturn != null;
 
-    // A Function whose body waits (a Delay, an await, or a call of a Function that waits), and the first such
-    // thing found, for saying why. A Call Function of one is an async call: it waits for its answer like an
-    // await, and its next runs in a call of its own once the Function returns.
+    // a Call Function of one is an async call, next runs in its own call once the Function returns
     public bool IsAsync { get; set; }
     public string? WaitReason { get; set; }
     public bool IsAsyncCall { get; set; }
 
-    // A waiting Function's imports: what its Return gives, and its arguments kept for after a wait. -1 for none.
+    // a loop or Waiting Sequence whose turns can wait. each turn runs in the loops turn function under a word of its
+    // own and the next waits for it, what follows runs in its done function
+    public bool IsWaitingLoop { get; set; }
+    public int LoopIndex { get; set; } = -1;
+    public int TurnFunctionIndex { get; set; } = -1;
+    public int DoneFunctionIndex { get; set; } = -1;
+    public int LoopKeepImport { get; set; } = -1;
+    public int LoopOutImport { get; set; } = -1;
+
+    // Local Value = its getter and setter imports, the value lives with the run not the module
+    public bool IsLocal => Kind == NodeKind.StoredVariable && Overload.Definition.ClrType == typeof(LocalValue<>);
+    public int LocalSetImport { get; set; } = -1;
+
+    // waiting Function imports = its Return value and its args kept for after a wait. -1 for none
     public int DoneImport { get; set; } = -1;
     public int KeepImport { get; set; } = -1;
 
-    // A Delay, an await or an async call: the events and Functions whose flows reach it. Its continuation carries
-    // the word of a waiting Function's call when any Function's does.
+    // Delay, await or async call = the events and Functions whose flows reach it
+    // its continuation carries a waiting Function calls word when any Functions does
     public HashSet<ResolvedNode>? Owners { get; set; }
     public bool CarriesWord { get; set; }
 
-    // Per flow exit, the global counting flow that leaves by it, or -1 for an exit with no wire.
+    // per flow exit, the global counting flow through it, -1 if unwired
     public int[] TraceGlobals { get; set; } = Array.Empty<int>();
 
-    // An action's failed exit when something is wired there, else -1. Only then does the module ask whether the
-    // call failed.
-    public int FailedExit => Kind == NodeKind.Action && _failed >= 0 && Exits[_failed] != null ? _failed : -1;
+    // every action can fail, it leaves by failed and with nothing wired there its chain ends
+    public int FailedExit => Kind == NodeKind.Action ? _failed : -1;
+
+    public bool FailsAway => FailedExit >= 0 && Exits[_failed] != null;
 
     private readonly int _failed = -1;
 
     public int ImportIndex { get; set; } = -1;
 
-    // A list For Each: the host calls it counts and reads the list with. A scope: the action nodes it opens
-    // and closes with. And their import indexes.
     public NodeOverload[] Helpers { get; set; } = Array.Empty<NodeOverload>();
     public int[] HelperImports { get; set; } = Array.Empty<int>();
 
-    // A delay: its number in the module's timer table.
+    // left out of the run, flow into it ends there and readers get defaults, see CompileDiagnostic.Unfinished
+    public bool Dead { get; set; }
+
+    // shared Once, Toggle or Latch = its number in the modules list of host kept flags, -1 for one in a global of its own
+    public int FlagKey { get; set; } = -1;
+
+    // Stopwatch = its number in the modules list of host kept stopwatches
+    public int WatchKey { get; set; } = -1;
+
+    // Delay = index in the module timer table
     public int TimerIndex { get; set; } = -1;
 
-    // An await: its number, which the module passes its Start so the ticket knows whose answer it carries.
+    // a Delay = outputs read after it that it cant work out again, handed in by each flow through its own import as
+    // it arms. empty when it carries nothing
+    public List<(ResolvedNode Node, int Output)> Carried { get; set; } = new();
+    public int CarryImport { get; set; } = -1;
+
     public int AwaitIndex { get; set; } = -1;
 
-    // A sourced event: the binding naming the object it listens to, or -1 for wherever the script sits.
+    // sourced event = binding of the object it listens to, -1 for the scripts own slot
     public int SourceBinding { get; set; } = -1;
 
-    // A switched drive's global holding whether it is on, or -1.
+    // switched drive = global holding its on state, or -1
     public int SwitchGlobal { get; set; } = -1;
 
-    // A holding drive's bindings that hear what it refuses, or -1.
     public int HeardBinding { get; set; } = -1;
     public int HeardCountBinding { get; set; } = -1;
 
-    // A timed event: how many seconds apart the host raises it.
+    // timed event = seconds between host raises
     public float IntervalSeconds { get; set; }
+
+    // event with Fires = its import, called first, returns whether the flow runs on this machine
+    public int FiresImport { get; set; } = -1;
+
+    // a node with several flow inputs runs as one of these per input, input number in Entry, each leaving only by
+    // that inputs exits
+    // they share the graph node, inputs, memory and trace counters. first is the node itself, the one wires and data
+    // reads find
+    // Entries is null for a node with one flow input
+    public int Entry { get; }
+    public ResolvedNode[]? Entries { get; }
 
     public ResolvedNode(GraphNode source, int tag, NodeOverload overload)
     {
@@ -98,13 +130,34 @@ internal sealed class ResolvedNode
             if (overload.FlowOutputs[exit] == ActionNode.FailedExit)
                 _failed = exit;
         }
+        if (overload.Shape?.EntryExits is { Length: > 1 } entries)
+        {
+            Entries = new ResolvedNode[entries.Length];
+            Entries[0] = this;
+            for (int entry = 1; entry < entries.Length; entry++)
+                Entries[entry] = new ResolvedNode(this, entry);
+        }
     }
+
+    private ResolvedNode(ResolvedNode first, int entry)
+    {
+        Source = first.Source;
+        Tag = first.Tag;
+        Overload = first.Overload;
+        Inputs = first.Inputs;
+        Exits = new ResolvedNode?[first.Exits.Length];
+        _failed = first._failed;
+        Entry = entry;
+        Entries = first.Entries;
+    }
+
+    public ResolvedNode First => Entries?[0] ?? this;
 
     public string Id => Source.Id;
 
     public NodeKind Kind => Overload.Definition.Kind;
 
-    // A node that runs its body again and again, the only way a flow may lead back to itself.
+    // loops are the only way a flow may lead back to itself
     public bool IsLoop => Overload.Shape?.Kind is FlowShapeKind.Repeat or FlowShapeKind.While or FlowShapeKind.Each
         or FlowShapeKind.Range or FlowShapeKind.ListEach;
 
@@ -112,9 +165,12 @@ internal sealed class ResolvedNode
 
     public bool IsAwait => Kind == NodeKind.Await;
 
-    // An exit flow leaves by in the call that reached the node, not in a later one: every exit but those
-    // of a Delay and an async call, and an await's next.
-    public bool RunsNow(int exit) => !IsDelay && !IsAsyncCall && (!IsAwait || exit == 0);
+    // exit runs in the call that reached the node, not a later one
+    // every exit except a Delay's, an async call's or a waiting loop's, and for an await only next
+    public bool RunsNow(int exit) => !IsDelay && !IsAsyncCall && !IsWaitingLoop && (!IsAwait || exit == 0);
+
+    // a Waiting Sequence that can wait, its turns are its steps but the last which is its done flow
+    public bool IsWaitingSequence => IsWaitingLoop && Overload.Shape?.Kind == FlowShapeKind.Sequence;
 
     public override string ToString() => $"{Id} ({Overload.ImportName})";
 }

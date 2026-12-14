@@ -3,8 +3,7 @@
 
 namespace Lumora.Core.Components.Audio;
 
-// How AudioLevelMeter turns sound into a level: Magnitude is how far the wave swings, Change how fast it
-// moves from one sample to the next, which leans towards the high end and ignores a deep hum.
+// Magnitude = wave amplitude, Change = sample-to-sample delta, leans to the high end and ignores a deep hum
 public enum AudioLevelMethod
 {
     Magnitude,

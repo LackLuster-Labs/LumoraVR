@@ -3,210 +3,176 @@
 
 namespace Lumora.Warden;
 
-// The whole view Warden has of the engine's element ids. Warden decides WHAT ownership means; the
-// engine supplies only the bit layout of its own ids, so no engine type crosses the boundary. -xlinka
+// engine supplies only the id bit layout, so no engine type crosses the boundary -xlinka
 public interface IPermissionIdSpace
 {
-    // An unset id. Never owned by anyone.
     bool IsNull(ulong id);
 
-    // An id minted by the authority. Never owned by a user, which is what freezes world content.
+    // authority minted ids are never user owned, thats what freezes world content
     bool IsAuthority(ulong id);
 
-    // The allocation byte an id was minted in.
     byte OwnerByte(ulong id);
 
-    // Whether a byte names a real per-user allocation domain (not authority, local, or reserved).
+    // real per-user allocation byte, not authority, local or reserved
     bool IsValidOwnerByte(byte ownerByte);
 
-    // Whether a collection key names an element, and which. Used for the own-byte registry add: the
-    // key is the new element's id, so it tells us who minted it.
+    // own byte registry add, the key is the new elements id which identifies the minter
     bool TryGetElementId(object? key, out ulong id);
 }
 
-// A user, as the gate sees one. Nothing here is trusted from a client: ids and allocation bytes are
-// host-assigned, and IsHost is cross-checked against the world's authority flag.
+// nothing here is trusted from a client. ids and allocation bytes are host assigned, IsHost is cross-checked against
+// the world's authority flag
 public interface IPermissionActor
 {
     ulong Id { get; }
 
-    // The allocation byte this user mints ids in. 0 until the host-authored value syncs across.
+    // byte this user mints ids in, 0 until the host's value syncs
     byte AllocationByte { get; }
 
-    // The host's second byte: what it makes for itself while the world is frozen, kept apart from the
-    // authority byte the world's own content is minted in. Host-assigned like AllocationByte, 0 for
-    // everyone else, so a client can never name one.
+    // a second byte, the hosts own allocations while frozen apart from the authority byte world content uses
+    // or a byte a joiner had earlier in the session so its things stay theirs. host assigned like AllocationByte, 0
+    // when theres none, so a client cant name one
     byte ItemAllocationByte => 0;
 
-    // Name for denial logging; falls back to the id when there is no name yet.
+    // for denial logging, falls back to the id when there's no name yet
     string? DisplayName { get; }
 
     bool IsHost { get; }
 
-    // The element everything this user structurally owns hangs under (their user root's slot).
-    // Null before the body is built.
+    // user root's slot. null before the body is built
     IPermissionTarget? RootElement { get; }
 
-    // DURABLE IDENTITY, for persisted role assignments and the denial ledger. Both are host-authored:
-    // the joiner sends them once during the handshake and the host owns the members afterwards, so a
-    // client cannot rewrite either to inherit someone else's role or shed its own denial score.
-    // MachineKey is always there; AccountKey only once an account proved itself, and it is the better
-    // one to key on when present because it survives a machine change. -xlinka
+    // Use host-kept durable identities for persisted roles and denial history. MachineKey comes from the handshake; AccountKey requires proof and remains useful across machine changes. - xlinka
     string? MachineKey { get; }
 
     string? AccountKey { get; }
 
-    // A script the world itself carries: authored by the authority, acting for no user. It may change
-    // the world's own content and nothing else, in every world mode. False for every user.
+    // world carried script, authority authored, acts for no user. can change the worlds own content and nothing else,
+    // every mode. false for every user
     bool IsWorldContent => false;
 
-    // For a world script, the slot it runs on. What it may change inside an object someone wears or holds is
-    // judged from there. Null for everyone else.
     IPermissionTarget? ScriptHome => null;
 
-    // Whether this person said yes, for this session, to `other` changing what hangs under their user root: their
-    // body, the avatar they wear, what they hold. A fact off the person's own record, which only their own machine
-    // writes, so nothing `other` sends can make it true. False for anything that is not a person.
+    // true when a running graphs nodes are wholly this users, under their root, minted by them, untouched by anyone else since
+    bool IsOwnGraphOf(IPermissionActor user) => false;
+
+    // from the users own record, only written by that machine so `other` cant forge it
     bool AllowsEditsBy(IPermissionActor other) => false;
 }
 
-// Attached to an object to say it may not be copied off by people who do not own it. The datamodel
-// carries the marker; whether it binds is decided here.
 public interface IPermissionCopyProtection
 {
     bool BlocksSaveCopy { get; }
 
     bool BlocksExport { get; }
+
+    // "account:<id>", "machine:<hash>" or "world" host only. copies keep it so copying never makes the copier the
+    // owner
+    // null = no owner, the ids byte decides
+    string? OwnerKey => null;
 }
 
-// Where a denial escalation lands. Warden knows nothing about connections or ban lists, so the engine
-// hands it these three and the adapter does the actual disconnecting.
-public interface IPermissionEnforcement
-{
-    void WarnHost(IPermissionActor actor, double score, string summary);
-
-    void Kick(IPermissionActor actor, string reason);
-
-    void TempBan(IPermissionActor actor, string reason);
-}
-
-// An element the gate can be asked about. Every member is a FACT about the element, never a decision -
-// the decisions all live in PermissionEngine.
+// members are facts only, decisions live in PermissionEngine
 public interface IPermissionTarget
 {
     ulong Id { get; }
 
     PermissionTargetKind PermissionKind { get; }
 
-    // Whether this element belongs to the local-only allocation space (never replicated).
+    // local-only allocation space, never replicated
     bool IsLocalElement { get; }
 
-    // Whether the element is mid-construction or mid-decode, so a write to it is engine plumbing.
+    // mid-construction or mid-decode, a write to it is engine plumbing
     bool IsInitializing { get; }
 
-    // The element this one inherits ownership from (a component's slot, a sync element's or worker's
-    // parent). Null where the chain stops.
+    // a components slot, a sync elements or workers parent. null where the chain stops
     IPermissionTarget? OwnershipParent { get; }
 
-    // The user a slot or component currently reads as belonging to. This is the grab-flippable signal:
-    // it moves when an object is parented under someone's hand, so it can grant interaction but never
-    // destruction. -xlinka
+    // grab flippable, moves when an object is parented under a hand so it can grant interaction, never destruction -xlinka
     IPermissionActor? StructuralOwner { get; }
 
-    // Whether this element sits at or under the actor's own root.
     bool IsUnderActorRoot(IPermissionActor actor);
 
-    // Whether this element is somewhere in what the actor is holding: the held object or anything it carries
-    // along. Holding puts it under the actor's root without making it theirs.
+    // holding puts it under the actor's root without making it the actor's
     bool IsCarriedBy(IPermissionActor actor) => false;
 
-    // The slot standing for the one object this element and other are both part of: the nearest object or
-    // avatar root at or above both, and below any user root. Null when they share none.
+    // nearest object or avatar root at or above both, below any user root. null when none
     IPermissionTarget? SharedObjectRoot(IPermissionTarget other) => null;
 
-    // Whether this element is a person's body machinery rather than the object's own content: the solvers,
-    // pose, hand and face drivers and hitboxes that putting an avatar on fits to whoever wears it.
     bool IsWearerMachinery => false;
 
-    // Whether this member is state a control keeps for whoever points at it (hover, press, a scroll, typed
-    // text) or a panel's own view of what it shows. Pointing at a panel somebody holds, or moving through it,
-    // changes nothing of theirs. -xlinka
+    // the members that set a slots place in the tree, parent and sibling order
+    bool IsSlotPlacement => false;
+
     bool IsUiState => false;
 
-    // Whether this element sits on other's slot or anywhere below it.
+    // a value the host keeps for everyone off the session, an orbs user count. its components own pass on the host
+    // writing it is upkeep on what the world or the host made, whoever holds it
+    bool IsHostKept => false;
+
     bool IsInside(IPermissionTarget other) => false;
 
-    // Whether the slot this element sits on went into or out of somebody's hands, body or pin moments ago. A
-    // write the sender made before its machine saw the move can land after it, and that is not an attempt.
-    bool ChangedHandsRecently => false;
+    // in the keepers own object, its slot or below it without crossing another object root or a body, and the keeper
+    // itself on nobodys body
+    bool IsOwnPartOf(IPermissionTarget keeper) => false;
 
-    // The nearest copy-protection marker at or above this element, or null. Only ever read on the copy
-    // path (an explicit user action), so the walk it costs never lands on a per-write path.
+    bool IsFreeToRemove => false;
+
+    // world made and given to a user on spawn, sits on their body and stays the worlds
+    bool IsWorldGiven => false;
+
+    // nearest copy protection marker at or above or null. only read on the copy path, an explicit user action, so the
+    // walk never hits a per write path
     IPermissionCopyProtection? CopyProtection { get; }
 
-    // Human-readable path, for denial logging only.
+    // for denial logging only
     string HierarchyPath { get; }
 }
 
-// An object that opts into being picked up and moved by any user. Implemented by the grabbable itself
-// and by the slot it sits on, because a grab writes to both.
+// implemented by the grabbable and by its slot, a grab writes to both
 public interface IPermissionGrabSurface
 {
-    // Whether this object may be picked up at all.
     bool AllowsGrab { get; }
 
-    // Authored restrictions on starting a grab, checked against the sender on the authority too.
+    // authored grab restrictions, also checked against the sender on the authority
     bool AllowsGrabBy(IPermissionActor actor) => AllowsGrab;
 
-    // Whether it may be taken out of another user's hands.
     bool AllowsSteal { get; }
 
-    // The user recorded as holding it right now, or null. On the authority this is always the PRE-batch
-    // holder, because validation runs before any record in the batch is decoded.
+    // on the authority its always the pre-batch holder, validation runs before any batch record decodes
     IPermissionActor? CurrentHolder { get; }
 
-    // The user who let go of it and is still putting it down (a socket or a surface easing it into place
-    // after the hand is gone), or null. Counts only while nobody holds it, and never for the holder ref.
     IPermissionActor? Placer => null;
 
-    // Classify a write against this surface as part of the grab protocol, or not.
     GrabWriteKind ClassifyGrabWrite(IPermissionTarget? member);
 }
 
-// The world state the decision reads. All host-authoritative: a client cannot make its own world
-// claim to be the authority, because the flag comes from who is actually running the session.
+// all host authoritative. a client can't make its world claim authority, the flag comes from who actually runs the session
 public interface IPermissionWorldFacts
 {
     bool IsAuthority { get; }
 
-    // Whether the world is live. A world still starting up or already torn down is not gated.
+    // a world still starting up or already torn down isn't gated
     bool IsRunning { get; }
 
     bool IsDisposed { get; }
 
     IPermissionActor? LocalActor { get; }
 
-    // The flat world element registry. Exposed so the gate can tell a user's own-byte REGISTRATION
-    // (allowed) from an own-byte add onto a host-owned per-element collection (denied).
+    // own byte registration = allowed. own byte add on a host owned per element collection = denied
     IPermissionTarget? SlotRegistry { get; }
 
-    // Whether the delta batch the authority is validating right now ALSO carries a record that would make
-    // this actor the holder of that surface. A grab is authored as several records in one batch and every
-    // one of them is validated before any is applied, so at the moment the reparent is judged the holder
-    // ref still reads pre-grab - without this, a legitimate pickup would be refused for not already
-    // holding the thing it is picking up. False when no batch is being validated. -xlinka
+    // a grab is several records in one batch all validated before any applies so holder ref still reads pre-grab
+    // without this a legit pickup is refused, ffs. false when no batch is being validated -xlinka
     bool BatchClaimsGrab(IPermissionGrabSurface surface, IPermissionActor actor);
 
-    // The element behind an id, for a request that names what it removes only by key. Null when there is none.
+    // for requests that name what they remove only by key. null when there's none
     IPermissionTarget? FindTarget(ulong id) => null;
 }
 
-// A pluggable decision that runs before roles. Abstain to defer to the built-in policy. Rules run
-// BEFORE the Social/Event floor, so an Allow here escapes that floor - only register a rule you
-// trust as much as the gate itself. -xlinka
+// Rules run before role policy and the Social/Event floor; Allow bypasses that floor. Register only trusted rules. Abstain defers to built-in policy. - xlinka
 public interface IPermissionRule
 {
-    // actor is the RESOLVED actor (request.Actor, else the ambient scope, else the local actor), so a
-    // rule never has to repeat the engine's resolution order or guess inside an EnterActor scope.
+    // actor is RESOLVED, request.Actor else the ambient scope else the local actor, rules dont redo the resolution order
     PermissionResult Evaluate(in PermissionRequest request, IPermissionActor actor, out string? reason);
 }

@@ -5,10 +5,6 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// The script types a shader port can carry and what a wire does between two of them. A wire converts on
-// its own the way people expect from other node editors: a number spreads over a vector, a vector hands
-// a number its first part, a color hands a number its brightness, and a missing alpha is 1. Only
-// textures never convert. -xlinka
 public static class ShaderTypes
 {
     public static bool TryFrom(ScriptType type, out ShaderType shaderType)
@@ -53,7 +49,7 @@ public static class ShaderTypes
     public static bool CanConvert(ShaderType from, ShaderType to)
         => from == to || (from != ShaderType.Texture && to != ShaderType.Texture);
 
-    // Whether the editor may lay a wire from a port of one script type onto a port of another.
+    // whether the editor may wire a port of one script type onto another
     public static bool Accepts(ScriptType wanted, ScriptType given)
         => TryFrom(wanted, out var to) && TryFrom(given, out var from) && CanConvert(from, to);
 

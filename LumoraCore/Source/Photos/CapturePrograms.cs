@@ -5,12 +5,6 @@ using System;
 
 namespace Lumora.Core.Photos;
 
-// The streaming program's processes, by name, compared without ".exe" and ignoring case. The program being
-// open only says to go and read its log and link; its mux helper runs only while it writes a recording, so
-// seeing that one is a confirmation.
-//
-// Nothing else is looked for. Other capture programs, the driver overlays, the OS game bar and voice chat
-// apps never say when they capture, so a mark for them would mean nothing. -xlinka
 public static class CapturePrograms
 {
     public enum Kind : byte
@@ -43,8 +37,7 @@ public static class CapturePrograms
     }
 }
 
-// One look at what runs on this machine. A probe hands it every process name; it keeps only what it found,
-// so a look allocates nothing past the probe's own reading.
+// keep only recognised process matches to avoid allocations beyond probe reads - xlinka
 public sealed class CaptureScan
 {
     public bool ObsOpen { get; private set; }

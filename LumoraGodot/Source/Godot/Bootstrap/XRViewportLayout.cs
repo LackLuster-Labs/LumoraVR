@@ -7,8 +7,8 @@ namespace Lumora.Source.Godot.Bootstrap;
 
 public static class XRViewportLayout
 {
-    // Bootstrap and the mode manager must choose the same viewport. Moving the camera after
-    // OpenXR starts replaces the live eye render, including on a Linux standalone headset.
+    // bootstrap and the mode manager must pick the same viewport. moving the camera after OpenXR starts replaces the
+    // live eye render, Linux standalone headsets too, fragile shit
     public static bool UseRootViewport
         => LaunchArgs.HasFlag("--xr-root") || (HeadsetDeviceMode.IsHeadset && !LaunchArgs.HasFlag("--xr-subviewport"));
 
@@ -46,10 +46,12 @@ public static class XRViewportLayout
         if (separate && rootViewport.UseXR)
             rootViewport.UseXR = false;
 
-        // Keep stereo attachments across desktop mode; suspend drawing without converting to mono. -xlinka
+        // stereo attachments stay through desktop mode, drawing is suspended without going mono -xlinka
         bool stereo = sessionActive && (separate || vrActive);
         if (xrViewport.UseXR != stereo)
             xrViewport.UseXR = stereo;
+        // the eyes draw with pipelines of their own and so does the screen, so toon stand-ins go back on till theyre built -xlinka
+        Lumora.Godot.Helpers.PipelineHold.ViewChanged(stereo && vrActive);
         if (xrViewport is SubViewport subViewport)
         {
             var updateMode = stereo && vrActive ? SubViewport.UpdateMode.Always : SubViewport.UpdateMode.Disabled;

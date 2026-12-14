@@ -1,7 +1,6 @@
 #!/bin/sh
-# Launch Lumora directly on Steam Frame: the native arm64 build when it sits here, else the x86_64 build through
-# FEX. Only the arm64 build reaches the headset's VR runtime; an x86_64 process under FEX cannot load it.
-# Renderer selection must happen before Godot starts; C# device detection is too late.
+# headset VR needs native arm64 because FEX cannot load its runtime - xlinka
+# select the renderer before Godot starts - xlinka
 set -eu
 
 lumora_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

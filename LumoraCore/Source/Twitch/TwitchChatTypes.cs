@@ -73,7 +73,7 @@ public readonly struct TwitchRoomState
         UniqueChat = uniqueChat;
     }
 
-    // default(TwitchRoomState) would read as "followers-only, 0 minutes"; Default is the off state. -xlinka
+    // default(TwitchRoomState) reads as followers-only at 0 minutes. Default is the off state -xlinka
     public static TwitchRoomState Default => new TwitchRoomState(string.Empty, string.Empty, false, -1, 0, false, false);
 
     public bool FollowersOnly => FollowersOnlyMinutes >= 0;
@@ -102,10 +102,10 @@ public sealed class TwitchChatMessage
     public string? ReplyParentDisplayName { get; init; }
     public DateTimeOffset SentAt { get; init; } = DateTimeOffset.UtcNow;
 
-    // The channel reward this message redeemed, for a reward that asks the viewer for text; empty otherwise.
+    // reward redeemed by this message, only for rewards that need viewer text, empty otherwise
     public string RewardId { get; init; } = string.Empty;
 
-    // Sent with the channel's highlight-my-message reward.
+    // set by the channel's highlight-my-message reward
     public bool IsHighlighted { get; init; }
 
     public string ToDisplayText() => Text;
@@ -161,7 +161,7 @@ public static class TwitchChatColors
 
     public static IReadOnlyList<string> DefaultPalette => Palette;
 
-    // string.GetHashCode is salted per process, so a user's colour would change every launch. -xlinka
+    // string.GetHashCode is salted per process so a users colour would change every bloody launch -xlinka
     public static string ForLogin(string? login)
     {
         if (string.IsNullOrEmpty(login)) return Palette[0];

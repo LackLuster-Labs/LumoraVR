@@ -5,8 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives a plain color field from a colorHDR one: a material's or a variable's colour onto an interface tint. The
-// CopyValue for the one pair of types a drive cannot cross. The colour carries over as it is; nothing is clamped.
+// colorHDR -> color, the one pair a drive can't cross. carried over as is, nothing clamped
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(-100)]
 public class ColorFromHdr : Component

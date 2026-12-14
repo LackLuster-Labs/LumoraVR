@@ -11,15 +11,14 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <Description>LumoraWasm - Sandboxed WebAssembly engine: decoder, validator, translator and a fuel-metered interpreter. Leaf assembly, references nothing.</Description>
+    <Description>WebAssembly decoding, validation and execution.</Description>
     <Company>Lumora Project</Company>
     <Product>LumoraWasm</Product>
     <Version>0.1.0</Version>
   </PropertyGroup>
 
-  <!-- Keep this list EMPTY. The engine runs code nobody trusts, so it sees the rest of Lumora only
-       through the host functions it is handed at link time; a reference back into the engine would
-       be a second door out of the sandbox. Pure managed code, no unsafe blocks, no native libraries,
-       so the same DLL runs on desktop, Quest and Pico. -xlinka -->
+  <!-- keep this list EMPTY. this runs untrusted code and sees the rest of lumora only through the host functions
+       handed in at link time, a reference back into the engine is a second door out of the sandbox. pure managed,
+       no unsafe, no natives, same DLL on desktop, quest and pico -xlinka -->
   <ItemGroup />
 </Project>

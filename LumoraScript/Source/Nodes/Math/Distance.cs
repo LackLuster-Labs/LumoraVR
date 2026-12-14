@@ -7,7 +7,6 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// Two numbers are as far apart as their difference without its sign.
 [Node("Math/Vectors/Distance", Description = "Returns the distance between two points.")]
 public sealed class Distance : ValueNode
 {
@@ -17,7 +16,7 @@ public sealed class Distance : ValueNode
     [WasmBody(nameof(Single))] [return: Port("distance")] public static float Run(float a, float b) => MathF.Abs(a - b);
     [WasmBody(nameof(Double))] [return: Port("distance")] public static double Run(double a, double b) => Math.Abs(a - b);
 
-    // The difference lane by lane, then the root of its squares summed in lane order, as Length does it.
+    // per-lane difference, then root of the squares summed in lane order, same as Length
     private static void Lanes(WasmBodyWriter w, int lanes)
     {
         var differences = new int[lanes];

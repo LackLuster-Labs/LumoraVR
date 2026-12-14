@@ -7,20 +7,8 @@ using System.Net.Sockets;
 
 namespace Lumora.Core.Networking.Web;
 
-// The addresses a script's web request may open a socket to.
-//
-// Public: everything but loopback, the private and carrier-grade NAT blocks, link-local, unique local,
-// site-local, multicast, unspecified and broadcast, the reserved, benchmarking, discard and documentation
-// blocks, and every IPv6 shape that carries an IPv4 address inside it (mapped, compatible, translated,
-// NAT64, 6to4) when that IPv4 address is one of those.
-//
-// A local address is reached only when the script named a local host itself: an address written out, this
-// machine, or a name only a local network resolves. The user at the machine allows that host like any other,
-// and the prompt says it is local. A public name never reaches a local address, even after it is allowed:
-// allowing a site is not allowing whatever it points its name at, the router behind the person included.
-// The client applies this to the address a socket is about to connect to, after its own resolution, so a
-// public name that points somewhere local, or starts to halfway through a session, never gets a connection.
-// -xlinka
+// validate embedded IPv4 addresses in IPv6 forms at connection time
+// local addresses require a literal or local-only hostname; public hostnames cannot gain LAN access through consent or DNS changes - xlinka
 public static class WebAddressFilter
 {
     private static readonly (uint Network, int Prefix)[] BlockedV4 =
@@ -58,7 +46,7 @@ public static class WebAddressFilter
         return false;
     }
 
-    // An address a socket can be opened to at all: not unspecified, multicast, broadcast or reserved.
+    // a socket can open to it at all, so not unspecified, multicast, broadcast or reserved
     public static bool IsReachable(IPAddress? address)
     {
         if (address == null)
@@ -80,8 +68,8 @@ public static class WebAddressFilter
         return false;
     }
 
-    // A host named as local: an address written out, this machine, or a name only a local network resolves
-    // (one label, or under .local, .lan, .home, .home.arpa, .internal or .localdomain).
+    // host named as local = a literal address, this machine, or a LAN-only name, one label or under .local, .lan,
+    // .home, .home.arpa, .internal or .localdomain
     public static bool IsLocalHost(string? host)
     {
         if (string.IsNullOrEmpty(host))
@@ -119,42 +107,42 @@ public static class WebAddressFilter
 
     private static bool IsPublicV6(ReadOnlySpan<byte> b)
     {
-        // ::/96 covers the unspecified address, loopback and the IPv4-compatible form.
+        // ::/96 covers the unspecified address, loopback and the IPv4-compatible form
         if (AllZero(b.Slice(0, 12)))
             return IsPublicV4(ReadV4(b, 12));
-        // ::ffff:0:0/96, IPv4-mapped.
+        // ::ffff:0:0/96, IPv4-mapped
         if (AllZero(b.Slice(0, 10)) && b[10] == 0xFF && b[11] == 0xFF)
             return IsPublicV4(ReadV4(b, 12));
-        // ::ffff:0:0:0/96, IPv4-translated.
+        // ::ffff:0:0:0/96, IPv4-translated
         if (AllZero(b.Slice(0, 8)) && b[8] == 0xFF && b[9] == 0xFF && b[10] == 0 && b[11] == 0)
             return IsPublicV4(ReadV4(b, 12));
-        // 64:ff9b::/96, NAT64 with the well-known prefix.
+        // 64:ff9b::/96, NAT64 with the well-known prefix
         if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xFF && b[3] == 0x9B && AllZero(b.Slice(4, 8)))
             return IsPublicV4(ReadV4(b, 12));
-        // 64:ff9b:1::/48, NAT64 kept for local use.
+        // 64:ff9b:1::/48, NAT64 kept for local use
         if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xFF && b[3] == 0x9B && b[4] == 0x00 && b[5] == 0x01)
             return false;
-        // 2002::/16, 6to4, with the IPv4 address in the next four bytes.
+        // 2002::/16, 6to4, with the IPv4 address in the next four bytes
         if (b[0] == 0x20 && b[1] == 0x02)
             return IsPublicV4(ReadV4(b, 2));
-        // 2001:2::/48, benchmarking.
+        // 2001:2::/48, benchmarking
         if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x00 && b[3] == 0x02 && b[4] == 0x00 && b[5] == 0x00)
             return false;
-        // 2001:db8::/32 and 3fff::/20, documentation.
+        // 2001:db8::/32 and 3fff::/20, documentation
         if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0D && b[3] == 0xB8)
             return false;
         if (b[0] == 0x3F && b[1] == 0xFF && (b[2] & 0xF0) == 0x00)
             return false;
-        // 100::/64, discard only.
+        // 100::/64, discard only
         if (b[0] == 0x01 && b[1] == 0x00 && AllZero(b.Slice(2, 6)))
             return false;
-        // fc00::/7, unique local.
+        // fc00::/7, unique local
         if ((b[0] & 0xFE) == 0xFC)
             return false;
-        // fe80::/10 link-local and fec0::/10 site-local.
+        // fe80::/10 link-local and fec0::/10 site-local
         if (b[0] == 0xFE && (b[1] & 0x80) == 0x80)
             return false;
-        // ff00::/8, multicast.
+        // ff00::/8, multicast
         if (b[0] == 0xFF)
             return false;
         return true;

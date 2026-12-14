@@ -7,7 +7,6 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// Vectors and colors go lane by lane.
 [Variadic]
 [Node("Math/Max", Description = "Returns the larger value, comparing corresponding vector or colour components separately.",
     Keywords = "largest, biggest, highest")]

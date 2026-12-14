@@ -7,8 +7,8 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// The smallest integer has no positive twin and comes back as itself, where Math.Abs would throw.
-// Vectors, colors and the four numbers of a rotation go lane by lane; a rotation is not normalised after.
+// int.MinValue has no positive twin so it comes back as itself, Math.Abs throws, cheers
+// vectors, colors and quat lanes per lane, a rotation isnt renormalised
 [Node("Math/Abs", Description = "Returns the absolute value, turning negative numbers positive.",
     Keywords = "absolute, magnitude, positive")]
 public sealed class Abs : ValueNode

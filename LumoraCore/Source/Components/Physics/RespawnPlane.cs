@@ -1,25 +1,28 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 using Lumora.Core.Math;
 using Lumora.Core.Networking.Sync;
+using Lumora.Core.Persistence;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Physics")]
 public class RespawnPlane : ImplementableComponent
 {
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float2> Size = null!;
     public readonly Sync<bool> UseBounds = null!;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Height = null!;
     public readonly Sync<color> VisualColor = null!;
     public readonly Sync<color> DebugColor = null!;
     public readonly Sync<bool> ShowVisual = null!;
     public readonly Sync<bool> ShowDebug = null!;
     public readonly Sync<float3> UserRespawnPosition = null!;
+    // on and caught users go to the world spawn like a joining user, off and they go to UserRespawnPosition
+    // off for planes saved before this existed so their set-up destination stays -xlinka
+    public readonly Sync<bool> ToWorldSpawn = null!;
 
-    // Four checks a second. Something under the plane is still under it a quarter second later, and
-    // nothing here needs to be per frame. It used to ride the hook's ApplyChanges every frame and walk
-    // the entire slot tree while it was at it: 40 ms a frame on a world with one imported avatar in
-    // it. Now it asks the registry, which knows every RespawnData without looking. -xlinka
     private const double CheckInterval = 0.25;
     private double _nextCheck;
 
@@ -43,13 +46,22 @@ public class RespawnPlane : ImplementableComponent
     {
         base.OnInit();
         Size.Value = new float2(100f, 100f);
-        UseBounds.Value = true;
+        UseBounds.Value = false;
+        ToWorldSpawn.Value = true;
         Height.Value = -20f;
         VisualColor.Value = new color(1f, 0.3f, 0.3f, 0.25f);
         DebugColor.Value = new color(0.9f, 0.2f, 1f, 1f);
         ShowVisual.Value = true;
         ShowDebug.Value = true;
         UserRespawnPosition.Value = new float3(0f, 1f, 0f);
+        ApplyHeight();
+    }
+
+    // OnInit runs on load too before the saved members and puts the slot at the default -20, so a plane saved lower
+    // keeps its Height but stands at -20 after every load. put it back at its height once the members are in -xlinka
+    public override void Load(DataTreeNode node, LoadControl control)
+    {
+        base.Load(node, control);
         ApplyHeight();
     }
 
@@ -80,11 +92,11 @@ public class RespawnPlane : ImplementableComponent
         float3 planePos = Slot.GlobalPosition;
         float2 half = Size.Value * 0.5f;
         bool useBounds = UseBounds.Value;
-        // Each client puts its own user back; a remote user's root is not ours to move.
+        // each client puts back its own user, a remote user's root isn't ours to move
         var local = world.LocalUser;
         var localRoot = local?.Root?.Slot;
         if (localRoot != null && !localRoot.IsDestroyed && IsBelow(localRoot.GlobalPosition, planePos, half, useBounds))
-            TeleportUser(local!, UserRespawnPosition.Value);
+            PutBack(local!.Root!);
         var registry = RespawnRegistry.For(world);
         if (registry == null)
             return;
@@ -111,16 +123,17 @@ public class RespawnPlane : ImplementableComponent
             && pos.z >= planePos.z - half.y && pos.z <= planePos.z + half.y;
     }
 
-    private static void TeleportUser(User user, float3 spawnPos)
+    // same users a fall out of the world catches, not seated, noclip or under a world pull
+    private void PutBack(UserRoot userRoot)
     {
-        var userRoot = user.Root;
-        if (userRoot == null)
+        var world = World;
+        if (world == null || userRoot.Slot == null || userRoot.Slot.IsDestroyed)
             return;
-        var controller = userRoot.Slot.GetComponent<CharacterController>();
-        if (controller != null)
-            controller.Teleport(spawnPos);
-        else
-            userRoot.Slot.GlobalPosition = spawnPos;
+        var locomotion = userRoot.Slot.GetComponent<LocomotionController>();
+        if (locomotion != null && !locomotion.TakesFallRespawn)
+            return;
+        var target = ToWorldSpawn.Value ? FallRespawn.SpawnPoint(world) : UserRespawnPosition.Value;
+        FallRespawn.PutBack(userRoot, userRoot.Slot.GetComponent<CharacterController>(), target);
         Logging.Logger.Debug($"RespawnPlane: Teleported user '{userRoot.ActiveUser?.UserName?.Value ?? "Unknown"}' to spawn");
     }
 
@@ -129,8 +142,6 @@ public class RespawnPlane : ImplementableComponent
         var originalPos = data.OriginalPosition.Value;
         var originalRot = data.OriginalRotation.Value;
         var rigidBody = slot.GetComponent<RigidBody>();
-        // A simulated body is put back by whoever simulates it; anyone else would only fight the
-        // owner's pose for a frame.
         if (rigidBody != null && !rigidBody.IsSimulationOwner)
             return;
         Logging.Logger.Debug($"RespawnPlane: Reset '{slot.SlotName.Value}' from {slot.GlobalPosition} to {originalPos}");
@@ -149,9 +160,9 @@ public class RespawnPlane : ImplementableComponent
         var userRoot = objectSlot.GetComponentInParents<UserRoot>();
         if (userRoot != null)
         {
-            var spawnPos = UserRespawnPosition.Value;
-            userRoot.Slot.GlobalPosition = spawnPos;
-            Logging.Logger.Debug($"RespawnPlane: Teleported user '{userRoot.ActiveUser?.UserName?.Value ?? "Unknown"}' to spawn");
+            // each machine puts back its own user, a remote user's root is not ours to move
+            if (userRoot.IsLocalUserRoot)
+                PutBack(userRoot);
             return;
         }
         var respawnData = objectSlot.GetComponent<RespawnData>();

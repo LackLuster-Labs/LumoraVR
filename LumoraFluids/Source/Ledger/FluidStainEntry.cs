@@ -46,7 +46,7 @@ public static class FluidStainEntry
 
     public static bool IsFree(int4 stain) => ((uint)stain.z >> 16) == 0;
 
-    // Where the stain lies, in the system slot's space.
+    // centre in the system slot's space
     public static float3 Centre(int4 stain)
     {
         float cell = FluidStainPool.CellSize;
@@ -71,10 +71,10 @@ public static class FluidStainEntry
 
     public static int Flags(int4 stain) => (stain.w >> 24) & 15;
 
-    // The coarse cell a stain sits in; two stains in one cell are the same stain.
+    // coarse cell key, two stains in one cell are the same stain
     public static (int X, int Y, int Z) Key(int4 stain) => ((short)(stain.x & 0xFFFF), (short)(stain.y & 0xFFFF), stain.x >> 16);
 
-    // Everything a renderer needs for entry i of a system, in world space: centre, normal, radius, tint and age.
+    // entry i in world space for the renderer, centre normal radius tint age
     public static bool Read(FluidSystem system, int index, out float3 centre, out float3 normal, out float radius, out colorHDR tint, out float age, out float amount)
     {
         centre = default;

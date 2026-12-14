@@ -6,11 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Stands whoever sits in a seat up out of it. Says whether they stood: an empty seat, or for a Local script
-// someone else in it, is a no, and no failure, since every machine runs the flow for its own person. A Shared
-// script stands up anyone, a person's only its author, on the sitter's own machine, the way their own standing
-// up does; released then says the ask went. No seat, or one that would not let them go, fails.
-[Node("Interaction/Seats/Leave Seat", Capability.UsersAffect, Description = "Stands whoever sits in a seat up out of it. A Shared script reaches anyone, on their own machine.",
+[Node("Interaction/Seats/Leave Seat", Capability.UsersAffect, Description = "Stands whoever sits in a seat up out of it. From the host this reaches anyone, on their own machine.",
     Keywords = "stand up, unseat, exit vehicle, eject")]
 public sealed class LeaveSeat : ActionNode
 {
@@ -20,16 +16,12 @@ public sealed class LeaveSeat : ActionNode
         if (ScriptUserAsks.OnHost(ctx) && ScriptReads.Visible(ctx, seat) && seat!.GetComponent<Seat>() is { IsDestroyed: false } taken
             && taken.OccupyingUser is { } sitter && !ReferenceEquals(sitter, ctx.World.LocalUser))
         {
-            if (ScriptUserAsks.Away(ctx, sitter))
-                return ScriptUserAsks.Send(ctx, sitter, new ScriptUserAsks.Request(ScriptUserAskKind.LeaveSeat) { Target = seat });
-            ctx.Fail($"a person's script stands up only its author, not {ScriptReads.Named(sitter)}");
-            return false;
+            return ScriptUserAsks.Send(ctx, sitter, new ScriptUserAsks.Request(ScriptUserAskKind.LeaveSeat) { Target = seat });
         }
         var me = ctx.World.LocalUser;
         if (!ctx.IsMachineUser(me))
         {
-            ctx.Fail(me is { IsDestroyed: false } ? $"a person's script stands up only its author, not {ScriptReads.Named(me)}"
-                : "no one is at this machine");
+            ctx.Fail("no one is at this machine");
             return false;
         }
         if (!ScriptReads.Reached(ctx, seat, "seat"))

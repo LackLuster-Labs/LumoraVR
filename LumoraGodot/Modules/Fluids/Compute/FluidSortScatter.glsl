@@ -1,15 +1,12 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Sort, step 3: every slot into its cell's range of the B arrays. Each workgroup adds the block sums up in shared
-// memory first. Workgroup 0's first thread also publishes what the sort found: the live, awake and dead counts, the
-// block starts for the passes after this one, the indirect args every later kernel dispatches with, and the free
-// stack's base for the dead ids the order pass pushes. Push constant Arg names the slot counter, as in the count
-// pass. The sort's own passes dispatch over the capacity and stop at that counter: they run before anything this
-// frame could have written their args. -xlinka
+// Arg selects the slot counter. Sort dispatches over capacity because current indirect arguments do not exist yet.
+// Workgroup 0/thread 0 publishes counts, block starts, dispatch arguments and the free-stack base.
 
-// Godot's import hashes this file alone and never its includes, so an include change recompiles nothing until
-// this stamp changes too. Include stamp 1.
+// HACKHACK godot only hashes this file not its includes, so an include change recompiles sod all till this stamp
+// changes
+// include stamp 1
 
 #[compute]
 #version 450

@@ -3,8 +3,7 @@
 
 namespace Lumora.Script;
 
-// The part of a color the channel nodes change. RGB is red, green and blue together; hue, saturation
-// and brightness are the HSV ones.
+// RGB is red, green and blue together. hue, saturation and brightness are HSV
 public enum ColorChannel : byte
 {
     Red,

@@ -3,7 +3,6 @@
 
 namespace Lumora.Fluids;
 
-// Who may keep a world's fluid.
 public enum FluidKeeperAccess
 {
     Anyone = 0,

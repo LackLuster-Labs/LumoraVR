@@ -1,0 +1,442 @@
+about: Mobile draws the depth of depth_prepass_alpha surfaces at the start of its colour pass like the Forward+ depth prepass, from depth variants built on first use, so their back faces and what sits behind them stay hidden and the depth copy holds them
+
+@@ file: servers/rendering/renderer_rd/shader_rd.h
+@@ hunk: lazy group mask
+@@ near: void _allocate_placeholders(Version *p_version, int p_group);
+@@ find
+	void _allocate_placeholders(Version *p_version, int p_group);
+@@ replace
+	void _allocate_placeholders(Version *p_version, int p_group);
+	// speculative groups that never take the lane by themselves, only an asked first use starts them - xlinka
+	uint32_t lazy_groups = 0;
+	static thread_local bool lazy_start_allowed;
+@@ end
+
+@@ hunk: lazy group setter and first use
+@@ near: bool version_free(RID p_version);
+@@ find
+	bool version_free(RID p_version);
+@@ replace
+	bool version_free(RID p_version);
+	// groups in this mask wait for a first use even while the lane has room, each must be speculative too - xlinka
+	void set_lazy_groups(uint32_t p_groups) { lazy_groups = p_groups; }
+	// version_group_ready_or_start that may also start a lazy group - xlinka
+	bool version_lazy_group_ready_or_start(RID p_version, int p_group);
+@@ end
+
+@@ file: servers/rendering/renderer_rd/shader_rd.cpp
+@@ hunk: lazy groups wait for an asked start
+@@ near: // Will skip variants that are disabled.
+@@ find
+	if (!group_enabled[p_group]) {
+		return;
+	}
+
+	p_version->dirty = false;
+@@ replace
+	if (!group_enabled[p_group]) {
+		return;
+	}
+
+	// a new version or the lane leaves a lazy group waiting, only version_lazy_group_ready_or_start starts it on the lane - xlinka
+	if (p_speculative && (lazy_groups & (1u << p_group)) && !lazy_start_allowed) {
+		if (p_group < p_version->group_compilation_tasks.size()) {
+			p_version->group_compilation_tasks.write[p_group] = GROUP_PENDING;
+		}
+		return;
+	}
+
+	p_version->dirty = false;
+@@ end
+
+@@ hunk: asked start of a lazy group
+@@ near: void ShaderRD::set_variant_enabled(int p_variant, bool p_enabled) {
+@@ find
+void ShaderRD::set_variant_enabled(int p_variant, bool p_enabled) {
+@@ replace
+thread_local bool ShaderRD::lazy_start_allowed = false;
+
+bool ShaderRD::version_lazy_group_ready_or_start(RID p_version, int p_group) {
+	lazy_start_allowed = true;
+	bool ready = version_group_ready_or_start(p_version, p_group);
+	lazy_start_allowed = false;
+	return ready;
+}
+
+void ShaderRD::set_variant_enabled(int p_variant, bool p_enabled) {
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_mobile/scene_shader_forward_mobile.h
+@@ hunk: depth versions
+@@ near: SHADER_VERSION_SHADOW_PASS_MULTIVIEW,
+@@ find
+		SHADER_VERSION_MOTION_VECTORS_MULTIVIEW,
+
+		SHADER_VERSION_MAX
+@@ replace
+		SHADER_VERSION_MOTION_VECTORS_MULTIVIEW,
+
+		// depth of an alpha surface with a depth prepass, drawn inside the colour pass - xlinka
+		SHADER_VERSION_DEPTH_PASS,
+		SHADER_VERSION_DEPTH_PASS_MULTIVIEW,
+
+		SHADER_VERSION_MAX
+@@ end
+
+@@ hunk: depth groups
+@@ near: enum ShaderGroup {
+@@ find
+		SHADER_GROUP_FP16,
+		SHADER_GROUP_FP16_MULTIVIEW,
+	};
+@@ replace
+		SHADER_GROUP_FP16,
+		SHADER_GROUP_FP16_MULTIVIEW,
+		SHADER_GROUP_FP32_DEPTH,
+		SHADER_GROUP_FP32_DEPTH_MULTIVIEW,
+		SHADER_GROUP_FP16_DEPTH,
+		SHADER_GROUP_FP16_DEPTH_MULTIVIEW,
+	};
+@@ end
+
+@@ hunk: built flags
+@@ near: bool uses_alpha_antialiasing = false;
+@@ find
+		bool uses_depth_prepass_alpha = false;
+@@ replace
+		bool uses_depth_prepass_alpha = false;
+		// once built the depth variants stay built till the code changes, single and multiview - xlinka
+		bool depth_pass_built[2] = { false, false };
+@@ end
+
+@@ hunk: readiness query
+@@ near: bool is_multiview_shader_group_enabled() const;
+@@ find
+	bool is_multiview_shader_group_enabled() const;
+@@ replace
+	bool is_multiview_shader_group_enabled() const;
+	// whether p_shader's depth variants are built, a first ask starts them beside the frame - xlinka
+	bool is_depth_pass_ready(ShaderData *p_shader, bool p_multiview);
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_mobile/scene_shader_forward_mobile.cpp
+@@ hunk: new code builds its depth variants again
+@@ near: void SceneShaderForwardMobile::ShaderData::set_code(const String &p_code) {
+@@ find
+	uses_depth_prepass_alpha = false;
+@@ replace
+	uses_depth_prepass_alpha = false;
+	depth_pass_built[0] = false;
+	depth_pass_built[1] = false;
+@@ end
+
+@@ hunk: depth only pipeline in the colour pass
+@@ near: // Convert the specialization from the key to pipeline specialization constants.
+@@ find
+	// Convert the specialization from the key to pipeline specialization constants.
+	Vector<RD::PipelineSpecializationConstant> specialization_constants;
+@@ replace
+	if (p_pipeline_key.version == SHADER_VERSION_DEPTH_PASS || p_pipeline_key.version == SHADER_VERSION_DEPTH_PASS_MULTIVIEW) {
+		// the colour attachment stays bound but only depth is written, coverage from its dummy alpha would drop the depth too - xlinka
+		blend_state = RD::PipelineColorBlendState::create_disabled(1);
+		blend_state.attachments.write[0].write_r = false;
+		blend_state.attachments.write[0].write_g = false;
+		blend_state.attachments.write[0].write_b = false;
+		blend_state.attachments.write[0].write_a = false;
+		multisample_state.enable_alpha_to_coverage = false;
+		multisample_state.enable_alpha_to_one = false;
+	}
+
+	// Convert the specialization from the key to pipeline specialization constants.
+	Vector<RD::PipelineSpecializationConstant> specialization_constants;
+@@ end
+
+@@ hunk: depth variants
+@@ near: // Multiview versions of our shaders.
+@@ find
+				shader_versions.push_back(ShaderRD::VariantDefine(shader_group_multiview, base_define + "\n#define USE_MULTIVIEW\n#define MODE_RENDER_MOTION_VECTORS\n", false)); // SHADER_VERSION_MOTION_VECTORS_MULTIVIEW
+@@ replace
+				shader_versions.push_back(ShaderRD::VariantDefine(shader_group_multiview, base_define + "\n#define USE_MULTIVIEW\n#define MODE_RENDER_MOTION_VECTORS\n", false)); // SHADER_VERSION_MOTION_VECTORS_MULTIVIEW
+
+				// depth of alpha surfaces with a depth prepass, no shadow defines so IN_SHADOW_PASS stays false, built on first use - xlinka
+				int depth_group = fp16 ? SHADER_GROUP_FP16_DEPTH : SHADER_GROUP_FP32_DEPTH;
+				int depth_group_multiview = fp16 ? SHADER_GROUP_FP16_DEPTH_MULTIVIEW : SHADER_GROUP_FP32_DEPTH_MULTIVIEW;
+				shader_versions.push_back(ShaderRD::VariantDefine(depth_group, base_define + "\n#define MODE_RENDER_DEPTH\n#define MODE_DEPTH_COLOR_ATTACHMENT\n", default_enabled)); // SHADER_VERSION_DEPTH_PASS
+				shader_versions.push_back(ShaderRD::VariantDefine(depth_group_multiview, base_define + "\n#define USE_MULTIVIEW\n#define MODE_RENDER_DEPTH\n#define MODE_DEPTH_COLOR_ATTACHMENT\n", false)); // SHADER_VERSION_DEPTH_PASS_MULTIVIEW
+@@ end
+
+@@ hunk: depth groups wait for a first use
+@@ near: shader.initialize(shader_versions, p_defines, immutable_samplers, dynamic_buffers);
+@@ find
+		shader.initialize(shader_versions, p_defines, immutable_samplers, dynamic_buffers);
+@@ replace
+		shader.initialize(shader_versions, p_defines, immutable_samplers, dynamic_buffers);
+		// most materials never draw a prepass depth, so its groups wait for one that does - xlinka
+		const uint32_t depth_groups = (1u << SHADER_GROUP_FP32_DEPTH) | (1u << SHADER_GROUP_FP32_DEPTH_MULTIVIEW) | (1u << SHADER_GROUP_FP16_DEPTH) | (1u << SHADER_GROUP_FP16_DEPTH_MULTIVIEW);
+		shader.set_speculative_groups(depth_groups);
+		shader.set_lazy_groups(depth_groups);
+@@ end
+
+@@ hunk: fp32 depth group
+@@ near: void SceneShaderForwardMobile::enable_fp32_shader_group() {
+@@ find
+	shader.enable_group(SHADER_GROUP_FP32);
+@@ replace
+	shader.enable_group(SHADER_GROUP_FP32);
+	shader.enable_group(SHADER_GROUP_FP32_DEPTH);
+@@ end
+
+@@ hunk: fp16 depth group
+@@ near: void SceneShaderForwardMobile::enable_fp16_shader_group() {
+@@ find
+	shader.enable_group(SHADER_GROUP_FP16);
+@@ replace
+	shader.enable_group(SHADER_GROUP_FP16);
+	shader.enable_group(SHADER_GROUP_FP16_DEPTH);
+@@ end
+
+@@ hunk: multiview depth groups and the readiness query
+@@ near: void SceneShaderForwardMobile::enable_multiview_shader_group() {
+@@ find
+	if (shader.is_group_enabled(SHADER_GROUP_FP32)) {
+		shader.enable_group(SHADER_GROUP_FP32_MULTIVIEW);
+	}
+
+	if (shader.is_group_enabled(SHADER_GROUP_FP16)) {
+		shader.enable_group(SHADER_GROUP_FP16_MULTIVIEW);
+	}
+}
+@@ replace
+	if (shader.is_group_enabled(SHADER_GROUP_FP32)) {
+		shader.enable_group(SHADER_GROUP_FP32_MULTIVIEW);
+		shader.enable_group(SHADER_GROUP_FP32_DEPTH_MULTIVIEW);
+	}
+
+	if (shader.is_group_enabled(SHADER_GROUP_FP16)) {
+		shader.enable_group(SHADER_GROUP_FP16_MULTIVIEW);
+		shader.enable_group(SHADER_GROUP_FP16_DEPTH_MULTIVIEW);
+	}
+}
+
+bool SceneShaderForwardMobile::is_depth_pass_ready(ShaderData *p_shader, bool p_multiview) {
+	bool &built = p_shader->depth_pass_built[p_multiview ? 1 : 0];
+	if (built) {
+		return true;
+	}
+	int group = use_fp16 ? SHADER_GROUP_FP16_DEPTH : SHADER_GROUP_FP32_DEPTH;
+	if (p_multiview) {
+		group = use_fp16 ? SHADER_GROUP_FP16_DEPTH_MULTIVIEW : SHADER_GROUP_FP32_DEPTH_MULTIVIEW;
+	}
+	if (p_shader->version.is_null() || !shader.is_group_enabled(group)) {
+		return false;
+	}
+	built = shader.version_lazy_group_ready_or_start(p_shader->version, group);
+	return built;
+}
+@@ end
+
+@@ file: servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile.glsl
+@@ hunk: depth draw output
+@@ near: layout(location = 4) out float depth_output_buffer;
+@@ find
+layout(location = 4) out float depth_output_buffer;
+
+#endif // MODE_RENDER_MATERIAL
+@@ replace
+layout(location = 4) out float depth_output_buffer;
+
+#endif // MODE_RENDER_MATERIAL
+
+#ifdef MODE_DEPTH_COLOR_ATTACHMENT
+// the colour pass attachment a prepass depth draw shares, its writes are masked off - xlinka
+layout(location = 0) out vec4 frag_color;
+#endif // MODE_DEPTH_COLOR_ATTACHMENT
+@@ end
+
+@@ hunk: depth draw writes its output
+@@ near: emission_output_buffer.rgb = emission;
+@@ find
+	emission_output_buffer.a = 0.0;
+#endif // MODE_RENDER_MATERIAL
+@@ replace
+	emission_output_buffer.a = 0.0;
+#endif // MODE_RENDER_MATERIAL
+
+#ifdef MODE_DEPTH_COLOR_ATTACHMENT
+	frag_color = vec4(0.0);
+#endif // MODE_DEPTH_COLOR_ATTACHMENT
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h
+@@ hunk: alpha depth pass mode
+@@ near: PASS_MODE_DEPTH_MATERIAL,
+@@ find
+		PASS_MODE_MOTION_VECTORS,
+	};
+@@ replace
+		PASS_MODE_MOTION_VECTORS,
+		// depth of the alpha list's prepass surfaces, inside the colour pass before the opaque list - xlinka
+		PASS_MODE_ALPHA_DEPTH,
+	};
+@@ end
+
+@@ hunk: frame flag
+@@ near: bool used_screen_texture = false;
+@@ find
+		bool used_depth_texture = false;
+		bool used_lightmap = false;
+@@ replace
+		bool used_depth_texture = false;
+		bool used_alpha_depth = false;
+		bool used_lightmap = false;
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+@@ hunk: prepass threshold for the depth draws
+@@ near: p_render_data->scene_data->directional_light_count = 0;
+@@ find
+	p_render_data->scene_data->opaque_prepass_threshold = 0.0;
+@@ replace
+	// only the prepass depth draws read it, they write depth where a surface is at least this solid, as the clustered depth prepass does - xlinka
+	p_render_data->scene_data->opaque_prepass_threshold = 0.99f;
+@@ end
+
+@@ hunk: depth sweep before the opaque list
+@@ near: RD::FramebufferFormatID fb_format = RD::get_singleton()->framebuffer_get_format(framebuffer);
+@@ find
+				copy_effects->copy_to_drawlist(draw_list, fb_format, texture, convert_to_linear, 2.0f);
+			}
+		}
+
+@@ replace
+				copy_effects->copy_to_drawlist(draw_list, fb_format, texture, convert_to_linear, 2.0f);
+			}
+		}
+
+		if (scene_state.used_alpha_depth) {
+			// alpha surfaces with a depth prepass write the depth of their solid parts first, so their own back faces and
+			// whatever sits behind them stay hidden, and a depth texture copied after this pass holds them - xlinka
+			RD::get_singleton()->draw_command_begin_label("Render Transparent Depth");
+			RID alpha_depth_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_ALPHA, p_render_data, is_multiview, radiance_texture, samplers, true);
+			RenderListParameters render_list_params(render_list[RENDER_LIST_ALPHA].elements.ptr(), render_list[RENDER_LIST_ALPHA].element_info.ptr(), render_list[RENDER_LIST_ALPHA].elements.size(), reverse_cull, PASS_MODE_ALPHA_DEPTH, alpha_depth_uniform_set, base_specialization, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, !is_reflection_probe);
+			render_list_params.framebuffer_format = fb_format;
+			render_list_params.subpass = RD::get_singleton()->draw_list_get_current_pass();
+			_render_list(draw_list, fb_format, &render_list_params, 0, render_list_params.element_count);
+			RD::get_singleton()->draw_command_end_label();
+		}
+
+@@ end
+
+@@ hunk: frame flag reset
+@@ near: void RenderForwardMobile::_fill_render_list(RenderListType p_render_list, const RenderDataRD *p_render_data, PassMode p_pass_mode, bool p_append) {
+@@ find
+		scene_state.used_depth_texture = false;
+		scene_state.used_lightmap = false;
+@@ replace
+		scene_state.used_depth_texture = false;
+		scene_state.used_alpha_depth = false;
+		scene_state.used_lightmap = false;
+@@ end
+
+@@ hunk: frame flag set
+@@ near: bool force_alpha = unlikely(get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_OVERDRAW);
+@@ find
+				if (force_alpha || (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA)) {
+					render_list[RENDER_LIST_ALPHA].add_element(surf);
+				}
+@@ replace
+				if (force_alpha || (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA)) {
+					render_list[RENDER_LIST_ALPHA].add_element(surf);
+					// the clustered renderer puts these in its depth prepass, here they draw their depth at the start of the colour pass - xlinka
+					if (!force_alpha && (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH)) {
+						scene_state.used_alpha_depth = true;
+					}
+				}
+@@ end
+
+@@ hunk: pass dispatch
+@@ near: void RenderForwardMobile::_render_list(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element) {
+@@ find
+			_render_list_template<PASS_MODE_DEPTH_MATERIAL>(p_draw_list, p_framebuffer_Format, p_params, p_from_element, p_to_element);
+		} break;
+@@ replace
+			_render_list_template<PASS_MODE_DEPTH_MATERIAL>(p_draw_list, p_framebuffer_Format, p_params, p_from_element, p_to_element);
+		} break;
+		case PASS_MODE_ALPHA_DEPTH: {
+			_render_list_template<PASS_MODE_ALPHA_DEPTH>(p_draw_list, p_framebuffer_Format, p_params, p_from_element, p_to_element);
+		} break;
+@@ end
+
+@@ hunk: only prepass surfaces of the alpha list
+@@ near: const GeometryInstanceForwardMobile *inst = surf->owner;
+@@ find
+		if (inst->instance_count == 0) {
+			continue;
+		}
+@@ replace
+		if (inst->instance_count == 0) {
+			continue;
+		}
+
+		if constexpr (p_pass_mode == PASS_MODE_ALPHA_DEPTH) {
+			const uint32_t prepass_flags = GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA;
+			if ((surf->flags & prepass_flags) != prepass_flags) {
+				continue;
+			}
+		}
+@@ end
+
+@@ hunk: own material for the depth draw
+@@ near: bool shadow_pass = (p_pass_mode == PASS_MODE_SHADOW) || (p_pass_mode == PASS_MODE_SHADOW_DP);
+@@ find
+			mesh_surface = surf->surface_shadow;
+
+		} else {
+@@ replace
+			mesh_surface = surf->surface_shadow;
+
+		} else if (p_pass_mode == PASS_MODE_ALPHA_DEPTH) {
+			// the surface's own material, its fragment decides what is solid enough to write depth - xlinka
+			material_uniform_set = surf->material_uniform_set;
+			shader = surf->shader;
+			mesh_surface = surf->surface;
+
+		} else {
+@@ end
+
+@@ hunk: depth variants built or skipped
+@@ near: //find cull variant
+@@ find
+		//find cull variant
+@@ replace
+		if constexpr (p_pass_mode == PASS_MODE_ALPHA_DEPTH) {
+			if (!scene_shader.is_depth_pass_ready(shader, p_params->view_count > 1)) {
+				continue;
+			}
+		}
+
+		//find cull variant
+@@ end
+
+@@ hunk: depth version
+@@ near: pipeline_key.version = SceneShaderForwardMobile::SHADER_VERSION_DEPTH_PASS_WITH_MATERIAL;
+@@ find
+				pipeline_key.version = SceneShaderForwardMobile::SHADER_VERSION_DEPTH_PASS_WITH_MATERIAL;
+			} break;
+@@ replace
+				pipeline_key.version = SceneShaderForwardMobile::SHADER_VERSION_DEPTH_PASS_WITH_MATERIAL;
+			} break;
+			case PASS_MODE_ALPHA_DEPTH: {
+				pipeline_key.version = p_params->view_count > 1 ? SceneShaderForwardMobile::SHADER_VERSION_DEPTH_PASS_MULTIVIEW : SceneShaderForwardMobile::SHADER_VERSION_DEPTH_PASS;
+			} break;
+@@ end
+
+@@ hunk: depth draw never waits
+@@ near: RSE::PipelineSource pipeline_source = pipeline_key.ubershader ? RSE::PIPELINE_SOURCE_DRAW : RSE::PIPELINE_SOURCE_SPECIALIZATION;
+@@ find
+				pipeline_rd = shader->pipeline_hash_map.get_pipeline(pipeline_key, pipeline_hash, pipeline_key.ubershader == (ubershader_iterations - 1), pipeline_source);
+@@ replace
+				// a prepass depth draw never waits, the surface keeps its old look for the frames its pipeline builds - xlinka
+				const bool wait_for_pipeline = p_pass_mode != PASS_MODE_ALPHA_DEPTH && pipeline_key.ubershader == (ubershader_iterations - 1);
+				pipeline_rd = shader->pipeline_hash_map.get_pipeline(pipeline_key, pipeline_hash, wait_for_pipeline, pipeline_source);
+@@ end

@@ -9,14 +9,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Assets.Interop.Unity;
 
-// Avatars and prefabs read out of a scene or prefab graph.
-//
-// Every object carrying an avatar descriptor is an avatar, named as the scene names it: creators keep a
-// Quest copy, a FinalIK copy and two colourways side by side, and the names are what tell them apart. A
-// prefab with a model placed in it but no descriptor (an outfit, a prop) is offered as an object. A package
-// also ships its history: dozens of work-in-progress and backup scenes holding near copies of the same
-// avatar. Those are listed apart from the scenes it ships to upload from, by the folder and file names
-// creators actually use for them. -xlinka
 public static class UnitySceneCandidates
 {
     // ---- finding ----
@@ -31,7 +23,7 @@ public static class UnitySceneCandidates
         {
             if (obj.IsModelNode || obj.InEditorOnly || !obj.Components.Any(UnityCandidateFinder.IsDescriptor))
                 continue;
-            // A descriptor nested inside another avatar is that avatar's leftover, not a second one.
+            // a descriptor nested under another avatar is that avatar's leftover, not a second avatar
             if (avatars.Any(a => obj.IsUnder(a)))
                 continue;
             avatars.RemoveAll(a => a.IsUnder(obj));
@@ -40,29 +32,39 @@ public static class UnitySceneCandidates
         foreach (var root in avatars)
         {
             var main = MainPart(graph, root);
-            if (main == null)
+            var body = UnpackedModel(graph, root, main);
+            bool own = main == null && body == null && UnityCandidateFinder.OwnDrawing(root, graph.Archive).Own;
+            if (main == null && body == null && !own)
                 continue;
+            // one model placed many times has the same name each time, the parent of each placement tells the skins apart
+            bool twin = !string.IsNullOrWhiteSpace(root.Name) && avatars.Count(a => a.Name == root.Name) > 1;
+            string name = twin && !string.IsNullOrWhiteSpace(root.Parent?.Name) ? root.Parent!.Name : root.Name;
             var candidate = new UnityImportCandidate
             {
-                Name = string.IsNullOrWhiteSpace(root.Name) ? main.Model.Name : root.Name,
+                Name = string.IsNullOrWhiteSpace(name) ? (body ?? main?.Model)?.Name ?? file.Name : name,
                 SourcePath = file.Path,
                 Kind = UnityImportCandidate.Shape.Instance,
                 Section = listing,
-                Model = main.Model,
+                Model = body ?? main?.Model ?? file,
+                OwnObjects = own,
                 IsAvatar = true,
+                StartsOn = root.ActiveInHierarchy,
                 Renderers = graph.Parts.Count(p => p.Root.IsUnder(root)),
             };
             candidate.AwaitPrepare(file, root.Id);
             found.Add(candidate);
         }
-        if (!prefab || avatars.Count > 0)
+        if (avatars.Count > 0)
             return;
         foreach (var root in graph.Roots)
         {
             if (root.EditorOnly)
                 continue;
-            var main = MainPart(graph, root);
-            if (main == null)
+            var main = prefab ? MainPart(graph, root) : null;
+            var drawing = main == null ? UnityCandidateFinder.OwnDrawing(root, graph.Archive) : default;
+            // in a scene only things with bones or a humanoid body stand apart as candidates, the rest is world
+            var table = drawing.Own ? UnityHumanoidTable.Of(root, graph.Archive) : null;
+            if (main == null && !(drawing.Own && (prefab || drawing.Skinned || table != null)))
                 continue;
             var candidate = new UnityImportCandidate
             {
@@ -70,7 +72,9 @@ public static class UnitySceneCandidates
                 SourcePath = file.Path,
                 Kind = UnityImportCandidate.Shape.Instance,
                 Section = listing,
-                Model = main.Model,
+                Model = main?.Model ?? file,
+                OwnObjects = main == null,
+                IsAvatar = table != null,
                 Renderers = graph.Parts.Count(p => p.Root.IsUnder(root)),
             };
             candidate.AwaitPrepare(file, root.Id);
@@ -78,8 +82,7 @@ public static class UnitySceneCandidates
         }
     }
 
-    // The model the rest hangs off: the avatar root itself when it is a placed model, or else the largest
-    // model file placed under it, which is the body.
+    // main part, the avatar root itself if its a placed model, else the largest model file under it, the body
     private static UnityModelPart? MainPart(UnityPrefabGraph graph, UnitySceneObject root)
     {
         if (root.IsPartRoot && root.Part != null)
@@ -90,6 +93,117 @@ public static class UnitySceneCandidates
                 best = part;
         return best;
     }
+
+    private const int SkinnedRendererClass = 137;
+    private const int MeshRendererClass = 23;
+    private const int MeshFilterClass = 33;
+
+    // a body unpacked in the project keeps its model files meshes on the avatars own objects, with no placement of
+    // that file at all. the file most of those skins draw from is the body, ahead of a smaller prop placed beside it
+    // an unpacked cat with placed glasses came in as just the glasses otherwise -xlinka
+    private static UnityPackageAsset? UnpackedModel(UnityPrefabGraph graph, UnitySceneObject root, UnityModelPart? placed)
+    {
+        if (root.IsPartRoot || root.Part != null)
+            return null;
+        var votes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var obj in OwnObjects(root))
+            foreach (var d in obj.Components)
+                if (!d.Stripped && d.ClassId == SkinnedRendererClass && d["m_Mesh"]?.Ref.Guid is { Length: > 0 } guid
+                    && graph.Archive.Find(guid) is { File: not null } asset && UnityCandidateFinder.IsModelFile(asset))
+                    votes[guid] = votes.GetValueOrDefault(guid) + 1;
+        if (votes.Count == 0)
+            return null;
+        var model = graph.Archive.Find(votes.OrderByDescending(v => v.Value).First().Key)!;
+        return placed != null && placed.Model.Size >= model.Size ? null : model;
+    }
+
+    // the avatars own objects below its root, placed models and editor only branches left out
+    private static IEnumerable<UnitySceneObject> OwnObjects(UnitySceneObject root)
+    {
+        var stack = new Stack<UnitySceneObject>();
+        foreach (var child in root.Children)
+            stack.Push(child);
+        while (stack.Count > 0)
+        {
+            var obj = stack.Pop();
+            if (obj.EditorOnly || obj.Part != null)
+                continue;
+            yield return obj;
+            foreach (var child in obj.Children)
+                stack.Push(child);
+        }
+    }
+
+    // the unpacked body as the main model, rooted at the avatar root. each object below writes its own pose, state,
+    // materials and shape weights, keyed by the models ids for its path like a placements overrides
+    private static UnityModelPart UnpackedPart(UnitySceneObject root, UnityPackageAsset model)
+    {
+        var part = new UnityModelPart { Model = model, Root = root };
+        foreach (var obj in OwnObjects(root))
+        {
+            var path = PathBelow(obj, root);
+            if (path == null)
+                continue;
+            if (!obj.Active)
+                foreach (bool withRoot in new[] { true, false })
+                    part.ActiveById[UnityModelMeta.GameObjectId(path, withRoot)] = false;
+            part.TransformOverrides[UnityModelMeta.ObjectId("Transform", path, withRootLevel: true)] = new Dictionary<string, float>(StringComparer.Ordinal)
+            {
+                ["m_LocalPosition.x"] = obj.Position.x, ["m_LocalPosition.y"] = obj.Position.y, ["m_LocalPosition.z"] = obj.Position.z,
+                ["m_LocalRotation.x"] = obj.Rotation.x, ["m_LocalRotation.y"] = obj.Rotation.y,
+                ["m_LocalRotation.z"] = obj.Rotation.z, ["m_LocalRotation.w"] = obj.Rotation.w,
+                ["m_LocalScale.x"] = obj.Scale.x, ["m_LocalScale.y"] = obj.Scale.y, ["m_LocalScale.z"] = obj.Scale.z,
+            };
+            foreach (var d in obj.Components)
+            {
+                if (d.Stripped || (d.ClassId != SkinnedRendererClass && d.ClassId != MeshRendererClass))
+                    continue;
+                string type = d.ClassId == SkinnedRendererClass ? "SkinnedMeshRenderer" : "MeshRenderer";
+                var slots = new SortedDictionary<int, string>();
+                if (d["m_Materials"] is UnitySeq materials)
+                    for (int i = 0; i < materials.Items.Count; i++)
+                        if (materials.Items[i].Ref.Guid is { Length: > 0 } guid)
+                            slots[i] = guid;
+                SortedDictionary<int, float>? weights = null;
+                if (d["m_BlendShapeWeights"] is UnitySeq saved && saved.Items.Count > 0)
+                {
+                    weights = new SortedDictionary<int, float>();
+                    for (int i = 0; i < saved.Items.Count; i++)
+                        weights[i] = saved.Items[i].Float();
+                }
+                bool enabled = (d["m_Enabled"]?.Int(1) ?? 1) != 0;
+                foreach (bool withRoot in new[] { true, false })
+                {
+                    long id = UnityModelMeta.ObjectId(type, path, withRoot);
+                    if (slots.Count > 0)
+                        part.MaterialsById[id] = slots;
+                    if (!enabled)
+                        part.EnabledById[id] = false;
+                    if (weights != null)
+                        part.ShapeWeights[id] = weights;
+                }
+            }
+        }
+        return part;
+    }
+
+    // names from below the root down to the object, the path the model file gives the same node
+    private static string? PathBelow(UnitySceneObject obj, UnitySceneObject root)
+    {
+        var names = new List<string>();
+        var at = obj;
+        for (; at != null && !ReferenceEquals(at, root); at = at.Parent)
+            names.Add(at.Name);
+        if (at == null || names.Count == 0)
+            return null;
+        names.Reverse();
+        return string.Join('/', names);
+    }
+
+    // a mesh the unpacked bodys model file draws itself, nothing to build for it on the projects side
+    private static bool DrawsFrom(UnitySceneObject obj, UnityPackageAsset model)
+        => obj.Components.Any(d => !d.Stripped && (d.ClassId == SkinnedRendererClass || d.ClassId == MeshFilterClass)
+            && string.Equals(d["m_Mesh"]?.Ref.Guid, model.Guid, StringComparison.OrdinalIgnoreCase));
 
     // ---- listing ----
 
@@ -108,8 +222,8 @@ public static class UnitySceneCandidates
         return path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) ? UnityImportCandidate.Listing.Prefab : UnityImportCandidate.Listing.Scene;
     }
 
-    // A word at the start of a name or after a separator or a case change: "WIP_Versions", "Older_Versions",
-    // "_Trial1", "Backups_Prefabs", but not "Golden" or "Ferret".
+    // a word at the start, after a separator or after a case change, "WIP_Versions", "Older_Versions", "_Trial1",
+    // "Backups_Prefabs" match, "Golden" and "Ferret" dont
     private static bool HasWord(string segment)
     {
         foreach (var word in OlderWords)
@@ -126,7 +240,6 @@ public static class UnitySceneCandidates
         return false;
     }
 
-    // Scenes a creator names as the ones to use come before the rest of their section.
     public static int Rank(string path)
     {
         var name = System.IO.Path.GetFileNameWithoutExtension(path);
@@ -136,7 +249,7 @@ public static class UnitySceneCandidates
         return 1;
     }
 
-    // The highest version number in a file name ("_V110_" -> 110), so the newest of a run comes first.
+    // highest version number in the file name, "_V110_" -> 110, so the newest of a run sorts first
     public static int Version(string path)
     {
         var name = System.IO.Path.GetFileNameWithoutExtension(path);
@@ -165,26 +278,39 @@ public static class UnitySceneCandidates
             return;
         }
         var main = MainPart(graph, root);
-        if (main == null)
+        bool unpacked = false;
+        if (UnpackedModel(graph, root, main) is { } body)
+        {
+            main = UnpackedPart(root, body);
+            unpacked = true;
+        }
+        if (main == null && !candidate.OwnObjects)
             return;
-        candidate.Model = main.Model;
         candidate.RootScale = root.Scale;
-        candidate.AuthoredRoot = !root.IsPartRoot;
-        candidate.ModelName = main.Root.Name;
-        foreach (var (id, slots) in main.MaterialsById)
-            candidate.MaterialsById[id] = slots;
-        foreach (var (id, on) in main.ActiveById)
-            candidate.ActiveById[id] = on;
-        foreach (var (id, on) in main.EnabledById)
-            candidate.EnabledById[id] = on;
-        foreach (var (id, fields) in main.TransformOverrides)
-            candidate.TransformOverrides[id] = fields;
-        foreach (var (id, name) in main.NamesById)
-            candidate.NamesById[id] = name;
-        foreach (var (id, weights) in main.ShapeWeights)
-            candidate.ShapeWeights[id] = weights;
+        candidate.AuthoredRoot = !root.IsPartRoot && !unpacked;
+        if (main != null)
+        {
+            candidate.Model = main.Model;
+            candidate.ModelName = main.Root.Name;
+            foreach (var (id, slots) in main.MaterialsById)
+                candidate.MaterialsById[id] = slots;
+            foreach (var (id, on) in main.ActiveById)
+                candidate.ActiveById[id] = on;
+            foreach (var (id, on) in main.EnabledById)
+                candidate.EnabledById[id] = on;
+            foreach (var (id, fields) in main.TransformOverrides)
+                candidate.TransformOverrides[id] = fields;
+            foreach (var (id, name) in main.NamesById)
+                candidate.NamesById[id] = name;
+            foreach (var (id, weights) in main.ShapeWeights)
+                candidate.ShapeWeights[id] = weights;
+        }
+        else
+        {
+            candidate.AvatarTable = UnityHumanoidTable.Of(root, graph.Archive);
+        }
 
-        // Nodes, parents first, for everything under the avatar's root.
+        // everything under the avatar root, parents first
         var under = new List<UnitySceneObject>();
         var seen = new HashSet<UnitySceneObject>();
         var stack = new Stack<UnitySceneObject>();
@@ -199,12 +325,14 @@ public static class UnitySceneCandidates
                 stack.Push(obj.Children[i]);
         }
         foreach (var obj in under)
-            obj.Node = NodeFor(obj, root, main);
+            obj.Node = NodeFor(obj, root, main, unpacked);
         foreach (var obj in under)
         {
             if (obj.Part != null || ReferenceEquals(obj, root) || obj.Node == null)
                 continue;
             candidate.AddedObjects.Add(obj.Node);
+            if (obj.Node.Path != null)
+                candidate.NodesByPath.TryAdd(obj.Node.Path, obj.Node);
         }
         foreach (var part in graph.Parts)
             if (!ReferenceEquals(part, main) && part.Root.IsUnder(root) && !part.Root.InEditorOnly)
@@ -228,15 +356,18 @@ public static class UnitySceneCandidates
             foreach (var doc in obj.Components)
                 if (!ReferenceEquals(doc, descriptor))
                     UnityCandidateFinder.Classify(candidate, doc, obj.Node);
-            if (obj.Part == null)
-                UnityCandidateFinder.CollectMesh(candidate, obj.Components, obj.Node);
+            if (obj.Part == null && !(unpacked && DrawsFrom(obj, main!.Model)))
+                UnityCandidateFinder.CollectMesh(candidate, obj.Components, obj.Node, graph.Archive);
         }
-        candidate.Renderers = 1 + candidate.Parts.Count;
-        foreach (var missing in graph.Missing.Where(m => m.Parent != null && m.Parent.IsUnder(root)).Select(m => m.Name).Distinct().Take(8))
-            candidate.Notes.Add($"Placed in the setup but not in the package: {missing}");
+        candidate.Renderers = (candidate.OwnObjects ? candidate.Meshes.Count : 1) + candidate.Parts.Count;
+        // one line naming every part, a body built on a second package left most of them unnamed past the eighth - xlinka
+        var lost = graph.Missing.Where(m => m.Parent != null && m.Parent.IsUnder(root)).Select(m => m.Name).Distinct().ToList();
+        if (lost.Count > 0)
+            candidate.Notes.Add($"Placed in the setup but not in the package ({lost.Count}): {string.Join(", ", lost)}");
     }
 
-    private static UnityNodeRef? NodeFor(UnitySceneObject obj, UnitySceneObject root, UnityModelPart main)
+    // an unpacked bodys objects carry their path below the root, so each finds the models own node of that path
+    private static UnityNodeRef? NodeFor(UnitySceneObject obj, UnitySceneObject root, UnityModelPart? main, bool unpacked = false)
     {
         if (obj.Node != null)
             return obj.Node;
@@ -247,16 +378,17 @@ public static class UnitySceneCandidates
                 ? new UnityNodeRef { ModelId = UnityModelPart.RootTransform, Part = part, Name = obj.Name, Active = obj.Active, Position = obj.Position, Rotation = obj.Rotation, Scale = obj.Scale }
                 : new UnityNodeRef { ModelId = obj.ModelId, ModelIdAlt = obj.ModelIdAlt, Part = part, Name = obj.Name };
             if (obj.IsPartRoot && part != null && obj.Parent != null)
-                obj.Node.Parent = NodeFor(obj.Parent, root, main);
+                obj.Node.Parent = NodeFor(obj.Parent, root, main, unpacked);
             return obj.Node;
         }
         if (ReferenceEquals(obj, root))
             return obj.Node = new UnityNodeRef { IsImportRoot = true, Name = obj.Name };
-        var parent = obj.Parent != null ? NodeFor(obj.Parent, root, main) : null;
+        var parent = obj.Parent != null ? NodeFor(obj.Parent, root, main, unpacked) : null;
         if (parent == null)
             return null;
         return obj.Node = new UnityNodeRef
         {
+            Path = unpacked ? PathBelow(obj, root) : null,
             Parent = parent,
             Name = obj.Name,
             Active = obj.Active,

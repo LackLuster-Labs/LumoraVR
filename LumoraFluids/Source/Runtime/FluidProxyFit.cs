@@ -10,53 +10,34 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// An avatar's collision proxies, one per body part its rig has: a box for each sole and toe, a box for each hand, a
-// capsule for each limb segment and the chest, a sphere for the head. Two sets share one list of frames:
-//   Proxies, the outer set, sized to the outermost surface: all the collision an avatar gets at Reduced LOD, with no
-//   mesh data, or past the skin budget;
-//   Inner, the backstop, sized INSIDE the closed surface (skin, clothes, never hair cards): what a person skinned on
-//   the GPU keeps, so nothing that slips past the skin tunnels into the body, while the skin is what fluid meets.
-// A head with long hair must not grow its sphere: the outer head sphere is fitted round the head's own points near
-// its middle, and the inner one from the closed points only.
-//
-// Prepare (world thread) reads the rig as it stands and makes rig-default proxies from bone lengths at once, so a
-// person is never without shapes. Fit (worker) makes a new instance sized to the contact mesh's points, the outermost
-// surface where the part is cut, so a sole box sits on the shoe's tread and not on the bare foot inside it. A fit more
-// than 3x its rig default, or from under 20 points, keeps the default; the inner set falls back to the outer one
-// shrunk.
-//
-// Every proxy lives in a frame of its own, upright for soles (world up at equip is the sole's normal, whatever roll the
-// foot bone was imported with), along the bone for limbs, the point cloud's own axes for hands. Each frame is stored
-// relative to its part bone, so the gather poses it as part bone x frame every frame, and its sizes are metres at
-// equip that scale with the avatar. -xlinka
 public sealed class FluidProxyFit
 {
     public const int MinPoints = 20;
     public const float MaxGrowth = 3f;
     public const float Percentile = 0.9f;
-    // the outer head sphere and limb capsules: how much of the surface they take in (hair and skirts stay out)
+    // outer head sphere and limb capsules, how much of the surface they take in, hair and skirts stay out
     public const float OuterPercentile = 0.75f;
-    // the inner set: the radius most of the closed surface stays outside, shrunk again by InnerScale
+    // inner set, the radius most of the closed surface stays outside, shrunk again by InnerScale
     public const float InnerPercentile = 0.1f;
     public const float InnerScale = 0.8f;
     // sectors round a limb's axis for its inner radius
     public const int Sectors = 8;
     // slices along a limb's segment for its inner radius
     public const int Slices = 4;
-    // an inner box's share of its part's middle 60% (est.)
+    // an inner box's share of its part's middle 60%, rough guess
     public const float InnerBoxScale = 0.6f;
 
     public readonly bool[] PartPresent = new bool[FluidBodyParts.Count];
-    // The part bones' LocalToWorld at equip.
+    // part bone LocalToWorld at equip
     public readonly float4x4[] PartWorld = new float4x4[FluidBodyParts.Count];
-    // Where each part's segment ends at equip: the next joint down the chain.
+    // end of each part's segment at equip, the next joint down the chain
     public readonly float3[] PartEnd = new float3[FluidBodyParts.Count];
 
-    // One per proxy: Bone is the index into Frames, Part the FluidBodyParts index, Person filled by the gather.
+    // one per proxy. Bone = index into Frames, Part = FluidBodyParts index, Person filled by the gather
     public readonly List<FluidProxyRecord> Proxies = new();
-    // The inner backstop, one per proxy, same Kind, Part and Bone (frame), smaller.
+    // inner backstop, one per proxy, same Kind Part and Bone frame but smaller
     public readonly List<FluidProxyRecord> Inner = new();
-    // Relative to the part bone: part bone LocalToWorld x frame = the proxy's frame in the world.
+    // relative to the part bone, part bone LocalToWorld x frame = proxy frame in world
     public readonly List<float4x4> Frames = new();
     public readonly List<string> Notes = new();
 
@@ -85,7 +66,7 @@ public sealed class FluidProxyFit
         }
     }
 
-    // World thread: the rig at equip and its default shapes.
+    // world thread, reads the rig at equip and its default shapes
     public static FluidProxyFit Prepare(Slot avatar, HumanoidRig? rig, AvatarFluidContact? contact)
     {
         var fit = new FluidProxyFit();
@@ -102,15 +83,14 @@ public sealed class FluidProxyFit
             fit.PartPresent[p] = bone != null;
             fit.PartWorld[p] = bone != null ? bone.LocalToWorld : float4x4.Identity;
         }
-        // The toes ride the foot bone when the rig has none of their own; give them the foot's box only.
         if (rig != null && rig.TryGetBone(BodyNode.LeftToes) == null)
             fit.PartPresent[FluidBodyParts.LeftToes] = false;
         if (rig != null && rig.TryGetBone(BodyNode.RightToes) == null)
             fit.PartPresent[FluidBodyParts.RightToes] = false;
         for (int p = 0; p < FluidBodyParts.Count; p++)
             fit.PartEnd[p] = fit.EndOf(rig, p);
-        // A foot that stands well above the avatar's root is not on the floor (a seated or odd rig): guess an ankle
-        // height instead of reaching down to the root.
+        // a foot well above the avatar root isnt on the floor, seated or some odd rig, so guess an ankle height and
+        // dont reach down to the root
         if (fit.PartPresent[FluidBodyParts.LeftFoot])
         {
             float ankle = Position(fit.PartWorld[FluidBodyParts.LeftFoot]).y - fit.FloorY;
@@ -121,7 +101,7 @@ public sealed class FluidProxyFit
         return fit;
     }
 
-    // Worker: a new fit sized to the contact mesh's points at equip. The prepared instance is left as it was.
+    // worker thread, returns a new fit sized to the contact mesh's points at equip, prepared is left untouched
     public static FluidProxyFit Fit(FluidProxyFit prepared, FluidContactMesh mesh)
     {
         var fit = prepared.CopyRig();
@@ -153,14 +133,13 @@ public sealed class FluidProxyFit
         return fit;
     }
 
-    // The proxy's frame in the world at equip.
     public float4x4 FrameWorldAtEquip(int proxy)
     {
         var record = Proxies[proxy];
         return PartWorld[record.Part] * Frames[(int)record.Bone];
     }
 
-    // The lowest point of a sole or toe box in the world at equip, along Up; NaN when that part has no box.
+    // lowest point of a sole or toe box at equip, world space, along Up. NaN when the part has no box
     public float SoleBottom(int part)
     {
         for (int i = 0; i < Proxies.Count; i++)
@@ -206,7 +185,7 @@ public sealed class FluidProxyFit
         }
     }
 
-    // The inner backstop from the outer shape: well inside it (est. 60%).
+    // inner backstop from the outer shape, well inside it, about 60% at a guess
     private static FluidProxyRecord Shrunk(FluidProxyRecord record)
     {
         var inner = record;
@@ -223,7 +202,7 @@ public sealed class FluidProxyFit
 
     private static bool IsHand(int part) => part is FluidBodyParts.LeftHand or FluidBodyParts.RightHand;
 
-    // Upright for soles, along the segment for limbs and hands, the world's axes at the bone for the head.
+    // upright for soles, along the segment for limbs and hands, world axes at the bone for the head
     private float4x4 DefaultFrame(int p)
     {
         var origin = Position(PartWorld[p]);
@@ -323,8 +302,8 @@ public sealed class FluidProxyFit
         }
         if (p == FluidBodyParts.Head)
         {
-            // Round the head's own middle: the points nearest the rig's guess at it, so long hair neither drags the
-            // centre down the back nor blows the radius past the shoulders.
+            // centre on the head's own middle, the points nearest the rig's guess, so long hair doesnt drag the
+            // centre down the back or blow the radius past the shoulders
             var centre = HeadCentre(frame, points);
             var distances = new float[points.Count];
             for (int i = 0; i < distances.Length; i++)
@@ -358,16 +337,16 @@ public sealed class FluidProxyFit
         }
     }
 
-    // The inner backstop from the closed surface's points, in the outer proxy's frame: boxes shrunk round the
-    // points' own bounds, a sphere and capsules at the radius 90% of the closed surface lies outside of, shrunk again.
+    // inner backstop from the closed surface points, in the outer proxy's frame
+    // boxes shrunk around the points' bounds, sphere and capsules at the radius 90% of the closed surface lies
+    // outside, shrunk again
     private bool TryFitInner(int p, in float4x4 frame, IReadOnlyList<float3> closed, in FluidProxyRecord outer, out FluidProxyRecord record)
     {
         float s = Scale;
         record = outer;
         if (outer.Kind == FluidLayout.ProxyBox)
         {
-            // The dense middle of the part, not its bounds: spread fingers and toes leave gaps a bounding box would
-            // fill, and the backstop would stand out between them.
+            // dense middle not bounds, spread fingers and toes leave gaps a box would fill and the backstop would stand out
             var xs = new float[closed.Count];
             var ys = new float[closed.Count];
             var zs = new float[closed.Count];
@@ -394,8 +373,9 @@ public sealed class FluidProxyFit
         }
         if (outer.Kind == FluidLayout.ProxySphere)
         {
-            // The largest sphere the closed surface holds round the skull's middle: a muzzle, a jaw or a mouth comes
-            // closer to the head's middle than its sides do, and a sphere of the head's mean size would stand out there.
+            // largest sphere the closed surface holds around the skull's middle
+            // a muzzle, jaw or mouth comes closer to the middle than the sides do, a sphere of the head's mean size
+            // would poke out there
             if (!InscribedSphere(closed, HeadCentre(frame, closed), 0.05f * s, 0.01f * s, out var centre, out float empty))
                 return false;
             float radius = System.Math.Clamp(empty * InnerScale, 0.025f * s, 0.095f * s);
@@ -404,9 +384,8 @@ public sealed class FluidProxyFit
             return true;
         }
         {
-            // Per slice along the segment and per sector round the axis: a spine sits at the back of the torso and
-            // the chest narrows to the neck, so one radius for every direction and every height would stand out. The
-            // thinnest slice and sector decides.
+            // per slice and sector since a spine sits at the torso's back and the chest narrows to the neck
+            // thinnest slice and sector decides
             var a = Position(frame);
             var axis = new float3(frame.c2.x, frame.c2.y, frame.c2.z);
             var ax = new float3(frame.c0.x, frame.c0.y, frame.c0.z);
@@ -448,8 +427,9 @@ public sealed class FluidProxyFit
         }
     }
 
-    // Over a grid of centres round start (reach, step), the one whose nearest surface point is farthest, among those
-    // the points enclose (some point within 37 degrees of each of fourteen directions); out: that centre and distance.
+    // grid of centres round start by reach and step, picks the one whose nearest surface point is farthest
+    // only centres the points enclose count, meaning a point within 37 degrees of each of 14 directions. out = that
+    // centre and distance
     private static bool InscribedSphere(IReadOnlyList<float3> points, float3 start, float reach, float step, out float3 centre, out float radius)
     {
         centre = start;
@@ -506,8 +486,6 @@ public sealed class FluidProxyFit
         return radius > 0f;
     }
 
-    // The middle of a head: start at the rig default's centre, keep the half of the points nearest it, and average
-    // them, twice.
     private float3 HeadCentre(in float4x4 frame, IReadOnlyList<float3> points)
     {
         var centre = frame.MultiplyPoint(new float3(0f, 0.08f * Scale, 0.02f * Scale));
@@ -543,7 +521,7 @@ public sealed class FluidProxyFit
         Inner.Add(inner);
     }
 
-    // The joint a part's segment runs to, with a guess past the end of a chain.
+    // joint a part's segment runs to, guessed past the end of a chain
     private float3 EndOf(HumanoidRig? rig, int p)
     {
         var origin = Position(PartWorld[p]);
@@ -591,8 +569,8 @@ public sealed class FluidProxyFit
         }
     }
 
-    // The point cloud's own axes, longest first, as a right-handed frame at its centre. Falls back to the given frame
-    // when the cloud is flat in every direction.
+    // point cloud axes longest first, as a right-handed frame at its centre
+    // falls back to the given frame when the cloud is flat in every direction
     private static float4x4 PrincipalFrame(IReadOnlyList<float3> points, in float4x4 fallback)
     {
         var centre = float3.Zero;
@@ -619,7 +597,7 @@ public sealed class FluidProxyFit
         if (e[i2] > e[i1]) (i1, i2) = (i2, i1);
         if (!(e[i0] > 1e-12f))
             return fallback;
-        // z along the longest axis, pointing the way the hand's segment runs; y the thinnest.
+        // z along the longest axis, pointing the way the hand's segment runs, y the thinnest
         var z = new float3(v[i0], v[3 + i0], v[6 + i0]);
         var x = new float3(v[i1], v[3 + i1], v[6 + i1]);
         var along = new float3(fallback.c2.x, fallback.c2.y, fallback.c2.z);
@@ -630,7 +608,7 @@ public sealed class FluidProxyFit
         return FromAxes(x, y, z, centre);
     }
 
-    // Cyclic Jacobi on a symmetric 3x3 (row major); columns of v are the eigenvectors.
+    // cyclic Jacobi on a symmetric 3x3, row major, columns of v are the eigenvectors
     private static void Jacobi(Span<float> a, Span<float> v, Span<float> eigen)
     {
         v.Clear();
@@ -691,7 +669,7 @@ public sealed class FluidProxyFit
         }
     }
 
-    // Frames are orthonormal at equip, so their inverse is the transpose.
+    // frames are orthonormal at equip, inverse = transpose
     private static float3 ToLocal(in float4x4 frame, in float3 p)
     {
         var d = p - Position(frame);
@@ -716,7 +694,7 @@ public sealed class FluidProxyFit
         var foot = rig?.TryGetBone(BodyNode.LeftFoot);
         if (head == null || foot == null || head.IsDestroyed || foot.IsDestroyed)
             return 0f;
-        // Head bone to ankle runs about 85% of standing height.
+        // head bone to ankle is about 85% of standing height
         return (head.GlobalPosition.y - foot.GlobalPosition.y) / 0.85f;
     }
 

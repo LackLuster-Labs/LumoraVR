@@ -6,8 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// Where the vertex or pixel is. Object space per pixel is the vertex's own position carried across, as
-// it was before any vertex offset.
+// object space per pixel is the vertex's own position carried across, before any vertex offset
 [Node("Input/Position", Description = "Where the vertex or pixel is.")]
 public sealed class Position : ShaderNode
 {

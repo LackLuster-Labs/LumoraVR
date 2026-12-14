@@ -6,8 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// Cone cage for the collider: base disc at the bottom, apex at the top, both measured from the
-// offset. Radius pad on the rim, height pad on the apex.
 [ComponentCategory("Utility/Gizmos")]
 [GizmoForComponent(typeof(ConeCollider))]
 public class ConeColliderGizmo : ColliderGizmo<ConeCollider>
@@ -27,8 +25,7 @@ public class ConeColliderGizmo : ColliderGizmo<ConeCollider>
         if (collider == null)
             return;
         float half = collider.Height.Value * 0.5f;
-        // The collider centres the cone on the offset, so the apex is half a height up and the shape
-        // is emitted downward from it.
+        // the collider centres the cone on the offset, so the apex is half a height up and the shape emits downward from it
         wire.Cone(Center + new float3(0f, half, 0f), float3.Down, collider.Radius.Value, collider.Height.Value);
     }
 

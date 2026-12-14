@@ -6,9 +6,9 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// A ledger cell with its system and table index, both ways: changed cells uploaded for reconcile, and the keeper's
-// bins coming back in the summary. Cell is the int4 of FluidSystem.Cells, bit for bit.
-// std430, 32 B; FluidLayout.glsli declares the same bytes.
+// ledger cell with system and table index, goes both ways. changed cells go up for reconcile, keeper bins come back
+// in the summary
+// Cell is FluidSystem.Cells' int4 bit for bit. std430, 32 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidLedgerEntry
 {

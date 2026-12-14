@@ -2,19 +2,17 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Audio;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Audio;
 
-// One filter: low-pass, high-pass, band-pass, notch, peaking, low or high shelf, or all-pass, with a low-pass or
-// high-pass steepened to 24 or 48 dB per octave by Slope. On an output it colours that one sound (a radio, a wall
-// between you and the band); on a listener, everything the listener hears. Frequency in hertz, gain in decibels
-// (peaking and shelves only). Every change glides or crossfades, so it can be swept while it plays.
 [ComponentCategory("Audio")]
 public class FilterEffect : AudioEffect
 {
     public readonly Sync<BiquadFilterType> Type;
 
     [Range(BiquadSettings.MinFrequency, BiquadSettings.MaxFrequency, "0", exponential: true)]
+    [Quantity(typeof(FrequencyKind))]
     public readonly Sync<float> Frequency;
 
     [Range(BiquadSettings.MinQ, BiquadSettings.MaxQ, "0.00", exponential: true)]
@@ -34,7 +32,7 @@ public class FilterEffect : AudioEffect
         Slope = new Sync<FilterSlope>(this, BiquadSettings.DefaultSlope);
     }
 
-    // The fields as stored; the filter clamps what it is given.
+    // raw field values, the filter clamps them
     public BiquadSettings Settings => new()
     {
         Type = Type.Value,

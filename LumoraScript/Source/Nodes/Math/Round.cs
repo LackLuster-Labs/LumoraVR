@@ -7,8 +7,7 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// Halves go to the even neighbour, the same on both sides of the module boundary. Vectors and colors go
-// lane by lane.
+// halves to even, same on both sides of the module boundary. vectors and colors per lane
 [Node("Math/Round", Description = "Rounds to the nearest whole number.",
     Keywords = "nearest, round off")]
 public sealed class Round : ValueNode

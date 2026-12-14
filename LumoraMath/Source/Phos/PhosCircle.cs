@@ -6,19 +6,11 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Phos;
 
-// A flat filled disc in the local XY plane, facing -Z, optionally cut to an arc.
-//
-// Two windings, because the choice actually matters downstream. A FAN puts a vertex at the centre and
-// gives every triangle a share of it, which is what you want when the surface is shaded or textured
-// radially - the centre carries its own UV and normal. Without the fan the disc is a single polygon
-// triangulated from its first rim vertex, which is fewer triangles and fewer vertices and perfectly good
-// for a flat unlit shape. The arc case always fans: a wedge has no sensible polygon triangulation from a
-// rim vertex once it stops being convex about that vertex. -xlinka
 public class PhosCircle : PhosShape
 {
     public float Radius = 0.5f;
 
-    // Radians. A full turn gives a closed disc; anything less leaves a wedge open at the centre.
+    // radians. a full turn is a closed disc, less leaves a wedge open at the centre
     public float Arc = MathF.PI * 2f;
 
     public float2 UVScale = float2.One;
@@ -46,7 +38,7 @@ public class PhosCircle : PhosShape
         Mesh.HasTangents = true;
         Mesh.HasUV0s = true;
 
-        // A closed disc shares its first and last rim vertex; an arc does not, so it needs one more.
+        // a closed disc shares its first and last rim vertex, an arc needs one more
         int rim = Segments + 1;
         _vertexCount = TriangleFan ? rim + 1 : rim;
 
@@ -64,8 +56,8 @@ public class PhosCircle : PhosShape
             int centre = _firstIndex;
             for (int i = 0; i < Segments; i++)
             {
-                // (v0, v2, v1) rather than (v0, v1, v2): this engine winds its front faces the opposite
-                // way round from the naive order, the same reason AddQuadAsTriangles reorders. -xlinka
+                // (v0, v2, v1) not (v0, v1, v2), front faces wind opposite to the naive order annoyingly, same reason
+                // AddQuadAsTriangles reorders -xlinka
                 _submesh.AddTriangle(centre, _firstIndex + 1 + i + 1, _firstIndex + 1 + i);
             }
             return;
@@ -111,8 +103,7 @@ public class PhosCircle : PhosShape
             positions[index] = new float3(x * Radius, y * Radius, 0f);
             normals[index] = normal;
             tangents[index] = tangent;
-            // Centre of the UV square at 0.5, so the disc maps into the middle of its texture the way a
-            // quad of the same size would.
+            // disc centre at uv 0.5, maps like a quad of the same size
             uvs[index] = new float2(x * 0.5f + 0.5f, y * 0.5f + 0.5f) * UVScale;
             if (colored)
                 mesh.RawColors[index] = Color!.Value;

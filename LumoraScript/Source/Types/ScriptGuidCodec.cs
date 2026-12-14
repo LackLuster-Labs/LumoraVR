@@ -7,7 +7,7 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// A guid is sixteen bytes, carried as two i64 lanes in its own byte order.
+// sixteen bytes as two i64 lanes, in the guid's own byte order
 public sealed class ScriptGuidCodec : ScriptValueCodec
 {
     public ScriptGuidCodec() : base(typeof(Guid), WasmValueType.I64, WasmValueType.I64)

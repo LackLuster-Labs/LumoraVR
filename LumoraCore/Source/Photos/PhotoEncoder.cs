@@ -8,13 +8,12 @@ using Lumora.Core.Assets;
 
 namespace Lumora.Core.Photos;
 
-// Raw pixels as one picture file. The renderer side sets Platform to its own encoders (WebP, JPG and PNG);
-// without one, as on a machine with no renderer, everything is written as PNG here. -xlinka
+// fall back to PNG when no platform encoder is installed - xlinka
 public static class PhotoEncoder
 {
     public static Func<byte[], int, int, ImageEncoding, float, byte[]?>? Platform { get; set; }
 
-    // Row 0 at the top, four bytes a pixel. The encoding actually written comes back with the bytes.
+    // row 0 at the top, RGBA8. returns the encoding actually written
     public static (byte[]? Bytes, ImageEncoding Encoding) Encode(byte[] rgba, int width, int height, ImageEncoding encoding, float quality)
     {
         if (width <= 0 || height <= 0 || rgba.Length < width * height * 4)

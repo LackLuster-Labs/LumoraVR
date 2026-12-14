@@ -6,10 +6,8 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// The texture a shader material's texture property holds: an Image Texture node's, by the name the node was given.
-// Nothing when it holds none or the material has no texture of that name.
-[Node("Assets/Materials/Get Shader Texture", Capability.WorldRead, Description = "The texture a shader material's texture property holds: an Image Texture node's, by the name the node was given.",
-    Keywords = "material texture, texture slot")]
+// null when it holds none or the material has no texture by that name
+[Node("Assets/Materials/Get Shader Texture", Capability.WorldRead, Hidden = true, Description = "Retired: Shader Texture into Reference Target reads the same. The texture a shader material's texture property holds: an Image Texture node's, by the name the node was given.")]
 public sealed class GetShaderTexture : ReadNode
 {
     [return: Port("texture")]

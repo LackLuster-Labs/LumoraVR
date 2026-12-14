@@ -8,20 +8,8 @@ using Lumora.Core.Components.Interaction;
 
 namespace Lumora.Core.Components;
 
-// Puts the view, the tracked space or the ears of whoever carries this object onto one of its slots; a pool
-// cue's aiming camera is what it was made for. View moves where a screen draws from and where the user's view
-// reads from; Root moves where a headset's space is drawn from; Ears hears from the slot instead of the head.
-//
-// It acts on one machine, the one whose person carries the object, and only while the object is really
-// carried: held in one of the carrier's own hands (by that hand's own list of what it picked up here, which no
-// other machine writes), or worn through one of the carrier's own avatar sockets. Sitting under somebody's root
-// is not enough, since anything can be parented there, and nobody else's view is ever touched. View and Root
-// go on the carrier's UserRoot, which only the carrier's machine writes; Ears is a listener on a slot that
-// exists on that machine alone. Switched off, dropped, taken, destroyed, or with the world out of focus, it
-// hands everything back.
-//
-// Nothing runs per frame: it looks again when its settings change, when the object passes to another user,
-// when its slot goes, and when the carrier's focus changes, each of which lands in OnChanges. -xlinka
+// acts only on the carriers machine, being under a user root doesnt count since anything can be parented there
+// View and Root write the carriers UserRoot, only that machine writes it -xlinka
 [ComponentCategory("Users")]
 public class HolderViewOverride : Component
 {
@@ -35,14 +23,14 @@ public class HolderViewOverride : Component
     public readonly SyncRef<Slot> Target = new();
     public readonly Sync<OverrideMode> Mode = new();
 
-    // What is applied on this machine, if anything.
+    // what this machine has applied, if anything
     private UserRoot? _root;
     private Slot? _target;
     private OverrideMode _mode;
     private AudioListener? _ear;
     private AudioListener? _quieted;
 
-    // The carrier whose focus is being listened to, while this machine's user carries the object.
+    // carrier whose focus is watched while the local user carries the object
     private User? _presence;
 
     private readonly Action<Slot> _moved;
@@ -93,7 +81,7 @@ public class HolderViewOverride : Component
             Apply(root, target, mode);
     }
 
-    // The local user's root, when that root carries this and the component is on.
+    // local user's root when it carries this and the component is enabled, else null
     private UserRoot? Carrier()
     {
         var world = World;
@@ -137,7 +125,7 @@ public class HolderViewOverride : Component
         return false;
     }
 
-    // The socket is the carrier's own and names something this slot is part of as what it wears.
+    // socket is the carrier's and its Equipped item is something this slot is part of
     private bool Wears(AvatarSocket socket, UserRoot root)
     {
         if (!ReferenceEquals(socket.Slot?.ActiveUserRoot, root) || socket.Equipped.Target is not Component { IsDestroyed: false } worn)
@@ -152,7 +140,7 @@ public class HolderViewOverride : Component
         {
             case OverrideMode.View:
             case OverrideMode.Root:
-                // A synced ref cannot name a slot that exists on one machine only.
+                // a synced ref can't point at a local-only slot
                 if (target.IsLocalElement)
                     return;
                 (mode == OverrideMode.View ? root.ViewOverride : root.RootOverride).Target = target;
@@ -167,8 +155,7 @@ public class HolderViewOverride : Component
         target.OnPrepareDestroy += _targetGone;
     }
 
-    // An ear of the user's own on a slot only this machine has, the head's ear kept quiet here meanwhile, and
-    // the user's own voice left out of it the way it is left out of the head's.
+    // local-only listener on the target, the head's listener muted meanwhile. own voice left out like it is from the head's
     private void HearFrom(UserRoot root, Slot target)
     {
         var ear = target.AddLocalSlot("Ears").AttachComponent<AudioListener>();
@@ -212,7 +199,7 @@ public class HolderViewOverride : Component
 
         if (!live || mode == OverrideMode.Ears)
             return;
-        // Cleared only while it is still this one's: something else may have taken the view since.
+        // only clear it if it's still ours, something else may have taken the view since
         var slotRef = mode == OverrideMode.View ? root!.ViewOverride : root!.RootOverride;
         if (ReferenceEquals(slotRef.RawTarget, target))
             slotRef.Target = null!;

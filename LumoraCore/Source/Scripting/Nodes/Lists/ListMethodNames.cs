@@ -7,9 +7,8 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// The methods Call Method may call on a component, by name in order, as a new list. Empty for a component the
-// script cannot see, or one whose type opens none.
-[Node("World/Components/Method Names", Capability.WorldRead, Description = "The methods Call Method may call on a component, by name in order, as a new list.")]
+// empty for a component the script can't see or whose type exposes none
+[Node("World/Components/Method Names", Capability.WorldRead, Hidden = true, Description = "Retired: Call Method's card menu and the inspector's buttons list them. The methods Call Method may call on a component, by name in order, as a new list.")]
 public sealed class ListMethodNames : ReadNode
 {
     [return: Port("names")]

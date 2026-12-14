@@ -3,7 +3,7 @@
 
 namespace Lumora.Script;
 
-// Which end of an ease is slow: In the start, Out the end, InOut both and OutIn the middle.
+// which end is slow, In the start, Out the end, InOut both, OutIn the middle
 public enum EaseDirection
 {
     In,

@@ -4,18 +4,15 @@
 using System;
 using System.Collections.Generic;
 using Lumora.Core.Components.Interaction;
+using Lumora.Core.Components.Chat;
 using Lumora.Core.Components.UI;
 using Lumora.Core.Math;
 using Lumora.Core.Social;
 
 namespace Lumora.Core.Components;
 
-// Point at somebody and open the menu: their profile is on the ring, and Report beside it. The beam rarely
-// lands on a person, whose body is all query-only colliders the laser passes through, so besides walking up
-// from what it did hit, the person whose chat bubble the beam crosses counts, then the one whose head sits
-// closest to the beam, as long as nothing solid stands in between. A guest has no account and so no profile, and gets no entry. -xlinka
 [ComponentCategory("Users")]
-public class UserContextActions : ContextMenuItemSource
+public class UserContextActions : ContextMenuOffer
 {
     // how far off the beam a head may sit, at least, and per metre out
     private const float NearMiss = 0.25f;
@@ -25,6 +22,8 @@ public class UserContextActions : ContextMenuItemSource
 
     private static readonly float[] ProfileFill = { 0.14f, 0.20f, 0.34f, 0.92f };
     private static readonly float[] ReportFill = { 0.34f, 0.13f, 0.16f, 0.92f };
+    private static readonly float[] JumpFill = { 0.11f, 0.25f, 0.27f, 0.92f };
+    private static readonly float[] JumpHeldFill = { 0.15f, 0.17f, 0.19f, 0.92f };
 
     private readonly List<User> _users = new();
 
@@ -35,29 +34,65 @@ public class UserContextActions : ContextMenuItemSource
         if (world == null || local == null || Slot?.ActiveUserRoot?.ActiveUser != local)
             return;
 
+        page.AddItem(new ContextMenuItem
+        {
+            Group = ContextMenuGroup.Self,
+            Colour = ActionColour.Send,
+            Label = ChatLocale.Title.Resolve(),
+            Detail = ChatLocale.OpenHint.Resolve(),
+            IconPath = "chat",
+            OnPressed = _ => WorldChatPanel.Open(),
+        });
         var person = HitPerson(context?.Target, local) ?? PersonOnBeam(context, world, local);
-        string? account = person?.AccountId?.Value;
-        if (person == null || string.IsNullOrEmpty(account))
+        if (person == null)
             return;
+        string? account = person.AccountId?.Value;
 
         string name = person.UserName?.Value ?? string.Empty;
         if (name.Length > MaxNameChars)
             name = name[..(MaxNameChars - 3)] + "...";
-        page.AddItem(new ContextMenuItem
+        if (!string.IsNullOrEmpty(account))
         {
-            Group = ContextMenuGroup.Content,
-            Label = "Profile",
-            Detail = name,
-            IconPath = "avatar",
-            FillColor = ProfileFill,
-            OnPressed = _ => Profiles.Open(account),
-        });
+            page.AddItem(new ContextMenuItem
+            {
+                Group = ContextMenuGroup.Content,
+                Colour = ActionColour.Profile,
+                Label = UsersLocale.Profile.Resolve(),
+                Detail = name,
+                IconPath = "avatar",
+                FillColor = ProfileFill,
+                OnPressed = _ => Profiles.Open(account),
+            });
+        }
+        // a guest with no account still has a body to go to
+        if (PersonJump.Offered(person))
+            page.AddItem(JumpItem(person, name));
+        if (string.IsNullOrEmpty(account))
+            return;
         var report = ReportItem(account!, name, Engine.Current?.Social?.SelfId);
         if (report != null)
             page.AddItem(report);
     }
 
-    // Never for the account signed in here. Signed out, it says to sign in first and the press goes there.
+    // searched when the ring opens so a spot with nowhere to land greys out before the press, and again on the press
+    // since they'll have moved
+    internal static ContextMenuItem JumpItem(User person, string name)
+    {
+        var bar = PersonJump.Look(person);
+        bool can = bar == JumpBar.None;
+        return new ContextMenuItem
+        {
+            Group = ContextMenuGroup.Content,
+            Colour = ActionColour.Jump,
+            Label = JumpLocale.Jump.Resolve(),
+            Detail = can ? name : JumpLocale.Why(bar).Resolve(),
+            IconPath = "compass",
+            FillColor = can ? JumpFill : JumpHeldFill,
+            IsEnabled = can,
+            OnPressed = can ? _ => PersonJump.Go(person) : null,
+        };
+    }
+
     internal static ContextMenuItem? ReportItem(string account, string name, string? self)
     {
         bool guest = string.IsNullOrEmpty(self);
@@ -66,6 +101,7 @@ public class UserContextActions : ContextMenuItemSource
         return new ContextMenuItem
         {
             Group = ContextMenuGroup.Content,
+            Colour = ActionColour.Report,
             Label = ReportLocale.Report.Resolve(),
             Detail = guest ? ReportLocale.SignInToReport.Resolve() : name,
             IconPath = "alert",
@@ -82,14 +118,13 @@ public class UserContextActions : ContextMenuItemSource
 
     private User? PersonOnBeam(ContextMenuContext? context, World world, User local)
     {
-        var laser = context?.Pointer?.GetComponent<InteractionLaser>();
+        var laser = context?.Pointer?.GetComponent<InteractionBeam>();
         if (laser == null)
             return null;
         var origin = laser.RayOrigin;
         var direction = laser.RayDirection;
         if (direction.LengthSquared < 0.5f)
             return null;
-        // a wall the beam stopped on hides whoever is behind it
         float blocked = laser.CurrentHitSlot != null ? laser.CurrentHitDistance : float.PositiveInfinity;
 
         User? best = null;
@@ -99,7 +134,6 @@ public class UserContextActions : ContextMenuItemSource
         {
             if (user == null || ReferenceEquals(user, local) || user.IsDisposed)
                 continue;
-            // On their chat bubble is on them, ahead of any near miss of a head.
             if (Chat.ChatBubble.Of(user) is { } bubble && bubble.Crosses(origin, direction, out float said)
                 && said <= Reach && said <= blocked + 0.5f && bestMiss > 0f)
             {

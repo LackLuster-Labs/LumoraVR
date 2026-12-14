@@ -3,7 +3,6 @@
 
 namespace Lumora.Wasm;
 
-// WebAssembly opcodes as the binary format numbers them, for code that writes modules.
 public static class WasmOp
 {
     public const byte Unreachable = 0x00;
@@ -200,7 +199,7 @@ public static class WasmOp
     public const byte Prefix = 0xFC;
 }
 
-// Sub-opcodes after the 0xFC prefix.
+// sub-opcodes after the 0xFC prefix
 public static class WasmPrefixedOp
 {
     public const uint I32TruncSatF32S = 0;

@@ -9,24 +9,13 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Components;
 
-// Reversible structural change to a sync collection: add, remove, or reorder, one step each.
-//
-// An element is a sync member, not a value, so putting a removed one back means re-creating it and
-// replaying its serialized state - the same save/load path the world loader uses, sharing one
-// translator with this record so references the element held resolve back to their live targets.
-// The rebuilt element gets a FRESH RefID; references pointing AT the old element from elsewhere are
-// not restored, which is the same deal the rest of the destroy-undo path offers.
-//
-// Reorder has two implementations and picks the cheaper one. Swapping the VALUES of two neighbours
-// leaves both elements (and their RefIDs) in place, so nothing pointing at them notices - that is
-// the good path, and it covers reference and field lists, which is most of what the inspector
-// shows. Element types with no assignable value (a list of sync objects) fall back to
-// serialize-remove-insert-replay, which does mint a new RefID. -xlinka
-public sealed class ListElementUndoBatch : IUndoBatch
+// rebuilt element gets a fresh RefID, references pointing at the old one arent restored
+// reorder swaps values and keeps RefIDs. a type with no assignable value replays its state under a new RefID -xlinka
+public sealed class ListElementUndoBatch : IUndoBatch, IUndoRetarget
 {
     private enum Op { Add, Remove, Move }
 
-    private readonly ISyncList _list;
+    private ISyncList _list;
     private readonly ReferenceTranslator _translator = new();
     private readonly Op _op;
     private readonly int _index;
@@ -125,13 +114,18 @@ public sealed class ListElementUndoBatch : IUndoBatch
 
     public void OnEvicted() { }
 
-    // A config-locked list refuses every structural op at the datamodel, so a batch over one is never
-    // recorded and an older one never replays. -xlinka
+    public void Retarget(UndoForward forward)
+    {
+        if (forward.Live(_list as IWorldElement) is ISyncList list)
+            _list = list;
+    }
+
+    // config-locked lists refuse every structural op at the datamodel, so a batch over one is never recorded and an
+    // old one never replays -xlinka
     private static bool IsUsable(ISyncList? list)
         => list is SyncElement { IsDestroyed: false, IsConfigLocked: false };
 
-    // Serialize the element in place and remember the identities it is about to lose, so their GUIDs
-    // stop resolving to the dead element before anything asks for them again.
+    // record identities first, GUIDs have to stop resolving to the dead element
     private bool CaptureAt(int index)
     {
         if (!IsUsable(_list) || index < 0 || index >= _list.Count)
@@ -184,8 +178,7 @@ public sealed class ListElementUndoBatch : IUndoBatch
             element.Load(_saved, control);
             control.FinishLoad();
 
-            // This record can run again (redo, then undo), and next time the element it snapshots is
-            // the one that exists NOW, so track its identities instead of the dead ones.
+            // record can rerun, redo then undo, and snapshot the current element so track its identities not the dead ones
             _dead.Clear();
             UndoSerialization.CollectIdentities(element, _dead);
             return true;
@@ -207,7 +200,7 @@ public sealed class ListElementUndoBatch : IUndoBatch
         if (global::System.Math.Abs(from - to) == 1 && TrySwapValues(_list.GetElement(from), _list.GetElement(to)))
             return true;
 
-        // No assignable value to swap: rebuild the element at the destination instead.
+        // no assignable value to swap, rebuild the element at the destination
         if (!CaptureAt(from) || !RemoveAt(from))
             return false;
         return Restore(to);
@@ -220,9 +213,9 @@ public sealed class ListElementUndoBatch : IUndoBatch
 
         if (a is ISyncRef refA && b is ISyncRef refB)
         {
-            // The raw RefID, never the resolved target: Target reads null for a destroyed or
-            // not-yet-resolved reference, and writing that null back would ERASE the reference on
-            // what the user asked for as a mere reorder. The RefID swap is lossless in every state.
+            // raw RefID never the resolved target, Target reads null for destroyed or unresolved refs and writing
+            // that
+            // back ERASES the fucking ref on a reorder. the RefID swap is lossless in every state
             var value = refA.Value;
             refA.Value = refB.Value;
             refB.Value = value;

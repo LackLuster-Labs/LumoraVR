@@ -6,13 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Phos;
 
-// A ribbon lying in the XY plane facing +Z, running along Y with a half-round cap at each end. For
-// progress bars, underlines, laser trails, pill buttons and anything else that wants a capsule
-// outline without being a capsule.
-//
-// Triangulated as a fan from the centre over a closed outline loop, so a square-ended stripe and a
-// fully rounded one share one topology and only the outline positions change. CapSegments 1 collapses
-// each arc to its two corners, which is a plain rectangle. -xlinka
 public class PhosStripe : PhosShape
 {
     public const int MaxCapSegments = 32;
@@ -38,8 +31,6 @@ public class PhosStripe : PhosShape
     private readonly int _sideVertices;
     private readonly int _totalVertices;
     private readonly int _totalTriangles;
-
-    // Constructors
 
     public PhosStripe(PhosTriangleSubmesh submesh, int capSegments = 8, bool dualSided = false) : base(submesh.Mesh)
     {
@@ -89,8 +80,7 @@ public class PhosStripe : PhosShape
 
         int triIndex = firstTriangle;
 
-        // Outline runs counter-clockwise seen from +Z, so the front fan is emitted reversed to face
-        // that way and the back fan keeps the natural order.
+        // outline runs CCW seen from +Z, so the front fan is emitted reversed to face +Z and the back fan keeps natural order
         int frontCenter = firstVertexIndex;
         int frontLoop = frontCenter + 1;
         for (int i = 0; i < _loopCount; i++)
@@ -146,8 +136,7 @@ public class PhosStripe : PhosShape
     {
         Mesh.RawPositions[index] = local + Position;
         Mesh.RawNormals[index] = normal;
-        // Flipping the tangent sign rather than the tangent itself mirrors the binormal, which is what
-        // keeps a normal map reading correctly on the back side.
+        // flip the tangent sign not the tangent, mirrors the binormal so a normal map still reads right on the back side
         Mesh.RawTangents[index] = new float4(1f, 0f, 0f, tangentW);
         Mesh.RawUV0s[index] = new float2(
             ((local.x + halfWidth) / spanX) * UVScale.x,

@@ -7,7 +7,7 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// Vectors and colors go lane by lane.
+// vectors and colors per lane
 [Node("Math/Sqrt", Description = "Returns the square root of each input value or component.",
     Keywords = "square root, root")]
 public sealed class Sqrt : ValueNode

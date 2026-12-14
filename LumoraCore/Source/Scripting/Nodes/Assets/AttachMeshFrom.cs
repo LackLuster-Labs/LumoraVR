@@ -6,12 +6,6 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Puts a model file from an address on a slot as a mesh and carries on through next at once. attached runs
-// with the mesh once it is on the slot; failed when the address or the slot cannot be used; denied when the
-// person asked about the address's host said no or did not answer. With reuse on, a mesh already on the slot
-// from the same address is handed back instead of a second one. Addresses, leave and places as Attach
-// Texture: local:// freely, http and https with the leave web requests ask for, only where the script may
-// already change things.
 [Node("Assets/Meshes/Attach Mesh", Capability.WorldStructure, Description = "Attaches a mesh from a URL to a slot. Continues immediately and reports attachment or failure separately.",
     Keywords = "load model, model from url, mesh from url")]
 [Answers("attached", "failed", "denied")]

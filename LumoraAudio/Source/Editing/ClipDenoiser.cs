@@ -6,18 +6,12 @@ using System.Threading.Tasks;
 
 namespace Lumora.Audio;
 
-// RNNoise over a whole clip. Each channel runs through its own network, at 48 kHz because that is the only
-// rate the model knows: a clip at any other rate is resampled in and back out, and the resampler adds no
-// delay. The network's output trails its input by NetworkDelay samples, so the input is run on past its
-// end by that much and the head of the output is dropped.
-//
-// That lines the output up to within the phase of RNNoise's input DC blocker, a causal high-pass whose
-// phase lead in the low band pulls speech about half a sample early against the original. The same blocker
-// run backwards over the output cancels that phase at every frequency, so the cleaned clip lines up sample
-// for sample, and the blocker's cut below 30 Hz counts twice. -xlinka
+// 48 kHz only, other rates get resampled in and out. output trails by NetworkDelay so input padded and head dropped
+// RNNoise's DC blocker pulls speech half a sample early for fucks sake so run it backwards over output. 30 Hz cut
+// counts twice -xlinka
 public static class ClipDenoiser
 {
-    // Half a window of overlap-add plus the frame RNNoise holds back for its pitch filter.
+    // half a window of overlap-add plus the frame RNNoise holds back for its pitch filter
     public const int NetworkDelay = 2 * RnnoiseDenoiser.FrameSize;
 
     private const float ToPcm = 32768f;
@@ -78,7 +72,7 @@ public static class ClipDenoiser
         return native ? aligned : ClipResampler.Resample(aligned, 1, RnnoiseDenoiser.SampleRate, sampleRate, channel.Length);
     }
 
-    // RNNoise's DC blocker applied back to front, which conjugates its phase.
+    // RNNoise's DC blocker run back to front, which conjugates its phase
     private static void UnwindBlockerPhase(float[] x)
     {
         double m0 = 0.0;

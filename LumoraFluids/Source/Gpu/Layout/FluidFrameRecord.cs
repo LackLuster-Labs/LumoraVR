@@ -6,20 +6,16 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// A simulation frame: the world (index 0) or a container. The pose now and last frame move colliders and proxies
-// into the frame's space; the three terms give the fictitious accelerations a swung cup's liquid feels.
-// std430, 128 B; FluidLayout.glsli declares the same bytes.
+// index 0 is the world, else a container. std430, 128 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidFrameRecord
 {
     public const int Size = 128;
 
     public floatQ Rotation;
-    // m
     public float3 Position;
     public float Scale;
     public floatQ LastRotation;
-    // m
     public float3 LastPosition;
     public float LastScale;
     // m/s2
@@ -37,7 +33,6 @@ public struct FluidFrameRecord
     public uint Reserved3;
     public uint Reserved4;
 
-    // Old names, kept until every user has moved over; they add no bytes.
     [global::System.Obsolete("Renamed Container.")]
     public uint Reserved0 { readonly get => Container; set => Container = value; }
 }

@@ -5,9 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
 
-// The mapping between curve space (seconds across, value up) and the graph's canvas rect. The bottom
-// strip is the time ruler: the plot proper starts above it. Shared by the drawing and the dragging so a
-// key is hit exactly where it is drawn.
+// Time is seconds on X, value on Y; the plot starts above the ruler. Drawing and dragging share this transform.
 public readonly struct CurveView
 {
     public const float RulerHeight = 28f;

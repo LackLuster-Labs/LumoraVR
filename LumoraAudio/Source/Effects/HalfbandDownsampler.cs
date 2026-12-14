@@ -5,9 +5,9 @@ using System;
 
 namespace Lumora.Audio;
 
-// Halves the rate of one channel through a half-band filter: each pair of input samples becomes one, the odd-tap
-// FIR over the earlier of each pair plus half the later of the pair (M + 1)/2 pairs back. Latency is M samples at
-// the input rate.
+// halves one channels rate, each input pair becomes one sample, the odd-tap FIR over the earlier of each pair plus
+// half the later one (M + 1)/2 pairs back
+// latency is M samples at the input rate
 internal sealed class HalfbandDownsampler
 {
     private readonly float[] _coefficients;
@@ -22,7 +22,7 @@ internal sealed class HalfbandDownsampler
         _coefficients = coefficients;
         _length = coefficients.Length;
         _history = new float[2 * _length];
-        // Read before it is overwritten, each slot of a ring as long as the delay holds the sample from that far back.
+        // read before overwrite, so each slot of a delay-length ring holds the sample from that far back
         _centre = new float[_length / 2];
     }
 

@@ -1,0 +1,46 @@
+<Project>
+  <PropertyGroup>
+    <LumoraAndroidAssimpRoot>$(LumoraNativeRoot)/assimp/android-arm64</LumoraAndroidAssimpRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(LumoraAndroidAssimpRoot)/libassimp.so" Link="libassimp.so" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+          Condition="Exists('$(LumoraAndroidAssimpRoot)/libassimp.so')" />
+    <None Include="$(LumoraAndroidAssimpRoot)/*.txt;$(LumoraAndroidAssimpRoot)/manifest.json;$(LumoraAndroidAssimpRoot)/managed-manifest.json;$(LumoraAndroidAssimpRoot)/android-loader.patch" LinkBase="licenses/assimp" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- nuget's loader misses Android and its native fallback needs glibc - xlinka -->
+  <Target Name="ReplaceAndroidAssimpBuildAsset" AfterTargets="ResolvePackageAssets">
+    <ItemGroup>
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)" Condition="'%(NativeCopyLocalItems.Filename)%(NativeCopyLocalItems.Extension)' == 'libassimp.so'" />
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="'%(RuntimeTargetsCopyLocalItems.Filename)%(RuntimeTargetsCopyLocalItems.Extension)' == 'libassimp.so'" />
+      <_LumoraAndroidAssimpBuildManaged Include="@(RuntimeCopyLocalItems)" Condition="'%(RuntimeCopyLocalItems.Filename)%(RuntimeCopyLocalItems.Extension)' == 'AssimpNetter.dll'" />
+      <RuntimeCopyLocalItems Remove="@(_LumoraAndroidAssimpBuildManaged)" />
+      <RuntimeCopyLocalItems Include="@(_LumoraAndroidAssimpBuildManaged->'$(LumoraAndroidAssimpRoot)/AssimpNetter.dll')" />
+    </ItemGroup>
+  </Target>
+  <Target Name="ReplaceAndroidAssimpPublishAsset" AfterTargets="_ComputeResolvedCopyLocalPublishAssets">
+    <ItemGroup>
+      <_ResolvedCopyLocalPublishAssets Remove="@(_ResolvedCopyLocalPublishAssets)" Condition="'%(_ResolvedCopyLocalPublishAssets.Filename)%(_ResolvedCopyLocalPublishAssets.Extension)' == 'libassimp.so'" />
+      <_LumoraAndroidAssimpPublishManaged Include="@(_ResolvedCopyLocalPublishAssets)" Condition="'%(_ResolvedCopyLocalPublishAssets.Filename)%(_ResolvedCopyLocalPublishAssets.Extension)' == 'AssimpNetter.dll'" />
+      <_ResolvedCopyLocalPublishAssets Remove="@(_LumoraAndroidAssimpPublishManaged)" />
+      <_ResolvedCopyLocalPublishAssets Include="@(_LumoraAndroidAssimpPublishManaged->'$(LumoraAndroidAssimpRoot)/AssimpNetter.dll')" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="ValidateAndroidNativeDependencies" BeforeTargets="PrepareForBuild" Condition="'$(RuntimeIdentifier)' != ''">
+    <Error Condition="'$(RuntimeIdentifier)' != 'android-arm64' And '$(RuntimeIdentifier)' != 'linux-bionic-arm64'" Text="Android native dependencies require RuntimeIdentifier=android-arm64 or linux-bionic-arm64." />
+    <ItemGroup>
+      <LumoraRequiredAndroidNative Include="$(LumoraAndroidAssimpRoot)/libassimp.so" />
+      <LumoraRequiredAndroidNative Include="$(LumoraAndroidAssimpRoot)/LICENSE-assimp.txt" />
+      <LumoraRequiredAndroidNative Include="$(LumoraAndroidAssimpRoot)/NOTICE-llvm.txt" />
+      <LumoraRequiredAndroidNative Include="$(LumoraAndroidAssimpRoot)/SOURCE-assimp.txt" />
+      <LumoraRequiredAndroidNative Include="$(LumoraAndroidAssimpRoot)/manifest.json" />
+      <LumoraRequiredAndroidNative Include="$(LumoraAndroidAssimpRoot)/AssimpNetter.dll" />
+      <LumoraRequiredAndroidNative Include="$(LumoraAndroidAssimpRoot)/LICENSE-assimpnetter.txt" />
+      <LumoraRequiredAndroidNative Include="$(LumoraAndroidAssimpRoot)/SOURCE-assimpnetter.txt" />
+      <LumoraRequiredAndroidNative Include="$(LumoraAndroidAssimpRoot)/managed-manifest.json" />
+      <LumoraRequiredAndroidNative Include="$(LumoraAndroidAssimpRoot)/android-loader.patch" />
+    </ItemGroup>
+    <Error Condition="!Exists('%(LumoraRequiredAndroidNative.Identity)')" Text="Missing Android native dependency: %(LumoraRequiredAndroidNative.Identity). Prepare the Android Assimp bundle before exporting." />
+  </Target>
+</Project>

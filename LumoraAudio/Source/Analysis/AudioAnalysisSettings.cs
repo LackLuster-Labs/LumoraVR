@@ -5,12 +5,8 @@ using System;
 
 namespace Lumora.Audio;
 
-// How an AudioAnalysis cuts up its spectrum. FftSize is larger for finer frequency detail and slower
-// response; frequencies are hertz; Smoothing is the share of a band's level kept each sixtieth of a second,
-// 0 following every frame and 0.99 barely moving. Clamped pulls anything out of range in, a NaN falls back
-// to the default, and FftSize rounds up to the next length made of twos, threes and fives: those are the
-// fastest, and every length gets a transform plan kept for the life of the process, so a field anyone can
-// write must not be able to ask for sixteen thousand of them.
+// frequencies in hertz. Smoothing = share of a bands level kept per 1/60 s, 0 follows every frame
+// FftSize rounds up to 2-3-5 lengths since each lengths plan lives as long as the process and the field is writable
 public struct AudioAnalysisSettings : IEquatable<AudioAnalysisSettings>
 {
     public const int MinFftSize = 64;

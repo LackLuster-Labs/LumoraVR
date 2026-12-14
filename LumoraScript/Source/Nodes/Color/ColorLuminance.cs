@@ -5,8 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Relative luminance, 0.2126 red + 0.7152 green + 0.0722 blue. The weights are for linear channels, so To
-// Linear an sRGB color first. Alpha plays no part.
+// weights are for linear channels, run an sRGB color through To Linear first. alpha ignored
 [Node("Color/Luminance", Description = "Relative luminance, 0.2126 red + 0.7152 green + 0.0722 blue.",
     Keywords = "brightness, grayscale, luma, lightness")]
 public sealed class ColorLuminance : ValueNode

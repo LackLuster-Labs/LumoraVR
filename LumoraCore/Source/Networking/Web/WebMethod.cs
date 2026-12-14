@@ -3,7 +3,6 @@
 
 namespace Lumora.Core.Networking.Web;
 
-// Scripts see these names as they are written here.
 public enum WebMethod
 {
     GET,

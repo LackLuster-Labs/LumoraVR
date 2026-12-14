@@ -5,8 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Every value added up, in double so a long list keeps its precision. An empty list, or none, gives 0.
-// Vectors go lane by lane; whole numbers wrap past the ends, as Add does.
+// empty or null list gives 0. vectors go per lane, ints wrap like Add
 [Node("Data/Lists/Math/Sum Of List", Description = "Every value added up, in double so a long list keeps its precision.",
     Keywords = "total, add up, sum all")]
 public sealed class SumOfList : ReadNode

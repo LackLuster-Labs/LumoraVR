@@ -6,11 +6,7 @@ using System.Runtime.CompilerServices;
 
 namespace Lumora.Audio;
 
-// One section running on a stereo buffer. A new design is reached by a straight line through G, K and the
-// mix, one increment per sample, and the recursion coefficients are worked out from G and K afresh on every sample
-// of the ramp. Every point on that line is itself a valid section with positive G and K, which is what keeps
-// a ramp from ever passing through something unstable. At rest the coefficients are fixed and a section set to
-// the identity costs nothing. -xlinka
+// ramp runs straight through G, K and mix, every point is a valid section with positive G and K so its never unstable -xlinka
 internal struct SvfStage
 {
     private SvfDesign _design;
@@ -39,7 +35,7 @@ internal struct SvfStage
             Clear();
     }
 
-    // Starts from wherever the last sample left the section.
+    // starts from wherever the last sample left the section
     public void RampTo(in SvfDesign target, int samples)
     {
         _target = target;

@@ -15,7 +15,7 @@ public class RangeMap4D : RangeMapBase
 
     public readonly HoldingFieldDrive<float4> Target;
 
-    // A write that lands on the output is mapped back into the source instead.
+    // a write to the output gets mapped back into the source
     public readonly Sync<bool> ReverseMapping;
 
     public RangeMap4D()

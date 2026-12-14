@@ -5,8 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// A direction carried through the matrix's rotation and scale, translation left out. The scale stays in
-// the length; Normalize gives a unit direction.
+// scale stays in the length, Normalize for a unit direction
 [Node("Math/Matrices/Transform Direction", Description = "A direction carried through the matrix's rotation and scale, translation left out.",
     Keywords = "multiply vector, rotate vector by matrix")]
 public sealed class MatrixTransformDirection : ValueNode

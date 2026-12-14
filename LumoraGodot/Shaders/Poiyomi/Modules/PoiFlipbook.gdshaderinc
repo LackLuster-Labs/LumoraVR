@@ -1,4 +1,6 @@
-// Ported from Poiyomi Toon Shader 10.0.24 (MIT, Poiyomi Labs); see LICENSE.txt.
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+// Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
 
 #if defined(POI_FLIPBOOK_0)
 void applyFlipbook(inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiMods poiMods)
@@ -17,7 +19,6 @@ void applyFlipbook(inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiMods
 
 	vec2 flipbookScale = _FlipbookScale.xy;
 
-	// Aspect ratio correction
 	if (_FlipbookAspectRatioMode > 0.0)
 	{
 		vec3 texDims = vec3(textureSize(_FlipbookTexArray, 0));
@@ -44,11 +45,9 @@ void applyFlipbook(inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiMods
 	vec2 centerOffset = vec2((sideOffset.x + sideOffset.y) / 2.0, (sideOffset.z + sideOffset.w) / 2.0);
 	vec2 uv = poiMesh.uv[int(_FlipbookTexArrayUV)];
 
-	// Symmetry mode
 	if (_FlipbookSymmetryMode == 1.0) uv.x = abs(uv.x - 0.5) + 0.5;
 	if (_FlipbookSymmetryMode == 2.0 && uv.x < 0.5) uv.x = uv.x + 0.5;
 
-	// Mirrored UV mode
 	if ((_FlipbookMirroredUVMode == 1.0 || _FlipbookMirroredUVMode == 4.0) && poiMesh.isRightHand != 0u) uv.x = 1.0 - uv.x;
 	if (_FlipbookMirroredUVMode == 2.0 && poiMesh.isRightHand != 0u) uv.x = -1.0;
 	if ((_FlipbookMirroredUVMode == 3.0 || _FlipbookMirroredUVMode == 4.0) && poiMesh.isRightHand == 0u) uv.x = -1.0;
@@ -184,7 +183,6 @@ void applyFlipbook1(inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiMod
 
 	vec2 flipbookScale__1 = _FlipbookScale1.xy;
 
-	// Aspect ratio correction
 	if (_FlipbookAspectRatioMode1 > 0.0)
 	{
 		vec3 texDims__1 = vec3(textureSize(_FlipbookTexArray1, 0));
@@ -211,11 +209,9 @@ void applyFlipbook1(inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiMod
 	vec2 centerOffset__1 = vec2((sideOffset__1.x + sideOffset__1.y) / 2.0, (sideOffset__1.z + sideOffset__1.w) / 2.0);
 	vec2 uv__1 = poiMesh.uv[int(_FlipbookTexArrayUV1)];
 
-	// Symmetry mode
 	if (_FlipbookSymmetryMode1 == 1.0) uv__1.x = abs(uv__1.x - 0.5) + 0.5;
 	if (_FlipbookSymmetryMode1 == 2.0 && uv__1.x < 0.5) uv__1.x = uv__1.x + 0.5;
 
-	// Mirrored UV mode
 	if ((_FlipbookMirroredUVMode1 == 1.0 || _FlipbookMirroredUVMode1 == 4.0) && poiMesh.isRightHand != 0u) uv__1.x = 1.0 - uv__1.x;
 	if (_FlipbookMirroredUVMode1 == 2.0 && poiMesh.isRightHand != 0u) uv__1.x = -1.0;
 	if ((_FlipbookMirroredUVMode1 == 3.0 || _FlipbookMirroredUVMode1 == 4.0) && poiMesh.isRightHand == 0u) uv__1.x = -1.0;

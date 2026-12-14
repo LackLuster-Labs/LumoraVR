@@ -5,14 +5,12 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives one of two values by a flag. Works when one of its own members changed, or somebody wrote over
-// the field it drives.
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(-100)]
 [ComponentGenericTypes(GenericTypeGroup.Values)]
 public class BoolToValue<T> : Component
 {
-    // Point a drive or a button at this.
+    // point a drive or button at this
     public readonly Sync<bool> State;
 
     public readonly Sync<T> TrueValue;

@@ -5,7 +5,6 @@ using System;
 
 namespace Lumora.Script;
 
-// 1 for a UTC date, 2 for a local one, 0 for one marked as neither.
 [Node("Time/Dates/Date Kind", Description = "1 for a UTC date, 2 for a local one, 0 for one marked as neither.")]
 public sealed class DateKind : ValueNode
 {

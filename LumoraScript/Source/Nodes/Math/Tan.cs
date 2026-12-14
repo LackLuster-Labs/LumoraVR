@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Radians. Vectors and colors go lane by lane.
+// radians. vectors and colors per lane
 [Node("Math/Trigonometry/Tan", Description = "Returns the tangent of an angle in radians.",
     Keywords = "tangent")]
 public sealed class Tan : ValueNode

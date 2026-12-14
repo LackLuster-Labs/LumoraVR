@@ -8,13 +8,8 @@ using GodotDictionary = global::Godot.Collections.Dictionary;
 
 namespace Lumora.Fluids.Hooks;
 
-// A renderer's mesh: three surfaces (0 the bulk, 1 the strand tubes, 2 the spray), each made once at its capacity
-// with FlagUseStorageBuffer so compute writes its vertex, attribute and index buffers and the same frame's draws
-// read them. Surfaces are built straight from bytes, all zero: every index is 0, so nothing draws until a kernel
-// writes a quad. Whether the normal entries carry a tangent follows FluidMeshLayout.NormalStride (4 B: normals
-// only, the renderer pads the buffer; 8 B: normal and tangent). Every offset and stride the kernels assume is
-// asked of the renderer here and any difference is kept in LayoutProblems, so a renderer change shows up as a
-// failed check and never as garbage on screen. -xlinka
+// 0 bulk, 1 strand tubes, 2 spray. all-zero bytes means every index is 0 so nothing draws till a kernel writes a quad
+// every offset and stride the kernels assume is checked here, any difference lands in LayoutProblems -xlinka
 public sealed class FluidSurfaceBuffers : IDisposable
 {
     public const int Bulk = 0;
@@ -45,7 +40,7 @@ public sealed class FluidSurfaceBuffers : IDisposable
 
     public Rid Mesh => _mesh;
 
-    // Bumped on every rebuild: buffers are new and every uniform set that held the old ones has to go.
+    // bumped on every rebuild, buffers are new so every uniform set holding the old ones has to go
     public int Generation { get; private set; }
 
     public string LayoutProblems { get; private set; } = string.Empty;
@@ -96,7 +91,6 @@ public sealed class FluidSurfaceBuffers : IDisposable
         return format;
     }
 
-    // A capacity change rebuilds all three surfaces (they live in one mesh) and puts the materials back.
     public void Rebuild(int bulkVertices, int bulkQuads, int tubeVertices, int tubeQuads, int sprayVertices, int sprayQuads)
     {
         RenderingServer.MeshClear(_mesh);

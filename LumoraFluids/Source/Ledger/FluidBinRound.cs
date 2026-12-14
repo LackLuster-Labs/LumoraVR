@@ -7,24 +7,14 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// One machine's rounds of GPU bins, put together from the summaries they ride in, 192 a page. The ledger bin kernel
-// bins every system's particles into ledger cells (on the keeper at 4 Hz, on every other GPU machine at 2 Hz for the
-// reconcile) and pages the round out one summary at a time, with RoundFlag set in the summary header's Reserved0 on
-// every page it wrote, an empty round included. A summary without the flag carries no bins, so "nothing binned" and
-// "binned and found nothing" never look alike.
-//
-// A bin is one ledger cell's share of one origin and one substance: Cell in the ledger's format with the fill of that
-// share (at most a whole cell), Index the particle count (low 16 bits) and strand particles (high 16), Tint the mean
-// speed in mm/s (low 16) and the fill past a whole cell (high 16), Flags the highest particle's height in the system's
-// space (float bits).
-//
-// Fluid pressed together holds more than a cell's volume in a cell, and a cell's fill stops at a whole cell. So a
-// round becomes ledger cells the same way on every machine: the shares of a cell add up (the largest names the origin
-// and the substance, and the cell moves when any share does), then a cell past a whole cell hands the rest up its
-// column. The ledger keeps every litre, and the keeper's ledger and a follower's own bins are shaped alike. -xlinka
+// 192 bins a page, one page per summary. keeper bins at 4 Hz, other GPU machines 2 Hz. RoundFlag in Reserved0 on
+// every page written, empty rounds too, no flag no bins
+// Cell = ledger format, share fill up to a whole cell. Index = count low 16, strand high 16. Tint = speed mm/s low
+// 16, overfill high 16. Flags = top height as float bits
+// same on every machine, shares add, largest names origin and substance, overfill moves up the column -xlinka
 public sealed class FluidBinRound
 {
-    // FluidSummaryHeader.Reserved0: this summary carries a page of a bin round (BinCursor, BinTotal, Bins).
+    // FluidSummaryHeader.Reserved0 flag, summary carries a bin round page with BinCursor, BinTotal, Bins
     public const uint RoundFlag = 1u;
     public const int CountMask = 0xFFFF;
     public const int StrandShift = 16;
@@ -33,7 +23,7 @@ public sealed class FluidBinRound
     private readonly List<FluidLedgerEntry> _building = new();
     private bool _open;
 
-    // The last complete round, in arrival order.
+    // last complete round, arrival order
     public List<FluidLedgerEntry> Entries { get; } = new();
 
     public int Rounds { get; private set; }
@@ -50,12 +40,12 @@ public sealed class FluidBinRound
 
     public static int OverflowOf(in FluidLedgerEntry bin) => (int)(bin.Tint >> OverflowShift);
 
-    // The share's fill with what it holds past a whole cell.
+    // fill including what it holds past a whole cell
     public static int FullFillOf(in FluidLedgerEntry bin) => FluidCell.Fill(bin.Cell) + OverflowOf(bin);
 
     public static float TopOf(in FluidLedgerEntry bin) => BitConverter.Int32BitsToSingle((int)bin.Flags);
 
-    // Takes one summary's page. True when it completed a round, which is then in Entries.
+    // true when this page completed a round, the round is then in Entries
     public bool Take(in FluidSummaryView summary)
     {
         if (summary.IsEmpty)
@@ -86,7 +76,7 @@ public sealed class FluidBinRound
         return true;
     }
 
-    // Adds one share into a map of cells by key: (cell, total fill, the largest share's fill).
+    // map value = (cell, total fill, largest share's fill)
     public static void Add(Dictionary<(int, int, int, int), (int4 Cell, int Fill, int Lead)> cells, int4 cell, int fill)
     {
         var key = FluidCell.Key(cell);
@@ -100,8 +90,8 @@ public sealed class FluidBinRound
         cells[key] = (moving ? FluidCell.WithFlags(lead, FluidCell.FlagMoving) : lead, have.Fill + fill, Math.Max(fill, have.Lead));
     }
 
-    // Every cell past a whole cell hands the rest to the cell above it, made when there is none (it takes the origin,
-    // substance and flags of the cell it came from). Totals are unchanged.
+    // overfill carries up to the cell above, made if missing with the origin substance and flags of the cell below,
+    // totals unchanged
     public static void Stack(Dictionary<(int, int, int, int), (int4 Cell, int Fill, int Lead)> cells)
     {
         List<(int, int, int, int)>? over = null;
@@ -143,7 +133,6 @@ public sealed class FluidBinRound
         }
     }
 
-    // The map as ledger cells, each with its fill.
     public static int4[] Cells(Dictionary<(int, int, int, int), (int4 Cell, int Fill, int Lead)> cells)
     {
         var output = new int4[cells.Count];

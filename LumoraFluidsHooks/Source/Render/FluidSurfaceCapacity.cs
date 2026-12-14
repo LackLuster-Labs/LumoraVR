@@ -5,16 +5,12 @@ using System;
 
 namespace Lumora.Fluids.Hooks;
 
-// A tier's surface sizes (plan 11.2): bulk triangles, the cell as a multiple of the spacing, tube sides and drawn
-// strands, the radius floor, spray. The bulk is counted in chunks of 32 vertices and 32 quads; surface nets make
-// about one vertex a quad, so a chunk is about 64 triangles. Ultra's 192k triangles pass 65,536 vertices and get
-// 32-bit indices. Growing tubes also switch to 32-bit indices when needed. -xlinka
 public readonly struct FluidSurfaceCapacity
 {
-    // vertices and quads in one chunk, and chunks in one brick's list (FLUID_CHUNK, FLUID_CHUNK_LIST)
+    // vertices and quads in one chunk and chunks in one brick's list, FLUID_CHUNK and FLUID_CHUNK_LIST
     public const int ChunkSize = 32;
     public const int ChunksPerBrick = 16;
-    // The largest tube index buffer whose byte count fits an array; dispatch bounds are checked by the renderer. -xlinka
+    // largest tube index buffer whose byte count fits an array, the renderer checks dispatch bounds -xlinka
     public const int MaxTubeVertices = int.MaxValue / 24;
     public const int InitialTubeVertices = 65536;
     private readonly int _tubeVertices;
@@ -55,7 +51,7 @@ public readonly struct FluidSurfaceCapacity
 
     public int Bricks => Math.Max(256, Chunks * 2);
 
-    // The tier reserves a small starting pool. Overflow grows this independently of the bulk surface. -xlinka
+    // tier reserves a small starting pool, overflow grows this separately from the bulk surface -xlinka
     public int TubeVertices => Math.Clamp(_tubeVertices > 0 ? _tubeVertices
         : (int)Math.Min(InitialTubeVertices, (long)Strands * 48 * (TubeSegments + 3) * TubeSides), 1024, MaxTubeVertices);
 

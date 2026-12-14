@@ -5,7 +5,7 @@ using System;
 
 namespace Lumora.Core.Security;
 
-// The bits a seal's rules carry, the same values the accounts service signs.
+// bit values must match what the accounts service signs
 [Flags]
 public enum SealRule
 {

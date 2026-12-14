@@ -6,10 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Simulation.Particles;
 
-// Where along a strand's CONTROL polyline a smoothed sample landed. Segment is the index of the
-// control point the segment starts at, T is 0 to 1 inside it. Everything that is not geometry - the
-// colour, the width - is interpolated linearly at exactly this location, so a smoothed strand's
-// shading lines up with its shape instead of sliding along it. -xlinka
 public readonly struct StrandSample
 {
     public readonly int Segment;
@@ -22,24 +18,15 @@ public readonly struct StrandSample
     }
 }
 
-// Centripetal Catmull-Rom through a strand's control points.
-//
-// Centripetal (the knot spacing is the square root of the chord length) rather than uniform, because
-// uniform Catmull-Rom self-intersects and loops back on itself wherever two control points sit close
-// together next to a distant third - which is exactly what a trail does every time a particle slows
-// down or turns sharply, so the uniform variant fails on the one case trails are made of.
-//
-// The curve passes exactly through every control point, and the two end segments use mirrored phantom
-// points so the ends stay put instead of being pulled inward. -xlinka
+// Centripetal parameterization avoids the self-intersections uniform Catmull-Rom produces with unevenly spaced control points. - xlinka
 public static class CatmullRom
 {
-    // Knot exponent. 0.5 is centripetal, 1 is chordal, 0 degenerates to uniform.
+    // knot exponent. 0.5 centripetal, 1 chordal, 0 uniform
     private const float Alpha = 0.5f;
 
     private const float Epsilon = 1e-7f;
 
-    // Position on the segment from p1 to p2, with p0 and p3 as the neighbouring control points.
-    // t is 0 at p1 and 1 at p2.
+    // segment p1 to p2, p0 and p3 are the neighbours. t is 0 at p1, 1 at p2
     public static float3 Evaluate(in float3 p0, in float3 p1, in float3 p2, in float3 p3, float t)
     {
         float t0 = 0f;
@@ -57,16 +44,15 @@ public static class CatmullRom
         return Blend(b1, b2, t1, t2, x);
     }
 
-    // Position on segment `segment` of a control polyline, t from 0 to 1. Handles the ends by
-    // mirroring, so segment 0 and the last segment behave like any other.
+    // t 0 to 1. ends are mirrored so the first and last segments behave like any other
     public static float3 Evaluate(ReadOnlySpan<float3> control, int segment, float t)
         => new CatmullRomSegment(control, segment).Evaluate(t);
 
     internal static float Knot(in float3 a, in float3 b)
     {
         float distance = (b - a).Length;
-        // A zero-length knot span collapses the whole Barry-Goldman ladder into 0/0. Coincident control
-        // points are normal (a stalled particle re-lays its tip in place), so clamp rather than reject.
+        // a zero length knot span turns the Barry-Goldman ladder into 0/0. coincident points are normal, a stalled
+        // particle re-lays its tip in place, so clamp dont reject
         return MathF.Max(MathF.Pow(distance, Alpha), Epsilon);
     }
 
@@ -80,11 +66,6 @@ public static class CatmullRom
     }
 }
 
-// One segment of a control polyline with its knots worked out once, evaluated any number of times. The
-// arc table walks every segment in eight steps and an expansion puts several samples on each, and every
-// one of those used to redo the three square roots and three powers that only depend on the segment:
-// half the main thread of a world with particle ribbons in it. Same arithmetic in the same order as
-// evaluating from scratch, so the curve is the same to the last bit. -xlinka
 public readonly struct CatmullRomSegment
 {
     private readonly float3 _p0, _p1, _p2, _p3;
@@ -119,8 +100,7 @@ public readonly struct CatmullRomSegment
         _p1 = p1;
         _p2 = p2;
 
-        // Two points is a straight line and nothing else. Running the spline over two mirrored phantoms
-        // gives the same answer but through six divisions that can all go degenerate.
+        // the spline over mirrored phantoms gives the same line through six divisions that can all go degenerate
         if (control.Length == 2)
         {
             _kind = Straight;
@@ -159,32 +139,18 @@ public readonly struct CatmullRomSegment
     }
 }
 
-// Expands a strand's control points into a fixed number of smoothed vertices spaced EVENLY BY ARC
-// LENGTH, which is what makes a trail's texture stop sliding and bunching wherever the particle sped
-// up or slowed down. Subdividing in the parameter instead is far cheaper and looks fine on a straight
-// trail, which is why ExpandByParameter is still here for the renderer to fall back on.
-//
-// Owns its scratch and grows it to the high-water mark, so a renderer holds ONE of these and expands
-// every strand through it without allocating after the first few frames. Not thread safe: one per
-// consumer, or one per worker. -xlinka
+// not thread safe, one per consumer or one per worker -xlinka
 public sealed class StrandSmoother
 {
     private float[] _cumulative = System.Array.Empty<float>();
     private int _tableCount;
 
-    // Flattening steps per control segment used to measure arc length. Higher is more exact spacing on
-    // tightly curved strands and costs one spline evaluation each.
+    // per control segment, for arc length. each step costs one spline evaluation
     public int FlattenSteps { get; set; } = 8;
 
-    // Arc length of the smoothed curve measured by the last Expand call.
+    // smoothed arc length from the last Expand
     public float LastLength { get; private set; }
 
-    // Fills positions and samples with outputCount vertices evenly spaced along the smoothed curve
-    // through control. Returns how many were written, which is 0 for an empty control set.
-    //
-    // The first and last outputs are pinned exactly on the first and last control points - an
-    // interpolated endpoint that drifts by a rounding error is a trail whose tip detaches from its
-    // particle, and that reads as a bug from across the room.
     public int Expand(ReadOnlySpan<float3> control, int outputCount, Span<float3> positions, Span<StrandSample> samples)
     {
         if (outputCount <= 0 || control.Length == 0)
@@ -238,8 +204,8 @@ public sealed class StrandSmoother
 
         if (!(total > 1e-6f))
         {
-            // Every control point sits on top of every other one. Spread the samples across the
-            // parameter so the caller still gets a well-formed run rather than a pile at index 0.
+            // all control points coincide. spread the samples over the parameter so the caller gets a proper run, not
+            // a pile at index 0
             float step = lastControl / (float)(write - 1);
             for (int i = 0; i < write; i++)
             {
@@ -274,7 +240,7 @@ public sealed class StrandSmoother
             float span = hi - lo;
             float local = span > 1e-9f ? (target - lo) / span : 0f;
 
-            // Flattened index -> (segment, t). Steps per segment is constant, so this is exact.
+            // flattened index -> segment, t. steps per segment is constant so this is exact
             float flat = cursor + local;
             int segment = System.Math.Min((int)(flat * invSteps), lastControl - 1);
             float t = System.Math.Clamp(flat * invSteps - segment, 0f, 1f);
@@ -293,9 +259,6 @@ public sealed class StrandSmoother
         return write;
     }
 
-    // Same expansion, subdividing evenly in the curve parameter instead of by arc length. Spacing
-    // follows the control points, so it bunches wherever they do - cheap, and good enough for a strand
-    // whose control points are already evenly spaced (a ribbon of regularly emitted particles).
     public int ExpandByParameter(ReadOnlySpan<float3> control, int outputCount, Span<float3> positions, Span<StrandSample> samples)
     {
         if (outputCount <= 0 || control.Length == 0)
@@ -341,7 +304,6 @@ public sealed class StrandSmoother
         return write;
     }
 
-    // Number of vertices Expand needs to draw a strand at the given per-segment smoothing.
     public static int VertexCount(int controlCount, int smoothing)
     {
         if (controlCount <= 1)

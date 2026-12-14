@@ -29,6 +29,6 @@
         <android>True</android>
         <Mobile>true</Mobile>
         <Desktop>false</Desktop>
-        <DefineConstants>$(DefineConstants);ANDROID</DefineConstants>
+        <macOS>true</macOS>
     </PropertyGroup>
 </Project>

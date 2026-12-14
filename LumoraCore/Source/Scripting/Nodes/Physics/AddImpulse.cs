@@ -7,8 +7,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Kicks the rigid body the slot is part of, its own or the nearest above it, at once, in newton seconds,
-// world space.
+// the body is the slot's own or the nearest one above it
 [Node("Physics/Forces/Add Impulse", Capability.Physics, Description = "Kicks the rigid body the slot is part of at once, in newton seconds, world space.",
     Keywords = "push, launch, kick, throw, knockback, jump")]
 public sealed class AddImpulse : ActionNode

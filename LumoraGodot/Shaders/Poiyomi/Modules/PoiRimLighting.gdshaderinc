@@ -1,8 +1,6 @@
-// Ported from Poiyomi Toon Shader 10.0.24 (MIT, Poiyomi Labs); see LICENSE.txt.
-// Each rim style has a core that takes the light state to read. The entry points FRAG calls in
-// fragment() run it with poiGlowUnlitLight; applyRimLightingLight and applyDepthRimLightingLight run it
-// again per light, with and without the light, on copies of the structs, and add the difference
-// (PoiEmission.gdshaderinc). Parameter types follow the uniforms FRAG passes. -xlinka
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+// Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
 
 #if defined(POI_RIM_0) || defined(POI_RIM_1)
 #if defined(POI_RIM_0_POIYOMI) || defined(POI_RIM_1_POIYOMI)
@@ -49,8 +47,8 @@ void poiApplyPoiyomiRim(inout PoiFragData poiFragData, in PoiMesh poiMesh, in Po
 	float borderMin = clamp(rimWidth - RimBlur, 0.0, 1.0);
 	float range = rimWidth - borderMin;
 
-	// A Width of 0 maps rimWidth to -0.05 in a dead-zone below the silhouette; a non-positive width is off,
-	// or the fwidth term would still leak a sub-pixel rim at the silhouette.
+	// Width 0 maps rimWidth to -0.05, a dead zone below the silhouette
+	// non-positive width = off or the fwidth term still leaks a sub-pixel rim at the silhouette, sneaky little shit
 	float rim = (rimWidth <= 0.0) ? 0.0 : 1.0 - clamp((viewDotNormal - borderMin) / max(range + min(fw, range), 0.0001), 0.0, 1.0);
 
 	rim *= RimLightColor.a * rimColor.a * rimMask;
@@ -81,12 +79,12 @@ void poiApplyPoiyomiRim(inout PoiFragData poiFragData, in PoiMesh poiMesh, in Po
 		applyToGlobalMask(poiMods, RimApplyGlobalMaskIndex - 1.0, RimApplyGlobalMaskBlendType, rim * blendStrength);
 	}
 
-	if (RimApplyAlpha == 1) // Add
+	if (RimApplyAlpha == 1)
 	{
 		poiFragData.alpha += mix(0.0, clamp(rim, 0.0, 1.0), RimApplyAlphaBlend);
 		poiFragData.alpha = clamp(poiFragData.alpha, 0.0, 1.0);
 	}
-	if (RimApplyAlpha == 2) // Multiply
+	if (RimApplyAlpha == 2)
 	{
 		poiFragData.alpha *= mix(1.0, clamp(rim, 0.0, 1.0), RimApplyAlphaBlend);
 	}
@@ -148,10 +146,6 @@ void ApplyUTS2RimLighting(inout PoiFragData poiFragData, in PoiMesh poiMesh, in 
 #endif
 
 #if defined(POI_RIM_0_LILTOON) || defined(POI_RIM_1_LILTOON)
-// Poiyomi runs this after lighting on finalColor, scaling the rim color by 1 - E + finalLighting * E
-// (E = RimEnableLighting). The finalLighting share joins the lit base color (Godot lights it), the rest
-// the unlit color (poiFragData.finalColor). Normal and Add split exactly; Screen applies to each part
-// on its own; Multiply leaves the rim color unlit, as Poiyomi's add pass does.
 void poiLiltoonRimBlend(inout PoiFragData poiFragData, vec3 rimColorLit, vec3 rimColorUnlit, float rimAlpha, int RimBlendMode)
 {
 	if (RimBlendMode == 3)
@@ -195,14 +189,11 @@ void poiApplyLiltoonRim(inout PoiFragData poiFragData, in PoiMesh poiMesh, in Po
 
 	rimColor.rgb = mix(rimColor.rgb, rimColor.rgb * poiFragData.baseColor, RimMainStrength);
 
-	// View direction
 	vec3 viewDir = mix(poiCam.viewDir, poiCam.eyeViewDir, RimVRParallaxStrength);
 
-	// Normal
 	vec3 normal = mix(poiMesh.normals[0], poiMesh.normals[1], RimNormalStrength);
 	float nvabs = abs(dot(normal, viewDir));
 
-	// Factor
 	float lnRaw = dot(poiLight.direction, normal) * 0.5 + 0.5;
 	float lnDir = clamp((lnRaw + RimDirRange) / (1.0 + RimDirRange), 0.0, 1.0);
 	float lnIndir = clamp((1.0 - lnRaw + RimIndirRange) / (1.0 + RimIndirRange), 0.0, 1.0);
@@ -227,7 +218,7 @@ void ApplyLiltoonRimLighting(inout PoiFragData poiFragData, in PoiMesh poiMesh, 
 }
 #endif
 
-// Per light: a rim's share is its core run with this light minus with the unlit state.
+// per light, rim share = core run with this light minus core run with the unlit state
 #if defined(POI_RIM_0)
 void poiRimLightingLight0(inout PoiLight poiLight, in PoiFragData poiFragData, in PoiMesh poiMesh, in PoiCam poiCam, in PoiMods poiMods)
 {
@@ -406,8 +397,7 @@ void poiRimLightingLight1(inout PoiLight poiLight, in PoiFragData poiFragData, i
 }
 #endif
 
-// Rim masks that read the light (shadow masks, light direction, light color) per light. The base color
-// FRAG hands over already carries the fragment's unlit rims; it stands in for the color before them.
+// FRAG's base color already carries the unlit rims, it stands in for the color before them
 #if defined(POI_RIM_READS_LIGHT)
 #define POI_HAS_LIGHT_HOOK_RIM
 #endif
@@ -432,8 +422,8 @@ const vec2 depthRimSampleOffsets8[8] = vec2[8](
 	vec2(-1.0, -1.0), vec2(0.0, -1.0), vec2(1.0, -1.0)
 );
 
-// ApplyDepthRimLighting's light-free part: the depth edge, normal facing, mask and distance fade. Negative
-// where Poiyomi returns early.
+// light-free part of ApplyDepthRimLighting = depth edge, normal facing, mask, distance fade
+// negative where Poiyomi returns early
 float poiDepthRimBase(in PoiMesh poiMesh, in PoiCam poiCam, out vec2 N_View)
 {
 	N_View = vec2(0.0, 1.0);
@@ -469,7 +459,7 @@ float poiDepthRimBase(in PoiMesh poiMesh, in PoiCam poiCam, out vec2 N_View)
 	float depthThreshold = _DepthRimDepthThreshold / max(cameraClipScale, 0.001);
 	float depthThresholdLow = depthThreshold * _DepthRimSharpness;
 
-	// Large depth value to use when sample hits skybox (ensures rim is detected at silhouette edges)
+	// big depth value for when the sample hits skybox so the rim still gets detected at silhouette edges
 	float skyboxDepth = linearDepth + depthThreshold * 2.0;
 
 	switch (int(_DepthRimType))
@@ -532,16 +522,16 @@ float poiDepthRimBase(in PoiMesh poiMesh, in PoiCam poiCam, out vec2 N_View)
 	return rim;
 }
 
-// The light-dependent rest. Ignore Lighting divides the rim color by finalLighting so the base color comes
-// out unlit once lit; here that share is kept apart in unlitColor (exact for one blend at a time), and the
-// additive lighting and emission use the rim color undivided.
+// light-dependent rest. Ignore Lighting divides the rim color by finalLighting so the base color comes out unlit once
+// lit
+// here that share is kept apart in unlitColor, exact for one blend at a time, additive lighting and emission use the
+// rim color undivided
 void poiDepthRimApply(inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiCam poiCam, inout PoiLight poiLight, in PoiMods poiMods, float rim, vec2 N_View, out vec3 unlitColor)
 {
 	vec3 viewLight = normalize(mat3(poiCam.viewMatrix) * poiLight.direction);
 	vec2 viewLightXY = viewLight.xy;
 	vec2 L_View = length(viewLightXY) > 1e-6 ? normalize(viewLightXY) : vec2(0.0, 1.0);
 
-	// Light Direction
 	float lightDirFactor = _DepthRimLightDirMethod == 0.0
 		? clamp(mix(poiLight.vertexNDotL, poiLight.nDotL, _DepthRimNormalToUse), 0.0, 1.0)
 		: clamp(dot(L_View, N_View), 0.0, 1.0);
@@ -576,7 +566,7 @@ void poiDepthRimApply(inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiC
 	poiFragData.baseColor *= mix(vec3(1.0), rimColorLit, amount);
 }
 
-// The unlit share goes to poiLight.finalLightAdd, which the fragment adds unlit (finalColor += finalLightAdd).
+// unlit share goes to poiLight.finalLightAdd and the fragment adds it unlit, finalColor += finalLightAdd
 void ApplyDepthRimLighting(inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiCam poiCam, inout PoiLight poiLight, in PoiMods poiMods)
 {
 	vec2 N_View = vec2(0.0, 1.0);
@@ -590,9 +580,9 @@ void ApplyDepthRimLighting(inout PoiFragData poiFragData, in PoiMesh poiMesh, in
 	poiLight.finalLightAdd += unlitLight.finalLightAdd + unlitColor;
 }
 
-// Directional lights take Poiyomi's base pass share (base color, emission, additive lighting, unlit
-// color); omni and spot lights its add pass share, where the base color change is lit and the Ignore
-// Lighting color, divided by that light's lighting, reaches the screen whole.
+// directional lights take the Poiyomi base pass share, base color, emission, additive lighting, unlit color
+// omni and spot take its add pass share, base color change is lit and the Ignore Lighting color divided by that
+// lights lighting reaches the screen whole
 #define POI_HAS_LIGHT_HOOK_DEPTH_RIM
 void applyDepthRimLightingLight(inout PoiLight poiLight, inout PoiFragData poiFragData, in PoiMesh poiMesh, in PoiCam poiCam, inout PoiMods poiMods)
 {

@@ -1,16 +1,3 @@
-// Shared body of the unlit material: a texture times a tint, nothing lit.
-//
-// Unlit.gdshader and Unlit_Additive.gdshader include this for the two blends the material has always
-// had. A render state neither file covers (a forced depth write, a depth bias, billboards) gets its own
-// source written by the material and compiled at runtime, over this same body. Every switch below
-// defaults to off, and off leaves the surface exactly as the two files drew it before they shared a body.
-//
-// Defines a variant can set before including:
-//   UNLIT_ADDITIVE  alpha scales the colour and the surface adds onto what is behind it
-//   BILLBOARD       each point of the mesh grows into a camera-facing quad, see the vertex() below
-//   DEPTH_OFFSET    writes a biased depth, see DepthOffset.gdshaderinc
-// -xlinka
-
 #include "res://Shaders/PolarUV.gdshaderinc"
 #include "res://Shaders/VertexColorSpace.gdshaderinc"
 #include "res://Shaders/MeshUV.gdshaderinc"
@@ -27,28 +14,29 @@ uniform vec2 uv_offset = vec2(0.0);
 uniform int texture_uv : hint_enum("UV1", "UV2", "UV3", "UV4") = 0;
 uniform bool use_vertex_color = false;
 
-uniform bool alpha_clip = false;
+// the blend comes from the file. UNLIT_CUTOUT discards under the cutoff, UNLIT_BLEND writes alpha, UNLIT_ADDITIVE and
+// UNLIT_MULTIPLY lay colour over whats behind. with none of them the surface stays opaque and writes no alpha, which
+// keeps it in the opaque pass
 uniform float alpha_cutoff : hint_range(0.0, 1.0) = 0.5;
 
-// A stereo frame holds both eyes in one picture, so each eye gets its own window into the texture.
-// The pair REPLACES uv_scale/uv_offset while it is on: one transform, not two that multiply. -xlinka
+// stereo frame = both eyes in one texture, each eye gets its own window
+// while on, the pair REPLACES uv_scale/uv_offset, one transform not two multiplied -xlinka
 uniform bool stereo_texture_transform = false;
 uniform vec2 left_eye_texture_scale = vec2(1.0);
 uniform vec2 left_eye_texture_offset = vec2(0.0);
 uniform vec2 right_eye_texture_scale = vec2(1.0);
 uniform vec2 right_eye_texture_offset = vec2(0.0);
 
-// The mask folds RGB to one factor and multiplies by its own alpha: (r + g + b) / 3 * a. 0 scales this
-// surface's alpha by it, 1 cuts away wherever it does not clear alpha_cutoff. Sampled at the mesh UV
-// under its own tiling, not through the main texture's.
+// mask factor = (r + g + b) / 3 * a. mask_mode 0 scales alpha by it, 1 cuts where it's under alpha_cutoff
+// sampled at the mesh UV with its own tiling, not the main texture's
 uniform sampler2D mask_texture : source_color, filter_linear_mipmap, repeat_enable;
 uniform bool use_mask_texture = false;
 uniform vec2 mask_scale = vec2(1.0);
 uniform vec2 mask_offset = vec2(0.0);
 uniform int mask_mode = 0;
 
-// Shifts where the main texture is read by this texture's red and green, times the magnitude. Green
-// pushes UP the picture, so it subtracts from this engine's top-down V.
+// offsets the main texture lookup by this texture's RG times offset_magnitude
+// green pushes UP the picture, so it subtracts from our top-down V
 uniform sampler2D offset_texture : filter_linear_mipmap, repeat_enable;
 uniform bool use_offset_texture = false;
 uniform vec2 offset_magnitude = vec2(0.0);
@@ -58,12 +46,11 @@ uniform vec2 offset_texture_offset = vec2(0.0);
 uniform bool polar_mapping = false;
 uniform float polar_power = 1.0;
 
-// Shows a normal map as the colour it encodes rather than its raw texels: the tangent normal remapped
-// from -1..1 into 0..1, alpha forced opaque.
+// show a normal map as its encoded colour, tangent normal remapped -1..1 to 0..1, alpha forced to 1
 uniform bool decode_as_normal_map = false;
 
 #ifdef BILLBOARD
-// Half the quad's width and height, in metres before the object's scale.
+// half width and height of the quad, metres before object scale
 uniform vec2 billboard_size = vec2(0.005);
 uniform bool use_per_billboard_scale = false;
 uniform bool use_per_billboard_rotation = false;
@@ -73,17 +60,10 @@ uniform bool use_per_billboard_uv = false;
 void vertex() {
 	lm_uv34 = CUSTOM1;
 #ifdef BILLBOARD
-	// A geometry stage would grow each point into a quad. Godot has none, so the mesh hands every point
-	// over four times, one copy per corner, in the order (0,0) (1,0) (1,1) (0,1), and the corner is read
-	// off the vertex index. CUSTOM0 carries the point's own width and height scale, its roll, and 1 in W
-	// to say it IS a point; UV its atlas centre and UV2 that cell's size. Triangles have no W and fold to
-	// nothing, as they would with no geometry stage to feed.
-	//
-	// The quad faces the camera's POSITION, not its view plane, and keeps world up as its up, so it does
-	// not roll with the head. In a headset that position is the midpoint of the eyes, so both eyes see
-	// the one quad rather than one turned to each. Its size follows the object's scale along X. Placed in
-	// world space and handed over in view space, which is why the variant that defines this also skips
-	// Godot's own vertex transform. -xlinka
+	// mesh sends each point 4 times, corners (0,0) (1,0) (1,1) (0,1), corner read off the vertex index
+	// CUSTOM0 = width scale, height scale, roll, W 1 marks a point, triangles have no W and fold to nothing
+	// UV atlas centre, UV2 cell size. faces camera POSITION with world up so both eyes see one quad
+	// size follows object scale along X. output is view space so the variant also skips godots vertex transform -xlinka
 	int corner = VERTEX_ID & 3;
 	vec2 q = vec2(corner == 1 || corner == 2 ? 1.0 : 0.0, corner >= 2 ? 1.0 : 0.0);
 	vec3 centre = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -112,10 +92,6 @@ void vertex() {
 }
 
 void fragment() {
-	// The eye split has to be a fragment decision because VIEW_INDEX is per view. Moving the plain
-	// transform down here with it costs nothing: an affine UV map interpolates to the same numbers
-	// whether it is applied per vertex or per pixel. Outside multiview VIEW_INDEX is 0, so a flat
-	// screen shows the left eye. -xlinka
 	vec2 st_scale = uv_scale;
 	vec2 st_offset = uv_offset;
 	if (stereo_texture_transform) {
@@ -139,7 +115,7 @@ void fragment() {
 			tex = texture(albedo_texture, texture_uvs * st_scale + st_offset + vec2(shift.x, -shift.y));
 		}
 		if (decode_as_normal_map) {
-			// The sampler decodes sRGB on the way in; a normal map is data, so that is undone first.
+			// sampler decodes sRGB on the way in, a normal map is data so undo that first
 			vec2 xy = encode_srgb(tex.rgb).rg * 2.0 - 1.0;
 			vec3 n = vec3(xy, sqrt(clamp(1.0 - dot(xy, xy), 0.0, 1.0)));
 			tex = vec4(n * 0.5 + 0.5, 1.0);
@@ -165,19 +141,30 @@ void fragment() {
 		out_color *= vertex_color_decode(COLOR);
 	}
 
-	// A mask that clips is the cutout; testing alpha on top of it would cut twice.
-	if (alpha_clip && !mask_clips) {
-		float alpha_width = max(fwidth(out_color.a), 0.001);
-		out_color.a *= smoothstep(alpha_cutoff - alpha_width, alpha_cutoff + alpha_width, out_color.a);
+#ifdef UNLIT_CUTOUT
+	// a clipping mask is already the cutout, testing alpha on top would cut twice
+	if (!mask_clips && out_color.a < alpha_cutoff) {
+		discard;
 	}
+#endif
 
-#ifdef UNLIT_ADDITIVE
-	// Additive: alpha scales the contribution (black adds nothing).
+#if defined(UNLIT_ADDITIVE)
+	// alpha scales the contribution, black adds nothing
 	ALBEDO = out_color.rgb * out_color.a;
 	ALPHA = 1.0;
-#else
+#elif defined(UNLIT_MULTIPLY)
+	// multiply blend scales what is behind by this colour, alpha plays no part
+	ALBEDO = out_color.rgb;
+	ALPHA = 1.0;
+#elif defined(UNLIT_BLEND)
 	ALBEDO = out_color.rgb;
 	ALPHA = out_color.a;
+#else
+	ALBEDO = out_color.rgb;
+#ifdef TRANSPARENT_PASS
+	// a copy lifted into the transparent pass (OverlayShaders) still has to draw solid
+	ALPHA = 1.0;
+#endif
 #endif
 
 #ifdef DEPTH_OFFSET

@@ -5,9 +5,6 @@ using Godot;
 
 namespace Lumora.Godot.UI;
 
-/// <summary>
-/// Shared rendering setup for world-space UI panels that need to hide scene overlays behind them.
-/// </summary>
 public static class WorldPanelBacking
 {
     public const float BackingOffset = -0.004f;

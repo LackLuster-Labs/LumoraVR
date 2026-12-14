@@ -5,16 +5,6 @@ using System;
 
 namespace Lumora.Script;
 
-// The control flow a FlowNode declared. Indexes point into the builder's inputs, outputs and exits:
-// Input is the branch or loop condition, the repeat count, the delay, the cooldown or what a For Each
-// walks the items of; Exits are the chains in the order the shape names them; Output is the loop index
-// or the toggle's state; Item is a For Each's current item, and Source what it walks. Query is the
-// inputs a searching For Each hands its host, in order. Reverse is a For's count-down input; Start, End
-// and Step are a range loop's inputs. A list For Each walks the list on Input. Enter and Leave name the
-// action nodes a scope opens and closes with. Helper names the value node a Change, a Follow or a
-// FrameDelta works its answer out with, and PreviousFirst whether that node takes the earlier value first.
-// Speed is a Follow's rate input, scaled by SpeedScale, and Stages how many times it eases in a row; Target is
-// the field input a Drive holds.
 public sealed class FlowShape
 {
     public FlowShapeKind Kind { get; }
@@ -36,11 +26,32 @@ public sealed class FlowShape
     public float SpeedScale { get; init; } = 1f;
     public int Stages { get; init; } = 1;
     public int Target { get; init; } = -1;
-    // A drive's on input: while it is false the field is let go.
+    // drive's on input, the field is released while it's false
     public int Switch { get; init; } = -1;
-    // A holding drive's fields that hear the writes it refuses: the value tried, and how many tries.
     public int Heard { get; init; } = -1;
     public int HeardCount { get; init; } = -1;
+    // per flow input in order, the exits flow from it can leave by. null = one input, every exit
+    public int[][]? EntryExits { get; init; }
+
+    // one bool every machine shares, kept by the host with the object, instead of this machine's alone
+    public bool Shared { get; init; }
+
+    // one arrival per frame by the world clock instead of one every so many seconds
+    public bool PerFrame { get; init; }
+
+    public bool InFrames { get; init; }
+
+    // a sequence whose next step waits for the last one's Delays and awaits
+    public bool Waits { get; init; }
+
+    // a loop's bool setting saying whether its turns wait for what they start, -1 for a loop without one. off for a card
+    // saved before it existed, so its turns still run back to back
+    public int WaitInput { get; internal set; } = -1;
+
+    // a Stopwatch's bool setting saying every machine shares it, -1 for none. off = this machine's own
+    public int ShareInput { get; internal set; } = -1;
+
+    public bool Random { get; init; }
 
     internal FlowShape(FlowShapeKind kind, int input, int[] exits, int output, int item = -1, EachSource source = default,
         int[]? query = null)

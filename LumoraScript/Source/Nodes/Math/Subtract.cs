@@ -7,8 +7,6 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// Vectors and colors go lane by lane. A date or span of time pushed past the ends of its range holds at
-// the end. Two dates are apart by their ticks, whatever their kinds. More inputs come off in turn, a - b - c.
 [Variadic]
 [Node("Math/Subtract", Description = "Subtracts the second value, and then each further input, from the first.",
     Keywords = "minus, difference, take away")]

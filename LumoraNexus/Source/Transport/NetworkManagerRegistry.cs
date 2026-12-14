@@ -7,9 +7,7 @@ using LumoraLogger = Lumora.Nexus.Diagnostics.NexusLog;
 
 namespace Lumora.Nexus.Transport;
 
-// Central registry of INetworkManager instances. Bootstrap code registers each transport once at engine
-// startup; session code queries the registry to find the right manager for a URI. Registration order
-// doesn't matter, lookups consult managers in Priority order, highest first.
+// Register once at startup; URI lookup uses descending Priority, independent of registration order. - xlinka
 public static class NetworkManagerRegistry
 {
     private static readonly object _lock = new();
@@ -32,9 +30,8 @@ public static class NetworkManagerRegistry
         lock (_lock)
         {
             if (_managers.Contains(manager)) return;
-            // Dedup by TYPE, not just instance: registration creates a fresh manager each call, so a
-            // second call would otherwise add a duplicate transport (a second listener on the same
-            // scheme). One transport per type. - xlinka
+            // dedup by type not instance, registration makes a fresh manager every bloody call so a second call adds
+            // a duplicate transport with a second listener on the same scheme -xlinka
             foreach (var existing in _managers)
             {
                 if (existing.GetType() == manager.GetType())
@@ -66,7 +63,7 @@ public static class NetworkManagerRegistry
         }
     }
 
-    // Highest-priority manager supporting the URI's scheme, null if no transport handles it.
+    // highest priority manager for the URI scheme, null if none handles it
     public static INetworkManager FindForUri(Uri uri)
     {
         if (uri == null) return null!;
@@ -86,7 +83,7 @@ public static class NetworkManagerRegistry
         return null!;
     }
 
-    // Used for session listing filtering and discovery validation.
+    // for session listing filters and discovery validation
     public static List<string> AllSupportedSchemes()
     {
         var result = new List<string>();
@@ -100,7 +97,7 @@ public static class NetworkManagerRegistry
         return result;
     }
 
-    // Call once per frame from the engine update loop.
+    // call once per frame from the engine loop
     public static void UpdateAll()
     {
         INetworkManager[] snapshot;

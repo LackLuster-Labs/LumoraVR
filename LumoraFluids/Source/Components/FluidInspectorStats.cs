@@ -7,7 +7,7 @@ using Lumora.Core.Components;
 
 namespace Lumora.Fluids;
 
-// Inspector-local readings refresh while the panel is open; GPU measurements never become world state. -xlinka
+// inspector-local readings refresh while the panel is open, GPU measurements never become world state -xlinka
 [ComponentCategory("Hidden")]
 public sealed class FluidInspectorStats : Component
 {

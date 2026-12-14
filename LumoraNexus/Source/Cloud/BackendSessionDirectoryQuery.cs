@@ -11,21 +11,16 @@ using LumoraLogger = Lumora.Nexus.Diagnostics.NexusLog;
 
 namespace Lumora.Nexus.Cloud;
 
-// Read side of the backend session directory: polls GET /api/sessions while something is watching and
-// hands the raw listings to whoever subscribed. The register/heartbeat half lives in
-// BackendSessionDirectoryClient.
-//
-// Deliberately dumb. It does not map, merge, de-dup or cache; that is the browser's job, which already
-// owns one upsert path for every discovery source. The list poll stays anonymous, because the list is
-// Public sessions only; a friend's session is looked up by id with the caller's token. -xlinka
 public sealed class BackendSessionDirectoryQuery : IDisposable
 {
-    // How often we ask the directory for the list. Hosts heartbeat every 20s, so anything faster than
-    // this just re-reads numbers that have not moved.
     public static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(15);
+
+    private const int PageSize = 250;
+    private const int MaxPages = 4;
 
     private readonly string _apiBaseUrl;
     private readonly Func<string?>? _build;
+    private readonly Func<string?>? _token;
     private readonly HttpClient _httpClient;
     private readonly JsonSerializerOptions _jsonOptions;
     private readonly SemaphoreSlim _refreshSignal = new(0);
@@ -33,27 +28,25 @@ public sealed class BackendSessionDirectoryQuery : IDisposable
     private CancellationTokenSource? _cts;
     private Task? _pollTask;
 
-    // Failure logging is edge-triggered. A backend that is simply not running would otherwise print a line
-    // every 15 seconds for the whole session, and the honest answer (no internet sessions) is already
-    // visible in the browser. -xlinka
     private bool _reportedFailure;
 
-    // Raised after every completed poll. Empty list on failure.
+    // after every completed poll, empty list on failure
     public event Action<IReadOnlyList<SessionListingDto>>? OnResults;
 
-    // Default if no poll has ever reached the backend.
+    // default until a poll reaches the backend
     public DateTime LastSuccessUtc { get; private set; }
 
-    // Drives the browser's "offline" wording.
+    // drives the browser's offline text
     public bool IsUnreachable { get; private set; }
 
     public bool IsRunning => _pollTask != null;
 
-    // build gives this game's build identity once it is known; the directory then sends only sessions on it.
-    public BackendSessionDirectoryQuery(string apiBaseUrl, Func<string?>? build = null)
+    // build = this games build identity once known, the directory then only sends sessions on it
+    public BackendSessionDirectoryQuery(string apiBaseUrl, Func<string?>? build = null, Func<string?>? token = null)
     {
         _apiBaseUrl = BackendSessionDirectoryClient.NormalizeBaseUrl(apiBaseUrl);
         _build = build;
+        _token = token;
         _httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
         _jsonOptions = new JsonSerializerOptions
         {
@@ -87,14 +80,14 @@ public sealed class BackendSessionDirectoryQuery : IDisposable
         if (_pollTask == null)
             return;
 
-        // Never let repeated clicks stack up more than one extra pass.
+        // repeated clicks queue at most one extra pass
         if (_refreshSignal.CurrentCount == 0)
             _refreshSignal.Release();
     }
 
     private async Task PollLoopAsync(CancellationToken cancellationToken)
     {
-        // First pass immediately, so opening the browser does not sit empty for a whole interval.
+        // first pass right away so the browser isn't empty for a whole interval
         await FetchAsync(cancellationToken).ConfigureAwait(false);
 
         while (!cancellationToken.IsCancellationRequested)
@@ -120,28 +113,40 @@ public sealed class BackendSessionDirectoryQuery : IDisposable
         try
         {
             var build = _build?.Invoke();
-            using var response = await _httpClient
-                .GetAsync(string.IsNullOrEmpty(build) ? $"{_apiBaseUrl}/sessions" : $"{_apiBaseUrl}/sessions?build={Uri.EscapeDataString(build)}", cancellationToken)
-                .ConfigureAwait(false);
-
-            if (!response.IsSuccessStatusCode)
+            string filter = string.IsNullOrEmpty(build) ? string.Empty : $"&build={Uri.EscapeDataString(build)}";
+            var listings = new List<SessionListingDto>();
+            for (int page = 0; page < MaxPages; page++)
             {
-                ReportFailure($"directory returned {(int)response.StatusCode}");
-                return;
+                using var request = new HttpRequestMessage(HttpMethod.Get, $"{_apiBaseUrl}/sessions?limit={PageSize}&offset={page * PageSize}{filter}");
+                var token = _token?.Invoke();
+                if (!string.IsNullOrWhiteSpace(token))
+                    request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+                using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    ReportFailure($"directory returned {(int)response.StatusCode}");
+                    return;
+                }
+
+                var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                var one = JsonSerializer.Deserialize<List<SessionListingDto>>(json, _jsonOptions);
+                if (one != null)
+                    listings.AddRange(one);
+                if (one == null || one.Count < PageSize)
+                    break;
             }
 
-            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            var listings = JsonSerializer.Deserialize<List<SessionListingDto>>(json, _jsonOptions);
-
+            ListedSessionHosts.Note(listings);
             IsUnreachable = false;
             LastSuccessUtc = DateTime.UtcNow;
             if (_reportedFailure)
             {
                 _reportedFailure = false;
-                LumoraLogger.Log("BackendSessionDirectoryQuery: Session directory reachable again");
+                LumoraLogger.Debug("BackendSessionDirectoryQuery: Session directory reachable again");
             }
 
-            OnResults?.Invoke(listings ?? new List<SessionListingDto>());
+            OnResults?.Invoke(listings);
         }
         catch (OperationCanceledException)
         {
@@ -152,9 +157,9 @@ public sealed class BackendSessionDirectoryQuery : IDisposable
         }
     }
 
-    // One session by id, as the caller may see it. A Friends session never rides the public list and comes
-    // back here only to the host's friends, so this one carries the caller's token. Null for not listed,
-    // not for them, or no answer. -xlinka
+    // Friends session skips the public list and only comes back here to the hosts friends, so this carries the
+    // callers token
+    // null = not listed, not visible to the caller, or no response -xlinka
     public async Task<SessionListingDto?> GetSessionAsync(string sessionId, string? token, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(sessionId))
@@ -168,7 +173,9 @@ public sealed class BackendSessionDirectoryQuery : IDisposable
             if (!response.IsSuccessStatusCode)
                 return null;
             var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            return JsonSerializer.Deserialize<SessionListingDto>(json, _jsonOptions);
+            var listing = JsonSerializer.Deserialize<SessionListingDto>(json, _jsonOptions);
+            ListedSessionHosts.Note(listing);
+            return listing;
         }
         catch (OperationCanceledException)
         {
@@ -181,8 +188,7 @@ public sealed class BackendSessionDirectoryQuery : IDisposable
         }
     }
 
-    // An unreachable or unhappy directory means NO internet sessions, never a placeholder row. Callers get
-    // an empty result so anything they were showing from the backend ages out of the list.
+    // unreachable directory means no internet sessions, never a placeholder row, empty result so old rows age out
     private void ReportFailure(string reason)
     {
         IsUnreachable = true;
@@ -190,7 +196,7 @@ public sealed class BackendSessionDirectoryQuery : IDisposable
         if (!_reportedFailure)
         {
             _reportedFailure = true;
-            LumoraLogger.Log($"BackendSessionDirectoryQuery: Session directory unavailable ({reason}); listing local sessions only");
+            LumoraLogger.Debug($"BackendSessionDirectoryQuery: Session directory unavailable ({reason}); listing local sessions only");
         }
 
         OnResults?.Invoke(Array.Empty<SessionListingDto>());

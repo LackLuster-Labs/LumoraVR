@@ -13,10 +13,6 @@ using LumoraLogger = Lumora.Nexus.Diagnostics.NexusLog;
 
 namespace Lumora.Nexus.Cloud;
 
-// The NAT/relay nodes the api lists. One shared copy, fetched when someone asks and it is older than the
-// entries say they stay good for. A failed fetch keeps the last good list, so a hiccup at the api never
-// drops a host off its node. Only nodes on this list are ever used: a host registers with no other, and a
-// joiner refuses a node address that is not on it. -xlinka
 public static class NetworkNodeDirectory
 {
     public const string KindNat = "nat";
@@ -37,7 +33,6 @@ public static class NetworkNodeDirectory
 
     public static IReadOnlyList<NetworkNode> Cached => _nodes;
 
-    // The last round trip measured to each node, by address:port, whoever measured it.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, double> Pings = new(StringComparer.OrdinalIgnoreCase);
 
     public static void RecordPing(NetworkNode node, double milliseconds) => Pings[node.Address + ":" + node.Port] = milliseconds;
@@ -65,8 +60,6 @@ public static class NetworkNodeDirectory
         }
     }
 
-    // The listed node a node address points at, by its v4 or v6 address and main port. Not found in the copy
-    // at hand, the list is fetched again before the answer is no.
     public static async Task<NetworkNode?> FindListedAsync(string host, int port, CancellationToken cancellationToken = default)
     {
         host = host.Trim('[', ']');
@@ -89,15 +82,23 @@ public static class NetworkNodeDirectory
     private static bool SameAddress(string a, string b)
         => System.Net.IPAddress.TryParse(a, out var x) && System.Net.IPAddress.TryParse(b, out var y) && x.Equals(y);
 
-    // The order a hosted session tries nodes in: the picked one first when it is listed, then the rest by
-    // their last round trip, the ones never measured after those, in list order. Draining and full nodes are
-    // left out.
+    // region the host asked for when starting a session, its nodes go first. empty = nearest anywhere -xlinka
+    private static volatile string _preferredRegion = "";
+
+    public static string PreferredRegion
+    {
+        get => _preferredRegion;
+        set => _preferredRegion = value?.Trim() ?? "";
+    }
+
     public static List<NetworkNode> Ranked(string preferredId)
     {
+        string region = _preferredRegion;
         var ranked = _nodes
             .Where(n => n.Kind == KindNat && n.ProtocolVersion == ProtocolVersion && n.HasCapacity)
             .Select((node, index) => (node, index))
-            .OrderBy(t => preferredId.Length > 0 && t.node.Id == preferredId ? 0 : 1)
+            .OrderBy(t => region.Length == 0 || string.Equals(t.node.Region, region, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ThenBy(t => preferredId.Length > 0 && t.node.Id == preferredId ? 0 : 1)
             .ThenBy(t => LastPing(t.node) ?? double.MaxValue)
             .ThenBy(t => t.index)
             .Select(t => t.node)

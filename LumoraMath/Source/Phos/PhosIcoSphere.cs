@@ -7,16 +7,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Phos;
 
-// An icosahedron with each face split into four, repeated, and every vertex pushed out onto the
-// sphere. Triangles come out near-equilateral and evenly sized, which is what makes it better than a
-// latitude/longitude sphere for physics proxies, soft bodies, impostors and anything that shades
-// badly when the poles pinch.
-//
-// Triangles are unwelded: every face owns its three vertices. That is what lets flat shading and the
-// UV seam both work without adjacency bookkeeping. A spherical UV wrap is discontinuous at the back
-// meridian and undefined at the poles, and with shared vertices there is no way to give one vertex
-// two different U values. The cost is roughly six times the vertex count of a welded sphere, which
-// is why the subdivision level is capped. -xlinka
 public class PhosIcoSphere : PhosShape
 {
     // 5 is already 20480 triangles
@@ -40,8 +30,6 @@ public class PhosIcoSphere : PhosShape
     private readonly float3[] _faceNormals;
     private readonly float2[] _uvs;
     private readonly float4[] _tangents;
-
-    // Constructors
 
     public PhosIcoSphere(PhosTriangleSubmesh submesh, int subdivisions = 2) : base(submesh.Mesh)
     {
@@ -91,7 +79,7 @@ public class PhosIcoSphere : PhosShape
             AllTriangles?.Add(triangle);
         }
 
-        // The direction list is already stored front-facing, so indices are sequential.
+        // direction list is stored front-facing already, indices are sequential
         for (int i = 0; i < _totalTriangles; i++)
         {
             int v = firstVertexIndex + i * 3;
@@ -125,8 +113,7 @@ public class PhosIcoSphere : PhosShape
             float3 b = _directions[v0 + 1];
             float3 c = _directions[v0 + 2];
 
-            // Vertices are stored in the engine's front-facing order, whose right-hand normal points
-            // inward, so the outward facet normal is the negated cross product.
+            // stored in front-facing order, whose right-hand normal points inward, so the outward facet normal is -cross
             float3 n = float3.Cross(b - a, c - a);
             float len = n.Length;
             _faceNormals[t] = len > 1e-12f ? -(n / len) : (a + b + c).Normalized;
@@ -135,9 +122,8 @@ public class PhosIcoSphere : PhosShape
             float u1 = SphericalU(b);
             float u2 = SphericalU(c);
 
-            // A triangle straddling the back meridian has one or two corners that wrapped to nearly 0
-            // while the rest sit near 1. Push the low ones past 1 so the interpolation crosses the
-            // seam instead of running the whole way back around the sphere.
+            // a triangle on the back meridian has corners wrapped to ~0 while the rest sit near 1, bloody seam. push
+            // the low ones past 1 so the lerp crosses the seam not back round the whole sphere
             float maxU = System.Math.Max(u0, System.Math.Max(u1, u2));
             float minU = System.Math.Min(u0, System.Math.Min(u1, u2));
             if (maxU - minU > 0.5f)
@@ -147,8 +133,7 @@ public class PhosIcoSphere : PhosShape
                 if (u2 < 0.5f) u2 += 1f;
             }
 
-            // A pole vertex has no meridian of its own; borrow the midpoint of the other two so the
-            // triangle's texture wedge stays straight instead of collapsing to U = 0.
+            // pole vertex has no meridian, take the midpoint U of the other two or the texture wedge collapses to U = 0
             if (IsPole(a)) u0 = (u1 + u2) * 0.5f;
             if (IsPole(b)) u1 = (u0 + u2) * 0.5f;
             if (IsPole(c)) u2 = (u0 + u1) * 0.5f;
@@ -178,7 +163,7 @@ public class PhosIcoSphere : PhosShape
 
     private static float4 Tangent(float3 dir)
     {
-        // Along increasing U, which on a sphere is the horizontal circle through the point.
+        // along increasing U, the horizontal circle through the point
         float3 t = new float3(-dir.z, 0f, dir.x);
         float len = t.Length;
         if (len < 1e-6f)
@@ -206,7 +191,7 @@ public class PhosIcoSphere : PhosShape
             new float3(-t, 0f, 1f).Normalized,
         };
 
-        // Standard icosahedron faces, wound so the right-hand normal points outward.
+        // icosahedron faces, right-hand normal points out
         int[] baseFaces =
         {
             0, 11, 5,  0, 5, 1,   0, 1, 7,   0, 7, 10,  0, 10, 11,
@@ -243,7 +228,7 @@ public class PhosIcoSphere : PhosShape
             current = next;
         }
 
-        // Flip to the engine's front-facing order once, at the end.
+        // flip to front-facing order once at the end
         var result = new float3[current.Count];
         for (int i = 0; i < current.Count; i += 3)
         {

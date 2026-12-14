@@ -3,8 +3,7 @@
 
 namespace Lumora.Script;
 
-// Whether a JSON value is null, or there is no value at all.
-[Node("Data/JSON/Values/Is Null", Description = "Whether a JSON value is null, or there is no value at all.")]
+[Node("Data/JSON/Values/Is Null", Description = "Whether a JSON value is null, or there is no value at all. The Is Null under Logic checks any other object input.")]
 public sealed class JsonIsNull : ValueNode
 {
     [return: Port("null")]

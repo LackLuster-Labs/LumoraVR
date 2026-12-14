@@ -10,34 +10,19 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Components;
 
-// Replace a component with one of another type on the same slot, carrying over every member the two
-// types share and re-aiming the references that pointed at the old one. Reversible as one step.
-//
-// A swap cannot keep the component's RefID - a component is created by its type and the ID comes
-// with it - so identity is preserved the only way that matters to a user: everything that POINTED at
-// the old component is walked and re-aimed at the new one. A reference whose declared target type
-// will not accept the new component cannot be re-aimed and is cleared instead, because leaving it
-// on a destroyed element is worse than an empty slot the user can see; those are counted and named
-// in the log so the change is never silent.
-//
-// Members transfer by NAME with a matching value type, which is the only rule that holds across
-// unrelated types. Anything the destination declares differently keeps whatever its own attach
-// behaviour gave it, so a swap lands on sensible defaults rather than half-copied garbage. -xlinka
-public sealed class ComponentTypeSwapUndoBatch : IUndoBatch, IUndoTargetQuery
+public sealed class ComponentTypeSwapUndoBatch : IUndoBatch, IUndoTargetQuery, IUndoRetarget
 {
     private readonly World _world;
-    private readonly Slot _slot;
+    private Slot _slot;
     private readonly Type _fromType;
     private readonly Type _toType;
     private readonly ReferenceTranslator _translator = new();
 
-    // The side that is currently absent, kept as data. Re-taken on every transition so edits made
-    // between an undo and a redo survive.
+    // the currently absent side as data. re-taken on every transition so edits between an undo and a redo survive
     private DataTreeNode? _saved;
     private List<RefID> _dead = new();
 
-    // Inbound references, captured once at the first swap. Repointed ones follow the live component;
-    // cleared ones only come back on the undo, since the replacement never accepted them.
+    // captured once at first swap. repointed ones follow the live component, cleared ones only come back on undo
     private readonly List<ISyncRef> _repointed = new();
     private readonly List<ISyncRef> _cleared = new();
 
@@ -79,15 +64,28 @@ public sealed class ComponentTypeSwapUndoBatch : IUndoBatch, IUndoTargetQuery
     public bool ReferencesElement(IWorldElement element)
         => element is Slot slot && UndoTargets.Touches(_slot, slot);
 
+    public void Retarget(UndoForward forward)
+    {
+        _slot = forward.Live(_slot)!;
+        _live = forward.Live(_live);
+        Follow(_repointed, forward);
+        Follow(_cleared, forward);
+    }
+
+    private static void Follow(List<ISyncRef> refs, UndoForward forward)
+    {
+        for (int i = 0; i < refs.Count; i++)
+        {
+            if (forward.Live(refs[i] as IWorldElement) is ISyncRef live)
+                refs[i] = live;
+        }
+    }
+
     public static bool IsAttachable(Type type)
         => typeof(Component).IsAssignableFrom(type) && !type.IsAbstract && !type.ContainsGenericParameters;
 
     // COMPATIBILITY
-    // "Any component" is the wrong menu for a swap: offering to turn a MeshRenderer into an AudioClip
-    // is noise. Two types are interchangeable when they answer to the same base - a Collider for a
-    // Collider, a material provider for a material provider - because that base is what every
-    // reference pointing at the old component was declared against. Types that hang straight off the
-    // framework bases have no such family, so they are only interchangeable with themselves. -xlinka
+    // types sharing a non-framework base can swap, references to the old component are declared against it -xlinka
 
     // null when it has none, which means the type has no swap candidates at all
     public static Type? SwapFamily(Type type)
@@ -110,8 +108,7 @@ public sealed class ComponentTypeSwapUndoBatch : IUndoBatch, IUndoTargetQuery
         return family != null && family.IsAssignableFrom(candidate);
     }
 
-    // Bases every component shares sooner or later. Reaching one means the walk left the type's own
-    // family and found only plumbing.
+    // bases every component shares, reaching one means the walk left the type's own family
     private static bool IsFrameworkBase(Type type)
     {
         if (type == typeof(Component) || type == typeof(Worker) || type == typeof(ImplementableComponent))
@@ -130,7 +127,7 @@ public sealed class ComponentTypeSwapUndoBatch : IUndoBatch, IUndoTargetQuery
         if (live == null || live.IsDestroyed || _slot == null || _slot.IsDestroyed || _saved == null)
             return false;
 
-        // Take the payload for the side being restored BEFORE the live side overwrites it.
+        // grab the restore payload BEFORE the live side overwrites it
         var restoreNode = _saved;
         var restoreDead = _dead;
 
@@ -200,9 +197,7 @@ public sealed class ComponentTypeSwapUndoBatch : IUndoBatch, IUndoTargetQuery
         return true;
     }
 
-    // Every reference in the world aimed at the old component, split by whether the replacement is an
-    // acceptable target for it. References living inside the component being replaced are skipped -
-    // they die with it and come back from the snapshot.
+    // skips refs inside the replaced component, those die with it and come back from the snapshot
     private void CaptureInbound(Component source, Component replacement)
     {
         var sourceId = source.ReferenceID;

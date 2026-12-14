@@ -5,10 +5,7 @@ using System;
 
 namespace Lumora.Audio;
 
-// What a convolution reverb keeps besides its impulse response. Mix runs from the dry signal alone (0)
-// through both at full level (0.5) to the reverb alone (1); Level is decibels on the reverb only;
-// PreDelay is milliseconds before the reverb starts. Clamped pulls anything outside the limits in, and a
-// NaN falls back to that number's default.
+// Mix = 0 dry, 0.5 both at full level, 1 reverb only. Level = dB on the reverb only. PreDelay = ms
 public struct ConvolutionSettings : IEquatable<ConvolutionSettings>
 {
     public const float MinPreDelay = 0f;

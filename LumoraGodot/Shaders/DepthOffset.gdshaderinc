@@ -1,10 +1,5 @@
-// Depth bias, the rasterizer's polygon offset done by hand, because Godot has no render state for it.
-// offset_factor scales the surface's depth slope at this pixel, offset_units the smallest step a float
-// depth buffer resolves at this depth. Negative pulls the surface toward the camera, as authored.
-//
-// Depth is REVERSED here, near is 1 and far is 0, so pulling closer RAISES the stored value. Writing DEPTH
-// costs the surface its early depth rejection, which is why only the generated variant that asks for a
-// bias includes this at all. -xlinka
+// negative pulls toward the camera. depth is reversed, near 1 far 0, so closer raises the stored value
+// writing DEPTH costs early depth rejection so only the generated variant with a bias includes this -xlinka
 uniform float offset_factor = 0.0;
 uniform float offset_units = 0.0;
 

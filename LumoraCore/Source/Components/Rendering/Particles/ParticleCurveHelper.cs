@@ -7,11 +7,6 @@ using Lumora.Simulation.Particles.Modules;
 
 namespace Lumora.Core.Components;
 
-// Shared rebuild for the curve and gradient modules.
-//
-// Rebuilds only when a key actually changed, and detects that with a cheap hash of the two lists
-// rather than a change event: a ramp is edited by hand a few times and then read every frame forever,
-// so it is the READ path that has to be free. -xlinka
 internal static class ParticleCurveHelper
 {
     public static void Rebuild(SyncFieldList<float> times, SyncFieldList<float> values, FloatCurve curve, ref int lastRevision)

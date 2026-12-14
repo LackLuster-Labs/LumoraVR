@@ -3,9 +3,9 @@
 
 namespace Lumora.Audio;
 
-// Taper applied to a frame before it is transformed. Narrower main lobes go with higher side lobes: Hann is
-// the everyday choice, Blackman-Harris for a spectrum that must not leak, flat-top for reading a sine's
-// level straight off its peak, Kaiser for a side lobe set by its beta.
+// narrower main lobe = higher side lobes
+// Hann for everyday, Blackman-Harris when it must not leak, flat-top to read a sine's level off its peak, Kaiser for
+// side lobes set by beta
 public enum WindowShape
 {
     Rectangular,

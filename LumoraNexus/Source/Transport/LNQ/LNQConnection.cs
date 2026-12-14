@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 
 namespace Lumora.Nexus.Transport.LNQ;
 
-// The joining end of a QUIC link: lnq://<host>:<port>/<sessionId>, straight to the host.
+// joining end of a QUIC link, lnq://<host>:<port>/<sessionId>, direct to the host
 [SupportedOSPlatform("windows")]
 [SupportedOSPlatform("linux")]
 [SupportedOSPlatform("macos")]
@@ -33,6 +33,7 @@ public sealed class LNQConnection : LNQLink
     private async Task ConnectAsync()
     {
         QuicConnection? connection = null;
+        byte[]? presented = null;
         try
         {
             string host = Address.DnsSafeHost;
@@ -54,8 +55,15 @@ public sealed class LNQConnection : LNQLink
                 {
                     ApplicationProtocols = new List<SslApplicationProtocol> { Protocol },
                     TargetHost = "lumora-session",
-                    // Any certificate: trust comes from the crypto handshake and the signed join inside.
-                    RemoteCertificateValidationCallback = (_, _, _, _) => true,
+                    // no CA can vouch for a host so any cert gets in, but its hash goes into the crypto handshake
+                    // inside and the join signs that, so a stranger's cert breaks the join instead of reading it
+                    RemoteCertificateValidationCallback = (_, certificate, _, _) =>
+                    {
+                        if (certificate == null)
+                            return false;
+                        presented = LNQCertificate.HashOf(certificate);
+                        return true;
+                    },
                 },
             };
             connection = await QuicConnection.ConnectAsync(options, Token).ConfigureAwait(false);
@@ -64,6 +72,13 @@ public sealed class LNQConnection : LNQLink
                 await connection.DisposeAsync().ConfigureAwait(false);
                 return;
             }
+            if (presented == null)
+            {
+                await connection.DisposeAsync().ConfigureAwait(false);
+                Fail($"QUIC to {Address.Host}:{Address.Port}: no certificate");
+                return;
+            }
+            BindOuter(presented);
             await RunAsync(connection).ConfigureAwait(false);
         }
         catch (OperationCanceledException)

@@ -3,7 +3,6 @@
 
 namespace Lumora.Script;
 
-// Whether the character is a letter or a decimal digit, in any script.
 [Node("Strings/Characters/Is Letter Or Digit", Description = "Whether the character is a letter or a decimal digit, in any script.")]
 public sealed class IsLetterOrDigit : ValueNode
 {

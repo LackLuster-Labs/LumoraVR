@@ -1,13 +1,15 @@
-// Ported from Poiyomi Toon Shader 10.0.24 (MIT, Poiyomi Labs); see LICENSE.txt.
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+// Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
 // Vertex program helpers: near clip reduction, vertex look-at, depth bulge.
 
-// The source's SampleLevel(_linear_repeat, uv, 0) in Poiyomi's UV space. A macro: a function taking the
-// sampler would tie every caller to one filter and repeat setting.
+// SampleLevel(_linear_repeat, uv, 0) in Poiyomis UV space. macro cos a function taking the sampler would tie every
+// caller to one bloody filter and repeat setting
 #define POI_VERTEX_TEX_LOD(tex, uv) textureLod(tex, poiUvToTexture(uv), 0.0)
 
 #if !defined(POI_FX_SMOOTHSTEP)
 #define POI_FX_SMOOTHSTEP
-// smoothstep as the source evaluates it: reversed or equal edges stay defined.
+// reversed or equal edges stay defined
 float poiFxSmoothstep(float edge0, float edge1, float x)
 {
 	float t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
@@ -19,7 +21,7 @@ void applyReducedRenderClipDistance(in PoiCam poiCam, inout VertexOut o)
 {
 	if (o.pos.w < poiCam.nearPlane * 1.01 && o.pos.w > 0.0)
 	{
-		// Reversed depth, as Unity's DirectX path.
+		// reversed depth
 		o.pos.z = o.pos.z * 0.0001 + o.pos.w * 0.999;
 	}
 }
@@ -84,7 +86,7 @@ vec4 ComputeLookAtQuat(
 		}
 		case 2:
 		{
-			// Row 1 of the view matrix: the camera's up axis.
+			// view matrix row 1 = camera up axis
 			vec3 viewUp = vec3(poiCam.viewMatrix[0][1], poiCam.viewMatrix[1][1], poiCam.viewMatrix[2][1]);
 			targetUpOS = normalize(mat3(poiMesh.invModelMatrix) * normalize(viewUp));
 			break;
@@ -155,7 +157,6 @@ void applyDepthBulgeFX(in PoiMesh poiMesh, in PoiCam poiCam, inout VertexOut o)
 		float diff = distance(depth, Linear01Depth(poiCam, pos.z / pos.w));
 		if (diff > 0.0)
 		{
-			// _ProjectionParams.w is 1 / far.
 			intersect = 1.0 - poiFxSmoothstep(0.0, (1.0 / poiCam.farPlane) * _DepthBulgeFadeLength * bulgeScale, diff);
 		}
 	}

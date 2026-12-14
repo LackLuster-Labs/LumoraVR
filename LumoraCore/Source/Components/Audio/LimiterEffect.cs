@@ -2,12 +2,13 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Lumora.Audio;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Audio;
 
-// A brickwall: nothing leaves above the ceiling (decibels below full scale), and a peak that would is ramped down
-// over the 5 ms before it instead of being clipped, which is also the latency. Release is a time constant in
-// milliseconds; InputGain pushes a quiet source up against the ceiling before it is limited.
+// brickwall, nothing leaves above the ceiling in dBFS, a peak that would gets ramped down over the 5 ms before it not
+// clipped. 5 ms is also the latency
+// release is a time constant in ms, InputGain pushes a quiet source up before limiting
 [ComponentCategory("Audio")]
 public class LimiterEffect : AudioEffect
 {
@@ -15,6 +16,7 @@ public class LimiterEffect : AudioEffect
     public readonly Sync<float> Ceiling;
 
     [Range(LimiterSettings.MinRelease, LimiterSettings.MaxRelease, "0", exponential: true)]
+    [Quantity(typeof(TimeKind), "ms", Stored = "ms")]
     public readonly Sync<float> Release;
 
     [Range(LimiterSettings.MinInputGain, LimiterSettings.MaxInputGain, "0.0")]
@@ -27,7 +29,7 @@ public class LimiterEffect : AudioEffect
         InputGain = new Sync<float>(this, LimiterSettings.DefaultInputGain);
     }
 
-    // The fields as stored; the filter clamps what it is given.
+    // raw field values, the filter clamps them
     public LimiterSettings Settings => new()
     {
         Ceiling = Ceiling.Value,

@@ -7,16 +7,11 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Audio;
 
-// Half-band lowpass FIRs for changing rate by two, designed once as a Kaiser-windowed sinc.
-//
-// A half-band filter cuts at a quarter of the rate it runs at, and its taps two, four, six... away from the centre
-// are exactly zero while the centre is exactly a half. So each rate change splits into two branches: one is the
-// odd taps as a short FIR, the other is a plain delay. Taps is 4m + 3 so the half-length M is odd and the delay
-// branch lands on a whole sample. The odd taps are scaled to add up to a half, which with the centre makes DC pass
-// at exactly unity. -xlinka
+// Taps is 4m + 3 so the half-length M is odd and the delay branch lands on a whole sample
+// odd taps are scaled to add up to a half so with the centre DC passes at exactly unity -xlinka
 internal static class Halfband
 {
-    // The M + 1 odd taps, from offset -M to M, of a filter `taps` long with the given stopband in decibels.
+    // the M + 1 odd taps, offset -M to M, of a filter `taps` long with the given stopband in dB
     public static float[] Design(int taps, double attenuationDb)
     {
         int half = (taps - 1) / 2;

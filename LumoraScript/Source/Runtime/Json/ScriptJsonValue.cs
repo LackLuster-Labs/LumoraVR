@@ -6,9 +6,8 @@ using System.Globalization;
 
 namespace Lumora.Script;
 
-// A JSON value that holds no others: null, true or false, a number or text. A whole number stays exact, as
-// a long or, past a long, an unsigned long; any other number is a double. JSON has no NaN or infinity, so
-// a number that is not finite goes in as null.
+// whole numbers stay exact, as long or past that ulong, anything else is a double
+// JSON has no NaN or infinity, non-finite numbers go in as null
 public sealed class ScriptJsonValue : ScriptJson
 {
     private enum Form : byte
@@ -19,8 +18,6 @@ public sealed class ScriptJsonValue : ScriptJson
         Double
     }
 
-    // Null, true, false and the empty object and array are the same everywhere, so every instance shares
-    // them and none counts them.
     internal static readonly ScriptCollectionBudget Shared = new(long.MaxValue);
 
     public static readonly ScriptJsonValue Null = new(Shared, ScriptJsonKind.Null, Form.None, 0, null, false);
@@ -60,14 +57,14 @@ public sealed class ScriptJsonValue : ScriptJson
             ? new(budget, ScriptJsonKind.Number, Form.Double, unchecked((ulong)BitConverter.DoubleToInt64Bits(number)), null, false)
             : Null;
 
-    // A float by the shortest decimal that reads back as it, so 0.1f is 0.1 and not 0.10000000149011612.
+    // shortest decimal that round-trips the float, so 0.1f is 0.1 not 0.10000000149011612
     public static ScriptJsonValue Of(ScriptCollectionBudget budget, float number)
         => float.IsFinite(number)
             ? Of(budget, double.Parse(number.ToString("R", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture))
             : Null;
 
-    // A value no instance owns, such as a query's literal: kept with the shared ones and counted by none.
-    // Queries are read on whichever thread runs the script, so the shared budget is taken under a lock.
+    // value no instance owns, like a query literal, kept with the shared ones and counted by none
+    // queries are read on whatever thread runs the script so the shared budget is taken under a lock
     internal static ScriptJsonValue Unowned(string text)
     {
         lock (Shared)
@@ -96,10 +93,10 @@ public sealed class ScriptJsonValue : ScriptJson
 
     public bool Bool => _flag;
 
-    // The text of a string value; null for any other.
+    // null for anything but a string
     public string? Text => _text;
 
-    // A number as a double, which is exact for every whole number up to 2^53.
+    // as double, exact for every whole number up to 2^53
     public double Number => _form switch
     {
         Form.Long => unchecked((long)_bits),
@@ -119,7 +116,7 @@ public sealed class ScriptJsonValue : ScriptJson
                 return true;
             case Form.Double:
                 double number = Number;
-                // 2^63 itself is past a long; the largest double below it is not.
+                // 2^63 itself is past a long, the largest double below it isn't
                 if (number == System.Math.Floor(number) && number >= -9223372036854775808d && number < 9223372036854775808d)
                 {
                     value = (long)number;
@@ -154,7 +151,6 @@ public sealed class ScriptJsonValue : ScriptJson
         return false;
     }
 
-    // The number as JSON writes it.
     public string NumberText => _form switch
     {
         Form.Long => unchecked((long)_bits).ToString(CultureInfo.InvariantCulture),
@@ -173,7 +169,7 @@ public sealed class ScriptJsonValue : ScriptJson
             case ScriptJsonKind.String:
                 return string.Equals(_text, value._text, StringComparison.Ordinal);
             case ScriptJsonKind.Number:
-                // Whole numbers held exactly compare exactly; a double on either side compares as doubles.
+                // exact whole numbers compare exactly, a double on either side compares as doubles
                 if (_form != Form.Double && value._form != Form.Double)
                     return _form == value._form && _bits == value._bits;
                 return Number == value.Number;
@@ -186,7 +182,7 @@ public sealed class ScriptJsonValue : ScriptJson
     {
         ScriptJsonKind.Bool => _flag ? 0x2B1 : 0x2B3,
         ScriptJsonKind.String => StringComparer.Ordinal.GetHashCode(_text!),
-        // Equal numbers are equal as doubles, so they hash as doubles, and -0 as 0.
+        // equal numbers are equal as doubles so they hash as doubles, -0 as 0
         ScriptJsonKind.Number => Number is var number && number == 0 ? 0x3C5 : number.GetHashCode(),
         _ => 0x1D7,
     };

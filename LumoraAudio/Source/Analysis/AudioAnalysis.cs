@@ -5,16 +5,8 @@ using System;
 
 namespace Lumora.Audio;
 
-// Everything the analyser reads off one stereo stream, fed as it arrives.
-//
-// Loudness and the level meter take both channels; the spectrum, onsets, tempo and pitch take the mean of the two.
-// The spectrum runs at the configured FFT size with a hop of a quarter frame, never slower than sixty frames
-// a second, and gathers into bands whose levels are amplitudes: a sine of amplitude A inside a band reads A,
-// the band's power is (level^2) / 2. Onsets, tempo and pitch each keep a fixed framing, so they read the
-// same whatever spectrum was asked for.
-//
-// For a machine's world thread, not the audio thread: a few hundred microseconds a second of audio at the
-// defaults, and nothing allocated once built. -xlinka
+// band levels are amplitudes, a sine of amplitude A in a band reads A, band power is (level^2) / 2
+// world thread not the audio thread. nothing allocated once built -xlinka
 public sealed class AudioAnalysis
 {
     private const int Chunk = 1024;

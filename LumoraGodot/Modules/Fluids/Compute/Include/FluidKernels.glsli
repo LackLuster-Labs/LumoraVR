@@ -1,11 +1,7 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Shared kernel code: SPH kernels, the density constraint, XPBD bonds and anchors, XSPH, octahedral normals,
-// packing, then the solver's binding table and its geometry helpers. Include after FluidLayout.glsli. Functions are
-// pure, and the binding section is defines and declaration macros only: nothing here declares a buffer until a
-// kernel expands one of its FLUID_DECLARE_ macros, so any kernel can include it whatever it binds.
-// -xlinka
+// Include after FluidLayout.glsli. Pure helpers plus binding/declaration macros; buffers exist only after FLUID_DECLARE_* expansion.
 
 #ifndef FLUID_KERNELS_GLSLI
 #define FLUID_KERNELS_GLSLI
@@ -20,13 +16,14 @@
 #define FLUID_SCORR_DQ 0.2
 // Jacobi with constraint averaging, then over-relaxation
 #define FLUID_SOR 1.5
-// the density correction on its own is not over-relaxed: under a column more than ~20 layers deep, 1.5 overshot every
-// substep and the bottom pumped energy in until the speed clamp held the whole tank
+// density correction alone isnt over-relaxed. under a column deeper than ~20 layers 1.5 overshoots every substep and
+// the bottom pumps energy in till the speed clamp holds the whole bloody tank
 #define FLUID_DENSITY_SOR 1.0
-// A liquid's (unbonded kind's) density step is under-relaxed: neighbours correct the same compression from both
-// sides in one pass, and at 1.0 the overshoot kept a settled 9 cm tank jittering at 0.2 m/s (A1); at 0.5 it is
-// 0.02-0.03 m/s with the rest density error 1.7%, at the price of a 10-layer block settling 3.6% dense. Bonded kinds
-// keep 1.0: their bonds hold their shape, and at 0.5 a marginal slime thread (A17 at 72 Hz) pinched during its pull.
+// a liquids density step, unbonded kinds, is under-relaxed cos neighbours correct the same compression from both
+// sides in one pass
+// at 1.0 a settled 9 cm tank keeps jittering at 0.2 m/s, at 0.5 its 0.02-0.03 m/s with rest density error 1.7%, the
+// price is a 10-layer block settling 3.6% dense
+// bonded kinds keep 1.0, their bonds hold the shape and at 0.5 a marginal slime thread at 72 Hz pinches during its pull
 #define FLUID_DENSITY_SOR_LIQUID 0.5
 // no particle moves more than half a spacing in one correction pass
 #define FLUID_MAX_STEP 0.5
@@ -43,7 +40,7 @@ float fluidSpikyCoefficient(float h)
     return -45.0 / (FLUID_PI * h3 * h3);
 }
 
-// The coefficients are passed in so a kernel computes them once, not once per neighbour.
+// coefficients are passed in so a kernel computes them once, not per neighbour
 float fluidPoly6(float r2, float h2, float poly6)
 {
     float d = max(h2 - r2, 0.0);
@@ -58,16 +55,17 @@ vec3 fluidSpikyGrad(vec3 r, float len, float h, float spiky)
     return spiky * d * d * (r / len);
 }
 
-// Density is volume weighted: fill = sum over j (self included) of V_j W_ij, which is about 1 at rest. The rest fill
-// comes from a lattice at the spacing (FluidSubstanceRecord.restDensity), so C = fill / restFill - 1 means the same
-// for thinned strand particles and merged ones. One sided: it only pushes apart.
+// density is volume weighted, fill = sum over j (self included) of V_j W_ij, about 1 at rest
+// rest fill comes from a lattice at the spacing, FluidSubstanceRecord.restDensity, so C = fill / restFill - 1 means
+// the same for thinned strand particles and merged ones
+// one sided, only pushes apart
 float fluidDensityConstraint(float fill, float restFill)
 {
     return max(fill / restFill - 1.0, 0.0);
 }
 
 // lambda_i = -C_i / (sum_j |grad_j C_i|^2 + |grad_i C_i|^2 + eps), where grad_j C_i = -V_j grad W_ij / restFill
-// for each neighbour and grad_i C_i is the sum of the neighbours' terms. sumGrad2 and gradI are those sums.
+// for each neighbour and grad_i C_i is the sum of the neighbours terms. sumGrad2 and gradI are those sums
 float fluidLambda(float c, float sumGrad2, vec3 gradI, float epsilon)
 {
     return -c / (sumGrad2 + dot(gradI, gradI) + epsilon);
@@ -83,21 +81,19 @@ float fluidSCorr(float r2, float h2, float poly6)
     return -FLUID_SCORR_K * pow(ratio, FLUID_SCORR_N);
 }
 
-// Volume weighting makes lambda a length squared (C over a sum of squared 1/m gradients), so the dimensionless
-// s_corr is scaled by the lambda a unit C gets on a calm lattice: 1 / (0.37 / d^2) = 0.676 h^2. Added raw, it pushed
-// each neighbour away by several spacings a substep.
+// Volume weighting gives lambda units of m^2. Scale dimensionless s_corr by 1/(0.37/d^2)=0.676*h^2.
 #define FLUID_SCORR_UNIT 0.676
 
-// One neighbour's share of the density correction:
-// dp_i = sum_j (V_j / restFill) (lambda_i + lambda_j + s_corr) grad W_ij.
+// one neighbours share of the density correction
+// dp_i = sum_j (V_j / restFill) (lambda_i + lambda_j + s_corr) grad W_ij
 vec3 fluidDensityTerm(float lambdaI, float lambdaJ, float volumeJ, float restFill, vec3 r, float len, float h, float h2, float poly6, float spiky)
 {
     float scorr = fluidSCorr(len * len, h2, poly6) * FLUID_SCORR_UNIT * h2;
     return (volumeJ / restFill) * (lambdaI + lambdaJ + scorr) * fluidSpikyGrad(r, len, h, spiky);
 }
 
-// XPBD distance constraint seen from end i. d = x_i - x_j. Returns this end's position change in xyz and the
-// lambda change in w; the end with the lower id adds w to the bond's lambda.
+// XPBD distance constraint from end i, d = x_i - x_j. returns this end's position change in xyz, lambda change in w
+// the end with the lower id adds w to the bond's lambda
 vec4 fluidBondCorrection(vec3 d, float restLength, float lambda, float compliance, float dt, float wI, float wJ)
 {
     float len = length(d);
@@ -109,7 +105,7 @@ vec4 fluidBondCorrection(vec3 d, float restLength, float lambda, float complianc
     return vec4(wI * dl * (d / len), dl);
 }
 
-// XPBD anchor: particle i held at a target point with its own compliance. d = x_i - target.
+// XPBD anchor, particle i held at a target point with its own compliance, d = x_i - target
 vec4 fluidAnchorCorrection(vec3 d, float lambda, float compliance, float dt, float wI)
 {
     float len = length(d);
@@ -120,7 +116,7 @@ vec4 fluidAnchorCorrection(vec3 d, float lambda, float compliance, float dt, flo
     return vec4(wI * dl * (d / len), dl);
 }
 
-// Jacobi averaging: every active constraint's correction summed, divided by their count, over-relaxed, clamped.
+// Jacobi averaging, every active constraints correction summed, divided by their count, over-relaxed, clamped
 vec3 fluidAverage(vec3 sum, float constraints, float spacing)
 {
     vec3 dp = sum * (FLUID_SOR / max(constraints, 1.0));
@@ -129,8 +125,8 @@ vec3 fluidAverage(vec3 sum, float constraints, float spacing)
     return m > cap ? dp * (cap / m) : dp;
 }
 
-// XSPH with the substep's dt folded in: c = 1 - exp(-k dt), where k = k_v nu / d^2 is the substance's xsphFactor,
-// so the smoothing per second is the same at any substep count.
+// XSPH with the substep dt folded in, c = 1 - exp(-k dt), k = k_v nu / d^2 is the substances xsphFactor so smoothing
+// per second is the same at any substep count
 float fluidXsphStrength(float xsphFactor, float dt)
 {
     return 1.0 - exp(-xsphFactor * dt);
@@ -202,10 +198,10 @@ uint fluidPackTint(vec4 tint)
     return packUnorm4x8(tint);
 }
 
-// ---- SOLVER BINDINGS ----
-// Set 0 of every solver kernel. The solver builds each kernel's uniform set from the whole table and a kernel
-// declares only what it touches (the device ignores the rest), so a binding number never moves. FluidGpuBuffers
-// carries the same numbers. Particle arrays A/B are in sorted slot order; everything "by id" survives the sort.
+// SOLVER BINDINGS
+// set 0 of every solver kernel. the solver builds each kernels uniform set from the whole table and a kernel only
+// declares what it touches, the device ignores the rest, so a binding number never moves
+// FluidGpuBuffers uses the same numbers. particle arrays A/B are in sorted slot order, everything by id survives the sort
 #define FLUID_B_PA 0
 #define FLUID_B_PB 1
 #define FLUID_B_IDA 2
@@ -296,24 +292,18 @@ uint fluidPackTint(vec4 tint)
 #define FLUID_DECLARE_ARGS layout(set = 0, binding = FLUID_B_ARGS, std430) buffer FluidArgs { uint v[]; } args;
 #define FLUID_DECLARE_PUSH layout(push_constant, std430) uniform FluidPush { FluidPushConstants c; } pc;
 
-// Threads per particle in the gathering kernels. Each lane walks every LANES-th neighbour and the lanes reduce
-// through shared memory: at hero sizes a particle per thread leaves the GPU idle while one thread walks 60-odd
-// dependent loads, and splitting the walk halved the frame.
+// FLUID_LANES share one particle neighbor gather and reduce through shared memory.
 #define FLUID_LANES 8
 #define FLUID_LANE_PARTICLES (FLUID_GROUP_SIZE / FLUID_LANES)
 
-// Indirect dispatch args (FLUID_B_ARGS), a buffer of their own. The render graph keeps one usage per buffer per
-// compute list, and the first one wins: a kernel that bound the args as storage and then dispatched from them would
-// get a shader-write barrier and no indirect-read one, and the command processor would read last frame's counts.
-// So only the two kernels that write args (the scatter and frame end C) declare this binding, and every kernel that
-// dispatches from it never does.
+// Keep indirect args in their own buffer. Only scatter and frame-end C bind them as storage; dispatch readers must not, or indirect-read barriers are lost.
 #define FLUID_ARGS_LIVE 0
 #define FLUID_ARGS_AWAKE 3
 #define FLUID_ARGS_AWAKE_LANES 6
 #define FLUID_ARGS_WORDS 16
 
-// Counters (FLUID_B_COUNTERS). Every count the GPU owns lives here; the CPU never reads one back to record a frame.
-// The first 16 words are unused (the args moved out).
+// counters (FLUID_B_COUNTERS), every count the GPU owns lives here. the CPU never reads one back to record a frame
+// first 16 words unused, the args live in FLUID_B_ARGS
 #define FLUID_C_LIVE 16
 #define FLUID_C_AWAKE 17
 #define FLUID_C_PRESORT 18
@@ -333,8 +323,8 @@ uint fluidPackTint(vec4 tint)
 #define FLUID_C_ENERGY_PREV 32
 #define FLUID_C_WORDS 64
 
-// Stats (FLUID_B_STATS), cleared every frame. Integer atomics only: floats go in as ordered bits (min and max) or
-// fixed point (sums), so the order of the adds never changes a result.
+// stats (FLUID_B_STATS), cleared every frame. integer atomics only, floats go in as ordered bits for min and max or
+// fixed point for sums so add order never changes a result
 #define FLUID_S_SYSTEM 0
 #define FLUID_S_SYSTEM_STRIDE 16
 #define FLUID_S_SYS_MIN 0
@@ -363,7 +353,7 @@ uint fluidPackTint(vec4 tint)
 #define FLUID_IMPULSE_UNIT 1e-7
 #define FLUID_STUCK_UNIT 1e-4
 
-// Per id scratch (FLUID_B_BY_ID), FLUID_BY_ID_STRIDE words each.
+// per id scratch (FLUID_B_BY_ID), FLUID_BY_ID_STRIDE words each
 #define FLUID_BY_ID_STRIDE 8
 #define FLUID_ID_LABEL_NEXT 0
 #define FLUID_ID_SNAP_BEST 1
@@ -372,8 +362,8 @@ uint fluidPackTint(vec4 tint)
 #define FLUID_ID_REFINE_CLAIM 6
 #define FLUID_ID_REFINE_KEY 7
 
-// Frame end candidates (FLUID_B_CANDIDATES): counts per 64-slot chunk, their scans, and the anchor list that the
-// next frame's FluidFrameEndC accepts per target in slot order.
+// frame end candidates (FLUID_B_CANDIDATES) = counts per 64-slot chunk, their scans and the anchor list the next
+// frames FluidFrameEndC accepts per target in slot order
 #define FLUID_K_CHUNKS_MAX ((2147483647 / (FLUID_MAX_NEIGHBOURS * 4) + FLUID_GROUP_SIZE - 1) / FLUID_GROUP_SIZE)
 #define FLUID_K_ANCHOR_COUNTS 0
 #define FLUID_K_REFINE_COUNTS FLUID_K_CHUNKS_MAX
@@ -383,8 +373,9 @@ uint fluidPackTint(vec4 tint)
 #define FLUID_K_LIST (FLUID_K_TOTALS + 16)
 #define FLUID_K_LIST_STRIDE 8
 #define FLUID_K_LIST_CAP 1024
-// The frame's ligaments (thread links between two bulk ends): frame end A lists them, B merges each into a parallel
-// one nearby, C empties the list. Per entry: the two ends' ids, then their positions.
+// the frames ligaments, thread links between two bulk ends. frame end A lists them, B merges each into a parallel one
+// nearby, C empties the list
+// per entry the two ends ids then their positions
 #define FLUID_K_LIGAMENTS (FLUID_K_LIST + FLUID_K_LIST_STRIDE * FLUID_K_LIST_CAP)
 #define FLUID_K_LIGAMENT_STRIDE 8
 #define FLUID_K_LIGAMENT_CAP 1024
@@ -397,69 +388,63 @@ uint fluidPackTint(vec4 tint)
 //   2  surface velocity, packed contact target (bits)
 //   3  surface friction, surface stickiness, signed distance at the predict, anchor lambda
 #define FLUID_SLOT_STRIDE 4
-// Per id aux (FLUID_B_AUX), 2 vec4 an id: surface normal + density neighbours, vorticity + spare.
+// per id aux (FLUID_B_AUX), 2 vec4 an id = surface normal + density neighbours, vorticity + spare
 #define FLUID_AUX_STRIDE 2
 
-// Bond StrainFlags: link strain as a half float in the low 16 bits, flags above. A strand link is what the surface
-// draws as a tube, its FLUID_BOND_CHAIN.
+// Bond StrainFlags = link strain as a half float in the low 16 bits, flags above. a strand link is what the surface
+// draws as a tube, its FLUID_BOND_CHAIN
 #define FLUID_BOND_STRAND 0x10000u
 #define FLUID_BOND_ELASTO 0x20000u
 #define FLUID_BOND_MERGED 0x40000u
-// Frame end A chooses one stored row to own the link through B and D. -xlinka
+// frame end A picks one stored row to own the link through B and D -xlinka
 #define FLUID_BOND_OWNER 0x80000u
-// Anchor KindAge: kind in the low 4 bits, frozen at bit 4, age in frames from bit 8.
+// Anchor KindAge = kind in the low 4 bits, frozen at bit 4, age in frames from bit 8
 #define FLUID_ANCHOR_FROZEN 16u
-// Particle Phase flags above the layout's: made by refinement (counts against the pool), and killed in a frame
-// end with its bonds still held (the next commands pass lets go of them).
+// Particle Phase flags above the layouts. made by refinement, counts against the pool, and killed in a frame end with
+// its bonds still held, the next commands pass lets go of them
 #define FLUID_PARTICLE_REFINED 0x100000u
 #define FLUID_PARTICLE_DYING 0x200000u
-// A piece of a snapped thread (frame end A sets it from the label's mark and keeps it while the piece is out of the deep
-// bulk). On the particle itself, so a piece stays slack after its label particle has gone back into the goo, or been
-// freed by the commands pass to start a fresh strand: a label's mark alone let hanging pieces live again and snap twice.
+// Slack state belongs to each particle, not only its label; recycled labels must not revive snapped pieces.
 #define FLUID_PARTICLE_SLACK 0x400000u
-// A strand lying in goo (frame end A counts the bulk among its neighbours): a piece of thread come to rest in a
-// puddle or on a coat, which is no thread's carrier and does not neck. Its neighbour count alone cannot say: a
-// thread refined dense in the air has as many neighbours, all of them its own.
+// Resting strands require bulk neighbors; total neighbor count cannot distinguish dense airborne threads.
 #define FLUID_PARTICLE_RESTING 0x800000u
 #define FLUID_MAX_SYSTEMS 16u
-// Contact target keys: kind in the top 4 bits, index below.
+// contact target keys, kind in the top 4 bits, index below
 #define FLUID_TARGET_KIND_SHIFT 28
 #define FLUID_TARGET_INDEX_MASK 0x0FFFFFFFu
-// A particle is in the band a surface can grab when its edge is this close, plus StickDistance.
+// particle is in the band a surface can grab when its edge is this close, plus StickDistance
 #define FLUID_CONTACT_SLOP 0.1
 #define FLUID_REGION_TABLE 4096u
 #define FLUID_SLEEP_SECONDS 0.5
 #define FLUID_ANCHOR_MAX_NEW 16u
 #define FLUID_STRAND_SNAP_AGE 8u
-// spacings: the shortest rest length a viscous network's bulk bond is made with or creeps to (density keeps
-// neighbours about d apart). Other kinds keep 0.25: slime pressed under a sole needs its bonds to give.
+// spacings = shortest rest length a viscous networks bulk bond is made with or creeps to, density keeps neighbours
+// about d apart
+// other kinds keep 0.25, slime pressed under a sole needs its bonds to give
 #define FLUID_BOND_REST_MIN 0.9
-// FluidSubstanceRecord.flags: 4 is a viscous network (FluidSubstanceParams.FlagStiff), whose bonds flow past this
+// FluidSubstanceRecord.flags 4 is a viscous network (FluidSubstanceParams.FlagStiff) whose bonds flow past this
 // strain at once
 #define FLUID_SUBSTANCE_STIFF 4u
-// FluidViscous's Pass: this bit makes it a position pass over the bonds (recorded between Correct and Update)
+// Pass on FluidViscous, this bit makes it a position pass over the bonds, recorded between Correct and Update
 #define FLUID_PASS_POSITIONS 0x100u
-// Skin contacts: the share of the approach speed skin gives back along its normal (a collider's comes from its
-// record's Bounce), and skin's own friction factor (a contact's friction multiplies the substance's, as a collider's
-// Friction does; the person record carries neither yet)
+// skin contacts = share of the approach speed skin gives back along its normal, a colliders comes from its records
+// Bounce, and skins own friction factor, a contacts friction multiplies the substances like a colliders Friction
+// the person record carries neither yet
 #define FLUID_SKIN_BOUNCE 0.0
 #define FLUID_SKIN_FRICTION 0.8
 #define FLUID_PLASTIC_STRAIN 0.15
-// FluidAccumulator.strandAge: frames in the strand phase in the low 16 bits; the top bit, on a strand's label
-// particle, says the strand has snapped. Labels never split, so both pieces of a snapped strand still read it: they
-// recoil without repeating the old elastic failure; capillary thinning can still part a depleted tail. -xlinka
+// FluidAccumulator.strandAge = frames in the strand phase in the low 16 bits, top bit on a strands label particle =
+// the strand has snapped
+// labels never split so both pieces of a snapped strand still read it, they recoil without repeating the old elastic
+// failure and capillary thinning can still part a depleted tail -xlinka
 #define FLUID_STRAND_AGE_MASK 0xFFFFu
 #define FLUID_STRAND_SNAPPED 0x80000000u
 // set by the commands pass on a mark that has lived through one frame end, so every piece has read it before it can go
 #define FLUID_STRAND_SNAP_SEEN 0x40000000u
 
-// ---- SOLVER HELPERS ----
+// SOLVER HELPERS
 
-// A thread label's carrier: a strand that is not resting in goo, or a bulk particle in the air (under
-// FLUID_CARRIER_NEIGHBOURS density neighbours) held by nothing, a node where ligaments meet. Labels run between
-// carriers only, so the coat on a sole and the puddle, where every thread ends, never join two threads into one, and a
-// snap marks the whole thread it parts, its ligaments and nodes included. From a phase word, which carries the
-// neighbour count and the anchored and resting bits; supported sheets are not carriers. -xlinka
+// Labels connect non-resting strands, or unanchored/non-resting bulk with fewer than FLUID_CARRIER_NEIGHBOURS neighbors. Supported sheets, coats and puddles must not connect separate threads.
 #define FLUID_CARRIER_NEIGHBOURS 8u
 
 bool fluidCarrier(uint phaseWord)
@@ -471,7 +456,7 @@ bool fluidCarrier(uint phaseWord)
         && ((phaseWord >> FLUID_NEIGHBOUR_COUNT_SHIFT) & 255u) < FLUID_CARRIER_NEIGHBOURS;
 }
 
-// Floats as uints whose unsigned order is the float order, for atomicMin and atomicMax.
+// floats as uints whose unsigned order is float order, for atomicMin and atomicMax
 uint fluidOrderedBits(float f)
 {
     uint b = floatBitsToUint(f);
@@ -498,7 +483,7 @@ ivec3 fluidCellOf(vec3 x, float invCell)
     return ivec3(floor(x * invCell));
 }
 
-// Teschner et al. 2003, with the frame index mixed in so a cup's particles and the world's never share a cell.
+// Teschner et al. 2003 with the frame index mixed in so a cup's particles and the world's never share a cell
 uint fluidHashCell(ivec3 c, uint frame, uint mask)
 {
     return ((uint(c.x) * 73856093u) ^ (uint(c.y) * 19349663u) ^ (uint(c.z) * 83492791u) ^ (frame * 2654435761u)) & mask;
@@ -514,15 +499,16 @@ uint fluidHashWord(uint x)
     return x;
 }
 
-// A strand's snap pick: the link's badness (at least 1, so its float bits sort like it) in the high 16 bits, about 1%
-// apart, and a hash of the link below as the tie-break. Links refined out of one parent share its radius to the
-// bit, and with the badness alone every one of them won the pick and snapped in the same frame.
+// strand snap pick = link badness in the high 16 bits, at least 1 so its float bits sort like it, about 1% apart,
+// hash of the link below as tie-break
+// links refined out of one parent share its radius to the bit, with badness alone every bloody one of them wins the
+// pick and snaps in the same frame
 uint fluidSnapKey(float badness, uint a, uint b)
 {
     return (floatBitsToUint(badness) & 0xFFFF0000u) | (fluidHashWord(min(a, b) * 65599u + max(a, b)) & 0xFFFFu);
 }
 
-// Deterministic noise in [0, 1) from two words: same id and seed, same number, on every run.
+// deterministic noise in [0, 1) from two words, same id and seed gives the same number on every run
 float fluidRandom(uint a, uint b)
 {
     return float(fluidHashWord(a ^ fluidHashWord(b + 0x9e3779b9u)) >> 8) * (1.0 / 16777216.0);
@@ -568,14 +554,14 @@ vec3 fluidAffineVector(vec4 r0, vec4 r1, vec4 r2, vec3 v)
     return vec3(dot(r0.xyz, v), dot(r1.xyz, v), dot(r2.xyz, v));
 }
 
-// The inverse of a 3x4 affine transform applied to a point; bones carry scale, so this is a real inverse.
+// inverse of a 3x4 affine transform applied to a point. bones carry scale so this is a real inverse
 vec3 fluidAffineInverse(vec4 r0, vec4 r1, vec4 r2, vec3 p)
 {
     mat3 m = mat3(vec3(r0.x, r1.x, r2.x), vec3(r0.y, r1.y, r2.y), vec3(r0.z, r1.z, r2.z));
     return inverse(m) * (p - vec3(r0.w, r1.w, r2.w));
 }
 
-// Akinci et al. 2013 cohesion spline: repulsive close in, attractive out to h.
+// Akinci et al. 2013 cohesion spline: repulsive close in, attractive out to h
 float fluidCohesionKernel(float r, float h)
 {
     if (r >= h || r <= 0.0)
@@ -592,7 +578,7 @@ float fluidSdfBox(vec3 p, vec3 halfSize)
     return length(max(q, vec3(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
 }
 
-// Capsule along local Y: segment from -halfHeight to +halfHeight.
+// capsule along local Y, segment from -halfHeight to +halfHeight
 float fluidSdfCapsule(vec3 p, float halfHeight, float radius)
 {
     vec3 q = vec3(p.x, p.y - clamp(p.y, -halfHeight, halfHeight), p.z);
@@ -606,14 +592,14 @@ float fluidSdfSegment(vec3 p, vec3 a, vec3 b, float radius)
     return length(p - (a + t * ab)) - radius;
 }
 
-// Cylinder along local Y.
+// cylinder along local Y
 float fluidSdfCylinder(vec3 p, float halfHeight, float radius)
 {
     vec2 d = abs(vec2(length(p.xz), p.y)) - vec2(radius, halfHeight);
     return min(max(d.x, d.y), 0.0) + length(max(d, vec2(0.0)));
 }
 
-// Ericson's closest point on a triangle.
+// Ericson's closest point on a triangle
 vec3 fluidClosestOnTriangle(vec3 p, vec3 a, vec3 b, vec3 c)
 {
     vec3 ab = b - a, ac = c - a, ap = p - a;
@@ -641,7 +627,7 @@ vec3 fluidClosestOnTriangle(vec3 p, vec3 a, vec3 b, vec3 c)
     return a + ab * (vb * denom) + ac * (vc * denom);
 }
 
-// Segment p0 -> p1 against a triangle: the hit fraction, or 2 when it misses (Moeller and Trumbore).
+// segment p0 -> p1 vs a triangle, hit fraction or 2 on a miss (Moeller and Trumbore)
 float fluidSegmentTriangle(vec3 p0, vec3 p1, vec3 a, vec3 b, vec3 c)
 {
     vec3 dir = p1 - p0;
@@ -673,9 +659,9 @@ uint fluidWithStrain(uint strainFlags, float strain)
     return (strainFlags & 0xFFFF0000u) | (packHalf2x16(vec2(clamp(strain, -60000.0, 60000.0), 0.0)) & 0xFFFFu);
 }
 
-// The sort's cells: awake cells first, asleep cells after them (so awake particles take slots 0..awake-1 and every
-// substep kernel dispatches over exactly them), the dead last in one bucket at 2T. The grid carries 2T + 1 cells,
-// then one entry per scan block: its sum in Count, its absolute start in Start.
+// sort cells awake first, asleep after so awake particles take slots 0..awake-1 and every substep kernel dispatches
+// over exactly them, dead last in one bucket at 2T
+// grid carries 2T + 1 cells then one entry per scan block, its sum in Count, absolute start in Start
 #define FLUID_SCAN_BLOCK 1024u
 #define FLUID_SCAN_THREADS 256u
 
@@ -697,8 +683,8 @@ uint fluidScanBlocks(uint tableSize)
     return (fluidGridCells(tableSize) + FLUID_SCAN_BLOCK - 1u) / FLUID_SCAN_BLOCK;
 }
 
-// The ledger cell a point in its frame's space falls in, 10 signed bits per axis (x, then y from bit 10, z from
-// bit 20). Bake candidates carry it so a Pickup knows its cell; the frame's space is the world for frame 0.
+// ledger cell a point in its frames space falls in, 10 signed bits per axis, x then y from bit 10, z from bit 20
+// bake candidates carry it so a Pickup knows its cell. frame 0s space is the world
 uint fluidPackLedgerCell(vec3 p, float cell)
 {
     ivec3 c = ivec3(floor(p / max(cell, 1e-6)));

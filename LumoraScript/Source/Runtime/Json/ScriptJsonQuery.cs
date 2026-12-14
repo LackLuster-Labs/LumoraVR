@@ -8,19 +8,6 @@ using System.Globalization;
 
 namespace Lumora.Script;
 
-// A JSONPath query, read once and run against a value. It knows
-//   $                      the value itself; a query that starts without it starts there anyway
-//   .name  ['name']        a key; ["a","b"] several
-//   [2]  [-1]  [0,2]       an index, from the end when negative, several
-//   [1:5]  [::2]  [::-1]   a slice: start, end and step, any left out
-//   .*  [*]                every member or item
-//   ..name  ..*  ..[0]     the same at every depth below, the value itself first
-//   [?(@.price < 10)]      the members or items a filter keeps: == != < <= > >=, && || !, parentheses,
-//                          @ for the one being tested and $ for the whole, numbers, 'text', true, false,
-//                          null, and a path on its own for "has it"
-// Matches come in document order. A comparison takes the first value its path finds; one side finding
-// nothing equals only the other finding nothing too, and < and > compare numbers with numbers and text
-// with text only. -xlinka
 public sealed class ScriptJsonQuery
 {
     private const int MaxNesting = 32;
@@ -81,7 +68,7 @@ public sealed class ScriptJsonQuery
         return nodes;
     }
 
-    // The node, then everything below it, each before its own children.
+    // pre-order, the node then everything below, each before its own children
     private static void Descend(ScriptJson node, Segment segment, ScriptJson root, List<ScriptJson> into)
     {
         Apply(node, segment, root, into);
@@ -311,7 +298,7 @@ public sealed class ScriptJsonQuery
         }
     }
 
-    // What one side of a comparison stands for; null is nothing found.
+    // one side of a comparison, null when nothing is found
     private abstract class Operand
     {
         public abstract ScriptJson? Value(ScriptJson current, ScriptJson root);
@@ -361,7 +348,7 @@ public sealed class ScriptJsonQuery
             }
             else if (_at < _text.Length && Peek() is not ('.' or '['))
             {
-                // A bare first name, the way a path starts.
+                // bare first name, like a path starts
                 segments.Add(new Segment { Selectors = new Selector[] { new NameSelector(Name()) } });
             }
             segments.AddRange(Segments());

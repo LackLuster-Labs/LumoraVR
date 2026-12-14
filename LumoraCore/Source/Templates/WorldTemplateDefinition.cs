@@ -18,8 +18,6 @@ public abstract class WorldTemplateDefinition
         TemplateName = templateName ?? throw new ArgumentNullException(nameof(templateName));
     }
 
-    // All of them by default, so a built-in space opens as whatever mode the host picks. A purpose-built
-    // or published world overrides this to lock itself to e.g. Social only.
     public virtual IReadOnlyList<WorldMode> AllowedModes { get; } = new[]
     {
         WorldMode.Builder,
@@ -39,9 +37,9 @@ public abstract class WorldTemplateDefinition
         PostBuild(world);
     }
 
-    // The same build into a world held before it runs, as many steps a frame as fit the world's staged
-    // budget, pumped the way a saved world's load is; whenDone runs after the last step. A step that throws is
-    // logged and the rest still come. -xlinka
+    // builds into a held world before it runs, as many steps a frame as the worlds staged budget allows, pumped like
+    // a saved worlds load
+    // whenDone runs after the last step. a step that throws gets logged and the rest still run -xlinka
     public void ApplyStaged(World world, Action? whenDone = null)
     {
         if (world == null) throw new ArgumentNullException(nameof(world));
@@ -75,9 +73,7 @@ public abstract class WorldTemplateDefinition
         });
     }
 
-    // What a template builds, in steps. Apply runs them all at once; ApplyStaged runs as many as fit a frame,
-    // so a big template held before its world runs never stops one frame for the whole of it. A template with
-    // little to build has one step, its Build. -xlinka
+    // Apply runs all steps, ApplyStaged runs what fits a frame, so a big template never stalls one frame on all of it -xlinka
     protected virtual IEnumerable<Action> Steps(World world)
     {
         yield return () => Build(world);

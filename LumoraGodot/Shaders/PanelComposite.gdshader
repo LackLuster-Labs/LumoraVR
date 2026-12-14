@@ -1,6 +1,6 @@
 shader_type spatial;
-// Detached panels have a solid backing on both sides. The capture is premultiplied;
-// fill its transparent pixels with the backing instead of sampling the room.
+// detached panels have a solid backing on both sides. the capture is premultiplied, its transparent pixels get the
+// backing, not the room
 render_mode unshaded, blend_mix, depth_test_disabled, depth_draw_never, cull_disabled, shadows_disabled;
 
 uniform sampler2D dash_tex : source_color, filter_linear, repeat_disable;

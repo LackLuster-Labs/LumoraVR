@@ -8,19 +8,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// Picks the keeper on the host, at 1 Hz and on joins, leaves, focus and tier changes. The keeper is the one GPU
-// machine whose simulation the ledger follows; everyone else reconciles toward the ledger.
-//
-// A candidate is present, has a trusted FluidPerson whose Gpu says a tier above None, is focused on this world, has a
-// healthy budget and is drawing in real time, may keep under the world's KeeperAccess, and has not been benched by
-// the report judge. The host comes first when it qualifies (no relay hop, nothing on the wire twice); then the
-// current keeper while it still qualifies; then the best tier, the nearest to the fluid, the longest present.
-//
-// Losing health or the real-time bit costs the current keeper its role only after 5 s, so a budget that jitters does
-// not make the role flap; losing focus, leaving or dropping to no GPU costs it at once. A host that only qualifies in
-// the background keeps the role while nobody focused does. A held container's keeper is its holder when the holder
-// qualifies. With no candidate the keeper is null and the cells stay as they are, which only happens when no
-// machine in the world can simulate. -xlinka
 public sealed class FluidKeeperElection
 {
     public const double Interval = 1.0;
@@ -48,7 +35,7 @@ public sealed class FluidKeeperElection
 
     public int Elections { get; private set; }
 
-    // The report judge's verdict: three failures in 30 s bench a user for 5 minutes and call an election.
+    // from the report judge, three failures in 30 s bench a user for 5 minutes and call an election
     public void NoteFailure(User user, double now)
     {
         if (user == null)
@@ -73,7 +60,7 @@ public sealed class FluidKeeperElection
         => ((int)tier & FluidPerson.GpuTierMask) | (focused ? FluidPerson.GpuFocused : 0)
             | (healthy ? FluidPerson.GpuHealthy : 0) | (realTime ? FluidPerson.GpuRealTime : 0);
 
-    // Host, every update. Elects when a second has passed or a candidate's standing changed.
+    // host, every update. elects once a second has passed or a candidate's standing changed
     public bool Update(double now, IReadOnlyList<FluidSystem> systems, FluidWorldRules? rules)
     {
         if (!World.IsAuthority)
@@ -88,7 +75,7 @@ public sealed class FluidKeeperElection
             var person = FluidProvenance.Of(user);
             signature = signature * 31 + (person?.Gpu.Value ?? -1) + user.ReferenceID.GetUserByte() * 1009L;
         }
-        // A container changing hands is an election too: its keeper follows the holder.
+        // a container changing hands triggers an election too, its keeper follows the holder
         foreach (var system in systems)
             if (system != null && !system.IsDestroyed)
                 signature = signature * 31 + (long)(HolderOf(system)?.ReferenceID.RawValue ?? 0);
@@ -163,7 +150,7 @@ public sealed class FluidKeeperElection
         }
     }
 
-    // Who is carrying a system around: a held container sits under its holder's root.
+    // held containers sit under the holder's root, so ActiveUser is the holder
     public static User? HolderOf(FluidSystem system) => system.Slot?.ActiveUser;
 
     public bool Qualifies(User user, double now, FluidWorldRules? rules, IReadOnlyList<FluidSystem> systems, bool requireFocus, bool keeper)

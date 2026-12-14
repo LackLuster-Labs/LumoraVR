@@ -9,9 +9,6 @@ using Lumora.Script;
 
 namespace Lumora.Fluids;
 
-// The coat a person carries, in millilitres, from the spots they publish themselves; part None sums the whole body.
-// Wetness and dryness run 0 to 1, tint is the biggest spot's colour, and splashedBy is whoever poured or threw what
-// last coated them. A person with no fluid on them, or one the script cannot see, reads as nothing.
 [Node("Physics/Fluids/Coat On", Capability.UsersRead, Description = "Reads the fluid coating on a person's body or a selected body part, in millilitres, along with its colour.")]
 public sealed class CoatOn : ReadNode
 {

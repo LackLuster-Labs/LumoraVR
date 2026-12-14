@@ -5,10 +5,8 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Fluids;
 
-// A live surface brick (8x8x8 cells): the slab chunks it holds in the mesh buffers, its vertices and quads, its
-// entry in the brick hash table, this frame's field slot and the flags of its last extraction. Index slabs start on
-// a whole quad, so 16 bit indices never share a word across bricks.
-// std430, 64 B; FluidLayout.glsli declares the same bytes.
+// index slabs start on a whole quad so 16 bit indices never share a word across bricks
+// std430, 64 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidSurfaceBrick
 {
@@ -36,7 +34,6 @@ public struct FluidSurfaceBrick
     public uint Reserved1;
     public uint Reserved2;
 
-    // Old names, kept until every user has moved over; they add no bytes.
     [global::System.Obsolete("Renamed ChunkCount.")]
     public uint VertexStart { readonly get => ChunkCount; set => ChunkCount = value; }
     [global::System.Obsolete("Renamed Vertices.")]

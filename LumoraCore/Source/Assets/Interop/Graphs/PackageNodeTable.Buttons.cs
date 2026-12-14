@@ -8,13 +8,6 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Assets.Interop;
 
-// Buttons that send to node graphs by tag. The importer hands them over with the nodes, and each is joined into
-// the graph of the receivers it reaches as the event on its own slot that starts them: a press, a release, the
-// beam coming on, staying or going off. A press is heard as it lands, every frame it is held and as it ends, on a
-// panel button and a touch control alike. A value or reference it sends is written into the Stored Value its
-// receivers read, the same one any other sender of that tag in the graph writes. Who hears it is worked out as
-// for any send (PackageNodeIndex.Impulses.cs): receivers under the slot it names, or every one when it names
-// none. -xlinka
 internal static partial class PackageNodeTable
 {
     private static readonly (string Event, string Tag, string Data)[] ButtonSends =
@@ -30,10 +23,16 @@ internal static partial class PackageNodeTable
     internal static bool IsButtonSender(PackageNode node)
         => node.Class is "ButtonDynamicImpulseTrigger" or "ButtonDynamicImpulseTriggerWithValue" or "ButtonDynamicImpulseTriggerWithReference";
 
+    // a menu entry from the package is a ring entry here, pressed in one go with no hold, and the ring raises the
+    // press node on it, never the steps of a panel button. its press, hold and letting go all come off that one
+    // press, or they never fire - xlinka
+    internal static bool IsRingEntry(Slot slot) => slot.GetComponent<Components.UI.ContextMenuEntry>() != null;
+
+    private static string RingStep(string call, string ours) => call is "Pressed" or "Pressing" or "Released" ? "OnPressed" : ours;
+
     private static void Buttons()
         => Same(SendFromButton, "ButtonDynamicImpulseTrigger", "ButtonDynamicImpulseTriggerWithValue", "ButtonDynamicImpulseTriggerWithReference");
 
-    // The tags a button sends, one per event that has one.
     internal static IEnumerable<string> ButtonTags(PackageNode button)
     {
         foreach (var (_, tagMember, dataMember) in ButtonSends)
@@ -51,6 +50,7 @@ internal static partial class PackageNodeTable
             return;
         }
         var skip = s.Index.SkipOf(s.Node);
+        bool ring = IsRingEntry(button);
         foreach (var (evt, tagMember, dataMember) in ButtonSends)
         {
             if (ButtonTag(s.Node, tagMember, dataMember) is not { } tag)
@@ -73,7 +73,7 @@ internal static partial class PackageNodeTable
                 s.Problem("its sends while a press is held are not carried");
                 continue;
             }
-            string heard = s.Add(ours);
+            string heard = s.Add(ring ? RingStep(evt, ours) : ours);
             s.Bind(heard, "source", button, "slot");
             string? from = s.Node.Class == "ButtonDynamicImpulseTrigger" ? heard : KeepButtonValue(s, dataMember, receivers, heard);
             if (from == null)
@@ -85,8 +85,6 @@ internal static partial class PackageNodeTable
         }
     }
 
-    // The value or reference the event sends, written after the event where its receivers read it: answers the
-    // last write, or null for a type with no counterpart, which then sends nothing.
     private static string? KeepButtonValue(PackageNodeScope s, string dataMember, IReadOnlyList<PackageNode> receivers, string heard)
     {
         bool reference = s.Node.Class == "ButtonDynamicImpulseTriggerWithReference";

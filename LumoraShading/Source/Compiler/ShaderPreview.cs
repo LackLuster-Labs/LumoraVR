@@ -6,8 +6,7 @@ using System.Text.RegularExpressions;
 
 namespace Lumora.Shading;
 
-// Display transforms for node cards only. Values flowing through the graph and the material output
-// keep their full range. A curve samples the preview's horizontal UV slice at V = 0.5.
+// node cards only, graph values and material output keep full range. curves sample at V = 0.5
 public static class ShaderPreview
 {
     public const string CurveUniform = "lm_preview_curve";

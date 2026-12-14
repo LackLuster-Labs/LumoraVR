@@ -5,8 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Social;
 
-// The colours a rendered bio paints links and code in, as the palette stores them (linear). Rich text
-// colours land in the same per-character list as the text's own colour, so they go in unconverted.
+// linear, same as the palette. rich text colours share the per-character list, so no conversion
 public readonly struct BioInks
 {
     public readonly color Link;

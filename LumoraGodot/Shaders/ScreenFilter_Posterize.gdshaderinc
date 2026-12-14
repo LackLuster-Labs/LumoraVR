@@ -1,5 +1,4 @@
-// Posterizes whatever is behind the surface: each channel rounded to the nearest step of 1 / levels, so a
-// smooth sky comes out in bands. -xlinka
+
 
 #include "res://Shaders/ScreenFilter_Raster.gdshaderinc"
 

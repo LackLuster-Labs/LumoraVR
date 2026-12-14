@@ -6,10 +6,9 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// What the rotation and geometry nodes share about turning one thing onto another.
 internal static class Turns
 {
-    // A rotation at length one. A zero or broken one is no turn, so it never spreads NaN.
+    // normalized, a zero or broken quat becomes identity so NaN never spreads
     public static floatQ Unit(floatQ q)
     {
         float length = q.Length;
@@ -18,13 +17,11 @@ internal static class Turns
         return new floatQ(q.x / length, q.y / length, q.z / length, q.w / length);
     }
 
-    // Radians from one rotation to the other along the shorter turn, 0 to pi.
+    // radians along the shorter turn, 0..pi
     public static float Between(floatQ a, floatQ b)
         => 2f * MathF.Acos(MathF.Min(1f, MathF.Abs(floatQ.Dot(Unit(a), Unit(b)))));
 
-    // The shortest turn that carries the direction from onto the direction to. Opposite directions turn
-    // half way round about up made square to them, the way From To Rotation does, so a level direction
-    // stays the right way up; along up they turn about a fixed axis square to it. A zero direction is no turn.
+    // opposite directions = half turn about up made perpendicular, so a level direction stays the right way up
     public static floatQ FromTo(float3 from, float3 to)
     {
         from = from.Normalized;
@@ -43,7 +40,7 @@ internal static class Turns
         return Unit(new floatQ(axis.x, axis.y, axis.z, 1f + dot));
     }
 
-    // A unit direction square to v, the same one every time for the same v.
+    // unit direction perpendicular to v, same result every time for the same v
     public static float3 Square(float3 v)
     {
         var other = MathF.Abs(v.x) < 0.9f * v.Length ? float3.Right : float3.Up;

@@ -3,18 +3,19 @@
 
 using System;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Magnets;
 
-// Regular lattice inside a box. Positions quantise to the cell size and clamp to the bounds;
-// rotation comes from the grid slot, so everything dropped on it lines up with everything else.
 [ComponentCategory("Interaction/Magnets")]
 public class MagnetGrid : MagnetGuide
 {
-    // Full extents of the box the lattice fills, in local space.
+    // full box extents, local space
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> Bounds;
 
     // A zero component leaves that axis unquantised.
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float3> CellSize;
 
     public MagnetGrid()

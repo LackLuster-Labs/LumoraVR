@@ -6,5 +6,5 @@ using Lumora.Core.Input;
 
 namespace Lumora.Fluids;
 
-// A foot or hand got stuck, or came free: whose, which limb, how strongly it is held (0 to 1), and which way it went.
+// foot or hand got stuck or came free. Strength 0..1, Stuck = which way
 public readonly record struct FluidStuck(User? User, BodyNode Part, float Strength, bool Stuck);

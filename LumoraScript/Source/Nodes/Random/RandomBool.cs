@@ -3,7 +3,6 @@
 
 namespace Lumora.Script;
 
-// True with the given chance: 0 never, 1 always, 0.25 one time in four.
 [Node("Math/Random/Random Bool", Description = "True with the given chance: 0 never, 1 always, 0.25 one time in four.",
     Keywords = "coin flip, chance, probability")]
 public sealed class RandomBool : ReadNode

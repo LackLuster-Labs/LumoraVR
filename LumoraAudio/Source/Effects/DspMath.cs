@@ -8,9 +8,9 @@ namespace Lumora.Audio;
 
 internal static class DspMath
 {
-    // Adding this and taking it away again rounds anything under about 5e-26 to exactly zero and leaves every
-    // audible value as it was, so a state decaying toward silence never lands in the subnormal range, where
-    // each operation on it costs a hundred times more. No branch and no compare in the hot loop. -xlinka
+    // add this and take it away again so anything under ~5e-26 rounds to exactly zero, audible values untouched
+    // a decaying state never lands in subnormals where every op costs ~100x, fucking subnormals. no branch, no
+    // compare in the hot loop -xlinka
     private const float FlushOffset = 1e-18f;
 
     public const float Ln10Over20 = 0.115129254f;
@@ -24,20 +24,20 @@ internal static class DspMath
 
     public static double DbToGain(double db) => Math.Pow(10.0, db / 20.0);
 
-    // Pulls a setting into its range; a NaN takes the default.
+    // clamp to range, NaN takes the fallback
     public static float Limit(float value, float min, float max, float fallback)
         => float.IsNaN(value) ? fallback : (value < min ? min : (value > max ? max : value));
 
-    // Per-sample one-pole coefficient that closes 1 - 1/e of a gap in the given time.
+    // per-sample one-pole coefficient, closes 1 - 1/e of a gap in the given seconds
     public static float OnePole(double seconds, double sampleRate)
         => seconds > 0.0 ? (float)(1.0 - Math.Exp(-1.0 / (seconds * sampleRate))) : 1f;
 
-    // The same for a glide stepped once every `every` samples.
+    // same, for a glide stepped once every `every` samples
     public static double OnePole(double seconds, double sampleRate, int every)
         => seconds > 0.0 ? 1.0 - Math.Exp(-every / (seconds * sampleRate)) : 1.0;
 
-    // A one-pole move that lands exactly: once a move changes nothing, or leaves less than the snap distance,
-    // the target itself is taken, so a glide to 1 ends on bit-exact unity rather than a hair under it.
+    // one-pole move that snaps, once a step changes nothing or leaves less than snap take the target
+    // so a glide to 1 ends on bit-exact unity not a hair under
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static float Approach(float value, float target, float coefficient, float snap)
     {
@@ -45,8 +45,7 @@ internal static class DspMath
         return next == value || MathF.Abs(target - next) < snap ? target : next;
     }
 
-    // Control-rate glide in whatever domain the caller keeps the value in (octaves, decibels). False once it
-    // has landed.
+    // control-rate glide in the callers domain, octaves or dB. false once landed
     public static bool Glide(ref double value, double target, double coefficient, double tolerance)
     {
         double next = value + (target - value) * coefficient;
@@ -59,8 +58,8 @@ internal static class DspMath
         return true;
     }
 
-    // tanh to within 1e-4 everywhere, as a [7/6] Pade fraction that reaches exactly 1 at 4.97 and is held there.
-    // A real tanh per oversampled sample costs more than the rest of a distortion stage put together.
+    // tanh within 1e-4 everywhere, [7/6] Pade that hits exactly 1 at 4.97 and holds
+    // a real tanh per oversampled sample costs more than the rest of a distortion stage combined, bloody expensive thing
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static float Tanh(float x)
     {
@@ -86,9 +85,8 @@ internal static class DspMath
         return peak;
     }
 
-    // Mix laws. Wet-and-dry is the reverb's: 0 dry alone, 0.5 both at full level, 1 the effect alone, so an
-    // echo or a room adds to the signal instead of taking from it. Crossfade is equal parts at 0.5, which is
-    // where a modulated copy cancels the dry signal deepest.
+    // mix laws. WetAndDry = 0 dry only, 0.5 both at full, 1 effect only, so an echo or room adds to the signal
+    // crossfade is equal parts at 0.5 where a modulated copy cancels the dry deepest
     public static void WetAndDry(float mix, out float dry, out float wet)
     {
         dry = MathF.Min(1f, 2f * (1f - mix));

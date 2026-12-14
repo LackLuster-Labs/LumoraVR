@@ -18,7 +18,7 @@ internal sealed class ProceduralGrounding
     public bool WasGrounded { get; private set; } = true;
     public float3 RootDelta { get; private set; }
 
-    public void Update(UserRoot? user, float dt)
+    public void Update(UserRoot? user, float dt, UprightFrame frame)
     {
         var root = user?.Slot;
         if (root == null || root.IsDestroyed || dt <= 0f)
@@ -41,7 +41,7 @@ internal sealed class ProceduralGrounding
         float verticalSpeed = RootDelta.y / dt;
         _exclude.Clear();
         _exclude.Add(root);
-        var hit = root.World.Physics.Raycast(position + float3.Up * (0.1f * scale), float3.Down, _exclude, 0.2f * scale);
+        var hit = frame.Raycast(root.World, position + float3.Up * (0.1f * scale), float3.Down, _exclude, 0.2f * scale);
         if (hit.HasValue)
         {
             Grounded = MathF.Abs(position.y - hit.Value.Point.y) <= 0.06f * scale
@@ -50,9 +50,10 @@ internal sealed class ProceduralGrounding
         }
         else
         {
-            // Replicated roots and previews may have no local collision surface.
+            // replicated roots and previews may have no local collision surface
             _stationaryTime = MathF.Abs(verticalSpeed) < 0.1f * scale ? _stationaryTime + dt : 0f;
-            if (MathF.Abs(verticalSpeed) >= 0.1f * scale)
+            // a weightless body floating still (a swimmer) is not standing on anything - xlinka
+            if (controller is { Weightless: true } || MathF.Abs(verticalSpeed) >= 0.1f * scale)
                 Grounded = false;
             else if (_stationaryTime >= 0.08f)
                 Grounded = true;

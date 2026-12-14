@@ -7,9 +7,8 @@ using System.Globalization;
 
 namespace Lumora.Script;
 
-// An enum's values in order, lowest number first, each number once: two names for one number are one
-// step. Worked out once per enum, for the enum nodes to step through and check against. A flags enum
-// takes any mix of its flags as valid, not only the mixes it names. -xlinka
+// enum values sorted by number, aliases collapsed into one step. cached once per enum for the enum nodes
+// flags enums accept any mix of their flags, not only the named mixes -xlinka
 internal static class EnumSteps<T> where T : struct, Enum
 {
     public static readonly T[] Values = Order();
@@ -18,11 +17,10 @@ internal static class EnumSteps<T> where T : struct, Enum
     private static readonly bool IsFlags = typeof(T).IsDefined(typeof(FlagsAttribute), false);
     private static readonly ulong AllFlags = Flags();
 
-    // A number is an int: an unsigned 32-bit enum travels as its bits, and a wider one gives its low 32.
+    // uint enums pass their bits through, wider ones give the low 32
     public static int ToInt(T value) => unchecked((int)Bits(value));
 
-    // False when the number fits the enum but names none of its values (or, for flags, has a bit no flag
-    // has), or does not fit its underlying type at all.
+    // false if the number names no value, for flags a bit no flag has, or doesnt fit the underlying type
     public static bool TryFromInt(int number, out T value)
     {
         value = default;
@@ -49,8 +47,6 @@ internal static class EnumSteps<T> where T : struct, Enum
     public static bool IsValid(T value)
         => IsFlags ? (Bits(value) & ~AllFlags) == 0 : Array.BinarySearch(Values, value) >= 0;
 
-    // Steps along the values, wrapping past either end. A value the enum does not name steps from where
-    // it would sit among them: one step up is the next value above it.
     public static T Shift(T value, int steps)
     {
         var values = Values;
@@ -66,7 +62,7 @@ internal static class EnumSteps<T> where T : struct, Enum
         return values[(int)(((target % count) + count) % count)];
     }
 
-    // The number's bits, sign-extended from a signed underlying type.
+    // sign-extended for signed underlying types
     private static ulong Bits(T value) => Underlying switch
     {
         TypeCode.Byte or TypeCode.UInt16 or TypeCode.UInt32 or TypeCode.UInt64 => Convert.ToUInt64(value, CultureInfo.InvariantCulture),

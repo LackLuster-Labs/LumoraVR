@@ -10,10 +10,6 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Security.Integrity;
 
-// What happens when the integrity verdict changes while the game runs, which only ever means something was loaded
-// into it. Every session it is in was joined or hosted under the old build identity: a guest leaves for its home, a
-// host sends its guests home and lists the session under the new identity, and the person is told why once. The
-// account key goes out again with the new identity, so hosts asking the account service hear about it too. -xlinka
 public static class IntegrityGuard
 {
     private static readonly TimeSpan NoticeDelay = TimeSpan.FromSeconds(1.5);
@@ -42,8 +38,8 @@ public static class IntegrityGuard
         _ = _engine?.CDNClient?.RepublishBuildAsync();
     }
 
-    // A patcher arrives as several assemblies at once (itself, the mod, what it builds in memory): one reaction for the
-    // burst, a moment after the first of it.
+    // a patcher shows up as several assemblies at once, itself, the mod and its in-memory builds, so react once a
+    // moment after the first
     private static void OnChanged()
     {
         var engine = _engine;
@@ -77,7 +73,7 @@ public static class IntegrityGuard
         }
         catch (InvalidOperationException)
         {
-            // the list moved under us; the next change (or the handshake on any new join) still holds the line
+            // list changed under us, bail. the next change or the handshake on any new join still catches it
             return;
         }
 

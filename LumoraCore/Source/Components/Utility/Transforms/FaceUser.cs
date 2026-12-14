@@ -5,33 +5,27 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives this slot's rotation so it faces a user: the one viewing this peer, the closest one, or a
-// named one.
-//
-// In LocalUser mode every peer turns the slot toward its own viewer, so no two people see it pointing
-// the same way. That divergence is only safe because a driven value is excluded from field sync in
-// both directions, so one viewer's facing can never be broadcast over another's. -xlinka
 [ComponentCategory("Utility/Transforms")]
 public class FaceUser : Component
 {
     public readonly Sync<FacingUserMode> Mode;
 
-    // The user faced in SpecificUser mode.
+    // only used in SpecificUser mode
     public readonly SyncRef<User> User;
 
-    // Face the head rather than the body root.
+    // head instead of the body root
     public readonly Sync<bool> FaceHead;
 
-    // Turn only around the world up axis, so the slot never tips.
+    // turn about world up only, never tips
     public readonly Sync<bool> YawOnly;
 
-    // Reference up axis for the roll of the facing rotation.
+    // up reference for the roll
     public readonly Sync<float3> Up;
 
-    // Applied after the facing rotation, for content whose front is not local +Z.
+    // applied after facing, for content whose front isn't local +Z
     public readonly Sync<floatQ> RotationOffset;
 
-    // Defaults to this slot's local rotation.
+    // defaults to this slot's local rotation
     public readonly FieldDrive<floatQ> Rotation;
 
     private readonly NearestUserTracker _nearest = new();

@@ -15,7 +15,7 @@ public class LNLPeer : IConnection
     internal readonly NetPeer Peer;
     private readonly LNLCryptoSession _crypto = new(isClient: false);
     private readonly LinkEmulator? _emulator = LinkEmulator.Create();
-    // Everything goes through the outbox, which hands LNL no more than the link carries.
+    // every send goes through the outbox, which never gives LNL more than the link carries
     private readonly LNLOutbox _outbox;
 
     public bool IsOpen { get; private set; }
@@ -32,6 +32,7 @@ public class LNLPeer : IConnection
     public long PendingSendBytes => _outbox.LiveBacklogBytes;
     public long DroppedUnreliable => _outbox.DroppedUnreliable;
     public bool IsEncrypted => _crypto.IsEstablished;
+    public byte[]? LinkBinding => _crypto.Transcript;
     public string TransportName => "LNL";
     public bool ViaRelay { get; }
 
@@ -54,13 +55,18 @@ public class LNLPeer : IConnection
     internal bool IsCryptoEstablished => _crypto.IsEstablished;
 
     public LNLPeer(NetManager server, NetPeer peer, bool viaRelay = false)
+        : this(server, peer, viaRelay, null)
+    {
+    }
+
+    internal LNLPeer(NetManager server, NetPeer peer, bool viaRelay, LNLUplink? uplink)
     {
         Server = server;
         Peer = peer;
-        _outbox = new LNLOutbox(peer, server, _emulator);
+        _outbox = new LNLOutbox(peer, server, _emulator, uplink);
         ViaRelay = viaRelay;
         IsOpen = true;
-        // An IPv6 peer needs brackets in a URL, and its zone id cannot go in one at all.
+        // IPv6 needs brackets in a URL and the zone id can't go in at all
         var address = peer.Address;
         Address = address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6
             ? new Uri($"lnl://[{new IPAddress(address.GetAddressBytes())}]:{peer.Port}")
@@ -90,8 +96,8 @@ public class LNLPeer : IConnection
     {
         if (Peer == null || Peer.ConnectionState != ConnectionState.Connected)
         {
-            // Expected while a peer is leaving - the host keeps trying to stream to it until LNL times the peer
-            // out (~30s). Don't Warn every frame; note it once at Debug. The Closed event is the real signal. -xlinka
+            // expected while a peer leaves, host keeps streaming to it till LNL times it out, ~30s
+            // log once at Debug not a Warn every frame. Closed is the real signal -xlinka
             if (!_loggedNotConnected)
             {
                 _loggedNotConnected = true;
@@ -101,7 +107,7 @@ public class LNLPeer : IConnection
         }
         _loggedNotConnected = false;
 
-        // Encrypted into this peer's own buffer and handed to LNL, which copies it, before the next frame.
+        // encrypted into this peers buffer and handed to LNL, which copies it, before the next frame
         lock (_sendBufferLock)
         {
             byte[] encrypted;
@@ -144,11 +150,38 @@ public class LNLPeer : IConnection
         }
     }
 
-    // Channel 0 foreground, 1 background; unreliable data too big for one packet goes reliable and unordered.
+    // what sync leaves of this link, see LNLOutbox - xlinka
+    public void SendMedia(byte[] data, int length)
+    {
+        if (Peer == null || Peer.ConnectionState != ConnectionState.Connected)
+            return;
+        lock (_sendBufferLock)
+        {
+            byte[] encrypted;
+            int count;
+            try
+            {
+                encrypted = _crypto.EncryptReusing(data, length, ref _sendBuffer, out count);
+            }
+            catch (Exception)
+            {
+                return;
+            }
+            _outbox.SendMedia(encrypted, count);
+        }
+    }
+
+    public long DroppedMedia => _outbox.DroppedMedia;
+
+    public long BulkBacklogBytes => _outbox.BulkBacklogBytes;
+
+    public void RankBulk(long bytesLeft) => _outbox.RankBulk(bytesLeft);
+
+    // channel 0 foreground, 1 background. unreliable data too big for one packet goes reliable unordered
     private void SendRaw(byte[] data, int length, bool reliable, bool background)
         => _outbox.Send(data, length, reliable, background);
 
-    // LNLPeer shares the listener's NetManager; the listener polls it and pumps every peer's outbox.
+    // shares the listener's NetManager, the listener polls it and pumps every peer's outbox
     public void Poll() { }
 
     internal void PumpOutbox() => _outbox.Pump();
@@ -183,6 +216,7 @@ public class LNLPeer : IConnection
         if (IsOpen)
         {
             IsOpen = false;
+            _outbox.Close();
             LumoraLogger.Debug($"[lnl] LNL Peer closed: {Identifier}");
             Closed?.Invoke(this);
         }

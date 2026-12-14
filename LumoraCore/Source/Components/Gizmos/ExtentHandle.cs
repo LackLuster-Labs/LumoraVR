@@ -8,21 +8,6 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// Pad that drags ONE numeric field along an axis: a collider radius, a box size component, a light
-// range, a camera clip plane. Sliding the pad out one metre along its axis adds one metre of extent,
-// so the number tracks the hand instead of being scaled by some ratio.
-//
-// Everything about the drag session comes from TransformHandle - the laser ray, the
-// grip and tool-primary paths, the analytic pick box, winning the hit over whatever geometry the pad
-// is buried in. The only two things replaced are what the drag WRITES (a field, not a pose) and what
-// it records (a field edit, not a transform batch), and both are one override each.
-//
-// The value is delta-driven, not absolute: grabbing the pad anywhere still leaves the field where it
-// was, and a pad that is a couple of centimetres off the true extent does not snap the object the
-// moment it is touched. DragScale carries the world-units-per-value factor the owning
-// gizmo computed, which is where the target's scale is accounted for - a collider on a slot scaled to
-// a tenth has to edit ten times slower than the hand moves, or the shape runs away from the pad.
-// -xlinka
 [ComponentCategory("Hidden")]
 public class ExtentHandle : TransformHandle
 {
@@ -33,10 +18,10 @@ public class ExtentHandle : TransformHandle
     // 0=x, 1=y, 2=z
     public readonly Sync<int> VectorAxis;
 
-    // before scale; a radius is 1, a box half-extent 0.5
+    // before scale, a radius is 1, a box half-extent 0.5
     public readonly Sync<float> DistancePerUnit;
 
-    // scale included; set by the gizmo when it places the pad
+    // scale included, set by the gizmo when it places the pad
     public readonly Sync<float> DragScale;
 
     // extents that would invert a shape are refused rather than passed to a renderer that has to
@@ -98,9 +83,9 @@ public class ExtentHandle : TransformHandle
         }
         set
         {
-            // Clamp throws when the bounds cross, and they can: the camera pads clamp against each
-            // OTHER, so a far plane dragged onto the near one would put the limits the wrong way round
-            // for one frame. Losing an edit is fine there; throwing out of a drag is not.
+            // Clamp throws when bounds cross ffs, camera pads clamp against each other, far onto near inverts for one
+            // frame
+            // losing an edit is fine, throwing out of a drag isnt
             float low = MinValue.Value;
             float high = MathF.Max(MaxValue.Value, low);
             float clamped = System.Math.Clamp(value, low, high);
@@ -126,7 +111,7 @@ public class ExtentHandle : TransformHandle
     protected override void BeginDrag(Slot target, float3 rayOrigin, float3 rayDirection)
     {
         _axis = AxisWorld;
-        // Frozen at grab: the axis line must not chase the shape the drag is resizing.
+        // frozen at grab, the axis line mustnt chase the shape being resized
         _lineOrigin = CenterWorld;
         _startValue = Value;
         _startParam = ClosestLineParam(_lineOrigin, _axis, rayOrigin, rayDirection);
@@ -139,7 +124,7 @@ public class ExtentHandle : TransformHandle
             return;
         float param = ClosestLineParam(_lineOrigin, _axis, rayOrigin, rayDirection);
         if (float.IsNaN(param))
-            return; // beam swung parallel to the axis this frame - hold the value
+            return; // beam swung parallel to the axis this frame, hold the value
 
         float scale = DragScale.Value;
         if (MathF.Abs(scale) < 1e-5f)
@@ -147,8 +132,8 @@ public class ExtentHandle : TransformHandle
         Value = _startValue + (param - _startParam) / scale;
     }
 
-    // A pose batch would record nothing here (the target slot never moves), so the drag opens a field
-    // record instead and lands as one entry from grip down to grip up.
+    // a pose batch records nothing here since the target slot never moves, so the drag opens a field record and lands
+    // as one entry grip down to grip up
     protected override void OpenUndo(Slot target)
     {
         _undoField = DrivenField;

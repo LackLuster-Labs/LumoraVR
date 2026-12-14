@@ -6,9 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// Three great circles at the collider's radius, with a pad on each axis. Three pads rather than one
-// because a sphere seen from anywhere has at least one of them side-on to the viewer, and a single
-// pad would end up behind the shape half the time.
 [ComponentCategory("Utility/Gizmos")]
 [GizmoForComponent(typeof(SphereCollider))]
 public class SphereColliderGizmo : ColliderGizmo<SphereCollider>

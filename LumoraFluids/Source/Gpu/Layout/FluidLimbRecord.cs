@@ -5,8 +5,8 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Fluids;
 
-// Stuck state of one limb (feet and hands, FluidBodyParts.Limbs order).
-// std430, 32 B; FluidLayout.glsli declares the same bytes.
+// one limb's stuck state, feet and hands in FluidBodyParts.Limbs order
+// std430, 32 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidLimbRecord
 {

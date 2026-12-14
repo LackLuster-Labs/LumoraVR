@@ -9,8 +9,8 @@ using System.Text;
 
 namespace Lumora.Core.Networking.Session;
 
-// Remembered choices belong to the signed-in account on this device. Only proved session account IDs
-// can match them; names and transient session IDs never grant access after a reconnect. -xlinka
+// remembered choices belong to the signed-in account on this device
+// only proved session account IDs match, names and transient session IDs never grant access after a reconnect -xlinka
 public static class RememberedEditConsent
 {
     private const string Prefix = "Consent.Remembered.";

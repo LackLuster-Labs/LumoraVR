@@ -9,20 +9,17 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI;
 
-// How the People window turns the service's words into what it shows: colours, status, times, languages.
 internal static class PeopleFormat
 {
     public static readonly color BotTint = Lumora.Core.Components.Avatar.NameplateBadgeColors.Bot;
 
-    // Links lifted off the accent so they read on a card, code in a warm ink on a faint inset.
     public static readonly Lumora.Core.Social.BioInks BioInks = new(
         Lift(DashTheme.Accent, 0.3f), Lift(DashTheme.Warning, 0.25f), new color(1f, 1f, 1f, 0.07f));
 
     private static color Lift(in color c, float share)
         => new color(c.r + (1f - c.r) * share, c.g + (1f - c.g) * share, c.b + (1f - c.b) * share, c.a);
 
-    // The header's name with the pronouns after it, smaller and dimmer. Rich text, so both are escaped:
-    // pronouns are letters only by the time they get here, a name is whatever the service sent.
+    // rich text so both are escaped, a name is whatever the service sent
     public static string NameWithPronouns(string name, string? pronouns)
     {
         string shown = EscapeRich(name);
@@ -51,8 +48,7 @@ internal static class PeopleFormat
         return new color(r / 255f, g / 255f, b / 255f, 1f).ToLinear();
     }
 
-    // A name in its own colour, lifted when the colour is too dark to read on the window's ground. The
-    // account picked the hue, so the hue stays; only the lightness moves. -xlinka
+    // name colour lifted when too dark to read, the account picked the hue so only lightness changes -xlinka
     public static color NameColor(string? hex)
     {
         var c = ParseColor(hex, DashTheme.Text);
@@ -86,7 +82,6 @@ internal static class PeopleFormat
     public static bool InWorld(PresenceInfo? presence)
         => presence != null && presence.IsOnline && (presence.IsPrivate || !string.IsNullOrEmpty(presence.WorldName));
 
-    // One line saying where someone is, as much as they let a friend see.
     public static string WhereLine(PresenceInfo? presence)
     {
         if (presence == null || !presence.IsOnline)
@@ -139,7 +134,6 @@ internal static class PeopleFormat
         => when <= DateTime.MinValue.AddDays(1) ? PeopleLocale.FactNone.Resolve()
             : when.ToString("MMMM yyyy", CultureInfo.InvariantCulture);
 
-    // Their wall clock right now, or null when the zone is unset or this machine does not know it.
     public static string? TheirTime(string? zoneId)
     {
         var zone = FindZone(zoneId);
@@ -170,9 +164,8 @@ internal static class PeopleFormat
         }
     }
 
-    // The zones as the service stores them (IANA ids), each with its offset now, sorted west to east.
-    // Windows hands its own ids out of GetSystemTimeZones, so those are converted; anything with no IANA
-    // twin is left out rather than sent and refused. -xlinka
+    // IANA ids, the services format. Windows ids get converted, cheers Windows, ones with no IANA twin are left out
+    // so never sent and refused -xlinka
     public static List<(string Id, string Label)> TimeZones()
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -213,7 +206,7 @@ internal static class PeopleFormat
         return $"UTC{sign}{abs.Hours:00}:{abs.Minutes:00}";
     }
 
-    // Every language this machine can name, as the code the service takes and the name it reads as.
+    // every culture this machine knows, as service code + display name
     public static List<(string Code, string Label)> Languages()
     {
         var list = new List<(string Code, string Label)>();

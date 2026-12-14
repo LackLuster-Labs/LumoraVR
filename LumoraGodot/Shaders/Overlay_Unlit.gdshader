@@ -8,7 +8,6 @@ uniform vec4 front_color : source_color = vec4(1.0);
 uniform vec4 behind_color : source_color = vec4(0.5, 0.5, 0.5, 0.5);
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool use_albedo_texture = false;
-// The back faces' own texture; without one they read the front's.
 uniform sampler2D behind_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool use_behind_texture = false;
 
@@ -18,11 +17,11 @@ uniform vec2 behind_uv_scale = vec2(1.0);
 uniform vec2 behind_uv_offset = vec2(0.0);
 uniform bool use_vertex_color = true;
 
-// Wraps the textures around the centre of the UV square, each under its own tiling.
+// wraps the textures around the centre of the UV square, each under its own tiling
 uniform bool polar_mapping = false;
 uniform float polar_power = 1.0;
 
-// Set by the material hook. Cutout (1) drops what falls under the cutoff, before the vertex colour.
+// set by the material hook. Cutout (1) drops what falls under the cutoff, before the vertex colour
 uniform int blend_mode = 4;
 uniform float alpha_cutoff : hint_range(0.0, 1.0) = 0.5;
 

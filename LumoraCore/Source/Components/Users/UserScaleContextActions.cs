@@ -7,11 +7,9 @@ using Lumora.Core.Components.UI;
 
 namespace Lumora.Core.Components;
 
-// Scale items for the default menu: at default scale a toggle for the user's
-// scaling permission, otherwise "Reset Scale". The default is the worn avatar's
-// own scale when it has one. - xlinka
+// default scale comes from the worn avatar if theres one
 [ComponentCategory("Users")]
-public class UserScaleContextActions : ContextMenuItemSource
+public class UserScaleContextActions : ContextMenuOffer
 {
     private const float ScaleTolerance = 0.01f;
 
@@ -27,7 +25,7 @@ public class UserScaleContextActions : ContextMenuItemSource
         if (userRoot == null)
             return;
 
-        // Like locomotion: off a VR hand that holds a tool, always there on desktop.
+        // like locomotion, hidden on a VR hand holding a tool, always there on desktop
         if (Engine.Current?.InputInterface?.IsVRActive == true && context?.HandHasTool(userRoot.Slot) == true)
             return;
 
@@ -42,6 +40,7 @@ public class UserScaleContextActions : ContextMenuItemSource
             var toggle = new ContextMenuItem
             {
                 Group = ContextMenuGroup.Self,
+                Colour = ActionColour.Scaling,
                 IsToggle = true,
                 KeepsOpen = true,
                 OnPressed = _ =>
@@ -59,39 +58,37 @@ public class UserScaleContextActions : ContextMenuItemSource
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Self,
-            Label = "Reset Scale",
+            Colour = ActionColour.ResetScale,
+            Label = UsersLocale.ResetScale.Resolve(),
             FillColor = new[] { 0.32f, 0.19f, 0.10f, 0.92f },
             OnPressed = _ =>
             {
                 float before = userRoot.GlobalScale;
-                // Through the same clamp the gesture uses. A role whose bounds do not include the default
-                // gets the nearest scale it is allowed rather than a reset that snaps straight back.
+                // same clamp as the gesture, a role whose bounds exclude the default gets the nearest allowed scale
+                // not a reset that snaps straight back
                 var locomotion = userRoot.GetRegisteredComponent<LocomotionController>()
                                  ?? userRoot.Slot?.GetComponent<LocomotionController>();
                 float target = locomotion?.ClampUserScale(defaultScale) ?? defaultScale;
-                // Feet held, so the reset and its undo land in the same spot.
-                var feet = userRoot.FeetPosition;
-                userRoot.GlobalScale = target;
-                userRoot.ShiftBy(feet - userRoot.FeetPosition);
+                userRoot.ScaleTo(target, ResetSeconds);
                 var undo = Slot?.GetComponent<UndoManager>()
-                           ?? Slot?.ActiveUserRoot?.Slot?.GetComponentInChildren<UndoManager>();
+                           ?? OwnParts.Component<UndoManager>(Slot?.ActiveUserRoot?.Slot);
                 undo?.Record(new UserScaleUndoBatch(userRoot, before, target));
             },
         });
     }
 
-    // The toggle gates the two-grip pull in VR as well as the desktop binding; the hub says how to pull
-    // while it is on.
+    private const float ResetSeconds = 0.25f;
+
     private static bool ShowScaling(ContextMenuItem item, LocomotionController locomotion)
     {
         if (locomotion.IsDestroyed)
             return false;
         bool enabled = locomotion.ScalingEnabled.Value;
-        string? detail = enabled && Engine.Current?.InputInterface?.IsVRActive == true ? "On, grip both" : null;
+        string? detail = enabled && Engine.Current?.InputInterface?.IsVRActive == true ? UsersLocale.ScalingHint.Resolve() : null;
         if (item.Label.Length > 0 && item.IsToggled == enabled && item.Detail == detail)
             return false;
         item.IsToggled = enabled;
-        item.Label = enabled ? "Scaling Enabled" : "Scaling Disabled";
+        item.Label = (enabled ? UsersLocale.ScalingOn : UsersLocale.ScalingOff).Resolve();
         item.FillColor = enabled ? EnabledFill : DisabledFill;
         item.Detail = detail;
         return true;

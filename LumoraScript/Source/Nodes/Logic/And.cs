@@ -6,8 +6,7 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// A bool vector goes lane by lane; a whole number bit by bit. An input left unwired is true, or every bit
-// set, so it leaves the others alone instead of forcing false. -xlinka
+// bool vectors per lane, ints bitwise. unwired inputs read true, all bits set, so they dont force false -xlinka
 [Variadic]
 [Node("Logic/And", Description = "Returns true when all inputs are true. Integer inputs use bitwise AND.",
     Keywords = "both, all true, bitwise and, mask")]

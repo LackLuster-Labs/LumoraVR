@@ -1,16 +1,17 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Refilling from the ledger, on the GPU side. A cell that holds fluid here but less than the ledger says (and at least
-// half of it) has its particles grow toward the ledger's amount, at most half again in one round: the same volume and
-// mass change a merge makes, so the density constraint spreads it. The data side reads the cell's growth factor into
-// the reconcile's action table (FluidLedgerReconcile.glsl takes the cells that hold too much from the same table).
-// Cells with few or no particles here, a late joiner's whole puddle and the keeper's reseed of what the host wrote on
-// its own are laid in by the solver's commands kernel instead, one Reseed command per cell, nearest first, at most
-// 2048 particles a frame (FluidReseedPlan). -xlinka
-//
-// Godot's import hashes this file alone and never its includes, so an include change recompiles nothing until
-// this stamp changes too. Include stamp 1.
+// refill from the ledger, GPU side
+// a cell holding fluid but less than the ledger says, and at least half of it, grows its particles toward the ledger
+// amount, at most 1.5x per round. same volume and mass change as a merge so the density constraint spreads it
+// the data side reads the cell's growth factor into the reconcile action table, FluidLedgerReconcile.glsl takes the
+// cells holding too much from the same table
+// cells with few or no particles, a late joiner's whole puddle or the keeper reseeding what the host wrote, get laid
+// in by the solver's commands kernel instead, one Reseed command per cell, nearest first, max 2048 particles a frame
+// via FluidReseedPlan -xlinka
+// HACKHACK godot hashes this file alone and never its includes, an include change recompiles sod all till this stamp
+// changes
+// include stamp 1
 
 #[compute]
 #version 450

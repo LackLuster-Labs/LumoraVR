@@ -5,17 +5,6 @@ using System;
 
 namespace Lumora.Audio;
 
-// A phaser: per side, a chain of one-pole all-pass stages sharing one corner, with the chain's output fed back
-// to its input one sample late, crossfaded against the dry signal. Each stage turns the phase from 0 at DC to half
-// a turn at Nyquist, a quarter turn at its corner, so N stages cancel the dry signal wherever their phase is an odd
-// number of half turns, which is at tan(pi f / fs) = tan(pi fc / fs) * tan((2k + 1) pi / 2N): a notch for every two
-// stages, spaced around the corner. The corner sweeps between two frequencies evenly in octaves.
-//
-// The stage coefficient is worked out exactly once per control block from the sweep and followed in a straight
-// line between; a one-pole all-pass stays stable for every coefficient inside (-1, 1), and every point on that
-// line is one. A change in the number of stages crossfades between the chain's output after the old count and
-// after the new one; the extremes of the sweep and its rate glide in octaves, the spread at control rate,
-// feedback and mix per sample. -xlinka
 public sealed class PhaserFilter : IAudioDspFilter, IAudioTailFilter
 {
     private const int ControlBlock = 32;
@@ -215,7 +204,6 @@ public sealed class PhaserFilter : IAudioDspFilter, IAudioTailFilter
                 if (t >= 1f)
                 {
                     t = 1f;
-                    // Stages past the new count go quiet and start clean if they are wanted again.
                     for (int s = stages; s < PhaserSettings.MaxStages; s++)
                     {
                         statesLeft[s] = 0f;
@@ -243,8 +231,6 @@ public sealed class PhaserFilter : IAudioDspFilter, IAudioTailFilter
         return peak;
     }
 
-    // Runs `run` stages; returns the output after `stages` of them and, when `from` is a count, the output after
-    // that many in `old`.
     private static float Chain(float[] states, float input, float a, int run, int stages, int from, out float old)
     {
         float u = input;
@@ -287,7 +273,7 @@ public sealed class PhaserFilter : IAudioDspFilter, IAudioTailFilter
         _stepRight = (right - _coefficientRight) * (1f / ControlBlock);
     }
 
-    // All-pass coefficient for a point of the sweep, -1 at the bottom of it and 1 at the top.
+    // all-pass coefficient at a sweep point, sweep is -1 at the bottom and 1 at the top
     private float Coefficient(double sweep)
     {
         double octave = _minOctave + (_maxOctave - _minOctave) * (0.5 + 0.5 * sweep);

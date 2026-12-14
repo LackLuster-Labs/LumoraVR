@@ -7,8 +7,8 @@ using System.Security.Cryptography;
 
 namespace Lumora.Nexus.Storage;
 
-// A sealed file read as its plaintext, seekable. One chunk is decrypted at a time and kept until a read leaves
-// it, so a decoder walking a file costs one decrypt per chunk and a seek costs one chunk. One reader at a time.
+// seekable plaintext view of a sealed file. one decrypted chunk kept until a read leaves it
+// sequential read is one decrypt per chunk, a seek costs one chunk. one reader at a time
 public sealed class SealedReadStream : Stream
 {
     private readonly Stream _file;

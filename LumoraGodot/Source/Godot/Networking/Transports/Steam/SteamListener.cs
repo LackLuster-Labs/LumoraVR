@@ -1,9 +1,6 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
-// Steam is a desktop-only transport. The Steamworks binding has no Android build, and a type that
-// merely MENTIONS a Steamworks type cannot be loaded there: the whole engine init failed on a Pico 4
-// with 'Could not load type of field SteamNetworkManager:_listenerMap', long before any runtime
-// 'is this Android' check could run. Compile the transport out on mobile entirely. -xlinka
+// compile out on mobile: no Steamworks on Android, a type merely mentioning a Steamworks type can't load -xlinka
 #if GODOT_PC
 
 using System;
@@ -14,12 +11,6 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Godot.Networking.Transports.Steam;
 
-// Host-side P2P listener over SteamNetworkingSockets. Opens two virtual ports per session
-// (foreground + background, mirroring SteamConnection's channel split) and lazily materialises a
-// SteamConnection per remote CSteamID as incoming requests come in.
-//
-// LocalUri is null because Steam P2P is relay-only; only the GlobalUri
-// (steam://{hostSteamID}/{channelGroup}/{sessionId}) is dialable. - xlinka
 public sealed class SteamListener : IListener
 {
     private const int ChannelCount = 2;
@@ -31,10 +22,7 @@ public sealed class SteamListener : IListener
     private readonly HSteamListenSocket[] _listeners = new HSteamListenSocket[ChannelCount];
     private readonly Dictionary<ulong, SteamConnection> _connectionsBySteamId = new();
     private readonly Dictionary<uint, SteamConnection> _connectionsByHandle = new();
-    // Peers already handed to the session. Both channels report Connecting and then Connected, and each
-    // of those used to raise PeerConnected again: the session hooked its message handler once per raise,
-    // ran every join request three times, rejected the copies as stale, and counted the same peer as
-    // pending over and over until the host refused it outright. -xlinka
+    // both channels report Connecting then Connected but PeerConnected must fire once per peer -xlinka
     private readonly HashSet<SteamConnection> _announced = new();
     private HSteamNetPollGroup _pollGroup;
     private ReassemblyState _dummyReassembly;
@@ -75,8 +63,7 @@ public sealed class SteamListener : IListener
         }
         _pollGroup = SteamNetworkingSockets.CreatePollGroup();
 
-        // Reassembly state sentinel for messages on connections we haven't yet
-        // bound to a SteamConnection (e.g. during handshake). - xlinka
+        // reassembly sentinel for messages on connections not bound to a SteamConnection yet, like during handshake -xlinka
         _dummyReassembly = new ReassemblyState { buffer = Array.Empty<byte>(), expectingBytes = -1, receivedBytes = -1 };
 
         GlobalUri = SteamNetworkManager.BuildUri(hostUser, channelGroup, _sessionId);
@@ -121,7 +108,7 @@ public sealed class SteamListener : IListener
         if (!_isActive) return;
         try
         {
-            // Every peer of this session shares the one poll group, so the same drain applies. -xlinka
+            // every peer of this session shares the one poll group, so one drain covers them -xlinka
             for (int batch = 0; batch < SteamNetworkManager.MaxReceiveBatchesPerFrame && _isActive; batch++)
             {
                 int count = SteamNetworkingSockets.ReceiveMessagesOnPollGroup(_pollGroup, buffer, buffer.Length);
@@ -162,8 +149,8 @@ public sealed class SteamListener : IListener
     private ref ReassemblyState GetReassembly(uint connectionHandle)
     {
         if (_connectionsByHandle.TryGetValue(connectionHandle, out var conn)) return ref conn.GetReassembly(connectionHandle);
-        // A handle no connection holds yet: its messages are dropped, so its state starts over each time
-        // rather than carrying a half-built frame from one stray message into the next. -xlinka
+        // handle no connection holds yet: its messages are dropped, so reset each time instead of carrying a
+        // half-built frame from one stray message into the next -xlinka
         SteamFraming.Reset(ref _dummyReassembly);
         return ref _dummyReassembly;
     }
@@ -200,9 +187,10 @@ public sealed class SteamListener : IListener
                 bool assigned = conn.AssignConnection(info.m_hConn, channel);
                 if (!assigned)
                 {
-                    // The same account dialing in again while we still hold its last connection: it lost the link or
-                    // left and is back before that one timed out. Turned away, it could not rejoin for fifteen seconds
-                    // while the session kept its old user standing there; the old connection goes instead. -xlinka
+                    // same account dialing in while we still hold its last connection, it lost the link or left and
+                    // came back before that one timed out
+                    // refusing it blocks the rejoin for fifteen seconds with the old user still standing in the
+                    // session, so the old connection gets binned -xlinka
                     LumoraLogger.Log($"SteamListener: {remoteSteamId.m_SteamID} connected again, replacing its last connection");
                     conn.Close(SteamCloseReason.ClosedRemotely);
                     conn = Track(remoteSteamId);
@@ -217,14 +205,13 @@ public sealed class SteamListener : IListener
                 SteamNetworkingSockets.AcceptConnection(info.m_hConn);
                 SteamNetworkingSockets.SetConnectionPollGroup(info.m_hConn, _pollGroup);
 
-                // PeerConnected fires once both channels are bound, and only once. - xlinka
+                // PeerConnected fires once both channels are bound, and only once -xlinka
                 Announce(conn);
                 break;
 
-            // These go to the connection that holds the handle, not to whoever has that account now: a close still
-            // queued for a replaced connection's handles would otherwise take its replacement down with it.
+            // by handle not account, a close queued for a replaced connections handles would kill its replacement
             case ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_Connected:
-                // The second channel can come up after Connecting was seen for both. - xlinka
+                // the second channel can come up after Connecting was seen for both -xlinka
                 if (_connectionsByHandle.TryGetValue(info.m_hConn.m_HSteamNetConnection, out var openedConn))
                     Announce(openedConn);
                 break;
@@ -267,7 +254,6 @@ public sealed class SteamListener : IListener
                 _connectionsBySteamId.Remove(sc.RemoteId.m_SteamID);
             announced = _announced.Remove(sc);
         }
-        // A connection the session never heard of has nothing for it to take down.
         if (announced)
             PeerDisconnected?.Invoke(sc);
     }

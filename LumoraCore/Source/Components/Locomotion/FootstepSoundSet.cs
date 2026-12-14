@@ -4,16 +4,10 @@
 using System;
 using Lumora.Audio;
 using Lumora.Core.Assets;
+using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-// What a kind of ground sounds like underfoot: wood, carpet, metal grating. Surfaces name one through
-// FootstepSurface, often through a variable so a whole world's floors can be re-voiced from one place.
-//
-// A step plays one of Steps at random, never the same one twice running when there is a choice. Coming
-// down after a jump or a fall plays one of Landings, or a step when there are none. Volume and Pitch are
-// nudged by up to their variation each time so a corridor does not sound like a loop. Heard from where
-// the foot came down, full volume inside MinDistance and gone at MaxDistance. -xlinka
 [ComponentCategory("Users/Locomotion")]
 public sealed class FootstepSoundSet : Component
 {
@@ -29,7 +23,9 @@ public sealed class FootstepSoundSet : Component
     [Range(0f, 0.5f, "0.00")]
     public readonly Sync<float> PitchVariation;
 
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> MinDistance;
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> MaxDistance;
     public readonly Sync<AudioRolloffCurve> Rolloff;
 
@@ -67,7 +63,6 @@ public sealed class FootstepSoundSet : Component
         base.OnDestroy();
     }
 
-    // How far a step in this set can be heard, for skipping feet nobody here could hear.
     internal float AudibleRange
     {
         get

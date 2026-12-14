@@ -6,9 +6,9 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// What one GPU frame runs with, uploaded at FramePreDraw with the rest of the frame block. Counts are of the
-// uploaded arrays; Live and Awake are the GPU's own, written back by the frame end.
-// std430, 256 B; FluidLayout.glsli declares the same bytes.
+// uploaded at FramePreDraw with the rest of the frame block. counts are of the uploaded arrays, Live and Awake are
+// the GPU's own, written back by the frame end
+// std430, 256 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4, Size = 256)]
 public struct FluidFrameHeader
 {
@@ -20,7 +20,7 @@ public struct FluidFrameHeader
     public float DtFrame;
     // s
     public float DtSubstep;
-    // s, World.Time: world time
+    // s, World.Time
     public float Time;
     // m
     public float CellSize;

@@ -11,14 +11,14 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <Description>LumoraScript - Loom node graphs: the graph document, the node authoring API, the node registry and the graph to WebAssembly compiler. Knows nothing about the datamodel.</Description>
+    <Description>Loom graphs, nodes and WebAssembly compilation.</Description>
     <Company>Lumora Project</Company>
     <Product>LumoraScript</Product>
     <Version>0.1.0</Version>
   </PropertyGroup>
 
-  <!-- The engine and the math types, nothing else. Datamodel types reach the compiler only as handle
-       types LumoraCore registers, so a graph compiles and runs headless with no world loaded. -xlinka -->
+  <!-- the engine and math types, nothing else. datamodel types reach the compiler only as handle types LumoraCore
+       registers, so a graph compiles and runs with no world loaded -xlinka -->
   <ItemGroup>
     <ProjectReference Include="..\LumoraWasm\LumoraWasm.csproj" />
     <ProjectReference Include="..\LumoraMath\LumoraMath.csproj" />

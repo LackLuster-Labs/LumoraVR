@@ -1,12 +1,11 @@
-// Ported from Poiyomi Toon Shader 10.0.24 (MIT, Poiyomi Labs); see LICENSE.txt.
-// Cubemap. Only the light mask reads the light: applyCubemap blends under the stand-in light of
-// PoiMatcap (reaching nothing) and applyCubemapLight adds what each real light uncovers. The cubemap is
-// sampled with world directions as they are; its values are linear (DecodeHDR is identity).
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+// Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
 
 #if defined(POI_CUBEMAP)
 #if !defined(POI_SURFACE_LIGHT_HELPERS)
 #define POI_SURFACE_LIGHT_HELPERS
-// False where the source shades in one go with the light it already has: shading off, unlit outline.
+// false where shading runs in one go with the light at hand, so shading off or unlit outline
 bool poiSurfaceLightDeferred()
 {
 #if !defined(POI_SHADING)
@@ -19,7 +18,7 @@ bool poiSurfaceLightDeferred()
 #endif
 }
 
-// The light fragment() blends under: untinted, from straight above, reaching nothing.
+// stand-in light that fragment() blends under, untinted, from straight above and reaching nothing
 PoiLight poiSurfaceBaseLight(in PoiLight poiLight)
 {
 	PoiLight r = poiLight;
@@ -33,7 +32,7 @@ PoiLight poiSurfaceBaseLight(in PoiLight poiLight)
 #endif
 
 #if defined(PROP_CUBEMAP)
-// From Unity's MIT'd Skybox-Cubed.shader
+// from Skybox-Cubed.shader, MIT
 vec3 RotateAroundYInDegrees(vec3 dir, float degrees)
 {
 	float alpha = degrees * PI / 180.0;
@@ -44,14 +43,13 @@ vec3 RotateAroundYInDegrees(vec3 dir, float degrees)
 }
 #endif
 
-// The source's applyCubemap, reading the light it is given.
 void poiCubemapApply(inout PoiFragData poiFragData, in PoiCam poiCam, in PoiMesh poiMesh, in PoiLight poiLight, in PoiMods poiMods)
 {
 	vec3 CubeMapUV = vec3(0.0);
 
 	switch (int(_CubeMapUVMode))
 	{
-		case 0: // Skybox
+		case 0:
 		{
 			CubeMapUV = -poiCam.eyeViewDir;
 			break;
@@ -76,7 +74,7 @@ void poiCubemapApply(inout PoiFragData poiFragData, in PoiCam poiCam, in PoiMesh
 #if defined(PROP_CUBEMAP)
 	if (any(notEqual(_CubeMapRotation.xyz, vec3(0.0))) || any(notEqual(_CubeMapRotationPan.xyz, vec3(0.0))))
 	{
-		// Do funny swizzle so we don't have to make a new function for every direction
+		// funny swizzle so we dont need a new function for every direction
 		CubeMapUV = RotateAroundYInDegrees(CubeMapUV.yxz, _CubeMapRotation.x + (_CubeMapRotationPan.x * POI_TIME.y)).yxz;
 		CubeMapUV = RotateAroundYInDegrees(CubeMapUV.xyz, _CubeMapRotation.y + (_CubeMapRotationPan.y * POI_TIME.y)).xyz;
 		CubeMapUV = RotateAroundYInDegrees(CubeMapUV.xzy, _CubeMapRotation.z + (_CubeMapRotationPan.z * POI_TIME.y)).xzy;
@@ -111,7 +109,7 @@ void poiCubemapApply(inout PoiFragData poiFragData, in PoiCam poiCam, in PoiMesh
 		cubeMap.rgb = hueShift(cubeMap.rgb, _CubeMapHueShift + POI_TIME.x * _CubeMapHueShiftSpeed, _CubeMapHueShiftColorSpace, _CubeMapHueSelectOrShift);
 		cubeMap = PoiColorBCS(cubeMap, _CubeMapBrightness, _CubeMapContrast, _CubeMapSaturation);
 	}
-	// The source narrows the ramped light map to its first channel here.
+	// narrows the ramped light map to its first channel
 	CubeMapMask = min(CubeMapMask, mix(1.0, poiLight.rampedLightMap.x * poiLight.lightMap, _CubeMapLightMask));
 	float cubeMapAlpha = CubeMapMask * cubeMap.a * _CubeMapBlendAmount;
 	poiFragData.baseColor.rgb = mix(poiFragData.baseColor.rgb, cubeMap.rgb, cubeMapAlpha * float(_CubemapBlendType == 0.0));
@@ -130,9 +128,8 @@ void applyCubemap(inout PoiFragData poiFragData, in PoiCam poiCam, in PoiMesh po
 	poiCubemapApply(poiFragData, poiCam, poiMesh, cubemapLight, poiMods);
 }
 
-// Per light, with Light Mask on: the blend's difference to the stand-in light lands in this light's share;
-// the emission difference rides the main-light path only (directional lights), as the source's add pass
-// leaves emission out.
+// per light with Light Mask on, the blends difference to the stand-in light lands in this lights share
+// emission difference only rides the main directional light path, the add pass leaves emission out
 #if defined(POI_CUBEMAP_READS_LIGHT)
 #define POI_HAS_LIGHT_HOOK_CUBEMAP
 #endif

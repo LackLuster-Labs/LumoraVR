@@ -6,17 +6,8 @@ using Lumora.Audio;
 
 namespace Lumora.Core.Networking.Streams;
 
-// The Opus stream. Voice uses it mono, and that is the default, because a microphone is one capsule
-// and a head is one point in the room: the position a listener hears it from is the avatar's, not
-// anything the capture could have carried, so a second channel would be paying for a copy of the first.
-//
-// Channels is a member rather than a constructor argument because a stream is reconstructed from its
-// type name on the receiving side and has nowhere to put a constructor argument. It replicates, so both
-// ends build the same codec; changing it rebuilds both.
-//
-// Only the owner holds an encoder and only a receiver holds a decoder, so a peer never allocates a
-// codec for a direction it does not use. Both are built lazily on the sync thread the first time
-// there is something to do, from mirrors of the settings rather than the sync members. -xlinka
+// Channels is a member because streams reconstruct by type name; channel changes rebuild both ends
+// lazily create only the owner's encoder or receiver's decoder on the sync thread, using mirrored values rather than sync-member reads - xlinka
 public class OpusStream : EncodedAudioStream
 {
     public const int DefaultBitRate = 25000;
@@ -25,10 +16,6 @@ public class OpusStream : EncodedAudioStream
     public readonly Sync<OpusFrameDuration> FrameDuration = new();
     public readonly Sync<int> Channels = new();
 
-    // What this stream carries. Replicated, because the DECODER does not need it but every peer
-    // rebuilds the encoder from the same members and the inspector should read the same thing
-    // everywhere. Voice is the default: a user's microphone is by far the common case, and a stream
-    // that never says otherwise should behave exactly as it always has. -xlinka
     public readonly Sync<OpusContent> Content = new();
 
     private OpusVoiceEncoder? _encoder;
@@ -36,13 +23,16 @@ public class OpusStream : EncodedAudioStream
 
     private float[] _pcm = Array.Empty<float>();
 
-    // Mirrors, so neither the capture thread nor a codec build reads a sync member.
+    // mirrors so the capture thread and codec builds never read a sync member
     private volatile int _bitRate = DefaultBitRate;
     private OpusFrameDuration _frameDuration = OpusFrameDuration.Ms20;
     private volatile int _channels = 1;
     private OpusContent _content = OpusContent.Voice;
 
     protected override int MaxPacketBytes => OpusVoiceEncoder.MaxPacketBytes;
+
+    // a voice is one channel, on speakers its panned as one point not as a pair
+    public override int ChannelCount => _channels;
 
     protected override void OnInit()
     {
@@ -62,9 +52,9 @@ public class OpusStream : EncodedAudioStream
         if (duration != _frameDuration)
         {
             _frameDuration = duration;
-            // The frame size is baked into the encoder, so a duration change is a rebuild. The decoder
-            // does not care: the packet carries its own duration and only concealment needs the number.
-            // Under the codec lock because the encode worker may be inside the encoder right now.
+            // frame size is baked into the encoder so a duration change means a rebuild. decoder only needs it for
+            // concealment
+            // under the codec lock cos the encode worker might be inside the encoder
             lock (CodecLock)
             {
                 _encoder?.Dispose();
@@ -76,7 +66,7 @@ public class OpusStream : EncodedAudioStream
         if (channels != _channels)
         {
             _channels = channels;
-            // Channel count is baked into BOTH codecs, so this one is a full reset on either side.
+            // channel count is baked into BOTH codecs, full reset on either side
             lock (CodecLock)
                 ResetCodecs();
         }
@@ -85,7 +75,7 @@ public class OpusStream : EncodedAudioStream
         if (content != _content)
         {
             _content = content;
-            // Application type and FEC are constructor-time on the encoder; the decoder is agnostic.
+            // application type and FEC are constructor-time on the encoder, annoyingly. decoder doesnt care
             lock (CodecLock)
             {
                 _encoder?.Dispose();
@@ -95,7 +85,7 @@ public class OpusStream : EncodedAudioStream
 
         FrameSizeSamples = _frameDuration.FrameSize();
 
-        // Only the owner has an encoder; a receiver's codec lock belongs to the decoder and the mixer.
+        // only the owner has an encoder, on a receiver CodecLock is for the decoder and the mixer
         if (_encoder != null)
         {
             lock (CodecLock)
@@ -148,8 +138,7 @@ public class OpusStream : EncodedAudioStream
         return Spread(produced, samples, decoder.Channels);
     }
 
-    // Never builds a decoder: one that has decoded nothing conceals silence, and this also runs on the
-    // audio thread.
+    // never builds a decoder here, a fresh one only conceals silence and this runs on the audio thread too
     protected override int ConcealFrame(int frameSize, Span<StereoSample> samples)
     {
         var decoder = _decoder;
@@ -162,9 +151,9 @@ public class OpusStream : EncodedAudioStream
         return Spread(produced, samples, channels);
     }
 
-    // Mono out of the codec goes to both ears: the mixer positions it from the avatar's head, so what
-    // goes in is the same signal twice and not a stereo image. A stereo stream de-interleaves instead,
-    // because there the two channels ARE the image.
+    // mono from the codec goes to both channels, the mixer positions it from the avatars head so its the same
+    // signal twice not a stereo image
+    // a stereo stream de-interleaves, there the two channels ARE the image
     private int Spread(int produced, Span<StereoSample> samples, int channels)
     {
         if (produced <= 0)

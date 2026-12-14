@@ -5,8 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-[Node("Color/Lerp HDR Color", Description = "Blends between two HDR colours, keeping brightness values above 1.",
-    Keywords = "mix, blend colors, gradient, interpolate")]
+[Node("Color/Lerp HDR Color", Hidden = true, Description = "Retired: use Lerp, which blends HDR colours the same way. Blends between two HDR colours, keeping brightness values above 1; left unset, the ends here are black and white.")]
 public sealed class LerpHdrColor : ValueNode
 {
     [return: Port("color")]

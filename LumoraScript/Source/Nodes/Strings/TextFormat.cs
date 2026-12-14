@@ -8,16 +8,15 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// What the string nodes share. Format fills {0} and nothing else: string.Format would take an
-// alignment like {0,1000000000} from a graph and try to build it. -xlinka
+// Accept only simple {0} substitutions; string.Format alignment widths from untrusted graphs can request huge allocations. - xlinka
 internal static class TextFormat
 {
     public static string Of(object? value) => value switch
     {
         null => string.Empty,
         bool flag => flag ? "true" : "false",
-        // The vectors' own ToString writes the machine's decimal comma; text a graph makes must read the
-        // same everywhere. -xlinka
+        // the vectors own ToString uses the machines decimal comma, brilliant, graph text has to read the same
+        // everywhere -xlinka
         float2 v => string.Create(CultureInfo.InvariantCulture, $"({v.x}, {v.y})"),
         float3 v => string.Create(CultureInfo.InvariantCulture, $"({v.x}, {v.y}, {v.z})"),
         float4 v => string.Create(CultureInfo.InvariantCulture, $"({v.x}, {v.y}, {v.z}, {v.w})"),

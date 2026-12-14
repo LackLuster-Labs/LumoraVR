@@ -80,7 +80,7 @@ internal sealed class RnnoiseModel
         r.EnsureAllUsed();
     }
 
-    // Both GRU matrices are block sparse; only the recurrent one keeps a float diagonal.
+    // both GRU matrices are block sparse, only the recurrent one keeps a float diagonal
     private static Int8LinearLayer Gru(Records r, string name, bool recurrent)
     {
         const int outputs = 3 * GruSize;
@@ -188,7 +188,7 @@ internal sealed class RnnoiseModel
             return (r.Count, r.Offset);
         }
 
-        // count -1 accepts any length; the layer that owns the array checks it.
+        // count -1 accepts any length, the layer that owns the array checks it
         internal float[] Floats(string name, int count)
         {
             var (n, offset) = Find(name, TypeFloat32, count);
@@ -219,7 +219,7 @@ internal sealed class RnnoiseModel
             return Encoding.ASCII.GetString(_data, offset, n);
         }
 
-        // x64 and ARM64 are little-endian, so element bytes copy across as they are.
+        // x64 and ARM64 are little-endian, element bytes copy straight across
         private void ReadInto(Span<byte> destination, int offset) => _data.AsSpan(offset, destination.Length).CopyTo(destination);
 
         internal void EnsureAllUsed()

@@ -9,18 +9,12 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// The pencil beside a text's gizmo. Pointing and pressing it starts typing into the text, pressing it again
-// keeps what was typed. It answers any laser, dev tool or not: the person pressing is the one asked whether
-// they may edit, on their own machine, and the card that opens is theirs alone.
-//
-// A press that lands on the pad while that text is being edited only ends the edit. That press already took
-// the keys off the field on its way down, and acting again on the release would open a fresh edit straight
-// after the old one closed. -xlinka
+// press during an edit only ends it. press-down already took the keys and acting on release would just reopen an edit -xlinka
 [ComponentCategory("Utility/Gizmos")]
 public sealed class TextEditPad : Component, ILaserPointerTarget, ILaserPreferredTarget
 {
     public readonly SyncRef<TextRenderer> Text = new();
-    public readonly SyncRef<OverlayUnlitMaterial> Face = new();
+    public readonly SyncRef<UnlitOverlayMaterial> Face = new();
 
     private readonly Dictionary<int, (bool Pressed, bool Armed, bool Ends)> _pointers = new();
     private bool _wasHot;
@@ -33,7 +27,7 @@ public sealed class TextEditPad : Component, ILaserPointerTarget, ILaserPreferre
     private bool CanUse => Enabled.Value && Slot.IsActive && Target != null
         && Slot.GetComponentInParents<TextGizmo>() is { IsVisible: true };
 
-    public InteractionDescription GetInteractionDescription(InteractionLaser laser) => new()
+    public InteractionDescription GetInteractionDescription(InteractionBeam laser) => new()
     {
         Name = TextEditSession.IsEditing(Target)
             ? "Gizmo.Text.Pad.Finish".AsLocale("Finish editing").Resolve()
@@ -41,9 +35,9 @@ public sealed class TextEditPad : Component, ILaserPointerTarget, ILaserPreferre
         Cursor = LaserCursor.Default,
     };
 
-    public bool PreferLaserHit(InteractionLaser laser) => CanUse;
+    public bool PreferLaserHit(InteractionBeam laser) => CanUse;
 
-    public bool TryGetLaserPointerHit(InteractionLaser laser, in float3 origin, in float3 direction,
+    public bool TryGetLaserPointerHit(InteractionBeam laser, in float3 origin, in float3 direction,
         float maxDistance, out LaserPointerHit hit)
     {
         hit = default;
@@ -63,7 +57,7 @@ public sealed class TextEditPad : Component, ILaserPointerTarget, ILaserPreferre
         return true;
     }
 
-    public void UpdateLaserPointer(InteractionLaser laser, int pointerId, in float3 origin,
+    public void UpdateLaserPointer(InteractionBeam laser, int pointerId, in float3 origin,
         in float3 direction, bool isPressed)
     {
         if (!TryGetLaserPointerHit(laser, origin, direction, float.MaxValue, out _))
@@ -71,7 +65,7 @@ public sealed class TextEditPad : Component, ILaserPointerTarget, ILaserPreferre
             ClearLaserPointer(laser, pointerId);
             return;
         }
-        // Entering with the trigger already held does not press it.
+        // entering with the trigger already held doesn't press it
         bool existed = _pointers.TryGetValue(pointerId, out var previous);
         bool pressedNow = existed && !previous.Pressed && isPressed;
         bool armed = previous.Armed || pressedNow;
@@ -89,13 +83,13 @@ public sealed class TextEditPad : Component, ILaserPointerTarget, ILaserPreferre
         RefreshLook();
     }
 
-    public void ClearLaserPointer(InteractionLaser laser, int pointerId)
+    public void ClearLaserPointer(InteractionBeam laser, int pointerId)
     {
         _pointers.Remove(pointerId);
         RefreshLook();
     }
 
-    // Opens the edit, or finishes the one already open on this text.
+    // opens the edit, or finishes the one already open on this text
     public void Activate()
     {
         var text = Target;
@@ -123,14 +117,13 @@ public sealed class TextEditPad : Component, ILaserPointerTarget, ILaserPreferre
         var material = Face.Target;
         if (material == null || material.IsDestroyed)
             return;
-        // The plate belongs to whoever put the gizmo up. Anyone else writing its colour would be refused by
-        // the session, and every refusal counts against them.
+        // plate belongs to the gizmo creator. anyone elses writes get refused by the session and count against the writer
         if (Slot.GetComponentInParents<TextGizmo>() is not { } gizmo || !ReferenceEquals(gizmo.Owner.Target, World?.LocalUser))
             return;
         _painted = true;
         _wasHot = hot;
         var tint = hot ? new colorHDR(0.95f, 0.5f, 0.95f, 0.85f) : new colorHDR(0.16f, 0.12f, 0.22f, 0.7f);
-        material.FrontTintColor.Value = tint;
-        material.BehindTintColor.Value = new colorHDR(tint.r, tint.g, tint.b, tint.a * 0.6f);
+        material.BaseColor.Value = tint;
+        material.HiddenColor.Value = new colorHDR(tint.r, tint.g, tint.b, tint.a * 0.6f);
     }
 }

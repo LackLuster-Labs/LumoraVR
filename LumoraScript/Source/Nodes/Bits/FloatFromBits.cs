@@ -5,9 +5,7 @@ using System;
 
 namespace Lumora.Script;
 
-// The float whose stored bits these are: a uint makes a float, a ulong a double, a ushort a half. A NaN's
-// own bits do not survive in a float or a double, where every NaN comes out as the one NaN all machines
-// agree on; a half keeps them.
+// NaN bits dont survive in a float or double, every NaN becomes the one canonical NaN, cheers. a half keeps its bits
 [Node("Math/Bits/Float From Bits", Description = "The float whose stored bits these are: a uint makes a float, a ulong a double, a ushort a half.",
     Keywords = "reinterpret, bitcast, raw bits, uint")]
 public sealed class FloatFromBits : ValueNode

@@ -1,0 +1,287 @@
+about: XR_HTC_facial_tracking when the runtime or an API layer offers it, the raw eye and lip expression weights read on request from scripts, so the game can take a facial layer's own tracking instead of starting a second SRanipal client beside it
+# HTC's facial tracking layer runs an SRanipal client inside every OpenXR app and offers XR_HTC_facial_tracking.
+# a second client in the same process freezes both, so with that layer in the game reads the face through the
+# extension. the weights come back in the extension's own order, eye 14 and lip 37, nothing renamed or remapped
+# here. the tracker is made on the first read and that read may wait on the layer, so call it off the main thread.
+# xr/openxr/extensions/htc_facial_tracking switches the request off
+
+@@ create: modules/openxr/extensions/openxr_htc_facial_lumora_extension.h
+#pragma once
+
+#include "openxr_extension_wrapper.h"
+
+#include "core/os/mutex.h"
+#include "core/variant/variant.h"
+
+class OpenXRHTCFacialLumoraExtension : public OpenXRExtensionWrapper {
+	GDCLASS(OpenXRHTCFacialLumoraExtension, OpenXRExtensionWrapper);
+
+	static OpenXRHTCFacialLumoraExtension *singleton;
+	bool available = false;
+	bool functions_ready = false;
+	XrSystemFacialTrackingPropertiesHTC properties = { XR_TYPE_SYSTEM_FACIAL_TRACKING_PROPERTIES_HTC, nullptr, XR_FALSE, XR_FALSE };
+	PFN_xrCreateFacialTrackerHTC create_tracker = nullptr;
+	PFN_xrDestroyFacialTrackerHTC destroy_tracker = nullptr;
+	PFN_xrGetFacialExpressionsHTC get_expressions = nullptr;
+
+	// index 0 eyes, 1 lips. guarded so a read off the main thread never meets a tracker being destroyed
+	Mutex lock;
+	XrSession session = XR_NULL_HANDLE;
+	XrFacialTrackerHTC trackers[2] = { XR_NULL_HANDLE, XR_NULL_HANDLE };
+	bool create_tried[2] = { false, false };
+	XrResult last_result[2] = { XR_SUCCESS, XR_SUCCESS };
+
+	void close_trackers();
+
+protected:
+	static void _bind_methods() {}
+
+public:
+	OpenXRHTCFacialLumoraExtension();
+	~OpenXRHTCFacialLumoraExtension() override;
+	static OpenXRHTCFacialLumoraExtension *get_singleton() { return singleton; }
+
+	HashMap<String, bool *> get_requested_extensions(XrVersion p_version) override;
+	void *set_system_properties_and_get_next_pointer(void *p_next) override;
+	void on_instance_created(XrInstance p_instance) override;
+	void on_instance_destroyed() override;
+	void on_session_created(XrSession p_session) override;
+	void on_session_destroyed() override;
+	void on_state_stopping() override;
+	void on_state_loss_pending() override;
+
+	// p_type 1 eyes, 2 lips, the extension's own XrFacialTrackingTypeHTC values
+	bool is_supported(int p_type) const;
+	PackedFloat32Array read_expressions(int p_type);
+	int get_last_result(int p_type) const;
+};
+@@ end
+
+@@ create: modules/openxr/extensions/openxr_htc_facial_lumora_extension.cpp
+#include "openxr_htc_facial_lumora_extension.h"
+
+#include "../openxr_api.h"
+#include "core/config/project_settings.h"
+
+OpenXRHTCFacialLumoraExtension *OpenXRHTCFacialLumoraExtension::singleton = nullptr;
+
+OpenXRHTCFacialLumoraExtension::OpenXRHTCFacialLumoraExtension() {
+	singleton = this;
+}
+
+OpenXRHTCFacialLumoraExtension::~OpenXRHTCFacialLumoraExtension() {
+	close_trackers();
+	singleton = nullptr;
+}
+
+HashMap<String, bool *> OpenXRHTCFacialLumoraExtension::get_requested_extensions(XrVersion p_version) {
+	HashMap<String, bool *> extensions;
+	if (GLOBAL_GET("xr/openxr/extensions/htc_facial_tracking")) {
+		extensions[XR_HTC_FACIAL_TRACKING_EXTENSION_NAME] = &available;
+	}
+	return extensions;
+}
+
+void *OpenXRHTCFacialLumoraExtension::set_system_properties_and_get_next_pointer(void *p_next) {
+	properties.supportEyeFacialTracking = XR_FALSE;
+	properties.supportLipFacialTracking = XR_FALSE;
+	if (!available) {
+		return p_next;
+	}
+	properties.next = p_next;
+	return &properties;
+}
+
+void OpenXRHTCFacialLumoraExtension::on_instance_created(XrInstance p_instance) {
+	if (!available) {
+		return;
+	}
+	OpenXRAPI *api = OpenXRAPI::get_singleton();
+	functions_ready = XR_SUCCEEDED(api->get_instance_proc_addr("xrCreateFacialTrackerHTC", (PFN_xrVoidFunction *)&create_tracker)) &&
+			XR_SUCCEEDED(api->get_instance_proc_addr("xrDestroyFacialTrackerHTC", (PFN_xrVoidFunction *)&destroy_tracker)) &&
+			XR_SUCCEEDED(api->get_instance_proc_addr("xrGetFacialExpressionsHTC", (PFN_xrVoidFunction *)&get_expressions)) &&
+			create_tracker && destroy_tracker && get_expressions;
+}
+
+void OpenXRHTCFacialLumoraExtension::on_instance_destroyed() {
+	on_session_destroyed();
+	available = false;
+	functions_ready = false;
+	properties.supportEyeFacialTracking = XR_FALSE;
+	properties.supportLipFacialTracking = XR_FALSE;
+	create_tracker = nullptr;
+	destroy_tracker = nullptr;
+	get_expressions = nullptr;
+}
+
+void OpenXRHTCFacialLumoraExtension::on_session_created(XrSession p_session) {
+	MutexLock guard(lock);
+	session = p_session;
+	create_tried[0] = create_tried[1] = false;
+	last_result[0] = last_result[1] = XR_SUCCESS;
+}
+
+void OpenXRHTCFacialLumoraExtension::on_session_destroyed() {
+	close_trackers();
+	MutexLock guard(lock);
+	session = XR_NULL_HANDLE;
+}
+
+void OpenXRHTCFacialLumoraExtension::on_state_stopping() {
+	close_trackers();
+}
+
+void OpenXRHTCFacialLumoraExtension::on_state_loss_pending() {
+	close_trackers();
+}
+
+void OpenXRHTCFacialLumoraExtension::close_trackers() {
+	MutexLock guard(lock);
+	for (int i = 0; i < 2; i++) {
+		if (trackers[i] != XR_NULL_HANDLE && destroy_tracker) {
+			destroy_tracker(trackers[i]);
+		}
+		trackers[i] = XR_NULL_HANDLE;
+		create_tried[i] = false;
+	}
+}
+
+bool OpenXRHTCFacialLumoraExtension::is_supported(int p_type) const {
+	if (!available || !functions_ready) {
+		return false;
+	}
+	if (p_type == XR_FACIAL_TRACKING_TYPE_EYE_DEFAULT_HTC) {
+		return properties.supportEyeFacialTracking;
+	}
+	if (p_type == XR_FACIAL_TRACKING_TYPE_LIP_DEFAULT_HTC) {
+		return properties.supportLipFacialTracking;
+	}
+	return false;
+}
+
+int OpenXRHTCFacialLumoraExtension::get_last_result(int p_type) const {
+	if (p_type != XR_FACIAL_TRACKING_TYPE_EYE_DEFAULT_HTC && p_type != XR_FACIAL_TRACKING_TYPE_LIP_DEFAULT_HTC) {
+		return XR_ERROR_VALIDATION_FAILURE;
+	}
+	return last_result[p_type - 1];
+}
+
+// lumora: empty while there is no session, the tracker could not be made or the layer reports the face inactive.
+// one try at making each tracker per session, a refusal stays refused till the next session - xlinka
+PackedFloat32Array OpenXRHTCFacialLumoraExtension::read_expressions(int p_type) {
+	PackedFloat32Array weights;
+	if (!is_supported(p_type)) {
+		return weights;
+	}
+	const int index = p_type - 1;
+	const uint32_t count = p_type == XR_FACIAL_TRACKING_TYPE_EYE_DEFAULT_HTC ? XR_FACIAL_EXPRESSION_EYE_COUNT_HTC : XR_FACIAL_EXPRESSION_LIP_COUNT_HTC;
+
+	MutexLock guard(lock);
+	if (session == XR_NULL_HANDLE) {
+		return weights;
+	}
+	if (trackers[index] == XR_NULL_HANDLE) {
+		if (create_tried[index]) {
+			return weights;
+		}
+		create_tried[index] = true;
+		XrFacialTrackerCreateInfoHTC info = { XR_TYPE_FACIAL_TRACKER_CREATE_INFO_HTC, nullptr, (XrFacialTrackingTypeHTC)p_type };
+		last_result[index] = create_tracker(session, &info, &trackers[index]);
+		if (XR_FAILED(last_result[index])) {
+			trackers[index] = XR_NULL_HANDLE;
+			print_line(vformat("OpenXR: XR_HTC_facial_tracking would not make the %s tracker [%d]", index == 0 ? "eye" : "lip", (int)last_result[index]));
+			return weights;
+		}
+	}
+
+	weights.resize(count);
+	XrFacialExpressionsHTC expressions = { XR_TYPE_FACIAL_EXPRESSIONS_HTC, nullptr, XR_FALSE, 0, count, weights.ptrw() };
+	last_result[index] = get_expressions(trackers[index], &expressions);
+	if (XR_FAILED(last_result[index]) || !expressions.isActive) {
+		weights.clear();
+	}
+	return weights;
+}
+@@ end
+
+@@ file: modules/openxr/register_types.cpp
+@@ hunk: HTC facial extension include
+@@ near: #include "extensions/openxr_htc_controller_extension.h"
+@@ find
+#include "extensions/openxr_htc_controller_extension.h"
+@@ replace
+#include "extensions/openxr_htc_controller_extension.h"
+#include "extensions/openxr_htc_facial_lumora_extension.h"
+@@ end
+
+@@ file: modules/openxr/register_types.cpp
+@@ hunk: register HTC facial extension
+@@ near: _register_extension(memnew(OpenXRHTCControllerExtension));
+@@ find
+			_register_extension(memnew(OpenXRHTCControllerExtension));
+@@ replace
+			_register_extension(memnew(OpenXRHTCControllerExtension));
+			_register_extension(memnew(OpenXRHTCFacialLumoraExtension));
+@@ end
+
+@@ file: main/main.cpp
+@@ hunk: HTC facial extension setting
+@@ near: GLOBAL_DEF_RST_BASIC("xr/openxr/extensions/eye_gaze_interaction", false);
+@@ find
+	GLOBAL_DEF_RST_BASIC("xr/openxr/extensions/eye_gaze_interaction", false);
+@@ replace
+	GLOBAL_DEF_RST_BASIC("xr/openxr/extensions/eye_gaze_interaction", false);
+	GLOBAL_DEF_RST_BASIC("xr/openxr/extensions/htc_facial_tracking", true);
+@@ end
+
+@@ file: modules/openxr/openxr_interface.h
+@@ hunk: HTC facial public interface
+@@ near: bool is_eye_gaze_interaction_supported();
+@@ find
+	bool is_eye_gaze_interaction_supported();
+@@ replace
+	bool is_eye_gaze_interaction_supported();
+	bool is_htc_facial_tracking_supported(int p_type) const;
+	PackedFloat32Array get_htc_facial_expressions(int p_type);
+@@ end
+
+@@ file: modules/openxr/openxr_interface.cpp
+@@ hunk: HTC facial interface include
+@@ near: #include "extensions/openxr_eye_gaze_interaction.h"
+@@ find
+#include "extensions/openxr_eye_gaze_interaction.h"
+@@ replace
+#include "extensions/openxr_eye_gaze_interaction.h"
+#include "extensions/openxr_htc_facial_lumora_extension.h"
+@@ end
+
+@@ file: modules/openxr/openxr_interface.cpp
+@@ hunk: HTC facial interface bindings
+@@ near: ClassDB::bind_method(D_METHOD("is_eye_gaze_interaction_supported"), &OpenXRInterface::is_eye_gaze_interaction_supported);
+@@ find
+	ClassDB::bind_method(D_METHOD("is_eye_gaze_interaction_supported"), &OpenXRInterface::is_eye_gaze_interaction_supported);
+@@ replace
+	ClassDB::bind_method(D_METHOD("is_eye_gaze_interaction_supported"), &OpenXRInterface::is_eye_gaze_interaction_supported);
+	ClassDB::bind_method(D_METHOD("is_htc_facial_tracking_supported", "type"), &OpenXRInterface::is_htc_facial_tracking_supported);
+	ClassDB::bind_method(D_METHOD("get_htc_facial_expressions", "type"), &OpenXRInterface::get_htc_facial_expressions);
+@@ end
+
+@@ file: modules/openxr/openxr_interface.cpp
+@@ hunk: HTC facial interface accessors
+@@ near: bool OpenXRInterface::is_eye_gaze_interaction_supported() {
+@@ find
+bool OpenXRInterface::is_eye_gaze_interaction_supported() {
+@@ replace
+bool OpenXRInterface::is_htc_facial_tracking_supported(int p_type) const {
+	OpenXRHTCFacialLumoraExtension *extension = OpenXRHTCFacialLumoraExtension::get_singleton();
+	return extension && extension->is_supported(p_type);
+}
+
+// lumora: may wait on the facial layer the first time, call it off the main thread - xlinka
+PackedFloat32Array OpenXRInterface::get_htc_facial_expressions(int p_type) {
+	OpenXRHTCFacialLumoraExtension *extension = OpenXRHTCFacialLumoraExtension::get_singleton();
+	return extension ? extension->read_expressions(p_type) : PackedFloat32Array();
+}
+
+bool OpenXRInterface::is_eye_gaze_interaction_supported() {
+@@ end

@@ -7,32 +7,34 @@ using Lumora.Core.Math;
 namespace Lumora.Core.Assets;
 
 [ComponentCategory("Assets/Materials")]
-public abstract class MaterialProvider : DynamicAssetProvider<MaterialAsset>, IPrimaryColorSource
+public abstract class MaterialProvider : DynamicAssetProvider<MaterialAsset>, IPrimaryColorSource, ILoadRanked
 {
     private Action _assetUpdatedCallback = null!;
+    private bool _applying;
 
-    // Indices of this material's own asset references, resolved once off the sync-member table (which is
-    // already a cached field array, so this is a scan of a handful of entries, not reflection). Read on
-    // the arrival notification that re-drives a renderer, never per frame. -xlinka
+    // indices of this materials asset refs, resolved once off the sync-member table, cached field array, short scan,
+    // no reflection
+    // read on the arrival notice that re-drives a renderer, never per frame -xlinka
     private int[] _assetRefMembers = null!;
 
     protected abstract MaterialType MaterialType { get; }
 
-    // Whether a renderer may paint the loading skin over a surface this material is still assembling.
-    // On for world content, where a checker beats an untextured white blob. OFF for the UI set: a panel
-    // whose atlas has not landed shows an empty panel for a frame, which nobody notices - a checkered
-    // dashboard, on every open, is a bug report. -xlinka
     public virtual bool UseLoadingPlaceholder => true;
 
-    // The first usable albedo is enough to show a textured surface. Normal/detail/emission maps
-    // can finish in the background; waiting for all of them hides an already usable main texture.
-    public bool DisplayReady => this is ICommonMaterial common && common.MainTexture != null
+    // first usable albedo is enough, other maps can finish later. not the shader though, without one the platform
+    // draws plain bloody white -xlinka
+    public bool DisplayReady => Asset is not { ShaderStillArriving: true } && TexturesDisplayReady;
+
+    // material has its own stand-in to show while the shader compiles
+    public virtual bool HasShaderStandIn => false;
+
+    public bool ShowableNow => HasShaderStandIn ? TexturesDisplayReady : DisplayReady;
+
+    public bool TexturesDisplayReady => this is ICommonMaterial common && common.MainTexture != null
         ? !AssetReadiness.IsPending(common.MainTexture, inspectDependencies: false)
         : DependenciesReady;
 
-    // False while any texture / cubemap / shader source this material paints with is still arriving.
-    // The material ASSET exists long before that - it is created the moment something references it -
-    // which is why a renderer cannot just ask IsAssetAvailable and call it ready.
+    // material asset exists from first reference so IsAssetAvailable doesnt mean ready, easy trap
     public bool DependenciesReady
     {
         get
@@ -55,17 +57,33 @@ public abstract class MaterialProvider : DynamicAssetProvider<MaterialAsset>, IP
         }
     }
 
-    // Asset references a material keeps below its own members, inside list elements (the textures of a
-    // shader-uniform list). The member scan above only sees the material's direct fields. -xlinka
+    // a renderer's rank goes on to every picture and shader this material waits on, see AssetLoadOrder
+    void ILoadRanked.OfferRank(double rank)
+    {
+        var members = _assetRefMembers ??= CollectAssetRefMembers();
+        for (int i = 0; i < members.Length; i++)
+        {
+            if (GetSyncMember(members[i]) is IAssetRef reference)
+                (reference.Target as ILoadRanked)?.OfferRank(rank);
+        }
+        foreach (var reference in NestedAssetRefs())
+            (reference.Target as ILoadRanked)?.OfferRank(rank);
+    }
+
+    // asset refs nested in list elements like shader-uniform list textures, the member scan only sees direct fields
+    // -xlinka
     protected virtual System.Collections.Generic.IEnumerable<IAssetRef> NestedAssetRefs()
     {
         yield break;
     }
 
-    // What is holding this material back. Read only by the one-shot log a renderer emits when a surface has
-    // worn the loading skin far longer than any load takes - never per frame. -xlinka
+    // what this material is still waiting on. only read by the one-shot log a renderer writes when a surface sits on
+    // the loading skin way too long
+    // never per frame -xlinka
     public string DescribePendingDependency()
     {
+        if (Asset is { ShaderStillArriving: true })
+            return "its shader is still compiling";
         var members = _assetRefMembers ??= CollectAssetRefMembers();
         for (int i = 0; i < members.Length; i++)
         {
@@ -115,16 +133,6 @@ public abstract class MaterialProvider : DynamicAssetProvider<MaterialAsset>, IP
         return indices;
     }
 
-    // Eyedropper source. Every material that already implements ICommonMaterial names its own headline
-    // colour there - albedo on the PBS set, tint on the unlit and UI set, the near colour on a fresnel
-    // lerp, the line colour on the wireframe - so the default reads that back instead of copying the
-    // same three lines into seventeen files. Materials that are NOT ICommonMaterial fall through to
-    // false unless they override: a blur renders the screen behind it and its tint is a wash over that,
-    // not the colour you are pointing at, so false is the honest answer and the pixel fallback handles
-    // it. -xlinka
-    // A material whose look is driven by a texture makes its flat colour a lie for sampling: an
-    // imported model is usually white albedo under a texture, and an eyedropper answering "white"
-    // for every textured thing is what the screen read exists for. -xlinka
     public virtual bool PrimaryColorIsTextured => this is ICommonMaterial common && common.MainTexture != null;
 
     public virtual bool TryGetPrimaryColor(out colorHDR color)
@@ -149,18 +157,30 @@ public abstract class MaterialProvider : DynamicAssetProvider<MaterialAsset>, IP
         asset.Clear();
         UpdateMaterial(asset);
 
+        // the hook calls back when its apply ends and the surrounding update notifies every reference on return
+        // answering that callback too sends each material change to every renderer twice -xlinka
         if (_assetUpdatedCallback == null)
         {
-            _assetUpdatedCallback = () => AssetUpdated();
+            _assetUpdatedCallback = () =>
+            {
+                if (!_applying)
+                    AssetUpdated();
+            };
         }
         Lumora.Core.Logging.Logger.Debug($"MaterialProvider.UpdateAsset: [{GetType().Name}] Calling ApplyChanges");
-        asset.ApplyChanges(_assetUpdatedCallback);
+        _applying = true;
+        try
+        {
+            asset.ApplyChanges(_assetUpdatedCallback);
+        }
+        finally
+        {
+            _applying = false;
+        }
 
-        // A texture can be assigned before its hook has it on the GPU, and this pass then bound a null.
-        // Re-queueing straight into the synchronous drain that runs us spun the old 900-wait bound out
-        // inside one frame, before any main-thread upload could land, and gave up for good. Hooks that
-        // announce arrival re-drive the material at once; this only backs them up, spaced out over
-        // real updates, and never gives up. -xlinka
+        // texture assigned before its hook has it on the GPU binds null
+        // hooks re-drive on arrival, this is the backup, spaced over real updates cos the drain spins within one
+        // frame -xlinka
         if (asset.HasTexturesStillArriving)
         {
             ArmTextureRetry(asset);
@@ -218,10 +238,32 @@ public abstract class MaterialProvider : DynamicAssetProvider<MaterialAsset>, IP
 
     protected override void OnAssetCleared()
     {
+        _wearTold = false;
+    }
+
+    // wear a renderer read off this material when every reference was last notified
+    private MaterialWear _toldWear;
+    private bool _wearTold;
+
+    protected override bool WearUnchanged()
+    {
+        if (Asset?.Wear is not { } wear)
+        {
+            _wearTold = false;
+            return false;
+        }
+        if (_wearTold && wear == _toldWear)
+            return true;
+        _toldWear = wear;
+        _wearTold = true;
+        return false;
     }
 
     public void ForceUpdate()
     {
         MarkChangeDirty();
     }
+
+    // nothing awake draws this material, its pictures sleep with it
+    protected override void SleepInputs(bool asleep) => SleepPictureRefs(asleep, NestedAssetRefs());
 }

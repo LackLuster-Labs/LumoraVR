@@ -6,20 +6,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Phos;
 
-// A rounded rectangle lying in the XY plane facing +Z, with REAL corner geometry. The arcs are
-// generated at the rect's own half-extents, so a wide panel gets the same corner as a tall one -
-// which is the whole point, because a square rounded-rect TEXTURE stretched over a quad turns its
-// corners into ellipses the moment the aspect leaves 1:1 and the shape reads as a blobby pill.
-//
-// RING MODE swaps the centre fan for a strip between two outlines. Offsetting a rounded rect outward
-// by d gives a rect grown by d on every side with the radius grown by d, and the corner CENTRES do
-// not move - so the two loops share their angles point for point and the strip needs no seam
-// handling at any radius. That is the only reason this is one class and not two.
-//
-// Topology is fixed at construction (segment count, ring, dual sided), so size, radius, rim width,
-// UVs and colours all animate with zero allocation and no rebuild. A zero radius collapses each arc
-// onto its corner rather than changing the vertex count: degenerate triangles cost nothing to
-// rasterise, and keeping the count fixed is what lets a radius be driven. -xlinka
 public class PhosRoundedRect : PhosShape
 {
     public const int MaxCornerSegments = 32;
@@ -28,18 +14,15 @@ public class PhosRoundedRect : PhosShape
 
     public PhosVertex FirstVertex;
 
-    // In ring mode this is the INNER rect: the band grows outward from it.
+    // in ring mode this is the INNER rect, the band grows outward from it
     public float2 Size = float2.One;
 
     public float CornerRadius = 0.1f;
 
-    // Negative follows CornerRadius, which is every existing caller. Set it and the two BOTTOM corners
-    // take this radius instead - a card whose top is rounded and whose bottom is nearly square reads as
-    // attached to whatever it sits on rather than floating over it. Each corner still clamps on its own,
-    // so top + bottom can never exceed the height. -xlinka
+    // negative follows CornerRadius, else bottom corners use this. each clamps on its own, top + bottom never exceed height -xlinka
     public float BottomCornerRadius = -1f;
 
-    // Ring mode only.
+    // ring mode only
     public float RimWidth = 0.01f;
 
     public float2 UVScale = float2.One;
@@ -56,7 +39,7 @@ public class PhosRoundedRect : PhosShape
 
     public color LowerRightColor = color.White;
 
-    // Arc subdivisions per corner. 1 gives a bevel, not a square: the arc still has two endpoints.
+    // arc subdivisions per corner. 1 gives a bevel, not a square, the arc still has two endpoints
     public readonly int CornerSegments;
 
     public readonly bool Ring;
@@ -105,7 +88,7 @@ public class PhosRoundedRect : PhosShape
         FirstVertex = AddGeometry(submesh);
     }
 
-    // Past half the SHORT side the arcs would cross each other and the outline would fold inside out.
+    // past half the SHORT side the arcs cross and the outline folds inside out
     public static float ClampRadius(in float2 size, float radius)
     {
         float limit = MathF.Min(MathF.Abs(size.x), MathF.Abs(size.y)) * 0.5f;
@@ -121,9 +104,9 @@ public class PhosRoundedRect : PhosShape
     public override void Update()
     {
         Mesh.HasColors = UseColors;
-        // CheckColors only allocates while the flag is still OFF, and IncreaseVertexCount only grows a
-        // buffer that already exists - so a mesh that added its vertices before colours were switched
-        // on has the flag set and no buffer behind it. Walk it back through the off state to get one.
+        // CheckColors only allocates while the flag is OFF and IncreaseVertexCount only grows an existing buffer, so
+        // vertices added before colours went on leave the flag set with no buffer. what a mess
+        // toggle it off and on again to get one
         if (UseColors && Mesh.RawColors.Length < Mesh.VertexCount)
         {
             Mesh.HasColors = false;
@@ -148,7 +131,7 @@ public class PhosRoundedRect : PhosShape
             WriteFilledSide(FirstVertex.Index + _sideVertices, half, radius, float3.Backward, -1f);
     }
 
-    // Resolved once per Update so OutlinePoint stays a pure lookup.
+    // resolved once per Update, keeps OutlinePoint a pure lookup
     private float _bottomRadius;
 
     private PhosVertex AddGeometry(PhosTriangleSubmesh submesh)
@@ -176,8 +159,7 @@ public class PhosRoundedRect : PhosShape
         return firstVertex;
     }
 
-    // The outline runs counter-clockwise seen from +Z and front faces wind clockwise, so the +Z side
-    // is emitted reversed and the -Z side keeps the natural order.
+    // outline runs CCW seen from +Z and front faces wind CW, so the +Z side is emitted reversed, the -Z side keeps natural order
     private void Wind(PhosTriangleSubmesh submesh, int baseIndex, ref int triIndex, bool front)
     {
         if (Ring)
@@ -221,9 +203,8 @@ public class PhosRoundedRect : PhosShape
             WriteVertex(baseIndex + 1 + i, OutlinePoint(i, half, radius, 0f), half, normal, tangentW);
     }
 
-    // Both loops share the corner centres, so the band keeps a constant width around the whole
-    // outline including through the arcs. UVs span the OUTER bounds so the inner loop lands inside
-    // 0..1 rather than off the edge of it.
+    // both loops share the corner centres so the band keeps constant width through the arcs too. UVs span the OUTER
+    // bounds so the inner loop lands inside 0..1
     private void WriteRingSide(int baseIndex, float2 half, float radius, float rim, float3 normal, float tangentW)
     {
         float2 outerHalf = half + new float2(rim, rim);
@@ -235,8 +216,8 @@ public class PhosRoundedRect : PhosShape
             WriteVertex(baseIndex + _loopCount + i, OutlinePoint(i, half, radius, rim), outerHalf, normal, tangentW);
     }
 
-    // Corner 0 is upper right and the walk runs counter-clockwise. `grow` pushes the point outward
-    // along the corner's own radius, which is what makes the ring's outer loop.
+    // corner 0 is upper right, the walk runs CCW. grow pushes the point out along the corner's own radius, that makes
+    // the ring's outer loop
     private float2 OutlinePoint(int index, float2 half, float radius, float grow)
     {
         int corner = index / (CornerSegments + 1);
@@ -245,7 +226,7 @@ public class PhosRoundedRect : PhosShape
 
         float signX = corner == 0 || corner == 3 ? 1f : -1f;
         float signY = corner <= 1 ? 1f : -1f;
-        // Corners 0 and 1 are the top pair, 2 and 3 the bottom pair.
+        // corners 0 and 1 top, 2 and 3 bottom
         if (corner > 1)
             radius = _bottomRadius;
 
@@ -264,18 +245,12 @@ public class PhosRoundedRect : PhosShape
         float2 span = new float2(MathF.Max(uvHalf.x * 2f, 1e-6f), MathF.Max(uvHalf.y * 2f, 1e-6f));
         float u = (local.x + uvHalf.x) / span.x;
         float fromBottom = (local.y + uvHalf.y) / span.y;
-        // V IS TOP-ORIGIN, the same rule PhosQuad follows. The renderer samples V=0 at row 0 of a
-        // decoded texture and TextureVariantStore states that outright, so V=0 belongs on the TOP
-        // edge. This ran bottom-origin, which drew every textured rounded quad upside down - the
-        // nameplate's icon chips are where it showed. The corner colours keep the bottom-origin
-        // fraction because they are named for where they sit, not for where a texture row starts.
-        // -xlinka
+        // V IS TOP-ORIGIN, same rule as PhosQuad. corner colours keep bottom-origin, named for where each sits -xlinka
         float v = 1f - fromBottom;
 
         Mesh.RawPositions[index] = Rotation * position + Position;
         Mesh.RawNormals[index] = Rotation * normal;
-        // Flipping the tangent sign rather than the tangent itself mirrors the binormal, which is
-        // what keeps a normal map reading correctly on the back side.
+        // flip the tangent sign not the tangent, that mirrors the binormal so a normal map still reads right on the back side
         Mesh.RawTangents[index] = new float4(Rotation * float3.Right, tangentW);
         Mesh.RawUV0s[index] = new float2(u, v) * UVScale + UVOffset;
 

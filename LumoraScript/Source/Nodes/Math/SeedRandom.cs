@@ -3,7 +3,6 @@
 
 namespace Lumora.Script;
 
-// Restarts this script's random numbers from a seed, so the same seed gives the same run.
 [Node("Math/Random/Seed Random", Description = "Restarts this script's random numbers from a seed, so the same seed gives the same run.")]
 public sealed class SeedRandom : ActionNode
 {

@@ -8,8 +8,7 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components.Gizmos;
 
-// dragging along the handle's axis stretches ONE component of the target's local scale by the distance
-// ratio from the gizmo center (pull the X cube twice as far out = X scale doubles)
+// Changes one local-scale component by the ratio of drag distance from the gizmo center.
 [ComponentCategory("Hidden")]
 public class AxisScaleHandle : TransformHandle
 {
@@ -39,8 +38,8 @@ public class AxisScaleHandle : TransformHandle
         _lineOrigin = CenterWorld;
         _startScale = target.LocalScale.Value;
         float param = ClosestLineParam(_lineOrigin, _axis, rayOrigin, rayDirection);
-        // The grab starts ON the handle, which sits out along the axis - the param can't be ~0 unless
-        // the beam is degenerate; floor it so the ratio can't explode.
+        // the grab starts ON the handle out along the axis, param cant be ~0 unless the beam is degenerate. floored
+        // so the ratio cant explode
         _startParam = float.IsNaN(param) ? float.NaN : MathF.Max(MathF.Abs(param), MinStartParam);
         _valid = !float.IsNaN(_startParam);
     }

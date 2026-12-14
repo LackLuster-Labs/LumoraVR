@@ -2,7 +2,6 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
-using System.Collections.Generic;
 using System.IO;
 using Lumora.Core.Math;
 using Lumora.Core.Networking.Sync;
@@ -16,25 +15,15 @@ public enum ValueEncoding
 
     Quantized,
 
-    // Quantized full keyframes with bit-packed deltas between - lower bandwidth for slow-changing
-    // values.
-    Delta
+    // quantized full keyframes with bit-packed deltas between, cheaper for slow-changing values
+    Delta,
+
+    // arrays of weights, a byte a component and only those off rest when that's shorter. every sample stands alone
+    Bytes
 }
 
 public class ValueStream<T> : ImplicitStream, IValue<T>
 {
-    private struct DataPoint
-    {
-        public T Value;
-        public DateTime Time;
-
-        public DataPoint(T value, DateTime time)
-        {
-            Value = value;
-            Time = time;
-        }
-    }
-
     protected T _value = default!;
 
     protected readonly Sync<bool> _isInterpolated = new();
@@ -47,7 +36,7 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
     protected readonly Sync<T> _deltaFrameMin = new();
     protected readonly Sync<T> _deltaFrameMax = new();
 
-    // Delta-frame state: a periodic full keyframe then bit-packed deltas; bounds drift if a frame is lost.
+    // delta-frame state, full keyframe every 30 then bit-packed deltas, bounds drift from a lost frame
     private const int KeyframeInterval = 30;
     private T _lastEncodedValue = default!;
     private bool _hasLastEncoded;
@@ -55,41 +44,64 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
     private T _lastDecodedValue = default!;
     private bool _hasLastDecoded;
 
-    private List<DataPoint> _dataPoints = new();
-    private float _timeTransition;
-    private DateTime _trailingTime;
-    private DateTime _leadingTime;
-
     private bool _receivedFirstData;
 
-    // SMOOTHING WHAT ARRIVES. A stream whose owner asks for no interpolation (tracking: head, hands, body) used to
-    // show each sample the moment it landed, so a remote body moved in steps of the sender's tick, and a sender
-    // further off that is sent fewer samples (StreamInterest) would step visibly. Here the last few samples are
-    // kept with the owner's own time and played back a little behind the newest, by about the gap they arrive at,
-    // so a body moves every frame at whatever rate it is sent. The delay follows the gap slowly, so a change of
-    // rate speeds or slows the playback a little instead of jumping it. Remote only; the owner sees its own value.
-    // -xlinka
-    private const double SmoothMaxDelay = 0.3;
+    // SMOOTHING WHAT ARRIVES. remote only, samples kept on the owners clock and played on the owner's one playout clock,
+    // see StreamPlayout. the ring holds every sample the clock can still be behind, a lag over two gaps played the
+    // oldest of three kept samples a whole step at a time - xlinka
     private const double SmoothBreak = 0.6;
-    private T _sample0 = default!, _sample1 = default!, _sample2 = default!;
-    private double _sampleTime0, _sampleTime1, _sampleTime2;
-    private int _samples;
-    private double _sampleGap;
-    private double _clockOffset;
-    private double _smoothDelay;
-    private double _smoothSteppedAt;
-    // How late samples land behind the earliest ones, as a peak that fades over a couple of seconds. The playback
-    // delay used to be only the gap between samples, but they land when this machine reads the network, once a
-    // frame, so a sample sent at 60 Hz arrives up to a frame late and two sometimes come together: the playback
-    // caught up with the newest sample on every other frame and held there, and a remote body stood still every
-    // second frame whenever nothing else moved. The delay now covers the gap plus that lateness. -xlinka
-    private double _latePeak;
-    private double _lateAt;
+    private const int RingSize = 32;
+    private const int RingMask = RingSize - 1;
+    private T[]? _ringValues;
+    private double[]? _ringTimes;
+    // a jump is never played as motion. a sample the sender could not have moved to from the one before is a teleport,
+    // the body holds where it was until that sample's moment and shows it in one frame, never a glide across - xlinka
+    private bool[]? _ringCut;
+    private double _shownFrom = double.NegativeInfinity;
+    // the turn and size of a body step where its place jumped, set on them by what moves the body - xlinka
+    internal bool StepsWithBody;
+    private int _ringHead;
+    private int _ringCount;
+    private StreamPlayout? _playout;
 
-    // Whether samples are smoothed on arrival when the owner did not ask for interpolation.
+    // positions and turns smooth always, any other stream when its owner asks for interpolation. the body animation,
+    // eyes and mouth then play on the same clock as the body they belong to
     protected virtual bool SmoothsArrivals => false;
 
     private static double Now => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
+
+    // direct field writes hold against owner samples at or before the write time
+    // NaN marks another users write waiting on an owner resend, every hold runs out at the cap - xlinka
+    private const double HoldMostSeconds = 1.0;
+    private bool _held;
+    private double _heldUntil;
+    private double _heldSince;
+
+    internal void HoldWritten(T value, double ownerTime)
+    {
+        _value = value;
+        _held = true;
+        _heldUntil = ownerTime;
+        _heldSince = Now;
+        // what came before the write is not played into what comes after it
+        _ringCount = 0;
+    }
+
+    // SYNC THREAD. false when the sample is from before the write and gets dropped
+    private bool PastHold(DateTime time)
+    {
+        if (!_held)
+            return true;
+        if (Now - _heldSince > HoldMostSeconds)
+        {
+            _held = false;
+            return true;
+        }
+        if (double.IsNaN(_heldUntil) || time.Ticks / (double)TimeSpan.TicksPerSecond <= _heldUntil)
+            return false;
+        _held = false;
+        return true;
+    }
 
     public ValueEncoding Encoding
     {
@@ -147,7 +159,7 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
         }
     }
 
-    // Seconds.
+    // seconds
     public float InterpolationOffset
     {
         get => _interpolationOffset.Value;
@@ -157,8 +169,6 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
             _interpolationOffset.Value = value;
         }
     }
-
-    private DateTime CurrentTime => Lerp(_trailingTime, _leadingTime, _timeTransition);
 
     public override bool HasValidData
     {
@@ -186,11 +196,24 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
     {
         base.OnInit();
 
-        // Members wire via the worker pipeline now; OnInit just seeds config defaults (in the init phase, no deltas). -xlinka
         _interpolationOffset.Value = 0.05f;
         _encoding.Value = ValueEncoding.Full;
         _fullFrameBits.Value = 16;
         _deltaFrameBits.Value = 8;
+    }
+
+    // called by the streams creator before its sent anywhere, like InitializeDefaults for active and group
+    // the host creates a joiners tracking streams and the joiners first sample has to already decode with the right encoding
+    internal void InitializeQuantized(int bits, T min, T max)
+    {
+        _encoding.SetValueSilently(ValueEncoding.Quantized, change: false);
+        _fullFrameBits.SetValueSilently(bits, change: false);
+        _fullFrameMin.SetValueSilently(min, change: false);
+        _fullFrameMax.SetValueSilently(max, change: false);
+        _encoding.InvalidateSyncElement();
+        _fullFrameBits.InvalidateSyncElement();
+        _fullFrameMin.InvalidateSyncElement();
+        _fullFrameMax.InvalidateSyncElement();
     }
 
     public void SetInterpolation()
@@ -202,136 +225,123 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
 
     public override void Update()
     {
-        if (IsInterpolated && !IsLocal)
+        if (_held && !IsLocal)
         {
-            if (_dataPoints.Count == 0)
-                return;
-
-            if (_dataPoints.Count == 1)
+            if (Now - _heldSince <= HoldMostSeconds)
             {
-                _value = _dataPoints[0].Value;
+                Changed?.Invoke(this);
                 return;
             }
-
-            var delta = World?.LastDelta ?? 0.016f;
-            _trailingTime = _trailingTime.AddSeconds(delta);
-            _leadingTime = _leadingTime.AddSeconds(delta);
-
-            var latestTime = _dataPoints[_dataPoints.Count - 1].Time;
-            if (_trailingTime > latestTime) _trailingTime = latestTime;
-            if (_leadingTime > latestTime) _leadingTime = latestTime;
-
-            _timeTransition = Progress01(_timeTransition, delta / InterpolationOffset);
-
-            var currentTime = CurrentTime;
-            int lastIndex = -1;
-            for (int i = _dataPoints.Count - 1; i >= 0; i--)
-            {
-                if (currentTime >= _dataPoints[i].Time)
-                {
-                    lastIndex = i;
-                    break;
-                }
-            }
-
-            if (lastIndex > 0)
-            {
-                _dataPoints.RemoveRange(0, System.Math.Min(lastIndex, _dataPoints.Count - 2));
-            }
-
-            if (_dataPoints.Count >= 2)
-            {
-                float lerp = InverseLerp(_dataPoints[0].Time, _dataPoints[1].Time, currentTime);
-                _value = Interpolate(_dataPoints[0].Value, _dataPoints[1].Value, lerp);
-            }
+            _held = false;
         }
-        else if (_samples > 0 && !IsLocal)
-        {
+        if (_ringCount > 0 && !IsLocal)
             PlaySamples();
-        }
 
         Changed?.Invoke(this);
     }
 
-    // SYNC THREAD, under the data model lock like every decode.
+    // SYNC THREAD, under the data model lock like every decode
     private void KeepSample(T value, double time)
     {
         double arrived = Now;
-        if (_samples > 0)
+        _ringValues ??= new T[RingSize];
+        _ringTimes ??= new double[RingSize];
+        _ringCut ??= new bool[RingSize];
+        double gap = 0.0;
+        if (_ringCount > 0)
         {
-            // A clock that went back by more than a moment started again; anything else older is a late packet.
-            if (time <= _sampleTime2 && time > _sampleTime2 - 1.0)
+            double newest = _ringTimes[(_ringHead + _ringCount - 1) & RingMask];
+            // clock back by over 1s = sender restarted, anything else older is a late packet
+            if (time <= newest && time > newest - 1.0)
                 return;
-            double gap = time - _sampleTime2;
-            // A long silence is a new start, not a slow beat: the body goes straight to where it is now.
+            gap = time - newest;
             if (gap > SmoothBreak || gap < 0.0)
-                _samples = 0;
+            {
+                _ringCount = 0;
+                gap = 0.0;
+            }
         }
-        if (_samples == 0)
+        if (_ringCount == RingSize)
         {
-            _sample0 = _sample1 = _sample2 = value;
-            _sampleTime0 = _sampleTime1 = _sampleTime2 = time;
-            _samples = 1;
-            _sampleGap = 0.0;
-            _clockOffset = arrived - time;
-            _value = value;
-            return;
+            _ringHead = (_ringHead + 1) & RingMask;
+            _ringCount--;
         }
-        double step = time - _sampleTime2;
-        _sampleGap = _samples < 2 ? step : _sampleGap + (step - _sampleGap) * 0.15;
-        _sample0 = _sample1;
-        _sampleTime0 = _sampleTime1;
-        _sample1 = _sample2;
-        _sampleTime1 = _sampleTime2;
-        _sample2 = value;
-        _sampleTime2 = time;
-        _samples = System.Math.Min(_samples + 1, 3);
-        // How far the owner's clock runs behind ours plus the trip: an early arrival is believed at once, a late
-        // one only a little, so one slow packet does not pull everything after it back.
-        double offset = arrived - time;
-        _clockOffset += (offset - _clockOffset) * (offset < _clockOffset ? 0.3 : 0.02);
-        double late = System.Math.Max(0.0, offset - _clockOffset);
-        double faded = _latePeak * System.Math.Exp(-System.Math.Max(0.0, arrived - _lateAt) / 2.0);
-        _latePeak = System.Math.Min(System.Math.Max(late, faded), SmoothMaxDelay);
-        _lateAt = arrived;
+        int slot = (_ringHead + _ringCount) & RingMask;
+        _ringCut[slot] = _ringCount > 0 && Jumps(_ringValues[(slot - 1) & RingMask], value, gap);
+        if (_ringCut[slot] && Owner != null)
+            (_playout ??= StreamPlayout.For(Owner)).Cut(time);
+        if (_ringCount == 0)
+            _shownFrom = double.NegativeInfinity;
+        _ringValues[slot] = value;
+        _ringTimes[slot] = time;
+        _ringCount++;
+        // the first after a break shows at once, the clock is behind it and holds it till it gets there
+        if (_ringCount == 1)
+            _value = value;
+        if (Owner != null)
+            (_playout ??= StreamPlayout.For(Owner)).Note(time, arrived, gap);
     }
 
-    // WORLD THREAD.
+    // WORLD THREAD
     private void PlaySamples()
     {
-        if (_samples < 2)
+        var values = _ringValues!;
+        var times = _ringTimes!;
+        int newest = (_ringHead + _ringCount - 1) & RingMask;
+        if (_ringCount < 2 || Owner == null)
         {
-            _value = _sample2;
+            _value = values[newest];
             return;
         }
-        double now = Now;
-        double dt = _smoothSteppedAt > 0.0 ? System.Math.Clamp(now - _smoothSteppedAt, 0.0, 0.1) : 0.0;
-        _smoothSteppedAt = now;
-        double wanted = System.Math.Min(_sampleGap * 1.2 + _latePeak + 0.002, SmoothMaxDelay);
-        double drift = wanted - _smoothDelay;
-        double most = dt * 0.25;
-        _smoothDelay += drift > most ? most : drift < -most ? -most : drift;
-
-        double play = now - _clockOffset - _smoothDelay;
-        if (play >= _sampleTime2)
+        double play = (_playout ??= StreamPlayout.For(Owner)).Play(Now, World?.Time.UpdateIndex ?? 0);
+        if (play >= times[newest])
         {
-            _value = _sample2;
+            _value = values[newest];
+            Shown(newest);
             return;
         }
-        if (play >= _sampleTime1)
+        for (int k = _ringCount - 2; k >= 0; k--)
         {
-            double span = _sampleTime2 - _sampleTime1;
-            _value = Interpolate(_sample1, _sample2, span > 1e-9 ? (float)((play - _sampleTime1) / span) : 1f);
+            int i = (_ringHead + k) & RingMask;
+            if (play < times[i])
+                continue;
+            int j = (i + 1) & RingMask;
+            double span = times[j] - times[i];
+            bool step = _ringCut![j] || (StepsWithBody && _playout!.CutBetween(times[i], times[j]));
+            _value = step ? values[i] : Interpolate(values[i], values[j], span > 1e-9 ? (float)((play - times[i]) / span) : 1f);
+            Shown(i);
             return;
         }
-        if (_samples < 3 || play <= _sampleTime0)
-        {
-            _value = _samples < 3 ? _sample1 : _sample0;
-            return;
-        }
-        double first = _sampleTime1 - _sampleTime0;
-        _value = Interpolate(_sample0, _sample1, first > 1e-9 ? (float)((play - _sampleTime0) / first) : 1f);
+        _value = values[_ringHead];
     }
+
+    // WORLD THREAD. the clock stepping onto a sample past a jump this frame tells the sender's swinging parts to carry
+    // across it as they hung, the frame the body lands - xlinka
+    private void Shown(int at)
+    {
+        double from = _ringTimes![at];
+        if (from <= _shownFrom)
+            return;
+        for (int k = _ringCount - 1; k >= 0; k--)
+        {
+            int i = (_ringHead + k) & RingMask;
+            double t = _ringTimes[i];
+            if (t > from)
+                continue;
+            if (t <= _shownFrom)
+                break;
+            if (_ringCut![i])
+            {
+                _playout?.Jumped(World?.Time.UpdateIndex ?? 0);
+                break;
+            }
+        }
+        _shownFrom = from;
+    }
+
+    // a stream that knows what its values are says when two samples this far apart in this time cannot be motion
+    // - xlinka
+    protected virtual bool Jumps(T from, T to, double seconds) => false;
 
     public override void Decode(BinaryReader reader, StreamMessage message)
     {
@@ -341,16 +351,26 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
 
         if (enc == ValueEncoding.Quantized && quantizable)
         {
-            var br = BitScratch.Read(reader, StreamCoder.QuantizedByteCount<T>(_fullFrameBits.Value));
+            // A sample can beat its settings to the receiver. Reading raw wrist floats
+            // as packed bits can put a hand hundreds of metres from the controller.
+            int bytes = StreamCoder.QuantizedByteCount<T>(_fullFrameBits.Value);
+            if (message.EntryLength is int length && length != bytes)
+                return;
+            var br = BitScratch.Read(reader, bytes);
             value = StreamCoder.DecodeQuantized(br, _fullFrameMin.Value, _fullFrameMax.Value, _fullFrameBits.Value);
         }
         else if (enc == ValueEncoding.Delta && quantizable)
         {
             if (!TryDecodeDeltaFrame(reader, out value))
-                return; // a delta arrived before any keyframe - skip it, keep the current value
+                return; // a delta arrived before any keyframe, skip it, keep the current value
         }
         else
         {
+            // The reader covers the whole group. Never finish a short pose with the next entry's header.
+            if (message.EntryLength is int length &&
+                ((typeof(T) == typeof(float3) && length != 3 * sizeof(float)) ||
+                 (typeof(T) == typeof(floatQ) && length != 4 * sizeof(float))))
+                return;
             value = SyncCoder.Decode<T>(reader);
         }
 
@@ -363,8 +383,7 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
         var enc = _encoding.Value;
         bool quantizable = StreamCoder.SupportsQuantization(typeof(T));
 
-        // Quantized when requested AND the type has a quantized coder; otherwise full precision. Both sides
-        // know FullFrameBits (synced), so the quantized byte count is implied - no length prefix. -xlinka
+        // FullFrameBits is synced so the quantized byte count is implied, no length prefix -xlinka
         if (enc == ValueEncoding.Quantized && quantizable)
         {
             var bw = BitScratch.Writer();
@@ -381,10 +400,10 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
         }
     }
 
-    // Delta frame: a 1-bit full/delta flag then the bit-packed value (full = quantized absolute, delta =
-    // quantized change from the last value). Length-prefixed because full and delta frames differ in size.
-    // A full keyframe goes out every KeyframeInterval frames (and on the first), so a lost delta's drift is
-    // bounded and recovers at the next keyframe. -xlinka
+    // delta frame = 1-bit full/delta flag then the bit-packed value, full = quantized absolute, delta = quantized
+    // change from the last
+    // length-prefixed since full and delta differ in size. keyframe every KeyframeInterval frames and on the first
+    // so a lost deltas drift recovers at the next one -xlinka
     private void EncodeDeltaFrame(BinaryWriter writer)
     {
         bool full = !_hasLastEncoded || (_keyframeCounter % KeyframeInterval) == 0;
@@ -435,35 +454,12 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
 
     protected void WriteDataPoint(T value, DateTime time)
     {
-        if (IsInterpolated)
-        {
-            if (_dataPoints.Count > 0 && time < _dataPoints[_dataPoints.Count - 1].Time)
-                return; // Out of order, skip
-
-            _dataPoints.Add(new DataPoint(value, time));
-
-            if (_dataPoints.Count > 1)
-            {
-                _trailingTime = CurrentTime;
-                _timeTransition = 0f;
-                _leadingTime = Earlier(time, InterpolationOffset);
-                if (_leadingTime < _trailingTime) _leadingTime = _trailingTime;
-            }
-            else
-            {
-                _value = value;
-                _trailingTime = _leadingTime = time;
-                _timeTransition = 1f;
-            }
-        }
-        else if (SmoothsArrivals && !IsLocal)
-        {
+        if (!PastHold(time))
+            return;
+        if ((SmoothsArrivals || IsInterpolated) && !IsLocal)
             KeepSample(value, time.Ticks / (double)TimeSpan.TicksPerSecond);
-        }
         else
-        {
             _value = value;
-        }
     }
 
     protected virtual T Interpolate(T a, T b, float lerp)
@@ -471,35 +467,9 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
         return lerp < 0.5f ? a : b;
     }
 
-    // A sample's time is the sender's seconds since its world began, so in a world's first moments it sits
-    // closer to the start of the calendar than the interpolation offset, and stepping back by the offset
-    // ran off it: every such sample threw, and the decode dropped the rest of its message. -xlinka
-    private static DateTime Earlier(DateTime time, float seconds)
-        => new DateTime(System.Math.Max(0L, time.Ticks - (long)(seconds * TimeSpan.TicksPerSecond)));
-
-    private static DateTime Lerp(DateTime a, DateTime b, float t)
-    {
-        long ticksA = a.Ticks;
-        long ticksB = b.Ticks;
-        long result = ticksA + (long)((ticksB - ticksA) * t);
-        return new DateTime(result);
-    }
-
-    private static float InverseLerp(DateTime a, DateTime b, DateTime value)
-    {
-        long range = b.Ticks - a.Ticks;
-        if (range == 0) return 0f;
-        return (float)(value.Ticks - a.Ticks) / range;
-    }
-
-    private static float Progress01(float current, float delta)
-    {
-        return System.Math.Min(1f, current + delta);
-    }
-
     public override void Dispose()
     {
-        _dataPoints.Clear();
+        _ringCount = 0;
         Changed = null!;
         base.Dispose();
     }
@@ -508,6 +478,27 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
 public class Float3ValueStream : ValueStream<Lumora.Core.Math.float3>
 {
     protected override bool SmoothsArrivals => true;
+
+    // set by what moves a body with this stream, unset never jumps. faster than this and several times the step before
+    // is a teleport. fast motion keeps its speed from sample to sample so it still glides - xlinka
+    internal float JumpSpeed = float.NaN;
+    private const float JumpOverMotion = 4f;
+    // a step is judged over a 60th of a second at least, a sample stamped a moment after the one before can still
+    // carry a whole frame of motion - xlinka
+    private const double JudgedOver = 1.0 / 60.0;
+    private float _lastSpeed;
+
+    protected override bool Jumps(Lumora.Core.Math.float3 from, Lumora.Core.Math.float3 to, double seconds)
+    {
+        float most = JumpSpeed;
+        if (!(most > 0f) || seconds <= 0.0)
+            return false;
+        float distance = Lumora.Core.Math.float3.Distance(from, to);
+        float judged = (float)(distance / System.Math.Max(seconds, JudgedOver));
+        bool jump = judged > most && judged > _lastSpeed * JumpOverMotion;
+        _lastSpeed = (float)(distance / seconds);
+        return jump;
+    }
 
     public override bool HasValidData
     {
@@ -539,7 +530,7 @@ public class FloatQValueStream : ValueStream<Lumora.Core.Math.floatQ>
 {
     protected override bool SmoothsArrivals => true;
 
-    // A zero quaternion would NaN when normalized.
+    // a zero quaternion NaNs when normalized
     public override bool HasValidData
     {
         get
@@ -558,13 +549,16 @@ public class FloatQValueStream : ValueStream<Lumora.Core.Math.floatQ>
         Lumora.Core.Math.floatQ b,
         float lerp)
     {
-        // Proper spherical interpolation - constant angular velocity, no normalize-induced speed-up. -xlinka
+        // slerp for constant angular velocity, no normalize-induced speed-up -xlinka
         return Lumora.Core.Math.floatQ.Slerp(a, b, lerp);
     }
 }
 
-// Concrete subtype so it resolves by name on decode; the generic isn't directly instantiable over
-// the wire.
+// concrete subtype so it resolves by name on decode, the generic can't be instantiated over the wire
 public class BoolValueStream : ValueStream<bool>
+{
+}
+
+public class UShortValueStream : ValueStream<ushort>
 {
 }

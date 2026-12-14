@@ -5,7 +5,6 @@ using System;
 
 namespace Lumora.Script;
 
-// Exact and case sensitive.
 [Node("Strings/Starts With", Description = "Checks whether text starts with the given prefix. Matching is case-sensitive.")]
 public sealed class StartsWith : ValueNode
 {

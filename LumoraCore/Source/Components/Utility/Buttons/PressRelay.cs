@@ -6,9 +6,7 @@ using Lumora.Core.Components.Interaction;
 
 namespace Lumora.Core.Components.Utility;
 
-// Hands every press of the button beside it on to another slot, as if that slot had been pressed too: the
-// actions there and any script listening for its presses fire with the same presser. One relay pointing at a
-// slot that relays back again stops after the first pass. -xlinka
+// Preserves the original presser. Relay cycles stop after the first visit.
 [ComponentCategory("Utility/Buttons")]
 public sealed class PressRelay : Component, IPressReceiver, IButtonPressReceiver
 {
@@ -29,7 +27,8 @@ public sealed class PressRelay : Component, IPressReceiver, IButtonPressReceiver
         _relaying = true;
         try
         {
-            new PressEvent(press.Source, press.Actor, press.Point).Send(target);
+            // a physical controls press runs in its authors scope so it reaches only that authors receivers there too
+            new PressEvent(press.Source, press.Actor, press.Point).Send(target, sameAuthor: press.Source is Touch.TouchControl);
         }
         finally
         {
@@ -51,7 +50,8 @@ public sealed class PressRelay : Component, IPressReceiver, IButtonPressReceiver
                     continue;
                 try
                 {
-                    receiver.OnButtonPressed(button, in context);
+                    using (PressEvent.SameMaker(button, component) ? default : Lumora.Warden.PermissionEngine.PauseControlUse())
+                        receiver.OnButtonPressed(button, in context);
                 }
                 catch (System.Exception ex)
                 {

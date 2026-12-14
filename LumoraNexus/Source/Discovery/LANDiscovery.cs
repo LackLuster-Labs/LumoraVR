@@ -30,6 +30,18 @@ public class LANDiscovery : IDisposable
     private CancellationTokenSource _cts = null!;
     private readonly Dictionary<string, DiscoveredSession> _sessions = new();
     private readonly object _sessionsLock = new();
+
+    // pictures fetched from each announcer, the last one stays shown while a newer one is on its way
+    private sealed class Picture
+    {
+        public string Tag = "";
+        public string? Base64;
+        public bool Fetching;
+        public DateTime RetryAt;
+    }
+
+    private static readonly TimeSpan PictureRetry = TimeSpan.FromSeconds(15);
+    private readonly Dictionary<string, Picture> _pictures = new();
     private Guid _localAnnouncerId;
     private bool _isRunning;
     private bool _isDisposed;
@@ -64,7 +76,7 @@ public class LANDiscovery : IDisposable
 
     public bool IsRunning => _isRunning;
 
-    // ignoreAnnouncerId filters out our own broadcasts.
+    // ignoreAnnouncerId filters out our own broadcasts
     public void StartDiscovery(Guid? ignoreAnnouncerId = null)
     {
         if (_isRunning || _isDisposed)
@@ -121,8 +133,7 @@ public class LANDiscovery : IDisposable
 
     private void ProcessAnnouncement(byte[] data, IPEndPoint source)
     {
-        // Ignore non-GZip packets - other apps may share the
-        // same UDP discovery port and broadcast in their own binary format.
+        // ignore non-GZip packets, other apps can broadcast any old binary format on the same UDP discovery port
         if (data.Length < 2 || data[0] != 0x1F || data[1] != 0x8B)
             return;
 
@@ -155,11 +166,26 @@ public class LANDiscovery : IDisposable
                 return;
 
             bool isNew;
+            bool fetch = false;
             lock (_sessionsLock)
             {
                 isNew = !_sessions.ContainsKey(key);
                 _sessions[key] = session;
+                if (string.IsNullOrEmpty(session.Metadata.ThumbnailBase64) && announcement.ThumbnailPort > 0
+                    && !string.IsNullOrEmpty(announcement.ThumbnailTag))
+                {
+                    if (!_pictures.TryGetValue(key, out var picture))
+                        _pictures[key] = picture = new Picture();
+                    session.Metadata.ThumbnailBase64 = picture.Base64;
+                    if (picture.Tag != announcement.ThumbnailTag && !picture.Fetching && DateTime.UtcNow >= picture.RetryAt)
+                    {
+                        picture.Fetching = true;
+                        fetch = true;
+                    }
+                }
             }
+            if (fetch)
+                _ = FetchPictureAsync(key, source.Address, announcement.ThumbnailPort, announcement.ThumbnailTag);
 
             if (isNew)
             {
@@ -180,15 +206,48 @@ public class LANDiscovery : IDisposable
         }
     }
 
+    private async Task FetchPictureAsync(string key, IPAddress host, int port, string tag)
+    {
+        byte[]? bytes = null;
+        try
+        {
+            bytes = await LANThumbnailServer.FetchAsync(host, port, key, _cts?.Token ?? CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            LumoraLogger.Debug($"[lnl] LAN picture fetch from {host}:{port} failed: {ex.Message}");
+        }
+
+        DiscoveredSession? updated = null;
+        lock (_sessionsLock)
+        {
+            if (!_pictures.TryGetValue(key, out var picture))
+                return;
+            picture.Fetching = false;
+            if (bytes == null)
+            {
+                picture.RetryAt = DateTime.UtcNow + PictureRetry;
+                return;
+            }
+            picture.Tag = tag;
+            picture.Base64 = Convert.ToBase64String(bytes);
+            if (_sessions.TryGetValue(key, out var session))
+            {
+                session.Metadata.ThumbnailBase64 = picture.Base64;
+                updated = session;
+            }
+        }
+        if (updated != null)
+            SessionUpdated?.Invoke(updated);
+    }
+
     private static byte[] DecompressData(byte[] data)
     {
         using var input = new MemoryStream(data);
         using var gzip = new GZipStream(input, CompressionMode.Decompress);
         using var output = new MemoryStream();
 
-        // Bound the decompressed size so a tiny crafted GZip payload cannot expand
-        // into a multi-GB allocation (zip-bomb DoS). Anyone broadcasting on the LAN
-        // discovery port can otherwise OOM every listener with one packet.
+        // bound the decompressed size, one crafted GZip packet on the LAN discovery port can otherwise OOM every listener
         var buffer = new byte[8192];
         int read;
         long total = 0;
@@ -228,6 +287,7 @@ public class LANDiscovery : IDisposable
                 foreach (var key in expired)
                 {
                     _sessions.Remove(key);
+                    _pictures.Remove(key);
                 }
             }
 
@@ -252,6 +312,7 @@ public class LANDiscovery : IDisposable
         lock (_sessionsLock)
         {
             _sessions.Clear();
+            _pictures.Clear();
         }
     }
 
@@ -306,7 +367,7 @@ public class DiscoveredSession
 
     public Guid AnnouncerId { get; set; }
 
-    // Falls back to the source IP when the announced URLs do not include it.
+    // falls back to the source IP when the announced URLs don't include it
     public Uri GetConnectionUrl()
     {
         var matchingUrl = Metadata?.SessionURLs?.FirstOrDefault(u =>

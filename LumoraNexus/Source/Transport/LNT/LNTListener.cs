@@ -13,10 +13,6 @@ using LumoraLogger = Lumora.Nexus.Diagnostics.NexusLog;
 
 namespace Lumora.Nexus.Transport.LNT;
 
-// A hosted session's TCP side. It accepts joiners on the session's port number, over IPv4 and IPv6, and answers
-// the session's NAT node when a joiner waits at the node's TCP gate: it dials the gate back with the nonce the
-// node rang with, and the joiner comes in through that socket like any other. A link counts as a peer only once
-// its crypto handshake is done; until then it holds one of a few pending places and has ten seconds. -xlinka
 public sealed class LNTListener : IListener, PortMapping.IRouterForwarded
 {
     private const int MaxPending = 32;
@@ -64,15 +60,15 @@ public sealed class LNTListener : IListener, PortMapping.IRouterForwarded
 
     public event Action<IConnection> PeerDisconnected = null!;
 
-    // The session held on a node over TCP, for a host whose UDP never reaches the node; null otherwise.
+    // null unless UDP never reached the node and the session is held over TCP
     public Uri? NodeUri => _hold?.Uri;
 
     public Cloud.NetworkNode? NodeHeld => _hold?.Node;
 
-    // Off the main thread.
+    // raised off the main thread
     public event Action? NodeUriChanged;
 
-    // Holds the session on a node over TCP whenever its UDP registration has not come up within a few seconds.
+    // holds the session on a node over TCP when the UDP registration isn't up within a few seconds
     public void StartNodeHold(Func<bool> udpRegistered)
     {
         if (_hold != null || !IsActive || _sessionId.Length == 0)
@@ -110,7 +106,7 @@ public sealed class LNTListener : IListener, PortMapping.IRouterForwarded
         PortMappingChanged?.Invoke();
     }
 
-    // The session's port number when it is free, else any.
+    // session port if free, else any
     private static Socket? Bind(ushort port)
     {
         foreach (int candidate in port != 0 ? new[] { (int)port, 0 } : new[] { 0 })
@@ -217,7 +213,7 @@ public sealed class LNTListener : IListener, PortMapping.IRouterForwarded
         PeerDisconnected?.Invoke(peer);
     }
 
-    // The node rang: a joiner waits at its gate under this nonce.
+    // node call, a joiner is waiting at its gate under this nonce
     internal void AnswerCall(IPAddress node, int port, string nonce)
     {
         if (_closed)

@@ -5,12 +5,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// Cubic Bezier curves laid end to end from one list: end, control, control, end, control, control, end,
-// each curve starting where the one before stopped. position runs from 0 to the number of curves, a whole
-// number at each end point, held at both ends. tangent is how fast the point moves as position grows.
-// Controls set per end give a sharp corner or a smooth pass as they are placed. Points past the last
-// whole curve are left out; a list too short for one curve gives its first point, and an empty one the
-// empty value.
 [Node("Math/Interpolation/Bezier Path", Description = "Follows connected cubic Bezier curves from a list of endpoints and control points, returning a position and tangent.",
     Keywords = "lerp list, gradient, spline path, path, many points")]
 public sealed class BezierPath : ReadNode
@@ -78,7 +72,7 @@ public sealed class BezierPath : ReadNode
         return BezierCurve.Run(p[k], p[k + 1], p[k + 2], p[k + 3], t, out tangent);
     }
 
-    // The first point of the curve position falls on, or false with the only value there is.
+    // index of the curve's first point at position. false when there's no curve, only holds the single value there is
     private static bool Locate<T>(ScriptList<T>? points, float position, out int first, out float t, out T only)
     {
         first = 0;

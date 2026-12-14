@@ -3,14 +3,15 @@
 
 using System;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Magnets;
 
-// Shell of a given radius. The item is pushed out onto the surface, standing on it.
 [ComponentCategory("Interaction/Magnets")]
 public class MagnetSphere : MagnetGuide
 {
-    // In local space.
+    // in local space
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Radius;
 
     public MagnetSphere()

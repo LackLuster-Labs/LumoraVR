@@ -6,7 +6,6 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// Radians, around an axis through zero.
 [Node("Math/Vectors/Rotate About Axis", Description = "Rotates a vector around an axis through the origin by an angle in radians.")]
 public sealed class RotateAboutAxis : ShaderNode
 {

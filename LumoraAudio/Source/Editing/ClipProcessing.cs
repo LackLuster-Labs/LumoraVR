@@ -8,9 +8,9 @@ namespace Lumora.Audio;
 public enum ClipFadeCurve
 {
     Linear,
-    // sin/cos pair: a crossfade between unrelated material holds its power through the middle.
+    // sin/cos pair, a crossfade between unrelated material keeps its power through the middle
     EqualPower,
-    // Straight in decibels over 60 dB, pulled down to true silence at the quiet end.
+    // linear in dB over 60 dB, pulled to true silence at the quiet end
     Exponential,
 }
 
@@ -21,14 +21,10 @@ public enum ClipTrimEnds
     End,
 }
 
-// Offline edits of a whole decoded clip: interleaved float PCM with a channel count and a rate, the layout
-// AudioClipData holds. Every edit reads its input and returns a new buffer, so a clip that players are
-// sharing can be handed in as it is. Gains are worked out in double and each sample is rounded to float
-// once, which is what puts a normalize on its target to the last bit a float can carry. -xlinka
 public static class ClipProcessing
 {
-    // Bottom of the exponential fade, 60 dB down. The curve is shifted by this and rescaled so it starts
-    // at exact silence instead of at -60 dB.
+    // bottom of the exponential fade, -60 dB
+    // the curve is shifted by this and rescaled so it starts at true silence, not -60 dB
     private const double ExponentialFloor = 1e-3;
 
     public static double ToDecibels(double amplitude)
@@ -38,7 +34,7 @@ public static class ClipProcessing
 
     // LEVELS
 
-    // The largest absolute sample. NaN reads as silence.
+    // NaN reads as silence
     public static float Peak(ReadOnlySpan<float> samples)
     {
         float peak = 0f;
@@ -51,8 +47,7 @@ public static class ClipProcessing
         return peak;
     }
 
-    // Every channel counted together, so a full-scale sine reads -3.01 dBFS. Non-finite samples count as
-    // silence.
+    // all channels together, a full-scale sine reads -3.01 dBFS. non-finite counts as silence
     public static double Rms(ReadOnlySpan<float> samples)
     {
         if (samples.Length == 0)
@@ -72,7 +67,7 @@ public static class ClipProcessing
     public static float[] Gain(ReadOnlySpan<float> samples, double decibels)
         => Scale(samples, FromDecibels(decibels));
 
-    // A silent clip has no gain that reaches the target and comes back unchanged.
+    // a silent clip comes back unchanged, no gain reaches the target
     public static float[] NormalizePeak(ReadOnlySpan<float> samples, double targetDecibels)
     {
         float peak = Peak(samples);
@@ -95,10 +90,6 @@ public static class ClipProcessing
 
     // TRIM
 
-    // A frame is sound when any channel reaches the threshold. Silence at an end is cut only when it runs at
-    // least minimumSilenceSeconds, and padSeconds of it is kept against the sound, since the soft onset of a
-    // word or the tail of a decay sits under any threshold worth using. A clip that never reaches the
-    // threshold comes back empty. -xlinka
     public static float[] TrimSilence(ReadOnlySpan<float> samples, int channels, int sampleRate, double thresholdDecibels,
         double minimumSilenceSeconds, ClipTrimEnds ends, double padSeconds)
     {
@@ -139,7 +130,7 @@ public static class ClipProcessing
         return Slice(samples, channels, start, end);
     }
 
-    // Seconds off each end, rounded to the nearest frame. Cutting more than there is leaves nothing.
+    // seconds off each end, rounded to the nearest frame. cutting more than there is leaves nothing
     public static float[] Trim(ReadOnlySpan<float> samples, int channels, int sampleRate, double startSeconds, double endSeconds)
     {
         int frames = FrameCount(samples, channels);
@@ -151,8 +142,7 @@ public static class ClipProcessing
 
     // FADES
 
-    // Gain of a fade in at t through it, 0 at t = 0 and 1 from t = 1 on. A fade out plays the same curve
-    // backwards.
+    // fade-in gain at t, 0 at t = 0, 1 from t = 1 on. fade out is the same curve backwards
     public static double FadeGain(ClipFadeCurve curve, double t)
     {
         if (!(t > 0.0))
@@ -167,8 +157,9 @@ public static class ClipProcessing
         };
     }
 
-    // Frame i of an n-frame fade in takes FadeGain(i / n): the opening frame is silent and the frame after
-    // the fade is untouched. A fade longer than the clip covers the whole clip.
+    // frame i of an n-frame fade gets FadeGain(i / n), so the first frame is silent and the one after the fade is
+    // untouched
+    // a fade longer than the clip covers the whole clip
     public static float[] FadeIn(ReadOnlySpan<float> samples, int channels, int sampleRate, double seconds, ClipFadeCurve curve)
     {
         int frames = FrameCount(samples, channels);
@@ -180,8 +171,7 @@ public static class ClipProcessing
         return result;
     }
 
-    // The mirror image of FadeIn: reversing, fading in and reversing back gives the same samples, so the
-    // closing frame is silent.
+    // mirror of FadeIn, reverse then fade in then reverse back gives the same samples, so the last frame is silent
     public static float[] FadeOut(ReadOnlySpan<float> samples, int channels, int sampleRate, double seconds, ClipFadeCurve curve)
     {
         int frames = FrameCount(samples, channels);
@@ -196,11 +186,6 @@ public static class ClipProcessing
 
     // LOOP
 
-    // The last crossfadeSeconds of the clip are faded out over its opening while the opening fades in, and
-    // the tail is dropped. Frame 0 of the result is exactly the frame that followed the new end in the
-    // original, so when playback wraps it continues the waveform it was already playing: no jump and no
-    // change of slope at the seam, only the crossfade at the head where both halves overlap. The overlap is
-    // held to half the clip. -xlinka
     public static float[] MakeLoopable(ReadOnlySpan<float> samples, int channels, int sampleRate, double crossfadeSeconds,
         ClipFadeCurve curve = ClipFadeCurve.EqualPower)
     {
@@ -228,7 +213,7 @@ public static class ClipProcessing
 
     // CHANNELS
 
-    // The average of every channel, one channel out.
+    // average of every channel, one channel out
     public static float[] ToMono(ReadOnlySpan<float> samples, int channels)
     {
         int frames = FrameCount(samples, channels);
@@ -245,9 +230,9 @@ public static class ClipProcessing
         return result;
     }
 
-    // Mid/side on the front pair, channels 0 and 1: mid = (L + R) / 2 on both, sides = (L - R) / 2 on the
-    // left and its negative on the right, so the two extractions add back up to the original. Channels past
-    // the pair stay with the mid. A mono clip is all mid and has no sides.
+    // mid/side on channels 0 and 1, mid = (L + R) / 2 on both, sides = (L - R) / 2 on left and negated on right so
+    // the two extractions add back to the original
+    // channels past the pair stay with the mid. mono is all mid, no sides
     public static float[] ExtractMid(ReadOnlySpan<float> samples, int channels)
     {
         int frames = FrameCount(samples, channels);
@@ -280,7 +265,7 @@ public static class ClipProcessing
         return result;
     }
 
-    // Left and right trade places; anything past the front pair stays put.
+    // swaps L and R, anything past the front pair stays put
     public static float[] SwapChannels(ReadOnlySpan<float> samples, int channels)
     {
         int frames = FrameCount(samples, channels);
@@ -296,7 +281,6 @@ public static class ClipProcessing
         return result;
     }
 
-    // Frames in reverse order, channels within a frame as they were.
     public static float[] Reverse(ReadOnlySpan<float> samples, int channels)
     {
         int frames = FrameCount(samples, channels);
@@ -308,7 +292,7 @@ public static class ClipProcessing
 
     // HELPERS
 
-    // Seconds to whole frames, rounded, never negative. NaN counts as none.
+    // rounded, never negative, NaN = 0
     public static int ToFrames(double seconds, int sampleRate)
     {
         if (!(seconds > 0.0))

@@ -1,26 +1,15 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Spots times residue bones into the residue MultiMesh, one thread a spot. Spot i is instance i in both
-// MultiMeshes: the main one and the wearer's own head one (on the local head layer, so a mirror shows your own
-// face's goo and your eyes do not). A spot draws in one of the two and is a zero-size instance in the other, which
-// keeps the mapping fixed and needs no count back from the GPU. The instance is the bone matrix times the spot's
-// own frame, the spot mesh's pole (its y) on the spot normal:
-//   a coat   a flattened ellipsoid of the spot's volume;
-//   a film   what a liquid leaves (meta bit 25, or until the people side sets it, a spot of at most a soaked
-//            patch in a clear, light colour): spread thin over a patch, a lens 0.8 mm high just off the skin,
-//            stretched downhill along the skin by how steep it is there, so water reads as a sheen running down.
-// INSTANCE_CUSTOM = (wetness, cure, film, volume in mL). FluidResiduePass.SpotInstance is the same on the CPU.
-//
-// Push constants: pass = flags (bit 0 the main buffer holds two copies, bit 1 the head buffer does), substep =
-// instances allocated, arg = spots. A MultiMesh only doubles its buffer when a CPU setter runs while a view keeps
-// motion vectors; the hook never calls one, but if the buffer ever comes back doubled both copies are written.
-//
-// Spot packing (FluidSpotRecord.normalShape): octahedral normal 12 + 12 bits, flatten 8 bits (0..1, the short
-// axis over the long). meta: wetness 8, cure 8, bit 24 = on the wearer's head, bit 25 = a film. -xlinka
+// Spot i owns instance i in both main/head MultiMeshes; the hidden copy has zero size.
+// INSTANCE_CUSTOM=(wetness,cure,film,volume mL). Write both motion-vector copies when buffers are doubled.
+// Push constants: pass bits 0/1=double main/head buffers, substep=allocated instances, arg=spots.
+// normalShape: oct normal 12+12 bits, flatten 8 bits (0..1, short/long axis ratio).
+// meta: wetness 8, cure 8, head bit 24, film bit 25; FluidResiduePass.SpotInstance must match this packing.
 
-// Godot's import hashes this file alone and never its includes, so an include change recompiles nothing until
-// this stamp changes too. Include stamp 1.
+// HACKHACK godot hashes this file alone and bloody ignores its includes, an include change recompiles nothing till
+// this stamp changes
+// include stamp 1
 
 #[compute]
 #version 450
@@ -38,16 +27,16 @@ layout(set = 0, binding = 3, std430) buffer HeadBuffer { FluidResidueInstance he
 
 #define FLUID_SPOT_HEAD 0x01000000u
 #define FLUID_SPOT_FILM 0x02000000u
-// mL: a soaked patch's film (FluidResidueBaker.WetFilmMl), with room for rounding
+// mL, a soaked patch's film from FluidResidueBaker.WetFilmMl with room for rounding
 #define FLUID_FILM_MAX_ML 0.105
-// m: how thin a film spreads, its patch's radius limits, the lens's half height and its lift off the skin
+// m = film thickness, patch radius limits, lens half height, lift off the skin
 #define FLUID_FILM_THICK 0.00015
 #define FLUID_FILM_MIN_R 0.008
 #define FLUID_FILM_MAX_R 0.022
 #define FLUID_FILM_LENS 0.0008
 #define FLUID_FILM_LIFT 0.0006
 
-// A spot of at most a soaked patch in a light, nearly grey colour: the film a clear liquid leaves.
+// film = a spot no bigger than a soaked patch in a light, nearly grey colour, what a clear liquid leaves
 bool spotIsFilm(FluidSpotRecord spot, vec4 tint)
 {
     if ((spot.meta & FLUID_SPOT_FILM) != 0u)
@@ -93,12 +82,12 @@ void main()
         vec3 t1 = abs(n.y) < 0.99 ? normalize(cross(vec3(0.0, 1.0, 0.0), n)) : normalize(cross(vec3(1.0, 0.0, 0.0), n));
         vec3 local = spot.local;
         bool film = spotIsFilm(spot, tint);
-        // the spot's frame in bone space, columns: across, along the normal (the mesh's pole), across again;
-        // (t1, n, -t2) keeps the mesh's winding
+        // spot frame in bone space, columns are across, normal as the mesh pole, across again
+        // (t1, n, -t2) keeps the mesh winding
         mat3 s;
         if (film)
         {
-            // downhill on the skin: the world's down in bone space, along the surface
+            // downhill on the skin, the world's down in bone space along the surface
             vec3 down = transpose(rot) * vec3(0.0, -1.0, 0.0);
             down = down / max(length(down), 1e-6);
             vec3 slope = down - n * dot(down, n);

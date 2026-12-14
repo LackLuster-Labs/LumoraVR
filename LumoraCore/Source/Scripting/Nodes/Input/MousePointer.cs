@@ -6,20 +6,24 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// Where this machine's mouse pointer is. desktop is in screen pixels across the whole desktop; window is in
-// pixels from the window's top left corner, and fraction runs 0 to 1 across the window, top left at 0,0.
-// Both are -1 on each axis while the platform has not said where the window is, and inWindow says whether
-// the pointer is over the window.
-[Node("Input/Mouse/Mouse Position", Capability.Input, Description = "Where this machine's mouse pointer is. desktop is in screen pixels across the whole desktop; window is in pixels from the window's top left corner, and fraction runs 0 to 1 across the window, top left at 0,0.",
+// remote desktop/window pixels stay private: return (0, 0) and (-1, -1) respectively.
+// only the window-relative fraction and inWindow flag are shared while inside the window - xlinka
+[Node("Input/Mouse/Mouse Position", Capability.Input, Description = "Where a mouse pointer is: desktop and window in pixels, fraction 0 to 1 from the window's top left. User unwired reads this machine's, so in a flow on the host, the host's. Wire User to read that person's from any machine: fraction and inWindow only.",
     Keywords = "cursor, pointer, cursor position")]
 public sealed class MousePointer : ReadNode
 {
     [return: Port("desktop")]
-    public static float2 Run(ScriptContext ctx, out float2 window, out float2 fraction, out bool inWindow)
+    public static float2 Run(ScriptContext ctx, out float2 window, out float2 fraction, out bool inWindow, [TellsUnwired] User? user = null)
     {
         window = new float2(-1f, -1f);
         fraction = new float2(-1f, -1f);
         inWindow = false;
+        if (!ScriptMouse.Here(ctx, user, out var feed))
+        {
+            if (feed != null)
+                fraction = feed.Fraction(out inWindow);
+            return default;
+        }
         var input = ScriptInput.Of(ctx);
         var mouse = input?.Mouse;
         if (mouse == null)

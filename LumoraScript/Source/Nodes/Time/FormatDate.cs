@@ -7,16 +7,10 @@ using System.Text;
 
 namespace Lumora.Script;
 
-// The date as text by a pattern such as "yyyy-MM-dd HH:mm" or a one-letter form such as "D", with
-// invariant names and digits. Empty is "yyyy-MM-dd HH:mm:ss"; a pattern that does not read gives empty
-// text.
-//
-// The machine's time zone is never read, so the same date gives the same text on every machine and a
-// Shared script cannot learn the host's zone through it. z, zz, zzz and K show a UTC date's zone and
-// nothing for a local or unspecified date, which carries no offset of its own; U and o do not convert
-// either, U reading as F. -xlinka
+// machine time zone is never read, same text on every machine and a flow on the host cant learn its zone
+// z, zz, zzz and K only show a UTC dates zone. U and o dont convert, U reads as F -xlinka
 [Node("Time/Dates/Format Date", Description = "The date as text by a pattern such as \"yyyy-MM-dd HH:mm\" or a one-letter form such as \"D\", with invariant names and digits.",
-    Keywords = "date to text, date string, datetime format")]
+    Keywords = "date to text, date string, datetime format, clock text, time string, am pm, 24 hour")]
 public sealed class FormatDate : ValueNode
 {
     private const string Plain = "yyyy-MM-dd HH:mm:ss";
@@ -32,6 +26,7 @@ public sealed class FormatDate : ValueNode
         {
             "o" or "O" => Zoned(RoundTrip, date.Kind),
             "U" => "F",
+            "z" or "K" => Zoned(format, date.Kind),
             { Length: 1 } => format,
             _ => Zoned(format, date.Kind),
         };
@@ -47,9 +42,9 @@ public sealed class FormatDate : ValueNode
         }
     }
 
-    // The zone letters swapped for the date's own zone as quoted text. The pattern is walked the way the
-    // runtime reads it, so a z or K inside quotes or after a backslash stays a letter and one after a %
-    // is still a zone. Null when a quote or an escape is left open.
+    // swaps zone letters for the dates own zone as quoted text, walking the pattern like the runtime does
+    // z or K quoted or after a backslash stays literal, after % its still a zone, cursed fucking format. null on an
+    // unclosed quote or escape
     private static string? Zoned(string pattern, DateTimeKind kind)
     {
         if (pattern.AsSpan().IndexOfAny('z', 'K') < 0)

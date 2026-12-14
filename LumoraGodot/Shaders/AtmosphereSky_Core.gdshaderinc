@@ -1,30 +1,16 @@
-// The atmosphere sky: sunlight scattered through a thin shell of air around a planet, seen from just above its
-// surface. Air scatters short wavelengths most (Rayleigh), which blues the sky overhead and reddens a low sun;
-// haze scatters forward (Mie), which is the bright halo round the sun. The shell is 2.5% of the planet's
-// radius thick and two samples along the ray through it carry the look, with the optical depth from a fitted
-// curve rather than a second integral.
-//
-// sky_tint shifts the wavelengths the air favours: mid grey is the natural sky, warmer greys warm it.
-// atmosphere_thickness scales how much air there is, ground_color is what the ground under the horizon
-// reflects. Below the horizon the ray meets the ground a short way off; the two branches are blended across a
-// narrow band either side of the horizon so the seam between them never shows as a line.
-//
-// Sky_Atmosphere draws this as the world's sky, Mat_AtmosphereSky as the same sky seen through a surface. Both
-// call atmosphere_sky() with the direction looked along, in world space. -xlinka
-
 uniform float atmosphere_thickness = 1.0;
-// Read as stored rather than linearised: the wavelength shift steps evenly to the eye in sRGB, which is what
-// keeps mid grey at the natural sky.
+// read as stored not linearised, the wavelength shift steps evenly to the eye in sRGB and thats what keeps mid grey
+// at the natural sky
 uniform vec4 sky_tint = vec4(0.5, 0.5, 0.5, 1.0);
 uniform vec4 ground_color : source_color = vec4(0.369, 0.349, 0.341, 1.0);
 uniform float exposure = 1.3;
 
-// Toward the sun; need not be normalized.
+// toward the sun, doesn't need to be normalized
 uniform vec3 sun_direction = vec3(-0.577, 0.577, 0.577);
 uniform vec4 sun_color : source_color = vec4(1.0);
 uniform float sun_intensity = 1.0;
 uniform float sun_size = 0.04;
-// 0 no disc, 1 a plain disc sun_size across, 2 the haze's own highlight, tightened by sun_size.
+// 0 = no disc, 1 = plain disc sun_size across, 2 = the haze's own highlight tightened by sun_size
 uniform int sun_disc = 2;
 
 const float ATMO_PLANET = 1.0;
@@ -41,15 +27,16 @@ const float ATMO_HAZE_G = 0.99;
 const float ATMO_HORIZON_BAND = 0.02;
 const float ATMO_FOUR_PI = 12.566371;
 
-// Optical depth from the edge of the shell down to a point, as a share of the scale height, for a ray at this
-// cosine from straight up. A fitted curve; exact enough for a sky and far cheaper than integrating.
+// optical depth from the shell edge down to a point, as a share of the scale height, for a ray at this cosine from
+// straight up
+// fitted curve, exact enough for a sky and far cheaper than integrating
 float atmo_depth(float cos_angle) {
 	float x = 1.0 - cos_angle;
 	return ATMO_SCALE_DEPTH * exp(-0.00287 + x * (0.459 + x * (3.83 + x * (-6.80 + x * 5.25))));
 }
 
-// Light scattered toward the eye along ray (in_scatter) and the share of sunlight that survives the trip
-// (out_scatter), for a ray that climbs out through the shell.
+// light scattered toward the eye along ray (in_scatter) and the share of sunlight that survives the trip
+// (out_scatter), for a ray that climbs out through the shell
 void atmo_up(vec3 ray, vec3 sun, vec3 inv_wave, float rayleigh, out vec3 in_scatter, out vec3 out_scatter) {
 	vec3 eye = vec3(0.0, ATMO_PLANET + ATMO_EYE_HEIGHT, 0.0);
 	vec3 extinction = inv_wave * rayleigh * ATMO_FOUR_PI + ATMO_MIE * ATMO_FOUR_PI;
@@ -70,7 +57,7 @@ void atmo_up(vec3 ray, vec3 sun, vec3 inv_wave, float rayleigh, out vec3 in_scat
 	out_scatter = sum * ATMO_MIE * ATMO_SUN_POWER;
 }
 
-// The same for a ray that meets the ground. One sample: the path is short and nearly level.
+// same for a ray that meets the ground. one sample, the path is short and nearly level
 void atmo_down(vec3 ray, vec3 sun, vec3 inv_wave, float rayleigh, out vec3 in_scatter, out vec3 out_scatter) {
 	vec3 eye = vec3(0.0, ATMO_PLANET + ATMO_EYE_HEIGHT, 0.0);
 	vec3 extinction = inv_wave * rayleigh * ATMO_FOUR_PI + ATMO_MIE * ATMO_FOUR_PI;
@@ -87,18 +74,18 @@ void atmo_down(vec3 ray, vec3 sun, vec3 inv_wave, float rayleigh, out vec3 in_sc
 	out_scatter = clamp(survives, 0.0, 1.0);
 }
 
-// Rayleigh's phase: as much light scattered forward as back, least to the side.
+// Rayleigh phase, as much forward as back, least to the side
 float atmo_rayleigh_phase(float cos_angle) {
 	return 0.75 + 0.75 * cos_angle * cos_angle;
 }
 
-// The sun as the eye sees it, times the sunlight left at this ray.
+
 float atmo_disc(vec3 ray, vec3 sun) {
 	if (sun_disc == 1) {
 		float spot = 1.0 - smoothstep(0.0, sun_size, length(sun - ray));
 		return ATMO_DISC_POWER * spot * spot;
 	}
-	// The haze's forward lobe, raised to a power that narrows as the sun gets smaller.
+	// haze forward lobe, raised to a power that narrows as the sun gets smaller
 	float c = dot(sun, ray);
 	float g2 = ATMO_HAZE_G * ATMO_HAZE_G;
 	float lobe = pow(1.0 + g2 - 2.0 * ATMO_HAZE_G * c, pow(max(sun_size, 0.0), 0.65) * 10.0);

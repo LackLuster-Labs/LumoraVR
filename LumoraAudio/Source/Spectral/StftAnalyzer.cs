@@ -5,12 +5,6 @@ using System;
 
 namespace Lumora.Audio;
 
-// Samples in, one windowed spectrum out every Hop samples.
-//
-// Starts primed with FrameSize - Hop zeros, so a frame is ready after a single hop and every sample
-// that is written sits under the full stack of frames that overlap it. That is what lets an StftSynthesizer
-// on the other end give back exactly what came in, delayed by FrameSize - Hop. Allocation free once built;
-// one instance per stream. -xlinka
 public sealed class StftAnalyzer
 {
     private readonly RealFft _fft;
@@ -53,7 +47,6 @@ public sealed class StftAnalyzer
 
     public ReadOnlySpan<float> Window => _window;
 
-    // Samples still wanted before the next frame is ready.
     public int Needed => FrameSize - _filled;
 
     public bool IsFrameReady => _filled == FrameSize;
@@ -67,7 +60,7 @@ public sealed class StftAnalyzer
         FramesRead = 0;
     }
 
-    // Takes up to Needed samples and returns how many it took; the rest wait for the frame to be read.
+    // takes up to Needed samples, returns how many. the rest wait until the frame is read
     public int Write(ReadOnlySpan<float> samples)
     {
         int take = Math.Min(samples.Length, FrameSize - _filled);
@@ -76,7 +69,7 @@ public sealed class StftAnalyzer
         return take;
     }
 
-    // The ready frame's spectrum, unscaled; then the frame moves on by a hop.
+    // ready frame's spectrum, unscaled, then the frame moves on a hop
     public bool TryRead(Span<float> real, Span<float> imaginary)
     {
         if (_filled < FrameSize)
@@ -87,7 +80,7 @@ public sealed class StftAnalyzer
         return true;
     }
 
-    // The ready frame as windowed samples instead of a spectrum, for a caller with its own transform.
+    // ready frame as windowed samples, for callers with their own transform
     public bool TryReadSamples(Span<float> windowed)
     {
         if (_filled < FrameSize)

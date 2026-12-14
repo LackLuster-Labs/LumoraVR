@@ -7,8 +7,6 @@ using Lumora.Core.Math;
 
 namespace Helio.UI.Layout;
 
-// Rows fill left to right and wrap when the next child would overflow; a row is as tall as its tallest
-// child. Children take their preferred size, clamped to the container width.
 [ComponentCategory("UI/Helio/Layout")]
 public class WrapLayout : LayoutController
 {
@@ -18,7 +16,7 @@ public class WrapLayout : LayoutController
     public readonly Sync<float> PaddingRight;
     public readonly Sync<float> PaddingTop;
     public readonly Sync<float> PaddingBottom;
-    // Cross-axis (vertical) alignment of a child within its row's height.
+    // vertical placement of a child inside its row height
     public readonly Sync<LayoutAlignment> RowAlignment;
 
     private float _spacing;
@@ -48,13 +46,13 @@ public class WrapLayout : LayoutController
         RowAlignment = new Sync<LayoutAlignment>(this, LayoutAlignment.Center);
     }
 
-    protected override void FlagChanges(RectTransform rect)
+    protected override void MarkRectDirty(RectTransform rect)
     {
-        rect.MarkInvalidateHorizontalLayout();
-        rect.MarkInvalidateVerticalLayout();
+        rect.DirtyHorizontal();
+        rect.DirtyVertical();
     }
 
-    public override void PrepareCompute()
+    public override void SnapshotState()
     {
         _spacing = Spacing.Value;
         _lineSpacing = LineSpacing.Value;
@@ -69,7 +67,7 @@ public class WrapLayout : LayoutController
     {
         if (RectTransform == null || children.Count == 0) return;
 
-        var rect = RectTransform.LocalComputeRect;
+        var rect = RectTransform.ArrangedRect;
         float innerW = rect.width - _padL - _padR;
         if (innerW < 0f) innerW = 0f;
 
@@ -82,7 +80,7 @@ public class WrapLayout : LayoutController
         int i = 0;
         while (i < children.Count)
         {
-            // Gather the next row: as many children as fit, but always at least one.
+            // next row, as many children as fit, always at least one
             int j = i;
             float rowW = 0f;
             float rowH = 0f;
@@ -107,7 +105,7 @@ public class WrapLayout : LayoutController
                 if (LayoutSizing.IsIgnored(children[k])) continue;
                 if (!first) penX += _spacing;
                 float yBottom = rowTop - _h[k] - (rowH - _h[k]) * alignT;
-                children[k].SetLocalComputeRect(new Rect(penX, yBottom, _w[k], _h[k]));
+                children[k].SetArrangedRect(new Rect(penX, yBottom, _w[k], _h[k]));
                 penX += _w[k];
                 first = false;
             }
@@ -117,7 +115,7 @@ public class WrapLayout : LayoutController
         }
     }
 
-    public override void EnsureValidMetrics(LayoutDirection direction)
+    public override void MeasureSizes(LayoutDirection direction)
     {
         if (RectTransform == null) return;
 
@@ -139,15 +137,15 @@ public class WrapLayout : LayoutController
                 n++;
             }
             sum += _spacing * Max(0, n - 1);
-            _minWidth = maxChild + _padL + _padR;      // narrowest: the widest single child
-            _preferredWidth = sum + _padL + _padR;     // widest: everything on one row
+            _minWidth = maxChild + _padL + _padR;      // narrowest = the widest single child
+            _preferredWidth = sum + _padL + _padR;     // widest = everything on one row
             _flexibleWidth = 0f;
             return;
         }
 
-        // Vertical height depends on the wrap at the current width.
-        _measuredWidth = RectTransform.LocalComputeRect.width;
-        float innerW = RectTransform.LocalComputeRect.width - _padL - _padR;
+        // height depends on the wrap at the current width
+        _measuredWidth = RectTransform.ArrangedRect.width;
+        float innerW = RectTransform.ArrangedRect.width - _padL - _padR;
         if (innerW < 0f) innerW = 0f;
         MeasureChildren(children, innerW);
 

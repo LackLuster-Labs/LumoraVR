@@ -1,10 +1,7 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_back, unshaded, world_vertex_coords;
 
-// Vertex-animated bubbles for a BubbleFieldMesh. UV0 = (bubble index, part), UV2 = shape
-// parameters. Part 0 is the bubble sphere, 1 the neck it rises out of, 2 the ripple ring on the
-// floor. The previous version of this file raytraced every bubble in every pixel; the look is the
-// same, the cost is now the pixels a bubble actually covers. - xlinka
+// UV0 = (bubble index, part), UV2 = shape parameters. part 0 sphere, 1 neck, 2 floor ripple ring - xlinka
 
 uniform vec4 tint_a : source_color = vec4(0.72, 1.00, 0.92, 1.0);
 uniform vec4 tint_b : source_color = vec4(1.00, 0.56, 0.88, 1.0);
@@ -44,17 +41,12 @@ float blob_life(int i, float t) {
     return fract(t * rise_speed + phase);
 }
 
-// Per-bubble pop point in [0.62, 0.76]. Upper bound leaves head-room: the burst
-// + vanish windows tack on another ~0.03 of life (~0.2m of rise) before the
-// bubble is fully gone, and we want zero pops kissing the ceiling. Floor keeps
-// pops past halfway up so none feel premature. Each index gets a stable value
-// so the same bubble pops at the same height every cycle. - xlinka
 float blob_pop_life(int i) {
     return mix(0.62, 0.76, hash11(float(i) * 5.197 + 2.13));
 }
 
-// Polar disk distribution so balls stay inside the cylindrical ground rather than
-// poking past the rim like the old square layout did. sqrt(r) keeps density even. - xlinka
+// polar disk distribution so balls stay inside the cylindrical ground and don't poke past the rim. sqrt(r) keeps
+// density even -xlinka
 vec3 blob_center(int i, float t, vec3 origin) {
     float fi = float(i);
     float r_rand = hash11(fi * 1.137 + 7.31);
@@ -70,12 +62,6 @@ vec3 blob_center(int i, float t, vec3 origin) {
     return origin + vec3(rx, y, rz);
 }
 
-// Real-bubble pop, not a balloon deflation:
-//   pre-pop window  -> surface tension wobble (high-freq jitter)
-//   burst window    -> rapid outward expansion (~70%), no shrink
-//   vanish window   -> alpha+size cut to zero a few frames later
-// Fragment shader thins the alpha to a rim-only shell during burst so it
-// reads as a popping soap film rather than a growing sphere. - xlinka
 float blob_size(int i, float t) {
     float fi = float(i);
     float life = blob_life(i, t);
@@ -117,8 +103,7 @@ void vertex() {
     float life = blob_life(i, t);
     vec3 center = blob_center(i, t, origin);
 
-    // A bubble past the authored count collapses to a point and rasterises nothing, so the mesh's
-    // Count and the material's blob_count can disagree without one of them drawing garbage.
+    // past blob_count collapses to a point, so mesh Count and blob_count can disagree without drawing garbage
     float enabled = i < blob_count ? 1.0 : 0.0;
 
     vec3 world = center;
@@ -136,8 +121,8 @@ void vertex() {
         n = unit;
     } else if (part < 1.5) {
         float nr = neck_size(i, t) * enabled;
-        // Cap the thread short so a tall volume can't stretch it into a flagpole, and stop it inside
-        // the bubble's lower half so the two surfaces don't double up. - xlinka
+        // cap the thread short so a tall volume can't stretch it into a flagpole, and stop it inside the bubble's
+        // lower half so the two surfaces don't double up -xlinka
         float radius = blob_size(i, t);
         float neck_top = min(min(center.y - radius * 0.35, origin.y + volume_height), origin.y + 0.9);
         float base = origin.y - 0.02;
@@ -146,7 +131,7 @@ void vertex() {
             nr = 0.0;
             h = 0.0;
         }
-        // Tapers toward the bubble like a drip letting go, instead of a pole. - xlinka
+        
         float taper = mix(1.0, 0.30, UV2.y);
         float phi = UV2.x * TAU;
         vec2 c = vec2(cos(phi), sin(phi));
@@ -184,16 +169,14 @@ void shade_bubble(float t, vec3 cam, out vec3 albedo, out vec3 emission, out flo
     float rim = pow(1.0 - ndv, rim_falloff) * rim_strength;
     bool neck = v_part > 0.5;
 
-    // During the burst, alpha collapses to a rim-only shell so the bubble reads
-    // as a stretching soap film instead of a glowing sphere. Once vanish kicks
-    // in, the whole thing dies. - xlinka
+    // Burst retains only the rim; vanish then fades the entire shell.
     float burst_t = smoothstep(v_pop, v_pop + 0.022, v_life);
     float vanish_t = smoothstep(v_pop + 0.012, v_pop + 0.032, v_life);
     float born = smoothstep(0.02, 0.14, v_life);
     float shell = mix(1.0, clamp(fres * 1.9 + 0.12, 0.0, 1.0), burst_t);
     float life_alpha = born * (1.0 - vanish_t) * shell;
     float neck_alpha = neck ? 0.70 : 1.0;
-    // Sharp flash right at the rupture moment, peaks in a couple frames. - xlinka
+    
     float pop_flash = neck ? 0.0 : exp(-pow((v_life - (v_pop + 0.003)) * 38.0, 2.0));
 
     vec3 base = blob_color(v_world, t);
@@ -206,8 +189,6 @@ void fragment() {
     float t = TIME * time_scale;
 
     if (v_part > 1.5) {
-        // Floor ripple ring, the same shape the floor shader used to evaluate for every bubble in
-        // every pixel. Only the ring's own quad pays for it now. - xlinka
         float d = length(v_ring);
         float width = ripple_width + blob_smoothness * 0.025;
         float ring = 1.0 - smoothstep(width * 0.35, width, abs(d - v_ring_radius));

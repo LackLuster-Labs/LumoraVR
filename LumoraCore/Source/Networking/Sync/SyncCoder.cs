@@ -8,6 +8,7 @@ using System.Runtime.CompilerServices;
 using Lumora.Core;
 using Lumora.Core.Math;
 using Lumora.Core.Input;
+using Lumora.Core.Persistence;
 using Lumora.Nexus.Transport;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
@@ -29,15 +30,15 @@ public static class SyncCoder
         [typeof(float)] = (w, v) => w.Write((float)v),
         [typeof(double)] = (w, v) => w.Write((double)v),
         [typeof(string)] = (w, v) => w.Write((string)v ?? string.Empty),
-        // OriginalString, not ToString: that one lowercases the host, and a local:// machine id is
-        // case-sensitive, so the owner of a client-imported asset could never be found. -xlinka
+        // OriginalString NOT ToString. ToString lowercases the fucking host and a local:// machine id is
+        // case-sensitive
+        // so the owner of a client-imported asset is never found -xlinka
         [typeof(Uri)] = (w, v) => w.Write(((Uri)v)?.OriginalString ?? string.Empty),
         [typeof(float2)] = (w, v) => { var f = (float2)v; w.Write(f.x); w.Write(f.y); },
         [typeof(float3)] = (w, v) => { var f = (float3)v; w.Write(f.x); w.Write(f.y); w.Write(f.z); },
         [typeof(float4)] = (w, v) => { var f = (float4)v; w.Write(f.x); w.Write(f.y); w.Write(f.z); w.Write(f.w); },
         [typeof(int4)] = (w, v) => { var i = (int4)v; w.Write(i.x); w.Write(i.y); w.Write(i.z); w.Write(i.w); },
-        // The rest of the math types, so a value component on any of them replicates its value rather than an
-        // empty marker. Same set as DataTreeCoder: a type has to both replicate and save, or neither. -xlinka
+        // same set as DataTreeCoder, a type has to both replicate and save or neither -xlinka
         [typeof(int2)] = (w, v) => { var i = (int2)v; w.Write(i.x); w.Write(i.y); },
         [typeof(int3)] = (w, v) => { var i = (int3)v; w.Write(i.x); w.Write(i.y); w.Write(i.z); },
         [typeof(bool2)] = (w, v) => { var b = (bool2)v; w.Write(b.x); w.Write(b.y); },
@@ -48,15 +49,18 @@ public static class SyncCoder
         [typeof(char)] = (w, v) => w.Write((ushort)(char)v),
         [typeof(decimal)] = (w, v) => w.Write((decimal)v),
         [typeof(DateTime)] = (w, v) => w.Write(((DateTime)v).ToBinary()),
+        [typeof(TimeSpan)] = (w, v) => w.Write(((TimeSpan)v).Ticks),
+        [typeof(Guid)] = (w, v) => w.Write(((Guid)v).ToByteArray()),
+        [typeof(Half)] = (w, v) => w.Write((Half)v),
         [typeof(floatQ)] = (w, v) => { var q = (floatQ)v; w.Write(q.x); w.Write(q.y); w.Write(q.z); w.Write(q.w); },
         [typeof(color)] = (w, v) => { var c = (color)v; w.Write(c.r); w.Write(c.g); w.Write(c.b); w.Write(c.a); },
         [typeof(colorHDR)] = (w, v) => { var c = (colorHDR)v; w.Write(c.r); w.Write(c.g); w.Write(c.b); w.Write(c.a); },
         [typeof(RefID)] = (w, v) => w.Write((ulong)(RefID)v),
         [typeof(WorldDelegate)] = (w, v) => EncodeWorldDelegate(w, (WorldDelegate)v),
         [typeof(BoundingBox)] = (w, v) => EncodeBoundingBox(w, (BoundingBox)v),
-        // These three had no entry and went out as an empty marker, so every joiner read the default: a
-        // zero UV rect on every UI image and UI material, no rest pose on a skeleton builder, no forward
-        // axis on a humanoid rig. -xlinka
+        // without an entry these go out as an empty marker and every joiner reads the default
+        // zero UV rect on every UI image and material, no rest pose on a skeleton builder, no forward axis on a
+        // humanoid rig, a right mess -xlinka
         [typeof(Rect)] = (w, v) => { var r = (Rect)v; w.Write(r.x); w.Write(r.y); w.Write(r.width); w.Write(r.height); },
         [typeof(float4x4)] = (w, v) => EncodeMatrix(w, (float4x4)v),
         [typeof(float3x3)] = (w, v) => EncodeMatrix3(w, (float3x3)v),
@@ -84,10 +88,9 @@ public static class SyncCoder
         [typeof(string)] = r => r.ReadString(),
         [typeof(Uri)] = r =>
         {
-            // Bound the string before alloc, then use TryCreate so a malformed peer
-            // URI returns null instead of throwing. The outer Decode<T> catch tries
-            // to "resync" by reading a bool, which would actually desync the stream
-            // for Uri (its wire format is length-prefixed text, not a marker).
+            // bound before alloc, TryCreate so a malformed peer URI returns null. the outer Decode<T> catch reads a
+            // bool
+            // which desyncs a Uri cos the wire format is length-prefixed text with no marker
             var s = r.ReadBoundedString(NetworkLimits.MaxAssetUriBytes);
             if (string.IsNullOrEmpty(s)) return null!;
             return Uri.TryCreate(s, UriKind.RelativeOrAbsolute, out var u) ? u : null!;
@@ -106,6 +109,9 @@ public static class SyncCoder
         [typeof(char)] = r => (char)r.ReadUInt16(),
         [typeof(decimal)] = r => r.ReadDecimal(),
         [typeof(DateTime)] = r => DateTime.FromBinary(r.ReadInt64()),
+        [typeof(TimeSpan)] = r => new TimeSpan(r.ReadInt64()),
+        [typeof(Guid)] = r => new Guid(r.ReadBytes(16)),
+        [typeof(Half)] = r => r.ReadHalf(),
         [typeof(floatQ)] = r => new floatQ(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle()),
         [typeof(color)] = r => new color(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle()),
         [typeof(colorHDR)] = r => new colorHDR(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle()),
@@ -157,10 +163,7 @@ public static class SyncCoder
         [typeof(object)] = null!,
     };
 
-    // The value types a frame is mostly made of, written and read without going through object. The tables
-    // box every value they are handed, and with a crowd in that was a box per bone per pose, both ways, on the
-    // sync threads. Each case writes and reads exactly what its table entry does; everything else, enums not
-    // stored as int included, still goes through the tables. -xlinka
+    // avoids a box per bone per pose on the sync threads. each case writes exactly what its table entry does -xlinka
     private static class Int32Enum<T>
     {
         public static readonly bool Is = typeof(T).IsEnum && Enum.GetUnderlyingType(typeof(T)) == typeof(int);
@@ -237,9 +240,9 @@ public static class SyncCoder
             }
             catch (Exception ex)
             {
-                // Log error but don't crash - write default value instead
+                // don't crash the encode, write a null marker
                 LumoraLogger.Warn($"SyncCoder: Failed to encode {type}: {ex.Message}");
-                EncodeObject(writer, null!); // Write safe null marker
+                EncodeObject(writer, null!);
             }
             return;
         }
@@ -258,7 +261,14 @@ public static class SyncCoder
             return;
         }
 
-        // Instead of throwing, log the error and write a null marker
+        if (ScriptValueLanes.Holds(type))
+        {
+            foreach (var lane in ScriptValueLanes.Lanes(type, value))
+                writer.Write(lane);
+            return;
+        }
+
+        // unsupported type, no throw, write a null marker
         LumoraLogger.Warn($"SyncCoder: Type {type} not supported - using null encoding");
         EncodeObject(writer, null!);
     }
@@ -288,7 +298,7 @@ public static class SyncCoder
             catch (Exception ex)
             {
                 LumoraLogger.Warn($"SyncCoder: Failed to decode {type}: {ex.Message}");
-                // Try to consume a null marker to keep stream consistent
+                // consume a null marker to keep the stream aligned
                 try { reader.ReadBoolean(); } catch { }
                 return GetDefault<T>();
             }
@@ -307,9 +317,16 @@ public static class SyncCoder
             }
         }
 
-        // Instead of throwing, log the error and return default value
+        if (ScriptValueLanes.Holds(type))
+        {
+            var lanes = new ulong[ScriptValueLanes.LaneCount(type)];
+            for (int i = 0; i < lanes.Length; i++)
+                lanes[i] = reader.ReadUInt64();
+            return (T)ScriptValueLanes.Value(type, lanes);
+        }
+
         LumoraLogger.Warn($"SyncCoder: Type {type} not supported - using default value");
-        // Try to consume a null marker to keep stream consistent
+        // consume a null marker to keep the stream aligned
         try { reader.ReadBoolean(); } catch { }
         return GetDefault<T>();
     }
@@ -330,9 +347,8 @@ public static class SyncCoder
         return default!;
     }
 
-    // The default comparer already answers null against null and null against a value. Checking `a == null`
-    // here first boxed both values of a struct field on every write wherever the code ran unoptimized: the
-    // editor build, and every method before it tiers up. -xlinka
+    // no `a == null` check, it boxes struct values on every bloody write in unoptimized code. default comparer
+    // handles null -xlinka
     public static bool Equals<T>(T a, T b) => EqualityComparer<T>.Default.Equals(a, b);
 
     private static void EncodeWorldDelegate(BinaryWriter writer, WorldDelegate value)
@@ -483,8 +499,8 @@ public static class SyncCoder
         return null;
     }
 
-    // Same marker-then-payload shape as the nullable body node: an avatar's optional clip planes are
-    // a float? per plane, and a nullable with no coder silently falls through to the object encoder.
+    // marker then payload like the nullable body node. avatar clip planes are a float? each and a nullable with no
+    // coder silently falls through to the fucking object encoder
     private static void EncodeNullableFloat(BinaryWriter writer, float? value)
     {
         bool hasValue = value.HasValue;
@@ -505,8 +521,8 @@ public static class SyncCoder
         return null;
     }
 
-    // A grabbable's priority while held is an int?, and with no coder it went out as an empty marker: every
-    // other machine read null, and every encode of it printed a line to the console.
+    // a grabbables held priority is an int? and with no coder it goes as an empty marker, every other machine reads
+    // null and every encode logs a line
     private static void EncodeNullableInt(BinaryWriter writer, int? value)
     {
         bool hasValue = value.HasValue;
@@ -529,16 +545,14 @@ public static class SyncCoder
 
     private static void EncodeObject(BinaryWriter writer, object value)
     {
-        // For generic object type, we write a null marker to maintain stream consistency
-        // This prevents sync issues when object types are used in sync members
+        // System.Object members get a null marker so the stream stays aligned
         writer.Write(false); // false = no data
     }
 
-    // Returns null for System.Object.
     private static object DecodeObject(BinaryReader reader)
     {
-        // Read the null marker to maintain stream consistency
-        reader.ReadBoolean(); // consume the false value
+        // consume the null marker so the stream stays aligned
+        reader.ReadBoolean();
         return null!;
     }
 }

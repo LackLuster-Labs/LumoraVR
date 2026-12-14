@@ -5,9 +5,8 @@ using System;
 
 namespace Lumora.Shading;
 
-// The shader code a Run overload stands for. Ports are written {name}. Code with no semicolon is an
-// expression and becomes the one output; code with semicolons is statements that set every output.
-// Needs names the GlslLibrary functions the code calls; Stages says where it is allowed to run.
+// ports written {name}. no semicolon = expression, the one output. semicolons = statements setting every output
+// Needs = GlslLibrary functions called. Stages = where its allowed to run
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
 public sealed class GlslAttribute : Attribute
 {

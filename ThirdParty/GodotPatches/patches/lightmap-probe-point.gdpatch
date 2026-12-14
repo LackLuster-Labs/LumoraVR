@@ -1,0 +1,165 @@
+about: lightmap probe capture at a set point in the instance's own space instead of its bounds centre, so split pieces of one mesh share one sample
+
+@@ file: servers/rendering/rendering_server.h
+@@ hunk: probe point api
+@@ near: virtual void instance_geometry_set_visibility_range(RID p_instance, float p_min, float p_max, float p_min_margin, float p_max_margin, RSE::VisibilityRangeFadeMode p_fade_mode) = 0;
+@@ find
+	virtual void instance_geometry_set_visibility_range(RID p_instance, float p_min, float p_max, float p_min_margin, float p_max_margin, RSE::VisibilityRangeFadeMode p_fade_mode) = 0;
+	virtual void instance_geometry_set_lightmap(RID p_instance, RID p_lightmap, const Rect2 &p_lightmap_uv_scale, int p_lightmap_slice) = 0;
+	virtual void instance_geometry_set_lod_bias(RID p_instance, float p_lod_bias) = 0;
+	virtual void instance_geometry_set_transparency(RID p_instance, float p_transparency) = 0;
+@@ replace
+	virtual void instance_geometry_set_visibility_range(RID p_instance, float p_min, float p_max, float p_min_margin, float p_max_margin, RSE::VisibilityRangeFadeMode p_fade_mode) = 0;
+	virtual void instance_geometry_set_lightmap(RID p_instance, RID p_lightmap, const Rect2 &p_lightmap_uv_scale, int p_lightmap_slice) = 0;
+	// probe lit instances sample the baked probes at this point in their own space instead of their bounds centre - xlinka
+	virtual void instance_geometry_set_lightmap_probe_point(RID p_instance, bool p_enabled, const Vector3 &p_point) = 0;
+	virtual void instance_geometry_set_lod_bias(RID p_instance, float p_lod_bias) = 0;
+	virtual void instance_geometry_set_transparency(RID p_instance, float p_transparency) = 0;
+@@ end
+
+@@ file: servers/rendering/rendering_server.cpp
+@@ hunk: probe point binding
+@@ near: ClassDB::bind_method(D_METHOD("instance_geometry_set_visibility_range", "instance", "min", "max", "min_margin", "max_margin", "fade_mode"), &RenderingServer::instance_geometry_set_visibility_range);
+@@ find
+	ClassDB::bind_method(D_METHOD("instance_geometry_set_visibility_range", "instance", "min", "max", "min_margin", "max_margin", "fade_mode"), &RenderingServer::instance_geometry_set_visibility_range);
+	ClassDB::bind_method(D_METHOD("instance_geometry_set_lightmap", "instance", "lightmap", "lightmap_uv_scale", "lightmap_slice"), &RenderingServer::instance_geometry_set_lightmap);
+	ClassDB::bind_method(D_METHOD("instance_geometry_set_lod_bias", "instance", "lod_bias"), &RenderingServer::instance_geometry_set_lod_bias);
+
+@@ replace
+	ClassDB::bind_method(D_METHOD("instance_geometry_set_visibility_range", "instance", "min", "max", "min_margin", "max_margin", "fade_mode"), &RenderingServer::instance_geometry_set_visibility_range);
+	ClassDB::bind_method(D_METHOD("instance_geometry_set_lightmap", "instance", "lightmap", "lightmap_uv_scale", "lightmap_slice"), &RenderingServer::instance_geometry_set_lightmap);
+	ClassDB::bind_method(D_METHOD("instance_geometry_set_lightmap_probe_point", "instance", "enabled", "point"), &RenderingServer::instance_geometry_set_lightmap_probe_point);
+	ClassDB::bind_method(D_METHOD("instance_geometry_set_lod_bias", "instance", "lod_bias"), &RenderingServer::instance_geometry_set_lod_bias);
+
+@@ end
+
+@@ file: servers/rendering/rendering_server_default.h
+@@ hunk: probe point queued
+@@ near: FUNC6(instance_geometry_set_visibility_range, RID, float, float, float, float, RSE::VisibilityRangeFadeMode)
+@@ find
+	FUNC6(instance_geometry_set_visibility_range, RID, float, float, float, float, RSE::VisibilityRangeFadeMode)
+	FUNC4(instance_geometry_set_lightmap, RID, RID, const Rect2 &, int)
+	FUNC2(instance_geometry_set_lod_bias, RID, float)
+	FUNC2(instance_geometry_set_transparency, RID, float)
+@@ replace
+	FUNC6(instance_geometry_set_visibility_range, RID, float, float, float, float, RSE::VisibilityRangeFadeMode)
+	FUNC4(instance_geometry_set_lightmap, RID, RID, const Rect2 &, int)
+	FUNC3(instance_geometry_set_lightmap_probe_point, RID, bool, const Vector3 &)
+	FUNC2(instance_geometry_set_lod_bias, RID, float)
+	FUNC2(instance_geometry_set_transparency, RID, float)
+@@ end
+
+@@ file: servers/rendering/rendering_method.h
+@@ hunk: probe point method
+@@ near: virtual void instance_geometry_set_visibility_range(RID p_instance, float p_min, float p_max, float p_min_margin, float p_max_margin, RSE::VisibilityRangeFadeMode p_fade_mode) = 0;
+@@ find
+	virtual void instance_geometry_set_visibility_range(RID p_instance, float p_min, float p_max, float p_min_margin, float p_max_margin, RSE::VisibilityRangeFadeMode p_fade_mode) = 0;
+	virtual void instance_geometry_set_lightmap(RID p_instance, RID p_lightmap, const Rect2 &p_lightmap_uv_scale, int p_slice_index) = 0;
+	virtual void instance_geometry_set_lod_bias(RID p_instance, float p_lod_bias) = 0;
+	virtual void instance_geometry_set_shader_parameter(RID p_instance, const StringName &p_parameter, const Variant &p_value) = 0;
+@@ replace
+	virtual void instance_geometry_set_visibility_range(RID p_instance, float p_min, float p_max, float p_min_margin, float p_max_margin, RSE::VisibilityRangeFadeMode p_fade_mode) = 0;
+	virtual void instance_geometry_set_lightmap(RID p_instance, RID p_lightmap, const Rect2 &p_lightmap_uv_scale, int p_slice_index) = 0;
+	virtual void instance_geometry_set_lightmap_probe_point(RID p_instance, bool p_enabled, const Vector3 &p_point) = 0;
+	virtual void instance_geometry_set_lod_bias(RID p_instance, float p_lod_bias) = 0;
+	virtual void instance_geometry_set_shader_parameter(RID p_instance, const StringName &p_parameter, const Variant &p_value) = 0;
+@@ end
+
+@@ file: servers/rendering/renderer_scene_cull.h
+@@ hunk: probe point state
+@@ near: uint32_t lightmap_cull_index;
+@@ find
+		uint32_t lightmap_cull_index;
+		Vector<Color> lightmap_sh; //spherical harmonic
+
+		AABB aabb;
+@@ replace
+		uint32_t lightmap_cull_index;
+		Vector<Color> lightmap_sh; //spherical harmonic
+		// probe capture point in the instance's own space, the snap skips one blend after it changes - xlinka
+		Vector3 lightmap_probe_point;
+		bool lightmap_probe_point_enabled = false;
+		bool lightmap_capture_snap = false;
+
+		AABB aabb;
+@@ end
+
+@@ hunk: probe point declaration
+@@ near: virtual void instance_geometry_set_visibility_range(RID p_instance, float p_min, float p_max, float p_min_margin, float p_max_margin, RSE::VisibilityRangeFadeMode p_fade_mode);
+@@ find
+
+	virtual void instance_geometry_set_lightmap(RID p_instance, RID p_lightmap, const Rect2 &p_lightmap_uv_scale, int p_slice_index);
+	virtual void instance_geometry_set_lod_bias(RID p_instance, float p_lod_bias);
+
+@@ replace
+
+	virtual void instance_geometry_set_lightmap(RID p_instance, RID p_lightmap, const Rect2 &p_lightmap_uv_scale, int p_slice_index);
+	virtual void instance_geometry_set_lightmap_probe_point(RID p_instance, bool p_enabled, const Vector3 &p_point);
+	virtual void instance_geometry_set_lod_bias(RID p_instance, float p_lod_bias);
+
+@@ end
+
+@@ file: servers/rendering/renderer_scene_cull.cpp
+@@ hunk: probe point setter
+@@ near: geom->geometry_instance->set_use_lightmap(lightmap_instance_rid, p_lightmap_uv_scale, p_slice_index);
+@@ find
+}
+
+void RendererSceneCull::instance_geometry_set_lod_bias(RID p_instance, float p_lod_bias) {
+	Instance *instance = instance_owner.get_or_null(p_instance);
+@@ replace
+}
+
+void RendererSceneCull::instance_geometry_set_lightmap_probe_point(RID p_instance, bool p_enabled, const Vector3 &p_point) {
+	Instance *instance = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(instance);
+	ERR_FAIL_COND(p_enabled && !p_point.is_finite());
+
+	if (instance->lightmap_probe_point_enabled == p_enabled && (!p_enabled || instance->lightmap_probe_point == p_point)) {
+		return;
+	}
+
+	instance->lightmap_probe_point_enabled = p_enabled;
+	instance->lightmap_probe_point = p_point;
+	// a new point isnt movement so the capture jumps to it rather than fading across the whole terrain - xlinka
+	instance->lightmap_capture_snap = true;
+	_instance_queue_update(instance, false, false);
+}
+
+void RendererSceneCull::instance_geometry_set_lod_bias(RID p_instance, float p_lod_bias) {
+	Instance *instance = instance_owner.get_or_null(p_instance);
+@@ end
+
+@@ hunk: snap after a change
+@@ near: p_instance->aabb = new_aabb;
+@@ find
+
+void RendererSceneCull::_update_instance_lightmap_captures(Instance *p_instance) const {
+	bool first_set = p_instance->lightmap_sh.is_empty();
+	p_instance->lightmap_sh.resize(9); //using SH
+	p_instance->lightmap_target_sh.resize(9); //using SH
+@@ replace
+
+void RendererSceneCull::_update_instance_lightmap_captures(Instance *p_instance) const {
+	bool first_set = p_instance->lightmap_sh.is_empty() || p_instance->lightmap_capture_snap;
+	p_instance->lightmap_capture_snap = false;
+	p_instance->lightmap_sh.resize(9); //using SH
+	p_instance->lightmap_target_sh.resize(9); //using SH
+@@ end
+
+@@ hunk: capture at the point
+@@ near: continue; //we are inside, ignore exteriors
+@@ find
+
+		Transform3D to_bounds = lightmap->transform.affine_inverse();
+		Vector3 center = p_instance->transform.xform(p_instance->aabb.get_center()); //use aabb center
+
+		Vector3 lm_pos = to_bounds.xform(center);
+@@ replace
+
+		Transform3D to_bounds = lightmap->transform.affine_inverse();
+		// split pieces of one mesh each sampled their own centre and stepped at every seam, a shared point fixes it - xlinka
+		Vector3 center = p_instance->transform.xform(p_instance->lightmap_probe_point_enabled ? p_instance->lightmap_probe_point : p_instance->aabb.get_center()); //use aabb center
+
+		Vector3 lm_pos = to_bounds.xform(center);
+@@ end

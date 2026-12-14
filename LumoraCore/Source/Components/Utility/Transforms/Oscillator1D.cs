@@ -3,13 +3,10 @@
 
 using System;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Utility;
 
-// Drives a float that sweeps back and forth between two values.
-//
-// Driven off the shared clock, so every peer sees the same phase and a late joiner does not start the
-// sweep from its beginning. -xlinka
 [ComponentCategory("Utility/Transforms")]
 [DefaultUpdateOrder(-100)]
 public class Oscillator1D : Component
@@ -18,10 +15,11 @@ public class Oscillator1D : Component
 
     public readonly Sync<float> Max;
 
-    // In radians per second.
+    // radians per second
     public readonly Sync<float> Speed;
 
-    // Radians added to the phase, for running several of these out of step.
+    // radians, for running several out of step
+    [Quantity(typeof(AngleKind), "°")]
     public readonly Sync<float> Phase;
 
     public readonly FieldDrive<float> Target;

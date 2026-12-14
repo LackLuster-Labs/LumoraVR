@@ -8,8 +8,6 @@ using Lumora.Script;
 
 namespace Lumora.Fluids;
 
-// Somebody's foot or hand got stuck, past a fifth of full grip, or came free again, under a twentieth. Heard on every
-// machine, from the limbs each wearer publishes.
 [Node("Physics/Fluids/On Fluid Stuck", Description = "Reports when a hand or foot becomes stuck in fluid or comes free.")]
 public sealed class OnFluidStuck : EventNode<FluidStuck>
 {

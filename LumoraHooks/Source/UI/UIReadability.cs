@@ -24,7 +24,7 @@ public static class UIReadability
 
     public static int GetReadableResolutionScale(int requestedScale)
     {
-        // Keep authored resolution behavior; readability is handled by targeted font sizing.
+        // authored resolution kept, readability comes from targeted font sizing
         return Mathf.Max(1, requestedScale);
     }
 

@@ -6,26 +6,13 @@ using Lumora.Core.Math;
 
 namespace Lumora.Simulation.Particles;
 
-// Point history for every live trail in one system, as a fixed-stride slab plus a free list.
-//
-// Every trail gets the same MaxPoints-sized block, addressed as a ring, and a slot is claimed and
-// released by popping and pushing one integer. Nothing moves, nothing is defragmented, and the whole
-// store stops allocating the moment every slot has been used once - which is the point, because a
-// trail system churns slots at the emission rate and a per-trail allocator would be handing the GC a
-// steady stream of garbage for as long as the effect is on screen.
-//
-// The cost of the fixed stride is that a short trail still reserves a full block. That is a bounded,
-// up-front MaxTrails * MaxPoints and it is worth it: the alternative is a packing allocator that has
-// to relocate live trails mid-frame when a block runs out, which is where the alternatives spend
-// their time and their allocations. -xlinka
 internal sealed class TrailPointStore
 {
     private float3[] _positions = System.Array.Empty<float3>();
     private colorHDR[] _colors = System.Array.Empty<colorHDR>();
     private float[] _widths = System.Array.Empty<float>();
 
-    // Simulation time the point was laid, not an age counter: ageing by subtraction from the clock is
-    // one op for the whole trail instead of one per point per frame, and it cannot drift.
+    // sim time the point was laid, not an age. age = clock minus this, nothing to update per point per frame and no drift
     private float[] _times = System.Array.Empty<float>();
 
     private int[] _head = System.Array.Empty<int>();
@@ -41,8 +28,7 @@ internal sealed class TrailPointStore
 
     public int UsedSlots => SlotCapacity - _freeCount;
 
-    // Resizes the slab. Everything currently stored is dropped, so callers must release their slots
-    // first; reshaping while trails are live has no sane answer and pretending otherwise hides bugs.
+    // drops everything stored so callers have to release slots first
     public void Configure(int slotCapacity, int pointsPerSlot)
     {
         slotCapacity = System.Math.Max(1, slotCapacity);
@@ -69,8 +55,7 @@ internal sealed class TrailPointStore
         _freeCount = SlotCapacity;
         for (int i = 0; i < SlotCapacity; i++)
         {
-            // Handed out from the end, so a fresh store issues slot 0 first and the debug view reads
-            // in the order trails were created.
+            // handed out from the end so a fresh store issues slot 0 first and the debug view reads in creation order
             _free[i] = SlotCapacity - 1 - i;
             _head[i] = 0;
             _count[i] = 0;
@@ -101,8 +86,7 @@ internal sealed class TrailPointStore
 
     public bool IsFull(int slot) => _count[slot] >= PointsPerSlot;
 
-    // Raw index of the point `age` places back from the head. 0 is the newest point, CountOf-1 the
-    // oldest. Anything outside that range is the caller's bug, not a wrap.
+    // age 0 is the newest point, CountOf-1 the oldest. outside that is a caller bug, not a wrap
     public int RawIndex(int slot, int age)
     {
         int offset = _head[slot] - age;
@@ -111,8 +95,7 @@ internal sealed class TrailPointStore
         return slot * PointsPerSlot + offset;
     }
 
-    // Pushes a new head point. When the ring is full this overwrites the oldest point, which is the
-    // MaxPoints cap doing its job.
+    // a full ring overwrites the oldest point, that's the MaxPoints cap
     public int Push(int slot, in float3 position, in colorHDR color, float width, float time)
     {
         int head = _head[slot];
@@ -138,7 +121,7 @@ internal sealed class TrailPointStore
         return raw;
     }
 
-    // Drops the oldest point. The head does not move, so the newest point keeps its index.
+    // head doesn't move, the newest point keeps its index
     public void DropOldest(int slot)
     {
         if (_count[slot] > 0)

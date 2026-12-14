@@ -8,10 +8,9 @@ using Lumora.Script;
 
 namespace Lumora.Shading;
 
-// Constants as shader code. Only numbers and true/false ever reach the source from a graph, spelled here
-// with the invariant culture, so the text a graph compiles to is the same on every machine. A picked
-// color is sRGB and shader math is linear, so a color constant is decoded on the way in, the way a
-// source_color uniform is. -xlinka
+// only numbers and true/false reach the shader text from a graph, invariant culture so its the same text on every
+// machine
+// a picked color is sRGB and shader math linear so color constants get decoded on the way in -xlinka
 public static class GlslLiteral
 {
     public static string Float(double value)
@@ -59,7 +58,7 @@ public static class GlslLiteral
         _ => throw new ArgumentException("a texture has no literal"),
     };
 
-    // A constant from a graph for a port of the given type, or null when the value does not fit it.
+    // graph constant for a port of the given type, null when it doesn't fit
     public static GlslValue? FromValue(GraphValue value, ShaderType type)
     {
         switch (value.Kind)
@@ -75,7 +74,6 @@ public static class GlslLiteral
         }
     }
 
-    // A constant a node's C# signature gives as a default.
     public static GlslValue? FromDefault(object? value, ShaderType type) => value switch
     {
         bool b => FromNumbers(new[] { b ? 1.0 : 0.0 }, type, fromBool: true, b),
@@ -117,7 +115,7 @@ public static class GlslLiteral
         }
     }
 
-    // Numbers exactly as given, for a uniform's default: a source_color uniform decodes its own.
+    // numbers exactly as given for a uniform default, a source_color uniform decodes its own
     public static string Numbers(ShaderType type, double[] numbers)
     {
         foreach (var n in numbers)
@@ -133,7 +131,7 @@ public static class GlslLiteral
         };
     }
 
-    // One number fills every part; fewer parts than the type has leave the rest at the pad value.
+    // one number fills every part, fewer parts than the type has pad the rest with pad
     private static string Vector(ShaderType type, double[] numbers, double pad)
     {
         int width = ShaderTypes.Width(type);
@@ -157,7 +155,7 @@ public static class GlslLiteral
 
     private static double Linear(double c) => ColorSpace.GammaToLinear((float)c);
 
-    // Inside a constructor's brackets a negative number needs no brackets of its own.
+    // inside constructor brackets a negative number needs no brackets of its own
     private static string Arg(double value)
     {
         var text = Float(value);

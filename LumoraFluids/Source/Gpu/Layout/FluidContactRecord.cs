@@ -5,8 +5,7 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Fluids;
 
-// A body part in contact this frame, for the local user (and on the keeper, everyone near kept systems).
-// std430, 16 B; FluidLayout.glsli declares the same bytes.
+// std430, 16 B, FluidLayout.glsli declares the same bytes
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct FluidContactRecord
 {

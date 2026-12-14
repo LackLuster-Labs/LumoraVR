@@ -3,35 +3,42 @@
 
 using System;
 using Lumora.Core.Math;
+using Lumora.Core.Persistence;
 using Lumora.Core.Phos;
+using Lumora.Script;
 
 namespace Lumora.Core.Components.Meshes;
 
-/// <summary>
-/// Procedural cone (conical-frustum) mesh component. Generates cone geometry from RadiusBase,
-/// RadiusTop, Height and Segments. RadiusTop = 0 gives a true cone tapering to a point.
-/// </summary>
-[ComponentCategory("Assets/Procedural Meshes")]
+// v1 sides start at +Z and V runs from the top edge. older saves keep their old seam and V through LegacyLayout in
+// TypeMigrations, untick it for the corrected layout
+[SaveTypeVersion(1)]
+[ComponentCategory("Assets/Meshes")]
 public class ConeMesh : ProceduralMesh
 {
-    // Sync Fields
 
-    /// <summary>Radius at the base (bottom) of the cone</summary>
-    public readonly Sync<float> RadiusBase;
+    [Quantity(typeof(DistanceKind))]
+    [OldName("RadiusBase")]
+    public readonly Sync<float> BottomRadius;
 
-    /// <summary>Radius at the top (0 = a point)</summary>
-    public readonly Sync<float> RadiusTop;
+    // 0 = a point
+    [Quantity(typeof(DistanceKind))]
+    [OldName("RadiusTop")]
+    public readonly Sync<float> TopRadius;
 
-    /// <summary>Height of the cone</summary>
+    [Quantity(typeof(DistanceKind))]
     public readonly Sync<float> Height;
 
-    /// <summary>Number of radial segments</summary>
     public readonly Sync<int> Segments;
 
-    /// <summary>UV scale for texture mapping</summary>
     public readonly Sync<float2> UVScale;
 
-    // Private State
+    // off leaves both ends open
+    public readonly Sync<bool> Caps;
+
+    public readonly Sync<bool> FlatShading;
+
+    // seam at +X and V counting up, how cones were saved before
+    public readonly Sync<bool> LegacyLayout;
 
     private PhosCone? cone;
     private float _radiusBase;
@@ -39,46 +46,55 @@ public class ConeMesh : ProceduralMesh
     private float _height;
     private int _segments;
     private float2 _uvScale;
-
-    // Constructor
+    private bool _caps;
+    private bool _flatShading;
+    private bool _legacy;
 
     public ConeMesh()
     {
-        RadiusBase = new Sync<float>(this, 0.5f);
-        RadiusTop = new Sync<float>(this, 0f);
+        BottomRadius = new Sync<float>(this, 0.5f);
+        TopRadius = new Sync<float>(this, 0f);
         Height = new Sync<float>(this, 1f);
         Segments = new Sync<int>(this, 32);
         UVScale = new Sync<float2>(this, new float2(1f, 1f));
+        Caps = new Sync<bool>(this, true);
+        FlatShading = new Sync<bool>(this, false);
+        LegacyLayout = new Sync<bool>(this, false);
     }
-
-    // Lifecycle
 
     public override void OnAwake()
     {
         base.OnAwake();
 
-        SubscribeToChanges(RadiusBase);
-        SubscribeToChanges(RadiusTop);
+        SubscribeToChanges(BottomRadius);
+        SubscribeToChanges(TopRadius);
         SubscribeToChanges(Height);
         SubscribeToChanges(Segments);
         SubscribeToChanges(UVScale);
+        SubscribeToChanges(Caps);
+        SubscribeToChanges(FlatShading);
+        SubscribeToChanges(LegacyLayout);
     }
 
-    // Mesh Generation
+    protected override bool BuildsOffThread => true;
 
     protected override void PrepareAssetUpdateData()
     {
-        _radiusBase = RadiusBase.Value;
-        _radiusTop = RadiusTop.Value;
+        _radiusBase = BottomRadius.Value;
+        _radiusTop = TopRadius.Value;
         _height = Height.Value;
         _segments = System.Math.Max(3, Segments.Value);
         _uvScale = UVScale.Value;
+        _caps = Caps.Value;
+        _flatShading = FlatShading.Value;
+        _legacy = LegacyLayout.Value;
     }
 
     protected override void UpdateMeshData(PhosMesh mesh)
     {
-        bool segmentsChanged = cone != null && cone.Segments != _segments;
-        uploadHint[MeshUploadHint.Flag.Geometry] = cone == null || segmentsChanged;
+        bool segmentsChanged = cone != null && (cone.Segments != _segments || cone.Caps != _caps || cone.FlatShading != _flatShading
+            || cone.LegacyLayout != _legacy);
+        meshChanges[MeshChanges.Part.Geometry] = cone == null || segmentsChanged;
 
         if (cone == null || segmentsChanged)
         {
@@ -87,7 +103,7 @@ public class ConeMesh : ProceduralMesh
 
             var submesh = new PhosTriangleSubmesh(mesh);
             mesh.Submeshes.Add(submesh);
-            cone = new PhosCone(submesh, _segments);
+            cone = new PhosCone(submesh, _segments, _caps, _flatShading, _legacy);
         }
 
         cone.RadiusBase = _radiusBase;
@@ -100,5 +116,12 @@ public class ConeMesh : ProceduralMesh
     protected override void ClearMeshData()
     {
         cone = null;
+    }
+
+    public void CreateConeCollider()
+    {
+        var collider = Slot.AttachComponent<ConeCollider>();
+        collider.Radius.CreateDrive(() => BottomRadius.Value);
+        collider.Height.CreateDrive(() => Height.Value);
     }
 }

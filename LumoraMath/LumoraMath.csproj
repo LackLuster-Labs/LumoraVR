@@ -11,7 +11,7 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <Description>LumoraMath - Math primitives (float2/3/4, floatQ, color, matrices, bounds) and mesh buffer types. Platform-agnostic leaf assembly.</Description>
+    <Description>Math primitives and mesh buffers.</Description>
     <Company>Lumora Project</Company>
     <Product>LumoraMath</Product>
     <Version>0.1.0</Version>

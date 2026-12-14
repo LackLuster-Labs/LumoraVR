@@ -6,7 +6,6 @@ using System.Collections.Generic;
 
 namespace Lumora.Core.Components;
 
-// One adapter per value type, made once.
 public static class ClipTrackAdapters
 {
     private static readonly Dictionary<Type, IClipTrackAdapter> Cache = new();

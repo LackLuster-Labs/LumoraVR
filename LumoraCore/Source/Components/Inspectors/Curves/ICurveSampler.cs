@@ -3,13 +3,11 @@
 
 namespace Lumora.Core.Components;
 
-// Evaluates one track's keys exactly the way playback does, one channel at a time.
 public interface ICurveSampler
 {
-    // Carry is the previous sample on the same channel, for rotations to stay continuous across the
-    // +-180 seam. NaN starts fresh.
+    // carry is the previous sample on the same channel so rotations stay continuous across the +-180 seam. NaN starts fresh
     float Sample(int channel, float time, ref float carry);
 
-    // A full key at this time, every channel filled from the curve as it stands.
+    // full key at this time, every channel sampled from the current curve
     CurveKeyRow RowAt(float time);
 }

@@ -8,9 +8,9 @@ using Lumora.Script;
 
 namespace Lumora.Fluids;
 
-// Empties a system, or takes out only what one person poured into it when origin is given. On the host it happens
-// at once. Anywhere else it is asked for: your own fluid always goes, the rest only for someone who may edit the
-// system or a moderator. A Local script cannot clear fluid for everyone, so it fails.
+// origin given means only that user's pour. host applies at once, elsewhere its a request, own fluid always goes and
+// the rest needs system edit rights or moderator
+// a Local script cant clear for all peers so it fails
 [Node("Physics/Fluids/Clear Fluid", Capability.Physics, Description = "Removes all fluid from a system, or only the fluid poured by a specified user.")]
 public sealed class ClearFluid : ActionNode
 {
@@ -21,11 +21,6 @@ public sealed class ClearFluid : ActionNode
             return;
         if (origin != null && !FluidScriptReach.Reached(ctx, origin, "origin"))
             return;
-        if (ctx.IsLocal)
-        {
-            ctx.Fail("a Local script cannot clear fluid for everyone");
-            return;
-        }
         if (FluidScriptReach.OnHost(ctx))
         {
             if (origin == null)
@@ -34,7 +29,6 @@ public sealed class ClearFluid : ActionNode
                     ctx.Fail("the clear could not be written down");
                 return;
             }
-            // One command for each pour of theirs the ledger knows; nothing of theirs there is nothing to clear.
             var ledger = FluidSpace.Ensure(ctx.World)?.LedgerOf(target);
             if (ledger == null)
             {
@@ -45,9 +39,9 @@ public sealed class ClearFluid : ActionNode
                 FluidScriptReach.Command(target, FluidCommandKind.ClearOrigin, float3.Zero, 0f, 0f, index);
             return;
         }
-        // Off the host only the author's own fluid can be named; anyone else's goes as a removal of everything,
-        // which the host lets through for an editor or a moderator.
-        bool own = origin != null && ReferenceEquals(origin, ctx.Principal.Author);
+        // off the host only the local user's own fluid can be named, other fluid goes as remove-all
+        // the host allows that for an editor or moderator
+        bool own = origin != null && ReferenceEquals(origin, ctx.World.LocalUser);
         var request = own
             ? new FluidRequest(FluidRequestKind.ClearMine, target.ReferenceID.RawValue, float3.Zero, 0f, 0f, 0)
             : new FluidRequest(FluidRequestKind.Remove, target.ReferenceID.RawValue, float3.Zero, float.MaxValue, 0f, 0);

@@ -3,8 +3,7 @@
 
 namespace Lumora.Script;
 
-// What a For Each walks. The host that runs the script lists the items. The overlap sources are
-// searched once, with the node's query floats, and the loop walks what that found.
+// the host lists the items. overlap sources are searched once with the node's query floats, the loop walks the result
 public enum EachSource : byte
 {
     Users,

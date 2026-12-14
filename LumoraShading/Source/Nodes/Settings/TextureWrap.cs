@@ -3,7 +3,6 @@
 
 namespace Lumora.Shading;
 
-// What a texture shows past its edges: itself again, or its edge pixels.
 public enum TextureWrap : byte
 {
     Repeat,

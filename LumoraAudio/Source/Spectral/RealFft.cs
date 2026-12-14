@@ -8,15 +8,6 @@ using System.Runtime.InteropServices;
 
 namespace Lumora.Audio;
 
-// The FFT of real samples: Size values in, the Size / 2 + 1 bins that carry them out.
-//
-// An even length packs even samples into the real part and odd samples into the imaginary part of a
-// complex transform half as long, then pulls the two spectra apart with one twiddle pass, so a real
-// transform costs a little over half a complex one. Bins 0 and Size / 2 are real; the imaginary parts
-// of those two come out zero and are ignored going back. An odd length has no halves to pair and runs as
-// a full complex transform.
-//
-// Shared the same way ComplexFft is: planned once per length, immutable, scratch from the caller. -xlinka
 public sealed class RealFft
 {
     private static readonly ConcurrentDictionary<int, RealFft> Plans = new();
@@ -24,7 +15,7 @@ public sealed class RealFft
     private readonly ComplexFft _complex;
     private readonly bool _paired;
 
-    // W(N)^k = (cos, -sin)(2 pi k / N) for k up to a quarter of the length.
+    // W(N)^k = (cos, -sin)(2 pi k / N) for k up to a quarter of the length
     private readonly float[] _twiddleRe;
     private readonly float[] _twiddleIm;
 
@@ -74,7 +65,7 @@ public sealed class RealFft
     public void Inverse(ReadOnlySpan<float> real, ReadOnlySpan<float> imaginary, Span<float> output, bool scale = true)
         => Inverse(real, imaginary, output, ComplexFft.ThreadScratch(ScratchLength), scale);
 
-    // Unscaled: bin k is sum x[n] exp(-2 pi i n k / Size).
+    // unscaled, bin k is sum x[n] exp(-2 pi i n k / Size)
     public void Forward(ReadOnlySpan<float> input, Span<float> real, Span<float> imaginary, Span<float> scratch)
     {
         int size = Size;
@@ -118,8 +109,8 @@ public sealed class RealFft
         Unsafe.Add(ref xr, half) = z0r - z0i;
         Unsafe.Add(ref xi, half) = 0f;
 
-        // Z[k] = E[k] + i O[k], with E and O the transforms of the even and odd samples; X[k] = E + W O and
-        // X[half - k] = conj(E - W O), so both ends are made from one pair.
+        // Z[k] = E[k] + i O[k], E and O = transforms of the even and odd samples
+        // X[k] = E + W O and X[half - k] = conj(E - W O), so both ends come from one pair
         for (int k = 1; k <= half / 2; k++)
         {
             int j = half - k;
@@ -142,8 +133,7 @@ public sealed class RealFft
         }
     }
 
-    // Scaled by 1/Size unless told otherwise; unscaled gives Size times the samples, which is what a caller
-    // wants that has already folded the scale into its own numbers.
+    // scaled by 1/Size by default. unscaled gives Size times the samples
     public void Inverse(ReadOnlySpan<float> real, ReadOnlySpan<float> imaginary, Span<float> output, Span<float> scratch, bool scale = true)
     {
         int size = Size;
@@ -180,7 +170,7 @@ public sealed class RealFft
         ref float twr = ref MemoryMarshal.GetArrayDataReference(_twiddleRe);
         ref float twi = ref MemoryMarshal.GetArrayDataReference(_twiddleIm);
 
-        // Z' = g Z with g = 1/half for samples out, 2 for Size times them, and the 1/2 of E and O folded in.
+        // Z' = g Z with g = 1/half for samples out, 2 for Size times them, and the 1/2 of E and O folded in
         float g = scale ? 0.5f / half : 1f;
         float x0 = xr;
         float xh = Unsafe.Add(ref xr, half);

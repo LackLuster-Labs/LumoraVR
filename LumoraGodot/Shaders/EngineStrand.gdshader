@@ -1,6 +1,5 @@
 shader_type spatial;
-// cull_disabled, unlike the billboard particle shader: a ribbon has a back and you WILL be standing
-// behind half of one at any moment.
+// Ribbons need cull_disabled because either side may face the viewer.
 render_mode blend_add, depth_draw_never, cull_disabled, unshaded;
 
 uniform float emission_strength : hint_range(0.0, 6.0) = 1.4;

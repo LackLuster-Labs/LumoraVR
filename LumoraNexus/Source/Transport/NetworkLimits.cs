@@ -3,43 +3,37 @@
 
 namespace Lumora.Nexus.Transport;
 
-// Hard upper bounds for any size/count field that crosses the network trust
-// boundary. Anything a peer can declare must be checked against one of these
-// before allocation. Treat the values as defensive ceilings - the legitimate
-// traffic should never come close.
 public static class NetworkLimits
 {
-    public const int MaxControlMessagePayload = 1 * 1024 * 1024; // 1 MB
+    public const int MaxControlMessagePayload = 1 * 1024 * 1024;
 
-    public const int MaxStreamMessageData = 256 * 1024; // 256 KB
+    public const int MaxStreamMessageData = 256 * 1024;
 
     public const int MaxStreamEntriesPerMessage = 256;
 
-    public const int MaxStreamEntryData = 64 * 1024; // 64 KB
+    public const int MaxStreamEntryData = 64 * 1024;
 
-    // A transfer streams to disk a chunk at a time, so this bounds the file a peer can make us write,
-    // not memory.
-    public const long MaxAssetTransferTotalBytes = 64L * 1024 * 1024 * 1024; // 64 GB
+    // a transfer streams to disk a chunk at a time, so this bounds the file a peer can make us write, not memory
+    public const long MaxAssetTransferTotalBytes = 64L * 1024 * 1024 * 1024;
 
-    public const int MaxAssetChunkBytes = 256 * 1024; // 256 KB
+    public const int MaxAssetChunkBytes = 256 * 1024;
 
-    public const int MaxLanAnnouncementBytes = 64 * 1024; // 64 KB
+    public const int MaxLanAnnouncementBytes = 64 * 1024;
 
     public const int MaxPendingConnections = 64;
 
     public const int MaxPendingPerIP = 4;
 
-    public const int MaxAssetUriBytes = 4 * 1024; // 4 KB
+    public const int MaxAssetUriBytes = 4 * 1024;
 
-    // A file extension declared alongside a transferred asset. Real ones are four or five bytes; this
-    // only exists so a peer cannot make the reader allocate on a declared length.
+    // declared file extension of a transferred asset. real ones are 4 or 5 bytes, this cap only stops a peer making
+    // us allocate on a declared length
     public const int MaxAssetFormatBytes = 64;
 
-    // Sized for codec frames (e.g. Opus 60 ms approx 960 B at 128 kbps); 4 KB leaves generous headroom.
+    // sized for codec frames (Opus 60 ms is ~960 B at 128 kbps), 4 KB is plenty of headroom
     public const int MaxRawFrameBytes = 4 * 1024;
 
-    // A peer declares the uncompressed length in the compression envelope; this caps the buffer we
-    // allocate for it so a crafted frame can't force a huge allocation. Sized generously so a large
-    // full-world-state batch in one frame is never falsely rejected.
-    public const int MaxDecompressedFrameBytes = 16 * 1024 * 1024; // 16 MB
+    // caps the peer-declared uncompressed length so a crafted frame can't force a huge allocation
+    // big enough that a full world state batch in one frame never gets rejected
+    public const int MaxDecompressedFrameBytes = 16 * 1024 * 1024;
 }

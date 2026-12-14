@@ -4,85 +4,88 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using Lumora.Core.Assets;
 
 namespace Lumora.Core.Components.Import;
 
 public static class AssetHelper
 {
-    private static readonly Dictionary<string, AssetClass> _byExtension = new(StringComparer.OrdinalIgnoreCase)
+    // pictures, models, object files and volumes come from the lists each kind's own importer reads, so a file never
+    // gets sorted into a kind whose importer then refuses it -xlinka
+    private static Dictionary<string, AssetKind> Table()
     {
-        // Texture
-        { ".png", AssetClass.Texture }, { ".jpg", AssetClass.Texture }, { ".jpeg", AssetClass.Texture },
-        { ".webp", AssetClass.Texture }, { ".bmp", AssetClass.Texture }, { ".gif", AssetClass.Texture },
-        { ".tga", AssetClass.Texture }, { ".tif", AssetClass.Texture }, { ".tiff", AssetClass.Texture },
-        { ".exr", AssetClass.Texture }, { ".hdr", AssetClass.Texture }, { ".psd", AssetClass.Texture },
+        var table = new Dictionary<string, AssetKind>(Named, StringComparer.OrdinalIgnoreCase);
+        foreach (var extension in PictureFormats.Extensions)
+            table[extension] = AssetKind.Texture;
+        foreach (var extension in ModelImporter.SupportedExtensions)
+            table[extension] = AssetKind.Model;
+        foreach (var extension in ImportDispatcher.ObjectFiles)
+            table[extension] = AssetKind.Object;
+        foreach (var extension in ImportDispatcher.WorldFiles)
+            table[extension] = AssetKind.Object;
+        table[CubeLutFile.Extension] = AssetKind.Volume;
+        table[VolumeTextureFile.Extension] = AssetKind.Volume;
+        return table;
+    }
 
-        // Model
-        { ".obj", AssetClass.Model }, { ".fbx", AssetClass.Model }, { ".glb", AssetClass.Model },
-        { ".gltf", AssetClass.Model }, { ".dae", AssetClass.Model }, { ".blend", AssetClass.Model },
-        { ".stl", AssetClass.Model }, { ".3ds", AssetClass.Model }, { ".ply", AssetClass.Model },
-        { ".x3d", AssetClass.Model },
-
+    private static readonly Dictionary<string, AssetKind> Named = new(StringComparer.OrdinalIgnoreCase)
+    {
         // PointCloud
-        { ".pts", AssetClass.PointCloud }, { ".xyz", AssetClass.PointCloud }, { ".pcd", AssetClass.PointCloud },
+        { ".pts", AssetKind.PointCloud }, { ".xyz", AssetKind.PointCloud }, { ".pcd", AssetKind.PointCloud },
 
-        // Video
-        { ".mp4", AssetClass.Video }, { ".mov", AssetClass.Video }, { ".avi", AssetClass.Video },
-        { ".webm", AssetClass.Video }, { ".mkv", AssetClass.Video }, { ".m4v", AssetClass.Video },
-        { ".wmv", AssetClass.Video }, { ".flv", AssetClass.Video }, { ".ts", AssetClass.Video },
-        { ".ogv", AssetClass.Video },
-        // Manifests, not containers: what a live or adaptive stream actually hands out.
-        { ".m3u8", AssetClass.Video }, { ".mpd", AssetClass.Video },
+        { ".mp4", AssetKind.Video }, { ".mov", AssetKind.Video }, { ".avi", AssetKind.Video },
+        { ".webm", AssetKind.Video }, { ".mkv", AssetKind.Video }, { ".m4v", AssetKind.Video },
+        { ".wmv", AssetKind.Video }, { ".flv", AssetKind.Video }, { ".ts", AssetKind.Video },
+        { ".ogv", AssetKind.Video },
+        // manifests not containers, what a live or adaptive stream serves
+        { ".m3u8", AssetKind.Video }, { ".mpd", AssetKind.Video },
 
-        // Audio
-        { ".mp3", AssetClass.Audio }, { ".wav", AssetClass.Audio }, { ".wave", AssetClass.Audio },
-        { ".ogg", AssetClass.Audio }, { ".oga", AssetClass.Audio },
-        { ".flac", AssetClass.Audio }, { ".m4a", AssetClass.Audio }, { ".aac", AssetClass.Audio },
-        { ".opus", AssetClass.Audio }, { ".aiff", AssetClass.Audio },
+        { ".mp3", AssetKind.Audio }, { ".wav", AssetKind.Audio }, { ".wave", AssetKind.Audio },
+        { ".ogg", AssetKind.Audio }, { ".oga", AssetKind.Audio },
+        { ".flac", AssetKind.Audio }, { ".m4a", AssetKind.Audio }, { ".aac", AssetKind.Audio },
+        { ".opus", AssetKind.Audio }, { ".aiff", AssetKind.Audio },
 
-        // Font
-        { ".ttf", AssetClass.Font }, { ".otf", AssetClass.Font },
-        { ".woff", AssetClass.Font }, { ".woff2", AssetClass.Font },
+        { ".ttf", AssetKind.Font }, { ".otf", AssetKind.Font },
+        { ".woff", AssetKind.Font }, { ".woff2", AssetKind.Font },
+        { ".ttc", AssetKind.Font }, { ".otc", AssetKind.Font },
 
         // Subtitle
-        { ".srt", AssetClass.Subtitle }, { ".vtt", AssetClass.Subtitle }, { ".ass", AssetClass.Subtitle },
-        { ".ssa", AssetClass.Subtitle },
+        { ".srt", AssetKind.Subtitle }, { ".vtt", AssetKind.Subtitle }, { ".ass", AssetKind.Subtitle },
+        { ".ssa", AssetKind.Subtitle },
 
-        // Animation
-        { ".bvh", AssetClass.Animation },
+        { ".bvh", AssetKind.Animation },
 
-        // Lumora object / scene
-        { ".lumora", AssetClass.Object }, { ".lumoraobj", AssetClass.Object },
-        { ".lumoraworld", AssetClass.Object },
-
-        // Text
-        { ".txt", AssetClass.Text }, { ".md", AssetClass.Text }, { ".rst", AssetClass.Text },
-        { ".log", AssetClass.Text }, { ".csv", AssetClass.Text }, { ".tsv", AssetClass.Text },
-        { ".json", AssetClass.Text }, { ".xml", AssetClass.Text }, { ".yaml", AssetClass.Text },
-        { ".yml", AssetClass.Text }, { ".toml", AssetClass.Text }, { ".ini", AssetClass.Text },
+        { ".txt", AssetKind.Text }, { ".md", AssetKind.Text }, { ".rst", AssetKind.Text },
+        { ".log", AssetKind.Text }, { ".csv", AssetKind.Text }, { ".tsv", AssetKind.Text },
+        { ".json", AssetKind.Text }, { ".xml", AssetKind.Text }, { ".yaml", AssetKind.Text },
+        { ".yml", AssetKind.Text }, { ".toml", AssetKind.Text }, { ".ini", AssetKind.Text },
+        { ".cfg", AssetKind.Text }, { ".conf", AssetKind.Text }, { ".cs", AssetKind.Text },
+        { ".py", AssetKind.Text }, { ".css", AssetKind.Text }, { ".html", AssetKind.Text },
+        { ".htm", AssetKind.Text }, { ".c", AssetKind.Text }, { ".cc", AssetKind.Text },
+        { ".cpp", AssetKind.Text }, { ".h", AssetKind.Text }, { ".hpp", AssetKind.Text },
+        { ".java", AssetKind.Text }, { ".lua", AssetKind.Text },
 
         // Document
-        { ".pdf", AssetClass.Document }, { ".doc", AssetClass.Document }, { ".docx", AssetClass.Document },
-        { ".rtf", AssetClass.Document }, { ".odt", AssetClass.Document }, { ".epub", AssetClass.Document },
+        { ".pdf", AssetKind.Document }, { ".doc", AssetKind.Document }, { ".docx", AssetKind.Document },
+        { ".rtf", AssetKind.Document }, { ".odt", AssetKind.Document }, { ".epub", AssetKind.Document },
 
-        // Volume / cubemap
-        { ".cube", AssetClass.Volume },
+        // object packages are self-contained archives, every mesh texture and clip the object references is inside so
+        // import never needs the network
+        { ".resonitepackage", AssetKind.Package },
 
-        // Shared object packages. Self-contained archives: every mesh, texture and clip the object
-        // references travels inside the file, so importing one never needs the network.
-        { ".resonitepackage", AssetClass.Package },
+        { ".unitypackage", AssetKind.Package },
 
-        // Unity packages: a project folder's worth of models, materials and textures, read by its own
-        // dialog because what comes across is decided per model, not per file.
-        { ".unitypackage", AssetClass.Package },
+        { ".gdshader", AssetKind.Shader }, { ".lumshader", AssetKind.Shader }, { ".glsl", AssetKind.Shader },
+        { ".hlsl", AssetKind.Shader }, { ".shader", AssetKind.Shader },
 
-        // Shader
-        { ".gdshader", AssetClass.Shader }, { ".lumshader", AssetClass.Shader }, { ".glsl", AssetClass.Shader },
-        { ".hlsl", AssetClass.Shader }, { ".shader", AssetClass.Shader },
+        // what dragging a link out of a browser leaves behind, only its address is read
+        { ".url", AssetKind.Link }, { ".webloc", AssetKind.Link }, { ".desktop", AssetKind.Link },
     };
 
-    // Protocols that only ever carry live media. There is no file behind one of these, so a URL using
-    // one is a video whatever its path looks like. -xlinka
+    // after Named, static fields fill in the order they are written
+    private static readonly Dictionary<string, AssetKind> _byExtension = Table();
+
+    // live-media schemes identify streams regardless of the URL extension - xlinka
     private static readonly HashSet<string> _streamingSchemes = new(StringComparer.OrdinalIgnoreCase)
     {
         "rtp", "mms", "rtsp", "rtmp", "srt", "udp",
@@ -91,9 +94,8 @@ public static class AssetHelper
     public static bool IsStreamingProtocol(Uri? uri)
         => uri != null && uri.IsAbsoluteUri && _streamingSchemes.Contains(uri.Scheme);
 
-    // Pages that hold a video behind a player rather than serving one. The address of the page is not
-    // the address of the stream, so these have to go through the service resolver before anything can
-    // play them. Matched on the host so every regional domain of a service lands in the same bucket.
+    // page address isnt the stream address so these go through the service resolver
+    // matched on host so regional domains share a bucket
     public static bool IsVideoStreamingService(Uri? uri)
     {
         if (uri == null || !uri.IsAbsoluteUri)
@@ -121,44 +123,59 @@ public static class AssetHelper
             || host.StartsWith("dailymotion.", StringComparison.OrdinalIgnoreCase))
             return true;
 
-        // Only a post carries media there; the rest of the site is text the resolver would choke on.
+        // only a post carries media there, the rest of the site is text the resolver chokes on
         return host.StartsWith("bsky.app", StringComparison.OrdinalIgnoreCase)
             && uri.AbsolutePath.Contains("post", StringComparison.OrdinalIgnoreCase);
     }
 
-    public static AssetClass IdentifyClass(string path)
+    public static AssetKind IdentifyClass(string path)
     {
-        if (string.IsNullOrEmpty(path)) return AssetClass.Unknown;
+        if (string.IsNullOrEmpty(path)) return AssetKind.Unknown;
         try
         {
-            if (Directory.Exists(path)) return AssetClass.Folder;
+            if (Directory.Exists(path)) return AssetKind.Folder;
         }
         catch { }
 
-        // A URL is not a file path and Path.GetExtension does not know that: a query string lands in
-        // the extension, so "clip.mp4?token=..." used to identify as nothing at all.
+        // Path.GetExtension on a URL keeps the query string in the extension, cheers .NET, "clip.mp4?token=..."
+        // identifies as nothing
         if (Uri.TryCreate(path, UriKind.Absolute, out var uri) && !uri.IsFile)
         {
             if (IsStreamingProtocol(uri))
-                return AssetClass.Video;
+                return AssetKind.Video;
 
             if (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
                 || uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
             {
                 if (IsVideoStreamingService(uri))
-                    return AssetClass.Video;
+                    return AssetKind.Video;
                 if (HasVideoExtension(uri.AbsolutePath) || QueryHasVideoExtension(uri))
-                    return AssetClass.Video;
+                    return AssetKind.Video;
             }
         }
 
-        var ext = Path.GetExtension(path);
-        if (string.IsNullOrEmpty(ext)) return AssetClass.Unknown;
-        return _byExtension.TryGetValue(ext, out var c) ? c : AssetClass.Unknown;
+        return ClassifyName(path);
     }
 
-    // A direct link handed out by a CDN often names the real file in a parameter rather than in the
-    // path, and the path itself is an opaque id.
+    // from the name alone. IdentifyClass hits the disk first and that hangs a fucking minute on a dead network path
+    // so the main thread uses this when it already knows a file from a folder
+    public static AssetKind ClassifyName(string? name)
+    {
+        if (string.IsNullOrEmpty(name)) return AssetKind.Unknown;
+        string ext;
+        try
+        {
+            ext = Path.GetExtension(name);
+        }
+        catch (ArgumentException)
+        {
+            return AssetKind.Unknown;
+        }
+        if (string.IsNullOrEmpty(ext)) return AssetKind.Unknown;
+        return _byExtension.TryGetValue(ext, out var c) ? c : AssetKind.Unknown;
+    }
+
+    // CDN direct links often name the real file in a query param, the path is an opaque id
     private static bool QueryHasVideoExtension(Uri uri)
     {
         string query = uri.Query;
@@ -200,6 +217,6 @@ public static class AssetHelper
         }
         return !string.IsNullOrEmpty(ext)
             && _byExtension.TryGetValue(ext, out var c)
-            && c == AssetClass.Video;
+            && c == AssetKind.Video;
     }
 }

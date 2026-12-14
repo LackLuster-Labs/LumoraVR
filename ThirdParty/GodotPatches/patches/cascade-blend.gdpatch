@@ -1,0 +1,38 @@
+about: sample the next sun cascade only inside the blend band
+# outside the band its blend weight is exactly zero
+
+@@ file: servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl
+@@ hunk: second cascade in the band only
+@@ near: pssm_blend = 0.0; //if no blend, same coord will be used (divide by z will result in same value, and already cached)
+@@ find
+							pssm_coord /= pssm_coord.w;
+
+							float shadow2 = sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * (blur_factor2 + (1.0 - blur_factor2) * float(directional_lights.data[i].blend_splits)), pssm_coord, scene_data.taa_frame_count);
+							shadow = mix(shadow, shadow2, pssm_blend);
+@@ replace
+							// lumora: outside the band the weight is exactly 0 and the mix would hand shadow back unchanged -xlinka
+							if (pssm_blend > 0.0) {
+								pssm_coord /= pssm_coord.w;
+
+								float shadow2 = sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * (blur_factor2 + (1.0 - blur_factor2) * float(directional_lights.data[i].blend_splits)), pssm_coord, scene_data.taa_frame_count);
+								shadow = mix(shadow, shadow2, pssm_blend);
+							}
+@@ end
+
+@@ file: servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile.glsl
+@@ hunk: second cascade in the band only
+@@ near: pssm_blend = half(0.0); //if no blend, same coord will be used (divide by z will result in same value, and already cached)
+@@ find
+						pssm_coord /= pssm_coord.w;
+
+						half shadow2 = half(sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * (blur_factor2 + (1.0 - blur_factor2) * blend_split_weight), pssm_coord, scene_data.taa_frame_count));
+						shadow = mix(shadow, shadow2, pssm_blend);
+@@ replace
+						// lumora: outside the band the weight is exactly 0 and the mix would hand shadow back unchanged -xlinka
+						if (pssm_blend > half(0.0)) {
+							pssm_coord /= pssm_coord.w;
+
+							half shadow2 = half(sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * (blur_factor2 + (1.0 - blur_factor2) * blend_split_weight), pssm_coord, scene_data.taa_frame_count));
+							shadow = mix(shadow, shadow2, pssm_blend);
+						}
+@@ end

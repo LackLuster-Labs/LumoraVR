@@ -5,16 +5,14 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Touch;
 
-// Where a fingertip ray met a surface. Distance is along the ray the source cast, which starts behind
-// the tip, so the source reads depth straight off it. Normal points at the side the surface is read
-// from: a tip on that side is short of the face, a tip past it is pressing.
+// Distance is along the sources ray which starts behind the tip so depth reads straight off it
+// Normal points at the readable side, a tip on that side is short of the face and past it is pressing
 public readonly struct TouchSurfaceHit
 {
     public readonly float Distance;
     public readonly float3 Point;
     public readonly float3 Normal;
-    // Where on the surface, in the surface's own two coordinates (canvas units on a canvas, the unrolled
-    // metres of the dash), handed back to the surface with the pointer update.
+    // surface coords, canvas units on a canvas and unrolled metres on the dash, passed back with the pointer update
     public readonly float2 Local;
 
     public TouchSurfaceHit(float distance, in float3 point, in float3 normal, in float2 local)
@@ -26,16 +24,12 @@ public readonly struct TouchSurfaceHit
     }
 }
 
-// A flat thing a fingertip can press: a Helio canvas, or the dash surface standing in for one. The
-// source finds these through the world's interaction target registry, so a surface is also an
-// IInteractionTarget. Pointer ids are the source's (one per hand, in the 900 band) under
-// UIInteractionSource.Touch, so a laser hovering the same surface never shares state with a poke.
+// pointer ids one per hand in the 900 band under UIInteractionSource.Touch so a laser never shares state with a poke
 public interface ITouchSurface
 {
     bool AcceptsPhysicalTouch { get; }
 
-    // The ray is the tip's own: it starts behind the tip and runs along the finger. False when it misses
-    // the face, arrives from behind, or runs past rayLength.
+    // ray starts behind the tip and runs along the finger. false when it misses the face, hits from behind, or runs past rayLength
     bool TryTouchProject(in float3 rayOrigin, in float3 rayDirection, float rayLength, out TouchSurfaceHit hit);
 
     void UpdateTouchPointer(int pointerId, in TouchSurfaceHit hit, bool pressed, User? actor);

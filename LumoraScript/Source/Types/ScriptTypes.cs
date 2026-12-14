@@ -9,10 +9,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// The closed set of types a graph may name. Scalars, the math structs, the coded values and the
-// collections are built in; the datamodel types arrive as handles LumoraCore registers at startup, so
-// this assembly never has to know what a Slot is. A name that is not in here does not compile, which is
-// what keeps a hostile graph from naming its way to an arbitrary CLR type. -xlinka
+// only registered types compile, a graph must never resolve an arbitrary CLR name - xlinka
 public static class ScriptTypes
 {
     public const int MaxNameLength = 128;
@@ -23,6 +20,7 @@ public static class ScriptTypes
     private static readonly Dictionary<Type, ScriptType> _byClr = new();
     private static readonly Dictionary<string, Type> _genericByName = new(StringComparer.Ordinal);
     private static readonly Dictionary<Type, string> _genericByClr = new();
+    private static readonly Dictionary<string, ScriptType> _former = new(StringComparer.Ordinal);
 
     public static readonly ScriptType Bool;
     public static readonly ScriptType Int;
@@ -61,7 +59,7 @@ public static class ScriptTypes
         AddStruct("sh2", typeof(SphericalHarmonicsL2));
         AddStruct("sh3", typeof(SphericalHarmonicsL3));
         AddStruct("sh4", typeof(SphericalHarmonicsL4));
-        // Harmonics of one number and of a color with its alpha, beside the RGB ones above.
+        // harmonics of one number and of a color with alpha, next to the RGB ones above
         AddStruct("sh1f", typeof(SphericalHarmonicsL1<float>));
         AddStruct("sh2f", typeof(SphericalHarmonicsL2<float>));
         AddStruct("sh3f", typeof(SphericalHarmonicsL3<float>));
@@ -86,6 +84,7 @@ public static class ScriptTypes
             AddCoded(name, codec);
 
         Add(new ScriptType("uri", typeof(Uri), ScriptTypeKind.Handle));
+        Add(new ScriptType("function", typeof(ScriptFunctionRef), ScriptTypeKind.Handle));
         Add(new ScriptType("bigint", typeof(ScriptBigInt), ScriptTypeKind.Handle));
         RegisterGenericHandle("list", typeof(ScriptList<>));
         RegisterGenericHandle("dict", typeof(ScriptDictionary<,>));
@@ -108,7 +107,7 @@ public static class ScriptTypes
         }
     }
 
-    // The generic families a name may open, such as "list" and "dict".
+    // generic families a name may open, e.g. "list" and "dict"
     public static IReadOnlyCollection<string> Families
     {
         get
@@ -124,7 +123,7 @@ public static class ScriptTypes
             return _genericByName.TryGetValue(family, out var open) ? open.GetGenericArguments().Length : 0;
     }
 
-    // A reference type the datamodel hands scripts as an opaque handle, such as "slot" or "user".
+    // a datamodel reference type scripts get as an opaque handle, like "slot" or "user"
     public static void RegisterHandle(string name, Type clrType)
     {
         if (!IsPlainName(name))
@@ -134,7 +133,6 @@ public static class ScriptTypes
         Register(name, clrType, () => new ScriptType(name, clrType, ScriptTypeKind.Handle));
     }
 
-    // A struct of numbers the datamodel wants scripts to carry by value.
     public static void RegisterStruct(string name, Type clrType)
     {
         if (!IsPlainName(name))
@@ -150,7 +148,17 @@ public static class ScriptTypes
         Register(name, codec.ClrType, () => new ScriptType(name, codec.ClrType, ScriptTypeKind.Coded, codec: codec));
     }
 
-    // An enum scripts may name, carried as one of its names.
+    // a renamed type still parses under the name saved graphs spell it with, it never lists under it - xlinka
+    public static void RegisterFormerName(string formerName, Type clrType)
+    {
+        lock (_lock)
+        {
+            if (!_byName.ContainsKey(formerName) && _byClr.TryGetValue(clrType, out var type))
+                _former[formerName] = type;
+        }
+    }
+
+    // carried as one of its names
     public static void RegisterEnum(string name, Type enumType)
     {
         if (!enumType.IsEnum)
@@ -160,9 +168,9 @@ public static class ScriptTypes
         RegisterCoded(name, codec);
     }
 
-    // A CLR type a library below LumoraCore names in its node signatures for a script type it cannot see,
-    // like a shader node's texture port for the texture handle. Only the port type comes from it: a
-    // stand-in never carries a value, so it maps one way, onto a type already registered.
+    // for libraries below LumoraCore that name a script type they cant see, like a shader nodes texture port
+    // only the port type comes from it, a stand-in never carries a value so it maps one way onto an already
+    // registered type
     public static void RegisterStandIn(Type standIn, string name)
     {
         lock (_lock)
@@ -179,9 +187,7 @@ public static class ScriptTypes
         }
     }
 
-    // A family of handle types, such as "field" for IField<T> or "dict" for a dictionary. Closed on
-    // demand with arguments that are themselves script types, so "field<string>" works and
-    // "field<Process>" can not be spelled.
+    // arguments have to be script types, "field<string>" works, "field<Process>" cant be spelled
     public static void RegisterGenericHandle(string name, Type openGeneric)
     {
         if (!IsPlainName(name))
@@ -204,9 +210,50 @@ public static class ScriptTypes
 
     public static bool TryGet(string name, out ScriptType type) => TryParse(name, out type);
 
-    // Whether a port of type wanted takes what a port of type given carries: the same type, or a handle
-    // whose object is one of wanted's, such as a JSON object where any JSON value goes. A handle crosses as
-    // its number in the handle table either way, so nothing is converted. -xlinka
+    // a typed name in the case it was registered in, "SyncList" to "syncList", "List<Float3>" to "list<float3>".
+    // only for text a person types, a saved graph still names its types exactly. a word that matches nothing, or
+    // more than one name, stays as typed -xlinka
+    public static string FixCase(string text)
+    {
+        if (string.IsNullOrEmpty(text) || text.Length > MaxNameLength * 4)
+            return text;
+        var fixedText = new System.Text.StringBuilder(text.Length);
+        int i = 0;
+        lock (_lock)
+        {
+            while (i < text.Length)
+            {
+                if (!char.IsLetterOrDigit(text[i]) && text[i] != '_')
+                {
+                    fixedText.Append(text[i++]);
+                    continue;
+                }
+                int start = i;
+                while (i < text.Length && (char.IsLetterOrDigit(text[i]) || text[i] == '_'))
+                    i++;
+                fixedText.Append(CaseOf(text[start..i]));
+            }
+        }
+        return fixedText.ToString();
+    }
+
+    private static string CaseOf(string word)
+    {
+        if (_byName.ContainsKey(word) || _genericByName.ContainsKey(word))
+            return word;
+        string? match = null;
+        foreach (var name in _byName.Keys.Concat(_genericByName.Keys))
+        {
+            if (name.IndexOf('<') >= 0 || !string.Equals(name, word, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (match != null && match != name)
+                return word;
+            match = name;
+        }
+        return match ?? word;
+    }
+
+    // same type, or a handle whose object is one of wanted's. handles cross as table numbers, nothing converts -xlinka
     public static bool Accepts(ScriptType wanted, ScriptType given)
         => wanted == given || (wanted.IsHandle && given.IsHandle && wanted.ClrType.IsAssignableFrom(given.ClrType));
 
@@ -250,8 +297,7 @@ public static class ScriptTypes
     public static ScriptType Get(Type clrType)
         => TryGet(clrType, out var type) ? type : throw new ArgumentException($"{clrType} is not a script type");
 
-    // Splits a list of type names at its top-level commas, so "dict<string,int>,float" is two names.
-    // Null when the brackets do not balance.
+    // splits at top-level commas so "dict<string,int>,float" is two names. null when brackets don't balance
     public static string[]? SplitTopLevel(string text)
     {
         var parts = new List<string>();
@@ -281,7 +327,7 @@ public static class ScriptTypes
         return parts.ToArray();
     }
 
-    // A name no longer than MaxNameLength is what bounds how deep the parse goes, however deep it nests.
+    // MaxNameLength bounds the parse depth, however deep the name nests
     private static bool TryParse(string name, out ScriptType type)
     {
         type = null!;
@@ -290,7 +336,7 @@ public static class ScriptTypes
 
         lock (_lock)
         {
-            if (_byName.TryGetValue(name, out type!))
+            if (_byName.TryGetValue(name, out type!) || _former.TryGetValue(name, out type!))
                 return true;
         }
 
@@ -369,7 +415,7 @@ public static class ScriptTypes
     private static void AddCoded(string name, ScriptValueCodec codec)
         => Add(new ScriptType(name, codec.ClrType, ScriptTypeKind.Coded, codec: codec));
 
-    // Every number in a struct, nested structs walked in declaration order.
+    // every number in a struct, nested structs walked in declaration order
     private static ScriptLeaf[] LeavesOf(Type clrType)
     {
         if (!clrType.IsValueType || clrType.IsPrimitive || clrType.IsEnum)

@@ -3,7 +3,7 @@
 
 namespace Lumora.Script;
 
-// Reads the world and changes nothing. Ports come from the parameters after a leading context.
+// reads the world, changes nothing. ports come from the parameters after the leading context
 public abstract class ReadNode : ScriptNode
 {
 }

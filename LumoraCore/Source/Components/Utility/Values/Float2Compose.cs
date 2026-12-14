@@ -5,8 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Utility;
 
-// Builds a float2 out of two float fields, one per component: two sliders onto one position, a pair of values
-// onto a size. A component with no source reads zero.
+// a component with no source reads 0
 [ComponentCategory("Utility/Values")]
 [DefaultUpdateOrder(-100)]
 public class Float2Compose : Component

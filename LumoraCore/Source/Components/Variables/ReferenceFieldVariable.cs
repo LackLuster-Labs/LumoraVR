@@ -5,15 +5,14 @@ using Helio.UI;
 
 namespace Lumora.Core.Components.Variables;
 
-// Exposes an EXISTING reference member under a variable name. Reference-typed twin of
-// FieldVariable<T>: the referenced member stays the store, and writes through the scope re-point it.
+// Existing reference member remains the storage; scope writes retarget it.
 [ComponentCategory("Data/Variables")]
 [ComponentGenericTypes(GenericTypeGroup.WorldElements)]
 public class ReferenceFieldVariable<T> : VariableBase<T> where T : class, IWorldElement
 {
     public readonly SyncRef<SyncRef<T>> TargetReference;
 
-    // Adopt the identity's existing target on binding, or push this member's own into it.
+    // false adopts the identity's existing target on bind, true pushes this member's own into it
     public readonly Sync<bool> OverrideOnBind;
 
     private SyncRef<T>? _watched;
@@ -33,7 +32,7 @@ public class ReferenceFieldVariable<T> : VariableBase<T> where T : class, IWorld
         get
         {
             var reference = TargetReference.Target;
-            return reference != null && reference.CanWrite && !reference.IsDriven;
+            return reference != null && reference.CanWrite && Variables.TakesWrites(reference);
         }
     }
 
@@ -71,9 +70,9 @@ public class ReferenceFieldVariable<T> : VariableBase<T> where T : class, IWorld
     protected override void BuildExtraInspectorRows(UIBuilder ui)
     {
         var reference = TargetReference.Target;
-        InspectorStats.AddRow(ui, "Backing reference", reference == null ? "none" : reference.ParentHierarchyToString());
+        InspectorStats.AddRow(ui, VariablesLocale.BackingReference, reference == null ? VariablesLocale.None : reference.ParentHierarchyToString());
         if (reference != null && !AcceptsWrites)
-            InspectorStats.AddRow(ui, "Writes", reference.IsDriven ? "refused (reference is driven)" : "refused (read only)");
+            InspectorStats.AddRow(ui, VariablesLocale.Writes, reference.IsDriven ? VariablesLocale.ReferenceDriven : VariablesLocale.ReadOnly);
     }
 
     private void OnTargetReferenceChanged(SyncRef<SyncRef<T>> reference) => RewatchTarget();

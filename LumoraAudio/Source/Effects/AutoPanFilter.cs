@@ -5,11 +5,6 @@ using System;
 
 namespace Lumora.Audio;
 
-// An auto-pan: a constant-power balance swung by a sine. At pan p in [-1, 1] the left side is scaled by
-// sqrt(2) cos((p + 1) pi / 4) and the right by sqrt(2) sin((p + 1) pi / 4), which is unity on both in the middle
-// and keeps the summed power of a mono source the same all the way across, so it moves without pumping. The gains
-// are worked out exactly once per control block and followed in straight lines between, depth glides at control
-// rate, and a new rate glides in octaves from the phase it is at. -xlinka
 public sealed class AutoPanFilter : IAudioDspFilter
 {
     private const int ControlBlock = 32;
@@ -62,7 +57,7 @@ public sealed class AutoPanFilter : IAudioDspFilter
 
     public void Reset() => _resetRequested = true;
 
-    // The gains for a pan position, unity on both sides at 0.
+    // unity on both sides at pan 0
     public static void Gains(double pan, out float left, out float right)
     {
         double angle = (pan + 1.0) * (Math.PI * 0.25);
@@ -123,7 +118,7 @@ public sealed class AutoPanFilter : IAudioDspFilter
             }
             _countdown -= run;
             offset += run;
-            // Lands on the block's end values exactly, so a pan glided back to the middle is unity again.
+            // snap to the block's end values so a pan glided back to centre is exactly unity
             _gainLeft = _countdown == 0 ? _endLeft : gainLeft;
             _gainRight = _countdown == 0 ? _endRight : gainRight;
         }

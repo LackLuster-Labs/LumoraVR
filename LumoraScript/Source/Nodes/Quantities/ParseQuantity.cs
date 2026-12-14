@@ -3,17 +3,15 @@
 
 namespace Lumora.Script;
 
-// A quantity read from text such as "1.5 km", "5 ft 3 in" or "2 metres", terms adding up. A number with no
-// unit of its own is taken in unit, so "3" with "ft" is three feet, and "5 ft 3" five feet three. A blank unit
-// is the base unit, and one the kind does not have faults, saying which it has. parsed is false, and the
-// quantity 0, when the text is not one.
-[Node("Math/Quantities/Parse Quantity", Description = "A quantity read from text such as \"1.5 km\", \"5 ft 3 in\" or \"2 metres\", terms adding up.")]
+[Node("Math/Quantities/Parse Quantity", Description = "A quantity read from text such as \"1.5 km\", \"5 ft 3 in\", \"2 min\" or \"25%\", terms adding up.",
+    Keywords = "units, read units, text to quantity, duration text, percent, percentage, %")]
 public sealed class ParseQuantity<T> : ValueNode where T : struct, IScriptQuantity<T>
 {
     [return: Port("quantity")]
     public static T Run(string? text, string? unit, out bool parsed)
     {
-        parsed = ScriptQuantities.TryParse(text, T.Units, QuantityUnitLookup.Find<T>(unit), out double value);
+        double value = 0d;
+        parsed = ScriptQuantities.FindUnit(T.Units, unit) is { } bare && ScriptQuantities.TryParse(text, T.Units, bare, out value);
         return T.FromBase(parsed ? value : 0d);
     }
 }

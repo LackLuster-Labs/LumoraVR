@@ -6,22 +6,15 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Components.Variables;
 
-// Writes a fixed value into a named variable when the content it lives in arrives somewhere new.
-// Anything an author wants to start from a known state - a toggle that should come back off, a
-// counter that should come back at zero - rather than from whatever the last session left in it.
-//
-// Both triggers are load-shaped in this engine. A world load and a spawned or pasted object both
-// run the same deferred post-load pass, so ResetOnLoad covers both, and duplication has its own
-// pass. There is no third path to hang a flag off, so there isn't a third flag. -xlinka
 public abstract class VariableResetBase<T> : Component, ICustomInspectorUI
 {
-    // "Scope/Name" of the variable to write.
+    // "Scope/Name" of the variable to write
     public readonly Sync<string> VariableName;
 
-    // Write the reset value after a world load or after this object is spawned or pasted in.
+    // after a world load, spawn or paste
     public readonly Sync<bool> ResetOnLoad;
 
-    // Write the reset value into the copy after this object is duplicated.
+    // writes into the copy after a duplicate
     public readonly Sync<bool> ResetOnDuplicate;
 
     private VariableWriteResult _lastResult = VariableWriteResult.NotFound;
@@ -40,8 +33,6 @@ public abstract class VariableResetBase<T> : Component, ICustomInspectorUI
     {
         base.Load(node, control);
 
-        // Runs after scopes have named themselves and after variables have registered. Firing any
-        // earlier would find an empty scope and write nothing at all. See VariableLoadOrder.
         if (ResetOnLoad.Value)
             control.OnLoaded(RunReset, VariableLoadOrder.Reset);
     }
@@ -52,13 +43,11 @@ public abstract class VariableResetBase<T> : Component, ICustomInspectorUI
         if (!ResetOnDuplicate.Value)
             return;
 
-        // Deferred to the end of the update: duplication calls OnDuplicate on every copied component
-        // in attach order, and the variable this writes may not have rebound to the clone's own scope
-        // yet when this one's turn comes.
+        // deferred to end of update, OnDuplicate runs per copied component in attach order and the variable
+        // might not have rebound to the clones scope yet, piss easy to break
         World?.RunSynchronously(RunReset);
     }
 
-    // Whatever the triggers say.
     public void RunReset()
     {
         if (IsDestroyed || Slot == null || Slot.IsDestroyed)
@@ -72,8 +61,8 @@ public abstract class VariableResetBase<T> : Component, ICustomInspectorUI
     public virtual void BuildInspectorBody(UIBuilder ui)
     {
         string path = VariableName.Value ?? "";
-        InspectorStats.AddRow(ui, "Path", string.IsNullOrWhiteSpace(path) ? "<unbound>" : path);
-        InspectorStats.AddRow(ui, "Triggers", $"load {(ResetOnLoad.Value ? "on" : "off")}, duplicate {(ResetOnDuplicate.Value ? "on" : "off")}");
-        InspectorStats.AddRow(ui, "Last reset", _everRan ? _lastResult.ToString() : "has not run");
+        InspectorStats.AddRow(ui, VariablesLocale.Path, string.IsNullOrWhiteSpace(path) ? VariablesLocale.Unbound : path);
+        InspectorStats.AddRow(ui, VariablesLocale.Triggers, VariablesLocale.TriggersValue(ResetOnLoad.Value, ResetOnDuplicate.Value));
+        InspectorStats.AddRow(ui, VariablesLocale.LastReset, _everRan ? _lastResult.ToString() : VariablesLocale.NotRun);
     }
 }

@@ -10,8 +10,6 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Components.Utility;
 
-// One case of a ValueCaption: the value it stands for, and the words, colour and icon it shows then. Its
-// fields replicate and save one by one like any others.
 public sealed class ValueCaptionCase<T> : SyncElement, ISyncMemberCopy
 {
     public override SyncMemberType MemberType => SyncMemberType.Object;

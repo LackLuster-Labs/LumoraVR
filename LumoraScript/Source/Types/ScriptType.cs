@@ -8,8 +8,6 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// One type in the closed vocabulary a graph may use. Nothing outside ScriptTypes creates these, so a
-// port type is always one the compiler and the adapters know how to carry. -xlinka
 public sealed class ScriptType
 {
     public string Name { get; }
@@ -17,10 +15,10 @@ public sealed class ScriptType
     public ScriptTypeKind Kind { get; }
     public WasmValueType[] Lanes { get; }
 
-    // A coded type's codec; null for every other kind.
+    // null for anything but a coded type
     public ScriptValueCodec? Codec { get; }
 
-    // A generic family's name and arguments: "list" and [int] for list<int>. Empty for a plain type.
+    // generic family name and arguments, "list" and [int] for list<int>. empty for a plain type
     public string? Family { get; }
     public IReadOnlyList<ScriptType> Arguments { get; }
 
@@ -51,10 +49,9 @@ public sealed class ScriptType
 
     public bool IsHandle => Kind == ScriptTypeKind.Handle;
 
-    // A struct whose every lane is a float: what the float-only paths (a search's query, a color) take.
+    // all lanes float, what float-only paths like a search query or a color take
     public bool IsFloatVector => Kind == ScriptTypeKind.Vector && Lanes.All(l => l == WasmValueType.F32);
 
-    // What an unwired, unset input of this type reads as.
     public object? DefaultValue => Kind == ScriptTypeKind.Handle ? null : Activator.CreateInstance(ClrType);
 
     public override string ToString() => Name;

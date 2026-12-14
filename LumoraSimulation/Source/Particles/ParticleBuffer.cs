@@ -5,7 +5,7 @@ using System;
 
 namespace Lumora.Simulation.Particles;
 
-// One entry of a compaction plan: the live particle at Src moves down into the hole at Dst.
+// live particle at Src moves down into the hole at Dst
 public readonly struct ParticleMove
 {
     public readonly int Dst;
@@ -18,11 +18,7 @@ public readonly struct ParticleMove
     }
 }
 
-// Growable struct-of-arrays column. Every per-particle attribute in the simulation - the shared ones
-// the core owns and the private ones individual modules keep - lives in one of these, and they all
-// stay index-aligned because deaths are applied to every column from the SAME precomputed move plan
-// (see ParticleSimulation). Get that wrong and a particle's velocity ends up on some other particle's
-// position, which looks exactly like a physics bug and is not one. -xlinka
+// all columns replay one move plan on death, out of step and a velocity lands on another particles position -xlinka
 public sealed class ParticleBuffer<T> where T : unmanaged
 {
     private const int DefaultCapacity = 128;
@@ -36,7 +32,7 @@ public sealed class ParticleBuffer<T> where T : unmanaged
     public ParticleBuffer(int capacity = DefaultCapacity)
         => _data = new T[System.Math.Max(capacity, 1)];
 
-    // The raw backing array. Valid entries are [0, Count).
+    // raw backing array, valid entries are [0, Count)
     public T[] Array => _data;
 
     public Span<T> AsSpan() => _data.AsSpan();
@@ -45,7 +41,7 @@ public sealed class ParticleBuffer<T> where T : unmanaged
 
     public Span<T> Slice(int offset, int count) => _data.AsSpan(offset, count);
 
-    // Appends room for the new entries and returns just that slice.
+    // grows Count and returns just the new slice
     public Span<T> IncreaseCount(int newParticles)
     {
         int required = Count + newParticles;
@@ -68,7 +64,6 @@ public sealed class ParticleBuffer<T> where T : unmanaged
         _data = grown;
     }
 
-    // Applies a death compaction plan produced by the owning simulation.
     public void ApplyCompaction(ReadOnlySpan<ParticleMove> moves, int newCount)
     {
         for (int i = 0; i < moves.Length; i++)
@@ -76,7 +71,7 @@ public sealed class ParticleBuffer<T> where T : unmanaged
         Count = newCount;
     }
 
-    // Drops the tail without touching the surviving entries.
+    // drops the tail, surviving entries untouched
     public void TrimParticles(int newCount)
     {
         if (newCount < 0 || newCount > Count)

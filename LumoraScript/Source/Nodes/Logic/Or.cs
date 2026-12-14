@@ -6,7 +6,7 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// A bool vector goes lane by lane; a whole number bit by bit.
+// bool vectors per lane, ints bitwise
 [Variadic]
 [Node("Logic/Or", Description = "Returns true when any input is true. Integer inputs use bitwise OR.",
     Keywords = "either, any true, bitwise or")]

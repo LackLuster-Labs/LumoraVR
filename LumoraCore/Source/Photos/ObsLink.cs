@@ -12,20 +12,12 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Lumora.Core.Localization;
 
 namespace Lumora.Core.Photos;
 
-// Remote control for an OBS on this machine or the LAN, over obs-websocket v5 (OBS 28 and later). One
-// socket and one receive loop; requests are matched to their answers by id. Streaming and Recording follow
-// OBS's own output events, not the answer to a start: OBS accepts a start before the output is up, and the
-// output can still fail after that.
-//
-// Threading: StateChanged fires on whichever thread the socket wakes, usually a thread pool thread, and the
-// properties change on that thread too. A handler that touches world state hands the work to the world
-// thread itself. A handler that throws is swallowed, so a bad listener cannot kill the link or a caller.
-//
-// Every public method is safe while disconnected: it does nothing and answers false or empty, and LastError
-// keeps the reason the link went down. -xlinka
+// socket-thread events require world-thread dispatch
+// use output events because accepting a start request does not confirm recording or streaming began - xlinka
 public sealed class ObsLink : IDisposable, IAsyncDisposable
 {
     public static readonly TimeSpan DefaultRequestTimeout = TimeSpan.FromSeconds(5);
@@ -45,7 +37,7 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
     private const int ChunkBytes = 16 * 1024;
     private const int MaxMessageBytes = 8 * 1024 * 1024;
 
-    // Pings catch an OBS that vanished without closing (crash, sleep, pulled cable) within two intervals.
+    // pings catch an OBS that vanished without closing, crash, sleep, pulled cable, within two intervals
     private static readonly TimeSpan KeepAlive = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan CloseWait = TimeSpan.FromSeconds(1);
 
@@ -55,7 +47,8 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
     private volatile bool _disposed;
     private TimeSpan _requestTimeout = DefaultRequestTimeout;
 
-    private volatile string? _lastError;
+    // a boxed LocaleText, read out in whatever language the reader has when it reads
+    private volatile object? _lastError;
     private volatile bool _streaming;
     private volatile bool _recording;
     private volatile string? _streamState;
@@ -69,24 +62,24 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
 
     public bool IsConnected => Volatile.Read(ref _session) != null;
 
-    public string? LastError => _lastError;
+    public string? LastError => _lastError is LocaleText line ? line.Resolve() : null;
 
     public bool Streaming => _streaming;
 
     public bool Recording => _recording;
 
-    // OBS_WEBSOCKET_OUTPUT_STARTING, _STARTED, _STOPPING, _STOPPED, _RECONNECTING and so on, as OBS last said.
+    // OBS_WEBSOCKET_OUTPUT_STARTING, _STARTED, _STOPPING, _STOPPED, _RECONNECTING and so on
     public string? StreamState => _streamState;
 
     public string? RecordState => _recordState;
 
-    // Where OBS wrote the last finished recording. Kept across disconnects, the file is still there.
+    // path of OBS's last finished recording, kept across disconnects since the file is still there
     public string? LastRecordingPath => _recordingPath;
 
-    // Only as fresh as the last GetScenesAsync or SetSceneAsync: scene events are not subscribed.
+    // only as fresh as the last GetScenesAsync or SetSceneAsync, scene events aren't subscribed
     public string? CurrentScene => _currentScene;
 
-    // Zero from the moment the output starts, then whatever the last RefreshStatusAsync read.
+    // zero when the output starts, then whatever the last RefreshStatusAsync read
     public TimeSpan? StreamDuration
     {
         get { lock (_state) return _streamDuration; }
@@ -97,7 +90,7 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
         get { lock (_state) return _recordDuration; }
     }
 
-    // Covers the whole handshake on connect, and each request from send to answer.
+    // covers the whole connect handshake, and each request from send to reply
     public TimeSpan RequestTimeout
     {
         get => _requestTimeout;
@@ -107,9 +100,9 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
     public async Task<bool> ConnectAsync(string host, int port, string? password, CancellationToken cancellationToken = default)
     {
         if (_disposed)
-            return Refuse("This OBS link has been disposed");
+            return Refuse(ObsLocale.Disposed);
         if (string.IsNullOrWhiteSpace(host) || port is < 1 or > 65535)
-            return Refuse($"Not an OBS address: {host}:{port}");
+            return Refuse(ObsLocale.NotAnAddress($"{host}:{port}"));
 
         try
         {
@@ -117,7 +110,7 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
         }
         catch (OperationCanceledException)
         {
-            return Refuse("Connecting to OBS was cancelled");
+            return Refuse(ObsLocale.Cancelled);
         }
 
         try
@@ -125,7 +118,7 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
             if (Volatile.Read(ref _session) is { } old)
                 await CloseAsync(old).ConfigureAwait(false);
             if (_disposed)
-                return Refuse("This OBS link has been disposed");
+                return Refuse(ObsLocale.Disposed);
             return await OpenAsync(host.Trim(), port, password, cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -174,7 +167,7 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
             RaiseStateChanged();
     }
 
-    // In the order OBS's scene dock shows them, top first.
+    // in OBS scene dock order, top first
     public async Task<IReadOnlyList<string>> GetScenesAsync()
     {
         var reply = await RequestAsync("GetSceneList").ConfigureAwait(false);
@@ -200,7 +193,8 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
             }
         }
 
-        // The array comes bottom of the dock first, with sceneIndex counting up from the bottom.
+        // obs hands the array over bottom of the dock first with sceneIndex counting up from the bottom, for fucks
+        // sake, so flip it
         if (indexed)
             scenes.Sort((a, b) => b.Index.CompareTo(a.Index));
 
@@ -225,7 +219,7 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
         return true;
     }
 
-    // Drops the socket without a close frame; DisposeAsync says goodbye first.
+    // no close frame here, DisposeAsync sends one first
     public void Dispose()
     {
         if (_disposed)
@@ -256,7 +250,7 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
         }
         catch (UriFormatException)
         {
-            return Refuse($"Not an OBS address: {where}");
+            return Refuse(ObsLocale.NotAnAddress(where));
         }
 
         var socket = new ClientWebSocket();
@@ -281,18 +275,18 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
             using (var doc = JsonDocument.Parse(helloBytes))
             {
                 if (OpOf(doc.RootElement) != OpHello || !TryData(doc.RootElement, out var data))
-                    return Abandon(socket, $"{where} answered, but not with an obs-websocket v5 hello");
+                    return Abandon(socket, ObsLocale.NotHello(where));
                 if (data.TryGetProperty("authentication", out var auth) && auth.ValueKind == JsonValueKind.Object)
                 {
                     challenge = Str(auth, "challenge");
                     salt = Str(auth, "salt");
                     if (challenge == null || salt == null)
-                        return Abandon(socket, "OBS asked for authentication without a challenge and salt");
+                        return Abandon(socket, ObsLocale.NoChallenge);
                 }
             }
 
             if (challenge != null && string.IsNullOrEmpty(password))
-                return Abandon(socket, "OBS needs a password: authentication is on in its WebSocket Server Settings");
+                return Abandon(socket, ObsLocale.NeedsPassword);
 
             var identify = Encode(OpIdentify, w =>
             {
@@ -309,26 +303,26 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
             using (var doc = JsonDocument.Parse(identifiedBytes))
             {
                 if (OpOf(doc.RootElement) != OpIdentified)
-                    return Abandon(socket, "OBS did not confirm the identify");
+                    return Abandon(socket, ObsLocale.NotIdentified);
             }
         }
         catch (OperationCanceledException)
         {
             return Abandon(socket, cancellationToken.IsCancellationRequested
-                ? "Connecting to OBS was cancelled"
-                : $"OBS at {where} did not answer within {RequestTimeout.TotalSeconds:0.#} s");
+                ? ObsLocale.Cancelled
+                : ObsLocale.NoAnswer(where, RequestTimeout.TotalSeconds.ToString("0.#")));
         }
         catch (WebSocketException e)
         {
-            return Abandon(socket, $"Could not reach OBS at {where}: {Innermost(e)} Is the WebSocket server on in OBS (Tools, WebSocket Server Settings)?");
+            return Abandon(socket, ObsLocale.Unreachable(where, Innermost(e)));
         }
         catch (JsonException)
         {
-            return Abandon(socket, $"OBS at {where} sent something that is not JSON");
+            return Abandon(socket, ObsLocale.NotJson(where));
         }
         catch (Exception e)
         {
-            return Abandon(socket, $"Could not connect to OBS at {where}: {Innermost(e)}");
+            return Abandon(socket, ObsLocale.CouldNotConnect(where, Innermost(e)));
         }
 
         var session = new Session(socket, chunk, assembly);
@@ -337,7 +331,7 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
             if (_disposed)
             {
                 socket.Dispose();
-                _lastError = "This OBS link has been disposed";
+                _lastError = ObsLocale.Disposed;
                 return false;
             }
             ClearOutputs();
@@ -346,7 +340,7 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
         }
         session.Receiving = Task.Run(() => ReceiveLoopAsync(session));
 
-        // OBS may already be live when we join, so the first state is read, not assumed.
+        // OBS might already be live when we connect so read the first state, dont assume it
         await RefreshCoreAsync().ConfigureAwait(false);
         RaiseStateChanged();
         return ReferenceEquals(Volatile.Read(ref _session), session);
@@ -354,7 +348,7 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
 
     private async Task ReceiveLoopAsync(Session session)
     {
-        string? reason;
+        LocaleText? reason;
         try
         {
             while (true)
@@ -372,11 +366,11 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
         }
         catch (Exception e)
         {
-            reason = "Lost the connection to OBS: " + Innermost(e);
+            reason = ObsLocale.Lost(Innermost(e));
         }
 
         if (session.ObsExiting)
-            reason = "OBS was closed";
+            reason = ObsLocale.ObsClosed;
         End(session, session.Closing ? null : reason);
     }
 
@@ -410,7 +404,6 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
 
     private static void Answer(Session session, JsonElement data)
     {
-        // A late answer to a request that already timed out has nobody waiting and is dropped here.
         if (Str(data, "requestId") is not { } id || !session.Pending.TryRemove(id, out var waiter))
             return;
 
@@ -427,8 +420,8 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
         var result = data.TryGetProperty("responseData", out var response) && response.ValueKind == JsonValueKind.Object
             ? response.Clone()
             : default;
-        var requestType = Str(data, "requestType") ?? "the request";
-        var error = ok ? null : $"OBS refused {requestType}: {comment ?? CodeText(code)} (code {code})";
+        object requestType = Str(data, "requestType") is { } type ? type : ObsLocale.TheRequest;
+        LocaleText? error = ok ? (LocaleText?)null : ObsLocale.Refused(requestType, comment is { } said ? said : CodeText(code), code);
         waiter.TrySetResult(new Reply(ok, code, error, result));
     }
 
@@ -529,7 +522,7 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
         limit.CancelAfter(RequestTimeout);
         try
         {
-            // End drains Pending after marking the session, so a request that slipped in late is caught here.
+            // End drains Pending after marking the session, so a late request gets caught here
             if (Volatile.Read(ref session.Ended) != 0)
                 return Reply.Lost;
 
@@ -559,7 +552,7 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
         }
         catch (OperationCanceledException) when (!session.Stop.IsCancellationRequested)
         {
-            return new Reply(false, 0, $"OBS did not answer {requestType} within {RequestTimeout.TotalSeconds:0.#} s", default);
+            return new Reply(false, 0, ObsLocale.RequestTimedOut(requestType, RequestTimeout.TotalSeconds.ToString("0.#")), default);
         }
         catch (Exception)
         {
@@ -590,7 +583,7 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
             }
             catch (Exception)
             {
-                // A peer that is gone or slow to answer the close gets the socket aborted under it by End.
+                // if the peer is gone or slow to answer the close, End aborts the socket
             }
         }
 
@@ -604,7 +597,7 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
         }
     }
 
-    private void End(Session session, string? reason)
+    private void End(Session session, LocaleText? reason)
     {
         if (Interlocked.Exchange(ref session.Ended, 1) != 0)
             return;
@@ -617,8 +610,8 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
             {
                 Volatile.Write(ref _session, null);
                 ClearOutputs();
-                if (reason != null)
-                    _lastError = reason;
+                if (reason is { } line)
+                    _lastError = line;
             }
         }
 
@@ -662,7 +655,7 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
         }
     }
 
-    // A dropped link already left its reason in LastError; a failed request on top of it would only bury it.
+    // a dropped link already put its reason in LastError, a failed request on top would bury it
     private bool Fail(Reply reply)
     {
         if (reply.Code != 0 || IsConnected || _lastError == null)
@@ -670,14 +663,14 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
         return false;
     }
 
-    private bool Refuse(string error)
+    private bool Refuse(LocaleText error)
     {
         _lastError = error;
         RaiseStateChanged();
         return false;
     }
 
-    private bool Abandon(ClientWebSocket socket, string error)
+    private bool Abandon(ClientWebSocket socket, LocaleText error)
     {
         socket.Dispose();
         return Refuse(error);
@@ -695,7 +688,7 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
             }
             catch (Exception)
             {
-                // Swallowed on purpose: see the threading note on the class.
+                // swallowed on purpose, see the threading note on the class
             }
         }
     }
@@ -712,7 +705,7 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
         }
     }
 
-    // One whole message, or null once the peer has closed. The bytes are only good until the next call.
+    // one whole message, null once the peer closed. bytes are valid until the next call
     private static async Task<ReadOnlyMemory<byte>?> ReceiveMessageAsync(ClientWebSocket socket, MemoryStream assembly, byte[] chunk, CancellationToken token)
     {
         assembly.SetLength(0);
@@ -753,30 +746,30 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
         return Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(secret + challenge)));
     }
 
-    private static string DescribeClose(ClientWebSocket socket)
+    private static LocaleText DescribeClose(ClientWebSocket socket)
     {
         var code = (int?)socket.CloseStatus;
         var text = code switch
         {
-            4009 => "OBS rejected the password (authentication failed)",
-            4010 => "OBS does not speak this RPC version",
-            4011 => "OBS ended the session",
-            4012 => "OBS does not support a feature this link asked for",
-            null or 1000 or 1001 => "OBS closed the connection",
-            _ => $"OBS closed the connection (code {code})",
+            4009 => ObsLocale.BadPassword,
+            4010 => ObsLocale.BadVersion,
+            4011 => ObsLocale.SessionEnded,
+            4012 => ObsLocale.NoFeature,
+            null or 1000 or 1001 => ObsLocale.Closed,
+            _ => ObsLocale.ClosedCode(code.Value),
         };
         var detail = socket.CloseStatusDescription;
-        return string.IsNullOrWhiteSpace(detail) ? text : $"{text}: {detail.Trim()}";
+        return string.IsNullOrWhiteSpace(detail) ? text : ObsLocale.WithDetail(text, detail.Trim());
     }
 
-    private static string CodeText(int code) => code switch
+    private static LocaleText CodeText(int code) => code switch
     {
-        204 => "unknown request type",
-        207 => "OBS is not ready yet",
-        500 => "the output is already running",
-        501 => "the output is not running",
-        600 => "not found",
-        _ => "no reason given",
+        204 => ObsLocale.UnknownRequest,
+        207 => ObsLocale.NotReady,
+        500 => ObsLocale.AlreadyRunning,
+        501 => ObsLocale.NotRunning,
+        600 => ObsLocale.NotFound,
+        _ => ObsLocale.NoReason,
     };
 
     private static string Innermost(Exception e)
@@ -829,10 +822,10 @@ public sealed class ObsLink : IDisposable, IAsyncDisposable
             ? number
             : null;
 
-    private readonly record struct Reply(bool Ok, int Code, string? Error, JsonElement Data)
+    private readonly record struct Reply(bool Ok, int Code, LocaleText? Error, JsonElement Data)
     {
-        public static readonly Reply Offline = new(false, 0, "Not connected to OBS", default);
-        public static readonly Reply Lost = new(false, 0, "The connection to OBS closed", default);
+        public static readonly Reply Offline = new(false, 0, ObsLocale.NotConnected, default);
+        public static readonly Reply Lost = new(false, 0, ObsLocale.ConnectionClosed, default);
     }
 
     private sealed class Session

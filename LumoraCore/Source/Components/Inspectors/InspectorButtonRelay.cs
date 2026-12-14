@@ -8,8 +8,8 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components;
 
-// press relay carrying a synced string argument to an IInspectorActionHandler - the duplication-
-// and network-safe replacement for closure button actions in inspector lists
+// press relay with a synced string argument to an IInspectorActionHandler
+// inspector list buttons can't use closures, they don't survive duplication or the network
 [ComponentCategory("Utility/Inspectors")]
 public class InspectorButtonRelay : Component
 {
@@ -25,8 +25,8 @@ public class InspectorButtonRelay : Component
     [SyncMethod]
     public void OnPressed(Button button, UIInteractionContext context)
     {
-        // Context-aware handlers get the presser's context (destructive actions confirm on THAT
-        // user's menu); plain handlers keep the simple string contract.
+        // context handlers get the presser's context so destructive actions confirm on THAT user's menu, plain
+        // handlers only get the string
         if (Handler.Target is IInspectorActionContextHandler contextHandler)
         {
             contextHandler.HandleInspectorAction(Argument.Value ?? "", context);

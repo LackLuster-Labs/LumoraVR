@@ -9,36 +9,23 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Source.Godot.Bootstrap;
 
-// Platform-backed ISecretSealer for the vault master key, per OS:
-//  - Windows: DPAPI (CurrentUser) - the OS holds the key under the user login, not recomputable from
-//    our binary.
-//  - Linux desktop: the Secret Service (GNOME Keyring / KWallet) via the libsecret `secret-tool` CLI
-//    (process-based, so no fragile native marshaling) - the key lives in the OS keyring.
-//  - Android / headless / anything without the above: the engine's machine+user derived sealer
-//    (Android additionally relies on per-app sandbox storage). Android Keystore proper needs a JNI
-//    plugin (on-device work) - TODO, not shipped blind.
-// A 1-byte scheme tag records which path sealed the key so unseal always matches it.
-//
-// UNDER WINE THE FIRST BULLET IS NOT TRUE. Wine implements DPAPI, so the call succeeds and the round
-// trip works, but the master key it derives from lives in the prefix rather than in an OS account,
-// and anything that can read the prefix can unseal with it. It is obfuscation there, not custody.
-//
-// The scheme is deliberately left alone anyway: the derived sealer is also local-derived, so
-// switching buys nothing real and would put a second scheme in play for people who move between
-// Proton and a native build. What that move DOES cost is spelled out in the warning below, because a
-// vault sealed on one side genuinely cannot be opened on the other and silence about that is worse
-// than the limitation. -xlinka
+// 1-byte scheme tag records which path sealed the key so unseal always matches
+// under Wine DPAPI's master key lives in the prefix and anything reading it can unseal, so its obfuscation not
+// custody
+// kept anyway since the derived sealer is local too. a vault sealed under Proton or native cant open on the other,
+// ffs
+// Android Keystore needs a JNI plugin we dont ship so Android uses the derived sealer and sandbox storage -xlinka
 public sealed class PlatformSecretSealer : ISecretSealer
 {
     private const byte SchemeDerived = 0;
     private const byte SchemeDpapi = 1;
-    private const byte SchemeKeyring = 2;   // Linux Secret Service (key stored in the keyring, not the file)
+    private const byte SchemeKeyring = 2;   // Linux Secret Service, key in the keyring not the file
 
     private readonly DerivedKeySealer _derived = new();
 
     public byte[] Seal(byte[] secret)
     {
-        // Inline IsWindows() (not a cached flag) so the platform analyzer sees the DPAPI guard.
+        // inline IsWindows() not a cached flag so the platform analyzer sees the DPAPI guard, thick shit
         if (OperatingSystem.IsWindows())
         {
             WarnAboutWineOnce();
@@ -53,7 +40,7 @@ public sealed class PlatformSecretSealer : ISecretSealer
         }
         else if (OperatingSystem.IsLinux())
         {
-            // Store the key in the OS keyring; the on-disk vault.key then holds only the scheme tag.
+            // key goes in the OS keyring, vault.key on disk then holds only the scheme tag
             if (SecretService.TryStore(secret))
                 return new[] { SchemeKeyring };
             LumoraLogger.Warn("PlatformSecretSealer: Secret Service unavailable (secret-tool); using derived sealer.");
@@ -109,7 +96,7 @@ public sealed class PlatformSecretSealer : ISecretSealer
         return output;
     }
 
-    // --- Windows DPAPI (CurrentUser) via crypt32, no extra NuGet ---
+    // DPAPI CurrentUser through crypt32 - xlinka
 
     [StructLayout(LayoutKind.Sequential)]
     private struct DataBlob
@@ -166,9 +153,7 @@ public sealed class PlatformSecretSealer : ISecretSealer
         }
     }
 
-    // --- Linux Secret Service via the libsecret `secret-tool` CLI (no native marshaling) ---
-    // The key (base64) is stored in / read from the OS keyring under fixed attributes. Any failure
-    // (tool missing, no running keyring, headless) returns false/null so the caller falls back.
+    // Linux secret-tool stores the base64 key under fixed keyring attributes. Any failure returns false/null for caller fallback, including missing tools or keyrings. - xlinka
     private static class SecretService
     {
         private const string Tool = "secret-tool";
@@ -198,7 +183,7 @@ public sealed class PlatformSecretSealer : ISecretSealer
                 proc.StandardInput.Close();
                 if (!proc.WaitForExit(5000))
                 {
-                    try { proc.Kill(); } catch { /* ignore */ }
+                    try { proc.Kill(); } catch { }
                     return false;
                 }
                 return proc.ExitCode == 0;
@@ -231,7 +216,7 @@ public sealed class PlatformSecretSealer : ISecretSealer
                 var output = proc.StandardOutput.ReadToEnd();
                 if (!proc.WaitForExit(5000))
                 {
-                    try { proc.Kill(); } catch { /* ignore */ }
+                    try { proc.Kill(); } catch { }
                     return null;
                 }
                 if (proc.ExitCode != 0)

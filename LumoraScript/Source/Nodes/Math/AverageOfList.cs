@@ -6,9 +6,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// The mean of however many values a list holds: the sum over the count, added up in double so a long
-// list keeps its precision. An empty list, or none, gives 0. Vectors and colors go lane by lane.
-[Node("Math/Average Of List", Description = "The mean of however many values a list holds: the sum over the count, added up in double so a long list keeps its precision.")]
+// empty or null list gives 0. vectors and colors per lane
+[Node("Data/Lists/Math/Average Of List", Description = "The mean of however many values a list holds: the sum over the count, added up in double so a long list keeps its precision.")]
 public sealed class AverageOfList : ReadNode
 {
     public static float Run(ScriptList<float>? values) => (float)Mean(values, v => new float4(v, 0f, 0f, 0f)).X;
@@ -53,7 +52,7 @@ public sealed class AverageOfList : ReadNode
         return new colorHDR((float)mean.X, (float)mean.Y, (float)mean.Z, (float)mean.W);
     }
 
-    // Up to four lanes of each item, summed in double and divided by the count.
+    // up to four lanes per item, summed in double, divided by count
     private static (double X, double Y, double Z, double W) Mean<T>(ScriptList<T>? values, Func<T, float4> lanes)
     {
         if (values == null || values.Count == 0)

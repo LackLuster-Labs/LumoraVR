@@ -3,13 +3,11 @@
 
 namespace Lumora.Core.Components.Utility;
 
-// With DestroyWholeObject set the request climbs to the nearest slot above the target carrying a
-// DestroyRootMarker and destroys that instead, so a delete button buried inside a prop removes the
-// whole prop rather than the panel it happens to sit on. -xlinka
+// DestroyWholeObject uses the nearest DestroyRootMarker above the target.
 [ComponentCategory("Utility/Buttons")]
 public class PressDestroy : ButtonAction
 {
-    // Defaults to this slot when empty.
+    // empty = this slot
     public readonly SyncRef<Slot> Target;
 
     public readonly Sync<bool> DestroyWholeObject;
@@ -29,7 +27,7 @@ public class PressDestroy : ButtonAction
         if (DestroyWholeObject.Value)
             target = DestroyRootMarker.FindRoot(target);
 
-        // Never take the world's root slot down with a button press.
+        // never destroy the world root from a button
         if (target == null || target.IsDestroyed || target.IsRootSlot)
             return;
 

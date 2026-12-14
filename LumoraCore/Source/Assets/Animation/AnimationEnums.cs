@@ -3,33 +3,29 @@
 
 namespace Lumora.Core.Assets.Animation;
 
-// Which storage family a track uses. The family decides how a sample between two keys is produced,
-// not what the values mean.
 public enum AnimationTrackType : byte
 {
-    // Keys carry an interpolation mode and optional tangents; samples blend between keys.
+    // keys carry an interpolation mode and optional tangents, samples blend between keys
     Curve = 0,
 
-    // Keys hold their value until the next key. No blending, ever.
     Discrete = 1
 }
 
-// Per-key blend rule for a curve track. Stored per key so one track can hold a stepped section and
-// a smooth section without splitting.
+// per key so one curve track can hold stepped and smooth sections without splitting
 public enum KeyframeInterpolation : byte
 {
-    // Hold this key's value until the next key.
+    // hold until the next key
     Step = 0,
 
-    // Straight blend to the next key (slerp for rotations).
+    // straight blend to the next key, slerp for rotations
     Linear = 1,
 
-    // Cubic Hermite through this key's out tangent and the next key's in tangent.
+    // cubic Hermite through this key's out tangent and the next key's in tangent
     Cubic = 2,
 
-    // Eased blends to the next key, no tangents needed. The anticipating and overshooting ones run past
-    // the keys (a little back before leaving, a little beyond before settling), which is what makes a
-    // gesture read as weight instead of a tween; rotations overshoot the same way.
+    // eased blends to the next key, no tangents
+    // anticipate/overshoot run past the keys, back a bit before leaving and past a bit before settling, so a gesture
+    // reads as weight not a tween. rotations overshoot too
     EaseIn = 3,
     EaseOut = 4,
     EaseInOut = 5,
@@ -38,9 +34,8 @@ public enum KeyframeInterpolation : byte
     AnticipateOvershoot = 8
 }
 
-// Value type tag written into the binary stream. These numbers are FILE FORMAT: never renumber an
-// existing entry, only append. The set is deliberately limited to the primitives the data model can
-// actually hold - there is no double or half variant because no field uses one. -xlinka
+// value type tag in the binary stream. these numbers are FILE FORMAT so never fucking renumber, only append
+// only the primitives the data model holds, no double or half because no field uses one -xlinka
 public enum AnimationElementType : byte
 {
     Bool = 0,
@@ -56,21 +51,17 @@ public enum AnimationElementType : byte
     String = 10
 }
 
-// Wrapping used to live here as an animation-only enum. It is Lumora.Core.PlaybackLoopMode now,
-// because a clip and a media stream and a timeline all want the same three answers and a second
-// three-case enum next to the first one is how the two drift apart.
-
 public static class KeyframeInterpolationExtensions
 {
     public static bool RequiresTangents(this KeyframeInterpolation interpolation)
         => interpolation == KeyframeInterpolation.Cubic;
 
-    // Whether the blend runs through a shaped ease rather than straight or by tangents.
     public static bool IsEased(this KeyframeInterpolation interpolation)
         => interpolation >= KeyframeInterpolation.EaseIn && interpolation <= KeyframeInterpolation.AnticipateOvershoot;
 
-    // How the 0..1 progress between two keys is reshaped. Cubic ease curves; the back curves use the usual
-    // 1.70158 swing (about 10 % past the key), the in-out one scaled by 1.525 so each half swings the same.
+    // reshapes 0..1 progress between keys. cubic eases, back curves use the usual 1.70158 swing, about 10% past the
+    // key
+    // the in-out one scaled by 1.525 so each half swings the same
     public static float Ease(this KeyframeInterpolation interpolation, float u)
     {
         const float back = 1.70158f;

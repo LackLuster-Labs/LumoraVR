@@ -1,13 +1,11 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Sort, step 1: every slot's cell key and the per-cell counts. Push constant Arg names the counter holding how many
-// slots there are (Presort on the frame's first sort, Live on a mid-frame re-sort); Pass 0 marks the first sort,
-// whose thread 0 also settles the free stack after the spawns and the growth. The grid's counts are cleared before
-// this runs. -xlinka
+// Arg selects Presort or Live count. Pass 0 also settles spawn/growth free-stack use. Grid counts must already be cleared.
 
-// Godot's import hashes this file alone and never its includes, so an include change recompiles nothing until
-// this stamp changes too. Include stamp 1.
+// HACKHACK godot hashes this file and fucking ignores its includes, an include change recompiles nothing till this
+// stamp changes
+// include stamp 1
 
 #[compute]
 #version 450
@@ -42,13 +40,13 @@ void main()
         return;
     if (pc.c.pass == 0u)
     {
-        // Clear incoming links while dead ids still resolve to their old slots. The cell pass recycles them next;
-        // this also visits sleeping rows and one-sided links which the dead particle cannot find. -xlinka
+        // clear incoming links while dead ids still resolve to their old slots, the cell pass recycles them next
+        // also hits sleeping rows and one-sided links the dead particle can't find -xlinka
         uint id = idA.v[i];
-        // A sleeping label can still own an awake thread's snap choice. -xlinka
+        // a sleeping label can still own an awake thread's snap choice -xlinka
         byId.v[id * FLUID_BY_ID_STRIDE + FLUID_ID_SNAP_BEST] = 0u;
         bool dead = fluidPhaseOf(pa.p[i].phase) == FLUID_PHASE_DEAD;
-        // Strand labels share stable ids too; a recycled label must not join unrelated threads. -xlinka
+        // strand labels share stable ids too, a recycled label must not join unrelated threads -xlinka
         uint label = acc.a[id].label;
         uint labelSlot = label < hdr.h.capacity ? idToSlot.v[label] : FLUID_NONE;
         if (dead || labelSlot == FLUID_NONE || labelSlot >= n || fluidPhaseOf(pa.p[labelSlot].phase) == FLUID_PHASE_DEAD)

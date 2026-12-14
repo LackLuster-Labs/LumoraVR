@@ -7,7 +7,6 @@ using Lumora.Wasm;
 
 namespace Lumora.Script;
 
-// Vectors and colors go lane by lane.
 [Variadic]
 [Node("Math/Min", Description = "Returns the smaller value, comparing corresponding vector or colour components separately.",
     Keywords = "smallest, lowest")]

@@ -1,14 +1,5 @@
-// Shared body of the wireframe: edge lines over an optional filled face.
-//
-// Barycentric coordinates arrive in the vertex COLOR channel. Godot 4 has no geometry shader and no
-// barycentric builtin, and the mesh upload path carries only position/normal/tangent/color/uv0/index,
-// so COLOR is the only per-vertex slot a triangle-local coordinate can ride in. Bake it with the mesh's
-// "Bake Wireframe Barycentrics" action, which unwelds the triangles first (shared vertices cannot carry
-// three different corner values). Without a bake there are no wires, only the fill. -xlinka
-//
-// Mat_Wireframe and Mat_WireframeOverlay are the two-sided, never depth-written states, with and without the
-// depth test. Culling, a depth write or a depth bias come as generated source over this body
-// (WireframeMaterial), DEPTH_OFFSET defined for the bias.
+// barycentrics go in vertex COLOR shared verts cant hold three corner values so unweld at bake
+// no bake means fill only - xlinka
 
 #ifdef DEPTH_OFFSET
 #include "res://Shaders/DepthOffset.gdshaderinc"
@@ -19,19 +10,19 @@ uniform bool use_vertex_barycentric = true;
 uniform vec4 line_color : source_color = vec4(1.0);
 uniform vec4 fill_color : source_color = vec4(0.0, 0.0, 0.0, 0.0);
 
-// Screen space: line_width pixels, the line fading out across its width. Otherwise a crisp line thickness
-// metres in from each edge.
+// screen_space = line_width in pixels, fading across its width
+// off = crisp line, thickness metres in from each edge
 uniform bool screen_space = true;
 uniform float line_width : hint_range(0.1, 20.0) = 1.5;
 uniform float thickness = 0.001;
 
-// Toward the silhouette the colours swing to the far ones; the exponent pins the swing to the edge.
+// toward the silhouette colours blend to the far ones, the exponent pushes the blend to the edge
 uniform bool use_fresnel = false;
 uniform float fresnel_exponent = 1.0;
 uniform vec4 line_far_color : source_color = vec4(1.0);
 uniform vec4 fill_far_color : source_color = vec4(1.0, 1.0, 1.0, 0.0);
 
-// Back faces in the inner colours.
+// back faces use the inner colours
 uniform bool use_inner_colors = false;
 uniform vec4 inner_line_color : source_color = vec4(0.0, 0.0, 0.0, 0.73);
 uniform vec4 inner_fill_color : source_color = vec4(0.0, 0.0, 0.0, 0.0);
@@ -40,7 +31,7 @@ uniform vec4 inner_fill_far_color : source_color = vec4(1.0, 1.0, 1.0, 0.0);
 
 uniform sampler2D fill_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool use_fill_texture = false;
-// The texture multiplies the lines as well as the fill.
+// texture multiplies the lines too, not just the fill
 uniform bool texture_tints_lines = false;
 uniform vec2 texture_scale = vec2(1.0);
 uniform vec2 texture_offset = vec2(0.0);
@@ -69,16 +60,15 @@ void fragment() {
 	if (use_vertex_barycentric) {
 		vec3 bary = COLOR.rgb;
 		if (screen_space) {
-			// Screen-space width: fwidth of the barycentric gives how much it changes per pixel, so
-			// dividing by it turns the coordinate into a pixel distance to the nearest edge. Constant
-			// line thickness at any distance or angle without a thickness uniform in world units.
+			// fwidth of the barycentric = change per pixel, dividing by it gives pixel distance to the nearest edge
+			// constant line width at any distance or angle, no world-unit thickness needed
 			vec3 d = fwidth(bary);
 			vec3 edge = smoothstep(vec3(0.0), d * line_width, bary);
 			wire = 1.0 - min(min(edge.x, edge.y), edge.z);
 		} else {
-			// Metres to each edge: a barycentric over its gradient along the surface. The gradient comes from
-			// the screen derivatives of the coordinate and of the position, through the inverse of the
-			// position derivatives' Gram matrix, so it holds at any angle. -xlinka
+			// metres to each edge = barycentric over its gradient along the surface
+			// gradient from the screen derivatives of bary and position, through the inverse Gram matrix of the position
+			// derivatives, so it holds at any angle -xlinka
 			vec3 dpx = dFdx(VERTEX);
 			vec3 dpy = dFdy(VERTEX);
 			float xx = dot(dpx, dpx);

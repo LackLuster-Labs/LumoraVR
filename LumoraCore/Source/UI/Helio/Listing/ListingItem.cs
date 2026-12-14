@@ -12,8 +12,8 @@ public enum ListingChange
     Added,
     Updated,
     Removed,
-    // The whole path changed shape and nothing about the old set can be trusted. Cheaper for a source
-    // than tracking every add/remove when a category is re-derived from scratch.
+    // whole path changed, nothing in the old set is valid. cheaper for a source than tracking every add/remove when a
+    // category is rebuilt from scratch
     Reset,
 }
 
@@ -31,19 +31,13 @@ public readonly struct ListingChangeEvent
     }
 }
 
-// One row's worth of data. Items carry the accessors, never the widgets: a row instance is recycled
-// across many items as the list scrolls, so anything that pins itself to a slot would leak into the
-// next item that lands on that row. -xlinka
+// items carry accessors, never widgets. a row instance is recycled across items as the list scrolls, anything pinned
+// to a slot leaks into the next item on that row -xlinka
 public abstract class ListingItem
 {
-    // Stable within its path. Selection, template caching and the reconcile all key off this, so two
-    // items in the same path must never share one.
+    // stable within its path, unique per path. selection, template caching and the reconcile key off it
     public string Key { get; }
 
-    // Label and Detail resolve through the locale tables on every read. A template reads them inside
-    // Bind, which the view only calls when a row is (re)bound, and every template write is
-    // equality-gated - so a language switch shows up on the next rebind without anything re-tessellating
-    // for the rows whose text did not move. A plain string costs a field read and no lookup. -xlinka
     public LocaleText LabelText { get; set; }
 
     public string Label
@@ -52,7 +46,7 @@ public abstract class ListingItem
         set => LabelText = value;
     }
 
-    // Secondary text a template may show next to the label (units, current binding, status).
+    // secondary text next to the label like units, current binding, status
     public LocaleText DetailText { get; set; }
 
     public string Detail
@@ -61,16 +55,13 @@ public abstract class ListingItem
         set => DetailText = value;
     }
 
-    // Optional template override. Empty means "map me by my type"; set it to route two items of the
-    // same type at different templates (a plain action vs a destructive one, say).
     public string Kind { get; set; } = string.Empty;
 
     public bool Interactable { get; set; } = true;
 
-    // Sort key inside the path. Equal values keep source order.
+    // sort key within the path, ties keep source order
     public long Order { get; set; }
 
-    // Anything the owning screen wants to carry through to its own template.
     public object? Tag { get; set; }
 
     protected ListingItem(string key)
@@ -81,7 +72,7 @@ public abstract class ListingItem
     public override string ToString() => $"{GetType().Name}:{Key}";
 }
 
-// Read-only row. Value is the right-hand text.
+// Read-only row; Value is displayed in the right-hand text column.
 public class ListingLabel : ListingItem
 {
     public Func<string>? Read;
@@ -95,7 +86,7 @@ public class ListingLabel : ListingItem
     public string Value => Read?.Invoke() ?? Detail;
 }
 
-// Navigates the view one level deeper. Key doubles as the path segment.
+// Key is also the category path segment.
 public class ListingCategory : ListingItem
 {
     public Func<int>? EntryCount;
@@ -121,8 +112,7 @@ public class ListingSlider : ListingItem
 {
     public float Min;
     public float Max = 1f;
-    // 0 leaves the raw drag value alone. Anything else snaps the write to a multiple of it, which is
-    // what keeps a texture-cap or fps drag from landing between the values that actually exist.
+    // 0 = raw drag value, else the write snaps to a multiple of Step so texture-cap or fps drags land on values that exist
     public float Step;
     public required Func<float> Read;
     public required Action<float> Write;
@@ -145,8 +135,6 @@ public class ListingSlider : ListingItem
     public string Describe(float value) => Format?.Invoke(value) ?? value.ToString("0.##");
 }
 
-// Fixed set of options rendered as a segmented strip. Covers enums without needing a keyboard, which
-// is the whole point in VR. -xlinka
 public class ListingChoice : ListingItem
 {
     public required IReadOnlyList<string> Options;
@@ -178,7 +166,7 @@ public class ListingChoice : ListingItem
     }
 }
 
-// Long choices open a searchable list instead of allocating a button for every option.
+// Uses a searchable list instead of allocating one button per option.
 public sealed class ListingDropdown : ListingChoice
 {
     public IReadOnlyList<string> OptionDetails = Array.Empty<string>();
@@ -190,8 +178,8 @@ public sealed class ListingDropdown : ListingChoice
 public class ListingAction : ListingItem
 {
     public required Action Invoke;
-    public LocaleText ButtonLabel = "Apply";
-    // Painted in the warning fill instead of the neutral one.
+    public LocaleText ButtonLabel = ListingLocale.Apply;
+    // warning fill, not the neutral one
     public bool Destructive;
 
     public ListingAction(string key, LocaleText label) : base(key)
@@ -200,8 +188,8 @@ public class ListingAction : ListingItem
     }
 }
 
-// A line of text typed in place. Write gets what was typed when the edit is kept (Enter, or a click away);
-// Read is what the row shows the rest of the time, so a refused or trimmed write shows what really stuck.
+// Write gets the typed text when the edit is kept, Enter or click away
+// Read is shown otherwise so a refused or trimmed write shows what really stuck
 public class ListingTextField : ListingItem
 {
     public required Func<string> Read;
@@ -215,8 +203,7 @@ public class ListingTextField : ListingItem
     }
 }
 
-// Escape hatch for a row the built-in templates cannot express (a rebind grid, a segmented module
-// strip). Route it with Kind and read Tag inside your own template.
+// Custom templates dispatch by Kind and read Tag.
 public class ListingCustom : ListingItem
 {
     public ListingCustom(string key, string kind, LocaleText label = default) : base(key)

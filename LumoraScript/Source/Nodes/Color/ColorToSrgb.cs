@@ -5,8 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// The channels read as linear and given back as sRGB, on the exact sRGB curve. Alpha is left alone, and
-// past 1 the curve carries on.
+// alpha untouched, the curve extends past 1
 [Node("Color/Conversion/To sRGB", Description = "The channels read as linear and given back as sRGB, on the exact sRGB curve.",
     Keywords = "gamma, linearize, srgb to linear, linear to srgb, color space")]
 public sealed class ColorToSrgb : ValueNode

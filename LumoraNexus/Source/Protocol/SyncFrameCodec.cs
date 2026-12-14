@@ -9,26 +9,16 @@ using Lumora.Nexus.Transport;
 
 namespace Lumora.Nexus.Protocol;
 
-// Wraps an encoded sync frame in a compressed envelope when it pays off, and unwraps it on
-// receive. Byte 0 stays the plaintext message-type tag with its high bit set as the
-// "compressed" flag, so the receiver tells compressed from raw without touching the codec.
-// Envelope when compressed:
-//   [ type | 0x80 ] [ uncompressed-tail-length : LEB128 ] [ codec(frame[1..]) ]
-// Uncompressed frames travel verbatim (high bit clear). Message types only ever use values
-// 1..9, so the 0x80 bit is always free. Compression is transparent to message type: every
-// peer runs the same codec, and the receiver always unwraps before dispatch. -xlinka
+// byte 0 stays the plaintext type tag, high bit flags compression. types only use 1..9, so 0x80 is always free
+// compressed: [ type | 0x80 ] [ uncompressed-tail-length : LEB128 ] [ codec(frame[1..]) ]
+// uncompressed frames travel verbatim (high bit clear). receiver always unwraps before dispatch -xlinka
 public static class SyncFrameCodec
 {
-    // High bit of byte 0, set when the rest of the frame is compressed.
     public const byte CompressedFlag = 0x80;
 
-    // Stateless + thread-safe, so the whole session shares one instance. Swap this line to
-    // change the wire codec (the framing stays the same).
+    // stateless and thread safe, one instance per session. swap this to change the wire codec, framing stays the same
     private static readonly ICompressable Codec = new Lz4BlockCompressable();
 
-    // Returns a compressed envelope of the frame if it ends up smaller, otherwise the frame unchanged
-    // (so an incompressible payload just travels raw). The caller decides WHETHER to try (via a size
-    // threshold); this only decides whether compression actually helped.
     public static byte[] WrapCompressed(byte[] frame)
     {
         if (frame == null || frame.Length < 2)
@@ -51,9 +41,9 @@ public static class SyncFrameCodec
         return output;
     }
 
-    // The same envelope written into a buffer the caller keeps, grown as frames need it, for a sender that
-    // hands each frame on before it writes the next. Returns what to send: the buffer, or the frame itself
-    // when compressing did not pay; length becomes its byte count. -xlinka
+    // same envelope into a caller-owned buffer that grows as needed, for a sender that sends each frame before
+    // writing the next
+    // returns the buffer, or the frame itself when compressing didn't pay. length is set to the byte count -xlinka
     public static byte[] WrapCompressed(byte[] frame, ref int length, ref byte[]? buffer)
     {
         if (frame == null || length < 2)
@@ -74,9 +64,8 @@ public static class SyncFrameCodec
         return buffer;
     }
 
-    // The same unwrapping into a buffer the caller keeps, grown as frames need it. A frame that is not compressed
-    // is left where it lies; either way the frame is data[offset .. offset + length) afterwards, data being what
-    // comes back. -xlinka
+    // unwraps into a caller-owned buffer that grows as needed. an uncompressed frame stays in place
+    // afterwards the frame is returned[offset .. offset + length) either way -xlinka
     public static byte[] UnwrapInto(byte[] data, ref int offset, ref int length, ref byte[]? buffer)
     {
         if (data == null || length <= 0)
@@ -109,10 +98,7 @@ public static class SyncFrameCodec
         return buffer;
     }
 
-    // If the frame is compressed (byte 0 high bit set), decompress it into a full plaintext frame
-    // (type tag + tail) and return that; otherwise return the bytes as a frame that starts at index 0
-    // (the original array when it's the whole slice, else a copy). The returned frame is always safe to
-    // re-parse from offset 0.
+    // compressed when byte 0 high bit is set. result parses from offset 0, the original array if whole, else a copy
     public static byte[] UnwrapIfCompressed(byte[] data, int offset, int length)
     {
         if (data == null || length <= 0)
@@ -130,9 +116,8 @@ public static class SyncFrameCodec
 
         int pos = offset + 1;
         uint tailLenRaw = Varint.Read(data, ref pos);
-        // The tail length crosses the network trust boundary, so bound it before allocating -
-        // the same discipline as every other peer-declared size on the receive path. Unsigned
-        // compare so a value with bit 31 set can't slip through as a negative int. - xlinka
+        // tail length is peer declared, bound it before allocating like every other size on the receive path
+        // unsigned compare so a value with bit 31 set can't slip through as a negative int -xlinka
         if (tailLenRaw == 0 || tailLenRaw > (uint)NetworkLimits.MaxDecompressedFrameBytes)
             throw new InvalidDataException($"Compressed sync frame declares tail length {tailLenRaw}, cap {NetworkLimits.MaxDecompressedFrameBytes}.");
         int tailLen = (int)tailLenRaw;
@@ -151,8 +136,8 @@ public static class SyncFrameCodec
         return frame;
     }
 
-    // Minimal LEB128 for the envelope's tail-length. Deliberately independent of the
-    // protocol's Write7BitEncoded so this codec stays self-contained and unit-testable. -xlinka
+    // minimal LEB128 for the tail length. kept separate from the protocol's Write7BitEncoded so the codec stays
+    // self-contained -xlinka
     private static class Varint
     {
         public static int Length(uint value)
@@ -180,8 +165,7 @@ public static class SyncFrameCodec
             byte b;
             do
             {
-                // A uint is at most 5 LEB128 bytes; refuse a malformed all-high-bit run rather
-                // than spin reading garbage (or shifting past the width). - xlinka
+                // a uint is at most 5 LEB128 bytes so refuse a malformed all-high-bit run -xlinka
                 if (shift >= 35)
                     throw new InvalidDataException("Malformed compressed sync-frame length varint.");
                 b = buffer[offset++];

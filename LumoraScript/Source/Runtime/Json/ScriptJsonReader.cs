@@ -8,9 +8,8 @@ using System.Text.Json;
 
 namespace Lumora.Script;
 
-// Text read into a JSON value. Comments and a comma before a closing bracket are let through; a key given
-// twice keeps its last value in its first place. Nesting is bounded by the parser itself, the length before
-// it starts and the count of values as they are made, so hostile text is turned away before it grows.
+// comments and trailing commas allowed. duplicate key = last value in its first place
+// nesting, length and value count bounded before hostile text grows
 public static class ScriptJsonReader
 {
     public static bool TryRead(ScriptCollectionBudget budget, string? text, out ScriptJson? value, out string error)
@@ -42,7 +41,7 @@ public static class ScriptJsonReader
                 return false;
             }
             var read = Read(ref reader, budget);
-            // Anything but space and comments after the value is an error the reader raises here.
+            // anything but whitespace and comments after the value makes the reader throw here
             while (reader.Read())
             {
             }
@@ -54,7 +53,7 @@ public static class ScriptJsonReader
             error = Describe(ex);
             return false;
         }
-        // Text the reader cannot turn into a string, such as an escaped half of a surrogate pair.
+        // text the reader cant make a string from, like an escaped lone surrogate
         catch (InvalidOperationException ex)
         {
             error = ex.Message.Length > 256 ? ex.Message[..256] : ex.Message;
@@ -104,7 +103,6 @@ public static class ScriptJsonReader
         }
     }
 
-    // The reader's own words without its position suffix, and the position as a person counts it.
     private static string Describe(JsonException ex)
     {
         var message = ex.Message;

@@ -6,9 +6,9 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// Takes fluid away. Every GPU machine removes it locally; the keeper reports the amount and the host writes Drained.
-// On the GPU a drain is a set of spheres covering its shape, each taking its share of Rate x dt a frame, or
-// everything inside at once when Rate is 0.
+// every GPU machine removes fluid locally, the keeper reports the amount and the host writes Drained
+// on the GPU a drain is spheres covering its shape, each taking its share of Rate x dt per frame, or everything
+// inside at once when Rate is 0
 [ComponentCategory("Physics/Fluids")]
 public sealed class FluidDrain : Component
 {
@@ -17,7 +17,7 @@ public sealed class FluidDrain : Component
     public readonly Sync<FluidShape> Shape = new(FluidShape.Box);
     // m
     public readonly Sync<float3> Size = new(new float3(0.1f, 0.05f, 0.1f));
-    // L/s; 0 = instant
+    // L/s, 0 = instant
     public readonly Sync<float> Rate = new(0f);
     // L, host
     [NonPersistent]

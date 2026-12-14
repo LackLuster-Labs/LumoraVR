@@ -9,7 +9,7 @@ public class PressSetReference<T> : ButtonAction where T : class, IWorldElement
 {
     public readonly SyncRef<SyncRef<T>> TargetReference;
 
-    // Leave empty to clear the target.
+    // empty clears the target
     public readonly SyncRef<T> Value;
 
     public PressSetReference()

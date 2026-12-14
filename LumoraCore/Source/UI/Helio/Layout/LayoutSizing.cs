@@ -9,7 +9,7 @@ namespace Helio.UI.Layout;
 
 internal static class LayoutSizing
 {
-    // Per-child outer margin (x=left, y=bottom, z=right, w=top). Zero when no LayoutElement.
+    // x=left, y=bottom, z=right, w=top. zero without a LayoutElement
     public static float4 GetMargin(RectTransform rect)
     {
         var element = rect.Slot.GetComponent<LayoutElement>();
@@ -24,7 +24,7 @@ internal static class LayoutSizing
         public float Grow;
         public float Flexible;
 
-        public Element(in LayoutMetrics metrics)
+        public Element(in AxisSizes metrics)
         {
             Size = 0f;
             Offset = 0f;
@@ -36,11 +36,11 @@ internal static class LayoutSizing
 
     public static bool IsIgnored(RectTransform rect)
     {
-        var ignore = rect.Slot.GetComponent<IgnoreLayout>();
+        var ignore = rect.Slot.GetComponent<SkipLayout>();
         return ignore != null && ignore.Enabled.Value;
     }
 
-    // The children a layout places, in order, without the ones that ignore it.
+    // children in order minus the SkipLayout ones
     public static IReadOnlyList<RectTransform> Arranged(IReadOnlyList<RectTransform> children, List<RectTransform> into)
     {
         into.Clear();
@@ -52,17 +52,11 @@ internal static class LayoutSizing
         return into;
     }
 
-    // How flexible a row is across its own axis, from its children's. Summed by default; a canvas on per-metric
-    // rules averages them, so a row of two flexible children pulls as hard as one.
     public static float CrossFlexible(RectTransform? rect, float sum, int count)
         => rect?.Canvas is { PerMetricPriority.Value: true } && count > 0 ? sum / count : sum;
 
-    // Measure-time child collection. RectChildren is registered only by the arrange pass
-    // (ComputeRects), which runs AFTER measure - so a container built this frame would measure over
-    // an empty registry as 0x0, get arranged zero-tall, and its content overlaps whatever follows
-    // until a later full pass. When the registry is empty, walk the slot tree the way registration
-    // does (active slots, descending through rect-less ones). Either path skips destroyed/inactive
-    // slots so a just-cleared container doesn't aggregate corpses. -xlinka
+    // RectChildren gets filled by ComputeRects after measure so a container built this frame would measure 0x0
+    // empty registry means walk the slot tree instead. both paths skip destroyed and inactive slots -xlinka
     public static void CollectMeasureChildren(RectTransform rect, List<RectTransform> results)
     {
         results.Clear();
@@ -93,7 +87,8 @@ internal static class LayoutSizing
 
     private static void CollectChild(Slot child, List<RectTransform> results)
     {
-        if (child == null || child.IsDestroyed || !child.ActiveSelf.Value)
+        // a canvas of its own lays itself out
+        if (child == null || child.IsDestroyed || !child.ActiveSelf.Value || child.GetComponent<Canvas>() != null)
             return;
         var rect = child.GetComponent<RectTransform>();
         if (rect != null)
@@ -101,22 +96,21 @@ internal static class LayoutSizing
             results.Add(rect);
             return;
         }
-        // Rect-less slots pass registration through to their descendants, same as ComputeRects.
         CollectFromSlot(child, results);
     }
 
-    // Prefer the bottom-up measured cache (populated by the canvas measure pass before arrange); fall
-    // back to a live compute for any rect not yet measured (e.g. added mid-arrange) so we never read a
-    // stale zero. This is what layouts read during arrange/aggregation. -xlinka
-    public static LayoutMetrics Measured(RectTransform rect, LayoutDirection direction)
+    // measured cache from the canvas measure pass when valid, else a live compute for rects not measured yet that got
+    // added mid-arrange, so a stale zero never gets read
+    // layouts read this during arrange/aggregation -xlinka
+    public static AxisSizes Measured(RectTransform rect, LayoutDirection direction)
         => rect.MetricsValid ? rect.GetMeasuredMetrics(direction) : GetMetrics(rect, direction);
 
-    public static LayoutMetrics GetMetrics(RectTransform rect, LayoutDirection direction)
+    public static AxisSizes GetMetrics(RectTransform rect, LayoutDirection direction)
     {
         if (rect.Canvas is { PerMetricPriority.Value: true })
             return GetMetricsPerField(rect, direction);
 
-        var result = default(LayoutMetrics);
+        var result = default(AxisSizes);
         bool hasAny = false;
         int priority = int.MinValue;
 
@@ -127,18 +121,18 @@ internal static class LayoutSizing
                 continue;
             }
 
-            element.PrepareCompute();
-            element.EnsureValidMetrics(direction);
-            if (element.Priority < priority)
+            element.SnapshotState();
+            element.MeasureSizes(direction);
+            if (element.Precedence < priority)
             {
                 continue;
             }
 
-            if (element.Priority > priority)
+            if (element.Precedence > priority)
             {
                 result = default;
                 hasAny = false;
-                priority = element.Priority;
+                priority = element.Precedence;
             }
 
             if (direction == LayoutDirection.Horizontal)
@@ -168,12 +162,7 @@ internal static class LayoutSizing
         return result;
     }
 
-    // Per-metric rules (Canvas.PerMetricPriority): each of min, preferred and flexible comes from the highest
-    // priority element that gives one, elements of the same priority meeting at the larger value, so a
-    // LayoutElement that only sets a preferred height still lets its layout's minimum through. A size fitter
-    // stands over every other element on the axis it fits. A metric nothing gives is the rect's own authored
-    // size. -xlinka
-    private static LayoutMetrics GetMetricsPerField(RectTransform rect, LayoutDirection direction)
+    private static AxisSizes GetMetricsPerField(RectTransform rect, LayoutDirection direction)
     {
         float? min = null, preferred = null, flexible = null;
         int minPriority = int.MinValue, preferredPriority = int.MinValue, flexiblePriority = int.MinValue;
@@ -183,9 +172,9 @@ internal static class LayoutSizing
         {
             if (element is Component component && !component.Enabled.Value)
                 continue;
-            element.PrepareCompute();
-            element.EnsureValidMetrics(direction);
-            int priority = element.Priority;
+            element.SnapshotState();
+            element.MeasureSizes(direction);
+            int priority = element.Precedence;
             Take(ref min, ref minPriority, horizontal ? element.MinWidth : element.MinHeight, priority);
             Take(ref preferred, ref preferredPriority, horizontal ? element.PreferredWidth : element.PreferredHeight, priority);
             Take(ref flexible, ref flexiblePriority, horizontal ? element.FlexibleWidth : element.FlexibleHeight, priority);
@@ -194,18 +183,18 @@ internal static class LayoutSizing
         float authored = horizontal
             ? rect.OffsetMax.Value.x - rect.OffsetMin.Value.x
             : rect.OffsetMax.Value.y - rect.OffsetMin.Value.y;
-        var result = default(LayoutMetrics);
+        var result = default(AxisSizes);
         result.Min = min ?? authored;
         result.Preferred = Max(result.Min, preferred ?? authored);
         result.Flexible = flexible ?? 0f;
 
-        var fitter = rect.Slot.GetComponent<ContentSizeFitter>();
+        var fitter = rect.Slot.GetComponent<SizeToContent>();
         if (fitter != null && fitter.Enabled.Value)
         {
-            var fit = horizontal ? fitter.HorizontalFit.Value : fitter.VerticalFit.Value;
-            if (fit != SizeFit.Disabled)
+            var fit = horizontal ? fitter.Width.Value : fitter.Height.Value;
+            if (fit != ContentFit.Off)
             {
-                float size = fit == SizeFit.MinSize ? result.Min : result.Preferred;
+                float size = fit == ContentFit.Min ? result.Min : result.Preferred;
                 result.Min = size;
                 result.Preferred = size;
                 result.Flexible = 0f;
@@ -229,7 +218,7 @@ internal static class LayoutSizing
         }
     }
 
-    public static void Distribute(float totalSize, float spacing, float offset, IReadOnlyList<LayoutMetrics> metrics,
+    public static void Distribute(float totalSize, float spacing, float offset, IReadOnlyList<AxisSizes> metrics,
         List<Element> elements, bool forceExpand)
     {
         elements.Clear();
@@ -306,9 +295,9 @@ internal static class LayoutSizing
         }
     }
 
-    // Re-distribute leftover main-axis space across already-sized elements per a
-    // justify-content rule. Called after Distribute when the layout isn't
-    // force-expanding the main axis. No-op for Start or when there's no leftover.
+    // spreads leftover main-axis space over the already sized elements per the justify rule, after Distribute when
+    // the main axis isn't force-expanded
+    // no-op for Start or with no leftover
     internal static void AlignMainAxis(List<Element> elements, float innerSize, float padStart, float spacing, MainAxisAlignment align)
     {
         int n = elements.Count;
@@ -320,7 +309,7 @@ internal static class LayoutSizing
         content += spacing * Max(0, n - 1);
 
         float leftover = innerSize - content;
-        if (leftover <= 0.0001f) return; // overflow or exact fit - nothing to distribute
+        if (leftover <= 0.0001f) return; // overflow or exact fit, nothing to distribute
 
         float start = padStart;
         float gap = spacing;

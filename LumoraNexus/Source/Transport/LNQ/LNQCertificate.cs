@@ -8,9 +8,9 @@ using System.Security.Cryptography.X509Certificates;
 
 namespace Lumora.Nexus.Transport.LNQ;
 
-// QUIC will not run without TLS, and a host has no name a public authority would sign. Each run makes its own
-// short-lived certificate; nothing trusts it, and nothing has to: the crypto handshake inside the link and the
-// signed join are what prove who is on the other end, exactly as over LNL. -xlinka
+// QUIC wont run without TLS and a host has no name a public CA would sign, so each run makes its own short-lived cert
+// nothing trusts it up front, its hash goes into the crypto handshake inside the link and the signed join covers
+// that, so only the cert the real host showed gets a joiner in -xlinka
 [SupportedOSPlatform("windows")]
 [SupportedOSPlatform("linux")]
 [SupportedOSPlatform("macos")]
@@ -33,6 +33,8 @@ internal static class LNQCertificate
         }
     }
 
+    public static byte[] HashOf(X509Certificate certificate) => SHA256.HashData(certificate.GetRawCertData());
+
     private static X509Certificate2 Make()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -43,7 +45,7 @@ internal static class LNQCertificate
             new OidCollection { new Oid("1.3.6.1.5.5.7.3.1") }, false));
         var now = DateTimeOffset.UtcNow;
         using var made = request.CreateSelfSigned(now.AddDays(-1), now.AddDays(30));
-        // A key that only lives in memory is not usable by the Windows TLS stack; one loaded from a PFX is.
+        // the windows TLS stack refuses a key that only lives in memory for fucks sake, so round trip it through a PFX
         return X509CertificateLoader.LoadPkcs12(made.Export(X509ContentType.Pfx), null);
     }
 }

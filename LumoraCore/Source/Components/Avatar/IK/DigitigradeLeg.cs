@@ -8,18 +8,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Avatar.IK;
 
-// One digitigrade leg as the rig has it: thigh, shin, the raised metatarsal (hock to ball) and the toes.
-//
-// Rigs carry it three ways, and the humanoid map hides two of them:
-//   SharedFoot  the mapped Foot is the ball and the hock is an unmapped bone between it and the knee, so a
-//               two-bone solve swings shin and metatarsal as one rigid piece;
-//   Parallel    the mapped legs are a plain proxy chain and the skinned leg is a sibling chain that starts at
-//               the same hip and meets the proxy at the knee and the ball, carried along by constraints;
-//   FootOnHock  the mapped Foot sits on the hock and the mapped Toes on the ball.
-// Forced is a plantigrade leg asked to stand on its toes: its foot becomes the metatarsal.
-//
-// Everything is read from the bind pose: a hock is a joint between knee and ball that sits behind the line
-// joining them and well above the sole, with a metatarsal long enough to be one. -xlinka
 public sealed class DigitigradeLeg
 {
     public enum ChainKind : byte { SharedFoot, Parallel, FootOnHock, Forced }
@@ -31,22 +19,21 @@ public sealed class DigitigradeLeg
     public Slot Ball { get; private set; } = null!;
     public Slot? Toe { get; private set; }
 
-    // Every chain bone the mapped legs do not already own, joints and the bones between them.
     public List<Slot> OwnBones { get; } = new();
 
-    // Bind measurements, refreshed each solve at the live scale.
+    // bind measurements, refreshed each solve at live scale
     public DigitigradeSolver.Shape Shape;
     public float3 BallOffsetFlat;
     public floatQ BindBallRotation = floatQ.Identity;
     public floatQ ToeInBall = floatQ.Identity;
 
-    // Rest in the solve frame, refreshed each solve.
+    // rest in the solve frame, refreshed each solve
     public float3 RestThighDir, RestShinDir, RestMetaDir;
     public floatQ RestThighRot = floatQ.Identity, RestShinRot = floatQ.Identity, RestHockRot = floatQ.Identity;
     public float3 RestKneeToHock, RestKneeToBall;
 
-    // What detection measured, for logs and tests: hock height over the ball and how far it sits behind the
-    // knee-ball line, both as fractions of the leg.
+    // what detection measured for logs, hock height over the ball and how far it sits behind the
+    // knee-ball line, both as fractions of the leg
     public float HockLift { get; private set; }
     public float HockBehind { get; private set; }
     public float MetatarsalShare { get; private set; }
@@ -58,15 +45,15 @@ public sealed class DigitigradeLeg
            + (Toe != null ? $" > {Toe.SlotName.Value}" : "")
            + $" (hock lift {HockLift:0.00}, behind {HockBehind:0.00}, metatarsal {MetatarsalShare:0.00})";
 
-    // Smallest hock that counts, as fractions of the leg.
+    // smallest hock that counts, fractions of the leg
     private const float MinHockLift = 0.1f;
     private const float MinHockBehind = 0.06f;
     private const float MinMetatarsal = 0.12f;
     private const float MinShin = 0.15f;
     private const float JointTolerance = 0.04f;
 
-    // restPosition gives a bone's world position with everything below the solver's reset bones at rest, so a
-    // chain something else has posed still reads as authored. isBone says whether a slot deforms the mesh.
+    // restPosition = world position with everything below the solvers reset bones at rest
+    // isBone = slot deforms the mesh
     public static DigitigradeLeg? Detect(HumanoidRig rig, Chirality side, Func<Slot, float3> restPosition,
         Func<Slot, bool> isBone, float3 forward, float3 up, bool force)
     {
@@ -85,7 +72,7 @@ public sealed class DigitigradeLeg
         if (leg < 1e-4f)
             return null;
 
-        // The hock between the mapped knee and the mapped foot.
+        // hock between the mapped knee and foot
         var between = Between(foot, knee);
         if (between != null && between.Count > 0)
         {
@@ -99,12 +86,12 @@ public sealed class DigitigradeLeg
             }
         }
 
-        // A skinned chain beside the mapped one, meeting it at hip, knee and ball.
+        // skinned chain beside the mapped one, meeting it at hip, knee and ball
         var parallel = FindParallel(hip, knee, foot, toes, restPosition, isBone, forward, up, leg);
         if (parallel != null)
             return parallel;
 
-        // The mapped foot on the hock.
+        // mapped foot on the hock
         if (toes != null && IsUnder(toes, foot))
         {
             var toe = ContinuingChild(toes, restPosition(toes), restPosition, isBone, forward);
@@ -133,8 +120,6 @@ public sealed class DigitigradeLeg
         return null;
     }
 
-    // A plantigrade leg asked to stand on its toes, built on a chain the caller already knows: the foot becomes
-    // the metatarsal and the toes the ball.
     public static DigitigradeLeg? Forced(Slot thigh, Slot knee, Slot foot, Slot? toes)
     {
         if (!Alive(thigh) || !Alive(knee) || !Alive(foot) || !Alive(toes))
@@ -216,7 +201,7 @@ public sealed class DigitigradeLeg
         return null;
     }
 
-    // Perpendicular distance of a from the line k->b, on the side opposite forward.
+    // perpendicular distance of a from line k->b, on the side opposite forward
     private static float Behind(float3 a, float3 k, float3 b, float3 forward)
     {
         float3 axis = b - k;
@@ -244,7 +229,7 @@ public sealed class DigitigradeLeg
         return best;
     }
 
-    // Descendant of root (root itself excluded unless allowed) nearest to point, within reach.
+    // nearest descendant of root to point within reach, root excluded unless allowed
     private static Slot? Nearest(Slot root, float3 point, Func<Slot, float3> restPosition, Func<Slot, bool> isBone,
         float reach, Slot? exclude = null)
     {
@@ -275,7 +260,7 @@ public sealed class DigitigradeLeg
         return best;
     }
 
-    // The child bone that carries a chain on forward from parent, if there is one.
+    // child bone continuing the chain forward from parent, if any
     private static Slot? ContinuingChild(Slot parent, float3 parentPos, Func<Slot, float3> restPosition,
         Func<Slot, bool> isBone, float3 forward)
     {
@@ -295,7 +280,7 @@ public sealed class DigitigradeLeg
         return best;
     }
 
-    // Bones strictly between descendant and ancestor, ancestor side first; null when not on one branch.
+    // bones strictly between descendant and ancestor, ancestor first, null when not on one branch
     private static List<Slot>? Between(Slot descendant, Slot ancestor)
     {
         var list = new List<Slot>();

@@ -7,16 +7,6 @@ using System.Globalization;
 
 namespace Lumora.Script;
 
-// Script values to JSON and back. Every value type has a JSON form: a flag is true or false, a number a
-// number, a struct its numbers in lane order as an array (float3 is [x,y,z]), a whole coded type such as a
-// byte or a ulong an exact number, and any other coded type what its document form is: a number where it
-// has one (a quantity in its base unit), its text otherwise (a date, a guid, an enum's name). Text is a
-// string, an address its text, JSON itself, a list an array and a dictionary an object, keys as their text.
-// Slots, users and the other world handles have none.
-//
-// Reading back is forgiving where it can be exact: numbers cross number types (whole ones only into whole
-// types, and only in range), text reads in the type's text form, a struct also reads from an object with
-// its field names, and anything reads as text. Null reads as nothing, except as JSON. -xlinka
 public static class ScriptJsonConvert
 {
     private static class TypeOf<T>
@@ -40,7 +30,7 @@ public static class ScriptJsonConvert
         };
     }
 
-    // A dictionary key has to come back from the text JSON keeps it as.
+    // a dictionary key has to round-trip through the text JSON keeps it as
     public static bool CarriesKey(ScriptType type) => ScriptTextForm.Has(type);
 
     public static bool CarriesKey(Type clrType) => ScriptTypes.TryGet(clrType, out var type) && CarriesKey(type);
@@ -278,7 +268,7 @@ public static class ScriptJsonConvert
         return plain?.Kind == ScriptJsonKind.String && ScriptTextForm.TryParse(type, plain.Text, out value);
     }
 
-    // [x,y,z] in lane order, {"x":..,"y":..} by field name for a struct of plain fields, or its text form.
+    // [x,y,z] in lane order, {"x":..,"y":..} by field name for a struct of plain fields, or its text form
     private static bool ToVector(ScriptType type, ScriptJson json, out object? value)
     {
         value = null;
@@ -314,7 +304,7 @@ public static class ScriptJsonConvert
         }
     }
 
-    // Exact first, then ignoring case, so "x" finds x and "X" does too.
+    // exact first, then case-insensitive, so "x" and "X" both find x
     private static bool TryField(ScriptJsonObject obj, string name, out ScriptJson member)
     {
         if (obj.TryGet(name, out member))
@@ -370,7 +360,7 @@ public static class ScriptJsonConvert
         return false;
     }
 
-    // An item that does not read is the type's default in its place, and the whole is then not read.
+    // an unreadable item becomes the default in its place and the whole read fails
     private static bool ToList(ScriptCollectionBudget budget, ScriptType type, ScriptJsonArray array, out object? value)
     {
         var itemType = type.Arguments[0];
@@ -385,8 +375,7 @@ public static class ScriptJsonConvert
         return all;
     }
 
-    // A key that does not read as the key type is left out, and a value that does not read is the type's
-    // default; either way the whole is then not read.
+    // a key that doesn't read as the key type is skipped, a bad value is the default, either way the whole read fails
     private static bool ToDictionary(ScriptCollectionBudget budget, ScriptType type, ScriptJsonObject obj, out object? value)
     {
         var keyType = type.Arguments[0];

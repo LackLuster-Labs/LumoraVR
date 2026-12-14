@@ -3,9 +3,9 @@
 
 namespace Lumora.Audio;
 
-// The transfer curves a distortion drives into. SoftClip is tanh; HardClip squares off at full scale; Tube is a
-// tanh pushed off centre, so one side flattens before the other and even harmonics come out; Foldback reflects
-// anything past full scale back inward, again and again as the drive goes up.
+// SoftClip = tanh. HardClip squares off at full scale
+// Tube = tanh pushed off centre, one side flattens first so even harmonics come out
+// Foldback reflects anything past full scale back inward, again and again as drive goes up
 public enum DistortionCurve
 {
     SoftClip,

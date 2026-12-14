@@ -1,13 +1,14 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-// Pass 0 gathers neighbour forces with FLUID_LANES threads per particle and writes the prediction to B.
-// Pass 1 uses one thread per particle for collider sweeps, proxy and soft-body contacts, adhesion and bounds.
-// It replaces B's prediction with the collision result and records the contact for friction and anchoring.
-// Moving colliders are swept between their previous and current substep poses. -xlinka
+// pass 0 = neighbour forces with FLUID_LANES threads per particle, prediction written to B
+// pass 1 = one thread per particle for collider sweeps, proxy and soft-body contacts, adhesion and bounds. overwrites
+// B's prediction with the collision result and records the contact for friction and anchoring
+// moving colliders are swept between their previous and current substep poses -xlinka
 
-// Godot's import hashes this file alone and never its includes, so an include change recompiles nothing until
-// this stamp changes too. Include stamp 1.
+// HACKHACK godot only hashes this file not its includes, so an include change recompiles fuck all till this stamp
+// changes too
+// include stamp 1
 
 #[compute]
 #version 450
@@ -44,17 +45,17 @@ FLUID_DECLARE_PUSH
 shared vec4 sA[FLUID_GROUP_SIZE];
 shared vec4 sB[FLUID_GROUP_SIZE];
 shared vec4 sC[FLUID_GROUP_SIZE];
-// Shared records hold substep poses, replacing the frame poses from the upload. -xlinka
+// shared records hold substep poses, not the frame poses from the upload -xlinka
 #define COLLIDER_TILE_SIZE 32
 shared FluidColliderRecord sColliders[COLLIDER_TILE_SIZE];
 
-// how hard water spins up its own small eddies again; viscous kinds get none. Kept low: confinement adds energy,
-// and at 0.3 a sloshing tank never calmed.
+// how hard water spins its own small eddies back up, viscous kinds get none
+// kept low, confinement adds energy and at 0.3 a sloshing tank never bloody calms down
 #define VORTICITY_STRENGTH 0.05
 #define MAX_TRIANGLES_PER_CELL 96u
 #define SWEEP_STEPS 16
 
-// The nearest surface this substep, world space until the end.
+// nearest surface this substep, world space until the end
 struct Contact
 {
     float distance;
@@ -158,9 +159,10 @@ vec3 triVertex(float v[3])
     return vec3(v[0], v[1], v[2]);
 }
 
-// Triangles of a mesh collider's cached grid, in the collider's local space (scale divided out, so rl is the
-// particle radius in local units). The side the particle started the substep on decides which way it is pushed,
-// so a wall thinner than a particle still holds.
+// mesh collider's cached grid triangles in collider local space, scale divided out, rl = particle radius in local
+// units
+// the side the particle started the substep on decides the push direction so a wall thinner than a particle still
+// holds
 void collideMesh(FluidColliderRecord C, uint grid, vec3 lx, inout vec3 lp, float rl, inout float bestLocal, inout vec3 bestNormal, inout vec3 bestPoint)
 {
     FluidTriangleGridHeader G = triGrids.g[grid];
@@ -272,10 +274,11 @@ void collideColliders(vec3 x, inout vec3 p, float r, float band, float mass, flo
                 else if (kind == FLUID_COLLIDER_CAPSULE) extent = vec3(abs(rad), abs(he.y) + abs(rad), abs(rad));
                 else if (kind == FLUID_COLLIDER_CYLINDER) extent = vec3(abs(rad), abs(he.y), abs(rad));
                 extent += vec3(max(rl, bandL)) + 1e-5 * max(extent, vec3(1.0));
-                // Reject only sweeps wholly outside the contact band; grazing and moving contacts keep the same solve. -xlinka
+                // only reject sweeps wholly outside the contact band, grazing and moving contacts keep the same solve
+                // -xlinka
                 if (any(greaterThan(min(lx, lp), extent)) || any(lessThan(max(lx, lp), -extent)))
                     continue;
-                // Swept: when the substep started outside, march the segment and stop at the first touch.
+                // swept, if the substep started outside march the segment and stop at the first touch
                 float sx = primitiveSdf(kind, lx, he, rad);
                 if (sx >= rl * 0.5)
                 {
@@ -285,7 +288,7 @@ void collideColliders(vec3 x, inout vec3 p, float r, float band, float mass, flo
                     for (int s = 1; s <= steps; s++)
                     {
                         float ft = float(s) / float(steps);
-                        // Resting contact must slide; sweep only a crossing into the inner contact band. -xlinka
+                        // resting contact must slide, only sweep a crossing into the inner contact band -xlinka
                         if (primitiveSdf(kind, mix(lx, lp, ft), he, rad) < 0.5 * rl)
                         {
                             float lo = prevT, hi = ft;
@@ -327,7 +330,8 @@ void collideColliders(vec3 x, inout vec3 p, float r, float band, float mass, flo
             consider(best, distLocal * st, nWorld, sWorld, vSurf, key, C.friction, C.stickiness, C.wetting, depthLocal * st, clamp(C.bounce, 0.0, 1.0));
             vec3 moved = p - before;
             if (C.body != FLUID_NONE && dot(moved, moved) > 0.0)
-                // One centre for compound shapes keeps fixed-point torque small even far from the world origin. -xlinka
+                // one centre for compound shapes keeps fixed-point torque small even far from the world origin
+                // -xlinka
                 addImpulse(C.body, -mass * moved / max(dt, 1e-9), sWorld - C.bodyCenter);
         }
         barrier();
@@ -417,7 +421,7 @@ void collideProxies(vec3 x, inout vec3 p, float r, float band, float dt, float t
                 atomicAdd(stats.v[s], 1u);
                 atomicMax(stats.v[s + 1u], floatBitsToUint(depth));
                 atomicMax(stats.v[s + 2u], floatBitsToUint(length(vSurf)));
-                // the deepest contact's substance rides under its depth bits (wash needs to know water touched)
+                // the deepest contact's substance rides under its depth bits, wash needs to know water touched
                 atomicMax(stats.v[s + 3u], (floatBitsToUint(depth) & 0xFFFFFF00u) | (substance & 255u));
             }
         }
@@ -467,7 +471,7 @@ void collidePrediction(uint i)
     vec3 p = prediction.position;
     vec3 v = prediction.velocity;
 
-    // Collision in world space: particles in a container's frame go out through the frame's pose and back.
+    // collision runs in world space, particles in a container's frame go out through the frame pose and back
     vec4 fqp;
     vec3 fposp;
     float fscalep;
@@ -500,11 +504,7 @@ void collidePrediction(uint i)
     collideProxies(xw, pw, r, band, dt, t, tPrev, skipPerson, lastSubstep, fluidSubstanceOf(P.material), best);
     collideSoft(xw, pw, r, band, dt, t, best);
 
-    // A contact never sends a particle off faster than it came in: water left a head at the 6 m/s clamp from a
-    // 2.4 m/s hit. The push-out is a position fix, and whatever of it exceeds the particle's own approach to the
-    // surface (it started inside, or the surface moved onto it faster than it) moves the previous position as well,
-    // so the velocity Update derives keeps at most the contact's Bounce of the approach along the normal, relative to
-    // the surface.
+    // Push-out beyond actual approach also moves the previous position. Update then returns at most Bounce times the relative normal approach speed.
     if (best.distance < 1e29 && best.depth > 0.0)
     {
         float dtC = max(dt, 1e-9);
@@ -518,7 +518,7 @@ void collidePrediction(uint i)
         }
     }
 
-    // Wetting (Akinci adhesion): a particle near a surface it wets is drawn in, never through.
+    // wetting via Akinci adhesion, a particle near a surface it wets gets pulled in, never through
     if (best.distance < h && sub.adhesion > 0.0)
     {
         float reach = max(h - r, 1e-6);
@@ -530,7 +530,7 @@ void collidePrediction(uint i)
 
     p = inFrame ? fluidToLocal(pw, fq, fpos, fscale) : pw;
 
-    // The system's bounds hold its fluid like an invisible box.
+    // system bounds are a hard invisible box around its fluid, off while boundsHalf is zero
     FluidSystemRecord S = systems.s[min(fluidSystemOf(P.material), FLUID_MAX_SYSTEMS - 1u)];
     if (any(greaterThan(S.boundsHalf, vec3(0.0))))
     {
@@ -567,11 +567,11 @@ void collidePrediction(uint i)
 
 void main()
 {
-    // Neighbour reductions use several lanes; collision work needs one active lane per particle. -xlinka
+    // neighbour reductions use several lanes, collision needs one active lane per particle -xlinka
     if (pc.c.pass == 1u)
     {
         uint particle = gl_GlobalInvocationID.x;
-        // Inactive lanes still load collider tiles and reach both barriers. -xlinka
+        // inactive lanes still have to load collider tiles and hit both barriers, ffs -xlinka
         collidePrediction(particle);
         return;
     }

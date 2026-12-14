@@ -5,25 +5,10 @@ using Helio.UI;
 
 namespace Lumora.Core.Components.Interaction;
 
-// user is null when nobody holds it.
 public delegate void GrabStateEvent(GrabCheck check, Grabbable carrier, User? user);
 
-// Publishes the grip state of the object it sits on as readable fields, so a build can drive
-// something off "while held" without any code: point a value driver at IsGrabbed and it follows the
-// hand. The fields read correctly on every peer, not just the one holding the object.
-//
-// These three are DERIVED, not replicated, and that is deliberate. Who holds a grabbable already
-// travels the wire as the grabbable's own holder reference, which the host arbitrates; every peer
-// therefore has the same input and computes the same answer with no traffic, no write race between
-// peers each claiming to be right, and no round trip before the holder's own machine sees its grip
-// take effect. Sending them again would be paying for an answer we are already given.
-//
-// That is why the writes go in silently and through the permission bypass. Silent because a delta
-// for a value every peer already derived is pure noise on the wire, and bypassed because the write
-// happens on all peers including ones with no right to edit this object - which is fine precisely
-// because nothing leaves the machine. Non-persistent for the same reason: a saved world reloads
-// with nothing in anyone's hand, and a stored true would light up every "while held" effect in the
-// scene on load. -xlinka
+// derived not replicated, the host-arbitrated holder ref already travels so no traffic and no write race
+// non-persistent, saved worlds reload with nothing held and a stored true would light every held effect on load -xlinka
 [ComponentCategory("Interaction/Grabbables")]
 [SingleInstancePerSlot]
 public class GrabCheck : GrabEventBehaviour, ICustomInspectorUI
@@ -31,20 +16,20 @@ public class GrabCheck : GrabEventBehaviour, ICustomInspectorUI
     [NonPersistent]
     public readonly Sync<bool> IsGrabbed;
 
-    // True while the holder is the user sitting at THIS machine.
+    // true while the holder is the local user
     [NonPersistent]
     public readonly Sync<bool> GrabbedByLocalUser;
 
     [NonPersistent]
     public readonly SyncRef<User> GrabbingUser;
 
-    // Runs on the holder's peer when the grip closes.
+    // runs on the holder's peer when the grip closes
     public readonly SyncDelegate<GrabStateEvent> GrabbedAction;
 
-    // Runs on the holder's peer when the grip opens, or when the object is taken.
+    // runs on the holder's peer when the grip opens or the object is taken
     public readonly SyncDelegate<GrabStateEvent> ReleasedAction;
 
-    // Local handler for the grab edge, for code that is not a world element.
+    // local-only grab edge for code that isn't a world element
     public event GrabStateEvent? Grabbed;
 
     public event GrabStateEvent? Released;
@@ -58,13 +43,9 @@ public class GrabCheck : GrabEventBehaviour, ICustomInspectorUI
         ReleasedAction = new SyncDelegate<GrabStateEvent>(this);
     }
 
-    // Resolved from the carrier's replicated holder ref.
     public Grabber? Holder => Carrier?.Grabber;
 
-    // What was last written, rather than what the reference currently reads back as. A silent write
-    // hands the reference an id and lets it resolve the element the way a remote update would, so
-    // reading Target back as the "did it change" test can be a beat behind and spin the write every
-    // frame until it catches up.
+    // last written not Target, a silent write resolves like a remote update so reading back lags, spins the bloody write
     private User? _mirrored;
 
     protected override void OnBehaviourUpdate(float delta)
@@ -88,8 +69,7 @@ public class GrabCheck : GrabEventBehaviour, ICustomInspectorUI
     public override void OnDisabled()
     {
         base.OnDisabled();
-        // A disabled check stops updating, so whatever it was reading when it was switched off would
-        // stay on the fields forever and keep every "while held" effect lit.
+        // disabled check stops updating, stale values would stay on the fields and keep every held effect lit
         _mirrored = null;
         using var bypass = World?.DataModelPermissions?.EnterSystemBypass();
         IsGrabbed.SetValueSilently(false);
@@ -113,9 +93,9 @@ public class GrabCheck : GrabEventBehaviour, ICustomInspectorUI
 
     public void BuildInspectorBody(UIBuilder ui)
     {
-        InspectorStats.AddRow(ui, "Carrier", Carrier?.Slot?.SlotName.Value ?? "none");
-        InspectorStats.AddRow(ui, "Holder", Holder?.Slot?.SlotName.Value ?? "nobody");
-        InspectorStats.AddRow(ui, "User", GrabbingUser.Target?.UserName.Value ?? "nobody");
-        InspectorStats.AddRow(ui, "Local hand", GrabbedByLocalUser.Value ? "yes" : "no");
+        InspectorStats.AddRow(ui, GrabLocale.Carrier, Carrier?.Slot?.SlotName.Value is { } carrier ? carrier : GrabLocale.None);
+        InspectorStats.AddRow(ui, GrabLocale.Holder, Holder?.Slot?.SlotName.Value is { } holder ? holder : GrabLocale.Nobody);
+        InspectorStats.AddRow(ui, GrabLocale.User, GrabbingUser.Target?.UserName.Value is { } user ? user : GrabLocale.Nobody);
+        InspectorStats.AddRow(ui, GrabLocale.LocalHand, GrabbedByLocalUser.Value ? GrabLocale.Yes : GrabLocale.No);
     }
 }

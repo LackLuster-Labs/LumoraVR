@@ -1,4 +1,6 @@
-// Ported from Poiyomi Toon Shader 10.0.24 (MIT, Poiyomi Labs); see LICENSE.txt.
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+// Portions from Poiyomi Toon Shader 10.0.24, Copyright (c) 2026 Poiyomi Labs, MIT: see LICENSE.txt in Shaders/Poiyomi and THIRD_PARTY_NOTICES.md.
 // Subsurface scattering, per light (light() through PoiLightingDependantModules).
 
 //ifex _SubsurfaceScattering==0
@@ -11,15 +13,15 @@ void applySubsurfaceScattering(in PoiCam poiCam, inout PoiLight poiLight, in Poi
 #endif
 	SSS.a = 1.0 - SSS.a;
 
-	// The source rebuilds a point or spot light's direction from its position: the same vector.
+	// a point or spot light's direction rebuilt from its position is the same vector
 	vec3 sssLightDir = poiLight.direction;
 
-	// directColor hard-clips the transmitted light for point/spot, don't use the shadowAtten
+	// directColor hard-clips the transmitted light for point/spot so dont use the shadowAtten
 	vec3 sssLightColor = poiLight.directColor;
 	float sssReach = 1.0;
 	if (!poiLight.isDirectional)
 	{
-		// The light's own color: on the add path directColor carries attenDistance.
+		// light's own color, on the add path directColor carries attenDistance
 		sssLightColor = poiLight.directColor / max(poiLight.attenDistance, 1e-4);
 		sssReach = poiLight.attenDistance * CalculateLuminance(poiLight.lightCookie);
 	}

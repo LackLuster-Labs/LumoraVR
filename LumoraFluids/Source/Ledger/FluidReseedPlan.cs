@@ -8,19 +8,10 @@ using Lumora.Core.Math;
 
 namespace Lumora.Fluids;
 
-// Particles made again from ledger cells, on a GPU machine: a whole system when this machine starts it (a fresh device
-// world, a new layout or tier, an epoch: the packer's placeholder Reseed with no particles marks it), single cells the
-// host wrote on its own that the keeper's simulation never held, and the reconcile's refills of cells that came up
-// short. Each cell becomes one Reseed command for the solver's commands kernel, which lays its particles in from the
-// cell's bottom at rest; the plan hands them out nearest the local head first, at most ParticlesPerFrame a frame, so a
-// late joiner's puddle fills in from where they stand. A cell is checked against the ledger again as its turn comes:
-// one that emptied or changed meanwhile is taken as it is now, or dropped.
-//
-// The seed is the system's RefID mixed with the cell's key, so every machine lays the same cell the same way. -xlinka
 public sealed class FluidReseedPlan
 {
     public const int ParticlesPerFrame = 2048;
-    // The reconcile leaves a system alone until this long after its last reseed, so the new particles settle first.
+    // reconcile leaves a system alone this long after its last reseed so the new particles settle
     public const double SettleSeconds = 1.0;
 
     private readonly List<(FluidSystem System, (int, int, int, int) Key, double Litres, float Distance, bool Whole)> _queue = new();
@@ -39,7 +30,7 @@ public sealed class FluidReseedPlan
 
     public int WholeSystems { get; private set; }
 
-    // Every cell of a system, nearest first, in place of anything queued for it.
+    // queues every cell of the system nearest first, replacing anything already queued for it
     public void All(FluidSystem system, float3 head, double now)
     {
         if (system == null || system.IsDestroyed)
@@ -58,7 +49,7 @@ public sealed class FluidReseedPlan
         _wholeAt[system] = now;
     }
 
-    // One cell, at most litres of it (the whole cell when litres is 0 or more than it holds).
+    // one cell, up to litres of it, whole cell when litres is 0 or more than it holds
     public void Cell(FluidSystem system, int4 cell, double litres, float3 head, double now)
     {
         if (system == null || system.IsDestroyed || !Reseedable(cell))
@@ -87,7 +78,6 @@ public sealed class FluidReseedPlan
         _wholeAt.Remove(system);
     }
 
-    // Litres queued for a system and not laid in yet.
     public double QueuedLitres(FluidSystem system)
     {
         double total = 0;
@@ -105,7 +95,7 @@ public sealed class FluidReseedPlan
         return false;
     }
 
-    // The whole system is being laid in again, or settling from it: its rounds are only part of it.
+    // true while the whole system is being laid in again or settling after it, its rounds are only partial
     public bool Rebuilding(FluidSystem system, double now)
     {
         foreach (var q in _queue)
@@ -114,11 +104,9 @@ public sealed class FluidReseedPlan
         return _wholeAt.TryGetValue(system, out double at) && now - at < SettleSeconds;
     }
 
-    // Reseeding now, or settling from it: the reconcile waits.
     public bool Busy(FluidSystem system, double now)
         => Queues(system) || (_lastAt.TryGetValue(system, out double at) && now - at < SettleSeconds);
 
-    // This frame's share as Reseed commands, nearest first. Returns the particles it asked for.
     public int Pack(FluidSpace space, FluidFrameBlock block, double now)
     {
         if (_queue.Count == 0)
@@ -169,7 +157,6 @@ public sealed class FluidReseedPlan
         return used;
     }
 
-    // The cell as the ledger holds it now, found by its key (one index per system and pack).
     private bool Current(FluidSystem system, (int, int, int, int) key, out int4 cell, out int index)
     {
         var cells = system.Cells;

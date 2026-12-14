@@ -5,11 +5,6 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-// A smooth curve through every item of values, leaving each with the tangent at the same place in
-// tangents: Cubic Lerp between each pair, so it passes every item with no kink. position is 0 at the
-// first item and 1 at the second, held at the ends. tangent is how fast the value moves as position
-// grows. A tangent the list is too short to have is zero. An empty list gives the empty value, one item
-// is that item everywhere, and a position that is not a number is the first item.
 [Node("Math/Interpolation/Cubic Lerp Along", Description = "Interpolates smoothly along a list of values using a matching list of tangents.",
     Keywords = "lerp list, gradient, spline path, path, many points")]
 public sealed class CubicLerpAlong : ReadNode
@@ -77,8 +72,7 @@ public sealed class CubicLerpAlong : ReadNode
         return CubicLerp.Run(items[i], Tangent(tangents, i), items[i + 1], Tangent(tangents, i + 1), t, out tangent);
     }
 
-    // The span position falls in, or false with the only value there is: nothing for no items, the item
-    // for one.
+    // false when there's no span, only is default for no items, the item for one
     private static bool Locate<T>(ScriptList<T>? values, float position, out int span, out float t, out T only)
     {
         span = 0;

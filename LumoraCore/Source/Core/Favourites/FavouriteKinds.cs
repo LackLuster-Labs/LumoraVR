@@ -9,7 +9,7 @@ public static class FavouriteKinds
 {
     public static readonly FavouriteKind[] All = (FavouriteKind[])Enum.GetValues(typeof(FavouriteKind));
 
-    // Lower case, for the middle of a sentence.
+    // lowercase, for mid-sentence
     public static string Noun(this FavouriteKind kind) => kind switch
     {
         FavouriteKind.Avatar => "avatar",
@@ -31,8 +31,6 @@ public static class FavouriteKinds
         return char.ToUpperInvariant(noun[0]) + noun.Substring(1);
     }
 
-    // The component a saved object has to carry to stand in for one made from a menu. Avatars and homes
-    // are told apart by the inventory itself.
     public static Type? Component(this FavouriteKind kind) => kind switch
     {
         FavouriteKind.VideoPlayer => typeof(Components.Media.VideoPlayer),
@@ -46,7 +44,7 @@ public static class FavouriteKinds
         _ => null,
     };
 
-    // The component has to sit on the object itself, not somewhere inside it: an inspector or a keyboard is
-    // opened as the whole object, so a room with one standing in a corner is not one.
+    // component has to be on the object root not inside it, inspectors and keyboards open as the whole object so a
+    // room with one in a corner doesnt count
     public static bool OnRoot(this FavouriteKind kind) => kind is FavouriteKind.Inspector or FavouriteKind.Keyboard;
 }

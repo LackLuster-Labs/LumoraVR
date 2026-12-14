@@ -3,78 +3,52 @@
 
 using System;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Lumora.Core.Photos;
 
-// Hands the name of every process running on this machine to the scan. False when it cannot look.
 public interface ICaptureProbe
 {
     bool Scan(CaptureScan scan);
 }
 
-// One Toolhelp snapshot: a single call into the kernel, the names read straight out of the entry with no
-// string made for any of them. Needs no rights past the user's own. Under Wine it sees the prefix only.
-internal sealed unsafe class WindowsProcessProbe : ICaptureProbe
+// the runtimes own process list, no handles opened. the raw snapshot calls were zero garbage but scanners read
+// them as process hunting, this costs ~800 KB every 4 s on the timer thread. under Wine it only sees the bloody
+// prefix -xlinka
+internal sealed class WindowsProcessProbe : ICaptureProbe
 {
-    private const uint SnapProcess = 0x00000002;
-    private static readonly IntPtr Invalid = new(-1);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ProcessEntry
-    {
-        public uint Size;
-        public uint Usage;
-        public uint ProcessId;
-        public IntPtr DefaultHeapId;
-        public uint ModuleId;
-        public uint Threads;
-        public uint ParentProcessId;
-        public int PriorityClassBase;
-        public uint Flags;
-        public fixed char ExeFile[260];
-    }
-
-    [DllImport("kernel32.dll")]
-    private static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint processId);
-
-    [DllImport("kernel32.dll")]
-    private static extern int Process32FirstW(IntPtr snapshot, ProcessEntry* entry);
-
-    [DllImport("kernel32.dll")]
-    private static extern int Process32NextW(IntPtr snapshot, ProcessEntry* entry);
-
-    [DllImport("kernel32.dll")]
-    private static extern int CloseHandle(IntPtr handle);
-
     public bool Scan(CaptureScan scan)
     {
-        var snapshot = CreateToolhelp32Snapshot(SnapProcess, 0);
-        if (snapshot == IntPtr.Zero || snapshot == Invalid)
-            return false;
+        System.Diagnostics.Process[] all;
         try
         {
-            ProcessEntry entry = default;
-            entry.Size = (uint)sizeof(ProcessEntry);
-            for (int more = Process32FirstW(snapshot, &entry); more != 0; more = Process32NextW(snapshot, &entry))
-            {
-                var name = new ReadOnlySpan<char>(entry.ExeFile, 260);
-                int end = name.IndexOf('\0');
-                scan.See(end >= 0 ? name[..end] : name);
-            }
-            return true;
+            all = System.Diagnostics.Process.GetProcesses();
         }
-        finally
+        catch (Exception)
         {
-            CloseHandle(snapshot);
+            return false;
         }
+        foreach (var process in all)
+        {
+            try
+            {
+                scan.See(process.ProcessName);
+            }
+            catch (Exception)
+            {
+                // gone since the listing
+            }
+            finally
+            {
+                process.Dispose();
+            }
+        }
+        return true;
     }
 }
 
-// /proc on Linux, and the host's /proc from inside Wine through its root drive, where a program running
-// natively next to the game is otherwise out of sight. Each process is named by the file name of its first
-// argument rather than its comm, which the kernel cuts to fifteen letters.
+// read argv[0] because comm truncates names to 15 characters
+// Wine must inspect the hosts /proc rather than only prefix processes - xlinka
 internal sealed class ProcProbe : ICaptureProbe
 {
     private readonly string _root;
@@ -113,7 +87,7 @@ internal sealed class ProcProbe : ICaptureProbe
             int slash = name.LastIndexOfAny('/', '\\');
             if (slash >= 0)
                 name = name[(slash + 1)..];
-            // A program that rewrote its arguments into one line keeps them after a space.
+            // a program that rewrote its args into one line keeps them after a space
             int space = name.IndexOf(' ');
             if (space > 0)
                 name = name[..space];

@@ -6,9 +6,9 @@ using System.Globalization;
 
 namespace Lumora.Script;
 
-// A value as text, the same on every machine: numbers invariant and exact, a struct's numbers joined by
-// commas in lane order, a coded value by its codec, text as itself. Handles other than text have no text
-// form. -xlinka
+// same on every machine, numbers invariant and exact, struct numbers comma joined in lane order, coded values by
+// codec, text as itself
+// handles other than text have no text form -xlinka
 public static class ScriptTextForm
 {
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
@@ -72,7 +72,7 @@ public static class ScriptTextForm
                 return true;
             case ScriptTypeKind.Vector:
             {
-                // "[1; 2]" and "(1, 2)" read as "1,2".
+                // "[1; 2]" and "(1, 2)" read as "1,2"
                 string inner = text.Trim();
                 if (inner.Length >= 2 && ((inner[0] == '[' && inner[^1] == ']') || (inner[0] == '(' && inner[^1] == ')')))
                     inner = inner[1..^1];
@@ -99,7 +99,7 @@ public static class ScriptTextForm
         }
     }
 
-    // A struct's numbers in lane order, the form a document keeps it in: flags as 0 and 1.
+    // struct numbers in lane order as the document keeps them, flags as 0 and 1
     public static double[] Numbers(ScriptType type, object? value)
     {
         if (type.Kind != ScriptTypeKind.Vector)
