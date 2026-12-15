@@ -14,12 +14,14 @@ internal static class TransparencySortGroups
     internal readonly record struct State(long Group, Vector3 Origin, long Order);
 
     private sealed class Group { public readonly long Id = Interlocked.Increment(ref _nextGroup); }
-    private sealed class Binding { public State State; }
+    private sealed class Binding { public State State; public Shell Shell; }
     private static readonly ConditionalWeakTable<Slot, Group> Groups = new();
     private static readonly ConditionalWeakTable<MeshInstance3D, Binding> Bindings = new();
     private static readonly StringName SetGroup = "instance_set_transparency_sort_group";
+    private static readonly StringName SetShell = "instance_set_transparency_shell";
     private static long _nextGroup;
     private static int _available = -1;
+    private static int _shells = -1;
     private static int _warned;
 
     internal static bool Available
@@ -88,14 +90,63 @@ internal static class TransparencySortGroups
         return wanted.Group != 0;
     }
 
-    internal static void Copy(GeometryInstance3D source, Rid destination, ref State applied)
+    // see-through things sort by the middle, so an orb inside an orb draws over it from every side its middle is nearer,
+    // absolute pain. the renderer draws a closed ball or box after what its near side stands in front of from that
+    // camera and nothing else moves. the shape doesnt depend on the view so its told once - xlinka
+    internal enum Shell { None, Ball, Box }
+
+    private static bool KnowsShells
     {
-        var wanted = source is MeshInstance3D mesh && Bindings.TryGetValue(mesh, out var binding)
-            ? binding.State : default;
-        if (wanted == applied || !Available)
+        get
+        {
+            if (_shells < 0)
+                _shells = RenderingServer.Singleton.HasMethod(SetShell) ? 1 : 0;
+            return _shells == 1;
+        }
+    }
+
+    internal static void ApplyShell(MeshInstance3D? mesh, Shell shell)
+    {
+        if (mesh == null || !GodotObject.IsInstanceValid(mesh))
             return;
-        Write(destination, wanted);
-        applied = wanted;
+        if (!Bindings.TryGetValue(mesh, out var binding))
+        {
+            if (shell == Shell.None)
+                return;
+            binding = Bindings.GetOrCreateValue(mesh);
+        }
+        if (binding.Shell == shell)
+            return;
+        binding.Shell = shell;
+        if (KnowsShells)
+            Write(mesh.GetInstance(), shell);
+    }
+
+    internal static void CopyShell(MeshInstance3D source, MeshInstance3D copy)
+        => ApplyShell(copy, Bindings.TryGetValue(source, out var binding) ? binding.Shell : Shell.None);
+
+    private static void Write(Rid instance, Shell shell)
+    {
+        using var result = RenderingServer.Singleton.Call(SetShell, instance, (int)shell);
+    }
+
+    internal static void Copy(GeometryInstance3D source, Rid destination, ref State applied, ref Shell shell)
+    {
+        Binding? binding = null;
+        if (source is MeshInstance3D mesh)
+            Bindings.TryGetValue(mesh, out binding);
+        var wanted = binding?.State ?? default;
+        if (wanted != applied && Available)
+        {
+            Write(destination, wanted);
+            applied = wanted;
+        }
+        var shape = binding?.Shell ?? Shell.None;
+        if (shape != shell && KnowsShells)
+        {
+            Write(destination, shape);
+            shell = shape;
+        }
     }
 
     internal static void Forget(MeshInstance3D? mesh)

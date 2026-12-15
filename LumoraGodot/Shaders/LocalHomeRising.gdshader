@@ -1,5 +1,6 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_never, cull_back, unshaded, world_vertex_coords;
+// depth is written so glass and panels drawn after a bubble don't cover one that is nearer - xlinka
+render_mode blend_mix, depth_draw_always, cull_back, unshaded, world_vertex_coords;
 
 // UV0 = (bubble index, part), UV2 = shape parameters. part 0 sphere, 1 neck, 2 floor ripple ring - xlinka
 

@@ -42,6 +42,13 @@ public static class FontFallback
             _selection = new Selection(general, cjk, old.Revision + 1);
     }
 
+    // same choices under a new revision, so every text drawn from a fallback reshapes
+    public static void Reselect()
+    {
+        var old = _selection;
+        _selection = old with { Revision = old.Revision + 1 };
+    }
+
     private static bool IsFontPath(string path)
     {
         if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal)

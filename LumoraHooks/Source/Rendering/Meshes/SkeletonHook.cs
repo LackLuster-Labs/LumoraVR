@@ -390,6 +390,8 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
             if (Mathf.Abs(own.Basis.Determinant()) < 1e-12f)
                 return;
             offset = own.AffineInverse() * SlotGlobalTransform3D(space);
+            if (SlotHook.AnyOverridden && DrawnBones.TryRelative(Owner.Slot, space, Overridden, out var at, out var turn, out var size))
+                offset = new Transform3D(new Basis(turn) * Basis.FromScale(size), at);
         }
 
         if (!_offset.IsEqualApprox(offset))
@@ -398,6 +400,17 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
             _offset = offset;
             SkeletonMoved();
         }
+    }
+
+    private static readonly System.Func<Lumora.Core.Slot, DrawnBones.Local?> Overridden = SlotHook.OverriddenLocal;
+
+    // a view override came, changed or went on a slot these bones hang from, no slot moved so nothing else says so
+    internal void OverrideMoved()
+    {
+        _spaceKnown = false;
+        _readAllBones = true;
+        if (Owner is { IsDestroyed: false })
+            Owner.PosesDirty = true;
     }
 
     private Lumora.Core.Slot? _spaceRead, _ownRead;
@@ -476,6 +489,7 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
         _readAllBones = false;
         int bones = System.Math.Min(Owner.BoneCount, Owner.BoneSlots.Count);
         int reads = some ? _movedBones.Count : bones;
+        bool overridden = SlotHook.AnyOverridden;
 
         for (int k = 0; k < reads; k++)
         {
@@ -495,7 +509,11 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
             var parentSlot = boneIndex < _parentSlots.Length ? _parentSlots[boneIndex] : null;
             Vector3 position, scale;
             Quaternion rotation;
-            if (parentSlot != null && !parentSlot.IsDestroyed && !ReferenceEquals(parentSlot, boneSlot.Parent))
+            if (overridden && (parentSlot is { IsDestroyed: false } ? parentSlot : space) is { IsDestroyed: false } frame
+                && DrawnBones.TryRelative(frame, boneSlot, Overridden, out position, out rotation, out scale))
+            {
+            }
+            else if (parentSlot != null && !parentSlot.IsDestroyed && !ReferenceEquals(parentSlot, boneSlot.Parent))
                 RelativePose(parentSlot, boneSlot, out position, out rotation, out scale);
             else if ((parentSlot == null || parentSlot.IsDestroyed) && space != null && !space.IsDestroyed && !ReferenceEquals(space, boneSlot.Parent))
                 RelativePose(space, boneSlot, out position, out rotation, out scale);
@@ -870,43 +888,13 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
         var p = bone.LocalPosition.Value;
         var s = bone.LocalScale.Value;
         position = new Vector3(p.x, p.y, p.z);
-        rotation = ToGodotRotation(bone.LocalRotation.Value);
+        rotation = DrawnBones.ToGodot(bone.LocalRotation.Value);
         scale = new Vector3(s.x, s.y, s.z);
     }
 
-    // bone pose in the frame of a slot that isnt its direct parent. a collapsed axis on the way leaves no rotation to
-    // recover from the matrix so use the slots quaternion chain and let the column lengths keep the collapse -xlinka
     private static void RelativePose(Lumora.Core.Slot frame, Lumora.Core.Slot bone, out Vector3 position, out Quaternion rotation, out Vector3 scale)
-    {
-        var m = frame.WorldToLocal * bone.LocalToWorld;
-        position = new Vector3(m.c3.x, m.c3.y, m.c3.z);
-        var basis = new Basis(
-            new Vector3(m.c0.x, m.c0.y, m.c0.z),
-            new Vector3(m.c1.x, m.c1.y, m.c1.z),
-            new Vector3(m.c2.x, m.c2.y, m.c2.z));
-
-        float l0 = basis.Column0.Length(), l1 = basis.Column1.Length(), l2 = basis.Column2.Length();
-        float det = basis.Determinant();
-        if (l0 > 1e-6f && l1 > 1e-6f && l2 > 1e-6f && float.IsFinite(det) && Mathf.Abs(det) > 1e-6f * l0 * l1 * l2)
-        {
-            rotation = basis.GetRotationQuaternion().Normalized();
-            scale = basis.Scale;
-        }
-        else
-        {
-            rotation = ToGodotRotation(frame.GlobalRotation.Inverse * bone.GlobalRotation);
-            scale = new Vector3(l0, l1, l2);
-        }
-    }
-
-    private static Quaternion ToGodotRotation(floatQ q)
-    {
-        float lengthSquared = q.LengthSquared;
-        if (!(lengthSquared > 1e-12f))
-            return Quaternion.Identity;
-        float inv = 1f / Mathf.Sqrt(lengthSquared);
-        return new Quaternion(q.x * inv, q.y * inv, q.z * inv, q.w * inv);
-    }
+        => DrawnBones.Split(frame.WorldToLocal * bone.LocalToWorld, frame.GlobalRotation.Inverse * bone.GlobalRotation,
+            out position, out rotation, out scale);
 
     private static Transform3D SlotGlobalTransform3D(Lumora.Core.Slot slot)
     {

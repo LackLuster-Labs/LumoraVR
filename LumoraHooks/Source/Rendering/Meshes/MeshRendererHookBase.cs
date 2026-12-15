@@ -557,8 +557,6 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
 
     private Transform3D _placed;
     private bool _hasPlaced;
-    private float _sortRadius;
-    private float _sortScale;
     // the last in place answer, kept till the list changes or the slot moves to another parent
     private int _inPlaceVersion = -1;
     private Lumora.Core.Slot? _inPlaceParent;
@@ -651,8 +649,6 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
         }
         _placed = transform;
         _hasPlaced = true;
-        if (_sortRadius > 0f && !Mathf.IsEqualApprox(_sortScale, LargestScale(transform.Basis)))
-            ApplyRenderQueue();
         // through the node not just the server, the engine re-sends the nodes pose on show or tree re-entry, sneaky -xlinka
         meshInstance.Transform = transform;
         foreach (var surface in _perSurfaceInstances)
@@ -1511,10 +1507,10 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
             return;
         }
 
-        _sortRadius = 0f;
         if (Owner.HasOverlayOrder)
         {
             meshInstance.SortingOffset = Owner.OverlayOrder;
+            TransparencySortGroups.ApplyShell(meshInstance, TransparencySortGroups.Shell.None);
             return;
         }
 
@@ -1524,22 +1520,17 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
         // queues already set material priority, treating 3000 as metres breaks world transparency - xlinka
         float offset = TransparencySortGroups.SortingOffset(materialQueue, Owner.SortingOrder.Value,
             TransparencySortGroups.Available);
-        // Nested orbs can share a centre. Sort by the near surface unless the author supplied an order.
-        if (Owner.SortingOrder.Value == 0 && materialQueue < 4000 && !Owner.PerSurfaceOrdering)
-        {
-            _sortRadius = Owner.Mesh.Target switch
-            {
-                LumoraMeshes.SphereMesh sphere => sphere.Radius.Value,
-                LumoraMeshes.IcoSphereMesh ico => ico.Radius.Value,
-                _ => 0f,
-            };
-            if (_sortRadius > 0f)
-            {
-                _sortScale = _hasPlaced ? LargestScale(_placed.Basis) : 1f;
-                offset += _sortRadius * _sortScale;
-            }
-        }
         meshInstance.SortingOffset = offset;
+        // a sort order set by hand wins, and with a cull margin the box doesnt fit the shape any more - xlinka
+        TransparencySortGroups.ApplyShell(meshInstance, offset != 0f || Owner.PerSurfaceOrdering || CullMargin > 0f
+            ? TransparencySortGroups.Shell.None
+            : Owner.Mesh.Target switch
+            {
+                LumoraMeshes.SphereMesh { UseCustomBounds.Value: false } => TransparencySortGroups.Shell.Ball,
+                LumoraMeshes.IcoSphereMesh { UseCustomBounds.Value: false } => TransparencySortGroups.Shell.Ball,
+                LumoraMeshes.BoxMesh { UseCustomBounds.Value: false } => TransparencySortGroups.Shell.Box,
+                _ => TransparencySortGroups.Shell.None,
+            });
     }
 
     protected virtual void ApplyShadowCastMode(ShadowCastMode shadowCastMode)

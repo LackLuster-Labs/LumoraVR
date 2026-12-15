@@ -29,6 +29,7 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
     // 64 em keeps big heading corners square -xlinka
     private const int DistanceRange = 16;
     private const int DistanceEm = 64;
+    private const float RegularWeight = 400f;
     // requested vs produced, the raw dynamic rasterizer can silently emit LA8 coverage, great, so confirm per glyph
     // _isMsdf gates the distance-field path -xlinka
     private bool _msdfIntended;
@@ -78,7 +79,7 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
 
     internal bool IsQueued(int codepoint) => _queued.Contains(codepoint);
 
-    public void LoadFromFile(string path)
+    public void LoadFromFile(string path, int face = 0)
     {
         if (_ownsFont) _font?.Dispose();
         _font = null;
@@ -133,14 +134,22 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
             _font.MultichannelSignedDistanceField = true;
             _font.MsdfPixelRange = DistanceRange;
             _font.MsdfSize = DistanceEm;
+            if (face > 0)
+                _font.SetFaceIndex(0, face);
+            // a variable font loads at its own default, hairline for some of the big east asian ones
+            if (_machineFont && SfntTables.WeightRange(path, face) is { } weight && weight.Default != RegularWeight)
+                _font.SetVariationCoordinates(0, new global::Godot.Collections.Dictionary
+                {
+                    [SfntTables.WeightAxis] = System.Math.Clamp(RegularWeight, weight.Min, weight.Max),
+                });
         }
 
         ConfigureMsdf();
         if (_font != null)
-            _glyphKey = FontGlyphCache.KeyFor(path, _rasterSize, _msdfPixelRange, _msdfIntended);
+            _glyphKey = FontGlyphCache.KeyFor(path, _rasterSize, _msdfPixelRange, _msdfIntended) + (face > 0 ? $"|face {face}" : string.Empty);
         if (_machineFont && _font != null)
         {
-            _coverage = SfntTables.Coverage(path);
+            _coverage = SfntTables.Coverage(path, face);
             EnsureLineMetrics();
             // its cached glyphs, hundreds of kanji from earlier sessions, get read here not on the first frame that needs them
             if (_glyphKey != null)

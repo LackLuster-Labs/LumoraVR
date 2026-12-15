@@ -94,7 +94,8 @@ internal sealed class LocalHomeWorldTemplate : WorldTemplateDefinition
         groundMaterial.RippleRadius.Value = 0.58f;
         groundMaterial.RippleWidth.Value = 0.032f;
         groundMaterial.LineStrength.Value = 0.34f;
-        // The whole bubble field shares a single draw. Keep the floor and field behind nearby glass.
+        // the whole bubble field is one draw, it cant sort bubble by bubble against glass or a panel. floor and field go
+        // first and the bubbles write depth, one in front of the glass stays in front of it -xlinka
         groundMaterial.RenderQueue.Value = 2980;
 
         var groundRenderer = groundSlot.AttachComponent<MeshRenderer>();

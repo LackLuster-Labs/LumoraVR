@@ -48,6 +48,7 @@ internal sealed class MainThreadStages : IDisposable
         _root = tree.Root;
         if (_root != null)
             _root.SizeChanged += Resized;
+        RenderWaits.Start();
     }
 
     private static void Physics() => MainThreadWatch.SetStage("physics callbacks");
@@ -56,6 +57,7 @@ internal sealed class MainThreadStages : IDisposable
         MainThreadWatch.SetStage("scene callbacks before the world update");
         if (_resizesUnlogged > 0)
             LogSize(false);
+        RenderWaits.Poll();
     }
 
     private static void BeforeDraw() => MainThreadWatch.SetStage("drawing, presentation or pre-draw callbacks");

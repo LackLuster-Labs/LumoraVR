@@ -78,5 +78,12 @@ public sealed class RenderTextureProvider : DynamicAssetProvider<RenderTexture>
             OrthographicSize.Value);
     }
 
+    // for a draw requested right after a change, the fields otherwise only apply in the next asset update
+    public void ApplyNow()
+    {
+        if (Asset is { } asset)
+            UpdateAsset(asset);
+    }
+
     protected override void OnAssetCleared() { }
 }

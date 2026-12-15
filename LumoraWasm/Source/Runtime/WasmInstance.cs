@@ -46,6 +46,9 @@ public sealed class WasmInstance
 
     public WasmFunction? GetFunction(string name) => _exports.TryGetValue(name, out var e) ? e.AsFunction : null;
     public WasmGlobal? GetGlobal(string name) => _exports.TryGetValue(name, out var e) ? e.AsGlobal : null;
+
+    // index in the module, for globals that were never exported
+    public WasmGlobal? GetGlobal(int index) => (uint)index < (uint)Globals.Length ? Globals[index] : null;
     public WasmMemory? GetMemory(string name) => _exports.TryGetValue(name, out var e) ? e.AsMemory : null;
     public WasmTable? GetTable(string name) => _exports.TryGetValue(name, out var e) ? e.AsTable : null;
 

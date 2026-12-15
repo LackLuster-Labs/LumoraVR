@@ -122,6 +122,11 @@ public class MaterialAsset : DynamicImplementableAsset<IMaterialAssetHook>
 
     public void SetCustomShader(string shaderPath)
     {
+        if (!ShippedShaders.Allows(shaderPath))
+        {
+            Logging.Logger.Warn($"MaterialAsset: '{shaderPath}' is not a shader of this build, left out");
+            return;
+        }
         Hook?.SetCustomShader(shaderPath);
         Version++;
     }

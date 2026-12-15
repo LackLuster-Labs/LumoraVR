@@ -135,6 +135,7 @@ internal sealed class ViewCopy
             copy.CustomAabb = source.CustomAabb;
         if (copy.SortingOffset != source.SortingOffset)
             copy.SortingOffset = source.SortingOffset;
+        TransparencySortGroups.CopyShell(source, copy);
         if (copy.Transparency != source.Transparency)
             copy.Transparency = source.Transparency;
         if (copy.IgnoreOcclusionCulling != source.IgnoreOcclusionCulling)

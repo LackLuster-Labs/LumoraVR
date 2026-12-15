@@ -10,12 +10,14 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Godot.Hooks;
 
-// scale 0 hides via layers, zero scale loses the shadow and ShadowsOnly also drops mirrors and cameras
-// renderers under the slot = RenderHelper.LOCAL_HEAD_LAYER, masked off only by eye cameras and cast for them by
-// EyeViewShadows
-// skinned body = SkinnedMeshHook EYE-VIEW TWIN on EYES_ONLY_LAYER with this bone collapsed, its Shadow casting whole
-// a move turn or scale for one kind of view is a copy on that views own band via ViewPoseCopies, the node itself only
-// moves for Any which is every view -xlinka
+// scale 0 hides through layers, a real zero scale loses the shadow and ShadowsOnly also drops mirrors and cameras
+// renderers under the slot go on RenderHelper.LOCAL_HEAD_LAYER, only eye cameras mask that off and EyeViewShadows casts
+// the shadow for them
+// a skinned body gets the SkinnedMeshHook EYE-VIEW TWIN on EYES_ONLY_LAYER with this bone collapsed, its Shadow casts whole
+// a move, turn or scale for one kind of view is a copy on that views own band through ViewPoseCopies, the node itself only
+// moves for Any
+// skins follow slots and not nodes, so Any also poses the bones for SkeletonHook and a hide takes them out of each listed
+// meshs binds - xlinka
 [ImplementableHook(typeof(LocalViewOverride))]
 public class LocalViewOverrideHook : ComponentHook<LocalViewOverride>
 {
@@ -81,13 +83,15 @@ public class LocalViewOverrideHook : ComponentHook<LocalViewOverride>
         {
             SetHidden(false, 0u);
             SetSkinnedCollapse(false);
-            _hideRetries = HideRetryLimit;
             _copies.Clear();
             PushTransform(position, rotation, hasScale ? scale : null);
+            SetSkinnedHide(hide, restructured);
+            ScheduleRetry(hide);
             return;
         }
 
         PushTransform(null, null, null);
+        SetSkinnedHide(false);
         bool eyes = context is ViewContext.UserView or ViewContext.ExternalView;
         SetHidden(hide, eyes ? (uint)Helpers.RenderHelper.LOCAL_HEAD_LAYER : Helpers.RenderHelper.NotIn(context, (uint)Helpers.RenderHelper.PUBLIC_LAYER));
         SetSkinnedCollapse(hide && eyes, restructured);
@@ -103,6 +107,7 @@ public class LocalViewOverrideHook : ComponentHook<LocalViewOverride>
         else
         {
             _collapsedRenderers.Clear();
+            _hiddenSkins.Clear();
             _copies.Clear();
         }
 
@@ -122,6 +127,7 @@ public class LocalViewOverrideHook : ComponentHook<LocalViewOverride>
     {
         SetHidden(false, 0u);
         SetSkinnedCollapse(false);
+        SetSkinnedHide(false);
         _hideRetries = HideRetryLimit;
         _copies.Clear();
         PushTransform(null, null, null);
@@ -175,8 +181,59 @@ public class LocalViewOverrideHook : ComponentHook<LocalViewOverride>
         if (Owner.Slot?.Hook is not SlotHook slotHook)
             return;
 
-        slotHook.SetLocalTransformOverride(position, rotation, scale);
         _transformOverridden = wanted;
+        if (!slotHook.SetLocalTransformOverride(position, rotation, scale))
+            return;
+        // a skeleton built later reads the override when it builds
+        _rendererScratch.Clear();
+        Owner.CollectBoundRenderers(_rendererScratch);
+        _skeletonScratch.Clear();
+        foreach (var renderer in _rendererScratch)
+        {
+            if (renderer.Skeleton.Target?.Hook is SkeletonHook skeleton && _skeletonScratch.Add(skeleton))
+                skeleton.OverrideMoved();
+        }
+        _skeletonScratch.Clear();
+        _rendererScratch.Clear();
+    }
+
+    private readonly System.Collections.Generic.HashSet<SkeletonHook> _skeletonScratch = new();
+
+    private readonly System.Collections.Generic.List<SkinnedMeshHook> _hiddenSkins = new();
+
+    private void SetSkinnedHide(bool hidden, bool restructured = false)
+    {
+        if (!hidden)
+        {
+            foreach (var hook in _hiddenSkins)
+                hook.RemoveHide(Owner);
+            _hiddenSkins.Clear();
+            return;
+        }
+
+        _rendererScratch.Clear();
+        Owner.CollectSkinnedRenderers(_rendererScratch);
+        for (int i = _hiddenSkins.Count - 1; i >= 0; i--)
+        {
+            var held = _hiddenSkins[i];
+            if (_rendererScratch.Exists(r => ReferenceEquals(r.Hook, held)))
+                continue;
+            held.RemoveHide(Owner);
+            _hiddenSkins.RemoveAt(i);
+        }
+        if (restructured)
+        {
+            foreach (var hook in _hiddenSkins)
+                hook.RefreshHide();
+        }
+        foreach (var renderer in _rendererScratch)
+        {
+            if (renderer.Hook is not SkinnedMeshHook hook || _hiddenSkins.Contains(hook))
+                continue;
+            hook.AddHide(Owner);
+            _hiddenSkins.Add(hook);
+        }
+        _rendererScratch.Clear();
     }
 
     private void SetHidden(bool hidden, uint layer)

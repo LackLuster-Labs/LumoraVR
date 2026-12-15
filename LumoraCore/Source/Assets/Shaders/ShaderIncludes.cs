@@ -48,7 +48,7 @@ internal static class ShaderIncludes
                 remaining -= bytes.Length;
                 return files[path] = Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
                 return null;
             }

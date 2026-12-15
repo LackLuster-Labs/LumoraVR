@@ -28,7 +28,7 @@ public class FontAsset : ImplementableAsset<IFontAssetHook>
 
         if (AssetURL.IsFile)
         {
-            Hook?.LoadFromFile(AssetURL.LocalPath);
+            Hook?.LoadFromFile(AssetURL.LocalPath, FontFaceVariant.IndexOf(this));
             Version++;
             return;
         }

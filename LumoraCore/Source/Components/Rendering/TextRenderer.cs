@@ -68,6 +68,8 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
     // off = every line is the first fonts ascent + descent
     public readonly Sync<bool> FullLineHeight;
 
+    public readonly Sync<bool> TrueTagColors;
+
     public const float ViewDistanceFadeMargin = 3f;
 
     // laid-out size in local metres, set during meshing, zero with no text or font. fit backing panels to this
@@ -84,6 +86,7 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
     private float _lineSpacing;
     private bool _faceBackward;
     private bool _richText;
+    private bool _trueTagColors;
     private TextBlockMeasure _blockMeasure;
     private bool _fullLineHeight;
     private FontSet? _fontSet;
@@ -157,6 +160,7 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         FallbackText = new Sync<string>(this, string.Empty);
         BlockMeasure = new Sync<TextBlockMeasure>(this, TextBlockMeasure.LineBoxes);
         FullLineHeight = new Sync<bool>(this, false);
+        TrueTagColors = new Sync<bool>(this, false);
     }
 
     public override void OnAwake()
@@ -173,6 +177,7 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         SubscribeToChanges(FallbackText);
         SubscribeToChanges(BlockMeasure);
         SubscribeToChanges(FullLineHeight);
+        SubscribeToChanges(TrueTagColors);
         // outline is a material param, not geometry, forward it and don't re-mesh
         OutlineColor.OnChanged += _ => ApplyOutline();
         OutlineThickness.OnChanged += _ => ApplyOutline();
@@ -365,6 +370,7 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
     {
         _text = Text.Value ?? FallbackText.Value ?? string.Empty;
         _richText = RichText.Value || Text.Value == null;
+        _trueTagColors = TrueTagColors.Value;
         _blockMeasure = BlockMeasure.Value;
         _fullLineHeight = FullLineHeight.Value;
         _size = Size.Value;
@@ -400,7 +406,7 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         bool anyBold = false;
         if (_richText)
         {
-            RichTextParser.Parse(_text, _color, _richBuilder, _colors, _styles, _sizes, _marks, _sprites, _alignMarks, _lineHeightMarks, _fontMarks, _size);
+            RichTextParser.Parse(_text, _color, _richBuilder, _colors, _styles, _sizes, _marks, _sprites, _alignMarks, _lineHeightMarks, _fontMarks, _size, _trueTagColors);
             shaped = _richBuilder.ToString();
             bool sized = false, unbroken = false;
             _nobr.Clear();

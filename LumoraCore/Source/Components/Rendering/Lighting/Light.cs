@@ -67,6 +67,27 @@ public class Light : ImplementableComponent, IPrimaryColorSource, ICustomInspect
     // content lights aimed along +Z get a half turn here so the slot and its children stay unturned -xlinka
     public readonly Sync<floatQ> RotationOffset = new();
 
+    // SPOT ONLY. Rectangle drops the round edge, the light shines the cookies rectangle like a projector, or a plain
+    // one with no cookie. the long side spans SpotAngle either way -xlinka
+    public readonly Sync<LightCookieShape> CookieShape = new();
+
+    // SPOT ONLY. width over height of the picture it throws, 16:9 is 1.78. 0 takes the cookies own shape
+    public readonly Sync<float> CookieAspect = new();
+
+    // 0..1 per axis, how much of the cones bounding square the picture covers. the long side is always 1
+    public float2 CookieFrame
+    {
+        get
+        {
+            float aspect = CookieAspect.Value;
+            if (!(aspect > 0f) || !float.IsFinite(aspect))
+                aspect = Cookie.Target?.Asset is { FrameWidth: > 0, FrameHeight: > 0 } image
+                    ? image.FrameWidth / (float)image.FrameHeight : 1f;
+            aspect = System.Math.Clamp(aspect, 0.01f, 100f);
+            return aspect >= 1f ? new float2(1f, 1f / aspect) : new float2(aspect, 1f);
+        }
+    }
+
     public override void OnInit()
     {
         base.OnInit();
@@ -85,6 +106,7 @@ public class Light : ImplementableComponent, IPrimaryColorSource, ICustomInspect
         DistanceFadeBegin.Value = 0f;
         DistanceFadeLength.Value = 0f;
         RotationOffset.Value    = floatQ.Identity;
+        CookieAspect.Value      = 1f;
     }
 
     // normal bias in shadow-map texels along the surface normal, both in renderer units
@@ -154,7 +176,7 @@ public class Light : ImplementableComponent, IPrimaryColorSource, ICustomInspect
         LightShadowState.Off => "Light.Shadow.Off".AsLocale("none, shadows are off"),
         LightShadowState.Drawn => "Light.Shadow.Drawn".AsLocale("drawn"),
         LightShadowState.Dropped => "Light.Shadow.Dropped".AsLocale(
-            "dropped: only the {0} point and spot lights that matter most to this view draw a shadow (Settings, Graphics, Shadowed Lights)",
+            "dropped: only the {0} point and spot lights that matter most to this view draw a shadow (Shadowed Lights under Settings, Graphics, Desktop or VR)",
             budget),
         LightShadowState.Sun => "Light.Shadow.Sun".AsLocale("drawn, a directional light's shadow is never budgeted"),
         LightShadowState.Standalone => "Light.Shadow.Standalone".AsLocale("none, a standalone headset draws only the sun's shadow"),

@@ -1998,6 +1998,7 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
         _appliedHidden = hidden;
         _meshApplied = true;
         Owner.HookBindingComplete = true;
+        RefreshHide();
         RefreshEyeViewTwin();
 
         // another build asked for while this one was building because a shape started moving, build that now
@@ -2173,6 +2174,73 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
     private void AssignSkin(int[] bones, Transform3D[] poses)
     {
         NoteStreamBinds(bones, poses);
+        _bindBones = bones;
+        _bindPoses = poses;
+        _wornAnchors = HiddenAnchors();
+        WearSkin();
+    }
+
+    // HIDDEN FROM EVERY VIEW
+    // each hidden bind goes to one bone at no size, so its part is a point and the shadow goes with it like a rigid
+    // part scaled to nothing. other meshes on the same skeleton keep the bone and nothing is drawn twice -xlinka
+    private readonly List<LocalViewOverride> _hides = new();
+    private int[]? _bindBones;
+    private Transform3D[]? _bindPoses;
+    // the bone each bind went to, -1 for one that draws. null = nothing hidden
+    private int[]? _wornAnchors;
+
+    public void AddHide(LocalViewOverride view)
+    {
+        if (view == null || _hides.Contains(view))
+            return;
+        _hides.Add(view);
+        RefreshHide();
+    }
+
+    public void RemoveHide(LocalViewOverride view)
+    {
+        if (view != null && _hides.Remove(view))
+            RefreshHide();
+    }
+
+    public void RefreshHide()
+    {
+        if (_bindBones == null || !MeshInstanceAlive || !SkeletonAlive || _meshInstance.Skin == null)
+            return;
+        var anchors = HiddenAnchors();
+        if (SkinHide.Same(anchors, _wornAnchors))
+            return;
+        _wornAnchors = anchors;
+        WearSkin();
+        if (_twin is { Alive: true } twin)
+        {
+            twin.Instance.Skin = _meshInstance.Skin;
+            twin.Shadow.Skin = _meshInstance.Skin;
+        }
+    }
+
+    private int[]? HiddenAnchors()
+    {
+        if (_hides.Count == 0 || _bindBones == null || _skeletonHook == null || !SkeletonAlive)
+            return null;
+        _hides.RemoveAll(v => v == null || v.IsDestroyed || v.Slot == null || v.Slot.IsDestroyed);
+        int[]? anchors = null;
+        var bones = new List<int>();
+        foreach (var view in _hides)
+        {
+            bones.Clear();
+            CollectCollapsedBones(view, bones);
+            anchors = SkinHide.Anchor(_bindBones, bones, _skeletonHook.GetBoneIndex(view.Slot), anchors);
+        }
+        return anchors;
+    }
+
+    private void WearSkin()
+    {
+        var bones = _bindBones!;
+        var poses = _bindPoses!;
+        if (_wornAnchors != null)
+            (bones, poses) = SkinHide.Binds(bones, poses, _wornAnchors);
         var host = OwnSkeletonHook;
         Skin skin;
         if (host != null)
@@ -2252,17 +2320,18 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
     {
         _skeletonHook.CollectBonesUnder(view.Slot, collapsed);
         var mesh = _appliedAsset?.MeshData;
-        var skin = MeshInstanceAlive ? _meshInstance.Skin : null;
-        if (mesh == null || skin == null || !SkeletonAlive)
+        // use the binds as built, a hidden one points at another bone by now
+        var binds = _bindBones;
+        if (mesh == null || binds == null || !SkeletonAlive)
             return;
 
         // A linked mesh can bind a different skeleton index for the same slot.
-        int count = System.Math.Min(mesh.BoneCount, skin.GetBindCount());
+        int count = System.Math.Min(mesh.BoneCount, binds.Length);
         for (int i = 0; i < count; i++)
         {
             if (!view.Covers(Owner.ResolveBone(mesh, i)))
                 continue;
-            int index = skin.GetBindBone(i);
+            int index = binds[i];
             if (index >= 0 && index < _skeleton.GetBoneCount() && !collapsed.Contains(index))
                 collapsed.Add(index);
         }
@@ -2489,6 +2558,7 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
         _drawnBy.Remove(_meshInstanceId);
         _drawnBy.Remove(_twinInstanceId);
         _eyeCollapses.Clear();
+        _hides.Clear();
         _twin = null;
         _twinMesh = null;
 

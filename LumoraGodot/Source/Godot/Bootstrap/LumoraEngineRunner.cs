@@ -1331,6 +1331,8 @@ public partial class LumoraEngineRunner : Node
 		_vrDriver.AdditionalTrackerOf = _picoMotionTrackerDriver.TrackerOf;
 		_slimeVrDriver = new SlimeVrDriver();
 		_inputInterface.RegisterInputDriver(_slimeVrDriver);
+		_inputInterface.RegisterInputDriver(new BatteryDriver());
+		_inputInterface.AddFaceSource(OpenXREyeGaze.Source);
 
 		// registered after the VR driver so its UpdateOrder runs after the OpenXR gaze floor it replaces -xlinka
 		if (OperatingSystem.IsWindows())

@@ -235,8 +235,8 @@ public interface IFontAssetHook : IAssetHook
 
     TextureAsset? AtlasTexture { get; }
 
-    // format comes from the extension .ttf/.otf/.woff -xlinka
-    void LoadFromFile(string path);
+    // format comes from the extension .ttf/.otf/.woff, face picks one font of a collection file -xlinka
+    void LoadFromFile(string path, int face = 0);
 
     // for fonts the asset database keeps sealed. name keys the glyph cache -xlinka
     void LoadFromData(byte[] data, string name);

@@ -185,6 +185,8 @@ public class LightHook : NodeBackedComponentHook<Light, Light3D>
     private bool _appliedSunBand;
     private int _appliedBakeMode = -1;
     private Texture2D? _appliedProjector;
+    private Vector2 _appliedFrame;
+    private bool _appliedRound;
     private Quaternion _appliedTurn;
 
     // this light's slot in the point and spot shadow budget
@@ -229,6 +231,8 @@ public class LightHook : NodeBackedComponentHook<Light, Light3D>
         _appliedBakeMode = -1;
         _appliedSunBand = false;
         _appliedProjector = null;
+        _appliedFrame = Vector2.One;
+        _appliedRound = true;
         _appliedTurn = Quaternion.Identity;
     }
 
@@ -362,6 +366,8 @@ public class LightHook : NodeBackedComponentHook<Light, Light3D>
 
         ApplyFades(light);
         ApplyCookie(light);
+        if (light is SpotLight3D)
+            ApplyFrame(light);
 
         float shadowOpacity = System.Math.Clamp(Owner.ShadowStrength.Value, 0f, 1f);
         bool wantsShadow = Owner.Shadows.Value != ShadowType.None && shadowOpacity > 0.001f;
@@ -473,6 +479,38 @@ public class LightHook : NodeBackedComponentHook<Light, Light3D>
             _appliedProjector = projector;
             light.LightProjector = projector;
         }
+    }
+
+    private static readonly StringName FrameSize = "light_projector_size";
+    private static readonly StringName FrameRound = "light_projector_round_edge";
+    private static readonly StringName FrameCheck = "set_projector_round_edge";
+    private static int _engineFrames = -1;
+
+    // the picture sits inside the square round the cone, long side edge to edge, so its corners are still in the shadow
+    // map and nothing costs more than the round light did -xlinka
+    private void ApplyFrame(Light3D light)
+    {
+        bool round = Owner.CookieShape.Value == LightCookieShape.Round;
+        var shape = Owner.CookieFrame;
+        var frame = round && _appliedProjector == null ? Vector2.One : new Vector2(shape.x, shape.y);
+        if (frame == _appliedFrame && round == _appliedRound)
+            return;
+        if (_engineFrames < 0)
+        {
+            _engineFrames = light.HasMethod(FrameCheck) ? 1 : 0;
+            if (_engineFrames == 0)
+                LumoraLogger.Warn("This engine build has no projector frames, spot light cookies stay round and square.");
+        }
+        if (_engineFrames == 1)
+        {
+            // on the node, captures read a lights stored properties off it
+            if (frame != _appliedFrame)
+                light.Set(FrameSize, frame);
+            if (round != _appliedRound)
+                light.Set(FrameRound, round);
+        }
+        _appliedFrame = frame;
+        _appliedRound = round;
     }
 
     // cameras filming the hidden band need the worlds lights or avatars come out sky-lit, darker and horizon colour

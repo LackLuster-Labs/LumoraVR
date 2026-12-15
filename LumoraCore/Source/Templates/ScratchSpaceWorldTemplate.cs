@@ -1734,7 +1734,7 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
 
         const float shelfHeight = 1.0f;
         const float spacing = 0.5f;
-        const float length = spacing * 8f;
+        const float length = spacing * 9f;
 
         var shelf = bench.AddSlot("Shelf");
         shelf.LocalPosition.Value = new float3(0f, shelfHeight, 0f);
@@ -1756,19 +1756,21 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
         Post(bench, new float2(0f, length * 0.5f - 0.2f), shelfHeight - 0.035f, 0.05f);
 
         float z = -length * 0.5f + spacing * 0.5f;
-        RackTool<ShapeTool>(bench, "Shape Maker", "Shape (ShapeTool)\nplaces a primitive on the surface", new float3(0f, shelfHeight + 0.16f, z));
+        RackTool<ShapeTool>(bench, "Shape Tool", "Shape (ShapeTool)\nplaces a primitive on the surface", new float3(0f, shelfHeight + 0.16f, z));
         z += spacing;
-        RackTool<LightTool>(bench, "Light Placer", "Light (LightTool)\nhold after the click to size it", new float3(0f, shelfHeight + 0.16f, z));
+        RackTool<LightTool>(bench, "Light Tool", "Light (LightTool)\nhold after the click to size it", new float3(0f, shelfHeight + 0.16f, z));
         z += spacing;
-        RackTool<MaterialTool>(bench, "Material Brush", "Material (MaterialTool)\nsecondary loads a material, primary paints", new float3(0f, shelfHeight + 0.16f, z));
+        RackTool<MaterialTool>(bench, "Material Tool", "Material (MaterialTool)\nsecondary loads a material, primary paints", new float3(0f, shelfHeight + 0.16f, z));
         z += spacing;
-        RackTool<GlueTool>(bench, "Glue Gun", "Glue (GlueTool)\nclick A, then click B", new float3(0f, shelfHeight + 0.16f, z));
+        RackTool<GlueTool>(bench, "Glue Tool", "Glue (GlueTool)\nclick A, then click B", new float3(0f, shelfHeight + 0.16f, z));
         z += spacing;
         RackTool<MeshColliderTool>(bench, "Mesh Collider Tool", "Mesh Collider (MeshColliderTool)\nprimary adds to the piece, secondary removes", new float3(0f, shelfHeight + 0.16f, z));
         z += spacing;
+        RackTool<JointTool>(bench, "Joint Tool", "Joint (JointTool)\npress one thing, then the next or the wall", new float3(0f, shelfHeight + 0.16f, z));
+        z += spacing;
         RackTool<DuplicatorTool>(bench, "Duplicator", "Duplicator (DuplicatorTool)\ncopies what you point at", new float3(0f, shelfHeight + 0.16f, z));
         z += spacing;
-        RackTool<MeterTool>(bench, "Tape Measure", "Meter (MeterTool)\ntwo clicks, one distance", new float3(0f, shelfHeight + 0.16f, z));
+        RackTool<MeterTool>(bench, "Meter Tool", "Meter (MeterTool)\ntwo clicks, one distance", new float3(0f, shelfHeight + 0.16f, z));
         z += spacing;
         RackTool<BrushTool>(bench, "Brush", "Brush (BrushTool)\nhold and draw; the ring picks the tip", new float3(0f, shelfHeight + 0.16f, z));
     }

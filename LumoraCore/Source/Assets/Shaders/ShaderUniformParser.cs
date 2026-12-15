@@ -16,11 +16,8 @@ public static class ShaderUniformParser
     // precision word can sit in front of the type, without skipping it highp got read as the type and float as the
     // name -xlinka
     private static readonly Regex UniformRegex = new(
-        @"^\s*(?:instance\s+)?uniform\s+(?:(?:lowp|mediump|highp)\s+)?(?<type>\w+)(?:\s*\[\s*(?<typesize>[^\]]*)\])?\s+(?<name>\w+)\s*(?:\[\s*(?<size>[^\]]*)\]\s*)?(?::\s*(?<hint>[^=;]+))?\s*(?:=\s*(?<default>[^;]+))?;",
+        @"^[ \t]*(?:instance\s+)?uniform\s+(?:(?:lowp|mediump|highp)\s+)?(?<type>\w+)(?:\s*\[\s*(?<typesize>[^\]]*)\])?\s+(?<name>\w+)\s*(?:\[\s*(?<size>[^\]]*)\]\s*)?(?::\s*(?<hint>[^=;]+))?\s*(?:=\s*(?<default>[^;]+))?;",
         RegexOptions.Multiline | RegexOptions.Compiled);
-
-    private static readonly Regex BlockCommentRegex = new(@"/\*.*?\*/", RegexOptions.Singleline | RegexOptions.Compiled);
-    private static readonly Regex LineCommentRegex = new(@"//[^\r\n]*", RegexOptions.Compiled);
 
     public sealed class Definition
     {
@@ -45,15 +42,15 @@ public static class ShaderUniformParser
     public static List<Definition> Parse(string shaderCode, List<Skipped>? skipped)
     {
         var results = new List<Definition>();
-        if (string.IsNullOrWhiteSpace(shaderCode))
+        // over the source limit it never draws anyway, dont scan a hundred megabytes of it for names
+        if (string.IsNullOrWhiteSpace(shaderCode) || shaderCode.Length > ShaderSourceValidator.MaxSourceBytes)
         {
             return results;
         }
 
         // strip comments first, a block-commented "uniform float x;" on its own line matches the multiline regex and
         // mints a phantom parameter -xlinka
-        shaderCode = BlockCommentRegex.Replace(shaderCode, " ");
-        shaderCode = LineCommentRegex.Replace(shaderCode, " ");
+        shaderCode = ShaderSourceValidator.WithoutComments(shaderCode);
 
         foreach (Match match in UniformRegex.Matches(shaderCode))
         {
@@ -278,7 +275,9 @@ public static class ShaderUniformParser
     {
         if (def.ArraySize > 0)
         {
-            if (def.Type.IsTexture())
+            // past the cap the shader is refused anyway, and filling out a size of two billion here takes
+            // the whole bloody game with it - xlinka
+            if (def.Type.IsTexture() || def.ArraySize > ShaderSourceValidator.MaxArraySlots)
                 return;
             var entries = ArrayEntries(text);
             if (entries == null || entries.Count == 0)

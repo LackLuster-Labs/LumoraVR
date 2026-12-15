@@ -157,6 +157,7 @@ internal sealed class MirrorCaptureScene : IDisposable
         private Rid _skeleton;
         private Transform3D _transform;
         private TransparencySortGroups.State _transparencySortGroup;
+        private TransparencySortGroups.Shell _transparencyShell;
         private uint _layers = uint.MaxValue;
         private bool? _visible;
         private float[] _blendWeights = Array.Empty<float>();
@@ -253,7 +254,7 @@ internal sealed class MirrorCaptureScene : IDisposable
                 }
             }
             if (source is not GeometryInstance3D geometry) return;
-            TransparencySortGroups.Copy(geometry, Rid, ref _transparencySortGroup);
+            TransparencySortGroups.Copy(geometry, Rid, ref _transparencySortGroup, ref _transparencyShell);
             // static draw config only refreshes with discovery, otherwise its dozens of native calls per object per eye frame
             if (refreshProperties)
             {

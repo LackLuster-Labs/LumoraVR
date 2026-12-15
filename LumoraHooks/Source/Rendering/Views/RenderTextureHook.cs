@@ -93,6 +93,7 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
         {
             _viewport.Size = size;
             _newTarget = true;
+            DrawNewTarget();
         }
         if (_newTarget && !parked && _renderEnabled && !_waitingForDraw)
         {
@@ -101,6 +102,16 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
         }
         foreach (var part in _parts)
             PlacePart(part, parked);
+    }
+
+    // a new size is a new empty target and a UI texture only draws when its canvas changed, so without this the desktop
+    // dash shows whatever shit was in that memory for a few frames on every step of a window drag. the rebuild for the
+    // new size asks for its own draw when its ready - xlinka
+    private void DrawNewTarget()
+    {
+        if (_cameraOverride.HasValue || _portalLeft != null || !_renderEnabled || _firstFrameIn > 0 || TakenOver())
+            return;
+        _viewport.RenderTargetUpdateMode = SubViewport.UpdateMode.Once;
     }
 
     // A parked or hidden camera can wait several frames before the first draw.
@@ -217,7 +228,12 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
     {
         _viewport.Disable3D = false;
         _viewport.RenderTargetClearMode = SubViewport.ClearMode.Always;
-        _viewport.TransparentBg = _clearColor.A < 1f;
+        // switching transparency makes a new target too
+        if (_viewport.TransparentBg != _clearColor.A < 1f)
+        {
+            _viewport.TransparentBg = _clearColor.A < 1f;
+            DrawNewTarget();
+        }
         _viewport.Msaa3D = Viewport.Msaa.Disabled;
         _viewport.UseOcclusionCulling = false;
         _viewport.PositionalShadowAtlasSize = 2048;
