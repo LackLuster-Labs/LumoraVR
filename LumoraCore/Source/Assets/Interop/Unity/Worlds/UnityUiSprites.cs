@@ -41,7 +41,10 @@ internal sealed class UnityUiSprites
         foreach (var node in nodes)
             if (node.InUi && node.Components != null)
                 foreach (var d in node.Components)
-                    if (UnityWorldUi.IsImage(d) && d["m_Sprite"]?.Ref is { Guid.Length: > 0 } sprite && sprite.Guid != UnityWorldUi.BuiltinGuid)
+                    if (UnityWorldUiControls.IsDropdown(d))
+                        foreach (var option in UnityWorldDropdowns.Pictures(d))
+                            wanted.Add((option.Guid!, option.FileId));
+                    else if (UnityWorldUi.IsImage(d) && d["m_Sprite"]?.Ref is { Guid.Length: > 0 } sprite && sprite.Guid != UnityWorldUi.BuiltinGuid)
                     {
                         wanted.Add((sprite.Guid!, sprite.FileId));
                         if (d["m_Material"]?.Ref is { FileId: not 0 } own && !string.Equals(own.Guid, UnityWorldUi.BuiltinGuid, StringComparison.OrdinalIgnoreCase))

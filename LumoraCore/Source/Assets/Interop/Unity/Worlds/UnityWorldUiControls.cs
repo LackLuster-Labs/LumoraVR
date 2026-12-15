@@ -5,7 +5,7 @@ using System.Collections.Generic;
 
 namespace Lumora.Core.Assets.Interop.Unity;
 
-// dropdowns and scrollbars retain their graphics but have no interactive mapping - xlinka
+// scrollbars retain their graphics but have no interactive mapping - xlinka
 internal static class UnityWorldUiControls
 {
     private const int PointerDown = 2, PointerUp = 3, PointerClick = 4;
@@ -37,11 +37,16 @@ internal static class UnityWorldUiControls
             yield return d["m_Content"]?.Ref.FileId ?? 0;
             yield return d["m_Viewport"]?.Ref.FileId ?? 0;
         }
+        else if (IsDropdown(d))
+        {
+            foreach (long id in UnityWorldDropdowns.Links(d))
+                yield return id;
+        }
     }
 
-    public static bool NeedsLinks(UnityDocument d) => IsInputField(d) || IsScrollView(d);
+    public static bool NeedsLinks(UnityDocument d) => IsInputField(d) || IsScrollView(d) || IsDropdown(d);
 
-    public static bool Add(UnityWorldNode node, UnityDocument d, Slot slot, UnityWorldStats? stats)
+    public static bool Add(UnityWorldNode node, UnityDocument d, Slot slot, UnityWorldStats? stats, System.Func<UnityRef, Helio.UI.Sprite?> picture)
     {
         // a control with no canvas over it, a hidden proxy for the keyboard, has nothing to be shown on
         if (!node.InUi)
@@ -81,9 +86,12 @@ internal static class UnityWorldUiControls
                 slot.AttachComponent<Helio.UI.Button>();
             return true;
         }
-        if (stats != null && IsDropdown(d))
+        if (IsDropdown(d))
         {
-            Count(stats, "UI dropdowns");
+            if (!UnityWorldDropdowns.IsBare(d))
+                UnityWorldDropdowns.Add(node, d, slot, picture);
+            else if (stats != null)
+                Count(stats, "UI dropdowns with nothing to show");
             return true;
         }
         if (stats != null && IsScrollbar(d))
@@ -117,8 +125,10 @@ internal static class UnityWorldUiControls
                     yield return call;
     }
 
-    public static void Link(UnityDocument d, Slot slot, System.Func<long, Slot?> slotOf)
+    public static void Link(UnityDocument d, Slot slot, System.Func<long, Slot?> slotOf, System.Func<long, UnityWorldNode?> nodeOf)
     {
+        if (IsDropdown(d))
+            UnityWorldDropdowns.Link(d, slot, nodeOf);
         if (IsInputField(d) && slot.GetComponent<Helio.UI.TextInput>() is { } field)
         {
             if (slotOf(d["m_TextComponent"]?.Ref.FileId ?? 0)?.GetComponent<Helio.UI.Text>() is { } shown)

@@ -93,6 +93,8 @@ public static class UnityWorldImporter
                             extraTextures.Add((sprite, false));
                         else if (UnityWorldUi.IsRawImage(doc) && doc["m_Texture"]?.Ref.Guid is { Length: > 0 } raw && raw != "0000000000000000f000000000000000")
                             extraTextures.Add((raw, false));
+                        else if (UnityWorldUiControls.IsDropdown(doc))
+                            extraTextures.AddRange(UnityWorldDropdowns.Pictures(doc).Select(option => (option.Guid!, false)));
             var uiSprites = await Task.Run(() => UnityUiSprites.Read(archive, UnityWorldScene.All(scene.Roots)), cancel).ConfigureAwait(false);
             var wanted = new UnityImportCandidate { Name = file.Name, SourcePath = file.Path };
             wanted.SwappedMaterials.UnionWith(scene.Materials);

@@ -273,7 +273,7 @@ internal sealed class UnityWorldBuild
                 {
                     UnityWorldMirrors.Add(node, d, slot, _stats);
                 }
-                else if (UnityWorldUiControls.Add(node, d, slot, _stats))
+                else if (UnityWorldUiControls.Add(node, d, slot, _stats, OptionPicture))
                 {
                     if (UnityWorldUiControls.NeedsLinks(d))
                         _uiLinks.Add((d, node, slot));
@@ -502,6 +502,25 @@ internal sealed class UnityWorldBuild
     }
 
     // every imported text reads with our own regular face
+    private readonly Dictionary<(string Guid, long FileId), Helio.UI.Sprite?> _optionPictures = new();
+    private Slot? _spriteHolder;
+
+    private Helio.UI.Sprite? OptionPicture(UnityRef reference)
+    {
+        var key = (reference.Guid!.ToLowerInvariant(), reference.FileId);
+        if (_optionPictures.TryGetValue(key, out var known))
+            return known;
+        Helio.UI.Sprite? made = null;
+        if (Texture(reference.Guid!) is { } texture && UiSprites?.Find(reference) is { } cut)
+        {
+            _spriteHolder ??= _assets.AddSlot("Sprites");
+            made = _spriteHolder.AttachComponent<Helio.UI.Sprite>();
+            made.Texture.Target = texture;
+            made.UVRect.Value = cut.Uv;
+        }
+        return _optionPictures[key] = made;
+    }
+
     private FontProvider UiFont()
     {
         if (_uiFont is { IsDestroyed: false })
@@ -532,7 +551,13 @@ internal sealed class UnityWorldBuild
         if (_textureProviders.TryGetValue(guid, out var known))
             return known;
         ImageProvider? provider = null;
-        if (_plan.Textures.TryGetValue(guid, out var texture))
+        if (guid is UnityWorldUi.CheckPicture or UnityWorldUi.ArrowPicture)
+        {
+            _textureHolder ??= _assets.AddSlot("Textures");
+            provider = _textureHolder.AttachComponent<ImageProvider>();
+            provider.URL.Value = new Uri("res://Assets/Textures/Icons/" + (guid == UnityWorldUi.CheckPicture ? "check" : "chevron-down") + ".svg");
+        }
+        else if (_plan.Textures.TryGetValue(guid, out var texture))
         {
             _textureHolder ??= _assets.AddSlot("Textures");
             provider = _textureHolder.AttachComponent<ImageProvider>();

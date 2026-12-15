@@ -64,6 +64,9 @@ type	UnityEngine.UI.Button	UnityEngineUIButton	slot	base=UnityEngine.UI.Selectab
 type	UnityEngine.UI.Slider	UnityEngineUISlider	slot	base=UnityEngine.UI.Selectable	component=Slider
 type	UnityEngine.UI.Toggle	UnityEngineUIToggle	slot	base=UnityEngine.UI.Selectable	component=Checkbox
 type	UnityEngine.UI.InputField	UnityEngineUIInputField	slot	base=UnityEngine.UI.Selectable
+type	UnityEngine.UI.Dropdown	UnityEngineUIDropdown	slot	base=UnityEngine.UI.Selectable	component=Dropdown
+type	TMPro.TMP_Dropdown	TMProTMP_Dropdown	slot	base=UnityEngine.UI.Selectable	component=Dropdown
+type	VRC.SDK3.Components.VRCTMPDropdownExtension	VRCSDK3ComponentsVRCTMPDropdownExtension	-	display=DropdownExtension
 # the colours a button takes in each of its states. ours has one, the rest it works out itself
 type	UnityEngine.UI.ColorBlock	UnityEngineUIColorBlock	-	parts=normalColor:color,highlightedColor:color,pressedColor:color,selectedColor:color,disabledColor:color	display=ColorBlock
 type	TMPro.TMP_Text	TMProTMP_Text	slot	base=UnityEngine.UI.Graphic	component=Text
@@ -364,14 +367,14 @@ UnityEngineTime.__get_timeSinceLevelLoad__SystemSingle	1	ToFloat<double>(value: 
 UnityEngineTime.__get_fixedDeltaTime__SystemSingle	1	0.02f
 UnityEngineTime.__get_frameCount__SystemInt32	1	!none
 #
-# ---- the log
-UnityEngineDebug.__Log__SystemObject__SystemVoid	1	Log(text: text(a0))
-UnityEngineDebug.__Log__SystemObject_UnityEngineObject__SystemVoid	2	Log(text: text(a0))
-UnityEngineDebug.__LogWarning__SystemObject__SystemVoid	1	Log(text: text(a0))
-UnityEngineDebug.__LogWarning__SystemObject_UnityEngineObject__SystemVoid	2	Log(text: text(a0))
-UnityEngineDebug.__LogError__SystemObject__SystemVoid	1	Log(text: text(a0))
-UnityEngineDebug.__LogError__SystemObject_UnityEngineObject__SystemVoid	2	Log(text: text(a0))
-UnityEngineDebug.__LogWarningFormat__SystemString_SystemObjectArray__SystemVoid	2	!none
+# ---- the log, nothing a world runs writes in it
+UnityEngineDebug.__Log__SystemObject__SystemVoid	1	-
+UnityEngineDebug.__Log__SystemObject_UnityEngineObject__SystemVoid	2	-
+UnityEngineDebug.__LogWarning__SystemObject__SystemVoid	1	-
+UnityEngineDebug.__LogWarning__SystemObject_UnityEngineObject__SystemVoid	2	-
+UnityEngineDebug.__LogError__SystemObject__SystemVoid	1	-
+UnityEngineDebug.__LogError__SystemObject_UnityEngineObject__SystemVoid	2	-
+UnityEngineDebug.__LogWarningFormat__SystemString_SystemObjectArray__SystemVoid	2	-
 UnityEngineDebug.__DrawLine__UnityEngineVector3_UnityEngineVector3__SystemVoid	2	-
 UnityEngineDebug.__DrawLine__UnityEngineVector3_UnityEngineVector3_UnityEngineColor__SystemVoid	3	-
 UnityEngineDebug.__DrawLine__UnityEngineVector3_UnityEngineVector3_UnityEngineColor_SystemSingle__SystemVoid	4	-
@@ -710,28 +713,55 @@ VRCSDK3PersistencePlayerData.__HasKey__VRCSDKBaseVRCPlayerApi_SystemString__Syst
 # Checkbox, and every control answers to PointerElement
 UnityEngineUIText.__get_text__SystemString	2	GetField<string>(field: FieldNamed<string>(component: FindComponent(slot: target, type: "Text"), name: "Content"))
 UnityEngineUIText.__set_text__SystemString__SystemVoid	2	SetField<string>(field: FieldNamed<string>(component: FindComponent(slot: target, type: "Text"), name: "Content"), value: a0)
-UnityEngineUIText.__get_color__UnityEngineColor	2	GetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "Text"), name: "Color"))
-UnityEngineUIText.__set_color__UnityEngineColor__SystemVoid	2	SetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "Text"), name: "Color"), value: a0)
+UnityEngineUIText.__get_color__UnityEngineColor	2	ColorToSrgb<color>(value: GetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "Text"), name: "Color"))).color
+UnityEngineUIText.__set_color__UnityEngineColor__SystemVoid	2	SetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "Text"), name: "Color"), value: ColorToLinear<color>(value: a0).color)
+# a field typed as either kind of text, a dropdown's caption among them, reads by the base
+TMProTMP_Text.__get_text__SystemString	2	GetField<string>(field: FieldNamed<string>(component: FindComponent(slot: target, type: "Text"), name: "Content"))
+TMProTMP_Text.__set_text__SystemString__SystemVoid	2	SetField<string>(field: FieldNamed<string>(component: FindComponent(slot: target, type: "Text"), name: "Content"), value: a0)
+TMProTMP_Text.__get_color__UnityEngineColor	2	ColorToSrgb<color>(value: GetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "Text"), name: "Color"))).color
+TMProTMP_Text.__set_color__UnityEngineColor__SystemVoid	2	SetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "Text"), name: "Color"), value: ColorToLinear<color>(value: a0).color)
 TMProTextMeshProUGUI.__get_text__SystemString	2	GetField<string>(field: FieldNamed<string>(component: FindComponent(slot: target, type: "Text"), name: "Content"))
 TMProTextMeshProUGUI.__set_text__SystemString__SystemVoid	2	SetField<string>(field: FieldNamed<string>(component: FindComponent(slot: target, type: "Text"), name: "Content"), value: a0)
-TMProTextMeshProUGUI.__get_color__UnityEngineColor	2	GetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "Text"), name: "Color"))
-TMProTextMeshProUGUI.__set_color__UnityEngineColor__SystemVoid	2	SetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "Text"), name: "Color"), value: a0)
+TMProTextMeshProUGUI.__get_color__UnityEngineColor	2	ColorToSrgb<color>(value: GetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "Text"), name: "Color"))).color
+TMProTextMeshProUGUI.__set_color__UnityEngineColor__SystemVoid	2	SetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "Text"), name: "Color"), value: ColorToLinear<color>(value: a0).color)
 UnityEngineUISlider.__get_value__SystemSingle	2	GetField<float>(field: FieldNamed<float>(component: FindComponent(slot: target, type: "Slider"), name: "Value"))
 UnityEngineUISlider.__set_value__SystemSingle__SystemVoid	2	SetField<float>(field: FieldNamed<float>(component: FindComponent(slot: target, type: "Slider"), name: "Value"), value: a0)
 UnityEngineUISlider.__get_minValue__SystemSingle	2	GetField<float>(field: FieldNamed<float>(component: FindComponent(slot: target, type: "Slider"), name: "Min"))
 UnityEngineUISlider.__set_minValue__SystemSingle__SystemVoid	2	SetField<float>(field: FieldNamed<float>(component: FindComponent(slot: target, type: "Slider"), name: "Min"), value: a0)
 UnityEngineUISlider.__get_maxValue__SystemSingle	2	GetField<float>(field: FieldNamed<float>(component: FindComponent(slot: target, type: "Slider"), name: "Max"))
 UnityEngineUISlider.__set_maxValue__SystemSingle__SystemVoid	2	SetField<float>(field: FieldNamed<float>(component: FindComponent(slot: target, type: "Slider"), name: "Max"), value: a0)
-UnityEngineUIImage.__get_color__UnityEngineColor	2	GetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "Image"), name: "Tint"))
-UnityEngineUIImage.__set_color__UnityEngineColor__SystemVoid	2	SetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "Image"), name: "Tint"), value: a0)
+UnityEngineUIImage.__get_color__UnityEngineColor	2	ColorToSrgb<color>(value: GetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "Image"), name: "Tint"))).color
+UnityEngineUIImage.__set_color__UnityEngineColor__SystemVoid	2	SetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "Image"), name: "Tint"), value: ColorToLinear<color>(value: a0).color)
 # how much of a filled picture shows, from where its fill starts
 UnityEngineUIImage.__get_fillAmount__SystemSingle	2	GetField<float>(field: FieldNamed<float>(component: FindComponent(slot: target, type: "Image"), name: "Fill"))
 UnityEngineUIImage.__set_fillAmount__SystemSingle__SystemVoid	2	{ s0 = share(FieldNamed<float>(component: FindComponent(slot: target, type: "Image"), name: "Fill")); if (condition: Not(value: IsNull<field<float>>(value: s0).null)) { SetField<float>(field: s0, value: Clamp<float,float,float>(value: a0, min: 0f, max: 1f)); } }
 # a button's colours are one base colour here, its hover and press tints are worked out from it
-UnityEngineUIButton.__get_colors__UnityEngineUIColorBlock	2	{ s0 = share(GetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "PointerElement"), name: "BaseTint"))); result = parts(normalColor: s0, highlightedColor: s0, pressedColor: s0, selectedColor: s0, disabledColor: s0); }
-UnityEngineUIButton.__set_colors__UnityEngineUIColorBlock__SystemVoid	2	{ s0 = share(FieldNamed<color>(component: FindComponent(slot: target, type: "PointerElement"), name: "BaseTint")); if (condition: Not(value: IsNull<field<color>>(value: s0).null)) { SetField<color>(field: s0, value: a0.normalColor); } }
+UnityEngineUIButton.__get_colors__UnityEngineUIColorBlock	2	{ s0 = share(ColorToSrgb<color>(value: GetField<color>(field: FieldNamed<color>(component: FindComponent(slot: target, type: "PointerElement"), name: "BaseTint"))).color); result = parts(normalColor: s0, highlightedColor: s0, pressedColor: s0, selectedColor: s0, disabledColor: s0); }
+UnityEngineUIButton.__set_colors__UnityEngineUIColorBlock__SystemVoid	2	{ s0 = share(FieldNamed<color>(component: FindComponent(slot: target, type: "PointerElement"), name: "BaseTint")); if (condition: Not(value: IsNull<field<color>>(value: s0).null)) { SetField<color>(field: s0, value: ColorToLinear<color>(value: a0.normalColor).color); } }
 UnityEngineUIToggle.__get_isOn__SystemBoolean	2	GetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "Checkbox"), name: "IsChecked"))
 UnityEngineUIToggle.__set_isOn__SystemBoolean__SystemVoid	2	SetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "Checkbox"), name: "IsChecked"), value: a0)
+# a dropdown's pick is its place on the list, 0 first. the calls on a control listen to the field, so a write that asks
+# for no call makes one all the same. its words refresh themselves. nothing opens or shuts the list from outside, it only
+# stands on the machine of whoever opened it. options go on the end, joined and cut again as one write
+UnityEngineUIDropdown.__get_value__SystemInt32	2	GetField<int>(field: FieldNamed<int>(component: FindComponent(slot: target, type: "Dropdown"), name: "Selected"))
+UnityEngineUIDropdown.__set_value__SystemInt32__SystemVoid	2	SetField<int>(field: FieldNamed<int>(component: FindComponent(slot: target, type: "Dropdown"), name: "Selected"), value: a0)
+UnityEngineUIDropdown.__SetValueWithoutNotify__SystemInt32__SystemVoid	2	SetField<int>(field: FieldNamed<int>(component: FindComponent(slot: target, type: "Dropdown"), name: "Selected"), value: a0)
+UnityEngineUIDropdown.__RefreshShownValue__SystemVoid	1	-
+UnityEngineUIDropdown.__get_captionText__UnityEngineUIText	2	ComponentSlot(component: FindComponent(slot: target, type: "Text", children: true))
+UnityEngineUIDropdown.__ClearOptions__SystemVoid	1	{ SyncListClear(list: ListNamed(component: FindComponent(slot: target, type: "Dropdown"), name: "Options")); SyncListClear(list: ListNamed(component: FindComponent(slot: target, type: "Dropdown"), name: "Pictures")); SetField<int>(field: FieldNamed<int>(component: FindComponent(slot: target, type: "Dropdown"), name: "Selected"), value: Conditional<int>(condition: IsEqual<string,string>(a: GetField<string>(field: FieldNamed<string>(component: FindComponent(slot: target, type: "Dropdown"), name: "Placeholder")), b: ""), whenTrue: 0, whenFalse: -1)); }
+UnityEngineUIDropdown.__Show__SystemVoid	1	!none
+UnityEngineUIDropdown.__Hide__SystemVoid	1	!none
+TMProTMP_Dropdown.__get_value__SystemInt32	2	GetField<int>(field: FieldNamed<int>(component: FindComponent(slot: target, type: "Dropdown"), name: "Selected"))
+TMProTMP_Dropdown.__set_value__SystemInt32__SystemVoid	2	SetField<int>(field: FieldNamed<int>(component: FindComponent(slot: target, type: "Dropdown"), name: "Selected"), value: a0)
+TMProTMP_Dropdown.__SetValueWithoutNotify__SystemInt32__SystemVoid	2	SetField<int>(field: FieldNamed<int>(component: FindComponent(slot: target, type: "Dropdown"), name: "Selected"), value: a0)
+TMProTMP_Dropdown.__RefreshShownValue__SystemVoid	1	-
+TMProTMP_Dropdown.__get_captionText__TMProTMP_Text	2	ComponentSlot(component: FindComponent(slot: target, type: "Text", children: true))
+TMProTMP_Dropdown.__ClearOptions__SystemVoid	1	{ SyncListClear(list: ListNamed(component: FindComponent(slot: target, type: "Dropdown"), name: "Options")); SyncListClear(list: ListNamed(component: FindComponent(slot: target, type: "Dropdown"), name: "Pictures")); SetField<int>(field: FieldNamed<int>(component: FindComponent(slot: target, type: "Dropdown"), name: "Selected"), value: Conditional<int>(condition: IsEqual<string,string>(a: GetField<string>(field: FieldNamed<string>(component: FindComponent(slot: target, type: "Dropdown"), name: "Placeholder")), b: ""), whenTrue: 0, whenFalse: -1)); }
+TMProTMP_Dropdown.__Show__SystemVoid	1	!none
+TMProTMP_Dropdown.__Hide__SystemVoid	1	!none
+UnityEngineUIDropdown.__AddOptions__SystemStringArray__SystemVoid	2	{ s0 = share(ListNamed(component: FindComponent(slot: target, type: "Dropdown"), name: "Options")); s1 = share(JoinList(list: a0, separator: "\u001f")); if (condition: GreaterThan<int,int>(a: ListCount<string>(list: a0), b: 0)) { WriteSyncList<string>(list: s0, items: SplitText(text: Conditional<string>(condition: SyncListIsEmpty(list: s0), whenTrue: s1, whenFalse: Concat<string,string,string>(a: JoinList(list: ReadSyncList<string>(list: s0), separator: "\u001f"), b: "\u001f", c: s1)), separator: "\u001f").parts); } }
+TMProTMP_Dropdown.__AddOptions__SystemStringArray__SystemVoid	2	{ s0 = share(ListNamed(component: FindComponent(slot: target, type: "Dropdown"), name: "Options")); s1 = share(JoinList(list: a0, separator: "\u001f")); if (condition: GreaterThan<int,int>(a: ListCount<string>(list: a0), b: 0)) { WriteSyncList<string>(list: s0, items: SplitText(text: Conditional<string>(condition: SyncListIsEmpty(list: s0), whenTrue: s1, whenFalse: Concat<string,string,string>(a: JoinList(list: ReadSyncList<string>(list: s0), separator: "\u001f"), b: "\u001f", c: s1)), separator: "\u001f").parts); } }
+VRCSDK3ComponentsVRCTMPDropdownExtension.__AddOptions__TMProTMP_Dropdown_SystemStringArray__SystemVoid	2	{ s0 = share(ListNamed(component: FindComponent(slot: a0, type: "Dropdown"), name: "Options")); s1 = share(JoinList(list: a1, separator: "\u001f")); if (condition: GreaterThan<int,int>(a: ListCount<string>(list: a1), b: 0)) { WriteSyncList<string>(list: s0, items: SplitText(text: Conditional<string>(condition: SyncListIsEmpty(list: s0), whenTrue: s1, whenFalse: Concat<string,string,string>(a: JoinList(list: ReadSyncList<string>(list: s0), separator: "\u001f"), b: "\u001f", c: s1)), separator: "\u001f").parts); } }
 UnityEngineUISelectable.__get_interactable__SystemBoolean	2	GetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "PointerElement"), name: "Interactable"))
 UnityEngineUISelectable.__set_interactable__SystemBoolean__SystemVoid	2	SetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: target, type: "PointerElement"), name: "Interactable"), value: a0)
 UnityEngineTextAsset.__get_text__SystemString	2	target

@@ -773,7 +773,8 @@ internal sealed class UnityWorldScripts
                 continue;
             foreach (var doc in node.Components)
             {
-                string? kind = UnityWorldUi.IsButton(doc) ? "button" : UnityWorldUi.IsToggle(doc) ? "toggle" : UnityWorldUi.IsSlider(doc) ? "slider" : null;
+                string? kind = UnityWorldUi.IsButton(doc) ? "button" : UnityWorldUi.IsToggle(doc) ? "toggle" : UnityWorldUi.IsSlider(doc) ? "slider"
+                    : UnityWorldUiControls.IsDropdown(doc) && !UnityWorldDropdowns.IsBare(doc) ? "dropdown" : null;
                 List<UnityNode>? calls = kind != null && UnityWorldUi.Calls(doc) is { } listed ? listed.Items : null;
                 // a text field calls when an edit ends, a picture with a pointer trigger when it is pressed
                 if (kind == null && UnityWorldUiControls.IsInputField(doc))
@@ -790,8 +791,9 @@ internal sealed class UnityWorldScripts
                     var arguments = call["m_Arguments"];
                     var text = arguments?["m_StringArgument"]?.Text ?? string.Empty;
                     var reached = scene.NodeOfReference(target);
-                    wire.Calls.Add((target, reached, method, call["m_Mode"]?.Int(1) ?? 1, text, (arguments?["m_BoolArgument"]?.Int() ?? 0) != 0,
-                        arguments?["m_FloatArgument"]?.Float() ?? 0f));
+                    int mode = call["m_Mode"]?.Int(1) ?? 1;
+                    wire.Calls.Add((target, reached, method, mode, text, (arguments?["m_BoolArgument"]?.Int() ?? 0) != 0,
+                        (mode == 3 ? arguments?["m_IntArgument"] : arguments?["m_FloatArgument"])?.Float() ?? 0f));
                     if (method == "SendCustomEvent" && text.Length > 0)
                         _program.Reach.EventNames.Add(text);
                     if (reached != null)
@@ -1031,6 +1033,7 @@ internal sealed class UnityWorldScripts
             {
                 "toggle" => control.GetComponent<Helio.UI.Checkbox>()?.IsChecked,
                 "input" => control.GetComponent<Helio.UI.TextInput>()?.Text,
+                "dropdown" => control.GetComponent<Helio.UI.Dropdown>()?.Selected,
                 _ => control.GetComponent<Helio.UI.Slider>()?.Value,
             };
             if (field == null)
@@ -1096,12 +1099,16 @@ internal sealed class UnityWorldScripts
 
     private static string Quote(string text) => "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 
-    // slider value, toggle tick or interactable set straight from a call, with its value or the control's - xlinka
+    // calls that set a slider value, toggle, dropdown index or interactable directly, to the calls
+    // fixed value or the controls own - xlinka
     private static string? PropertyCall(string kind, string method, int mode, bool flag, float number, Slot target, string name)
     {
         string type, field, of;
         switch (method)
         {
+            case "set_value" or "SetValueWithoutNotify" when target.GetComponent<Helio.UI.Dropdown>() != null:
+                (type, field, of) = ("Dropdown", "Selected", "int");
+                break;
             case "set_value" when target.GetComponent<Helio.UI.Slider>() != null:
                 (type, field, of) = ("Slider", "Value", "float");
                 break;
@@ -1118,6 +1125,8 @@ internal sealed class UnityWorldScripts
         {
             0 when kind == "slider" && of == "float" => "GetField<float>(field: FieldNamed<float>(component: FindComponent(slot: control, type: \"Slider\"), name: \"Value\"))",
             0 when kind == "toggle" && of == "bool" => "GetField<bool>(field: FieldNamed<bool>(component: FindComponent(slot: control, type: \"Checkbox\"), name: \"IsChecked\"))",
+            0 when kind == "dropdown" && of == "int" => "GetField<int>(field: FieldNamed<int>(component: FindComponent(slot: control, type: \"Dropdown\"), name: \"Selected\"))",
+            3 when of == "int" => ((int)number).ToString(CultureInfo.InvariantCulture),
             4 when of == "float" && float.IsFinite(number) => number.ToString("0.0########", CultureInfo.InvariantCulture) + "f",
             6 when of == "bool" => flag ? "true" : "false",
             _ => null,

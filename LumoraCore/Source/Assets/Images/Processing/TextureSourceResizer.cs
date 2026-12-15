@@ -160,7 +160,8 @@ public static class TextureSourceResizer
         {
             if (root.IsDestroyed) return;
             foreach (var image in root.GetComponentsInChildren<ImageProvider>())
-                if (image.URL.Value is { } source && (include == null || include(image)))
+                // res:// pictures ship with the game, left as they are
+                if (image.URL.Value is { } source && !source.OriginalString.StartsWith("res://", StringComparison.Ordinal) && (include == null || include(image)))
                     images.Add((image, image.URL, source, image.TreatAsNormalMap.Value, false));
             foreach (var cube in root.GetComponentsInChildren<StaticCubemap>())
                 if (cube.URL.Value is { } source)

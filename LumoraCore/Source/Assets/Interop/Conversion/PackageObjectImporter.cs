@@ -2141,13 +2141,18 @@ public static partial class PackageObjectImporter
         }
     }
 
-    // an entry the author left without a label shows just its icon, a back arrow mostly, never our placeholder text
-    // - xlinka
+    // an empty label in the package stays empty, never our placeholder text. the ring falls back to where the
+    // entry goes or its slots name - xlinka
     private static void KeepEmptyLabel(Components.UI.ContextMenuEntry entry, DataTreeDictionary data)
     {
         if ((data.TryGetNode("Label") as DataTreeDictionary)?.TryGetNode("Data") is DataTreeValue { Value: null })
             entry.Label.Value = string.Empty;
     }
+
+    // the package has the tint in sRGB and the ring draws it raw on a linear canvas, so it gets converted here
+    private static colorHDR OnCanvas(in colorHDR c) => new(Channel(c.r), Channel(c.g), Channel(c.b), c.a);
+
+    private static float Channel(float value) => value is > 0f and < 1f ? ColorSpace.GammaToLinear(value) : value;
 
     private static void FinishMenus(BuildContext context)
     {
@@ -2769,6 +2774,7 @@ public static partial class PackageObjectImporter
         if (component is Components.UI.ContextMenuEntry entry)
         {
             KeepEmptyLabel(entry, data);
+            entry.Tint.Value = OnCanvas(entry.Tint.Value);
             context.MenuEntries.Add((entry, data));
         }
         RememberVolumeTwin(component, resolution.SimpleName, context.AssetUrls);

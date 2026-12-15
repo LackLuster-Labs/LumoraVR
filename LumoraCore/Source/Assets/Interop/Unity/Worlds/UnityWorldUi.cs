@@ -20,6 +20,13 @@ internal static class UnityWorldUi
     // the pictures every UI has built in, never in a package
     public const string BuiltinGuid = "0000000000000000f000000000000000";
     private const long BuiltinKnob = 10913;
+    private const long BuiltinCheck = 10901;
+    private const long BuiltinArrow = 10915;
+    // the built in tick and arrow are pictures and not plain shapes, so ours stand in for them. the originals are dark
+    // grey before the tint, BuiltinInk is that grey
+    public const string CheckPicture = "~check";
+    public const string ArrowPicture = "~arrow";
+    private const float BuiltinInk = 0.032f;
     private const long RectMaskId = -146154839;
     private const string RectMaskGuid = "3312d7739989d2b4e91e6319e9a96d76";
 
@@ -419,7 +426,7 @@ internal static class UnityWorldUi
     }
 
     // a rect's size in its own units while sizes in the file fix it, the root's from its own size
-    private static float2 Size(UnityWorldNode node)
+    internal static float2 Size(UnityWorldNode node)
     {
         float Axis(UnityWorldNode n, string axis, int depth)
         {
@@ -477,7 +484,7 @@ internal static class UnityWorldUi
     }
 
     // a group that ignores the ones above it stops the walk - xlinka
-    private static (float Alpha, bool Interactable) Groups(UnityWorldNode node)
+    internal static (float Alpha, bool Interactable) Groups(UnityWorldNode node)
     {
         float alpha = 1f;
         bool interactable = true;
@@ -555,7 +562,7 @@ internal static class UnityWorldUi
     }
 
     // picture colour times the control's resting colour, or its disabled one when it takes no press - xlinka
-    private static color Tinted(UnityWorldNode node, UnityDocument graphic, color colour)
+    internal static color Tinted(UnityWorldNode node, UnityDocument graphic, color colour)
     {
         for (var n = node; n != null && n.InUi; n = n.Parent)
         {
@@ -576,6 +583,14 @@ internal static class UnityWorldUi
         }
         return colour;
     }
+
+    internal static color Inked(UnityDocument graphic, color tint)
+        => graphic["m_Sprite"]?.Ref is { FileId: BuiltinCheck or BuiltinArrow } sprite && string.Equals(sprite.Guid, BuiltinGuid, StringComparison.OrdinalIgnoreCase)
+            ? new color(tint.r * BuiltinInk, tint.g * BuiltinInk, tint.b * BuiltinInk, tint.a) : tint;
+
+    internal static float FontSize(UnityDocument text) => (IsRichText(text) ? text["m_fontSize"] : text["m_FontData"]?["m_FontSize"])?.Float(14f) ?? 14f;
+
+    internal static color TextColour(UnityDocument text) => Colour(IsRichText(text) ? text["m_fontColor"] ?? text["m_Color"] : text["m_Color"]);
 
     private static bool Drawn(UnityWorldNode node)
     {
@@ -612,6 +627,12 @@ internal static class UnityWorldUi
                 image.CornerRadius.Value = 1e6f;
             else if (reference.FileId is 10905 or 10907 or 10911)
                 image.CornerRadius.Value = 4f * MathF.Min(units.x, units.y) / PixelsMultiplier(d);
+            else if (reference.FileId is BuiltinCheck or BuiltinArrow && picture(reference.FileId == BuiltinCheck ? CheckPicture : ArrowPicture) is { } drawn)
+            {
+                image.Texture.Target = drawn;
+                image.PreserveAspect.Value = true;
+                image.Tint.Value = Inked(d, image.Tint.Value);
+            }
             return;
         }
         // a picture its material shapes by brightness wears the white copy whose alpha is that brightness
@@ -695,7 +716,7 @@ internal static class UnityWorldUi
         var text = slot.AttachComponent<Helio.UI.Text>();
         text.Font.Target = font();
         text.Content.Value = (rich ? d["m_text"] : d["m_Text"])?.Text ?? string.Empty;
-        float size = (rich ? d["m_fontSize"] : data?["m_FontSize"])?.Float(14f) ?? 14f;
+        float size = FontSize(d);
         bool fits = (rich ? d["m_enableAutoSizing"] : data?["m_BestFit"])?.Int() is 1;
         if (fits)
         {
@@ -713,9 +734,10 @@ internal static class UnityWorldUi
         {
             text.Size.Value = size * units;
         }
-        var colour = Tinted(node, d, Colour(rich ? d["m_fontColor"] ?? d["m_Color"] : d["m_Color"]));
+        var colour = Tinted(node, d, TextColour(d));
         text.Color.Value = new color(colour.r, colour.g, colour.b, colour.a * Groups(node).Alpha);
         text.RichText.Value = rich || (data?["m_RichText"]?.Int(1) ?? 1) != 0;
+        text.TrueTagColors.Value = true;
         if (rich)
         {
             // newer wrap mode, 0 none 1 normal 2 keep spaces 3 keep spaces without wrapping - xlinka
@@ -736,7 +758,7 @@ internal static class UnityWorldUi
     }
 
     // slider handle anchors collapse to a point so offsets must take up the track width - xlinka
-    public static void Link(UnityDocument d, Slot slot, Func<long, Slot?> slotOf, Func<long, UnityWorldNode?>? nodeOf = null)
+    public static void Link(UnityDocument d, Slot slot, Func<long, Slot?> slotOf, Func<long, UnityWorldNode?> nodeOf)
     {
         if (IsToggle(d) && slot.GetComponent<Helio.UI.Checkbox>() is { } toggle && slotOf(d["graphic"]?.Ref.FileId ?? 0) is { } check)
             toggle.CheckMark.DriveTarget(check.ActiveSelf);
@@ -745,7 +767,7 @@ internal static class UnityWorldUi
             long handleId = d["m_HandleRect"]?.Ref.FileId ?? 0;
             if (slotOf(handleId)?.GetComponent<Helio.UI.RectTransform>() is { } handle)
             {
-                if (nodeOf?.Invoke(handleId) is { } handleNode && Across(handleNode, slider.Direction.Value == Helio.UI.Layout.LayoutDirection.Vertical) is { } across)
+                if (nodeOf(handleId) is { } handleNode && Across(handleNode, slider.Direction.Value == Helio.UI.Layout.LayoutDirection.Vertical) is { } across)
                 {
                     bool vertical = slider.Direction.Value == Helio.UI.Layout.LayoutDirection.Vertical;
                     var min = handle.OffsetMin.Value;
@@ -771,7 +793,7 @@ internal static class UnityWorldUi
             if (slotOf(d["m_FillRect"]?.Ref.FileId ?? 0)?.GetComponent<Helio.UI.RectTransform>() is { } fill)
                 slider.FillMaxAnchor.DriveTarget(fill.AnchorMax);
         }
-        UnityWorldUiControls.Link(d, slot, slotOf);
+        UnityWorldUiControls.Link(d, slot, slotOf, nodeOf);
     }
 
     // the size of the handle's parent across the track, in canvas units, while it is fixed by sizes in the file
@@ -802,8 +824,11 @@ internal static class UnityWorldUi
     private static float2 Vector2(UnityNode? v, float2 fallback)
         => v == null ? fallback : new float2(v["x"]?.Float(fallback.x) ?? fallback.x, v["y"]?.Float(fallback.y) ?? fallback.y);
 
-    private static color Colour(UnityNode? c)
-        => c == null ? new color(1f, 1f, 1f, 1f) : new color(c["r"]?.Float(1f) ?? 1f, c["g"]?.Float(1f) ?? 1f, c["b"]?.Float(1f) ?? 1f, c["a"]?.Float(1f) ?? 1f);
+    // the files colours are sRGB numbers and canvas tints are linear, see DashTheme. left raw a dark panel comes in as
+    // a light grey. scripts convert the same way where they read and write a tint - xlinka
+    internal static color Colour(UnityNode? c)
+        => c == null ? new color(1f, 1f, 1f, 1f)
+            : new color(c["r"]?.Float(1f) ?? 1f, c["g"]?.Float(1f) ?? 1f, c["b"]?.Float(1f) ?? 1f, c["a"]?.Float(1f) ?? 1f).ToLinear();
 
     // the plain text's nine places, upper left to lower right
     private static (Helio.UI.TextHorizontalAlignment, Helio.UI.TextVerticalAlignment) Alignment(int anchor)

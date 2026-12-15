@@ -353,6 +353,7 @@ internal sealed class UnityWorldScene
     // the objects a toggle's check and a slider's handle and fill are, kept by the ids the controls name them by
     private void ResolveUiLinks()
     {
+        var lists = new List<(UnityWorldNode Node, UnityDocument Doc)>();
         foreach (var node in All(Roots))
         {
             if (!node.InUi || node.Components == null)
@@ -370,9 +371,13 @@ internal sealed class UnityWorldScene
                 {
                     foreach (long id in UnityWorldUiControls.Links(d))
                         Link(node, id);
+                    if (UnityWorldUiControls.IsDropdown(d))
+                        lists.Add((node, d));
                 }
             }
         }
+        foreach (var (node, d) in lists)
+            UnityWorldDropdowns.Cut(node, d);
     }
 
     private void Link(UnityWorldNode node, long fileId)
