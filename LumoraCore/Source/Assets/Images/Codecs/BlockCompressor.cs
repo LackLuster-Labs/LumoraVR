@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using System.Buffers.Binary;
 using System.Threading.Tasks;
 
 namespace Lumora.Core.Assets;
@@ -13,6 +14,7 @@ public static class BlockCompressor
     {
         Bc1,
         Bc3,
+        Bc7Opaque,
     }
 
     public static int BlockBytes(Format format) => format == Format.Bc1 ? 8 : 16;
@@ -82,11 +84,11 @@ public static class BlockCompressor
             if (format == Format.Bc3)
             {
                 EncodeAlpha(pixels, block.Slice(0, 8));
-                EncodeColor(pixels, perceptual, block.Slice(8, 8));
+                EncodeColor(pixels, perceptual, block.Slice(8, 8), false);
             }
             else
             {
-                EncodeColor(pixels, perceptual, block);
+                EncodeColor(pixels, perceptual, block, format == Format.Bc7Opaque);
             }
             output += blockBytes;
         }
@@ -135,7 +137,7 @@ public static class BlockCompressor
         return System.Math.Clamp(q, 0, max);
     }
 
-    private static void EncodeColor(Span<int> pixels, bool perceptual, Span<byte> output)
+    private static void EncodeColor(Span<int> pixels, bool perceptual, Span<byte> output, bool bc7)
     {
         int r0 = pixels[0], g0 = pixels[1], b0 = pixels[2];
         bool solid = true;
@@ -143,6 +145,11 @@ public static class BlockCompressor
             solid = pixels[i * 4] == r0 && pixels[i * 4 + 1] == g0 && pixels[i * 4 + 2] == b0;
         if (solid)
         {
+            if (bc7)
+            {
+                WriteOpaqueBc7(output, r0, g0, b0, r0, g0, b0, 0);
+                return;
+            }
             int high = Pack565(Solid5[r0 * 2], Solid6[g0 * 2], Solid5[b0 * 2]);
             int low = Pack565(Solid5[r0 * 2 + 1], Solid6[g0 * 2 + 1], Solid5[b0 * 2 + 1]);
             // every texel uses the two-thirds point, index 3 instead if the ends get swapped
@@ -189,7 +196,11 @@ public static class BlockCompressor
             cbb += db * db;
         }
 
-        float vr = 1f, vg = 1f, vb = 1f;
+        // Starting at (1,1,1) can miss the axis entirely when two channels vary in opposite directions.
+        float vr = 0f, vg = 0f, vb = 0f;
+        if (crr >= cgg && crr >= cbb) vr = 1f;
+        else if (cgg >= cbb) vg = 1f;
+        else vb = 1f;
         for (int iteration = 0; iteration < 6; iteration++)
         {
             float nr = crr * vr + crg * vg + crb * vb;
@@ -226,6 +237,34 @@ public static class BlockCompressor
         float hr = (mr + vr * tMax) / sr, hg = (mg + vg * tMax) / sg, hb = (mb + vb * tMax) / sb;
         float lr = (mr + vr * tMin) / sr, lg = (mg + vg * tMin) / sg, lb = (mb + vb * tMin) / sb;
 
+        if (bc7)
+        {
+            int r1 = OpaqueEndpoint(hr), g1 = OpaqueEndpoint(hg), b1 = OpaqueEndpoint(hb);
+            r0 = OpaqueEndpoint(lr);
+            g0 = OpaqueEndpoint(lg);
+            b0 = OpaqueEndpoint(lb);
+            float dr = (r1 - r0) * wr, dg = (g1 - g0) * wg, db = (b1 - b0) * wb;
+            float span = (r1 - r0) * dr + (g1 - g0) * dg + (b1 - b0) * db;
+            float scale = span > 0 ? 15f / span : 0f;
+            ulong indices = 0;
+            for (int i = 0; i < 16; i++)
+            {
+                float t = (pixels[i * 4] - r0) * dr + (pixels[i * 4 + 1] - g0) * dg + (pixels[i * 4 + 2] - b0) * db;
+                indices |= (ulong)System.Math.Clamp((int)(t * scale + 0.5f), 0, 15) << (4 * i);
+            }
+            if (Refine(pixels, indices, true, out var end, out var start))
+            {
+                r0 = OpaqueEndpoint(start.R);
+                g0 = OpaqueEndpoint(start.G);
+                b0 = OpaqueEndpoint(start.B);
+                r1 = OpaqueEndpoint(end.R);
+                g1 = OpaqueEndpoint(end.G);
+                b1 = OpaqueEndpoint(end.B);
+            }
+            WriteOpaqueBc7(output, r0, g0, b0, r1, g1, b1, indices);
+            return;
+        }
+
         int bestHigh = Pack565(Quantize(hr, 5), Quantize(hg, 6), Quantize(hb, 5));
         int bestLow = Pack565(Quantize(lr, 5), Quantize(lg, 6), Quantize(lb, 5));
         uint bestIndices = Fit(pixels, bestHigh, bestLow, wr, wg, wb, out float bestError);
@@ -233,8 +272,10 @@ public static class BlockCompressor
         // least squares refit of the endpoints for the chosen indices, two passes, kept only if better
         for (int pass = 0; pass < 2; pass++)
         {
-            if (!Refine(pixels, bestIndices, out int high, out int low))
+            if (!Refine(pixels, bestIndices, false, out var first, out var second))
                 break;
+            int high = Pack565(Quantize(first.R, 5), Quantize(first.G, 6), Quantize(first.B, 5));
+            int low = Pack565(Quantize(second.R, 5), Quantize(second.G, 6), Quantize(second.B, 5));
             if (high == bestHigh && low == bestLow)
                 break;
             uint indices = Fit(pixels, high, low, wr, wg, wb, out float error);
@@ -296,13 +337,15 @@ public static class BlockCompressor
     }
 
     // per channel endpoints minimising squared error for fixed indices
-    private static bool Refine(Span<int> pixels, uint indices, out int high, out int low)
+    private static bool Refine(Span<int> pixels, ulong indices, bool bc7,
+        out (float R, float G, float B) high, out (float R, float G, float B) low)
     {
+        ReadOnlySpan<byte> weights = [0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64];
         float aa = 0f, ab = 0f, bb = 0f;
         float xr = 0f, xg = 0f, xb = 0f, yr = 0f, yg = 0f, yb = 0f;
         for (int i = 0; i < 16; i++)
         {
-            float alpha = ((indices >> (i * 2)) & 3) switch
+            float alpha = bc7 ? weights[(int)(indices >> (i * 4)) & 15] / 64f : ((indices >> (i * 2)) & 3) switch
             {
                 0 => 1f,
                 1 => 0f,
@@ -321,13 +364,35 @@ public static class BlockCompressor
         float det = aa * bb - ab * ab;
         if (MathF.Abs(det) < 1e-6f)
         {
-            high = low = 0;
+            high = low = default;
             return false;
         }
         float inv = 1f / det;
-        high = Pack565(Quantize((bb * xr - ab * yr) * inv, 5), Quantize((bb * xg - ab * yg) * inv, 6), Quantize((bb * xb - ab * yb) * inv, 5));
-        low = Pack565(Quantize((aa * yr - ab * xr) * inv, 5), Quantize((aa * yg - ab * xg) * inv, 6), Quantize((aa * yb - ab * xb) * inv, 5));
+        high = ((bb * xr - ab * yr) * inv, (bb * xg - ab * yg) * inv, (bb * xb - ab * yb) * inv);
+        low = ((aa * yr - ab * xr) * inv, (aa * yg - ab * xg) * inv, (aa * yb - ab * xb) * inv);
         return true;
+    }
+
+    // Mode 6 shares each endpoint's low bit with alpha. Both must be set for exactly 255.
+    private static int OpaqueEndpoint(float value) => System.Math.Clamp((int)value, 0, 255) | 1;
+
+    private static void WriteOpaqueBc7(Span<byte> output, int r0, int g0, int b0, int r1, int g1, int b1, ulong indices)
+    {
+        // Texel zero has only three bits. Reverse the ramp if it needs the missing bit.
+        if ((indices & 8) != 0)
+        {
+            (r0, r1) = (r1, r0);
+            (g0, g1) = (g1, g0);
+            (b0, b1) = (b1, b0);
+            indices = ~indices;
+        }
+        ulong endpoints = (1UL << 6)
+            | ((ulong)(r0 >> 1) << 7)  | ((ulong)(r1 >> 1) << 14)
+            | ((ulong)(g0 >> 1) << 21) | ((ulong)(g1 >> 1) << 28)
+            | ((ulong)(b0 >> 1) << 35) | ((ulong)(b1 >> 1) << 42)
+            | (0x7fffUL << 49);
+        BinaryPrimitives.WriteUInt64LittleEndian(output, endpoints);
+        BinaryPrimitives.WriteUInt64LittleEndian(output[8..], (indices & ~15UL) | ((indices & 7) << 1) | 1UL);
     }
 
     private static void WriteColor(Span<byte> output, int high, int low, uint indices)

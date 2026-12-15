@@ -186,7 +186,7 @@ public abstract class EditorRow : Component, IGripReceiver
         }
     }
 
-    private void OnFieldChanged(IChangeable element)
+    protected virtual void OnFieldChanged(IChangeable element)
     {
         if (!IsDestroyed)
             KeepDisplay();

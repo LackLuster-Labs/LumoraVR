@@ -216,7 +216,7 @@ public sealed class ScriptTextPanel : Component
     private float2 _resizeSize;
     private float3 _resizePoint, _resizePosition, _resizeScale;
     private floatQ _resizeRotation;
-    private float2? _resizePending;
+    private readonly PanelResizeFrame _outline = new();
 
     public ScriptNodeGroup? Group => _group;
 
@@ -775,7 +775,7 @@ public sealed class ScriptTextPanel : Component
         _resizePosition = Slot.GlobalPosition;
         _resizeRotation = Slot.GlobalRotation;
         _resizeScale = Slot.GlobalScale;
-        _resizePending = null;
+        _outline.Clear();
     }
 
     private void DragResize(UIInteractionContext context, bool final)
@@ -786,32 +786,46 @@ public sealed class ScriptTextPanel : Component
         float sx = MathF.Abs(_resizeScale.x) > 1e-6f ? _resizeScale.x : 1f;
         float sy = MathF.Abs(_resizeScale.y) > 1e-6f ? _resizeScale.y : 1f;
         var wanted = new float2(_resizeSize.x + _resizeSides.x * delta.x / sx, _resizeSize.y + _resizeSides.y * delta.y / sy);
-        wanted = new float2(MathF.Max(SmallestSize.x, wanted.x), MathF.Max(SmallestSize.y, wanted.y));
-        _resizePending = wanted;
-        ApplyResize(final);
-        if (final)
+        if (!float.IsFinite(wanted.x) || !float.IsFinite(wanted.y))
         {
-            ScriptTextPanelPrefs.Size = _shell.Size.Value;
-            _resizeSides = float2.Zero;
+            if (final)
+            {
+                _resizeSides = float2.Zero;
+                _outline.Clear();
+            }
+            return;
         }
+        wanted = new float2(MathF.Max(SmallestSize.x, wanted.x), MathF.Max(SmallestSize.y, wanted.y));
+        if (!final)
+        {
+            _outline.Show(Slot, _resizeSize, wanted, _resizeSides);
+            return;
+        }
+        _outline.Clear();
+        ApplyResize(wanted);
+        ScriptTextPanelPrefs.Size = _shell.Size.Value;
+        _resizeSides = float2.Zero;
     }
 
-    // one size per finished canvas rebuild, a second write mid rebuild leaves half the panel at each size. the
-    // middle shifts by half the growth so the far side stays where it was
-    private void ApplyResize(bool force)
+    public override void OnDisabled()
     {
-        if (_shell == null || _resizePending is not { } wanted)
+        _resizeSides = float2.Zero;
+        _outline.Clear();
+        base.OnDisabled();
+    }
+
+    private void ApplyResize(float2 wanted)
+    {
+        if (_shell == null)
             return;
-        if (!force && _shell.Slot.GetComponentInChildren<Canvas>() is { IsRebuildInProgress: true })
-            return;
-        _resizePending = null;
-        if (wanted == _shell.Size.Value || !_shell.Size.IsWriteAllowedQuietly())
+        if (wanted == _shell.Size.Value || _shell.Size.Value != _resizeSize
+            || !_shell.Size.IsWriteAllowedQuietly() || !Slot.LocalPosition.IsWriteAllowedQuietly())
             return;
         _shell.Size.Value = wanted;
+        if (_shell.Size.Value != wanted) return;
         var change = wanted - _resizeSize;
         var shift = new float3(change.x * 0.5f * _resizeSides.x * _resizeScale.x, change.y * 0.5f * _resizeSides.y * _resizeScale.y, 0f);
-        if (Slot.LocalPosition.IsWriteAllowedQuietly())
-            Slot.GlobalPosition = _resizePosition + _resizeRotation * shift;
+        Slot.GlobalPosition = _resizePosition + _resizeRotation * shift;
     }
 
     // NODES TO TEXT
@@ -1462,7 +1476,6 @@ public sealed class ScriptTextPanel : Component
         if (_input == null || _input.IsDestroyed)
             return;
         double now = world.Time.TotalTime;
-        ApplyResize(force: false);
         NoticeTyping(now);
         TakePrint();
         Poll(now);

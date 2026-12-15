@@ -78,6 +78,7 @@ public sealed class DashWindow : UIComponent
     private DashWorkspace? _workspace;
     private RectTransform? _rect;
     private StackLayer? _layer;
+    private RectTransform? _resizeOutline;
     private RoundedPanel? _backing;
     private Slot? _body;
     private Text? _title;
@@ -434,8 +435,35 @@ public sealed class DashWindow : UIComponent
         ApplyLayer();
     }
 
+    internal void PreviewSize(float2 position, float2 size)
+    {
+        if (_resizeOutline == null || _resizeOutline.IsDestroyed)
+        {
+            var top = new float2(0f, 1f);
+            var slot = SettingsUI.Child(Slot, "Resize outline", top, top, float2.Zero, float2.Zero);
+            _resizeOutline = slot.GetComponent<RectTransform>()!;
+            slot.AttachComponent<DrawBatchRoot>().OverlayLevel = 1;
+            var frame = slot.AttachComponent<RoundedPanel>();
+            frame.Color.Value = DashTheme.Accent.WithAlpha(0.08f);
+            frame.CornerRadius.Value = Corner;
+            frame.OutlineThickness.Value = 3f;
+            frame.OutlineColor.Value = DashTheme.Accent;
+        }
+        var origin = new float2(position.x - _position.x, _position.y - position.y);
+        SettingsUI.SetOffsets(_resizeOutline, origin - new float2(0, size.y), origin + new float2(size.x, 0));
+        if (!_resizeOutline.Slot.ActiveSelf.Value)
+            _resizeOutline.Slot.ActiveSelf.Value = true;
+    }
+
+    private void HideOutline()
+    {
+        if (_resizeOutline is { IsDestroyed: false } outline && outline.Slot.ActiveSelf.Value)
+            outline.Slot.ActiveSelf.Value = false;
+    }
+
     internal void SetSize(in float2 size)
     {
+        HideOutline();
         _size = size;
         if (_rect == null || _rect.IsDestroyed)
             return;
@@ -572,6 +600,8 @@ public sealed class DashWindow : UIComponent
 
     internal void SetShown(bool shown)
     {
+        if (!shown)
+            HideOutline();
         if (Slot.ActiveSelf.Value != shown)
             Slot.ActiveSelf.Value = shown;
     }

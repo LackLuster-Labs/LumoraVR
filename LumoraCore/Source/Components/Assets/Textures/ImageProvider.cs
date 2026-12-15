@@ -103,16 +103,34 @@ public class ImageProvider : StaticAssetProvider<TextureAsset>, ICustomInspector
 
     protected override bool ParkedOnArrival => Components.Avatar.AvatarBudget.ParkedFor(Slot);
 
-    protected override IAssetVariantDescriptor? GetVariantDescriptor() =>
-        new TextureVariantDescriptor(
+    private bool IsBundledIcon()
+    {
+        var url = URL.Value;
+        if (url == null)
+            return false;
+        string? path = url.OriginalString;
+        if (url.IsAbsoluteUri && url.Scheme == Persistence.CloudAssetPacker.CloudScheme && CloudVariants.HashOf(url) is { } hash)
+            path = BuiltinAssetRegistry.ResUriFor(hash);
+        if (path == null || !path.EndsWith(".svg", System.StringComparison.OrdinalIgnoreCase))
+            return false;
+        return path.StartsWith("res://Assets/Textures/Icons/", System.StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("lumres://Assets/Textures/Icons/", System.StringComparison.OrdinalIgnoreCase)
+            || path.Equals("res://Assets/Textures/lumoravricon.svg", System.StringComparison.OrdinalIgnoreCase);
+    }
+
+    protected override IAssetVariantDescriptor? GetVariantDescriptor()
+    {
+        bool icon = IsBundledIcon();
+        return new TextureVariantDescriptor(
             GenerateMipmaps.Value,
             WrapModeU.Value,
             WrapModeV.Value,
             TreatAsNormalMap.Value,
             EffectiveMaxSize,
-            AllowCompression.Value ? TextureCompressionKind.Block : TextureCompressionKind.None,
+            AllowCompression.Value && !icon ? TextureCompressionKind.Block : TextureCompressionKind.None,
             Profile.Value,
-            Filter.Value);
+            Filter.Value) { BundledIcon = icon };
+    }
 
     // lumora and local addresses stay the key unresolved, variants, sidecar and ladder are filed under those
     // resolved to a file a texture loads at source size with no ladder. hashes the build ships stay build-served -xlinka

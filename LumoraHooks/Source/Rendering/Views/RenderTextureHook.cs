@@ -81,6 +81,7 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
     private bool _everFilmed;
     private bool _newTarget;
     private bool _waitingForDraw;
+    private bool _waitingForKeep;
 
     private void ApplySize()
     {
@@ -120,12 +121,17 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
         _viewport.RenderTargetClearMode = SubViewport.ClearMode.Once;
         _cameraEnvironment.BackgroundMode = global::Godot.Environment.BGMode.Color;
         _cameraEnvironment.BackgroundColor = _clearColor;
-        RenderingServer.FramePreDraw += ResumeKeeping;
+        if (!_waitingForKeep)
+        {
+            _waitingForKeep = true;
+            RenderingServer.FramePreDraw += ResumeKeeping;
+        }
     }
 
     private void ResumeKeeping()
     {
         RenderingServer.FramePreDraw -= ResumeKeeping;
+        _waitingForKeep = false;
         if (GodotObject.IsInstanceValid(_viewport) && !_viewport.Disable3D &&
             _cameraOverride is { } camera && Keeps(camera.Clear) && _cameraEnvironment != null)
             _cameraEnvironment.BackgroundMode = global::Godot.Environment.BGMode.Keep;
@@ -1171,9 +1177,12 @@ void sky() {
 
     public override void Unload()
     {
-        RenderingServer.FramePreDraw -= InitialiseTarget;
-        RenderingServer.FramePreDraw -= ResumeKeeping;
+        if (_waitingForDraw)
+            RenderingServer.FramePreDraw -= InitialiseTarget;
+        if (_waitingForKeep)
+            RenderingServer.FramePreDraw -= ResumeKeeping;
         _waitingForDraw = false;
+        _waitingForKeep = false;
         Filming(false);
         TextureViewers.Watch(this, false);
         foreach (var part in _parts)

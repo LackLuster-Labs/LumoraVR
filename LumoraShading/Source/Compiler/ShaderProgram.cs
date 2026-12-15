@@ -23,11 +23,12 @@ public sealed class ShaderProgram
     // null for a whole material
     public string? PreviewNode { get; }
     public string? PreviewPort { get; }
+    public int PreviewIndex { get; }
 
     public bool Succeeded => Source.Length > 0 && Diagnostics.All(d => d.Severity != DiagnosticSeverity.Error);
 
     internal ShaderProgram(string source, IReadOnlyList<ShaderUniform> uniforms, IReadOnlyList<ShaderUniform> idle,
-        IReadOnlyList<CompileDiagnostic> diagnostics, int textureSamples, int loops, string? previewNode, string? previewPort)
+        IReadOnlyList<CompileDiagnostic> diagnostics, int textureSamples, int loops, string? previewNode, string? previewPort, int previewIndex = 0)
     {
         Source = source;
         Uniforms = uniforms;
@@ -37,5 +38,6 @@ public sealed class ShaderProgram
         Loops = loops;
         PreviewNode = previewNode;
         PreviewPort = previewPort;
+        PreviewIndex = previewIndex;
     }
 }

@@ -27,9 +27,10 @@ public sealed class ScriptNodeCard
 
     private int _editing;
     private Slot? _options;
-    private Slot? _content;
+    private readonly Slot _content;
+    private readonly RoundedPanel _background;
     private FontProvider? _font;
-    private ScriptGraphNode? _node;
+    private readonly ScriptGraphNode _node;
     private readonly List<ScriptCardHandle> _handles = new();
     private Text? _readout;
     private ScriptGraphNode? _shows;
@@ -75,6 +76,9 @@ public sealed class ScriptNodeCard
     internal int LayoutVersion { get; private set; }
 
     private Canvas? _canvas;
+    private ScriptCardBackings? _movingPlate;
+    private double _followUntil;
+    internal bool FollowsCard => _movingPlate is { IsDestroyed: false };
 
     internal Canvas? Canvas => _canvas ??= Root.GetComponent<Canvas>();
 
@@ -91,15 +95,48 @@ public sealed class ScriptNodeCard
         return null;
     }
 
-    private ScriptNodeCard(Slot root, ScriptCardLayout layout, int stamp)
+    private ScriptNodeCard(ScriptGraphNode node, ScriptCardLayout layout, int stamp, ScriptNodeCard? previous)
     {
-        Root = root;
         Layout = layout;
         Stamp = stamp;
-        // its plate and wires are drawn with the other cards, so it moves whole with the frame or not at all, see
-        // RenderInPlace -xlinka
-        RenderInPlace.Add(root);
-        root.OnPrepareDestroy += RenderInPlace.Forget;
+        _node = node;
+        RectTransform rect;
+        if (previous != null && !previous.Root.IsDestroyed && ReferenceEquals(previous.Root.Parent, node.Slot)
+            && !previous._content.IsDestroyed && !previous._background.IsDestroyed)
+        {
+            // The canvas keeps drawing the last mesh while the worker builds the new controls.
+            Root = previous.Root;
+            rect = Root.GetComponent<RectTransform>()!;
+            _content = previous._content;
+            _background = previous._background;
+            _content.DestroyChildren();
+            Canvas!.MarkDirty();
+            _followUntil = previous._followUntil;
+            if (previous.FollowsCard)
+            {
+                _movingPlate = previous._movingPlate;
+                _movingPlate!.SetSlabs(new[] { Slab(1f) });
+            }
+        }
+        else
+        {
+            previous?.Destroy();
+            Root = node.Slot.AddLocalSlot("Card");
+            Root.LocalScale.Value = new float3(ScriptEditorStyle.CardScale, ScriptEditorStyle.CardScale, ScriptEditorStyle.CardScale);
+            rect = Root.AttachComponent<RectTransform>();
+            rect.AnchorMin.Value = rect.AnchorMax.Value = new float2(0.5f, 0.5f);
+            AttachCanvas(Root);
+            RenderInPlace.Add(Root);
+            Root.OnPrepareDestroy += RenderInPlace.Forget;
+            _content = Root.AddSlot("Content");
+            Fill(_content);
+            _content.AttachComponent<DrawBatchRoot>();
+            _background = _content.AttachComponent<RoundedPanel>();
+            _background.CornerRadius.Value = ScriptEditorStyle.CornerRadius;
+        }
+        rect.OffsetMin.Value = new float2(0f, -layout.Height);
+        rect.OffsetMax.Value = new float2(layout.Width, 0f);
+        _background.Color.Value = ScriptEditorStyle.CardBackground;
     }
 
     public void Destroy()
@@ -112,6 +149,10 @@ public sealed class ScriptNodeCard
     // stale = the line every card of a group still running its last good version wears, kept in sight under the cap
     public static ScriptNodeCard Build(ScriptGraphNode node, IReadOnlyList<string> problems, int stamp, string? fault = null, bool optionsOpen = false,
         IReadOnlyList<string>? notes = null, string? stale = null)
+        => Build(node, problems, stamp, fault, optionsOpen, notes, stale, null);
+
+    internal static ScriptNodeCard Build(ScriptGraphNode node, IReadOnlyList<string> problems, int stamp, string? fault, bool optionsOpen,
+        IReadOnlyList<string>? notes, string? stale, ScriptNodeCard? previous)
     {
         var world = node.World!;
         var overload = node.Resolve(out var resolveError);
@@ -122,38 +163,20 @@ public sealed class ScriptNodeCard
         bool faulted = !string.IsNullOrEmpty(fault);
         var noted = notes ?? Array.Empty<string>();
         var layout = ScriptCardLayout.For(node, shown.Count + noted.Count + (faulted ? 1 : 0) + (stale != null ? 1 : 0));
+        bool overview = !layout.Compact && ScriptCardOverview.Shows(node);
+        layout.OptionsOpen = !overview && !layout.Compact && optionsOpen && layout.OptionsRows > 0;
+        var card = new ScriptNodeCard(node, layout, stamp, previous);
         if (layout.Compact)
-            return BuildCompact(node, layout, stamp);
-        if (ScriptCardOverview.Shows(node))
-            return BuildOverview(node, layout, stamp, bad, faulted, stale != null);
-        layout.OptionsOpen = optionsOpen && layout.OptionsRows > 0;
-        float width = layout.Width;
-        float height = layout.Height;
+            return BuildCompact(card, node);
+        if (overview)
+            return BuildOverview(card, node, bad, faulted, stale != null);
 
-        var root = node.Slot.AddLocalSlot("Card");
-        root.LocalPosition.Value = float3.Zero;
-        root.LocalRotation.Value = floatQ.Identity;
-        root.LocalScale.Value = new float3(ScriptEditorStyle.CardScale, ScriptEditorStyle.CardScale, ScriptEditorStyle.CardScale);
-        var rect = root.AttachComponent<RectTransform>();
-        rect.AnchorMin.Value = rect.AnchorMax.Value = new float2(0.5f, 0.5f);
-        rect.OffsetMin.Value = new float2(0f, -height);
-        rect.OffsetMax.Value = new float2(width, 0f);
-        AttachCanvas(root);
-        // dash's heavier weights throughout, bold title. regular read as hairlines
+        var content = card._content;
         var look = LookOf(world);
         var bold = look.Bold;
         var font = look.Semibold;
-
-        var content = root.AddSlot("Content");
-        Fill(content);
-        content.AttachComponent<DrawBatchRoot>();
-        var background = content.AttachComponent<RoundedPanel>();
-        background.Color.Value = ScriptEditorStyle.CardBackground;
-        background.CornerRadius.Value = ScriptEditorStyle.CornerRadius;
-        background.OutlineColor.Value = bad ? ScriptEditorStyle.Problem : faulted ? ScriptEditorStyle.Fault : ScriptEditorStyle.CardOutline;
-        background.OutlineThickness.Value = bad || faulted ? 4f : 2f;
-
-        var card = new ScriptNodeCard(root, layout, stamp);
+        card._background.OutlineColor.Value = bad ? ScriptEditorStyle.Problem : faulted ? ScriptEditorStyle.Fault : ScriptEditorStyle.CardOutline;
+        card._background.OutlineThickness.Value = bad || faulted ? 4f : 2f;
         card.BuildHeader(content, bold, node, bad);
         card.BuildPorts(content, font, node);
         card.BuildSettings(content, font, node);
@@ -164,41 +187,22 @@ public sealed class ScriptNodeCard
         if (layout.NoteLine)
             card.BuildNote(content, font, node);
         // options drawer is shut on nearly every card and a sixth of its slots, so it's built on first open -xlinka
-        card._content = content;
         card._font = font;
-        card._node = node;
         if (layout.OptionsOpen)
             card.BuildOptions(content, font, node, overload);
         return card;
     }
 
-    private static ScriptNodeCard BuildCompact(ScriptGraphNode node, ScriptCardLayout layout, int stamp)
+    private static ScriptNodeCard BuildCompact(ScriptNodeCard card, ScriptGraphNode node)
     {
+        var content = card._content;
+        var layout = card.Layout;
         float width = layout.Width;
         float height = layout.Height;
-        var root = node.Slot.AddLocalSlot("Card");
-        root.LocalPosition.Value = float3.Zero;
-        root.LocalRotation.Value = floatQ.Identity;
-        root.LocalScale.Value = new float3(ScriptEditorStyle.CardScale, ScriptEditorStyle.CardScale, ScriptEditorStyle.CardScale);
-        var rect = root.AttachComponent<RectTransform>();
-        rect.AnchorMin.Value = rect.AnchorMax.Value = new float2(0.5f, 0.5f);
-        rect.OffsetMin.Value = new float2(0f, -height);
-        rect.OffsetMax.Value = new float2(width, 0f);
-        AttachCanvas(root);
-
         var carried = layout.Left.Count > 0 ? layout.Left[0].Type : layout.Right.Count > 0 ? layout.Right[0].Type : null;
         var tint = ScriptEditorStyle.Type(carried);
-        var content = root.AddSlot("Content");
-        Fill(content);
-        content.AttachComponent<DrawBatchRoot>();
-        var background = content.AttachComponent<RoundedPanel>();
-        background.Color.Value = ScriptEditorStyle.CardBackground;
-        background.CornerRadius.Value = ScriptEditorStyle.CornerRadius;
-        background.OutlineColor.Value = tint;
-        background.OutlineThickness.Value = 2f;
-
-        var card = new ScriptNodeCard(root, layout, stamp);
-        card._node = node;
+        card._background.OutlineColor.Value = tint;
+        card._background.OutlineThickness.Value = 2f;
 
         var line = content.AddSlot("Line");
         Place(line, 0f, height * 0.5f - 3f, width, 6f);
@@ -228,32 +232,14 @@ public sealed class ScriptNodeCard
     // overview keeps the card's own size so wires still meet it where its ports are, wearing only its title as big as
     // the card holds. the whole face is the header for moving, there are no ports to drag. a problem, a fault or a
     // stale group shows in the outline
-    private static ScriptNodeCard BuildOverview(ScriptGraphNode node, ScriptCardLayout layout, int stamp, bool bad, bool faulted, bool stale)
+    private static ScriptNodeCard BuildOverview(ScriptNodeCard card, ScriptGraphNode node, bool bad, bool faulted, bool stale)
     {
-        float width = layout.Width;
-        float height = layout.Height;
-        var root = node.Slot.AddLocalSlot("Card");
-        root.LocalPosition.Value = float3.Zero;
-        root.LocalRotation.Value = floatQ.Identity;
-        root.LocalScale.Value = new float3(ScriptEditorStyle.CardScale, ScriptEditorStyle.CardScale, ScriptEditorStyle.CardScale);
-        var rect = root.AttachComponent<RectTransform>();
-        rect.AnchorMin.Value = rect.AnchorMax.Value = new float2(0.5f, 0.5f);
-        rect.OffsetMin.Value = new float2(0f, -height);
-        rect.OffsetMax.Value = new float2(width, 0f);
-        AttachCanvas(root);
-
+        var content = card._content;
+        float width = card.Layout.Width;
+        float height = card.Layout.Height;
         var tint = bad ? ScriptEditorStyle.Problem : ScriptEditorStyle.HeaderTint(node.Category);
-        var content = root.AddSlot("Content");
-        Fill(content);
-        content.AttachComponent<DrawBatchRoot>();
-        var background = content.AttachComponent<RoundedPanel>();
-        background.Color.Value = ScriptEditorStyle.CardBackground;
-        background.CornerRadius.Value = ScriptEditorStyle.CornerRadius;
-        background.OutlineColor.Value = bad ? ScriptEditorStyle.Problem : faulted ? ScriptEditorStyle.Fault : stale ? DashTheme.Warning : tint;
-        background.OutlineThickness.Value = bad || faulted || stale ? 6f : 4f;
-
-        var card = new ScriptNodeCard(root, layout, stamp);
-        card._node = node;
+        card._background.OutlineColor.Value = bad ? ScriptEditorStyle.Problem : faulted ? ScriptEditorStyle.Fault : stale ? DashTheme.Warning : tint;
+        card._background.OutlineThickness.Value = bad || faulted || stale ? 6f : 4f;
         var face = content.AddSlot("Header");
         Place(face, 6f, 6f, width - 12f, height - 12f);
         var image = face.AttachComponent<Image>();
@@ -318,15 +304,37 @@ public sealed class ScriptNodeCard
         canvas.OpaqueBehind = true;
     }
 
-    // node space, metres
-    public ScriptCardSlab SlabOf()
+    public ScriptCardSlab SlabOf() => Slab(ScriptEditorStyle.CardScale);
+
+    private ScriptCardSlab Slab(float scale) => new(
+        new float3(Layout.Width * 0.5f, -Layout.Height * 0.5f, -BackingDepth) * scale,
+        floatQ.Identity,
+        new float2(Layout.Width + BackingMargin * 2f, Layout.Height + BackingMargin * 2f) * scale,
+        (ScriptEditorStyle.CornerRadius + BackingMargin) * scale);
+
+    // A hand can move after the graph tick. Keep its backing on the same transform as the face until it settles.
+    internal bool FollowMotion(bool moving, double now)
     {
-        float scale = ScriptEditorStyle.CardScale;
-        return new ScriptCardSlab(
-            new float3(Layout.Width * 0.5f, -Layout.Height * 0.5f, -BackingDepth) * scale,
-            floatQ.Identity,
-            new float2(Layout.Width + BackingMargin * 2f, Layout.Height + BackingMargin * 2f) * scale,
-            (ScriptEditorStyle.CornerRadius + BackingMargin) * scale);
+        if (moving)
+            _followUntil = now + 0.35;
+        if (now < _followUntil)
+        {
+            if (FollowsCard)
+                return false;
+            var plate = Root.AddLocalSlot("Card backing");
+            _movingPlate = plate.AttachComponent<ScriptCardBackings>();
+            _movingPlate.SetSlabs(new[] { Slab(1f) });
+            var renderer = plate.AttachComponent<MeshRenderer>();
+            renderer.Mesh.Target = _movingPlate;
+            renderer.Material.Target = BackingMaterial(Root.World!);
+            renderer.ShadowCastMode.Value = ShadowCastMode.Off;
+            return true;
+        }
+        if (!FollowsCard)
+            return false;
+        _movingPlate!.Slot.Destroy();
+        _movingPlate = null;
+        return true;
     }
 
     private static FontProvider Face(Slot slot, Uri url, Uri fallback)
@@ -391,6 +399,8 @@ public sealed class ScriptNodeCard
     {
         Layout.OptionsOpen = open && Layout.OptionsRows > 0;
         LayoutVersion++;
+        if (FollowsCard)
+            _movingPlate!.SetSlabs(new[] { Slab(1f) });
         if (Layout.OptionsOpen && _options == null && _content is { IsDestroyed: false } content && _font != null
             && _node is { IsDestroyed: false } node)
             BuildOptions(content, _font, node, node.Resolve(out _));
@@ -626,8 +636,8 @@ public sealed class ScriptNodeCard
     public void SetHighlight(float amount)
     {
         Highlight = amount;
-        if (Root.FindChild("Content", recursive: false)?.GetComponent<RoundedPanel>() is { IsDestroyed: false } ground)
-            ground.Color.Value = color.Lerp(ScriptEditorStyle.CardBackground, ScriptNodeSelection.Tint, amount * ScriptNodeSelection.Pull);
+        if (!_background.IsDestroyed)
+            _background.Color.Value = color.Lerp(ScriptEditorStyle.CardBackground, ScriptNodeSelection.Tint, amount * ScriptNodeSelection.Pull);
     }
 
     private static string ReadoutText(ScriptGraphNode node)
@@ -748,10 +758,9 @@ public sealed class ScriptNodeCard
         empty.WordWrap.Value = true;
         well.Empty = empty;
 
-        float scale = ScriptEditorStyle.CardScale;
-        float radius = (size * 0.5f - 18f) * scale;
-        var sphere = node.Slot.AddLocalSlot("Card Material");
-        sphere.LocalPosition.Value = new float3((10f + size * 0.5f) * scale, -(top + size * 0.5f) * scale, radius + 2f * scale);
+        float radius = size * 0.5f - 18f;
+        var sphere = Root.AddLocalSlot("Card Material");
+        sphere.LocalPosition.Value = new float3(10f + size * 0.5f, -(top + size * 0.5f), radius + 2f);
         var mesh = sphere.AttachComponent<SphereMesh>();
         mesh.Radius.Value = radius;
         mesh.Segments.Value = 32;

@@ -49,6 +49,24 @@ public static class GodotImageLoader
         return Error.FileUnrecognized;
     }
 
+    // The small settings and toolbar SVGs need more than 32 or 64 pixels when viewed up close.
+    public static byte[]? DecodeIcon(byte[] encoded, out int width, out int height)
+    {
+        width = height = 0;
+        if (!IsSvg(encoded)) return null;
+        using var image = new Image();
+        if (image.LoadSvgFromBuffer(encoded) != Error.Ok) return null;
+        int edge = System.Math.Max(image.GetWidth(), image.GetHeight());
+        if (edge is > 0 and < 128 && image.LoadSvgFromBuffer(encoded, 128f / edge) != Error.Ok)
+            return null;
+        if (image.GetFormat() != Image.Format.Rgba8)
+            image.Convert(Image.Format.Rgba8);
+        FillClearPixels(image);
+        width = image.GetWidth();
+        height = image.GetHeight();
+        return image.GetData();
+    }
+
     // the rasteriser leaves clear pixels black and filtering/mips bleed it into every edge as a shitty dark rim
     // clear pixels take the colour of the nearest inked one, alpha untouched -xlinka
     private static void FillClearPixels(Image image)

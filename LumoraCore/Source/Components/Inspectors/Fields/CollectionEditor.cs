@@ -3,10 +3,12 @@
 
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Reflection;
 using Helio.UI;
 using Helio.UI.Layout;
 using Lumora.Core;
+using Lumora.Core.Localization;
 using Lumora.Core.Networking.Sync;
 using Lumora.Core.Math;
 
@@ -21,11 +23,14 @@ public class CollectionEditor : Component, IInspectorActionHandler
 
     private readonly SyncRef<Slot> _body;
 
-    // only reached by an explicitly unfolded list past auto-collapse so the cost is opt-in
-    // a limit of 100 halves face blend shapes, avatars carry 100-300 and an unrendered slider cant be set -xlinka
     private const int MaxRows = 512;
     // lists at or under this render inline, bigger ones start folded
     private const int AutoCollapseThreshold = 20;
+    private const int WeightsPerPage = 16;
+    private readonly Sync<int> _weightPage = new();
+    private readonly Sync<string> _weightQuery = new("");
+    private readonly SyncRef<TextInput> _weightSearch = new();
+    private int _queryRevision;
 
     private bool _hooked;
     private bool _listDirty;
@@ -40,6 +45,8 @@ public class CollectionEditor : Component, IInspectorActionHandler
         MemberName = new Sync<string>(this, "");
         _body = new SyncRef<Slot>(this);
         Expanded.MarkUiState();
+        _weightPage.MarkUiState();
+        _weightQuery.MarkUiState();
     }
 
     private ISyncList? List => TargetList.Target as ISyncList;
@@ -115,6 +122,10 @@ public class CollectionEditor : Component, IInspectorActionHandler
         label.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
         label.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         ui.PopStyle();
+
+        if (member is SyncElement { Parent: SkinnedMeshRenderer renderer }
+            && ReferenceEquals(member, renderer.BlendShapeWeights))
+            editor.BuildWeightSearch(ui);
 
         // a list that's really a curve opens as a curve too
         if (member is SyncElement { Parent: Component owner } && CurveSources.CurveMemberFor(owner, member) != null)
@@ -239,7 +250,8 @@ public class CollectionEditor : Component, IInspectorActionHandler
             return;
 
         bool expanded = EffectiveExpanded();
-        if (!_builtOnce || _listDirty || expanded != _lastBuiltExpanded)
+        bool pageChanged = _weightPage.GetWasChangedAndClear() | _weightQuery.GetWasChangedAndClear();
+        if (!_builtOnce || _listDirty || expanded != _lastBuiltExpanded || pageChanged)
         {
             _builtOnce = true;
             _listDirty = false;
@@ -286,6 +298,11 @@ public class CollectionEditor : Component, IInspectorActionHandler
 
         if (target is ISyncList list)
         {
+            if (fixedShape && names is SkinnedMeshRenderer renderer && (total > AutoCollapseThreshold || !string.IsNullOrEmpty(_weightQuery.Value)))
+            {
+                BuildWeightPage(body, list, renderer, fieldInfo);
+                return;
+            }
             // cap counts rows not entries, an entry with several members takes a row per member
             int shown = 0;
             for (int rows = 0; shown < total && rows < MaxRows; shown++)
@@ -328,6 +345,80 @@ public class CollectionEditor : Component, IInspectorActionHandler
             }
             if (total > MaxRows)
                 BuildNoteRow(body, InspectorLocale.ListMore(total - MaxRows));
+        }
+    }
+
+    private void BuildWeightSearch(UIBuilder ui)
+    {
+        ui.PushStyle().FlexibleWidth(1f);
+        var input = InspectorUI.CreateTextInput(ui, "ShapeSearch");
+        ui.PopStyle();
+        input.Text.MarkUiState();
+        input.MaxLength.Value = 96;
+        input.SubmitOnEnter.Value = true;
+        LocaleTextRegistry.Bind(input.Placeholder, "Inspector.Shapes.Search".AsLocale("Find blendshape"));
+        input.SetChangeAction(OnWeightSearch);
+        input.SetSubmitAction(OnWeightSearch);
+        _weightSearch.Target = input;
+        InspectorUI.RelayButton(ui, this, "clearweights", "×", 34f);
+    }
+
+    [SyncMethod]
+    public void OnWeightSearch(TextInput input, string text)
+    {
+        if (input != _weightSearch.Target || input == null)
+            return;
+        int revision = ++_queryRevision;
+        var actor = InspectorAccessView.Actor(World);
+        World.RunInUpdates(8, () =>
+        {
+            if (IsDestroyed || revision != _queryRevision || input.IsDestroyed || input.Text.Value != text
+                || actor == null || actor.IsDestroyed || InspectorAccessView.Refuses(TargetList.Target, actor))
+                return;
+            _weightQuery.Value = text?.Trim() ?? "";
+            _weightPage.Value = 0;
+            Expanded.Value = true;
+        });
+    }
+
+    // Only the visible page subscribes to live face weights. Keep the mesh index for edits, drives and undo.
+    private void BuildWeightPage(Slot body, ISyncList weights, SkinnedMeshRenderer renderer, FieldInfo? fieldInfo)
+    {
+        string query = _weightQuery.Value ?? "";
+        List<int>? matches = null;
+        if (query.Length > 0)
+        {
+            matches = new List<int>();
+            for (int i = 0; i < weights.Count; i++)
+                if (renderer.BlendShapeName(i)?.Contains(query, StringComparison.OrdinalIgnoreCase) == true)
+                    matches.Add(i);
+        }
+
+        int count = matches?.Count ?? weights.Count;
+        int pages = System.Math.Max(1, (count + WeightsPerPage - 1) / WeightsPerPage);
+        int page = System.Math.Clamp(_weightPage.Value, 0, pages - 1);
+        int first = page * WeightsPerPage;
+        int end = System.Math.Min(first + WeightsPerPage, count);
+        InspectorUI.FixedRow(body, "WeightPage", InspectorUI.RowHeight, out var ui, Slot);
+        if (pages > 1)
+            InspectorUI.RelayButton(ui, this, $"weights:{(page + pages - 1) % pages}", "<", 44f);
+        ui.PushStyle().FlexibleWidth(1f);
+        var range = count == 0
+            ? "Inspector.Shapes.Empty".AsLocale("No matching blendshapes")
+            : LocaleText.Plain($"{first + 1}–{end} / {count}");
+        var label = ui.Text(range, InspectorUI.FontSize, InspectorUI.MutedColor);
+        InspectorUI.FillParent(label.RectTransform!);
+        label.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
+        label.VerticalAlignment.Value = TextVerticalAlignment.Middle;
+        ui.PopStyle();
+        if (pages > 1)
+            InspectorUI.RelayButton(ui, this, $"weights:{(page + 1) % pages}", ">", 44f);
+        if (weights.Count > AutoCollapseThreshold)
+            InspectorUI.RelayButton(ui, this, "toggle", "Inspector.Shapes.Fold".AsLocale("Fold"), 72f);
+        for (int i = first; i < end; i++)
+        {
+            int index = matches == null ? i : matches[i];
+            BuildElementRow(body, index, weights.GetElement(index), true, fieldInfo, renderer.BlendShapeName(index));
         }
     }
 
@@ -526,6 +617,22 @@ public class CollectionEditor : Component, IInspectorActionHandler
         {
             Expanded.Value = !Expanded.Value;
             return;
+        }
+        if (_weightSearch.Target is { IsDestroyed: false } search)
+        {
+            if (argument == "clearweights")
+            {
+                ++_queryRevision;
+                search.Text.Value = _weightQuery.Value = "";
+                _weightPage.Value = 0;
+                return;
+            }
+            if (argument.StartsWith("weights:", StringComparison.Ordinal)
+                && int.TryParse(argument.AsSpan(8), out int page) && page >= 0 && page < CollectionCount())
+            {
+                _weightPage.Value = page;
+                return;
+            }
         }
         if (argument == "curve")
         {

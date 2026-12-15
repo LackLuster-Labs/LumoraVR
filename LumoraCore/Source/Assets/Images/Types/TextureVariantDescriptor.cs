@@ -13,6 +13,8 @@ public sealed record TextureVariantDescriptor(
     TextureProfile Profile = TextureProfile.Slot,
     TextureFilter Filter = TextureFilter.Slot) : IAssetVariantDescriptor
 {
+    internal bool BundledIcon { get; init; }
+
     public static readonly TextureVariantDescriptor Default =
         new(GenerateMipmaps: true, TextureWrapMode.Repeat, TextureWrapMode.Repeat, IsNormalMap: false);
 

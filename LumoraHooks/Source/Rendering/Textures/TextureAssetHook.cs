@@ -427,6 +427,36 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
     private static bool CpuEncoderFits(TextureUploadRequest request)
         => !request.IsHdr && (CpuBcFamily || Device.Etc2);
 
+    private static Image.Format CpuFormat(TextureUploadRequest request, int width, int height)
+    {
+        if (!CpuBcFamily)
+            return request.HasAlpha ? Image.Format.Etc2Rgba8 : Image.Format.Etc2Rgb8;
+        if (request.HasAlpha)
+            return Image.Format.Dxt5;
+        // BC3 adds alpha to the same colour block as BC1. Spend the extra bytes on colour
+        // precision where supported, without doubling the cost of large avatar textures.
+        return Device.Bptc && (long)width * height <= 1024 * 1024 ? Image.Format.BptcRgba : Image.Format.Dxt1;
+    }
+
+    private static void EncodeLevel(Image.Format target, byte[] source, int offset, int width, int height,
+        bool perceptual, byte[] destination, int start)
+    {
+        if (target is Image.Format.Etc2Rgb8 or Image.Format.Etc2Rgba8)
+        {
+            var etc = target == Image.Format.Etc2Rgba8 ? Etc2Compressor.Format.Etc2Rgba : Etc2Compressor.Format.Etc2Rgb;
+            Etc2Compressor.EncodeLevel(source, offset, width, height, etc, destination, start);
+            return;
+        }
+        var format = target switch
+        {
+            Image.Format.BptcRgba => BlockCompressor.Format.Bc7Opaque,
+            Image.Format.Dxt5 => BlockCompressor.Format.Bc3,
+            Image.Format.Dxt1 => BlockCompressor.Format.Bc1,
+            _ => throw new System.ArgumentOutOfRangeException(nameof(target))
+        };
+        BlockCompressor.EncodeLevel(source, offset, width, height, format, perceptual, destination, start);
+    }
+
     private static Image? TryCpuEncode(Image image, TextureUploadRequest request)
     {
         try
@@ -451,14 +481,8 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
                     image.GenerateMipmaps();
             }
 
-            bool etc = !CpuBcFamily;
-            bool alpha = request.HasAlpha && !request.IsNormalMap;
-            var format = alpha ? BlockCompressor.Format.Bc3 : BlockCompressor.Format.Bc1;
-            var etcFormat = alpha ? Etc2Compressor.Format.Etc2Rgba : Etc2Compressor.Format.Etc2Rgb;
-            var target = etc
-                ? alpha ? Image.Format.Etc2Rgba8 : Image.Format.Etc2Rgb8
-                : alpha ? Image.Format.Dxt5 : Image.Format.Dxt1;
-            var layout = BlockLayout(width, height, mipmaps, target, alpha ? 16 : 8);
+            var target = CpuFormat(request, width, height);
+            var layout = BlockLayout(width, height, mipmaps, target, MapFormat(target).BlockBytes());
             if (layout == null)
                 return null;
             int levels = layout.Length - 1;
@@ -474,11 +498,7 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
                 int levelWidth = System.Math.Max(1, width >> level);
                 int levelHeight = System.Math.Max(1, height >> level);
                 int sourceOffset = level == 0 ? 0 : (int)image.GetMipmapOffset(level);
-                if (etc)
-                    Etc2Compressor.EncodeLevel(source, sourceOffset, levelWidth, levelHeight, etcFormat, destination, (int)layout[level]);
-                else
-                    BlockCompressor.EncodeLevel(source, sourceOffset, levelWidth, levelHeight, format,
-                        perceptual: !request.IsNormalMap, destination, (int)layout[level]);
+                EncodeLevel(target, source, sourceOffset, levelWidth, levelHeight, !request.IsNormalMap, destination, (int)layout[level]);
             }
 
             var encoded = Image.CreateFromData(width, height, mipmaps, target, destination);
@@ -495,8 +515,7 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
             {
                 _cpuEncoderAnnounced = true;
                 LumoraLogger.Log($"TextureAssetHook: {(UsePlatformEncoder ? "no platform block encoder in this build" : "block encoder")}{(ForceCpuEncoder ? " (forced, no disk cache)" : string.Empty)}; "
-                               + (etc ? "compressing on the CPU, ETC2 RGB for opaque colour and normal maps, ETC2 RGBA8 for alpha"
-                                      : "compressing on the CPU, BC1 for opaque colour and normal maps, BC3 for alpha"));
+                               + $"CPU compression, first texture uses {target}");
             }
             if (count <= 3 || count % 25 == 0)
             {
@@ -540,14 +559,8 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
                 }
             }
 
-            bool etc = !CpuBcFamily;
-            bool alpha = request.HasAlpha && !request.IsNormalMap;
-            var format = alpha ? BlockCompressor.Format.Bc3 : BlockCompressor.Format.Bc1;
-            var etcFormat = alpha ? Etc2Compressor.Format.Etc2Rgba : Etc2Compressor.Format.Etc2Rgb;
-            var target = etc
-                ? alpha ? Image.Format.Etc2Rgba8 : Image.Format.Etc2Rgb8
-                : alpha ? Image.Format.Dxt5 : Image.Format.Dxt1;
-            var layout = BlockLayout(width, height, mipmaps, target, alpha ? 16 : 8);
+            var target = CpuFormat(request, width, height);
+            var layout = BlockLayout(width, height, mipmaps, target, MapFormat(target).BlockBytes());
             if (layout == null)
                 return null;
             int count = layout.Length - 1;
@@ -582,11 +595,7 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
                     source = made!;
                     sourceOffset = into;
                 }
-                if (etc)
-                    Etc2Compressor.EncodeLevel(source, sourceOffset, levelWidth, levelHeight, etcFormat, destination, (int)layout[level]);
-                else
-                    BlockCompressor.EncodeLevel(source, sourceOffset, levelWidth, levelHeight, format,
-                        perceptual: !request.IsNormalMap, destination, (int)layout[level]);
+                EncodeLevel(target, source, sourceOffset, levelWidth, levelHeight, !request.IsNormalMap, destination, (int)layout[level]);
             }
             if (made != null)
                 System.Buffers.ArrayPool<byte>.Shared.Return(made);
@@ -606,8 +615,7 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
             {
                 _cpuEncoderAnnounced = true;
                 LumoraLogger.Log($"TextureAssetHook: block encoder{(ForceCpuEncoder ? " (forced, no disk cache)" : string.Empty)}; "
-                               + (etc ? "compressing on the CPU, ETC2 RGB for opaque colour and normal maps, ETC2 RGBA8 for alpha"
-                                      : "compressing on the CPU, BC1 for opaque colour and normal maps, BC3 for alpha"));
+                               + $"CPU compression, first texture uses {target}");
             }
             if (done <= 3 || done % 25 == 0)
             {
@@ -770,7 +778,7 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
 
     // part of the GPU cache key. bump when the choice below changes for the same inputs or a blob baked under the old
     // policy comes back under the new one, fragile -xlinka
-    private const int FormatPolicyVersion = 3;
+    private const int FormatPolicyVersion = 4;
 
     public static string CompressionTag() => $"p{FormatPolicyVersion}-{Device}";
 
@@ -782,7 +790,7 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
     {
         var plan = new System.Collections.Generic.List<CompressAttempt>(3);
         bool needsFourth = request.HasAlpha || request.IsNormalMap;
-        var channels = request.HasAlpha && !request.IsNormalMap ? Image.UsedChannels.Rgba : Image.UsedChannels.Rgb;
+        var channels = request.HasAlpha ? Image.UsedChannels.Rgba : Image.UsedChannels.Rgb;
 
         if (request.IsHdr)
         {

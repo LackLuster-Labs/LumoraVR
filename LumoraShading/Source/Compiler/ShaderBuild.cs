@@ -69,7 +69,7 @@ internal sealed class ShaderBuild
     }
 
     // the shader a node card shows, numeric curves or a bounded image, separate from material output
-    public ShaderProgram CompilePreview(string nodeId, string? port)
+    public ShaderProgram CompilePreview(string nodeId, string? port, IReadOnlyList<ShaderNodeEntry>? chain = null)
     {
         Resolve();
         if (!_byId.TryGetValue(nodeId, out var entry))
@@ -85,6 +85,18 @@ internal sealed class ShaderBuild
         }
 
         BeginStage(ShaderStage.Fragment);
+        var steps = new List<(string Body, GlslValue Value)>();
+        if (chain != null)
+        {
+            for (int i = 0; i < chain.Count - 1; i++)
+            {
+                var input = _byId[chain[i].Id];
+                Require(input);
+                steps.Add((_body.ToString(), _values[(input.Id, input.Overload.Outputs[0].Name)]));
+                _body.Clear();
+            }
+            _uniforms.Add(new ShaderUniform(ShaderPreview.IndexUniform, ShaderType.Int, "", "0", -1, null));
+        }
         Require(entry);
         var value = _values.TryGetValue((entry.Id, output.Name), out var v) ? v : Fallback(type);
         _preview = true;
@@ -99,18 +111,19 @@ internal sealed class ShaderBuild
         AddRenderMode("fog_disabled");
         // keep culling on. the preview quad is two-sided, a face each way in one plane, and with culling off the
         // picture and its mirror z-fight every bloody pixel -xlinka
-        var fragment = ShaderPreview.Fragment(_body.ToString(), value);
+        steps.Add((_body.ToString(), value));
+        var fragment = ShaderPreview.Fragment(steps);
         return Finish(string.Empty, fragment, nodeId, output.Name);
     }
 
     // ---- resolving ----
 
-    private void Resolve()
+    internal IReadOnlyList<ShaderNodeEntry> Resolve()
     {
         if (_graph.Nodes.Count > ShaderLimits.MaxNodes)
         {
             Report(DiagnosticSeverity.Error, null, $"a shader graph holds at most {ShaderLimits.MaxNodes} nodes");
-            return;
+            return _entries;
         }
         if (_graph.Flow.Count > 0)
             Report(DiagnosticSeverity.Error, null, "a shader graph has no flow wires; take them out");
@@ -119,6 +132,7 @@ internal sealed class ShaderBuild
             ResolveNode(node);
         foreach (var wire in _graph.Data)
             ResolveWire(wire);
+        return _entries;
     }
 
     private void ResolveNode(GraphNode node)

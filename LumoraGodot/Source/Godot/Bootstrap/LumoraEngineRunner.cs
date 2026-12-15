@@ -252,6 +252,7 @@ public partial class LumoraEngineRunner : Node
 			LumoraLogger.Log($"LumoraEngineRunner: local services, accounts at {services.ApiBase}, assets at {services.ContentBase}");
 		}
 		Lumora.Core.Assets.TextureVariantStore.PlatformDecoder = DecodeImageWithGodot;
+		Lumora.Core.Assets.TextureVariantStore.IconDecoder = Lumora.Godot.Helpers.GodotImageLoader.DecodeIcon;
 		Lumora.Core.Assets.TextureVariantStore.LosslessWebpEncoder = Lumora.Godot.Hooks.RenderTextureHook.EncodeLosslessWebp;
 		Lumora.Core.Assets.TextureVariantStore.AnimatedDecoder = DecodeAnimatedWithGodot;
 		Lumora.Core.Assets.TextureSourceResizer.ExrEncoder = (pixels, width, height) =>
@@ -3114,6 +3115,7 @@ public partial class LumoraEngineRunner : Node
 		Lumora.Core.Engine.PaceVrLoads = false;
 		Lumora.Godot.Hooks.GpuTextureVariants.Shutdown();
 		Lumora.Godot.Hooks.ComputePhysics.Shutdown();
+		RendererQueueProbe.Shutdown();
 		Lumora.Godot.Debug.RenderQueueWatch.Shutdown();
 		LumoraLogger.Log("LumoraEngineRunner: Shutting down...");
 		DisconnectOpenXREvents();

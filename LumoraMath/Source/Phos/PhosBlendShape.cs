@@ -332,6 +332,8 @@ public class PhosBlendShapeFrame
 
     public void AddNormalsTo(float3[] into, float weight) => Add(into, _touchedNormals, _normals, weight);
 
+    public void AddTangentsTo(float3[] into, float weight) => Add(into, _touchedTangents, _tangents, weight);
+
     private void Add(float3[] into, float3[]? sparse, float3[] dense, float weight)
     {
         var touched = _touched;

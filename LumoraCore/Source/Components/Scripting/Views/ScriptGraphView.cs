@@ -63,6 +63,7 @@ public sealed class ScriptGraphView
     private readonly Dictionary<ScriptGraphNode, ScriptNodePreview> _previews = new();
     private readonly Dictionary<ScriptGraphNode, string> _documentIds = new();
     private int _previewCheck = -1;
+    private Lumora.Shading.ShaderPreviewSet? _previewPrograms;
     private Lumora.Core.Components.Assets.ShaderGraphSource? _previewSource;
     private readonly List<ScriptGraphNode> _nodes = new();
     private readonly List<ScriptGraphNode> _gone = new();
@@ -182,6 +183,7 @@ public sealed class ScriptGraphView
         var shape = new HashCode();
         bool shader = _space.Kind == GraphKind.Shader;
         var frame = _space.Frame;
+        bool backingChanged = false;
         for (int i = 0; i < _nodes.Count; i++)
         {
             ref var seen = ref _seen[i];
@@ -211,9 +213,12 @@ public sealed class ScriptGraphView
             if (card != null)
             {
                 int place = seen.Place;
-                if (card.PlacedKey != 0 && place != card.PlacedKey)
+                bool moved = card.PlacedKey != 0 && place != card.PlacedKey;
+                if (moved)
                     _movedUnseen = true;
-                if (card.Batch is { } batched && batched.Place != place)
+                bool switched = card.FollowMotion(moved || node.CardHeld, now);
+                backingChanged |= switched;
+                if (card.Batch is { } batched && (switched || batched.Place != place))
                     _batches.Moved(batched, place);
             }
             if (hasCard)
@@ -292,8 +297,10 @@ public sealed class ScriptGraphView
             _wiresDirty = false;
             _wiresAt = now;
             UpdateWires();
-            UpdateBackings();
+            backingChanged = true;
         }
+        if (backingChanged)
+            UpdateBackings();
         UpdateHover();
         UpdateSignals(now);
         UpdatePreviews(budget);
@@ -431,12 +438,11 @@ public sealed class ScriptGraphView
             int stamp = rebuild ? dueStamp : Stamp(node, fault);
             _cards.TryGetValue(node, out var old);
             if (old != null)
-            {
                 _batches.Remove(old);
-                old.Destroy();
-            }
             var built = ScriptNodeCard.Build(node, _space.ProblemsOf(node), stamp, fault, old?.Layout.OptionsOpen == true,
-                NotesOf(node), RunsStale ? StaleNote.Resolve() : null);
+                NotesOf(node), RunsStale ? StaleNote.Resolve() : null, old);
+            if (node.CardHeld && !built.FollowsCard)
+                built.FollowMotion(true, _space.World?.Time.TotalTime ?? 0.0);
             if (_space.Kind != GraphKind.Shader)
                 built.Inputs = InputsOf(node, fault);
             Group(built);
@@ -491,6 +497,7 @@ public sealed class ScriptGraphView
             foreach (var (id, node) in build.Nodes)
                 _documentIds[node] = id;
             _previewCheck = _space.CheckCount;
+            _previewPrograms = null;
             foreach (var node in _previews.Keys)
                 _stalePreviews.Add(node);
         }
@@ -536,7 +543,10 @@ public sealed class ScriptGraphView
             long since = Stopwatch.GetTimestamp();
             _stalePreviews.Remove(node);
             if (_documentIds.TryGetValue(node, out var id) && _previews.TryGetValue(node, out var preview))
-                preview.Show(Lumora.Shading.ShaderGraphCompiler.CompilePreview(build.Graph, GraphLanguage.Shader.Registry, id), textures);
+            {
+                _previewPrograms ??= new Lumora.Shading.ShaderPreviewSet(build.Graph, GraphLanguage.Shader.Registry);
+                preview.Show(_previewPrograms.Get(id), textures);
+            }
             budget.Spend(since);
         }
     }
@@ -564,6 +574,7 @@ public sealed class ScriptGraphView
         foreach (var preview in _previews.Values)
             preview.Destroy();
         _previews.Clear();
+        _previewPrograms = null;
         foreach (var slot in new[] { _wireSlot, _signalSlot, _hoverSlot, _markSlot, _streamSlot, _backingSlot })
         {
             if (slot != null && !slot.IsDestroyed)
@@ -1148,6 +1159,7 @@ public sealed class ScriptGraphView
                 Quantize(new float3(placed.Size.x, placed.Size.y, placed.CornerRadius)));
             _slabHashes.Add(one);
             hash.Add(one);
+            hash.Add(card.FollowsCard);
         }
         hash.Add(_slabs.Count);
         _unplaced.Clear();
@@ -1167,7 +1179,8 @@ public sealed class ScriptGraphView
         }
         _slabChunks.Begin();
         for (int i = 0; i < _slabs.Count; i++)
-            _slabChunks.Add(_slabNodes[i], _slabs[i], _slabHashes[i]);
+            if (!_cards[_slabNodes[i]].FollowsCard)
+                _slabChunks.Add(_slabNodes[i], _slabs[i], _slabHashes[i]);
         _slabChunks.End(_showSlabs ??= ShowSlabs);
     }
 
@@ -1185,7 +1198,9 @@ public sealed class ScriptGraphView
             renderer.ShadowCastMode.Value = ShadowCastMode.Off;
             _backingParts.Add(backings);
         }
-        _backingParts[index].SetSlabs(slabs);
+        var batch = _backingParts[index];
+        batch.Slot.ActiveSelf.Value = slabs.Count > 0;
+        batch.SetSlabs(slabs);
     }
 
     private void Add(in ScriptWireKey key, float3 start, float3 end, color from, color to, ScriptGraphNode fromNode, ScriptGraphNode toNode, ref HashCode hash)

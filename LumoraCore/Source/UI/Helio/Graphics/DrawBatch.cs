@@ -309,7 +309,7 @@ public sealed class DrawBatch
             {
                 Bounds = _graphicBounds ?? default,
                 BoundsKnown = _graphicBounds.HasValue,
-                Stencil = _stencilRole,
+                Stencil = key.Stencil,
             });
             return submesh;
         }
@@ -422,54 +422,97 @@ public sealed class DrawBatch
 
         private void AssignMaterials()
         {
-            var requests = BuildMaterialRequests(out var submeshQueues);
-            var wall = FindWall(requests);
-            SortSubmeshesByRenderQueue(submeshQueues, wall);
+            int count = PrepareSurfaces();
+            var renderer = _chunk.MeshRenderer!;
+            renderer.Materials.EnsureExactCount(count);
+            renderer.SurfaceOverrides.EnsureExactCount(count);
+            renderer.EnsureExactSurfaceRenderPriorityCount(count);
 
-            var surfaceIndexes = BuildSurfaceIndexes();
-            int materialCount = surfaceIndexes.Count;
-            _chunk.MeshRenderer!.Materials.EnsureExactCount(materialCount);
-            _chunk.MeshRenderer.SurfaceOverrides.EnsureExactCount(materialCount);
-            _chunk.MeshRenderer.EnsureExactSurfaceRenderPriorityCount(materialCount);
-
-            _hasWall = wall != null && surfaceIndexes.TryGetValue(wall, out int wallIndex) && wallIndex == 0;
-            var perSurfacePriorities = BuildPerSurfacePriorities(materialCount, _chunk.RenderOnTop, _chunk.OverlayLevel,
+            System.Span<int> priorities = count <= 256 ? stackalloc int[count] : new int[count];
+            BuildPerSurfacePriorities(priorities, _chunk.RenderOnTop, _chunk.OverlayLevel,
                 _chunk.Canvas?.DrawsOverlay == true, _chunk.ContainsChunks, _hasWall);
-            // every surface of a key gets its clone each submit, a skipped one keeps an older clip window and chops
-            // geometry off -xlinka
-            foreach (var request in requests)
-            {
-                foreach (var submesh in request.Submeshes)
-                {
-                    if (!surfaceIndexes.TryGetValue(submesh, out int surfaceIndex))
-                    {
-                        continue;
-                    }
 
-                    int priority = perSurfacePriorities[surfaceIndex];
-                    _chunk.MeshRenderer.SetSurfaceRenderPriority(surfaceIndex, priority);
-                    var clonedMaterial = _chunk.GetRenderPriorityMaterial(request.Map.MappedMaterial, surfaceIndex, priority);
-                    SetMaterialTargets(surfaceIndex, new SurfaceMap(clonedMaterial, request.Map.MappedBlock));
-                    if (_hasWall && ReferenceEquals(submesh, wall))
-                        _wallMap = request.Map;
+            int index = 0;
+            foreach (var submesh in Mesh.Submeshes)
+            {
+                if (submesh is not PhosTriangleSubmesh triangles || triangles.IndexCount == 0)
+                    continue;
+                if (!_spanOfSubmesh.TryGetValue(triangles, out int span))
+                {
+                    index++;
+                    continue;
                 }
+                var map = _submeshSpans[span].Map;
+                int priority = priorities[index];
+                renderer.SetSurfaceRenderPriority(index, priority);
+                var clone = _chunk.GetRenderPriorityMaterial(map.MappedMaterial, index, priority);
+                SetMaterialTargets(index, new SurfaceMap(clone, map.MappedBlock));
+                index++;
             }
         }
 
-        // a sheets wall is what its root draws first when that writes depth, the window backing. has to be the first
-        // surface opened before any stencil or clip or it isnt the roots - xlinka
-        private PhosTriangleSubmesh? FindWall(List<MaterialRequest> requests)
+        private int PrepareSurfaces()
         {
-            if (!_chunk.IsSheet || Mesh.Submeshes.Count == 0 || Mesh.Submeshes[0] is not PhosTriangleSubmesh first || first.IndexCount <= 0)
-                return null;
-            foreach (var request in requests)
+            bool needsOrderCheck = false;
+            int? commonQueue = null;
+            _hasWall = false;
+            _wallMap = default;
+            var first = _chunk.IsSheet && Mesh.Submeshes.Count > 0 ? Mesh.Submeshes[0] : null;
+            foreach (var pair in _requestedMaterials)
             {
-                if (!request.Submeshes.Contains(first))
-                    continue;
-                bool writesDepth = request.Map.MappedMaterial is UIUnlitMaterial material && material.DepthWrite.Value == ZWrite.On;
-                return writesDepth && request.Key.Stencil == StencilRole.None ? first : null;
+                var map = SurfaceMapFor(pair.Key);
+                int queue = GetLogicalRenderQueue(map.MappedMaterial);
+                foreach (var submesh in pair.Value)
+                {
+                    int index = _spanOfSubmesh[submesh];
+                    var span = _submeshSpans[index];
+                    span.Map = map;
+                    span.Queue = submesh.IndexCount > 0 ? queue : DefaultLogicalRenderQueue;
+                    _submeshSpans[index] = span;
+                    commonQueue ??= span.Queue;
+                    needsOrderCheck |= span.Queue != commonQueue || span.Stencil == StencilRole.Write;
+                    if (submesh.IndexCount == 0)
+                        continue;
+                    if (ReferenceEquals(submesh, first) && pair.Key.Stencil == StencilRole.None
+                        && map.MappedMaterial is UIUnlitMaterial material && material.DepthWrite.Value == ZWrite.On)
+                    {
+                        _hasWall = true;
+                        _wallMap = map;
+                    }
+                }
             }
-            return null;
+
+            var surfaces = Mesh.Submeshes;
+            int count = 0;
+            foreach (var surface in surfaces)
+                if (surface is PhosTriangleSubmesh { IndexCount: > 0 })
+                    count++;
+            // Most rows have one queue and no stencil writers.
+            if (!needsOrderCheck)
+                return count;
+            for (int i = 1; i < surfaces.Count; i++)
+            {
+                if (CompareSurfaces(surfaces[i - 1], surfaces[i]) <= 0)
+                    continue;
+                surfaces.Sort(CompareSurfaces);
+                break;
+            }
+            return count;
+        }
+
+        // Join moves the surviving triangles to the later span, so span order still breaks ties.
+        private int CompareSurfaces(PhosSubmesh left, PhosSubmesh right)
+        {
+            return DrawOrder(left).CompareTo(DrawOrder(right));
+        }
+
+        private (int Layer, int Queue, int Index) DrawOrder(PhosSubmesh surface)
+        {
+            if (surface is not PhosTriangleSubmesh triangles || !_spanOfSubmesh.TryGetValue(triangles, out int index))
+                return (2, DefaultLogicalRenderQueue, int.MaxValue);
+            var span = _submeshSpans[index];
+            int layer = _hasWall && index == 0 ? 0 : span.Stencil == StencilRole.Write ? 1 : 2;
+            return (layer, span.Queue, index);
         }
 
         // the canvas moved this sheet's wall among the walls, only that surface's priority and clone change
@@ -499,11 +542,11 @@ public sealed class DrawBatch
 
         // transparent priorities are -128..127, root and wall bands below 0, nested 0..63, overlays 64..111, overlay
         // canvases 112..123, top canvases 124..127. nested backings pack low, userspace composites stay at 111 - xlinka
-        private int[] BuildPerSurfacePriorities(int materialCount, bool renderOnTop, int overlayLevel, bool overlayCanvas, bool containsChunks,
+        private void BuildPerSurfacePriorities(System.Span<int> result, bool renderOnTop, int overlayLevel, bool overlayCanvas, bool containsChunks,
             bool hasWall)
         {
-            var result = new int[materialCount];
-            if (materialCount == 0) return result;
+            int materialCount = result.Length;
+            if (materialCount == 0) return;
 
             int first = 0;
             if (hasWall)
@@ -512,7 +555,7 @@ public sealed class DrawBatch
                 first = 1;
             }
             int count = materialCount - first;
-            if (count == 0) return result;
+            if (count == 0) return;
 
             bool topOverlay = overlayCanvas && _chunk.Canvas?.TopOverlay == true;
             int overlayLo = topOverlay ? TopOverlayBandLow : OverlayCanvasBandLow;
@@ -521,7 +564,7 @@ public sealed class DrawBatch
             {
                 for (int i = 0; i < count; i++)
                     result[first + i] = System.Math.Min(overlayHi, overlayLo + i);
-                return result;
+                return;
             }
 
             int lo, hi;
@@ -577,92 +620,6 @@ public sealed class DrawBatch
             {
                 result[first + i] = System.Math.Min(hi, start + i);
             }
-            return result;
-        }
-
-        private List<MaterialRequest> BuildMaterialRequests(
-            out Dictionary<PhosTriangleSubmesh, int> submeshQueues)
-        {
-            var requests = new List<MaterialRequest>(_requestedMaterials.Count);
-            submeshQueues = new Dictionary<PhosTriangleSubmesh, int>();
-
-            foreach (var pair in _requestedMaterials)
-            {
-                var map = SurfaceMapFor(pair.Key);
-                int logicalQueue = GetLogicalRenderQueue(map.MappedMaterial);
-
-                foreach (var submesh in pair.Value)
-                {
-                    if (submesh.IndexCount > 0)
-                    {
-                        submeshQueues[submesh] = logicalQueue;
-                    }
-                }
-
-                requests.Add(new MaterialRequest(pair.Key, pair.Value, in map, logicalQueue));
-            }
-
-            return requests;
-        }
-
-        // sheet wall sorts first, it draws in its own band and the hook reads the chunk's sort offset off the first surface
-        private void SortSubmeshesByRenderQueue(Dictionary<PhosTriangleSubmesh, int> submeshQueues, PhosTriangleSubmesh? wall)
-        {
-            // stencil writes draw before stencil-tested content whatever the render queue says, or compare_equal bins it -xlinka
-            HashSet<PhosTriangleSubmesh>? writeSubmeshes = null;
-            foreach (var pair in _requestedMaterials)
-            {
-                if (pair.Key.Stencil != StencilRole.Write)
-                {
-                    continue;
-                }
-
-                writeSubmeshes ??= new HashSet<PhosTriangleSubmesh>();
-                foreach (var submesh in pair.Value)
-                {
-                    writeSubmeshes.Add(submesh);
-                }
-            }
-
-            if (Mesh.Submeshes.Count < 2 || (submeshQueues.Count < 2 && writeSubmeshes == null))
-            {
-                return;
-            }
-
-            var originalIndexes = new Dictionary<PhosSubmesh, int>(Mesh.Submeshes.Count);
-            for (int i = 0; i < Mesh.Submeshes.Count; i++)
-            {
-                originalIndexes[Mesh.Submeshes[i]] = i;
-            }
-
-            Mesh.Submeshes.Sort((left, right) =>
-            {
-                if (wall != null && !ReferenceEquals(left, right) && (ReferenceEquals(left, wall) || ReferenceEquals(right, wall)))
-                {
-                    return ReferenceEquals(left, wall) ? -1 : 1;
-                }
-
-                bool leftWrite = writeSubmeshes != null && left is PhosTriangleSubmesh lw && writeSubmeshes.Contains(lw);
-                bool rightWrite = writeSubmeshes != null && right is PhosTriangleSubmesh rw && writeSubmeshes.Contains(rw);
-                if (leftWrite != rightWrite)
-                {
-                    return leftWrite ? -1 : 1;
-                }
-
-                int leftQueue = left is PhosTriangleSubmesh leftTriangle
-                    && submeshQueues.TryGetValue(leftTriangle, out int lq)
-                        ? lq
-                        : DefaultLogicalRenderQueue;
-                int rightQueue = right is PhosTriangleSubmesh rightTriangle
-                    && submeshQueues.TryGetValue(rightTriangle, out int rq)
-                        ? rq
-                        : DefaultLogicalRenderQueue;
-
-                int queueCompare = leftQueue.CompareTo(rightQueue);
-                return queueCompare != 0
-                    ? queueCompare
-                    : originalIndexes[left].CompareTo(originalIndexes[right]);
-            });
         }
 
         private static int GetLogicalRenderQueue(IAssetProvider<MaterialAsset>? material)
@@ -676,23 +633,6 @@ public sealed class DrawBatch
             };
 
             return queue >= 0 ? queue : DefaultLogicalRenderQueue;
-        }
-
-        private Dictionary<PhosTriangleSubmesh, int> BuildSurfaceIndexes()
-        {
-            var indexes = new Dictionary<PhosTriangleSubmesh, int>();
-            int surfaceIndex = 0;
-            foreach (var submesh in Mesh.Submeshes)
-            {
-                if (submesh is not PhosTriangleSubmesh triangleSubmesh || triangleSubmesh.IndexCount <= 0)
-                {
-                    continue;
-                }
-
-                indexes[triangleSubmesh] = surfaceIndex++;
-            }
-
-            return indexes;
         }
 
         private void SetMaterialTargets(int index, in SurfaceMap map)
@@ -769,26 +709,8 @@ public sealed class DrawBatch
             public Rect Bounds;
             public bool BoundsKnown;
             public StencilRole Stencil;
-        }
-
-        private readonly struct MaterialRequest
-        {
-            public readonly SurfaceKey Key;
-            public readonly List<PhosTriangleSubmesh> Submeshes;
-            public readonly SurfaceMap Map;
-            public readonly int LogicalRenderQueue;
-
-            public MaterialRequest(
-                in SurfaceKey key,
-                List<PhosTriangleSubmesh> submeshes,
-                in SurfaceMap map,
-                int logicalRenderQueue)
-            {
-                Key = key;
-                Submeshes = submeshes;
-                Map = map;
-                LogicalRenderQueue = logicalRenderQueue;
-            }
+            public int Queue;
+            public SurfaceMap Map;
         }
     }
 
@@ -802,6 +724,8 @@ public sealed class DrawBatch
     public bool RenderOnTop { get; set; }
 
     public bool ContainsChunks { get; set; }
+    internal Rect? WindowAtBuild;
+    internal Rect? RidingAtBuild;
 
     internal const int WallSlotsMin = 16;
     internal const int WallSlotsMax = 96;
@@ -946,14 +870,26 @@ public sealed class DrawBatch
 
     public void SnapshotState()
     {
-        _materialCloneCache?.BeginFrame();
         ContentRenderData.SnapshotState();
     }
 
-    public void SubmitChanges(int sortingOrder = 0)
+    public void SubmitChanges(int sortingOrder = 0) => SubmitChanges(sortingOrder, null);
+
+    internal void SubmitChanges(int sortingOrder, float2? scrollOffset)
     {
+        // Until submission, scrolling still has to reach the previous mesh's materials.
+        if (_materialCloneCache != null)
+        {
+            _materialCloneCache.BeginFrame();
+            _materialCloneCache.ScrollOffset = scrollOffset;
+        }
+        bool updateOffset = !_hasClipOffset || _lastClipOffset != scrollOffset || _materialCloneCache == null;
         ContentRenderData.SubmitChanges(sortingOrder);
         _materialCloneCache?.EndFrame();
+        if (!scrollOffset.HasValue)
+            _hasClipOffset = false;
+        else if (updateOffset)
+            SetClipOffset(scrollOffset.Value, persist: true);
     }
 
     public void ApplyOrderToRenderer()

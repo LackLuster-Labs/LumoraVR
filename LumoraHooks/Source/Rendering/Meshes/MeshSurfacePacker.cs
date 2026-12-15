@@ -26,8 +26,7 @@ internal sealed class SurfaceArrays
     public int[] Index = Array.Empty<int>();
     public int IndexCount;
     public int Shapes;
-    // a blend shape's deltas, one per surface vertex
-    public Action<int, Vector3[]>? Shape;
+    public Func<int, Vector3[], (Vector3[]? Normal, float[]? Tangent)>? Shape;
     public MeshSurfaceLods? Lods;
     public long Flags;
 }
@@ -265,23 +264,8 @@ internal static class MeshSurfacePacker
         {
             shapes = Grow(ref scratch.Shapes, checked(vertexBytes * s.Shapes));
             var deltas = Grow(ref scratch.Deltas, n);
-            for (int shape = 0; shape < s.Shapes; shape++)
-            {
-                Array.Clear(deltas, 0, n);
-                s.Shape!(shape, deltas);
-                for (int i = 0; i < n; i++)
-                {
-                    var delta = deltas[i];
-                    if (!float.IsFinite(delta.X) || !float.IsFinite(delta.Y) || !float.IsFinite(delta.Z))
-                        return null;
-                }
-                int at = shape * vertexBytes;
-                var shapeBounds = PositionsInto(shapes.AsSpan(at, vertexBytes), deltas, n);
-                // a shape carries the surfaces own normals and tangents, same bytes as the base
-                if (normals)
-                    Buffer.BlockCopy(vertex, n * 12, shapes, at + n * 12, normalStride * n);
-                aabb = Merge(aabb, shapeBounds);
-            }
+            if (!PackShapes(s, vertex, vertexBytes, shapes, deltas, ref aabb))
+                return null;
         }
 
         global::Godot.Collections.Array? lods = s.Lods != null && s.Lods.Count > 0 ? Lods(s.Lods, s.IndexCount, n, wide) : null;
@@ -328,6 +312,33 @@ internal static class MeshSurfacePacker
             d["blend_shapes"] = data;
         }
         return d;
+    }
+
+    private static bool PackShapes(SurfaceArrays s, byte[] vertex, int vertexBytes, byte[] shapes, Vector3[] deltas, ref Aabb aabb)
+    {
+        int n = s.Count;
+        int directionBytes = vertexBytes - n * 12;
+        for (int shape = 0; shape < s.Shapes; shape++)
+        {
+            var (normal, tangent) = s.Shape!(shape, deltas);
+            if (normal != null && (s.Normal == null || normal.Length < n))
+                return false;
+            if (tangent != null && (s.Tangent == null || tangent.Length < n * 4))
+                return false;
+            for (int i = 0; i < n; i++)
+            {
+                if (!deltas[i].IsFinite())
+                    return false;
+            }
+            int at = shape * vertexBytes;
+            var bounds = PositionsInto(shapes.AsSpan(at, vertexBytes), deltas, n);
+            if (normal != null || tangent != null)
+                NormalsInto(shapes, at + n * 12, normal ?? s.Normal!, tangent ?? s.Tangent, n);
+            else if (directionBytes > 0)
+                Buffer.BlockCopy(vertex, n * 12, shapes, at + n * 12, directionBytes);
+            aabb = Merge(aabb, bounds);
+        }
+        return true;
     }
 
     // _compute_aabb_from_points, then no axis thinner than CMP_EPSILON
@@ -628,7 +639,6 @@ internal static class MeshSurfacePacker
         public string Name = "";
         public List<SurfaceArrays> Surfaces = new();
         public string[]? ShapeNames;
-        public List<Vector3[][]> ShapeDeltas = new();
     }
 
     // what the hooks would hand AddSurfaceFromArrays for the same surfaces
@@ -671,15 +681,17 @@ internal static class MeshSurfacePacker
                 continue;
             }
             var shapes = new global::Godot.Collections.Array<global::Godot.Collections.Array>();
+            var deltas = new Vector3[s.Count];
             for (int shape = 0; shape < s.Shapes; shape++)
             {
                 var one = new global::Godot.Collections.Array();
                 one.Resize((int)Mesh.ArrayType.Max);
-                one[(int)Mesh.ArrayType.Vertex] = sample.ShapeDeltas[si][shape];
+                var (normal, tangent) = s.Shape!(shape, deltas);
+                one[(int)Mesh.ArrayType.Vertex] = deltas;
                 if (s.Normal != null)
-                    one[(int)Mesh.ArrayType.Normal] = s.Normal;
+                    one[(int)Mesh.ArrayType.Normal] = normal ?? s.Normal;
                 if (s.Tangent != null)
-                    one[(int)Mesh.ArrayType.Tangent] = s.Tangent;
+                    one[(int)Mesh.ArrayType.Tangent] = tangent ?? s.Tangent;
                 shapes.Add(one);
             }
             mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays, shapes, lods ?? NoLods, (Mesh.ArrayFormat)s.Flags);
@@ -720,9 +732,17 @@ internal static class MeshSurfacePacker
                     deltas[shape][k] = shape == 1 && k % 3 == 0 ? Vector3.Zero : new Vector3(0.013f * (k + 1) * (shape - 1), -0.0071f * k, 3.5f * shape - k * 0.25f);
             }
             s.Shapes = 3;
-            s.Shape = (shape, into) => Array.Copy(deltas[shape], into, count);
+            var normals = (Vector3[])s.Normal!.Clone();
+            normals[1] = Vector3.Right;
+            var tangents = (float[]?)s.Tangent?.Clone();
+            if (tangents != null)
+                tangents[0] = -0.35f;
+            s.Shape = (shape, into) =>
+            {
+                Array.Copy(deltas[shape], into, count);
+                return (shape == 0 ? normals : null, shape == 1 ? tangents : null);
+            };
             skinned.Surfaces.Add(s);
-            skinned.ShapeDeltas.Add(deltas);
         }
         yield return skinned;
 

@@ -12,6 +12,7 @@ namespace Lumora.Core.Components.Assets;
 public sealed class ShaderPreviewMaterial : MaterialProvider
 {
     private string _source = string.Empty;
+    private int _previewIndex;
     private IReadOnlyList<ShaderUniform> _uniforms = Array.Empty<ShaderUniform>();
     private ShaderGraphSource? _textures;
     private int _textureStamp;
@@ -47,9 +48,11 @@ public sealed class ShaderPreviewMaterial : MaterialProvider
     public void Show(ShaderProgram? program, ShaderGraphSource? textures)
     {
         var source = program is { Succeeded: true } ? program.Source : string.Empty;
-        if (source == _source && ReferenceEquals(textures, _textures))
+        int index = program?.PreviewIndex ?? 0;
+        if (source == _source && index == _previewIndex && ReferenceEquals(textures, _textures))
             return;
         _source = source;
+        _previewIndex = index;
         _uniforms = program?.Uniforms ?? Array.Empty<ShaderUniform>();
         _textures = textures;
         _textureStamp = TextureStamp();
@@ -85,6 +88,8 @@ public sealed class ShaderPreviewMaterial : MaterialProvider
                 asset.SetBool(uniform.Name, _curve);
             else if (uniform.Name == ShaderPreview.RangeUniform)
                 asset.SetFloat(uniform.Name, _range);
+            else if (uniform.Name == ShaderPreview.IndexUniform)
+                asset.SetInt(uniform.Name, _previewIndex);
         }
     }
 

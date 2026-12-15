@@ -64,7 +64,7 @@ public sealed class DashWindowPanel : Component
     private float2 _dragPoint;
     private float2 _sizeStart;
     private float2 _sizePoint;
-    private float2? _pendingSize;
+    private readonly PanelResizeFrame _outline = new();
     private float _scaleDistance;
     private bool _retiring;
 
@@ -464,6 +464,7 @@ public sealed class DashWindowPanel : Component
 
     public override void OnDestroy()
     {
+        _outline.Clear();
         if (Slot != null)
             Slot.OnPrepareDestroy -= OnPrepareDestroy;
         if (ReferenceEquals(_keyFocus, this))
@@ -599,7 +600,6 @@ public sealed class DashWindowPanel : Component
     }
 
     // RESIZE: the canvas grows from its top-left so the corner stays on the pointer
-    // one size per finished rebuild, same as dash windows
 
     private void OnResizePressed(UIInteractionContext context)
     {
@@ -611,21 +611,21 @@ public sealed class DashWindowPanel : Component
 
     private void OnResizeDragged(UIInteractionContext context)
     {
-        if (Window == null)
+        if (Window == null || Surface == null)
             return;
         var delta = context.LocalPoint - _sizePoint;
-        _pendingSize = Clamp(Window, new float2(_sizeStart.x + delta.x, _sizeStart.y - delta.y));
-        ApplyPendingSize(force: false);
+        var size = Clamp(Window, new float2(_sizeStart.x + delta.x, _sizeStart.y - delta.y));
+        _outline.Show(Surface.Slot, _sizeStart, size, new float2(1, -1), PanelSurface.UnitMeters);
     }
 
     private void OnResizeReleased(UIInteractionContext context)
     {
+        _outline.Clear();
         if (Window != null)
         {
             var delta = context.LocalPoint - _sizePoint;
-            _pendingSize = Clamp(Window, new float2(_sizeStart.x + delta.x, _sizeStart.y - delta.y));
+            Surface?.SetSize(Clamp(Window, new float2(_sizeStart.x + delta.x, _sizeStart.y - delta.y)));
         }
-        ApplyPendingSize(force: true);
         Surface?.RefreshDensity();
         var placement = Placement;
         if (placement != null)
@@ -640,21 +640,9 @@ public sealed class DashWindowPanel : Component
     {
         if (Window == null)
             return;
-        _pendingSize = Clamp(Window, size);
-        ApplyPendingSize(force: true);
+        Surface?.SetSize(Clamp(Window, size));
         Surface?.RefreshDensity();
         Window.Workspace?.NoteChange();
-    }
-
-    private void ApplyPendingSize(bool force)
-    {
-        var surface = Surface;
-        if (_pendingSize == null || surface == null)
-            return;
-        if (!force && surface.Canvas is { IsRebuildInProgress: true })
-            return;
-        surface.SetSize(_pendingSize.Value);
-        _pendingSize = null;
     }
 
     // SCALE: the whole panel scales about its middle so the corner stays on the pointer
@@ -720,7 +708,6 @@ public sealed class DashWindowPanel : Component
                 placement.SetMode(PanelAnchor.World, placement.Side);
             PaintModes();
         }
-        ApplyPendingSize(force: false);
         Window?.Workspace?.TickSave();
     }
 

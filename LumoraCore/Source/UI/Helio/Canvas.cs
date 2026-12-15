@@ -260,9 +260,6 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     // later-in-tree chunks win ties on top -xlinka
     private readonly List<DrawBatchRoot> _chunkOrder = new();
     private readonly List<DrawBatchRoot> _chunkScratch = new();
-    // companion set for the worklist, List.Contains dedupe in the drain loop is O(n^2) in chunk count and per-row
-    // chunking dumps 70+ chunks on an inspector panel - xlinka
-    private readonly HashSet<DrawBatchRoot> _chunkScratchSet = new();
 
     // one per atlas / texture for the whole canvas, per-chunk would multiply by the chunk count -xlinka
     private readonly Dictionary<TextureAsset, UITextMaterial> _sharedTextMaterials = new();
@@ -500,12 +497,17 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
 
     // has this chunks canvas-space rect changed since it was last meshed. geometry is canvas-absolute so a moved
     // chunk has to re-mesh and an unmoved one gets reused -xlinka
-    private bool ChunkMoved(DrawBatchRoot root)
+    private bool ChunkMoved(DrawBatchRoot root, bool checkMasks)
     {
-        var rt = root.Slot.GetComponent<RectTransform>();
-        if (rt == null)
+        if (!_chunkMap.TryGetValue(root, out var chunk))
             return false;
-        return !_chunkMeshedRect.TryGetValue(root, out var last) || !last.Equals(rt.ArrangedRect);
+        if (!_chunkMeshedRect.TryGetValue(root, out var last) || !last.Equals(chunk.Root.ArrangedRect))
+            return true;
+        // Widening a viewport can uncover a row without moving the row itself.
+        if (!checkMasks)
+            return false;
+        var clips = ComputeInheritedClips(root, RidesScroll(root));
+        return !Nullable.Equals(chunk.WindowAtBuild, clips.Window) || !Nullable.Equals(chunk.RidingAtBuild, clips.Riding);
     }
 
     // scoped layout for a self-contained change like a slider handle anchor inside a built chunk, re-lay-out and
@@ -1806,7 +1808,11 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         _layoutDirtyChunks.Clear();
         foreach (var root in _relayoutScratch)
         {
+            if (root.IsDestroyed || root.Slot == null || root.Slot.IsDestroyed)
+                continue;
             RelayoutChunkSubtree(root);
+            if (_chunkMap.TryGetValue(root, out var batch) && batch.ContainsChunks)
+                _rootDirty = true;
             // a scroll's content is its own chunk, once re-fitted here it gets placed against its viewport again
             ApplyScrollRects(root.Slot);
         }
@@ -1893,6 +1899,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             return;
         }
 
+        bool layoutChanged = _layoutDirty || _layoutDirtyChunks.Count != 0;
         if (_layoutDirty)
         {
             // MEASURE bottom-up before ARRANGE top-down, cache each rects metrics so a parents arrange sees its
@@ -1954,45 +1961,29 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             _rootChunk.SnapshotState();
             RenderPartition(_rootChunk.ContentRenderData, Slot, null, null, null);
 
-            // prepare every dirty/unbuilt nested chunk. ComputeChunk can find deeper roots, so drain a worklist until
-            // stable -xlinka
-            _chunkScratch.Clear();
-            _chunkScratchSet.Clear();
-            foreach (var seen in _seenChunkRoots)
+            // Both discovery paths append each root once. Scanning the whole set per row was quadratic.
+            for (int i = 0; i < _chunkOrder.Count; i++)
             {
-                if (_chunkScratchSet.Add(seen))
-                    _chunkScratch.Add(seen);
-            }
-            for (int i = 0; i < _chunkScratch.Count; i++)
-            {
-                var root = _chunkScratch[i];
+                var root = _chunkOrder[i];
                 bool built = _chunkBuilt.TryGetValue(root, out var b) && b;
                 // re-mesh only chunks that are new, explicitly dirty, moved, or on a real full refresh, NOT every
                 // chunk on any structural change -xlinka
-                if ((fullDirty || _cycleDirtyChunks.Contains(root) || !built || ChunkMoved(root)) && ComputeChunk(root))
+                if ((fullDirty || _cycleDirtyChunks.Contains(root) || !built || ChunkMoved(root, layoutChanged)) && ComputeChunk(root))
                 {
                     _computedChunks.Add(root);
-                    if (root.Slot.GetComponent<RectTransform>() is { } crt)
-                        _chunkMeshedRect[root] = crt.ArrangedRect;
                 }
                 else
                     // built + unchanged so re-mesh skipped, but nested chunks still have to register as seen or
                     // CleanupChunks disables them and the panels nested content vanishes on a control toggle -xlinka
                     RegisterNestedChunkRoots(root.Slot);
-                foreach (var r in _seenChunkRoots)
-                    if (_chunkScratchSet.Add(r)) _chunkScratch.Add(r);
             }
-
-            foreach (var seen in _seenChunkRoots)
-                if (_chunkMap.TryGetValue(seen, out var chunk))
-                    chunk.SetActive(true);
         }
         else
         {
             // only nested chunks changed, like the sparkline, re-mesh just those
             foreach (var root in _cycleDirtyChunks)
             {
-                if (_chunkMap.ContainsKey(root) && ComputeChunk(root))
+                if (!root.IsDestroyed && _chunkMap.ContainsKey(root) && ComputeChunk(root))
                     _computedChunks.Add(root);
             }
         }
@@ -2090,7 +2081,16 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             }
             else
             {
-                SubmitCycle();
+                try
+                {
+                    SubmitCycle();
+                }
+                catch
+                {
+                    _updateRunning = false;
+                    MarkDirty();
+                    throw;
+                }
             }
         }
         else
@@ -2172,17 +2172,16 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
                     (root.ScrollContent || FindScrollContentAncestor(root.Slot) != null);
                 ApplyCullMargin(chunk, ChunkCullMargin(root));
 
-                chunk.SubmitChanges(chunk.OrderIndex);
-                // submit just re-cloned materials so re-pin the clip offset, persist=true or the queued material update
-                // re-pushes baked 0 and snaps content to the top, ffs. nested chunks too or rows freeze - xlinka
-                if (scrolled)
-                    chunk.SetClipOffset(CumulativeScrollOffset(root), persist: true);
+                chunk.SubmitChanges(chunk.OrderIndex, scrolled ? CumulativeScrollOffset(root) : null);
                 _chunkBuilt[root] = true;
             }
         }
 
         if (_cycleRenderRoot)
         {
+            foreach (var root in _chunkOrder)
+                if (_chunkMap.TryGetValue(root, out var chunk))
+                    chunk.SetActive(true);
             CleanupChunks();
             ApplyPlacements();
         }
@@ -2403,6 +2402,9 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     }
 
     // tessellate a nested chunk's mesh without submitting, true if computed
+    private bool RidesScroll(DrawBatchRoot root)
+        => ScrollRenderOffset && (root.ScrollContent || FindScrollContentAncestor(root.Slot) != null);
+
     private bool ComputeChunk(DrawBatchRoot root)
     {
         if (!_chunkMap.TryGetValue(root, out var chunk))
@@ -2411,8 +2413,11 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         // whose owner sets it on start, so read it on every re-mesh not just at creation - xlinka
         chunk.OverlayLevel = root.OverlayLevel;
 
-        bool ridesScroll = ScrollRenderOffset && (root.ScrollContent || FindScrollContentAncestor(root.Slot) != null);
+        bool ridesScroll = RidesScroll(root);
         var clips = ComputeInheritedClips(root, ridesScroll);
+        _chunkMeshedRect[root] = chunk.Root.ArrangedRect;
+        chunk.WindowAtBuild = clips.Window;
+        chunk.RidingAtBuild = clips.Riding;
         var stencil = ComputeInheritedStencil(root.Slot);
 
         // only a real nested case, scroll inside a scroll, bakes a live offset into the window which needs re-baking

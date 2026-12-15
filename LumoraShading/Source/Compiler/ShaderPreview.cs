@@ -1,6 +1,7 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using System.Collections.Generic;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -11,21 +12,36 @@ public static class ShaderPreview
 {
     public const string CurveUniform = "lm_preview_curve";
     public const string RangeUniform = "lm_preview_range";
+    public const string IndexUniform = "lm_preview_index";
 
     public static bool IsNumeric(ShaderType type) => type is not (ShaderType.Color or ShaderType.Texture);
 
-    internal static string Fragment(string body, GlslValue value)
+    internal static string Fragment(IReadOnlyList<(string Body, GlslValue Value)> steps)
     {
-        bool numeric = IsNumeric(value.Type);
+        bool numeric = IsNumeric(steps[0].Value.Type);
         var text = new StringBuilder();
         if (numeric)
-        {
             text.Append("\tvec2 lm_preview_uv = lm_preview_curve ? vec2(UV.x, 0.5) : UV;\n");
-            text.Append(Regex.Replace(body, @"\bUV\b", "lm_preview_uv"));
-        }
-        else
-            text.Append(body);
 
+        // Each card stops at its own output. Later nodes can still read the locals from earlier steps.
+        for (int i = 0; i < steps.Count; i++)
+        {
+            var (body, value) = steps[i];
+            text.Append(numeric ? Regex.Replace(body, @"\bUV\b", "lm_preview_uv") : body);
+            bool last = i == steps.Count - 1;
+            if (!last)
+                text.Append("\tif (").Append(IndexUniform).Append(" == ").Append(i).Append(") {\n");
+            WriteOutput(text, value, numeric);
+            if (!last)
+                text.Append("\t} else {\n");
+        }
+        for (int i = 1; i < steps.Count; i++)
+            text.Append("\t}\n");
+        return text.ToString();
+    }
+
+    private static void WriteOutput(StringBuilder text, GlslValue value, bool numeric)
+    {
         string rgb = value.Type switch
         {
             ShaderType.Texture => value.Code.Length > 0 ? $"texture({value.Code}, UV).rgb" : "vec3(1.0)",
@@ -49,7 +65,6 @@ public static class ShaderPreview
         }
         else
             text.Append("\tALBEDO = lm_preview_image(lm_preview_rgb, false);\n");
-        return text.ToString();
     }
 
     internal const string Helpers = """

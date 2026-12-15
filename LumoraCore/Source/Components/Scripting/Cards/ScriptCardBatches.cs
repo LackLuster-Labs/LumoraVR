@@ -320,7 +320,7 @@ internal sealed class ScriptCardBatches
         bool ready = false, settling = false;
         foreach (var member in batch.Members)
         {
-            if (member.In || member.Refused)
+            if (member.In || member.Refused || member.Card.FollowsCard)
                 continue;
             if (now - member.ChangedAt >= QuietSeconds)
                 ready = true;
@@ -372,7 +372,7 @@ internal sealed class ScriptCardBatches
         _joining.Clear();
         foreach (var member in batch.Members)
         {
-            if (member.Refused || (!member.In && now - member.ChangedAt < QuietSeconds))
+            if (member.Card.FollowsCard || member.Refused || (!member.In && now - member.ChangedAt < QuietSeconds))
                 continue;
             if (!Look(member) || !Fits(member, batch))
             {

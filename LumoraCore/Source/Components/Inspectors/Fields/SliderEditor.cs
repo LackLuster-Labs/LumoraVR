@@ -30,6 +30,9 @@ public class SliderEditor : EditorRow
 
     private IField? _quantityOf;
     private FieldQuantity? _quantity;
+    private const int WeightPreviewHz = 20;
+    private long _lastWeightPreview = -1;
+    private bool _weightQueued;
 
     private const float ValueWidth = 64f;
     private const float QuantityValueWidth = 84f;
@@ -94,6 +97,35 @@ public class SliderEditor : EditorRow
 
     // escape or an empty blur shows the value again, a kept edit lands in OnTyped
     private void OnFocusLost(TextInput input, string text) => RefreshDisplay();
+
+    // stagger by mesh so the rows of one face redraw together without rebuilding every face at once -xlinka
+    protected override void OnFieldChanged(IChangeable element)
+    {
+        if (!IsDestroyed && element is Sync<float> { Parent: SyncFieldList<float> weights }
+            && weights.Parent is SkinnedMeshRenderer mesh && ReferenceEquals(weights, mesh.BlendShapeWeights)
+            && World is { Time.Delta: > 0 } world
+            && _slider.Target?.Pushed.Value != true && _valueInput.Target?.IsFocused != true)
+        {
+            if (_weightQueued)
+                return;
+            double tick = world.Time.TotalTime * WeightPreviewHz + (mesh.ReferenceID.GetHashCode() & 255) / 256.0;
+            if ((long)tick == _lastWeightPreview)
+            {
+                _weightQueued = true;
+                world.RunInSeconds((float)((_lastWeightPreview + 1 - tick) / WeightPreviewHz), FlushWeight);
+                return;
+            }
+            _lastWeightPreview = (long)tick;
+        }
+        base.OnFieldChanged(element);
+    }
+
+    private void FlushWeight()
+    {
+        _weightQueued = false;
+        if (!IsDestroyed && TargetMember.Target is IChangeable field)
+            OnFieldChanged(field);
+    }
 
     protected override void RefreshDisplay()
     {

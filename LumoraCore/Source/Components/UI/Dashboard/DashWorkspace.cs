@@ -39,7 +39,6 @@ public sealed class DashWorkspace : UIComponent
 
     private readonly List<DashWindow> _windows = new();
     private readonly List<DashWindow> _stack = new();
-    private readonly Dictionary<DashWindow, float2> _pendingSize = new();
     private readonly List<DashWindow> _scratch = new();
     private readonly HashSet<DashWindow> _dragged = new();
     private Dashboard? _dash;
@@ -103,9 +102,6 @@ public sealed class DashWorkspace : UIComponent
         base.OnCommonUpdate();
         if (_dash == null)
             return;
-
-        if (_pendingSize.Count > 0)
-            ApplyPendingSizes(force: false);
 
         var canvas = _dash.Size.Value;
         var desk = _dash.WindowZone;
@@ -399,7 +395,6 @@ public sealed class DashWorkspace : UIComponent
             position += (bounds.Size - size) * 0.5f;
         window.SetPosition(ClampPosition(position, size));
         window.Placed = true;
-        _pendingSize.Remove(window);
     }
 
     private float2 ClampPosition(float2 position, in float2 size)
@@ -689,10 +684,8 @@ public sealed class DashWorkspace : UIComponent
             if (!Tiled(tiled) || tiled.Snap == DashWindow.WindowSnap.Fill)
                 continue;
             var rect = SnapRect(tiled.Snap);
-            tiled.SetPosition(new float2(rect.x, rect.y));
-            _pendingSize[tiled] = rect.Size;
+            ApplyResize(tiled, new float2(rect.x, rect.y), rect.Size, final);
         }
-        ApplyPendingSizes(final);
         if (final)
         {
             window.UserArranged = true;
@@ -893,8 +886,6 @@ public sealed class DashWorkspace : UIComponent
 
     // RESIZE
 
-    // each size is a full relayout and re-mesh, one size per finished canvas rebuild, release always lands
-    // stacking faster draws half an app at one size, half at another
     public void ResizeTo(DashWindow window, float2 size, bool final)
     {
         if (_dash == null)
@@ -908,8 +899,7 @@ public sealed class DashWorkspace : UIComponent
         var desk = _dash.WindowZone;
         size.x = MathF.Min(size.x, desk.x + desk.width - window.Position.x);
         size.y = MathF.Min(size.y, desk.y + desk.height - window.Position.y);
-        _pendingSize[window] = ClampSize(window, size);
-        ApplyPendingSizes(final);
+        ApplyResize(window, window.Position, size, final);
         if (final)
         {
             window.UserArranged = true;
@@ -918,23 +908,17 @@ public sealed class DashWorkspace : UIComponent
         }
     }
 
-    private void ApplyPendingSizes(bool force)
+    private void ApplyResize(DashWindow window, float2 position, float2 size, bool final)
     {
-        if (!force && _dash?.Canvas is { IsRebuildInProgress: true })
-            return;
-        _scratch.Clear();
-        _scratch.AddRange(_pendingSize.Keys);
-        foreach (var window in _scratch)
+        size = ClampSize(window, size);
+        position = ClampPosition(position, size);
+        if (final)
         {
-            if (!window.IsDestroyed)
-            {
-                var size = ClampSize(window, _pendingSize[window]);
-                window.SetSize(size);
-                window.SetPosition(ClampPosition(window.Position, size));
-            }
-            _pendingSize.Remove(window);
+            window.SetSize(size);
+            window.SetPosition(position);
         }
-        _scratch.Clear();
+        else
+            window.PreviewSize(position, size);
     }
 
     // POP OUT

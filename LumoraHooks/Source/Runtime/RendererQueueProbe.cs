@@ -14,6 +14,13 @@ public static class RendererQueueProbe
 
     private static Rid _mesh;
 
+    public static void Shutdown()
+    {
+        if (_mesh.IsValid)
+            RenderingServer.FreeRid(_mesh);
+        _mesh = default;
+    }
+
     // main thread only. with the renderer on its own thread that thread runs the queue and this query would only sit
     // out the frame being drawn, every world frame
     public static double Flush(string before)

@@ -32,7 +32,7 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
 
     // retain the delivered URI and decode settings so CPU pixels can be recovered after eviction - xlinka
     private sealed record ReadbackSource(string? BaseUri, string? VariantUri, TextureVariantId? Variant, bool Hdr,
-        int Width, int Height, int Levels, int Version, int Cap);
+        int Width, int Height, int Levels, int Version, int Cap, bool BundledIcon = false);
 
     private ReadbackSource? _readback;
     private TexturePixels? _heldSnapshot;
@@ -355,7 +355,7 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
         try
         {
             // this runs on whatever shit thread finished the gather so pick the decode thread explicitly -xlinka
-            var decoded = await DecodeOffThread(() => DecodePicture(bytes, descriptor.MaxSize)).ConfigureAwait(false);
+            var decoded = await DecodeOffThread(() => DecodePicture(bytes, descriptor.MaxSize, descriptor.BundledIcon)).ConfigureAwait(false);
             reduced = decoded.Reduced;
             rgba = decoded.Pixels;
             width = decoded.Width;
@@ -422,7 +422,7 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
         SetImageData(rgba, width, height, descriptor.GenerateMipmaps);
         rgba = null;
         int version = Version;
-        _readback = new ReadbackSource(baseUri, null, null, false, width, height, 1, version, descriptor.MaxSize);
+        _readback = new ReadbackSource(baseUri, null, null, false, width, height, 1, version, descriptor.MaxSize, descriptor.BundledIcon);
         Hook?.SetWrapMode(descriptor.WrapU, descriptor.WrapV);
 
         // UploadData only QUEUES so returning first fires the one load-complete notification while Hook.IsValid is
@@ -448,8 +448,12 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
 
     // no edge comes out above cap, see CappedImageDecoder. animated sources become a FrameSheet under the same cap
     // fewer pixels per frame never fewer frames. a single-frame file decodes as a still, Sheet null
-    private static (byte[]? Pixels, int Width, int Height, FrameSheet? Sheet, bool Reduced) DecodePicture(byte[] bytes, int cap)
+    private static (byte[]? Pixels, int Width, int Height, FrameSheet? Sheet, bool Reduced) DecodePicture(byte[] bytes, int cap, bool icon)
     {
+        if (icon && (cap <= 0 || cap >= 128) && TextureVariantStore.IconDecoder is { } decodeIcon
+            && decodeIcon(bytes, out int width, out int height) is { } rgba
+            && (cap <= 0 || System.Math.Max(width, height) <= cap))
+            return (rgba, width, height, null, false);
         FrameSheet? sheet = null;
         var animated = TextureVariantStore.AnimatedDecoder;
         if (GifDecoder.IsGif(bytes) && GifDecoder.CountFrames(bytes, 2) > 1)
@@ -960,7 +964,7 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
         }
         else
         {
-            var decoded = DecodePicture(bytes, source.Cap);
+            var decoded = DecodePicture(bytes, source.Cap, source.BundledIcon);
             levels = decoded.Pixels == null ? null : new[] { decoded.Pixels };
             width = decoded.Width;
             height = decoded.Height;

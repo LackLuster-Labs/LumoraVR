@@ -147,6 +147,7 @@ public sealed class ScriptGraphNode : Component, IInspectorNamed, ILiveInspector
     private ScriptNodeGroup? _group;
     private bool _justCopied;
     private Grabbable? _grabHooked;
+    internal bool CardHeld => _grabHooked is { IsDestroyed: false, IsGrabbed: true };
     private Slot? _watched;
     private int _hashedVersion = -1;
     private int _hash;

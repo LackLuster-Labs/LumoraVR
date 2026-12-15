@@ -11,10 +11,10 @@ namespace Helio.UI;
 public sealed class MaterialCloneCache
 {
     private readonly Slot _root;
-    private readonly Dictionary<ClipMaterialKey, Entry> _clipMaterials = new();
     private readonly Dictionary<PriorityMaterialKey, Entry> _priorityMaterials = new();
-    private readonly Dictionary<StencilMaterialKey, Entry> _stencilMaterials = new();
+    private readonly Dictionary<MaskKey, Entry> _maskedMaterials = new();
     private int _frame;
+    internal float2? ScrollOffset { private get; set; }
 
     public MaterialCloneCache(Slot owner)
     {
@@ -28,15 +28,11 @@ public sealed class MaterialCloneCache
         if (_frame == int.MaxValue)
         {
             _frame = 1;
-            foreach (var entry in _clipMaterials.Values)
-            {
-                entry.LastUsedFrame = 0;
-            }
             foreach (var entry in _priorityMaterials.Values)
             {
                 entry.LastUsedFrame = 0;
             }
-            foreach (var entry in _stencilMaterials.Values)
+            foreach (var entry in _maskedMaterials.Values)
             {
                 entry.LastUsedFrame = 0;
             }
@@ -96,15 +92,35 @@ public sealed class MaterialCloneCache
         return clipRect.HasValue ? GetClippedMaterial(source, clipRect.Value) : source;
     }
 
+    // A resized viewport still draws the same rows. Keep their live materials and change the clip
+    // rectangle. Two different masks in the same submission must never share a writable clone.
+    private Entry? MaskedMaterial(in MaskKey key)
+    {
+        if (_maskedMaterials.TryGetValue(key, out var entry))
+            return entry;
+        if (_frame == 1)
+            return null;
+        foreach (var pair in _maskedMaterials)
+        {
+            if (pair.Value.LastUsedFrame == _frame || !pair.Key.SameSource(key) || pair.Value.Material.IsDestroyed)
+                continue;
+            _maskedMaterials.Remove(pair.Key);
+            _maskedMaterials.Add(key, pair.Value);
+            return pair.Value;
+        }
+        return null;
+    }
+
     private UITextMaterial GetStencilUIText(UITextMaterial source, Rect? clipRect)
     {
-        var key = new StencilMaterialKey(source, StencilRole.Test, clipRect);
-        if (!_stencilMaterials.TryGetValue(key, out var entry) || entry.Material is not UITextMaterial clone || clone.IsDestroyed)
+        var key = new MaskKey(source, StencilRole.Test, clipRect);
+        var entry = MaskedMaterial(key);
+        if (entry?.Material is not UITextMaterial clone || clone.IsDestroyed)
         {
             var slot = _root.AddLocalSlot("StencilTestTextMaterial");
             clone = slot.AttachComponent<UIStencilTestTextMaterial>();
             entry = new Entry(slot, clone);
-            _stencilMaterials[key] = entry;
+            _maskedMaterials[key] = entry;
         }
 
         entry.LastUsedFrame = _frame;
@@ -114,15 +130,16 @@ public sealed class MaterialCloneCache
 
     private UIUnlitMaterial GetStencilUIUnlit(UIUnlitMaterial source, StencilRole role, Rect? clipRect)
     {
-        var key = new StencilMaterialKey(source, role, clipRect);
-        if (!_stencilMaterials.TryGetValue(key, out var entry) || entry.Material is not UIUnlitMaterial clone || clone.IsDestroyed)
+        var key = new MaskKey(source, role, clipRect);
+        var entry = MaskedMaterial(key);
+        if (entry?.Material is not UIUnlitMaterial clone || clone.IsDestroyed)
         {
             var slot = _root.AddLocalSlot(role == StencilRole.Write ? "StencilWriteMaterial" : "StencilTestMaterial");
             clone = role == StencilRole.Write
                 ? slot.AttachComponent<UIStencilWriteMaterial>()
                 : slot.AttachComponent<UIStencilTestMaterial>();
             entry = new Entry(slot, clone);
-            _stencilMaterials[key] = entry;
+            _maskedMaterials[key] = entry;
         }
 
         entry.LastUsedFrame = _frame;
@@ -136,34 +153,8 @@ public sealed class MaterialCloneCache
 
     public void EndFrame()
     {
-        List<ClipMaterialKey>? remove = null;
-        foreach (var pair in _clipMaterials)
-        {
-            if (_frame - pair.Value.LastUsedFrame <= EvictAfterCycles)
-            {
-                continue;
-            }
-
-            remove ??= new List<ClipMaterialKey>();
-            remove.Add(pair.Key);
-        }
-
-        if (remove == null)
-        {
-            RemoveUnusedPriorityMaterials();
-            RemoveUnusedStencilMaterials();
-            return;
-        }
-
-        foreach (var key in remove)
-        {
-            var entry = _clipMaterials[key];
-            entry.Slot.Destroy();
-            _clipMaterials.Remove(key);
-        }
-
         RemoveUnusedPriorityMaterials();
-        RemoveUnusedStencilMaterials();
+        RemoveUnusedMaskedMaterials();
     }
 
     // a clone whose original material is gone goes with it. a cache nothing calls EndFrame on never evicted, and its
@@ -171,9 +162,8 @@ public sealed class MaterialCloneCache
     // table stayed in memory whole, two gigabytes a delete - xlinka
     public void DropGone()
     {
-        DropGone(_clipMaterials, static key => key.Source);
         DropGone(_priorityMaterials, static key => key.Source);
-        DropGone(_stencilMaterials, static key => key.Source);
+        DropGone(_maskedMaterials, static key => key.Source);
     }
 
     private static void DropGone<K>(Dictionary<K, Entry> entries, System.Func<K, IAssetProvider<MaterialAsset>> source) where K : notnull
@@ -198,20 +188,20 @@ public sealed class MaterialCloneCache
     public void Destroy()
     {
         _root.Destroy();
-        _clipMaterials.Clear();
         _priorityMaterials.Clear();
-        _stencilMaterials.Clear();
+        _maskedMaterials.Clear();
     }
 
     private UIUnlitMaterial GetClippedUIUnlit(UIUnlitMaterial source, in Rect clipRect)
     {
-        var key = new ClipMaterialKey(source, clipRect);
-        if (!_clipMaterials.TryGetValue(key, out var entry) || entry.Material is not UIUnlitMaterial clone || clone.IsDestroyed)
+        var key = new MaskKey(source, StencilRole.None, clipRect);
+        var entry = MaskedMaterial(key);
+        if (entry?.Material is not UIUnlitMaterial clone || clone.IsDestroyed)
         {
             var slot = _root.AddLocalSlot("ClipMaterial");
             clone = slot.AttachComponent<UIUnlitMaterial>();
             entry = new Entry(slot, clone);
-            _clipMaterials[key] = entry;
+            _maskedMaterials[key] = entry;
         }
 
         entry.LastUsedFrame = _frame;
@@ -221,13 +211,14 @@ public sealed class MaterialCloneCache
 
     private UITextMaterial GetClippedUIText(UITextMaterial source, in Rect clipRect)
     {
-        var key = new ClipMaterialKey(source, clipRect);
-        if (!_clipMaterials.TryGetValue(key, out var entry) || entry.Material is not UITextMaterial clone || clone.IsDestroyed)
+        var key = new MaskKey(source, StencilRole.None, clipRect);
+        var entry = MaskedMaterial(key);
+        if (entry?.Material is not UITextMaterial clone || clone.IsDestroyed)
         {
             var slot = _root.AddLocalSlot("ClipTextMaterial");
             clone = slot.AttachComponent<UITextMaterial>();
             entry = new Entry(slot, clone);
-            _clipMaterials[key] = entry;
+            _maskedMaterials[key] = entry;
         }
 
         entry.LastUsedFrame = _frame;
@@ -295,10 +286,10 @@ public sealed class MaterialCloneCache
         return clone;
     }
 
-    private static void CopyUIUnlit(UIUnlitMaterial source, UIUnlitMaterial clone, in Rect clipRect)
+    private void CopyUIUnlit(UIUnlitMaterial source, UIUnlitMaterial clone, in Rect clipRect)
         => CopyUIUnlit(source, clone, clipRect, null);
 
-    private static void CopyUIUnlit(UIUnlitMaterial source, UIUnlitMaterial clone, Rect? clipRect, int? renderQueueOverride)
+    private void CopyUIUnlit(UIUnlitMaterial source, UIUnlitMaterial clone, Rect? clipRect, int? renderQueueOverride)
     {
         bool changed = false;
         changed |= SetTarget(clone.BaseTexture, source.BaseTexture.Target);
@@ -322,7 +313,7 @@ public sealed class MaterialCloneCache
         changed |= Set(clone.StencilReadMask, source.StencilReadMask.Value);
         changed |= Set(clone.ClipRect, clipRect ?? source.ClipRect.Value);
         changed |= Set(clone.UseClipRect, clipRect.HasValue || source.UseClipRect.Value);
-        changed |= Set(clone.ClipOffset, source.ClipOffset.Value);
+        changed |= Set(clone.ClipOffset, ScrollOffset ?? source.ClipOffset.Value);
         changed |= SetTarget(clone.MaskTexture, source.MaskTexture.Target);
         changed |= Set(clone.MaskTiling, source.MaskTiling.Value);
         changed |= Set(clone.MaskTilingOffset, source.MaskTilingOffset.Value);
@@ -340,10 +331,10 @@ public sealed class MaterialCloneCache
         }
     }
 
-    private static void CopyUIText(UITextMaterial source, UITextMaterial clone, in Rect clipRect)
+    private void CopyUIText(UITextMaterial source, UITextMaterial clone, in Rect clipRect)
         => CopyUIText(source, clone, clipRect, null);
 
-    private static void CopyUIText(UITextMaterial source, UITextMaterial clone, Rect? clipRect, int? renderQueueOverride)
+    private void CopyUIText(UITextMaterial source, UITextMaterial clone, Rect? clipRect, int? renderQueueOverride)
     {
         bool changed = false;
         changed |= SetTarget(clone.GlyphAtlas, source.GlyphAtlas.Target);
@@ -376,7 +367,7 @@ public sealed class MaterialCloneCache
         changed |= Set(clone.StencilReadMask, source.StencilReadMask.Value);
         changed |= Set(clone.ClipRect, clipRect ?? source.ClipRect.Value);
         changed |= Set(clone.UseClipRect, clipRect.HasValue || source.UseClipRect.Value);
-        changed |= Set(clone.ClipOffset, source.ClipOffset.Value);
+        changed |= Set(clone.ClipOffset, ScrollOffset ?? source.ClipOffset.Value);
 
         if (changed)
         {
@@ -389,9 +380,13 @@ public sealed class MaterialCloneCache
     // scroll is one uniform write per frame, no re-mesh or re-clone -xlinka
     public void SetClipOffset(float2 offset, bool persist)
     {
-        foreach (var e in _clipMaterials.Values) SetClipOffsetOn(e.Material, offset, persist);
-        foreach (var e in _priorityMaterials.Values) SetClipOffsetOn(e.Material, offset, persist);
-        foreach (var e in _stencilMaterials.Values) SetClipOffsetOn(e.Material, offset, persist);
+        ScrollOffset = offset;
+        foreach (var e in _priorityMaterials.Values)
+            if (e.LastUsedFrame == _frame)
+                SetClipOffsetOn(e.Material, offset, persist);
+        foreach (var e in _maskedMaterials.Values)
+            if (e.LastUsedFrame == _frame)
+                SetClipOffsetOn(e.Material, offset, persist);
     }
 
     private static void SetClipOffsetOn(IAssetProvider<MaterialAsset> material, float2 offset, bool persist)
@@ -439,17 +434,17 @@ public sealed class MaterialCloneCache
         }
     }
 
-    private void RemoveUnusedStencilMaterials()
+    private void RemoveUnusedMaskedMaterials()
     {
-        List<StencilMaterialKey>? remove = null;
-        foreach (var pair in _stencilMaterials)
+        List<MaskKey>? remove = null;
+        foreach (var pair in _maskedMaterials)
         {
             if (_frame - pair.Value.LastUsedFrame <= EvictAfterCycles)
             {
                 continue;
             }
 
-            remove ??= new List<StencilMaterialKey>();
+            remove ??= new List<MaskKey>();
             remove.Add(pair.Key);
         }
 
@@ -460,9 +455,9 @@ public sealed class MaterialCloneCache
 
         foreach (var key in remove)
         {
-            var entry = _stencilMaterials[key];
+            var entry = _maskedMaterials[key];
             entry.Slot.Destroy();
-            _stencilMaterials.Remove(key);
+            _maskedMaterials.Remove(key);
         }
     }
 
@@ -536,33 +531,7 @@ public sealed class MaterialCloneCache
         }
     }
 
-    private readonly struct ClipMaterialKey
-    {
-        private readonly IAssetProvider<MaterialAsset> _material;
-        private readonly Rect _clipRect;
-
-        public IAssetProvider<MaterialAsset> Source => _material;
-
-        public ClipMaterialKey(IAssetProvider<MaterialAsset> material, in Rect clipRect)
-        {
-            _material = material;
-            _clipRect = clipRect;
-        }
-
-        public override bool Equals(object? obj)
-        {
-            return obj is ClipMaterialKey other
-                && ReferenceEquals(_material, other._material)
-                && _clipRect == other._clipRect;
-        }
-
-        public override int GetHashCode()
-        {
-            return System.HashCode.Combine(_material, _clipRect);
-        }
-    }
-
-    private readonly struct PriorityMaterialKey
+    private readonly struct PriorityMaterialKey : System.IEquatable<PriorityMaterialKey>
     {
         private readonly IAssetProvider<MaterialAsset> _material;
         private readonly int _surfaceIndex;
@@ -575,12 +544,10 @@ public sealed class MaterialCloneCache
             _surfaceIndex = surfaceIndex;
         }
 
-        public override bool Equals(object? obj)
-        {
-            return obj is PriorityMaterialKey other
-                && ReferenceEquals(_material, other._material)
-                && _surfaceIndex == other._surfaceIndex;
-        }
+        public bool Equals(PriorityMaterialKey other)
+            => ReferenceEquals(_material, other._material) && _surfaceIndex == other._surfaceIndex;
+
+        public override bool Equals(object? obj) => obj is PriorityMaterialKey other && Equals(other);
 
         public override int GetHashCode()
         {
@@ -588,7 +555,7 @@ public sealed class MaterialCloneCache
         }
     }
 
-    private readonly struct StencilMaterialKey
+    private readonly struct MaskKey : System.IEquatable<MaskKey>
     {
         private readonly IAssetProvider<MaterialAsset> _material;
         private readonly StencilRole _role;
@@ -597,7 +564,7 @@ public sealed class MaterialCloneCache
 
         public IAssetProvider<MaterialAsset> Source => _material;
 
-        public StencilMaterialKey(IAssetProvider<MaterialAsset> material, StencilRole role, Rect? clipRect)
+        public MaskKey(IAssetProvider<MaterialAsset> material, StencilRole role, Rect? clipRect)
         {
             _material = material;
             _role = role;
@@ -605,14 +572,12 @@ public sealed class MaterialCloneCache
             _clipRect = clipRect ?? default;
         }
 
-        public override bool Equals(object? obj)
-        {
-            return obj is StencilMaterialKey other
-                && ReferenceEquals(_material, other._material)
-                && _role == other._role
-                && _hasClip == other._hasClip
-                && _clipRect == other._clipRect;
-        }
+        public bool SameSource(in MaskKey other)
+            => ReferenceEquals(_material, other._material) && _role == other._role && _hasClip == other._hasClip;
+
+        public bool Equals(MaskKey other) => SameSource(other) && _clipRect == other._clipRect;
+
+        public override bool Equals(object? obj) => obj is MaskKey other && Equals(other);
 
         public override int GetHashCode()
         {

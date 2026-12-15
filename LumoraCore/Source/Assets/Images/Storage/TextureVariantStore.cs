@@ -90,6 +90,7 @@ public static class TextureVariantStore
     public static PlatformAnimatedDecoder? AnimatedDecoder { get; set; }
 
     public static PlatformImageDecoder? PlatformDecoder { get; set; }
+    public static PlatformImageDecoder? IconDecoder { get; set; }
 
     // optional lossless encoder, the upload path verifies its decoded pixels before using it -xlinka
     public static Func<byte[], int, int, byte[]?>? LosslessWebpEncoder { get; set; }

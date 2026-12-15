@@ -1188,52 +1188,37 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
         {
             _arrayMesh.ClearBlendShapes();
             _arrayMesh.BlendShapeMode = (Mesh.BlendShapeMode)Owner.BlendShapeMode.Value;
+            bool relative = _arrayMesh.BlendShapeMode == Mesh.BlendShapeMode.Relative;
+            bool keepNormals = relative && baseNormals != null;
             for (int s = 0; s < shapeCount; s++)
                 _arrayMesh.AddBlendShape(Owner.BlendShapeNames[s]);
-
-            // Godot requires each blend shape to match the surface VERTEX/NORMAL/TANGENT set. Missing normal morphs use base normals: zero octahedrally encodes to NaN. - xlinka
-            bool baseHasNormals = Owner.Normals.Count == vertexCount;
-            bool hasMorphNormals = Owner.HasBlendShapeNormals;
+            if (keepNormals)
+                _arrayMesh.AddBlendShape(BlendShapeNormalKeeper.Name);
 
             blendShapes = new global::Godot.Collections.Array<global::Godot.Collections.Array>();
 
-            // one staging buffer per stream reused by every shape, assigning into shapeArrays marshals a copy and
-            // both loops overwrite every element -xlinka
             var sv = new Vector3[vertexCount];
-            var sn = baseHasNormals ? new Vector3[vertexCount] : null;
+            var sn = baseNormals != null && Owner.HasBlendShapeNormals ? new Vector3[vertexCount] : null;
 
             for (int s = 0; s < shapeCount; s++)
             {
-                var shapeArrays = new global::Godot.Collections.Array();
-                shapeArrays.Resize((int)Mesh.ArrayType.Max);
-                shapeArrayPool.Add(shapeArrays);
                 int baseIdx = s * vertexCount;
                 for (int i = 0; i < vertexCount; i++)
                 {
                     var v = Owner.BlendShapeVertices[baseIdx + i];
                     sv[i] = new Vector3(v.x, v.y, v.z);
-                }
-                shapeArrays[(int)Mesh.ArrayType.Vertex] = sv;
-
-                if (sn != null)
-                {
-                    for (int i = 0; i < vertexCount; i++)
+                    if (sn != null)
                     {
-                        if (hasMorphNormals)
-                        {
-                            var nd = Owner.BlendShapeNormals[baseIdx + i];
-                            sn[i] = new Vector3(nd.x, nd.y, nd.z);
-                        }
-                        else
-                        {
-                            var nrm = Owner.Normals[i];
-                            sn[i] = new Vector3(nrm.x, nrm.y, nrm.z);
-                        }
+                        var n = Owner.BlendShapeNormals[baseIdx + i];
+                        sn[i] = relative ? SurfaceBlendShapes.Direction(baseNormals![i], n) : new Vector3(n.x, n.y, n.z);
                     }
-                    shapeArrays[(int)Mesh.ArrayType.Normal] = sn;
                 }
-
-                blendShapes.Add(shapeArrays);
+                blendShapes.Add(ShapeArrays(arrays, shapeArrayPool, sv, sn, null));
+            }
+            if (keepNormals)
+            {
+                System.Array.Clear(sv);
+                blendShapes.Add(ShapeArrays(arrays, shapeArrayPool, sv, null, null));
             }
         }
 
@@ -1473,6 +1458,18 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
         }
     }
 
+    private static global::Godot.Collections.Array ShapeArrays(global::Godot.Collections.Array surface,
+        List<global::Godot.Collections.Array> pool, Vector3[] positions, Vector3[]? normals, float[]? tangents)
+    {
+        var shape = new global::Godot.Collections.Array();
+        pool.Add(shape);
+        shape.Resize((int)Mesh.ArrayType.Max);
+        shape[(int)Mesh.ArrayType.Vertex] = positions;
+        shape[(int)Mesh.ArrayType.Normal] = normals != null ? normals : surface[(int)Mesh.ArrayType.Normal];
+        shape[(int)Mesh.ArrayType.Tangent] = tangents != null ? tangents : surface[(int)Mesh.ArrayType.Tangent];
+        return shape;
+    }
+
     // PURE mesh-resource build, no scene tree, no Owner/data-model writes, safe on a worker thread
     // shapeCount is the blendshape count actually applied, 0 if godot rejected the morph surface, surfaceSubmeshes
     // the submesh per surface -xlinka
@@ -1591,12 +1588,11 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
         if (tanArr == null && nrmArr != null && uvArr != null && allIndices.Length >= 3)
             tanArr = ComputeTangents(positions, nrmArr, uvArr, allIndices);
 
-        // glTF morphs are deltas so Relative mode. Godot rejects a surface unless each shape carries the bases
-        // morphable attrs like NORMAL, so feed base normals when absent -xlinka
         shapeCount = keptShapes?.Length ?? mesh.BlendShapeCount;
+        var morphs = shapeCount > 0 ? new SurfaceBlendShapes(mesh, keptShapes, nrmArr, tanArr) : null;
         if (MeshSurfacePacker.Ready)
         {
-            var packed = BuildPacked(mesh, hidden, positions, nrmArr, uvArr, uv2Arr, tanArr, colArr, boneArr, weightArr, shapeCount, keptShapes, out var packedSurfaces);
+            var packed = BuildPacked(mesh, hidden, positions, nrmArr, uvArr, uv2Arr, tanArr, colArr, boneArr, weightArr, morphs, out var packedSurfaces);
             if (packed != null)
             {
                 arrayMesh.Dispose();
@@ -1604,16 +1600,12 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
                 return packed;
             }
         }
-        // shapeCount stays the meshs own shapes, the keeper is the builds, see BlendShapeNormalKeeper
-        bool keepNormals = nrmArr != null;
-        if (shapeCount > 0)
+        if (morphs != null)
         {
             arrayMesh.ClearBlendShapes();
             arrayMesh.BlendShapeMode = Mesh.BlendShapeMode.Relative;
-            for (int s = 0; s < shapeCount; s++)
-                arrayMesh.AddBlendShape(mesh.BlendShapes[keptShapes != null ? keptShapes[s] : s].Name);
-            if (keepNormals)
-                arrayMesh.AddBlendShape(BlendShapeNormalKeeper.Name);
+            foreach (string name in morphs.Names)
+                arrayMesh.AddBlendShape(name);
         }
 
         // ONE SURFACE PER SUBMESH. -xlinka
@@ -1640,7 +1632,7 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
                 continue;
             }
 
-            if (AddSurface(sm, shapeCount, kept))
+            if (AddSurface(sm, kept))
             {
                 built.Add(index);
                 continue;
@@ -1658,6 +1650,7 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
             arrayMesh.ClearSurfaces();
             arrayMesh.ClearBlendShapes();
             shapeCount = 0;
+            morphs = null;
             built.Clear();
             dropped = 0;
             index = -1;
@@ -1671,7 +1664,7 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
 
         int[]? Visible(PhosSubmesh sm, int first) => KeptIndices(sm, first, hidden);
 
-        bool AddSurface(PhosSubmesh sm, int shapes, int[]? kept)
+        bool AddSurface(PhosSubmesh sm, int[]? kept)
         {
             var source = kept ?? sm.RawIndices;
             int sourceCount = kept?.Length ?? sm.IndexCount;
@@ -1716,7 +1709,7 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
                 }
 
                 int before = arrayMesh.GetSurfaceCount();
-                if (shapes <= 0)
+                if (morphs == null)
                 {
                     arrayMesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays, NoBlendShapes, NoLods, uvFormat);
                     return arrayMesh.GetSurfaceCount() > before;
@@ -1725,47 +1718,10 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
                 blendShapes = new global::Godot.Collections.Array<global::Godot.Collections.Array>();
 
                 var sv = new Vector3[count];
-                var deltas = new Lumora.Core.Math.float3[mesh.VertexCount];
-
-                for (int s = 0; s < shapes; s++)
+                for (int s = 0; s < morphs.Names.Length; s++)
                 {
-                    int from = keptShapes != null ? keptShapes[s] : s;
-                    var frame = mesh.BlendShapes[from].Frames.Length > 0 ? mesh.BlendShapes[from].Frames[0] : null;
-                    var shapeArray = new global::Godot.Collections.Array();
-                    shapeArray.Resize((int)Mesh.ArrayType.Max);
-                    shapeArrays.Add(shapeArray);
-
-                    if (frame != null)
-                        frame.CopyPositionsTo(deltas);
-                    else
-                        System.Array.Clear(deltas);
-                    for (int k = 0; k < count; k++)
-                    {
-                        int i = part ? used[k] : k;
-                        sv[k] = i < deltas.Length ? new Vector3(deltas[i].x, deltas[i].y, deltas[i].z) : Vector3.Zero;
-                    }
-                    shapeArray[(int)Mesh.ArrayType.Vertex] = sv;
-
-                    // no normal or tangent morph means THIS surfaces base vectors, not zeros - xlinka
-                    // zero octahedrally encodes to NaN and the shape weight mixes that crap into the lighting - xlinka
-                    shapeArray[(int)Mesh.ArrayType.Normal] = arrays[(int)Mesh.ArrayType.Normal];
-                    if (tanArr != null)
-                        shapeArray[(int)Mesh.ArrayType.Tangent] = arrays[(int)Mesh.ArrayType.Tangent];
-
-                    blendShapes.Add(shapeArray);
-                }
-
-                // the keeper last, moving nothing, with the base normals and tangents like every shape above
-                if (keepNormals)
-                {
-                    var keeper = new global::Godot.Collections.Array();
-                    keeper.Resize((int)Mesh.ArrayType.Max);
-                    shapeArrays.Add(keeper);
-                    keeper[(int)Mesh.ArrayType.Vertex] = new Vector3[count];
-                    keeper[(int)Mesh.ArrayType.Normal] = arrays[(int)Mesh.ArrayType.Normal];
-                    if (tanArr != null)
-                        keeper[(int)Mesh.ArrayType.Tangent] = arrays[(int)Mesh.ArrayType.Tangent];
-                    blendShapes.Add(keeper);
+                    var (normal, tangent) = morphs.Read(s, used, sv);
+                    blendShapes.Add(ShapeArrays(arrays, shapeArrays, sv, normal, tangent));
                 }
 
                 arrayMesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays, blendShapes, NoLods, uvFormat);
@@ -1828,7 +1784,7 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
     // this worker, not queued on the render thread where a new body holds it for tens of bloody ms
     // null when any surface is outside the packer, then the loop builds it -xlinka
     private static ArrayMesh? BuildPacked(PhosMesh mesh, bool[]? hidden, Vector3[] positions, Vector3[]? nrmArr, Vector2[]? uvArr,
-        Vector2[]? uv2Arr, float[]? tanArr, Color[]? colArr, int[]? boneArr, float[]? weightArr, int shapeCount, int[]? keptShapes,
+        Vector2[]? uv2Arr, float[]? tanArr, Color[]? colArr, int[]? boneArr, float[]? weightArr, SurfaceBlendShapes? morphs,
         out int[] surfaceSubmeshes)
     {
         surfaceSubmeshes = System.Array.Empty<int>();
@@ -1838,9 +1794,6 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
         var built = new List<int>();
         var surfaces = new List<global::Godot.Collections.Dictionary>();
         int dropped = 0;
-        var deltas = shapeCount > 0 ? new Lumora.Core.Math.float3[vcount] : null;
-        // the normal keeper after the meshs own shapes, see BlendShapeNormalKeeper, its deltas left as the packer clears them
-        int keeper = shapeCount > 0 && nrmArr != null ? 1 : 0;
         try
         {
             for (int index = 0; index < mesh.Submeshes.Count; index++)
@@ -1879,27 +1832,10 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
                     Weights = boneArr == null || weightArr == null ? null : used != null ? SurfaceSubset.Gather4(weightArr, used) : weightArr,
                     Index = part ? subset.Indices.ToArray() : source,
                     IndexCount = sourceCount,
-                    Shapes = shapeCount + keeper,
+                    Shapes = morphs?.Names.Length ?? 0,
                 };
-                if (shapeCount > 0)
-                {
-                    s.Shape = (shape, into) =>
-                    {
-                        if (shape >= shapeCount)
-                            return;
-                        int from = keptShapes != null ? keptShapes[shape] : shape;
-                        var frame = mesh.BlendShapes[from].Frames.Length > 0 ? mesh.BlendShapes[from].Frames[0] : null;
-                        if (frame != null)
-                            frame.CopyPositionsTo(deltas!);
-                        else
-                            System.Array.Clear(deltas!);
-                        for (int k = 0; k < count; k++)
-                        {
-                            int i = used != null ? used[k] : k;
-                            into[k] = i < deltas!.Length ? new Vector3(deltas[i].x, deltas[i].y, deltas[i].z) : Vector3.Zero;
-                        }
-                    };
-                }
+                if (morphs != null)
+                    s.Shape = (shape, into) => morphs.Read(shape, used, into);
                 var packed = MeshSurfacePacker.Pack(s);
                 if (packed == null)
                     return null;
@@ -1909,16 +1845,7 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
             if (surfaces.Count == 0)
                 return null;
 
-            string[]? names = null;
-            if (shapeCount > 0)
-            {
-                names = new string[shapeCount + keeper];
-                for (int i = 0; i < shapeCount; i++)
-                    names[i] = mesh.BlendShapes[keptShapes != null ? keptShapes[i] : i].Name;
-                if (keeper > 0)
-                    names[shapeCount] = BlendShapeNormalKeeper.Name;
-            }
-            var result = MeshSurfacePacker.Build(surfaces, names);
+            var result = MeshSurfacePacker.Build(surfaces, morphs?.Names);
             if (result == null)
                 return null;
             if (dropped > 0)
