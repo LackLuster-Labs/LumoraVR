@@ -1,0 +1,370 @@
+about: the render thread says what it is waiting on, and a window that stops handing pictures back no longer stops the game
+# issue 314, the game freezing every so often on linux
+# RenderingServer.get_render_wait() = [what, msec, window_builds], what is empty while nothing is being waited on. plain
+#   reads, so a watchdog thread can ask while the renderer is stuck
+# RenderingServer.take_render_waits() = [[what, msec, msec_ago], ...], the waits of 250 ms and more that are over since
+#   the last call, 16 kept
+# acquiring a window picture waited without end. a compositor that stops answering (a hidden window, a lost event, an
+# overlay that hangs) took the render thread with it and the main thread on the next frame. it gets a second now, then
+# frames go without being shown until a picture is free again, and the set is built anew after 5 s of that
+
+@@ create: servers/rendering/render_wait_watch.h
+// lumora: what the render thread is waiting on, for a watchdog on another thread to name a freeze. only the thread that
+// draws writes the current wait, anyone reads it without a lock - xlinka
+#pragma once
+
+#include "core/os/mutex.h"
+#include "core/os/os.h"
+#include "core/os/thread.h"
+#include "core/variant/array.h"
+
+#include <atomic>
+
+struct RenderWaitOver {
+	const char *what = nullptr;
+	uint64_t usec = 0;
+	uint64_t ended = 0;
+};
+
+class RenderWaitWatch {
+	static constexpr uint64_t SLOW_USEC = 250000;
+	static constexpr uint32_t KEPT = 16;
+
+	static inline std::atomic<uint64_t> owner{ 0 };
+	static inline std::atomic<const char *> what{ nullptr };
+	static inline std::atomic<uint64_t> since{ 0 };
+	static inline std::atomic<uint32_t> window_builds{ 0 };
+	// waits inside the one being timed, so a frame isn't blamed for the fence it sat out. the drawing thread's own
+	static inline uint64_t inside = 0;
+
+	static inline BinaryMutex slow_mutex;
+	static inline RenderWaitOver slow[KEPT];
+	static inline uint32_t slow_count = 0;
+
+	static void note(const char *p_what, uint64_t p_usec, uint64_t p_ended) {
+		MutexLock lock(slow_mutex);
+		slow[slow_count % KEPT] = { p_what, p_usec, p_ended };
+		slow_count++;
+	}
+
+public:
+	class Scope {
+		const char *outer = nullptr;
+		uint64_t outer_since = 0;
+		uint64_t outer_inside = 0;
+		uint64_t started = 0;
+		const char *name = nullptr;
+
+	public:
+		// p_what has to live for good, a literal
+		explicit Scope(const char *p_what) {
+			if (owner.load(std::memory_order_relaxed) != uint64_t(Thread::get_caller_id())) {
+				return;
+			}
+			name = p_what;
+			started = OS::get_singleton()->get_ticks_usec();
+			outer = what.load(std::memory_order_relaxed);
+			outer_since = since.load(std::memory_order_relaxed);
+			outer_inside = inside;
+			inside = 0;
+			since.store(started, std::memory_order_relaxed);
+			what.store(p_what, std::memory_order_release);
+		}
+
+		~Scope() {
+			if (!name) {
+				return;
+			}
+			const uint64_t now = OS::get_singleton()->get_ticks_usec();
+			const uint64_t took = now - started;
+			if (took >= inside + SLOW_USEC) {
+				note(name, took - inside, now);
+			}
+			inside = outer_inside + took;
+			since.store(outer_since, std::memory_order_relaxed);
+			what.store(outer, std::memory_order_release);
+		}
+
+		Scope(const Scope &) = delete;
+		Scope &operator=(const Scope &) = delete;
+	};
+
+	// the calling thread draws from here on
+	static void own() { owner.store(uint64_t(Thread::get_caller_id()), std::memory_order_relaxed); }
+
+	static void window_built() { window_builds.fetch_add(1, std::memory_order_relaxed); }
+
+	static Array current() {
+		const char *now = what.load(std::memory_order_acquire);
+		const uint64_t from = since.load(std::memory_order_relaxed);
+		const uint64_t ticks = OS::get_singleton()->get_ticks_usec();
+		Array result;
+		result.push_back(String(now ? now : ""));
+		result.push_back(now && ticks > from ? int64_t((ticks - from) / 1000) : int64_t(0));
+		result.push_back(int64_t(window_builds.load(std::memory_order_relaxed)));
+		return result;
+	}
+
+	static Array take() {
+		RenderWaitOver copy[KEPT];
+		uint32_t count = 0;
+		{
+			MutexLock lock(slow_mutex);
+			count = slow_count < KEPT ? slow_count : KEPT;
+			for (uint32_t i = 0; i < count; i++) {
+				copy[i] = slow[(slow_count - count + i) % KEPT];
+			}
+			slow_count = 0;
+		}
+		Array result;
+		const uint64_t ticks = OS::get_singleton()->get_ticks_usec();
+		for (uint32_t i = 0; i < count; i++) {
+			Array entry;
+			entry.push_back(String(copy[i].what));
+			entry.push_back(int64_t(copy[i].usec / 1000));
+			entry.push_back(int64_t((ticks - copy[i].ended) / 1000));
+			result.push_back(entry);
+		}
+		return result;
+	}
+};
+@@ end
+
+@@ file: servers/rendering/rendering_server.h
+@@ hunk: waits for scripts
+@@ near: virtual void set_frame_profiling_enabled(bool p_enable) = 0;
+@@ find
+	Array get_frame_profile_areas();
+@@ replace
+	Array get_frame_profile_areas();
+	// lumora: what the render thread waits on, see render_wait_watch.h. any thread - xlinka
+	Array get_render_wait() const;
+	Array take_render_waits();
+@@ end
+
+@@ file: servers/rendering/rendering_server.cpp
+@@ hunk: wait watch include
+@@ near: #include "servers/rendering/rendering_device.h"
+@@ find
+#include "servers/rendering/rendering_device.h"
+@@ replace
+#include "servers/rendering/render_wait_watch.h"
+#include "servers/rendering/rendering_device.h"
+@@ end
+
+@@ hunk: waits for scripts
+@@ near: Array RenderingServer::get_frame_profile_areas() {
+@@ find
+Array RenderingServer::get_frame_profile_areas() {
+@@ replace
+Array RenderingServer::get_render_wait() const {
+	return RenderWaitWatch::current();
+}
+
+Array RenderingServer::take_render_waits() {
+	return RenderWaitWatch::take();
+}
+
+Array RenderingServer::get_frame_profile_areas() {
+@@ end
+
+@@ hunk: wait bindings
+@@ near: ClassDB::bind_method(D_METHOD("get_frame_profile_areas"), &RenderingServer::get_frame_profile_areas);
+@@ find
+	ClassDB::bind_method(D_METHOD("get_frame_profile_areas"), &RenderingServer::get_frame_profile_areas);
+@@ replace
+	ClassDB::bind_method(D_METHOD("get_frame_profile_areas"), &RenderingServer::get_frame_profile_areas);
+	ClassDB::bind_method(D_METHOD("get_render_wait"), &RenderingServer::get_render_wait);
+	ClassDB::bind_method(D_METHOD("take_render_waits"), &RenderingServer::take_render_waits);
+@@ end
+
+@@ file: servers/rendering/rendering_server_default.cpp
+@@ hunk: wait watch include
+@@ near: #include "servers/rendering/rendering_device.h"
+@@ find
+#include "servers/rendering/rendering_device.h"
+@@ replace
+#include "servers/rendering/render_wait_watch.h"
+#include "servers/rendering/rendering_device.h"
+@@ end
+
+@@ hunk: the drawing thread
+@@ in: void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
+@@ find
+	GodotProfileZoneGroupedFirst(_profile_zone, "rasterizer->begin_frame");
+@@ replace
+	RenderWaitWatch::own();
+	RenderWaitWatch::Scope drawing("drawing the frame");
+
+	GodotProfileZoneGroupedFirst(_profile_zone, "rasterizer->begin_frame");
+@@ end
+
+@@ hunk: work between frames
+@@ in: void RenderingServerDefault::_thread_loop() {
+@@ find
+	while (!exit) {
+		WorkerThreadPool::get_singleton()->yield();
+		command_queue.flush_all();
+	}
+@@ replace
+	RenderWaitWatch::own();
+	while (!exit) {
+		WorkerThreadPool::get_singleton()->yield();
+		RenderWaitWatch::Scope queued("running renderer calls queued by the game");
+		command_queue.flush_all();
+	}
+@@ end
+
+@@ file: servers/rendering/renderer_rd/pipeline_hash_map_rd.h
+@@ hunk: wait watch include
+@@ near: #include "servers/rendering/rendering_device.h"
+@@ find
+#include "servers/rendering/rendering_device.h"
+@@ replace
+#include "servers/rendering/render_wait_watch.h"
+#include "servers/rendering/rendering_device.h"
+@@ end
+
+@@ hunk: a pipeline the frame can't go without
+@@ in: void wait_for_pipeline(uint32_t p_key_hash) {
+@@ find
+		if (build_here) {
+@@ replace
+		RenderWaitWatch::Scope waiting("a pipeline being compiled");
+		if (build_here) {
+@@ end
+
+@@ file: servers/rendering/renderer_rd/shader_rd.cpp
+@@ hunk: a shader the frame can't go without
+@@ in: void ShaderRD::_compile_version_end(Version *p_version, int p_group) {
+@@ find
+	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+@@ replace
+	{
+		RenderWaitWatch::Scope waiting("a shader being compiled");
+		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+	}
+@@ end
+
+@@ file: drivers/vulkan/rendering_device_driver_vulkan.h
+@@ hunk: since when no picture came back
+@@ near: struct SwapChain {
+@@ find
+		bool fresh = false;
+@@ replace
+		bool fresh = false;
+		// lumora: since when pictures don't come back like they should, 0 while they do. the last time one came or the
+		// set was rebuilt over it, and how many came in a row since, usec - xlinka
+		uint64_t stalled_since = 0;
+		uint64_t stalled_last = 0;
+		uint32_t stalled_good = 0;
+@@ end
+
+@@ file: drivers/vulkan/rendering_device_driver_vulkan.cpp
+@@ hunk: wait watch include
+@@ near: #include "drivers/vulkan/vulkan_hooks.h"
+@@ find
+#include "drivers/vulkan/vulkan_hooks.h"
+@@ replace
+#include "drivers/vulkan/vulkan_hooks.h"
+#include "servers/rendering/render_wait_watch.h"
+@@ end
+
+@@ hunk: fences
+@@ in: Error RenderingDeviceDriverVulkan::fence_wait(FenceID p_fence) {
+@@ find
+	if (fence_status == VK_NOT_READY) {
+@@ replace
+	if (fence_status == VK_NOT_READY) {
+		RenderWaitWatch::Scope waiting("the graphics card finishing a frame");
+@@ end
+
+@@ hunk: submits
+@@ in: Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains) {
+@@ find
+		device_queue.submit_mutex.lock();
+		err = vkQueueSubmit(device_queue.queue, 1, &submit_info, vk_fence);
+		device_queue.submit_mutex.unlock();
+@@ replace
+		{
+			RenderWaitWatch::Scope waiting("handing a frame to the graphics card");
+			device_queue.submit_mutex.lock();
+			err = vkQueueSubmit(device_queue.queue, 1, &submit_info, vk_fence);
+			device_queue.submit_mutex.unlock();
+		}
+@@ end
+
+@@ hunk: presents
+@@ in: Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueueID p_cmd_queue, VectorView<SemaphoreID> p_wait_semaphores, VectorView<CommandBufferID> p_cmd_buffers, VectorView<SemaphoreID> p_cmd_semaphores, FenceID p_cmd_fence, VectorView<SwapChainID> p_swap_chains) {
+@@ find
+		results.resize(swapchains.size());
+@@ replace
+		results.resize(swapchains.size());
+		RenderWaitWatch::Scope presenting("the window taking a picture (present, overlays sit in this call)");
+@@ end
+
+@@ hunk: the old set going
+@@ in: void RenderingDeviceDriverVulkan::_swap_chain_release(SwapChain *swap_chain) {
+@@ find
+	// Destroy views and framebuffers associated to the swapchain's images.
+@@ replace
+	RenderWaitWatch::Scope releasing("the old window pictures being released");
+
+	// Destroy views and framebuffers associated to the swapchain's images.
+@@ end
+
+@@ hunk: the new set
+@@ in: Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue, SwapChainID p_swap_chain, uint32_t p_desired_framebuffer_count) {
+@@ find
+	// lumora: whatever asked for this rebuild is answered by it, a change that lands from here on asks again - xlinka
+@@ replace
+	RenderWaitWatch::Scope building("the window pictures being rebuilt");
+	RenderWaitWatch::window_built();
+
+	// lumora: whatever asked for this rebuild is answered by it, a change that lands from here on asks again - xlinka
+@@ end
+
+@@ hunk: no endless wait for a picture
+@@ in: RDD::FramebufferID RenderingDeviceDriverVulkan::swap_chain_acquire_framebuffer(CommandQueueID p_cmd_queue, SwapChainID p_swap_chain, bool &r_resize_required) {
+@@ find
+	err = device_functions.AcquireNextImageKHR(vk_device, swap_chain->vk_swapchain, UINT64_MAX, semaphore, VK_NULL_HANDLE, &swap_chain->image_index);
+	if (err == VK_ERROR_OUT_OF_DATE_KHR) {
+@@ replace
+#ifdef ANDROID_ENABLED
+	// the activity's lifecycle owns the surface there, left as it was
+	const uint64_t patience = UINT64_MAX;
+#else
+	// lumora: a second the first time. while none come back every frame gives it 16 ms, the game keeps its pace and
+	// only isn't shown. a hidden window can get one a second, so it takes 30 in a row to trust it again, with room in
+	// between for a machine that draws slowly - xlinka
+	const uint64_t patience = swap_chain->stalled_since == 0 ? 1000000000ULL : swap_chain->stalled_good > 0 ? 100000000ULL : 16000000ULL;
+#endif
+	{
+		RenderWaitWatch::Scope waiting("a free picture from the window (acquire)");
+		err = device_functions.AcquireNextImageKHR(vk_device, swap_chain->vk_swapchain, patience, semaphore, VK_NULL_HANDLE, &swap_chain->image_index);
+	}
+	if (err == VK_TIMEOUT || err == VK_NOT_READY) {
+		// nothing was acquired so the semaphore was never touched, it goes back as it came
+		_release_image_semaphore(command_queue, semaphore_index, true);
+		command_queue->free_image_semaphores.push_back(semaphore_index);
+		const uint64_t now = OS::get_singleton()->get_ticks_usec();
+		swap_chain->stalled_good = 0;
+		if (swap_chain->stalled_since == 0) {
+			swap_chain->stalled_since = now;
+			swap_chain->stalled_last = now;
+			WARN_PRINT("The window hands no pictures back, frames are not shown until it does.");
+		} else if (now - swap_chain->stalled_last > 5000000) {
+			swap_chain->stalled_last = now;
+			r_resize_required = true;
+		}
+		return FramebufferID();
+	}
+	if (swap_chain->stalled_since != 0 && (err == VK_SUCCESS || err == VK_SUBOPTIMAL_KHR)) {
+		swap_chain->stalled_last = OS::get_singleton()->get_ticks_usec();
+		if (++swap_chain->stalled_good >= 30) {
+			WARN_PRINT(vformat("The window hands pictures back again after %d ms.", (swap_chain->stalled_last - swap_chain->stalled_since) / 1000));
+			swap_chain->stalled_since = 0;
+		}
+	}
+	if (err == VK_ERROR_OUT_OF_DATE_KHR) {
+@@ end

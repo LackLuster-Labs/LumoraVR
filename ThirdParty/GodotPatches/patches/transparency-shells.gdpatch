@@ -1,0 +1,365 @@
+about: a closed ball or box marked with instance_set_transparency_shell draws after the see-through things its near side stands in front of, instead of sorting by its middle alone. nothing else in the alpha list moves
+
+@@ file: servers/rendering/rendering_server.h
+@@ hunk: shell api
+@@ near: virtual void instance_set_transparency_sort_group(RID p_instance, int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order) = 0;
+@@ find
+	virtual void instance_set_transparency_sort_group(RID p_instance, int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order) = 0;
+@@ replace
+	virtual void instance_set_transparency_sort_group(RID p_instance, int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order) = 0;
+	virtual void instance_set_transparency_shell(RID p_instance, int p_shape) = 0;
+@@ end
+
+@@ file: servers/rendering/rendering_server.cpp
+@@ hunk: shell binding
+@@ near: ClassDB::bind_method(D_METHOD("instance_set_transparency_sort_group", "instance", "group_id", "world_origin", "local_order"), &RenderingServer::instance_set_transparency_sort_group);
+@@ find
+	ClassDB::bind_method(D_METHOD("instance_set_transparency_sort_group", "instance", "group_id", "world_origin", "local_order"), &RenderingServer::instance_set_transparency_sort_group);
+@@ replace
+	ClassDB::bind_method(D_METHOD("instance_set_transparency_sort_group", "instance", "group_id", "world_origin", "local_order"), &RenderingServer::instance_set_transparency_sort_group);
+	ClassDB::bind_method(D_METHOD("instance_set_transparency_shell", "instance", "shape"), &RenderingServer::instance_set_transparency_shell);
+@@ end
+
+@@ file: servers/rendering/rendering_server_default.h
+@@ hunk: shell queue
+@@ near: FUNC4(instance_set_transparency_sort_group, RID, int64_t, const Vector3 &, int64_t)
+@@ find
+	FUNC4(instance_set_transparency_sort_group, RID, int64_t, const Vector3 &, int64_t)
+@@ replace
+	FUNC4(instance_set_transparency_sort_group, RID, int64_t, const Vector3 &, int64_t)
+	FUNC2(instance_set_transparency_shell, RID, int)
+@@ end
+
+@@ file: servers/rendering/rendering_method.h
+@@ hunk: shell method
+@@ near: virtual void instance_set_transparency_sort_group(RID p_instance, int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order) = 0;
+@@ find
+	virtual void instance_set_transparency_sort_group(RID p_instance, int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order) = 0;
+@@ replace
+	virtual void instance_set_transparency_sort_group(RID p_instance, int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order) = 0;
+	virtual void instance_set_transparency_shell(RID p_instance, int p_shape) = 0;
+@@ end
+
+@@ file: servers/rendering/renderer_scene_cull.h
+@@ hunk: retained shell
+@@ near: int64_t transparency_sort_order = 0;
+@@ find
+		int64_t transparency_sort_order = 0;
+@@ replace
+		int64_t transparency_sort_order = 0;
+		int transparency_shell = 0;
+@@ end
+
+@@ hunk: shell declaration
+@@ near: virtual void instance_set_transparency_sort_group(RID p_instance, int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order);
+@@ find
+	virtual void instance_set_transparency_sort_group(RID p_instance, int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order);
+@@ replace
+	virtual void instance_set_transparency_sort_group(RID p_instance, int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order);
+	virtual void instance_set_transparency_shell(RID p_instance, int p_shape);
+@@ end
+
+@@ file: servers/rendering/renderer_scene_cull.cpp
+@@ hunk: restore shell on base replacement
+@@ near: geom->geometry_instance->set_pivot_data(instance->sorting_offset, instance->use_aabb_center);
+@@ find
+				geom->geometry_instance->set_pivot_data(instance->sorting_offset, instance->use_aabb_center);
+@@ replace
+				geom->geometry_instance->set_pivot_data(instance->sorting_offset, instance->use_aabb_center);
+				geom->geometry_instance->set_transparency_shell(instance->transparency_shell);
+@@ end
+
+@@ hunk: shell setter
+@@ near: void RendererSceneCull::instance_geometry_set_transparency(RID p_instance, float p_transparency) {
+@@ find
+void RendererSceneCull::instance_geometry_set_transparency(RID p_instance, float p_transparency) {
+@@ replace
+void RendererSceneCull::instance_set_transparency_shell(RID p_instance, int p_shape) {
+	Instance *instance = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(instance);
+	ERR_FAIL_COND(p_shape < 0 || p_shape > RenderGeometryInstanceBase::TRANSPARENCY_SHELL_BOX);
+
+	instance->transparency_shell = p_shape;
+	if ((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK && instance->base_data) {
+		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(instance->base_data);
+		ERR_FAIL_NULL(geom->geometry_instance);
+		geom->geometry_instance->set_transparency_shell(instance->transparency_shell);
+	}
+}
+
+void RendererSceneCull::instance_geometry_set_transparency(RID p_instance, float p_transparency) {
+@@ end
+
+@@ file: servers/rendering/renderer_geometry_instance.h
+@@ hunk: shell containers
+@@ near: #include "core/math/transform_3d.h"
+@@ find
+#include "core/math/transform_3d.h"
+@@ replace
+#include "core/math/transform_3d.h"
+#include "core/templates/local_vector.h"
+@@ end
+
+@@ hunk: geometry shell api
+@@ near: virtual void set_transparency_sort_group(int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order) = 0;
+@@ find
+	virtual void set_transparency_sort_group(int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order) = 0;
+@@ replace
+	virtual void set_transparency_sort_group(int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order) = 0;
+	virtual void set_transparency_shell(int p_shape) = 0;
+@@ end
+
+@@ hunk: geometry shell state
+@@ near: float transparency_sort_depth = 0.0f;
+@@ find
+	float transparency_sort_depth = 0.0f;
+@@ replace
+	float transparency_sort_depth = 0.0f;
+
+	enum {
+		TRANSPARENCY_SHELL_NONE,
+		TRANSPARENCY_SHELL_BALL,
+		TRANSPARENCY_SHELL_BOX,
+	};
+	// a closed shape that fills the instance's own bounds - xlinka
+	int transparency_shell = TRANSPARENCY_SHELL_NONE;
+@@ end
+
+@@ hunk: geometry shell setter declaration
+@@ near: virtual void set_transparency_sort_group(int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order) override;
+@@ find
+	virtual void set_transparency_sort_group(int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order) override;
+@@ replace
+	virtual void set_transparency_sort_group(int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order) override;
+	virtual void set_transparency_shell(int p_shape) override;
+@@ end
+
+@@ hunk: shells in the alpha order
+@@ near: virtual AABB get_aabb() override;
+@@ find
+	virtual AABB get_aabb() override;
+};
+@@ replace
+	virtual AABB get_aabb() override;
+};
+
+// TRANSPARENCY SHELLS
+// the alpha list sorts by the middle of things, so a small thing inside a ball of glass drew over the glass from every
+// side its middle was the nearer one. a shell draws after what its near side stands in front of, seen from this
+// camera. only shells move and only later, anything bigger than the shell keeps the old order and so does a shell the
+// camera is inside of - xlinka
+struct GeometryTransparencyShell {
+	// the share of the way from p_eye to p_point where the shell's near side is, 2 when the line misses it or starts inside
+	static float near_side(int p_shape, const AABB &p_bounds, const Transform3D &p_to_shell, const Vector3 &p_eye, const Vector3 &p_point) {
+		constexpr float NEVER = 2.0f;
+		const Vector3 half = p_bounds.size * 0.5;
+		if (!(half.x > 1e-9 && half.y > 1e-9 && half.z > 1e-9)) {
+			return NEVER;
+		}
+		const Vector3 middle = p_bounds.position + half;
+		const Vector3 from = (p_to_shell.xform(p_eye) - middle) / half;
+		const Vector3 way = (p_to_shell.xform(p_point) - middle) / half - from;
+
+		if (p_shape == RenderGeometryInstanceBase::TRANSPARENCY_SHELL_BALL) {
+			const double outside = from.length_squared() - 1.0;
+			const double a = way.length_squared();
+			const double b = from.dot(way);
+			const double inner = b * b - a * outside;
+			if (!(outside > 0.0) || !(b < 0.0) || !(inner > 0.0) || !(a > 0.0)) {
+				return NEVER;
+			}
+			return (-b - Math::sqrt(inner)) / a;
+		}
+
+		double enter = -1e30;
+		double leave = 1e30;
+		for (int i = 0; i < 3; i++) {
+			if (Math::abs(way[i]) < 1e-12) {
+				if (Math::abs(from[i]) >= 1.0) {
+					return NEVER;
+				}
+				continue;
+			}
+			const double one = (-1.0 - from[i]) / way[i];
+			const double two = (1.0 - from[i]) / way[i];
+			enter = MAX(enter, MIN(one, two));
+			leave = MIN(leave, MAX(one, two));
+		}
+		return enter > 0.0 && enter < leave ? enter : NEVER;
+	}
+
+	static float longest_side(const RenderGeometryInstanceBase *p_instance) {
+		if (p_instance->transparency_shell == RenderGeometryInstanceBase::TRANSPARENCY_SHELL_NONE) {
+			return p_instance->transformed_aabb.get_longest_axis_size();
+		}
+		const Vector3 size = p_instance->data->aabb.size * p_instance->transform.basis.get_scale_abs();
+		return MAX(size.x, MAX(size.y, size.z));
+	}
+
+	struct Place {
+		uint32_t after; // drawn right after the element the plain sort put here
+		uint32_t level; // a shell around a shell waits for the inner one
+		uint32_t index;
+
+		bool operator<(const Place &p_other) const {
+			if (after != p_other.after) {
+				return after < p_other.after;
+			}
+			return level != p_other.level ? level < p_other.level : index < p_other.index;
+		}
+	};
+
+	// p_elements comes in sorted, farthest first
+	template <typename T, typename DrawsNearSide>
+	static void sort(T **p_elements, uint32_t p_count, const Transform3D &p_camera, bool p_orthogonal, DrawsNearSide p_draws_near_side) {
+		bool any = false;
+		for (uint32_t i = 0; i < p_count && !any; i++) {
+			any = p_elements[i]->owner->transparency_shell != RenderGeometryInstanceBase::TRANSPARENCY_SHELL_NONE;
+		}
+		if (!any) {
+			return;
+		}
+
+		const Vector3 ahead = -p_camera.basis.get_column(Vector3::AXIS_Z).normalized();
+		auto eye_for = [&](const Vector3 &p_point) {
+			return p_orthogonal ? p_point - ahead * ahead.dot(p_point - p_camera.origin) : p_camera.origin;
+		};
+
+		LocalVector<Place> places;
+		places.resize(p_count);
+		bool moved = false;
+		// nearest first, so a shell inside another already knows its place when the outer one asks
+		for (uint32_t i = p_count; i-- > 0;) {
+			Place &place = places[i];
+			place = { i, 0, i };
+			const RenderGeometryInstanceBase *shell = p_elements[i]->owner;
+			if (shell->transparency_shell == RenderGeometryInstanceBase::TRANSPARENCY_SHELL_NONE || shell->transparency_sort_group != 0
+					|| !p_draws_near_side(p_elements[i]) || shell->transform.basis.determinant() == 0.0f) {
+				continue;
+			}
+
+			const Transform3D to_shell = shell->transform.affine_inverse();
+			const uint32_t priority = shell->transparency_sort_key(p_elements[i]->sort.priority, p_elements[i]->surface_index).priority;
+			const Vector3 centre = shell->transform.xform(shell->data->aabb.get_center());
+			const float longest = longest_side(shell) * 1.001f;
+			// a box's corners reach past its longest side
+			const float reach = longest * (shell->transparency_shell == RenderGeometryInstanceBase::TRANSPARENCY_SHELL_BOX ? 0.8661f : 0.5f);
+			// nothing with its middle nearer than this is behind any of the shell
+			const float nearest = shell->depth - reach;
+
+			for (uint32_t j = i + 1; j < p_count; j++) {
+				const RenderGeometryInstanceBase *other = p_elements[j]->owner;
+				const GeometryTransparencySortKey key = other->transparency_sort_key(p_elements[j]->sort.priority, p_elements[j]->surface_index);
+				if (key.priority != priority || key.depth < nearest) {
+					break;
+				}
+				// an order set by hand stays
+				const bool grouped = other->transparency_sort_group != 0;
+				if (other == shell || (!grouped && other->sorting_offset != 0.0f) || longest_side(other) > longest) {
+					continue;
+				}
+
+				const Vector3 middle = grouped ? other->transparency_sort_origin
+											   : (other->use_aabb_center ? other->transformed_aabb.get_center() : other->transform.origin);
+				// seen through the shell and still nearer than its centre is never further from it than this
+				if ((middle - centre).length_squared() > reach * reach * 2.0f) {
+					continue;
+				}
+				const Vector3 eye = eye_for(middle);
+				const float mine = near_side(shell->transparency_shell, shell->data->aabb, to_shell, eye, middle);
+				float theirs = 1.0f;
+				if (other->transparency_shell != RenderGeometryInstanceBase::TRANSPARENCY_SHELL_NONE && other->transform.basis.determinant() != 0.0f) {
+					theirs = near_side(other->transparency_shell, other->data->aabb, other->transform.affine_inverse(), eye, middle);
+					if (theirs > 1.0f) {
+						continue; // the camera is inside it
+					}
+				}
+				if (mine >= theirs) {
+					continue;
+				}
+
+				// a canvas stays in one piece
+				uint32_t last = j;
+				while (grouped && last + 1 < p_count && p_elements[last + 1]->owner->transparency_sort_group == other->transparency_sort_group) {
+					last++;
+				}
+				const Place behind = { places[last].after, places[last].level + 1, i };
+				if (place.after < behind.after || (place.after == behind.after && place.level < behind.level)) {
+					place = behind;
+					moved = true;
+				}
+				j = last;
+			}
+		}
+		if (!moved) {
+			return;
+		}
+
+		LocalVector<T *> sorted;
+		sorted.resize(p_count);
+		places.sort();
+		for (uint32_t i = 0; i < p_count; i++) {
+			sorted[i] = p_elements[places[i].index];
+		}
+		for (uint32_t i = 0; i < p_count; i++) {
+			p_elements[i] = sorted[i];
+		}
+	}
+};
+@@ end
+
+@@ file: servers/rendering/renderer_geometry_instance.cpp
+@@ hunk: geometry shell setter
+@@ near: void RenderGeometryInstanceBase::set_lod_bias(float p_lod_bias) {
+@@ find
+void RenderGeometryInstanceBase::set_lod_bias(float p_lod_bias) {
+@@ replace
+void RenderGeometryInstanceBase::set_transparency_shell(int p_shape) {
+	transparency_shell = p_shape;
+}
+
+void RenderGeometryInstanceBase::set_lod_bias(float p_lod_bias) {
+@@ end
+
+@@ file: servers/rendering/dummy/rasterizer_scene_dummy.h
+@@ hunk: dummy shell setter
+@@ near: virtual void set_transparency_sort_group(int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order) override {}
+@@ find
+		virtual void set_transparency_sort_group(int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order) override {}
+@@ replace
+		virtual void set_transparency_sort_group(int64_t p_group_id, const Vector3 &p_world_origin, int64_t p_local_order) override {}
+		virtual void set_transparency_shell(int p_shape) override {}
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp
+@@ hunk: forward plus shells
+@@ near: render_list[RENDER_LIST_ALPHA].sort_by_reverse_depth_and_priority();
+@@ find
+	render_list[RENDER_LIST_ALPHA].sort_by_reverse_depth_and_priority();
+@@ replace
+	render_list[RENDER_LIST_ALPHA].sort_by_reverse_depth_and_priority();
+	GeometryTransparencyShell::sort(render_list[RENDER_LIST_ALPHA].elements.ptr(), render_list[RENDER_LIST_ALPHA].elements.size(), p_render_data->scene_data->cam_transform, p_render_data->scene_data->cam_orthogonal,
+			[](const GeometryInstanceSurfaceDataCache *p_surface) { return p_surface->shader == nullptr || p_surface->shader->cull_mode != RSE::CULL_MODE_FRONT; });
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+@@ hunk: mobile shells
+@@ near: render_list[RENDER_LIST_ALPHA].sort_by_reverse_depth_and_priority();
+@@ find
+	render_list[RENDER_LIST_ALPHA].sort_by_reverse_depth_and_priority();
+@@ replace
+	render_list[RENDER_LIST_ALPHA].sort_by_reverse_depth_and_priority();
+	GeometryTransparencyShell::sort(render_list[RENDER_LIST_ALPHA].elements.ptr(), render_list[RENDER_LIST_ALPHA].elements.size(), p_render_data->scene_data->cam_transform, p_render_data->scene_data->cam_orthogonal,
+			[](const GeometryInstanceSurfaceDataCache *p_surface) { return p_surface->shader == nullptr || p_surface->shader->cull_mode != RSE::CULL_MODE_FRONT; });
+@@ end
+
+@@ file: drivers/gles3/rasterizer_scene_gles3.cpp
+@@ hunk: compatibility shells
+@@ near: render_list[RENDER_LIST_ALPHA].sort_by_reverse_depth_and_priority();
+@@ find
+	render_list[RENDER_LIST_ALPHA].sort_by_reverse_depth_and_priority();
+@@ replace
+	render_list[RENDER_LIST_ALPHA].sort_by_reverse_depth_and_priority();
+	GeometryTransparencyShell::sort(render_list[RENDER_LIST_ALPHA].elements.ptr(), render_list[RENDER_LIST_ALPHA].elements.size(), render_data.cam_transform, render_data.cam_orthogonal,
+			[](const GeometryInstanceSurface *p_surface) { return p_surface->shader == nullptr || p_surface->shader->cull_mode != RSE::CULL_MODE_FRONT; });
+@@ end

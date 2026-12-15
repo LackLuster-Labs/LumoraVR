@@ -1,6 +1,7 @@
-about: store moved positions sparsely for blend shapes with unchanged normals and tangents
+about: store blend shapes sparsely, only the vertices a shape moves or turns
 # rendering/rendering_device/blend_shapes/sparse: bool, default false
 # 3D surfaces only, sparse storage must be at most 75% of dense size
+# entries are 4 words, or 4 plus the normal and tangent words when any shape has normals or tangents of its own
 # preserve shape accumulation order and reconstruct dense bytes for mesh_get_surface
 
 @@ file: servers/rendering/renderer_rd/shaders/skeleton.glsl
@@ -17,8 +18,9 @@ layout(set = 1, binding = 2, std430) buffer restrict readonly BlendShapeData {
 }
 src_blend_shapes;
 
-// lumora: a sparse surface keeps uvec4 entries (shape, delta x, y, z) in src_blend_shapes, each vertex's run in shape
-// order, and here where each run starts, vertex_count + 1 of them. a dense surface binds a dummy -xlinka
+// lumora: a sparse surface keeps entries (shape, delta x, y, z, then the shape's own normal and tangent words when the
+// surface has any) in src_blend_shapes, each vertex's run in shape order, and here where each run starts, vertex_count + 1
+// of them. a dense surface binds a dummy -xlinka
 layout(set = 1, binding = 3, std430) buffer restrict readonly BlendShapeOffsets {
 	uint data[];
 }
@@ -32,7 +34,7 @@ src_blend_shape_offsets;
 	uint pad1;
 @@ replace
 	uint normal_tangent_stride;
-	bool sparse_blend_shapes; // lumora: was pad1 -xlinka
+	uint sparse_entry_words; // lumora: was pad1. words per sparse entry, 0 for a dense surface -xlinka
 @@ end
 
 @@ hunk: sparse loop
@@ -64,41 +66,45 @@ src_blend_shape_offsets;
 @@ replace
 		vec3 blend_tangent = vec3(0.0);
 
-		if (params.sparse_blend_shapes) {
-			// lumora: the dense loop's sums, term by term in shape order. a shape that moves this vertex has an entry in
-			// its run, every other shape's delta is zero, and every shape's normal and tangent are this vertex's own, so
-			// the base decoded above stands in for them -xlinka
-			uint entry = src_blend_shape_offsets.data[index];
-			uint entry_end = src_blend_shape_offsets.data[index + 1];
-			uint entry_shape = entry < entry_end ? src_blend_shapes.data[entry * 4] : params.blend_shape_count;
+		if (params.sparse_entry_words != 0) {
+			// lumora: the dense loop's sums, term by term in shape order. a shape that moves or turns this vertex has an
+			// entry in its run. every other shape has no delta and this vertex's own normal and tangent, so the base
+			// decoded above stands in for them -xlinka
+			uint entry = src_blend_shape_offsets.data[index] * params.sparse_entry_words;
+			uint entry_end = src_blend_shape_offsets.data[index + 1] * params.sparse_entry_words;
+			uint entry_shape = entry < entry_end ? src_blend_shapes.data[entry] : params.blend_shape_count;
 
 			for (uint i = 0; i < params.blend_shape_count; i++) {
 				float w = blend_shape_weights.data[i];
 				bool moved = entry_shape == i;
 				if (abs(w) > 0.0001) {
+					bool turned = moved && params.sparse_entry_words > 4;
+					uint own_normal = entry + 4;
+
 					if (moved) {
-						blend_vertex += uintBitsToFloat(uvec3(src_blend_shapes.data[entry * 4 + 1], src_blend_shapes.data[entry * 4 + 2], src_blend_shapes.data[entry * 4 + 3])) * w;
+						blend_vertex += uintBitsToFloat(uvec3(src_blend_shapes.data[entry + 1], src_blend_shapes.data[entry + 2], src_blend_shapes.data[entry + 3])) * w;
 					}
 
 					if (params.has_normal) {
-						blend_normal += normal * w;
+						blend_normal += (turned ? decode_uint_oct_to_norm(src_blend_shapes.data[own_normal]) : normal) * w;
+						own_normal++;
 					}
 
 					if (params.has_tangent) {
-						blend_tangent += tangent.rgb * w;
+						blend_tangent += (turned ? decode_uint_oct_to_tang(src_blend_shapes.data[own_normal]).rgb : tangent.rgb) * w;
 					}
 
 					blend_total += w;
 				}
 
 				if (moved) {
-					entry++;
-					entry_shape = entry < entry_end ? src_blend_shapes.data[entry * 4] : params.blend_shape_count;
+					entry += params.sparse_entry_words;
+					entry_shape = entry < entry_end ? src_blend_shapes.data[entry] : params.blend_shape_count;
 				}
 			}
 		}
 
-		for (uint i = 0; i < params.blend_shape_count && !params.sparse_blend_shapes; i++) {
+		for (uint i = 0; i < params.blend_shape_count && params.sparse_entry_words == 0; i++) {
 			float w = blend_shape_weights.data[i];
 			if (abs(w) > 0.0001) {
 				uint base_offset = params.vertex_count * i * (params.vertex_stride + params.normal_tangent_stride) + index * params.vertex_stride;
@@ -144,6 +150,7 @@ src_blend_shape_offsets;
 			// lumora: valid when the shapes are kept sparse, blend_shape_buffer then holds the entries and the size above
 			// counts both -xlinka
 			RID blend_shape_offsets_buffer;
+			uint32_t blend_shape_entry_words = 0;
 @@ end
 
 @@ hunk: push constant field
@@ -153,7 +160,7 @@ src_blend_shape_offsets;
 			uint32_t pad1;
 @@ replace
 			uint32_t normal_tangent_stride;
-			uint32_t sparse_blend_shapes; // lumora: was pad1 -xlinka
+			uint32_t sparse_entry_words; // lumora: was pad1 -xlinka
 @@ end
 
 @@ file: servers/rendering/renderer_rd/storage_rd/mesh_storage.cpp
@@ -195,42 +202,54 @@ src_blend_shape_offsets;
 }
 
 // lumora: sparse blend shapes. dense keeps every shape's position delta and normal/tangent words for every vertex.
-// when every shape carries the vertex data's own normal/tangent bytes only the moved positions hold anything, so each
-// vertex keeps a run of (shape, delta x, y, z) for the shapes that move it, in shape order, an offsets table of
-// vertex_count + 1 says where each run starts, and a sentinel entry after the last run keeps any read in bounds. a
-// delta is zero only when its three words are all bit zero, so -0.0 survives and the dense bytes come back exactly.
-// shapes here are laid out like the vertex data: all positions, then all normal/tangent words -xlinka
+// each vertex keeps a run of entries instead, (shape, delta x, y, z), for the shapes that change it, in shape order. when
+// any shape has a normal or tangent that isn't the vertex data's own, every entry also carries its shape's normal/tangent
+// words. an offsets table of vertex_count + 1 says where each run starts, and a sentinel entry after the last run keeps
+// any read in bounds. a delta is zero only when its three words are all bit zero, so -0.0 survives and the dense bytes
+// come back exactly. shapes here are laid out like the vertex data: all positions, then all normal/tangent words -xlinka
 
-// lumora: how many deltas are not zero, or false when a shape's normal/tangent block is not the vertex data's own or
-// more than p_max_entries are -xlinka
-static bool _blend_shapes_sparse_count(const uint8_t *p_vertex, const uint8_t *p_shapes, uint32_t p_vertex_count, uint32_t p_shape_count, uint32_t p_normal_tangent_size, uint64_t p_max_entries, uint64_t &r_entries) {
+// lumora: whether a shape's entry for this vertex holds anything the base doesn't -xlinka
+static _FORCE_INLINE_ bool _blend_shape_entry_kept(const uint8_t *p_delta, const uint8_t *p_normal_tangent, const uint8_t *p_base_normal_tangent, uint32_t p_own_size) {
+	uint32_t delta[3];
+	memcpy(delta, p_delta, 12);
+	return (delta[0] | delta[1] | delta[2]) != 0 || (p_own_size != 0 && memcmp(p_normal_tangent, p_base_normal_tangent, p_own_size) != 0);
+}
+
+// lumora: how many entries there are and how many words each takes, or false when they outgrow p_budget, 75% of the dense
+// bytes less the offsets, times four -xlinka
+static bool _blend_shapes_sparse_count(const uint8_t *p_vertex, const uint8_t *p_shapes, uint32_t p_vertex_count, uint32_t p_shape_count, uint32_t p_normal_tangent_size, uint64_t p_budget, uint64_t &r_entries, uint32_t &r_entry_words) {
 	const uint64_t position_size = uint64_t(p_vertex_count) * 12;
 	const uint64_t shape_size = position_size + uint64_t(p_vertex_count) * p_normal_tangent_size;
+	const uint8_t *base = p_vertex + position_size;
 	r_entries = 0;
+	r_entry_words = 4;
 	for (uint32_t s = 0; s < p_shape_count; s++) {
-		if (memcmp(p_shapes + shape_size * s + position_size, p_vertex + position_size, shape_size - position_size) != 0) {
-			return false;
+		if (memcmp(p_shapes + shape_size * s + position_size, base, shape_size - position_size) != 0) {
+			r_entry_words = 4 + p_normal_tangent_size / 4;
+			break;
 		}
 	}
+	const uint32_t own_size = (r_entry_words - 4) * 4;
+	// lumora: one entry's worth held back for the sentinel -xlinka
+	const uint64_t room = p_budget / (uint64_t(r_entry_words) * 16);
 	for (uint32_t s = 0; s < p_shape_count; s++) {
 		const uint8_t *shape = p_shapes + shape_size * s;
 		for (uint32_t v = 0; v < p_vertex_count; v++) {
-			uint32_t delta[3];
-			memcpy(delta, shape + uint64_t(v) * 12, 12);
-			if (delta[0] | delta[1] | delta[2]) {
+			const uint64_t at = uint64_t(v) * p_normal_tangent_size;
+			if (_blend_shape_entry_kept(shape + uint64_t(v) * 12, shape + position_size + at, base + at, own_size)) {
 				r_entries++;
 			}
 		}
-		if (r_entries > p_max_entries) {
+		if (r_entries + 1 > room) {
 			return false;
 		}
 	}
 	return true;
 }
 
-// lumora: false keeps the shapes dense: sizes that don't fit the layout, a dense copy past 4 GB, shapes with normals or
-// tangents of their own, or a sparse copy (offsets, entries, sentinel) over 75% of the dense bytes -xlinka
-static bool _blend_shapes_sparse_plan(const uint8_t *p_vertex, uint64_t p_vertex_size, const uint8_t *p_shapes, uint64_t p_shapes_size, uint32_t p_vertex_count, uint32_t p_shape_count, uint32_t p_normal_tangent_size, uint64_t &r_entries) {
+// lumora: false keeps the shapes dense: sizes that don't fit the layout, a dense copy past 4 GB, or a sparse copy
+// (offsets, entries, sentinel) over 75% of the dense bytes -xlinka
+static bool _blend_shapes_sparse_plan(const uint8_t *p_vertex, uint64_t p_vertex_size, const uint8_t *p_shapes, uint64_t p_shapes_size, uint32_t p_vertex_count, uint32_t p_shape_count, uint32_t p_normal_tangent_size, uint64_t &r_entries, uint32_t &r_entry_words) {
 	const uint64_t shape_size = uint64_t(p_vertex_count) * (12 + p_normal_tangent_size);
 	if (p_vertex_count == 0 || p_shape_count == 0 || p_vertex_size != shape_size || p_shapes_size != shape_size * p_shape_count || p_shapes_size > UINT32_MAX) {
 		return false;
@@ -239,22 +258,22 @@ static bool _blend_shapes_sparse_plan(const uint8_t *p_vertex, uint64_t p_vertex
 	if (p_shapes_size * 3 < offsets_size * 4 + 64) {
 		return false;
 	}
-	// lumora: the most entries with (offsets_size + 16 * (entries + 1)) * 4 <= p_shapes_size * 3 -xlinka
-	const uint64_t max_entries = (p_shapes_size * 3 - offsets_size * 4) / 64 - 1;
-	return _blend_shapes_sparse_count(p_vertex, p_shapes, p_vertex_count, p_shape_count, p_normal_tangent_size, max_entries, r_entries);
+	return _blend_shapes_sparse_count(p_vertex, p_shapes, p_vertex_count, p_shape_count, p_normal_tangent_size, p_shapes_size * 3 - offsets_size * 4, r_entries, r_entry_words);
 }
 
 // lumora: each run's start in r_offsets and the runs in r_entries, shapes in order, then the sentinel. r_offsets[v]
 // counts first, walks to the end of v's run while filling, then everything shifts back to the starts -xlinka
-static void _blend_shapes_sparse_fill(const uint8_t *p_shapes, uint32_t p_vertex_count, uint32_t p_shape_count, uint32_t p_normal_tangent_size, uint32_t *r_offsets, uint32_t *r_entries) {
-	const uint64_t shape_size = uint64_t(p_vertex_count) * (12 + p_normal_tangent_size);
+static void _blend_shapes_sparse_fill(const uint8_t *p_vertex, const uint8_t *p_shapes, uint32_t p_vertex_count, uint32_t p_shape_count, uint32_t p_normal_tangent_size, uint32_t p_entry_words, uint32_t *r_offsets, uint32_t *r_entries) {
+	const uint64_t position_size = uint64_t(p_vertex_count) * 12;
+	const uint64_t shape_size = position_size + uint64_t(p_vertex_count) * p_normal_tangent_size;
+	const uint8_t *base = p_vertex + position_size;
+	const uint32_t own_size = (p_entry_words - 4) * 4;
 	memset(r_offsets, 0, (uint64_t(p_vertex_count) + 1) * 4);
 	for (uint32_t s = 0; s < p_shape_count; s++) {
 		const uint8_t *shape = p_shapes + shape_size * s;
 		for (uint32_t v = 0; v < p_vertex_count; v++) {
-			uint32_t delta[3];
-			memcpy(delta, shape + uint64_t(v) * 12, 12);
-			if (delta[0] | delta[1] | delta[2]) {
+			const uint64_t at = uint64_t(v) * p_normal_tangent_size;
+			if (_blend_shape_entry_kept(shape + uint64_t(v) * 12, shape + position_size + at, base + at, own_size)) {
 				r_offsets[v + 1]++;
 			}
 		}
@@ -262,22 +281,20 @@ static void _blend_shapes_sparse_fill(const uint8_t *p_shapes, uint32_t p_vertex
 	for (uint32_t v = 0; v < p_vertex_count; v++) {
 		r_offsets[v + 1] += r_offsets[v];
 	}
-	uint32_t *sentinel = r_entries + uint64_t(r_offsets[p_vertex_count]) * 4;
+	uint32_t *sentinel = r_entries + uint64_t(r_offsets[p_vertex_count]) * p_entry_words;
+	memset(sentinel, 0, uint64_t(p_entry_words) * 4);
 	sentinel[0] = UINT32_MAX;
-	sentinel[1] = 0;
-	sentinel[2] = 0;
-	sentinel[3] = 0;
 	for (uint32_t s = 0; s < p_shape_count; s++) {
 		const uint8_t *shape = p_shapes + shape_size * s;
 		for (uint32_t v = 0; v < p_vertex_count; v++) {
-			uint32_t delta[3];
-			memcpy(delta, shape + uint64_t(v) * 12, 12);
-			if (delta[0] | delta[1] | delta[2]) {
-				uint32_t *entry = r_entries + uint64_t(r_offsets[v]++) * 4;
+			const uint64_t at = uint64_t(v) * p_normal_tangent_size;
+			if (_blend_shape_entry_kept(shape + uint64_t(v) * 12, shape + position_size + at, base + at, own_size)) {
+				uint32_t *entry = r_entries + uint64_t(r_offsets[v]++) * p_entry_words;
 				entry[0] = s;
-				entry[1] = delta[0];
-				entry[2] = delta[1];
-				entry[3] = delta[2];
+				memcpy(entry + 1, shape + uint64_t(v) * 12, 12);
+				if (own_size != 0) {
+					memcpy(entry + 4, shape + position_size + at, own_size);
+				}
 			}
 		}
 	}
@@ -287,11 +304,12 @@ static void _blend_shapes_sparse_fill(const uint8_t *p_shapes, uint32_t p_vertex
 	r_offsets[0] = 0;
 }
 
-// lumora: the dense bytes back, zero positions with the kept deltas written in and the vertex data's normal/tangent
-// block in every shape. reads stay inside p_entry_count whatever the offsets say -xlinka
-static void _blend_shapes_sparse_rebuild(const uint8_t *p_vertex, const uint32_t *p_offsets, const uint32_t *p_entries, uint32_t p_entry_count, uint32_t p_vertex_count, uint32_t p_shape_count, uint32_t p_normal_tangent_size, uint8_t *r_shapes) {
+// lumora: the dense bytes back, zero positions and the vertex data's normal/tangent block in every shape with the kept
+// entries written over them. reads stay inside p_entry_count whatever the offsets say -xlinka
+static void _blend_shapes_sparse_rebuild(const uint8_t *p_vertex, const uint32_t *p_offsets, const uint32_t *p_entries, uint32_t p_entry_count, uint32_t p_entry_words, uint32_t p_vertex_count, uint32_t p_shape_count, uint32_t p_normal_tangent_size, uint8_t *r_shapes) {
 	const uint64_t position_size = uint64_t(p_vertex_count) * 12;
 	const uint64_t shape_size = position_size + uint64_t(p_vertex_count) * p_normal_tangent_size;
+	const uint32_t own_size = (p_entry_words - 4) * 4;
 	for (uint32_t s = 0; s < p_shape_count; s++) {
 		memset(r_shapes + shape_size * s, 0, position_size);
 		memcpy(r_shapes + shape_size * s + position_size, p_vertex + position_size, shape_size - position_size);
@@ -299,9 +317,13 @@ static void _blend_shapes_sparse_rebuild(const uint8_t *p_vertex, const uint32_t
 	for (uint32_t v = 0; v < p_vertex_count; v++) {
 		const uint32_t end = p_offsets[v + 1] < p_entry_count ? p_offsets[v + 1] : p_entry_count;
 		for (uint32_t e = p_offsets[v]; e < end; e++) {
-			const uint32_t *entry = p_entries + uint64_t(e) * 4;
+			const uint32_t *entry = p_entries + uint64_t(e) * p_entry_words;
 			if (entry[0] < p_shape_count) {
-				memcpy(r_shapes + shape_size * entry[0] + uint64_t(v) * 12, entry + 1, 12);
+				uint8_t *shape = r_shapes + shape_size * entry[0];
+				memcpy(shape + uint64_t(v) * 12, entry + 1, 12);
+				if (own_size != 0) {
+					memcpy(shape + position_size + uint64_t(v) * p_normal_tangent_size, entry + 4, own_size);
+				}
 			}
 		}
 	}
@@ -322,15 +344,17 @@ static void _blend_shapes_sparse_rebuild(const uint8_t *p_vertex, const uint32_t
 		const bool plain_3d = (new_surface.format & RSE::ARRAY_FORMAT_VERTEX) && !(new_surface.format & RSE::ARRAY_FLAG_USE_2D_VERTICES) && !(new_surface.format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES);
 		const uint32_t normal_tangent_size = ((new_surface.format & RSE::ARRAY_FORMAT_NORMAL) ? 4 : 0) + ((new_surface.format & RSE::ARRAY_FORMAT_TANGENT) ? 4 : 0);
 		uint64_t sparse_entries = 0;
-		if (blend_shapes_sparse && plain_3d && _blend_shapes_sparse_plan(new_surface.vertex_data.ptr(), new_surface.vertex_data.size(), new_surface.blend_shape_data.ptr(), new_surface.blend_shape_data.size(), new_surface.vertex_count, mesh->blend_shape_count, normal_tangent_size, sparse_entries)) {
+		uint32_t entry_words = 0;
+		if (blend_shapes_sparse && plain_3d && _blend_shapes_sparse_plan(new_surface.vertex_data.ptr(), new_surface.vertex_data.size(), new_surface.blend_shape_data.ptr(), new_surface.blend_shape_data.size(), new_surface.vertex_count, mesh->blend_shape_count, normal_tangent_size, sparse_entries, entry_words)) {
 			Vector<uint8_t> offsets;
 			offsets.resize_initialized((uint64_t(new_surface.vertex_count) + 1) * 4);
 			Vector<uint8_t> entries;
-			entries.resize_initialized((sparse_entries + 1) * 16);
-			_blend_shapes_sparse_fill(new_surface.blend_shape_data.ptr(), new_surface.vertex_count, mesh->blend_shape_count, normal_tangent_size, reinterpret_cast<uint32_t *>(offsets.ptrw()), reinterpret_cast<uint32_t *>(entries.ptrw()));
+			entries.resize_initialized((sparse_entries + 1) * entry_words * 4);
+			_blend_shapes_sparse_fill(new_surface.vertex_data.ptr(), new_surface.blend_shape_data.ptr(), new_surface.vertex_count, mesh->blend_shape_count, normal_tangent_size, entry_words, reinterpret_cast<uint32_t *>(offsets.ptrw()), reinterpret_cast<uint32_t *>(entries.ptrw()));
 			s->blend_shape_offsets_buffer = RD::get_singleton()->storage_buffer_create(offsets.size(), offsets);
 			s->blend_shape_buffer = RD::get_singleton()->storage_buffer_create(entries.size(), entries);
 			s->blend_shape_buffer_size = offsets.size() + entries.size();
+			s->blend_shape_entry_words = entry_words;
 		} else {
 			s->blend_shape_buffer = RD::get_singleton()->storage_buffer_create(new_surface.blend_shape_data.size(), new_surface.blend_shape_data);
 			s->blend_shape_buffer_size = new_surface.blend_shape_data.size();
@@ -400,9 +424,9 @@ static void _blend_shapes_sparse_rebuild(const uint8_t *p_vertex, const uint32_t
 		const uint64_t shape_size = uint64_t(s.vertex_count) * (12 + normal_tangent_size);
 		const Vector<uint8_t> offsets = RD::get_singleton()->buffer_get_data(s.blend_shape_offsets_buffer);
 		const Vector<uint8_t> entries = RD::get_singleton()->buffer_get_data(s.blend_shape_buffer);
-		ERR_FAIL_COND_V(uint64_t(sd.vertex_data.size()) != shape_size || uint64_t(offsets.size()) != (uint64_t(s.vertex_count) + 1) * 4 || entries.size() < 16, sd);
+		ERR_FAIL_COND_V(uint64_t(sd.vertex_data.size()) != shape_size || uint64_t(offsets.size()) != (uint64_t(s.vertex_count) + 1) * 4 || s.blend_shape_entry_words < 4 || uint64_t(entries.size()) < uint64_t(s.blend_shape_entry_words) * 4, sd);
 		sd.blend_shape_data.resize_initialized(shape_size * mesh->blend_shape_count);
-		_blend_shapes_sparse_rebuild(sd.vertex_data.ptr(), reinterpret_cast<const uint32_t *>(offsets.ptr()), reinterpret_cast<const uint32_t *>(entries.ptr()), uint32_t(entries.size() / 16), s.vertex_count, mesh->blend_shape_count, normal_tangent_size, sd.blend_shape_data.ptrw());
+		_blend_shapes_sparse_rebuild(sd.vertex_data.ptr(), reinterpret_cast<const uint32_t *>(offsets.ptr()), reinterpret_cast<const uint32_t *>(entries.ptr()), uint32_t(entries.size() / (uint64_t(s.blend_shape_entry_words) * 4)), s.blend_shape_entry_words, s.vertex_count, mesh->blend_shape_count, normal_tangent_size, sd.blend_shape_data.ptrw());
 	} else if (s.blend_shape_buffer.is_valid()) {
 		sd.blend_shape_data = RD::get_singleton()->buffer_get_data(s.blend_shape_buffer);
 	}
@@ -413,5 +437,5 @@ static void _blend_shapes_sparse_rebuild(const uint8_t *p_vertex, const uint32_t
 @@ find
 			push_constant.pad1 = 0;
 @@ replace
-			push_constant.sparse_blend_shapes = mi->mesh->surfaces[i]->blend_shape_offsets_buffer.is_valid();
+			push_constant.sparse_entry_words = mi->mesh->surfaces[i]->blend_shape_offsets_buffer.is_valid() ? mi->mesh->surfaces[i]->blend_shape_entry_words : 0;
 @@ end

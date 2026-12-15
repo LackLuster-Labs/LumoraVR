@@ -1,0 +1,441 @@
+about: a light's projected image keeps its place with the light's shadow off, past its shadow fade or out of the shadow atlas, and a spot light can drop its round edge and shine its image's rectangle (light_projector_size and light_projector_round_edge on Light3D, light_set_projector_frame on the server)
+
+@@ file: servers/rendering/rendering_server.h
+@@ hunk: projector frame api
+@@ near: virtual void light_set_projector(RID p_light, RID p_texture) = 0;
+@@ find
+	virtual void light_set_projector(RID p_light, RID p_texture) = 0;
+@@ replace
+	virtual void light_set_projector(RID p_light, RID p_texture) = 0;
+	virtual void light_set_projector_frame(RID p_light, const Vector2 &p_size, bool p_round_edge) = 0;
+@@ end
+
+@@ file: servers/rendering/rendering_server.cpp
+@@ hunk: projector frame binding
+@@ near: ClassDB::bind_method(D_METHOD("light_set_projector", "light", "texture"), &RenderingServer::light_set_projector);
+@@ find
+	ClassDB::bind_method(D_METHOD("light_set_projector", "light", "texture"), &RenderingServer::light_set_projector);
+@@ replace
+	ClassDB::bind_method(D_METHOD("light_set_projector", "light", "texture"), &RenderingServer::light_set_projector);
+	ClassDB::bind_method(D_METHOD("light_set_projector_frame", "light", "size", "round_edge"), &RenderingServer::light_set_projector_frame);
+@@ end
+
+@@ file: servers/rendering/rendering_server_default.h
+@@ hunk: projector frame queue
+@@ near: FUNC2(light_set_projector, RID, RID)
+@@ find
+	FUNC2(light_set_projector, RID, RID)
+@@ replace
+	FUNC2(light_set_projector, RID, RID)
+	FUNC3(light_set_projector_frame, RID, const Vector2 &, bool)
+@@ end
+
+@@ file: servers/rendering/storage/light_storage.h
+@@ hunk: projector frame storage api
+@@ near: virtual void light_set_projector(RID p_light, RID p_texture) = 0;
+@@ find
+	virtual void light_set_projector(RID p_light, RID p_texture) = 0;
+@@ replace
+	virtual void light_set_projector(RID p_light, RID p_texture) = 0;
+	virtual void light_set_projector_frame(RID p_light, const Vector2 &p_size, bool p_round_edge) = 0;
+	// degrees from the axis to the farthest light it throws, the corners of a frame reach past the cone - xlinka
+	virtual float light_get_outer_spot_angle(RID p_light) const = 0;
+@@ end
+
+@@ file: servers/rendering/dummy/storage/light_storage.h
+@@ hunk: dummy projector frame
+@@ near: virtual void light_set_projector(RID p_light, RID p_texture) override {}
+@@ find
+	virtual void light_set_projector(RID p_light, RID p_texture) override {}
+@@ replace
+	virtual void light_set_projector(RID p_light, RID p_texture) override {}
+	virtual void light_set_projector_frame(RID p_light, const Vector2 &p_size, bool p_round_edge) override {}
+	virtual float light_get_outer_spot_angle(RID p_light) const override { return 0.0f; }
+@@ end
+
+@@ file: drivers/gles3/storage/light_storage.h
+@@ hunk: compatibility projector frame
+@@ near: virtual void light_set_projector(RID p_light, RID p_texture) override;
+@@ find
+	virtual void light_set_projector(RID p_light, RID p_texture) override;
+@@ replace
+	virtual void light_set_projector(RID p_light, RID p_texture) override;
+	// this renderer draws no projected images, so there is no frame to cut either - xlinka
+	virtual void light_set_projector_frame(RID p_light, const Vector2 &p_size, bool p_round_edge) override {}
+	virtual float light_get_outer_spot_angle(RID p_light) const override {
+		const Light *light = light_owner.get_or_null(p_light);
+		ERR_FAIL_NULL_V(light, 0);
+
+		return light->param[RSE::LIGHT_PARAM_SPOT_ANGLE];
+	}
+@@ end
+
+@@ file: servers/rendering/renderer_rd/storage_rd/light_storage.h
+@@ hunk: projector frame state
+@@ near: RID projector;
+@@ find
+		RID projector;
+@@ replace
+		RID projector;
+		// the part of the square around the cone the image fills, and whether the cone's round edge still cuts it - xlinka
+		Vector2 projector_size = Vector2(1, 1);
+		bool projector_round = true;
+@@ end
+
+@@ hunk: projector scale in the light buffer
+@@ near: float cos_spot_angle; // area lights: max mipmaps
+@@ find
+		float pad[2];
+@@ replace
+		float projector_scale[2]; // 1 / the part of the square the image fills, x below zero for a light with no round edge
+@@ end
+
+@@ hunk: projector frame declaration
+@@ near: virtual void light_set_projector(RID p_light, RID p_texture) override;
+@@ find
+	virtual void light_set_projector(RID p_light, RID p_texture) override;
+@@ replace
+	virtual void light_set_projector(RID p_light, RID p_texture) override;
+	virtual void light_set_projector_frame(RID p_light, const Vector2 &p_size, bool p_round_edge) override;
+	virtual float light_get_outer_spot_angle(RID p_light) const override;
+@@ end
+
+@@ hunk: a framed light counts as projecting
+@@ in: virtual bool light_has_projector(RID p_light) const override {
+@@ find
+		return TextureStorage::get_singleton()->owns_texture(light->projector);
+@@ replace
+		// the frame is cut by the same shader variant that reads the image - xlinka
+		return TextureStorage::get_singleton()->owns_texture(light->projector) || (light->type == RSE::LIGHT_SPOT && !light->projector_round);
+@@ end
+
+@@ file: servers/rendering/renderer_rd/storage_rd/light_storage.cpp
+@@ hunk: projector frame setter
+@@ near: void LightStorage::light_set_negative(RID p_light, bool p_enable) {
+@@ find
+void LightStorage::light_set_negative(RID p_light, bool p_enable) {
+@@ replace
+void LightStorage::light_set_projector_frame(RID p_light, const Vector2 &p_size, bool p_round_edge) {
+	Light *light = light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL(light);
+	ERR_FAIL_COND(!p_size.is_finite());
+
+	const Vector2 size = p_size.clamp(Vector2(0.001, 0.001), Vector2(1, 1));
+	if (light->projector_size == size && light->projector_round == p_round_edge) {
+		return;
+	}
+
+	const bool edge_changed = light->projector_round != p_round_edge;
+	light->projector_size = size;
+	light->projector_round = p_round_edge;
+
+	// the shadow map already holds the whole square. without the round edge the light reaches further, so casters
+	// left out for being past it have to be looked at again - xlinka
+	if (edge_changed && light->type == RSE::LIGHT_SPOT) {
+		light->version++;
+		light->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_LIGHT);
+		light->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_LIGHT_SOFT_SHADOW_AND_PROJECTOR);
+	}
+}
+
+float LightStorage::light_get_outer_spot_angle(RID p_light) const {
+	const Light *light = light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL_V(light, 0);
+
+	const float angle = light->param[RSE::LIGHT_PARAM_SPOT_ANGLE];
+	if (light->projector_round || angle >= 90.0f) {
+		return angle;
+	}
+	return Math::rad_to_deg(Math::atan(Math::tan(Math::deg_to_rad(angle)) * light->projector_size.length()));
+}
+
+void LightStorage::light_set_negative(RID p_light, bool p_enable) {
+@@ end
+
+@@ hunk: projector scale upload
+@@ near: RID projector = light->projector;
+@@ find
+		RID projector = light->projector;
+@@ replace
+		RID projector = light->projector;
+		light_data.projector_scale[0] = 1.0;
+		light_data.projector_scale[1] = 1.0;
+		if (type == RSE::LIGHT_SPOT) {
+			light_data.projector_scale[0] = (light->projector_round ? 1.0 : -1.0) / light->projector_size.x;
+			light_data.projector_scale[1] = 1.0 / light->projector_size.y;
+		}
+@@ end
+
+@@ hunk: projector matrix without a shadow
+@@ near: light_data.shadow_opacity = 0.0;
+@@ find
+			light_data.shadow_opacity = 0.0;
+@@ replace
+			light_data.shadow_opacity = 0.0;
+
+			// lumora: the image is read through the shadow matrix, which only a light with a shadow filled in. without one
+			// the matrix was whatever light last had this place in the buffer, so the image slid about and bent with the
+			// camera. it needs no shadow map, only where the light points and how wide - xlinka
+			if (type == RSE::LIGHT_SPOT && (projector.is_valid() || !light->projector_round)) {
+				Projection bias;
+				bias.set_light_bias();
+				Projection correction;
+				correction.set_depth_correction(false, true, false);
+				Projection cm;
+				// same lens as the shadow pass, the image has to land in the same place either way
+				cm.set_perspective(spot_angle * 2.0, 1.0, MIN(0.025f, radius * 0.5f), radius);
+				const Transform3D modelview = (inverse_transform * light_transform).inverse();
+				RendererRD::MaterialStorage::store_camera(bias * (correction * cm) * modelview, light_data.shadow_matrix);
+			} else if (type == RSE::LIGHT_OMNI && projector.is_valid()) {
+				RendererRD::MaterialStorage::store_transform((inverse_transform * light_transform).inverse(), light_data.shadow_matrix);
+			}
+@@ end
+
+@@ hunk: clusters reach the frame's corners
+@@ near: light_instance->cull_mask = light->cull_mask;
+@@ find
+		RendererSceneRenderRD::get_singleton()->setup_added_light(type, light_transform, radius, spot_angle, area_size);
+@@ replace
+		// lumora: a frame's corners sit outside the cone, the clusters are marked with the cone around them - xlinka
+		const float outer_angle = type == RSE::LIGHT_SPOT && !light->projector_round ? light_get_outer_spot_angle(light_instance->light) : spot_angle;
+		RendererSceneRenderRD::get_singleton()->setup_added_light(type, light_transform, radius, outer_angle, area_size);
+@@ end
+
+@@ file: servers/rendering/rendering_light_culler.cpp
+@@ hunk: shadow casters reach the frame's corners
+@@ near: lsource.type = LightSource::ST_SPOTLIGHT;
+@@ find
+			lsource.angle = RSG::light_storage->light_get_param(p_instance.base, RSE::LIGHT_PARAM_SPOT_ANGLE);
+@@ replace
+			lsource.angle = RSG::light_storage->light_get_outer_spot_angle(p_instance.base);
+@@ end
+
+@@ file: servers/rendering/renderer_rd/shaders/light_data_inc.glsl
+@@ hunk: projector scale in the shader's light
+@@ near: float cone_angle; // area lights: max mipmaps
+@@ find
+	float pad[2];
+@@ replace
+	vec2 projector_scale; // spot: 1 / the part of the cone's square the image fills, x below zero with no round edge
+@@ end
+
+@@ file: servers/rendering/renderer_rd/shaders/scene_forward_lights_inc.glsl
+@@ hunk: where a point falls in the image
+@@ near: vec2 normal_to_panorama(vec3 n) {
+@@ find
+vec2 normal_to_panorama(vec3 n) {
+@@ replace
+// lumora: where a point in front of a spot light falls in its image, 0 to 1 across the image - xlinka
+vec2 spot_image_uv(uint idx, vec3 vertex) {
+	vec4 splane = spot_lights.data[idx].shadow_matrix * vec4(vertex, 1.0);
+	return (splane.xy / max(splane.w, 1e-5) - 0.5) * abs(spot_lights.data[idx].projector_scale) + 0.5;
+}
+
+vec2 normal_to_panorama(vec3 n) {
+@@ end
+
+@@ hunk: round edge or the image's rectangle
+@@ near: vec3 spot_dir = spot_lights.data[idx].direction;
+@@ find
+	float cone_angle = spot_lights.data[idx].cone_angle;
+	float scos = max(dot(-vec3(light_rel_vec_norm), spot_dir), cone_angle);
+
+	// This conversion to a highp float is crucial to prevent light leaking due to precision errors.
+	float spot_rim = max(1e-4, (1.0 - scos) / (1.0 - cone_angle));
+	spot_attenuation *= half(1.0 - pow(spot_rim, spot_lights.data[idx].cone_attenuation));
+@@ replace
+
+	// lumora: an image that isn't square, or a light with no round edge, is cut to the image's rectangle. how much of
+	// the pixel's own footprint lies inside softens that cut. every other light skips this - xlinka
+	vec2 projector_scale = spot_lights.data[idx].projector_scale;
+	bool framed = sc_use_light_projector() && projector_scale != vec2(1.0);
+	vec2 image_uv = vec2(0.5);
+	vec2 image_ddx = vec2(0.0);
+	vec2 image_ddy = vec2(0.0);
+	vec2 image_width = vec2(1e-5);
+	if (framed) {
+		float covered = 0.0;
+		if (dot(spot_dir, light_rel_vec) < 0.0) {
+			image_uv = spot_image_uv(idx, vertex);
+			image_ddx = spot_image_uv(idx, vertex + vertex_ddx) - image_uv;
+			image_ddy = spot_image_uv(idx, vertex + vertex_ddy) - image_uv;
+			image_width = max(abs(image_ddx) + abs(image_ddy), vec2(1e-5));
+			vec2 inside = min(image_uv + image_width * 0.5, vec2(1.0)) - max(image_uv - image_width * 0.5, vec2(0.0));
+			inside = clamp(inside / image_width, vec2(0.0), vec2(1.0));
+			covered = inside.x * inside.y;
+		}
+		spot_attenuation *= half(covered);
+	}
+
+	if (!framed || projector_scale.x > 0.0) {
+		float cone_angle = spot_lights.data[idx].cone_angle;
+		float scos = max(dot(-vec3(light_rel_vec_norm), spot_dir), cone_angle);
+
+		// This conversion to a highp float is crucial to prevent light leaking due to precision errors.
+		float spot_rim = max(1e-4, (1.0 - scos) / (1.0 - cone_angle));
+		spot_attenuation *= half(1.0 - pow(spot_rim, spot_lights.data[idx].cone_attenuation));
+	}
+@@ end
+
+@@ hunk: keep the shadow filter inside its slot
+@@ near: shadow = mix(half(1.0), sample_pcf_shadow(shadow_atlas, spot_lights.data[idx].soft_shadow_scale * scene_data_block.data.shadow_atlas_pixel_size, shadow_uv, taa_frame_count), half(spot_lights.data[idx].shadow_opacity));
+@@ find
+			shadow = mix(half(1.0), sample_pcf_shadow(shadow_atlas, spot_lights.data[idx].soft_shadow_scale * scene_data_block.data.shadow_atlas_pixel_size, shadow_uv, taa_frame_count), half(spot_lights.data[idx].shadow_opacity));
+@@ replace
+			if (framed) {
+				// lumora: a frame lights right up to the edge of its shadow map, a tap past it reads the next light's - xlinka
+				vec2 slot_margin = scene_data_block.data.shadow_atlas_pixel_size * (1.0 + spot_lights.data[idx].soft_shadow_scale);
+				shadow_uv.xy = clamp(shadow_uv.xy, spot_lights.data[idx].atlas_rect.xy + slot_margin, spot_lights.data[idx].atlas_rect.xy + spot_lights.data[idx].atlas_rect.zw - slot_margin);
+			}
+			shadow = mix(half(1.0), sample_pcf_shadow(shadow_atlas, spot_lights.data[idx].soft_shadow_scale * scene_data_block.data.shadow_atlas_pixel_size, shadow_uv, taa_frame_count), half(spot_lights.data[idx].shadow_opacity));
+@@ end
+
+@@ hunk: read the image inside its rectangle
+@@ near: //distance to light plane
+@@ find
+	if (sc_use_light_projector() && spot_lights.data[idx].projector_rect != vec4(0.0)) {
+@@ replace
+	if (framed && spot_lights.data[idx].projector_rect != vec4(0.0)) {
+		// lumora: the image's edge is lit now, so stay half a footprint inside it or the next picture in the atlas bleeds in - xlinka
+		vec4 image_rect = spot_lights.data[idx].projector_rect;
+		vec2 image_texel = 1.0 / (vec2(textureSize(sampler2D(decal_atlas_srgb, light_projector_sampler), 0)) * abs(image_rect.zw));
+		vec2 image_margin = min(max(image_texel, image_width) * 0.5, vec2(0.5));
+		vec2 atlas_uv = clamp(image_uv, image_margin, 1.0 - image_margin) * image_rect.zw + image_rect.xy;
+
+		vec4 proj;
+		if (sc_projector_use_mipmaps()) {
+			proj = textureGrad(sampler2D(decal_atlas_srgb, light_projector_sampler), atlas_uv, image_ddx * image_rect.zw, image_ddy * image_rect.zw);
+		} else {
+			proj = textureLod(sampler2D(decal_atlas_srgb, light_projector_sampler), atlas_uv, 0.0);
+		}
+		color *= proj.rgb * proj.a;
+	} else if (sc_use_light_projector() && spot_lights.data[idx].projector_rect != vec4(0.0)) {
+@@ end
+
+@@ file: servers/rendering/renderer_rd/shaders/scene_forward_vertex_lights_inc.glsl
+@@ hunk: vertex lit frame
+@@ near: hvec3 spot_dir = hvec3(spot_lights.data[idx].direction);
+@@ find
+	half cone_angle = half(spot_lights.data[idx].cone_angle);
+	half scos = max(dot(-light_rel_vec_norm, spot_dir), cone_angle);
+
+	// This conversion to a highp float is crucial to prevent light leaking due to precision errors.
+	float spot_rim = max(1e-4, float(half(1.0) - scos) / float(half(1.0) - cone_angle));
+	spot_attenuation *= half(1.0 - pow(spot_rim, spot_lights.data[idx].cone_attenuation));
+@@ replace
+	vec2 projector_scale = spot_lights.data[idx].projector_scale;
+	if (projector_scale.x < 0.0) {
+		// lumora: no round edge, lit inside the image's rectangle - xlinka
+		vec4 splane = spot_lights.data[idx].shadow_matrix * vec4(vertex, 1.0);
+		vec2 from_centre = abs(splane.xy / max(splane.w, 1e-5) - 0.5) * abs(projector_scale);
+		spot_attenuation *= splane.w > 0.0 && max(from_centre.x, from_centre.y) < 0.5 ? half(1.0) : half(0.0);
+	} else {
+		half cone_angle = half(spot_lights.data[idx].cone_angle);
+		half scos = max(dot(-light_rel_vec_norm, spot_dir), cone_angle);
+
+		// This conversion to a highp float is crucial to prevent light leaking due to precision errors.
+		float spot_rim = max(1e-4, float(half(1.0) - scos) / float(half(1.0) - cone_angle));
+		spot_attenuation *= half(1.0 - pow(spot_rim, spot_lights.data[idx].cone_attenuation));
+	}
+@@ end
+
+@@ file: servers/rendering/renderer_rd/shaders/environment/volumetric_fog_process.glsl
+@@ hunk: fog frame
+@@ near: vec3 spot_dir = spot_lights.data[light_index].direction;
+@@ find
+						vec3 spot_dir = spot_lights.data[light_index].direction;
+						float cone_angle = spot_lights.data[light_index].cone_angle;
+						float scos = max(dot(-safe_normalize(light_rel_vec), spot_dir), cone_angle);
+						float spot_rim = max(0.0001, (1.0 - scos) / (1.0 - cone_angle));
+						attenuation *= 1.0 - pow(spot_rim, spot_lights.data[light_index].cone_attenuation);
+@@ replace
+						vec2 projector_scale = spot_lights.data[light_index].projector_scale;
+						if (projector_scale.x < 0.0) {
+							// lumora: no round edge, the beam is the image's rectangle - xlinka
+							vec4 iplane = spot_lights.data[light_index].shadow_matrix * vec4(view_pos, 1.0);
+							vec2 from_centre = abs(iplane.xy / max(iplane.w, 1e-5) - 0.5) * abs(projector_scale);
+							attenuation *= iplane.w > 0.0 && max(from_centre.x, from_centre.y) < 0.5 ? 1.0 : 0.0;
+						} else {
+							vec3 spot_dir = spot_lights.data[light_index].direction;
+							float cone_angle = spot_lights.data[light_index].cone_angle;
+							float scos = max(dot(-safe_normalize(light_rel_vec), spot_dir), cone_angle);
+							float spot_rim = max(0.0001, (1.0 - scos) / (1.0 - cone_angle));
+							attenuation *= 1.0 - pow(spot_rim, spot_lights.data[light_index].cone_attenuation);
+						}
+@@ end
+
+@@ file: scene/3d/light_3d.h
+@@ hunk: projector frame on the node
+@@ near: Ref<Texture2D> projector;
+@@ find
+	Ref<Texture2D> projector;
+@@ replace
+	Ref<Texture2D> projector;
+	Vector2 projector_size = Vector2(1, 1);
+	bool projector_round_edge = true;
+@@ end
+
+@@ hunk: projector frame accessors
+@@ near: void set_projector(const Ref<Texture2D> &p_texture);
+@@ find
+	void set_projector(const Ref<Texture2D> &p_texture);
+@@ replace
+	// spot lights only, the part of the square around the cone the image fills and whether the cone still rounds it off - xlinka
+	void set_projector_size(const Vector2 &p_size);
+	Vector2 get_projector_size() const;
+	void set_projector_round_edge(bool p_enable);
+	bool is_projector_round_edge() const;
+
+	void set_projector(const Ref<Texture2D> &p_texture);
+@@ end
+
+@@ file: scene/3d/light_3d.cpp
+@@ hunk: projector frame setters
+@@ near: Ref<Texture2D> Light3D::get_projector() const {
+@@ find
+Ref<Texture2D> Light3D::get_projector() const {
+@@ replace
+void Light3D::set_projector_size(const Vector2 &p_size) {
+	ERR_FAIL_COND(!p_size.is_finite());
+	projector_size = p_size;
+	RS::get_singleton()->light_set_projector_frame(light, projector_size, projector_round_edge);
+}
+
+Vector2 Light3D::get_projector_size() const {
+	return projector_size;
+}
+
+void Light3D::set_projector_round_edge(bool p_enable) {
+	projector_round_edge = p_enable;
+	RS::get_singleton()->light_set_projector_frame(light, projector_size, projector_round_edge);
+}
+
+bool Light3D::is_projector_round_edge() const {
+	return projector_round_edge;
+}
+
+Ref<Texture2D> Light3D::get_projector() const {
+@@ end
+
+@@ hunk: projector frame methods
+@@ near: ClassDB::bind_method(D_METHOD("get_projector"), &Light3D::get_projector);
+@@ find
+	ClassDB::bind_method(D_METHOD("get_projector"), &Light3D::get_projector);
+@@ replace
+	ClassDB::bind_method(D_METHOD("get_projector"), &Light3D::get_projector);
+
+	ClassDB::bind_method(D_METHOD("set_projector_size", "size"), &Light3D::set_projector_size);
+	ClassDB::bind_method(D_METHOD("get_projector_size"), &Light3D::get_projector_size);
+	ClassDB::bind_method(D_METHOD("set_projector_round_edge", "enable"), &Light3D::set_projector_round_edge);
+	ClassDB::bind_method(D_METHOD("is_projector_round_edge"), &Light3D::is_projector_round_edge);
+@@ end
+
+@@ hunk: projector frame properties
+@@ near: // Only allow texture types that display correctly.
+@@ find
+	ADD_PROPERTYI(PropertyInfo(Variant::FLOAT, "light_size", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater,suffix:m"), "set_param", "get_param", PARAM_SIZE);
+@@ replace
+	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "light_projector_size"), "set_projector_size", "get_projector_size");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "light_projector_round_edge"), "set_projector_round_edge", "is_projector_round_edge");
+	ADD_PROPERTYI(PropertyInfo(Variant::FLOAT, "light_size", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater,suffix:m"), "set_param", "get_param", PARAM_SIZE);
+@@ end

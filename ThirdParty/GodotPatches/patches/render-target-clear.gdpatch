@@ -1,0 +1,27 @@
+about: a render target starts out empty instead of holding whatever was in that piece of video memory before
+# issue 417, the noise while a window is resized. a viewport's texture can be on screen before the viewport draws again
+# (one that draws once per change, or is paused), and a new size is a new texture. it showed the last owner of that
+# memory read at another width, shifted rows of the old picture and solid magenta, until the next draw came
+# one clear per texture made, a target that keeps its size costs nothing
+# goes through the target's own framebuffer, an antialiased one only takes the clear together with its resolve
+
+@@ file: servers/rendering/renderer_rd/storage_rd/texture_storage.cpp
+@@ hunk: empty before anyone looks
+@@ in: void TextureStorage::_update_render_target(RenderTarget *rt) {
+@@ find
+		rt->color_multisample = RD::get_singleton()->texture_create(rd_color_multisample_format, rd_view_multisample);
+		ERR_FAIL_COND(rt->color_multisample.is_null());
+	}
+@@ replace
+		rt->color_multisample = RD::get_singleton()->texture_create(rd_color_multisample_format, rd_view_multisample);
+		ERR_FAIL_COND(rt->color_multisample.is_null());
+	}
+
+	{
+		// lumora: sampled before its first draw this is see-through, or black for a target with no alpha - xlinka
+		Vector<Color> nothing;
+		nothing.push_back(Color(0, 0, 0, rt->is_transparent ? 0 : 1));
+		RD::get_singleton()->draw_list_begin(rt->get_framebuffer(), RD::DRAW_CLEAR_COLOR_0, nothing);
+		RD::get_singleton()->draw_list_end();
+	}
+@@ end

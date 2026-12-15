@@ -64,7 +64,12 @@ PATCH_ORDER = (
     "xr-hand-interaction-layer.gdpatch",
     "sun-static-casters.gdpatch",
     "x11-grab-focus.gdpatch",
-    "windows-vulkan-resize.gdpatch",
+    "window-resize.gdpatch",
+    "render-target-clear.gdpatch",
+    "render-waits.gdpatch",
+    "x11-waits.gdpatch",
+    "light-projector-frame.gdpatch",
+    "transparency-shells.gdpatch",
 )
 
 

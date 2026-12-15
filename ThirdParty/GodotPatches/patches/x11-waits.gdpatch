@@ -1,0 +1,142 @@
+about: moving the window rebuilds nothing, and a clipboard whose owner never answers gives up after half a second
+# issue 314. every step of a title bar drag, and every time a window manager puts the window somewhere, sent the window's
+# unchanged size to the renderer and the whole set of window pictures was thrown away and built again. each rebuild
+# stalls every frame in flight and goes through the compositor and any overlay
+# pasting asked the program that copied for its text and waited without end, one that hangs or goes away mid question
+# took the main thread with it. the block wise transfer already gave up after a second
+
+@@ file: platform/linuxbsd/x11/display_server_x11.h
+@@ hunk: bounded selection wait
+@@ near: bool _wait_for_events(int timeout_seconds = 1, int timeout_microseconds = 0) const;
+@@ find
+	bool _wait_for_events(int timeout_seconds = 1, int timeout_microseconds = 0) const;
+@@ replace
+	bool _wait_for_events(int timeout_seconds = 1, int timeout_microseconds = 0) const;
+	void _drop_late_selection(Window p_window) const;
+	bool _wait_for_selection(Window p_window) const;
+@@ end
+
+@@ file: platform/linuxbsd/x11/display_server_x11.cpp
+@@ hunk: bounded selection wait
+@@ near: String DisplayServerX11::_clipboard_get_impl(Atom p_source, Window x11_window, Atom target) const {
+@@ find
+String DisplayServerX11::_clipboard_get_impl(Atom p_source, Window x11_window, Atom target) const {
+@@ replace
+// lumora: an answer to a question that was given up on would pass for the answer to the next one - xlinka
+void DisplayServerX11::_drop_late_selection(Window p_window) const {
+	XEvent late;
+	while (XCheckIfEvent(x11_display, &late, _predicate_clipboard_selection, (XPointer)&p_window)) {
+	}
+}
+
+bool DisplayServerX11::_wait_for_selection(Window p_window) const {
+	const uint64_t give_up = OS::get_singleton()->get_ticks_msec() + 500;
+	XEvent event;
+	while (!XCheckIfEvent(x11_display, &event, _predicate_clipboard_selection, (XPointer)&p_window)) {
+		if (OS::get_singleton()->get_ticks_msec() >= give_up) {
+			WARN_PRINT("The program holding the clipboard did not answer, its contents are skipped.");
+			return false;
+		}
+		_wait_for_events(0, 20000);
+	}
+	return true;
+}
+
+String DisplayServerX11::_clipboard_get_impl(Atom p_source, Window x11_window, Atom target) const {
+@@ end
+
+@@ hunk: text
+@@ in: String DisplayServerX11::_clipboard_get_impl(Atom p_source, Window x11_window, Atom target) const {
+@@ find
+		Atom selection = XA_PRIMARY;
+		XConvertSelection(x11_display, p_source, target, selection,
+				x11_window, CurrentTime);
+
+		XFlush(x11_display);
+
+		// Blocking wait for predicate to be True and remove the event from the queue.
+		XEvent event;
+		XIfEvent(x11_display, &event, _predicate_clipboard_selection, (XPointer)&x11_window);
+@@ replace
+		_drop_late_selection(x11_window);
+		Atom selection = XA_PRIMARY;
+		XConvertSelection(x11_display, p_source, target, selection,
+				x11_window, CurrentTime);
+
+		XFlush(x11_display);
+
+		if (!_wait_for_selection(x11_window)) {
+			return ret;
+		}
+@@ end
+
+@@ hunk: image kinds
+@@ in: Atom DisplayServerX11::_clipboard_get_image_target(Atom p_source, Window x11_window) const {
+@@ find
+		Atom selection = XA_PRIMARY;
+		XConvertSelection(x11_display, p_source, target, selection, x11_window, CurrentTime);
+
+		XFlush(x11_display);
+
+		// Blocking wait for predicate to be True and remove the event from the queue.
+		XEvent event;
+		XIfEvent(x11_display, &event, _predicate_clipboard_selection, (XPointer)&x11_window);
+@@ replace
+		_drop_late_selection(x11_window);
+		Atom selection = XA_PRIMARY;
+		XConvertSelection(x11_display, p_source, target, selection, x11_window, CurrentTime);
+
+		XFlush(x11_display);
+
+		if (!_wait_for_selection(x11_window)) {
+			return None;
+		}
+@@ end
+
+@@ hunk: image
+@@ in: Ref<Image> DisplayServerX11::clipboard_get_image() const {
+@@ find
+		Atom transfer_prop = XA_PRIMARY;
+		XConvertSelection(x11_display,
+				clipboard, // source selection
+				target, // format to convert to
+				transfer_prop, // output property
+				x11_window, CurrentTime);
+
+		XFlush(x11_display);
+
+		// Blocking wait for predicate to be True and remove the event from the queue.
+		XEvent event;
+		XIfEvent(x11_display, &event, _predicate_clipboard_selection, (XPointer)&x11_window);
+@@ replace
+		_drop_late_selection(x11_window);
+		Atom transfer_prop = XA_PRIMARY;
+		XConvertSelection(x11_display,
+				clipboard, // source selection
+				target, // format to convert to
+				transfer_prop, // output property
+				x11_window, CurrentTime);
+
+		XFlush(x11_display);
+
+		if (!_wait_for_selection(x11_window)) {
+			return ret;
+		}
+@@ end
+
+@@ hunk: a move is no resize
+@@ in: void DisplayServerX11::_window_changed(XEvent *event) {
+@@ find
+	wd.position = new_rect.position;
+	wd.size = new_rect.size;
+
+#if defined(RD_ENABLED)
+	if (rendering_context) {
+@@ replace
+	const bool size_changed = wd.size != new_rect.size;
+	wd.position = new_rect.position;
+	wd.size = new_rect.size;
+
+#if defined(RD_ENABLED)
+	if (rendering_context && size_changed) {
+@@ end
