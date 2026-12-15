@@ -203,6 +203,9 @@ public record GroupMemberInfo
     [JsonPropertyName("joinedAt")] public DateTime JoinedAt { get; init; }
     [JsonPropertyName("allocatedBytes")] public long AllocatedBytes { get; init; }
     [JsonPropertyName("usedBytes")] public long UsedBytes { get; init; }
+    [JsonPropertyName("avatarHash")] public string? AvatarHash { get; init; }
+    // null from a service that doesn't send pictures with the list
+    [JsonPropertyName("animatedPictures")] public bool? AnimatedPictures { get; init; }
 }
 
 // a pending join request on a private group, from GET /api/groups/{id}/requests -xlinka
@@ -211,6 +214,8 @@ public record GroupJoinRequestInfo
     [JsonPropertyName("userId")] public string UserId { get; init; } = "";
     [JsonPropertyName("username")] public string Username { get; init; } = "";
     [JsonPropertyName("requestedAt")] public DateTime RequestedAt { get; init; }
+    [JsonPropertyName("avatarHash")] public string? AvatarHash { get; init; }
+    [JsonPropertyName("animatedPictures")] public bool? AnimatedPictures { get; init; }
 }
 
 public record GroupInviteInfo
@@ -219,6 +224,8 @@ public record GroupInviteInfo
     [JsonPropertyName("username")] public string Username { get; init; } = "";
     [JsonPropertyName("invitedBy")] public string InvitedBy { get; init; } = "";
     [JsonPropertyName("invitedAt")] public DateTime InvitedAt { get; init; }
+    [JsonPropertyName("avatarHash")] public string? AvatarHash { get; init; }
+    [JsonPropertyName("animatedPictures")] public bool? AnimatedPictures { get; init; }
 }
 
 public record GroupInviteSummary

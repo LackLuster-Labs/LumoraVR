@@ -65,6 +65,9 @@ public sealed class SocialHubClient : IDisposable
     public event Action<string>? Typing;
     // message removed from one of this accounts chats, hidden on one of its machines or retracted by the sender
     public event Action<ChatMessageDeletedInfo>? MessageDeleted;
+    public event Action<JoinAskInfo>? JoinAsked;
+    // for asks either way, sent or received
+    public event Action<JoinAskClosedInfo>? JoinAskClosed;
 
     public SocialHubClient(Func<string?> token, Func<string>? url = null)
     {
@@ -182,6 +185,8 @@ public sealed class SocialHubClient : IDisposable
         connection.On<string, DateTime>(SocialHubEvents.ChatRead, (id, upTo) => Raise(ChatRead, id, upTo));
         connection.On<string>(SocialHubEvents.Typing, id => Raise(Typing, id));
         connection.On<ChatMessageDeletedInfo>(SocialHubEvents.MessageDeleted, deleted => Raise(MessageDeleted, deleted));
+        connection.On<JoinAskInfo>(SocialHubEvents.JoinAsked, ask => Raise(JoinAsked, ask));
+        connection.On<JoinAskClosedInfo>(SocialHubEvents.JoinAskClosed, closed => Raise(JoinAskClosed, closed));
 
         connection.Reconnecting += _ =>
         {

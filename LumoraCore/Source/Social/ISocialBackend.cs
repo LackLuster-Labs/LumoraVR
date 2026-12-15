@@ -32,6 +32,8 @@ public interface ISocialBackend
     // fromUserId is typing to this account
     event Action<string>? Typing;
     event Action<ChatMessageDeletedInfo>? MessageDeleted;
+    event Action<JoinAskInfo>? JoinAsked { add { } remove { } }
+    event Action<JoinAskClosedInfo>? JoinAskClosed { add { } remove { } }
 
     Task<ApiResponse<ProfileInfo>> GetProfileAsync(string userId);
     Task<ApiResponse<ProfileInfo>> UpdateProfileAsync(ProfileUpdate update);
@@ -60,6 +62,14 @@ public interface ISocialBackend
     Task<ApiResponse> ClearChatAsync(string userId);
     Task<ApiResponse> DeleteMessageAsync(string userId, string messageId, bool forBoth);
     Task<ApiResponse<List<ChatInviteStateInfo>>> GetInviteStatesAsync(string userId, IReadOnlyList<string> messageIds);
+
+    Task<ApiResponse<List<JoinAskInfo>>> GetJoinAsksAsync()
+        => Task.FromResult(ApiResponse<List<JoinAskInfo>>.Fail(System.Net.HttpStatusCode.NotImplemented));
+    Task<ApiResponse<JoinAskInfo>> AskToJoinAsync(string friendId)
+        => Task.FromResult(ApiResponse<JoinAskInfo>.Fail(System.Net.HttpStatusCode.NotImplemented));
+    Task<ApiResponse> AnswerJoinAskAsync(string askerId, string askId, bool invited)
+        => Task.FromResult(ApiResponse.Fail(System.Net.HttpStatusCode.NotImplemented));
+
     // over the live feed, false when it couldnt go
     Task<bool> SendTypingAsync(string userId);
 

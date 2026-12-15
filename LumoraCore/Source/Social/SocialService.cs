@@ -57,6 +57,10 @@ public sealed class SocialService : ISocialService, IDisposable
     private int _account;
 
     // update-only state
+    private readonly JoinAskLedger _asks = new();
+    // an older service without join asks, stays set until the next sign in
+    private volatile bool _noAsks;
+
     private readonly HashSet<string> _seenMessages = new(StringComparer.Ordinal);
     private readonly Queue<string> _seenOrder = new();
     private readonly HashSet<string> _goneMessages = new(StringComparer.Ordinal);
@@ -93,6 +97,8 @@ public sealed class SocialService : ISocialService, IDisposable
         backend.ChatRead += OnChatRead;
         backend.Typing += OnTyping;
         backend.MessageDeleted += OnMessageDeleted;
+        backend.JoinAsked += OnJoinAsked;
+        backend.JoinAskClosed += OnJoinAskClosed;
 
         if (backend.AccountId is { } signedIn)
             OnSignedIn(signedIn);
@@ -182,6 +188,8 @@ public sealed class SocialService : ISocialService, IDisposable
         _ownAnimated = false;
         _journal = null;
         _recountAfterReplay = false;
+        _asks.Clear();
+        _noAsks = false;
         _seenMessages.Clear();
         _seenOrder.Clear();
         _goneMessages.Clear();
@@ -260,7 +268,8 @@ public sealed class SocialService : ISocialService, IDisposable
         var requests = Call(_backend.GetRequestsAsync);
         var blocks = Call(_backend.GetBlocksAsync);
         var chats = Call(_backend.GetChatsAsync);
-        await Task.WhenAll(friends, requests, blocks, chats).ConfigureAwait(false);
+        var asks = _noAsks ? Task.FromResult(ApiResponse<List<JoinAskInfo>>.Fail(HttpStatusCode.NotImplemented)) : Call(_backend.GetJoinAsksAsync);
+        await Task.WhenAll(friends, requests, blocks, chats, asks).ConfigureAwait(false);
 
         bool complete = friends.Result.Success && requests.Result.Success && blocks.Result.Success;
         await OnUpdate(() =>
@@ -276,6 +285,11 @@ public sealed class SocialService : ISocialService, IDisposable
                 SetRequests(new List<FriendRequestInfo>(requests.Result.Data ?? new List<FriendRequestInfo>()));
             if (blocks.Result.Success)
                 SetBlocks(new List<BlockInfo>(blocks.Result.Data ?? new List<BlockInfo>()));
+            if (asks.Result.Success)
+                _asks.Replace(asks.Result.Data ?? new List<JoinAskInfo>());
+            else if (asks.Result.Status is not (HttpStatusCode.ServiceUnavailable or HttpStatusCode.RequestTimeout
+                or HttpStatusCode.Unauthorized or HttpStatusCode.TooManyRequests))
+                _noAsks = true;
 
             Dictionary<string, DateTime>? lastSeen = null;
             if (chats.Result.Success)
@@ -404,6 +418,35 @@ public sealed class SocialService : ISocialService, IDisposable
     private void OnMessageReceived(ChatMessageInfo message) => Feed(live => TakeMessage(message, live));
     private void OnMessageDeleted(ChatMessageDeletedInfo deleted) => Feed(live => DropMessage(deleted, live));
 
+    private void OnJoinAsked(JoinAskInfo ask) => Feed(live =>
+    {
+        // friends only, so a blocked one never shows even if the service lets it through
+        if (ask == null || !ask.Incoming || !IsFriend(ask.UserId) || IsBlocked(ask.UserId))
+            return;
+        if (_asks.TakeIncoming(ask) && live)
+            Raise(Changed);
+    });
+
+    private void OnJoinAskClosed(JoinAskClosedInfo closed) => Feed(live =>
+    {
+        if (_asks.Closed(closed) && live)
+        {
+            Raise(Changed);
+            ChangedAgainIn(TimeSpan.FromSeconds(closed.AgainSeconds));
+        }
+    });
+
+    // an asks phase changes with the clock alone and nothing else would redraw it, so Changed gets raised again when its due
+    private void ChangedAgainIn(TimeSpan wait)
+    {
+        int account = Volatile.Read(ref _account);
+        _ = Task.Delay(wait + TimeSpan.FromMilliseconds(200)).ContinueWith(_ => _post(() =>
+        {
+            if (account == _account && !_disposed)
+                Raise(Changed);
+        }), TaskScheduler.Default);
+    }
+
     private void OnMessagesRead(string byUserId, DateTime upTo) => _post(() =>
     {
         if (_selfId == null || _disposed || string.IsNullOrEmpty(byUserId) || MessagesRead == null)
@@ -518,6 +561,7 @@ public sealed class SocialService : ISocialService, IDisposable
         var list = new List<FriendInfo>(_friends.List);
         list.RemoveAll(f => f.UserId == userId);
         SetFriends(list);
+        _asks.Forget(userId);
         if (live)
             Raise(Changed);
     }
@@ -577,6 +621,7 @@ public sealed class SocialService : ISocialService, IDisposable
         if (incoming)
         {
             Count(message.SenderId, +1);
+            _asks.Invited(message);
             Raise(Changed);
         }
         Raise(MessageReceived, message);
@@ -607,11 +652,14 @@ public sealed class SocialService : ISocialService, IDisposable
         }
         if (!Remember(_goneMessages, _goneOrder, deleted.MessageId))
             return;
+        bool moved = _asks.InviteGone(deleted.MessageId);
         if (deleted.WasUnread && UnreadFrom(deleted.WithUserId) > 0)
         {
             Count(deleted.WithUserId, -1);
-            Raise(Changed);
+            moved = true;
         }
+        if (moved)
+            Raise(Changed);
         Raise(MessageDeleted, deleted);
     }
 
@@ -1049,6 +1097,60 @@ public sealed class SocialService : ISocialService, IDisposable
         }
     }
 
+    private const int AskGuessSeconds = 300;
+    private const string AskedLately = "asked_lately";
+
+    public IReadOnlyList<IncomingJoinAsk> JoinAsks => _asks.Incoming;
+
+    public JoinAskPhase JoinAskOf(string friendId, string? sessionId)
+        => string.IsNullOrEmpty(friendId) ? JoinAskPhase.None : _asks.PhaseOf(friendId, sessionId);
+
+    public ChatMessageInfo? JoinInviteFrom(string friendId, string? sessionId)
+        => string.IsNullOrEmpty(friendId) ? null : _asks.InviteFrom(friendId, sessionId);
+
+    public async Task<ApiResponse> AskToJoinAsync(string friendId, string sessionId)
+    {
+        if (SignedOut() is { } refused)
+            return refused;
+        if (!IsFriend(friendId) || IsBlocked(friendId) || string.IsNullOrEmpty(sessionId))
+            return ApiResponse.Fail(HttpStatusCode.Forbidden, SocialLocale.FriendsOnly.Resolve());
+        if (_asks.PhaseOf(friendId, sessionId) != JoinAskPhase.None)
+            return ApiResponse.Ok();
+
+        await Apply(() =>
+        {
+            _asks.Begin(friendId, sessionId, AskGuessSeconds);
+            return true;
+        }).ConfigureAwait(false);
+        var answer = await Call(() => _backend.AskToJoinAsync(friendId)).ConfigureAwait(false);
+        // asked again too soon, shown the same as a refusal
+        bool tooSoon = answer.Failed && (answer.Error == AskedLately || answer.Status == HttpStatusCode.TooManyRequests);
+        var ask = answer.Data;
+        await Apply(() =>
+        {
+            if (answer.Success && ask != null && !string.IsNullOrEmpty(ask.Id))
+                _asks.Asked(ask);
+            else
+                _asks.TurnedAway(friendId, tooSoon);
+            return true;
+        }).ConfigureAwait(false);
+        if (answer.Success && ask != null)
+        {
+            ChangedAgainIn(JoinAskLedger.AskedFor);
+            ChangedAgainIn(TimeSpan.FromSeconds(ask.SecondsLeft));
+            ChangedAgainIn(TimeSpan.FromSeconds(ask.AgainSeconds));
+        }
+        return answer.Success || tooSoon ? ApiResponse.Ok() : answer;
+    }
+
+    public async Task<ApiResponse> AnswerJoinAskAsync(IncomingJoinAsk ask, bool invited)
+    {
+        if (SignedOut() is { } refused)
+            return refused;
+        await Apply(() => _asks.DropIncoming(ask.Info.Id)).ConfigureAwait(false);
+        return await Call(() => _backend.AnswerJoinAskAsync(ask.Info.UserId, ask.Info.Id, invited)).ConfigureAwait(false);
+    }
+
     public Task<ApiResponse> MarkReadAsync(string userId)
         => ChatCleared(userId, () => _backend.MarkReadAsync(userId));
 
@@ -1174,6 +1276,8 @@ public sealed class SocialService : ISocialService, IDisposable
         _backend.ChatRead -= OnChatRead;
         _backend.Typing -= OnTyping;
         _backend.MessageDeleted -= OnMessageDeleted;
+        _backend.JoinAsked -= OnJoinAsked;
+        _backend.JoinAskClosed -= OnJoinAskClosed;
         _presence?.Dispose();
         _modeGate.Dispose();
         (_backend as IDisposable)?.Dispose();

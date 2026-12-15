@@ -13,14 +13,13 @@ public static class ReportCategories
     public const string Sexual = "sexual";
     public const string Underage = "underage";
     public const string Impersonation = "impersonation";
-    public const string Cheating = "cheating";
     public const string Spam = "spam";
     public const string SelfHarm = "self-harm";
     public const string Other = "other";
 
     public static readonly IReadOnlyList<string> All = new[]
     {
-        Harassment, Hate, Sexual, Underage, Impersonation, Cheating, Spam, SelfHarm, Other,
+        Harassment, Hate, Sexual, Underage, Impersonation, Spam, SelfHarm, Other,
     };
 }
 

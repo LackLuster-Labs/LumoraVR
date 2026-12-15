@@ -105,7 +105,7 @@ public sealed class WorldChatPanel : Component, IKeyboardPlacement, IKeepsTextFo
             _canvas.SortingOrder.Value = UserspaceRenderBands.PanelSortingOrder;
         }
         _chat = new SessionChatPanel(fonts);
-        _chat.Attach(content, 12f, 12f, () => World.Time.TotalTime, () => _canvas?.MarkLayoutDirty());
+        _chat.Attach(content, () => World.Time.TotalTime, () => _canvas?.MarkLayoutDirty(), inset: 12f);
         VrKeyboard.PlaceFor(_chat.Input!, this);
     }
 

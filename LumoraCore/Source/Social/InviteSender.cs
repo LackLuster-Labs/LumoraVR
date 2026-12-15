@@ -90,7 +90,7 @@ public static class InviteSender
                     var read = await OnWorld(world, () =>
                     {
                         for (int i = 0; i < batch.Count; i++)
-                            answers[i] = asked.Value[i] == 0 ? InviteAnswer.Refused : SessionInvites.AnswerFor(world, asked.Value[i]);
+                            answers[i] = asked.Value[i] == 0 ? InviteAnswer.Refused : SessionInvites.AnswerFor(world, asked.Value[i], batch[i]);
                         return Array.IndexOf(answers, InviteAnswer.Pending) < 0;
                     }).ConfigureAwait(false);
                     if ((read.Ok && read.Value) || waited.Elapsed >= AnswerWait)
@@ -110,9 +110,57 @@ public static class InviteSender
         {
             cleared.AddRange(ids);
         }
-        if (cleared.Count == 0)
-            return outcomes;
+        if (cleared.Count > 0)
+            await DeliverAsync(social, sessionId!, preview, cleared, outcomes, cancellationToken).ConfigureAwait(false);
+        return outcomes;
+    }
 
+    // an account that may invite just invites, anyone else puts it to the host and co-hosts first
+    // within is all the time the ask has left
+    public static async Task<InviteOutcome> LetInAsync(World world, string userId, TimeSpan within, CancellationToken cancellationToken = default)
+    {
+        var start = await OnWorld(world, () => (
+            Right: SessionInvites.RightOf(world, world.LocalUser),
+            SessionId: world.Session?.SessionId,
+            Preview: world.PreviewThumbnailBase64)).ConfigureAwait(false);
+        if (!start.Ok)
+            return new InviteOutcome(userId, InviteProblem.Bar);
+        if (start.Value.Right.Allowed)
+        {
+            var sent = await SendAsync(world, new[] { userId }, cancellationToken).ConfigureAwait(false);
+            return sent.Count > 0 ? sent[0] : new InviteOutcome(userId, InviteProblem.Bar);
+        }
+
+        var social = Engine.Current?.Social;
+        var passed = await OnWorld(world, () => SessionInvites.PassOn(world, userId, (int)within.TotalSeconds)).ConfigureAwait(false);
+        if (social == null || !passed.Ok || passed.Value == 0 || string.IsNullOrEmpty(start.Value.SessionId))
+            return new InviteOutcome(userId, InviteProblem.Bar);
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (waited.Elapsed < within)
+        {
+            if (world.IsDestroyed || world.IsDisposed)
+                return new InviteOutcome(userId, InviteProblem.NoAnswer);
+            var read = await OnWorld(world, () => (
+                Answer: SessionInvites.AnswerFor(world, passed.Value, userId),
+                Host: SessionInvites.HostOf(world) != null)).ConfigureAwait(false);
+            if (!read.Ok || !read.Value.Host)
+                return new InviteOutcome(userId, InviteProblem.NoAnswer);
+            if (read.Value.Answer == InviteAnswer.Refused)
+                return new InviteOutcome(userId, InviteProblem.Refused);
+            if (read.Value.Answer == InviteAnswer.Granted)
+            {
+                var outcomes = new List<InviteOutcome>();
+                await DeliverAsync(social, start.Value.SessionId!, start.Value.Preview, new List<string> { userId }, outcomes, cancellationToken).ConfigureAwait(false);
+                return outcomes[0];
+            }
+            await Task.Delay(250, cancellationToken).ConfigureAwait(false);
+        }
+        return new InviteOutcome(userId, InviteProblem.NoAnswer);
+    }
+
+    private static async Task DeliverAsync(ISocialService social, string sessionId, string? preview, List<string> cleared,
+        List<InviteOutcome> outcomes, CancellationToken cancellationToken)
+    {
         string? picture = null;
         if (!string.IsNullOrEmpty(preview))
         {
@@ -131,7 +179,7 @@ public static class InviteSender
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                var answer = await social.SendInviteAsync(id, sessionId!, picture).ConfigureAwait(false);
+                var answer = await social.SendInviteAsync(id, sessionId, picture).ConfigureAwait(false);
                 outcomes.Add(answer.Success ? new InviteOutcome(id, InviteProblem.None) : new InviteOutcome(id, InviteProblem.Service, answer.Message));
             }
             catch (Exception ex)
@@ -139,7 +187,6 @@ public static class InviteSender
                 outcomes.Add(new InviteOutcome(id, InviteProblem.Service, ex.Message));
             }
         }
-        return outcomes;
     }
 
     private static List<InviteOutcome> All(List<string> ids, InviteProblem problem)
@@ -177,8 +224,11 @@ public static class InviteSender
                 done.TrySetException(ex);
             }
         });
-        var finished = await Task.WhenAny(done.Task, Task.Delay(WorldWait)).ConfigureAwait(false);
-        if (finished != done.Task || !done.Task.IsCompletedSuccessfully)
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        // a world that closed meanwhile runs nothing its given, no point sitting out the rest of the wait
+        while (!done.Task.IsCompleted && waited.Elapsed < WorldWait && !world.IsDestroyed && !world.IsDisposed)
+            await Task.WhenAny(done.Task, Task.Delay(200)).ConfigureAwait(false);
+        if (!done.Task.IsCompletedSuccessfully)
             return (false, default!);
         return (true, done.Task.Result);
     }

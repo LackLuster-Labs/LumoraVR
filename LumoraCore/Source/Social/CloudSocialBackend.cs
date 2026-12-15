@@ -36,6 +36,8 @@ public sealed class CloudSocialBackend : ISocialBackend, IDisposable
         _hub.ChatRead += OnChatRead;
         _hub.Typing += OnTyping;
         _hub.MessageDeleted += OnMessageDeleted;
+        _hub.JoinAsked += OnJoinAsked;
+        _hub.JoinAskClosed += OnJoinAskClosed;
 
         client.Authenticated += OnAuthenticated;
         client.AccountIdentityChanged += OnAccountIdentityChanged;
@@ -69,6 +71,8 @@ public sealed class CloudSocialBackend : ISocialBackend, IDisposable
     public event Action<string, DateTime>? ChatRead;
     public event Action<string>? Typing;
     public event Action<ChatMessageDeletedInfo>? MessageDeleted;
+    public event Action<JoinAskInfo>? JoinAsked;
+    public event Action<JoinAskClosedInfo>? JoinAskClosed;
 
     private void OnFeedConnected() => FeedConnected?.Invoke();
     private void OnFriendRequestReceived(FriendRequestInfo request) => FriendRequestReceived?.Invoke(request);
@@ -82,6 +86,8 @@ public sealed class CloudSocialBackend : ISocialBackend, IDisposable
     private void OnChatRead(string withUserId, DateTime upTo) => ChatRead?.Invoke(withUserId, upTo);
     private void OnTyping(string fromUserId) => Typing?.Invoke(fromUserId);
     private void OnMessageDeleted(ChatMessageDeletedInfo deleted) => MessageDeleted?.Invoke(deleted);
+    private void OnJoinAsked(JoinAskInfo ask) => JoinAsked?.Invoke(ask);
+    private void OnJoinAskClosed(JoinAskClosedInfo closed) => JoinAskClosed?.Invoke(closed);
 
     private void OnAuthenticated(Lumora.Nexus.Cloud.Cdn.Session session) => Identify();
 
@@ -159,6 +165,9 @@ public sealed class CloudSocialBackend : ISocialBackend, IDisposable
     public Task<ApiResponse> DeleteMessageAsync(string userId, string messageId, bool forBoth) => _client.DeleteChatMessage(userId, messageId, forBoth);
     public Task<ApiResponse<List<ChatInviteStateInfo>>> GetInviteStatesAsync(string userId, IReadOnlyList<string> messageIds)
         => _client.GetChatInviteStates(userId, messageIds);
+    public Task<ApiResponse<List<JoinAskInfo>>> GetJoinAsksAsync() => _client.GetJoinAsks();
+    public Task<ApiResponse<JoinAskInfo>> AskToJoinAsync(string friendId) => _client.AskToJoin(friendId);
+    public Task<ApiResponse> AnswerJoinAskAsync(string askerId, string askId, bool invited) => _client.AnswerJoinAsk(askerId, askId, invited);
     public Task<bool> SendTypingAsync(string userId) => _hub.SendTypingAsync(userId);
 
     public async Task<ApiResponse<string>> UploadContentAsync(byte[] data, string extension, string? contentType)
@@ -187,6 +196,8 @@ public sealed class CloudSocialBackend : ISocialBackend, IDisposable
         _hub.ChatRead -= OnChatRead;
         _hub.Typing -= OnTyping;
         _hub.MessageDeleted -= OnMessageDeleted;
+        _hub.JoinAsked -= OnJoinAsked;
+        _hub.JoinAskClosed -= OnJoinAskClosed;
         _hub.Dispose();
     }
 }

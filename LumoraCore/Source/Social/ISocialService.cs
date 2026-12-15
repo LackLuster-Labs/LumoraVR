@@ -87,6 +87,17 @@ public interface ISocialService
     Task<ApiResponse> DeleteMessageAsync(string userId, string messageId, bool forBoth);
     Task<bool> SendTypingAsync(string userId);
 
+    // newest first. check Open, they run out by themselves
+    IReadOnlyList<IncomingJoinAsk> JoinAsks => Array.Empty<IncomingJoinAsk>();
+    JoinAskPhase JoinAskOf(string friendId, string? sessionId) => JoinAskPhase.None;
+    // null once the invite has run out
+    ChatMessageInfo? JoinInviteFrom(string friendId, string? sessionId) => null;
+    Task<ApiResponse> AskToJoinAsync(string friendId, string sessionId)
+        => Task.FromResult(ApiResponse.Fail(System.Net.HttpStatusCode.NotImplemented));
+    // invited only once the invite itself is out. first answer counts, the accounts other games drop theirs
+    Task<ApiResponse> AnswerJoinAskAsync(IncomingJoinAsk ask, bool invited)
+        => Task.FromResult(ApiResponse.Fail(System.Net.HttpStatusCode.NotImplemented));
+
     // fetch every list again, as after a reconnect
     Task RefreshAsync();
 }

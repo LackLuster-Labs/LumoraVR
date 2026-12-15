@@ -54,15 +54,18 @@ public sealed class DesktopNotices : Component
         public string Text = string.Empty;
         public Action? Open;
         public FavouriteNotice.Pill? Pill;
+        public FavouriteNotice.Pill? Other;
         public float Age;
         public bool Used;
         public float Height;
         public float Lit;
         public float PillLit;
+        public float OtherLit;
         public float Alpha = -1f;
         public float StripeShown = -1f;
         public Rect Area;
         public Rect PillArea;
+        public Rect OtherArea;
         public Slot Slot = null!;
         public RectTransform Rect = null!;
         public RoundedPanel Panel = null!;
@@ -72,6 +75,15 @@ public sealed class DesktopNotices : Component
         public Text BodyText = null!;
         public RoundedPanel? PillPanel;
         public Text? PillText;
+        public RoundedPanel? OtherPanel;
+        public Text? OtherText;
+    }
+
+    private enum Part
+    {
+        Card,
+        Pill,
+        Other,
     }
 
     private readonly List<Card> _cards = new();
@@ -99,7 +111,7 @@ public sealed class DesktopNotices : Component
     private bool _pointerKnown;
     private bool _pointerDown;
     private Card? _hover;
-    private bool _hoverPill;
+    private Part _hoverPart;
 
     private bool _dockShown;
     private float2 _dockMin;
@@ -126,12 +138,13 @@ public sealed class DesktopNotices : Component
         }
     }
 
-    internal static void Post(string title, string text, Action? open, FavouriteNotice.Pill? pill, float age = 0f)
+    internal static void Post(string title, string text, Action? open, FavouriteNotice.Pill? pill, float age = 0f,
+        FavouriteNotice.Pill? other = null)
     {
         var userspace = Engine.Current?.WorldManager?.UserspaceWorld;
         if (userspace == null || userspace.IsDestroyed)
             return;
-        userspace.RunSynchronously(() => Ensure(userspace)?.Add(title, text, open, pill, age));
+        userspace.RunSynchronously(() => Ensure(userspace)?.Add(title, text, open, pill, age, other));
     }
 
     private static DesktopNotices? Ensure(World userspace)
@@ -160,12 +173,12 @@ public sealed class DesktopNotices : Component
         base.OnDestroy();
     }
 
-    private void Add(string title, string text, Action? open, FavouriteNotice.Pill? pill, float age)
+    private void Add(string title, string text, Action? open, FavouriteNotice.Pill? pill, float age, FavouriteNotice.Pill? other)
     {
         Build();
         if (_canvasSlot == null)
             return;
-        var card = new Card { Title = title, Text = text, Open = open, Pill = pill, Age = MathF.Min(age, Linger) };
+        var card = new Card { Title = title, Text = text, Open = open, Pill = pill, Other = pill != null ? other : null, Age = MathF.Min(age, Linger) };
         BuildCard(card);
         _cards.Add(card);
         _dirty = true;
@@ -230,15 +243,16 @@ public sealed class DesktopNotices : Component
 
     internal bool Hits(in float2 point) => CardAt(point, out _) != null;
 
-    private Card? CardAt(in float2 point, out bool pill)
+    private Card? CardAt(in float2 point, out Part part)
     {
-        pill = false;
+        part = Part.Card;
         for (int i = _cards.Count - 1; i >= 0; i--)
         {
             var card = _cards[i];
             if (card.Used || (card.Open == null && card.Pill == null) || !card.Slot.ActiveSelf.Value || !card.Area.Contains(point))
                 continue;
-            pill = card.Pill != null && card.PillArea.Contains(point);
+            part = card.Pill != null && card.PillArea.Contains(point) ? Part.Pill
+                : card.Other != null && card.OtherArea.Contains(point) ? Part.Other : Part.Card;
             return card;
         }
         return null;
@@ -251,13 +265,13 @@ public sealed class DesktopNotices : Component
             _pointerId = pointerId;
             _pointerKnown = false;
         }
-        var card = CardAt(point, out bool pill);
+        var card = CardAt(point, out var part);
         if (pressed && !_pointerDown && _pointerKnown && card != null)
-            Press(card, pill);
+            Press(card, part);
         _pointerDown = pressed;
         _pointerKnown = true;
         _hover = card;
-        _hoverPill = pill;
+        _hoverPart = part;
     }
 
     internal void ClearPoint(int pointerId)
@@ -268,12 +282,17 @@ public sealed class DesktopNotices : Component
         _pointerKnown = false;
         _pointerDown = false;
         _hover = null;
-        _hoverPill = false;
+        _hoverPart = Part.Card;
     }
 
-    private void Press(Card card, bool pill)
+    private void Press(Card card, Part part)
     {
-        var run = pill ? card.Pill?.Press : card.Open;
+        var run = part switch
+        {
+            Part.Pill => card.Pill?.Press,
+            Part.Other => card.Other?.Press,
+            _ => card.Open,
+        };
         if (run == null)
             return;
         card.Used = true;
@@ -379,13 +398,24 @@ public sealed class DesktopNotices : Component
 
         if (card.Pill is not { } pill)
             return;
-        float width = System.Math.Clamp(pill.Label.Length * DashTheme.FontBody * 0.6f + PillPad * 2f, 72f, 200f);
-        var face = SettingsUI.Child(slot, "Pill", new float2(1f, 0f), new float2(1f, 0f), new float2(-Pad - width, Pad), new float2(-Pad, Pad + PillHeight));
-        card.PillPanel = SettingsUI.Panel(face, pill.Fill, color.Transparent, PillHeight * 0.5f);
-        card.PillText = SettingsUI.FillLabel(face, "Label", _strong, DashTheme.FontBody, pill.Ink);
-        card.PillText.Content.Value = pill.Label;
-        card.PillText.HitTarget.Value = false;
-        card.PillArea = new Rect(CanvasWidth * 0.5f - Pad - width, 0f, width, PillHeight);
+        float right = Pad;
+        (card.PillPanel, card.PillText, card.PillArea) = BuildPill(slot, "Pill", pill, ref right);
+        right += PillGap;
+        if (card.Other is { } other)
+            (card.OtherPanel, card.OtherText, card.OtherArea) = BuildPill(slot, "OtherPill", other, ref right);
+    }
+
+    // right = width already taken from the cards right edge, grows by this pill
+    private (RoundedPanel, Text, Rect) BuildPill(Slot card, string name, in FavouriteNotice.Pill pill, ref float right)
+    {
+        float width = System.Math.Clamp(FavouriteNotice.Ems(pill.Label) * DashTheme.FontBody + PillPad * 2f, 72f, 200f);
+        var face = SettingsUI.Child(card, name, new float2(1f, 0f), new float2(1f, 0f), new float2(-right - width, Pad), new float2(-right, Pad + PillHeight));
+        var panel = SettingsUI.Panel(face, pill.Fill, color.Transparent, PillHeight * 0.5f);
+        var text = SettingsUI.FillLabel(face, "Label", _strong, DashTheme.FontBody, pill.Ink);
+        text.Content.Value = pill.Label;
+        text.HitTarget.Value = false;
+        right += width;
+        return (panel, text, new Rect(CanvasWidth * 0.5f - right, 0f, width, PillHeight));
     }
 
     private void Layout()
@@ -415,6 +445,8 @@ public sealed class DesktopNotices : Component
             }
             if (card.Pill != null)
                 card.PillArea = new Rect(card.PillArea.x, card.Area.y + Pad, card.PillArea.width, PillHeight);
+            if (card.Other != null)
+                card.OtherArea = new Rect(card.OtherArea.x, card.Area.y + Pad, card.OtherArea.width, PillHeight);
             along += card.Height + Gap;
         }
         StackHeight = _cards.Count == 0 ? 0f : MathF.Min(CanvasHeight, MathF.Max(0f, along - Gap));
@@ -487,13 +519,15 @@ public sealed class DesktopNotices : Component
                 continue;
             float alpha = card.Age <= Linger ? 1f : MathF.Max(0f, 1f - (card.Age - Linger) / FadeTime);
             bool onCard = !card.Used && ReferenceEquals(card, _hover);
-            float lit = Toward(card.Lit, onCard && !_hoverPill && card.Open != null ? 1f : 0f, step);
-            float pillLit = Toward(card.PillLit, onCard && _hoverPill ? 1f : 0f, step);
-            if (alpha == card.Alpha && lit == card.Lit && pillLit == card.PillLit)
+            float lit = Toward(card.Lit, onCard && _hoverPart == Part.Card && card.Open != null ? 1f : 0f, step);
+            float pillLit = Toward(card.PillLit, onCard && _hoverPart == Part.Pill ? 1f : 0f, step);
+            float otherLit = Toward(card.OtherLit, onCard && _hoverPart == Part.Other ? 1f : 0f, step);
+            if (alpha == card.Alpha && lit == card.Lit && pillLit == card.PillLit && otherLit == card.OtherLit)
                 continue;
             card.Alpha = alpha;
             card.Lit = lit;
             card.PillLit = pillLit;
+            card.OtherLit = otherLit;
             var fill = color.Lerp(PanelColor, PanelLit, lit);
             SettingsUI.SetPaint(card.Panel, Fade(fill, alpha), Fade(DashTheme.OutlineStrong, alpha));
             SettingsUI.SetFill(card.Stripe, Fade(Pink, alpha));
@@ -510,6 +544,11 @@ public sealed class DesktopNotices : Component
             {
                 SettingsUI.SetFill(card.PillPanel, Fade(color.Lerp(pill.Fill, pill.HoverFill, pillLit), alpha));
                 Ink(card.PillText, Fade(pill.Ink, alpha));
+            }
+            if (card.Other is { } other && card.OtherPanel != null && card.OtherText != null)
+            {
+                SettingsUI.SetFill(card.OtherPanel, Fade(color.Lerp(other.Fill, other.HoverFill, otherLit), alpha));
+                Ink(card.OtherText, Fade(other.Ink, alpha));
             }
         }
     }
@@ -537,8 +576,9 @@ public sealed class DesktopNotices : Component
                 string title = card.Title, text = card.Text;
                 var open = card.Open;
                 var pill = card.Pill;
+                var other = card.Other;
                 float age = card.Age;
-                focus.RunSynchronously(() => FavouriteNotice.ShowLocal(focus, null, title, text, open, pill, age));
+                focus.RunSynchronously(() => FavouriteNotice.ShowLocal(focus, null, title, text, open, pill, age, other));
             }
             card.Slot.Destroy();
         }

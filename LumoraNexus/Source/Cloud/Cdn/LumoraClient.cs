@@ -1172,6 +1172,18 @@ public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
         return GetAsync<List<ChatInviteStateInfo>>($"{ServiceConfig.Current.ApiBase}/api/chats/{Uri.EscapeDataString(userId)}/invites?ids={ids}");
     }
 
+    // open asks to be let in, both ways
+    public Task<ApiResponse<List<JoinAskInfo>>> GetJoinAsks()
+        => GetAsync<List<JoinAskInfo>>($"{ServiceConfig.Current.ApiBase}/api/joinasks");
+
+    // the service works out where the friend is
+    public Task<ApiResponse<JoinAskInfo>> AskToJoin(string friendId)
+        => PostAsync<JoinAskInfo>($"{ServiceConfig.Current.ApiBase}/api/joinasks", new { UserId = friendId });
+
+    // the asked friend only. invited = the invite is already on its way to them
+    public Task<ApiResponse> AnswerJoinAsk(string askerId, string askId, bool invited)
+        => PostAsync($"{ServiceConfig.Current.ApiBase}/api/joinasks/{Uri.EscapeDataString(askerId)}/answer", new { Id = askId, Invited = invited });
+
     #endregion
 
     #region Content

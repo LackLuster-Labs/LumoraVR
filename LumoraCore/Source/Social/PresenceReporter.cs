@@ -200,7 +200,11 @@ public sealed class PresenceReporter : IDisposable
             sessionId = null;
 
         bool membersOnly = forGroup && level == World.WorldAccessLevel.GroupMembers;
-        bool joinable = findable && sessionId != null && settings != null && !membersOnly
+        // the host reports the second its world opens but the directory takes a few more to list it, without this friends
+        // get told it ended till the next report a whole bloody minute on. flips once its listed and that sends another
+        // at once - xlinka
+        bool listed = !world.IsAuthority || session?.IsListed == true;
+        bool joinable = findable && listed && sessionId != null && settings != null && !membersOnly
             && settings.AllowJoin.Value && world.UserCount < System.Math.Max(1, settings.MaxUsers.Value);
 
         return new PresenceReportBody
@@ -209,6 +213,7 @@ public sealed class PresenceReporter : IDisposable
             WorldName = findable ? DisplayName(world) : WorldManager.IsLocalHome(world) ? null : UnfindableWorld,
             AccessLevel = (hidden ? SessionVisibility.Private : visibility).ToString(),
             Joinable = joinable,
+            TakesAsks = joinable && EngineSettings.NoticeJoinAsks,
             Platform = platform,
         };
     }

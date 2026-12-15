@@ -147,6 +147,8 @@ public record PresenceInfo
     [JsonPropertyName("worldId")] public string? WorldId { get; init; }
     [JsonPropertyName("joinable")] public bool Joinable { get; init; }
     [JsonPropertyName("joinStatus")] public string? JoinStatus { get; init; }
+    // only set next to "restricted", the friends game accepts join asks. an older service never sends it
+    [JsonPropertyName("takesAsks")] public bool TakesAsks { get; init; }
     [JsonPropertyName("isPrivate")] public bool IsPrivate { get; init; }
     [JsonPropertyName("platform")] public string? Platform { get; init; }
     [JsonPropertyName("lastSeen")] public DateTime? LastSeen { get; init; }
@@ -163,6 +165,8 @@ public record PresenceReportBody
     [JsonPropertyName("accessLevel")] public string? AccessLevel { get; init; }
     [JsonPropertyName("joinable")] public bool Joinable { get; init; }
     [JsonPropertyName("platform")] public string? Platform { get; init; }
+    // this game shows asks from friends who cant get in here
+    [JsonPropertyName("takesAsks")] public bool TakesAsks { get; init; }
 }
 
 public record FriendInfo
@@ -290,6 +294,33 @@ public record ChatMessageDeletedInfo
     [JsonPropertyName("wasUnread")] public bool WasUnread { get; init; }
 }
 
+// an open ask to be let in where a friend is, the person fields are the other account's
+// seconds count from when the service answered, two clocks never have to agree
+public record JoinAskInfo
+{
+    [JsonPropertyName("id")] public string Id { get; init; } = "";
+    [JsonPropertyName("userId")] public string UserId { get; init; } = "";
+    [JsonPropertyName("username")] public string Username { get; init; } = "";
+    [JsonPropertyName("nameColor")] public string NameColor { get; init; } = "";
+    [JsonPropertyName("avatarHash")] public string? AvatarHash { get; init; }
+    [JsonPropertyName("animatedPictures")] public bool AnimatedPictures { get; init; }
+    [JsonPropertyName("incoming")] public bool Incoming { get; init; }
+    [JsonPropertyName("sessionId")] public string SessionId { get; init; } = "";
+    [JsonPropertyName("secondsOld")] public int SecondsOld { get; init; }
+    [JsonPropertyName("secondsLeft")] public int SecondsLeft { get; init; }
+    // seconds until another ask is accepted when nothing comes of this one
+    [JsonPropertyName("againSeconds")] public int AgainSeconds { get; init; }
+}
+
+// Invited false is any no, the service never says whose
+public record JoinAskClosedInfo
+{
+    [JsonPropertyName("id")] public string Id { get; init; } = "";
+    [JsonPropertyName("userId")] public string UserId { get; init; } = "";
+    [JsonPropertyName("invited")] public bool Invited { get; init; }
+    [JsonPropertyName("againSeconds")] public int AgainSeconds { get; init; }
+}
+
 public record ChatSummaryInfo
 {
     [JsonPropertyName("userId")] public string UserId { get; init; } = "";
@@ -312,6 +343,8 @@ public static class SocialHubEvents
     public const string ChatRead = "ChatRead";                             // string withUserId, DateTime upTo
     public const string Typing = "Typing";                                 // string fromUserId
     public const string MessageDeleted = "MessageDeleted";                 // ChatMessageDeletedInfo
+    public const string JoinAsked = "JoinAsked";                           // JoinAskInfo
+    public const string JoinAskClosed = "JoinAskClosed";                   // JoinAskClosedInfo
 }
 
 public static class SocialHubMethods
