@@ -81,6 +81,9 @@ public class LocalViewOverride : ImplementableComponent<IHook>
         FindBoundRenderers(output);
     }
 
+    // ignores the SkinnedMeshRenderers list, a moved bone moves every mesh rigged to it
+    public void CollectBoundRenderers(List<SkinnedMeshRenderer> output) => FindBoundRenderers(output);
+
     // adds missing skinned meshes rigged here, removes ones whose loaded mesh binds nothing here, listed while still
     // loading. returns how many were added
     public int ListBoundRenderers()

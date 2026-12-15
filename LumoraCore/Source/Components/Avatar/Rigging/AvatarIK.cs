@@ -3153,6 +3153,15 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         return true;
     }
 
+    // offset of the tracked grip from the wrist bone, HandTargetFor takes it off again
+    internal bool TryGetHandOffset(bool right, out float3 position, out floatQ rotation)
+    {
+        var offset = right ? _rightHandOffset : _leftHandOffset;
+        position = offset.Valid ? offset.LocalPosition : float3.Zero;
+        rotation = offset.Valid ? offset.LocalRotation : floatQ.Identity;
+        return offset.Valid;
+    }
+
     internal bool TryGetHandGripPoint(bool right, out float3 point)
     {
         point = default;

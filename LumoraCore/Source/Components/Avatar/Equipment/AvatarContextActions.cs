@@ -23,7 +23,8 @@ public class AvatarContextActions : ContextMenuOffer
             var targetSlot = avatarRoot.Slot;
             page.AddItem(new ContextMenuItem
             {
-                Colour = ActionColour.EquipAvatar,
+                Colour = RingColour.EquipAvatar,
+                IconPath = "avatar",
                 Label = AvatarLocale.Equip.Resolve(),
                 FillColor = new[] { 0.14f, 0.30f, 0.18f, 0.92f },
                 OnPressed = _ =>

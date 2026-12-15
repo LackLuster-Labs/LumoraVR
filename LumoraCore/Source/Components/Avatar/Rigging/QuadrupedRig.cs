@@ -86,20 +86,18 @@ public class QuadrupedRig : Component
             return;
         }
 
-        // <NOIK> on an animal marks the anatomy, real legs are tagged for the humanoid rig to skip, with a plain
-        // proxy chain
-        // anatomical set = tagged bones and all below. when present the untagged proxy chain is ignored for limbs
-        // body bones stay open to both, a rig with no tagged bones still has to work -xlinka
+        // <NOIK> means two things on an animal. some models carry a humanoid rig next to the animal one and
+        // tag the real legs so humanoid IK skips them, then the tagged bones and everything below are the
+        // legs and untagged chains are ignored
+        // otherwise the tag just keeps IK off a bone, same as on a humanoid
+        // body bones can come from either, a rig with no tags still has to work - xlinka
         var anatomical = new HashSet<Slot>();
-        bool hasTaggedAnatomy = false;
         for (int i = 0; i < skeleton.BoneCount; i++)
         {
-            var boneSlot = skeleton.BoneSlots[i];
-            if (boneSlot == null || !HumanoidRig.IsExcludedFromIK(skeleton.BoneNames[i]))
-                continue;
-            hasTaggedAnatomy = true;
-            MarkSubtree(boneSlot, anatomical);
+            if (skeleton.BoneSlots[i] is { } tagged && HumanoidRig.IsExcludedFromIK(skeleton.BoneNames[i]))
+                MarkSubtree(tagged, anatomical);
         }
+        bool hasTaggedAnatomy = HoldsLegs(skeleton, anatomical);
 
         System.Array.Clear(_statedEnd, 0, _statedEnd.Length);
         var slots = new List<Slot>();
@@ -107,7 +105,7 @@ public class QuadrupedRig : Component
         for (int i = 0; i < skeleton.BoneCount; i++)
         {
             var boneSlot = skeleton.BoneSlots[i];
-            if (boneSlot == null)
+            if (boneSlot == null || (!hasTaggedAnatomy && HumanoidRig.IsExcludedFromIK(skeleton.BoneNames[i])))
                 continue;
 
             var node = ClassifyBoneName(skeleton.BoneNames[i], out bool guessedEnd);
@@ -197,6 +195,54 @@ public class QuadrupedRig : Component
         LogGirdleSpan("populate");
         DumpRig();
     }
+
+    // three legs or more among these bones, a leg being two of upper, lower and foot
+    private static bool HoldsLegs(SkeletonBuilder skeleton, HashSet<Slot> bones)
+    {
+        if (bones.Count < 6)
+            return false;
+        var parts = new Dictionary<QuadLimbId, int>();
+        for (int i = 0; i < skeleton.BoneCount; i++)
+        {
+            if (skeleton.BoneSlots[i] is not { } slot || !bones.Contains(slot))
+                continue;
+            var node = ClassifyBoneName(skeleton.BoneNames[i], out _);
+            if (!QuadLimb.IsLimbNode(node))
+                continue;
+            var limb = QuadLimb.LimbOf(node);
+            int segment = (int)node - (int)QuadLimb.Base(limb);
+            if (segment is QuadLimb.SegUpper or QuadLimb.SegLower or QuadLimb.SegPaw)
+                parts[limb] = (parts.TryGetValue(limb, out int had) ? had : 0) | 1 << segment;
+        }
+        int legs = 0;
+        foreach (int had in parts.Values)
+        {
+            if (System.Numerics.BitOperations.PopCount((uint)had) >= 2)
+                legs++;
+        }
+        return legs >= 3;
+    }
+
+    // true when the <NOIK> bones are the animals real legs, read from the bone map so every machine agrees
+    private bool TagsAreAnatomy
+    {
+        get
+        {
+            for (int i = 0; i < QuadLimb.Count; i++)
+            {
+                for (int segment = QuadLimb.SegScapula; segment <= QuadLimb.SegPaw; segment++)
+                {
+                    if (HumanoidRig.IsExcludedFromIK(TryGetLimbBone((QuadLimbId)i, segment)?.SlotName.Value))
+                        return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    // <NOIK> in the name keeps IK off a bone and it just follows its parent, except where the tag marks the real legs
+    public bool LeavesOut(Slot? bone)
+        => bone != null && HumanoidRig.IsExcludedFromIK(bone.SlotName.Value) && !TagsAreAnatomy;
 
     // map from the layout not the names, taur front legs are named like a persons
     // paw references still re-key the corners. forward = front girdle minus rear, no votes, the map knows which end
@@ -369,7 +415,10 @@ public class QuadrupedRig : Component
             return;
         var top = chestFirst ? chest : pelvis;
         for (var bone = (chestFirst ? pelvis : chest).Parent; bone != null && bone != top; bone = bone.Parent)
-            path.Add(bone);
+        {
+            if (!LeavesOut(bone))
+                path.Add(bone);
+        }
         if (!chestFirst)
             path.Reverse();
         for (var node = QuadNode.Spine0; node <= QuadNode.Spine3; node++)
@@ -740,7 +789,7 @@ public class QuadrupedRig : Component
             seen.Add(s);
         for (var s = right.Parent; s != null; s = s.Parent)
         {
-            if (seen.Contains(s))
+            if (seen.Contains(s) && !LeavesOut(s))
                 return s;
         }
         return null;
@@ -830,7 +879,8 @@ public class QuadrupedRig : Component
             {
                 if (parent == Slot)
                     break;
-                result.Add(parent);
+                if (!LeavesOut(parent))
+                    result.Add(parent);
                 if (parent == common)
                     break;
             }

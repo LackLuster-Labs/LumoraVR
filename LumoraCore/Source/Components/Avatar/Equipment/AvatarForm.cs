@@ -172,7 +172,8 @@ public class AvatarForm : Component, IAvatarEquippable
             break;
         }
 
-        menu.OpenConfirm(AvatarLocale.EquipQuestion.Resolve(), AvatarLocale.Equip.Resolve(), new[] { 0.14f, 0.30f, 0.18f, 0.92f }, TryEquip, ctx);
+        menu.OpenConfirm(AvatarLocale.EquipQuestion.Resolve(), AvatarLocale.Equip.Resolve(), new[] { 0.14f, 0.30f, 0.18f, 0.92f }, TryEquip, ctx,
+            UI.RingColour.EquipAvatar, "avatar");
     }
 
     private void TryEquip()

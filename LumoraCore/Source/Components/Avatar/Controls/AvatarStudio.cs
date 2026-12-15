@@ -800,7 +800,7 @@ public sealed class AvatarStudio : Component
         var panel = panelSlot.AttachComponent<PanelShell>();
         panel.SetTitle(AvatarStudioLocale.Title);
         // height covers the mirror option and leg-fit row, this layout doesn't scroll so controls spill below if it's short -xlinka
-        panel.Size.Value = new float2(400f, 910f);
+        panel.Size.Value = new float2(400f, 954f);
         panel.TitleTextSize.Value = 22f;
         panel.HeaderHeight.Value = 52f;
         panel.AllowGrab.Value = true;
@@ -860,6 +860,9 @@ public sealed class AvatarStudio : Component
         SetRowHeight(b, 38f);
         Round(b.Button(AvatarStudioLocale.AlignToolAnchors, OnToolAnchors, DashTheme.SurfaceHover), DashTheme.RadiusControl);
 
+        SetRowHeight(b, 38f);
+        Gate(b.Button(AvatarStudioLocale.ShowBones, OnShowBones, DashTheme.SurfaceHover), needsHead: false);
+
         AddToggleRow(b, ToggleRows[0].Label, ToggleRows[0].State);
 
         SetRowHeight(b, 50f);
@@ -910,7 +913,26 @@ public sealed class AvatarStudio : Component
     }
     [SyncMethod] private void OnAlignAll(Button button, UIInteractionContext context) => AlignMarkersToRig();
     [SyncMethod] private void OnToolAnchors(Button button, UIInteractionContext context) => AlignToolAnchors();
+    [SyncMethod] private void OnShowBones(Button button, UIInteractionContext context) => ShowBones();
     [SyncMethod] private void OnCreate(Button button, UIInteractionContext context) => RunCreate();
+
+    private void ShowBones()
+    {
+        var rig = RequireRig();
+        var avatar = rig == null ? null : ResolveAvatarRoot(rig);
+        if (avatar == null || avatar.IsDestroyed || World == null)
+            return;
+        RigReport.Spawn(World, avatar.SlotName.Value ?? "Model", BoneReport(avatar, rig!), Slot.GlobalPosition);
+    }
+
+    internal string BoneReport(Slot avatar, HumanoidRig rig)
+    {
+        string name = avatar.SlotName.Value ?? "Model";
+        var bones = OwnParts.Component<SkeletonBuilder>(avatar) ?? OwnParts.Component<SkeletonBuilder>(rig.Slot);
+        return QuadrupedMode.Value && ResolveQuadRig(avatar, rig) is { } animal
+            ? RigReport.DescribeFourLegs(animal, bones, name)
+            : RigReport.Describe(rig, bones, name);
+    }
 
     // close fires on the pressing machine, so every machine listens
     private void WirePanel()
@@ -1610,6 +1632,15 @@ public sealed class AvatarStudio : Component
         var avatar = ResolveAvatarRoot(rig);
         if (avatar == null || avatar.IsDestroyed)
             return;
+
+        // four legs picked but not all four found, stop here or it comes out as a person standing on two of them
+        if (QuadrupedMode.Value && World != null && ResolveQuadRig(avatar, rig) is { IsQuadruped: false })
+        {
+            string animalName = avatar.SlotName.Value ?? "Model";
+            RigReport.Spawn(World, animalName, BoneReport(avatar, rig), Slot.GlobalPosition);
+            LumoraLogger.Warn($"AvatarStudio: '{animalName}' has no four whole legs; create refused, report put up");
+            return;
+        }
 
         // a rig that isn't a whole body would get IK over half a skeleton, say what's missing and stop before anything
         // on the model changes

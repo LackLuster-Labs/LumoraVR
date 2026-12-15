@@ -31,6 +31,124 @@ public static class RigReport
                 text.Append("  ").AppendLine(node.ToString());
         }
 
+        AddLeftOut(text, skeleton, static name => HumanoidRig.IsExcludedFromIK(name));
+        AddBones(text, skeleton, rig.Slot, bone => rig.GetBoneType(bone) is var node && node != BodyNode.NONE ? node.ToString() : null,
+            static name => HumanoidRig.ClassifyBoneName(name, out bool guess) is var node && node != BodyNode.NONE ? (node.ToString(), guess) : (null, false));
+        return text.ToString();
+    }
+
+    public static string DescribeFourLegs(QuadrupedRig rig, SkeletonBuilder? skeleton, string modelName)
+    {
+        var text = new StringBuilder();
+        text.AppendLine(rig.IsQuadruped
+            ? "Avatar.RigReport.FourLegs".AsLocale("{0} reads as an animal on four legs.", modelName).Resolve()
+            : "Avatar.RigReport.NotFourLegs".AsLocale("{0} does not read as four legs yet. Anything missing is marked below.", modelName).Resolve());
+        text.AppendLine();
+        text.AppendLine("Avatar.RigReport.Took".AsLocale("The bone each part took:").Resolve());
+        string missing = "Avatar.RigReport.None".AsLocale("missing").Resolve();
+
+        void Line(LocaleText part, string bones, bool needed)
+        {
+            if (bones.Length == 0 && !needed)
+                return;
+            text.Append("  ").Append(part.Resolve()).Append(": ").AppendLine(bones.Length == 0 ? missing : bones);
+        }
+
+        string Bones(QuadNode from, QuadNode to)
+        {
+            var names = new List<string>();
+            for (var node = from; node <= to; node++)
+            {
+                if (rig.TryGetBone(node) is { IsDestroyed: false } bone)
+                    names.Add(bone.SlotName.Value);
+            }
+            return string.Join(" > ", names);
+        }
+
+        Line("Avatar.RigReport.Part.Hips".AsLocale("Hips"), Bones(QuadNode.Pelvis, QuadNode.Pelvis), true);
+        Line("Avatar.RigReport.Part.Spine".AsLocale("Spine"), Bones(QuadNode.Spine0, QuadNode.Spine3), false);
+        Line("Avatar.RigReport.Part.Chest".AsLocale("Chest (carries the front legs)"), Bones(QuadNode.Chest, QuadNode.Chest), true);
+        Line("Avatar.RigReport.Part.Neck".AsLocale("Neck"), NeckBones(rig), true);
+        Line("Avatar.RigReport.Part.Head".AsLocale("Head"), Bones(QuadNode.Head, QuadNode.Head), true);
+        Line("Avatar.RigReport.Part.Jaw".AsLocale("Jaw"), Bones(QuadNode.Jaw, QuadNode.Jaw), false);
+        var legs = new[]
+        {
+            "Avatar.RigReport.Part.FrontLeft".AsLocale("Front left leg"), "Avatar.RigReport.Part.FrontRight".AsLocale("Front right leg"),
+            "Avatar.RigReport.Part.RearLeft".AsLocale("Rear left leg"), "Avatar.RigReport.Part.RearRight".AsLocale("Rear right leg"),
+        };
+        for (int i = 0; i < QuadLimb.Count; i++)
+        {
+            var limb = (QuadLimbId)i;
+            string chain = Bones(QuadLimb.Segment(limb, QuadLimb.SegScapula), QuadLimb.Segment(limb, QuadLimb.SegToe));
+            var lacks = new List<string>();
+            if (rig.TryGetLimbBone(limb, QuadLimb.SegUpper) == null)
+                lacks.Add("Avatar.RigReport.Need.Upper".AsLocale("upper leg").Resolve());
+            if (rig.TryGetLimbBone(limb, QuadLimb.SegLower) == null)
+                lacks.Add("Avatar.RigReport.Need.Lower".AsLocale("lower leg").Resolve());
+            if (rig.TryGetLimbBone(limb, QuadLimb.SegPaw) == null)
+                lacks.Add("Avatar.RigReport.Need.Foot".AsLocale("foot").Resolve());
+            if (lacks.Count > 0 && chain.Length > 0)
+                chain += "   (" + missing + ": " + string.Join(", ", lacks) + ")";
+            Line(legs[i], chain, true);
+        }
+        Line("Avatar.RigReport.Part.Tail".AsLocale("Tail"), Bones(QuadNode.Tail0, QuadNode.Tail7), false);
+
+        AddLeftOut(text, skeleton, null, rig);
+        text.AppendLine();
+        text.AppendLine("Avatar.RigReport.Names".AsLocale(DefaultNames).Resolve());
+
+        var keyed = new Dictionary<Slot, QuadNode>();
+        foreach (var node in rig.Bones.Keys)
+        {
+            if (rig.TryGetBone(node) is { IsDestroyed: false } bone)
+                keyed[bone] = node;
+        }
+        AddBones(text, skeleton, rig.Slot, bone => keyed.TryGetValue(bone, out var node) ? node.ToString() : null,
+            static name => QuadrupedRig.ClassifyBoneName(name, out bool guess) is var node && node != QuadNode.NONE ? (node.ToString(), guess) : (null, false));
+        return text.ToString();
+    }
+
+    private const string DefaultNames =
+        "The words it looks for in a bone's name:\n  Hips: hips, pelvis, croup, sacrum\n  Spine: spine, back, lumbar\n  Chest: chest, ribcage, withers\n  Neck: neck\n  Head: head, skull\n  Jaw: jaw, mandible, chin\n  Tail: tail\n  Which legs: front or fore, rear or hind, and a side (.L, _R, Left, Right)\n  Shoulder: shoulder, scapula, clavicle\n  Upper leg: leg, thigh, upperleg, humerus, femur\n  Lower leg: knee, shin, calf, forearm, elbow, hock\n  Foot: foot, hoof, paw, ankle, wrist\n  Toes: toe, digit\nThe chest and the spine also go by where the legs join, so an odd name there does no harm.";
+
+    // every bone the neck solve bends, not only the ones named neck
+    private static string NeckBones(QuadrupedRig rig)
+    {
+        if (rig.TryGetBone(QuadNode.Head) is not { IsDestroyed: false } head)
+            return string.Empty;
+        var body = new HashSet<Slot>();
+        for (var at = rig.TryGetBone(QuadNode.Chest) ?? rig.TryGetBone(QuadNode.Pelvis); at != null && at != rig.Slot; at = at.Parent)
+            body.Add(at);
+        var names = new List<string>();
+        for (var at = head.Parent; at != null && at != rig.Slot && !body.Contains(at); at = at.Parent)
+        {
+            if (!rig.LeavesOut(at))
+                names.Insert(0, at.SlotName.Value);
+        }
+        return string.Join(" > ", names);
+    }
+
+    private static void AddLeftOut(StringBuilder text, SkeletonBuilder? skeleton, Func<string, bool>? tagged, QuadrupedRig? animal = null)
+    {
+        var names = new List<string>();
+        if (skeleton != null)
+        {
+            for (int i = 0; i < skeleton.BoneCount; i++)
+            {
+                if (skeleton.BoneSlots[i] is { IsDestroyed: false } bone
+                    && (animal != null ? animal.LeavesOut(bone) : tagged!(skeleton.BoneNames[i])))
+                    names.Add(bone.SlotName.Value);
+            }
+        }
+        text.AppendLine();
+        text.AppendLine("Avatar.RigReport.NoIk".AsLocale("Put <NOIK> in a bone's name to keep the setup off it, the bone then just rides along.").Resolve());
+        if (names.Count > 0)
+            text.Append("  ").Append("Avatar.RigReport.LeftOut".AsLocale("Left alone for that:").Resolve()).Append(' ').AppendLine(string.Join(", ", names));
+    }
+
+    private static void AddBones(StringBuilder text, SkeletonBuilder? skeleton, Slot? fallback, Func<Slot, string?> taken,
+        Func<string, (string? Node, bool Guess)> reads)
+    {
         text.AppendLine();
         text.AppendLine("Avatar.RigReport.Bones".AsLocale("Every bone, and what it was taken for (- is not used):").Resolve());
         var bones = new HashSet<Slot>();
@@ -40,13 +158,12 @@ public static class RigReport
                 if (bone != null && !bone.IsDestroyed)
                     bones.Add(bone);
         }
-        var top = skeleton?.RootBone.Target?.Parent ?? rig.Slot;
+        var top = skeleton?.RootBone.Target?.Parent ?? fallback;
         int written = 0;
         if (top != null)
             Walk(top, 0);
         if (written >= MaxBones)
             text.AppendLine("Avatar.RigReport.Cut".AsLocale("(and more, cut at {0} bones)", MaxBones).Resolve());
-        return text.ToString();
 
         void Walk(Slot slot, int depth)
         {
@@ -57,14 +174,10 @@ public static class RigReport
                 int next = depth;
                 if (bones.Count == 0 || bones.Contains(child))
                 {
-                    var keyed = rig.GetBoneType(child);
-                    var read = HumanoidRig.ClassifyBoneName(child.SlotName.Value, out bool guess);
-                    text.Append(' ', 2 + depth * 2).Append(child.SlotName.Value).Append("  ");
-                    if (keyed != BodyNode.NONE)
-                        text.Append(keyed);
-                    else
-                        text.Append('-');
-                    if (read != BodyNode.NONE && read != keyed)
+                    var keyed = taken(child);
+                    var (read, guess) = reads(child.SlotName.Value);
+                    text.Append(' ', 2 + depth * 2).Append(child.SlotName.Value).Append("  ").Append(keyed ?? "-");
+                    if (read != null && read != keyed)
                         text.Append("   (").Append("Avatar.RigReport.Read".AsLocale("name reads {0}", read + (guess ? "?" : "")).Resolve()).Append(')');
                     text.AppendLine();
                     written++;

@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System.Collections.Generic;
+using Helio.UI;
 using Lumora.Core;
 using Lumora.Core.Input;
 using Lumora.Core.Math;
@@ -10,8 +11,14 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 namespace Lumora.Core.Components.Avatar;
 
 [ComponentCategory("Rendering")]
-public class HumanoidRig : Component
+public class HumanoidRig : Component, ILiveInspectorBody, IInspectorActionHandler
 {
+    public string InspectorState() => RagdollInspector.State(this);
+
+    public void BuildInspectorBody(UIBuilder ui) => RagdollInspector.Build(ui, this);
+
+    public void HandleInspectorAction(string argument) => RagdollInspector.Act(this, argument);
+
     public readonly struct LimbPoseGuide
     {
         public readonly bool HasEndDirection;

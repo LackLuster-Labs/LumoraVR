@@ -64,6 +64,14 @@ public static class PoseMode
         });
     }
 
+    public static bool BallsHidden => BallsHiddenIn(Focused);
+
+    public static bool BallsHiddenIn(World? world) => BodyPoser.In(world)?.BallsHidden == true;
+
+    public static void HideBalls(bool hide) => HideBalls(Focused, hide);
+
+    public static void HideBalls(World? world, bool hide) => BodyPoser.In(world)?.HideBalls(hide);
+
     // what the last keep or recall did, for the dash to say. number 0 = nothing yet -xlinka
     public static int NotedNumber { get; private set; }
     public static bool NotedKeep { get; private set; }

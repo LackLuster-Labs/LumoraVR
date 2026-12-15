@@ -7,8 +7,8 @@ namespace Lumora.Core.Components.Avatar;
 
 public static class AvatarLocale
 {
-    public static readonly LocaleText Equip = "Avatar.Equip".AsLocale("Wear Avatar");
-    public static readonly LocaleText EquipQuestion = "Avatar.EquipQuestion".AsLocale("Wear this avatar?");
+    public static readonly LocaleText Equip = "Avatar.Equip".AsLocale("Equip Avatar");
+    public static readonly LocaleText EquipQuestion = "Avatar.EquipQuestion".AsLocale("Equip Avatar?");
     public static readonly LocaleText Sit = "Avatar.Seat.Sit".AsLocale("Sit");
 
     public static readonly LocaleText Occupant = "Inspector.Seat.Occupant".AsLocale("Occupant");
@@ -29,6 +29,7 @@ public static class AvatarLocale
 
     public static readonly LocaleText NeedsHeadset = "Calibration.Trackers.NeedsHeadset".AsLocale("Needs a headset");
     public static readonly LocaleText NeedsTracker = "Calibration.Trackers.NeedsTracker".AsLocale("Connect a tracker first");
+    public static readonly LocaleText TrackersSwitchedOff = "Calibration.Trackers.SwitchedOff".AsLocale("All your trackers are switched off. Switch one on under Settings, Devices");
     public static readonly LocaleText TrackersNotShared = "Calibration.Trackers.NotShared".AsLocale("No trackers here. Your VR runtime doesn't hand trackers to games");
     public static LocaleText TrackersWithoutRole(int count) => "Calibration.Trackers.NoRole".AsLocale("{0, plural, one {# tracker has no role, so your VR runtime keeps it from games} other {# trackers have no role, so your VR runtime keeps them from games}}. Give each one a role, in SteamVR under Settings, Controllers, Manage Trackers", count);
     public static readonly LocaleText NeedsHumanoid = "Calibration.Trackers.NeedsHumanoid".AsLocale("Needs a humanoid avatar");

@@ -93,6 +93,17 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
 
     internal bool IsMine => _mine;
 
+    internal bool BallsHidden => _ballsHidden;
+
+    internal void HideBalls(bool hide)
+    {
+        if (_mine && Active.Value && !IsDestroyed)
+            _ballsHidden = hide;
+    }
+
+    internal static BodyPoser? In(World? world)
+        => world != null && Posing.TryGetValue(world, out var poser) && !poser.IsDestroyed ? poser : null;
+
     public static bool IsPosing(World? world)
         => world != null && Posing.TryGetValue(world, out var poser) && !poser.IsDestroyed;
 
@@ -260,6 +271,8 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
     private readonly Handle?[] _handles = new Handle?[PartCount];
     private readonly bool[] _moved = new bool[PartCount];
     private Slot? _handleRoot;
+    // handles hidden on this machine only, shown again the next time pose mode is turned on - xlinka
+    private volatile bool _ballsHidden;
     private readonly List<Slot> _floorExclude = new(1);
 
     private sealed class Handle
@@ -929,6 +942,9 @@ public sealed class BodyPoser : UserRootPart, IPoseFilter
                 stale.Destroy();
             _handles[i] = MakeHandle((Part)i);
         }
+        // a grabbed handle is parented to the hand, so hiding the root only catches it once its let go
+        if (_handleRoot.ActiveSelf.Value == _ballsHidden)
+            _handleRoot.ActiveSelf.Value = !_ballsHidden;
     }
 
     private Handle MakeHandle(Part part)

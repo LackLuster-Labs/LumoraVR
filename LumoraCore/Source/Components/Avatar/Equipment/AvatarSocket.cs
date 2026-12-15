@@ -211,7 +211,8 @@ public class AvatarSocket : UserRootPart
                 smoothSlot.Persistent.Value = false;
                 _autoSmoothing = smoothSlot.AttachComponent<PoseSmoother>();
                 _autoSmoothing.PositionSmoothSpeed.Value = -1f;
-                AddFilter(_autoSmoothing, int.MinValue);
+                // the lowest priority runs last and thats GrabPoseHand. smoothing after it would make the hand trail the held item
+                AddFilter(_autoSmoothing, int.MinValue + 1);
             }
             float speed = RotationSpeedFor(amount);
             if (_autoSmoothing.RotationSmoothSpeed.Value != speed)

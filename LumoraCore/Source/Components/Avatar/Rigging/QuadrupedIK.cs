@@ -371,6 +371,29 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
             height = InputInterface.DEFAULT_USER_HEIGHT;
         userRoot.SetAvatarTrackingOffset(view - float3.Up * StandingEyeHeight(height));
         _fitted = true;
+        _fitHeight = height;
+        _fitScale = WornScale(userRoot);
+        _fitTracked = HeadsetTracked;
+    }
+
+    // what the fit was measured with. a new height or a resized avatar has to refit, else the view stays at the old
+    // eye height and the neck folds flat to reach it - xlinka
+    private float _fitHeight, _fitScale;
+    private bool _fitTracked;
+
+    private static bool HeadsetTracked => Engine.Current?.InputInterface?.HeadDevice?.IsTracked == true;
+
+    private float WornScale(UserRoot userRoot)
+        => MathF.Abs(Slot.GlobalScale.y) / MathF.Max(MathF.Abs(userRoot.Slot.GlobalScale.y), 1e-6f);
+
+    private bool FitIsStale()
+    {
+        if (!_fitted || !_setUpHere || UserRoot.Target is not { IsDestroyed: false, IsLocalUserRoot: true } userRoot)
+            return false;
+        float height = Engine.Current?.InputInterface?.UserHeight ?? _fitHeight;
+        return (float.IsFinite(height) && height >= 0.5f && MathF.Abs(height - _fitHeight) > 0.002f)
+               || MathF.Abs(WornScale(userRoot) - _fitScale) > _fitScale * 0.002f
+               || (HeadsetTracked != _fitTracked && (HeadsetTracked || Engine.Current?.InputInterface?.IsVRActive != true));
     }
 
     // the eyes of the body standing idle on its own feet, in the user root's frame. the same settings and the same
@@ -388,12 +411,22 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
         {
             _lastGroundY = userRoot.Slot.GlobalPosition.y;
             _carrier.Rest();
+            // twice, the pads are scaled by the body length the first one reads
+            _solver.BeginFrame();
             PushSolverSettings(rig);
             _solver.BeginFrame();
             OnFrameBegun();
             StandingPawTargets(rig);
             _solver.LocomotionOffset = float3.Zero;
-            _solver.Solve(_pawTargets, default, BuildChassisTargetCore(rig, standing: true));
+            // keep the head level like a level view does. hung off the body it follows the slope of the back and puts
+            // the view a centimetre under the eyes
+            var level = new QuadrupedIKSolver.HeadTarget
+            {
+                Valid = true,
+                Rotation = FabrikSolver.FromToRotation(float3.Backward, rig.BodyForward, float3.Up),
+                RotationWeight = 1f,
+            };
+            _solver.Solve(_pawTargets, in level, BuildChassisTargetCore(rig, standing: true));
             float3 eye = head.LocalPointToGlobal(_viewLocalOffset);
             view = userRoot.Slot.GlobalPointToLocal(eye);
             _standingEye = (eye.y - _lastGroundY) / MathF.Max(MathF.Abs(Slot.GlobalScale.y), 1e-6f);
@@ -2029,7 +2062,7 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
         if (rig == null || rig.IsDestroyed || !_solver.IsReady)
             return;
 
-        if (_remeasure || _standingEye <= 1e-4f)
+        if (_remeasure || _standingEye <= 1e-4f || FitIsStale())
             Remeasure();
 
         // rest pose first then targets, the chassis needs this frames stand heights and the paw gate this frames limb
@@ -2066,6 +2099,8 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
 
         _solver.LocomotionOffset = _bodyBobOffset;
         _solver.Solve(_pawTargets, in head, in chassis);
+        float stoop = head.Valid && _setUpHere ? _solver.StoopReach(head.Position) : 0f;
+        _stoop += (stoop - _stoop) * (1f - MathF.Exp(-_solveDelta * 3f));
         OnBodySolved(in head);
         if (_placed)
             _carrier.Carry(_pivot, _shiftWorld, _turn);
@@ -2281,7 +2316,11 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
             headAboveRoot += NeckToEyes.y - (turn * NeckToEyes).y;
         }
 
-        float raw = System.Math.Clamp(CrouchRatio(headAboveRoot, StandingEyeHeight(userHeight)), 0f, 1f);
+        // compared with the avatars real standing eye height, a view above or below that is for the legs to follow
+        float standingEye = TryGetStandingEye(userRoot.Slot, out float eyes)
+            ? userRoot.TrackingSpaceSlot.GlobalPointToLocal(userRoot.Slot.LocalPointToGlobal(float3.Up * eyes)).y + userRoot.SeatedLift.Value
+            : StandingEyeHeight(userHeight);
+        float raw = System.Math.Clamp(CrouchRatio(headAboveRoot, standingEye), 0f, 1f);
         float floor = System.Math.Clamp(MinCrouchScale.Value, 0.05f, 1f);
         float follow = System.Math.Clamp(CrouchFollow.Value, 0f, 1f);
 
@@ -2330,11 +2369,13 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
         int g = QuadLimb.IsFront(a) ? 0 : 1;
         float rest = MathF.Min(_restReachRatio[(int)a], _restReachRatio[(int)b]);
         float idle = System.Math.Clamp(rest, StandExtension, IdleExtensionMax);
-        float extension = idle + (MovingStandExtension(idle) - idle) * System.Math.Clamp(move, 0f, 1f);
         float clearance = (_solver.PawGroundClearance[(int)a] + _solver.PawGroundClearance[(int)b]) * 0.5f;
-        // the view doesnt sink when the body does, so a walk sinks it no further than the neck can still lift the
-        // head back up to the eyes. a deer stands its neck straight up and sank 10 cm under its own eyes -xlinka
-        float sink = MathF.Min(shortest * (idle - extension), _solver.RestNeckLift);
+        // the view stays up when the body sinks, so a walk only sinks as far as the neck can lift the head back. a deer
+        // with its neck straight up would sink 10 cm under its own eyes
+        // limit the sink before scaling by speed, the other way round all of it lands in the first frame of a step and an
+        // upright neck snaps straight every bloody time - xlinka
+        float sink = MathF.Min(shortest * MathF.Max(idle - MovingStandExtension(idle), 0f), _solver.RestNeckLift)
+                     * System.Math.Clamp(move, 0f, 1f);
         return MathF.Max(shortest * idle - sink + clearance - _rootAboveAnchor[g] * StanceScale, 0.05f);
     }
 
@@ -2417,6 +2458,8 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
     private float3 _shiftLocal;
     private float3 _pivot;
     private float3 _shiftWorld;
+    // how far the body stands back for a lowered neck, see QuadrupedIKSolver.StoopReach
+    private float _stoop;
     private floatQ _turn = floatQ.Identity;
     private float3 _restPivotLocal, _restHeadLocal, _restEyeLocal;
     private bool _hasPlaceRest, _hasPlaceEye;
@@ -2471,6 +2514,7 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
         _yaw = 0f;
         _shiftLocal = float3.Zero;
         _shiftWorld = float3.Zero;
+        _stoop = 0f;
         _turn = floatQ.Identity;
         _hasPlaceRest = false;
         _hasPlaceEye = false;
@@ -2562,7 +2606,7 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
             float3 restHead = root.LocalPointToGlobal(_restHeadLocal);
             float3 eyes = (_hasPlaceEye ? root.LocalPointToGlobal(_restEyeLocal) : restHead) - restHead;
             float3 headNow = view.GlobalPosition - EyeTurn(rootForward, view.GlobalRotation) * eyes;
-            off3 = headNow - (restPivot + _turn * (restHead - _pivot));
+            off3 = headNow - (restPivot + _turn * (restHead + rootForward * _stoop - _pivot));
             reach = MathF.Max(PlacementReach, 1e-3f);
             inner = reach * 0.3f;
         }

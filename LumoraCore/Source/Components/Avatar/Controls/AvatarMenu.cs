@@ -53,12 +53,13 @@ public class AvatarMenu : ContextMenuOffer
             var toggle = (AvatarToggle)control;
             var target = menu;
             foreach (var folder in toggle.Folders)
-                target = target.GetOrAddSubPage(folder, FolderFill);
+                target = target.GetOrAddSubPage(folder, FolderFill, personal: true);
             bool on = toggle.Holder.State.Value;
             var picked = toggle;
             var plate = new ContextMenuItem
             {
                 Label = toggle.Label,
+                Personal = true,
                 FillColor = on ? OnFill : OffFill,
                 IconAsset = toggle.Icon.Target,
                 IsToggle = true,
@@ -82,7 +83,8 @@ public class AvatarMenu : ContextMenuOffer
 
         page.AddItem(new ContextMenuItem
         {
-            Colour = ActionColour.Avatar,
+            Colour = RingColour.Avatar,
+            IconPath = "avatar",
             Label = label,
             FillColor = WedgeFill,
             SubPage = menu,
@@ -94,10 +96,11 @@ public class AvatarMenu : ContextMenuOffer
     {
         var target = menu;
         foreach (var folder in slider.Folders)
-            target = target.GetOrAddSubPage(folder, FolderFill);
+            target = target.GetOrAddSubPage(folder, FolderFill, personal: true);
         target.AddItem(new ContextMenuItem
         {
             Label = slider.Label,
+            Personal = true,
             FillColor = OffFill,
             IconAsset = slider.Icon.Target,
             ReadValue = () => slider.IsDestroyed ? 0f : slider.Current,
@@ -119,10 +122,11 @@ public class AvatarMenu : ContextMenuOffer
     {
         var target = menu;
         foreach (var folder in pad.Folders)
-            target = target.GetOrAddSubPage(folder, FolderFill);
+            target = target.GetOrAddSubPage(folder, FolderFill, personal: true);
         target.AddItem(new ContextMenuItem
         {
             Label = pad.Label,
+            Personal = true,
             FillColor = OffFill,
             IconAsset = pad.Icon.Target,
             Pad = new ContextMenuPad

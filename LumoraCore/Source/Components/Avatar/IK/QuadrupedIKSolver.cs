@@ -120,7 +120,7 @@ public sealed class QuadrupedIKSolver
     public float SpineStiffness = 0.6f;
     public float MaxSpineBendPerJoint = 0.45f;
     public float NeckStiffness = 0.5f;
-    // radians a neck link may swing off its rest line at zero stiffness, half that at the default -xlinka
+    // radians the neck may swing aside or back off its rest line at zero stiffness, half that at the default -xlinka
     public float MaxNeckBendPerJoint = 1.4f;
     public float MaxHeadYaw = 1.4f;
     public float MaxBodyRoll = 0.35f;
@@ -220,8 +220,9 @@ public sealed class QuadrupedIKSolver
     private readonly List<Slot> _neck = new();
     private float3[] _spineJoints = Array.Empty<float3>();
     private float[] _spineLengths = Array.Empty<float>();
+    private float[] _spineChain = Array.Empty<float>();
+    private FabrikSolver.JointLimit[] _spineChainLimits = Array.Empty<FabrikSolver.JointLimit>();
     private FabrikSolver.JointLimit[] _spineLimits = Array.Empty<FabrikSolver.JointLimit>();
-    private float3[] _neckJoints = Array.Empty<float3>();
     private float[] _neckLengths = Array.Empty<float>();
 
     private float3 _restBodyForward = float3.Backward;
@@ -290,8 +291,19 @@ public sealed class QuadrupedIKSolver
         _spineJoints = new float3[System.Math.Max(_spine.Count, 2)];
         _spineLengths = new float[System.Math.Max(_spine.Count - 1, 1)];
         _spineLimits = new FabrikSolver.JointLimit[_spineLengths.Length];
-        _neckJoints = new float3[System.Math.Max(_neck.Count, 2)];
+        _spineRestLink = new float3[_spineLengths.Length];
+        _spineLink = new int[System.Math.Max(_spine.Count, 2)];
         _neckLengths = new float[System.Math.Max(_neck.Count - 1, 1)];
+        _neckRest = new float3[_neckLengths.Length];
+        _neckBent = new floatQ[_neckLengths.Length];
+        _neckBow = new float[_neckLengths.Length];
+        _neckHoldsLimb = new bool[_neckLengths.Length];
+        _neckWith = new int[_neckLengths.Length];
+        for (int i = 0; i < _neck.Count - 1; i++)
+        {
+            for (int l = 0; l < QuadLimb.Count; l++)
+                _neckHoldsLimb[i] |= _limbs[l].Bones is { Length: > 0 } limb && IsAncestorOf(_neck[i], limb[0]);
+        }
 
         if (_spine.Count < 2)
         {
@@ -319,6 +331,9 @@ public sealed class QuadrupedIKSolver
         {
             if (bone == root && start > 0 && chain[start - 1] == root)
                 break;
+            // bones tagged <NOIK> stay out of the chain and just follow their parent
+            if (bone != root && bone != end && _rig?.LeavesOut(bone) == true)
+                continue;
             chain.Add(bone);
             if (!_bones.Contains(bone))
                 _bones.Add(bone);
@@ -328,7 +343,8 @@ public sealed class QuadrupedIKSolver
         chain.Reverse(start, chain.Count - start);
     }
 
-    // NO <NOIK> FILTERING ANYWHERE IN HERE. on an animal the tagged bones are the anatomy, QuadrupedRig inverts it
+    // no reading <NOIK> off names in here. on some animals the tagged bones are the anatomy, QuadrupedRig.LeavesOut is
+    // the one that knows which way round it is
     // TryGetLimbBone/TryGetBone only see mapped bones, rig populate already rejects twist, helper, roll, ik bones -xlinka
     private LimbChain BuildLimb(QuadrupedRig rig, QuadLimbId id)
     {
@@ -531,18 +547,13 @@ public sealed class QuadrupedIKSolver
             RestBodyLength = MeasureGirdleSeparation();
             if (RestBodyLength < 0.05f)
                 RestBodyLength = float3.Distance(RestPelvisPosition, RestChestPosition);
-            for (int i = 0; i < _spine.Count - 1; i++)
+            LinkSpine();
+            for (int i = 0; i < _spineLinks; i++)
             {
-                _spineLengths[i] = float3.Distance(_spine[SpineIndex(i)].GlobalPosition, _spine[SpineIndex(i + 1)].GlobalPosition);
                 float bend = MathF.Max(MaxSpineBendPerJoint * (1f - System.Math.Clamp(SpineStiffness, 0f, 1f) * 0.5f), 0.01f);
+                // bend allowance starts at the authored curve, not a straightened spine
                 if (i > 0)
-                {
-                    float3 previous = _spine[SpineIndex(i)].GlobalPosition - _spine[SpineIndex(i - 1)].GlobalPosition;
-                    float3 next = _spine[SpineIndex(i + 1)].GlobalPosition - _spine[SpineIndex(i)].GlobalPosition;
-                    // bend allowance starts at the authored curve, not a straightened spine
-                    if (previous.LengthSquared > 1e-10f && next.LengthSquared > 1e-10f)
-                        bend += MathF.Acos(System.Math.Clamp(float3.Dot(previous.Normalized, next.Normalized), -1f, 1f));
-                }
+                    bend += MathF.Acos(System.Math.Clamp(float3.Dot(_spineRestLink[i - 1], _spineRestLink[i]), -1f, 1f));
                 _spineLimits[i] = FabrikSolver.JointLimit.Cone(bend);
             }
         }
@@ -552,11 +563,15 @@ public sealed class QuadrupedIKSolver
         for (int i = 0; i < _neck.Count - 1; i++)
             neckReach += _neckLengths[i];
         RestNeckReach = neckReach;
-        // how far the neck could raise the head standing it straight up, the most a body sinking under a fixed
-        // view can ask of it
-        RestNeckLift = _neck.Count >= 2
-            ? MathF.Max(neckReach - MathF.Max(_neck[^1].GlobalPosition.y - _neck[0].GlobalPosition.y, 0f), 0f)
-            : 0f;
+        CaptureNeckBow();
+        // how much higher the head gets with the neck swung upright and partly straightened. a body sinking under a fixed
+        // view cant ask the neck for more than that
+        RestNeckLift = 0f;
+        if (_neck.Count >= 2)
+        {
+            float3 neck = _neck[^1].GlobalPosition - _neck[0].GlobalPosition;
+            RestNeckLift = MathF.Max(neck.Length - MathF.Max(neck.y, 0f) + (neckReach - neck.Length) * NeckStraighten, 0f);
+        }
 
         // lowest over all four paws and toes, the lower of a pair lifts the other pair off the floor for good
         _restSoleY = float.MaxValue;
@@ -1067,7 +1082,7 @@ public sealed class QuadrupedIKSolver
 
         if (head.Valid && _neck.Count > 0)
         {
-            SolveNeck(head.Position, head.PositionWeight);
+            SolveNeck(head.Position, head.PositionWeight, NeckYaw(head.Rotation) * System.Math.Clamp(head.RotationWeight, 0f, 1f));
             WriteHeadFacing(_neck[^1], head.Rotation, head.RotationWeight);
         }
 
@@ -1116,6 +1131,40 @@ public sealed class QuadrupedIKSolver
 
     private int SpineIndex(int index) => _spineRootIndex == 0 ? index : _spine.Count - 1 - index;
 
+    // spine links used by the solve, root to end. two bones almost on the same spot count as one joint. a
+    // chest 2 mm off the spine bone under it takes its turn from that tiny link and any lean of the body
+    // throws the whole neck forward - xlinka
+    private int[] _spineLink = Array.Empty<int>();
+    private float3[] _spineRestLink = Array.Empty<float3>();
+    private int _spineLinks;
+    private const float ShortLink = 0.05f;
+
+    private void LinkSpine()
+    {
+        int n = _spine.Count;
+        float least = 0f;
+        for (int i = 0; i < n - 1; i++)
+            least += float3.Distance(_spine[SpineIndex(i)].GlobalPosition, _spine[SpineIndex(i + 1)].GlobalPosition);
+        least *= ShortLink;
+        float3 end = _spine[SpineIndex(n - 1)].GlobalPosition;
+        float3 from = _spine[SpineIndex(0)].GlobalPosition;
+        _spineLinks = 0;
+        for (int i = 0; i < n - 1; i++)
+        {
+            _spineLink[i] = _spineLinks;
+            float3 next = _spine[SpineIndex(i + 1)].GlobalPosition;
+            if (i + 1 < n - 1 && (float3.Distance(from, next) < least || float3.Distance(next, end) < least))
+                continue;
+            float3 link = next - from;
+            float length = link.Length;
+            _spineLengths[_spineLinks] = length;
+            _spineRestLink[_spineLinks] = length > 1e-6f ? link / length : _restBodyForward;
+            _spineLinks++;
+            from = next;
+        }
+        _spineLink[n - 1] = System.Math.Max(_spineLinks - 1, 0);
+    }
+
     private void SolveSpineBeam(float3 pelvisTarget, float3 chestTarget, in ChassisTarget chassis)
     {
         int n = _spine.Count;
@@ -1128,12 +1177,23 @@ public sealed class QuadrupedIKSolver
         float3 restSpan = _spine[SpineIndex(n - 1)].GlobalPosition - root;
         float3 targetSpan = endTarget - rootTarget;
         floatQ turn = FabrikSolver.FromToRotation(restSpan, targetSpan, float3.Up);
-        for (int i = 0; i < n; i++)
-            _spineJoints[i] = rootTarget + turn * (_spine[SpineIndex(i)].GlobalPosition - root);
+        if (_spineChain.Length != _spineLinks || _spineJoints.Length != _spineLinks + 1)
+        {
+            _spineJoints = new float3[_spineLinks + 1];
+            _spineChain = new float[_spineLinks];
+            _spineChainLimits = new FabrikSolver.JointLimit[_spineLinks];
+        }
+        _spineJoints[0] = rootTarget;
+        for (int i = 0; i < _spineLinks; i++)
+        {
+            _spineChain[i] = _spineLengths[i];
+            _spineChainLimits[i] = _spineLimits[i];
+            _spineJoints[i + 1] = _spineJoints[i] + turn * (_spineRestLink[i] * _spineLengths[i]);
+        }
 
         // seed from the authored curve in the target frame, keep every segment length. root-to-leaf is also the order
         // rotations must reach the skeleton
-        FabrikSolver.SolveChain(_spineJoints, _spineLengths, endTarget, _spineLimits, _curBodyForward, iterations: 10,
+        FabrikSolver.SolveChain(_spineJoints, _spineChain, endTarget, _spineChainLimits, _curBodyForward, iterations: 10,
             tolerance: MathF.Max(RestBodyLength * 0.0001f, 0.00001f));
 
         float rearRoll = chassis.Valid ? System.Math.Clamp(chassis.RearRoll, -MaxBodyRoll, MaxBodyRoll) : 0f;
@@ -1146,105 +1206,222 @@ public sealed class QuadrupedIKSolver
         for (int i = 0; i < n; i++)
         {
             int index = SpineIndex(i);
-            float3 dir = i < n - 1
-                ? _spineJoints[i + 1] - _spineJoints[i]
-                : _spineJoints[i] - _spineJoints[i - 1];
+            int link = _spineLink[i];
+            float3 dir = _spineJoints[link + 1] - _spineJoints[link];
             float t = (float)index / (n - 1);
             float roll = rearRoll + (frontRoll - rearRoll) * t;
             float3 up = floatQ.AxisAngleRad(beamForward, roll) * float3.Up;
-            ApplySpineSwing(_spine[index], dir, up);
+            ApplySpineSwing(_spine[index], _spineRestLink[link], dir, up);
         }
     }
-    // neck cones follow each authored rest direction rather than the previous segment axis - xlinka
-    private void SolveNeck(float3 headPos, float positionWeight)
+    // the neck swings as a whole towards the head and keeps its curve, leftover distance bends it in the bodys front
+    // to back plane. joint by joint an upright neck with the head a few cm low has no set way to fold and rounding
+    // flips it between two, absolute pain - xlinka
+    private void SolveNeck(float3 headPos, float positionWeight, float headYaw)
     {
-        int n = _neck.Count;
-        if (n < 2)
+        int links = _neck.Count - 1;
+        if (links < 1)
             return;
 
         positionWeight = System.Math.Clamp(positionWeight, 0f, 1f);
         if (positionWeight <= 1e-4f)
             return;
 
-        for (int i = 0; i < n; i++)
-            _neckJoints[i] = _neck[i].GlobalPosition;
-        float3 root = _neckJoints[0];
-        float3 goal = float3.Lerp(_neckJoints[n - 1], headPos, positionWeight);
-
         var basis = _neck[0].Parent;
-        floatQ carried = basis != null && _restRot.TryGetValue(basis, out var basisRest)
-            ? (basis.GlobalRotation * basisRest.Inverse).Normalized
-            : floatQ.Identity;
-        float cone = System.Math.Clamp(1f - NeckStiffness, 0.05f, 1f) * MaxNeckBendPerJoint;
+        floatQ basisRest = floatQ.Identity;
+        while (basis != null && !_restRot.TryGetValue(basis, out basisRest))
+            basis = basis.Parent;
+        floatQ carried = basis != null ? (basis.GlobalRotation * basisRest.Inverse).Normalized : floatQ.Identity;
 
-        if (_neckBest.Length != n)
-            _neckBest = new float3[n];
-        float best = float.MaxValue;
-        for (int iter = 0; iter < 8; iter++)
+        float3 root = _neck[0].GlobalPosition;
+        float total = 0f;
+        float3 rest = float3.Zero;
+        for (int i = 0; i < links; i++)
         {
-            // tip to the goal, then back to the root through the cones
-            _neckJoints[n - 1] = goal;
-            for (int i = n - 2; i >= 0; i--)
-            {
-                float3 d = _neckJoints[i] - _neckJoints[i + 1];
-                float len = d.Length;
-                _neckJoints[i] = len > 1e-8f ? _neckJoints[i + 1] + d / len * _neckLengths[i] : _neckJoints[i + 1];
-            }
-            _neckJoints[0] = root;
-            floatQ turned = carried;
-            for (int i = 0; i < n - 1; i++)
-            {
-                float3 rest = _restDir.TryGetValue(_neck[i], out var r) ? turned * r : float3.Zero;
-                float3 d = _neckJoints[i + 1] - _neckJoints[i];
-                if (d.LengthSquared < 1e-12f)
-                    d = rest;
-                float3 dir = d.LengthSquared > 1e-12f ? d.Normalized : float3.Up;
-                if (rest.LengthSquared > 1e-12f)
-                {
-                    dir = KeepInCone(rest, dir, cone);
-                    turned = (FabrikSolver.FromToRotation(rest, dir) * turned).Normalized;
-                }
-                _neckJoints[i + 1] = _neckJoints[i] + dir * _neckLengths[i];
-            }
-            float error = float3.Distance(_neckJoints[n - 1], goal);
-            if (error < best)
-            {
-                best = error;
-                Array.Copy(_neckJoints, _neckBest, n);
-            }
-            if (error < 1e-4f)
-                break;
+            _neckRest[i] = carried * (_restDir.TryGetValue(_neck[i], out var dir) ? dir : float3.Up);
+            rest += _neckRest[i] * _neckLengths[i];
+            total += _neckLengths[i];
         }
-        Array.Copy(_neckBest, _neckJoints, n);
+        float restLength = rest.Length;
+        if (total < 1e-5f || restLength < total * 0.05f)
+            return;
 
-        // rotations carry the body's own turn down the neck so its roll comes along, not only the swing
-        floatQ carry = carried;
-        for (int i = 0; i < n - 1; i++)
+        float3 line = rest / restLength;
+        float3 to = float3.Lerp(rest, headPos - root, positionWeight);
+        float along = float3.Dot(to, line);
+        float3 across = to - line * along;
+
+        float loose = System.Math.Clamp(1f - NeckStiffness, 0.05f, 1f);
+        float lean = loose * MaxNeckBendPerJoint;
+        float side = across.Length;
+        if (side > 1e-6f)
+        {
+            float ahead = MathF.Max(float3.Dot(across, carried * _neckAhead) / side, 0f);
+            float most = restLength * MathF.Sin(MathF.Min(lean + (MathF.Max(MaxNeckStoop, lean) - lean) * ahead, 1.4f));
+            if (side > most)
+            {
+                across *= most / side;
+                side = most;
+            }
+        }
+        // head lower than the neck can reach by leaning. the neck only shortens a little, the body does the rest
+        float swung = MathF.Sqrt(MathF.Max(restLength * restLength - side * side, 0f));
+        if (along < swung)
+        {
+            float give = restLength * NeckGive * loose;
+            along = swung - give * MathF.Tanh((swung - along) * NeckFollow / give);
+        }
+
+        float3 chord = line * along + across;
+        float length = chord.Length;
+        // the last centimetre before straight takes out most of the bend, so ease into it and never go fully straight
+        float room = (total - restLength) * NeckStraighten;
+        if (length > restLength)
+            length = room > 1e-6f ? restLength + room * MathF.Tanh((length - restLength) * NeckFollow / room) : restLength;
+        BendNeckTo(length, carried * _neckHinge, line, restLength, total);
+
+        float3 bent = float3.Zero;
+        for (int i = 0; i < links; i++)
+            bent += _neckBent[i] * _neckRest[i] * _neckLengths[i];
+        floatQ swing = FabrikSolver.FromToRotation(bent, chord);
+
+        // an upright neck turns with the head, the head bone taking the whole turn wrings the skin at one joint. a level
+        // neck swings sideways instead, so each link turns by how upright it stands
+        float passed = 0f;
+        for (int i = 0; i < links; i++)
         {
             var bone = _neck[i];
-            if (!_restDir.TryGetValue(bone, out var restDir) || !_restRot.TryGetValue(bone, out var restRot))
+            passed += _neckLengths[i];
+            if (!_restRot.TryGetValue(bone, out var restRot))
                 continue;
-            float3 rest = carry * restDir;
-            float3 dir = _neckJoints[i + 1] - _neckJoints[i];
-            if (dir.LengthSquared < 1e-12f)
-                continue;
-            carry = (FabrikSolver.FromToRotation(rest, dir.Normalized) * carry).Normalized;
-            WriteGlobalRotation(bone, (carry * restRot).Normalized);
+            float3 dir = (swing * _neckBent[i] * _neckRest[i]).Normalized;
+            float share = _neckHoldsLimb[i] ? 0f : headYaw * NeckTurnShare * (passed / total) * MathF.Max(dir.y, 0f);
+            WriteGlobalRotation(bone, (floatQ.AxisAngle(dir, share) * swing * _neckBent[i] * carried * restRot).Normalized);
         }
     }
 
-    private float3[] _neckBest = Array.Empty<float3>();
-
-    private static float3 KeepInCone(float3 axis, float3 dir, float maxAngle)
+    // how far the body steps back when the head is too low. the neck leans forward by that much instead of folding,
+    // and the head still ends up under the view
+    public float StoopReach(float3 headPos)
     {
-        axis = axis.Normalized;
-        float cos = System.Math.Clamp(float3.Dot(axis, dir), -1f, 1f);
-        if (MathF.Acos(cos) <= maxAngle)
-            return dir;
-        float3 perp = float3.Cross(axis, dir);
-        if (perp.LengthSquared < 1e-10f)
-            perp = MathF.Abs(axis.y) < 0.9f ? float3.Cross(axis, float3.Up) : float3.Cross(axis, float3.Right);
-        return (floatQ.AxisAngle(perp.Normalized, maxAngle) * axis).Normalized;
+        if (_neck.Count < 2)
+            return 0f;
+        float3 rest = float3.Zero;
+        for (int i = 0; i < _neck.Count - 1; i++)
+            rest += (_restDir.TryGetValue(_neck[i], out var dir) ? dir : float3.Up) * _neckLengths[i];
+        float length = rest.Length;
+        if (length < 1e-5f)
+            return 0f;
+        float ahead = float3.Dot(rest, _neckAhead);
+        float level = MathF.Asin(System.Math.Clamp(ahead / length, -1f, 1f));
+        float wanted = MathF.Acos(System.Math.Clamp((headPos.y - _neck[0].GlobalPosition.y) / length, 0f, 1f));
+        wanted = MathF.Min(wanted, MathF.Max(level, 0f) + MaxNeckStoop);
+        // near zero for small leans, so a head bobbing by a centimetre doesnt push the body back and forth
+        float lean = MathF.Max(MathF.Sin(wanted) - MathF.Max(ahead / length, 0f), 0f);
+        return length * lean * lean / (lean + 0.2f);
+    }
+
+    private void BendNeckTo(float length, float3 hinge, float3 line, float restLength, float total)
+    {
+        int links = _neck.Count - 1;
+        bool straighten = length > restLength;
+        float reach = 1f;
+        if (links < 2 || MathF.Abs(length - restLength) < total * 1e-5f)
+            reach = 0f;
+        else if (!straighten || length < total * 0.99999f)
+        {
+            float low = 0f, high = 1f;
+            for (int step = 0; step < 16; step++)
+            {
+                reach = (low + high) * 0.5f;
+                float span = NeckSpan(reach, straighten, hinge, line);
+                if (span < length == straighten)
+                    low = reach;
+                else
+                    high = reach;
+            }
+        }
+        NeckSpan(reach, straighten, hinge, line);
+    }
+
+    private float NeckSpan(float amount, bool straighten, float3 hinge, float3 line)
+    {
+        float3 end = float3.Zero;
+        for (int i = 0; i < _neck.Count - 1; i++)
+        {
+            _neckBent[i] = straighten
+                ? floatQ.Slerp(floatQ.Identity, FabrikSolver.FromToRotation(_neckRest[i], line), amount)
+                : floatQ.AxisAngle(hinge, amount * MaxNeckBow * _neckBow[i]);
+        }
+        for (int i = 0; i < _neck.Count - 1; i++)
+        {
+            _neckBent[i] = _neckBent[_neckWith[i]];
+            end += _neckBent[i] * _neckRest[i] * _neckLengths[i];
+        }
+        return end.Length;
+    }
+
+    // share of its rest length the neck may shorten at zero stiffness, past that the head stays above the view
+    private const float NeckGive = 0.2f;
+    private const float MaxNeckBow = 1.3f;
+    // share of a small head bob the neck follows. at 1 a centimetre bends an upright neck 12
+    // degrees at the joint and it wobbles
+    private const float NeckFollow = 0.6f;
+    // radians the neck may lower forward when the legs cant fold far enough for a low head
+    private const float MaxNeckStoop = 0.95f;
+    // 0 = rest curve, 1 = fully straight, how far the neck stretches for a head held too high
+    private const float NeckStraighten = 0.5f;
+    // share of the heads yaw that the top of the neck takes
+    private const float NeckTurnShare = 0.7f;
+
+    private float3[] _neckRest = Array.Empty<float3>();
+    private floatQ[] _neckBent = Array.Empty<floatQ>();
+    // lean per neck link when the neck bows, the sign follows the curve it already
+    // has. a straight neck bows base forward
+    private float[] _neckBow = Array.Empty<float>();
+    private bool[] _neckHoldsLimb = Array.Empty<bool>();
+    // index of the link this one bends with, its own unless the link is too short
+    private int[] _neckWith = Array.Empty<int>();
+    private float3 _neckHinge = float3.Right;
+    private float3 _neckAhead = float3.Backward;
+
+    private void CaptureNeckBow()
+    {
+        int links = _neck.Count - 1;
+        if (links < 1)
+            return;
+        float3 forward = _restBodyForward;
+        forward.y = 0f;
+        _neckAhead = forward.LengthSquared > 1e-8f ? forward.Normalized : float3.Backward;
+        _neckHinge = float3.Cross(float3.Up, _neckAhead).Normalized;
+
+        float total = 0f, curve = 0f, widest = 0f, passed = 0f;
+        for (int i = 0; i < links; i++)
+        {
+            total += _neckLengths[i];
+            if (i > 0 && _restDir.TryGetValue(_neck[i - 1], out var below) && _restDir.TryGetValue(_neck[i], out var above))
+                curve += MathF.Asin(System.Math.Clamp(float3.Dot(float3.Cross(below, above), _neckHinge), -1f, 1f));
+        }
+        float way = curve > 0.05f ? -1f : 1f;
+        for (int i = 0; i < links; i++)
+        {
+            _neckBow[i] = total > 1e-6f ? 1f - (2f * passed + _neckLengths[i]) / total : 0f;
+            widest = MathF.Max(widest, MathF.Abs(_neckBow[i]));
+            passed += _neckLengths[i];
+        }
+        int whole = -1;
+        for (int i = 0; i < links; i++)
+        {
+            _neckBow[i] = widest > 1e-6f ? way * _neckBow[i] / widest : 0f;
+            if (_neckLengths[i] >= total * ShortLink)
+                whole = i;
+            _neckWith[i] = System.Math.Max(whole, 0);
+        }
+        for (int i = links - 2; i >= 0; i--)
+        {
+            if (_neckLengths[_neckWith[i]] < total * ShortLink)
+                _neckWith[i] = _neckWith[i + 1];
+        }
     }
 
     // THE DIGITIGRADE LIMB SOLVE -xlinka
@@ -1560,6 +1737,26 @@ public sealed class QuadrupedIKSolver
         WriteGlobalRotation(toe, toeRot);
     }
 
+    private float BodyYaw()
+    {
+        float3 flat = _curBodyForward;
+        flat.y = 0f;
+        flat = flat.LengthSquared > 1e-6f ? flat.Normalized : _restBodyForward;
+        return MathF.Atan2(flat.x, flat.z);
+    }
+
+    // head yaw relative to the body, faded out near straight up or down where yaw flips
+    private float NeckYaw(in floatQ look)
+    {
+        float3 flat = look * float3.Backward;
+        flat.y = 0f;
+        float level = flat.Length;
+        if (level < 1e-4f)
+            return 0f;
+        float yaw = System.Math.Clamp(WrapPi(MathF.Atan2(flat.x, flat.z) - BodyYaw()), -MaxHeadYaw, MaxHeadYaw);
+        return yaw * MathF.Min(level / 0.4f, 1f);
+    }
+
     // clamp view yaw against the body, keep the heads authored axes and headset tilt
     private void WriteHeadFacing(Slot head, in floatQ lookRotation, float rotationWeight)
     {
@@ -1586,10 +1783,7 @@ public sealed class QuadrupedIKSolver
             lookFlat = _curBodyForward;
         lookFlat = lookFlat.LengthSquared > 1e-6f ? lookFlat.Normalized : _restBodyForward;
 
-        float3 bodyFlat = _curBodyForward;
-        bodyFlat.y = 0f;
-        bodyFlat = bodyFlat.LengthSquared > 1e-6f ? bodyFlat.Normalized : _restBodyForward;
-        float bodyYaw = MathF.Atan2(bodyFlat.x, bodyFlat.z);
+        float bodyYaw = BodyYaw();
         float lookYaw = MathF.Atan2(lookFlat.x, lookFlat.z);
         float relativeYaw = System.Math.Clamp(WrapPi(lookYaw - bodyYaw), -MaxHeadYaw, MaxHeadYaw);
         float yawCorrection = WrapPi(bodyYaw + relativeYaw - lookYaw);
@@ -1610,11 +1804,9 @@ public sealed class QuadrupedIKSolver
     }
 
     // body up stays perpendicular to a horizontal spine, gives its twist a stable axis
-    private void ApplySpineSwing(Slot bone, float3 solvedDir, float3 bodyUp)
+    private void ApplySpineSwing(Slot bone, float3 restDir, float3 solvedDir, float3 bodyUp)
     {
-        if (bone == null || solvedDir.LengthSquared < 1e-8f)
-            return;
-        if (!_restDir.TryGetValue(bone, out var restDir) || !_restRot.TryGetValue(bone, out var restRot))
+        if (bone == null || solvedDir.LengthSquared < 1e-8f || !_restRot.TryGetValue(bone, out var restRot))
             return;
 
         floatQ swing = FabrikSolver.FromToRotation(restDir, solvedDir, _restBodyUp);

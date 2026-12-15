@@ -86,6 +86,7 @@ public class HandPoseDriver : UserRootPart
     private float3 _handForward = float3.Forward;
     private float3 _handUp = float3.Up;
     private float3 _handRight = float3.Right;
+    private float3 _middleKnuckle;
     private bool _waitingForBones;
     private double _nextWaitCheck = double.NegativeInfinity;
     private Slot? _warnedHeld;
@@ -106,6 +107,16 @@ public class HandPoseDriver : UserRootPart
     public float3 HandUp => _handUp;
     public float3 HandRight => _handRight;
     public Slot? CurrentHandRoot => _handRoot;
+
+    // wrist to the middle finger's knuckle as the hand was bound, metres in hand space
+    public bool TryGetKnuckle(out float3 knuckle)
+    {
+        knuckle = float3.Zero;
+        if (!_assigned || _handRoot is not { IsDestroyed: false } root || _middleKnuckle.LengthSquared < 1e-12f)
+            return false;
+        knuckle = HandPoseHelper.FrameRotation(_handForward, _handUp).Inverse * _middleKnuckle * MathF.Abs(root.GlobalScale.x);
+        return true;
+    }
 
     public floatQ? CompensationOf(BodyNode node)
         => _fingers[(int)node.GetFingerType()][node.GetFingerSegmentType()]?.Compensation;
@@ -455,6 +466,8 @@ public class HandPoseDriver : UserRootPart
         if (now < _nextBindCheck)
             return false;
         _nextBindCheck = now + 1.0;
+        if (_meshesDue.Count > 0 && MeshesArrived())
+            return true;
 
         var side = Side.Value;
         foreach (var fingerType in HandPoseHelper.Fingers)
@@ -553,6 +566,7 @@ public class HandPoseDriver : UserRootPart
 
         // An offset wrist would turn every finger sideways. The middle finger is straight in the open pose.
         var middle = _fingers[(int)FingerType.Middle];
+        _middleKnuckle = Knuckle(middle.IsValid ? middle : leftMost);
         if (middle.Proximal is { } start && middle.Farthest is { } end && end.Bone.IsDescendantOf(start.Bone))
         {
             var axis = handRoot.GlobalVectorToLocal(end.Bone.GlobalPosition - start.Bone.GlobalPosition);
@@ -565,10 +579,11 @@ public class HandPoseDriver : UserRootPart
 
         bool isLeft = Side.Value == Chirality.Left;
         var skinned = SkinnedBones(_rig);
+        var flesh = Fingertips();
         foreach (var fingerType in HandPoseHelper.Fingers)
         {
             var up = fingerType == FingerType.Thumb ? (isLeft ? _handRight : -_handRight) : _handUp;
-            ComputeCoordinateCompensation(_fingers[(int)fingerType], handRoot, up, skinned);
+            ComputeCoordinateCompensation(_fingers[(int)fingerType], handRoot, up, skinned, flesh);
         }
 
         // under a proximal segment's length from the wrist = stub, posing stubs fans the palm
@@ -609,7 +624,53 @@ public class HandPoseDriver : UserRootPart
         return true;
     }
 
-    private void ComputeCoordinateCompensation(Finger finger, Slot handRoot, float3 up, HashSet<Slot> skinned)
+    // meshes still loading when the hand was bound, it gets bound again once one arrives
+    private readonly List<SkinnedMeshRenderer> _meshesDue = new();
+
+    private Dictionary<Slot, float3>? Fingertips()
+    {
+        _meshesDue.Clear();
+        if (_rig?.Slot == null)
+            return null;
+        var ends = new HashSet<Slot>();
+        foreach (var finger in _fingers)
+        {
+            if (finger.Farthest is { } end && !ReferenceEquals(end, finger.Proximal))
+                ends.Add(end.Bone);
+        }
+        return ends.Count == 0 ? null : FingerFlesh.Find(_rig.Slot, ends, _meshesDue);
+    }
+
+    private bool MeshesArrived()
+    {
+        bool arrived = false;
+        for (int i = _meshesDue.Count - 1; i >= 0; i--)
+        {
+            var renderer = _meshesDue[i];
+            bool here = !renderer.IsDestroyed && renderer.MeshAsset.Asset?.MeshData != null;
+            arrived |= here;
+            if (here || renderer.IsDestroyed)
+                _meshesDue.RemoveAt(i);
+        }
+        return arrived;
+    }
+
+    // the last finger segment has no joint after it, so its direction comes from the skin it moves. going by the bones
+    // kept a fingertip modelled a little aside bent in every bloody pose
+    // only sideways, a nail or pad shifts the centre up or down without any bend. a tip curled far off its finger is a
+    // pose an old save stored as rest, then the skin decides everything - xlinka
+    private static float3 AimAtFlesh(float3 axis, float3 up, float3 line)
+    {
+        var lateral = float3.Cross(up, axis).Normalized;
+        float aside = float3.Dot(line, lateral);
+        var inPlane = line - lateral * aside;
+        if (lateral.LengthSquared < 0.5f || inPlane.LengthSquared < aside * aside * 0.3f)
+            return axis;
+        float straight = inPlane.Length;
+        return float3.Dot(inPlane, axis) < straight * 0.8f ? line.Normalized : (axis * straight + lateral * aside).Normalized;
+    }
+
+    private void ComputeCoordinateCompensation(Finger finger, Slot handRoot, float3 up, HashSet<Slot> skinned, Dictionary<Slot, float3>? flesh)
     {
         Slot previous = handRoot;
         float3 forward = _handForward;
@@ -649,6 +710,12 @@ public class HandPoseDriver : UserRootPart
             }
             if (axis.LengthSquared < 0.5f)
                 axis = forward;
+            if (!first && ReferenceEquals(segment, finger.Farthest) && flesh != null && flesh.TryGetValue(bone, out var skin))
+            {
+                var line = handRoot.GlobalVectorToLocal(bone.LocalPointToGlobal(skin) - pivot);
+                if (line.LengthSquared > incoming.LengthSquared * 0.01f)
+                    axis = AimAtFlesh(axis, HandPoseHelper.FromToRotation(forward, axis) * up, line);
+            }
 
             // Carry the knuckle's bend axis down the chain just as RotationsFromPositions does.
             if (!first)
@@ -736,7 +803,9 @@ public class HandPoseDriver : UserRootPart
         var handRoot = _handRoot;
         var source = PoseSource?.Target;
         var side = Side.Value;
-        if (handRoot == null || source == null || !source.IsHandTracked(side))
+        // a held item can pose some fingers itself, the rest stay with the source
+        bool held = GrabPoseHand.Of(_wearer.Current, side)?.MixFingers(source, _held) == true;
+        if (handRoot == null || !held && (source == null || !source.IsHandTracked(side)))
         {
             CurrentState = PoseState.Rest;
             if (_handReset)
@@ -747,9 +816,9 @@ public class HandPoseDriver : UserRootPart
         }
 
         _handReset = false;
-        CurrentState = StateOf(source, side);
+        CurrentState = source != null ? StateOf(source, side) : PoseState.Rest;
         floatQ handSpace = HandPoseHelper.FrameRotation(_handForward, _handUp);
-        bool metacarpals = PoseMetacarpals.Value && _rigMetacarpals && source.TracksMetacarpals;
+        bool metacarpals = PoseMetacarpals.Value && _rigMetacarpals && source?.TracksMetacarpals == true;
 
         foreach (var fingerType in HandPoseHelper.Fingers)
         {
@@ -765,7 +834,10 @@ public class HandPoseDriver : UserRootPart
                     segment.Drive.SetValue(segment.RestLocalRotation);
                     continue;
                 }
-                if (!source.TryGetFingerRotation(segment.Node, out var rotation))
+                floatQ rotation;
+                if (held)
+                    rotation = _held[segment.Node.GetFingerSegmentIndex()];
+                else if (!source!.TryGetFingerRotation(segment.Node, out rotation))
                 {
                     segment.Drive.SetValue(segment.RestLocalRotation);
                     continue;
@@ -777,6 +849,8 @@ public class HandPoseDriver : UserRootPart
             }
         }
     }
+
+    private readonly floatQ[] _held = HandPoseHelper.NewRotations();
 
     private void ResetToRest()
     {
