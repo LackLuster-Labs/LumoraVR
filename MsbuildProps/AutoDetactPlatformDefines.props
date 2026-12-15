@@ -1,0 +1,19 @@
+<Project>
+    <PropertyGroup>
+        <Windows>false</Windows>
+        <Linux>false</Linux>
+        <Unix>false</Unix>
+        <android>false</android>
+        <Mobile>false</Mobile>
+        <Web>false</Web>
+        <Desktop>true</Desktop>
+        <macOS>false</macOS>
+    </PropertyGroup>
+    <Import Condition="'$(GodotTargetPlatform)' != ''" Project="GodotPlatformDefines.props" />
+    <Import Condition="'$(GodotTargetPlatform)' == ''" Project="StandardPlatformDetect.props" />
+    <PropertyGroup>
+    <ISARM>false</ISARM>
+    <ISARM Condition="$(RuntimeIdentifier.Contains('arm64'))">true</ISARM>
+    <ISARM Condition="'$(ISARM)' == '' And $([System.Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier.ToString().Contains('arm64'))">true</ISARM>
+    </PropertyGroup>
+</Project>

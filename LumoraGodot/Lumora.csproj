@@ -6,54 +6,45 @@
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <LangVersion>preview</LangVersion>
     <Nullable>enable</Nullable>
-    <LumoraIsMac Condition="'$(GodotTargetPlatform)' == 'macos' Or $(RuntimeIdentifier.StartsWith('osx')) Or ('$(RuntimeIdentifier)' == '' And '$(GodotTargetPlatform)' != 'android' And '$(GodotTargetPlatform)' != 'ios' And $([MSBuild]::IsOSPlatform('OSX')))">true</LumoraIsMac>
-    <LumoraIsLinuxArm64 Condition="'$(RuntimeIdentifier)' == 'linux-arm64'">true</LumoraIsLinuxArm64>
+    <UseAppLocalIcu>false</UseAppLocalIcu>
+  </PropertyGroup>
+  <Import Project="../MsbuildProps/AutoDetactPlatformDefines.props"/>
+  <PropertyGroup>
+    <LumoraIsMac>$(macOS)</LumoraIsMac>
+    <LumoraIsLinuxArm64 Condition="$(Linux) And $(ISARM)">true</LumoraIsLinuxArm64>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="DiscordRichPresence" Version="1.2.1.24" />
     <PackageReference Include="Steamworks.NET" Version="2024.8.0" Condition="'$(GodotTargetPlatform)' != 'android' And '$(GodotTargetPlatform)' != 'ios' And '$(LumoraIsMac)' != 'true' And '$(LumoraIsLinuxArm64)' != 'true'" />
-    <ProjectReference Include="../ThirdParty/Steamworks/Steamworks.NET.csproj" Condition="'$(LumoraIsMac)' == 'true'" />
-    <ProjectReference Include="../ThirdParty/SteamworksFrame/SteamworksFrame.csproj" Condition="'$(LumoraIsLinuxArm64)' == 'true'" />
+    <ProjectReference Include="../ThirdParty/Steamworks/Steamworks.NET.csproj" Condition="$(macOS)" />
+    <ProjectReference Include="../ThirdParty/SteamworksFrame/SteamworksFrame.csproj" Condition="'$(LumoraIsLinuxArm64)' == true" />
     <ProjectReference Include="..\ThirdParty\LiteNetLib\LiteNetLib.csproj" />
     <!-- linux gets its bundle from ThirdParty/LibVlc - xlinka -->
     <PackageReference Include="LibVLCSharp" Version="3.10.1" Condition="'$(GodotTargetPlatform)' != 'android' And '$(GodotTargetPlatform)' != 'ios'" />
-    <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.23.1" Condition="'$(GodotTargetPlatform)' != 'android' And '$(GodotTargetPlatform)' != 'ios' And '$(LumoraIsMac)' != 'true'" />
+    <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.23.1" Condition="$(Windows)" />
   </ItemGroup>
   <!-- otherwise the package ships three architectures we cant use - xlinka -->
-  <PropertyGroup Condition="'$(GodotTargetPlatform)' != 'android' And '$(GodotTargetPlatform)' != 'ios'">
-    <VlcWindowsX86Enabled>false</VlcWindowsX86Enabled>
-    <VlcWindowsArm64Enabled>false</VlcWindowsArm64Enabled>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(RuntimeIdentifier)' != '' And $(RuntimeIdentifier.Contains('arm64'))">
-    <VlcWindowsArm64Enabled>true</VlcWindowsArm64Enabled>
-    <VlcWindowsX64Enabled>false</VlcWindowsX64Enabled>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(RuntimeIdentifier)' != '' And $(RuntimeIdentifier.StartsWith('linux'))">
-    <VlcWindowsX64Enabled>false</VlcWindowsX64Enabled>
-    <VlcWindowsArm64Enabled>false</VlcWindowsArm64Enabled>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(LumoraIsMac)' == 'true'">
+  <PropertyGroup>
     <VlcWindowsX86Enabled>false</VlcWindowsX86Enabled>
     <VlcWindowsX64Enabled>false</VlcWindowsX64Enabled>
     <VlcWindowsArm64Enabled>false</VlcWindowsArm64Enabled>
   </PropertyGroup>
+  <Import Project="../MsbuildProps/DetectWindowsVlcNatives.props" Condition="$(Windows)" />
   <PropertyGroup>
     <LumoraNativeRoot Condition="'$(LumoraNativeRoot)' == '' And '$(LUMORA_NATIVE_ROOT)' != ''">$(LUMORA_NATIVE_ROOT)</LumoraNativeRoot>
     <LumoraNativeRoot Condition="'$(LumoraNativeRoot)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/../../LumoraBuildCache/native'))</LumoraNativeRoot>
-    <LumoraToolsRid>$(RuntimeIdentifier)</LumoraToolsRid>
-    <LumoraToolsRid Condition="'$(LumoraToolsRid)' == '' And $([MSBuild]::IsOSPlatform('Windows'))">win-x64</LumoraToolsRid>
-    <LumoraToolsRid Condition="'$(LumoraToolsRid)' == '' And $([MSBuild]::IsOSPlatform('Linux'))">linux-x64</LumoraToolsRid>
-    <LumoraToolsRid Condition="'$(LumoraToolsRid)' == '' And $([MSBuild]::IsOSPlatform('OSX'))">$(NETCoreSdkRuntimeIdentifier)</LumoraToolsRid>
+    <LumoraToolsRid>$(RuntimeIdentifier)</LumoraToolsRid> <!-- this will always be the target -->
+    <LumoraToolsRid Condition="'$(LumoraToolsRid)' == ''">$([System.Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier)</LumoraToolsRid> <!-- this sets it to the host rid if one is not provided -->
     <LumoraRequireNativeDependencies Condition="'$(LumoraRequireNativeDependencies)' == '' And '$(Configuration)' == 'ExportRelease' And '$(GodotTargetPlatform)' != 'android' And '$(GodotTargetPlatform)' != 'ios' And ('$(RuntimeIdentifier)' == 'win-x64' Or '$(RuntimeIdentifier)' == 'linux-x64' Or '$(LumoraIsMac)' == 'true')">true</LumoraRequireNativeDependencies>
   </PropertyGroup>
-  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'linux-x64' And Exists('$(LumoraNativeRoot)/libvlc-linux-x64/lib/libvlc.so.5')">
+  <ItemGroup Condition="'$(LumoraIsLinuxArm64)' == 'true' And Exists('$(LumoraNativeRoot)/libvlc-linux-x64/lib/libvlc.so.5')">
     <None Include="$(LumoraNativeRoot)/libvlc-linux-x64/**" LinkBase="libvlc/linux-x64" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <!-- executables and shared libraries cant load from the PCK - xlinka -->
-  <ItemGroup Condition="'$(GodotTargetPlatform)' != 'android' And '$(GodotTargetPlatform)' != 'ios' And Exists('$(LumoraNativeRoot)/tools/$(LumoraToolsRid)')">
+  <ItemGroup Condition="!$(Mobile) And Exists('$(LumoraNativeRoot)/tools/$(LumoraToolsRid)')">
     <None Include="$(LumoraNativeRoot)/tools/$(LumoraToolsRid)/**" LinkBase="tools" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
-  <ItemGroup Condition="'$(GodotTargetPlatform)' != 'android' And '$(GodotTargetPlatform)' != 'ios' And Exists('$(LumoraNativeRoot)/ffmpeg/$(LumoraToolsRid)')">
+  <ItemGroup Condition="!$(Mobile) And '$(GodotTargetPlatform)' != 'ios' And Exists('$(LumoraNativeRoot)/ffmpeg/$(LumoraToolsRid)')">
     <None Include="$(LumoraNativeRoot)/ffmpeg/$(LumoraToolsRid)/**" LinkBase="ffmpeg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="ValidateNativeDependencies" BeforeTargets="PrepareForBuild" Condition="'$(LumoraRequireNativeDependencies)' == 'true' And '$(GodotTargetPlatform)' != 'android' And '$(GodotTargetPlatform)' != 'ios'">
@@ -65,7 +56,7 @@
       <LumoraRequiredNative Include="$(LumoraNativeRoot)/ffmpeg/$(LumoraToolsRid)/LICENSE-ffmpeg.txt" />
       <LumoraRequiredNative Include="$(LumoraNativeRoot)/ffmpeg/$(LumoraToolsRid)/SOURCE-ffmpeg.txt" />
     </ItemGroup>
-    <ItemGroup Condition="'$(LumoraToolsRid)' == 'win-x64'">
+    <ItemGroup Condition="$(Windows)">
       <LumoraRequiredNative Include="$(LumoraNativeRoot)/tools/win-x64/yt-dlp.exe" />
       <LumoraRequiredNative Include="$(LumoraNativeRoot)/tools/win-x64/deno.exe" />
       <LumoraRequiredNative Include="$(LumoraNativeRoot)/ffmpeg/win-x64/avcodec-62.dll" />
@@ -73,7 +64,7 @@
       <LumoraRequiredNative Include="$(LumoraNativeRoot)/ffmpeg/win-x64/swresample-6.dll" />
       <LumoraRequiredNative Include="$(LumoraNativeRoot)/ffmpeg/win-x64/swscale-9.dll" />
     </ItemGroup>
-    <ItemGroup Condition="'$(LumoraToolsRid)' == 'linux-x64'">
+    <ItemGroup Condition="$(Linux)">
       <LumoraRequiredNative Include="$(LumoraNativeRoot)/tools/linux-x64/yt-dlp" />
       <LumoraRequiredNative Include="$(LumoraNativeRoot)/tools/linux-x64/deno" />
       <LumoraRequiredNative Include="$(LumoraNativeRoot)/ffmpeg/linux-x64/libavcodec.so.62" />
@@ -123,7 +114,7 @@
     <PublishReadyToRun>true</PublishReadyToRun>
   </PropertyGroup>
   <!-- Steam Runtime builds supply their required ICU version - xlinka -->
-  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux')) And '$(UseAppLocalIcu)' == 'true'">
+  <ItemGroup Condition="$(Linux) And $(UseAppLocalIcu) And '$(IcuVersion)' != ''">
     <PackageReference Include="Microsoft.ICU.ICU4C.Runtime" Version="$(IcuVersion)" />
     <RuntimeHostConfigurationOption Include="System.Globalization.AppLocalIcu" Value="$(IcuVersion)" />
   </ItemGroup>
@@ -145,9 +136,11 @@
     <Copy SourceFiles="$(OutputPath)LumoraMath.pdb" DestinationFolder="$(ProjectDir)addons\lumora\bin" Condition="Exists('$(OutputPath)LumoraMath.pdb')" />
   </Target>
 
-  <!-- exports copy the publish output so steam needs to be in both - xlinka -->
-  <ItemGroup Condition="'$(GodotTargetPlatform)' != 'android' And '$(GodotTargetPlatform)' != 'ios'">
-    <None Remove="steam_api64.dll;libsteam_api.so;libsteam_api_arm64.so;libsteam_api.dylib" />
+  <!-- The Steam native redistributables ride the build AND the publish output: an export copies the publish
+       output into its data folder, where the runtime looks for them. Copied only on build, every export
+       shipped without them and Steam never started outside the editor. -->
+  <ItemGroup Condition="$(Linux)">
+    <None Remove="steam_api64.dll;libsteam_api.so" />
     <None Include="steam_api64.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
           Condition="'$(LumoraIsMac)' != 'true' And Exists('steam_api64.dll') And ('$(RuntimeIdentifier)' == '' Or $(RuntimeIdentifier.StartsWith('win')))" />
     <None Include="libsteam_api.so" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
@@ -155,24 +148,4 @@
     <None Include="$(LumoraNativeRoot)/steamworks/linux-arm64/libsteam_api.so" Link="libsteam_api.so" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
           Condition="'$(LumoraIsLinuxArm64)' == 'true' And Exists('$(LumoraNativeRoot)/steamworks/linux-arm64/libsteam_api.so')" />
   </ItemGroup>
-  <Target Name="ValidateLinuxArm64Steam" BeforeTargets="PrepareForBuild" Condition="'$(LumoraIsLinuxArm64)' == 'true' And '$(Configuration)' == 'ExportRelease'">
-    <Error Condition="!Exists('$(LumoraNativeRoot)/steamworks/linux-arm64/libsteam_api.so')" Text="Missing Steamworks SDK 1.65 ARM64 library: $(LumoraNativeRoot)/steamworks/linux-arm64/libsteam_api.so. Prepare the Linux ARM64 dependencies before exporting." />
-  </Target>
-  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''"> 
-    <DefineConstants Condition="$(RuntimeIdentifier.Contains('linux'))">$(DefineConstants);LINUX</DefineConstants>
-    <DefineConstants Condition="$(RuntimeIdentifier.Contains('osx')) Or $(RuntimeIdentifier.Contains('mac'))">$(DefineConstants);OSX</DefineConstants>
-    <DefineConstants Condition="$(RuntimeIdentifier.Contains('win'))">$(DefineConstants);WINDOWS</DefineConstants>
-    <!-- godot calls android linux-bionic - xlinka -->
-    <DefineConstants Condition="$(RuntimeIdentifier.Contains('android')) Or $(RuntimeIdentifier.Contains('bionic'))">$(DefineConstants);ANDROID</DefineConstants>
-  </PropertyGroup> 
-  <PropertyGroup Condition="'$(LumoraIsLinuxArm64)' == 'true'">
-    <DefineConstants>$(DefineConstants);STEAMWORKS_SDK165</DefineConstants>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(RuntimeIdentifier)' == ''">
-    <DefineConstants Condition="$([MSBuild]::IsOsPlatform('Linux'))">$(DefineConstants);LINUX</DefineConstants>
-    <DefineConstants Condition="$([MSBuild]::IsOsPlatform('OSX'))">$(DefineConstants);OSX</DefineConstants>
-    <DefineConstants Condition="$([MSBuild]::IsOsPlatform('Windows'))">$(DefineConstants);WINDOWS</DefineConstants>
-  </PropertyGroup>
-  <Import Project="../ThirdParty/MediaDependencies/macos.targets" Condition="'$(LumoraIsMac)' == 'true'" />
-  <Import Project="../ThirdParty/MediaDependencies/android.targets" Condition="'$(GodotTargetPlatform)' == 'android' Or $(RuntimeIdentifier.StartsWith('android-')) Or $(RuntimeIdentifier.StartsWith('linux-bionic-'))" />
 </Project>

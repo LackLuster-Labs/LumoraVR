@@ -36,7 +36,6 @@
     <ProjectReference Include="..\LumoraScript\LumoraScript.csproj" />
     <ProjectReference Include="..\LumoraShading\LumoraShading.csproj" />
   </ItemGroup>
-
   <!-- the desktop capture backends sit in their own assembly and share the DBus wire with the media sessions -->
   <ItemGroup>
     <InternalsVisibleTo Include="LumoraDesktop" />
@@ -51,14 +50,5 @@
   <ItemGroup>
     <EmbeddedResource Include="Source\Assets\Interop\Scripts\PackageScriptApi.tsv" LogicalName="Lumora.Interop.PackageScriptApi.tsv" />
   </ItemGroup>
-  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''"> 
-    <DefineConstants Condition="$(RuntimeIdentifier.Contains('linux'))">$(DefineConstants);LINUX</DefineConstants>
-    <DefineConstants Condition="$(RuntimeIdentifier.Contains('osx')) Or $(RuntimeIdentifier.Contains('mac'))">$(DefineConstants);OSX</DefineConstants>
-    <DefineConstants Condition="$(RuntimeIdentifier.Contains('win'))">$(DefineConstants);WINDOWS</DefineConstants>
-  </PropertyGroup> 
-  <PropertyGroup Condition="'$(RuntimeIdentifier)' == ''">
-    <DefineConstants Condition="$([MSBuild]::IsOsPlatform('Linux'))">$(DefineConstants);LINUX</DefineConstants>
-    <DefineConstants Condition="$([MSBuild]::IsOsPlatform('OSX'))">$(DefineConstants);OSX</DefineConstants>
-    <DefineConstants Condition="$([MSBuild]::IsOsPlatform('Windows'))">$(DefineConstants);WINDOWS</DefineConstants>
-  </PropertyGroup>
+  <Import Project="../MsbuildProps/AutoDetactPlatformDefines.props" />
 </Project>
