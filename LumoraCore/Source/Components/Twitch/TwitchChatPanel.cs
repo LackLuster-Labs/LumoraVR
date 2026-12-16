@@ -624,6 +624,7 @@ public sealed class TwitchChatPanel : Component
         textRect.OffsetMin.Value = new float2(RowPadX, RowPadY);
         textRect.OffsetMax.Value = new float2(-RowPadX, -RowPadY);
         text.RichText.Value = true;
+        text.TrueTagColors.Value = true;
         text.WordWrap.Value = true;
         if (_spriteSet != null)
             text.Sprites.Target = _spriteSet;

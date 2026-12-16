@@ -16,8 +16,8 @@ namespace Lumora.Core.Components;
 // self references
 public static class ComponentTransfer
 {
-    public static readonly LocaleText CopyLabel = "Inspector.Component.Copy".AsLocale("Copy it here");
-    public static readonly LocaleText MoveLabel = "Inspector.Component.Move".AsLocale("Move it here");
+    public static readonly LocaleText CopyLabel = "Inspector.Component.Copy".AsLocale("Copy Component");
+    public static readonly LocaleText MoveLabel = "Inspector.Component.Move".AsLocale("Move Component");
     public static readonly LocaleText CancelLabel = "Inspector.Component.TransferCancel".AsLocale("Cancel");
     public static readonly LocaleText Refused = "Inspector.Component.TransferRefused".AsLocale("not allowed to put that component here");
 
@@ -47,16 +47,20 @@ public static class ComponentTransfer
         page.AddItem(new UI.ContextMenuItem
         {
             Label = CopyLabel.Resolve(),
+            IconPath = "copy",
+            Colour = UI.RingColour.CopyPart,
             FillColor = CopyFill,
             OnPressed = _ => { menu.Close(); Act(near, () => CopyRecorded(near, component, to)); },
         });
         page.AddItem(new UI.ContextMenuItem
         {
             Label = MoveLabel.Resolve(),
+            IconPath = "move",
+            Colour = UI.RingColour.MovePart,
             FillColor = MoveFill,
             OnPressed = _ => { menu.Close(); Act(near, () => MoveRecorded(near, component, to)); },
         });
-        page.AddItem(new UI.ContextMenuItem { Label = CancelLabel.Resolve(), FillColor = CancelFill, OnPressed = _ => menu.Close() });
+        page.AddItem(new UI.ContextMenuItem { Label = CancelLabel.Resolve(), IconPath = "close", Colour = UI.RingColour.Cancel, FillColor = CancelFill, OnPressed = _ => menu.Close() });
         menu.OpenPage(page, MemberActionsRelay.BuildMenuContext(near, world!.LocalUser));
         return true;
     }

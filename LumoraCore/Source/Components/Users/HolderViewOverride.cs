@@ -51,6 +51,9 @@ public class HolderViewOverride : Component
             Slot.ActiveUserRootChanged += _moved;
     }
 
+    // a physics grab doesnt reparent the slot so ActiveUserRootChanged never fires, RigidBody has to call this - xlinka
+    internal void Look() => MarkChangeDirty();
+
     public override void OnChanges()
     {
         base.OnChanges();
@@ -90,6 +93,9 @@ public class HolderViewOverride : Component
             return null;
         var root = slot.ActiveUserRoot;
         var local = world.LocalUser;
+        // a physics grab doesnt put the slot under the user's root, so ask PhysicsGrab who holds it
+        if (root == null && local != null && ReferenceEquals(Interaction.PhysicsGrab.HolderOf(slot), local))
+            return local.Root is { IsDestroyed: false, Slot: not null } own ? own : null;
         if (root == null || root.IsDestroyed || root.Slot == null || local == null || !ReferenceEquals(root.ActiveUser, local))
             return null;
         return CarriedBy(root) ? root : null;

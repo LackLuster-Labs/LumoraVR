@@ -57,7 +57,8 @@ public static class HeldPictureActions
             page.AddItem(new ContextMenuItem
             {
                 Group = ContextMenuGroup.Held,
-                Colour = ActionColour.PictureSave,
+                Colour = RingColour.PictureSave,
+                IconPath = "image",
                 Label = SteamLabel.Resolve(),
                 Detail = refused ?? (moving ? FirstFrame : SteamDetail).Resolve(),
                 FillColor = refused != null ? BlockedFill : SteamFill,
@@ -71,7 +72,8 @@ public static class HeldPictureActions
             page.AddItem(new ContextMenuItem
             {
                 Group = ContextMenuGroup.Held,
-                Colour = ActionColour.PictureCopy,
+                Colour = RingColour.PictureCopy,
+                IconPath = "paste",
                 Label = CopyLabel.Resolve(),
                 Detail = unavailable ?? refused,
                 IsEnabled = unavailable == null,

@@ -158,8 +158,8 @@ public static class UnityImportLocale
     public static readonly LocaleText MToon = "Import.Unity.Family.MToon".AsLocale("MToon as toon");
     public static readonly LocaleText Xiexe = "Import.Unity.Family.Xiexe".AsLocale("Xiexe as toon");
     public static readonly LocaleText Toon = "Import.Unity.Family.Toon".AsLocale("toon");
-    public static readonly LocaleText Standard = "Import.Unity.Family.Standard".AsLocale("Standard as lit");
-    public static readonly LocaleText StandardSpecular = "Import.Unity.Family.StandardSpecular".AsLocale("Standard Specular as lit specular");
+    public static readonly LocaleText Standard = "Import.Unity.Family.Standard".AsLocale("Standard as PBS");
+    public static readonly LocaleText StandardSpecular = "Import.Unity.Family.StandardSpecular".AsLocale("Standard Specular as PBS");
     public static readonly LocaleText Unlit = "Import.Unity.Family.Unlit".AsLocale("unlit");
-    public static readonly LocaleText UnknownShader = "Import.Unity.Family.Unknown".AsLocale("unknown shader as lit");
+    public static readonly LocaleText UnknownShader = "Import.Unity.Family.Unknown".AsLocale("unknown shader as PBS");
 }

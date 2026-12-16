@@ -206,8 +206,8 @@ public class UserSpawnPoint : Component, IWorldEventReceiver
         }
     }
 
-    // before the leavers body goes, drop anything its hands held that isnt the leavers, world props or other users
-    // things, into the world. the leavers own things go with it -xlinka
+    // runs before the leaver's body goes. anything in the hands that belongs to the world or to other users drops
+    // into the world, the leaver's own things go with the body - xlinka
     private static void LetGoOfOthersThings(Slot body, User leaver)
     {
         byte leaverByte = leaver.AllocationID.Value;
@@ -225,6 +225,19 @@ public class UserSpawnPoint : Component, IWorldEventReceiver
                 grabbable.RecoverOrphanedGrab();
             else if (Leavers(hand.GetUserByte()))
                 grabbable.ReleaseForLeaver(body);
+        }
+        // something held by physics was never under the body, only the GripPull on it is
+        var pulls = new List<Interaction.GripPull>();
+        OwnParts.Components(body, pulls);
+        foreach (var pull in pulls)
+        {
+            if (pull.Item.Target is not { IsDestroyed: false, HeldWithPhysics.Value: true, Slot: { IsDestroyed: false } thing } item
+                || !ReferenceEquals(item.GrabberRef.Target, pull.Hand))
+                continue;
+            if (Leavers(thing.ReferenceID.GetUserByte()))
+                thing.Destroy();
+            else
+                item.ReleaseForLeaver(body);
         }
     }
 

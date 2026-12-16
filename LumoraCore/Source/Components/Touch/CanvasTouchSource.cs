@@ -97,6 +97,17 @@ public sealed class CanvasTouchSource : Component
         }
     }
 
+    internal static bool FingerIsOn(Chirality side)
+    {
+        for (int i = 0; i < Live.Count; i++)
+        {
+            var source = Live[i];
+            if (source.Hand.Value == side && !source.IsDestroyed && (source._pressed || source._probe is { IsDestroyed: false, IsContacting: true }))
+                return true;
+        }
+        return false;
+    }
+
     public void Disarm()
     {
         Release();

@@ -227,10 +227,10 @@ public sealed class ModelImportPanel : ImportPanel
 
     private static readonly (ModelMaterialType, LocaleText)[] MaterialChoices =
     {
-        (ModelMaterialType.Lit, L("Kind.Lit", "Metallic")),
-        (ModelMaterialType.Specular, L("Kind.Specular", "Specular")),
-        (ModelMaterialType.DualSided, L("Kind.DualSided", "Metallic, Both Sides")),
-        (ModelMaterialType.Triplanar, L("Kind.Triplanar", "Triplanar")),
+        (ModelMaterialType.Lit, L("Kind.Lit", "PBS Metallic")),
+        (ModelMaterialType.Specular, L("Kind.Specular", "PBS Specular")),
+        (ModelMaterialType.DualSided, L("Kind.DualSided", "PBS Dual Sided")),
+        (ModelMaterialType.Triplanar, L("Kind.Triplanar", "PBS Triplanar")),
         (ModelMaterialType.Unlit, L("Kind.Unlit", "Unlit")),
         (ModelMaterialType.Toon, L("Kind.Toon", "Toon")),
         (ModelMaterialType.ToonOutline, L("Kind.ToonOutline", "Toon + Outline")),
@@ -248,11 +248,11 @@ public sealed class ModelImportPanel : ImportPanel
             new Toggle(MatchTexturesByName, false, "MatchTexturesByName",
                 L("MatchTextures", "Find Textures By Name"), L("MatchTextures.Hint", "Unlinked maps from pictures named after the material")),
             new Toggle(ImportAlbedoColor, true, "AlbedoColor",
-                L("AlbedoColor", "Keep Base Colours"), L("AlbedoColor.Hint", "Keep each material's base color")),
+                L("AlbedoColor", "Import Albedo Color"), L("AlbedoColor.Hint", "Keep each material's base color")),
             new Toggle(ImportEmissive, true, "Emissive",
-                L("Emissive", "Keep Glow"), L("Emissive.Hint", "Keep glow colors and glow maps")),
+                L("Emissive", "Import Emissive"), L("Emissive.Hint", "Keep glow colors and glow maps")),
             new Toggle(MakeDualSided, false, "DualSided",
-                L("DualSided", "Both Sides"), L("DualSided.Hint", "Draw the back of every face too")),
+                L("DualSided", "Dual Sided"), L("DualSided.Hint", "Draw the back of every face too")),
             new Toggle(ForceNoMipMaps, false, "NoMipMaps",
                 L("NoMipMaps", "No Texture Mipmaps"), L("NoMipMaps.Hint", "Sharper far away, but it shimmers")),
         }),
@@ -276,20 +276,20 @@ public sealed class ModelImportPanel : ImportPanel
         new Group("Contents", L("Group.Contents", "Contents"), new Answer[]
         {
             new Toggle(ImportAnimations, true, "Animations",
-                L("Animations", "Animations"), L("Animations.Hint", "Clips, and an animator on rigged models")),
+                L("Animations", "Import Animations"), L("Animations.Hint", "Clips, and an animator on rigged models")),
             new Toggle(ImportLights, false, "Lights",
-                L("Lights", "Lights"), L("Lights.Hint", "The file's lamps, spots and suns, shadows off")),
+                L("Lights", "Import Lights"), L("Lights.Hint", "The file's lamps, spots and suns, shadows off")),
             new Toggle(ImportCameras, false, "Cameras",
-                L("Cameras", "Cameras"), L("Cameras.Hint", "The file's cameras, as framings to film from")),
+                L("Cameras", "Import Cameras"), L("Cameras.Hint", "The file's cameras, as framings to film from")),
             new Toggle(AssetsOnly, false, "AssetsOnly",
                 L("AssetsOnly", "Assets Only"), L("AssetsOnly.Hint", "Meshes and materials on empty slots, nothing drawn")),
         }),
         new Group("Placement", L("Group.Placement", "Placement"), new Answer[]
         {
             new Toggle(AutoScale, false, "AutoScale",
-                L("AutoScale", "Standard Height"), L("AutoScale.Hint", "Resize to a standard height"), remembered: false),
+                L("AutoScale", "Auto Scale"), L("AutoScale.Hint", "Resize to a standard height"), remembered: false),
             new Toggle(ImportAtOrigin, false, "AtOrigin",
-                L("AtOrigin", "Place At World Centre"), L("AtOrigin.Hint", "Land at the world's center, not in front of you")),
+                L("AtOrigin", "Position At Origin"), L("AtOrigin.Hint", "Land at the world's center, not in front of you")),
             new Pick<ModelAssetPlacement>(AssetPlacement, ModelAssetPlacement.WithParts, "AssetPlacement",
                 L("AssetPlacement", "Where Assets Go"), L("AssetPlacement.Hint", "Where meshes, materials and textures are kept"),
                 new (ModelAssetPlacement, LocaleText)[]
@@ -390,7 +390,7 @@ public sealed class ModelImportPanel : ImportPanel
 
     private void MenuCustom(UIBuilder ui)
     {
-        var body = SetupSection(ui, L("Title", "More Options"));
+        var body = SetupSection(ui, L("Title", "Advanced Settings"));
         var list = ScrollContent(body);
         TextureSizeButton(list, MaxTextureSize, MenuCustom);
         foreach (var group in Groups)
@@ -398,7 +398,7 @@ public sealed class ModelImportPanel : ImportPanel
 
         SetupGrid(body);
         GridButton(body, L("Reset", "Defaults"), ResetAnswers, BackColor);
-        GridButton(body, L("Import", "Import Now"), RunImport, primary: true);
+        GridButton(body, L("Import", "Import Model"), RunImport, primary: true);
     }
 
     private void BuildGroup(UIBuilder list, Group group)

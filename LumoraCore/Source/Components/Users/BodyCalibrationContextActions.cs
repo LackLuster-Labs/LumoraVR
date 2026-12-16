@@ -33,9 +33,9 @@ public class BodyCalibrationContextActions : ContextMenuOffer
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Self,
-            Colour = ActionColour.Calibrate,
+            Colour = RingColour.Calibrate,
             Label = (cancels ? UsersLocale.CancelCalibration : UsersLocale.Calibrate).Resolve(),
-            IconPath = cancels ? null : "avatar",
+            IconPath = cancels ? "close" : "pose",
             FillColor = cancels ? CancelFill : CalibrateFill,
             KeepsOpen = true,
             OnPressed = item =>
@@ -63,6 +63,7 @@ public class BodyCalibrationContextActions : ContextMenuOffer
         {
             Group = ContextMenuGroup.Self,
             Label = UsersLocale.ResetCalibration.Resolve(),
+            IconPath = "refresh",
             Destructive = true,
             OnPressed = _ =>
             {

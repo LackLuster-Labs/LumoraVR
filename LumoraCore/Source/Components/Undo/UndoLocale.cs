@@ -35,13 +35,16 @@ public static class UndoLocale
     public static readonly LocaleText ResetRotation = LocaleText.Keyed("Undo.Step.ResetRotation", "Reset Rotation");
     public static readonly LocaleText ResetScale = LocaleText.Keyed("Undo.Step.ResetScale", "Reset Scale");
     public static readonly LocaleText ResetTransform = LocaleText.Keyed("Undo.Step.ResetTransform", "Reset All Transforms");
-    public static readonly LocaleText BringTo = LocaleText.Keyed("Undo.Step.BringTo", "Bring Here");
+    public static readonly LocaleText BringTo = LocaleText.Keyed("Undo.Step.BringTo", "Bring To");
     public static readonly LocaleText InsertParent = LocaleText.Keyed("Undo.Step.InsertParent", "Insert Parent");
     public static readonly LocaleText CreatePivot = LocaleText.Keyed("Undo.Step.CreatePivot", "Create Pivot");
     public static readonly LocaleText Glue = LocaleText.Keyed("Undo.Step.Glue", "Glue");
     public static readonly LocaleText GlueGroup = LocaleText.Keyed("Undo.Step.GlueGroup", "Glue Group");
     public static readonly LocaleText AddMeshColliders = LocaleText.Keyed("Undo.Step.AddMeshColliders", "Add Mesh Colliders");
     public static readonly LocaleText RemoveMeshColliders = LocaleText.Keyed("Undo.Step.RemoveMeshColliders", "Remove Mesh Colliders");
+    public static readonly LocaleText MakeRagdoll = LocaleText.Keyed("Undo.Step.MakeRagdoll", "Make Ragdoll");
+    public static readonly LocaleText RemoveRagdoll = LocaleText.Keyed("Undo.Step.RemoveRagdoll", "Remove Ragdoll");
+    public static readonly LocaleText AddJoint = LocaleText.Keyed("Undo.Step.AddJoint", "Add Joint");
 
     public static LocaleText BakeMeshes(string name)
         => LocaleText.Keyed("Undo.Step.BakeMeshes", "Bake {0}", name);
@@ -65,7 +68,7 @@ public static class UndoLocale
     public static LocaleText EditField(string member) => LocaleText.Keyed("Undo.Step.EditField", "Edit {0}", member);
 
     public static LocaleText AttachComponent(string type)
-        => LocaleText.Keyed("Undo.Step.AttachComponent", "Add {0}", type);
+        => LocaleText.Keyed("Undo.Step.AttachComponent", "Attach {0}", type);
 
     public static LocaleText DestroyComponent(string type)
         => LocaleText.Keyed("Undo.Step.DestroyComponent", "Destroy {0}", type);

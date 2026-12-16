@@ -1368,13 +1368,18 @@ public sealed class InteractionBeam : Component
         {
             color wantedColor;
             string? tipText = null;
+            object? tipAbout = null;
             if (hoveredTarget != null)
             {
                 var description = hoveredTarget.GetInteractionDescription(this);
                 wantedColor = ResolveCursorColor(in description);
-                // only UI elements give a tip, other targets aren't named -xlinka
-                if (EngineSettings.Tooltips && hoveredTarget is Helio.UI.Canvas canvas)
-                    tipText = canvas.LaserTip(this);
+                // only UI elements give a tip, other targets aren't named. the node tool reads out ports and wires -xlinka
+                if (EngineSettings.Tooltips)
+                {
+                    tipText = ScriptNodeTool.TipUnder(this, hoveredTarget, out tipAbout);
+                    if (tipText == null && hoveredTarget is Helio.UI.Canvas canvas)
+                        tipText = canvas.LaserTip(this);
+                }
             }
             else
             {
@@ -1386,12 +1391,12 @@ public sealed class InteractionBeam : Component
                 ? MathF.Min(_lastCastDistance, BeamIdleLength)
                 : _lastCastDistance;
             UpdateLaserVisual(delta, active, hoveredTarget != null, wantedColor, visualDistance);
-            UpdateTooltip(hoveredTarget, tipText, holdingOnBeam, delta);
+            UpdateTooltip(hoveredTarget, tipText, tipAbout, holdingOnBeam, delta);
         }
     }
 
     // placed after the cursor, at its scale, square to the view, lifted over the dash with it while the dash is up
-    private void UpdateTooltip(IInteractionTarget? target, string? text, bool holdingOnBeam, float delta)
+    private void UpdateTooltip(IInteractionTarget? target, string? text, object? about, bool holdingOnBeam, float delta)
     {
         var input = Engine.Current?.InputInterface;
         bool isVr = input?.IsVRActive == true;
@@ -1399,7 +1404,7 @@ public sealed class InteractionBeam : Component
         bool hidden = _cursorSlot == null || !_cursorSlot.ActiveSelf.Value || _laserVisibleLerp <= 0f
             || (!isVr && ControllerSide.Value != Chirality.Right);
         bool busy = _toolPrimaryPressed || holdingOnBeam;
-        _tooltip.Update(_pointSlot, target, text, busy, hidden, delta);
+        _tooltip.Update(_pointSlot, target, text, busy, hidden, delta, about);
         if (_pointSlot == null || _cursorSlot == null)
             return;
 
@@ -2047,6 +2052,7 @@ public sealed class InteractionBeam : Component
         if (hovered == null && _role == Role.Userspace)
             return;
         Helio.UI.TextInput.PressedAt((hovered as Component)?.Slot, null);
+        Helio.UI.Dropdown.PressedAt((hovered as Component)?.Slot, null);
     }
 
     private void BeginPressHold(ILaserPointerTarget? target, float3 direction)

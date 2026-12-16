@@ -41,11 +41,11 @@ public class ComponentSelectorPanel : Component, IInspectorActionHandler
     private const float RowHeight = InspectorUI.RowHeight;
     private const int MaxSearchResults = 120;
 
-    private static readonly LocaleText Title = "Inspector.Selector.Title".AsLocale("Add a Component");
+    private static readonly LocaleText Title = "Inspector.Selector.Title".AsLocale("Attach Component");
     private static LocaleText SwapTitle(string type) => "Inspector.Selector.SwapTitle".AsLocale("Swap {0}", type);
     private static readonly LocaleText SearchHint = "Inspector.Selector.Search".AsLocale("Search components...");
     private static readonly LocaleText SwapHint = "Inspector.Selector.HintSwap".AsLocale("Double press a type to swap to it");
-    private static readonly LocaleText AttachHint = "Inspector.Selector.HintAttach".AsLocale("Double press a component to add it");
+    private static readonly LocaleText AttachHint = "Inspector.Selector.HintAttach".AsLocale("Double press a component to attach it");
     private static readonly LocaleText Back = "Inspector.Selector.Back".AsLocale("< Back");
     private static LocaleText UserspaceOnlyLabel(string type) => "Inspector.Selector.UserspaceOnly".AsLocale("{0} (Userspace only)", type);
     private static readonly LocaleText NoMatchingTypes = "Inspector.Selector.NoMatchingTypes".AsLocale("No matching types");
@@ -254,14 +254,14 @@ public class ComponentSelectorPanel : Component, IInspectorActionHandler
         }
 
         AddRow(container, Back, "generic:", InspectorUI.MutedColor);
-        AddLabelRow(container, ComponentLibrary.DisplayName(definition), InspectorUI.AccentColor);
+        AddLabelRow(container, ComponentLabels.Of(definition), InspectorUI.AccentColor);
         AddTypeArgumentRow(container);
 
         int shown = 0;
         foreach (var closed in GenericComponentTypes.Enumerate(definition))
         {
             var argument = closed.GetGenericArguments()[0];
-            var label = ComponentLibrary.DisplayName(argument);
+            var label = ComponentLabels.Of(argument);
             if (query.Length > 0 && !label.Contains(query, StringComparison.OrdinalIgnoreCase))
                 continue;
             shown++;
@@ -319,7 +319,7 @@ public class ComponentSelectorPanel : Component, IInspectorActionHandler
 
         var candidates = new List<Type>();
         CollectSwapCandidates(ComponentLibrary.Root, sourceType, query, candidates);
-        candidates.Sort((a, b) => string.Compare(ComponentLibrary.DisplayName(a), ComponentLibrary.DisplayName(b),
+        candidates.Sort((a, b) => string.Compare(ComponentLabels.Of(a), ComponentLabels.Of(b),
             StringComparison.OrdinalIgnoreCase));
 
         if (candidates.Count == 0)
@@ -330,7 +330,7 @@ public class ComponentSelectorPanel : Component, IInspectorActionHandler
         }
 
         foreach (var type in candidates)
-            AddRow(container, ComponentLibrary.DisplayName(type), "type:" + type.AssemblyQualifiedName, InspectorUI.TextColor);
+            AddRow(container, ComponentLabels.Of(type), "type:" + type.AssemblyQualifiedName, InspectorUI.TextColor);
     }
 
     private static void CollectSwapCandidates(ComponentLibrary.CategoryNode node, Type sourceType, string query,
@@ -355,7 +355,7 @@ public class ComponentSelectorPanel : Component, IInspectorActionHandler
     {
         if (!ComponentTypeSwapUndoBatch.IsCompatible(sourceType, type))
             return;
-        if (query.Length > 0 && !ComponentLibrary.DisplayName(type).Contains(query, StringComparison.OrdinalIgnoreCase))
+        if (query.Length > 0 && !ComponentLabels.Matches(type, query))
             return;
         if (!output.Contains(type))
             output.Add(type);
@@ -394,7 +394,7 @@ public class ComponentSelectorPanel : Component, IInspectorActionHandler
         bool pathMatches = node.Path.Contains(query, StringComparison.OrdinalIgnoreCase);
         foreach (var type in node.Types)
         {
-            if (!pathMatches && !ComponentLibrary.DisplayName(type).Contains(query, StringComparison.OrdinalIgnoreCase)
+            if (!pathMatches && !ComponentLabels.Matches(type, query)
                 && formerly?.Contains(type) != true)
                 continue;
             total++;
@@ -440,7 +440,7 @@ public class ComponentSelectorPanel : Component, IInspectorActionHandler
     // a type's name is data, a userspace only one gets the table line around it
     private static LocaleText TypeLabel(Type type)
     {
-        var name = ComponentLibrary.DisplayName(type);
+        var name = ComponentLabels.Of(type);
         return ComponentExecutionPolicy.IsUserspaceOnly(type) ? UserspaceOnlyLabel(name) : LocaleText.Plain(name);
     }
 

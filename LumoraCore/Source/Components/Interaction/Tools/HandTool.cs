@@ -300,7 +300,7 @@ public sealed class HandTool : Tool
         var equipped = ActiveToolItem.Target;
         _laser.SetHandState(equipped != null, equipped?.UsesLaser == true, menuVisible);
         _laser.SetHoldDistance(carryingOnLaser ? _laserGrabDistance : null, seesPanels: carryingCard);
-        _laser.SetHoldMark(carryingOnLaser && IsScalingObjects ? _stretchSpot : null, _stretchSpotLocal);
+        MarkHeldSpot(_laser, carryingOnLaser);
         // pushed per frame not on equip, the beam is built lazily and an equip can land before it exists
         // null under a modal menu, the beam may only touch the menu -xlinka
         _laser.SetHitClassifier(menuVisible ? null : ActiveToolItem.Target as ILaserHitClassifier);
@@ -1274,7 +1274,7 @@ public sealed class HandTool : Tool
 
     public override void OnDestroy()
     {
-        if (_interactionInput != null) _interactionInput.BeforeEvaluate -= CaptureInteractionInput;
+        UnbindInteractionInput();
         _interactionInput = null;
         ResetInteraction(releaseHeld: true);
         // the published tip pose belongs to this world, the next focused hand republishes on its first frame
@@ -1349,6 +1349,7 @@ public sealed class HandTool : Tool
         {
             return;
         }
+        GrabPoseHand.Watch(this);
         if (_toolHolderSlot.GetComponent<GrabGuard>() == null)
         {
             _toolHolderSlot.AttachComponent<GrabGuard>();
@@ -1579,6 +1580,36 @@ public sealed class HandTool : Tool
     // tool reads the raw action in the press handlers below, so it stands down here or a dash click fires it -xlinka
     private bool DashOwnsThisHand()
         => Engine.Current?.InputInterface?.IsUserspaceLaserActive(Side.Value) == true;
+
+    // true when this frames click or grip was used in this world, for other code on the same button. still true when
+    // the target closed or was destroyed by the press - xlinka
+    private bool TookPress(Chirality side, bool grip)
+    {
+        if (side != Side.Value || IsDestroyed || !Enabled.Value || !Slot.IsActive || !IsUnderLocalUser || World.Focus != World.WorldFocus.Focused)
+            return false;
+        if (_menuOpenAtCast || IsContextMenuOpenByThisHand() || DashOwnsThisHand() || IsHoldingObjectsWithLaser)
+            return true;
+        if (grip ? IsHoldingObjects : _pressTakenByHeld)
+            return true;
+        if (_laser is not { IsDestroyed: false, CurrentTarget: { } target } laser)
+            return false;
+        bool presses = target switch
+        {
+            Component { IsDestroyed: true } or Component { Slot: not { IsActive: true } } => true,
+            Helio.UI.Canvas canvas => canvas.HasControlUnder(laser),
+            // most touch controls only work with a fingertip, the beam ignores those
+            TouchControl control => control.AcceptsRemote,
+            ILaserPointerTarget => true,
+            IGrabbable => false,
+            _ => target.GetInteractionDescription(laser).Cursor != LaserCursor.Disabled,
+        };
+        return presses || CanPickUp(target, laser.CurrentHitSlot);
+    }
+
+    // a grabbable under the beam, but not the vehicle the user sits in or its cockpit blocks the guns
+    private bool CanPickUp(IInteractionTarget target, Slot? hitSlot)
+        => _grabber != null && FindBestGrabbable(_grabber, target, hitSlot) is Component { Slot: { } at }
+            && FindUserRootSlot() is { } body && !body.IsDescendantOf(at);
 
     private void ProcessPrimary(InteractionBeam laser, ReferenceGrip? heldSlot)
     {
@@ -2030,6 +2061,25 @@ public sealed class HandTool : Tool
         return true;
     }
 
+    // ends the beam on the held item and not at its free length
+    private void MarkHeldSpot(InteractionBeam laser, bool carrying)
+    {
+        if (_grabber != null)
+            _grabber.BeamLength = carrying ? _laserGrabDistance : 0f;
+        if (carrying && IsScalingObjects)
+        {
+            laser.SetHoldMark(_stretchSpot, _stretchSpotLocal);
+            return;
+        }
+        if (carrying && _grabber?.GrabbedObjects is { Count: > 0 } held && held[0] is Grabbable { HeldWithPhysics.Value: true } item
+            && item.PullOf(_grabber) is { } pull)
+        {
+            laser.SetHoldMark(item.Slot, pull.Point.Value);
+            return;
+        }
+        laser.SetHoldMark(null, _stretchSpotLocal);
+    }
+
     private bool StretchesOnBeam(Grabber partner)
         => _isHoldingWithLaser && _gripHeld && _grabber is { } own && ReferenceEquals(own.ScaleReference, partner);
 
@@ -2415,9 +2465,14 @@ public sealed class HandTool : Tool
         {
             if (alignable.GetGrabAlignmentPose(_grabber, out var pos, out var rot, out var scale))
             {
-                slot.LocalPosition.Value = pos;
-                slot.LocalRotation.Value = rot;
-                slot.LocalScale.Value = scale;
+                // a physics held item is moved through its slot in the hand and follows that
+                var pull = (grabbed as Grabbable)?.PullOf(_grabber);
+                var place = pull?.Slot ?? slot;
+                place.LocalPosition.Value = pos;
+                place.LocalRotation.Value = rot;
+                place.LocalScale.Value = scale;
+                if (pull != null && _grabber.HolderSlot is { } holder)
+                    pull.Point.Value = place.GlobalPointToLocal(holder.GlobalPosition);
                 return;
             }
         }
@@ -2929,6 +2984,7 @@ public sealed class HandTool : Tool
         _prevGripHeld = false;
     }
 
+    // slots to rotate and align. for a physics held item thats its slot in the hand
     private List<Slot> GetGrabbedSlots()
     {
         var slots = new List<Slot>();
@@ -2941,7 +2997,7 @@ public sealed class HandTool : Tool
         {
             if (grabbable is Component component && component.Slot != null && !component.Slot.IsRemoved)
             {
-                slots.Add(component.Slot);
+                slots.Add(component is Grabbable { HeldWithPhysics.Value: true } item ? item.PlaceIn(_grabber) : component.Slot);
             }
         }
         return slots;
@@ -3088,9 +3144,18 @@ public sealed class HandTool : Tool
     {
         var map = Engine.Current?.InputInterface?.Actions;
         if (ReferenceEquals(map, _interactionInput)) return;
-        if (_interactionInput != null) _interactionInput.BeforeEvaluate -= CaptureInteractionInput;
+        UnbindInteractionInput();
         _interactionInput = map;
-        if (map != null) map.BeforeEvaluate += CaptureInteractionInput;
+        if (map == null) return;
+        map.BeforeEvaluate += CaptureInteractionInput;
+        map.PressAsked += TookPress;
+    }
+
+    private void UnbindInteractionInput()
+    {
+        if (_interactionInput == null) return;
+        _interactionInput.BeforeEvaluate -= CaptureInteractionInput;
+        _interactionInput.PressAsked -= TookPress;
     }
 
     private void CaptureInteractionInput()

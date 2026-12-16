@@ -47,7 +47,7 @@ public sealed class UserInspectorPanel : Component, IInspectorActionHandler
     private User? _watchedUser;
     private readonly Dictionary<User, Action<uint>> _streamWatches = new();
 
-    public static readonly LocaleText Title = "UserInspector.Heading".AsLocale("Person Inspector");
+    public static readonly LocaleText Title = "UserInspector.Heading".AsLocale("User Inspector");
     public static readonly LocaleText Pick = "UserInspector.Pick".AsLocale("Pick someone on the left.");
     public static readonly LocaleText RecordRow = "UserInspector.Record".AsLocale("User");
     public static readonly LocaleText HostTag = "UserInspector.Host".AsLocale("host");

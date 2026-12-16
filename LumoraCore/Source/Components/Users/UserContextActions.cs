@@ -37,7 +37,7 @@ public class UserContextActions : ContextMenuOffer
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Self,
-            Colour = ActionColour.Send,
+            Colour = RingColour.WorldChat,
             Label = ChatLocale.Title.Resolve(),
             Detail = ChatLocale.OpenHint.Resolve(),
             IconPath = "chat",
@@ -56,10 +56,10 @@ public class UserContextActions : ContextMenuOffer
             page.AddItem(new ContextMenuItem
             {
                 Group = ContextMenuGroup.Content,
-                Colour = ActionColour.Profile,
+                Colour = RingColour.Profile,
                 Label = UsersLocale.Profile.Resolve(),
                 Detail = name,
-                IconPath = "avatar",
+                IconPath = "nameplate",
                 FillColor = ProfileFill,
                 OnPressed = _ => Profiles.Open(account),
             });
@@ -83,7 +83,7 @@ public class UserContextActions : ContextMenuOffer
         return new ContextMenuItem
         {
             Group = ContextMenuGroup.Content,
-            Colour = ActionColour.Jump,
+            Colour = RingColour.GoTo,
             Label = JumpLocale.Jump.Resolve(),
             Detail = can ? name : JumpLocale.Why(bar).Resolve(),
             IconPath = "compass",
@@ -101,7 +101,7 @@ public class UserContextActions : ContextMenuOffer
         return new ContextMenuItem
         {
             Group = ContextMenuGroup.Content,
-            Colour = ActionColour.Report,
+            Colour = RingColour.Report,
             Label = ReportLocale.Report.Resolve(),
             Detail = guest ? ReportLocale.SignInToReport.Resolve() : name,
             IconPath = "alert",

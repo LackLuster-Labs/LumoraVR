@@ -59,7 +59,7 @@ public sealed class MicTool : EquippableTool
     public override void OnInit()
     {
         base.OnInit();
-        EquipName.Value = "Voice Recorder";
+        EquipName.Value = "Microphone Tool";
         Format.Value = RecordingFormat.Opus;
         Press.Value = MicPress.Hold;
         Signal.Value = MicSignal.Voice;
@@ -417,19 +417,21 @@ public sealed class MicTool : EquippableTool
 
     public override void PopulateToolActions(ContextMenuPage page, ContextMenuContext context)
     {
-        page.AddItem(Cycle(() => MicLocale.FormatName(Format.Value).Resolve(), () => MicLocale.FormatDetail(Format.Value).Resolve(),
+        page.AddItem(Cycle("files", RingColour.MicFormat, () => RingWords.Is(MicLocale.Format, MicLocale.FormatName(Format.Value)), () => MicLocale.FormatDetail(Format.Value).Resolve(),
             () => Format.Value = Format.Value == RecordingFormat.Opus ? RecordingFormat.Wav : RecordingFormat.Opus));
-        page.AddItem(Cycle(() => MicLocale.PressName(Press.Value).Resolve(), () => MicLocale.PressDetail(Press.Value).Resolve(),
+        page.AddItem(Cycle("rec", RingColour.MicPress, () => RingWords.Is(MicLocale.Press, MicLocale.PressName(Press.Value)), () => MicLocale.PressDetail(Press.Value).Resolve(),
             () => Press.Value = Press.Value == MicPress.Hold ? MicPress.Toggle : MicPress.Hold));
-        page.AddItem(Cycle(() => MicLocale.SignalName(Signal.Value).Resolve(), () => MicLocale.SignalDetail(Signal.Value).Resolve(),
+        page.AddItem(Cycle("mic", RingColour.MicSound, () => RingWords.Is(MicLocale.Signal, MicLocale.SignalName(Signal.Value)), () => MicLocale.SignalDetail(Signal.Value).Resolve(),
             () => Signal.Value = Signal.Value == MicSignal.Voice ? MicSignal.Raw : MicSignal.Voice));
     }
 
-    private ContextMenuItem Cycle(Func<string> label, Func<string> detail, Action next)
+    private ContextMenuItem Cycle(string icon, int colour, Func<string> label, Func<string> detail, Action next)
         => new ContextMenuItem
         {
             Label = label(),
             Detail = detail(),
+            IconPath = icon,
+            Colour = colour,
             FillColor = ItemFill,
             KeepsOpen = true,
             OnPressed = _ =>

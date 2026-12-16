@@ -27,7 +27,7 @@ public sealed partial class GlueTool : EquippableTool
     public override void OnInit()
     {
         base.OnInit();
-        EquipName.Value = "Glue Gun";
+        EquipName.Value = "Glue Tool";
     }
 
     protected override void BuildVisualExtras(Slot visual)
@@ -137,6 +137,8 @@ public sealed partial class GlueTool : EquippableTool
         page.AddItem(new ContextMenuItem
         {
             Label = ModeLabel(Mode.Value).Resolve(),
+            Colour = RingColour.Mode,
+            IconPath = "workspace",
             FillColor = Mode.Value != GlueToolMode.ParentUnder ? ActiveFill : ItemFill,
             OnPressed = _ => NextMode(),
         });
@@ -146,6 +148,8 @@ public sealed partial class GlueTool : EquippableTool
             page.AddItem(new ContextMenuItem
             {
                 Label = LocaleText.Keyed("Tools.Glue.ClearPick", "Clear Pick").Resolve(),
+                Colour = RingColour.ClearPick,
+                IconPath = "close",
                 FillColor = ClearFill,
                 OnPressed = _ =>
                 {
@@ -160,9 +164,9 @@ public sealed partial class GlueTool : EquippableTool
 
     private static LocaleText ModeLabel(GlueToolMode mode) => mode switch
     {
-        GlueToolMode.GroupUnderNew => LocaleText.Keyed("Tools.Glue.Mode.Group", "Glue: Into New Group"),
-        GlueToolMode.BakeMeshes => LocaleText.Keyed("Tools.Glue.Mode.Bake", "Glue: Bake Into One"),
-        _ => LocaleText.Keyed("Tools.Glue.Mode.Parent", "Glue: Under Target"),
+        GlueToolMode.GroupUnderNew => LocaleText.Keyed("Tools.Glue.Mode.Group", "Mode: Group Under New"),
+        GlueToolMode.BakeMeshes => LocaleText.Keyed("Tools.Glue.Mode.Bake", "Mode: Bake Meshes"),
+        _ => LocaleText.Keyed("Tools.Glue.Mode.Parent", "Mode: Parent Under"),
     };
 
     private void NextMode()

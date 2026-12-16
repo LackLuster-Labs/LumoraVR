@@ -140,7 +140,7 @@ public sealed class ColliderWizard : Component, IInspectorActionHandler, IInspec
     private static readonly LocaleText Stopped = "ColliderWizard.Stops.Yes".AsLocale("stopped");
     private static readonly LocaleText PassThrough = "ColliderWizard.Stops.No".AsLocale("pass");
     private static readonly LocaleText NoneText = "ColliderWizard.None".AsLocale("none");
-    private static readonly LocaleText JumpLabel = "ColliderWizard.Jump".AsLocale("Go to");
+    private static readonly LocaleText JumpLabel = "ColliderWizard.Jump".AsLocale("Jump to");
 
     private static LocaleText ScopeUnder(string path) => "ColliderWizard.Scope.Under".AsLocale("Looking under {0}.", path);
 
@@ -986,7 +986,8 @@ public sealed class ColliderWizard : Component, IInspectorActionHandler, IInspec
             {
                 if (!IsDestroyed)
                     Run(confirmed, changing);
-            }, MemberActionsRelay.BuildMenuContext(this, actor));
+            }, MemberActionsRelay.BuildMenuContext(this, actor),
+            RingColour.WizardApply, argument == "do:remove" ? "trash" : "check", destructive: argument == "do:remove");
     }
 
     public void HandleInspectorAction(string argument)

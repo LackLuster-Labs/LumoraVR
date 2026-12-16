@@ -353,7 +353,7 @@ public class MaterialInspectorPanel : Component, IInspectorActionHandler
         if (title != null && !title.IsDestroyed)
             LocaleTextRegistry.Bind(title, material == null
                 ? NoMaterial
-                : Header(material.GetType().Name, material.Slot?.SlotName.Value ?? string.Empty));
+                : Header(ComponentLabels.Of(material.GetType()), material.Slot?.SlotName.Value ?? string.Empty));
 
         content.DestroyChildren();
         if (material == null || material.IsDestroyed)

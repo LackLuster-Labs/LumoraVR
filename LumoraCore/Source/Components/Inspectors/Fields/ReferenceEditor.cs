@@ -228,11 +228,11 @@ public class ReferenceEditor : EditorRow, IGripReceiver, IGripSource
 
         string name = target is ISyncMember member
             ? InspectorUI.MemberDisplayName(member)
-            : target.GetType().Name;
+            : EditorRowBuilder.NiceTypeName(target.GetType());
 
         if (component != null && !ReferenceEquals(component, target))
         {
-            string type = component.GetType().Name;
+            string type = EditorRowBuilder.NiceTypeName(component.GetType());
             string where = slot?.SlotName.Value ?? "";
             return method == null
                 ? InspectorPartsLocale.OnComponent(name, type, where)

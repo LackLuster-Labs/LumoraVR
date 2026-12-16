@@ -1883,7 +1883,8 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
             return CanSelectHierarchySlot(target, actor) && Looks(target, actor);
         }
         if (argument is "rootobject" or "focus" or "clearsearch" || argument.StartsWith("comp:", StringComparison.Ordinal)
-            || argument.StartsWith("scroll:", StringComparison.Ordinal) || argument.StartsWith("tab:", StringComparison.Ordinal))
+            || argument.StartsWith("scroll:", StringComparison.Ordinal) || argument.StartsWith("tab:", StringComparison.Ordinal)
+            || argument is HistoryBack or HistoryForward)
             return Looks(Selected.Target, actor) && Looks(Root.Target, actor);
         return !InspectorAccessView.Refuses(Selected.Target, actor) && !InspectorAccessView.Refuses(Root.Target, actor);
     }
@@ -1919,7 +1920,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         else if (argument.StartsWith("remove:", StringComparison.Ordinal) && ulong.TryParse(argument[7..], out ulong id))
         {
             var component = World?.ReferenceController?.GetObjectOrNull(new RefID(id)) as Component;
-            title = InspectorLocale.ConfirmDestroy(component?.GetType().Name ?? InspectorLocale.UnknownComponent.Resolve()).Resolve();
+            title = InspectorLocale.ConfirmDestroy(component != null ? EditorRowBuilder.NiceTypeName(component.GetType()) : InspectorLocale.UnknownComponent.Resolve()).Resolve();
         }
         if (title == null)
             return false;
@@ -1933,7 +1934,7 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
 
         var ctx = MemberActionsRelay.BuildMenuContext(this, actor);
         menu.OpenConfirm(title, InspectorLocale.Destroy.Resolve(), DestroyConfirmFill,
-            () => { if (!IsDestroyed) HandleInspectorAction(confirmed); }, ctx);
+            () => { if (!IsDestroyed) HandleInspectorAction(confirmed); }, ctx, icon: "trash", destructive: true);
         return true;
     }
 

@@ -29,7 +29,8 @@ public sealed class ShareCardContextActions : ContextMenuOffer
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Held,
-            Colour = ActionColour.OpenFile,
+            Colour = RingColour.OpenCard,
+            IconPath = "pop-out",
             Label = InteractionLocale.Open.Resolve(),
             Detail = card.Title.Value,
             FillColor = OpenFill,
@@ -38,7 +39,8 @@ public sealed class ShareCardContextActions : ContextMenuOffer
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Held,
-            Colour = ActionColour.Keep,
+            Colour = RingColour.AddToInventory,
+            IconPath = "inventory",
             Label = InteractionLocale.AddToInventory.Resolve(),
             FillColor = KeepFill,
             OnPressed = _ => card.AddToInventory(),

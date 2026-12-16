@@ -8,6 +8,7 @@ namespace Lumora.Core.Components;
 public static class LocomotionLocale
 {
     public static readonly LocaleText Menu = "Menu.Self.Locomotion".AsLocale("Locomotion");
+    public static readonly LocaleText MenuDetail = "Menu.Self.Locomotion.Detail".AsLocale("how you get around");
 
     public static readonly LocaleText Aiming = "Inspector.Blink.Aiming".AsLocale("Aiming");
     public static readonly LocaleText AimDesktop = "Inspector.Blink.Aiming.Desktop".AsLocale("desktop");

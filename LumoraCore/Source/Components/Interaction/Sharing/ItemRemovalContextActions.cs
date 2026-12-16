@@ -26,6 +26,7 @@ public class ItemRemovalContextActions : ContextMenuOffer
         {
             Group = ContextMenuGroup.Content,
             Destructive = true,
+            IconPath = "trash",
             Label = InteractionLocale.Remove.Resolve(),
             Detail = OwnerOf(world, item),
             FillColor = RemoveFill,

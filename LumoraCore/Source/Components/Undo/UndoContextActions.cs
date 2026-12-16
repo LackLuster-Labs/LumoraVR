@@ -35,7 +35,9 @@ public class UndoContextActions : ContextMenuOffer
         var undoItem = new ContextMenuItem
         {
             Group = ContextMenuGroup.History,
-            Colour = ActionColour.Undo,
+            Colour = RingColour.Undo,
+            IconPath = "undo",
+            Word = UndoLocale.Undo.Resolve(),
             FillColor = new[] { 0.32f, 0.10f, 0.10f, 0.92f },
             KeepsOpen = true,
             OnPressed = _ => undo.Undo(),
@@ -47,7 +49,9 @@ public class UndoContextActions : ContextMenuOffer
         var redoItem = new ContextMenuItem
         {
             Group = ContextMenuGroup.History,
-            Colour = ActionColour.Redo,
+            Colour = RingColour.Redo,
+            IconPath = "redo",
+            Word = UndoLocale.Redo.Resolve(),
             FillColor = new[] { 0.10f, 0.16f, 0.32f, 0.92f },
             KeepsOpen = true,
             OnPressed = _ => undo.Redo(),

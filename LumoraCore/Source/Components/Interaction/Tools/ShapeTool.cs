@@ -58,7 +58,7 @@ public sealed class ShapeTool : EquippableTool
     public override void OnInit()
     {
         base.OnInit();
-        EquipName.Value = "Shape Maker";
+        EquipName.Value = "Shape Tool";
         Shape.Value = ToolShape.Box;
         ShapeSize.Value = 0.25f;
         ShapeTint.Value = new colorHDR(0.72f, 0.76f, 0.82f, 1f);
@@ -172,7 +172,9 @@ public sealed class ShapeTool : EquippableTool
             var pick = shape;
             page.AddItem(new ContextMenuItem
             {
-                Label = shape.ToString(),
+                Label = ToolMenuLocale.Shape(shape).Resolve(),
+                Detail = shape == ToolShape.Hull ? ToolMenuLocale.HullDetail.Resolve() : null,
+                Colour = ShapeColour(shape),
                 FillColor = Shape.Value == shape ? ActiveFill : ItemFill,
                 IsToggle = true,
                 IsChoice = true,
@@ -186,18 +188,24 @@ public sealed class ShapeTool : EquippableTool
             page.AddItem(new ContextMenuItem
             {
                 Label = ToolMenuLocale.HullPoint(HullPointSize.Value * 100f).Resolve(),
+                Colour = RingColour.HullPoint,
+                IconPath = "resize",
                 FillColor = ItemFill,
                 OnPressed = _ => { if (!IsDestroyed) HullPointSize.Value = NextPreset(HullPointPresets, HullPointSize.Value); },
             });
             page.AddItem(new ContextMenuItem
             {
                 Label = ToolMenuLocale.HullMerge(HullMergeDistance.Value * 100f).Resolve(),
+                Colour = RingColour.HullMerge,
+                IconPath = "resize",
                 FillColor = ItemFill,
                 OnPressed = _ => { if (!IsDestroyed) HullMergeDistance.Value = NextPreset(HullMergePresets, HullMergeDistance.Value); },
             });
             page.AddItem(new ContextMenuItem
             {
                 Label = ToolMenuLocale.Flat.Resolve(),
+                Detail = ToolMenuLocale.FlatDetail.Resolve(),
+                Colour = RingColour.HullFlat,
                 FillColor = HullFlatShading.Value ? ActiveFill : ItemFill,
                 IsToggle = true,
                 IsToggled = HullFlatShading.Value,
@@ -215,12 +223,14 @@ public sealed class ShapeTool : EquippableTool
             return;
         }
 
-        foreach (float preset in SizePresets)
+        for (int i = 0; i < SizePresets.Length; i++)
         {
+            float preset = SizePresets[i];
             float pick = preset;
             page.AddItem(new ContextMenuItem
             {
                 Label = ToolMenuLocale.SizeMetres(preset).Resolve(),
+                Colour = RingColour.Sizes[i % RingColour.Sizes.Length],
                 FillColor = MathF.Abs(ShapeSize.Value - preset) < 1e-4f ? ActiveFill : ItemFill,
                 IsToggle = true,
                 IsChoice = true,
@@ -229,6 +239,16 @@ public sealed class ShapeTool : EquippableTool
             });
         }
     }
+
+    private static int ShapeColour(ToolShape shape) => shape switch
+    {
+        ToolShape.Sphere => RingColour.Sphere,
+        ToolShape.Cylinder => RingColour.Cylinder,
+        ToolShape.Cone => RingColour.Cone,
+        ToolShape.Capsule => RingColour.Capsule,
+        ToolShape.Hull => RingColour.Hull,
+        _ => RingColour.Box,
+    };
 
     private static float NextPreset(float[] presets, float current)
     {

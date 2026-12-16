@@ -29,8 +29,7 @@ public class UserScaleContextActions : ContextMenuOffer
         if (Engine.Current?.InputInterface?.IsVRActive == true && context?.HandHasTool(userRoot.Slot) == true)
             return;
 
-        float defaultScale = AvatarScale.DefaultFor(userRoot);
-        if (MathF.Abs(userRoot.GlobalScale - defaultScale) <= ScaleTolerance)
+        if (!IsScaled(userRoot))
         {
             var locomotion = userRoot.GetRegisteredComponent<LocomotionController>()
                              ?? userRoot.Slot?.GetComponent<LocomotionController>();
@@ -40,7 +39,9 @@ public class UserScaleContextActions : ContextMenuOffer
             var toggle = new ContextMenuItem
             {
                 Group = ContextMenuGroup.Self,
-                Colour = ActionColour.Scaling,
+                Colour = RingColour.Scaling,
+                IconPath = "scale",
+                Word = UsersLocale.Scaling.Resolve(),
                 IsToggle = true,
                 KeepsOpen = true,
                 OnPressed = _ =>
@@ -58,23 +59,31 @@ public class UserScaleContextActions : ContextMenuOffer
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Self,
-            Colour = ActionColour.ResetScale,
+            Colour = RingColour.ResetScale,
+            IconPath = "refresh",
             Label = UsersLocale.ResetScale.Resolve(),
             FillColor = new[] { 0.32f, 0.19f, 0.10f, 0.92f },
-            OnPressed = _ =>
-            {
-                float before = userRoot.GlobalScale;
-                // same clamp as the gesture, a role whose bounds exclude the default gets the nearest allowed scale
-                // not a reset that snaps straight back
-                var locomotion = userRoot.GetRegisteredComponent<LocomotionController>()
-                                 ?? userRoot.Slot?.GetComponent<LocomotionController>();
-                float target = locomotion?.ClampUserScale(defaultScale) ?? defaultScale;
-                userRoot.ScaleTo(target, ResetSeconds);
-                var undo = Slot?.GetComponent<UndoManager>()
-                           ?? OwnParts.Component<UndoManager>(Slot?.ActiveUserRoot?.Slot);
-                undo?.Record(new UserScaleUndoBatch(userRoot, before, target));
-            },
+            OnPressed = _ => ResetScale(userRoot),
         });
+    }
+
+    public static bool IsScaled(UserRoot? userRoot)
+        => userRoot is { IsDestroyed: false } && MathF.Abs(userRoot.GlobalScale - AvatarScale.DefaultFor(userRoot)) > ScaleTolerance;
+
+    // call it on that user's own world update
+    public static void ResetScale(UserRoot userRoot)
+    {
+        if (userRoot.IsDestroyed)
+            return;
+        float before = userRoot.GlobalScale;
+        float defaultScale = AvatarScale.DefaultFor(userRoot);
+        // same clamp as the gesture, a role whose bounds exclude the default gets the nearest allowed scale
+        // not a reset that snaps straight back
+        var locomotion = userRoot.GetRegisteredComponent<LocomotionController>()
+                         ?? userRoot.Slot?.GetComponent<LocomotionController>();
+        float target = locomotion?.ClampUserScale(defaultScale) ?? defaultScale;
+        userRoot.ScaleTo(target, ResetSeconds);
+        OwnParts.Component<UndoManager>(userRoot.Slot)?.Record(new UserScaleUndoBatch(userRoot, before, target));
     }
 
     private const float ResetSeconds = 0.25f;

@@ -41,7 +41,7 @@ public sealed class LightTool : EquippableTool
     public override void OnInit()
     {
         base.OnInit();
-        EquipName.Value = "Light Placer";
+        EquipName.Value = "Light Tool";
         Kind.Value = LightType.Point;
         Tint.Value = new color(1.00f, 0.72f, 0.42f, 1f);
         Intensity.Value = 3.2f;
@@ -168,7 +168,13 @@ public sealed class LightTool : EquippableTool
             var pick = kind;
             page.AddItem(new ContextMenuItem
             {
-                Label = kind.ToString(),
+                Label = ToolMenuLocale.Light(kind).Resolve(),
+                Colour = kind switch
+                {
+                    LightType.Directional => RingColour.LightDirectional,
+                    LightType.Spot => RingColour.LightSpot,
+                    _ => RingColour.LightPoint,
+                },
                 FillColor = Kind.Value == kind ? ActiveFill : ItemFill,
                 IsToggle = true,
                 IsChoice = true,
@@ -179,7 +185,8 @@ public sealed class LightTool : EquippableTool
 
         page.AddItem(new ContextMenuItem
         {
-            Label = ToolMenuLocale.Shadows(Shadows.Value.ToString()).Resolve(),
+            Label = ToolMenuLocale.Shadows(Shadows.Value).Resolve(),
+            Colour = RingColour.Shadows,
             FillColor = ItemFill,
             OnPressed = _ =>
             {

@@ -365,7 +365,7 @@ public class ReferenceGrip : Component, IHeldActivatable
 
     public static Localization.LocaleText DescribeCall(IWorldElement element, string method)
         => element is Component component
-            ? Localization.LocaleText.Keyed("Inspector.Card.Call", "{0}() on {1} on {2}", method, component.GetType().Name, component.Slot?.SlotName.Value ?? "")
+            ? Localization.LocaleText.Keyed("Inspector.Card.Call", "{0}() on {1} on {2}", method, EditorRowBuilder.NiceTypeName(component.GetType()), component.Slot?.SlotName.Value ?? "")
             : Localization.LocaleText.Plain($"{method}()");
 
     public static Localization.LocaleText Describe(IWorldElement element)
@@ -373,7 +373,7 @@ public class ReferenceGrip : Component, IHeldActivatable
         return element switch
         {
             Slot slot => InspectorPartsLocale.CardSlot(slot.SlotName.Value),
-            Component component => InspectorPartsLocale.On(component.GetType().Name, component.Slot?.SlotName.Value ?? ""),
+            Component component => InspectorPartsLocale.On(EditorRowBuilder.NiceTypeName(component.GetType()), component.Slot?.SlotName.Value ?? ""),
             ISyncMember member => Localization.LocaleText.Plain($"{InspectorUI.MemberDisplayName(member)} ({EditorRowBuilder.NiceTypeName(element.GetType())})"),
             _ => Localization.LocaleText.Plain(EditorRowBuilder.NiceTypeName(element.GetType())),
         };

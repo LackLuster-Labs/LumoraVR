@@ -57,6 +57,8 @@ public class MemberActionsRelay : Component
             page.AddItem(new UI.ContextMenuItem
             {
                 Label = InspectorLocale.ResetDefault.Resolve(),
+                IconPath = "refresh",
+                Colour = UI.RingColour.ResetDefault,
                 FillColor = ItemFill,
                 OnPressed = _ => { menu.Close(); ResetToDefault(); },
             });
@@ -68,8 +70,9 @@ public class MemberActionsRelay : Component
             page.AddItem(new UI.ContextMenuItem
             {
                 Label = label,
+                IconPath = "leave",
+                Colour = UI.RingColour.BreakDrive,
                 FillColor = ItemFill,
-                LabelColor = ToFill(InspectorUI.DangerColor),
                 OnPressed = _ => { menu.Close(); BreakLink(); },
             });
             if (ElementInspector.OwnerOf(linkable.ActiveLink).Component is { IsDestroyed: false } driver)
@@ -77,6 +80,8 @@ public class MemberActionsRelay : Component
                 page.AddItem(new UI.ContextMenuItem
                 {
                     Label = (linkable.IsDriven ? OpenDriverLabel : OpenLinkLabel).Resolve(),
+                    IconPath = "inspect",
+                    Colour = UI.RingColour.OpenDriver,
                     FillColor = ItemFill,
                     OnPressed = _ => { menu.Close(); OpenDriver(driver); },
                 });
@@ -93,7 +98,7 @@ public class MemberActionsRelay : Component
             if (nodes)
             {
                 vectorPage = new UI.ContextMenuPage(VectorLabel.Resolve());
-                page.AddItem(new UI.ContextMenuItem { Label = VectorLabel.Resolve(), FillColor = ItemFill, SubPage = vectorPage });
+                page.AddItem(new UI.ContextMenuItem { Label = VectorLabel.Resolve(), IconPath = "move", Colour = UI.RingColour.Vector, FillColor = ItemFill, SubPage = vectorPage });
             }
             AddVectorItems(vectorPage, menu, comps);
         }
@@ -101,6 +106,8 @@ public class MemberActionsRelay : Component
         page.AddItem(new UI.ContextMenuItem
         {
             Label = InspectorLocale.MenuCancel.Resolve(),
+            IconPath = "close",
+            Colour = UI.RingColour.Cancel,
             FillColor = CancelFill,
             OnPressed = _ => menu.Close(),
         });
@@ -132,12 +139,14 @@ public class MemberActionsRelay : Component
         page.AddItem(new UI.ContextMenuItem
         {
             Label = InspectorLocale.Normalize.Resolve(),
+            Colour = UI.RingColour.Normalise,
             FillColor = ItemFill,
             OnPressed = _ => { menu.Close(); MutateVector(comps, Normalize); },
         });
         page.AddItem(new UI.ContextMenuItem
         {
             Label = InspectorLocale.SetAllAverage.Resolve(),
+            Colour = UI.RingColour.Average,
             FillColor = ItemFill,
             OnPressed = _ => { menu.Close(); MutateVector(comps, SetAllToAverage); },
         });
@@ -147,8 +156,8 @@ public class MemberActionsRelay : Component
             page.AddItem(new UI.ContextMenuItem
             {
                 Label = InspectorLocale.SetAllTo(comps[i].Name.ToUpperInvariant()).Resolve(),
+                Colour = UI.RingColour.Axes[i],
                 FillColor = ItemFill,
-                LabelColor = ToFill(AxisColor(i)),
                 OnPressed = _ => { menu.Close(); MutateVector(comps, v => SetAllToComponent(v, axis)); },
             });
         }
@@ -241,6 +250,20 @@ public class MemberActionsRelay : Component
         if (link is not IField linkField)
         {
             link.ReleaseLink();
+            return;
+        }
+        // a nodes drive is only a copy made from its binding, clear just the drive and the
+        // bloody thing is back on the next load
+        // undo restores the binding and the drive follows - xlinka
+        if (ElementInspector.OwnerOf(link).Component is Scripting.IScriptDrive drive
+            && Lumora.Core.Scripting.ScriptDriveLinks.BindingOf(drive, member) is { } binding && binding.IsWriteAllowedQuietly())
+        {
+            IField bindingField = binding;
+            object? bound = bindingField.BoxedValue;
+            binding.Target = null!;
+            link.ReleaseLink();
+            if (binding.Value.IsNull)
+                InspectorUndo.Record(this, new FieldEditUndoBatch(bindingField, bound, bindingField.BoxedValue, UndoLocale.BreakDrive, mergeable: false));
             return;
         }
         object? before = linkField.BoxedValue;
@@ -359,14 +382,4 @@ public class MemberActionsRelay : Component
             result[i] = v[axis];
         return result;
     }
-
-    private static color AxisColor(int axis) => axis switch
-    {
-        0 => InspectorUI.AxisXColor,
-        1 => InspectorUI.AxisYColor,
-        2 => InspectorUI.AxisZColor,
-        _ => InspectorUI.TextColor,
-    };
-
-    private static float[] ToFill(color c) => new[] { c.r, c.g, c.b, c.a };
 }

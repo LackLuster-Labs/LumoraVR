@@ -418,12 +418,12 @@ public sealed class TextureTransferPlan
     public static string MaterialName(IAssetProvider<MaterialAsset>? material)
         => material is Component { Slot: { } slot } ? slot.Name.Value ?? string.Empty : string.Empty;
 
-    // LitMaterial -> "Lit", CustomShaderMaterial -> "Custom Shader"
+    // LitMaterial -> "PBS Metallic", CustomShaderMaterial -> "Custom Shader"
     public static string KindName(object? material)
     {
         if (material == null)
             return string.Empty;
-        var name = material.GetType().Name;
+        var name = ComponentLabels.Of(material.GetType());
         if (name.EndsWith("Material", StringComparison.Ordinal) && name.Length > "Material".Length)
             name = name[..^"Material".Length];
         name = name.Replace('_', ' ');

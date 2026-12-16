@@ -57,6 +57,12 @@ public sealed class BrushTool : EquippableTool
         new(1.00f, 0.45f, 0.78f, 1f),
     };
 
+    private static readonly Localization.LocaleText[] SwatchNames =
+    {
+        ColourNames.White, ColourNames.Black, ColourNames.Red, ColourNames.Orange, ColourNames.Yellow,
+        ColourNames.Green, ColourNames.LightBlue, ColourNames.Purple, ColourNames.Pink,
+    };
+
     // current stroke state, drawing machine only
     private Slot? _stroke;
     private StrokeMesh? _mesh;
@@ -746,6 +752,7 @@ public sealed class BrushTool : EquippableTool
             tips.AddItem(new ContextMenuItem
             {
                 Label = BrushLocale.TipName(tip).Resolve(),
+                Colour = TipColour(tip),
                 Detail = BrushLocale.TipDetail(tip).Resolve(),
                 FillColor = tip == current ? ActiveFill : ItemFill,
                 IsToggle = true,
@@ -756,25 +763,37 @@ public sealed class BrushTool : EquippableTool
         }
         page.AddItem(new ContextMenuItem
         {
-            Label = BrushLocale.TipName(current).Resolve(),
-            Detail = BrushLocale.Tip.Resolve(),
+            Label = RingWords.Is(BrushLocale.Tip, BrushLocale.TipName(current)),
+            Detail = BrushLocale.TipDetail(current).Resolve(),
+            IconPath = "edit-widgets",
+            Colour = RingColour.Tip,
             FillColor = ActiveFill,
             SubPage = tips,
         });
 
         if (current == BrushTip.Eraser)
         {
-            page.AddItem(DialItem(EraserSize, MinEraser, MaxEraser, DefaultEraser, BrushLocale.Size));
+            page.AddItem(DialItem(EraserSize, MinEraser, MaxEraser, DefaultEraser, BrushLocale.Size, RingColour.Size));
             return;
         }
 
         var colours = new ContextMenuPage(BrushLocale.Colour.Resolve());
-        foreach (var swatch in Swatches)
+        // first, so it doesnt land on the second page
+        colours.AddItem(new ContextMenuItem
         {
+            Label = BrushLocale.Picker.Resolve(),
+            IconPath = "compass",
+            Colour = RingColour.Picker,
+            FillColor = ItemFill,
+            OnPressed = _ => OpenPicker(),
+        });
+        for (int i = 0; i < Swatches.Length; i++)
+        {
+            var swatch = Swatches[i];
             var pick = swatch;
             colours.AddItem(new ContextMenuItem
             {
-                Label = "",
+                Label = SwatchNames[i].Resolve(),
                 Detail = Hex(swatch),
                 FillColor = Rgba(swatch),
                 Swatch = true,
@@ -784,12 +803,6 @@ public sealed class BrushTool : EquippableTool
                 OnPressed = _ => { if (!IsDestroyed) Guarded(() => Color.Value = pick); },
             });
         }
-        colours.AddItem(new ContextMenuItem
-        {
-            Label = BrushLocale.Picker.Resolve(),
-            FillColor = ItemFill,
-            OnPressed = _ => OpenPicker(),
-        });
         page.AddItem(new ContextMenuItem
         {
             Label = BrushLocale.Colour.Resolve(),
@@ -799,13 +812,14 @@ public sealed class BrushTool : EquippableTool
             SubPage = colours,
         });
 
-        page.AddItem(DialItem(Width, MinWidth, MaxWidth, DefaultWidth, BrushLocale.Width));
+        page.AddItem(DialItem(Width, MinWidth, MaxWidth, DefaultWidth, BrushLocale.Width, RingColour.Width));
 
         if (current != BrushTip.Fill)
         {
             page.AddItem(new ContextMenuItem
             {
                 Label = SmoothLabel(),
+                Colour = RingColour.Smooth,
                 FillColor = ItemFill,
                 ReadValue = () => IsDestroyed ? 0f : Smoothing.Value,
                 WriteValue = v => { if (!IsDestroyed) Guarded(() => Smoothing.Value = System.Math.Clamp(v, 0f, 1f)); },
@@ -822,13 +836,25 @@ public sealed class BrushTool : EquippableTool
         }
     }
 
+    private static int TipColour(BrushTip tip) => tip switch
+    {
+        BrushTip.Ribbon => RingColour.Ribbon,
+        BrushTip.Tube => RingColour.Tube,
+        BrushTip.Neon => RingColour.Neon,
+        BrushTip.Spline => RingColour.Spline,
+        BrushTip.Confetti => RingColour.Confetti,
+        BrushTip.Fill => RingColour.Fill,
+        _ => RingColour.Eraser,
+    };
+
     // dial sizes are log scale, a mm matters at the thin end, not the thick
-    private ContextMenuItem DialItem(Sync<float> field, float min, float max, float initial, Localization.LocaleText text)
+    private ContextMenuItem DialItem(Sync<float> field, float min, float max, float initial, Localization.LocaleText text, int colour)
     {
         string Label() => text.WithArgs(Centimetres(field.Value)).Resolve();
         return new ContextMenuItem
         {
             Label = Label(),
+            Colour = colour,
             FillColor = ItemFill,
             ReadValue = () => IsDestroyed ? 0f : ToDial(field.Value, min, max),
             WriteValue = v => { if (!IsDestroyed) Guarded(() => field.Value = FromDial(v, min, max)); },

@@ -9,7 +9,7 @@ namespace Lumora.Core.Components.Interaction;
 public static class MicLocale
 {
     public static readonly LocaleText NoMicTitle = LocaleText.Keyed("Tools.Mic.NoMic.Title", "No microphone");
-    public static readonly LocaleText NoMicText = LocaleText.Keyed("Tools.Mic.NoMic.Text", "There is no microphone to record from. Plug one in and pick it in Settings, Audio.");
+    public static readonly LocaleText NoMicText = LocaleText.Keyed("Tools.Mic.NoMic.Text", "There is no microphone to record from. Plug one in and pick it in Settings, Audio, Microphone.");
     public static readonly LocaleText NoSpawnTitle = LocaleText.Keyed("Tools.Mic.NoSpawn.Title", "Can't record here");
     public static readonly LocaleText NoSpawnText = LocaleText.Keyed("Tools.Mic.NoSpawn.Text", "This world doesn't let you put things in it, so a recording would have nowhere to go.");
     public static readonly LocaleText MutedTitle = LocaleText.Keyed("Tools.Mic.Muted.Title", "Nothing recorded");
@@ -18,7 +18,11 @@ public static class MicLocale
     public static readonly LocaleText LimitTitle = LocaleText.Keyed("Tools.Mic.Limit.Title", "Recording stopped");
     public static LocaleText LimitText(int minutes) => LocaleText.Keyed("Tools.Mic.Limit.Text", "A recording runs {0} minutes at most. It's in front of you.", minutes);
 
-    public static LocaleText RecordingName(string who, string when) => LocaleText.Keyed("Tools.Mic.RecordingName", "{0}'s recording, {1}", who, when);
+    public static LocaleText RecordingName(string who, string when) => LocaleText.Keyed("Tools.Mic.RecordingName", "Recording by {0}, {1}", who, when);
+
+    public static readonly LocaleText Format = LocaleText.Keyed("Tools.Mic.Format", "Format");
+    public static readonly LocaleText Press = LocaleText.Keyed("Tools.Mic.Press", "Button");
+    public static readonly LocaleText Signal = LocaleText.Keyed("Tools.Mic.Signal", "Sound");
 
     public static LocaleText FormatName(RecordingFormat format) => format switch
     {

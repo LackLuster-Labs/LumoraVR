@@ -77,6 +77,18 @@ public static class CreateNewCatalog
         return node;
     }
 
+    private static void SpawnDropdown(Slot slot)
+    {
+        UI.StarterCanvas.Build(slot);
+        slot.SlotName.Value = "Dropdown";
+        slot.GetComponent<Helio.UI.Canvas>()!.Size.Value = new float2(400f, 300f);
+        var panel = slot.FindChild("Panel", recursive: false)!;
+        panel.GetComponent<Helio.UI.Layout.VerticalLayout>()!.StretchHeight.Value = false;
+        var dropdown = panel.AddSlot("Dropdown").AttachComponent<Helio.UI.Dropdown>();
+        for (int i = 1; i <= 3; i++)
+            dropdown.Options.Add(CreateNewLocale.Option(i).Resolve());
+    }
+
     // every material kind as its own orb, under its component's category, so New and Convert on a material tool can
     // offer each one -xlinka
     private static void AddMaterialKinds()
@@ -97,10 +109,10 @@ public static class CreateNewCatalog
         }
     }
 
-    // LitMaterial -> "Lit", ToonExtendedMaterial -> "Toon Extended", UIUnlitMaterial -> "UI Unlit"
+    // LitMaterial -> "PBS Metallic", ToonExtendedMaterial -> "Toon Extended", UIUnlitMaterial -> "UI Unlit"
     private static string KindName(Type type)
     {
-        var name = type.Name;
+        var name = ComponentLabels.Of(type);
         if (name.EndsWith("Material", StringComparison.Ordinal) && name.Length > "Material".Length)
             name = name.Substring(0, name.Length - "Material".Length);
         name = name.Replace('_', ' ');
@@ -141,6 +153,9 @@ public static class CreateNewCatalog
         Add("Text", CreateNewLocale.TextOutline, slot => SpawnText(slot, outline: true));
 
         Add("UI", CreateNewLocale.Canvas, UI.StarterCanvas.Build);
+        Add("UI", CreateNewLocale.Dropdown, SpawnDropdown);
+        Add("UI", CreateNewLocale.Notes, SpawnBoard<UI.Boards.NotesBoard>);
+        Add("UI", CreateNewLocale.KanbanBoard, SpawnBoard<UI.Boards.KanbanBoard>);
 
         Add("Object", CreateNewLocale.AvatarStudio, SpawnAvatarStudio);
         Add("Object", CreateNewLocale.Seat, SpawnSeat);
@@ -240,6 +255,7 @@ public static class CreateNewCatalog
         Add("Tools", CreateNewLocale.TintTool, slot => SpawnTool<TintTool>(slot));
         Add("Tools", CreateNewLocale.GlueTool, slot => SpawnTool<GlueTool>(slot));
         Add("Tools", CreateNewLocale.MeshColliderTool, slot => SpawnTool<MeshColliderTool>(slot));
+        Add("Tools", CreateNewLocale.JointTool, slot => SpawnTool<JointTool>(slot));
         Add("Tools", CreateNewLocale.Duplicator, slot => SpawnTool<DuplicatorTool>(slot));
         Add("Tools", CreateNewLocale.MeterTool, slot => SpawnTool<MeterTool>(slot));
         Add("Tools", CreateNewLocale.MicTool, slot => SpawnTool<MicTool>(slot));
@@ -573,6 +589,7 @@ public static class CreateNewCatalog
         text.Text.Value = "Text";
         text.Size.Value = 0.1f;
         text.Color.Value = new color(1f, 1f, 1f, 1f);
+        text.TrueTagColors.Value = true;
         // a text renderer with no font is an empty mesh and renders fuck all, the shared world font isnt optional
         if (SharedFont(slot.World) is { } font)
             text.Font.Target = font;
@@ -704,6 +721,13 @@ public static class CreateNewCatalog
         toViewer.y = 0f;
         if (toViewer.LengthSquared > 1e-6f)
             slot.GlobalRotation = floatQ.AxisAngleRad(float3.Up, MathF.Atan2(toViewer.x, toViewer.z));
+    }
+
+    private static void SpawnBoard<T>(Slot slot) where T : UI.Boards.WritingSurface, new()
+    {
+        slot.AttachComponent<T>();
+        if (slot.World is { } world)
+            InspectorSpawnPose.PlaceInFront(slot, world, 1f);
     }
 
     private static void SpawnTool<T>(Slot slot) where T : ToolItem, new()

@@ -45,23 +45,28 @@ public class ToolContextActions : ContextMenuOffer
         {
             if (World?.AllowsWorldEditing == true)
             {
-                // opens and closes the panel, so it shows lit while the panel is up
+                // only drawn as a switch while the panel is open, an off switch on a create button reads like creating is disabled
+                bool open = _createPanel is { IsDestroyed: false };
                 page.AddItem(new ContextMenuItem
                 {
-                    Group = ContextMenuGroup.Tool,
-                    Colour = ActionColour.CreateNew,
+                    Group = ContextMenuGroup.Equip,
+                    Colour = RingColour.CreateNew,
+                    IconPath = "plus",
                     Label = InteractionLocale.CreateNew.Resolve(),
+                    Detail = open ? null : InteractionLocale.CreateNewDetail.Resolve(),
                     FillColor = new[] { 0.35f, 0.28f, 0.62f, 0.95f },
-                    IsToggle = true,
-                    IsToggled = _createPanel is { IsDestroyed: false },
+                    IsToggle = open,
+                    IsToggled = open,
                     OnPressed = _ => ToggleCreateNew(),
                 });
             }
             page.AddItem(new ContextMenuItem
             {
                 Group = ContextMenuGroup.Equip,
-                Colour = ActionColour.UnequipTool,
+                Colour = RingColour.UnequipTool,
+                IconPath = "eject",
                 Label = InteractionLocale.UnequipTool.Resolve(),
+                Detail = InteractionLocale.UnequipDetail.Resolve(),
                 FillColor = new[] { 0.30f, 0.22f, 0.12f, 0.92f },
                 OnPressed = _ => hand.EquipToolItem(null),
             });
@@ -87,7 +92,8 @@ public class ToolContextActions : ContextMenuOffer
             page.AddItem(new ContextMenuItem
             {
                 Group = ContextMenuGroup.Equip,
-                Colour = ActionColour.EquipTool,
+                Colour = RingColour.EquipTool,
+                IconPath = "wrench",
                 Label = InteractionLocale.EquipTool.Resolve(),
                 Detail = mayEquip ? null : (World?.AllowsWorldEditing == false ? InteractionLocale.ToolsOffHere : InteractionLocale.NotForRole).Resolve(),
                 IsEnabled = mayEquip,

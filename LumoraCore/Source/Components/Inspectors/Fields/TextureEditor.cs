@@ -125,7 +125,7 @@ public class TextureEditor : EditorRow, IGripReceiver, IGripSource
         {
             if (text != null && !text.IsDestroyed)
             {
-                LocaleTextRegistry.Bind(text, InspectorPartsLocale.On(component.GetType().Name, component.Slot?.SlotName.Value ?? ""));
+                LocaleTextRegistry.Bind(text, InspectorPartsLocale.On(EditorRowBuilder.NiceTypeName(component.GetType()), component.Slot?.SlotName.Value ?? ""));
                 text.Color.Value = InspectorUI.TextColor;
             }
             if (info != null && !info.IsDestroyed)

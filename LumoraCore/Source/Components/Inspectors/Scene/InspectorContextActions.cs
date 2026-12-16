@@ -26,8 +26,10 @@ public class InspectorContextActions : ContextMenuOffer
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Tool,
-            Colour = ActionColour.Inspector,
+            Colour = RingColour.Inspector,
+            IconPath = "inspect",
             Label = InspectorLocale.Title.Resolve(),
+            Detail = InspectorLocale.TitleDetail.Resolve(),
             FillColor = new[] { 0.16f, 0.20f, 0.30f, 0.92f },
             OnPressed = _ => OpenInspector(),
         });

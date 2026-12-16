@@ -92,6 +92,7 @@ public sealed class ScriptNodeTool : EquippableTool
     private Slot? _cutSlot;
     private ScriptWireMesh? _cutLine;
 
+    private readonly ScriptPortTip _tip = new();
     private ScriptPortSnap? _snap;
     private Slot? _snapMarkSlot;
     private ScriptPulseMesh? _snapMark;
@@ -105,8 +106,9 @@ public sealed class ScriptNodeTool : EquippableTool
 
     public static readonly Localization.LocaleText ShowWritesLabel = Localization.LocaleText.Keyed("Loom.Tool.ShowWrites", "Show writes");
     public static readonly Localization.LocaleText OverviewLabel = Localization.LocaleText.Keyed("Loom.Tool.Overview", "Overview");
+    public static readonly Localization.LocaleText FlashFlowLabel = Localization.LocaleText.Keyed("Loom.Tool.FlashFlow", "Flash flow");
     public static readonly Localization.LocaleText NoDriveMade = Localization.LocaleText.Keyed("Loom.Tool.NoDrive", "no drive was made");
-    public static readonly Localization.LocaleText PackInPlaceLabel = Localization.LocaleText.Keyed("Loom.Tool.PackInPlace", "Pack here");
+    public static readonly Localization.LocaleText PackInPlaceLabel = Localization.LocaleText.Keyed("Loom.Tool.PackInPlace", "Pack in place");
     public static readonly Localization.LocaleText PackIntoHint = Localization.LocaleText.Keyed("Loom.Tool.PackIntoHint", "Pack into...");
     public static readonly Localization.LocaleText TextLabel = Localization.LocaleText.Keyed("Loom.Tool.Text", "Text");
     private static readonly Localization.LocaleText NoText = Localization.LocaleText.Keyed("Loom.Tool.NoText", "those nodes are gone");
@@ -125,6 +127,12 @@ public sealed class ScriptNodeTool : EquippableTool
     private static readonly Localization.LocaleText NothingMade = Localization.LocaleText.Keyed("Loom.Tool.NothingMade", "nothing was made");
     private static readonly Localization.LocaleText CloseBrowser = Localization.LocaleText.Keyed("Loom.Tool.CloseBrowser", "Close node browser");
     private static readonly Localization.LocaleText OpenBrowser = Localization.LocaleText.Keyed("Loom.Tool.OpenBrowser", "Node browser");
+    private static readonly Localization.LocaleText OpenBrowserDetail = Localization.LocaleText.Keyed("Loom.Tool.OpenBrowser.Detail", "every node there is, to pick from");
+    private static readonly Localization.LocaleText ShowWritesDetail = Localization.LocaleText.Keyed("Loom.Tool.ShowWrites.Detail", "lines to what a graph changes");
+    private static readonly Localization.LocaleText OverviewDetail = Localization.LocaleText.Keyed("Loom.Tool.Overview.Detail", "big titles, readable from afar");
+    private static readonly Localization.LocaleText FlashFlowDetail = Localization.LocaleText.Keyed("Loom.Tool.FlashFlow.Detail", "green worked, red failed");
+    private static readonly Localization.LocaleText PackInPlaceDetail = Localization.LocaleText.Keyed("Loom.Tool.PackInPlace.Detail", "folds the nodes away right here");
+    private static readonly Localization.LocaleText TextDetail = Localization.LocaleText.Keyed("Loom.Tool.Text.Detail", "this graph written as code");
     private static readonly Localization.LocaleText StopPlacing = Localization.LocaleText.Keyed("Loom.Tool.StopPlacing", "Stop placing {0}");
     private static readonly Localization.LocaleText CloseShader = Localization.LocaleText.Keyed("Loom.Tool.CloseShader", "Close shader graph");
     private static readonly Localization.LocaleText MayNotClose = Localization.LocaleText.Keyed("Loom.Tool.MayNotClose", "you may not close that graph");
@@ -162,7 +170,7 @@ public sealed class ScriptNodeTool : EquippableTool
     public override void OnInit()
     {
         base.OnInit();
-        EquipName.Value = "Script Node Tool";
+        EquipName.Value = "Loom Tool";
     }
 
     public override void OnAwake()
@@ -177,19 +185,33 @@ public sealed class ScriptNodeTool : EquippableTool
         }
     }
 
-    public static bool Drives(InteractionBeam? laser)
+    public static bool Drives(InteractionBeam? laser) => On(laser) != null;
+
+    private static ScriptNodeTool? On(InteractionBeam? laser)
     {
         if (laser?.World is not { } world || !InWorld.TryGetValue(world, out var tools))
-            return false;
+            return null;
         lock (tools)
         {
             foreach (var tool in tools)
             {
                 if (!tool.IsDestroyed && ReferenceEquals(tool.ActiveTool?.Laser, laser))
-                    return true;
+                    return tool;
             }
         }
-        return false;
+        return null;
+    }
+
+    // name and type of the port or wire the tool's beam is on, null for a beam without the tool. about stays the same
+    // object for as long as it stays the same port
+    internal static string? TipUnder(InteractionBeam laser, IInteractionTarget? target, out object? about)
+    {
+        about = null;
+        if (target is not (Canvas or ScriptWireTarget) || On(laser)?._tip is not { } tip)
+            return null;
+        var text = tip.Over(laser, target);
+        about = text != null ? tip.Key : null;
+        return text;
     }
 
     public static ScriptNodeTool? ForLocalUser(World world)
@@ -506,6 +528,7 @@ public sealed class ScriptNodeTool : EquippableTool
             page.AddItem(new ContextMenuItem
             {
                 Label = picked.Title,
+                IconPath = "refresh",
                 FillColor = ArmFill,
                 OnPressed = _ =>
                 {
@@ -523,6 +546,8 @@ public sealed class ScriptNodeTool : EquippableTool
         page.AddItem(new ContextMenuItem
         {
             Label = CancelLabel.Resolve(),
+            IconPath = "close",
+            Colour = RingColour.Cancel,
             FillColor = ItemFill,
             OnPressed = _ => menu.Close(),
         });
@@ -700,18 +725,26 @@ public sealed class ScriptNodeTool : EquippableTool
             PopulateFieldActions(page, member);
         else if (HeldList(context) is { } list)
             PopulateListActions(page, list);
+        bool browsing = _browser is { IsDestroyed: false };
         page.AddItem(new ContextMenuItem
         {
-            Label = (_browser is { IsDestroyed: false } ? CloseBrowser : OpenBrowser).Resolve(),
+            Label = (browsing ? CloseBrowser : OpenBrowser).Resolve(),
+            Word = OpenBrowser.Resolve(),
+            Detail = browsing ? null : OpenBrowserDetail.Resolve(),
+            IconPath = "panes",
+            Colour = RingColour.NodeBrowser,
             FillColor = ActiveFill,
-            IsToggle = true,
-            IsToggled = _browser is { IsDestroyed: false },
+            IsToggle = browsing,
+            IsToggled = browsing,
             OnPressed = _ => ToggleBrowser(),
         });
         // menu stays open so the lines can be compared on and off
         page.AddItem(new ContextMenuItem
         {
             Label = ShowWritesLabel.Resolve(),
+            Detail = ShowWritesDetail.Resolve(),
+            IconPath = "eye",
+            Colour = RingColour.ShowWrites,
             FillColor = _showWrites ? ActiveFill : ItemFill,
             IsToggle = true,
             IsToggled = _showWrites,
@@ -730,6 +763,9 @@ public sealed class ScriptNodeTool : EquippableTool
         page.AddItem(new ContextMenuItem
         {
             Label = OverviewLabel.Resolve(),
+            Detail = OverviewDetail.Resolve(),
+            IconPath = "desktop",
+            Colour = RingColour.Overview,
             FillColor = ScriptCardOverview.On ? ActiveFill : ItemFill,
             IsToggle = true,
             IsToggled = ScriptCardOverview.On,
@@ -745,11 +781,34 @@ public sealed class ScriptNodeTool : EquippableTool
                 return true;
             },
         });
+        page.AddItem(new ContextMenuItem
+        {
+            Label = FlashFlowLabel.Resolve(),
+            Detail = FlashFlowDetail.Resolve(),
+            IconPath = "media-play",
+            Colour = RingColour.FlashFlow,
+            FillColor = ScriptFlowFlash.On ? ActiveFill : ItemFill,
+            IsToggle = true,
+            IsToggled = ScriptFlowFlash.On,
+            KeepsOpen = true,
+            OnPressed = _ => ScriptFlowFlash.On = !ScriptFlowFlash.On,
+            Refresh = item =>
+            {
+                bool on = ScriptFlowFlash.On;
+                if (item.IsToggled == on)
+                    return false;
+                item.IsToggled = on;
+                item.FillColor = on ? ActiveFill : ItemFill;
+                return true;
+            },
+        });
         if (_readyType != null)
         {
             page.AddItem(new ContextMenuItem
             {
                 Label = StopPlacing.WithArgs(_readyType).Resolve(),
+                IconPath = "close",
+                Colour = RingColour.StopPlacing,
                 FillColor = ItemFill,
                 OnPressed = _ => Ready(null, null),
             });
@@ -775,6 +834,8 @@ public sealed class ScriptNodeTool : EquippableTool
             page.AddItem(new ContextMenuItem
             {
                 Label = CloseShader.Resolve(),
+                IconPath = "material",
+                Colour = RingColour.ShaderGraph,
                 FillColor = ItemFill,
                 OnPressed = _ =>
                 {
@@ -789,6 +850,7 @@ public sealed class ScriptNodeTool : EquippableTool
             {
                 Destructive = true,
                 Label = DeleteNode.Resolve(),
+                IconPath = "trash",
                 FillColor = ClearFill,
                 OnPressed = _ =>
                 {
@@ -803,6 +865,8 @@ public sealed class ScriptNodeTool : EquippableTool
             page.AddItem(new ContextMenuItem
             {
                 Label = EditShader.Resolve(),
+                IconPath = "material",
+                Colour = RingColour.ShaderGraph,
                 FillColor = ArmFill,
                 OnPressed = _ =>
                 {
@@ -821,6 +885,9 @@ public sealed class ScriptNodeTool : EquippableTool
         page.AddItem(new ContextMenuItem
         {
             Label = PackInPlaceLabel.Resolve(),
+            Detail = PackInPlaceDetail.Resolve(),
+            IconPath = "package",
+            Colour = RingColour.PackHere,
             FillColor = ItemFill,
             OnPressed = _ =>
             {
@@ -840,6 +907,9 @@ public sealed class ScriptNodeTool : EquippableTool
         page.AddItem(new ContextMenuItem
         {
             Label = TextLabel.Resolve(),
+            Detail = TextDetail.Resolve(),
+            IconPath = "prompt",
+            Colour = RingColour.GraphText,
             FillColor = ItemFill,
             OnPressed = _ =>
             {
@@ -854,6 +924,8 @@ public sealed class ScriptNodeTool : EquippableTool
         page.AddItem(new ContextMenuItem
         {
             Label = Localization.LocaleText.Keyed("Loom.Tool.Unpack", "Unpack {0}", CardName(root)).Resolve(),
+            IconPath = "pop-out",
+            Colour = RingColour.Unpack,
             FillColor = ArmFill,
             OnPressed = _ =>
             {
@@ -905,8 +977,10 @@ public sealed class ScriptNodeTool : EquippableTool
         var near = _readyKind == GraphKind.Script ? SpaceNear(point) : null;
         ScriptGraphNode? node = null;
         string? error = null;
-        if (!Guarded(() => node = ScriptGraphEditing.PlaceNode(world, _readyType, _readySignature, point, facing, out error, _readyKind, near, UserSize,
-                turn: PlacementTurn(world, point)))
+        if (!Guarded(() => node = _readyKind == GraphKind.Script && _readyType == nameof(Function)
+                ? ScriptGraphEditing.PlaceFunction(world, _readySignature, point, facing, out error, near, UserSize, PlacementTurn(world, point))
+                : ScriptGraphEditing.PlaceNode(world, _readyType, _readySignature, point, facing, out error, _readyKind, near, UserSize,
+                    turn: PlacementTurn(world, point)))
             || node == null)
         {
             Notice(error ?? NotAdded.Resolve());
@@ -992,6 +1066,9 @@ public sealed class ScriptNodeTool : EquippableTool
             page.AddItem(new ContextMenuItem
             {
                 Label = PackIntoLabel(name),
+                Group = ContextMenuGroup.Held,
+                IconPath = "package",
+                Colour = RingColour.PackInto,
                 FillColor = ArmFill,
                 OnPressed = _ =>
                 {
@@ -1007,13 +1084,16 @@ public sealed class ScriptNodeTool : EquippableTool
             page.AddItem(new ContextMenuItem
             {
                 Label = PackIntoLabel(name),
+                Group = ContextMenuGroup.Held,
+                IconPath = "package",
+                Colour = RingColour.PackInto,
                 FillColor = ItemFill,
                 OnPressed = _ => Notice(SelectFirst.Resolve()),
             });
         }
     }
 
-    // A shader board has no ScriptNodeGroup. Pass one card per board to the packer.
+    // one node per board, a material board has no node group for the packer to go by
     private List<ScriptGraphNode> SelectedGroups()
     {
         var going = new List<ScriptGraphNode>();
@@ -1026,7 +1106,7 @@ public sealed class ScriptNodeTool : EquippableTool
         return going;
     }
 
-    private static string PackIntoLabel(string name) => Localization.LocaleText.Keyed("Loom.Tool.PackInto", "Pack inside {0}", name).Resolve();
+    private static string PackIntoLabel(string name) => Localization.LocaleText.Keyed("Loom.Tool.PackInto", "Pack into {0}", name).Resolve();
 
     // FIELDS
     // what a card in the summoning hand stands for, a value or reference field gripped off its inspector row or a
@@ -1083,6 +1163,9 @@ public sealed class ScriptNodeTool : EquippableTool
         page.AddItem(new ContextMenuItem
         {
             Label = ScriptFieldNodes.CallLabel(method),
+            Group = ContextMenuGroup.Held,
+            IconPath = "media-play",
+            Colour = RingColour.NodeCall,
             FillColor = ActiveFill,
             OnPressed = _ =>
             {
@@ -1125,6 +1208,9 @@ public sealed class ScriptNodeTool : EquippableTool
             page.AddItem(new ContextMenuItem
             {
                 Label = ScriptFieldNodes.Label(chosen),
+                Group = ContextMenuGroup.Held,
+                IconPath = FieldLook(chosen).Icon,
+                Colour = FieldLook(chosen).Colour,
                 FillColor = chosen == ScriptFieldNodeKind.Drive ? ArmFill : ActiveFill,
                 OnPressed = _ =>
                 {
@@ -1134,6 +1220,33 @@ public sealed class ScriptNodeTool : EquippableTool
             });
         }
     }
+
+    private static (string? Icon, int Colour) FieldLook(ScriptFieldNodeKind kind) => kind switch
+    {
+        ScriptFieldNodeKind.Drive => ("forward", RingColour.NodeDrive),
+        ScriptFieldNodeKind.Write => ("edit-widgets", RingColour.NodeWrite),
+        ScriptFieldNodeKind.Read => ("eye", RingColour.NodeRead),
+        _ => ("pin", RingColour.NodeReference),
+    };
+
+    private static (string? Icon, int Colour) ListLook(ScriptListNodeKind kind) => kind switch
+    {
+        ScriptListNodeKind.Write => ("edit-widgets", RingColour.ListWrite),
+        ScriptListNodeKind.Read => ("eye", RingColour.ListRead),
+        ScriptListNodeKind.Add => ("plus", RingColour.ListAdd),
+        ScriptListNodeKind.InsertAt => ("plus", RingColour.ListInsert),
+        ScriptListNodeKind.SetAt => ("edit-widgets", RingColour.ListSet),
+        ScriptListNodeKind.RemoveAt => ("minus", RingColour.ListRemoveAt),
+        ScriptListNodeKind.Remove => ("minus", RingColour.ListRemove),
+        ScriptListNodeKind.RemoveAll => ("minus", RingColour.ListRemoveAll),
+        ScriptListNodeKind.Clear => ("close", RingColour.ListClear),
+        ScriptListNodeKind.GetAt => ("eye", RingColour.ListGet),
+        ScriptListNodeKind.IndexOf => ("inspect", RingColour.ListIndex),
+        ScriptListNodeKind.Contains => ("inspect", RingColour.ListContains),
+        ScriptListNodeKind.Count => (null, RingColour.ListCount),
+        ScriptListNodeKind.IsEmpty => (null, RingColour.ListEmpty),
+        _ => ("pin", RingColour.NodeReference),
+    };
 
     // field node where menu picks go, into the last graph if it lands there, else its own group that joins a
     // graph once wired in -xlinka
@@ -1179,6 +1292,9 @@ public sealed class ScriptNodeTool : EquippableTool
             var item = new ContextMenuItem
             {
                 Label = ScriptFieldNodes.ListLabel(chosen),
+                Group = ContextMenuGroup.Held,
+                IconPath = ListLook(chosen).Icon,
+                Colour = ListLook(chosen).Colour,
                 FillColor = ActiveFill,
                 OnPressed = _ =>
                 {
@@ -1194,9 +1310,9 @@ public sealed class ScriptNodeTool : EquippableTool
                 page.AddItem(item);
         }
         if (change != null)
-            page.AddItem(new ContextMenuItem { Label = ScriptFieldNodes.ListChangeLabel, FillColor = ItemFill, SubPage = change });
+            page.AddItem(new ContextMenuItem { Label = ScriptFieldNodes.ListChangeLabel, Group = ContextMenuGroup.Held, IconPath = "edit-widgets", Colour = RingColour.ListChange, FillColor = ItemFill, SubPage = change });
         if (lookUp != null)
-            page.AddItem(new ContextMenuItem { Label = ScriptFieldNodes.ListLookUpLabel, FillColor = ItemFill, SubPage = lookUp });
+            page.AddItem(new ContextMenuItem { Label = ScriptFieldNodes.ListLookUpLabel, Group = ContextMenuGroup.Held, IconPath = "inspect", Colour = RingColour.ListLookUp, FillColor = ItemFill, SubPage = lookUp });
     }
 
     public ScriptGraphNode? SpawnListNode(Networking.Sync.ISyncList list, ScriptListNodeKind kind)
@@ -1267,6 +1383,8 @@ public sealed class ScriptNodeTool : EquippableTool
         page.AddItem(new ContextMenuItem
         {
             Label = ClearSelectionLabel.Resolve(),
+            IconPath = "close",
+            Colour = RingColour.ClearSelection,
             FillColor = ItemFill,
             OnPressed = _ => ClearSelection(),
         });
@@ -1274,6 +1392,7 @@ public sealed class ScriptNodeTool : EquippableTool
         {
             Destructive = true,
             Label = DeleteSelected.Resolve(),
+            IconPath = "trash",
             FillColor = ClearFill,
             OnPressed = _ =>
             {
@@ -1289,6 +1408,8 @@ public sealed class ScriptNodeTool : EquippableTool
         page.AddItem(new ContextMenuItem
         {
             Label = PackIntoHint.Resolve(),
+            IconPath = "package",
+            Colour = RingColour.PackInto,
             FillColor = ItemFill,
             OnPressed = _ => Notice(HoldCardFirst.Resolve()),
         });
@@ -1713,7 +1834,8 @@ public sealed class ScriptNodeTool : EquippableTool
         _cutWires.Clear();
         if (!cutting)
         {
-            if (onWire is { } clicked)
+            // relays are a script's, a material's wire is only there to read and cut
+            if (onWire is { Space.Kind: GraphKind.Script } clicked)
                 Branch(clicked.Space, clicked.Hit);
             else if (!byHand && _readyType != null)
                 TapEmpty();

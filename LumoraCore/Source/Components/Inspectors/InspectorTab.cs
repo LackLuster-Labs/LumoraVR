@@ -16,6 +16,10 @@ public sealed class InspectorTab : Component
     public readonly Sync<float2> TreeScroll = new();
     public readonly Sync<float2> ComponentScroll = new();
     public readonly Sync<float> HierarchyWidth = new(SceneInspectorPanel.DefaultHierarchyWidth);
+    // roots and slots this tab has shown, oldest first. HistoryAt = the one showing now
+    public readonly SyncFieldList<ulong> HistoryRoots = new();
+    public readonly SyncFieldList<ulong> HistorySlots = new();
+    public readonly Sync<int> HistoryAt = new(-1);
 
     public override void OnAwake()
     {
@@ -27,5 +31,8 @@ public sealed class InspectorTab : Component
         TreeScroll.MarkUiState();
         ComponentScroll.MarkUiState();
         HierarchyWidth.MarkUiState();
+        HistoryRoots.MarkUiState();
+        HistorySlots.MarkUiState();
+        HistoryAt.MarkUiState();
     }
 }

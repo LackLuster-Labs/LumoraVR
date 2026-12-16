@@ -81,6 +81,8 @@ public sealed class DuplicatorTool : EquippableTool
         page.AddItem(new ContextMenuItem
         {
             Label = (OffsetCopy.Value ? ToolMenuLocale.PlaceBeside : ToolMenuLocale.PlaceInPlace).Resolve(),
+            Colour = RingColour.Place,
+            IconPath = "restore",
             FillColor = OffsetCopy.Value ? ActiveFill : ItemFill,
             OnPressed = _ => { if (!IsDestroyed) OffsetCopy.Value = !OffsetCopy.Value; },
         });

@@ -62,7 +62,7 @@ public sealed class MaterialTool : EquippableTool
     public override void OnInit()
     {
         base.OnInit();
-        EquipName.Value = "Material Brush";
+        EquipName.Value = "Material Tool";
         AreaRadius.Value = DefaultAreaRadius;
     }
 
@@ -778,6 +778,15 @@ public sealed class MaterialTool : EquippableTool
                 MaterialToolMode.Scene => ToolMenuLocale.ModeScene,
                 _ => ToolMenuLocale.ModeRay,
             }).Resolve(),
+            Detail = ToolMenuLocale.ModeDetail(Mode.Value).Resolve(),
+            Colour = RingColour.Mode,
+            IconPath = Mode.Value switch
+            {
+                MaterialToolMode.Area => "location",
+                MaterialToolMode.Object => "package",
+                MaterialToolMode.Scene => "worlds",
+                _ => "laser",
+            },
             FillColor = global ? ClearFill : ActiveFill,
             OnPressed = _ =>
             {
@@ -791,6 +800,8 @@ public sealed class MaterialTool : EquippableTool
             page.AddItem(new ContextMenuItem
             {
                 Label = ToolMenuLocale.SizeCm(AreaRadius.Value * 100f).Resolve(),
+                Colour = RingColour.Size,
+                IconPath = "resize",
                 FillColor = ItemFill,
                 OnPressed = _ =>
                 {
@@ -810,21 +821,23 @@ public sealed class MaterialTool : EquippableTool
         if (HasOrb)
         {
             var loaded = new ContextMenuPage(ToolMenuLocale.Material.Resolve());
-            loaded.AddItem(new ContextMenuItem { Label = ToolMenuLocale.Edit.Resolve(), FillColor = ItemFill, OnPressed = _ => EditMaterial() });
-            loaded.AddItem(new ContextMenuItem { Label = ToolMenuLocale.Copy.Resolve(), FillColor = ItemFill, OnPressed = _ => CopyMaterial() });
-            loaded.AddItem(new ContextMenuItem { Label = ToolMenuLocale.Convert.Resolve(), FillColor = ArmFill, OnPressed = _ => Convert(null) });
-            loaded.AddItem(new ContextMenuItem { Label = ToolMenuLocale.Eject.Resolve(), FillColor = ClearFill, OnPressed = _ => { if (!IsDestroyed) Eject(); } });
-            page.AddItem(new ContextMenuItem { Label = ToolMenuLocale.Material.Resolve(), FillColor = ActiveFill, SubPage = loaded });
+            loaded.AddItem(new ContextMenuItem { Label = ToolMenuLocale.Edit.Resolve(), IconPath = "edit-widgets", Colour = RingColour.MaterialEdit, FillColor = ItemFill, OnPressed = _ => EditMaterial() });
+            loaded.AddItem(new ContextMenuItem { Label = ToolMenuLocale.Copy.Resolve(), IconPath = "copy", Colour = RingColour.MaterialCopy, FillColor = ItemFill, OnPressed = _ => CopyMaterial() });
+            loaded.AddItem(new ContextMenuItem { Label = ToolMenuLocale.Convert.Resolve(), IconPath = "refresh", Colour = RingColour.MaterialConvert, FillColor = ArmFill, OnPressed = _ => Convert(null) });
+            loaded.AddItem(new ContextMenuItem { Label = ToolMenuLocale.Eject.Resolve(), IconPath = "eject", Colour = RingColour.MaterialEject, FillColor = ClearFill, OnPressed = _ => { if (!IsDestroyed) Eject(); } });
+            page.AddItem(new ContextMenuItem { Label = ToolMenuLocale.Material.Resolve(), IconPath = "material", Colour = RingColour.Material, FillColor = ActiveFill, SubPage = loaded });
         }
 
         if (HeldReference<Slot>() is { } heldObject)
         {
-            page.AddItem(new ContextMenuItem { Label = ToolMenuLocale.ConvertAll.Resolve(), FillColor = ArmFill, OnPressed = _ => Convert(heldObject) });
+            page.AddItem(new ContextMenuItem { Label = ToolMenuLocale.ConvertAll.Resolve(), IconPath = "refresh", Colour = RingColour.ConvertAll, FillColor = ArmFill, OnPressed = _ => Convert(heldObject) });
         }
 
         page.AddItem(new ContextMenuItem
         {
             Label = ToolMenuLocale.New.Resolve(),
+            IconPath = "plus",
+            Colour = RingColour.NewMaterial,
             FillColor = ItemFill,
             OnPressed = _ =>
             {

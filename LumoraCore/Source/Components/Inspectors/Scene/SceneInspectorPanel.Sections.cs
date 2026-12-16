@@ -257,6 +257,9 @@ public partial class SceneInspectorPanel
         else if (component is Lumora.Core.Assets.IAssetProvider<Lumora.Core.Assets.LightmapAsset> lightmap)
             LightmapPreview.Build(container, lightmap, theme);
 
+        if (component is ICustomInspectorUI { InspectorBodyFirst: true } first)
+            BuildCustomBody(container, first, theme);
+
         if (component is ICustomEditorRows custom)
         {
             var customHost = container.AddSlot("Custom");
@@ -276,18 +279,21 @@ public partial class SceneInspectorPanel
         WorkerInspectorBuilder.BuildMethodRows(component, container, theme);
 
         // custom body like mesh stats goes AFTER the reflected rows
-        if (component is ICustomInspectorUI extra)
-        {
-            var bodyHost = container.AddSlot("CustomBody");
-            bodyHost.AttachComponent<RectTransform>();
-            var bodyLayout = bodyHost.AttachComponent<VerticalLayout>();
-            bodyLayout.Spacing.Value = 2f;
-            bodyLayout.StretchWidth.Value = true;
-            bodyLayout.StretchHeight.Value = false;
-            var bodyUi = new UIBuilder(bodyHost);
-            InspectorUI.ApplyTheme(bodyUi, theme);
-            try { extra.BuildInspectorBody(bodyUi); }
-            catch { /* a broken body must not take the section down, leave the host empty */ }
-        }
+        if (component is ICustomInspectorUI { InspectorBodyFirst: false } extra)
+            BuildCustomBody(container, extra, theme);
+    }
+
+    private static void BuildCustomBody(Slot container, ICustomInspectorUI body, Slot theme)
+    {
+        var bodyHost = container.AddSlot("CustomBody");
+        bodyHost.AttachComponent<RectTransform>();
+        var bodyLayout = bodyHost.AttachComponent<VerticalLayout>();
+        bodyLayout.Spacing.Value = 2f;
+        bodyLayout.StretchWidth.Value = true;
+        bodyLayout.StretchHeight.Value = false;
+        var bodyUi = new UIBuilder(bodyHost);
+        InspectorUI.ApplyTheme(bodyUi, theme);
+        try { body.BuildInspectorBody(bodyUi); }
+        catch { /* a broken body must not take the section down, leave the host empty */ }
     }
 }

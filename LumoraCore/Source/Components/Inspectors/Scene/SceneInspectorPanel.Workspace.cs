@@ -214,6 +214,7 @@ public partial class SceneInspectorPanel
     private void BuildSelectionRow(Slot page)
     {
         InspectorUI.FixedRow(page, "Selection", ChromeRowHeight, out var ui, Slot);
+        BuildHistoryButtons(ui);
         _selectedTitle.Target = ClippedLabel(ui, "Selected", 1.4f, InspectorUI.FontSize + 1f, InspectorUI.TextColor, TextHorizontalAlignment.Left);
         _objectTitle.Target = ClippedLabel(ui, "Object", 1f, ChromeFontSize, InspectorUI.MutedColor, TextHorizontalAlignment.Right);
 
@@ -534,6 +535,8 @@ public partial class SceneInspectorPanel
         pane.EnsureTab();
         pane.RestoreTab(tab);
         pane.ParkActiveTab();
+        if (pane.ActiveTab.Target is { } taken)
+            CopyHistory(tab, taken);
         CloseTab(tab);
         return pane.Slot.GetComponent<Grabbable>();
     }
@@ -672,6 +675,8 @@ public partial class SceneInspectorPanel
             case "panel:color": workspace?.CycleColor(); break;
             case "panel:compass": ShowCompass.Value = !ShowCompass.Value; break;
             case "panel:look": ToggleLook(actor ?? World.LocalUser); return true;
+            case HistoryBack: StepHistory(-1, actor ?? World.LocalUser); return true;
+            case HistoryForward: StepHistory(1, actor ?? World.LocalUser); return true;
             case "tab:new": OpenTab(Selected.Target ?? Root.Target ?? World.RootSlot, reuseExisting: false); return true;
             default: return HandleWorkspaceArgument(action, actor);
         }
@@ -814,6 +819,7 @@ public partial class SceneInspectorPanel
             return;
         using var keep = Upkeep();
         EnsureTab();
+        KeepHistory();
         RefreshTabs();
         ApplyHierarchyWidth();
 
@@ -844,7 +850,13 @@ public partial class SceneInspectorPanel
         {
             if (button == null || button.IsDestroyed)
                 continue;
-            bool? on = button.Slot.GetComponent<InspectorButtonRelay>()?.Argument.Value switch
+            string? action = button.Slot.GetComponent<InspectorButtonRelay>()?.Argument.Value;
+            if (action is HistoryBack or HistoryForward)
+            {
+                StyleHistoryButton(button, action == HistoryBack ? -1 : 1);
+                continue;
+            }
+            bool? on = action switch
             {
                 "panel:pin" => workspace?.PinnedUser.Target != null,
                 "panel:camera" => workspace?.HideFromCamera.Value == true,

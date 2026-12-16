@@ -30,7 +30,11 @@ public sealed class ToolActionsMenuSource : ContextMenuOffer
 
         int first = page.Items.Count;
         tool.PopulateToolActions(page, context!);
+        // entries for a held item keep the Held group
         for (int i = first; i < page.Items.Count; i++)
-            page.Items[i].Group = ContextMenuGroup.Tool;
+        {
+            if (page.Items[i].Group != ContextMenuGroup.Held)
+                page.Items[i].Group = ContextMenuGroup.Tool;
+        }
     }
 }

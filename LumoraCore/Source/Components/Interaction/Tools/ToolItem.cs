@@ -213,7 +213,8 @@ public abstract class ToolItem : Component
         string name = string.IsNullOrWhiteSpace(EquipName.Value) ? Slot.SlotName.Value ?? "Tool" : EquipName.Value;
         var ctx = new UI.ContextMenuContext { Target = Slot, Pointer = owner.Laser?.Slot, Side = owner.Side.Value };
         var hand2 = owner;
-        menu.OpenConfirm(InteractionLocale.EquipQuestion(name).Resolve(), InteractionLocale.EquipTool.Resolve(), EquipMenuColor, () => hand2.EquipToolItem(this), ctx);
+        menu.OpenConfirm(InteractionLocale.EquipQuestion(name).Resolve(), InteractionLocale.EquipTool.Resolve(), EquipMenuColor, () => hand2.EquipToolItem(this), ctx,
+            UI.RingColour.EquipTool, "wrench");
     }
 
     internal void SetActiveTool(Tool? tool)

@@ -25,7 +25,7 @@ public enum JumpBar
 
 public static class JumpLocale
 {
-    public static readonly LocaleText Jump = "Jump.Label".AsLocale("Go to");
+    public static readonly LocaleText Jump = "Jump.Label".AsLocale("Jump to");
     public static readonly LocaleText Refused = "Jump.Refused".AsLocale("Can't land");
     public static readonly LocaleText TheirBody = "Jump.Bar.TheirBody".AsLocale("They have no body here yet");
     public static readonly LocaleText OwnBody = "Jump.Bar.OwnBody".AsLocale("You have no body here yet");

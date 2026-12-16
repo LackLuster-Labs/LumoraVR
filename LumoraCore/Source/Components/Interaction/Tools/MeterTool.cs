@@ -36,7 +36,7 @@ public sealed class MeterTool : EquippableTool
     public override void OnInit()
     {
         base.OnInit();
-        EquipName.Value = "Tape Measure";
+        EquipName.Value = "Meter Tool";
     }
 
     protected override void BuildVisualExtras(Slot visual)
@@ -198,6 +198,8 @@ public sealed class MeterTool : EquippableTool
         page.AddItem(new ContextMenuItem
         {
             Label = ToolMenuLocale.ClearMeasurement.Resolve(),
+            Colour = RingColour.ClearMeasurement,
+            IconPath = "close",
             FillColor = ClearFill,
             OnPressed = _ => { if (!IsDestroyed) ClearReadout(); },
         });

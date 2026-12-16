@@ -50,7 +50,9 @@ public sealed class TintTool : EquippableTool
         var tint = Tint.Value;
         page.AddItem(new ContextMenuItem
         {
-            Label = BrushLocale.Picker.Resolve(),
+            Label = BrushLocale.Colour.Resolve(),
+            Detail = BrushLocale.Picker.Resolve(),
+            IconPath = "material",
             FillColor = new[] { tint.r, tint.g, tint.b, 1f },
             Swatch = true,
             OnPressed = _ =>

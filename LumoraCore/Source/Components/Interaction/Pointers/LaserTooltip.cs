@@ -18,6 +18,8 @@ internal sealed class LaserTooltip
     // sizes in cursor units, the laser scales the cursor with distance and the label rides that scale
     // em 0.024 is about 1.4 cm at a metre
     private const float Em = 0.024f;
+    // cursor units like Em, about a degree tall at any distance so its readable with a whole graph in view
+    private const float ReadoutEm = 0.03f;
     private const float GapRight = 0.016f;
     private const float RaiseUp = 0.004f;
 
@@ -33,12 +35,16 @@ internal sealed class LaserTooltip
     private bool _shown;
 
     private IInteractionTarget? _target;
-    private string? _key;
+    private object? _key;
     private float _rested;
     private bool _dismissed;
 
+    // seconds over a tool's own readout before it shows, one that's already up follows the beam to the next at once
+    private const float ReadoutDelay = 0.12f;
+
     // once per cast. null text = nothing to show, busy = press or load, hidden = beam not drawn this frame
-    public void Update(Slot? pointSlot, IInteractionTarget? target, string? text, bool busy, bool hidden, float delta)
+    // about = what a tool's readout is on, so a value moving on under the beam isn't a new thing to rest on
+    public void Update(Slot? pointSlot, IInteractionTarget? target, string? text, bool busy, bool hidden, float delta, object? about = null)
     {
         if (!EngineSettings.Tooltips || target == null || string.IsNullOrEmpty(text) || pointSlot == null || pointSlot.IsDestroyed)
         {
@@ -47,11 +53,13 @@ internal sealed class LaserTooltip
             return;
         }
 
-        if (!ReferenceEquals(target, _target) || !string.Equals(text, _key, StringComparison.Ordinal))
+        object what = about ?? text;
+        if (!ReferenceEquals(target, _target) || !Equals(what, _key))
         {
+            bool follows = about != null && _shown;
             _target = target;
-            _key = text;
-            _rested = 0f;
+            _key = what;
+            _rested = follows ? ReadoutDelay : 0f;
             _dismissed = false;
         }
 
@@ -62,7 +70,7 @@ internal sealed class LaserTooltip
         else
             _rested += MathF.Max(delta, 0f);
 
-        if (_dismissed || hidden || _rested < EngineSettings.TooltipDelay)
+        if (_dismissed || hidden || _rested < (about != null ? ReadoutDelay : EngineSettings.TooltipDelay))
         {
             Hide();
             return;
@@ -72,6 +80,9 @@ internal sealed class LaserTooltip
             return;
         if (!string.Equals(_text!.Text.Value, text, StringComparison.Ordinal))
             _text.Text.Value = text;
+        float size = about != null ? ReadoutEm : Em;
+        if (_text.Size.Value != size)
+            _text.Size.Value = size;
         Show();
     }
 

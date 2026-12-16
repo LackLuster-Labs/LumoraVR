@@ -18,15 +18,45 @@ public static class ToolMenuLocale
     public static readonly LocaleText Convert = "Tools.Material.Convert".AsLocale("Convert");
     public static readonly LocaleText Eject = "Tools.Material.Eject".AsLocale("Eject");
     public static readonly LocaleText ConvertAll = "Tools.Material.ConvertAll".AsLocale("Convert All");
-    public static readonly LocaleText New = "Tools.Material.New".AsLocale("New");
+    public static readonly LocaleText New = "Tools.Material.New".AsLocale("New Material");
+    public static LocaleText ModeDetail(MaterialToolMode mode) => mode switch
+    {
+        MaterialToolMode.Area => "Tools.Material.Mode.Area.Detail".AsLocale("everything near the tip"),
+        MaterialToolMode.Object => "Tools.Material.Mode.Object.Detail".AsLocale("everywhere that material is on the object"),
+        MaterialToolMode.Scene => "Tools.Material.Mode.Scene.Detail".AsLocale("everywhere that material is in the world"),
+        _ => "Tools.Material.Mode.Ray.Detail".AsLocale("the surface you point at"),
+    };
+
+    public static LocaleText Shape(ToolShape shape) => shape switch
+    {
+        ToolShape.Sphere => "CreateNew.Shape.Sphere".AsLocale("Sphere"),
+        ToolShape.Cylinder => "CreateNew.Shape.Cylinder".AsLocale("Cylinder"),
+        ToolShape.Cone => "CreateNew.Shape.Cone".AsLocale("Cone"),
+        ToolShape.Capsule => "CreateNew.Shape.Capsule".AsLocale("Capsule"),
+        ToolShape.Hull => "Tools.Shape.Hull".AsLocale("Hull"),
+        _ => "CreateNew.Shape.Box".AsLocale("Box"),
+    };
+    public static readonly LocaleText HullDetail = "Tools.Shape.Hull.Detail".AsLocale("press points, get a solid");
 
     public static LocaleText HullPoint(float centimetres) => "Tools.Shape.HullPoint".AsLocale("Point {0:0.#} cm", centimetres);
     public static LocaleText HullMerge(float centimetres) => "Tools.Shape.HullMerge".AsLocale("Merge {0:0.#} cm", centimetres);
     public static readonly LocaleText Flat = "Tools.Shape.Flat".AsLocale("Flat");
+    public static readonly LocaleText FlatDetail = "Tools.Shape.Flat.Detail".AsLocale("flat faces, hard edges");
     public static LocaleText SizeMetres(float metres) => "Tools.Shape.Size".AsLocale("Size {0:0.##} m", metres);
 
     public static readonly LocaleText ClearMeasurement = "Tools.Meter.Clear".AsLocale("Clear Measurement");
-    public static LocaleText Shadows(string mode) => "Tools.Light.Shadows".AsLocale("Shadows: {0}", mode);
+    public static LocaleText Shadows(ShadowType mode) => "Tools.Light.Shadows".AsLocale("Shadows: {0}", (mode switch
+    {
+        ShadowType.Hard => "Tools.Light.Shadows.Hard".AsLocale("Hard"),
+        ShadowType.Soft => "Tools.Light.Shadows.Soft".AsLocale("Soft"),
+        _ => "Tools.Light.Shadows.None".AsLocale("None"),
+    }).Resolve());
+    public static LocaleText Light(LightType kind) => kind switch
+    {
+        LightType.Directional => "CreateNew.Light.Directional".AsLocale("Directional"),
+        LightType.Spot => "CreateNew.Light.Spot".AsLocale("Spot"),
+        _ => "CreateNew.Light.Point".AsLocale("Point"),
+    };
     public static readonly LocaleText PlaceBeside = "Tools.Duplicator.Beside".AsLocale("Place: Beside");
     public static readonly LocaleText PlaceInPlace = "Tools.Duplicator.InPlace".AsLocale("Place: In Place");
     public static readonly LocaleText NoCamera = "Tools.LeaveOut.NoCamera".AsLocale("you have no camera in this world");

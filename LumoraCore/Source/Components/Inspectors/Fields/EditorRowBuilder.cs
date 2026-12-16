@@ -349,7 +349,7 @@ public static class EditorRowBuilder
     private static bool IsTextEditable(Type type)
         => type.IsPrimitive || type == typeof(string) || type == typeof(decimal) || type == typeof(Uri);
 
-    public static string NiceTypeName(Type type) => ComponentLibrary.DisplayName(type);
+    public static string NiceTypeName(Type type) => ComponentLabels.Of(type);
 }
 
 public interface ICustomEditorRows

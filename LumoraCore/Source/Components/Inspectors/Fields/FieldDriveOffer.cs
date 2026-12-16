@@ -16,7 +16,7 @@ namespace Lumora.Core.Components;
 public static class FieldDriveOffer
 {
     public static readonly LocaleText Drive = "Inspector.Member.Drive".AsLocale("Drive");
-    public static readonly LocaleText DriveWriteBack = "Inspector.Member.DriveWriteBack".AsLocale("Drive both ways");
+    public static readonly LocaleText DriveWriteBack = "Inspector.Member.DriveWriteBack".AsLocale("Drive with write-back");
     public static readonly LocaleText Cancel = "Inspector.Member.DriveCancel".AsLocale("Cancel");
     public static readonly LocaleText Self = "Inspector.Member.DriveSelf".AsLocale("a field cannot drive itself");
     public static readonly LocaleText NoFit = "Inspector.Member.DriveNoFit".AsLocale("a {0} field cannot drive a {1} field");
@@ -59,18 +59,24 @@ public static class FieldDriveOffer
         page.AddItem(new UI.ContextMenuItem
         {
             Label = Drive.Resolve(),
+            IconPath = "forward",
+            Colour = UI.RingColour.NodeDrive,
             FillColor = ItemFill,
             OnPressed = _ => { menu.Close(); Apply(near, source, target, writeBack: false); },
         });
         page.AddItem(new UI.ContextMenuItem
         {
             Label = DriveWriteBack.Resolve(),
+            IconPath = "refresh",
+            Colour = UI.RingColour.DriveBack,
             FillColor = ItemFill,
             OnPressed = _ => { menu.Close(); Apply(near, source, target, writeBack: true); },
         });
         page.AddItem(new UI.ContextMenuItem
         {
             Label = Cancel.Resolve(),
+            IconPath = "close",
+            Colour = UI.RingColour.Cancel,
             FillColor = CancelFill,
             OnPressed = _ => menu.Close(),
         });
