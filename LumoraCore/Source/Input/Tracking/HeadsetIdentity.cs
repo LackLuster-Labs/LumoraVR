@@ -55,7 +55,7 @@ public static class HeadsetIdentity
         if (Has(runtime, "pimaxxr"))
             return "In the PimaxXR Control Center turn on Allow use of the eye tracker, and enable and calibrate eye tracking in Pimax Play.";
         if (Has(runtime, "steamvr"))
-            return "Use Pimax OpenXR in Pimax Play and calibrate eye tracking. To stay on SteamVR with Dream Air, enable Eye Tracking Data OSC Transmission and select Pimax Play (OSC) under General > Face Tracking.";
+            return "Use Pimax OpenXR in Pimax Play and calibrate eye tracking. To stay on SteamVR with Dream Air, enable Eye Tracking Data OSC Transmission and select Pimax Play (OSC) under Devices > Face & Eyes.";
         return "Enable and calibrate eye tracking in Pimax Play's settings.";
     }
 

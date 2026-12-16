@@ -2,15 +2,23 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System.Numerics;
+using Lumora.Core.Input.Worn;
 
 namespace Lumora.Core.Input;
 
 public class HeadDevice : InputDevice
 {
-    public string DeviceName { get; set; } = "Unknown HMD";
+    // the runtime's raw name, empty until VR runs. WornNames turns it into something to show
+    public string DeviceName { get; set; } = string.Empty;
+
+    public string RuntimeName { get; set; } = string.Empty;
+
+    private BatteryState _battery = BatteryState.Unknown;
+
+    public BatteryState Battery { get => _battery; set => _battery = value; }
 
     // 0 to 1, -1 if not available
-    public float BatteryLevel { get; set; } = -1f;
+    public float BatteryLevel { get => _battery.Level; set => _battery.Level = value; }
 
     public Vector3 Position { get; set; }
     public Quaternion Rotation { get; set; }

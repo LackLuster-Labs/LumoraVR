@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System.Numerics;
+using Lumora.Core.Input.Worn;
 
 namespace Lumora.Core.Input;
 
@@ -17,8 +18,15 @@ public class VRController : InputDevice
 
     public string DeviceName { get; set; } = "Unknown Controller";
 
+    // the interaction profile it is bound under right now, empty with none
+    public string Profile { get; set; } = string.Empty;
+
+    private BatteryState _battery = BatteryState.Unknown;
+
+    public BatteryState Battery { get => _battery; set => _battery = value; }
+
     // 0 to 1, -1 when the runtime doesn't report it
-    public float BatteryLevel { get; set; } = -1f;
+    public float BatteryLevel { get => _battery.Level; set => _battery.Level = value; }
 
     public Vector3 Position { get; set; }
     public Quaternion Rotation { get; set; }

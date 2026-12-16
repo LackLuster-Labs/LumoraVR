@@ -35,7 +35,24 @@ public struct TrackerMapping
     public float3 FitPosition;
     public floatQ FitRotation;
 
+    // the place was picked by hand. the next calibration keeps it as long as the tracker can be there
+    public bool Placed;
+
+    // SwitchedOff is set by the user and calibration leaves it alone. Enabled is set by calibration, off for a
+    // tracker that lined up with nothing
+    public bool SwitchedOff;
+
+    // placed by hand where it was never calibrated, moves nothing until the next calibration
+    public bool NeedsCalibration;
+
+    // model like VIVE Tracker, saved so it has a name while it is off. never anything unique to one device
+    public string? Model;
+
     public bool IsValid => !string.IsNullOrEmpty(UniqueID) && Node != BodyNode.NONE;
+
+    public bool On => Enabled && !SwitchedOff;
+
+    public bool Drives => On && !NeedsCalibration && IsValid && TrackerRoles.IsMappable(Node);
 
     public static TrackerMapping Default(string uniqueId, BodyNode node) => new()
     {
@@ -51,6 +68,8 @@ public struct TrackerMapping
         FitPosition = float3.Zero,
         FitRotation = floatQ.Identity,
     };
+
+    public static TrackerMapping Unplaced(string uniqueId) => Default(uniqueId, BodyNode.NONE);
 }
 
 public interface ITrackerMappingReceiver
@@ -73,6 +92,10 @@ public static class TrackerMappingStore
     private const string KeyCalibratedUtc = "CalibratedUtc";
     private const string KeyFitPosition = "FitPosition";
     private const string KeyFitRotation = "FitRotation";
+    private const string KeyPlaced = "Placed";
+    private const string KeySwitchedOff = "SwitchedOff";
+    private const string KeyNeedsCalibration = "NeedsCalibration";
+    private const string KeyModel = "Model";
 
     // after a mapping write or enabled/name change. the device layer listens so a new calibration applies without a reconnect
     public static event Action<TrackerMapping>? Changed;
@@ -105,9 +128,16 @@ public static class TrackerMappingStore
         return TryRead(segment, out mapping) && mapping.IsValid;
     }
 
+    // also finds trackers with no place on the body, for the name and the switch
+    public static bool TryGetKnown(string uniqueId, out TrackerMapping mapping)
+    {
+        mapping = default;
+        return !string.IsNullOrEmpty(uniqueId) && TryRead(Segment(uniqueId), out mapping);
+    }
+
     public static void Set(in TrackerMapping mapping)
     {
-        if (!mapping.IsValid)
+        if (string.IsNullOrEmpty(mapping.UniqueID))
             return;
 
         string segment = Segment(mapping.UniqueID);
@@ -117,7 +147,15 @@ public static class TrackerMappingStore
         Settings.WriteValue(prefix + KeyNode, mapping.Node.ToString());
         Settings.WriteValue(prefix + KeyPositionOffset, Pack(mapping.PositionOffset));
         Settings.WriteValue(prefix + KeyRotationOffset, Pack(mapping.RotationOffset));
-        Settings.WriteValue(prefix + KeyEnabled, mapping.Enabled);
+        // older builds dont know the flags below, so Enabled is saved as off for anything that must not move the body
+        Settings.WriteValue(prefix + KeyEnabled, mapping.On && !mapping.NeedsCalibration);
+        WriteFlag(prefix + KeyPlaced, mapping.Placed);
+        WriteFlag(prefix + KeySwitchedOff, mapping.SwitchedOff);
+        WriteFlag(prefix + KeyNeedsCalibration, mapping.NeedsCalibration);
+        if (string.IsNullOrEmpty(mapping.Model))
+            Settings.DeleteValue(prefix + KeyModel);
+        else
+            Settings.WriteValue(prefix + KeyModel, mapping.Model);
         Settings.WriteValue(prefix + KeyRole, mapping.CalibratedRole.ToString());
         Settings.WriteValue(prefix + KeyCalibratedUtc, mapping.CalibratedUtcTicks);
         if (string.IsNullOrEmpty(mapping.CustomName))
@@ -153,8 +191,10 @@ public static class TrackerMappingStore
 
     public static bool SetCustomName(string uniqueId, string? name)
     {
-        if (!TryGet(uniqueId, out var mapping))
+        if (string.IsNullOrEmpty(uniqueId))
             return false;
+        if (!TryGetKnown(uniqueId, out var mapping))
+            mapping = TrackerMapping.Unplaced(uniqueId);
         mapping.CustomName = string.IsNullOrWhiteSpace(name) ? null : name!.Trim();
         Set(mapping);
         return true;
@@ -178,8 +218,16 @@ public static class TrackerMappingStore
         return true;
     }
 
+    private static void WriteFlag(string key, bool on)
+    {
+        if (on)
+            Settings.WriteValue(key, true);
+        else if (Settings.HasValue(key))
+            Settings.DeleteValue(key);
+    }
+
     // offline devices too, a change made while a puck is off must be on it when it comes back
-    private static ITracker? FindDevice(string uniqueId)
+    internal static ITracker? FindDevice(string uniqueId)
     {
         var input = Engine.Current?.InputInterface;
         if (input == null)
@@ -199,6 +247,16 @@ public static class TrackerMappingStore
         }
     }
 
+    // includes trackers with no place on the body
+    public static void GetKnown(List<TrackerMapping> into)
+    {
+        foreach (var segment in Settings.ListSettings(Root))
+        {
+            if (TryRead(segment, out var mapping))
+                into.Add(mapping);
+        }
+    }
+
     // doesnt raise Changed. a device layer with neither the receiver seam nor the TrackedObject setters must
     // subscribe to Changed and call TryGet on connect, or the mapping is stored but never worn -xlinka
     public static bool TryApply(ITracker tracker)
@@ -212,12 +270,12 @@ public static class TrackerMappingStore
 
     public static bool Apply(ITracker tracker, in TrackerMapping mapping)
     {
-        if (tracker == null || !mapping.IsValid)
+        if (tracker == null || string.IsNullOrEmpty(mapping.UniqueID))
             return false;
 
         if (tracker is ITrackerMappingReceiver receiver)
         {
-            if (mapping.Enabled)
+            if (mapping.Drives)
                 receiver.ApplyMapping(mapping);
             else
                 receiver.ClearMapping();
@@ -226,7 +284,7 @@ public static class TrackerMappingStore
 
         if (tracker is TrackedObject tracked)
         {
-            if (mapping.Enabled && TrackerRoles.IsMappable(mapping.Node))
+            if (mapping.Drives)
             {
                 tracked.CorrespondingBodyNode = mapping.Node;
                 tracked.BodyNodePositionOffset = mapping.PositionOffset;
@@ -254,7 +312,7 @@ public static class TrackerMappingStore
         if (tracker == null)
             return BodyNode.NONE;
         if (TryGet(tracker.UniqueID, out var mapping))
-            return mapping.Enabled && TrackerRoles.IsMappable(mapping.Node) ? mapping.Node : BodyNode.NONE;
+            return mapping.Drives ? mapping.Node : BodyNode.NONE;
 
         // no saved mapping, no mapping. the suggested role with an identity offset puts the joint on the puck, not
         // where it's strapped
@@ -272,14 +330,19 @@ public static class TrackerMappingStore
             return false;
 
         string nodeText = Settings.ReadValue<string>(prefix + KeyNode, string.Empty) ?? string.Empty;
-        if (!Enum.TryParse<BodyNode>(nodeText, ignoreCase: false, out var node) || node == BodyNode.NONE || node == BodyNode.END)
+        if (!Enum.TryParse<BodyNode>(nodeText, ignoreCase: false, out var node) || node == BodyNode.END)
             return false;
 
         mapping.UniqueID = uniqueId;
         mapping.Node = node;
         mapping.PositionOffset = UnpackFloat3(Settings.ReadValue<string>(prefix + KeyPositionOffset, string.Empty), float3.Zero);
         mapping.RotationOffset = UnpackFloatQ(Settings.ReadValue<string>(prefix + KeyRotationOffset, string.Empty), floatQ.Identity);
-        mapping.Enabled = Settings.ReadValue<bool>(prefix + KeyEnabled, true);
+        mapping.Placed = Settings.ReadValue<bool>(prefix + KeyPlaced, false);
+        mapping.SwitchedOff = Settings.ReadValue<bool>(prefix + KeySwitchedOff, false);
+        mapping.NeedsCalibration = Settings.ReadValue<bool>(prefix + KeyNeedsCalibration, false);
+        mapping.Enabled = Settings.ReadValue<bool>(prefix + KeyEnabled, true) || mapping.SwitchedOff || mapping.NeedsCalibration;
+        string model = Settings.ReadValue<string>(prefix + KeyModel, string.Empty) ?? string.Empty;
+        mapping.Model = model.Length > 0 ? model : null;
         string name = Settings.ReadValue<string>(prefix + KeyName, string.Empty) ?? string.Empty;
         mapping.CustomName = name.Length > 0 ? name : null;
         string roleText = Settings.ReadValue<string>(prefix + KeyRole, string.Empty) ?? string.Empty;

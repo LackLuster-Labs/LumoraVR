@@ -13,9 +13,10 @@ public enum PeripheralKind
     Unknown, Gamepad, Wheel, ArcadeStick, FlightStick, DancePad, Guitar, DrumKit, ArcadePad, Throttle
 }
 
-// SourceId identifies one connection, not a reusable device slot. Drivers publish once per input pass.
+// SourceId is one connection, not a reusable device slot. drivers publish once per input pass
+// Serial is the unit's own number where the hardware gives one, most dont
 public readonly record struct PeripheralSample(long SourceId, string Name, string Guid, PeripheralKind Kind,
-    float[] Axes, byte[] Buttons, byte[] Hats);
+    float[] Axes, byte[] Buttons, byte[] Hats, string? Serial = null);
 
 public sealed class PeripheralState
 {
@@ -23,6 +24,7 @@ public sealed class PeripheralState
     public long SourceId { get; }
     public string Name { get; }
     public string Guid { get; }
+    public string Serial { get; }
     public PeripheralKind Kind { get; }
     public bool Connected { get; }
     public int AxisCount => _axes.Length;
@@ -32,6 +34,15 @@ public sealed class PeripheralState
     private readonly float[] _axes;
     private readonly byte[] _buttons, _hats;
     private readonly bool[] _pressed, _released;
+    private readonly AxisPast[] _past;
+
+    // some drivers report nothing for an axis until it first moves and it reads a flat 0, half way on a pedal
+    // First = the first real value, Low and High = the range since it was plugged in - xlinka
+    private sealed class AxisPast
+    {
+        public bool Reported;
+        public float First, Low, High;
+    }
 
     internal PeripheralState(int id, in PeripheralSample sample, PeripheralState? previous, bool connected = true)
     {
@@ -39,6 +50,7 @@ public sealed class PeripheralState
         SourceId = sample.SourceId;
         Name = sample.Name ?? string.Empty;
         Guid = sample.Guid ?? string.Empty;
+        Serial = sample.Serial ?? string.Empty;
         Kind = sample.Kind;
         Connected = connected;
         _axes = (float[])(sample.Axes ?? Array.Empty<float>()).Clone();
@@ -48,6 +60,21 @@ public sealed class PeripheralState
         _released = new bool[_buttons.Length];
         for (int i = 0; i < _axes.Length; i++)
             _axes[i] = float.IsFinite(_axes[i]) ? System.Math.Clamp(_axes[i], -1f, 1f) : 0f;
+        _past = previous is { Connected: true } && previous._past.Length == _axes.Length ? previous._past : NoPast(_axes.Length);
+        for (int i = 0; connected && i < _axes.Length; i++)
+        {
+            var past = _past[i];
+            if (!past.Reported)
+            {
+                if (_axes[i] == 0f)
+                    continue;
+                past.Reported = true;
+                past.First = past.Low = past.High = _axes[i];
+                continue;
+            }
+            past.Low = MathF.Min(past.Low, _axes[i]);
+            past.High = MathF.Max(past.High, _axes[i]);
+        }
         for (int i = 0; i < _buttons.Length; i++)
         {
             bool down = _buttons[i] != 0;
@@ -59,8 +86,25 @@ public sealed class PeripheralState
             _hats[i] &= 15;
     }
 
+    private static AxisPast[] NoPast(int count)
+    {
+        var past = new AxisPast[count];
+        for (int i = 0; i < count; i++)
+            past[i] = new AxisPast();
+        return past;
+    }
+
     internal PeripheralState Disconnect() => new(Id,
-        new PeripheralSample(SourceId, Name, Guid, Kind, new float[AxisCount], new byte[ButtonCount], new byte[HatCount]), this, false);
+        new PeripheralSample(SourceId, Name, Guid, Kind, new float[AxisCount], new byte[ButtonCount], new byte[HatCount], Serial), this, false);
+
+    // false while the hardware hasn't said where this axis is yet
+    public bool AxisReported(int index) => Connected && (uint)index < (uint)AxisCount && _past[index].Reported;
+
+    // the first reported value, an untouched pedal sits at one end
+    public float AxisFirst(int index) => AxisReported(index) ? _past[index].First : 0f;
+
+    // range covered since it was plugged in, 0 to 2
+    public float AxisTravel(int index) => AxisReported(index) ? _past[index].High - _past[index].Low : 0f;
 
     public bool TryAxis(int index, out float value)
     {
@@ -89,7 +133,6 @@ public sealed class PeripheralState
     }
 }
 
-// No action-map bindings: these devices are available to creator graphs only.
 public sealed class PeripheralInput
 {
     public bool Supported { get; set; }
@@ -99,6 +142,7 @@ public sealed class PeripheralInput
 
     public int[] DeviceIds => _states.Values.Where(s => s.Connected).Select(s => s.Id).OrderBy(id => id).ToArray();
     public PeripheralState? Get(int id) => _states.TryGetValue(id, out var state) ? state : null;
+    internal Dictionary<int, PeripheralState>.ValueCollection States => _states.Values;
 
     public int Find(string? name, string? guid, int index = 0)
     {

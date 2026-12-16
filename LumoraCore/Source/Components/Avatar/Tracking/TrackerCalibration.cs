@@ -55,7 +55,7 @@ public sealed class TrackerCalibration : Component
 
     // metres at tracking scale 1. a puck on a shin or belt sits well inside this even on off proportions
     // a puck a metre from everything got left on a desk
-    private const float MaxPairDistance = 0.4f;
+    private const float MaxPairDistance = TrackerBody.Reach;
 
     // pairs this close in distance go to the runtimes suggested role
     // small enough that it never overrides where the user put the puck
@@ -136,6 +136,8 @@ public sealed class TrackerCalibration : Component
         public floatQ Rotation;
         public TrackerRole Role;
         public BodyNode Suggested;
+        // the place picked for it by hand, NONE without one
+        public BodyNode Placed;
     }
 
     private struct Pairing
@@ -202,14 +204,25 @@ public sealed class TrackerCalibration : Component
             reason = NeedsHeadset;
             return false;
         }
-        if (input.GetDevice<ITracker>(t => t.IsDeviceActive && t.SuggestedRole is not (TrackerRole.Camera or TrackerRole.Keyboard)) == null)
+        bool switchedOff = false;
+        if (input.GetDevice<ITracker>(t =>
+            {
+                if (!t.IsDeviceActive || t.SuggestedRole is TrackerRole.Camera or TrackerRole.Keyboard)
+                    return false;
+                bool off = SwitchedOff(t);
+                switchedOff |= off;
+                return !off;
+            }) == null)
         {
-            reason = NoTrackerReason();
+            reason = switchedOff ? AvatarLocale.TrackersSwitchedOff.Resolve() : NoTrackerReason();
             return false;
         }
         reason = string.Empty;
         return true;
     }
+
+    private static bool SwitchedOff(ITracker tracker)
+        => TrackerMappingStore.TryGetKnown(tracker.UniqueID, out var known) && known.SwitchedOff;
 
     // why none showed up when the runtime can say: pucks it knows with no role, or no tracker roles at all
     private static string NoTrackerReason()
@@ -230,21 +243,30 @@ public sealed class TrackerCalibration : Component
         return stored.Count > 0;
     }
 
-    // back to uncalibrated. every stored tracker fit is forgotten, the fit is kept per tracker and worked out again for
-    // whatever avatar is worn, so this is the calibration of every avatar. the trackers stop driving the body and the
-    // legs and hips ease back to the walk until the next calibration. a calibration running in the world is cancelled
-    // first, it holds the body in its pose. call on the worlds thread when there is one - xlinka
+    // clears every stored tracker fit. a fit is stored per tracker and worked out again for each avatar, so this
+    // resets all of them. names and switches stay
+    // cancels a running calibration first because that holds the body in a pose. call on the worlds
+    // thread when there is a world - xlinka
     public static int ResetStored(World? world)
     {
         if (world != null && !world.IsDisposed)
             FindActive(world)?.Cancel();
         var stored = new List<TrackerMapping>();
-        TrackerMappingStore.GetAll(stored);
+        TrackerMappingStore.GetKnown(stored);
         int removed = 0;
         foreach (var mapping in stored)
         {
-            if (TrackerMappingStore.Remove(mapping.UniqueID))
-                removed++;
+            if (!mapping.IsValid && !mapping.HasFit)
+                continue;
+            removed++;
+            TrackerMappingStore.Remove(mapping.UniqueID);
+            if (string.IsNullOrEmpty(mapping.CustomName) && !mapping.SwitchedOff)
+                continue;
+            var bare = TrackerMapping.Unplaced(mapping.UniqueID);
+            bare.CustomName = mapping.CustomName;
+            bare.SwitchedOff = mapping.SwitchedOff;
+            bare.Model = mapping.Model;
+            TrackerMappingStore.Set(bare);
         }
         LumoraLogger.Log($"TrackerCalibration: reset, {removed} stored tracker fit(s) forgotten");
         return removed;
@@ -485,6 +507,7 @@ public sealed class TrackerCalibration : Component
         }
         ReportUnpaired(scale, disable: true);
         ReleaseClaimedJoints();
+        TrackerBody.Note(_fitJoints);
         _userRoot?.Slot?.GetComponent<TrackerSlotManager>()?.NoteCalibrated(_avatarRoot!, _written);
 
         Buzz(input, 1f, 0.25f);
@@ -1245,7 +1268,9 @@ public sealed class TrackerCalibration : Component
     private void Sample(InputInterface input)
     {
         _trackers.Clear();
-        input.GetDevices(_trackers, t => t.IsDeviceActive && t.SuggestedRole is not (TrackerRole.Camera or TrackerRole.Keyboard));
+        ReadStored();
+        input.GetDevices(_trackers, t => t.IsDeviceActive && t.SuggestedRole is not (TrackerRole.Camera or TrackerRole.Keyboard)
+            && !(_stored.TryGetValue(t.UniqueID ?? string.Empty, out var known) && known.SwitchedOff));
         _trackers.Sort(static (a, b) =>
         {
             int id = string.CompareOrdinal(a.UniqueID, b.UniqueID);
@@ -1274,6 +1299,7 @@ public sealed class TrackerCalibration : Component
                 Rotation = tracking ? rotation.Normalized : floatQ.Identity,
                 Role = tracker.SuggestedRole,
                 Suggested = TrackerRoles.ToBodyNode(tracker.SuggestedRole),
+                Placed = PlacedOn(tracker.UniqueID),
             });
         }
 
@@ -1284,6 +1310,51 @@ public sealed class TrackerCalibration : Component
             if (joint.Valid)
                 joint.Position = joint.Bone!.GlobalPosition;
         }
+    }
+
+    private readonly Dictionary<string, TrackerMapping> _stored = new(StringComparer.Ordinal);
+    private long _storedGeneration = -1;
+
+    private void ReadStored()
+    {
+        long generation = TrackerMappingStore.Generation;
+        if (generation == _storedGeneration)
+            return;
+        _storedGeneration = generation;
+        _stored.Clear();
+        var known = new List<TrackerMapping>();
+        TrackerMappingStore.GetKnown(known);
+        foreach (var mapping in known)
+            _stored[mapping.UniqueID] = mapping;
+    }
+
+    private BodyNode PlacedOn(string uniqueId)
+        => _stored.TryGetValue(uniqueId, out var known) && known.Placed && TrackerRoles.IsMappable(known.Node) ? known.Node : BodyNode.NONE;
+
+    // joint index of the place picked by hand, -1 when the tracker is too far from it or closer to the
+    // same joint on the other side - xlinka
+    private int PlacedJoint(in TrackerSample sample, float maxDistance)
+    {
+        if (sample.Placed == BodyNode.NONE)
+            return -1;
+        int joint = -1;
+        float away = 0f, mirrored = float.PositiveInfinity;
+        var mirror = TrackerBody.Mirror(sample.Placed);
+        for (int j = 0; j < _joints.Count; j++)
+        {
+            if (!_joints[j].Valid || _joints[j].StandIn)
+                continue;
+            if (_joints[j].Node == sample.Placed)
+            {
+                joint = j;
+                away = float3.Distance(sample.Position, _joints[j].Position);
+            }
+            else if (_joints[j].Node == mirror)
+            {
+                mirrored = float3.Distance(sample.Position, _joints[j].Position);
+            }
+        }
+        return joint >= 0 && away <= maxDistance && away <= mirrored ? joint : -1;
     }
 
     private static bool Finite(float3 value)
@@ -1300,6 +1371,12 @@ public sealed class TrackerCalibration : Component
             var tracker = _samples[t];
             if (!tracker.Tracking || tracker.Role is TrackerRole.Camera or TrackerRole.Keyboard)
                 continue;
+            int placed = PlacedJoint(tracker, maxDistance);
+            if (placed >= 0)
+            {
+                _matcher.Offer(t, placed, 0f);
+                continue;
+            }
             for (int j = 0; j < _joints.Count; j++)
             {
                 var joint = _joints[j];
@@ -1513,7 +1590,10 @@ public sealed class TrackerCalibration : Component
                 break;
             }
 
-            if (claimed && !claimant && TrackerMappingStore.SetEnabled(mapping.UniqueID, false))
+            // a switched off tracker or one waiting for calibration only loses its place, the rest stays
+            if (claimed && !claimant && (mapping.SwitchedOff || mapping.NeedsCalibration))
+                TrackerPlaces.GiveUp(mapping.UniqueID);
+            else if (claimed && !claimant && TrackerMappingStore.SetEnabled(mapping.UniqueID, false))
                 LumoraLogger.Debug($"TrackerCalibration: {NodeLabel(mapping.Node)} went to another tracker, older mapping disabled");
         }
     }
@@ -1540,9 +1620,7 @@ public sealed class TrackerCalibration : Component
         if (error > 0.001f * rootScale)
             LumoraLogger.Warn($"TrackerCalibration: offset round-trip for {node} is off by {error * 1000f:F1} mm");
 
-        string? customName = null;
-        if (TrackerMappingStore.TryGet(tracker.UniqueID, out var existing))
-            customName = existing.CustomName;
+        TrackerMappingStore.TryGetKnown(tracker.UniqueID, out var existing);
 
         var mapping = new TrackerMapping
         {
@@ -1551,7 +1629,9 @@ public sealed class TrackerCalibration : Component
             PositionOffset = positionOffset,
             RotationOffset = rotationOffset,
             Enabled = true,
-            CustomName = customName,
+            CustomName = existing.CustomName,
+            Placed = existing.Placed && existing.Node == node,
+            Model = string.IsNullOrEmpty(tracker.Model) ? existing.Model : tracker.Model,
             CalibratedRole = tracker.SuggestedRole,
             CalibratedUtcTicks = DateTime.UtcNow.Ticks,
             HasFit = true,
@@ -1667,7 +1747,7 @@ public sealed class TrackerCalibration : Component
 
     private static string TrackerLabel(ITracker tracker)
     {
-        if (TrackerMappingStore.TryGet(tracker.UniqueID, out var mapping) && !string.IsNullOrEmpty(mapping.CustomName))
+        if (TrackerMappingStore.TryGetKnown(tracker.UniqueID, out var mapping) && !string.IsNullOrEmpty(mapping.CustomName))
             return mapping.CustomName!;
         if (tracker.SuggestedRole != TrackerRole.None)
             return tracker.SuggestedRole.ToString();

@@ -131,6 +131,7 @@ public class TrackerSlotManager : Component
             bool exact = ReferenceEquals(avatar, _measuredAvatar) && generation == _measuredGeneration
                 && MathF.Abs(scale - _measuredScale) <= MathF.Max(scale, _measuredScale) * 1e-3f;
             bool measured = TrackerFit.MeasureTPose(userRoot, rig, avatar!, _joints, out _, out _);
+            TrackerBody.Note(_joints);
             // a body still loading has no bones yet, try again shortly rather than leave it on the old offsets
             if (!measured && !exact)
                 return false;
@@ -185,7 +186,7 @@ public class TrackerSlotManager : Component
     }
 
     private static bool Fits(in TrackerMapping mapping)
-        => mapping.Enabled && mapping.HasFit && TrackerRoles.IsMappable(mapping.Node);
+        => mapping.Drives && mapping.HasFit;
 
     private bool TryJoint(BodyNode node, out TrackerFit.Joint joint)
     {

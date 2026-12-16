@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Lumora.Core;
 using Lumora.Core.Input;
+using Lumora.Core.Input.Worn;
 using Lumora.Core.Math;
 using Lumora.Core.Networking.Osc;
 using Lumora.Core.Networking.Udp;
@@ -23,6 +24,7 @@ public sealed class SlimeVrDriver : IInputDriver, IBodyTrackingDriver
     private readonly TrackerDevice?[] _devices = new TrackerDevice?[8];
     private readonly List<OscPacket> _feedback = new(3);
     private readonly SlimeVrAlignment _align = new();
+    private readonly SlimeVrBatteryFeed _batteries;
     private InputInterface? _input;
     private OscListener? _listener;
     private UdpSender? _sender;
@@ -41,6 +43,10 @@ public sealed class SlimeVrDriver : IInputDriver, IBodyTrackingDriver
     private long _headAt = -1;
     private float3 _headWas;
     private floatQ _headTurnWas = floatQ.Identity;
+
+    public SlimeVrDriver() : this(SlimeVrBatteryFeed.ServerPort) { }
+
+    internal SlimeVrDriver(int batteryPort) => _batteries = new SlimeVrBatteryFeed(batteryPort);
 
     public int UpdateOrder => 120;
     public BodyTrackingSource Source => BodyTrackingSource.SlimeVR;
@@ -111,9 +117,14 @@ public sealed class SlimeVrDriver : IInputDriver, IBodyTrackingDriver
             device.TrackingSpace = input.GlobalTrackingSpace;
             device.IsDeviceActive = true;
             device.SetPose(_align.Position(pose.Position), _align.Rotation(pose.Rotation), 1f);
+            float level = _batteries.Level(i, now);
+            if (device.BatteryLevel != level)
+                device.Battery = BatteryState.Of(level);
             tracked++;
         }
         TrackedCount = tracked;
+        if (tracked > 0)
+            _batteries.Run(_server);
         SendFeedback(input, now);
         Error = _sender?.LastError is { Length: > 0 } sendError ? sendError : null;
         State = Error != null ? BodyTrackingState.Error
@@ -164,7 +175,7 @@ public sealed class SlimeVrDriver : IInputDriver, IBodyTrackingDriver
             CorrespondingBodyNode = BodyNode.NONE,
             Priority = 80,
         };
-        device.SetIdentity("slimevr:osc:" + (index + 1));
+        device.SetIdentity(TrackerFamilies.SlimeVrPrefix + (index + 1));
         input.RegisterInputDevice(device, "SlimeVR " + device.SuggestedRole);
         return device;
     }
@@ -260,6 +271,7 @@ public sealed class SlimeVrDriver : IInputDriver, IBodyTrackingDriver
             _generation++;
             _incoming.Clear();
         }
+        _batteries.Stop();
         _listener?.Close();
         _listener = null;
         _sender?.Dispose();

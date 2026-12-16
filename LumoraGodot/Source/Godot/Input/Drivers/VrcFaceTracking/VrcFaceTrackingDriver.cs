@@ -8,7 +8,7 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Source.Godot.Input.Drivers;
 
-public sealed class VrcFaceTrackingDriver : IInputDriver
+public sealed class VrcFaceTrackingDriver : IInputDriver, IFaceSource
 {
     private readonly object _gate = new();
     private readonly VrcFaceTrackingData _incoming = new();
@@ -26,6 +26,13 @@ public sealed class VrcFaceTrackingDriver : IInputDriver
     private int _senderGeneration;
 
     public int UpdateOrder => 110;
+
+    public FaceSourceKind Kind => FaceSourceKind.VrcFaceTracking;
+    public int Port => EngineSettings.VrcFaceTrackingPort;
+    public FaceSourceState State => !EngineSettings.VrcFaceTracking ? FaceSourceState.Off
+        : _toldBusy && _listener == null ? FaceSourceState.PortTaken
+        : _eyesLive || _mouthLive ? FaceSourceState.Receiving : FaceSourceState.Waiting;
+
     public static bool ShouldRegister() => !global::Godot.OS.HasFeature("android");
     public void RegisterInputs(InputInterface inputInterface) => _input = inputInterface;
 

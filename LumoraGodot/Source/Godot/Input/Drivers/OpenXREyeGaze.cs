@@ -37,7 +37,9 @@ public static class OpenXREyeGaze
     private static bool _staleLogged;
 
     // eye ownership token on the head device, any richer tracker outranks it
-    private static readonly object Owner = new();
+    private static readonly HeadsetGazeSource Owner = new();
+
+    public static IFaceSource Source => Owner;
     private static EyeReading _reading = EyeReading.Open;
     private const long NoGazeTellAfterMs = 15000;
     private static long _noGazeSinceMs;
@@ -59,6 +61,9 @@ public static class OpenXREyeGaze
     private static readonly System.Random _blinkRandom = new();
 
     public static bool IsSupported => _supported;
+
+    // false too while the runtime hasnt been asked yet
+    internal static bool RuledOut => _checked && !_supported;
 
     public static void Reset()
     {

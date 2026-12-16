@@ -13,7 +13,7 @@ using PimaxEyeSource = Lumora.Core.EngineSettings.PimaxEyeSource;
 
 namespace Lumora.Source.Godot.Input.Drivers;
 
-internal sealed class PimaxEyeDriver : IInputDriver
+internal sealed class PimaxEyeDriver : IInputDriver, IFaceSource
 {
     private const int StaleMs = 300;
     private readonly object _gate = new();
@@ -31,6 +31,16 @@ internal sealed class PimaxEyeDriver : IInputDriver
     private bool _live;
 
     public int UpdateOrder => 111;
+
+    public FaceSourceKind Kind => FaceSourceKind.Pimax;
+
+    // automatic uses one of two ports, this is the one it picked
+    public int Port => _port;
+
+    public FaceSourceState State => EngineSettings.PimaxEyes == PimaxEyeSource.Off ? FaceSourceState.Off
+        : _live ? FaceSourceState.Receiving
+        : _osc == null && _socket == null && _retryAt != 0 ? FaceSourceState.PortTaken : FaceSourceState.Waiting;
+
     public void RegisterInputs(InputInterface inputInterface) => _input = inputInterface;
 
     public void UpdateInputs(float deltaTime)

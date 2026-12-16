@@ -20,6 +20,11 @@ public interface ITracker : ITrackedDevice
 
     bool BatteryCharging { get; }
 
+    // model like VIVE Tracker, empty = unknown. never a serial so its safe to show and save
+    string Model => string.Empty;
+
+    Worn.BatteryState Battery => Worn.BatteryState.Of(BatteryLevel, BatteryCharging);
+
     // user-set freeze, live pose ignored. used while calibrating and when a device spews garbage mid-session
     bool FreezeTracking { get; set; }
 }

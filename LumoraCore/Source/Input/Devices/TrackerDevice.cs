@@ -4,6 +4,7 @@
 using System;
 using System.Security.Cryptography;
 using System.Text;
+using Lumora.Core.Input.Worn;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Input;
@@ -27,10 +28,16 @@ public class TrackerDevice : InputDevice, ITracker, ITrackerMappingReceiver
 
     public TrackerRole SuggestedRole { get; set; } = TrackerRole.None;
 
-    // -1 till a runtime reports one, godots OpenXR tracker has no battery path, ffs
-    public float BatteryLevel { get; set; } = -1f;
+    // model like VIVE Tracker, empty = unknown, never a serial
+    public string Model { get; set; } = string.Empty;
 
-    public bool BatteryCharging { get; set; }
+    private BatteryState _battery = BatteryState.Unknown;
+
+    public BatteryState Battery { get => _battery; set => _battery = value; }
+
+    public float BatteryLevel { get => _battery.Level; set => _battery.Level = value; }
+
+    public bool BatteryCharging { get => _battery.Charging; set => _battery.Charging = value; }
 
     public bool FreezeTracking { get; set; }
 
@@ -84,7 +91,7 @@ public class TrackerDevice : InputDevice, ITracker, ITrackerMappingReceiver
 
     public void ApplyMapping(in TrackerMapping mapping)
     {
-        if (!mapping.Enabled || !TrackerRoles.IsMappable(mapping.Node))
+        if (!mapping.Drives)
         {
             ClearMapping();
             return;

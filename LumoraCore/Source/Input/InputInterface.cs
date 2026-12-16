@@ -52,6 +52,8 @@ public class InputInterface : IDisposable
     public Gamepad Gamepad { get; private set; } = null!;
     public PeripheralInput Peripherals { get; } = new();
 
+    public Worn.WornDevices Worn { get; }
+
     // everything above the driver layer reads THIS, never a raw key or button. bindings are a user setting
     public InputBindingMap Actions { get; private set; } = null!;
 
@@ -360,6 +362,7 @@ public class InputInterface : IDisposable
 
     public InputInterface()
     {
+        Worn = new Worn.WornDevices(this);
     }
 
     public async Task InitializeAsync()
@@ -561,12 +564,40 @@ public class InputInterface : IDisposable
 
     #region Driver Registration
 
+    private readonly List<IFaceSource> _faceSources = new();
+
+    public void AddFaceSource(IFaceSource source)
+    {
+        if (!_faceSources.Contains(source))
+            _faceSources.Add(source);
+    }
+
+    // null = this machine has no such source
+    public IFaceSource? FaceSource(FaceSourceKind kind)
+    {
+        foreach (var source in _faceSources)
+        {
+            if (source.Kind == kind)
+                return source;
+        }
+        return null;
+    }
+
     public IBodyTrackingDriver? GetBodyTrackingDriver(BodyTrackingSource source)
-        => _inputDrivers.OfType<IBodyTrackingDriver>().FirstOrDefault(driver => driver.Source == source);
+    {
+        foreach (var driver in _inputDrivers)
+        {
+            if (driver is IBodyTrackingDriver body && body.Source == source)
+                return body;
+        }
+        return null;
+    }
 
     public void RegisterInputDriver(IInputDriver driver)
     {
         _inputDrivers.Add(driver);
+        if (driver is IFaceSource face)
+            AddFaceSource(face);
         driver.RegisterInputs(this);
 
         UpdateBucket bucket = _inputDriverUpdateBuckets.FirstOrDefault(b => b.Order == driver.UpdateOrder)!;
@@ -809,6 +840,7 @@ public class InputInterface : IDisposable
         RespawnOnKey();
         Management.WorldKeys.Step(Actions);
         Audio.MicTalk.Step(Actions);
+        Worn.Step(deltaTime);
 
         // TrackedDeviceDriver updates slots in the before pass
         DispatchInputReceivers(before: true);
@@ -866,6 +898,7 @@ public class InputInterface : IDisposable
             // an override migrated to this map's keys is saved back right away, the old form is only read once
             if (InputBindingStore.Apply(Actions, Settings.ReadValue<string>(InputBindingStore.SettingsKey, string.Empty)))
                 SaveBindingOverrides();
+            Actions.Vehicles.Load();
         }
         catch (Exception ex)
         {
@@ -1218,6 +1251,7 @@ public class InputInterface : IDisposable
         }
 
         _inputDrivers.Clear();
+        _faceSources.Clear();
         _inputDriverUpdateBuckets.Clear();
         _vrDrivers.Clear();
 

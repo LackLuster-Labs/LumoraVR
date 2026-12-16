@@ -38,6 +38,8 @@ public class Gamepad : InputDevice
 
     public string DeviceName { get; set; } = "None";
 
+    public Worn.BatteryState Battery { get; set; } = Worn.BatteryState.Unknown;
+
     // -1 when nothing is connected
     public int SlotIndex { get; set; } = -1;
 
