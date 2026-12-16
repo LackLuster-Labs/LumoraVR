@@ -14,6 +14,6 @@
     <PropertyGroup>
     <ISARM>false</ISARM>
     <ISARM Condition="$(RuntimeIdentifier.Contains('arm64'))">true</ISARM>
-    <ISARM Condition="'$(ISARM)' == '' And $([System.Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier.ToString().Contains('arm64'))">true</ISARM>
+    <ISARM Condition="'$(RuntimeIdentifier)' == '' And $([System.Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier.ToString().Contains('arm64'))">true</ISARM>
     </PropertyGroup>
 </Project>

@@ -10,14 +10,14 @@
   </PropertyGroup>
   <Import Project="../MsbuildProps/AutoDetactPlatformDefines.props"/>
   <PropertyGroup>
-    <LumoraIsMac>$(macOS)</LumoraIsMac>
-    <LumoraIsLinuxArm64 Condition="$(Linux) And $(ISARM)">true</LumoraIsLinuxArm64>
+    <LumoraIsMac Condition="$(macOS) And !$(Mobile)">true</LumoraIsMac>
+    <LumoraIsLinuxArm64 Condition="$(Linux) And $(ISARM) And !$(Mobile)">true</LumoraIsLinuxArm64>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="DiscordRichPresence" Version="1.2.1.24" />
     <PackageReference Include="Steamworks.NET" Version="2024.8.0" Condition="'$(GodotTargetPlatform)' != 'android' And '$(GodotTargetPlatform)' != 'ios' And '$(LumoraIsMac)' != 'true' And '$(LumoraIsLinuxArm64)' != 'true'" />
-    <ProjectReference Include="../ThirdParty/Steamworks/Steamworks.NET.csproj" Condition="$(macOS)" />
-    <ProjectReference Include="../ThirdParty/SteamworksFrame/SteamworksFrame.csproj" Condition="'$(LumoraIsLinuxArm64)' == true" />
+    <ProjectReference Include="../ThirdParty/Steamworks/Steamworks.NET.csproj" Condition="'$(LumoraIsMac)' == 'true'" />
+    <ProjectReference Include="../ThirdParty/SteamworksFrame/SteamworksFrame.csproj" Condition="'$(LumoraIsLinuxArm64)' == 'true'" />
     <ProjectReference Include="..\ThirdParty\LiteNetLib\LiteNetLib.csproj" />
     <!-- linux gets its bundle from ThirdParty/LibVlc - xlinka -->
     <PackageReference Include="LibVLCSharp" Version="3.10.1" Condition="'$(GodotTargetPlatform)' != 'android' And '$(GodotTargetPlatform)' != 'ios'" />
@@ -37,7 +37,8 @@
     <LumoraToolsRid Condition="'$(LumoraToolsRid)' == ''">$([System.Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier)</LumoraToolsRid> <!-- this sets it to the host rid if one is not provided -->
     <LumoraRequireNativeDependencies Condition="'$(LumoraRequireNativeDependencies)' == '' And '$(Configuration)' == 'ExportRelease' And '$(GodotTargetPlatform)' != 'android' And '$(GodotTargetPlatform)' != 'ios' And ('$(RuntimeIdentifier)' == 'win-x64' Or '$(RuntimeIdentifier)' == 'linux-x64' Or '$(LumoraIsMac)' == 'true')">true</LumoraRequireNativeDependencies>
   </PropertyGroup>
-  <ItemGroup Condition="'$(LumoraIsLinuxArm64)' == 'true' And Exists('$(LumoraNativeRoot)/libvlc-linux-x64/lib/libvlc.so.5')">
+  <!-- the bundle is x64 only, arm64 goes without - xlinka -->
+  <ItemGroup Condition="$(Linux) And !$(Mobile) And '$(LumoraIsLinuxArm64)' != 'true' And Exists('$(LumoraNativeRoot)/libvlc-linux-x64/lib/libvlc.so.5')">
     <None Include="$(LumoraNativeRoot)/libvlc-linux-x64/**" LinkBase="libvlc/linux-x64" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <!-- executables and shared libraries cant load from the PCK - xlinka -->
@@ -136,11 +137,10 @@
     <Copy SourceFiles="$(OutputPath)LumoraMath.pdb" DestinationFolder="$(ProjectDir)addons\lumora\bin" Condition="Exists('$(OutputPath)LumoraMath.pdb')" />
   </Target>
 
-  <!-- The Steam native redistributables ride the build AND the publish output: an export copies the publish
-       output into its data folder, where the runtime looks for them. Copied only on build, every export
-       shipped without them and Steam never started outside the editor. -->
-  <ItemGroup Condition="$(Linux)">
-    <None Remove="steam_api64.dll;libsteam_api.so" />
+  <!-- exports copy the publish output so steam needs to be in both, on every desktop. this was linux only for a bit and
+       windows exported with no steam at all - xlinka -->
+  <ItemGroup Condition="!$(Mobile)">
+    <None Remove="steam_api64.dll;libsteam_api.so;libsteam_api_arm64.so;libsteam_api.dylib" />
     <None Include="steam_api64.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
           Condition="'$(LumoraIsMac)' != 'true' And Exists('steam_api64.dll') And ('$(RuntimeIdentifier)' == '' Or $(RuntimeIdentifier.StartsWith('win')))" />
     <None Include="libsteam_api.so" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
@@ -148,4 +148,13 @@
     <None Include="$(LumoraNativeRoot)/steamworks/linux-arm64/libsteam_api.so" Link="libsteam_api.so" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
           Condition="'$(LumoraIsLinuxArm64)' == 'true' And Exists('$(LumoraNativeRoot)/steamworks/linux-arm64/libsteam_api.so')" />
   </ItemGroup>
+  <Target Name="ValidateLinuxArm64Steam" BeforeTargets="PrepareForBuild" Condition="'$(LumoraIsLinuxArm64)' == 'true' And '$(Configuration)' == 'ExportRelease'">
+    <Error Condition="!Exists('$(LumoraNativeRoot)/steamworks/linux-arm64/libsteam_api.so')" Text="Missing Steamworks SDK 1.65 ARM64 library: $(LumoraNativeRoot)/steamworks/linux-arm64/libsteam_api.so. Prepare the Linux ARM64 dependencies before exporting." />
+  </Target>
+  <PropertyGroup Condition="'$(LumoraIsLinuxArm64)' == 'true'">
+    <DefineConstants>$(DefineConstants);STEAMWORKS_SDK165</DefineConstants>
+  </PropertyGroup>
+  <!-- mac media libraries and the android importer, an export without these builds fine and then has no video or models - xlinka -->
+  <Import Project="../ThirdParty/MediaDependencies/macos.targets" Condition="'$(LumoraIsMac)' == 'true'" />
+  <Import Project="../ThirdParty/MediaDependencies/android.targets" Condition="$(android)" />
 </Project>
