@@ -31,6 +31,21 @@ public static class MainThreadWatch
 
     public static string Stage => Volatile.Read(ref _stage);
 
+    // what the render thread is stuck on, asked from the watch thread. null where the engine can't say
+    public static Func<string?>? RenderThreadWait { get; set; }
+
+    private static string RenderWait()
+    {
+        try
+        {
+            return RenderThreadWait?.Invoke() is { } wait ? $"; render thread: {wait}" : string.Empty;
+        }
+        catch (Exception ex)
+        {
+            return $"; render thread: no answer ({ex.GetType().Name})";
+        }
+    }
+
     public static void NoteWindowResize(int width, int height)
     {
         Volatile.Write(ref _resizedSize, ((long)width << 32) | (uint)height);
@@ -107,13 +122,13 @@ public static class MainThreadWatch
             {
                 nextLook++;
                 looks++;
-                Logger.Warn($"Stuck frame, {silent:0} s: last main-thread stage: {Stage}{LastResize()}");
+                Logger.Warn($"Stuck frame, {silent:0} s: last main-thread stage: {Stage}{LastResize()}{RenderWait()}");
                 StuckThreadReport.Write(_mainThread, silent);
             }
             if (silent >= StuckSeconds)
             {
                 if (!stuck)
-                    Logger.Warn($"The main thread has not started another frame for {silent:0} s; last stage: {Stage}");
+                    Logger.Warn($"The main thread has not started another frame for {silent:0} s; last stage: {Stage}{RenderWait()}");
                 stuck = true;
             }
             else if (stuck)

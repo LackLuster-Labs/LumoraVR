@@ -383,10 +383,6 @@ public static class ScriptSelfTest
     private sealed class SelfTestContext : ScriptContextBase
     {
         protected override bool AllowsCapability(Capability capability) => capability is Capability.Core or Capability.Events;
-
-        protected override void WriteLog(string text)
-        {
-        }
     }
 
     private static ScriptSelfTestResult GraphEndToEnd()

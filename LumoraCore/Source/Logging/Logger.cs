@@ -192,6 +192,8 @@ namespace Lumora.Core.Logging
 
         private static void Emit(LogLevel level, DateTime now, string message)
         {
+            // object and user names end up in here, so indent line breaks or a name can fake a log entry of its own - xlinka
+            message = message.ReplaceLineEndings("\n    ");
             string timestamp = now.ToString("yyyy-MM-dd HH:mm:ss");
             string logEntry = $"[{timestamp}] [{level}] {message}";
             _logQueue.Enqueue(logEntry);
@@ -354,15 +356,6 @@ namespace Lumora.Core.Logging
         public static void Log(string message)
         {
             WriteLog(LogLevel.LOG, message);
-        }
-
-        // skips the repeat filter, a script Log node promises every line, warned past ten a second instead
-        // the filter stays on the engines own lines
-        public static void LogEveryLine(string message)
-        {
-            if (Severity(LogLevel.LOG) < Severity(MinimumLevel))
-                return;
-            Emit(LogLevel.LOG, DateTime.Now, message);
         }
 
         private const int OnceTableCap = 4096;
