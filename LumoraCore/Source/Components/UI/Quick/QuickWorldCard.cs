@@ -10,57 +10,44 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// a world on a shelf: picture with its chips, fullness and friends' faces over it, name and one line under it
 internal sealed class QuickWorldCard
 {
-    public const float Height = 140f;
-    private const float ArtHeight = 94f;
-    private const float ChipHeight = 18f;
-    private const float ChipGap = 4f;
-    private const float Inset = 6f;
-    private const float PeopleWidth = 58f;
-    private const float Face = 24f;
-    private const float FaceStep = 17f;
-    private const float FallbackWidth = 190f;
-    private const int MaxChips = 3;
-    private const int MaxFaces = 3;
+    private const float Inset = 5f;
+    private const float ArtRadius = 10f;
+    private const float WordsHeight = 46f;
+    private const float PillHeight = 19f;
+    private const float PillInset = 6f;
+    private const float Face = 20f;
+    private const float FaceStep = 15f;
+    private const int MaxFaces = 2;
 
     public readonly Slot Slot;
     public readonly RoundedButton Button;
-    private readonly RectTransform _rect;
     private readonly RoundedPanel _panel;
-    private readonly Slot _placeholder;
-    private readonly GradientPanel _placeholderFill;
-    private readonly Text _letter;
+    private readonly Slot _standIn;
+    private readonly Image _standInGlyph;
+    private readonly Dashboard _dash;
     private readonly Slot _imageSlot;
     private readonly RawImage _image;
     private readonly Text _name;
-    private readonly Text _meta;
+    private readonly Text _line;
     private readonly Slot _people;
     private readonly Text _peopleText;
-    private readonly List<(Slot Slot, Text Text)> _chips = new();
-    private readonly List<(Slot Slot, PeopleAvatar Avatar)> _faces = new();
+    private readonly Slot _mature;
+    private readonly (Slot Slot, QuickFace Face)[] _faces = new (Slot, QuickFace)[MaxFaces];
+    private readonly WorldCardExtras? _extras;
+    private QuickWorldFeed? _feed;
     private bool _hovered;
+    private bool _picked;
+    private string _icon = string.Empty;
 
     public QuickWorldEntry? Entry { get; private set; }
     public string NameShown => _name.Content.Value;
-    public string MetaShown => _meta.Content.Value;
+    public string LineShown => _line.Content.Value;
+    internal WorldCardExtras? Extras => _extras;
     public string PeopleShown => _people.ActiveSelf.Value ? _peopleText.Content.Value : string.Empty;
     public bool PictureShown => _imageSlot.ActiveSelf.Value;
-
-    public List<string> ChipsShown
-    {
-        get
-        {
-            var words = new List<string>();
-            foreach (var chip in _chips)
-            {
-                if (chip.Slot.ActiveSelf.Value)
-                    words.Add(chip.Text.Content.Value);
-            }
-            return words;
-        }
-    }
+    public bool MatureShown => _mature.ActiveSelf.Value;
 
     public int FacesShown
     {
@@ -68,68 +55,73 @@ internal sealed class QuickWorldCard
         {
             int count = 0;
             foreach (var face in _faces)
-            {
-                if (face.Slot.ActiveSelf.Value)
-                    count++;
-            }
+                count += face.Slot.ActiveSelf.Value ? 1 : 0;
             return count;
         }
     }
 
-    public QuickWorldCard(Dashboard dash, Slot host, Action<QuickWorldEntry> open)
+    public static float HeightFor(float width) => MathF.Round(Inset + (width - Inset * 2f) * 9f / 16f + WordsHeight);
+
+    // act adds what the big dash shows, how full it is, what to know before going, the mode and one button
+    public QuickWorldCard(Dashboard dash, Slot host, Action<QuickWorldEntry> open, Func<QuickWorldEntry, WorldCardAct?>? act = null)
     {
         Slot = host;
-        _rect = SettingsUI.Rect(host);
+        _dash = dash;
+        if (host.GetComponent<DrawBatchRoot>() == null)
+            host.AttachComponent<DrawBatchRoot>();
         var semibold = dash.FontSemibold.Target ?? dash.Font.Target;
         var bold = dash.FontBold.Target ?? semibold;
-        _panel = SettingsUI.Panel(host, DashTheme.GlassCard, DashTheme.Outline, DashTheme.RadiusCard);
+        _panel = SettingsUI.Panel(host, BigPaint.Card, BigPaint.CardRim, DashTheme.RadiusCard);
 
-        var art = SettingsUI.Child(host, "Art", new float2(0f, 1f), new float2(1f, 1f), new float2(4f, -(ArtHeight + 4f)), new float2(-4f, -4f));
-        SettingsUI.Panel(art, color.White, color.Transparent, DashTheme.RadiusCard - 3f);
-        var mask = art.AttachComponent<Mask>();
-        mask.StencilMasking.Value = true;
-        mask.ShowShape.Value = false;
-        _placeholder = SettingsUI.Fill(art, "Placeholder");
-        _placeholderFill = _placeholder.AttachComponent<GradientPanel>();
-        _letter = SettingsUI.FillLabel(_placeholder, "Letter", bold, 34f, DashTheme.TextMuted, TextHorizontalAlignment.Center);
-        _letter.HitTarget.Value = false;
+        var art = SettingsUI.Fill(host, "Art", Inset, WordsHeight, Inset, Inset);
+        _standIn = SettingsUI.Fill(art, "StandIn");
+        SettingsUI.Panel(_standIn, DashTheme.Field, color.Transparent, ArtRadius);
+        var glyph = SettingsUI.Child(_standIn, "Glyph", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f), new float2(-13f, -13f), new float2(13f, 13f));
+        _standInGlyph = glyph.AttachComponent<Image>();
+        _standInGlyph.PreserveAspect.Value = true;
+        _standInGlyph.HitTarget.Value = false;
+        _standInGlyph.Tint.Value = BigPaint.Mix(DashTheme.Field, DashTheme.TextMuted, 0.6f);
         _imageSlot = SettingsUI.Fill(art, "Image");
         _image = _imageSlot.AttachComponent<RawImage>();
         _image.Cover.Value = true;
+        _image.CornerRadius.Value = ArtRadius;
         _image.HitTarget.Value = false;
         _imageSlot.ActiveSelf.Value = false;
 
-        for (int i = 0; i < MaxChips; i++)
-        {
-            var slot = SettingsUI.Child(art, "Chip" + i, new float2(0f, 1f), new float2(0f, 1f), float2.Zero, float2.Zero);
-            SettingsUI.Panel(slot, DashTheme.Panel.WithAlpha(0.88f), color.Transparent, ChipHeight * 0.5f);
-            var text = SettingsUI.FillLabel(slot, "Text", semibold, 11f, DashTheme.Text, TextHorizontalAlignment.Center);
-            text.HitTarget.Value = false;
-            slot.ActiveSelf.Value = false;
-            _chips.Add((slot, text));
-        }
-        _people = SettingsUI.Child(art, "People", new float2(1f, 1f), new float2(1f, 1f),
-            new float2(-(Inset + PeopleWidth), -(Inset + ChipHeight)), new float2(-Inset, -Inset));
-        SettingsUI.Panel(_people, DashTheme.Panel.WithAlpha(0.88f), color.Transparent, ChipHeight * 0.5f);
-        _peopleText = SettingsUI.FillLabel(_people, "Text", semibold, 11f, DashTheme.Text, TextHorizontalAlignment.Center, true);
+        _people = Pill(art, "People", right: true);
+        var person = SettingsUI.Child(_people, "Glyph", new float2(0f, 0.5f), new float2(0f, 0.5f), new float2(8f, -5f), new float2(18f, 5f));
+        var personGlyph = person.AttachComponent<Image>();
+        personGlyph.Texture.Target = dash.IconProvider("avatar");
+        personGlyph.PreserveAspect.Value = true;
+        personGlyph.HitTarget.Value = false;
+        personGlyph.Tint.Value = DashTheme.Text;
+        _peopleText = SettingsUI.Label(_people, "Text", bold, 11.5f, DashTheme.Text, TextHorizontalAlignment.Right,
+            float2.Zero, float2.One, new float2(18f, 0f), new float2(-8f, 0f));
+        _peopleText.Ellipsis.Value = false;
         _peopleText.HitTarget.Value = false;
-        _people.ActiveSelf.Value = false;
+        _mature = Pill(art, "Mature", right: false);
+        SettingsUI.SetOffsets(SettingsUI.Rect(_mature), new float2(PillInset, -(PillInset + PillHeight)), new float2(PillInset + 36f, -PillInset));
+        var mature = SettingsUI.FillLabel(_mature, "Text", bold, 11.5f, DashTheme.Negative);
+        mature.HitTarget.Value = false;
+        LocaleTextRegistry.Bind(mature, QuickWorldLocale.Mature);
         for (int i = 0; i < MaxFaces; i++)
         {
-            float right = Inset + i * FaceStep;
+            float right = PillInset + i * FaceStep;
             var slot = SettingsUI.Child(art, "Face" + i, new float2(1f, 0f), new float2(1f, 0f),
-                new float2(-(right + Face), Inset), new float2(-right, Inset + Face));
-            var avatar = PeopleAvatar.Build(slot, semibold, Face, 2f, 0f, 11f);
+                new float2(-(right + Face), PillInset), new float2(-right, PillInset + Face));
+            _faces[i] = (slot, new QuickFace(dash, slot, Face, dot: false));
             slot.ActiveSelf.Value = false;
-            _faces.Add((slot, avatar));
         }
 
-        _name = SettingsUI.Label(host, "Name", semibold, DashTheme.FontBody, DashTheme.Text, TextHorizontalAlignment.Left,
-            float2.Zero, new float2(1f, 0f), new float2(10f, 21f), new float2(-8f, 41f), shrinkToFit: true);
+        _name = SettingsUI.Label(host, "Name", bold, 14f, DashTheme.Text, TextHorizontalAlignment.Left,
+            float2.Zero, new float2(1f, 0f), new float2(10f, 23f), new float2(-8f, 42f));
         _name.HitTarget.Value = false;
-        _meta = SettingsUI.Label(host, "Meta", dash.Font.Target, DashTheme.FontLabel, DashTheme.TextDim, TextHorizontalAlignment.Left,
-            float2.Zero, new float2(1f, 0f), new float2(10f, 5f), new float2(-8f, 22f), shrinkToFit: true);
-        _meta.HitTarget.Value = false;
+        _line = SettingsUI.Label(host, "Line", dash.Font.Target, 12f, DashTheme.TextMuted, TextHorizontalAlignment.Left,
+            float2.Zero, new float2(1f, 0f), new float2(10f, 8f), new float2(-8f, 24f));
+        _line.HitTarget.Value = false;
+
+        if (act != null)
+            _extras = new WorldCardExtras(dash, host, art, act);
 
         Button = host.AttachComponent<RoundedButton>();
         Button.CornerRadius.Value = DashTheme.RadiusCard;
@@ -143,53 +135,57 @@ internal sealed class QuickWorldCard
         Paint();
     }
 
-    private QuickPictures? _pictures;
-
-    // a picture that was still loading at the last bind shows once it has pixels
-    public void RefreshPicture()
+    private static Slot Pill(Slot art, string name, bool right)
     {
-        if (Entry != null && _pictures != null && !PictureShown)
-            ShowPicture(_pictures.For(Entry), Entry.Name);
+        float edge = right ? 1f : 0f;
+        var slot = SettingsUI.Child(art, name, new float2(edge, 1f), new float2(edge, 1f), float2.Zero, float2.Zero);
+        SettingsUI.Panel(slot, DashTheme.Backdrop.WithAlpha(0.8f), color.Transparent, PillHeight * 0.5f);
+        slot.ActiveSelf.Value = false;
+        return slot;
     }
 
-    public void Bind(QuickWorldEntry entry, QuickPictures pictures, PeoplePictureCache faces, string meta)
+    // for a picture that was still loading at the last bind
+    public void RefreshPicture()
+    {
+        if (Entry != null && _feed != null && !PictureShown)
+            ShowPicture(_feed.Pictures.For(Entry));
+    }
+
+    public void Bind(QuickWorldEntry entry, QuickWorldFeed feed, string line)
     {
         Entry = entry;
-        _pictures = pictures;
+        _feed = feed;
+        QuickWorldFeed.Need(entry);
         ListingStyle.SetText(_name, entry.Name);
-        ListingStyle.SetText(_meta, meta);
-        ShowPicture(pictures.For(entry), entry.Name);
-
-        bool live = entry.Sessions.Count > 0;
-        ListingStyle.SetActive(_people, live);
-        if (live)
+        ListingStyle.SetText(_line, line);
+        if (_icon != entry.Icon)
         {
-            int capacity = entry.Capacity;
-            ListingStyle.SetText(_peopleText, capacity > 0 ? entry.People + " / " + capacity : entry.People.ToString());
+            _icon = entry.Icon;
+            _standInGlyph.Texture.Target = _dash.IconProvider(_icon);
+        }
+        ShowPicture(feed.Pictures.For(entry));
+        ListingStyle.SetActive(_mature, entry.Mature);
+
+        int people = entry.People;
+        ListingStyle.SetActive(_people, people > 0);
+        if (people > 0)
+        {
+            int room = _extras != null ? entry.Capacity : 0;
+            string count = room > 0 ? people + "/" + room : people.ToString();
+            ListingStyle.SetText(_peopleText, count);
+            if (_extras != null)
+                ListingStyle.SetTextColor(_peopleText, room > 0 && people >= room ? DashTheme.Warning : DashTheme.Text);
+            SettingsUI.SetOffsets(SettingsUI.Rect(_people), new float2(-(PillInset + 31f + 6.8f * count.Length), -(PillInset + PillHeight)), new float2(-PillInset, -PillInset));
         }
 
-        // chips fill the top edge left of the fullness chip, one that won't fit is left off rather than squeezed
-        float width = _rect.ArrangedRect.width > 1f ? _rect.ArrangedRect.width : FallbackWidth;
-        float room = width - 8f - Inset - (live ? PeopleWidth + ChipGap + Inset : Inset);
-        float x = Inset;
-        int shown = 0;
-        foreach (var (word, tone) in QuickWorldWords.Chips(entry))
+        if (_extras != null)
         {
-            if (shown >= MaxChips)
-                break;
-            float chipWidth = MathF.Max(30f, 6.4f * word.Length + 14f);
-            if (x - Inset + chipWidth > room)
-                continue;
-            var (slot, text) = _chips[shown];
-            ListingStyle.SetText(text, word);
-            ListingStyle.SetTextColor(text, tone);
-            SettingsUI.SetOffsets(SettingsUI.Rect(slot), new float2(x, -(Inset + ChipHeight)), new float2(x + chipWidth, -Inset));
-            ListingStyle.SetActive(slot, true);
-            x += chipWidth + ChipGap;
-            shown++;
+            float mode = _extras.Bind(entry, entry.Mature ? PillInset + 36f + 4f : PillInset);
+            SettingsUI.SetOffsets(SettingsUI.Rect(_line.Slot), new float2(10f, 8f), new float2(-(8f + mode), 24f));
+            string there = WorldCardExtras.WhoIsThere(entry);
+            if (Button.Tip.Value != there)
+                Button.Tip.Value = there;
         }
-        for (int i = shown; i < MaxChips; i++)
-            ListingStyle.SetActive(_chips[i].Slot, false);
 
         int face = 0;
         foreach (var friend in entry.Friends)
@@ -197,53 +193,44 @@ internal sealed class QuickWorldCard
             if (face >= MaxFaces)
                 break;
             ListingStyle.SetActive(_faces[face].Slot, true);
-            _faces[face].Avatar.Bind(faces, friend.AvatarHash, friend.Username, PeopleFormat.NameColor(friend.NameColor), null);
+            _faces[face].Face.Bind(friend);
             face++;
         }
         for (int i = face; i < MaxFaces; i++)
+        {
+            if (!_faces[i].Slot.ActiveSelf.Value)
+                continue;
+            _faces[i].Face.Clear();
             ListingStyle.SetActive(_faces[i].Slot, false);
+        }
     }
 
-    // picture once it has pixels, else the first letter on a dim wash of the name's colour
-    private void ShowPicture(IAssetProvider<TextureAsset>? texture, string name)
+    public void SetPicked(bool picked)
+    {
+        if (_picked == picked)
+            return;
+        _picked = picked;
+        Paint();
+    }
+
+    private void ShowPicture(IAssetProvider<TextureAsset>? texture)
     {
         if (!ReferenceEquals(_image.Texture.Target, texture))
             _image.Texture.Target = texture!;
         bool art = PeoplePictureCache.Ready(texture);
         ListingStyle.SetActive(_imageSlot, art);
-        ListingStyle.SetActive(_placeholder, !art);
-        if (art)
-            return;
-        var tone = ActionColour.Of(ActionColour.FromName(name));
-        var dim = new color(tone.r * 0.35f, tone.g * 0.35f, tone.b * 0.35f, 1f);
-        SetColor(_placeholderFill.TopLeft, dim);
-        SetColor(_placeholderFill.TopRight, dim);
-        SetColor(_placeholderFill.BottomLeft, DashTheme.Field);
-        SetColor(_placeholderFill.BottomRight, DashTheme.Field);
-        ListingStyle.SetText(_letter, Initial(name));
-    }
-
-    private static void SetColor(Sync<color> field, in color value)
-    {
-        if (field.Value != value)
-            field.Value = value;
-    }
-
-    internal static string Initial(string name)
-    {
-        foreach (char c in name)
-        {
-            if (!char.IsWhiteSpace(c))
-                return char.ToUpperInvariant(c).ToString();
-        }
-        return "?";
+        ListingStyle.SetActive(_standIn, !art);
     }
 
     private void Paint()
     {
         if (_panel.IsDestroyed)
             return;
-        SettingsUI.SetPaint(_panel, _hovered ? DashTheme.GlassCardHover : DashTheme.GlassCard,
-            _hovered ? ActionColour.Of(ActionColour.Worlds).WithAlpha(0.55f) : DashTheme.Outline, _hovered ? 1.5f : DashTheme.OutlineWidth);
+        var hue = ActionColour.Of(ActionColour.Worlds);
+        SettingsUI.SetPaint(_panel, _picked ? BigPaint.On(hue, _hovered) : _hovered ? BigPaint.CardHover : BigPaint.Card,
+            _picked ? BigPaint.OnRim(hue) : _hovered ? BigPaint.SoftRim(hue) : BigPaint.CardRim, _picked ? 1.5f : DashTheme.OutlineWidth);
+        // TextMuted gets lost on the lit card
+        if (_extras != null)
+            ListingStyle.SetTextColor(_line, _picked ? DashTheme.TextDim : DashTheme.TextMuted);
     }
 }

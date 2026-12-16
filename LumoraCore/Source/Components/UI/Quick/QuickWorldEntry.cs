@@ -19,6 +19,8 @@ internal sealed class QuickWorldEntry
     public string Description = string.Empty;
     public string? PictureHash;
     public string? PictureUrl;
+    // base64, a session on the local network sends its picture along
+    public string? PictureInline;
     public bool Mature;
     // "" = not known, a badge only, never used to hide anything
     public string Platform = string.Empty;
@@ -27,6 +29,15 @@ internal sealed class QuickWorldEntry
     public long Visits;
     public PublishedWorldInfo? Record;
     public RecentVisit? Recent;
+    // set for a save in the accounts own inventory
+    public string? ItemId;
+    public string? ItemFolder;
+    // set for a world that ships with the game
+    public string? Template;
+    public World? Open;
+    public string Icon = "worlds";
+
+    public bool IsSave => ItemId != null;
 
     public bool Published => WorldId != null && WorldId.StartsWith("W-", StringComparison.Ordinal);
 
@@ -34,6 +45,8 @@ internal sealed class QuickWorldEntry
     {
         get
         {
+            if (Open != null)
+                return Open.IsDestroyed ? 0 : QuickMenu.PeopleIn(Open);
             int count = 0;
             foreach (var session in Sessions)
                 count += session.People;
@@ -45,23 +58,16 @@ internal sealed class QuickWorldEntry
     {
         get
         {
-            int count = 0;
+            int room = 0;
             foreach (var session in Sessions)
-                count += session.Capacity;
-            return count;
+                room += session.Capacity;
+            return room;
         }
     }
 
-    public int FriendCount
-    {
-        get
-        {
-            int count = 0;
-            foreach (var session in Sessions)
-                count += session.Friends.Count;
-            return count;
-        }
-    }
+    public WorldMode? Mode
+        => Open is { IsDestroyed: false } ? Open.Mode
+            : Enum.TryParse<WorldMode>(Record?.ModeLock ?? Record?.Version?.Mode ?? (Sessions.Count > 0 ? Sessions[0].Mode : null), ignoreCase: true, out var mode) ? mode : null;
 
     public IEnumerable<FriendInfo> Friends
     {
@@ -75,25 +81,6 @@ internal sealed class QuickWorldEntry
         }
     }
 
-    // the session a friend is in, one you can get into first
-    public (LiveSession Session, FriendInfo Friend)? FriendPick(string? friendId = null)
-    {
-        (LiveSession, FriendInfo)? blocked = null;
-        foreach (var session in Sessions)
-        {
-            foreach (var friend in session.Friends)
-            {
-                if (friendId != null && !string.Equals(friend.UserId, friendId, StringComparison.Ordinal))
-                    continue;
-                if (WorldDirectory.CanJoin(session) == JoinBlock.None)
-                    return (session, friend);
-                blocked ??= (session, friend);
-            }
-        }
-        return blocked;
-    }
-
-    // the busiest one that still has room, the open session the middle button takes you to
     public LiveSession? Busiest
     {
         get
@@ -128,6 +115,38 @@ internal sealed class QuickWorldEntry
         }
     }
 
+    // busiest full session, to wait for when nothing else can be joined
+    public LiveSession? FullOne
+    {
+        get
+        {
+            LiveSession? best = null;
+            foreach (var session in Sessions)
+            {
+                if (WorldDirectory.CanJoin(session) == JoinBlock.Full && (best == null || session.People > best.People))
+                    best = session;
+            }
+            return best;
+        }
+    }
+
+    public LiveSession? Here
+    {
+        get
+        {
+            foreach (var session in Sessions)
+            {
+                if (session.IsOpenHere)
+                    return session;
+            }
+            return null;
+        }
+    }
+
+    public const string SaveKey = "save:";
+
+    public static string KeyOfSave(string itemId) => SaveKey + itemId;
+
     public static string KeyOf(LiveSession session)
         => !string.IsNullOrEmpty(session.ListedWorldId) ? session.ListedWorldId!
             : !string.IsNullOrEmpty(session.WorldId) ? session.WorldId : "s:" + session.SessionId;
@@ -149,13 +168,31 @@ internal sealed class QuickWorldEntry
             Name = session.Name,
             Description = session.Description,
             PictureUrl = string.IsNullOrEmpty(session.ThumbnailUrl) ? null : session.ThumbnailUrl,
+            PictureInline = string.IsNullOrEmpty(session.ThumbnailBase64) ? null : session.ThumbnailBase64,
             Mature = session.Mature,
         };
         entry.Sessions.Add(session);
-        if (entry.Published && WorldDirectory.Cached(key) is { } record)
+        if (entry.Published && WorldDirectory.Peek(key) is { } record)
             entry.Fill(record);
         return entry;
     }
+
+    public static QuickWorldEntry FromSave(in InventoryEntry save) => new()
+    {
+        Key = KeyOfSave(save.Id),
+        ItemId = save.Id,
+        ItemFolder = save.FolderId,
+        Name = save.Name,
+        PictureHash = save.ThumbnailHash,
+    };
+
+    public static QuickWorldEntry FromTemplate(string template, string name, string icon) => new()
+    {
+        Key = "template:" + template,
+        Template = template,
+        Name = name,
+        Icon = icon,
+    };
 
     public static QuickWorldEntry FromRecent(RecentVisit visit)
     {

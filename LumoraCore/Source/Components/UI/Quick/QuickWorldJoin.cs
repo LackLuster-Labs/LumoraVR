@@ -4,13 +4,15 @@
 using System;
 using System.Threading.Tasks;
 using Lumora.Core.Components.UI.Worlds;
+using Lumora.Core.Templates;
 using Lumora.Core.WorldBrowsing;
 
 namespace Lumora.Core.Components.UI;
 
-// the simple world page's ways in, all on the shared join path the big Worlds screen presses too
 internal static class QuickWorldJoin
 {
+    private const int MostPeople = 16;
+
     // null = on its way (or waiting for a place), else the plain reason it can't go
     public static string? Join(LiveSession session)
     {
@@ -26,22 +28,50 @@ internal static class QuickWorldJoin
         return JoinFlow.Join(session.Entry) ? null : QuickWorldWords.Block(JoinBlock.NoAddress);
     }
 
-    private static bool Focus(string sessionId)
+    private static World? Find(string sessionId)
     {
         var manager = Engine.Current?.WorldManager;
         if (manager == null)
-            return false;
+            return null;
         foreach (var world in manager.Worlds)
         {
-            if (world != null && !world.IsDestroyed && string.Equals(world.SessionID.Value, sessionId, StringComparison.Ordinal))
-            {
-                manager.FocusWorld(world);
-                return true;
-            }
+            if (world != null && !world.IsDestroyed && !world.IsUserspace
+                && (string.Equals(world.SessionID.Value, sessionId, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(world.Session?.Metadata?.SessionId, sessionId, StringComparison.OrdinalIgnoreCase)))
+                return world;
         }
-        return false;
+        return null;
     }
 
-    public static Task<PublishedWorlds.Opened> StartPrivate(string worldId)
-        => PublishedWorlds.OpenAsync(worldId, World.WorldAccessLevel.Private);
+    private static bool Focus(string sessionId)
+    {
+        if (Find(sessionId) is not { } world)
+            return false;
+        Engine.Current!.WorldManager.FocusWorld(world);
+        return true;
+    }
+
+    public static bool InFront(LiveSession session)
+        => Find(session.SessionId) is { } world && ReferenceEquals(world, Engine.Current?.WorldManager?.FocusedWorld);
+
+    // null = on its way, else the reason it failed
+    public static async Task<string?> Open(QuickWorldEntry entry, World.WorldAccessLevel access)
+    {
+        if (entry.Template is { } template)
+        {
+            var manager = Engine.Current?.WorldManager;
+            var world = manager?.HostNewWorld(template, entry.Name, access, MostPeople, WorldTemplates.DefaultMode(template));
+            return world != null ? null : PublishedWorldWords.Failed.Resolve();
+        }
+        if (entry.IsSave)
+        {
+            var saved = await SavedWorldLink.OpenWorldAsync(entry.ItemId!, InventorySync.Account ?? string.Empty, entry.ItemFolder ?? Inventory.Root,
+                entry.Name, new WorldHostChoices(null, access, null, null)).ConfigureAwait(false);
+            return saved.World != null ? null : saved.Refusal ?? PublishedWorldWords.Failed.Resolve();
+        }
+        if (!entry.Published)
+            return PublishedWorldWords.NotFound.Resolve();
+        var opened = await PublishedWorlds.OpenAsync(entry.WorldId!, access).ConfigureAwait(false);
+        return opened.World != null ? null : PublishedWorldWords.Problem(opened.Code, opened.Message);
+    }
 }

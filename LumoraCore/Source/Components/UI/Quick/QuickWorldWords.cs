@@ -3,7 +3,6 @@
 
 using System;
 using System.Collections.Generic;
-using Lumora.Core.Math;
 using Lumora.Core.WorldBrowsing;
 
 namespace Lumora.Core.Components.UI;
@@ -11,40 +10,7 @@ namespace Lumora.Core.Components.UI;
 // the short words a world wears in the simple browser, the data service owns the label and device words
 internal static class QuickWorldWords
 {
-    // 18+ first, then the device badge, then the creator's content labels
-    public static IEnumerable<(string Word, color Tone)> Chips(QuickWorldEntry entry)
-    {
-        if (entry.Mature)
-            yield return (QuickWorldLocale.Mature.Resolve(), DashTheme.Negative);
-        if (!string.IsNullOrEmpty(entry.Platform))
-            yield return (WorldBrowsingWords.Platform(entry.Platform), DashTheme.Text);
-        foreach (var label in entry.Labels)
-            yield return (WorldBrowsingWords.Label(label), DashTheme.Warning);
-    }
-
     public static string Block(JoinBlock block) => WorldBrowsingWords.Block(block);
-
-    public static string FriendsLine(QuickWorldEntry entry)
-    {
-        string? first = null;
-        string? second = null;
-        int count = 0;
-        foreach (var friend in entry.Friends)
-        {
-            count++;
-            if (first == null)
-                first = friend.Username;
-            else if (second == null)
-                second = friend.Username;
-        }
-        if (first == null)
-            return string.Empty;
-        if (count == 1)
-            return QuickWorldLocale.FriendHere(first).Resolve();
-        if (count == 2)
-            return QuickWorldLocale.TwoFriendsHere(first, second!).Resolve();
-        return QuickWorldLocale.FriendsHere(first, count - 1).Resolve();
-    }
 
     public static string CreatorLine(QuickWorldEntry entry)
     {
@@ -55,20 +21,82 @@ internal static class QuickWorldWords
             if (!string.IsNullOrEmpty(session.HostName))
                 return QuickWorldLocale.HostedBy(session.HostName).Resolve();
         }
-        return string.Empty;
+        return string.IsNullOrEmpty(entry.Recent?.HostName) ? string.Empty : QuickWorldLocale.HostedBy(entry.Recent!.HostName!).Resolve();
     }
+
+    // the creator is always you in your own list, so say whether others can find it instead
+    public static string MineLine(QuickWorldEntry entry)
+    {
+        if (entry.IsSave)
+            return QuickWorldLocale.OnlySaved.Resolve();
+        return entry.Record is { OwnerIsGroup: true, OwnerName: { Length: > 0 } group }
+            ? QuickWorldLocale.PublishedFor(group).Resolve() : QuickWorldLocale.Published.Resolve();
+    }
+
+    public static string TemplateLine(string? template) => (template switch
+    {
+        "LocalHome" => QuickWorldLocale.StartHome,
+        "Grid" => QuickWorldLocale.StartGrid,
+        "Scratch" => QuickWorldLocale.StartScratch,
+        "Shaders" => QuickWorldLocale.StartShaders,
+        _ => QuickWorldLocale.Title,
+    }).Resolve();
+
+    public static string TemplateIcon(string? template) => template switch
+    {
+        "LocalHome" => "home",
+        "Grid" => "workspace",
+        "Scratch" => "wrench",
+        "Shaders" => "material",
+        _ => "worlds",
+    };
 
     public static string VisitedLine(DateTime visitedAt)
     {
         var local = visitedAt.Kind == DateTimeKind.Utc ? visitedAt.ToLocalTime() : visitedAt;
         int days = (int)(DateTime.Now.Date - local.Date).TotalDays;
-        if (days <= 0)
-            return QuickWorldLocale.VisitedToday.Resolve();
-        if (days == 1)
-            return QuickWorldLocale.VisitedYesterday.Resolve();
-        return QuickWorldLocale.VisitedDays(days).Resolve();
+        return (days switch
+        {
+            <= 0 => QuickWorldLocale.VisitedToday,
+            1 => QuickWorldLocale.VisitedYesterday,
+            < 7 => QuickWorldLocale.VisitedDays(days),
+            < 14 => QuickWorldLocale.VisitedLastWeek,
+            < 60 => QuickWorldLocale.VisitedWeeks(days / 7),
+            _ => QuickWorldLocale.VisitedMonths(days / 30),
+        }).Resolve();
+    }
+
+    public static string People(int people) => (people switch
+    {
+        0 => QuickWorldLocale.Nobody,
+        1 => QuickWorldLocale.OnePersonNow,
+        _ => QuickWorldLocale.PeopleNow(people),
+    }).Resolve();
+
+    public static IEnumerable<string> Warnings(QuickWorldEntry entry)
+    {
+        foreach (var label in entry.Labels)
+            yield return WorldBrowsingWords.Label(label);
+        if (entry.Platform == WorldPlatforms.PcOnly && OperatingSystem.IsAndroid())
+            yield return WorldBrowsingWords.Platform(entry.Platform);
     }
 
     public static string HostOf(LiveSession session)
         => !string.IsNullOrEmpty(session.HostName) ? session.HostName : session.Name;
+
+    public static string Access(World.WorldAccessLevel level) => (level switch
+    {
+        World.WorldAccessLevel.Private => QuickWorldLocale.WhoInvited,
+        World.WorldAccessLevel.Contacts => QuickWorldLocale.WhoFriends,
+        World.WorldAccessLevel.Anyone => QuickWorldLocale.WhoAnyone,
+        _ => AccessLabels.Label(level),
+    }).Resolve();
+
+    public static string AccessHint(World.WorldAccessLevel level) => (level switch
+    {
+        World.WorldAccessLevel.Private => QuickWorldLocale.WhoInvitedHint,
+        World.WorldAccessLevel.Contacts => QuickWorldLocale.WhoFriendsHint,
+        World.WorldAccessLevel.Anyone => QuickWorldLocale.WhoAnyoneHint,
+        _ => AccessLabels.Hint(level, false),
+    }).Resolve();
 }
