@@ -27,9 +27,6 @@ public static class InventoryFolderLocale
     public static LocaleText MergeOffer(string name, string place)
         => LocaleText.Keyed("Inventory.Merge.Offer", "A folder named \"{0}\" is already in {1}. Merge puts everything from both into that one.", name, place);
 
-    public static LocaleText MergeQuestion(string name, string place)
-        => LocaleText.Keyed("Inventory.Merge.Question", "Merge \"{0}\" into the one in {1}?", name, place);
-
     public static readonly LocaleText MergeButton = LocaleText.Keyed("Inventory.Merge.Button", "Merge");
     public static readonly LocaleText Cancel = LocaleText.Keyed("Dialog.Cancel", "Cancel");
 }

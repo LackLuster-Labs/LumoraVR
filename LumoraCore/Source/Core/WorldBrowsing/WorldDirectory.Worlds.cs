@@ -215,6 +215,14 @@ public static partial class WorldDirectory
     internal static PublishedWorldInfo? Peek(string worldId)
         => !string.IsNullOrEmpty(worldId) && Records.TryGetValue(worldId, out var record) ? record.World : null;
 
+    // the record whatever its age, asked for only when there is none at all. a card needs no fresher one
+    internal static PublishedWorldInfo? Known(string worldId)
+        => Peek(worldId) is { } held ? held : RefusalOf(worldId) == null ? Cached(worldId) : null;
+
+    // the service's reason for having no record, null when it gave none
+    internal static string? RefusalOf(string worldId)
+        => !string.IsNullOrEmpty(worldId) && Records.TryGetValue(worldId, out var record) ? record.Error : null;
+
     internal static void Remember(PublishedWorldInfo? world)
     {
         if (world == null || string.IsNullOrEmpty(world.Id))

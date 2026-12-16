@@ -138,7 +138,9 @@ public static class FavouriteAvatar
                     if (!loaded.IsDestroyed)
                         loaded.Destroy();
                     FavouriteNotice.Show(world, null, FavouriteSpawn.BuiltIn(FavouriteKind.Avatar), FavouriteLocale.AvatarWouldNotGoOn(name).Resolve());
+                    return;
                 }
+                AvatarWear.Note(wearer.EquippedAvatar ?? wearer.CurrentAvatar.Target, fetched.Item.ToEntry());
             };
             var spawned = FavouriteSpawn.Allows(world)
                 ? Inventory.LoadItemStaged(world, fetched.Tree, name, slot => slot.GlobalPosition = InFront(world), wear)

@@ -85,7 +85,9 @@ internal static class WorldKeys
                 continue;
             if (!dash.IsOpen.Value)
                 dash.Open();
-            board.SwitchTo(found);
+            // the close question opens on its own, the simple menu has no worlds list to put it over
+            if (!board.Simple || found is not WorldsScreen)
+                board.SwitchTo(found);
             then?.Invoke(found);
             return;
         }

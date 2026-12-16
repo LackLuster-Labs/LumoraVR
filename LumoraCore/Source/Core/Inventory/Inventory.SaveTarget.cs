@@ -64,7 +64,7 @@ public static partial class Inventory
     {
         var place = SavePlace(out _);
         if (place.IsRoot)
-            return place.IsOwn ? "Inventory" : place.OwnerName.Length > 0 ? place.OwnerName : place.Name;
+            return place.IsOwn ? InventoryPlace.OwnRoot.Name : place.OwnerName.Length > 0 ? place.OwnerName : place.Name;
         return place.Name;
     }
 

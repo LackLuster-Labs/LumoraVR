@@ -110,7 +110,7 @@ public static partial class WorldDirectory
             return;
         lock (RecentGate)
         {
-            if (_recentsLoading != null || DateTime.UtcNow - _recentsTriedAt < ListRetry)
+            if (_recentsLoading is { IsCompleted: false } || DateTime.UtcNow - _recentsTriedAt < ListRetry)
                 return;
             _recentsTriedAt = DateTime.UtcNow;
             _recentsLoading = LoadRecentsAsync();

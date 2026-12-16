@@ -101,6 +101,7 @@ public static partial class WorldDirectory
         ForgetLists();
         ForgetRecents();
         ForgetRecords();
+        ForgetSaves();
     }
 
     // at most four times a second, the live list and the account are checked for changes nobody announced

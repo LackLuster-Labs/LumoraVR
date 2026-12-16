@@ -1,0 +1,370 @@
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
+using Lumora.Core.Components;
+using Lumora.Core.Components.Avatar;
+using Lumora.Core.Components.Import;
+using Lumora.Core.Components.UI;
+using Lumora.Core.Localization;
+using Lumora.Core.Logging;
+using Lumora.Core.Math;
+using Lumora.Core.Security;
+
+namespace Lumora.Core;
+
+// puts a saved avatar on in the world you are in and knows which saved one you have on. the inventory, the avatars
+// page and the quick menu all go through here -xlinka
+public static class AvatarWear
+{
+    public enum Step
+    {
+        Fetching,
+        PuttingOn,
+        Worn,
+        // loaded into the world but not equipped
+        Standing,
+        Refused,
+    }
+
+    // Fraction = share downloaded 0 to 1, below 0 = no progress to show
+    public readonly record struct Report(Step Step, LocaleText Words, float Fraction = -1f)
+    {
+        public bool Ended => Step is Step.Worn or Step.Standing or Step.Refused;
+    }
+
+    private sealed record Saved(string EntryId, string? OwnerId, string TargetId, string Name);
+
+    // keyed weakly by the worn slot, so an entry goes with the avatar and nothing leaks between worlds
+    private static readonly ConditionalWeakTable<Slot, Saved> From = new();
+
+    public static World? FocusedWorld
+    {
+        get
+        {
+            var world = Engine.Current?.WorldManager?.FocusedWorld;
+            return world != null && !world.IsDestroyed && !world.IsUserspace ? world : null;
+        }
+    }
+
+    private static AvatarEquipManager? ManagerIn(World? world)
+        => world?.LocalUser?.Root?.GetRegisteredComponent<AvatarEquipManager>();
+
+    // empty = an avatar can be put on here
+    public static LocaleText RefusedHere(World? world)
+    {
+        if (world == null)
+            return AvatarWearLocale.NoWorld;
+        if (ManagerIn(world) is not { IsDestroyed: false })
+            return AvatarWearLocale.NoBody;
+        if (world.DataModelPermissions?.AllowsFeature(world.LocalUser, DataModelPermissionFeature.SwapAvatar) == false)
+            return AvatarWearLocale.WorldDecides;
+        return default;
+    }
+
+    // null while the built-in avatar is worn
+    public static Slot? WornIn(World? world)
+    {
+        var manager = ManagerIn(world);
+        if (manager == null || manager.IsDestroyed || manager.IsUsingDefaultAvatar.Value)
+            return null;
+        var slot = manager.EquippedAvatar ?? manager.CurrentAvatar.Target;
+        return slot != null && !slot.IsDestroyed ? slot : null;
+    }
+
+    private static Saved? SavedOf(Slot? worn) => worn != null && From.TryGetValue(worn, out var saved) ? saved : null;
+
+    // also true for a link to the same item
+    public static bool IsWorn(in InventoryEntry entry)
+        => SavedOf(WornIn(FocusedWorld)) is { } saved && saved.TargetId == entry.TargetId && SameOwner(saved.OwnerId, entry.TargetOwnerId);
+
+    public static bool IsWorn(string entryId)
+        => SavedOf(WornIn(FocusedWorld)) is { } saved && (saved.EntryId == entryId || saved.TargetId == entryId);
+
+    // null when the worn avatar never came out of the inventory or is gone from it
+    public static AvatarShelf.Avatar? WornAvatar(World? world)
+        => SavedOf(WornIn(world)) is { } saved ? AvatarShelf.Current.Find(saved.EntryId) ?? AvatarShelf.Current.FindTarget(saved.OwnerId, saved.TargetId) : null;
+
+    public static void Note(Slot? worn, in InventoryEntry entry)
+    {
+        if (worn != null && !worn.IsDestroyed)
+            From.AddOrUpdate(worn, new Saved(entry.Id, entry.TargetOwnerId, entry.TargetId, entry.Name));
+    }
+
+    private static bool SameOwner(string? a, string? b)
+        => string.Equals(string.IsNullOrEmpty(a) ? null : a, string.IsNullOrEmpty(b) ? null : b, StringComparison.Ordinal);
+
+    public static void StartById(World ui, string entryId, string name, Action<Report> tell)
+    {
+        if (AvatarShelf.Current.Find(entryId) is { } held)
+        {
+            Start(ui, held.Entry, tell);
+            return;
+        }
+        tell(new Report(Step.Fetching, InventoryScreenLocale.Fetching(name)));
+        _ = Task.Run(async () =>
+        {
+            AvatarShelf.Want();
+            for (int i = 0; i < 100 && AvatarShelf.Current.State == AvatarShelf.Progress.Loading && AvatarShelf.Current.Find(entryId) == null; i++)
+                await Task.Delay(200).ConfigureAwait(false);
+            var found = AvatarShelf.Current.Find(entryId);
+            ui.RunSynchronously(() =>
+            {
+                if (found is { } avatar)
+                    Start(ui, avatar.Entry, tell);
+                else
+                    tell(new Report(Step.Refused, AvatarShelf.Current.State switch
+                    {
+                        AvatarShelf.Progress.SignedOut => AvatarWearLocale.SignedOut,
+                        AvatarShelf.Progress.Ready => AvatarWearLocale.Gone(name),
+                        _ => AvatarWearLocale.Unreachable,
+                    }));
+            });
+        });
+    }
+
+    // ui = the world of the screen asking, every report comes on its update
+    // the readout only covers the fetch, once equipped the avatar's own arrival shows
+    public static void Start(World ui, InventoryEntry entry, Action<Report> tell,
+        Func<InventoryEntry, IProgress<float>?, Task<(string? path, string? problem)>>? fetch = null)
+    {
+        var world = Engine.Current?.WorldManager?.FocusedWorld;
+        if (world == null)
+        {
+            tell(new Report(Step.Refused, InventoryScreenLocale.NoWorldManager));
+            return;
+        }
+        var run = new Run(ui, world, entry, tell);
+        run.Tell(Step.Fetching, InventoryScreenLocale.Fetching(entry.Name));
+        run.Readout = ModelImportIndicator.Show(world, null, SpawnLocale.PuttingOn, entry.Name);
+        ModelImportIndicator.Report(new ImportProgress(ImportStage.Fetching, 0.1f), run.Readout);
+        var get = fetch ?? Inventory.FetchToCacheAsync;
+        run.Then(Task.Run(() => get(entry, run)), InventoryScreenLocale.DownloadFailed, fetched => Fetched(run, fetched.path, fetched.problem));
+    }
+
+    private sealed class Run : IProgress<float>
+    {
+        public readonly World Ui;
+        public readonly InventoryEntry Entry;
+        private readonly Action<Report> _tell;
+        private int _told = -1;
+        public World World;
+        public object? Readout;
+
+        public Run(World ui, World world, InventoryEntry entry, Action<Report> tell)
+        {
+            Ui = ui;
+            World = world;
+            Entry = entry;
+            _tell = tell;
+        }
+
+        // called on the download's threads, only passes on steps of a twentieth
+        public void Report(float value)
+        {
+            int step = (int)(System.Math.Clamp(value, 0f, 1f) * 20f);
+            if (step <= System.Threading.Volatile.Read(ref _told))
+                return;
+            System.Threading.Interlocked.Exchange(ref _told, step);
+            ModelImportIndicator.Report(new ImportProgress(ImportStage.Fetching, 0.1f + 0.4f * value), Readout);
+            Ui.RunSynchronously(() => _tell(new Report(Step.Fetching, InventoryScreenLocale.Fetching(Entry.Name), value)));
+        }
+
+        public void Tell(Step step, in LocaleText words) => _tell(new Report(step, words));
+
+        public void TellLater(Step step, LocaleText words) => Ui.RunSynchronously(() => _tell(new Report(step, words)));
+
+        public void Refuse(in LocaleText why)
+        {
+            Tell(Step.Refused, why);
+            ModelImportIndicator.Fail(why, Readout);
+        }
+
+        public void RefuseLater(LocaleText why) => Ui.RunSynchronously(() => Refuse(why));
+
+        // the real error only goes to the log, the screen gets the plain sentence in failed
+        public void Then<T>(Task<T> task, LocaleText failed, Action<T> then)
+        {
+            _ = task.ContinueWith(t =>
+            {
+                if (t.Status == TaskStatus.RanToCompletion)
+                    Ui.RunSynchronously(() => then(t.Result));
+                else
+                {
+                    Logger.Warn($"AvatarWear: {t.Exception?.GetBaseException().GetType().Name}");
+                    RefuseLater(failed);
+                }
+            });
+        }
+    }
+
+    private static void Fetched(Run run, string? path, string? problem)
+    {
+        if (path == null)
+        {
+            run.Refuse(problem != null ? LocaleText.Plain(problem) : InventoryScreenLocale.DownloadFailed);
+            return;
+        }
+        var target = Engine.Current?.WorldManager?.FocusedWorld ?? run.World;
+        if (target.IsDestroyed)
+        {
+            run.Refuse(InventoryScreenLocale.WorldGone);
+            return;
+        }
+        // the focused world changed during the download, so the readout moves there too
+        if (!ReferenceEquals(target, run.World))
+        {
+            ModelImportIndicator.Dismiss(run.Readout);
+            run.Readout = ModelImportIndicator.Show(target, null, SpawnLocale.PuttingOn, run.Entry.Name);
+            run.World = target;
+        }
+        run.Tell(Step.PuttingOn, AvatarWearLocale.PuttingOn(run.Entry.Name));
+        run.Then(Task.Run(() => Inventory.ReadItem(path)), AvatarWearLocale.Broken, tree => PutOn(run, tree));
+    }
+
+    // has to run on the avatar's own world update. the screen updates in another world and the target's sync thread
+    // can hold its lock right then, a write from here gets refused mid spawn - xlinka
+    private static void PutOn(Run run, Persistence.DataTreeDictionary? tree)
+    {
+        var world = run.World;
+        var entry = run.Entry;
+        var manager = ManagerIn(world);
+        if (manager == null)
+        {
+            run.Refuse(InventoryScreenLocale.NothingToWear);
+            return;
+        }
+        if (tree == null || world.IsDestroyed || manager.IsDestroyed)
+        {
+            run.Refuse(InventoryScreenLocale.CouldNotLoad(entry.Name));
+            return;
+        }
+        LocaleText Why(in LocaleText plain) => SealedBy(tree, world) ?? plain;
+        bool spawns = world.AllowsItemSpawning && world.DataModelPermissions?.AllowsDomain(world.LocalUser, DataModelPermissionDomain.Spawn) != false;
+        world.RunSynchronously(() =>
+        {
+            if (world.IsDestroyed || manager.IsDestroyed)
+            {
+                run.RefuseLater(InventoryScreenLocale.CouldNotLoad(entry.Name));
+                return;
+            }
+            // equip isnt spawn, where props are refused the avatar still loads straight onto the user
+            var loading = spawns
+                ? Inventory.LoadItemStaged(world, tree, entry.Name, slot => slot.GlobalPosition = InFront(world), loaded =>
+                {
+                    if (loaded == null)
+                    {
+                        run.RefuseLater(Why(InventoryScreenLocale.CouldNotLoad(entry.Name)));
+                        return;
+                    }
+                    loaded.GlobalPosition = InFront(world);
+                    if (Equip(manager, loaded, run))
+                        return;
+                    InspectorUndo.Record(world, SlotExistenceUndoBatch.Created(world, new[] { loaded }, UndoLocale.SpawnItem));
+                    ModelImportIndicator.Follow(run.Readout, loaded, SpawnLocale.WouldNotEquip, SpawnLocale.Spawned);
+                    run.TellLater(Step.Standing, Why(InventoryScreenLocale.WouldNotEquip(entry.Name)));
+                })
+                : manager.LoadToWear(tree, entry.Name, loaded =>
+                {
+                    if (loaded != null && Equip(manager, loaded, run))
+                        return;
+                    if (loaded != null && !loaded.IsDestroyed)
+                        loaded.Destroy();
+                    run.RefuseLater(Why(InventoryScreenLocale.WouldNotGoOn(entry.Name)));
+                });
+            if (loading == null)
+                run.RefuseLater(InventoryScreenLocale.CouldNotLoad(entry.Name));
+        });
+    }
+
+    private static bool Equip(AvatarEquipManager manager, Slot loaded, Run run)
+    {
+        if (manager.IsDestroyed || !manager.EquipAvatar(loaded, replaceCurrent: true))
+            return false;
+        Note(manager.EquippedAvatar ?? manager.CurrentAvatar.Target, run.Entry);
+        ModelImportIndicator.Hide(run.Readout, SpawnLocale.Wearing, SpawnLocale.PutOn);
+        run.TellLater(Step.Worn, InventoryScreenLocale.Wearing(run.Entry.Name));
+        return true;
+    }
+
+    private static LocaleText? SealedBy(Persistence.DataTreeDictionary tree, World world)
+    {
+        string? account = InventorySync.Account;
+        foreach (var owner in SealTree.OwnersIn(tree))
+        {
+            if (owner.Length > 0 && owner != account)
+                return ProtectionLocale.TakenOffSealed(ItemSeals.NameOf(world, owner));
+        }
+        return null;
+    }
+
+    private static float3 InFront(World world)
+    {
+        var root = world.LocalUser?.Root;
+        return root?.HeadSlot != null
+            ? root.HeadPosition + root.HeadRotation * (float3.Backward * 1.0f)
+            : new float3(0f, 1f, 0f);
+    }
+
+    // back to the built-in avatar. one saved in the inventory is removed, an unsaved one stays in the world
+    public static void TakeOff(World ui, Action<Report> tell)
+    {
+        var world = FocusedWorld;
+        var refused = RefusedHere(world);
+        if (!refused.IsEmpty)
+        {
+            tell(new Report(Step.Refused, refused));
+            return;
+        }
+        world!.RunSynchronously(() =>
+        {
+            var manager = ManagerIn(world);
+            var avatar = WornIn(world);
+            if (manager == null || manager.IsDestroyed || avatar == null)
+                return;
+            bool kept = WornAvatar(world) != null;
+            manager.EquipDefaultAvatar();
+            bool left = !kept || avatar.IsDestroyed || !avatar.MayDestroy();
+            if (!left)
+                avatar.Destroy();
+            ui.RunSynchronously(() => tell(new Report(Step.Worn, left && !kept ? AvatarWearLocale.TakenOffStanding : AvatarWearLocale.TakenOff)));
+        });
+    }
+
+    // only for an avatar that never came out of the inventory, it goes in the top folder
+    public static void KeepWorn(World ui, Action<InventoryResult> done)
+    {
+        var world = FocusedWorld;
+        var avatar = WornIn(world);
+        if (world == null || avatar == null)
+        {
+            done(InventoryResult.Failure(InventoryScreenLocale.NoAvatar.Resolve()));
+            return;
+        }
+        world.RunSynchronously(() =>
+        {
+            if (avatar.IsDestroyed)
+                return;
+            Task<InventoryResult> saving;
+            try
+            {
+                saving = Inventory.SaveItemAsync(avatar, avatar.Name, (string?)null);
+            }
+            catch (Exception)
+            {
+                saving = Task.FromResult(InventoryResult.Failure(InventoryScreenLocale.Failed.Resolve()));
+            }
+            _ = saving.ContinueWith(t =>
+            {
+                var result = t.Status == TaskStatus.RanToCompletion ? t.Result
+                    : InventoryResult.Failure(InventoryScreenLocale.Failed.Resolve());
+                if (result.Ok && result.ItemId is { Length: > 0 } id && !avatar.IsDestroyed)
+                    From.AddOrUpdate(avatar, new Saved(id, null, id, avatar.Name));
+                ui.RunSynchronously(() => done(result));
+            });
+        });
+    }
+}

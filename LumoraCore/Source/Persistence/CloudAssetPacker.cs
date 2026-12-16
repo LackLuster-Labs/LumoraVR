@@ -421,10 +421,12 @@ public static class CloudAssetPacker
     private static bool IsCloudAddress(string? text)
         => !string.IsNullOrEmpty(text) && text.StartsWith(CloudScheme + ":", StringComparison.Ordinal) && PartOf(HashOf(text)) != null;
 
-    public static Task<int> PrefetchAsync(DataTreeDictionary root, LumoraClient client, LocalDB db, List<string>? problems = null)
-        => PrefetchAsync(root, CloudVariants.SourceFor(client), db, problems);
+    public static Task<int> PrefetchAsync(DataTreeDictionary root, LumoraClient client, LocalDB db, List<string>? problems = null,
+        IProgress<float>? progress = null)
+        => PrefetchAsync(root, CloudVariants.SourceFor(client), db, problems, progress);
 
-    public static async Task<int> PrefetchAsync(DataTreeDictionary root, ICloudVariantSource source, LocalDB db, List<string>? problems = null)
+    public static async Task<int> PrefetchAsync(DataTreeDictionary root, ICloudVariantSource source, LocalDB db, List<string>? problems = null,
+        IProgress<float>? progress = null)
     {
         var manifest = ReadManifest(root);
         var extensions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -447,6 +449,7 @@ public static class CloudAssetPacker
         }
 
         int fetched = 0;
+        int settled = 0;
         // parts download in parallel, one refusal mustnt stop the rest. failures collect under one lock -xlinka
         var failures = new List<string>();
         await Parallel.ForEachAsync(wanted, new ParallelOptions { MaxDegreeOfParallelism = Engine.UseConstrainedResources ? 2 : UploadWidth }, async (hash, _) =>
@@ -478,6 +481,10 @@ public static class CloudAssetPacker
             catch (Exception ex)
             {
                 lock (failures) failures.Add($"could not fetch {hash}: {ex.Message}");
+            }
+            finally
+            {
+                progress?.Report((float)Interlocked.Increment(ref settled) / wanted.Count);
             }
         }).ConfigureAwait(false);
         problems?.AddRange(failures);

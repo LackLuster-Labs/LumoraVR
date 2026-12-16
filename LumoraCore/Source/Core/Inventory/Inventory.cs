@@ -638,8 +638,9 @@ public static partial class Inventory
 
     // FETCHING
 
-    // same hash is only fetched once per run
-    public static async Task<(string? path, string? problem)> FetchToCacheAsync(InventoryEntry entry)
+    // the same hash is only fetched once per run
+    // progress = share of the files that are here, reported from any thread
+    public static async Task<(string? path, string? problem)> FetchToCacheAsync(InventoryEntry entry, IProgress<float>? progress = null)
     {
         // a save not uploaded yet is already on this machine. once uploaded it's the service's under the hash it went
         // up as, the local copy is dropped once nothing needs it
@@ -671,7 +672,7 @@ public static partial class Inventory
             if (Persistence.DataTreeConverter.LoadFromBytes(Persistence.LocalEncryption.Decrypt(fetched.Data)) is Persistence.DataTreeDictionary tree)
             {
                 var problems = new List<string>();
-                await Persistence.CloudAssetPacker.PrefetchAsync(tree, client, db, problems).ConfigureAwait(false);
+                await Persistence.CloudAssetPacker.PrefetchAsync(tree, client, db, problems, progress).ConfigureAwait(false);
                 if (problems.Count > 0)
                     Logging.Logger.Warn($"Inventory: \"{entry.Name}\" is missing {problems.Count} asset(s): {string.Join("; ", problems)}");
             }

@@ -155,7 +155,8 @@ public static partial class WorldDirectory
             return;
         lock (ListGate)
         {
-            if (_listsLoading != null || DateTime.UtcNow - _listsTriedAt < ListRetry)
+            // a read with no network is done before _listsLoading is even assigned, so a finished task counts as none
+            if (_listsLoading is { IsCompleted: false } || DateTime.UtcNow - _listsTriedAt < ListRetry)
                 return;
             _listsTriedAt = DateTime.UtcNow;
             _listsLoading = LoadListsAsync();
