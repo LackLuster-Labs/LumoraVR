@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using Lumora.Core;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 
 namespace Helio.UI.Listing;
@@ -12,7 +13,7 @@ namespace Helio.UI.Listing;
 // makes a right mess
 [SingleInstancePerSlot]
 [ComponentCategory("UI/Helio")]
-public sealed class ListingView : Component
+public sealed class ListingView : Component, ILocaleLineHolder
 {
     private const float PlaceEpsilon = 0.01f;
     // rows each side of the visible band. two hides a fast flick without doubling the realized set
@@ -30,6 +31,7 @@ public sealed class ListingView : Component
         public Slot Slot = null!;
         public RectTransform Rect = null!;
         public BorderedImage? Background;
+        public CardRow? Card;
         public int Index = -1;
     }
 
@@ -40,6 +42,7 @@ public sealed class ListingView : Component
     public int Overscan { get; set; } = DefaultOverscan;
     public float Spacing { get; set; } = 6f;
     public float SidePadding { get; set; }
+    public float EndPadding { get; set; }
 
     public event Action<ListingView, ListingItem>? ItemActivated;
     public event Action<ListingView, IReadOnlyList<string>>? PathChanged;
@@ -57,6 +60,8 @@ public sealed class ListingView : Component
     private readonly List<ListingItem> _fetchBuffer = new();
     // _tops[i] = row i's top edge down from the content top, _tops[Extent] = total content height with no trailing spacing
     private readonly List<float> _tops = new();
+    // _gaps[i] = what stands between row i and the next
+    private readonly List<float> _gaps = new();
 
     private readonly Dictionary<int, RowHandle> _live = new();
     private readonly Dictionary<ListingRowTemplate, Stack<RowHandle>> _pool = new();
@@ -201,13 +206,95 @@ public sealed class ListingView : Component
     // value-only refresh, no structural work, re-reads every visible row's accessors
     public void RefreshValues() => _rebindDirty = true;
 
+    public void SwapLines(Dictionary<string, string> keys)
+    {
+        (Source as ILocaleLineHolder)?.SwapLines(keys);
+        RefreshValues();
+    }
+
     public void ResetToTop()
     {
         _itemsDirty = true;
         _rebindDirty = true;
+        _holdAt = null;
         if (_scroll != null)
             _scroll.NormalizedPosition = float2.Zero;
     }
+
+    // waits for layout, then puts the row at the top with this much of what comes above it still in view
+    public void ShowItem(string key, float above = 0f)
+    {
+        _showKey = key;
+        _showAbove = above;
+    }
+
+    // glow is 0..1
+    public void PointOut(string? key, float glow)
+    {
+        if (_pointedOut == key && _glow == glow)
+            return;
+        _pointedOut = key;
+        _glow = glow;
+        _rebindDirty = true;
+    }
+
+    // scrolls just far enough to show the row, but never so far that keep goes out at the top
+    public void RevealItem(string key, string? keep = null)
+    {
+        _revealKey = key;
+        _keepKey = keep;
+    }
+
+    private string? _revealKey;
+    private string? _keepKey;
+    private string? _pointedOut;
+    private float _glow;
+    private float _showAbove;
+
+    // the scroll is kept as a share of the list, so rows coming or going anywhere in it would slide the one under the
+    // pointer away. this keeps the top edge where it is through the next change
+    public void HoldPlace() => _holdAt ??= _scroll?.AbsolutePosition.y;
+
+    // back to where a list was left. after SetPath, which goes to the top
+    public void ShowAt(float top) => _holdAt = top;
+
+    private string? _showKey;
+    private float? _holdAt;
+
+    private void TakePlace(ScrollRect scroll)
+    {
+        // every height has to be the real one, a guessed one further down moves the share again when its row comes in
+        for (int before = -1; before != _items.Count;)
+        {
+            before = _items.Count;
+            EnsureMaterialized(Extent - 1);
+        }
+        RebuildOffsets();
+        PinContentHeight(Pinned);
+        int at = IndexOf(_showKey);
+        if (at >= 0)
+            scroll.AbsolutePosition = new float2(0f, MathF.Max(0f, _tops[at] - _showAbove));
+        else if (_holdAt is { } held)
+            scroll.AbsolutePosition = new float2(0f, held);
+        int reveal = IndexOf(_revealKey), keep = IndexOf(_keepKey);
+        if (reveal >= 0)
+        {
+            float top = _tops[reveal], bottom = top + HeightOf(reveal), room = ViewportHeight(), now = scroll.AbsolutePosition.y;
+            if (keep >= 0)
+                top = MathF.Min(top, _tops[keep]);
+            if (bottom > now + room)
+                scroll.AbsolutePosition = new float2(0f, MathF.Min(top, bottom - room));
+            else if (top < now)
+                scroll.AbsolutePosition = new float2(0f, top);
+        }
+        _showKey = null;
+        _revealKey = null;
+        _keepKey = null;
+        _holdAt = null;
+    }
+
+    private int IndexOf(string? key)
+        => key == null ? -1 : _items.FindIndex(item => string.Equals(item.Key, key, StringComparison.Ordinal));
 
     public void Activate(ListingItem? item)
     {
@@ -272,6 +359,9 @@ public sealed class ListingView : Component
             return;
         }
 
+        if ((_showKey != null || _holdAt != null || _revealKey != null) && _scroll != null)
+            TakePlace(_scroll);
+
         ComputeWindow(out int first, out int last);
         // materializing can grow the extent with no reported total and move every offset below
         // so re-derive the window once, dont realize against a stale table
@@ -279,11 +369,13 @@ public sealed class ListingView : Component
         EnsureMaterialized(last);
         if (_items.Count != before)
         {
+            // the last row so far may have a neighbour now
+            _rebindDirty = true;
             RebuildOffsets();
             ComputeWindow(out first, out last);
         }
 
-        PinContentHeight(ContentHeight);
+        PinContentHeight(Pinned);
 
         // live rows take their top edge from the offsets table so an unchanged window over a changed table still has
         // to re-Place -xlinka
@@ -323,7 +415,7 @@ public sealed class ListingView : Component
                 {
                     Place(existing, index);
                     if (rebind)
-                        BindRow(existing, item);
+                        BindRow(existing, index, item);
                     continue;
                 }
                 _live.Remove(index);
@@ -336,7 +428,7 @@ public sealed class ListingView : Component
             if (!handle.Slot.ActiveSelf.Value)
                 handle.Slot.ActiveSelf.Value = true;
             Place(handle, index);
-            BindRow(handle, item);
+            BindRow(handle, index, item);
         }
 
         for (int i = 0; i < _spare.Count; i++)
@@ -440,16 +532,32 @@ public sealed class ListingView : Component
     {
         _offsetsChanged = true;
         _tops.Clear();
+        _gaps.Clear();
         int extent = Extent;
-        float y = 0f;
+        float y = 0f, gap = 0f;
         for (int i = 0; i < extent; i++)
         {
             _tops.Add(y);
             float height = i < _items.Count ? Templates.HeightFor(_items[i]) : Templates.DefaultHeight;
-            y += height + Spacing;
+            gap = GapAfter(i);
+            _gaps.Add(gap);
+            y += height + gap;
         }
-        _tops.Add(extent > 0 ? MathF.Max(0f, y - Spacing) : 0f);
+        _tops.Add(extent > 0 ? MathF.Max(0f, y - gap) : 0f);
     }
+
+    private float Pinned => ContentHeight > 0f ? ContentHeight + EndPadding : 0f;
+
+    private float GapAfter(int index)
+    {
+        if (index + 1 >= _items.Count || Templates.Resolve(_items[index]) is not { } template || Templates.Resolve(_items[index + 1]) is not { } next)
+            return Spacing;
+        return template.GapTo(next, Spacing);
+    }
+
+    private bool Joins(int above)
+        => above >= 0 && above + 1 < _items.Count
+            && Templates.Resolve(_items[above]) is { Joined: true } && Templates.Resolve(_items[above + 1]) is { Joined: true };
 
     private float HeightOf(int index)
     {
@@ -457,7 +565,7 @@ public sealed class ListingView : Component
         if (index < 0 || index >= extent)
             return Templates.DefaultHeight;
         if (index + 1 < extent)
-            return _tops[index + 1] - _tops[index] - Spacing;
+            return _tops[index + 1] - _tops[index] - _gaps[index];
         return _tops[extent] - _tops[index];
     }
 
@@ -503,9 +611,18 @@ public sealed class ListingView : Component
         _scroll?.SetContentExtent(pinned);
     }
 
-    private void BindRow(RowHandle handle, ListingItem item)
+    private void BindRow(RowHandle handle, int index, ListingItem item)
     {
         var row = handle.Row;
+        row.JoinsAbove = Joins(index - 1);
+        row.JoinsBelow = Joins(index);
+        if (handle.Card is { IsDestroyed: false } card)
+        {
+            card.SetEdges(!row.JoinsAbove, !row.JoinsBelow, index > 0 && Templates.Resolve(_items[index - 1])?.RuleBelow(_items[index - 1]) != false);
+            float glow = _glow > 0f && string.Equals(_pointedOut, item.Key, StringComparison.Ordinal) ? _glow : 0f;
+            if (card.Glow.Value != glow)
+                card.Glow.Value = glow;
+        }
         row.Item = item;
         row.Selected = _selectedKey.Length > 0 && string.Equals(_selectedKey, item.Key, StringComparison.Ordinal);
         if (handle.Background != null && !handle.Background.IsDestroyed)
@@ -598,6 +715,7 @@ public sealed class ListingView : Component
         row.View = this;
         row.Slot = slot;
         handle.Row = row;
+        handle.Card = slot.GetComponent<CardRow>();
         return handle;
     }
 

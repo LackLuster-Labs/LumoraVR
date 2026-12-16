@@ -59,6 +59,9 @@ public abstract class ListingItem
 
     public bool Interactable { get; set; } = true;
 
+    // fits in half a line, a list can put two of these side by side when there is room
+    public bool Half { get; set; }
+
     // sort key within the path, ties keep source order
     public long Order { get; set; }
 
@@ -67,6 +70,12 @@ public abstract class ListingItem
     protected ListingItem(string key)
     {
         Key = string.IsNullOrEmpty(key) ? Guid.NewGuid().ToString("N") : key;
+    }
+
+    internal virtual void SwapLines(Dictionary<string, string> keys)
+    {
+        LabelText = LocaleLines.Swap(LabelText, keys);
+        DetailText = LocaleLines.Swap(DetailText, keys);
     }
 
     public override string ToString() => $"{GetType().Name}:{Key}";
@@ -146,6 +155,12 @@ public class ListingChoice : ListingItem
         LabelText = label;
     }
 
+    internal override void SwapLines(Dictionary<string, string> keys)
+    {
+        base.SwapLines(keys);
+        Options = LocaleLines.Swap(Options, keys);
+    }
+
     public static ListingChoice FromEnum<T>(string key, LocaleText label, Func<T> read, Action<T> write)
         where T : struct, Enum
     {
@@ -173,6 +188,13 @@ public sealed class ListingDropdown : ListingChoice
     public LocaleText ListHint;
 
     public ListingDropdown(string key, LocaleText label) : base(key, label) { }
+
+    internal override void SwapLines(Dictionary<string, string> keys)
+    {
+        base.SwapLines(keys);
+        OptionDetails = LocaleLines.Swap(OptionDetails, keys);
+        ListHint = LocaleLines.Swap(in ListHint, keys);
+    }
 }
 
 public class ListingAction : ListingItem
@@ -200,6 +222,12 @@ public class ListingTextField : ListingItem
     public ListingTextField(string key, LocaleText label) : base(key)
     {
         LabelText = label;
+    }
+
+    internal override void SwapLines(Dictionary<string, string> keys)
+    {
+        base.SwapLines(keys);
+        Placeholder = LocaleLines.Swap(Placeholder, keys);
     }
 }
 

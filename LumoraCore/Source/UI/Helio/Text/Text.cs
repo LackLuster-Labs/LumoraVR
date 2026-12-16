@@ -62,6 +62,10 @@ public class Text : Graphic, ILayoutElement
     // only, layout still measures the whole text so a row with room shows all of it. never while editing - xlinka
     public readonly Sync<bool> Ellipsis;
 
+    // rich text tag colours come out the way they are written. off reads them lighter than typed, and old saved text and
+    // everyones names stay on that so they keep the same look - xlinka
+    public readonly Sync<bool> TrueTagColors;
+
     private string _content = string.Empty;
     private IAssetProvider<FontSet>? _font;
     private IAssetProvider<MaterialAsset>? _material;
@@ -72,6 +76,7 @@ public class Text : Graphic, ILayoutElement
     private float _lineSpacing;
     private bool _wrap;
     private bool _richText;
+    private bool _trueTagColors;
     private int _caretPos;
     private float _caretElapsed;
     private bool _caretVisible = true;
@@ -170,6 +175,7 @@ public class Text : Graphic, ILayoutElement
         BlockMeasure = new Sync<TextBlockMeasure>(this, TextBlockMeasure.LineBoxes);
         Justification = new Sync<TextJustification>(this, TextJustification.WordGaps);
         Ellipsis = new Sync<bool>(this, false);
+        TrueTagColors = new Sync<bool>(this, false);
     }
 
     // blink is local, no selection or layout change and no field write every half second -xlinka
@@ -529,6 +535,7 @@ public class Text : Graphic, ILayoutElement
         _lineSpacing = LineSpacing.Value;
         _wrap = WordWrap.Value;
         _richText = RichText.Value;
+        _trueTagColors = TrueTagColors.Value;
         _caretPos = CaretPosition.Value;
         _shaper.KeepLeadingSpaces = _caretPos >= 0;
         _drawCaret = _caretVisible;
@@ -549,7 +556,7 @@ public class Text : Graphic, ILayoutElement
         // shapes Content directly - xlinka
         if (_richText)
         {
-            RichTextParser.Parse(_content, _color, _richTextBuilder, _colors, _styles, _sizes, _marks, _sprites, _alignMarks, _lineHeightMarks, _fontMarks, _size);
+            RichTextParser.Parse(_content, _color, _richTextBuilder, _colors, _styles, _sizes, _marks, _sprites, _alignMarks, _lineHeightMarks, _fontMarks, _size, _trueTagColors);
             _shapedText = _richTextBuilder.ToString();
             _sizeArg = HasSizeVariation() ? _sizes : null; // null keeps the shaper cache for uniform text
             _nobrArg = BuildNoBreak() ? _nobr : null; // null keeps the shaper cache when nothing is nobr
@@ -1519,6 +1526,27 @@ public class Text : Graphic, ILayoutElement
 
     // widest line of the last shape
     internal float ShapedWidth => _shaper.MaxLineWidth;
+
+    // middle of the carets line at that index, in this Texts own rect space and off the last shape
+    // IndexAt with one line height added or taken off gives the row above or below
+    internal bool TryGetCaretPoint(int index, out float2 point, out float line)
+    {
+        var lines = _shaper.Lines;
+        point = default;
+        line = 0f;
+        if (lines.Count == 0 || RectTransform is not { } rectTransform)
+            return false;
+        TryGetCaretPos(lines, index, out int at, out float x);
+        var rect = RenderRect(rectTransform.ArrangedRect);
+        float top = FirstLineTop(rect, lines);
+        for (int i = 0; i < at; i++)
+            top -= LineHeightFor(lines[i]) * lines[i].MaxSizeScale;
+        line = LineHeightFor(lines[at]) * lines[at].MaxSizeScale;
+        point = new float2(AlignLineStart(rect, lines[at].Width, LineAlign(lines[at])) + x, top - line * 0.5f);
+        return true;
+    }
+
+    internal int ShapedLines => _shaper.Lines.Count;
 
     // char index nearest a point in this texts own rect space, off the last shape on the main thread. -1 with
     // nothing shaped yet - xlinka

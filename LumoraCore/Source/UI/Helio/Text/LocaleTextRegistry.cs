@@ -11,7 +11,9 @@ using Lumora.Core.Networking.Sync;
 namespace Helio.UI;
 
 // update userspace and local translated fields in place so locale changes retain focus, rebind capture and scroll state
-// other fields use TranslatedText to save and sync keys plus arguments while each peer renders its own language - xlinka
+// other fields use TranslatedText to save and sync keys plus arguments while each peer renders its own language
+// a line written straight from Resolve with nothing put into it needs no Bind in userspace, the switch finds it by its
+// string. lines with arguments or anything added to them still go through Bind or their screen's own rebuild - xlinka
 public static class LocaleTextRegistry
 {
     // destroyed panels leave dead entries. sweeping per registration is quadratic on a screen build, so sweep once
@@ -70,7 +72,8 @@ public static class LocaleTextRegistry
         if (field.Value != resolved)
             field.Value = resolved;
 
-        if (!source.IsKey)
+        // a pattern without a key still changes with the language when its arguments are lines
+        if (!source.IsKey && source.Args == null)
         {
             Unbind(field);
             return;
@@ -128,6 +131,7 @@ public static class LocaleTextRegistry
     private static void Reresolve()
     {
         HashSet<Canvas>? dirty = null;
+        var keys = LocaleManager.KeysByLine();
         lock (_live)
         {
             Sweep();
@@ -141,6 +145,7 @@ public static class LocaleTextRegistry
                     _stale.Add(field);
                     continue;
                 }
+                entry.Source = LocaleLines.Swap(in entry.Source, keys);
                 string resolved = entry.Source.Resolve();
                 entry.Written = resolved;
                 if (field.Value == resolved)
@@ -158,9 +163,64 @@ public static class LocaleTextRegistry
             _sweptAt = _live.Count;
         }
 
-        if (dirty == null)
-            return;
         // outside the lock, a layout pass can build UI and building UI registers text
+        if (dirty != null)
+        {
+            foreach (var canvas in dirty)
+                canvas.MarkLayoutDirty();
+        }
+
+        if (Engine.Current?.WorldManager?.UserspaceWorld is not { IsDestroyed: false } userspace)
+            return;
+        if (userspace.IsOnWorldThread)
+            SwapPlainLines(userspace, keys);
+        else
+            userspace.RunSynchronously(() => SwapPlainLines(userspace, keys));
+    }
+
+    // button tips, placeholders, window titles, pill labels, any userspace field still holding a table's own string. typed
+    // text stays as typed even where it started as one of our lines -xlinka
+    private static void SwapPlainLines(World world, Dictionary<string, string> keys)
+    {
+        if (world.IsDestroyed || world.IsDisposed || world.RootSlot is not { IsDestroyed: false } root)
+            return;
+        var found = new List<IField<string>>();
+        var holders = new List<ILocaleLineHolder>();
+        var open = new Stack<Slot>();
+        open.Push(root);
+        while (open.Count > 0)
+        {
+            var slot = open.Pop();
+            foreach (var child in slot.Children)
+                open.Push(child);
+            foreach (var component in slot.Components)
+            {
+                if (component is ILocaleLineHolder holder)
+                    holders.Add(holder);
+                for (int i = 0; i < component.SyncMemberCount; i++)
+                {
+                    if (component.GetSyncMember(i) is not IField<string> { IsDriven: false } field
+                        || field.Value is not { Length: > 0 } shown || !keys.ContainsKey(shown))
+                        continue;
+                    if (component is TextInput input && ReferenceEquals(field, input.Text))
+                        continue;
+                    found.Add(field);
+                }
+            }
+        }
+
+        var dirty = new HashSet<Canvas>();
+        foreach (var field in found)
+        {
+            string line = LocaleLines.Swap(field.Value, keys);
+            if (field.IsDestroyed || !field.CanWrite || ReferenceEquals(field.Value, line))
+                continue;
+            field.Value = line;
+            if (SlotOf(field)?.GetComponentInParents<Canvas>() is { IsDestroyed: false } canvas)
+                dirty.Add(canvas);
+        }
+        foreach (var holder in holders)
+            holder.SwapLines(keys);
         foreach (var canvas in dirty)
             canvas.MarkLayoutDirty();
     }

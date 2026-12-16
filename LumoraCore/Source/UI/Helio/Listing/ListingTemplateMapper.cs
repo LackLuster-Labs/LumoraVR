@@ -20,6 +20,10 @@ public abstract class ListingRow
 
     public virtual void OnSelectionChanged() { }
 
+    // a row right above or below that is part of the same card, see ListingRowTemplate.Joined. set before Bind
+    public bool JoinsAbove { get; internal set; }
+    public bool JoinsBelow { get; internal set; }
+
     // drop anything that would keep the previous item alive while pooled
     public virtual void Unbind() { }
 }
@@ -33,6 +37,17 @@ public abstract class ListingRowTemplate
     // false = transparent pill for section headers and separators. the BorderedImage still gets attached untinted, a
     // row needs one graphic or its chunk bakes empty
     public virtual bool UsesRowBackground => true;
+
+    // neighbours that are both Joined get no gap, and the CardRow on the row slot gets told where the card starts and ends
+    public virtual bool Joined => false;
+
+    // false = no hairline between this item's row and the next one of its card
+    public virtual bool RuleBelow(ListingItem item) => true;
+
+    public virtual float GapTo(ListingRowTemplate next, float spacing) => Joined && next.Joined ? 0f : spacing + next.GapAbove;
+
+    // on top of the lists own spacing, ignored on the first row
+    public virtual float GapAbove => 0f;
 
     // once per pooled row before Build. default is the pill row, label left and controls right, override for stacked
     // or grid rows

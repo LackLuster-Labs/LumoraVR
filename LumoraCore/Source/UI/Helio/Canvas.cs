@@ -566,6 +566,10 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
 
     public RectTransform? RootRectTransform => _rootRect;
 
+    // canvas units, the size the meshes on screen were laid out at. the arranged rect runs ahead of it while a build is
+    // on its way
+    public float2 DrawnSize { get; private set; }
+
     private Slot? _transparencySortRoot;
 
     internal Slot TransparencySortRoot
@@ -676,6 +680,11 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             Cursor = LaserCursor.Default,
         };
     }
+
+    // true for a control this beam hovers or holds down, also when that control went away mid press. bare panel doesnt count
+    public bool HasControlUnder(InteractionBeam laser)
+        => _pointers.TryGetValue(PointerKey(GetInteractionSource(laser), GetPointerId(laser)), out var state)
+            && (state.Pressed != null || state.Hovered != null);
 
     public string? LaserTip(InteractionBeam laser) => HoveredTip(GetInteractionSource(laser), GetPointerId(laser));
 
@@ -1143,7 +1152,9 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             // or a dash window raised by the press comes back after its own Close or Minimize, bloody stupid - xlinka
             if (began)
             {
-                TextInput.PressedAt((hovered as Component)?.Slot ?? Slot, actor);
+                var pressedSlot = (hovered as Component)?.Slot ?? Slot;
+                TextInput.PressedAt(pressedSlot, actor);
+                Dropdown.PressedAt(pressedSlot, actor);
                 PressBegan?.Invoke(hovered, context);
                 state.Pressed?.NotifyPress(in context);
             }
@@ -2139,6 +2150,8 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             return;
 
         UpdateTransparencySortRoot();
+        if (_rootRect != null)
+            DrawnSize = new float2(_rootRect.ArrangedRect.width, _rootRect.ArrangedRect.height);
         int baseOrder = Overlay.Value && !DrawsOverlay ? 0 : SortingOrder.Value;
 
         if (_cycleRenderRoot)

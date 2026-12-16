@@ -29,6 +29,8 @@ public sealed class LocalMeshSource : ProceduralMesh
         else
             _incoming = built;
         RegenerateMesh();
+        // the batch's mesh is the graphics worker's again from here, reading it any later can catch it half rebuilt
+        _source = null;
     }
 
     // for the hook, take once. the build of the mesh this holds now, or null
@@ -45,6 +47,16 @@ public sealed class LocalMeshSource : ProceduralMesh
 
     protected override void UpdateMeshData(PhosMesh mesh)
     {
+        if (_source == null)
+        {
+            // no new mesh was handed over, like on the build at start, so keep the copy thats already here - xlinka
+            if (WireframeBarycentrics.Value)
+            {
+                SurfacePacking.Drop(_built);
+                _built = null;
+            }
+            return;
+        }
         CopyMesh(_source, mesh);
         SurfacePacking.Drop(_built);
         _built = _incoming;
@@ -60,14 +72,9 @@ public sealed class LocalMeshSource : ProceduralMesh
         _built = null;
     }
 
-    private static void CopyMesh(PhosMesh? source, PhosMesh target)
+    private static void CopyMesh(PhosMesh source, PhosMesh target)
     {
         target.Clear();
-        if (source == null)
-        {
-            return;
-        }
-
         target.HasNormals = source.HasNormals;
         target.HasTangents = source.HasTangents;
         target.HasColors = source.HasColors;

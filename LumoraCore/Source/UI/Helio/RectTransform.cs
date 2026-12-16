@@ -182,7 +182,12 @@ public class RectTransform : Component
             return;
 
         if (ParticipatesInParentLayout())
+        {
+            // the parent measures the children of its last pass and one that was just switched on isnt in there, so its siblings get
+            // squeezed for room that was never counted. clearing the list makes the parent look again - xlinka
+            Slot?.Parent?.GetComponent<RectTransform>()?.ClearRectChildren();
             canvas.MarkVisibilityDirty();
+        }
         else
             canvas.MarkVisibilityDirty(this);
     }

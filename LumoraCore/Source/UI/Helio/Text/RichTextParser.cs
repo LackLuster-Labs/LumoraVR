@@ -88,10 +88,15 @@ public static class RichTextParser
     [System.ThreadStatic]
     private static List<Open>? t_stack;
 
+    // true = tag colours are written the way they look on screen and get turned linear here, false = used as written - xlinka
+    [System.ThreadStatic]
+    private static bool t_trueColors;
+
     public static void Parse(string? input, in color baseColor, StringBuilder text, List<color> colors, List<byte> styles, List<float> sizes, List<color> marks, List<string?> sprites,
-        List<AlignMark> alignMarks, List<LineHeightMark> lineHeightMarks, List<FontMark> fontMarks, float baseSize = 0f)
+        List<AlignMark> alignMarks, List<LineHeightMark> lineHeightMarks, List<FontMark> fontMarks, float baseSize = 0f, bool trueColors = false)
     {
         t_baseSize = baseSize;
+        t_trueColors = trueColors;
         text.Clear();
         colors.Clear();
         styles.Clear();
@@ -515,6 +520,14 @@ public static class RichTextParser
     // #rgb, #rgba, #rrggbb, #rrggbbaa or a name. hasAlpha = the value carried its own alpha, else defaultAlpha
     // names never carry one
     private static bool TryParseColor(string value, float defaultAlpha, out color result, out bool hasAlpha)
+    {
+        bool read = TryReadColor(value, defaultAlpha, out result, out hasAlpha);
+        if (read && t_trueColors)
+            result = result.ToLinear();
+        return read;
+    }
+
+    private static bool TryReadColor(string value, float defaultAlpha, out color result, out bool hasAlpha)
     {
         result = color.White;
         hasAlpha = false;

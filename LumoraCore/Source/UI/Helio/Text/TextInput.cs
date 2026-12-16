@@ -60,8 +60,11 @@ public sealed class TextInput : PointerElement, IGripSource, IGripReceiver
     private KeyRepeat _downRepeat;
     // the text as focus came in, a blur that typed nothing submits nothing
     private string _focusText = string.Empty;
+    private ulong _focusedAt;
 
     public bool IsFocused => ReferenceEquals(_focused, this);
+
+    public ILineHolder? Lines { get; set; }
 
     // true during an Enter from any source. FocusLost runs first, and a phone or Steam keyboard Enter has no key for
     // the handler to check
@@ -210,6 +213,9 @@ public sealed class TextInput : PointerElement, IGripSource, IGripReceiver
         var kb = Engine.Current?.InputInterface?.Keyboard;
         if (kb == null)
             return;
+        // the key that moved on from the line above is still down this update and isnt this line's
+        if (Lines != null && _focusedAt == World.Time.UpdateIndex)
+            return;
 
         string value = Text.Value ?? string.Empty;
         ClampCaret(value);
@@ -249,6 +255,8 @@ public sealed class TextInput : PointerElement, IGripSource, IGripReceiver
         double now = World?.Time?.TotalTime ?? 0.0;
         int backs = Presses(kb, Key.Backspace, ref _backspaceRepeat, now);
         int deletes = Presses(kb, Key.Delete, ref _deleteRepeat, now);
+        if (Lines != null && !changed && (backs > 0 && Leaves(value, LineExit.Back) || deletes > 0 && Leaves(value, LineExit.Delete)))
+            return;
         for (int i = 0; i < backs; i++) changed |= word ? DeleteWordBack(ref value) : DeleteBack(ref value);
         for (int i = 0; i < deletes; i++) changed |= word ? DeleteWordForward(ref value) : DeleteForward(ref value);
 
@@ -256,6 +264,9 @@ public sealed class TextInput : PointerElement, IGripSource, IGripReceiver
         int rights = Presses(kb, Key.RightArrow, ref _rightRepeat, now);
         int ups = Presses(kb, Key.UpArrow, ref _upRepeat, now);
         int downs = Presses(kb, Key.DownArrow, ref _downRepeat, now);
+        if (Lines != null && !changed && !shift && (lefts > 0 && Leaves(value, LineExit.Left) || rights > 0 && Leaves(value, LineExit.Right)
+            || ups > 0 && Leaves(value, LineExit.Up) || downs > 0 && Leaves(value, LineExit.Down)))
+            return;
         for (int i = 0; i < lefts; i++) { MoveCaret(StepLeft(value, shift, word), shift); caretMoved = true; }
         for (int i = 0; i < rights; i++) { MoveCaret(StepRight(value, shift, word), shift, value.Length); caretMoved = true; }
         // Home/End are line relative, single line has no newlines so nothing changes there
@@ -284,8 +295,24 @@ public sealed class TextInput : PointerElement, IGripSource, IGripReceiver
         if (changed || caretMoved)
             UpdateDisplay();
 
+        if (enter && IsFocused && Leaves(Text.Value ?? string.Empty, LineExit.Enter)) return;
         if (enter) { Submit(); return; }
         if (escape) { Cancel(); return; }
+    }
+
+    // true when Lines took the key. up and down always get offered since only Lines knows where the drawn rows of a
+    // wrapped line are
+    private bool Leaves(string value, LineExit exit)
+    {
+        if (Lines is not { } lines)
+            return false;
+        bool atEnd = exit switch
+        {
+            LineExit.Back or LineExit.Left => _caret <= 0 && !HasSelection(),
+            LineExit.Delete or LineExit.Right => _caret >= value.Length && !HasSelection(),
+            _ => true,
+        };
+        return atEnd && lines.Leave(this, exit);
     }
 
     private void ResetRepeats()
@@ -540,6 +567,8 @@ public sealed class TextInput : PointerElement, IGripSource, IGripReceiver
         using var use = new LocalUse(this);
         string value = Text.Value ?? string.Empty;
         ClampCaret(value);
+        if (Leaves(value, LineExit.Back))
+            return;
         if (DeleteBack(ref value))
             ApplyValue(value);
         UpdateDisplay();
@@ -551,6 +580,8 @@ public sealed class TextInput : PointerElement, IGripSource, IGripReceiver
         using var use = new LocalUse(this);
         string value = Text.Value ?? string.Empty;
         ClampCaret(value);
+        if (Leaves(value, LineExit.Delete))
+            return;
         if (DeleteForward(ref value)) ApplyValue(value);
         UpdateDisplay();
     }
@@ -564,6 +595,8 @@ public sealed class TextInput : PointerElement, IGripSource, IGripReceiver
         if (!CanType)
             return;
         using var use = new LocalUse(this);
+        if (Leaves(Text.Value ?? string.Empty, LineExit.Enter))
+            return;
         if (!BreaksLine(shift))
         {
             Submit();
@@ -597,6 +630,8 @@ public sealed class TextInput : PointerElement, IGripSource, IGripReceiver
         using var use = new LocalUse(this);
         string value = Text.Value ?? string.Empty;
         ClampCaret(value);
+        if (Leaves(value, delta < 0 ? LineExit.Left : LineExit.Right))
+            return;
         int target = _caret;
         for (int i = 0; i < System.Math.Min(System.Math.Abs((long)delta), value.Length); i++)
             target = delta < 0 ? TextElements.Previous(value, target) : TextElements.Next(value, target);
@@ -612,6 +647,8 @@ public sealed class TextInput : PointerElement, IGripSource, IGripReceiver
         using var use = new LocalUse(this);
         string value = Text.Value ?? string.Empty;
         ClampCaret(value);
+        if (Leaves(value, up ? LineExit.Up : LineExit.Down))
+            return;
         MoveCaret(CaretLineStep(value, _caret, up), false, value.Length);
         UpdateDisplay();
     }
@@ -712,6 +749,8 @@ public sealed class TextInput : PointerElement, IGripSource, IGripReceiver
         if (!CanType || string.IsNullOrEmpty(text))
             return;
         using var use = new LocalUse(this);
+        if (Lines?.Paste(this, text) == true)
+            return;
         if (!Multiline.Value)
         {
             TypeString(text);
@@ -743,6 +782,7 @@ public sealed class TextInput : PointerElement, IGripSource, IGripReceiver
         using var use = new LocalUse(this);
         ResetRefusalNotice();
         _focused = this;
+        _focusedAt = World?.Time.UpdateIndex ?? 0UL;
         ResetRepeats();
         _focusText = Text.Value ?? string.Empty;
         _caret = _focusText.Length;
@@ -769,7 +809,7 @@ public sealed class TextInput : PointerElement, IGripSource, IGripReceiver
         field.Unfocus();
     }
 
-    private static bool KeepsFocus(Slot slot)
+    internal static bool KeepsFocus(Slot slot)
     {
         foreach (var component in slot.Components)
         {
@@ -855,7 +895,8 @@ public sealed class TextInput : PointerElement, IGripSource, IGripReceiver
 
     public IGrabbable? TryCreateProxy(Grabber grabber, in float3 spawnPoint)
     {
-        if (Mask.Value || World == null || !CanInteract)
+        // one line of a longer text isnt a card by itself, gripping it carries the whole board
+        if (Mask.Value || World == null || !CanInteract || Lines != null)
             return null;
         var editor = Slot?.GetComponentInParents<EditorRow>();
         return editor != null

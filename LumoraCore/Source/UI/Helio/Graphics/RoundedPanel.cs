@@ -154,7 +154,7 @@ public sealed class RoundedPanel : Graphic
 
     private static int CornerSegments(float radius) => System.Math.Clamp((int)MathF.Ceiling(radius / 4f), 4, 32);
 
-    private static List<float2> RoundedPerimeter(in Rect rect, float radius, int perCorner)
+    internal static List<float2> RoundedPerimeter(in Rect rect, float radius, int perCorner)
     {
         // perimeter points CCW, corner arcs only, the center fan spans the straight edges
         var pts = new List<float2>((perCorner + 1) * 4);
@@ -165,7 +165,7 @@ public sealed class RoundedPanel : Graphic
         return pts;
     }
 
-    private static void EmitPolygon(PhosMesh mesh, PhosTriangleSubmesh submesh, List<float2> pts,
+    internal static void EmitPolygon(PhosMesh mesh, PhosTriangleSubmesh submesh, List<float2> pts,
         in color tint, Rect? clipRect)
     {
         if (clipRect is Rect clip)
