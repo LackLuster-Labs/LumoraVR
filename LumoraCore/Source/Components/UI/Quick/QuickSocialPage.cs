@@ -1,12 +1,14 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
-using System;
 using System.Collections.Generic;
 using Helio.UI;
 using Helio.UI.Listing;
+using Lumora.Core.Components.UI.Worlds;
 using Lumora.Core.Localization;
 using Lumora.Core.Math;
+using Lumora.Core.Social;
+using Lumora.Core.WorldBrowsing;
 using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI;
@@ -15,179 +17,187 @@ namespace Lumora.Core.Components.UI;
 [UserspaceOnly]
 public sealed class QuickSocialPage : QuickPage
 {
-    private const float TilesHeight = 84f;
-    private const float ListHeadingTop = 100f;
-    private const float ListTop = 128f;
-    private const float RowGap = 8f;
-    private const int MaxRows = 4;
-    // chips lay from the right edge in, Chat is on every row so it takes the edge and Join comes and goes beside it
-    private const int JoinChip = 0;
-    private const int ChatChip = 1;
+    private const float HeadHeight = 32f;
+    private const float WordsMove = 20f;
 
-    private QuickTile? _friends;
-    private QuickTile? _groups;
-    private QuickTile? _messages;
-    private QuickTile? _requests;
-    private Text? _listHeading;
-    private Text? _more;
-    private Text? _empty;
-    private Slot? _signIn;
-    private readonly QuickPersonRow?[] _rows = new QuickPersonRow?[MaxRows];
-    private readonly List<FriendInfo> _online = new();
-    private readonly Dictionary<string, string> _refused = new(StringComparer.Ordinal);
+    private SocialDesk _desk = null!;
+    private Text? _count;
+    private SocialChip? _all;
+    private Slot? _listHost;
+    private SocialList? _list;
+    private SocialJoinStrip? _strip;
+    private ISocialService? _bound;
+    private bool _dirty = true;
+    private bool _shown;
+    private float _age;
+    private World? _focused;
 
-    public override LocaleText Title => QuickLocale.TabSocial;
+    public override LocaleText Title => QuickLocale.TabFriends;
 
-    internal QuickTile? FriendsTile => _friends;
-    internal QuickTile? GroupsTile => _groups;
-    internal QuickTile? MessagesTile => _messages;
-    internal QuickTile? RequestsTile => _requests;
-    internal IReadOnlyList<QuickPersonRow?> Rows => _rows;
+    internal SocialList? List => _list;
+    internal SocialChip? AllChip => _all;
+    internal SocialJoinStrip? Strip => _strip;
     public int OnlineShown { get; private set; }
-    public Slot? SignInSlot => _signIn;
 
     protected override void Build(Slot root, Dashboard dash)
     {
-        var tiles = Cells(Band(root, "Tiles", 0f, TilesHeight), 4, 12f);
-        _friends = QuickTile.Inline(dash, tiles[0], "friends", ActionColour.Of(ActionColour.Friends), QuickLocale.Friends,
-            () => QuickActions.Friends(Dash));
-        _groups = QuickTile.Inline(dash, tiles[1], "groups", ActionColour.Of(ActionColour.Groups), QuickLocale.Groups,
-            () => QuickActions.Groups(Dash));
-        _messages = QuickTile.Inline(dash, tiles[2], "chat", ActionColour.Of(ActionColour.Messages), QuickLocale.Messages,
-            () => QuickActions.Messages(Dash));
-        _requests = QuickTile.Inline(dash, tiles[3], "plus", ActionColour.Of(ActionColour.Requests), QuickLocale.Requests,
-            () => QuickActions.Requests(Dash));
+        _desk = new SocialDesk(this, Redraw);
+        var head = Band(root, "Head", 0f, HeadHeight);
+        head.AttachComponent<DrawBatchRoot>();
+        var row = QuickCentre.Row(head, "Row", 8f, Helio.UI.Layout.MainAxisAlignment.Start);
+        _count = QuickCentre.Word(row, "Count", Semibold(dash), DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Left);
+        var spring = QuickCentre.Box(row, "Spring", 0f, 1f);
+        spring.GetComponent<Helio.UI.Layout.LayoutElement>()!.FlexibleWidth.Value = 1f;
+        _all = new SocialChip(dash, row, "All", _ => Menu?.OpenSocial(QuickMenu.SocialSection.Friends));
+        _all.Set(new SocialDeed(SocialAct.Open, SocialText.SeeAll.Resolve(), null));
 
-        _listHeading = Heading(root, dash, "OnlineHeading", ListHeadingTop, QuickLocale.OnlineNow);
-        _more = SettingsUI.Label(root, "More", Semibold(dash), DashTheme.FontSmall, DashTheme.Accent, TextHorizontalAlignment.Right,
-            new float2(0f, 1f), new float2(1f, 1f), new float2(0f, -(ListHeadingTop + 22f)), new float2(-2f, -ListHeadingTop));
-        var moreButton = _more.Slot.AttachComponent<Button>();
-        moreButton.Clicked += (_, _) => QuickActions.Friends(Dash);
-
-        for (int i = 0; i < MaxRows; i++)
-        {
-            var host = Band(root, "Online" + i, ListTop + i * (QuickPersonRow.Height + RowGap), QuickPersonRow.Height);
-            _rows[i] = QuickPersonRow.Build(dash, host, PressRow, 86f, 86f);
-            host.ActiveSelf.Value = false;
-        }
-
-        _empty = SettingsUI.Label(root, "Empty", Regular(dash), DashTheme.FontBody, DashTheme.TextDim, TextHorizontalAlignment.Left,
-            new float2(0f, 1f), new float2(1f, 1f), new float2(2f, -(ListTop + 40f)), new float2(0f, -ListTop));
-        _empty.WordWrap.Value = true;
-        _empty.HitTarget.Value = false;
-
-        _signIn = Band(root, "SignIn", ListTop + 48f, 40f, 0f, 0f);
-        SettingsUI.SetAnchors(SettingsUI.Rect(_signIn), new float2(0f, 1f), new float2(0f, 1f));
-        SettingsUI.SetOffsets(SettingsUI.Rect(_signIn), new float2(0f, -(ListTop + 88f)), new float2(180f, -(ListTop + 48f)));
-        var chip = SettingsChip.Build(_signIn, Semibold(dash), DashTheme.FontBody, DashTheme.RadiusControl);
-        QuickCentre.Ink(chip.Text);
-        var hue = ActionColour.Of(ActionColour.Profile);
-        chip.SetPaint(hue.WithAlpha(0.22f), hue.WithAlpha(0.34f), hue.WithAlpha(0.6f), DashTheme.GlyphInk(hue), 1.25f);
-        LocaleTextRegistry.Bind(chip.Text, QuickLocale.SignIn);
-        chip.Button.Clicked += (_, _) => SignIn();
-        _signIn.ActiveSelf.Value = false;
+        _listHost = SettingsUI.Fill(root, "List", 0f, 8f, 0f, HeadHeight + 8f);
+        _list = new SocialList(dash, _listHost, SocialCard.Small, Press, thinBar: true);
+        _strip = new SocialJoinStrip(dash, SettingsUI.Child(root, "Joining", float2.Zero, new float2(1f, 0f), new float2(0f, 8f), new float2(0f, 8f + SocialJoinStrip.Height)));
     }
 
-    private void SignIn()
+    private void Press(SocialEntry entry, SocialAct act)
     {
-        var dash = Dash;
-        if (dash?.DeskScreen is HomeScreen home)
-            home.OpenSignIn();
-        else
-            dash?.TopBar?.Account?.OpenSignInDialog();
+        if (act is SocialAct.Join or SocialAct.WaitPlace)
+        {
+            string? session = Engine.Current?.Social?.FindFriend(entry.AccountId ?? string.Empty)?.Presence?.SessionId;
+            if (FriendJoinAccess.OpenHere(session) != null)
+                World?.RunInUpdates(1, QuickActions.CloseDash);
+            else
+                _strip?.Pressed(session);
+        }
+        _desk.Press(entry, act);
     }
 
-    private void PressRow(QuickPersonRow row, int chip)
+    private void Redraw() => _dirty = true;
+
+    private void OnSomeone(string accountId) => _dirty = true;
+
+    private void Bind(ISocialService? social)
     {
-        if (row.Tag is not FriendInfo friend)
+        if (ReferenceEquals(social, _bound))
             return;
-        if (chip == ChatChip)
+        if (_bound != null)
         {
-            QuickActions.Chat(Dash, friend.UserId);
-            return;
+            _bound.Changed -= Redraw;
+            _bound.PresenceChanged -= OnSomeone;
+            _bound.ProfileChanged -= OnSomeone;
         }
-        var id = friend.UserId;
-        FriendJoin.Go(friend.Presence, World, Dash, reason =>
+        _bound = social;
+        if (social != null)
         {
-            _refused[id] = reason;
+            social.Changed += Redraw;
+            social.PresenceChanged += OnSomeone;
+            social.ProfileChanged += OnSomeone;
+        }
+        _dirty = true;
+    }
+
+    public override void OnDestroy()
+    {
+        Bind(null);
+        base.OnDestroy();
+    }
+
+    protected override void OnShown()
+    {
+        _shown = true;
+        WorldDirectory.Wake();
+        if (Engine.Current?.Social is { IsReady: true } social && Dash != null)
+            QuickFaces.Of(Dash).FetchAhead(social);
+    }
+
+    protected override void OnHidden()
+    {
+        _shown = false;
+        _strip?.Drop();
+        _desk.Refused.Clear();
+        _dirty = true;
+    }
+
+    public override void OnCommonUpdate()
+    {
+        base.OnCommonUpdate();
+        if (!Built || !_shown)
+            return;
+        _list!.Step();
+        if (_dirty)
             Poll();
-        });
     }
 
     protected override void Poll()
     {
-        if (_friends == null)
+        if (_list == null)
             return;
         var social = Engine.Current?.Social;
-        bool signedIn = social is { IsReady: true } && social.SelfId != null;
-        string? signedOut = signedIn ? null : QuickLocale.SignedOut.Resolve();
-        _friends.SetAvailable(signedOut);
-        _groups!.SetAvailable(signedOut);
-        _messages!.SetAvailable(signedOut);
-        _requests!.SetAvailable(signedOut);
+        Bind(social);
+        if (_strip!.Step())
+            SettingsUI.SetOffsets(SettingsUI.Rect(_listHost!), new float2(0f, _strip.Shown ? 8f + SocialJoinStrip.Height + 8f : 8f), new float2(0f, -(HeadHeight + 8f)));
+        // which friends count as with you depends on the focused world
+        var focused = Engine.Current?.WorldManager?.FocusedWorld;
+        if (!ReferenceEquals(focused, _focused))
+        {
+            _focused = focused;
+            _dirty = true;
+        }
+        _age += PollInterval;
+        if (_age > WordsMove)
+        {
+            _age = 0f;
+            _dirty = true;
+        }
+        if (!_dirty)
+            return;
+        _dirty = false;
 
-        _online.Clear();
-        int unread = 0;
-        int waiting = 0;
+        bool signedIn = social?.SelfId != null;
+        var online = new List<FriendInfo>();
         if (signedIn)
         {
             foreach (var friend in social!.Friends)
             {
                 if (PeopleFormat.IsOnline(friend.Presence?.Mode))
-                    _online.Add(friend);
+                    online.Add(friend);
             }
-            _online.Sort((a, b) => a.Pinned != b.Pinned ? (a.Pinned ? -1 : 1)
-                : string.Compare(a.Username, b.Username, StringComparison.OrdinalIgnoreCase));
-            unread = social.UnreadTotal;
-            foreach (var request in social.Requests)
-            {
-                if (request.Incoming)
-                    waiting++;
-            }
+            online.Sort(SocialPlaces.ByName);
         }
-        _friends.SetNote(signedIn ? QuickLocale.Online(_online.Count).Resolve() : string.Empty);
-        _groups.SetNote(string.Empty);
-        _messages.SetNote(unread > 0 ? QuickLocale.Unread(unread).Resolve() : string.Empty);
-        _messages.SetBadge(unread);
-        _requests.SetNote(waiting > 0 ? QuickLocale.Waiting(waiting).Resolve() : string.Empty);
-        _requests.SetBadge(waiting);
+        OnlineShown = online.Count;
+        ListingStyle.SetText(_count!, signedIn && online.Count > 0 ? SocialText.Online(online.Count).Resolve() : string.Empty);
+        _all!.Show(signedIn);
+        _all.Set(new SocialDeed(SocialAct.Open, SocialText.SeeAll.Resolve(), null));
 
-        int shown = System.Math.Min(_online.Count, MaxRows);
-        OnlineShown = shown;
-        for (int i = 0; i < MaxRows; i++)
+        _list.Begin(keepPlace: true);
+        if (!signedIn)
         {
-            var row = _rows[i]!;
-            bool on = i < shown;
-            ListingStyle.SetActive(row.Slot, on);
-            if (!on)
+            _list.Add(new SocialNoteItem("out", QuickLocale.SignedOut.Resolve()) { Icon = "avatar", Button = QuickLocale.SignIn.Resolve(), Press = SignIn });
+        }
+        else if (!social!.IsReady)
+        {
+            _list.Add(new SocialNoteItem("wait", PeopleLocale.Loading.Resolve()));
+            _age = WordsMove;
+        }
+        else if (online.Count == 0)
+        {
+            bool none = social.Friends.Count == 0;
+            _list.Add(new SocialNoteItem("nobody", (none ? SocialText.NoFriends : QuickLocale.NobodyOnline).Resolve())
             {
-                row.Tag = null;
-                continue;
-            }
-            var friend = _online[i];
-            row.Tag = friend;
-            string where = _refused.TryGetValue(friend.UserId, out var refusal) ? refusal : PeopleFormat.WhereLine(friend.Presence);
-            row.Bind(friend.Username, PeopleFormat.NameColor(friend.NameColor), where, PeopleFormat.StatusColor(friend.Presence?.Mode), friend.UserId);
-            var chatHue = ActionColour.Of(ActionColour.Messages);
-            row.SetChip(ChatChip, QuickLocale.Chat.Resolve(), chatHue, true, true);
-            bool canJoin = FriendJoinAccess.CanJoin(friend.Presence);
-            bool located = FriendJoinAccess.HasLocation(friend.Presence);
-            row.SetChip(JoinChip, QuickLocale.Join.Resolve(), ActionColour.Of(ActionColour.Join), located, canJoin,
-                canJoin ? string.Empty : FriendJoinAccess.Reason(friend.Presence).Resolve());
+                Button = (none ? SocialText.Find : SocialText.All).Resolve(), Press = () => Menu?.OpenSocial(QuickMenu.SocialSection.Friends),
+            });
         }
+        foreach (var friend in online)
+        {
+            var line = new SocialCardsItem("on." + friend.UserId);
+            line.People.Add(SocialPlaces.FriendEntry(social!, friend, _desk.Refused));
+            _list.Add(line);
+        }
+        _list.End();
+    }
 
-        if (_more != null)
-        {
-            int rest = _online.Count - shown;
-            ListingStyle.SetText(_more, rest > 0 ? "+" + rest : string.Empty);
-        }
-        if (_empty != null)
-        {
-            string text = !signedIn ? QuickLocale.SignedOut.Resolve() : shown == 0 ? QuickLocale.NobodyOnline.Resolve() : string.Empty;
-            ListingStyle.SetText(_empty, text);
-            ListingStyle.SetActive(_empty.Slot, text.Length > 0);
-        }
-        if (_signIn != null)
-            ListingStyle.SetActive(_signIn, !signedIn && Engine.Current?.CDNClient?.IsAuthenticated != true);
+    private void SignIn()
+    {
+        if (Dash?.DeskScreen is HomeScreen home)
+            home.OpenSignIn();
+        else
+            Dash?.TopBar?.Account?.OpenSignInDialog();
     }
 }
