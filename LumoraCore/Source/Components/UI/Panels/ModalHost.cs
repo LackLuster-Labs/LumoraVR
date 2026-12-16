@@ -20,23 +20,22 @@ public sealed partial class ModalHost : UIComponent
     private const float PanelWidth = 560f;
     private const float SidePadding = 24f;
     private const float RowSpacing = 16f;
-    private const float TitleHeight = 40f;
+    private const float TitleHeight = 30f;
+    private const float TitleSize = 22f;
+    private const float MessageSize = 15f;
+    // fixed message height when the dialog has widgets in it, the language can change while its open
     private const float MessageHeight = 72f;
     private const float PromptHeight = 40f;
     private const float ChoiceHeight = 46f;
     private const float ChoiceSpacing = 6f;
     // past this the list scrolls, the dialog doesn't grow taller than the screen
     private const int MaxVisibleChoices = 7;
-    private const float ButtonsHeight = 52f;
-    private const float CornerRadius = DashTheme.RadiusCard;
+    private const float ButtonsHeight = 46f;
+    private const float AnswerRadius = DashTheme.RadiusControl + 2f;
 
     private static readonly color ScrimFill = DashTheme.ModalScrim;
     private static readonly color PanelFill = DashTheme.Panel;
     private static readonly color PanelBorder = DashTheme.OutlineStrong;
-    private static readonly color NeutralFill = DashTheme.Surface;
-    private static readonly color AccentFill = DashTheme.Accent;
-    private static readonly color DestructiveFill = DashTheme.Negative;
-    private static readonly color FieldFill = DashTheme.Field;
     private static readonly color TextPrimary = DashTheme.Text;
     private static readonly color TextDim = DashTheme.TextDim;
 
@@ -50,6 +49,7 @@ public sealed partial class ModalHost : UIComponent
     private ModalDialogRelay? _relay;
     private TextInput? _promptInput;
     private TextInput? _returnFocus;
+    private float _messageRoom;
 
     public bool IsOpen => _stack.Count > 0;
     public int Depth => _stack.Count;
@@ -251,7 +251,8 @@ public sealed partial class ModalHost : UIComponent
         Teardown();
 
         var font = ResolveFont();
-        var rounded = Dashboard.Of(Slot)?.RoundedSprite;
+        var dash = Dashboard.Of(Slot);
+        var strong = dash?.FontSemibold.Target ?? font;
 
         _scrim = Slot.AddSlot("ModalScrim");
         _scrim.Persistent.Value = false;
@@ -267,10 +268,11 @@ public sealed partial class ModalHost : UIComponent
 
         _panel = Slot.AddSlot("ModalPanel");
         _panel.Persistent.Value = false;
+        float width = request.FitOptions ? FittedWidth(request)
+            : request.BuildBody != null ? PanelWidth
+            : System.Math.Min(PanelWidth, AvailableSize.x - 32f);
+        _messageRoom = MessageRoom(request, font, width - SidePadding * 2f);
         float height = MeasureHeight(request);
-        float width = request.SearchChoices ? System.Math.Min(PanelWidth, AvailableSize.x - 32f)
-            : request.FitOptions ? FittedWidth(request)
-            : PanelWidth;
         var panelRect = _panel.AttachComponent<RectTransform>();
         panelRect.AnchorMin.Value = new float2(0.5f, 0.5f);
         panelRect.AnchorMax.Value = new float2(0.5f, 0.5f);
@@ -278,7 +280,7 @@ public sealed partial class ModalHost : UIComponent
         panelRect.OffsetMax.Value = new float2(width * 0.5f, height * 0.5f);
         _panel.OrderOffset.Value = 20001L;
         _panel.AttachComponent<DrawBatchRoot>().OverlayLevel = 3;
-        RoundedPanel(_panel, PanelFill, PanelBorder, rounded);
+        SettingsUI.Panel(_panel, PanelFill, PanelBorder, DashTheme.RadiusPanel);
         // eats panel background presses so they never fall through to the scrim dismiss
         _panel.AttachComponent<Button>();
 
@@ -288,7 +290,11 @@ public sealed partial class ModalHost : UIComponent
         if (request.DismissOnScrim)
             _scrim.AttachComponent<Button>().SetAction(_relay.OnScrimPressed);
         // image after the button so Button.OnAttach doesn't put a hover/press tint driver on the whole backdrop
-        _scrim.AttachComponent<Image>().Tint.Value = ScrimFill;
+        // a canvas out in a world has no dash and just goes dark
+        if (dash is { Simple: true })
+            DashScrim.Attach(_scrim);
+        else
+            _scrim.AttachComponent<Image>().Tint.Value = ScrimFill;
 
         var column = _panel.AttachComponent<VerticalLayout>();
         column.Spacing.Value = RowSpacing;
@@ -299,14 +305,14 @@ public sealed partial class ModalHost : UIComponent
         column.StretchWidth.Value = true;
         column.StretchHeight.Value = false;
 
-        AddLabel(_panel, "Title", request.Title, 26f, TextPrimary, TitleHeight, font);
-        if (!request.SearchChoices || !request.Message.IsEmpty)
-            AddLabel(_panel, "Message", request.Message, 17f, TextDim, MessageHeight + request.ExtraMessageHeight, font, wrap: true);
+        AddLabel(_panel, "Title", request.Title, TitleSize, TextPrimary, TitleHeight, dash?.FontBold.Target ?? font).Shrinks();
+        if (_messageRoom > 0f)
+            AddLabel(_panel, "Message", request.Message, MessageSize, TextDim, _messageRoom, font, wrap: true);
 
         if (request.SearchChoices)
-            BuildSearchableChoices(_panel, request, font, rounded);
+            BuildSearchableChoices(_panel, request, font);
         else if (request.Choices.Count > 0)
-            BuildChoices(_panel, request, font, rounded);
+            BuildChoices(_panel, request, font);
 
         if (request.BuildBody != null)
             BuildCustomBody(_panel, request);
@@ -314,7 +320,11 @@ public sealed partial class ModalHost : UIComponent
         if (request.Prompt)
             BuildPrompt(_panel, request, font);
 
-        BuildButtons(_panel, request, font, rounded);
+        BuildButtons(_panel, request, strong);
+
+        // a DrawBatchRoot left at level 0 draws under this panel and a long list shows up empty - xlinka
+        foreach (var chunk in _panel.GetComponentsInChildren<DrawBatchRoot>(false))
+            chunk.OverlayLevel = 3;
 
         MarkDirty();
     }
@@ -325,13 +335,9 @@ public sealed partial class ModalHost : UIComponent
         body.AttachComponent<RectTransform>();
         SetFixedHeight(body, request.BodyHeight);
         request.BuildBody!(body, this);
-        // a chunk draws in its own level's band, at 0 that's under this panel
-        foreach (var chunk in body.GetComponentsInChildren<DrawBatchRoot>(false))
-            chunk.OverlayLevel = 3;
     }
 
-    private void BuildChoices(Slot panel, ModalRequest request, IAssetProvider<FontSet>? font,
-        IAssetProvider<TextureAsset>? rounded)
+    private void BuildChoices(Slot panel, ModalRequest request, IAssetProvider<FontSet>? font)
     {
         int visible = System.Math.Min(request.Choices.Count, MaxVisibleChoices);
         float height = visible * ChoiceHeight + (visible - 1) * ChoiceSpacing;
@@ -362,31 +368,32 @@ public sealed partial class ModalHost : UIComponent
             row.AttachComponent<RectTransform>();
             SetFixedHeight(row, ChoiceHeight);
 
-            bool selected = i == request.SelectedChoice;
-            var image = RoundedPanel(row, selected ? AccentFill : NeutralFill, PanelBorder, rounded);
-
-            var button = row.AttachComponent<Button>();
+            var plate = SettingsUI.Panel(row, BigPaint.Card, BigPaint.CardRim, SettingsMetrics.ControlRadius);
+            var button = row.AttachComponent<RoundedButton>();
+            button.CornerRadius.Value = SettingsMetrics.ControlRadius;
             button.SetAction(_relay!.OnChoicePressed);
+            int index = i;
+            button.HoverEntered += _ => PaintChoice(plate, request.SelectedChoice == index, hovered: true);
+            button.HoverExited += _ => PaintChoice(plate, request.SelectedChoice == index, hovered: false);
             _relay.Choices.Add(button);
-            _relay.ChoicePanels.Add(image);
+            _relay.ChoicePanels.Add(plate);
+            PaintChoice(plate, i == request.SelectedChoice, hovered: false);
 
-            AddChoiceLabel(row, choice.Label, 17f, TextPrimary, font, TextHorizontalAlignment.Left,
-                new float2(0f, 0f), new float2(0.68f, 1f), new float2(14f, 0f), float2.Zero);
-            Text? detail = null;
-            if (!string.IsNullOrEmpty(choice.Detail.Resolve()))
-                detail = AddChoiceLabel(row, choice.Detail, 14f, DetailColor(selected), font, TextHorizontalAlignment.Right,
-                    new float2(0.68f, 0f), new float2(1f, 1f), float2.Zero, new float2(-14f, 0f));
-            _relay.ChoiceDetails.Add(detail);
+            bool detailed = !string.IsNullOrEmpty(choice.Detail.Resolve());
+            AddChoiceLabel(row, choice.Label, MessageSize, TextPrimary, font, TextHorizontalAlignment.Left,
+                float2.Zero, new float2(detailed ? 0.68f : 1f, 1f), new float2(14f, 0f), new float2(detailed ? 0f : -14f, 0f)).Shrinks();
+            if (detailed)
+                AddChoiceLabel(row, choice.Detail, DashTheme.FontSmall, TextDim, font, TextHorizontalAlignment.Right,
+                    new float2(0.68f, 0f), float2.One, float2.Zero, new float2(-14f, 0f)).Shrinks();
         }
-
-        // the scroller puts its content in its own chunk and a chunk draws in its own levels band
-        // at 0 every row draws under this panel at level 2 and a long list shows empty
-        foreach (var chunk in host.GetComponentsInChildren<DrawBatchRoot>(false))
-            chunk.OverlayLevel = 3;
     }
 
-    // dim grey vanishes on the accent of a picked row
-    private static color DetailColor(bool selected) => selected ? DashTheme.OnAccent : TextDim;
+    private static void PaintChoice(RoundedPanel plate, bool picked, bool hovered)
+    {
+        if (!plate.IsDestroyed)
+            SettingsUI.SetPaint(plate, picked ? BigPaint.On(DashTheme.Accent, hovered) : hovered ? BigPaint.CardHover : BigPaint.Card,
+                picked ? BigPaint.OnRim(DashTheme.Accent) : BigPaint.CardRim);
+    }
 
     private static Text AddChoiceLabel(Slot parent, LocaleText text, float size, color tint,
         IAssetProvider<FontSet>? font, TextHorizontalAlignment align,
@@ -421,23 +428,7 @@ public sealed partial class ModalHost : UIComponent
         if (panels != null)
         {
             for (int i = 0; i < panels.Count; i++)
-            {
-                var panel = panels[i];
-                if (panel == null || panel.IsDestroyed)
-                    continue;
-                panel.Tint.Value = i == index ? AccentFill : NeutralFill;
-            }
-        }
-
-        var details = _relay?.ChoiceDetails;
-        if (details != null)
-        {
-            for (int i = 0; i < details.Count; i++)
-            {
-                var detail = details[i];
-                if (detail != null && !detail.IsDestroyed)
-                    detail.Color.Value = DetailColor(i == index);
-            }
+                PaintChoice(panels[i], i == index, hovered: i == index);
         }
 
         try
@@ -460,13 +451,8 @@ public sealed partial class ModalHost : UIComponent
         host.AttachComponent<RectTransform>();
         SetFixedHeight(host, PromptHeight);
 
-        var builder = new UIBuilder(host);
-        builder.Font(font)
-            .TextColor(TextPrimary)
-            .ForegroundColor(AccentFill)
-            .BackgroundColor(FieldFill);
-        var input = builder.TextInput(request.PromptInitial, request.PromptPlaceholder.Resolve());
-        Fill(input.Slot.GetComponent<RectTransform>()!);
+        var input = DashTextField.Attach(SettingsUI.Fill(host, "Field"), font, MessageSize, request.PromptPlaceholder.Resolve(), 0, BigPaint.CardRim);
+        input.Text.Value = request.PromptInitial;
         input.SetSubmitAction(_relay!.OnPromptSubmitted);
         _relay.PromptInput = input;
         _promptInput = input;
@@ -474,8 +460,7 @@ public sealed partial class ModalHost : UIComponent
         input.Focus();
     }
 
-    private void BuildButtons(Slot panel, ModalRequest request, IAssetProvider<FontSet>? font,
-        IAssetProvider<TextureAsset>? rounded)
+    private void BuildButtons(Slot panel, ModalRequest request, IAssetProvider<FontSet>? font)
     {
         var row = panel.AddSlot("Buttons");
         row.AttachComponent<RectTransform>();
@@ -498,43 +483,41 @@ public sealed partial class ModalHost : UIComponent
                 element.MinWidth.Value = 0f;
                 element.PreferredWidth.Value = OptionWidth(option.Label.Resolve());
             }
-            var fill = FillFor(option.Style);
-            var background = RoundedPanel(cell, fill, PanelBorder, rounded);
-
-            var button = cell.AttachComponent<Button>();
-            // Button only auto-binds plain Images, bordered fills need an explicit driver
-            var driver = button.AddStateTint(background.Tint, fill, TintBlend.Replace);
-            driver.HoverColor.Value = option.Style switch
-            {
-                ModalOptionStyle.Accent => DashTheme.AccentHover,
-                ModalOptionStyle.Destructive => DashTheme.NegativeHover,
-                _ => DashTheme.SurfaceHover,
-            };
-            driver.PushedColor.Value = option.Style switch
-            {
-                ModalOptionStyle.Accent => DashTheme.AccentPressed,
-                ModalOptionStyle.Destructive => color.Lerp(DestructiveFill, color.Black, 0.15f),
-                _ => DashTheme.SurfacePressed,
-            };
+            var rest = PaintFor(option.Style, lit: false);
+            var lit = PaintFor(option.Style, lit: true);
+            var plate = SettingsUI.Panel(cell, rest.Fill, rest.Rim, AnswerRadius);
+            var button = cell.AttachComponent<RoundedButton>();
+            button.CornerRadius.Value = AnswerRadius;
             // an answer that can't be pressed yet has to look it, a live looking dead button gets clicked again and
             // again and the click that finally lands is followed by more on whatever card comes next - xlinka
-            driver.DisabledColor.Value = color.Lerp(fill, PanelFill, 0.6f);
-            driver.Apply();
+            Tint(button, plate.Color, rest.Fill, lit.Fill, BigPaint.Card);
+            Tint(button, plate.OutlineColor, rest.Rim, lit.Rim, BigPaint.CardRim);
             button.SetAction(_relay!.OnOptionPressed);
             _relay.Options.Add(button);
 
-            var label = AddFillLabel(cell, option.Label, OptionTextSize, TextPrimary, font);
-            label.AutoSizeHorizontal.Value = true;
-            label.AutoSizeFloor.Value = 12f;
-            var ink = button.AddStateTint(label.Color, TextPrimary, TintBlend.Replace);
-            ink.HoverColor.Value = TextPrimary;
-            ink.PushedColor.Value = TextPrimary;
-            ink.DisabledColor.Value = DashTheme.TextMuted;
-            ink.Apply();
+            var label = AddFillLabel(cell, option.Label, OptionTextSize, rest.Ink, font).Shrinks();
+            SettingsUI.SetOffsets(SettingsUI.Rect(label.Slot), new float2(10f, 0f), new float2(-10f, 0f));
+            Tint(button, label.Color, rest.Ink, lit.Ink, DashTheme.TextMuted);
         }
     }
 
-    private const float OptionTextSize = 18f;
+    private static void Tint(Button button, IField<color> target, in color rest, in color lit, in color dead)
+    {
+        var driver = button.AddStateTint(target, rest, TintBlend.Replace);
+        driver.HoverColor.Value = lit;
+        driver.PushedColor.Value = lit;
+        driver.DisabledColor.Value = dead;
+        driver.Apply();
+    }
+
+    private static (color Fill, color Rim, color Ink) PaintFor(ModalOptionStyle style, bool lit) => style switch
+    {
+        ModalOptionStyle.Accent => (BigPaint.Mix(DashTheme.Panel, DashTheme.Accent, lit ? 0.5f : 0.36f), DashTheme.Accent, TextPrimary),
+        ModalOptionStyle.Destructive => (BigPaint.Soft(DashTheme.Negative, lit), BigPaint.SoftRim(DashTheme.Negative, lit), DashTheme.NegativeHover),
+        _ => (lit ? DashTheme.SurfaceHover : DashTheme.Surface, BigPaint.CardRim, TextPrimary),
+    };
+
+    private const float OptionTextSize = DashTheme.FontBody;
     private const float OptionPad = 18f;
     private const float OptionMinWidth = 96f;
     private const float ButtonSpacing = 12f;
@@ -558,18 +541,25 @@ public sealed partial class ModalHost : UIComponent
         return System.Math.Min(System.Math.Max(PanelWidth, row), System.Math.Max(PanelWidth, AvailableSize.x - 32f));
     }
 
-    private static color FillFor(ModalOptionStyle style) => style switch
+    // sized to the text, but with widgets or ExtraMessageHeight it keeps at least the room it asked for
+    // a fallback font for a name can load a moment later and make the text taller - xlinka
+    private static float MessageRoom(ModalRequest request, IAssetProvider<FontSet>? font, float width)
     {
-        ModalOptionStyle.Accent => AccentFill,
-        ModalOptionStyle.Destructive => DestructiveFill,
-        _ => NeutralFill,
-    };
+        if (request.Message.IsEmpty)
+            return 0f;
+        float words = new SettingsRowFit().Block(font, request.Message.Resolve(), MessageSize, width) + 6f;
+        return request.BuildBody != null || request.ExtraMessageHeight > 0f
+            ? System.Math.Max(words, MessageHeight + request.ExtraMessageHeight)
+            : words;
+    }
 
     private float MeasureHeight(ModalRequest request)
     {
         if (request.SearchChoices)
             return SearchableChromeHeight(request) + SearchableListHeight(request);
-        float height = SidePadding * 2f + TitleHeight + MessageHeight + request.ExtraMessageHeight + ButtonsHeight + RowSpacing * 2f;
+        float height = SidePadding * 2f + TitleHeight + ButtonsHeight + RowSpacing;
+        if (_messageRoom > 0f)
+            height += _messageRoom + RowSpacing;
         if (request.Prompt)
             height += PromptHeight + RowSpacing;
         if (request.BuildBody != null)
@@ -626,20 +616,6 @@ public sealed partial class ModalHost : UIComponent
         text.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
         text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         return LocaleTextRegistry.Bind(text, in content);
-    }
-
-    private static BorderedImage RoundedPanel(Slot slot, color fill, color border, IAssetProvider<TextureAsset>? rounded)
-    {
-        var image = slot.GetComponent<BorderedImage>() ?? slot.AttachComponent<BorderedImage>();
-        image.Tint.Value = fill;
-        image.BorderTint.Value = border;
-        if (rounded != null)
-        {
-            image.Texture.Target = rounded;
-            image.NineSlice.Value = true;
-            image.Borders.Value = new float4(CornerRadius, CornerRadius, CornerRadius, CornerRadius);
-        }
-        return image;
     }
 
     private static void SetFixedHeight(Slot slot, float height)

@@ -12,8 +12,8 @@ namespace Lumora.Core.Components.UI;
 
 public sealed partial class ModalHost
 {
-    private const float CompactChoiceHeight = 44f;
-    private const float CompactChoiceSpacing = 4f;
+    private const float CompactChoiceHeight = 42f;
+    private const float CompactChoiceSpacing = 3f;
     private TextInput? _choiceSearch;
 
     private float2 AvailableSize
@@ -25,9 +25,9 @@ public sealed partial class ModalHost
         }
     }
 
-    private static float SearchableChromeHeight(ModalRequest request)
+    private float SearchableChromeHeight(ModalRequest request)
         => SidePadding * 2f + TitleHeight + PromptHeight + ButtonsHeight + RowSpacing * 3f
-            + (request.Message.IsEmpty ? 0f : MessageHeight + RowSpacing)
+            + (_messageRoom > 0f ? _messageRoom + RowSpacing : 0f)
             + (request.Prompt ? PromptHeight + RowSpacing : 0f);
 
     private float SearchableListHeight(ModalRequest request)
@@ -37,16 +37,12 @@ public sealed partial class ModalHost
         return System.Math.Clamp(AvailableSize.y - 32f - SearchableChromeHeight(request), CompactChoiceHeight, desired);
     }
 
-    private void BuildSearchableChoices(Slot panel, ModalRequest request, IAssetProvider<FontSet>? font,
-        IAssetProvider<TextureAsset>? rounded)
+    private void BuildSearchableChoices(Slot panel, ModalRequest request, IAssetProvider<FontSet>? font)
     {
         var searchHost = panel.AddSlot("ChoiceSearch");
         searchHost.AttachComponent<RectTransform>();
         SetFixedHeight(searchHost, PromptHeight);
-        var builder = new UIBuilder(searchHost);
-        builder.Font(font).TextColor(TextPrimary).ForegroundColor(AccentFill).BackgroundColor(FieldFill);
-        var search = builder.TextInput(string.Empty, "Modal.Search".AsLocale("Search…").Resolve());
-        Fill(search.Slot.GetComponent<RectTransform>()!);
+        var search = DashTextField.Attach(SettingsUI.Fill(searchHost, "Field"), font, 15f, "Modal.Search".AsLocale("Search…").Resolve(), 0, BigPaint.CardRim);
         _choiceSearch = search;
 
         var host = panel.AddSlot("Choices");
@@ -55,10 +51,6 @@ public sealed partial class ModalHost
         var style = new ListingStyle
         {
             Font = font,
-            RoundedSprite = rounded,
-            RowFill = NeutralFill,
-            RowSelectedFill = AccentFill,
-            RowBorder = PanelBorder,
             RowSpacing = CompactChoiceSpacing,
         };
         var source = new ListingItemSource();
@@ -103,21 +95,25 @@ public sealed partial class ModalHost
     private sealed class CompactChoiceTemplate : ListingRowTemplate
     {
         public override float Height => CompactChoiceHeight;
+        public override bool UsesRowBackground => false;
         public override void ConfigureRow(Slot row, ListingStyle style) { }
 
         public override ListingRow Build(ListingView view, UIBuilder builder, Slot row)
         {
             // virtual rows are made after the modal opens, each needs the modal render band
             row.GetComponent<DrawBatchRoot>()!.OverlayLevel = 3;
-            var label = AddChoiceLabel(row, string.Empty, 16f, TextPrimary, view.Style.Font, TextHorizontalAlignment.Left,
-                float2.Zero, float2.One, new float2(12f, 0f), new float2(-12f, 0f));
+            var plate = SettingsUI.Panel(row, BigPaint.Card, BigPaint.CardRim, SettingsMetrics.ControlRadius);
+            var label = AddChoiceLabel(row, string.Empty, 15f, TextPrimary, view.Style.Font, TextHorizontalAlignment.Left,
+                float2.Zero, float2.One, new float2(14f, 0f), new float2(-14f, 0f));
             var detail = AddChoiceLabel(row, string.Empty, 12f, TextDim, view.Style.Font, TextHorizontalAlignment.Left,
-                float2.Zero, new float2(1f, 0.45f), new float2(12f, 1f), new float2(-12f, 0f));
+                float2.Zero, new float2(1f, 0.45f), new float2(14f, 4f), new float2(-14f, 0f));
             label.Ellipsis.Value = true;
             detail.Ellipsis.Value = true;
-            var live = new CompactChoiceRow { Label = label, Detail = detail };
+            var live = new CompactChoiceRow { Plate = plate, Label = label, Detail = detail };
             var button = row.AttachComponent<Button>();
             button.ActOnRelease.Value = true;
+            button.HoverEntered += _ => live.SetHovered(true);
+            button.HoverExited += _ => live.SetHovered(false);
             button.Clicked += (_, _) => view.Activate(live.Item);
             return live;
         }
@@ -125,8 +121,16 @@ public sealed partial class ModalHost
 
     private sealed class CompactChoiceRow : ListingRow
     {
+        public required RoundedPanel Plate;
         public required Text Label;
         public required Text Detail;
+        private bool _hovered;
+
+        public void SetHovered(bool value)
+        {
+            _hovered = value;
+            OnSelectionChanged();
+        }
 
         public override void Bind(ListingItem item)
         {
@@ -138,12 +142,15 @@ public sealed partial class ModalHost
             var anchor = new float2(0f, hasDetail ? 0.4f : 0f);
             if (!rect.AnchorMin.Value.Equals(anchor))
                 rect.AnchorMin.Value = anchor;
+            SettingsUI.SetOffsets(rect, new float2(14f, 0f), new float2(-14f, hasDetail ? -3f : 0f));
         }
 
         public override void OnSelectionChanged()
         {
-            ListingStyle.SetTextColor(Label, Selected ? DashTheme.OnAccent : TextPrimary);
-            ListingStyle.SetTextColor(Detail, DetailColor(Selected));
+            SettingsUI.SetPaint(Plate, Selected ? BigPaint.On(DashTheme.Accent, _hovered) : _hovered ? DashTheme.SurfaceHover : BigPaint.Card,
+                Selected ? BigPaint.OnRim(DashTheme.Accent) : BigPaint.CardRim);
+            ListingStyle.SetTextColor(Label, TextPrimary);
+            ListingStyle.SetTextColor(Detail, Selected ? DashTheme.TextDim : BigPaint.RowGlyph);
         }
     }
 }

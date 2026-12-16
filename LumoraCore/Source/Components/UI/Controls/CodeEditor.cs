@@ -146,6 +146,7 @@ public sealed class CodeEditor : Component
         ConfigureCodeText(highlight, font);
         highlight.Color.Value = DefaultText;
         highlight.RichText.Value = true;
+        highlight.TrueTagColors.Value = true;
         _highlight.Target = highlight;
 
         input.Text.Value = source;
