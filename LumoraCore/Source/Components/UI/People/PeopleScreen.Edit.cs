@@ -257,7 +257,6 @@ public sealed partial class PeopleScreen
                     _paneNotice = PeopleLocale.Saved.Resolve();
                     DropDrafts();
                     SetTab(PersonTab.Profile, force: true);
-                    _listDirty = true;
                 }
                 else
                 {

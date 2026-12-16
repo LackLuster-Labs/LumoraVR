@@ -14,14 +14,10 @@ namespace Lumora.Core.Components.UI;
 public sealed partial class PeopleScreen
 {
     private const double InviteStateSeconds = 30.0;
-    private const double InviteRightSeconds = 0.5;
-    private const int InviteNameMax = 18;
 
     private readonly Dictionary<string, ChatInviteStateInfo> _inviteStates = new(StringComparer.Ordinal);
     private double _inviteStatesAt = double.NegativeInfinity;
     private bool _inviteStatesBusy;
-    private double _inviteRightAt = double.NegativeInfinity;
-    private string _inviteRightKey = string.Empty;
     private bool _inviting;
 
     // the focused world, when this account may invite there
@@ -32,52 +28,17 @@ public sealed partial class PeopleScreen
         return right.Allowed ? world : null;
     }
 
-    private static bool IsIn(World world, string accountId)
-    {
-        foreach (var user in world.GetAllUsers())
-        {
-            if (user != null && !user.IsDestroyed && string.Equals(user.AccountId.Value, accountId, StringComparison.Ordinal))
-                return true;
-        }
-        return false;
-    }
-
-    private static string InviteWorldName(World world)
-    {
-        string name = string.IsNullOrEmpty(world.WorldName?.Value) ? world.Name : world.WorldName!.Value;
-        return name.Length > InviteNameMax ? name.Substring(0, InviteNameMax - 1).TrimEnd() + "…" : name;
-    }
-
-    private string InviteKey()
-    {
-        var world = InviteWorld(out var right);
-        return world == null ? string.Empty
-            : world.SessionID.Value + "|" + right.Way + "|" + InviteWorldName(world) + "|" + (_personId.Length > 0 && IsIn(world, _personId));
-    }
-
     private void TickInvites()
     {
         double now = Clock;
-        if (_pane == PaneView.Person && now - _inviteRightAt >= InviteRightSeconds)
-        {
-            _inviteRightAt = now;
-            string key = InviteKey();
-            if (!string.Equals(key, _inviteRightKey, StringComparison.Ordinal))
-            {
-                _inviteRightKey = key;
-                _headerDirty = true;
-            }
-        }
         if (_chatVisible && _pane == PaneView.Person && _tab == PersonTab.Chat && now - _inviteStatesAt >= InviteStateSeconds)
             RefreshInviteStates();
     }
 
-    // FROM A PROFILE
-
-    // a pill left over from someone shown before never sends, an invite only goes to whoever is on show - xlinka
-    private void InvitePerson(string person)
+    internal void InviteShown()
     {
-        if (_inviting || string.IsNullOrEmpty(person) || !string.Equals(person, _personId, StringComparison.Ordinal))
+        string person = _personId;
+        if (_inviting || _pane != PaneView.Person || person.Length == 0)
             return;
         var world = InviteWorld(out var right);
         if (world == null)
@@ -105,8 +66,6 @@ public sealed partial class PeopleScreen
                 {
                     _paneNotice = InviteLocale.SentTo(name).Resolve();
                     _paneError = null;
-                    if (string.Equals(person, _personId, StringComparison.Ordinal) && _tab == PersonTab.Profile)
-                        SwitchTab(PersonTab.Chat);
                 }
                 else
                 {

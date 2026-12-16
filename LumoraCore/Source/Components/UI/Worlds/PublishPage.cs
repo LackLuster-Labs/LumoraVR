@@ -6,58 +6,48 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
 using Helio.UI;
-using Helio.UI.Layout;
+using Helio.UI.Listing;
 using Lumora.Core.Localization;
 using Lumora.Core.Math;
+using Lumora.Core.WorldBrowsing;
 using Lumora.Nexus.Cloud;
 using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI.Worlds;
 
-internal sealed class PublishPage
+internal sealed class PublishPage : WorldSheet
 {
-    private const float LabelHeight = 18f;
-    private const float TopHeight = 214f;
-    private const float PictureWidth = 300f;
-    private const float PictureHeight = 169f;
-    private const float PickerHeight = 110f;
-    private const float PickerTileWidth = 140f;
-    private const float PickerTileHeight = 96f;
-    private const float PillHeight = 30f;
-    private const float PillGap = 6f;
-    private const float ToggleRowHeight = 40f;
-    private const float FooterHeight = 40f;
-    private const float FactsHeight = 36f;
+    private const float RulesRetrySeconds = 30f;
 
     public static readonly LocaleText Title = "Worlds.Publish.Title".AsLocale("Publish");
-    public static readonly LocaleText LabelName = "Worlds.Publish.Name".AsLocale("NAME");
-    public static readonly LocaleText LabelDescription = "Worlds.Publish.Description".AsLocale("DESCRIPTION");
+    public static readonly LocaleText LabelName = "Worlds.Create.Name".AsLocale("Name");
+    public static readonly LocaleText LabelDescription = "Worlds.Publish.Description".AsLocale("Description");
     public static readonly LocaleText DescriptionHint = "Worlds.Publish.Description.Hint".AsLocale("What is this place? What do people do here?");
-    public static readonly LocaleText LabelTags = "Worlds.Publish.Tags".AsLocale("TAGS");
+    public static readonly LocaleText LabelTags = "Worlds.Publish.Tags".AsLocale("Tags");
     public static readonly LocaleText MoreTagsHint = "Worlds.Publish.Tags.Hint".AsLocale("Another tag");
     public static readonly LocaleText AddTag = "Worlds.Publish.Tags.Add".AsLocale("Add");
     public static readonly LocaleText BadTag = "Worlds.Publish.Tags.Bad".AsLocale("A tag is letters, digits, dashes, dots, plusses or underscores, up to 32 of them.");
     public static readonly LocaleText TooManyTags = "Worlds.Publish.Tags.TooMany".AsLocale("A world has at most {0} tags.");
-    public static readonly LocaleText LabelMode = "Worlds.Publish.Mode".AsLocale("MODE LOCK");
-    private static readonly LocaleText LabelContent = "Worlds.Publish.Content".AsLocale("GOOD TO KNOW BEFORE VISITING");
-    private static readonly LocaleText ContentHint = "Worlds.Publish.Content.Hint".AsLocale("Pick any that fit. They show as chips on the world and people can leave them out of searches.");
-    private static readonly LocaleText LabelPlatform = "Worlds.Publish.Platform".AsLocale("RUNS ON");
+    public static readonly LocaleText LabelMode = "Worlds.Publish.Mode".AsLocale("Mode lock");
+    private static readonly LocaleText LabelContent = "Worlds.Publish.Content".AsLocale("Good to know before visiting");
+    private static readonly LocaleText ContentHint = "Worlds.Publish.Content.Hint".AsLocale("Pick any that fit. They show as chips on the world and people can leave them out of searches");
+    private static readonly LocaleText LabelPlatform = "Worlds.Publish.Platform".AsLocale("Runs on");
     private static readonly LocaleText PlatformUnknown = "Worlds.Publish.Platform.Unknown".AsLocale("Not tested");
     private static readonly LocaleText PlatformStandalone = "Worlds.Device.Standalone".AsLocale("Works on standalone");
     private static readonly LocaleText PlatformPc = "Worlds.Device.Pc".AsLocale("PC only");
     public static readonly LocaleText ModeNone = "Worlds.Publish.Mode.None".AsLocale("None");
-    public static readonly LocaleText LabelVisibility = "Worlds.Publish.Visibility".AsLocale("WHO CAN FIND IT");
+    public static readonly LocaleText LabelVisibility = "Worlds.Publish.Visibility".AsLocale("Who can find it");
     public static readonly LocaleText Private = "Worlds.Publish.Visibility.Private".AsLocale("Private");
     public static readonly LocaleText Unlisted = "Worlds.Publish.Visibility.Unlisted".AsLocale("Unlisted");
     public static readonly LocaleText Listed = "Worlds.Publish.Visibility.Listed".AsLocale("Listed");
-    public static readonly LocaleText PrivateHint = "Worlds.Publish.Visibility.Private.Hint".AsLocale("Only you can see it or open it.");
-    public static readonly LocaleText UnlistedHint = "Worlds.Publish.Visibility.Unlisted.Hint".AsLocale("Anyone holding an orb of it can open it. It isn't on any list.");
-    public static readonly LocaleText ListedHint = "Worlds.Publish.Visibility.Listed.Hint".AsLocale("Anyone can find it on Published.");
+    public static readonly LocaleText PrivateHint = "Worlds.Publish.Visibility.Private.Hint".AsLocale("Only you can see it or open it");
+    public static readonly LocaleText UnlistedHint = "Worlds.Publish.Visibility.Unlisted.Hint".AsLocale("Anyone holding an orb of it can open it. It isn't on any list");
+    public static readonly LocaleText ListedHint = "Worlds.Publish.Visibility.Listed.Hint".AsLocale("Anyone can find it in the world lists");
     public static readonly LocaleText Mature = "Worlds.Publish.Mature".AsLocale("Mature");
-    public static readonly LocaleText MatureHint = "Worlds.Publish.Mature.Hint".AsLocale("Kept off the lists, and only for accounts with a verified age.");
-    public static readonly LocaleText MatureForced = "Worlds.Publish.Mature.Forced".AsLocale("One of its tags marks it as mature, so this stays on.");
+    public static readonly LocaleText MatureHint = "Worlds.Publish.Mature.Hint".AsLocale("Kept off the lists, and only for accounts with a verified age");
+    public static readonly LocaleText MatureForced = "Worlds.Publish.Mature.Forced".AsLocale("One of its tags marks it as mature, so this stays on");
     public static readonly LocaleText Copies = "Worlds.Publish.Copies".AsLocale("Allow copies");
-    public static readonly LocaleText CopiesHint = "Worlds.Publish.Copies.Hint".AsLocale("Off: nobody but your side can save a copy of it while they are in it.");
+    public static readonly LocaleText CopiesHint = "Worlds.Publish.Copies.Hint".AsLocale("Off: nobody but your side can save a copy of it while they are in it");
     public static readonly LocaleText ChoosePicture = "Worlds.Publish.Picture.Choose".AsLocale("Choose picture");
     public static readonly LocaleText UseView = "Worlds.Publish.Picture.View".AsLocale("Use my view");
     public static readonly LocaleText PickerEmpty = "Worlds.Publish.Picture.Empty".AsLocale("Nothing with a picture here.");
@@ -88,56 +78,35 @@ internal sealed class PublishPage
     public static readonly LocaleText FactsHidden = "Worlds.Publish.Facts.Hidden".AsLocale("Hidden by staff: {0}");
     public static readonly LocaleText FactsTakenDown = "Worlds.Publish.Facts.TakenDown".AsLocale("Taken down, so it can't be changed.");
 
-    public readonly Slot Root;
+    private static readonly LocaleText SectionWorld = "Worlds.Sheet.Section.World".AsLocale("The world");
+    private static readonly LocaleText SectionFind = "Worlds.Publish.Section.Find".AsLocale("Finding it");
+    private static readonly LocaleText SectionVisit = "Worlds.Publish.Section.Visit".AsLocale("Visiting it");
+    private static readonly LocaleText TagField = "Worlds.Publish.Tags.Own".AsLocale("Your own tag");
+    private static readonly LocaleText TagFieldHint = "Worlds.Publish.Tags.Own.Hint".AsLocale("Enter puts it with the others, a press on a tag takes it off again");
+    private static readonly LocaleText ModeLockHint = "Worlds.Publish.Mode.Hint".AsLocale("Holds every session of it to that mode, whoever hosts it");
+
+    private static readonly string?[] Locks = { null, WorldMode.Builder.ToString(), WorldMode.Social.ToString(), WorldMode.Event.ToString() };
+    private static readonly string[] Visibilities = { WorldVisibility.Listed, WorldVisibility.Unlisted, WorldVisibility.Private };
+    private static readonly string[] Platforms = { WorldPlatforms.Unknown, WorldPlatforms.Standalone, WorldPlatforms.PcOnly };
+
     public Action? Changed;
     public Action<string>? Closed;
 
-    private readonly Worker _owner;
-    private readonly BrowserParts _parts;
-    private readonly ThumbnailCache _thumbnails;
-    private readonly Func<WorldTagRules?> _rules;
-    private readonly Action _dirty;
-    private readonly ScrollContentSizer _sizer;
-    private readonly DashScrollbar _scrollbar;
-    private readonly TextInput _name;
-    private readonly TextInput _description;
-    private readonly TextInput _freeTag;
-    private readonly ArtBlock _art;
-    private readonly PillButton _viewButton;
-    private readonly Slot _pickerRow;
-    private readonly Slot _pickerStrip;
-    private readonly Slot _pickerCards;
-    private readonly RectTransform _pickerCardsRect;
-    private readonly Text _pickerPath;
+    private readonly PeoplePictureCache _pictures;
     private readonly InventoryPicker _picker;
-    private readonly List<WorldCard> _pickerTiles = new();
-    private readonly Slot _categoryRow;
-    private readonly List<(string Tag, PillButton Pill)> _categoryPills = new();
-    private readonly Slot _freeTags;
-    private readonly List<PillButton> _freeTagPills = new();
-    private readonly List<(string? Mode, PillButton Pill)> _modePills = new();
-    private readonly List<(string Visibility, PillButton Pill)> _visibilityPills = new();
-    private readonly Text _visibilityHint;
-    private readonly ToggleSwitch _matureSwitch;
-    private readonly Text _matureHint;
-    private readonly List<(string Id, PillButton Pill)> _labelPills = new();
-    private readonly Text _labelHint;
-    private readonly List<(string Platform, PillButton Pill)> _platformPills = new();
-    private readonly ToggleSwitch _copiesSwitch;
-    private readonly Slot _factsRow;
-    private readonly Text _facts;
-    private readonly Text _note;
-    private readonly PillButton _primary;
-    private readonly PillButton _update;
-    private readonly PillButton _unlist;
-    private readonly PillButton _delete;
-    private readonly Text _status;
+    private readonly BigAction _primary;
+    private readonly BigAction _update;
+    private readonly BigAction _unlist;
+    private readonly BigAction _delete;
 
     private PublishedWorldInfo? _info;
     private string? _itemId;
     private World? _world;
     private string _saveName = string.Empty;
     private string? _savePicture;
+    private string _name = string.Empty;
+    private string _description = string.Empty;
+    private string _freeTag = string.Empty;
     private string? _draftPicture;
     private string? _draftMode;
     private string _draftVisibility = WorldVisibility.Listed;
@@ -149,324 +118,40 @@ internal sealed class PublishPage
     private bool _busy;
     private bool _picking;
     private int _ticket;
-    private float _width;
-    private string _rulesFor = string.Empty;
+    private WorldTagRules? _rules;
+    private bool _rulesAsked;
+    private double _rulesAgain;
 
-    public PublishPage(Worker owner, BrowserParts parts, ThumbnailCache thumbnails, Func<WorldTagRules?> rules, Slot pages, Action dirty)
+    public BigAction PrimaryButton => _primary;
+    public BigAction UpdateButton => _update;
+    public BigAction UnlistButton => _unlist;
+    public BigAction DeleteButton => _delete;
+    public bool Picking => _picking;
+    public IReadOnlyList<string> DraftTags => _draftTags;
+    public string DraftVisibility => _draftVisibility;
+
+    public PublishPage(WorldsScreen screen, Dashboard dash, Slot host) : base(screen, dash, host, "Publish")
     {
-        _owner = owner;
-        _parts = parts;
-        _thumbnails = thumbnails;
-        _rules = rules;
-        _dirty = dirty;
-
-        Root = BrowserParts.Child(pages, "Publish");
-        var viewport = SettingsUI.Fill(Root, "Viewport", 0f, FooterHeight + DashTheme.Gap, DashScrollbar.Width + DashTheme.Gap, 0f);
-        viewport.AttachComponent<Mask>().ShowShape.Value = false;
-        var scroll = viewport.AttachComponent<ScrollRect>();
-        scroll.ScrollSensitivity.Value = float2.One;
-        var form = viewport.AddSlot("Form");
-        var formRect = form.AttachComponent<RectTransform>();
-        formRect.AnchorMin.Value = new float2(0f, 1f);
-        formRect.AnchorMax.Value = float2.One;
-        formRect.OffsetMin.Value = new float2(0f, -100f);
-        formRect.OffsetMax.Value = float2.Zero;
-        _sizer = form.AttachComponent<ScrollContentSizer>();
-        scroll.Content.Target = formRect;
-        _scrollbar = DashScrollbar.OnRightEdge(Root, 0f, 0f, FooterHeight + DashTheme.Gap);
-        _scrollbar.Bind(scroll, SettingsUI.Rect(viewport), formRect, dirty);
-        var column = form.AttachComponent<VerticalLayout>();
-        column.Spacing.Value = DashTheme.Gap;
-        column.PaddingRight.Value = 2f;
-        column.StretchWidth.Value = true;
-        column.StretchHeight.Value = false;
-
-        // picture left, name right, fixed height so nothing here depends on measuring
-        var top = form.AddSlot("Top");
-        top.AttachComponent<RectTransform>();
-        BrowserParts.Height(top, TopHeight);
-        var topLayout = top.AttachComponent<HorizontalLayout>();
-        topLayout.Spacing.Value = DashTheme.GapLarge;
-        topLayout.StretchWidth.Value = false;
-        topLayout.StretchHeight.Value = true;
-
-        var left = top.AddSlot("Picture");
-        left.AttachComponent<RectTransform>();
-        var leftLayout = left.AttachComponent<VerticalLayout>();
-        leftLayout.Spacing.Value = DashTheme.Gap;
-        leftLayout.StretchWidth.Value = true;
-        leftLayout.StretchHeight.Value = false;
-        BrowserParts.Size(left, PictureWidth, TopHeight);
-        var frame = left.AddSlot("Frame");
-        frame.AttachComponent<RectTransform>();
-        frame.AttachComponent<DrawBatchRoot>();
-        BrowserParts.Height(frame, PictureHeight);
-        BrowserParts.Panel(frame, DashTheme.Surface, DashTheme.RadiusCard, DashTheme.Outline, 2f);
-        _art = new ArtBlock(parts, frame, DashTheme.RadiusCard - 2f, 64f, 2f);
-        var pictureButtons = left.AddSlot("PictureButtons");
-        pictureButtons.AttachComponent<RectTransform>();
-        BrowserParts.Height(pictureButtons, DashTheme.ControlHeight);
-        var pictureRow = pictureButtons.AttachComponent<HorizontalLayout>();
-        pictureRow.Spacing.Value = DashTheme.Gap;
-        pictureRow.StretchWidth.Value = false;
-        pictureRow.StretchHeight.Value = false;
-        Button(pictureButtons, ChoosePicture, 146f, TogglePicker);
-        _viewButton = Button(pictureButtons, UseView, 146f, TakeView);
-
-        var fields = top.AddSlot("Fields");
-        fields.AttachComponent<RectTransform>();
-        BrowserParts.Flex(fields, 1f, 1f);
-        var fieldColumn = fields.AttachComponent<VerticalLayout>();
-        fieldColumn.Spacing.Value = PillGap;
-        fieldColumn.StretchWidth.Value = true;
-        fieldColumn.StretchHeight.Value = false;
-        FormLabel(fields, LabelName);
-        var nameRow = fields.AddSlot("Name");
-        nameRow.AttachComponent<RectTransform>();
-        nameRow.AttachComponent<DrawBatchRoot>();
-        BrowserParts.Height(nameRow, DashTheme.ControlHeight);
-        _name = DashTextField.Attach(nameRow, parts.Regular, DashTheme.FontBody, string.Empty, DashTextField.WorldNameLength);
-        FormLabel(fields, LabelDescription);
-        var descriptionRow = fields.AddSlot("Description");
-        descriptionRow.AttachComponent<RectTransform>();
-        descriptionRow.AttachComponent<DrawBatchRoot>();
-        BrowserParts.Height(descriptionRow, TopHeight - 2f * LabelHeight - DashTheme.ControlHeight - 3f * PillGap);
-        _description = DashTextField.Attach(descriptionRow, parts.Regular, DashTheme.FontBody, DescriptionHint.Resolve(), 2048);
-        _description.Multiline.Value = true;
-        if (descriptionRow.FindChild("Text", recursive: false)?.GetComponent<Text>() is { } descriptionText)
+        var pictures = screen.Slot.AddSlot("PickerPictures");
+        pictures.ActiveSelf.Value = false;
+        _pictures = new PeoplePictureCache(pictures);
+        _picker = new InventoryPicker(() => new CloudInventorySource(), () => screen.World, () => _picking, () =>
         {
-            descriptionText.WordWrap.Value = true;
-            descriptionText.VerticalAlignment.Value = TextVerticalAlignment.Top;
-            var rect = SettingsUI.Rect(descriptionText.Slot);
-            SettingsUI.SetOffsets(rect, new float2(DashTextField.TextInset, 6f), new float2(-DashTextField.TextInset, -6f));
-        }
-
-        // picture picker row, only shown while picking
-        _pickerRow = form.AddSlot("PickerRow");
-        _pickerRow.AttachComponent<RectTransform>();
-        BrowserParts.Height(_pickerRow, PickerHeight + LabelHeight + PillGap);
-        var pickerColumn = _pickerRow.AttachComponent<VerticalLayout>();
-        pickerColumn.Spacing.Value = PillGap;
-        pickerColumn.StretchWidth.Value = true;
-        pickerColumn.StretchHeight.Value = false;
-        var pathSlot = _pickerRow.AddSlot("Path");
-        pathSlot.AttachComponent<RectTransform>();
-        BrowserParts.Height(pathSlot, LabelHeight);
-        _pickerPath = parts.Label(pathSlot, string.Empty, DashTheme.FontLabel, DashTheme.TextMuted, BrowserParts.Weight.Semibold);
-        _pickerStrip = _pickerRow.AddSlot("Strip");
-        _pickerStrip.AttachComponent<RectTransform>();
-        BrowserParts.Height(_pickerStrip, PickerHeight);
-        _pickerStrip.AttachComponent<Mask>().ShowShape.Value = false;
-        var pickerScroll = _pickerStrip.AttachComponent<ScrollRect>();
-        pickerScroll.RowsActOnRelease.Value = true;
-        pickerScroll.WheelScrollsHorizontal.Value = true;
-        pickerScroll.ScrollSensitivity.Value = new float2(1f, 4f);
-        _pickerCards = _pickerStrip.AddSlot("Cards");
-        _pickerCardsRect = _pickerCards.AttachComponent<RectTransform>();
-        _pickerCardsRect.AnchorMin.Value = float2.Zero;
-        _pickerCardsRect.AnchorMax.Value = new float2(0f, 1f);
-        _pickerCardsRect.OffsetMin.Value = float2.Zero;
-        _pickerCardsRect.OffsetMax.Value = float2.Zero;
-        var pickerCardRow = _pickerCards.AttachComponent<HorizontalLayout>();
-        pickerCardRow.Spacing.Value = DashTheme.Gap;
-        pickerCardRow.StretchWidth.Value = false;
-        pickerCardRow.StretchHeight.Value = true;
-        pickerScroll.Content.Target = _pickerCardsRect;
-        BrowserParts.SetActive(_pickerRow, false);
-        _picker = new InventoryPicker(() => new CloudInventorySource(), () => owner.World, () => _picking, OnPickerChanged);
-
-        // right under the name, Publish makes it public by default so keep the choice in sight without scrolling
-        var visibilityGroup = Group(form, "Visibility", LabelVisibility, 3f * 100f + 2f * PillGap);
-        AddVisibilityPill(visibilityGroup, WorldVisibility.Listed, Listed);
-        AddVisibilityPill(visibilityGroup, WorldVisibility.Unlisted, Unlisted);
-        AddVisibilityPill(visibilityGroup, WorldVisibility.Private, Private);
-        var hintSlot = form.AddSlot("VisibilityHint");
-        hintSlot.AttachComponent<RectTransform>();
-        BrowserParts.Height(hintSlot, LabelHeight);
-        _visibilityHint = parts.Label(hintSlot, string.Empty, DashTheme.FontSmall, DashTheme.TextMuted, BrowserParts.Weight.Regular);
-
-        FormLabel(form, LabelTags);
-        _categoryRow = form.AddSlot("Categories");
-        _categoryRow.AttachComponent<RectTransform>();
-        var categoryWrap = _categoryRow.AttachComponent<WrapLayout>();
-        categoryWrap.Spacing.Value = PillGap;
-        categoryWrap.LineSpacing.Value = PillGap;
-        categoryWrap.RowAlignment.Value = LayoutAlignment.Start;
-
-        var more = form.AddSlot("MoreTags");
-        more.AttachComponent<RectTransform>();
-        BrowserParts.Height(more, DashTheme.ControlHeight);
-        var moreRow = more.AttachComponent<HorizontalLayout>();
-        moreRow.Spacing.Value = DashTheme.Gap;
-        moreRow.StretchWidth.Value = false;
-        moreRow.StretchHeight.Value = false;
-        var freeField = more.AddSlot("Field");
-        freeField.AttachComponent<RectTransform>();
-        freeField.AttachComponent<DrawBatchRoot>();
-        BrowserParts.Size(freeField, 260f, DashTheme.ControlHeight);
-        _freeTag = DashTextField.Attach(freeField, parts.Regular, DashTheme.FontBody, MoreTagsHint.Resolve(), WorldTags.MaxLength);
-        _freeTag.EditingFinished += (_, _) => AddFreeTag();
-        Button(more, AddTag, 64f, AddFreeTag);
-
-        _freeTags = form.AddSlot("FreeTags");
-        _freeTags.AttachComponent<RectTransform>();
-        var freeWrap = _freeTags.AttachComponent<WrapLayout>();
-        freeWrap.Spacing.Value = PillGap;
-        freeWrap.LineSpacing.Value = PillGap;
-        freeWrap.RowAlignment.Value = LayoutAlignment.Start;
-
-        var modeGroup = Group(form, "Mode", LabelMode, 4f * 92f + 3f * PillGap);
-        AddModePill(modeGroup, null, ModeNone.Resolve());
-        foreach (WorldMode mode in Enum.GetValues<WorldMode>())
-            AddModePill(modeGroup, mode.ToString(), WorldsLocale.Mode(mode).Resolve());
-
-        // what a visitor should know before they go, chosen here and shown as chips wherever the world is listed
-        FormLabel(form, LabelContent);
-        var labels = form.AddSlot("Labels");
-        labels.AttachComponent<RectTransform>();
-        var labelWrap = labels.AttachComponent<WrapLayout>();
-        labelWrap.Spacing.Value = PillGap;
-        labelWrap.LineSpacing.Value = PillGap;
-        labelWrap.RowAlignment.Value = LayoutAlignment.Start;
-        foreach (var id in Lumora.Core.WorldBrowsing.WorldLabels.All)
-        {
-            string captured = id;
-            string word = Lumora.Core.WorldBrowsing.WorldBrowsingWords.Label(id);
-            var pill = parts.AddButton(labels, word, MathF.Max(76f, word.Length * 6.6f + 26f), PillHeight, DashTheme.Surface, DashTheme.SurfaceHover,
-                DashTheme.SurfacePressed, DashTheme.TextDim, BrowserParts.Weight.Semibold, () => ToggleLabel(captured));
-            _labelPills.Add((id, pill));
-        }
-        var labelHintSlot = form.AddSlot("LabelHint");
-        labelHintSlot.AttachComponent<RectTransform>();
-        BrowserParts.Height(labelHintSlot, LabelHeight);
-        _labelHint = parts.Label(labelHintSlot, ContentHint.Resolve(), DashTheme.FontSmall, DashTheme.TextMuted, BrowserParts.Weight.Regular);
-
-        // a badge only, nobody is kept out by it
-        var platformGroup = Group(form, "Platform", LabelPlatform, 3f * 150f + 2f * PillGap);
-        AddPlatformPill(platformGroup, Lumora.Core.WorldBrowsing.WorldPlatforms.Unknown, PlatformUnknown.Resolve());
-        AddPlatformPill(platformGroup, Lumora.Core.WorldBrowsing.WorldPlatforms.Standalone, PlatformStandalone.Resolve());
-        AddPlatformPill(platformGroup, Lumora.Core.WorldBrowsing.WorldPlatforms.PcOnly, PlatformPc.Resolve());
-
-        _matureSwitch = ToggleRow(form, "Mature", Mature, MatureHint, ToggleMature, out _matureHint);
-        _copiesSwitch = ToggleRow(form, "Copies", Copies, CopiesHint, ToggleCopies, out _);
-
-        _factsRow = form.AddSlot("Facts");
-        _factsRow.AttachComponent<RectTransform>();
-        BrowserParts.Height(_factsRow, FactsHeight);
-        _facts = parts.Label(_factsRow, string.Empty, DashTheme.FontSmall, DashTheme.TextDim, BrowserParts.Weight.Regular, wrap: true);
-
-        var noteSlot = form.AddSlot("Note");
-        noteSlot.AttachComponent<RectTransform>();
-        BrowserParts.Height(noteSlot, FactsHeight);
-        _note = parts.Label(noteSlot, string.Empty, DashTheme.FontSmall, DashTheme.TextMuted, BrowserParts.Weight.Regular, wrap: true);
-
-        var footer = Root.AddSlot("Footer");
-        BrowserParts.PinBottom(footer.AttachComponent<RectTransform>(), 0f, FooterHeight);
-        var footerRow = footer.AttachComponent<HorizontalLayout>();
-        footerRow.Spacing.Value = DashTheme.Gap;
-        footerRow.StretchWidth.Value = false;
-        footerRow.StretchHeight.Value = false;
-        _primary = parts.AddButton(footer, Publish.Resolve(), 150f, FooterHeight, DashTheme.Accent, DashTheme.AccentHover, DashTheme.AccentPressed,
-            DashTheme.OnAccent, BrowserParts.Weight.Semibold, PrimaryPressed);
-        _primary.Text.Size.Value = DashTheme.FontBody;
-        _update = Button(footer, Update, 96f, UpdatePressed, FooterHeight);
-        _unlist = Button(footer, Unlist, 88f, UnlistPressed, FooterHeight);
-        _delete = parts.AddButton(footer, Delete.Resolve(), 88f, FooterHeight, DashTheme.Surface, DashTheme.Negative, DashTheme.NegativeHover,
-            DashTheme.Negative, BrowserParts.Weight.Semibold, DeletePressed);
-        var statusSlot = footer.AddSlot("Status");
-        statusSlot.AttachComponent<RectTransform>();
-        BrowserParts.Flex(statusSlot, 1f, 0f);
-        BrowserParts.Height(statusSlot, FooterHeight);
-        _status = parts.Label(statusSlot, string.Empty, DashTheme.FontSmall, DashTheme.TextDim, BrowserParts.Weight.Regular, padLeft: 6f, wrap: true);
-        _status.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-
-        Root.ActiveSelf.Value = false;
+            if (_picking)
+                Rebuild();
+        });
+        View.Templates.MapKind(PeopleScreen.KindTiles, new PeopleTileRowTemplate(Fonts, TilePress, _pictures, dash.IconProvider("files"), dash.IconProvider("back"), dash.IconProvider));
+        _primary = AddButton("broadcast", Publish, ActionColour.Of(ActionColour.Publish), BigAction.Look.Main, PrimaryPressed);
+        _update = AddButton("refresh", Update, ActionColour.Of(ActionColour.Publish), BigAction.Look.Plain, UpdatePressed);
+        _unlist = AddButton("eye", Unlist, ActionColour.Of(ActionColour.Publish), BigAction.Look.Plain, UnlistPressed);
+        _delete = AddButton("trash", Delete, ActionColour.Destroy, BigAction.Look.Danger, DeletePressed);
     }
 
-    // BUILD HELPERS
-
-    private PillButton Button(Slot parent, LocaleText label, float width, Action act, float height = DashTheme.ControlHeight)
+    private void TilePress(Button button, ListingRow row, int index) => button.Clicked += (_, _) =>
     {
-        var pill = _parts.AddButton(parent, label.Resolve(), width, height, DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed,
-            DashTheme.Text, BrowserParts.Weight.Semibold, act);
-        return pill;
-    }
-
-    private void FormLabel(Slot parent, LocaleText text)
-    {
-        var slot = parent.AddSlot("Label");
-        slot.AttachComponent<RectTransform>();
-        BrowserParts.Height(slot, LabelHeight);
-        _parts.Label(slot, text.Resolve(), DashTheme.FontLabel, DashTheme.TextMuted, BrowserParts.Weight.Semibold);
-    }
-
-    private Slot Group(Slot parent, string name, LocaleText label, float width)
-    {
-        var group = parent.AddSlot(name);
-        group.AttachComponent<RectTransform>();
-        BrowserParts.Size(group, width, LabelHeight + PillGap + PillHeight);
-        var column = group.AttachComponent<VerticalLayout>();
-        column.Spacing.Value = PillGap;
-        column.StretchWidth.Value = true;
-        column.StretchHeight.Value = false;
-        FormLabel(group, label);
-        var pills = group.AddSlot("Pills");
-        pills.AttachComponent<RectTransform>();
-        BrowserParts.Height(pills, PillHeight);
-        var row = pills.AttachComponent<HorizontalLayout>();
-        row.Spacing.Value = PillGap;
-        row.StretchWidth.Value = false;
-        row.StretchHeight.Value = false;
-        return pills;
-    }
-
-    private void AddModePill(Slot parent, string? mode, string label)
-    {
-        var pill = _parts.AddButton(parent, label, 92f, PillHeight, DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed, DashTheme.TextDim,
-            BrowserParts.Weight.Semibold, () =>
-            {
-                _draftMode = mode;
-                PaintChoices();
-            });
-        _modePills.Add((mode, pill));
-    }
-
-    private void AddVisibilityPill(Slot parent, string visibility, LocaleText label)
-    {
-        var pill = _parts.AddButton(parent, label.Resolve(), 100f, PillHeight, DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed, DashTheme.TextDim,
-            BrowserParts.Weight.Semibold, () =>
-            {
-                _draftVisibility = visibility;
-                PaintChoices();
-            });
-        _visibilityPills.Add((visibility, pill));
-    }
-
-    private ToggleSwitch ToggleRow(Slot parent, string name, LocaleText label, LocaleText hint, Action pressed, out Text hintText)
-    {
-        var row = parent.AddSlot(name);
-        row.AttachComponent<RectTransform>();
-        BrowserParts.Height(row, ToggleRowHeight);
-        var body = BrowserParts.Panel(row, DashTheme.Field, DashTheme.RadiusControl);
-        var button = row.AttachComponent<Button>();
-        button.Clicked += (_, _) => pressed();
-        var host = row.AddSlot("Switch");
-        var hostRect = host.AttachComponent<RectTransform>();
-        hostRect.AnchorMin.Value = float2.Zero;
-        hostRect.AnchorMax.Value = new float2(0f, 1f);
-        hostRect.OffsetMin.Value = new float2(12f, 0f);
-        hostRect.OffsetMax.Value = new float2(12f + ToggleSwitch.Width, 0f);
-        var toggle = ToggleSwitch.Build(host, _parts.Regular);
-
-        const float textLeft = 12f + ToggleSwitch.Width + 8f;
-        var nameText = SettingsUI.Label(row, "Name", _parts.FontFor(BrowserParts.Weight.Semibold), DashTheme.FontBody, DashTheme.Text, TextHorizontalAlignment.Left,
-            float2.Zero, new float2(0f, 1f), new float2(textLeft, 0f), new float2(textLeft + 120f, 0f));
-        BrowserParts.SetText(nameText, label.Resolve());
-        hintText = SettingsUI.Label(row, "Hint", _parts.Regular, DashTheme.FontSmall, DashTheme.TextMuted, TextHorizontalAlignment.Left,
-            float2.Zero, float2.One, new float2(textLeft + 124f, 0f), new float2(-12f, 0f));
-        BrowserParts.SetText(hintText, hint.Resolve());
-        return toggle;
-    }
+        if (row.Item is PeopleTileRowItem tiles && index < tiles.Tiles.Count)
+            PickTile(tiles.Tiles[index]);
+    };
 
     // OPENING
 
@@ -478,19 +163,19 @@ internal sealed class PublishPage
         _world = world;
         _saveName = saveName;
         _savePicture = savePicture ?? InventorySync.Find(itemId)?.ToEntry().ThumbnailHash;
-        _name.Text.Value = saveName;
+        _name = saveName;
         if (world != null)
         {
-            _description.Text.Value = world.RootSlot?.GetComponent<WorldSettings>()?.Description.Value ?? string.Empty;
+            _description = world.RootSlot?.GetComponent<WorldSettings>()?.Description.Value ?? string.Empty;
             _draftTags.AddRange(PublishedWorlds.TagsOf(world));
         }
         Apply();
-        SetStatus(Looking, DashTheme.TextMuted);
+        Say(Looking, DashTheme.TextMuted);
         int ticket = _ticket;
         var client = Engine.Current?.CDNClient;
         if (client == null)
             return;
-        _owner.StartTask(async () =>
+        Screen.StartTask(async () =>
         {
             var found = await client.GetPublishedWorldsFromItem(itemId);
             await WorldContext.ToWorld();
@@ -499,12 +184,12 @@ internal sealed class PublishPage
             if (found.Success && found.Data?.Items is { Count: > 0 } items)
             {
                 Take(items[0]);
-                ClearStatus();
+                Hush();
             }
             else if (found.Failed)
-                SetStatus(PublishedWorldWords.Problem(found.Error, found.Message), DashTheme.Warning);
+                Say(PublishedWorldWords.Problem(found.Error, found.Message), DashTheme.Warning);
             else
-                SetStatus(world != null && world.HasUnsavedChanges() ? UnsavedNote : NewNote, DashTheme.TextMuted);
+                Say(world != null && world.HasUnsavedChanges() ? UnsavedNote : NewNote, DashTheme.TextMuted);
         });
     }
 
@@ -522,7 +207,7 @@ internal sealed class PublishPage
         _info = null;
         _itemId = null;
         _world = null;
-        _saveName = string.Empty;
+        _saveName = _name = _description = _freeTag = string.Empty;
         _savePicture = null;
         _draftPicture = null;
         _draftMode = null;
@@ -534,20 +219,16 @@ internal sealed class PublishPage
         _draftPlatform = string.Empty;
         _busy = false;
         _picking = false;
-        BrowserParts.SetActive(_pickerRow, false);
-        _name.Text.Value = string.Empty;
-        _description.Text.Value = string.Empty;
-        _freeTag.Text.Value = string.Empty;
-        _width = 0f;
-        ClearStatus();
+        Hush();
+        if (!Root.ActiveSelf.Value)
+            Show();
     }
 
     private void Take(PublishedWorldInfo info)
     {
         _info = info;
-        _saveName = info.Name;
-        _name.Text.Value = info.Name;
-        _description.Text.Value = info.Description;
+        _saveName = _name = info.Name;
+        _description = info.Description;
         _draftTags.Clear();
         _draftTags.AddRange(info.Tags);
         _draftMode = string.IsNullOrEmpty(info.ModeLock) ? null : info.ModeLock;
@@ -563,22 +244,15 @@ internal sealed class PublishPage
 
     private void Apply()
     {
-        EnsureCategories();
-        RebuildFreeTags();
-        PaintChoices();
-
         bool have = _info != null;
-        BrowserParts.SetActive(_factsRow, have);
-        _primary.SetLabel((have ? SaveDetails : Publish).Resolve());
-        _update.SetActive(have && _info!.CanEdit);
-        _unlist.SetActive(have && _info!.CanEdit && _info.Visibility == WorldVisibility.Listed);
-        _delete.SetActive(have && _info!.CanEdit);
-        _primary.SetEnabled(!have || _info!.CanEdit);
-        if (have)
-            BrowserParts.SetText(_facts, FactsLine(_info!));
-        _viewButton.SetActive(_world != null && ReferenceEquals(_world, Engine.Current?.WorldManager?.FocusedWorld));
-        ShowPicture();
-        _dirty();
+        bool mine = have && _info!.CanEdit;
+        _primary.Set(have ? SaveDetails : Publish, have ? "save" : "broadcast");
+        _primary.SetAvailable(!have || mine);
+        Offer(_update, mine);
+        Offer(_unlist, mine && _info!.Visibility == WorldVisibility.Listed);
+        Offer(_delete, mine);
+        RelayFoot();
+        Rebuild();
     }
 
     private static string FactsLine(PublishedWorldInfo info)
@@ -587,7 +261,7 @@ internal sealed class PublishPage
         if (info.Version != null)
         {
             var when = info.FirstPublishedAt ?? info.CreatedAt;
-            parts.Add(F(Facts, info.Version.Number, Inventory.FormatBytes(info.Version.TotalBytes), when.ToLocalTime().ToString("d MMM yyyy")));
+            parts.Add(F(Facts, info.Version.Number, Inventory.FormatBytes(info.Version.TotalBytes), PlayerCulture.Day(when)));
         }
         if (info.Moderation == "TakenDown")
             parts.Add(FactsTakenDown.Resolve());
@@ -596,175 +270,168 @@ internal sealed class PublishPage
         return string.Join("\n", parts);
     }
 
-    private void ShowPicture()
+    public override void Tick()
     {
-        string name = _name.Text.Value ?? string.Empty;
-        string? hash = _draftPicture ?? _info?.ThumbnailHash ?? _savePicture;
-        WorldMode? mode = Enum.TryParse<WorldMode>(_draftMode ?? _info?.Version?.Mode, ignoreCase: true, out var read) ? read : null;
-        _art.SetPlaceholder(mode, name);
-        string key = "publish|" + (hash ?? string.Empty);
-        _thumbnails.OfferHash(key, hash);
-        _art.SetTexture(hash == null ? null : _thumbnails.Get(key));
+        base.Tick();
+        if (_pictures.Settle())
+            View.RefreshValues();
+        ReadRules();
     }
 
-    // per frame for a picture finishing its load and the sizer following a window resize
-    public void Tick()
+    // the categories come from the service. retrying right away hammers a down service from every open screen as fast as it
+    // answers, so wait -xlinka
+    private void ReadRules()
     {
-        float width = _sizer.Slot.GetComponent<RectTransform>()?.ArrangedRect.width ?? 0f;
-        if (width > 0f && MathF.Abs(width - _width) > 0.5f)
-        {
-            _width = width;
-            _sizer.Invalidate();
-        }
-        _scrollbar.Refresh();
-        ShowPicture();
-        EnsureCategories();
-    }
-
-    // TAGS AND CHOICES
-
-    private void EnsureCategories()
-    {
-        var rules = _rules();
-        if (rules == null)
+        double now = Screen.World?.Time.TotalTime ?? 0;
+        if (_rulesAsked || now < _rulesAgain || Engine.Current?.CDNClient is not { } client)
             return;
-        string key = string.Join(',', rules.Categories);
-        if (key == _rulesFor)
-            return;
-        _rulesFor = key;
-        foreach (var (_, pill) in _categoryPills)
-            pill.Root.Destroy();
-        _categoryPills.Clear();
-        foreach (var category in rules.Categories)
+        _rulesAsked = true;
+        Screen.StartTask(async () =>
         {
-            var captured = category;
-            string label = WorldTagWords.Label(category);
-            var pill = _parts.AddButton(_categoryRow, label, MathF.Max(70f, label.Length * 6.6f + 24f), PillHeight, DashTheme.Surface, DashTheme.SurfaceHover,
-                DashTheme.SurfacePressed, DashTheme.TextDim, BrowserParts.Weight.Semibold, () => ToggleTag(captured));
-            _categoryPills.Add((category, pill));
-        }
-        PaintChoices();
-        RebuildFreeTags();
-        _sizer.Invalidate();
-        _dirty();
+            var read = await client.GetWorldTagRules();
+            await WorldContext.ToWorld();
+            if (read.Success)
+            {
+                _rules = read.Data;
+                if (Root.ActiveSelf.Value)
+                    Rebuild();
+                return;
+            }
+            _rulesAsked = false;
+            _rulesAgain = now + RulesRetrySeconds;
+        });
     }
 
-    private bool IsCategory(string tag) => _rules()?.Categories.Contains(tag) == true;
+    private QuickWorldEntry Picture() => new()
+    {
+        Key = "publish", Name = string.IsNullOrWhiteSpace(_name) ? _saveName : _name, PictureHash = _draftPicture ?? _info?.ThumbnailHash ?? _savePicture,
+    };
+
+    private bool CanTakeView => _world != null && ReferenceEquals(_world, Engine.Current?.WorldManager?.FocusedWorld);
+
+    protected override void Compose()
+    {
+        Section("world", SectionWorld);
+        var picture = new SheetPicture("picture", LocaleText.Empty) { Read = Picture, Detail = _info != null ? FactsLine(_info) : string.Empty };
+        picture.Buttons.Add((ChoosePicture, "image", TogglePicker));
+        if (CanTakeView)
+            picture.Buttons.Add((UseView, "camera", TakeView));
+        Rows.AddRoot(picture);
+        if (_picking)
+            ComposePicker();
+        Rows.AddRoot(new ListingTextField("name", LabelName) { Read = () => _name, Write = text => { _name = text ?? string.Empty; Reread(); }, MaxLength = DashTextField.WorldNameLength });
+        Rows.AddRoot(new SheetArea("description", LabelDescription)
+        {
+            Read = () => _description, Write = text => _description = text ?? string.Empty, Placeholder = DescriptionHint, MaxLength = 2048, Tall = 92f,
+        });
+
+        // publishing is public by default, so the visibility row comes first
+        Section("find", SectionFind);
+        Rows.AddRoot(new ListingChoice("visibility", LabelVisibility)
+        {
+            Options = new[] { Listed.Resolve(), Unlisted.Resolve(), Private.Resolve() }, Read = () => Array.IndexOf(Visibilities, _draftVisibility),
+            Write = index => Pick(() => _draftVisibility = Visibilities[index]),
+            DetailText = _draftVisibility == WorldVisibility.Listed ? ListedHint : _draftVisibility == WorldVisibility.Unlisted ? UnlistedHint : PrivateHint,
+        });
+        var tags = new List<(string, string, string)>();
+        foreach (var category in _rules?.Categories ?? new List<string>())
+            tags.Add((category, WorldTagWords.Label(category), string.Empty));
+        foreach (var tag in _draftTags)
+        {
+            if (!IsCategory(tag))
+                tags.Add((tag, "#" + tag, string.Empty));
+        }
+        if (tags.Count > 0)
+            Rows.AddRoot(new SheetPicks("tags", LabelTags) { Options = tags, Picked = _draftTags.Contains, Press = tag => Pick(() => ToggleTag(tag)) });
+        Rows.AddRoot(new ListingTextField("owntag", TagField)
+        {
+            Read = () => _freeTag, Write = AddFreeTag, Placeholder = MoreTagsHint.Resolve(), MaxLength = WorldTags.MaxLength, DetailText = TagFieldHint,
+        });
+
+        Section("visit", SectionVisit);
+        Rows.AddRoot(new ListingChoice("mode", LabelMode)
+        {
+            Options = Array.ConvertAll(Locks, mode => mode == null ? ModeNone.Resolve() : WorldsLocale.Mode(Enum.Parse<WorldMode>(mode)).Resolve()),
+            Read = () => Array.FindIndex(Locks, mode => string.Equals(mode, _draftMode, StringComparison.OrdinalIgnoreCase)), Write = index => _draftMode = Locks[index],
+            DetailText = ModeLockHint,
+        });
+        Rows.AddRoot(new ListingChoice("platform", LabelPlatform)
+        {
+            Options = new[] { PlatformUnknown.Resolve(), PlatformStandalone.Resolve(), PlatformPc.Resolve() }, Read = () => Array.IndexOf(Platforms, _draftPlatform),
+            Write = index => _draftPlatform = Platforms[index],
+        });
+        var labels = new List<(string, string, string)>();
+        foreach (var id in WorldLabels.All)
+            labels.Add((id, WorldBrowsingWords.Label(id), WorldBrowsingWords.LabelHint(id)));
+        Rows.AddRoot(new SheetPicks("labels", LabelContent)
+        {
+            Options = labels, Picked = _draftLabels.Contains, Press = id => Pick(() => ToggleLabel(id)),
+            Detail = _draftLabels.Count == 0 ? ContentHint.Resolve() : string.Join(", ", _draftLabels.Select(WorldBrowsingWords.LabelHint)),
+        });
+        bool forced = MarkedMature;
+        Rows.AddRoot(new ListingToggle("mature", Mature)
+        {
+            Read = () => _draftMature || MarkedMature, Write = value => _draftMature = value, Interactable = !forced, DetailText = forced ? MatureForced : MatureHint,
+        });
+        Rows.AddRoot(new ListingToggle("copies", Copies) { Read = () => _draftCopies, Write = value => _draftCopies = value, DetailText = CopiesHint });
+    }
+
+    private void ComposePicker()
+    {
+        var tiles = _picker.Tiles(out int choosable);
+        bool loading = _picker.Load == InventoryPicker.LoadState.Loading;
+        string said = loading ? PeopleLocale.Loading.Resolve() : _picker.Problem ?? (choosable == 0 ? PickerEmpty.Resolve() : string.Empty);
+        Rows.AddRoot(new ListingLabel("path", LocaleText.Plain(_picker.Path(ChoosePicture.Resolve())), () => said));
+        if (!loading)
+            _picker.AddRows(Rows, tiles, Fit.Measured ? Fit.Width : 800f);
+    }
+
+    private void Pick(Action write)
+    {
+        write();
+        Rebuild();
+    }
+
+    private bool IsCategory(string tag) => _rules?.Categories.Contains(tag) == true;
+
+    private bool MarkedMature => _rules?.MatureWords is { } words && _draftTags.Any(words.Contains);
 
     private void ToggleTag(string tag)
     {
-        if (!_draftTags.Remove(tag))
-        {
-            if (_draftTags.Count >= (_rules()?.MaxTags ?? WorldTags.MaxTags))
-            {
-                SetStatus(F(TooManyTags, _rules()?.MaxTags ?? WorldTags.MaxTags), DashTheme.Warning);
-                return;
-            }
+        if (_draftTags.Remove(tag))
+            return;
+        int most = _rules?.MaxTags ?? WorldTags.MaxTags;
+        if (_draftTags.Count >= most)
+            Say(F(TooManyTags, most), DashTheme.Warning);
+        else
             _draftTags.Add(tag);
-        }
-        RebuildFreeTags();
-        PaintChoices();
     }
 
-    private void AddFreeTag()
+    private void AddFreeTag(string typed)
     {
-        string typed = _freeTag.Text.Value ?? string.Empty;
+        _freeTag = string.Empty;
         if (string.IsNullOrWhiteSpace(typed))
             return;
         var tag = WorldTags.Normalize(typed);
         if (tag == null || WorldTags.IsSystem(typed))
         {
-            SetStatus(BadTag, DashTheme.Warning);
+            _freeTag = typed;
+            Say(BadTag, DashTheme.Warning);
             return;
         }
-        _freeTag.Text.Value = string.Empty;
-        if (!_draftTags.Contains(tag))
-            ToggleTag(tag);
-    }
-
-    private void RebuildFreeTags()
-    {
-        foreach (var pill in _freeTagPills)
-            pill.Root.Destroy();
-        _freeTagPills.Clear();
-        foreach (var tag in _draftTags)
+        Hush();
+        // the row is still writing its own text here, so removing it has to wait an update
+        Screen.World?.RunInUpdates(1, () =>
         {
-            if (IsCategory(tag))
-                continue;
-            var captured = tag;
-            var pill = _parts.AddButton(_freeTags, tag + "  ×", MathF.Max(60f, tag.Length * 6.6f + 40f), PillHeight, DashTheme.AccentSoft, DashTheme.SurfaceHover, DashTheme.SurfacePressed,
-                DashTheme.Accent, BrowserParts.Weight.Semibold, () => ToggleTag(captured));
-            _freeTagPills.Add(pill);
-        }
-        BrowserParts.SetActive(_freeTags, _freeTagPills.Count > 0);
-        _sizer.Invalidate();
-        _dirty();
-    }
-
-    private bool MarkedMature => _rules()?.MatureWords is { } words && _draftTags.Any(words.Contains);
-
-    private void PaintChoices()
-    {
-        foreach (var (tag, pill) in _categoryPills)
-            Paint(pill, _draftTags.Contains(tag));
-        foreach (var (mode, pill) in _modePills)
-            Paint(pill, string.Equals(mode, _draftMode, StringComparison.OrdinalIgnoreCase));
-        foreach (var (visibility, pill) in _visibilityPills)
-            Paint(pill, visibility == _draftVisibility);
-        BrowserParts.SetText(_visibilityHint, (_draftVisibility == WorldVisibility.Listed ? ListedHint
-            : _draftVisibility == WorldVisibility.Unlisted ? UnlistedHint : PrivateHint).Resolve());
-        foreach (var (id, pill) in _labelPills)
-            Paint(pill, _draftLabels.Contains(id));
-        BrowserParts.SetText(_labelHint, _draftLabels.Count == 0 ? ContentHint.Resolve()
-            : string.Join(" · ", _draftLabels.Select(Lumora.Core.WorldBrowsing.WorldBrowsingWords.LabelHint)));
-        foreach (var (platform, pill) in _platformPills)
-            Paint(pill, platform == _draftPlatform);
-        bool forced = MarkedMature;
-        _matureSwitch.SetValue(_draftMature || forced, !forced);
-        BrowserParts.SetText(_matureHint, (forced ? MatureForced : MatureHint).Resolve());
-        _copiesSwitch.SetValue(_draftCopies, true);
-        _dirty();
-    }
-
-    private static void Paint(PillButton pill, bool selected)
-    {
-        if (selected)
-            pill.SetPaint(DashTheme.Accent, DashTheme.AccentHover, DashTheme.AccentPressed, DashTheme.OnAccent);
-        else
-            pill.SetPaint(DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed, DashTheme.TextDim);
-    }
-
-    private void ToggleMature()
-    {
-        if (MarkedMature)
-            return;
-        _draftMature = !_draftMature;
-        PaintChoices();
+            if (!_draftTags.Contains(tag))
+                Pick(() => ToggleTag(tag));
+        });
     }
 
     private void ToggleLabel(string id)
     {
         if (!_draftLabels.Remove(id))
             _draftLabels.Add(id);
-        PaintChoices();
-    }
-
-    private void AddPlatformPill(Slot parent, string platform, string label)
-    {
-        string captured = platform;
-        var pill = _parts.AddButton(parent, label, 150f, PillHeight, DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed,
-            DashTheme.TextDim, BrowserParts.Weight.Semibold, () =>
-            {
-                _draftPlatform = captured;
-                PaintChoices();
-            });
-        _platformPills.Add((platform, pill));
-    }
-
-    private void ToggleCopies()
-    {
-        _draftCopies = !_draftCopies;
-        PaintChoices();
     }
 
     // PICTURE
@@ -772,39 +439,9 @@ internal sealed class PublishPage
     private void TogglePicker()
     {
         _picking = !_picking;
-        BrowserParts.SetActive(_pickerRow, _picking);
         if (_picking)
             _picker.Open(items: false);
-        _sizer.Invalidate();
-        _dirty();
-    }
-
-    private void OnPickerChanged()
-    {
-        if (!_picking)
-            return;
-        foreach (var tile in _pickerTiles)
-            tile.Destroy();
-        _pickerTiles.Clear();
-        var tiles = _picker.Tiles(out int choosable);
-        string path = _picker.Path(ChoosePicture.Resolve());
-        BrowserParts.SetText(_pickerPath, choosable == 0 && _picker.Load == InventoryPicker.LoadState.Loaded ? path + "  ·  " + PickerEmpty.Resolve() : path);
-        foreach (var tile in tiles)
-        {
-            var captured = tile;
-            var card = new WorldCard(_parts, _pickerCards, "Tile", PickerTileWidth, PickerTileHeight);
-            card.Apply(tile.Name, tile.Meta ?? string.Empty, null, null, false);
-            if (tile.Hash != null)
-            {
-                string key = "picker|" + tile.Hash;
-                _thumbnails.OfferHash(key, tile.Hash);
-                card.ApplyArt(_thumbnails.Get(key));
-            }
-            card.Activate = () => PickTile(captured);
-            _pickerTiles.Add(card);
-        }
-        _pickerCardsRect.OffsetMax.Value = new float2(tiles.Count * (PickerTileWidth + DashTheme.Gap), 0f);
-        _dirty();
+        Rebuild();
     }
 
     private void PickTile(PeopleTile tile)
@@ -814,9 +451,8 @@ internal sealed class PublishPage
         _picker.PictureOf(tile, hash =>
         {
             _draftPicture = hash;
-            TogglePicker();
-            ShowPicture();
-            _dirty();
+            _picking = false;
+            Rebuild();
         });
     }
 
@@ -826,12 +462,12 @@ internal sealed class PublishPage
         var bytes = ViewOfWorld();
         if (client == null || bytes == null || bytes.Length == 0)
         {
-            SetStatus(NoView, DashTheme.Warning);
+            Say(NoView, DashTheme.Warning);
             return;
         }
-        SetStatus(PictureUploading, DashTheme.TextDim);
+        Say(PictureUploading, DashTheme.TextDim);
         int ticket = _ticket;
-        _owner.StartTask(async () =>
+        Screen.StartTask(async () =>
         {
             string hash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
             var sent = await client.UploadContent(bytes, hash, ".jpg", "image/jpeg");
@@ -840,13 +476,12 @@ internal sealed class PublishPage
                 return;
             if (sent.Failed)
             {
-                SetStatus(PictureFailed, DashTheme.Warning);
+                Say(PictureFailed, DashTheme.Warning);
                 return;
             }
             _draftPicture = hash;
-            ClearStatus();
-            ShowPicture();
-            _dirty();
+            Hush();
+            Rebuild();
         });
     }
 
@@ -862,8 +497,8 @@ internal sealed class PublishPage
 
     private PublishedWorldDraft Draft() => new()
     {
-        Name = string.IsNullOrWhiteSpace(_name.Text.Value) ? _saveName : _name.Text.Value.Trim(),
-        Description = _description.Text.Value?.Trim() ?? string.Empty,
+        Name = string.IsNullOrWhiteSpace(_name) ? _saveName : _name.Trim(),
+        Description = _description.Trim(),
         Tags = _draftTags.ToList(),
         ThumbnailHash = _draftPicture,
         Mature = _draftMature || MarkedMature,
@@ -880,9 +515,9 @@ internal sealed class PublishPage
         if (_busy || client == null)
             return;
         _busy = true;
-        SetStatus(Working, DashTheme.TextDim);
+        Say(Working, DashTheme.TextDim);
         int ticket = _ticket;
-        _owner.StartTask(async () =>
+        Screen.StartTask(async () =>
         {
             ApiResponse<PublishedWorldInfo> answer;
             try
@@ -899,13 +534,13 @@ internal sealed class PublishPage
             _busy = false;
             if (answer.Failed || answer.Data == null)
             {
-                SetStatus(PublishedWorldWords.Problem(answer.Error, answer.Message), DashTheme.Warning);
+                Say(PublishedWorldWords.Problem(answer.Error, answer.Message), DashTheme.Warning);
                 return;
             }
             Take(answer.Data);
             PublishedWorlds.Follow(FollowsHere(answer.Data), answer.Data);
             PublishedWorldLookup.ForgetItem(_itemId ?? answer.Data.Version?.SourceItemId);
-            SetStatus(said(answer.Data), DashTheme.Positive);
+            Say(said(answer.Data), DashTheme.Positive);
             Changed?.Invoke();
         });
     }
@@ -923,7 +558,7 @@ internal sealed class PublishPage
                 return;
             if (InventorySync.Find(_itemId) is { } row && row.State != InventoryRowState.Synced)
             {
-                SetStatus(StillSaving, DashTheme.Warning);
+                Say(StillSaving, DashTheme.Warning);
                 return;
             }
             var world = _world;
@@ -976,9 +611,9 @@ internal sealed class PublishPage
         if (_busy || client == null)
             return;
         _busy = true;
-        SetStatus(Working, DashTheme.TextDim);
+        Say(Working, DashTheme.TextDim);
         int ticket = _ticket;
-        _owner.StartTask(async () =>
+        Screen.StartTask(async () =>
         {
             var gone = await client.DeletePublishedWorld(id);
             await WorldContext.ToWorld();
@@ -987,7 +622,7 @@ internal sealed class PublishPage
             _busy = false;
             if (gone.Failed)
             {
-                SetStatus(PublishedWorldWords.Problem(gone.Error, gone.Message), DashTheme.Warning);
+                Say(PublishedWorldWords.Problem(gone.Error, gone.Message), DashTheme.Warning);
                 return;
             }
             PublishedWorldLookup.RememberGone(id, "removed");
@@ -1000,15 +635,4 @@ internal sealed class PublishPage
     }
 
     private static string F(LocaleText text, params object[] args) => text.WithArgs(args).Resolve();
-
-    private void SetStatus(LocaleText text, in color tint) => SetStatus(text.Resolve(), tint);
-
-    private void SetStatus(string text, in color tint)
-    {
-        BrowserParts.SetText(_status, text);
-        BrowserParts.SetColor(_status.Color, tint);
-        _dirty();
-    }
-
-    private void ClearStatus() => BrowserParts.SetText(_status, string.Empty);
 }

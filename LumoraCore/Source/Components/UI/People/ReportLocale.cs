@@ -28,9 +28,6 @@ public static class ReportLocale
     public static readonly LocaleText UnderageHint = "Report.Category.Underage.Hint".AsLocale("Seems too young to be here.");
     public static readonly LocaleText Impersonation = "Report.Category.Impersonation".AsLocale("Impersonation");
     public static readonly LocaleText ImpersonationHint = "Report.Category.Impersonation.Hint".AsLocale("Pretending to be someone else.");
-    public static readonly LocaleText Cheating = "Report.Category.Cheating".AsLocale("Cheating");
-    public static readonly LocaleText CheatingHint = "Report.Category.Cheating.Hint".AsLocale(
-        "Exploits, crashing people, or breaking worlds on purpose.");
     public static readonly LocaleText Spam = "Report.Category.Spam".AsLocale("Spam");
     public static readonly LocaleText SpamHint = "Report.Category.Spam.Hint".AsLocale("Ads, scams or flooding the chat.");
     public static readonly LocaleText SelfHarm = "Report.Category.SelfHarm".AsLocale("Self-harm");
@@ -84,9 +81,9 @@ public static class ReportLocale
     public static readonly LocaleText Done = "Report.Done".AsLocale("Back to profile");
 
     // same order as ReportCategories.All
-    public static readonly LocaleText[] Categories = { Harassment, Hate, Sexual, Underage, Impersonation, Cheating, Spam, SelfHarm, Other };
+    public static readonly LocaleText[] Categories = { Harassment, Hate, Sexual, Underage, Impersonation, Spam, SelfHarm, Other };
     public static readonly LocaleText[] CategoryHints =
-        { HarassmentHint, HateHint, SexualHint, UnderageHint, ImpersonationHint, CheatingHint, SpamHint, SelfHarmHint, OtherHint };
+        { HarassmentHint, HateHint, SexualHint, UnderageHint, ImpersonationHint, SpamHint, SelfHarmHint, OtherHint };
 
     public static LocaleText Refusal(ApiResponse answer) => answer.Status switch
     {

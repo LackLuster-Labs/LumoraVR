@@ -229,7 +229,6 @@ public sealed partial class PeopleScreen
 
     private void OnMessageReceived(ChatMessageInfo message)
     {
-        _listDirty = true;
         string self = SelfId ?? string.Empty;
         bool fromSelf = string.Equals(message.SenderId, self, StringComparison.Ordinal);
         string other = fromSelf ? message.RecipientId : message.SenderId;
@@ -800,6 +799,7 @@ public sealed partial class PeopleScreen
 
     private void TypingMoved(string userId)
     {
+        _page?.Redraw();
         if (_pane != PaneView.Person || !string.Equals(userId, _personId, StringComparison.Ordinal))
             return;
         _headerDirty = true;
@@ -957,7 +957,7 @@ public sealed partial class PeopleScreen
     }
 
     private static float MetaWidth(string meta)
-        => MathF.Max(SeenBubbleMin, meta.Length * (DashTheme.FontLabel - 1f) * 0.52f + PeopleMetrics.BubblePadX * 2f + 6f);
+        => MathF.Max(SeenBubbleMin, meta.Length * (DashTheme.FontLabel - 0.5f) * 0.52f + PeopleMetrics.BubblePadX * 2f + 6f);
 
     // one short line hugs its text, anything longer takes the full pane share and wraps
     private static (float Height, float Width) BubbleSize(string text, float maxWidth)

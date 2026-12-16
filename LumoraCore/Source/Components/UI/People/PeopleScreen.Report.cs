@@ -82,12 +82,9 @@ public sealed partial class PeopleScreen
         _pane = PaneView.Report;
         _paneError = null;
         _paneNotice = null;
-        _narrowPerson = true;
         _paneDirty = true;
         _headerDirty = true;
-        _listDirty = true;
         _body?.ResetToTop();
-        ApplyPaneVisibility();
     }
 
     private void CloseReport()
@@ -101,8 +98,6 @@ public sealed partial class PeopleScreen
         SetTab(PersonTab.Profile, force: true);
         _paneDirty = true;
         _headerDirty = true;
-        _listDirty = true;
-        ApplyPaneVisibility();
     }
 
     private void ResetReport(string userId)

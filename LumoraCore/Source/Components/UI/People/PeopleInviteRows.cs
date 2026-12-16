@@ -73,7 +73,7 @@ internal sealed class PeopleInviteTemplate : ListingRowTemplate
         var hostLink = ProfileLink.On(host);
         var users = SettingsUI.Label(card, "Users", _fonts.Body, DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Right,
             new float2(0f, 1f), new float2(1f, 1f), new float2(Pad, -(pictureBottom + 48f)), new float2(-Pad, -(pictureBottom + 28f)));
-        var meta = SettingsUI.Label(card, "Meta", _fonts.Body, DashTheme.FontLabel - 1f, DashTheme.TextMuted, TextHorizontalAlignment.Left,
+        var meta = SettingsUI.Label(card, "Meta", _fonts.Body, DashTheme.FontLabel - 0.5f, DashTheme.TextMuted, TextHorizontalAlignment.Left,
             float2.Zero, new float2(1f, 0f), new float2(Pad, 8f), new float2(-(Pad + JoinWidth + CopyWidth + 12f), 22f));
 
         var join = SettingsChip.Build(SettingsUI.Child(card, "Join", new float2(1f, 0f), new float2(1f, 0f),

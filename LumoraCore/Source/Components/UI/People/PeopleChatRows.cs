@@ -189,7 +189,7 @@ internal sealed class PeopleMessageTemplate : ListingRowTemplate
         text.Ellipsis.Value = false;
         text.RichText.Value = false;
         text.VerticalAlignment.Value = TextVerticalAlignment.Top;
-        var meta = SettingsUI.Label(bubble, "Meta", _fonts.Body, DashTheme.FontLabel - 1f, DashTheme.TextMuted,
+        var meta = SettingsUI.Label(bubble, "Meta", _fonts.Body, DashTheme.FontLabel - 0.5f, DashTheme.TextMuted,
             TextHorizontalAlignment.Right, float2.Zero, new float2(1f, 0f),
             new float2(PeopleMetrics.BubblePadX, PeopleMetrics.BubblePadY - 2f),
             new float2(-PeopleMetrics.BubblePadX, PeopleMetrics.BubblePadY - 2f + PeopleMetrics.BubbleMetaHeight));
@@ -309,7 +309,7 @@ internal sealed class PeopleItemMessageTemplate : ListingRowTemplate
         var kind = SettingsUI.Label(card, "Kind", _fonts.Body, DashTheme.FontSmall, DashTheme.TextDim,
             TextHorizontalAlignment.Left, new float2(0f, 1f), new float2(1f, 1f), new float2(TextLeft, -52f), new float2(-12f, -34f));
         // runs up to the pills, which Bind works out per card
-        var meta = SettingsUI.Label(card, "Meta", _fonts.Body, DashTheme.FontLabel - 1f, DashTheme.TextMuted,
+        var meta = SettingsUI.Label(card, "Meta", _fonts.Body, DashTheme.FontLabel - 0.5f, DashTheme.TextMuted,
             TextHorizontalAlignment.Left, new float2(0f, 0f), new float2(1f, 0f), new float2(TextLeft, 8f), new float2(-(16f + PillWidth), 22f));
         var spawn = SettingsChip.Build(SettingsUI.Child(card, "Spawn", new float2(1f, 0f), new float2(1f, 0f),
                 new float2(-(10f + PillWidth), 8f), new float2(-10f, 8f + 26f)),

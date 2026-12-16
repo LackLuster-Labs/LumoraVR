@@ -5,7 +5,6 @@ using System;
 using System.Collections.Generic;
 using Helio.UI;
 using Helio.UI.Listing;
-using Lumora.Core.Assets;
 using Lumora.Core.Math;
 using Lumora.Core.Networking.Session;
 using Lumora.Core.Social;
@@ -13,38 +12,32 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI;
 
-// INVITING FRIENDS FROM THE SESSION SCREEN -xlinka
 internal sealed class SessionInvitePicker
 {
-    private const float HeaderHeight = 40f;
-    private const float HintHeight = 40f;
-    private const float FooterHeight = 52f;
-    private const float SendWidth = 150f;
+    private const float TitleHeight = 24f;
+    private const float HintHeight = 16f;
+    private const float FooterHeight = 48f;
+    private const float ButtonHeight = 32f;
     private const string KindPick = "invitepick";
 
     private readonly SettingsFonts _fonts;
-    private readonly Func<string, IAssetProvider<TextureAsset>?> _icons;
     private readonly ListingItemSource _items = new();
     private readonly HashSet<string> _picked = new(StringComparer.Ordinal);
     private Slot? _root;
     private Text? _title;
     private Text? _hint;
-    private Text? _bar;
     private Slot? _listArea;
     private ListingView? _list;
     private DashScrollbar? _bar2;
     private Text? _status;
-    private SettingsChip? _send;
-    private PeoplePictureCache? _pictures;
+    private BigAction? _send;
+    private Slot? _footer;
+    private BigEmpty? _nobody;
     private World? _world;
     private bool _sending;
     private string _signature = string.Empty;
 
-    public SessionInvitePicker(SettingsFonts fonts, Func<string, IAssetProvider<TextureAsset>?> icons)
-    {
-        _fonts = fonts;
-        _icons = icons;
-    }
+    public SessionInvitePicker(SettingsFonts fonts) => _fonts = fonts;
 
     public bool IsShown => _root != null && !_root.IsDestroyed && _root.ActiveSelf.Value;
     public Slot? Root => _root;
@@ -55,73 +48,47 @@ internal sealed class SessionInvitePicker
 
     public event Action? Closed;
 
-    public void Build(Slot host, Action markDirty)
+    public void Build(Dashboard dash, Slot host, Action markDirty)
     {
         _root = SettingsUI.Fill(host, "Invite");
-        var pictureHost = _root.AddSlot("Pictures");
-        pictureHost.ActiveSelf.Value = false;
-        _pictures = new PeoplePictureCache(pictureHost);
-
-        var header = SettingsUI.Child(_root, "Header", new float2(0f, 1f), new float2(1f, 1f), new float2(0f, -HeaderHeight), float2.Zero);
-        _title = SettingsUI.Label(header, "Title", _fonts.Strong, DashTheme.FontTitle, DashTheme.Text, TextHorizontalAlignment.Left,
-            float2.Zero, float2.One, new float2(4f, 0f), new float2(-48f, 0f), shrinkToFit: true);
-        var close = SettingsUI.Child(header, "Close", new float2(1f, 0.5f), new float2(1f, 0.5f), new float2(-36f, -17f), new float2(-2f, 17f));
-        var closePlate = SettingsUI.Panel(close, DashTheme.Surface, DashTheme.Outline, DashTheme.RadiusControl);
-        var closeButton = close.AttachComponent<Button>();
-        closeButton.Tip.Value = InviteLocale.Close.Resolve();
-        closeButton.Clicked += (_, _) => Hide();
-        var closeFill = closeButton.AddStateTint(closePlate.Color, DashTheme.Surface, TintBlend.Replace);
-        closeFill.RestColor.Value = DashTheme.Surface;
-        closeFill.HoverColor.Value = DashTheme.SurfaceHover;
-        closeFill.PushedColor.Value = DashTheme.SurfacePressed;
-        closeFill.DisabledColor.Value = DashTheme.Surface;
-        closeFill.Apply();
-        var glyph = SettingsUI.Child(close, "Glyph", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f), new float2(-8f, -8f), new float2(8f, 8f));
-        var image = glyph.AttachComponent<Image>();
-        image.Texture.Target = _icons("close")!;
-        image.PreserveAspect.Value = true;
-        image.HitTarget.Value = false;
-        image.Tint.Value = DashTheme.TextDim;
-
-        _hint = SettingsUI.Label(_root, "Hint", _fonts.Body, DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Left,
-            new float2(0f, 1f), new float2(1f, 1f), new float2(4f, -(HeaderHeight + HintHeight)), new float2(-4f, -HeaderHeight));
+        var back = SettingsUI.Child(_root, "Close", new float2(0f, 1f), new float2(0f, 1f), new float2(0f, -(4f + ButtonHeight)), new float2(ButtonHeight, -4f));
+        BigTitleRow.IconButton(dash, back, "back", 14f, InviteLocale.Close, () => Hide(), plated: true);
+        _title = SettingsUI.Label(_root, "Title", _fonts.Strong, 20f, DashTheme.Text, TextHorizontalAlignment.Left,
+            new float2(0f, 1f), float2.One, new float2(ButtonHeight + 12f, -TitleHeight), float2.Zero).Shrinks();
+        _hint = SettingsUI.Label(_root, "Hint", _fonts.Body, 12.5f, DashTheme.TextDim, TextHorizontalAlignment.Left,
+            new float2(0f, 1f), float2.One, new float2(ButtonHeight + 12f, -(TitleHeight + HintHeight)), new float2(0f, -TitleHeight));
         _hint.WordWrap.Value = true;
         _hint.Ellipsis.Value = false;
 
-        _listArea = SettingsUI.Fill(_root, "List", 0f, FooterHeight + 8f, 0f, HeaderHeight + HintHeight + 6f);
-        var viewport = SettingsUI.Fill(_listArea, "Viewport", 0f, 0f, DashScrollbar.Width + 6f, 0f);
-        var templates = new ListingTemplateMapper { DefaultHeight = PeopleMetrics.PersonRowHeight };
+        _listArea = SettingsUI.Fill(_root, "List", 0f, FooterHeight + 4f, 0f, TitleHeight + HintHeight + 12f);
+        var viewport = SettingsUI.Fill(_listArea, "Viewport");
+        var templates = new ListingTemplateMapper { DefaultHeight = InvitePickTemplate.RowHeight };
         templates.Map<ListingHeader>(new SettingsSectionTemplate(_fonts));
-        templates.MapKind(KindPick, new InvitePickTemplate(_fonts, _pictures, _icons("check"), Toggle));
+        templates.MapKind(KindPick, new InvitePickTemplate(dash, _fonts, Toggle));
         _list = ListingView.Attach(viewport, Style(), templates, _items);
-        _bar2 = DashScrollbar.OnRightEdge(_listArea, 0f, 0f, 0f);
+        if (_list.Scroll != null)
+            _list.Scroll.RowsActOnRelease.Value = true;
+        _bar2 = BigPane.SlimBar(_listArea);
         _bar2.Bind(_list.Scroll, SettingsUI.Rect(viewport), _list.ContentSlot == null ? null : SettingsUI.Rect(_list.ContentSlot), markDirty);
+        _nobody = new BigEmpty(dash, _root, SessionScreen.Hue);
 
-        _bar = SettingsUI.Label(_root, "Bar", _fonts.Medium, DashTheme.FontBody, DashTheme.TextDim, TextHorizontalAlignment.Center,
-            new float2(0f, 0.5f), new float2(1f, 0.5f), new float2(24f, -40f), new float2(-24f, 40f));
-        _bar.WordWrap.Value = true;
-        _bar.Ellipsis.Value = false;
-
-        var footer = SettingsUI.Child(_root, "Footer", float2.Zero, new float2(1f, 0f), float2.Zero, new float2(0f, FooterHeight));
-        var rule = SettingsUI.Child(footer, "Rule", new float2(0f, 1f), new float2(1f, 1f), new float2(0f, -1f), float2.Zero);
-        rule.AttachComponent<Image>().Tint.Value = DashTheme.Divider;
-        _status = SettingsUI.Label(footer, "Status", _fonts.Body, DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Left,
-            float2.Zero, float2.One, new float2(4f, 4f), new float2(-(SendWidth + 12f), -6f));
+        _footer = SettingsUI.Child(_root, "Footer", float2.Zero, new float2(1f, 0f), float2.Zero, new float2(0f, FooterHeight));
+        SettingsUI.Child(_footer, "Rule", new float2(0f, 1f), float2.One, new float2(0f, -1f), float2.Zero).AttachComponent<Image>().Tint.Value = BigPaint.Rule;
+        _status = SettingsUI.Label(_footer, "Status", _fonts.Body, DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Left,
+            float2.Zero, float2.One, float2.Zero, float2.Zero);
         _status.WordWrap.Value = true;
         _status.Ellipsis.Value = true;
-        var send = SettingsUI.Child(footer, "Send", new float2(1f, 0.5f), new float2(1f, 0.5f), new float2(-SendWidth, -16f), new float2(0f, 16f));
-        _send = SettingsChip.Build(send, _fonts.Medium, DashTheme.FontBody, DashTheme.RadiusControl);
-        _send.Button.Clicked += (_, _) => Send();
+        _send = new BigAction(dash, SettingsUI.Child(_footer, "Send", new float2(1f, 0f), new float2(1f, 0f), float2.Zero, float2.Zero), "friends", InviteLocale.Send, SessionScreen.Hue, BigAction.Look.Main, Send);
 
         _root.ActiveSelf.Value = false;
     }
 
     private static ListingStyle Style() => new()
     {
-        RowHeight = PeopleMetrics.PersonRowHeight,
-        RowSpacing = 6f,
-        RowFill = DashTheme.Surface,
-        RowBorder = DashTheme.Outline,
+        RowHeight = InvitePickTemplate.RowHeight,
+        RowSpacing = 10f,
+        RowFill = BigPaint.Card,
+        RowBorder = BigPaint.CardRim,
         RowSelectedFill = DashTheme.SurfaceHover,
         ControlFill = DashTheme.Surface,
         NeutralFill = DashTheme.Surface,
@@ -164,8 +131,7 @@ internal sealed class SessionInvitePicker
     {
         if (!IsShown)
             return;
-        if (_pictures != null && _pictures.Settle())
-            _list?.RefreshValues();
+        LayHint();
         _bar2?.Refresh();
         if (!string.Equals(Signature(), _signature, StringComparison.Ordinal))
             Refresh();
@@ -187,7 +153,7 @@ internal sealed class SessionInvitePicker
 
     private void Refresh()
     {
-        if (_list == null || _title == null || _hint == null || _bar == null || _listArea == null || _send == null)
+        if (_list == null || _title == null || _hint == null || _nobody == null || _listArea == null || _send == null || _footer == null)
             return;
         _signature = Signature();
         var world = _world;
@@ -204,12 +170,23 @@ internal sealed class SessionInvitePicker
         bool empty = open && _items.ItemsAt(string.Empty).Count == 0;
         PeopleShow.Set(_listArea, open && !empty);
         PeopleShow.Set(_hint.Slot, open);
-        PeopleShow.Set(_bar.Slot, !open || empty);
+        PeopleShow.Set(_nobody.Slot, !open || empty);
         ListingStyle.SetText(_hint, InviteLocale.PickerHint.Resolve());
-        ListingStyle.SetText(_bar, !right.Allowed ? InviteLocale.Bar(right.Bar).Resolve()
-            : social == null ? InviteLocale.BarSignedOut.Resolve() : InviteLocale.PickerEmpty.Resolve());
-        PaintSend(open);
+        _nobody.Say(!right.Allowed ? InviteLocale.Bar(right.Bar) : social == null ? InviteLocale.BarSignedOut : InviteLocale.PickerEmpty, open ? "friends" : "lock");
+        PeopleShow.Set(_footer, open && !empty);
+        PaintSend();
+        LayHint();
         _list.RefreshValues();
+    }
+
+    private void LayHint()
+    {
+        float width = SettingsUI.Rect(_root!).ArrangedRect.width - ButtonHeight - 12f;
+        if (width < 60f)
+            return;
+        float tall = BigAction.LinesFor(_hint!.Content.Value, 12.5f, width) * HintHeight;
+        SettingsUI.SetOffsets(SettingsUI.Rect(_hint.Slot), new float2(ButtonHeight + 12f, -(TitleHeight + tall)), new float2(0f, -TitleHeight));
+        SettingsUI.SetOffsets(SettingsUI.Rect(_listArea!), new float2(0f, FooterHeight + 4f), new float2(0f, -(TitleHeight + tall + 12f)));
     }
 
     private void AddFriends(ISocialService social, World world)
@@ -247,6 +224,7 @@ internal sealed class SessionInvitePicker
                 Name = friend.Username,
                 NameTint = PeopleFormat.NameColor(friend.NameColor),
                 AvatarHash = friend.AvatarHash,
+                Moving = friend.AnimatedPictures,
                 Mode = presence?.Mode ?? StatusModes.Offline,
                 Line = PeopleFormat.WhereLine(presence),
                 Here = here.Contains(friend.UserId),
@@ -262,18 +240,20 @@ internal sealed class SessionInvitePicker
         if (!_picked.Remove(item.UserId))
             _picked.Add(item.UserId);
         item.Picked = _picked.Contains(item.UserId);
-        PaintSend(true);
+        PaintSend();
         _list?.RefreshValues();
     }
 
-    private void PaintSend(bool open)
+    private void PaintSend()
     {
-        if (_send == null)
+        if (_send == null || _status == null)
             return;
-        PeopleShow.Set(_send.Slot, open);
         int count = _picked.Count;
-        string label = _sending ? InviteLocale.Sending.Resolve() : count > 0 ? InviteLocale.SendCount(count).Resolve() : InviteLocale.Send.Resolve();
-        GroupBand.PaintAction(_send, label, !_sending && count > 0, false, count > 0);
+        _send.Set(_sending ? InviteLocale.Sending : count > 0 ? InviteLocale.SendCount(count) : InviteLocale.Send);
+        _send.SetAvailable(!_sending && count > 0);
+        float wide = BigAction.WidthFor(_send.Word);
+        SettingsUI.SetOffsets(SettingsUI.Rect(_send.Slot), new float2(-wide, 0f), new float2(0f, ButtonHeight));
+        SettingsUI.SetOffsets(SettingsUI.Rect(_status.Slot), float2.Zero, new float2(-(wide + 14f), -10f));
     }
 
     private void SetStatus(string text, in color tint)
@@ -295,7 +275,7 @@ internal sealed class SessionInvitePicker
         foreach (var id in ids)
             names[id] = social.FindFriend(id)?.Username ?? id;
         _sending = true;
-        PaintSend(true);
+        PaintSend();
         SetStatus(InviteLocale.Sending.Resolve(), DashTheme.TextDim);
         var own = _root.World;
         _ = InviteSender.SendAsync(world, ids).ContinueWith(t =>
@@ -344,6 +324,7 @@ internal sealed class InvitePickItem : ListingItem
     public string Name = string.Empty;
     public color NameTint = DashTheme.Text;
     public string? AvatarHash;
+    public bool Moving;
     public string? Mode;
     public string Line = string.Empty;
     public bool Here;
@@ -357,118 +338,104 @@ internal sealed class InvitePickItem : ListingItem
 
 internal sealed class InvitePickTemplate : ListingRowTemplate
 {
-    private const float FaceLeft = 10f;
-    private const float TextLeft = FaceLeft + PeopleMetrics.RowFace + 12f;
+    public const float RowHeight = 54f;
+    private const float Face = 36f;
+    private const float FaceLeft = 12f;
+    private const float TextLeft = FaceLeft + Face + 12f;
     private const float Box = 22f;
-    private const float HereWidth = 104f;
+    private const float Edge = 16f;
+    private const float HereWidth = 110f;
 
+    private readonly Dashboard _dash;
     private readonly SettingsFonts _fonts;
-    private readonly PeoplePictureCache _pictures;
-    private readonly IAssetProvider<TextureAsset>? _check;
     private readonly Action<InvitePickItem> _toggle;
 
-    public InvitePickTemplate(SettingsFonts fonts, PeoplePictureCache pictures, IAssetProvider<TextureAsset>? check, Action<InvitePickItem> toggle)
+    public InvitePickTemplate(Dashboard dash, SettingsFonts fonts, Action<InvitePickItem> toggle)
     {
+        _dash = dash;
         _fonts = fonts;
-        _pictures = pictures;
-        _check = check;
         _toggle = toggle;
     }
 
-    public override float Height => PeopleMetrics.PersonRowHeight;
+    public override float Height => RowHeight;
+    public override bool Joined => true;
     public override bool UsesRowBackground => false;
     public override void ConfigureRow(Slot row, ListingStyle style) { }
 
-    public override ListingRow Build(ListingView view, UIBuilder builder, Slot row)
-    {
-        var background = SettingsUI.Panel(row, DashTheme.Surface, DashTheme.Outline, DashTheme.RadiusControl);
-        var press = row.AttachComponent<Button>();
-
-        float half = PeopleMetrics.RowFace * 0.5f;
-        var faceHost = SettingsUI.Child(row, "Face", new float2(0f, 0.5f), new float2(0f, 0.5f),
-            new float2(FaceLeft, -half), new float2(FaceLeft + PeopleMetrics.RowFace, half));
-        var face = PeopleAvatar.Build(faceHost, _fonts.Strong, PeopleMetrics.RowFace, 0f, PeopleMetrics.RowDot, DashTheme.FontBody);
-        var name = SettingsUI.Label(row, "Name", _fonts.Medium, DashTheme.FontBody, DashTheme.Text,
-            TextHorizontalAlignment.Left, new float2(0f, 1f), new float2(1f, 1f), new float2(TextLeft, -27f), new float2(-(HereWidth + 16f), -7f));
-        var line = SettingsUI.Label(row, "Line", _fonts.Body, DashTheme.FontSmall, DashTheme.TextMuted,
-            TextHorizontalAlignment.Left, new float2(0f, 0f), new float2(1f, 0f), new float2(TextLeft, 7f), new float2(-(HereWidth + 16f), 25f));
-
-        var box = SettingsUI.Child(row, "Box", new float2(1f, 0.5f), new float2(1f, 0.5f), new float2(-(12f + Box), -Box * 0.5f), new float2(-12f, Box * 0.5f));
-        var boxPanel = SettingsUI.Panel(box, DashTheme.Field, DashTheme.OutlineStrong, 6f);
-        var tick = SettingsUI.Child(box, "Tick", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f), new float2(-7f, -7f), new float2(7f, 7f));
-        var tickImage = tick.AttachComponent<Image>();
-        if (_check != null)
-            tickImage.Texture.Target = _check;
-        tickImage.PreserveAspect.Value = true;
-        tickImage.HitTarget.Value = false;
-        tickImage.Tint.Value = DashTheme.OnAccent;
-
-        var here = SettingsUI.Child(row, "Here", new float2(1f, 0.5f), new float2(1f, 0.5f), new float2(-(12f + HereWidth), -11f), new float2(-12f, 11f));
-        SettingsUI.Panel(here, DashTheme.Positive.WithAlpha(0.16f), color.Transparent, DashTheme.RadiusChip);
-        var hereText = SettingsUI.FillLabel(here, "Text", _fonts.Medium, DashTheme.FontLabel, DashTheme.Positive, TextHorizontalAlignment.Center, true);
-
-        var pickRow = new PickRow
-        {
-            Background = background, Press = press, Face = face, Name = name, Line = line, Box = box, BoxPanel = boxPanel,
-            Tick = tick, Here = here, HereText = hereText, Pictures = _pictures,
-        };
-        press.HoverEntered += _ => pickRow.Hover(true);
-        press.HoverExited += _ => pickRow.Hover(false);
-        press.Clicked += (_, _) =>
-        {
-            if (pickRow.Item is InvitePickItem item)
-                _toggle(item);
-        };
-        return pickRow;
-    }
+    public override ListingRow Build(ListingView view, UIBuilder builder, Slot row) => new PickRow(this, row);
 
     private sealed class PickRow : ListingRow
     {
-        public required RoundedPanel Background;
-        public required Button Press;
-        public required PeopleAvatar Face;
-        public required Text Name;
-        public required Text Line;
-        public required Slot Box;
-        public required RoundedPanel BoxPanel;
-        public required Slot Tick;
-        public required Slot Here;
-        public required Text HereText;
-        public required PeoplePictureCache Pictures;
+        private readonly CardRow _card;
+        private readonly Button _press;
+        private readonly QuickFace _face;
+        private readonly Text _name;
+        private readonly Text _line;
+        private readonly Slot _box;
+        private readonly RoundedPanel _boxPlate;
+        private readonly Slot _tick;
+        private readonly Text _here;
         private bool _hovered;
+
+        public PickRow(InvitePickTemplate owner, Slot row)
+        {
+            _card = SettingsUI.Card(row);
+            _press = row.AttachComponent<Button>();
+            _press.Clicked += (_, _) =>
+            {
+                if (Item is InvitePickItem item)
+                    owner._toggle(item);
+            };
+            _press.HoverEntered += _ => { _hovered = true; Paint(); };
+            _press.HoverExited += _ => { _hovered = false; Paint(); };
+            var face = SettingsUI.Child(row, "Face", float2.Zero, float2.Zero, float2.Zero, float2.Zero);
+            SettingsUI.Place(face, FaceLeft, (RowHeight - Face) * 0.5f, Face, Face);
+            _face = new QuickFace(owner._dash, face, Face, behind: BigPaint.Card);
+            _name = SettingsUI.Label(row, "Name", owner._fonts.Medium, SettingsMetrics.LabelSize, DashTheme.Text, TextHorizontalAlignment.Left,
+                new float2(0f, 1f), float2.One, new float2(TextLeft, -28f), new float2(-(HereWidth + Edge), -8f)).Shrinks();
+            _name.HitTarget.Value = false;
+            _line = SettingsUI.Label(row, "Line", owner._fonts.Body, SettingsMetrics.HintSize, BigPaint.RowGlyph, TextHorizontalAlignment.Left,
+                new float2(0f, 1f), float2.One, new float2(TextLeft, -46f), new float2(-(HereWidth + Edge), -29f)).Shrinks();
+            _line.HitTarget.Value = false;
+            var right = new float2(1f, 0.5f);
+            _box = SettingsUI.Child(row, "Box", right, right, new float2(-(Edge + Box), -Box * 0.5f), new float2(-Edge, Box * 0.5f));
+            _boxPlate = SettingsUI.Panel(_box, DashTheme.Field, BigPaint.CardRim, 6f);
+            _tick = SettingsUI.Child(_box, "Tick", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f), new float2(-6f, -6f), new float2(6f, 6f));
+            var tick = _tick.AttachComponent<Image>();
+            tick.Texture.Target = owner._dash.IconProvider("check");
+            tick.PreserveAspect.Value = true;
+            tick.HitTarget.Value = false;
+            tick.Tint.Value = DashTheme.OnAccent;
+            _here = SettingsUI.Label(row, "Here", owner._fonts.Medium, SettingsMetrics.HintSize, DashTheme.Positive, TextHorizontalAlignment.Right,
+                right, right, new float2(-(Edge + HereWidth), -10f), new float2(-Edge, 10f)).Shrinks();
+            _here.HitTarget.Value = false;
+        }
 
         public override void Bind(ListingItem item)
         {
             if (item is not InvitePickItem pick)
                 return;
-            Face.Bind(Pictures, pick.AvatarHash, pick.Name, pick.NameTint, pick.Mode);
-            ListingStyle.SetText(Name, pick.Name);
-            ListingStyle.SetTextColor(Name, pick.Here ? DashTheme.TextDim : pick.NameTint);
-            ListingStyle.SetText(Line, pick.Line);
-            PeopleShow.Set(Box, !pick.Here);
-            PeopleShow.Set(Here, pick.Here);
+            _face.Bind(pick.UserId, pick.Name, pick.AvatarHash, pick.Moving, pick.Mode);
+            ListingStyle.SetText(_name, pick.Name);
+            ListingStyle.SetTextColor(_name, pick.Here ? DashTheme.TextDim : pick.NameTint);
+            ListingStyle.SetText(_line, pick.Line);
+            PeopleShow.Set(_box, !pick.Here);
+            PeopleShow.Set(_here.Slot, pick.Here);
             if (pick.Here)
-                ListingStyle.SetText(HereText, InviteLocale.PickerHere.Resolve());
-            PeopleShow.Set(Tick, pick.Picked);
-            SettingsUI.SetPaint(BoxPanel, pick.Picked ? DashTheme.Accent : DashTheme.Field, pick.Picked ? DashTheme.Accent : DashTheme.OutlineStrong);
-            ListingStyle.SetInteractable(Press, !pick.Here);
+                ListingStyle.SetText(_here, InviteLocale.PickerHere.Resolve());
+            PeopleShow.Set(_tick, pick.Picked);
+            SettingsUI.SetPaint(_boxPlate, pick.Picked ? DashTheme.Accent : DashTheme.Field, pick.Picked ? DashTheme.Accent : BigPaint.CardRim);
+            ListingStyle.SetInteractable(_press, !pick.Here);
             Paint();
         }
 
-        public override void Unbind() => _hovered = false;
-
-        public void Hover(bool on)
+        public override void Unbind()
         {
-            _hovered = on;
-            Paint();
+            _hovered = false;
+            _face.Clear();
         }
 
         private void Paint()
-        {
-            var pick = Item as InvitePickItem;
-            bool picked = pick?.Picked == true;
-            var fill = pick?.Here == true ? DashTheme.Surface : _hovered ? DashTheme.SurfaceHover : DashTheme.Surface;
-            SettingsUI.SetPaint(Background, fill, picked ? DashTheme.Accent : DashTheme.Outline);
-        }
+            => SettingsUI.SetCard(_card, _hovered && Item is InvitePickItem { Here: false } ? DashTheme.Surface : BigPaint.Card, BigPaint.CardRim);
     }
 }

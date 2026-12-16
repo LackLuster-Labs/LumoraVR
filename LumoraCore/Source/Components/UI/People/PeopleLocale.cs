@@ -61,11 +61,11 @@ public static class PeopleLocale
 
     public static readonly LocaleText Join = "People.Join".AsLocale("Join");
     public static readonly LocaleText JoinMissing = "People.Join.Missing".AsLocale(
-        "That session is currently unavailable to join.");
+        "That world has closed, or it isn't open to you.");
     public static readonly LocaleText JoinRestricted = "People.Join.Restricted".AsLocale(
         "Host's friends only. Ask for an invitation.");
-    public static readonly LocaleText JoinEnded = "People.Join.Ended".AsLocale("That session has ended.");
-    public static readonly LocaleText JoinFull = "People.Join.Full".AsLocale("That session is full.");
+    public static readonly LocaleText JoinEnded = "People.Join.Ended".AsLocale("That world has closed.");
+    public static readonly LocaleText JoinFull = "People.Join.Full".AsLocale("That world is full.");
     public static readonly LocaleText AddFriend = "People.AddFriend".AsLocale("Add friend");
     // on the profile of someone you are friends with, pressed it asks before removing them
     public static readonly LocaleText Friend = "People.Friend".AsLocale("Friend");
@@ -198,7 +198,7 @@ public static class PeopleLocale
     public static readonly LocaleText VoiceHold = "People.Voice.Hold".AsLocale("Hold to record a voice message");
     public static LocaleText VoiceRecording(string length) => "People.Voice.Recording".AsLocale("Recording {0}  ·  let go to send", length);
     public static readonly LocaleText VoiceNoMic = "People.Voice.NoMic".AsLocale(
-        "There is no microphone to record from. Plug one in and pick it in Settings, Audio.");
+        "There is no microphone to record from. Plug one in and pick it in Settings, Audio, Microphone.");
     public static readonly LocaleText VoiceNothing = "People.Voice.Nothing".AsLocale("Nothing was heard, so nothing was sent.");
     public static readonly LocaleText VoiceVerify = "People.Voice.Verify".AsLocale(
         "Verify your email to send voice messages. Your account card on the dash sends the link again.");

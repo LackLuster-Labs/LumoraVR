@@ -22,7 +22,7 @@ internal sealed class WorldReportForm
     private const float StatusHeight = 20f;
 
     public static readonly LocaleText Report = "Worlds.Report.Button".AsLocale("Report");
-    public static readonly LocaleText Heading = "Worlds.Report.Heading".AsLocale("REPORT THIS WORLD");
+    public static readonly LocaleText Heading = "Worlds.Report.Heading".AsLocale("Report this world");
     public static readonly LocaleText ReasonHint = "Worlds.Report.Reason".AsLocale("Tell staff what is wrong with it.");
     public static readonly LocaleText Send = "Worlds.Report.Send".AsLocale("Send report");
     public static readonly LocaleText Cancel = "Worlds.Report.Cancel".AsLocale("Cancel");
@@ -35,7 +35,7 @@ internal sealed class WorldReportForm
     private static readonly (string Code, LocaleText Label)[] Kinds =
     {
         ("harassment", ReportLocale.Harassment), ("hate", ReportLocale.Hate), ("sexual", ReportLocale.Sexual), ("underage", ReportLocale.Underage),
-        ("impersonation", ReportLocale.Impersonation), ("cheating", ReportLocale.Cheating), ("spam", ReportLocale.Spam),
+        ("impersonation", ReportLocale.Impersonation), ("spam", ReportLocale.Spam),
         ("self-harm", ReportLocale.SelfHarm), ("copyright", Copyright), ("other", ReportLocale.Other),
     };
 
@@ -66,12 +66,12 @@ internal sealed class WorldReportForm
         column.PaddingBottom.Value = DashTheme.Gap;
         column.StretchWidth.Value = true;
         column.StretchHeight.Value = false;
-        BrowserParts.Panel(Root, DashTheme.Field, DashTheme.RadiusCard, DashTheme.Outline);
+        SettingsUI.Panel(Root, BigPaint.Card, BigPaint.CardRim, DashTheme.RadiusCard);
 
         var heading = Root.AddSlot("Heading");
         heading.AttachComponent<RectTransform>();
         BrowserParts.Height(heading, LabelHeight);
-        parts.Label(heading, Heading.Resolve(), DashTheme.FontLabel, DashTheme.TextMuted, BrowserParts.Weight.Semibold);
+        parts.Label(heading, Heading.Resolve(), DashTheme.FontSmall, DashTheme.TextDim, BrowserParts.Weight.Semibold);
 
         var kinds = Root.AddSlot("Kinds");
         kinds.AttachComponent<RectTransform>();
@@ -83,15 +83,16 @@ internal sealed class WorldReportForm
         {
             string captured = code;
             string text = label.Resolve();
-            var pill = parts.AddButton(kinds, text, MathF.Max(74f, text.Length * 6.6f + 24f), PillHeight, DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed,
+            var pill = parts.AddButton(kinds, text, WidthOf(text), PillHeight, DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed,
                 DashTheme.TextDim, BrowserParts.Weight.Semibold, () => PickKind(captured));
+            pill.Panel.OutlineThickness.Value = DashTheme.OutlineWidth;
             _pills.Add((code, pill));
         }
 
         var reasonRow = Root.AddSlot("Reason");
         reasonRow.AttachComponent<RectTransform>();
         BrowserParts.Height(reasonRow, ReasonHeight);
-        _reason = DashTextField.Attach(reasonRow, parts.Regular, DashTheme.FontBody, ReasonHint.Resolve(), 2000);
+        _reason = DashTextField.Attach(reasonRow, parts.Regular, DashTheme.FontBody, ReasonHint.Resolve(), 2000, BigPaint.CardRim);
         _reason.Multiline.Value = true;
         if (reasonRow.FindChild("Text", recursive: false)?.GetComponent<Text>() is { } reasonText)
         {
@@ -107,7 +108,7 @@ internal sealed class WorldReportForm
         row.Spacing.Value = DashTheme.Gap;
         row.StretchWidth.Value = false;
         row.StretchHeight.Value = false;
-        parts.AddButton(buttons, Send.Resolve(), 130f, DashTheme.ControlHeight, DashTheme.Accent, DashTheme.AccentHover, DashTheme.AccentPressed, DashTheme.OnAccent,
+        parts.AddButton(buttons, Send.Resolve(), 130f, DashTheme.ControlHeight, BigPaint.Main(DashTheme.Accent), BigPaint.Main(DashTheme.Accent, hovered: true), BigPaint.Main(DashTheme.Accent), DashTheme.Text,
             BrowserParts.Weight.Semibold, SendPressed);
         parts.AddButton(buttons, Cancel.Resolve(), 90f, DashTheme.ControlHeight, DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed, DashTheme.Text,
             BrowserParts.Weight.Semibold, () => Close());
@@ -118,6 +119,15 @@ internal sealed class WorldReportForm
         _status = parts.Label(statusSlot, string.Empty, DashTheme.FontSmall, DashTheme.TextDim, BrowserParts.Weight.Regular, padLeft: 6f);
 
         Root.ActiveSelf.Value = false;
+    }
+
+    // korean and chinese letters take twice the room of a latin one
+    private static float WidthOf(string word)
+    {
+        float width = 24f;
+        foreach (char c in word)
+            width += c >= 0x1100 ? 13.4f : 6.6f;
+        return MathF.Max(74f, width);
     }
 
     public bool IsOpen => Root.ActiveSelf.Value;
@@ -155,10 +165,12 @@ internal sealed class WorldReportForm
     {
         foreach (var (code, pill) in _pills)
         {
-            if (code == _kind)
-                pill.SetPaint(DashTheme.Accent, DashTheme.AccentHover, DashTheme.AccentPressed, DashTheme.OnAccent);
+            bool on = code == _kind;
+            if (on)
+                pill.SetPaint(BigPaint.On(DashTheme.Accent), BigPaint.On(DashTheme.Accent, hovered: true), BigPaint.On(DashTheme.Accent), DashTheme.Text);
             else
                 pill.SetPaint(DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed, DashTheme.TextDim);
+            BrowserParts.SetColor(pill.Panel.OutlineColor, on ? BigPaint.OnRim(DashTheme.Accent) : BigPaint.CardRim);
         }
     }
 

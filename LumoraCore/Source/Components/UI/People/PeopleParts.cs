@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using Helio.UI;
 using Helio.UI.Listing;
 using Lumora.Core.Assets;
+using Lumora.Core.Components.Assets;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
@@ -23,15 +24,31 @@ internal static class PeopleShow
 
 internal sealed class PeoplePictureCache
 {
-    public const int FaceMaxSize = 1024;
+    public const int FaceMaxSize = 512;
+    // an animated picture is one sheet with all its frames on it, so they share this between them
+    public const int MovingMaxSize = 2048;
     public const int BannerMaxSize = 2048;
+    private const int SmallSize = 256;
+    // idle pictures kept around so scrolling a list back doesnt load them again
+    private const int IdleKept = 64;
+
+    private sealed class Taken
+    {
+        public ImageProvider Provider = null!;
+        public int Users;
+        public long LastUse;
+    }
 
     private readonly Dictionary<string, ImageProvider> _byHash = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Hash, int Size), Taken> _taken = new();
     private readonly HashSet<string> _pending = new(StringComparer.Ordinal);
     private readonly List<string> _landed = new();
     private readonly Slot _host;
+    private long _uses;
 
     public PeoplePictureCache(Slot host) => _host = host;
+
+    public int TakenCount => _taken.Count;
 
     // maxSize only counts on the first call for a hash, which makes the provider
     public ImageProvider? Get(string? hash, int maxSize = 0)
@@ -40,11 +57,86 @@ internal sealed class PeoplePictureCache
             return null;
         if (_byHash.TryGetValue(hash!, out var existing) && existing != null && !existing.IsDestroyed)
             return existing;
+        var provider = Make(hash!, maxSize);
+        if (provider == null)
+            return null;
+        _byHash[hash!] = provider;
+        _pending.Add(hash!);
+        return provider;
+    }
 
+    // counted per hash and size, Return it once its off the screen
+    // one in use is never dropped, idle ones go oldest first past IdleKept
+    public ImageProvider? Take(string? hash, int maxSize)
+    {
+        if (!PeopleFormat.IsHash(hash) || _host == null || _host.IsDestroyed)
+            return null;
+        var key = (hash!, maxSize);
+        if (!_taken.TryGetValue(key, out var held) || held.Provider.IsDestroyed)
+        {
+            var provider = Make(hash!, maxSize);
+            if (provider == null)
+                return null;
+            // our own ref loads it now and keeps it while idle, an asset unloads with its last ref - xlinka
+            provider.Slot.AttachComponent<AssetHolder<TextureAsset>>().Asset.Target = provider;
+            _taken[key] = held = new Taken { Provider = provider };
+        }
+        held.Users++;
+        held.LastUse = ++_uses;
+        return held.Provider;
+    }
+
+    public void Return(string? hash, int maxSize)
+    {
+        if (hash == null || !_taken.TryGetValue((hash, maxSize), out var held))
+            return;
+        held.Users = System.Math.Max(0, held.Users - 1);
+        held.LastUse = ++_uses;
+        Trim();
+    }
+
+    public ImageProvider? Peek(string hash, int maxSize)
+        => _taken.TryGetValue((hash, maxSize), out var held) && !held.Provider.IsDestroyed ? held.Provider : null;
+
+    // any size thats already loaded, stands in until the sharper one lands
+    public ImageProvider? Loaded(string? hash)
+    {
+        if (hash == null)
+            return null;
+        foreach (var (key, held) in _taken)
+        {
+            if (string.Equals(key.Hash, hash, StringComparison.Ordinal) && Ready(held.Provider))
+                return held.Provider;
+        }
+        return null;
+    }
+
+    private void Trim()
+    {
+        int idle = 0;
+        foreach (var held in _taken.Values)
+            idle += held.Users == 0 ? 1 : 0;
+        while (idle > IdleKept)
+        {
+            (string Hash, int Size) oldest = default;
+            long stamp = long.MaxValue;
+            foreach (var (key, held) in _taken)
+            {
+                if (held.Users == 0 && held.LastUse < stamp)
+                    (oldest, stamp) = (key, held.LastUse);
+            }
+            if (_taken.Remove(oldest, out var gone) && !gone.Provider.IsDestroyed)
+                gone.Provider.Slot?.Destroy();
+            idle--;
+        }
+    }
+
+    private ImageProvider? Make(string hash, int maxSize)
+    {
         Uri url;
         try
         {
-            url = new Uri(Nexus.Cloud.Cdn.ServiceConfig.Current.GetContentUrl(hash!));
+            url = new Uri(Nexus.Cloud.Cdn.ServiceConfig.Current.GetContentUrl(hash));
         }
         catch (UriFormatException)
         {
@@ -52,11 +144,14 @@ internal sealed class PeoplePictureCache
         }
         var provider = _host.AddSlot("Picture").AttachComponent<ImageProvider>();
         provider.URL.Value = url;
-        provider.GenerateMipmaps.Value = false;
+        // a face is drawn at a tenth of its size, without mipmaps it samples one texel in ten
+        // and comes out speckled - xlinka
+        provider.GenerateMipmaps.Value = true;
         if (maxSize > 0)
             provider.MaxSizeOverride.Value = maxSize;
-        _byHash[hash!] = provider;
-        _pending.Add(hash!);
+        // block compression saves nothing at this size and smears the colours
+        if (maxSize is > 0 and <= SmallSize)
+            provider.AllowCompression.Value = false;
         return provider;
     }
 
@@ -90,7 +185,13 @@ internal sealed class PeoplePictureCache
             if (provider != null && !provider.IsDestroyed)
                 provider.Slot?.Destroy();
         }
+        foreach (var held in _taken.Values)
+        {
+            if (!held.Provider.IsDestroyed)
+                held.Provider.Slot?.Destroy();
+        }
         _byHash.Clear();
+        _taken.Clear();
         _pending.Clear();
     }
 }
@@ -119,19 +220,19 @@ internal sealed class PeopleAvatar
 {
     private readonly RoundedPanel _ring;
     private readonly Slot _face;
-    private readonly RoundedPanel _facePanel;
+    private readonly RawImage _disc;
     private readonly Text _letters;
     private readonly Slot _imageSlot;
     private readonly RawImage _image;
     private readonly Slot? _dotSlot;
     private readonly RoundedPanel? _dot;
 
-    private PeopleAvatar(RoundedPanel ring, Slot face, RoundedPanel facePanel, Text letters, Slot imageSlot,
+    private PeopleAvatar(RoundedPanel ring, Slot face, RawImage disc, Text letters, Slot imageSlot,
         RawImage image, Slot? dotSlot, RoundedPanel? dot)
     {
         _ring = ring;
         _face = face;
-        _facePanel = facePanel;
+        _disc = disc;
         _letters = letters;
         _imageSlot = imageSlot;
         _image = image;
@@ -143,18 +244,16 @@ internal sealed class PeopleAvatar
     {
         var ringPanel = SettingsUI.Panel(host, color.Transparent, color.Transparent, size * 0.5f);
         var face = SettingsUI.Child(host, "Face", float2.Zero, float2.One, new float2(ring, ring), new float2(-ring, -ring));
-        // the round mask only cuts, the colour is a disc inside. a rounded panel drawn as a stencil masks own
-        // graphic doesnt fucking show -xlinka
-        SettingsUI.Panel(face, color.White, color.Transparent, size * 0.5f - ring);
-        var mask = face.AttachComponent<Mask>();
-        mask.StencilMasking.Value = true;
-        mask.ShowShape.Value = false;
-        var disc = SettingsUI.Child(face, "Disc", float2.Zero, float2.One, float2.Zero, float2.Zero);
-        var facePanel = SettingsUI.Panel(disc, DashTheme.Field, color.Transparent, size * 0.5f - ring);
+        // rounded with CornerRadius because a stencil only cuts whole pixels and leaves the edge in bloody steps - xlinka
+        var disc = SettingsUI.Child(face, "Disc", float2.Zero, float2.One, float2.Zero, float2.Zero).AttachComponent<RawImage>();
+        disc.HitTarget.Value = false;
+        disc.CornerRadius.Value = size * 0.5f - ring;
+        disc.Tint.Value = DashTheme.Field;
         var letters = SettingsUI.FillLabel(face, "Letters", font, letterSize, DashTheme.Text, TextHorizontalAlignment.Center);
         var imageSlot = SettingsUI.Child(face, "Image", float2.Zero, float2.One, float2.Zero, float2.Zero);
         var image = imageSlot.AttachComponent<RawImage>();
         image.HitTarget.Value = false;
+        image.CornerRadius.Value = size * 0.5f - ring;
         imageSlot.ActiveSelf.Value = false;
 
         Slot? dotSlot = null;
@@ -166,7 +265,7 @@ internal sealed class PeopleAvatar
             dotPanel = SettingsUI.Panel(dotSlot, DashTheme.TextMuted, DashTheme.Panel, dot * 0.5f);
             dotPanel.OutlineThickness.Value = 2f;
         }
-        return new PeopleAvatar(ringPanel, face, facePanel, letters, imageSlot, image, dotSlot, dotPanel);
+        return new PeopleAvatar(ringPanel, face, disc, letters, imageSlot, image, dotSlot, dotPanel);
     }
 
     // mode null = no presence to show like a stranger or a search hit, so neither ring nor dot. animate = the
@@ -174,10 +273,11 @@ internal sealed class PeopleAvatar
     // pictures can play, PublicUserInfo.AnimatedPictures
     public void Bind(PeoplePictureCache? cache, string? hash, string name, in color tint, string? mode, bool animate = false)
     {
-        var provider = cache?.Get(hash, PeoplePictureCache.FaceMaxSize);
+        var provider = cache?.Get(hash, animate ? PeoplePictureCache.MovingMaxSize : PeoplePictureCache.FaceMaxSize);
         PeopleCrop.Show(_image, _imageSlot, _face, _letters.Slot, provider, animate);
         var disc = new color(tint.r * 0.42f, tint.g * 0.42f, tint.b * 0.42f, 1f);
-        SettingsUI.SetFill(_facePanel, disc);
+        if (_disc.Tint.Value != disc)
+            _disc.Tint.Value = disc;
         ListingStyle.SetText(_letters, PeopleFormat.Initials(name));
 
         bool shown = mode != null;
@@ -445,7 +545,7 @@ internal sealed class PeopleTag
         return width;
     }
 
-    public static float Width(string label) => 16f + label.Length * DashTheme.FontLabel * 0.58f;
+    public static float Width(string label) => 16f + BigAction.Letters(label) * 0.93f;
 
     private static color Mute(in color c)
     {

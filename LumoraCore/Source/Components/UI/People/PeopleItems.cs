@@ -13,15 +13,8 @@ namespace Lumora.Core.Components.UI;
 internal enum PeopleAction
 {
     None,
-    OpenPerson,
-    OpenSelf,
-    OpenRequests,
-    OpenBlocked,
     AddFriend,
     Accept,
-    Decline,
-    CancelRequest,
-    Unblock,
     LoadOlder,
     ChooseZone,
     LocalZone,
@@ -32,17 +25,7 @@ internal enum PeopleAction
 
 internal static class PeopleMetrics
 {
-    public const float Pad = 12f;
-    public const float SplitGap = 12f;
-    public const float SplitMinWidth = 760f;
-    public const float ListMinWidth = 270f;
-    public const float ListMaxWidth = 340f;
-    public const float SearchHeight = 36f;
-
-    public const float PersonRowHeight = 52f;
     public const float LinkRowHeight = 40f;
-    public const float RowFace = 36f;
-    public const float RowDot = 12f;
     public const float NoteHeight = 26f;
 
     public const float BannerHeight = 76f;
@@ -52,19 +35,13 @@ internal static class PeopleMetrics
     public const float FaceLeft = 18f;
     public const float NameLeft = FaceLeft + FaceSize + 14f;
     public const float ActionHeight = 30f;
-    public const float SwitchSegment = 92f;
     public const float TitleHeight = 44f;
     public const float ComposeHeight = 84f;
 
     public const float PillGap = 8f;
     public const float ActionWidth = 104f;
 
-    public const float WhereHeight = 76f;
-    public const float NoteFieldHeight = 38f;
-    public const float BadgeHeight = 50f;
-    public const float GroupHeight = 50f;
     public const float FactHeight = 30f;
-    public const float AnswerHeight = 52f;
     public const float DayHeight = 28f;
     public const float ItemCardHeight = 86f;
     public const float ItemCardWidth = 300f;
@@ -75,7 +52,6 @@ internal static class PeopleMetrics
     public const float FieldHeight = 68f;
     public const float BioHeight = 168f;
     public const float BioEditHeight = 372f;
-    public const float LinksLine = 38f;
     public const float SegmentHeight = 68f;
     public const float SegmentHintHeight = 88f;
     public const float PictureHeight = 96f;
@@ -109,31 +85,6 @@ internal sealed class PeopleNoteItem : ListingItem
     }
 }
 
-internal sealed class PeoplePersonItem : ListingItem
-{
-    public string UserId = string.Empty;
-    public string Name = string.Empty;
-    public color NameTint = DashTheme.Text;
-    public string? AvatarHash;
-    // the face plays when its animated, PublicUserInfo.AnimatedPictures
-    public bool Animated;
-    // null = no presence dot
-    public string? Mode;
-    public string Line = string.Empty;
-    public int Unread;
-    public string Chip = string.Empty;
-    public color ChipTint = DashTheme.Accent;
-    public PeopleAction Action = PeopleAction.OpenPerson;
-    // a press goes to their chat, a friend while chat is the side last picked
-    public bool OpensChat;
-    public Func<string, bool>? IsShown;
-
-    public PeoplePersonItem(string key) : base(key)
-    {
-        Kind = PeopleScreen.KindPerson;
-    }
-}
-
 internal sealed class PeopleLinkItem : ListingItem
 {
     public string Count = string.Empty;
@@ -144,20 +95,6 @@ internal sealed class PeopleLinkItem : ListingItem
     {
         LabelText = label;
         Kind = PeopleScreen.KindLink;
-    }
-}
-
-internal sealed class PeopleWhereItem : ListingItem
-{
-    public string Title = string.Empty;
-    public string Line = string.Empty;
-    public string Initial = "?";
-    public color Tint = DashTheme.Surface;
-    public bool InWorld;
-
-    public PeopleWhereItem(string key) : base(key)
-    {
-        Kind = PeopleScreen.KindWhere;
     }
 }
 
@@ -176,36 +113,6 @@ internal sealed class PeopleProseItem : ListingItem
     }
 }
 
-internal sealed class PeopleBadgeItem : ListingItem
-{
-    public string Name = string.Empty;
-    public string Description = string.Empty;
-    public string? IconHash;
-    public color Tint = DashTheme.Accent;
-
-    public PeopleBadgeItem(string key) : base(key)
-    {
-        Kind = PeopleScreen.KindBadge;
-        Interactable = false;
-    }
-}
-
-internal sealed class PeopleGroupItem : ListingItem
-{
-    public string GroupId = string.Empty;
-    public string Name = string.Empty;
-    public string GroupTag = string.Empty;
-    public string? IconHash;
-    public color Tint = DashTheme.Accent;
-    public string Role = string.Empty;
-    public bool Represented;
-
-    public PeopleGroupItem(string key) : base(key)
-    {
-        Kind = PeopleScreen.KindGroup;
-    }
-}
-
 internal sealed class PeopleFactItem : ListingItem
 {
     public string Value = string.Empty;
@@ -216,29 +123,6 @@ internal sealed class PeopleFactItem : ListingItem
         Value = value;
         Kind = PeopleScreen.KindFact;
         Interactable = false;
-    }
-}
-
-internal sealed class PeopleAnswerItem : ListingItem
-{
-    public string UserId = string.Empty;
-    public string RequestId = string.Empty;
-    public string Name = string.Empty;
-    public string? AvatarHash;
-    public bool Animated;
-    public color NameTint = DashTheme.Text;
-    public string Meta = string.Empty;
-    public string PrimaryLabel = string.Empty;
-    public PeopleAction Primary;
-    public bool PrimaryLit;
-    public string SecondaryLabel = string.Empty;
-    public PeopleAction Secondary;
-    // a tag ahead of the meta line, Bot on a request from a bot
-    public string Badge = string.Empty;
-
-    public PeopleAnswerItem(string key) : base(key)
-    {
-        Kind = PeopleScreen.KindAnswer;
     }
 }
 
@@ -358,20 +242,6 @@ internal sealed class PeopleActionsItem : ListingItem
     }
 }
 
-// the private note on a profile, one field under its own section title
-internal sealed class PeopleNoteFieldItem : ListingItem
-{
-    public string Placeholder = string.Empty;
-    public int MaxLength = 64;
-    public Func<string>? Read;
-    public Action<string>? Write;
-
-    public PeopleNoteFieldItem(string key) : base(key)
-    {
-        Kind = PeopleScreen.KindNoteField;
-    }
-}
-
 // row is pooled, so it writes through the item, never to itself
 internal sealed class PeopleFieldItem : ListingItem
 {
@@ -429,17 +299,6 @@ internal sealed class PeopleLanguagesItem : ListingItem
     {
         LabelText = label;
         Kind = PeopleScreen.KindLanguages;
-    }
-}
-
-internal sealed class PeopleLinksItem : ListingItem
-{
-    public readonly List<Uri> Links = new();
-    public float Width = 480f;
-
-    public PeopleLinksItem(string key) : base(key)
-    {
-        Kind = PeopleScreen.KindLinks;
     }
 }
 

@@ -257,12 +257,12 @@ public sealed class JoinHoldPanel : Component
 
         var right = new float2(1f, 0f);
         _check = Chip(canvas, "Check", right, new float2(-(Pad + CheckWidth), Pad), new float2(-Pad, Pad + ButtonHeight), CheckAgain);
-        _check.SetPaint(DashTheme.Accent, DashTheme.AccentHover, DashTheme.Accent, DashTheme.OnAccent);
+        _check.SetPaint(BigPaint.Main(DashTheme.Accent), BigPaint.Main(DashTheme.Accent, hovered: true), DashTheme.Accent, DashTheme.Text);
         float sendRight = Pad + CheckWidth + ButtonGap;
         _send = Chip(canvas, "Send", right, new float2(-(sendRight + SendWidth), Pad), new float2(-sendRight, Pad + ButtonHeight), SendAgain);
         _send.SetPaint(DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.Outline, DashTheme.Text);
         _join = Chip(canvas, "Join", right, new float2(-(Pad + JoinWidth), Pad), new float2(-Pad, Pad + ButtonHeight), JoinNow);
-        _join.SetPaint(DashTheme.Accent, DashTheme.AccentHover, DashTheme.Accent, DashTheme.OnAccent);
+        _join.SetPaint(BigPaint.Main(DashTheme.Accent), BigPaint.Main(DashTheme.Accent, hovered: true), DashTheme.Accent, DashTheme.Text);
         ListingStyle.SetText(_join.Text, JoinHoldLocale.JoinNow.Resolve());
         ListingStyle.SetActive(_join.Slot, false);
     }

@@ -80,7 +80,7 @@ internal sealed class PeopleVoiceTemplate : ListingRowTemplate
 
         var length = SettingsUI.Label(bubble, "Length", _fonts.Medium, DashTheme.FontLabel, DashTheme.TextDim,
             TextHorizontalAlignment.Left, float2.Zero, new float2(0.45f, 0f), new float2(TrackLeft, 8f), new float2(0f, 24f));
-        var meta = SettingsUI.Label(bubble, "Meta", _fonts.Body, DashTheme.FontLabel - 1f, DashTheme.TextMuted,
+        var meta = SettingsUI.Label(bubble, "Meta", _fonts.Body, DashTheme.FontLabel - 0.5f, DashTheme.TextMuted,
             TextHorizontalAlignment.Right, new float2(0.45f, 0f), new float2(1f, 0f), new float2(0f, 8f), new float2(-14f, 24f));
 
         var more = PeopleMessageMore.Build(row, _moreIcon, body);

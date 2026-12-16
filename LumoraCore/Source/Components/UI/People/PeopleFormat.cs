@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 using Lumora.Nexus.Cloud.Cdn;
 
@@ -113,7 +114,7 @@ internal static class PeopleFormat
             return PeopleLocale.YesterdayAgo.Resolve();
         if (span.TotalDays < 30)
             return PeopleLocale.DaysAgo((int)span.TotalDays).Resolve();
-        return utc.ToLocalTime().ToString("d MMM yyyy", CultureInfo.InvariantCulture);
+        return PlayerCulture.Day(utc);
     }
 
     public static string ClockTime(DateTime when)
@@ -127,12 +128,12 @@ internal static class PeopleFormat
             return PeopleLocale.Today.Resolve();
         if (local == today.AddDays(-1))
             return PeopleLocale.Yesterday.Resolve();
-        return local.ToString(local.Year == today.Year ? "ddd d MMM" : "d MMM yyyy", CultureInfo.InvariantCulture);
+        return PlayerCulture.Weekday(local);
     }
 
     public static string MonthYear(DateTime when)
         => when <= DateTime.MinValue.AddDays(1) ? PeopleLocale.FactNone.Resolve()
-            : when.ToString("MMMM yyyy", CultureInfo.InvariantCulture);
+            : PlayerCulture.Month(when);
 
     public static string? TheirTime(string? zoneId)
     {
@@ -248,7 +249,12 @@ internal static class PeopleFormat
         {
             var culture = CultureInfo.GetCultureInfo(code);
             if (!string.IsNullOrEmpty(culture.EnglishName) && !culture.EnglishName.StartsWith("Unknown", StringComparison.Ordinal))
-                return culture.EnglishName;
+            {
+                string own = culture.NativeName;
+                return LocaleManager.MainLanguage(LocaleManager.CurrentLocale) == "en" || own.Length == 0
+                    ? culture.EnglishName
+                    : char.ToUpper(own[0], culture) + own.Substring(1);
+            }
         }
         catch
         {

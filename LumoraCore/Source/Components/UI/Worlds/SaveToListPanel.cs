@@ -4,20 +4,22 @@
 using System;
 using System.Collections.Generic;
 using Helio.UI;
-using Helio.UI.Layout;
+using Helio.UI.Listing;
 using Lumora.Core.Localization;
+using Lumora.Core.Math;
 using Lumora.Core.WorldBrowsing;
 
 namespace Lumora.Core.Components.UI.Worlds;
 
-// opens under a world's buttons, every list of yours as a pill, ticked when the world is in it, a press puts it in or
-// takes it out. a new list is named in place and the world goes straight into it. lists live on the account
+// lists live on the account, a new one takes the world straight away
 internal sealed class SaveToListPanel
 {
+    private const float Pad = 14f;
     private const float LabelHeight = 18f;
+    private const float FieldWidth = 280f;
     private const int NameLength = 48;
 
-    private static readonly LocaleText Heading = "Worlds.Save.Heading".AsLocale("SAVE TO A LIST");
+    private static readonly LocaleText Heading = "Worlds.Save.Heading".AsLocale("Save to a list");
     private static readonly LocaleText NewHint = "Worlds.Save.NewHint".AsLocale("New list name");
     private static readonly LocaleText CreateLabel = "Worlds.Save.Create".AsLocale("Make list");
     private static readonly LocaleText NoLists = "Worlds.Save.NoLists".AsLocale("No lists yet. Name one and this world goes in it.");
@@ -34,79 +36,56 @@ internal sealed class SaveToListPanel
     public readonly Slot Root;
 
     private readonly Worker _owner;
-    private readonly BrowserParts _parts;
+    private readonly Dashboard _dash;
     private readonly Action _dirty;
-    private readonly Slot _pills;
+    private readonly Slot _field;
     private readonly TextInput _name;
-    private readonly PillButton _create;
+    private readonly BigAction _create;
     private readonly Text _note;
-    private readonly List<(string Id, PillButton Pill)> _listPills = new();
+    private readonly List<(string Id, PickChip Chip)> _chips = new();
     private string _worldId = string.Empty;
     private string _signature = string.Empty;
     private int _busy;
     private string? _problem;
 
-    public SaveToListPanel(Worker owner, BrowserParts parts, Slot parent, Action dirty)
+    public SaveToListPanel(Worker owner, Dashboard dash, Slot root, Action dirty)
     {
         _owner = owner;
-        _parts = parts;
+        _dash = dash;
         _dirty = dirty;
-        Root = parent.AddSlot("SaveToList");
-        Root.AttachComponent<RectTransform>();
-        BrowserParts.Panel(Root, DashTheme.Field, DashTheme.RadiusCard, DashTheme.Outline);
-        var column = Root.AttachComponent<VerticalLayout>();
-        column.Spacing.Value = DashTheme.Gap;
-        column.PaddingLeft.Value = 14f;
-        column.PaddingRight.Value = 14f;
-        column.PaddingTop.Value = 12f;
-        column.PaddingBottom.Value = 12f;
-        column.StretchWidth.Value = true;
-        column.StretchHeight.Value = false;
+        Root = root;
+        Root.AttachComponent<DrawBatchRoot>();
+        SettingsUI.Panel(Root, BigPaint.Card, BigPaint.CardRim, DashTheme.RadiusCard);
+        var head = SettingsUI.Label(Root, "Head", dash.FontSemibold.Target ?? dash.Font.Target, DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Left,
+            new float2(0f, 1f), new float2(1f, 1f), new float2(Pad, -(10f + LabelHeight)), new float2(-Pad, -10f)).Shrinks();
+        head.HitTarget.Value = false;
+        LocaleTextRegistry.Bind(head, Heading);
 
-        var head = Root.AddSlot("Heading");
-        head.AttachComponent<RectTransform>();
-        BrowserParts.Height(head, LabelHeight);
-        LocaleTextRegistry.Bind(parts.Label(head, Heading.Resolve(), DashTheme.FontLabel, DashTheme.TextMuted, BrowserParts.Weight.Semibold), Heading);
-
-        _pills = Root.AddSlot("Lists");
-        _pills.AttachComponent<RectTransform>();
-        var wrap = _pills.AttachComponent<WrapLayout>();
-        wrap.Spacing.Value = 6f;
-        wrap.LineSpacing.Value = 6f;
-        wrap.RowAlignment.Value = LayoutAlignment.Start;
-
-        var newRow = Root.AddSlot("New");
-        newRow.AttachComponent<RectTransform>();
-        BrowserParts.Height(newRow, DashTheme.ControlHeight);
-        var newLayout = newRow.AttachComponent<HorizontalLayout>();
-        newLayout.Spacing.Value = DashTheme.Gap;
-        newLayout.StretchWidth.Value = false;
-        newLayout.StretchHeight.Value = true;
-        var field = newRow.AddSlot("Name");
-        field.AttachComponent<RectTransform>();
-        field.AttachComponent<DrawBatchRoot>();
-        var fieldSize = BrowserParts.Flex(field, 0f, 1f);
-        fieldSize.MinWidth.Value = fieldSize.PreferredWidth.Value = 280f;
-        _name = DashTextField.Attach(field, parts.Regular, DashTheme.FontBody, NewHint.Resolve(), NameLength);
-        _name.EditingFinished += (_, _) => CreatePressed();
-        _create = parts.AddButton(newRow, CreateLabel.Resolve(), 112f, DashTheme.ControlHeight, DashTheme.Surface, DashTheme.SurfaceHover,
-            DashTheme.SurfacePressed, DashTheme.Text, BrowserParts.Weight.Semibold, CreatePressed);
-        LocaleTextRegistry.Bind(_create.Text, CreateLabel);
-        ActionPaint.Soft(_create, ActionColour.Keep);
-
-        var noteSlot = Root.AddSlot("Note");
-        noteSlot.AttachComponent<RectTransform>();
-        BrowserParts.Height(noteSlot, LabelHeight);
-        _note = parts.Label(noteSlot, string.Empty, DashTheme.FontSmall, DashTheme.TextMuted, BrowserParts.Weight.Regular);
-
-        Root.ActiveSelf.Value = false;
+        _field = SettingsUI.Child(Root, "Name", new float2(0f, 1f), new float2(0f, 1f), float2.Zero, float2.Zero);
+        _field.AttachComponent<DrawBatchRoot>();
+        _name = DashTextField.Attach(_field, dash.Font.Target, DashTheme.FontSmall, NewHint.Resolve(), NameLength);
+        LocaleTextRegistry.Bind(_name.Placeholder, NewHint);
+        _name.EditingFinished += (_, _) =>
+        {
+            if (!string.IsNullOrWhiteSpace(_name.Text.Value))
+                CreatePressed();
+        };
+        _create = new BigAction(dash, SettingsUI.Child(Root, "Create", new float2(0f, 1f), new float2(0f, 1f), float2.Zero, float2.Zero), "plus", CreateLabel,
+            ActionColour.Of(ActionColour.Keep), BigAction.Look.Plain, CreatePressed, centred: true);
+        _note = SettingsUI.Label(Root, "Note", dash.Font.Target, 12.5f, DashTheme.TextMuted, TextHorizontalAlignment.Left,
+            new float2(0f, 1f), new float2(1f, 1f), float2.Zero, float2.Zero).Shrinks();
+        _note.HitTarget.Value = false;
     }
 
-    public bool IsOpen => Root.ActiveSelf.Value;
+    public TextInput NameField => _name;
+    public BigAction CreateButton => _create;
+    public string NoteShown => _note.Slot.ActiveSelf.Value ? _note.Content.Value : string.Empty;
+
+    public bool IsOpen { get; private set; }
 
     public string WorldId => _worldId;
 
-    public IReadOnlyList<(string Id, PillButton Pill)> ListPills => _listPills;
+    public IReadOnlyList<(string Id, PickChip Chip)> Chips => _chips;
 
     public void Open(string worldId)
     {
@@ -114,22 +93,23 @@ internal sealed class SaveToListPanel
         _signature = string.Empty;
         _problem = null;
         _name.Text.Value = string.Empty;
-        BrowserParts.SetActive(Root, true);
+        IsOpen = true;
         Sync();
         _dirty();
     }
 
     public void Close()
     {
-        BrowserParts.SetActive(Root, false);
+        if (!IsOpen)
+            return;
+        IsOpen = false;
         _dirty();
     }
 
-    // true when pills came or went
-    public bool Sync()
+    public void Sync()
     {
         if (!IsOpen)
-            return false;
+            return;
         bool signedIn = WorldDirectory.SignedIn;
         var lists = WorldDirectory.Lists;
         var holding = new HashSet<string>(StringComparer.Ordinal);
@@ -140,35 +120,59 @@ internal sealed class SaveToListPanel
         foreach (var list in lists)
             key.Append(list.Id).Append(':').Append(list.Name).Append(':').Append(list.Count).Append(holding.Contains(list.Id) ? '+' : '-').Append(';');
         string signature = key.ToString();
-        bool structural = false;
         if (signature != _signature)
         {
             _signature = signature;
-            foreach (var (_, pill) in _listPills)
-                pill.Root.Destroy();
-            _listPills.Clear();
+            foreach (var (_, chip) in _chips)
+                chip.Slot.Destroy();
+            _chips.Clear();
             foreach (var list in lists)
             {
                 string id = list.Id;
-                bool held = holding.Contains(id);
-                string word = (held ? string.Empty : "+ ") + BrowserParts.Truncate(list.Name, 28) + "  " + list.Count;
-                var pill = _parts.AddButton(_pills, word, SessionOptionsForm.PillWidth(word), DashTheme.ControlHeight, DashTheme.Surface,
-                    DashTheme.SurfaceHover, DashTheme.SurfacePressed, DashTheme.TextDim, BrowserParts.Weight.Semibold, () => Toggle(id));
-                if (held)
-                    ActionPaint.Solid(pill, ActionColour.Keep);
-                else
-                    ActionPaint.Plain(pill);
-                _listPills.Add((id, pill));
+                var chip = new PickChip(_dash, Root, "List", BrowserParts.Truncate(list.Name, 28) + "  " + list.Count, ActionColour.Of(ActionColour.Keep), () => Toggle(id));
+                chip.Pick(holding.Contains(id));
+                _chips.Add((id, chip));
             }
-            structural = true;
+            _dirty();
         }
         _name.ReadOnly.Value = !signedIn;
-        _create.SetEnabled(signedIn && _busy == 0);
+        _create.SetAvailable(signedIn && _busy == 0);
         string note = !signedIn ? SignedOut.Resolve()
             : _problem ?? (_busy > 0 ? Working.Resolve() : lists.Count == 0 ? NoLists.Resolve() : string.Empty);
-        BrowserParts.SetText(_note, note);
-        BrowserParts.SetColor(_note.Color, _problem != null ? DashTheme.Warning : DashTheme.TextMuted);
-        return structural;
+        ListingStyle.SetTextColor(_note, _problem != null ? DashTheme.Warning : DashTheme.TextMuted);
+        if (note == _note.Content.Value)
+            return;
+        ListingStyle.SetText(_note, note);
+        _dirty();
+    }
+
+    public float Layout(float width)
+    {
+        float room = width - Pad * 2f;
+        float y = 10f + LabelHeight + 8f;
+        if (_chips.Count > 0)
+        {
+            var chips = new List<PickChip>(_chips.Count);
+            foreach (var (_, chip) in _chips)
+                chips.Add(chip);
+            y += PickChip.Flow(chips, Pad, y, room) + 10f;
+        }
+        float button = BigAction.WidthFor(_create.Word) + 10f;
+        bool stacked = room < button + 8f + 170f;
+        float field = stacked ? room : MathF.Min(FieldWidth, room - button - 8f);
+        SettingsUI.Place(_field, Pad, y, field, BigAction.Height);
+        if (stacked)
+            y += BigAction.Height + 8f;
+        SettingsUI.Place(_create.Slot, stacked ? Pad : Pad + field + 8f, y, stacked ? room : button, BigAction.Height);
+        y += BigAction.Height;
+        bool noted = _note.Content.Value.Length > 0;
+        ListingStyle.SetActive(_note.Slot, noted);
+        if (noted)
+        {
+            SettingsUI.SetOffsets(SettingsUI.Rect(_note.Slot), new float2(Pad, -(y + 8f + LabelHeight)), new float2(-Pad, -(y + 8f)));
+            y += 8f + LabelHeight;
+        }
+        return y + 12f;
     }
 
     public void Toggle(string listId)

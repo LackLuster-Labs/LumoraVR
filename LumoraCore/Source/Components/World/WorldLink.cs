@@ -727,7 +727,7 @@ public abstract class WorldLink : Component
         if (_lastRefusal != null && (World?.Time.TotalTime ?? 0d) - _refusedAt < RefusalShown)
             return _lastRefusal;
         string state = DescribeKind();
-        return Mature.Value ? UI.Worlds.WorldCard.MatureWord.Resolve() + " · " + state : state;
+        return Mature.Value ? UI.Worlds.WorldsLocale.Mature.Resolve() + " · " + state : state;
     }
 
     private string DescribeKind()

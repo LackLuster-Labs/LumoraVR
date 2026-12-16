@@ -9,18 +9,39 @@ namespace Lumora.Core.Components.UI;
 
 internal static class NoticeTargets
 {
-    public static readonly Action SessionUsers = () => Show<SessionScreen>(session => session.ShowUsers());
+    public static readonly Action SessionUsers = () => Show<SessionScreen>(session => session.ShowUsers(),
+        menu => menu.OpenSocial(QuickMenu.SocialSection.Here));
 
-    public static readonly Action Friends = () => Show<PeopleScreen>(people => people.ShowFriends());
+    public static readonly Action Friends = () => Show<PeopleScreen>(people => people.ShowFriends(),
+        menu => menu.OpenSocial(QuickMenu.SocialSection.Friends));
 
-    public static Action Chat(string accountId) => () => Show<PeopleScreen>(people => people.ShowPerson(accountId, PersonView.Chat));
+    public static readonly Action Requests = () => Show<PeopleScreen>(people => people.ShowRequests(),
+        menu => menu.OpenSocial(QuickMenu.SocialSection.Requests));
 
-    public static Action Person(string accountId) => () => Show<PeopleScreen>(people => people.ShowPerson(accountId));
+    public static readonly Action Devices = () => Show<SettingsScreen>(settings => settings.OpenPage("devices"),
+        menu =>
+        {
+            menu.OpenBig(QuickMenu.BigTab.Settings);
+            Find<SettingsScreen>()?.OpenPage("devices");
+        });
+
+    public static Action Chat(string accountId) => () => Show<PeopleScreen>(people => people.ShowPerson(accountId, PersonView.Chat),
+        menu => menu.OpenChat(accountId));
+
+    public static Action Person(string accountId) => () => Show<PeopleScreen>(people => people.ShowPerson(accountId),
+        menu => menu.OpenPerson(accountId));
 
     public static Action Join(ChatMessageInfo message, string title) => () => OnUserspace(() =>
         Find<PeopleScreen>()?.JoinFromNotice(message, why => Refused(title, why)));
 
-    private static void Show<T>(Action<T> show) where T : DashboardScreen => OnUserspace(() =>
+    // the ask can already be answered elsewhere while the card is up
+    public static Action Answer(string key, bool letIn) => () => OnUserspace(() =>
+    {
+        if (letIn ? !JoinAskDesk.Current.LetIn(key) : !JoinAskDesk.Current.NotNow(key))
+            Refused(JoinAskLocale.Over.Resolve(), JoinAskLocale.OverText.Resolve());
+    });
+
+    private static void Show<T>(Action<T> show, Action<QuickMenu> simple) where T : DashboardScreen => OnUserspace(() =>
     {
         var local = UserspaceDashboard.LocalInstance;
         var dash = local?.Dashboard;
@@ -29,6 +50,11 @@ internal static class NoticeTargets
             return;
         if (!local.IsOpen.Value)
             local.Open();
+        if (dash is { Simple: true, Quick: { } menu })
+        {
+            simple(menu);
+            return;
+        }
         dash.SwitchTo(screen);
         show(screen);
     });

@@ -49,6 +49,10 @@ public sealed class SocialNotifications : Component
     private readonly HashSet<string> _seenShares = new(StringComparer.Ordinal);
     private string? _shareAccount;
     private NoticeChime? _chime;
+    // extra seconds, an ask needs an answer and nothing else shows over it meanwhile
+    private const float AskExtra = 9f;
+    private readonly Queue<JoinAskEntry> _asks = new();
+    private string? _askUp;
 
     public override void OnAwake()
     {
@@ -83,6 +87,7 @@ public sealed class SocialNotifications : Component
         TakeRoster(now);
         NameArrivals(now);
         TakeOnline();
+        TakeAsks(social);
         // a kind switched off in settings drops what it had waiting, none of it shows later
         if (!EngineSettings.NoticeJoins)
             _joined.Clear();
@@ -91,9 +96,18 @@ public sealed class SocialNotifications : Component
         if (!EngineSettings.NoticeFriendsOnline)
             ClearOnline();
 
+        // the ask got answered, so show the next notice without waiting out the card
+        if (_askUp != null && JoinAskDesk.Current.Find(_askUp) is null or { Working: true })
+        {
+            _askUp = null;
+            _nextNotice = System.Math.Min(_nextNotice, now + 0.5);
+        }
         if (now < _nextNotice)
             return;
+        _askUp = null;
         if (focus?.LocalUser?.Root == null || focus.IsDestroyed)
+            return;
+        if (ShowAsk(focus, now) || ShowOutcome(focus, now))
             return;
         if (_waiting.Count > 0)
         {
@@ -105,7 +119,7 @@ public sealed class SocialNotifications : Component
             _nextNotice = now + Spacing;
             return;
         }
-        if (ShowShare(focus))
+        if (ShowShare(focus) || ShowBattery(focus))
         {
             _nextNotice = now + Spacing;
             return;
@@ -146,6 +160,56 @@ public sealed class SocialNotifications : Component
                 NoticeTargets.Join(message, title))
             : null;
         focus.RunSynchronously(() => FavouriteNotice.ShowLocal(focus, null, title, body, open, join));
+    }
+
+    private void TakeAsks(ISocialService? social)
+    {
+        JoinAskDesk.Current.Tick();
+        while (JoinAskDesk.Current.TryTakeArrival(out var ask))
+        {
+            // no card or sound while busy or switched off, the ask still sits under Requests with its badge
+            if (EngineSettings.NoticeJoinAsks && social?.OwnStatusMode != StatusModes.Busy)
+                _asks.Enqueue(ask);
+        }
+    }
+
+    private bool ShowAsk(Lumora.Core.World focus, double now)
+    {
+        while (_asks.TryDequeue(out var ask))
+        {
+            if (!ReferenceEquals(JoinAskDesk.Current.Find(ask.Key), ask) || ask.Working)
+                continue;
+            string name = Short(ask.Name);
+            string world = Short(Management.WorldManager.DisplayName(ask.World));
+            string title = (ask.FriendName != null ? JoinAskLocale.AsksIn(name) : JoinAskLocale.WantsIn(name)).Resolve();
+            string body = (ask.FriendName != null ? JoinAskLocale.FriendOf(Short(ask.FriendName), world) : JoinAskLocale.In(world)).Resolve();
+            if (ask.PassesOn)
+                body += "\n" + JoinAskLocale.HostDecides.Resolve();
+            var yes = new FavouriteNotice.Pill((ask.PassesOn ? JoinAskLocale.AskHost : JoinAskLocale.LetIn).Resolve(),
+                DashTheme.Accent, DashTheme.AccentHover, DashTheme.OnAccent, NoticeTargets.Answer(ask.Key, true));
+            var no = new FavouriteNotice.Pill(JoinAskLocale.NotNow.Resolve(),
+                DashTheme.SurfaceHover, DashTheme.SurfacePressed, DashTheme.Text, NoticeTargets.Answer(ask.Key, false));
+            focus.RunSynchronously(() => FavouriteNotice.ShowLocal(focus, null, title, body, NoticeTargets.Requests, yes, -AskExtra, no));
+            Chime(NoticeChime.Kind.Invite);
+            _askUp = ask.Key;
+            _nextNotice = now + Spacing + AskExtra;
+            return true;
+        }
+        return false;
+    }
+
+    private bool ShowOutcome(Lumora.Core.World focus, double now)
+    {
+        if (!JoinAskDesk.Current.TryTakeOutcome(out var ask, out var outcome))
+            return false;
+        string name = Short(ask.Name);
+        string title = (outcome.Sent ? JoinAskLocale.Sent(name) : JoinAskLocale.NotIn(name)).Resolve();
+        string body = outcome.Sent ? JoinAskLocale.SentText.Resolve()
+            : outcome.Problem == InviteProblem.Service ? PeopleScreen.Why(outcome) : string.Empty;
+        var open = outcome.Sent ? NoticeTargets.Chat(ask.AccountId) : NoticeTargets.Person(ask.AccountId);
+        focus.RunSynchronously(() => FavouriteNotice.ShowLocal(focus, null, title, body, open));
+        _nextNotice = now + Spacing;
+        return true;
     }
 
     // one name shows who, more shows the count and lists them underneath
@@ -233,6 +297,17 @@ public sealed class SocialNotifications : Component
             return true;
         }
         return false;
+    }
+
+    private static bool ShowBattery(Lumora.Core.World focus)
+    {
+        if (!EngineSettings.NoticeLowBattery
+            || Input.Worn.BatteryNotices.Current.Next(Engine.Current?.InputInterface?.Worn) is not { } device)
+            return false;
+        string title = "Settings.Devices.Low".AsLocale("{0} is running low", Short(WornWords.NameOf(device))).Resolve();
+        string body = device.Battery.HasLevel ? "Settings.Devices.Low.Left".AsLocale("{0}% left", device.Battery.Percent).Resolve() : WornWords.Battery(device.Battery);
+        focus.RunSynchronously(() => FavouriteNotice.ShowLocal(focus, null, title, body, NoticeTargets.Devices));
+        return true;
     }
 
     private static string Short(string name) => name.Length > NameChars ? name[..(NameChars - 3)] + "..." : name;
@@ -400,6 +475,8 @@ public sealed class SocialNotifications : Component
             _waiting.Clear();
             _seen.Clear();
             _seenOrder.Clear();
+            _asks.Clear();
+            _askUp = null;
             ClearOnline();
             while (_cameOnline.TryDequeue(out _))
             {

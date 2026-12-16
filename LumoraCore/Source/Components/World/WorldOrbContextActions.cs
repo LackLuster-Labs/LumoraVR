@@ -52,7 +52,8 @@ public sealed class WorldOrbContextActions : ContextMenuOffer
             page.AddItem(new ContextMenuItem
             {
                 Group = ContextMenuGroup.Held,
-                Colour = ActionColour.Join,
+                Colour = RingColour.WorldJoin,
+                IconPath = "friends",
                 Label = JoinLabel.Resolve(),
                 FillColor = OpenFill,
                 OnPressed = _ => orb.Open(),
@@ -65,7 +66,8 @@ public sealed class WorldOrbContextActions : ContextMenuOffer
             page.AddItem(new ContextMenuItem
             {
                 Group = ContextMenuGroup.Held,
-                Colour = ActionColour.Host,
+                Colour = RingColour.WorldHostAs,
+                IconPath = "settings",
                 Label = HostAsPage.MenuLabel.Resolve(),
                 FillColor = OpenFill,
                 OnPressed = _ => orb.OpenHostAs(),
@@ -83,7 +85,8 @@ public sealed class WorldOrbContextActions : ContextMenuOffer
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Held,
-            Colour = ActionColour.Focus,
+            Colour = RingColour.WorldOpen,
+            IconPath = "worlds",
             Label = FirstLabel(orb),
             FillColor = OpenFill,
             OnPressed = _ => orb.Open(),
@@ -115,7 +118,8 @@ public sealed class WorldOrbContextActions : ContextMenuOffer
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Held,
-            Colour = ActionColour.Publish,
+            Colour = RingColour.WorldPublish,
+            IconPath = "broadcast",
             Label = (published ? ManageLabel : PublishLabel).Resolve(),
             FillColor = PublishFill,
             OnPressed = _ => orb.OpenPublishPage(),
@@ -146,7 +150,8 @@ public sealed class WorldOrbContextActions : ContextMenuOffer
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Held,
-            Colour = ActionColour.Portal,
+            Colour = RingColour.WorldPortal,
+            IconPath = "new-world",
             Label = allowed ? PortalLabel.Resolve() : reason ?? PortalLabel.Resolve(),
             IsEnabled = allowed,
             FillColor = allowed ? PortalFill : BlockedFill,
