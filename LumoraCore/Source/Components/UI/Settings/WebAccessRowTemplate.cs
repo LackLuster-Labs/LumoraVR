@@ -19,11 +19,13 @@ internal sealed class WebAccessRowTemplate : SettingsRowTemplate
 
     public WebAccessRowTemplate(SettingsFonts fonts, SettingsScreen screen) : base(fonts) => _screen = screen;
 
-    private static bool TwoLines(SettingsRowFit? fit)
-        => fit is { Measured: true } && fit.ControlWidth < SettingsSegments.PillMin * 2f + SettingsMetrics.SegmentGap
-            + SettingsMetrics.ActionWidth + SettingsMetrics.ValueGap;
+    private const float RemoveWidth = 92f;
 
-    protected override float ControlHeight(ListingItem item) => SettingsSegments.BlockHeight(TwoLines(Fit) ? 2 : 1);
+    private bool TwoLines(ListingItem item)
+        => Room.Plan(Fonts, item, 0f).Control < SettingsSegments.PillMin * 3f + RemoveWidth + DashTheme.Gap;
+
+    protected override float ControlHeight(ListingItem item)
+        => TwoLines(item) ? SettingsMetrics.ControlHeight * 2f + DashTheme.Gap : SettingsMetrics.ControlHeight;
 
     public override ListingRow Build(ListingView view, UIBuilder builder, Slot row)
     {
@@ -31,7 +33,7 @@ internal sealed class WebAccessRowTemplate : SettingsRowTemplate
 
         var strip = SettingsUI.Child(shell.Control, "Segments", float2.Zero, float2.Zero, float2.Zero, float2.Zero);
         var buttonHost = SettingsUI.Child(shell.Control, "Remove", float2.Zero, float2.Zero, float2.Zero, float2.Zero);
-        var remove = SettingsChip.Build(buttonHost, Fonts.Medium, DashTheme.FontSmall, DashTheme.RadiusControl);
+        var remove = SettingsChip.Build(buttonHost, Fonts.Medium, DashTheme.FontSmall, SettingsMetrics.ControlRadius);
 
         var listingRow = new HostRow
         {
@@ -39,7 +41,7 @@ internal sealed class WebAccessRowTemplate : SettingsRowTemplate
             Segments = new SettingsSegments(strip, Fonts),
             Remove = remove,
             Screen = _screen,
-            Fit = Fit,
+            Template = this,
             StripRect = SettingsUI.Rect(strip),
             RemoveRect = SettingsUI.Rect(buttonHost),
         };
@@ -56,27 +58,27 @@ internal sealed class WebAccessRowTemplate : SettingsRowTemplate
         public required SettingsScreen Screen;
         public required RectTransform StripRect;
         public required RectTransform RemoveRect;
-        public SettingsRowFit? Fit;
+        public required WebAccessRowTemplate Template;
 
         // one line = strip ends where the button starts so they cant overlap. two lines = strip on top, button under
         // its right end
-        private void Arrange()
+        private void Arrange(ListingItem item)
         {
-            float band = SettingsMetrics.ControlBand;
-            if (!TwoLines(Fit))
+            float band = SettingsMetrics.ControlHeight;
+            if (!Template.TwoLines(item))
             {
                 float half = band * 0.5f;
                 SettingsUI.SetAnchors(StripRect, new float2(0f, 0.5f), new float2(1f, 0.5f));
                 SettingsUI.SetOffsets(StripRect, new float2(0f, -half),
-                    new float2(-(SettingsMetrics.ActionWidth + SettingsMetrics.ValueGap), half));
+                    new float2(-(RemoveWidth + DashTheme.Gap), half));
                 SettingsUI.SetAnchors(RemoveRect, new float2(1f, 0.5f), new float2(1f, 0.5f));
-                SettingsUI.SetOffsets(RemoveRect, new float2(-SettingsMetrics.ActionWidth, -half), new float2(0f, half));
+                SettingsUI.SetOffsets(RemoveRect, new float2(-RemoveWidth, -half), new float2(0f, half));
                 return;
             }
             SettingsUI.SetAnchors(StripRect, new float2(0f, 1f), float2.One);
             SettingsUI.SetOffsets(StripRect, new float2(0f, -band), float2.Zero);
             SettingsUI.SetAnchors(RemoveRect, new float2(1f, 0f), new float2(1f, 0f));
-            SettingsUI.SetOffsets(RemoveRect, new float2(-SettingsMetrics.ActionWidth, 0f), new float2(0f, band));
+            SettingsUI.SetOffsets(RemoveRect, new float2(-RemoveWidth, 0f), new float2(0f, band));
         }
 
         // read the current item, not the one it was built for, rows are recycled
@@ -97,7 +99,7 @@ internal sealed class WebAccessRowTemplate : SettingsRowTemplate
         public override void Bind(ListingItem item)
         {
             Shell.Bind(item, useDetailAsHint: true);
-            Arrange();
+            Arrange(item);
 
             bool allowed = false;
             bool decided = item.Tag is string host && WebAccess.Shared.TryGetDecision(host, out allowed);
@@ -107,9 +109,11 @@ internal sealed class WebAccessRowTemplate : SettingsRowTemplate
 
             ListingStyle.SetText(Remove.Text, RemoveLabel.Resolve());
             // styled like a destructive action row, neutral chrome and the word carries the warning
-            Remove.SetPaint(DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.Outline,
+            Remove.SetPaint(DashTheme.SurfaceHover, DashTheme.SurfacePressed, BigPaint.CardRim,
                 item.Interactable ? DashTheme.Negative : DashTheme.TextMuted);
             Remove.SetInteractable(item.Interactable);
         }
+
+        public override void Unbind() => Shell.Unbind();
     }
 }

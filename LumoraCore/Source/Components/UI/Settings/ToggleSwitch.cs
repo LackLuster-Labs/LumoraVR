@@ -36,8 +36,11 @@ internal sealed class ToggleSwitch
         _state = state;
     }
 
+    private static readonly color Off = DashTheme.SurfaceHover;
+    private static readonly color OffKnob = BigPaint.RowWord;
+
     // anchors to host's left edge, vertically centred
-    public static ToggleSwitch Build(Slot host, IAssetProvider<FontSet>? font)
+    public static ToggleSwitch Build(Slot host, IAssetProvider<FontSet>? font, bool worded = true)
     {
         var trackSlot = SettingsUI.Child(host, "Track",
             new float2(0f, 0.5f), new float2(0f, 0.5f),
@@ -55,15 +58,16 @@ internal sealed class ToggleSwitch
             new float2(0f, 0f), new float2(0f, 1f),
             new float2(TrackWidth + StateGap, 0f), new float2(TrackWidth + StateGap + StateWidth, 0f));
 
+        if (!worded)
+            state.Slot.ActiveSelf.Value = false;
+
         return new ToggleSwitch(track, knob, SettingsUI.Rect(knobSlot), state);
     }
 
     public void SetValue(bool on, bool interactable)
     {
-        color fill = on && interactable ? DashTheme.Accent : DashTheme.Field;
-        color outline = on && interactable ? DashTheme.Accent : DashTheme.Outline;
-        SettingsUI.SetPaint(_track, fill, outline);
-        SettingsUI.SetFill(_knob, interactable ? DashTheme.OnAccent : DashTheme.TextMuted);
+        SettingsUI.SetPaint(_track, on && interactable ? DashTheme.Accent : Off, on && interactable ? DashTheme.Accent : BigPaint.CardRim);
+        SettingsUI.SetFill(_knob, !interactable ? DashTheme.TextMuted : on ? DashTheme.OnAccent : OffKnob);
 
         float left = on ? TrackWidth - KnobMargin - KnobSize : KnobMargin;
         SettingsUI.SetOffsets(_knobRect,

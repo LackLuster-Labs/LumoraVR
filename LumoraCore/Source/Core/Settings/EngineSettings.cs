@@ -489,12 +489,28 @@ public static class EngineSettings
         set => SetValue(ref _noticeFriendsOnline, value);
     }
 
+    // notices when a friend asks to be let in. off, friends arent even offered the ask (PresenceReporter) - xlinka
+    private static bool _noticeJoinAsks = true;
+    public static bool NoticeJoinAsks
+    {
+        get => _noticeJoinAsks;
+        set => SetValue(ref _noticeJoinAsks, value);
+    }
+
     // a short corner notice when the mute key flips the mic, a screen only -xlinka
     private static bool _noticeMute = true;
     public static bool NoticeMute
     {
         get => _noticeMute;
         set => SetValue(ref _noticeMute, value);
+    }
+
+    // shown once when a worn device drops to 15 percent, only for hardware that reports a level
+    private static bool _noticeLowBattery = true;
+    public static bool NoticeLowBattery
+    {
+        get => _noticeLowBattery;
+        set => SetValue(ref _noticeLowBattery, value);
     }
 
     // a short chime as each kind of notice shows, on the UI volume -xlinka
@@ -1290,6 +1306,21 @@ public static class EngineSettings
         set => SetEnum(ref _handGrabMode, value);
     }
 
+    // off = hand poses on items are ignored and this user's hand stays where it is tracked, for everyone who sees it
+    private static bool _handPosesOnItems = true;
+    public static bool HandPosesOnItems
+    {
+        get => _handPosesOnItems;
+        set => SetValue(ref _handPosesOnItems, value);
+    }
+
+    // on = this user's grabs of a body that can be pulled are held by physics, see PhysicsGrab
+    private static bool _physicsGrab;
+    public static bool PhysicsGrab
+    {
+        get => _physicsGrab;
+        set => SetValue(ref _physicsGrab, value);
+    }
 
     public enum GizmoControlStyle
     {
@@ -1454,9 +1485,9 @@ public static class EngineSettings
         set => SetValue(ref _contextMenuSizeVR, SettingsCatalog.ContextMenuSize.Clamp(value));
     }
 
-    // most plates on one ring before the page splits into windows, the stock ring held ten. twelve fits the biggest
-    // menus avatars bring on one ring - xlinka
-    private static int _contextMenuItems = 12;
+    // most plates on one ring before the page splits into windows. eight ways are easy to tell apart with a stick
+    // and leave each plate room to say what it is - xlinka
+    private static int _contextMenuItems = 8;
     public static int ContextMenuItems
     {
         get => _contextMenuItems;
@@ -1719,7 +1750,7 @@ public static class EngineSettings
     }
 
     // bodies drawn at all, nearest first. past it only the nameplate stays and pictures and meshes are released
-    // 0 = everyone and is the default, then only the draw distance or a machine running short hides anyone -xlinka
+    // 0 = everyone and is the default, then only the draw distance hides anyone -xlinka
     private static int _avatarsDrawn;
     public static int AvatarsDrawn
     {
@@ -1727,9 +1758,8 @@ public static class EngineSettings
         set => SetValue(ref _avatarsDrawn, SettingsCatalog.AvatarsDrawn.ClampOptionalInt(value));
     }
 
-    // megabytes one avatar can hold at full detail by AvatarMemory's figure, over it its simplified. 0 is none unless
-    // the
-    // machine runs short, then AvatarBudget holds it at 2500. a toon avatar is mostly its shaders, 7 sources come to
+    // megabytes one avatar can hold at full detail by AvatarMemory's figure, over it its simplified. 0 is none,
+    // nothing steps in by itself when the machine runs short. a toon avatar is mostly its shaders, 7 sources come to
     // about 1.8 GB and 13 to 3.2 GB, absolute pigs -xlinka
     private static int _avatarMemoryLimit;
     public static int AvatarMemoryLimit
@@ -1846,12 +1876,14 @@ public static class EngineSettings
     private const string KeyNoticeJoins = "Engine.Interface.NoticeJoins";
     private const string KeyNoticeLeaves = "Engine.Interface.NoticeLeaves";
     private const string KeyNoticeFriendsOnline = "Engine.Interface.NoticeFriendsOnline";
+    private const string KeyNoticeJoinAsks = "Engine.Interface.NoticeJoinAsks";
     private const string KeyNoticeCorner = "Engine.Interface.NoticeCorner";
     private const string KeyNoticeSoundMessages = "Engine.Interface.NoticeSoundMessages";
     private const string KeyNoticeSoundInvites = "Engine.Interface.NoticeSoundInvites";
     private const string KeyNoticeSoundJoins = "Engine.Interface.NoticeSoundJoins";
     private const string KeyNoticeSoundOnline = "Engine.Interface.NoticeSoundOnline";
     private const string KeyNoticeMute = "Engine.Interface.NoticeMute";
+    private const string KeyNoticeLowBattery = "Engine.Interface.NoticeLowBattery";
     private const string KeyNoticeSoundMute = "Engine.Interface.NoticeSoundMute";
     private const string KeyMasterVolume = "Engine.Audio.MasterVolume";
     private const string KeySoundEffectVolume = "Engine.Audio.SoundEffectVolume";
@@ -1964,6 +1996,8 @@ public static class EngineSettings
     private const string KeyStillWithBothHandsBusy = "Engine.Comfort.StillWithBothHandsBusy";
     private const string KeyMovementDirection = "Engine.Comfort.MovementDirection";
     private const string KeyHandGrabMode = "Engine.Input.HandGrabMode";
+    private const string KeyPhysicsGrab = "Engine.Input.PhysicsGrab";
+    private const string KeyHandPosesOnItems = "Engine.Input.HandPosesOnItems";
     private const string KeyReticleStyle = "Engine.Interface.ReticleStyle";
     private const string KeyGizmoControls = "Engine.Interface.GizmoControls";
     private const string KeyHotbarPosition = "Engine.Interface.HotbarPosition";
@@ -2073,8 +2107,8 @@ public static class EngineSettings
         KeyPhotoSize, KeyPhotoEncoding, KeyPhotoTimerSeconds, KeyHandFrame, KeyPhotosToInventory, KeyShowCapture,
         KeyUserHeight, KeyHeightAsked, KeyArmReach, KeyHandSpacing, KeyAvatarArrival, KeyNameplates, KeyChatBubbles, KeyDesktopChat, KeyChatOsc,
         KeyUiMode, KeyUiModeDue,
-        KeyNoticeJoins, KeyNoticeLeaves, KeyNoticeFriendsOnline, KeyNoticeCorner,
-        KeyNoticeSoundMessages, KeyNoticeSoundInvites, KeyNoticeSoundJoins, KeyNoticeSoundOnline, KeyNoticeMute, KeyNoticeSoundMute,
+        KeyNoticeJoins, KeyNoticeLeaves, KeyNoticeFriendsOnline, KeyNoticeJoinAsks, KeyNoticeCorner,
+        KeyNoticeSoundMessages, KeyNoticeSoundInvites, KeyNoticeSoundJoins, KeyNoticeSoundOnline, KeyNoticeMute, KeyNoticeSoundMute, KeyNoticeLowBattery,
         KeyBabbleTracking, KeySteamLinkFace, KeyVrcFaceTracking, KeyPimaxEyes, KeySRanipalTracking, KeyHeadsetEyeTracking, KeyEyeSpeed, KeyBlinkSpeed,
         KeySlimeVrTrackingEnabled, KeyPicoMotionTrackingEnabled,
         KeySoundEffectVolume, KeyMultimediaVolume, KeyVoiceVolume, KeyVoiceDirectionality, KeyVoiceFalloff, KeyVoiceHearingRange, KeyUIVolume, KeyWhisperAttenuationVolume,
@@ -2082,7 +2116,7 @@ public static class EngineSettings
         KeyVideoMaxHeight, KeyCreateCloudVariablesOnImport,
         KeyDesktopFollowCursor, KeyDesktopBrightness, KeyScreenShareQuality,
         KeyViewZoom, KeyViewZoomMin, KeyViewZoomMax, KeyViewZoomToggles, KeyViewZoomKeeps, KeyFreeLookToggles,
-        KeyTurnMode, KeySnapTurnAngle, KeySmoothTurnSpeed, KeyFreeHandTankControls, KeyStillWithBothHandsBusy, KeyMovementDirection, KeyHandGrabMode,
+        KeyTurnMode, KeySnapTurnAngle, KeySmoothTurnSpeed, KeyFreeHandTankControls, KeyStillWithBothHandsBusy, KeyMovementDirection, KeyHandGrabMode, KeyHandPosesOnItems, KeyPhysicsGrab,
         KeyReticleStyle, KeyGizmoControls, KeyReticleSize, KeyReticleThickness,
         KeyHotbarPosition, KeyHotbarAlign, KeyHotbarSpacing,
         KeyImperialUnits, KeyTooltips, KeyTooltipDelay, KeyScrollSpeed, KeyDashDistance, KeyDashHeight, KeyDashSize,
@@ -2237,12 +2271,14 @@ public static class EngineSettings
             _noticeJoins = Settings.ReadValue(KeyNoticeJoins, _noticeJoins);
             _noticeLeaves = Settings.ReadValue(KeyNoticeLeaves, _noticeLeaves);
             _noticeFriendsOnline = Settings.ReadValue(KeyNoticeFriendsOnline, _noticeFriendsOnline);
+            _noticeJoinAsks = Settings.ReadValue(KeyNoticeJoinAsks, _noticeJoinAsks);
             _noticeCorner = SettingsCatalog.NoticeCorner.Clamp(ReadEnum(KeyNoticeCorner, SettingsCatalog.NoticeCorner.Default));
             _noticeSoundMessages = Settings.ReadValue(KeyNoticeSoundMessages, _noticeSoundMessages);
             _noticeSoundInvites = Settings.ReadValue(KeyNoticeSoundInvites, _noticeSoundInvites);
             _noticeSoundJoins = Settings.ReadValue(KeyNoticeSoundJoins, _noticeSoundJoins);
             _noticeSoundOnline = Settings.ReadValue(KeyNoticeSoundOnline, _noticeSoundOnline);
             _noticeMute = Settings.ReadValue(KeyNoticeMute, _noticeMute);
+            _noticeLowBattery = Settings.ReadValue(KeyNoticeLowBattery, _noticeLowBattery);
             _noticeSoundMute = Settings.ReadValue(KeyNoticeSoundMute, _noticeSoundMute);
             _masterVolume = SettingsCatalog.MasterVolume.Clamp(Settings.ReadValue(KeyMasterVolume, _masterVolume));
             _soundEffectVolume = SettingsCatalog.SoundEffectVolume.Clamp(Settings.ReadValue(KeySoundEffectVolume, _soundEffectVolume));
@@ -2390,6 +2426,8 @@ public static class EngineSettings
             _movementDirection = ReadEnum(KeyMovementDirection, _movementDirection);
             _handGrabMode = ReadEnum(KeyHandGrabMode, _handGrabMode);
             if (!Enum.IsDefined(_handGrabMode)) _handGrabMode = HandGrabMode.Palm;
+            _physicsGrab = Settings.ReadValue(KeyPhysicsGrab, _physicsGrab);
+            _handPosesOnItems = Settings.ReadValue(KeyHandPosesOnItems, _handPosesOnItems);
             _reticleStyle = ReadEnum(KeyReticleStyle, _reticleStyle);
             _gizmoControls = ReadEnum(KeyGizmoControls, GizmoControlStyle.ContextMenu);
             if (!Enum.IsDefined(_gizmoControls)) _gizmoControls = GizmoControlStyle.ContextMenu;
@@ -2541,12 +2579,14 @@ public static class EngineSettings
         yield return (KeyNoticeJoins, Text(_noticeJoins));
         yield return (KeyNoticeLeaves, Text(_noticeLeaves));
         yield return (KeyNoticeFriendsOnline, Text(_noticeFriendsOnline));
+        yield return (KeyNoticeJoinAsks, Text(_noticeJoinAsks));
         yield return (KeyNoticeCorner, _noticeCorner.ToString());
         yield return (KeyNoticeSoundMessages, Text(_noticeSoundMessages));
         yield return (KeyNoticeSoundInvites, Text(_noticeSoundInvites));
         yield return (KeyNoticeSoundJoins, Text(_noticeSoundJoins));
         yield return (KeyNoticeSoundOnline, Text(_noticeSoundOnline));
         yield return (KeyNoticeMute, Text(_noticeMute));
+        yield return (KeyNoticeLowBattery, Text(_noticeLowBattery));
         yield return (KeyNoticeSoundMute, Text(_noticeSoundMute));
         yield return (KeyMasterVolume, Text(_masterVolume));
         yield return (KeySoundEffectVolume, Text(_soundEffectVolume));
@@ -2650,6 +2690,8 @@ public static class EngineSettings
         yield return (KeyStillWithBothHandsBusy, Text(_stillWithBothHandsBusy));
         yield return (KeyMovementDirection, _movementDirection.ToString());
         yield return (KeyHandGrabMode, _handGrabMode.ToString());
+        yield return (KeyPhysicsGrab, Text(_physicsGrab));
+        yield return (KeyHandPosesOnItems, Text(_handPosesOnItems));
         yield return (KeyReticleStyle, _reticleStyle.ToString());
         yield return (KeyGizmoControls, _gizmoControls.ToString());
         yield return (KeyHotbarPosition, _hotbarPosition.ToString());

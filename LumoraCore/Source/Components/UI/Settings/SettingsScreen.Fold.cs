@@ -18,14 +18,14 @@ public sealed partial class SettingsScreen
     {
         (AudioPath, "volume"),
         (AudioPath, "voicevolume"),
-        (AudioPath, "micmode"),
-        (AudioPath, "inputdevice"),
+        (MicPath, "micmode"),
+        (MicPath, "inputdevice"),
         ("graphics", "preset"),
         ("movement", "locomotion"),
         ("movement", "turnmode"),
         ("movement", "snapangle"),
         ("movement", "smoothspeed"),
-        ("interface", "nameplates"),
+        (PeoplePath, "nameplates"),
         (GeneralPath, "height"),
         (GeneralPath, "seatedmode"),
         ("interface", "uisize"),
@@ -42,10 +42,8 @@ public sealed partial class SettingsScreen
     internal SettingsFoldSource? Fold => _fold;
     internal ListingView? EntryView => _entryView;
 
-    private void BuildFolded(Slot root)
+    private SettingsFoldSource BuildFold(ListingTemplateMapper templates)
     {
-        BuildCategories();
-        BuildEntries();
         // out of their sections two rows' own words say too little, Mode and Voice, so they get fuller names here
         foreach (var item in _entries.ItemsAt("movement"))
         {
@@ -57,22 +55,9 @@ public sealed partial class SettingsScreen
             if (item.Key == "voicevolume")
                 item.LabelText = "Settings.Fold.VoiceVolume".AsLocale("Voice Volume");
         }
-        var host = SettingsUI.Fill(root, "Entries");
-        var viewport = SettingsUI.Fill(host, "Viewport", 0f, 0f, DashScrollbar.Width + DashTheme.Gap, 0f);
-        _entryViewport = SettingsUI.Rect(viewport);
-        _fold = new SettingsFoldSource(_entries, _categories.ItemsAt(string.Empty), Everyday, EverydayLabel, AllLabel);
-        var templates = BuildEntryTemplates();
         templates.MapKind(SettingsFoldSource.KindFold, new SettingsFoldTemplate(_fonts, category => _fold?.IsOpen(category) == true,
-            ToggleFold, icon => _dashboard?.IconProvider(icon)));
-        _entryView = ListingView.Attach(viewport, _style, templates, _fold);
-        if (_entryView.Scroll != null)
-            _entryView.Scroll.RowsActOnRelease.Value = true;
-        _entryScrollbar = DashScrollbar.OnRightEdge(host, 0f, 0f, 0f);
-        _entryScrollbar.Bind(_entryView.Scroll, _entryViewport,
-            _entryView.ContentSlot == null ? null : SettingsUI.Rect(_entryView.ContentSlot), MarkDirty);
-        _entryView.SetPath(SettingsFoldSource.Path);
-        LocaleManager.Changed += OnLocaleChanged;
-        _localeHooked = true;
+            ToggleFold, PageIcon, Icon));
+        return _fold = new SettingsFoldSource(_pageSource!, () => PagesUnder(string.Empty), Everyday, EverydayLabel, AllLabel);
     }
 
     // one category open at a time, so the code that watches the open category, rebinding and node checks, sees it
@@ -83,12 +68,29 @@ public sealed partial class SettingsScreen
         CancelPendingRebind();
         string? open = _fold.IsOpen(category) ? null : category;
         _activeCategory = open ?? string.Empty;
+        // the row that was pressed stays under the pointer
+        _entryView?.HoldPlace();
         _fold.Open = open;
-        if (open == NetworkPath)
-            MeasureNodes(force: false);
-        if (open == CloudPath)
-            LoadCloudVariables(force: false);
+        if (open != null)
+        {
+            ArriveAt(open);
+            RevealInside(open, SettingsFoldSource.KeyOf(open));
+        }
+        ShowHead();
         _entryView?.RefreshValues();
+        MarkDirty();
+    }
+
+    private void ShowFolds(string category)
+    {
+        if (_fold == null)
+            return;
+        _activeCategory = category;
+        _fold.Open = category;
+        ArriveAt(category);
+        _entryView?.SetPath(SettingsFoldSource.Path);
+        _entryView?.ShowItem(SettingsFoldSource.KeyOf(category));
+        ShowHead();
         MarkDirty();
     }
 
@@ -102,6 +104,6 @@ public sealed partial class SettingsScreen
         },
         Read = () => EngineSettings.UiMode == EngineSettings.InterfaceMode.Simple ? 0 : 1,
         Write = index => EngineSettings.UiMode = index == 0 ? EngineSettings.InterfaceMode.Simple : EngineSettings.InterfaceMode.Advanced,
-        DetailText = "Settings.Interface.Mode.Hint".AsLocale("Simple is one small menu for getting around. Advanced is the full dashboard with every tool"),
+        DetailText = "Settings.Interface.Mode.Hint".AsLocale("Simple is a small and a big menu for getting around. Advanced is the full dashboard with every tool"),
     };
 }

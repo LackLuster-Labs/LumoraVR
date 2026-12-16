@@ -11,16 +11,17 @@ namespace Lumora.Core.Components.UI;
 // settings as one list for the quick menu. a few everyday rows first, then every category as a folded row that opens
 // in place with the rest of its rows, one open at a time. the rows are the same items the full settings page shows,
 // nothing is copied or left out. any other path is the plain category list, the cloud variable pages use those - xlinka
-internal sealed class SettingsFoldSource : IListingSource
+internal sealed class SettingsFoldSource : IListingSource, ILocaleLineHolder
 {
     public const string KindFold = "settingsfold";
     public const string Path = "fold";
 
-    private readonly ListingItemSource _entries;
+    private readonly SettingsPageSource _entries;
     private readonly IReadOnlyList<(string Path, string Key)> _everyday;
     private readonly ListingHeader _everydayHeader;
     private readonly ListingHeader _allHeader;
-    private readonly List<ListingCustom> _folds = new();
+    private readonly Func<IReadOnlyList<SettingsPage>> _categories;
+    private readonly Dictionary<string, ListingCustom> _folds = new(StringComparer.Ordinal);
     private readonly List<ListingItem> _composed = new();
     private readonly List<ListingItem> _filtered = new();
     private readonly List<ListingItem> _buffer = new();
@@ -44,21 +45,29 @@ internal sealed class SettingsFoldSource : IListingSource
         }
     }
 
-    public IReadOnlyList<ListingCustom> Folds => _folds;
-
-    public SettingsFoldSource(ListingItemSource entries, IReadOnlyList<ListingItem> categories,
+    public SettingsFoldSource(SettingsPageSource entries, Func<IReadOnlyList<SettingsPage>> categories,
         IReadOnlyList<(string Path, string Key)> everyday, in LocaleText everydayLabel, in LocaleText allLabel)
     {
         _entries = entries;
         _everyday = everyday;
         _everydayHeader = new ListingHeader("fold.h.everyday", everydayLabel);
         _allHeader = new ListingHeader("fold.h.all", allLabel);
-        foreach (var category in categories)
-            _folds.Add(new ListingCustom("fold." + category.Key, KindFold, category.LabelText) { Tag = category.Key });
+        _categories = categories;
         _entries.Changed += OnEntriesChanged;
     }
 
+    public static string KeyOf(string category) => "fold." + category;
+
     public void Detach() => _entries.Changed -= OnEntriesChanged;
+
+    public void SwapLines(Dictionary<string, string> keys) => _entries.SwapLines(keys);
+
+    // call when a categorys content changed but its rows didnt
+    public void Recompose()
+    {
+        _dirty = true;
+        Changed?.Invoke(this, new ListingChangeEvent(ListingChange.Reset));
+    }
 
     public bool IsOpen(string category) => string.Equals(_open, category, StringComparison.Ordinal);
 
@@ -121,13 +130,16 @@ internal sealed class SettingsFoldSource : IListingSource
             _lifted.Add(item);
         }
         _composed.Add(_allHeader);
-        foreach (var fold in _folds)
+        foreach (var page in _categories())
         {
+            string category = page.Path;
+            if (!_folds.TryGetValue(category, out var fold))
+                _folds[category] = fold = new ListingCustom(KeyOf(category), KindFold, page.Title) { Tag = category };
             _composed.Add(fold);
-            if (fold.Tag is not string category || !IsOpen(category))
+            if (!IsOpen(category))
                 continue;
             _buffer.Clear();
-            _entries.Fetch(new ListingQuery(new[] { category }, string.Empty), _buffer);
+            _entries.Compose(category, _buffer);
             foreach (var item in _buffer)
             {
                 if (!_lifted.Contains(item))

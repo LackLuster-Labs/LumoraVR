@@ -36,8 +36,15 @@ internal sealed class SimulatedBodyRule : IDataModelPermissionRule
                 || (request.IsNetwork && ((IPermissionWorldFacts)_world).BatchClaimsGrab(surface, user))))
             return DataModelPermissionResult.Abstain;
 
+        // a grab also takes the body out of its simulation space, so the holder may write those pose fields too
+        if (body is RigidBody taken && IsSpacePose(taken, member) && slot.GrabSurface is { } hold
+            && (ReferenceEquals(hold.CurrentHolder, user) || ReferenceEquals(hold.Placer, user)
+                || (request.IsNetwork && ((IPermissionWorldFacts)_world).BatchClaimsGrab(slot, user))))
+            return DataModelPermissionResult.Allow;
+
         bool motion = ReferenceEquals(member, slot.LocalPosition) || ReferenceEquals(member, slot.LocalRotation)
-            || (body is RigidBody rigid && (ReferenceEquals(member, rigid.LinearVelocity) || ReferenceEquals(member, rigid.AngularVelocity)));
+            || (body is RigidBody rigid && (ReferenceEquals(member, rigid.LinearVelocity) || ReferenceEquals(member, rigid.AngularVelocity)
+                || IsSpacePose(rigid, member)));
         if (motion && ReferenceEquals(named, user))
             return DataModelPermissionResult.Allow;
 
@@ -49,6 +56,10 @@ internal sealed class SimulatedBodyRule : IDataModelPermissionRule
             : "running a body moves it, nothing else of it";
         return DataModelPermissionResult.Deny;
     }
+
+    private static bool IsSpacePose(RigidBody body, IPermissionTarget? member)
+        => ReferenceEquals(member, body.SpaceNow) || ReferenceEquals(member, body.SpaceNowParts) || ReferenceEquals(member, body.PositionInSpace)
+            || ReferenceEquals(member, body.RotationInSpace) || ReferenceEquals(member, body.ScaleInSpace);
 
     private static User? NamedOn(Slot slot, out Component? body)
     {

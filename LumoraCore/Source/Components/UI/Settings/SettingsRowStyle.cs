@@ -10,40 +10,45 @@ namespace Lumora.Core.Components.UI;
 
 internal static class SettingsMetrics
 {
-    public const float RowHeight = 44f;
-    public const float SectionHeight = 34f;
-    public const float NavHeight = 34f;
-    public const float NavSpacing = 4f;
+    // a row with one line of words. words and control keep RowPad of it free over and under them
+    public const float RowHeight = 46f;
+    public const float RowPad = 9f;
+    public const float RowInset = 16f;
+    public const float WordGap = 2f;
+    public const float LabelSize = 14f;
+    public const float HintSize = 12f;
 
-    public const float RowInset = 14f;
-    public const float LabelSplit = 0.34f;
-    public const float LabelGutter = 10f;
-    public const float HintHeight = 15f;
-    // labels shrink to this, past that the label column cuts off
-    public const float LabelMinSize = 11f;
+    // the words get what the controls column leaves. below ColumnLeast and WordsLeast the control goes under them
+    public const float Column = 330f;
+    public const float ColumnLeast = 240f;
+    public const float WordsLeast = 200f;
+    public const float Between = 18f;
+    // beside a switch or a button the words run on, but not across a whole wide window
+    public const float WordsWide = 545f;
+    public const float StackGap = 8f;
 
-    public const float ValueWidth = 88f;
+    public const float ControlHeight = 34f;
+    public const float ControlRadius = 9f;
+    public const float ValueWidth = 64f;
     public const float ValueGap = 12f;
-
-    // 28-unit band centred in the row so pill strips, sliders and switches line up
-    public const float ControlBand = 28f;
     public const float SliderBand = 24f;
 
+    // ControlBand = option height in the strip of choices, StripPad = gap to its frame
+    public const float ControlBand = 28f;
+    public const float StripPad = 3f;
+    public const float StripSize = 12.5f;
     public const float SegmentGap = 6f;
-    public const float ActionWidth = 132f;
 
-    public const float TitleHeight = 52f;
-    public const float SidebarWidth = 172f;
-    public const float SidebarMinWidth = 120f;
-    public const float EntriesMinWidth = 240f;
+    public const float SectionHeight = 24f;
+    public const float SectionGap = 10f;
+    public const float CardRadius = 12f;
+
+    public const float HintHeight = 15f;
+    // labels shrink to this, past that the label column cuts off
+    public const float LabelMinSize = 11.5f;
     public const float PanelInset = 14f;
 
-    public const float BindLabelWidth = 200f;
-    public const float BindDesktopWidth = 200f;
-    public const float BindPadWidth = 176f;
-    public const float BindVRWidth = 150f;
-    public const float BindClearWidth = 58f;
-    public const float BindResetWidth = 68f;
+    public const float SidebarWidth = 218f;
 }
 
 // three dashboard weights with a fallback chain. a Text with a null font renders NOTHING, not a default face
@@ -126,6 +131,25 @@ internal static class SettingsUI
         TextHorizontalAlignment align = TextHorizontalAlignment.Center, bool shrinkToFit = false)
         => Label(parent, name, font, size, tint, align, float2.Zero, float2.One, float2.Zero, float2.Zero, shrinkToFit);
 
+    public static CardRow Card(Slot row)
+    {
+        var card = row.GetComponent<CardRow>() ?? row.AttachComponent<CardRow>();
+        card.Color.Value = BigPaint.Card;
+        card.RimColor.Value = BigPaint.CardRim;
+        card.RuleColor.Value = BigPaint.Rule;
+        card.CornerRadius.Value = SettingsMetrics.CardRadius;
+        card.GlowColor.Value = BigPaint.On(DashTheme.Accent);
+        return card;
+    }
+
+    public static void SetCard(CardRow card, in color fill, in color rim)
+    {
+        if (!card.Color.Value.Equals(fill))
+            card.Color.Value = fill;
+        if (!card.RimColor.Value.Equals(rim))
+            card.RimColor.Value = rim;
+    }
+
     // plain Image is one quad, a 1-unit rounded panel would tessellate corner arcs for nothing
     public static Image Divider(Slot parent, string name, float height = 1f)
     {
@@ -167,6 +191,14 @@ internal static class SettingsUI
             rect.OffsetMin.Value = offsetMin;
         if (!rect.OffsetMax.Value.Equals(offsetMax))
             rect.OffsetMax.Value = offsetMax;
+    }
+
+    // from the top left of the row, top counts down
+    public static void Place(Slot slot, float x, float top, float width, float height)
+    {
+        var rect = Rect(slot);
+        SetAnchors(rect, new float2(0f, 1f), new float2(0f, 1f));
+        SetOffsets(rect, new float2(x, -(top + height)), new float2(x + width, -top));
     }
 
     public static void SetAnchors(RectTransform rect, in float2 anchorMin, in float2 anchorMax)

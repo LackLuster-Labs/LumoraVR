@@ -12,14 +12,16 @@ namespace Lumora.Core.Components.UI;
 internal sealed class SettingsTextFieldTemplate : SettingsRowTemplate
 {
     public SettingsTextFieldTemplate(SettingsFonts fonts) : base(fonts) { }
+
+    private const float BrowseWidth = 92f;
+
     public Action<ListingTextField>? Browse { get; init; }
 
     public override ListingRow Build(ListingView view, UIBuilder builder, Slot row)
     {
         var shell = BuildShell(row, clickable: false);
-        float inset = Browse == null ? 0f : SettingsMetrics.ValueWidth + SettingsMetrics.ValueGap;
-        var host = SettingsUI.Band(shell.Control, "Field", SettingsMetrics.ControlBand, 0f, inset);
-        var input = DashTextField.Attach(host, Fonts.Body, DashTheme.FontBody, string.Empty, 0);
+        float inset = Browse == null ? 0f : BrowseWidth + DashTheme.Gap;
+        var input = Field(SettingsUI.Band(shell.Control, "Field", SettingsMetrics.ControlHeight, 0f, inset), Fonts);
         // blur commits like Enter, Escape still drops it
         input.SubmitOnBlur.Value = true;
         var listingRow = new TextFieldRow { Shell = shell, Input = input };
@@ -27,9 +29,10 @@ internal sealed class SettingsTextFieldTemplate : SettingsRowTemplate
         {
             var right = new float2(1f, 0.5f);
             var button = SettingsUI.Child(shell.Control, "Browse", right, right,
-                new float2(-SettingsMetrics.ValueWidth, -SettingsMetrics.ControlBand * 0.5f),
-                new float2(0f, SettingsMetrics.ControlBand * 0.5f));
-            var chip = SettingsChip.Build(button, Fonts.Medium, DashTheme.FontSmall, DashTheme.RadiusControl);
+                new float2(-BrowseWidth, -SettingsMetrics.ControlHeight * 0.5f),
+                new float2(0f, SettingsMetrics.ControlHeight * 0.5f));
+            var chip = SettingsChip.Build(button, Fonts.Medium, DashTheme.FontSmall, SettingsMetrics.ControlRadius);
+            chip.SetPaint(DashTheme.SurfaceHover, DashTheme.SurfacePressed, BigPaint.CardRim, DashTheme.Text);
             listingRow.Picker = chip;
             chip.Button.Clicked += (_, _) =>
             {
@@ -41,6 +44,15 @@ internal sealed class SettingsTextFieldTemplate : SettingsRowTemplate
         input.EditingFinished += (_, text) => listingRow.Commit(text);
         input.FocusLost += (_, _) => listingRow.EndEdit();
         return listingRow;
+    }
+
+    internal static TextInput Field(Slot host, SettingsFonts fonts)
+    {
+        var input = DashTextField.Attach(host, fonts.Medium, SettingsMetrics.LabelSize, string.Empty, 0, BigPaint.CardRim);
+        host.GetComponent<RoundedPanel>()!.CornerRadius.Value = SettingsMetrics.ControlRadius;
+        if (host.FindChild("Text", recursive: false)?.GetComponent<Text>() is { } text)
+            text.Ellipsis.Value = true;
+        return input;
     }
 
     private sealed class TextFieldRow : ListingRow
@@ -93,6 +105,7 @@ internal sealed class SettingsTextFieldTemplate : SettingsRowTemplate
 
         public override void Unbind()
         {
+            Shell.Unbind();
             if (Input.IsFocused)
                 Input.Cancel();
             EditingKey = null;

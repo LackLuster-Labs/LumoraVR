@@ -31,6 +31,7 @@ public sealed partial class SettingsScreen
 
     private void BuildBackup()
     {
+        Describe(BackupPath, "Settings.Page.Backup.Blurb".AsLocale("Your settings in a file, to keep or to take to another computer"));
         if (_backupGroups.Count == 0)
         {
             foreach (var group in SettingsTransfer.Groups)
@@ -46,6 +47,7 @@ public sealed partial class SettingsScreen
             string id = group.Id;
             BackupRow(new ListingToggle("backup.group." + id, group.Label)
             {
+                Half = true,
                 Read = () => _backupGroups.Contains(id),
                 Write = on => SetBackupGroup(id, on),
             }, ++order);
@@ -59,7 +61,7 @@ public sealed partial class SettingsScreen
         BackupRow(new ListingHeader(BackupPath + ".h.file", "Settings.Backup.Section.File".AsLocale("File")), BackupFileOrder);
         BackupRow(new ListingTextField("backup.path", "Settings.Backup.Path".AsLocale("File"))
         {
-            DetailText = "Settings.Backup.Path.Hint".AsLocale("Where Export writes and Import reads. The file picker starts here."),
+            DetailText = "Settings.Backup.Path.Hint".AsLocale("Where Export writes and Import reads. The file picker starts here"),
             Placeholder = SettingsTransfer.DefaultPath,
             Read = () => _backupFile,
             Write = value => _backupFile = string.IsNullOrWhiteSpace(value) ? SettingsTransfer.DefaultPath : value.Trim().Trim('"'),

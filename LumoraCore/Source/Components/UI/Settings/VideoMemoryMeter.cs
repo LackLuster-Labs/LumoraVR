@@ -12,8 +12,8 @@ namespace Lumora.Core.Components.UI;
 [ComponentCategory("Hidden")]
 public sealed class VideoMemoryMeter : Component
 {
-    private const float TrackHeight = 10f;
-    private const float ValueWidth = 140f;
+    private const float TrackHeight = 6f;
+    private const float ValueWidth = 112f;
     private const float ValueGap = 12f;
     private const double EverySeconds = 0.5;
     private const float WarnShare = 0.8f;
@@ -31,11 +31,11 @@ public sealed class VideoMemoryMeter : Component
     {
         Slot.AttachComponent<DrawBatchRoot>();
         _track = SettingsUI.Band(Slot, "Track", TrackHeight, 0f, ValueWidth + ValueGap);
-        SettingsUI.Panel(_track, DashTheme.Field, color.Transparent, TrackHeight * 0.5f);
+        SettingsUI.Panel(_track, DashTheme.SurfaceHover, color.Transparent, TrackHeight * 0.5f);
         var fill = SettingsUI.Child(_track, "Fill", float2.Zero, new float2(0f, 1f), float2.Zero, float2.Zero);
         _fillRect = SettingsUI.Rect(fill);
-        _fill = SettingsUI.Panel(fill, DashTheme.Accent, color.Transparent, TrackHeight * 0.5f);
-        _value = SettingsUI.Label(Slot, "Value", fonts.Mono, DashTheme.FontSmall, DashTheme.Text, TextHorizontalAlignment.Right,
+        _fill = SettingsUI.Panel(fill, DashTheme.IconTeal, color.Transparent, TrackHeight * 0.5f);
+        _value = SettingsUI.Label(Slot, "Value", fonts.Medium, DashTheme.FontSmall, BigPaint.RowWord, TextHorizontalAlignment.Right,
             new float2(1f, 0f), new float2(1f, 1f), new float2(-ValueWidth, 0f), float2.Zero, shrinkToFit: true);
         Show();
     }
@@ -66,7 +66,7 @@ public sealed class VideoMemoryMeter : Component
             _track.ActiveSelf.Value = sized;
         float share = sized ? System.Math.Clamp((float)((double)used / total), 0f, 1f) : 0f;
         SettingsUI.SetAnchors(_fillRect!, float2.Zero, new float2(share, 1f));
-        SettingsUI.SetFill(_fill!, share >= FullShare ? DashTheme.Negative : share >= WarnShare ? DashTheme.Warning : DashTheme.Accent);
+        SettingsUI.SetFill(_fill!, share >= FullShare ? DashTheme.Negative : share >= WarnShare ? DashTheme.Warning : DashTheme.IconTeal);
 
         string text = used <= 0 ? "-" : sized ? $"{Gigabytes(used)} / {Gigabytes(total)} GB" : $"{Gigabytes(used)} GB";
         if (_value!.Content.Value != text)

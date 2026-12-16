@@ -169,8 +169,8 @@ public static class SettingsCatalog
     // context menu size against the stock ring, screen and headset. 1 is the stock size, 0.75 a little under it, 2 is
     // as big as a full page can get and still fit a 16:9 window - xlinka
     public static readonly SettingRange ContextMenuSize = new(0.75f, 2f, 0.05f);
-    // most plates on one ring before the page splits. past 16 a stick flick gets under 7.5 degrees for the page turns
-    // between the plates at the bottom, and the outer row stops fitting the window at the largest size - xlinka
+    // most plates on one ring before the page splits. past 16 each plate is too narrow to flick a stick at and the
+    // words get too small since the ring stops growing at the window - xlinka
     public static readonly SettingRange ContextMenuItems = new(6f, 16f, 1f);
 
     // the dash on a screen against the size that screen opens it at, a phone's from its density. up runs into the

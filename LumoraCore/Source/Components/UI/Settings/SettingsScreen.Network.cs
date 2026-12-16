@@ -18,18 +18,22 @@ namespace Lumora.Core.Components.UI;
 public sealed partial class SettingsScreen
 {
     private const string NetworkPath = "network";
-    private const long NetStatus = 100, NetJoining = 200, NetNodes = 300, NetRanking = 340, NetMeasure = 390, NetHosting = 400;
+    private const string NodeRankPath = NetworkPath + "/noderanking";
+    private const long NetStatus = 100, NetJoining = 200, NetNodes = 300, NetMeasure = 390, NetHosting = 400;
 
     private ListingDropdown? _nodeChoice;
     private ListingChoice? _steamChoice;
     private ListingChoice? _joinLevelChoice;
     private readonly List<ListingItem> _rankRows = new();
+    private string _bestNode = string.Empty;
+    private string _otherWays = NetworkPath;
     private string _nodeSignature = string.Empty;
     private float _nodeRefreshAccum;
 
     private void BuildNetwork()
     {
         const string path = NetworkPath;
+        Describe(path, "Settings.Page.Network.Blurb".AsLocale("How you get into other people's worlds and how they get into yours"));
 
         NetHeader("Status", "Settings.Network.Section.Status".AsLocale("Status"), NetStatus);
         NetRow(new ListingLabel("net.node", "Settings.Network.NodeInUse".AsLocale("NAT Node"), DescribeNodeInUse), NetStatus + 1);
@@ -41,25 +45,32 @@ public sealed partial class SettingsScreen
         // punch always goes first. off = start at the relay, relay off = stop after the punch
         Toggle(path, "natpunch", "Settings.Network.Punch".AsLocale("Punch Through NAT"),
             () => EngineSettings.NatPunch, v => EngineSettings.NatPunch = v,
-            "Settings.Network.Punch.Hint".AsLocale("Open a direct path through the host's node first")).Order = NetJoining + 1;
+            "Settings.Network.Punch.Hint".AsLocale("Look for a direct path to the host first, which is the quickest one")).Order = NetJoining + 1;
         Toggle(path, "natrelay", "Settings.Network.Relay".AsLocale("Relay When Needed"),
             () => EngineSettings.NatRelay, v => EngineSettings.NatRelay = v,
             "Settings.Network.Relay.Hint".AsLocale("Go through the node when no direct path opens")).Order = NetJoining + 2;
-        Toggle(path, "ipv6", "Settings.Network.Ipv6".AsLocale("Use IPv6"),
-            () => EngineSettings.Ipv6, v => EngineSettings.Ipv6 = v,
-            "Settings.Network.Ipv6.Hint".AsLocale("List and dial IPv6 where both ends have it")).Order = NetJoining + 3;
-        BuildSteamChoice();
-        Toggle(path, "tcpfallback", "Settings.Network.Tcp".AsLocale("TCP When UDP Fails"),
-            () => EngineSettings.TcpFallback, v => EngineSettings.TcpFallback = v,
-            "Settings.Network.Tcp.Hint".AsLocale("Join over TCP when no UDP gets through")).Order = NetJoining + 5;
-        // only if this machine has QUIC
-        if (NetworkManagerRegistry.FindForScheme(Lumora.Nexus.Transport.LNQ.LNQSupport.Scheme) != null)
-            Toggle(path, "preferquic", "Settings.Network.PreferQuic".AsLocale("Prefer QUIC"),
-                () => EngineSettings.PreferQuic, v => EngineSettings.PreferQuic = v,
-                "Settings.Network.PreferQuic.Hint".AsLocale("Try QUIC first when a host takes it directly")).Order = NetJoining + 6;
+        Opens(path, "otherways", "Settings.Network.OtherWays".AsLocale("Other Ways In"),
+            "Settings.Network.OtherWays.Hint".AsLocale("For when the usual way doesn't get you in"), null, inside =>
+            {
+                _otherWays = inside;
+                Toggle(inside, "ipv6", "Settings.Network.Ipv6".AsLocale("Use IPv6"),
+                    () => EngineSettings.Ipv6, v => EngineSettings.Ipv6 = v,
+                    "Settings.Network.Ipv6.Hint".AsLocale("Where you and the other side both have it"));
+                BuildSteamChoice();
+                Toggle(inside, "tcpfallback", "Settings.Network.Tcp".AsLocale("TCP When UDP Fails"),
+                    () => EngineSettings.TcpFallback, v => EngineSettings.TcpFallback = v,
+                    "Settings.Network.Tcp.Hint".AsLocale("Join over TCP when no UDP gets through"));
+                // only if this machine has QUIC
+                if (NetworkManagerRegistry.FindForScheme(Lumora.Nexus.Transport.LNQ.LNQSupport.Scheme) != null)
+                    Toggle(inside, "preferquic", "Settings.Network.PreferQuic".AsLocale("Prefer QUIC"),
+                        () => EngineSettings.PreferQuic, v => EngineSettings.PreferQuic = v,
+                        "Settings.Network.PreferQuic.Hint".AsLocale("Try QUIC first when a host takes it directly"));
+            }).Order = NetJoining + 3;
 
         NetHeader("Nodes", "Settings.Network.Section.Nodes".AsLocale("Nodes"), NetNodes);
         BuildNodeChoice();
+        Opens(path, "noderanking", "Settings.Network.Ranking.All".AsLocale("All Nodes"),
+            "Settings.Network.Ranking.All.Hint".AsLocale("In the order your worlds try them"), () => _bestNode, _ => { }).Order = NetNodes + 2;
         NetRow(new ListingAction("measurenodes", "Settings.Network.Measure".AsLocale("Round trip to every node"))
         {
             Invoke = () => MeasureNodes(force: true),
@@ -78,7 +89,7 @@ public sealed partial class SettingsScreen
         }, NetHosting + 2);
         Toggle(path, "portforwarding", "Settings.Network.PortForwarding".AsLocale("Forward on Router"),
             () => EngineSettings.PortForwarding, v => EngineSettings.PortForwarding = v,
-            "Settings.Network.PortForwarding.Hint".AsLocale("Open the port with UPnP, NAT-PMP or PCP")).Order = NetHosting + 3;
+            "Settings.Network.PortForwarding.Hint".AsLocale("Ask your router to let people in, over UPnP, NAT-PMP or PCP")).Order = NetHosting + 3;
         Toggle(path, "landiscovery", "Settings.Network.LanDiscovery".AsLocale("Local Network Discovery"),
             () => EngineSettings.LanDiscovery, v => EngineSettings.LanDiscovery = v,
             "Settings.Network.LanDiscovery.Hint".AsLocale("Show your worlds on this network and find others")).Order = NetHosting + 4;
@@ -130,13 +141,13 @@ public sealed partial class SettingsScreen
             "Settings.Network.Steam.Prefer".AsLocale("First").Resolve(),
             "Settings.Network.Steam.Off".AsLocale("Never").Resolve(),
         };
-        _steamChoice ??= NetRow(new ListingChoice("steamconnections", "Settings.Network.Steam".AsLocale("Steam Connections"))
+        _steamChoice ??= _entries.Add(_otherWays, new ListingChoice("steamconnections", "Settings.Network.Steam".AsLocale("Steam Connections"))
         {
             Options = options,
             Read = () => (int)EngineSettings.SteamConnections,
             Write = index => EngineSettings.SteamConnections = (EngineSettings.SteamJoin)System.Math.Clamp(index, 0, 2),
-            DetailText = "Settings.Network.Steam.Hint".AsLocale("Where Steam goes among a world's addresses"),
-        }, NetJoining + 4);
+            DetailText = "Settings.Network.Steam.Hint".AsLocale("When to go through Steam on the way into a world"),
+        });
         _steamChoice.Options = options;
     }
 
@@ -187,15 +198,16 @@ public sealed partial class SettingsScreen
     private void BuildRankRows()
     {
         foreach (var row in _rankRows)
-            _entries.Remove(NetworkPath, row.Key);
+            _entries.Remove(NodeRankPath, row.Key);
         _rankRows.Clear();
 
         var ranked = NetworkNodeDirectory.Ranked(EngineSettings.NatNode);
         var held = HeldNode();
+        _bestNode = ranked.Count == 0 ? string.Empty : $"{NodeTitle(ranked[0])}, {DescribePing(ranked[0], withAddress: false)}";
         if (ranked.Count == 0)
         {
-            _rankRows.Add(NetRow(new ListingLabel("net.rank.none", "Settings.Network.Ranking".AsLocale("Ranking"),
-                () => "Settings.Network.Ranking.None".AsLocale("No node listed yet").Resolve()), NetRanking));
+            _rankRows.Add(_entries.Add(NodeRankPath, new ListingLabel("net.rank.none", "Settings.Network.Ranking".AsLocale("Ranking"),
+                () => "Settings.Network.Ranking.None".AsLocale("No node listed yet").Resolve())));
             return;
         }
         for (int i = 0; i < ranked.Count; i++)
@@ -207,7 +219,7 @@ public sealed partial class SettingsScreen
             if (held != null && held.Id == node.Id)
                 marks.Add("Settings.Network.Ranking.InUse".AsLocale("in use").Resolve());
             string value = string.Join(", ", marks);
-            _rankRows.Add(NetRow(new ListingLabel("net.rank." + i, $"{i + 1}. {NodeTitle(node)}", () => value), NetRanking + i));
+            _rankRows.Add(_entries.Add(NodeRankPath, new ListingLabel("net.rank." + i, $"{i + 1}. {NodeTitle(node)}", () => value)));
         }
     }
 

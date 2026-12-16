@@ -22,5 +22,7 @@ internal sealed class VideoMemoryRowTemplate : SettingsRowTemplate
         public required SettingsRowShell Shell;
 
         public override void Bind(ListingItem item) => Shell.Bind(item, useDetailAsHint: true);
+
+        public override void Unbind() => Shell.Unbind();
     }
 }

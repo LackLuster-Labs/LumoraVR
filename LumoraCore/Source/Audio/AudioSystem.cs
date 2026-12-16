@@ -149,6 +149,8 @@ public sealed class AudioSystem : IDisposable
     private string[] _seenOutputs = Array.Empty<string>();
     private Task<IReadOnlyList<IAudioEndpointInput>>? _endpointScan;
 
+    public int DeviceListVersion { get; private set; }
+
     private void WatchDevices()
     {
         var platform = DevicePlatform;
@@ -199,6 +201,7 @@ public sealed class AudioSystem : IDisposable
         Logging.Logger.Log($"AudioSystem: audio devices changed{Difference("input", _seenInputs, inputs)}{Difference("output", _seenOutputs, outputs)}");
         _seenInputs = inputs;
         _seenOutputs = outputs;
+        DeviceListVersion++;
         ApplyDeviceSelection();
         ScanEndpoints();
     }

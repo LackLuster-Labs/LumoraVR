@@ -55,7 +55,7 @@ public static class SettingsTransfer
         new Group("favourites", "Settings.Backup.Group.Favourites".AsLocale("Favourites"), "Favourites."),
         new Group("webaccess", "Settings.Backup.Group.WebAccess".AsLocale("Web Access"), "WebAccess.Sites."),
         new Group("import", "Settings.Backup.Group.Import".AsLocale("Import Choices"), "Import."),
-        new Group("other", "Settings.Backup.Group.Other".AsLocale("Everything Else"), "Engine."),
+        new Group("other", "Settings.Backup.Group.Other".AsLocale("Everything Else"), "Engine.", "Loom."),
     };
 
     private static readonly string[] ExcludedKeys =
@@ -77,13 +77,14 @@ public static class SettingsTransfer
         "Engine.Audio.MicrophoneGainSeed.",
         "Engine.Stream.",
         "Input.Trackers.",
+        Input.Vehicles.VehicleSetup.SettingsKey,
         "Security.",
         "Network.",
         "@",
     };
 
     public static readonly LocaleText ExcludedSummary = "Settings.Backup.Excluded.Detail".AsLocale(
-        "Your saved sign-in and tokens, audio devices and monitor, which browser video cookies come from, the OBS address and password, tracker pairings and ban lists");
+        "Your saved sign-in and tokens, audio devices and monitor, which browser video cookies come from, the OBS address and password, tracker pairings, the flight and driving gear set up here and ban lists");
 
     public static bool IsExcluded(string key)
     {

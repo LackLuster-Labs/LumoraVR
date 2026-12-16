@@ -101,6 +101,7 @@ public sealed partial class SettingsScreen
 
     private void BuildCloudVariables()
     {
+        Describe(CloudPath, "Settings.Page.CloudVariables.Blurb".AsLocale("Values that stay with your account, for objects and worlds to read and change"));
         CloudRow(CloudPath, new ListingLabel("cloudvars.status", "Settings.CloudVars.Status".AsLocale("Account"), () => _cloudStatus.Resolve())
         {
             Kind = KindProse,
@@ -255,7 +256,7 @@ public sealed partial class SettingsScreen
             Write = SetCloudValue,
             Interactable = false,
         }, 40);
-        _cloudValueReset = CloudRow(CloudValuePath, new ListingAction("cloudvars.value.reset", "Settings.CloudVars.Reset".AsLocale("Back to default"))
+        _cloudValueReset = CloudRow(CloudValuePath, new ListingAction("cloudvars.value.reset", "Settings.CloudVars.Reset".AsLocale("Reset to Default"))
         {
             DetailText = "Settings.CloudVars.Reset.Hint".AsLocale("Forgets the stored value, so it reads the variable's default again. Press twice"),
             ButtonLabel = "Settings.CloudVars.Reset.Button".AsLocale("Reset"),
@@ -413,6 +414,7 @@ public sealed partial class SettingsScreen
     private void ShowCloudPage(string path, string title)
     {
         _activeCategory = path;
+        TitlePage(title);
         // folded, the list page is the cloud row opened in the one list
         if (Folded && path == CloudPath && _fold != null)
         {
@@ -422,8 +424,6 @@ public sealed partial class SettingsScreen
             return;
         }
         _entryView?.SetPath(path);
-        if (_title != null)
-            ListingStyle.SetText(_title, title);
         MarkDirty();
     }
 
@@ -431,7 +431,7 @@ public sealed partial class SettingsScreen
     {
         _cloudDeleteArmedAt = double.NegativeInfinity;
         _cloudResetArmedAt = double.NegativeInfinity;
-        ShowCloudPage(CloudPath, _activeItem?.Label ?? "Settings.Category.CloudVariables".AsLocale("Cloud Variables").Resolve());
+        ShowCloudPage(CloudPath, "Settings.Category.CloudVariables".AsLocale("Cloud Variables").Resolve());
         LoadCloudVariables(force: false);
     }
 
@@ -954,7 +954,7 @@ public sealed partial class SettingsScreen
                     if (_cloudEditing != null && _cloudEditing.DefinitionOwnerId == owner && _cloudEditing.Subpath == subpath)
                         _cloudEditing = null;
                     RebuildCloudRows();
-                    ShowCloudPage(CloudPath, _activeItem?.Label ?? string.Empty);
+                    ShowCloudPage(CloudPath, "Settings.Category.CloudVariables".AsLocale("Cloud Variables").Resolve());
                     SetCloudStatus("Settings.CloudVars.Deleted".AsLocale("{0} and every value of it are gone", subpath));
                     return;
                 }
