@@ -42,6 +42,10 @@ public class Magnet : Component, ICustomInspectorUI
     // proximity sockets can take it out of the hand mid-carry
     public readonly Sync<bool> AllowAutoAttach;
 
+    // let go against a wall, a door or a table it lies flat on it, +Z out and its own up kept. after sockets and guides,
+    // and never on something that moves
+    public readonly Sync<bool> UseSurfaces;
+
     // 10 checks a second while carried, cheap next to what a held object costs and no hand moves far enough in 100 ms
     // to overshoot a sockets reach -xlinka
     private const float AutoAttachInterval = 0.1f;
@@ -90,6 +94,7 @@ public class Magnet : Component, ICustomInspectorUI
         KeepUpright = new Sync<bool>(this, false);
         UseGuides = new Sync<bool>(this, true);
         AllowAutoAttach = new Sync<bool>(this, true);
+        UseSurfaces = new Sync<bool>(this, false);
     }
 
     // Radius in world units
@@ -273,7 +278,14 @@ public class Magnet : Component, ICustomInspectorUI
         BeginCarryUndo(carrier, priorParent, socket);
 
         if (socket == null)
+        {
+            // a guide can have reparented it under its own slot, restore to the slot above or
+            // a release puts it back on the guide
+            if (priorParent?.GetComponent<MagnetGuide>() is { } guide && ReferenceEquals(guide.AttachUnder.Target, priorParent)
+                && (priorParent.Parent ?? World?.RootSlot) is { IsDestroyed: false } above)
+                carrier.LastParentRef.Target = above;
             return;
+        }
 
         socket.ReleaseItem(this);
         if (!socket.UnparentOnDetach.Value)
@@ -332,7 +344,7 @@ public class Magnet : Component, ICustomInspectorUI
 
         // still held. own re-grab clears the pending flag first so this is a steal
         // drag and undo step belong to the thiefs machine
-        if (_grabbable != null && _grabbable.IsGrabbed)
+        if (_grabbable != null && (_grabbable.IsGrabbed || _grabbable.IsPulled))
         {
             _carryUndo = null;
             return;
@@ -361,7 +373,44 @@ public class Magnet : Component, ICustomInspectorUI
             return;
         }
 
+        if (UseSurfaces.Value && TryFindSurface(out var surfacePosition, out var surfaceRotation))
+        {
+            LandAt(in surfacePosition, in surfaceRotation, SurfaceSettleTime);
+            return;
+        }
+
         FinishCarry(null);
+    }
+
+    private const float SurfaceSettleTime = 0.1f;
+
+    private bool TryFindSurface(out float3 position, out floatQ rotation)
+    {
+        position = default;
+        rotation = default;
+        var slot = Slot!;
+        if (World?.Physics is not { } physics)
+            return false;
+        float reach = WorldRadius;
+        var into = -(_releaseRotation * float3.Forward);
+        var skip = new List<Slot>(2) { slot };
+        if (World.LocalUser?.Root?.Slot is { } person)
+            skip.Add(person);
+        // start the ray one reach back, an item pushed into the wall is already behind its face
+        var from = _releasePoint - into * reach;
+        if (!physics.Raycast(in from, in into, reach * 2f, skip, out var hit) || hit.Slot is not { IsDestroyed: false } wall
+            || wall.GetComponentInParents<Grabbable>() != null || wall.GetComponentInParents<RigidBody>() != null || wall.ActiveUserRoot != null)
+            return false;
+        var normal = hit.Normal.Normalized;
+        if (float3.Dot(normal, into) > -0.5f)
+            return false;
+        var up = _releaseRotation * float3.Up;
+        up -= normal * float3.Dot(up, normal);
+        if (up.LengthSquared < 1e-6f)
+            return false;
+        position = hit.Point;
+        rotation = floatQ.LookRotation(normal, up.Normalized).Inverse;
+        return true;
     }
 
     // glides onto the socket pose. callable from tools and scripts
@@ -397,8 +446,13 @@ public class Magnet : Component, ICustomInspectorUI
             slot.SetParent(parent, preserveGlobalTransform: true);
         }
 
-        // guides constrain the SNAP POINT, not the origin, so offset the object by its snap point under the end rotation
-        var endWorldRotation = guide.AlignRotation.Value ? worldRotation : slot.GlobalRotation;
+        LandAt(in worldPosition, guide.AlignRotation.Value ? worldRotation : slot.GlobalRotation, guide.SettleTime.Value);
+    }
+
+    // the place is the SNAP POINT's, not the origin's, so offset the object by its snap point under the end rotation
+    private void LandAt(in float3 worldPosition, in floatQ endWorldRotation, float settleTime)
+    {
+        var slot = Slot!;
         var offset = endWorldRotation * (slot.GlobalScale * LocalSnapPoint);
         var endWorldPosition = worldPosition - offset;
 
@@ -416,7 +470,7 @@ public class Magnet : Component, ICustomInspectorUI
             endRotation = host.GlobalRotation.Inverse * endWorldRotation;
         }
 
-        BeginSettle(in endPosition, in endRotation, guide.SettleTime.Value);
+        BeginSettle(in endPosition, in endRotation, settleTime);
         FinishCarry(null);
     }
 
