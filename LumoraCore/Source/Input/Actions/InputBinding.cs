@@ -28,20 +28,42 @@ public sealed class InputBinding
     // all must be held for the binding to count
     public IReadOnlyList<ControlRef> Modifiers { get; }
 
+    // the first part of the travel that counts as rest, 0 to 1. only flight and driving gear has one per control, pads
+    // and headset sticks are cut where they are read
+    public float Deadzone { get; }
+
     public bool IsDefault { get; internal set; }
+
+    // guessed from the kind of device, not set by hand
+    public bool IsGuess { get; internal init; }
 
     public InputBinding(
         ControlRef control,
         BindingAxis source = BindingAxis.Auto,
         BindingAxis target = BindingAxis.Auto,
         float scale = 1f,
-        IReadOnlyList<ControlRef>? modifiers = null)
+        IReadOnlyList<ControlRef>? modifiers = null,
+        float deadzone = 0f)
     {
         Control = control;
         Source = source;
         Target = target;
         Scale = scale;
         Modifiers = modifiers ?? Array.Empty<ControlRef>();
+        Deadzone = float.IsFinite(deadzone) ? System.Math.Clamp(deadzone, 0f, 0.9f) : 0f;
+    }
+
+    // hardware seldom reaches its own end stop, the last bit of travel counts as all the way
+    private const float FullAt = 0.98f;
+
+    internal float Shape(float value)
+    {
+        if (Deadzone <= 0f)
+            return value;
+        float magnitude = MathF.Abs(value);
+        if (magnitude <= Deadzone)
+            return 0f;
+        return MathF.CopySign(MathF.Min((magnitude - Deadzone) / (FullAt - Deadzone), 1f), value);
     }
 
     public InputBinding WithDefault(bool isDefault)

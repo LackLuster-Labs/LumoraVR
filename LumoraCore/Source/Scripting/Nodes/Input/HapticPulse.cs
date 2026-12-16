@@ -29,7 +29,7 @@ public sealed class HapticPulse : ActionNode
         var slot = target ?? ctx.Self;
         if (!ScriptReads.Reached(ctx, slot, "target"))
             return false;
-        if (slot.ActiveUser is not { IsDestroyed: false } holder)
+        if ((slot.ActiveUser ?? PhysicsGrab.HolderOf(slot)) is not { IsDestroyed: false } holder)
             return false;
         if (ReferenceEquals(holder, ctx.World.LocalUser))
         {

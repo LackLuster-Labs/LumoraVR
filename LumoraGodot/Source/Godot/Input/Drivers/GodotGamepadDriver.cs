@@ -45,6 +45,7 @@ public class GodotGamepadDriver : IGamepadDriver, IInputDriver
 	private readonly List<int> _connected = new();
 	private readonly Dictionary<int, uint> _activity = new();
 	private readonly List<int> _gone = new();
+	private readonly Dictionary<int, bool> _gear = new();
 
 	public string ActivePadName => _activeName;
 	public int ConnectedPadCount => _connectedCount;
@@ -78,6 +79,7 @@ public class GodotGamepadDriver : IGamepadDriver, IInputDriver
 	{
 		int slot = (int)device;
 		_activity.Remove(slot);
+		_gear.Remove(slot);
 		_selectionReady = false;
 		if (_activeSlot == slot)
 		{
@@ -104,6 +106,9 @@ public class GodotGamepadDriver : IGamepadDriver, IInputDriver
 				// androids fallback layout works even though Godot calls it unknown ffs - xlinka
 				if (!AndroidDeviceMode.IsPhone && !global::Godot.Input.IsJoyKnown(slot))
 					continue;
+				// a wheel or a flight stick is no pad, its trigger would be the button that gets out of the seat
+				if (IsGear(slot))
+					continue;
 				AndroidGamepadMapping.EnsureMapping(slot);
 				_connected.Add(slot);
 			}
@@ -125,6 +130,16 @@ public class GodotGamepadDriver : IGamepadDriver, IInputDriver
 			return;
 
 		SelectPad(_connected.Count > 0 ? _connected[0] : -1);
+	}
+
+	private bool IsGear(int slot)
+	{
+		if (_gear.TryGetValue(slot, out bool known))
+			return known;
+		if (GodotPeripheralDriver.IsVehicleGear(slot) is not { } gear)
+			return false;
+		_gear[slot] = gear;
+		return gear;
 	}
 
 	private void SelectPad(int slot)

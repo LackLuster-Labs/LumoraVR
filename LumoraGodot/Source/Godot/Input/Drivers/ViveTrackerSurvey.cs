@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Godot;
 using Lumora.Core.Input;
+using Lumora.Core.Input.Worn;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Source.Godot.Input.Drivers;
@@ -101,6 +102,7 @@ internal static partial class ViveTrackerSurvey
             : null;
         int withoutRole = 0;
         var parts = new List<string>();
+        var models = new Dictionary<string, string>(StringComparer.Ordinal);
         for (int i = 0; i < count; i++)
         {
             string device = Device(toString, instance, paths[i].PersistentPath);
@@ -112,11 +114,13 @@ internal static partial class ViveTrackerSurvey
             else
             {
                 string role = PathText(toString, instance, paths[i].RolePath);
+                models[role] = WornNames.TrackerModel(device);
                 int slash = role.LastIndexOf('/');
                 parts.Add($"{device} as {(slash >= 0 ? role[(slash + 1)..] : role)}");
             }
         }
         TrackerSupply.WithoutRole = withoutRole;
+        TrackerSupply.SetModels(models);
 
         if (count == 0)
             Report(log, "Trackers: the runtime offers tracker roles but knows no trackers right now");

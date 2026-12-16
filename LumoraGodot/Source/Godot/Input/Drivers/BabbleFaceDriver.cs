@@ -15,7 +15,7 @@ namespace Lumora.Source.Godot.Input.Drivers;
 // allow LAN for streamed headset trackers, optional prefix and port come from settings - xlinka
 // share occupied in-game ports or retry external conflicts, live values outrank other face drivers - xlinka
 // reset when packets stop - xlinka
-public sealed class BabbleFaceDriver : IInputDriver
+public sealed class BabbleFaceDriver : IInputDriver, IFaceSource
 {
     // a Frame sends over wifi and the radio holds packets a second or more then dumps them all at once, cheers wifi
     // 2 s drops the face on every stall, a tracker that really stopped still rests after this -xlinka
@@ -53,6 +53,22 @@ public sealed class BabbleFaceDriver : IInputDriver
     public static bool EyesLive { get; private set; }
 
     public int UpdateOrder => 100;
+
+    public FaceSourceKind Kind => FaceSourceKind.Babble;
+    public int Port => EngineSettings.BabblePort;
+
+    public FaceSourceState State
+    {
+        get
+        {
+            if (!EngineSettings.BabbleTracking)
+                return FaceSourceState.Off;
+            if (_listener == null)
+                return _toldTaken ? FaceSourceState.PortTaken : FaceSourceState.Waiting;
+            lock (_gate)
+                return Environment.TickCount64 - System.Math.Max(_faceMs, _eyesMs) <= LiveForMs ? FaceSourceState.Receiving : FaceSourceState.Waiting;
+        }
+    }
 
     private InputInterface? _input;
     private OscListener? _listener;

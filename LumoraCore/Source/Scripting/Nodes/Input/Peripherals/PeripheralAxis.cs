@@ -6,8 +6,8 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-[Node("Input/Peripherals/Axis", Capability.Input,
-    Description = "A zero-based hardware axis on this machine, from -1 to 1. Raw keeps the hardware sign. Value applies inversion, a rescaled centre deadzone, then optionally maps to 0..1 for a throttle or pedal. Use zero deadzone for non-centred controls. Missing devices and axes return zero with Valid off.",
+[Node("Input/Peripherals/Axis", Capability.Input, Hidden = true,
+    Description = "Retired: use Flight Controls or Driving Controls, they give each axis by name. A zero-based hardware axis on this machine, from -1 to 1. Raw keeps the hardware sign. Value applies inversion, a rescaled centre deadzone, then optionally maps to 0..1 for a throttle or pedal. Use zero deadzone for non-centred controls. Missing devices and axes return zero with Valid off.",
     Keywords = "HOTAS, HOSAS, joystick, steering, pitch, roll, yaw, rudder, accelerator, brake, throttle")]
 public sealed class PeripheralAxis : ReadNode
 {

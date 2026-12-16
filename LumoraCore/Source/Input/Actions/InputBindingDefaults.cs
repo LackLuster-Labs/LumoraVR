@@ -59,6 +59,15 @@ public static class InputBindingDefaults
             case "Tools":
                 ApplyTools(map, action);
                 break;
+            case "Flying":
+                ApplyFlying(map.Flying, action);
+                break;
+            case "Driving":
+                ApplyDriving(map.Driving, action);
+                break;
+            case "VehicleButtons":
+                ApplyVehicleButtons(map.VehicleButtons, action);
+                break;
         }
 
         foreach (var binding in action.Bindings)
@@ -455,6 +464,145 @@ public static class InputBindingDefaults
         // minus is held for a tool not built yet, till then it puts the tool away like 1
         if (action == map.Tools.PutAway)
             action.Bind(ControlRef.Key(Key.Minus));
+    }
+
+    // flying and driving without a stick or wheel. jump leaves the seat, so nothing here may use space, the pad's
+    // lower button or a headset stick's click or the handbrake throws you out - xlinka
+
+    private static void ApplyFlying(FlyingActions flying, InputAction action)
+    {
+        if (action == flying.Roll)
+        {
+            BindKeys(action, Key.D, Key.A);
+            BindKeys(action, Key.RightArrow, Key.LeftArrow);
+            action.Bind(ControlRef.Pad(Cat.PadLeftStick), BindingAxis.X);
+            action.Bind(ControlRef.VR(Chirality.Right, Cat.VRStick), BindingAxis.X);
+        }
+        else if (action == flying.Pitch)
+        {
+            // pulling back climbs
+            BindKeys(action, Key.S, Key.W);
+            BindKeys(action, Key.DownArrow, Key.UpArrow);
+            action.Bind(ControlRef.Pad(Cat.PadLeftStick), BindingAxis.Y, scale: -1f);
+            action.Bind(ControlRef.VR(Chirality.Right, Cat.VRStick), BindingAxis.Y, scale: -1f);
+        }
+        else if (action == flying.Yaw)
+        {
+            BindKeys(action, Key.E, Key.Q);
+            action.Bind(ControlRef.Pad(Cat.PadRightShoulder), scale: 1f);
+            action.Bind(ControlRef.Pad(Cat.PadLeftShoulder), scale: -1f);
+            action.Bind(ControlRef.VR(Chirality.Left, Cat.VRStick), BindingAxis.X);
+        }
+        else if (action == flying.Throttle)
+        {
+            BindKeys(action, Key.R, Key.F);
+            BindKeys(action, Key.PageUp, Key.PageDown);
+            action.Bind(ControlRef.Pad(Cat.PadRightTrigger), scale: 1f);
+            action.Bind(ControlRef.Pad(Cat.PadLeftTrigger), scale: -1f);
+            action.Bind(ControlRef.VR(Chirality.Left, Cat.VRStick), BindingAxis.Y);
+        }
+        else if (action == flying.Brake)
+        {
+            action.Bind(ControlRef.Key(Key.B));
+            action.Bind(ControlRef.Pad(Cat.PadDPadDown));
+            action.Bind(ControlRef.VR(Chirality.Left, Cat.VRGrip));
+        }
+        else if (action == flying.Look)
+            action.Bind(ControlRef.Pad(Cat.PadRightStick));
+        else if (action == flying.Fire)
+        {
+            action.Bind(ControlRef.Mouse(Cat.MouseLeft));
+            action.Bind(ControlRef.Pad(Cat.PadFaceLeft));
+            action.Bind(ControlRef.VR(Chirality.Right, Cat.VRTrigger));
+        }
+        else if (action == flying.SecondFire)
+        {
+            action.Bind(ControlRef.Mouse(Cat.MouseRight));
+            action.Bind(ControlRef.Pad(Cat.PadFaceRight));
+            action.Bind(ControlRef.VR(Chirality.Left, Cat.VRTrigger));
+        }
+        else if (action == flying.Gear)
+        {
+            action.Bind(ControlRef.Key(Key.L));
+            action.Bind(ControlRef.Pad(Cat.PadDPadUp));
+        }
+        else if (action == flying.Flaps)
+        {
+            action.Bind(ControlRef.Key(Key.K));
+            action.Bind(ControlRef.Pad(Cat.PadRightStickPress));
+        }
+    }
+
+    private static void ApplyDriving(DrivingActions driving, InputAction action)
+    {
+        if (action == driving.Steering)
+        {
+            BindKeys(action, Key.D, Key.A);
+            BindKeys(action, Key.RightArrow, Key.LeftArrow);
+            action.Bind(ControlRef.Pad(Cat.PadLeftStick), BindingAxis.X);
+            action.Bind(ControlRef.VR(Chirality.Left, Cat.VRStick), BindingAxis.X);
+        }
+        else if (action == driving.Accelerator)
+        {
+            action.Bind(ControlRef.Key(Key.W));
+            action.Bind(ControlRef.Key(Key.UpArrow));
+            action.Bind(ControlRef.Pad(Cat.PadRightTrigger));
+            action.Bind(ControlRef.VR(Chirality.Right, Cat.VRTrigger));
+        }
+        else if (action == driving.Brake)
+        {
+            action.Bind(ControlRef.Key(Key.S));
+            action.Bind(ControlRef.Key(Key.DownArrow));
+            action.Bind(ControlRef.Pad(Cat.PadLeftTrigger));
+            action.Bind(ControlRef.VR(Chirality.Left, Cat.VRTrigger));
+        }
+        else if (action == driving.Clutch)
+            action.Bind(ControlRef.Key(Key.LeftShift));
+        else if (action == driving.Handbrake)
+        {
+            action.Bind(ControlRef.Key(Key.B));
+            action.Bind(ControlRef.Pad(Cat.PadFaceLeft));
+            action.Bind(ControlRef.VR(Chirality.Left, Cat.VRGrip));
+        }
+        else if (action == driving.GearUp)
+        {
+            action.Bind(ControlRef.Key(Key.E));
+            action.Bind(ControlRef.Pad(Cat.PadRightShoulder));
+            action.Bind(ControlRef.VR(Chirality.Right, Cat.VRStick), BindingAxis.Y);
+        }
+        else if (action == driving.GearDown)
+        {
+            action.Bind(ControlRef.Key(Key.Q));
+            action.Bind(ControlRef.Pad(Cat.PadLeftShoulder));
+            action.Bind(ControlRef.VR(Chirality.Right, Cat.VRStick), BindingAxis.Y, scale: -1f);
+        }
+        else if (action == driving.Horn)
+        {
+            action.Bind(ControlRef.Key(Key.H));
+            action.Bind(ControlRef.Pad(Cat.PadDPadUp));
+            action.Bind(ControlRef.VR(Chirality.Right, Cat.VRGrip));
+        }
+    }
+
+    // alt with the number row, the plain numbers already equip tools
+    private static void ApplyVehicleButtons(VehicleButtonActions vehicle, InputAction action)
+    {
+        Key[] keys =
+        {
+            Key.Alpha1, Key.Alpha2, Key.Alpha3, Key.Alpha4, Key.Alpha5, Key.Alpha6,
+            Key.Alpha7, Key.Alpha8, Key.Alpha9, Key.Alpha0, Key.Minus, Key.Equals,
+        };
+        for (int i = 0; i < keys.Length; i++)
+        {
+            if (action == vehicle.Buttons[i])
+                BindChord(action, ControlRef.Key(keys[i]), LeftAlt, RightAlt);
+        }
+    }
+
+    private static void BindKeys(InputAction action, Key more, Key less)
+    {
+        action.Bind(ControlRef.Key(more), scale: 1f);
+        action.Bind(ControlRef.Key(less), scale: -1f);
     }
 
     private static void BindChord(InputAction action, ControlRef control, ControlRef left, ControlRef right)

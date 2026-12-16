@@ -5,8 +5,8 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-[Node("Input/Peripherals/Button", Capability.Input,
-    Description = "A zero-based hardware button on this machine: Held, and whether it was Pressed or Released this input pass. Valid is off for a missing device or button. Disconnecting releases held buttons for one pass. Reads only in the focused world.",
+[Node("Input/Peripherals/Button", Capability.Input, Hidden = true,
+    Description = "Retired: use Vehicle Button, or the named buttons on Flight Controls and Driving Controls. A zero-based hardware button on this machine: Held, and whether it was Pressed or Released this input pass. Valid is off for a missing device or button. Disconnecting releases held buttons for one pass. Reads only in the focused world.",
     Keywords = "HOTAS, HOSAS, joystick, flight stick, throttle, switches, horn")]
 public sealed class PeripheralButton : ReadNode
 {

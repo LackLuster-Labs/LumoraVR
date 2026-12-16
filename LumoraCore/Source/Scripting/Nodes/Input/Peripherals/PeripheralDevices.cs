@@ -5,8 +5,8 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-[Node("Input/Peripherals/Devices", Capability.Input,
-    Description = "Connected peripheral IDs on this machine. Includes flight sticks, throttles, pedals, wheels and gamepads. IDs last for one connection; use Find Device to resolve a saved choice. Supported is false when the engine lacks raw peripheral input. Reads only in the focused world.",
+[Node("Input/Peripherals/Devices", Capability.Input, Hidden = true,
+    Description = "Retired: use Flight Controls or Driving Controls, they find the stick or the wheel themselves. Connected peripheral IDs on this machine. Includes flight sticks, throttles, pedals, wheels and gamepads. IDs last for one connection; use Find Device to resolve a saved choice. Supported is false when the engine lacks raw peripheral input. Reads only in the focused world.",
     Keywords = "HOTAS, HOSAS, joystick, flight stick, throttle, steering wheel, rudder, pedals")]
 public sealed class PeripheralDevices : ReadNode
 {

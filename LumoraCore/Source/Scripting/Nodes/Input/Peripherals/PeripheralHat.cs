@@ -6,8 +6,8 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-[Node("Input/Peripherals/Hat", Capability.Input,
-    Description = "One zero-based POV hat on this machine. Direction has X right-positive and Y up-positive; diagonals keep both axes at 1 or -1. Mask uses Up=1, Right=2, Down=4, Left=8. Centre or missing input returns zero. Hats are separate from numbered buttons.",
+[Node("Input/Peripherals/Hat", Capability.Input, Hidden = true,
+    Description = "Retired: use Flight Controls, look is the hat. One zero-based POV hat on this machine. Direction has X right-positive and Y up-positive; diagonals keep both axes at 1 or -1. Mask uses Up=1, Right=2, Down=4, Left=8. Centre or missing input returns zero. Hats are separate from numbered buttons.",
     Keywords = "HOTAS, HOSAS, joystick, POV, hat switch, trim")]
 public sealed class PeripheralHat : ReadNode
 {

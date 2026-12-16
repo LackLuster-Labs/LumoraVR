@@ -14,7 +14,7 @@ namespace Lumora.Source.Godot.Input.Drivers;
 // lids only get claimed once values arrive and eyes only with lids, gaze only stays on OpenXR. gaze arriving
 // decides liveness, not face confidence
 // Lumora settings can turn this off, Steam Link has to be in its Custom OSC mode to send anything - xlinka
-public sealed class SteamLinkFaceDriver : IInputDriver
+public sealed class SteamLinkFaceDriver : IInputDriver, IFaceSource
 {
     private const int DefaultPort = 9000;
     // the Custom port the open listeners took, so a change in Settings is seen
@@ -24,6 +24,25 @@ public sealed class SteamLinkFaceDriver : IInputDriver
     private const long LiveForMs = 3000;
 
     public int UpdateOrder => 100;
+
+    public FaceSourceKind Kind => FaceSourceKind.SteamLink;
+    public int Port => EngineSettings.SteamLinkPort;
+
+    public FaceSourceState State
+    {
+        get
+        {
+            if (!EngineSettings.SteamLinkFace)
+                return FaceSourceState.Off;
+            if (_started && _listeners.Count == 0)
+                return FaceSourceState.PortTaken;
+            lock (_gate)
+            {
+                long last = System.Math.Max(System.Math.Max(_gazePointMs, _gazeDirectionMs), System.Math.Max(_lidsMs, _faceMs));
+                return last != 0 && Environment.TickCount64 - last <= LiveForMs ? FaceSourceState.Receiving : FaceSourceState.Waiting;
+            }
+        }
+    }
 
     // true while this holds the head device's eyes, only one source can at a time
     public static bool EyesLive { get; private set; }

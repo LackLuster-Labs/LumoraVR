@@ -3,6 +3,7 @@
 
 using Godot;
 using Lumora.Core.Input;
+using Lumora.Core.Input.Worn;
 using Lumora.Core.Math;
 using Lumora.Source.Input;
 using Lumora.Source.Godot.Bootstrap;
@@ -316,6 +317,7 @@ public class GodotVRDriver : IVRDriver, IInputDriver
             }
 
             LumoraLogger.Log($"GodotVRDriver: body tracker {entry.Device.Name} online, suggested role {entry.Device.SuggestedRole}");
+            RefreshTrackerSurvey();
             return;
         }
 
@@ -350,6 +352,8 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         device.SuggestedRole = XDevTrackerName.IsXDev(uniqueId)
             ? XDevTrackerName.Role(description)
             : TrackerRoles.FromRolePath(uniqueId);
+        if (XDevTrackerName.IsXDev(uniqueId))
+            device.Model = WornNames.TrackerModel(description);
 
         // never mapped from the role, an uncalibrated puck drives nothing. set before registering, which applies the
         // saved mapping on top -xlinka
@@ -682,6 +686,7 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         else
             _dashboardState.Reset();
 
+        NameHeadset();
         UpdateHeadTracking();
 
         UpdateControllerTracking(_leftControllerTrackedObject, _leftHandTrackedObject, Chirality.Left);
@@ -1040,6 +1045,26 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         return scale > 1e-6 && double.IsFinite(scale) ? (float)scale : 1f;
     }
 
+    private string _headsetName = string.Empty;
+    private string _headsetRuntime = string.Empty;
+
+    // asked once the runtime is up and kept, the answer does not change while it runs
+    private void NameHeadset()
+    {
+        var head = _inputInterface.HeadDevice;
+        if (head == null)
+            return;
+        if (_headsetName.Length == 0)
+        {
+            _headsetName = VRSystemName;
+            _headsetRuntime = RuntimeName;
+        }
+        if (!ReferenceEquals(head.DeviceName, _headsetName))
+            head.DeviceName = _headsetName;
+        if (!ReferenceEquals(head.RuntimeName, _headsetRuntime))
+            head.RuntimeName = _headsetRuntime;
+    }
+
     private void UpdateHeadTracking()
     {
         if (_headTrackedObject == null)
@@ -1293,6 +1318,8 @@ public class GodotVRDriver : IVRDriver, IInputDriver
         if (previousProfile != profile)
         {
             previousProfile = profile;
+            controller.Profile = profile;
+            controller.Battery = BatteryState.Unknown;
             LumoraLogger.Log($"GodotVRDriver: {controller.Side} controller profile='{profile}'");
             // controllers can be swapped without restarting SteamVR, an Index force sensor seen earlier must not stop
             // a Frame's plain squeeze from grabbing

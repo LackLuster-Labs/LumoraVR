@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Input.Actions;
@@ -19,9 +20,11 @@ public abstract class InputAction
     // persistence key, don't rename
     public string Name { get; }
 
-    public string Label { get; }
+    public string Label => LabelText.Resolve();
 
-    public string Description { get; internal set; } = string.Empty;
+    public LocaleText LabelText { get; }
+
+    public LocaleText Hint { get; internal set; }
 
     public InputActionSet Set { get; internal set; } = null!;
 
@@ -36,16 +39,19 @@ public abstract class InputAction
 
     public abstract InputActionKind Kind { get; }
 
+    // rebinding to buttons asks for each direction on a pad too, right then left
+    public bool AsksEachWay { get; internal set; }
+
     private readonly List<InputBinding> _bindings = new();
     public IReadOnlyList<InputBinding> Bindings => _bindings;
 
     // a user override replaced the shipped bindings
     public bool IsOverridden { get; internal set; }
 
-    protected InputAction(string name, string label)
+    protected InputAction(string name, LocaleText label)
     {
         Name = name;
-        Label = label;
+        LabelText = label;
     }
 
     public InputAction Bind(InputBinding binding)
@@ -57,12 +63,6 @@ public abstract class InputAction
     public InputAction Bind(ControlRef control, BindingAxis source = BindingAxis.Auto,
         BindingAxis target = BindingAxis.Auto, float scale = 1f, params ControlRef[] modifiers)
         => Bind(new InputBinding(control, source, target, scale, modifiers));
-
-    public InputAction Describe(string description)
-    {
-        Description = description;
-        return this;
-    }
 
     public InputAction NotRebindable()
     {
@@ -193,7 +193,7 @@ public sealed class DigitalAction : InputAction
     // frame later, Escape leaving a field opens the dash -xlinka
     private bool _waitForRelease;
 
-    public DigitalAction(string name, string label) : base(name, label) { }
+    public DigitalAction(string name, LocaleText label) : base(name, label) { }
 
     internal override void Begin()
     {
@@ -207,6 +207,9 @@ public sealed class DigitalAction : InputAction
             ExternalInput = null;
         }
     }
+
+    // a press that came up again before VehicleClicks had its answer still has to fire once
+    internal void PressOnce() => _accumulator = true;
 
     internal override void Accumulate(InputBinding binding, IInputSource source)
     {
@@ -225,13 +228,13 @@ public sealed class DigitalAction : InputAction
         if (InputControlCatalog.IsVectorControl(binding.Control))
         {
             var vector = source.ReadAnalog2D(binding.Control);
-            float component = binding.Source switch
+            // a binding with a named axis only counts one direction, the sign of the scale picks which
+            _accumulator = binding.Source switch
             {
-                BindingAxis.X => vector.x,
-                BindingAxis.Y => vector.y,
-                _ => vector.Length
+                BindingAxis.X => vector.x * binding.Scale >= PressPoint,
+                BindingAxis.Y => vector.y * binding.Scale >= PressPoint,
+                _ => MathF.Abs(vector.Length * binding.Scale) >= PressPoint
             };
-            _accumulator = MathF.Abs(component * binding.Scale) >= PressPoint;
             return;
         }
 
@@ -298,6 +301,16 @@ public sealed class AnalogAction : InputAction
     // rescale the range past the deadzone, no step at its edge
     public bool RescaleDeadzone { get; set; } = true;
 
+    // 0 to 1, a pedal or a lever with nothing on the other side of rest
+    public bool OneWay { get; set; }
+
+    // the grip counts as all or nothing here, see InputControlCatalog.IsGrip
+    public bool GripIsButton { get; set; }
+
+    // the stick axis a rebind uses, Auto = up and down
+    public BindingAxis StickAxis { get; set; } = BindingAxis.Auto;
+    public float StickScale { get; set; } = 1f;
+
     public float Value { get; private set; }
     public float Delta { get; private set; }
     public float? ExternalInput { get; set; }
@@ -305,7 +318,7 @@ public sealed class AnalogAction : InputAction
     private float _accumulator;
     private float _peak;
 
-    public AnalogAction(string name, string label) : base(name, label) { }
+    public AnalogAction(string name, LocaleText label) : base(name, label) { }
 
     internal override void Begin()
     {
@@ -333,13 +346,13 @@ public sealed class AnalogAction : InputAction
         }
         else
         {
-            raw = source.ReadAnalog(binding.Control);
+            raw = GripIsButton && InputControlCatalog.IsGrip(binding.Control) ? 0f : source.ReadAnalog(binding.Control);
             if (raw == 0f && source.ReadDigital(binding.Control))
                 raw = 1f;
         }
 
         if (raw != 0f)
-            Add(raw * binding.Scale);
+            Add(binding.Shape(raw) * binding.Scale);
     }
 
     private void Add(float value)
@@ -357,6 +370,8 @@ public sealed class AnalogAction : InputAction
         float magnitude = MathF.Abs(value);
         if (magnitude > _peak && magnitude > 0f)
             value *= _peak / magnitude;
+        if (OneWay)
+            value = System.Math.Clamp(value, 0f, 1f);
 
         Apply(ApplyShaping(value), deltaTime);
     }
@@ -421,7 +436,7 @@ public sealed class Analog2DAction : InputAction
     private float2 _accumulator;
     private float _peak;
 
-    public Analog2DAction(string name, string label) : base(name, label) { }
+    public Analog2DAction(string name, LocaleText label) : base(name, label) { }
 
     internal override void Begin()
     {
@@ -460,7 +475,7 @@ public sealed class Analog2DAction : InputAction
                 raw = 1f;
             if (raw == 0f)
                 return;
-            raw *= binding.Scale;
+            raw = binding.Shape(raw) * binding.Scale;
             // scalar with no explicit target lands on Y, wheel notches and trigger pulls mean forward/back, never sideways
             contribution = binding.Target == BindingAxis.X
                 ? new float2(raw, 0f)

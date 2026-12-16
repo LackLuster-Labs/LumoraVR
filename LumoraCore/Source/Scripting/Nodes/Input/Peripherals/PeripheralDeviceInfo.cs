@@ -5,8 +5,8 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-[Node("Input/Peripherals/Device", Capability.Input,
-    Description = "The device name, model GUID, kind and number of raw axes, buttons and hats. Device comes from Devices or Find Device. GUID describes a model, not an individual unit. Reads this machine's peripherals in the focused world.",
+[Node("Input/Peripherals/Device", Capability.Input, Hidden = true,
+    Description = "Retired: use Flight Controls or Driving Controls, their device says what the person flies or drives with. The device name, model GUID, kind and number of raw axes, buttons and hats. Device comes from Devices or Find Device. GUID describes a model, not an individual unit. Reads this machine's peripherals in the focused world.",
     Keywords = "HOTAS, HOSAS, joystick, flight stick, throttle, steering wheel, pedals")]
 public sealed class PeripheralDeviceInfo : ReadNode
 {

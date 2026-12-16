@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using Lumora.Core.Input.Vehicles;
 
 namespace Lumora.Core.Input.Actions;
 
@@ -12,7 +13,9 @@ public enum InputDeviceKind
     Keyboard,
     Mouse,
     Gamepad,
-    VRController
+    VRController,
+    // flight sticks, throttles, pedals and wheels, see PeripheralControl for the ids
+    Peripheral
 }
 
 // ids are strings not enum ordinals, saved bindings have to survive an insert into the Key enum. Side is VR only -xlinka
@@ -213,6 +216,7 @@ public static class InputControlCatalog
         InputDeviceKind.Mouse => control.Control == MouseDelta,
         InputDeviceKind.Gamepad => control.Control is PadLeftStick or PadRightStick,
         InputDeviceKind.VRController => control.Control is VRStick or VRPad,
+        InputDeviceKind.Peripheral => PeripheralControl.Of(control).Part == PeripheralPart.Hat,
         _ => false
     };
 
@@ -220,6 +224,10 @@ public static class InputControlCatalog
     // a bare cut beside the triggers latch brings back the chatter -xlinka
     public static bool PressIsLatched(in ControlRef control)
         => control.Device == InputDeviceKind.VRController && control.Control is VRGrip or VRTrigger;
+
+    // just holding a controller squeezes the grip past half, so as a brake it is either down or up
+    public static bool IsGrip(in ControlRef control)
+        => control.Device == InputDeviceKind.VRController && control.Control == VRGrip;
 
     public static string Describe(in ControlRef control)
     {
@@ -292,6 +300,8 @@ public static class InputControlCatalog
                     _ => control.Control
                 };
                 return string.IsNullOrEmpty(hand) ? name : $"{hand} {name}";
+            case InputDeviceKind.Peripheral:
+                return PeripheralControl.Of(control).Describe();
             default:
                 return control.Control;
         }

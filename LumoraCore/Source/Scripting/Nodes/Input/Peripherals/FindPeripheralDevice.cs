@@ -5,8 +5,8 @@ using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-[Node("Input/Peripherals/Find Device", Capability.Input,
-    Description = "Finds a connected device on this machine by part of its name and/or its model GUID. Index selects the zero-based match, useful for two identical sticks. Empty filters match all devices. Returns -1 if absent. Re-evaluate after reconnecting; connection order can change.",
+[Node("Input/Peripherals/Find Device", Capability.Input, Hidden = true,
+    Description = "Retired: use Flight Controls or Driving Controls, they find the stick or the wheel themselves. Finds a connected device on this machine by part of its name and/or its model GUID. Index selects the zero-based match, useful for two identical sticks. Empty filters match all devices. Returns -1 if absent. Re-evaluate after reconnecting; connection order can change.",
     Keywords = "HOTAS, HOSAS, joystick, flight stick, throttle, steering wheel, pedals")]
 public sealed class FindPeripheralDevice : ReadNode
 {

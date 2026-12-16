@@ -32,7 +32,11 @@ public static class InputBindingStore
 
                 writer.WriteStartArray(action.Path);
                 foreach (var binding in action.Bindings)
-                    WriteBinding(writer, binding);
+                {
+                    // peripheral bindings stay with this machine under a separate key, see VehicleSetup
+                    if (binding.Control.Device != InputDeviceKind.Peripheral)
+                        WriteBinding(writer, binding);
+                }
                 writer.WriteEndArray();
             }
 
@@ -42,7 +46,7 @@ public static class InputBindingStore
         return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
-    private static void WriteBinding(Utf8JsonWriter writer, InputBinding binding)
+    internal static void WriteBinding(Utf8JsonWriter writer, InputBinding binding)
     {
         writer.WriteStartObject();
         writer.WriteString("control", binding.Control.Serialize());
@@ -52,6 +56,8 @@ public static class InputBindingStore
             writer.WriteString("target", binding.Target.ToString());
         if (binding.Scale != 1f)
             writer.WriteNumber("scale", binding.Scale);
+        if (binding.Deadzone > 0f)
+            writer.WriteNumber("deadzone", binding.Deadzone);
         if (binding.Modifiers.Count > 0)
         {
             writer.WriteStartArray("modifiers");
@@ -454,7 +460,7 @@ public static class InputBindingStore
         return true;
     }
 
-    private static bool TryReadBinding(JsonElement element, out InputBinding binding)
+    internal static bool TryReadBinding(JsonElement element, out InputBinding binding)
     {
         binding = null!;
         if (element.ValueKind != JsonValueKind.Object)
@@ -483,7 +489,11 @@ public static class InputBindingStore
             }
         }
 
-        binding = new InputBinding(control, source, target, scale, modifiers);
+        float deadzone = 0f;
+        if (element.TryGetProperty("deadzone", out var deadzoneValue) && deadzoneValue.ValueKind == JsonValueKind.Number)
+            deadzone = deadzoneValue.GetSingle();
+
+        binding = new InputBinding(control, source, target, scale, modifiers, deadzone);
         return true;
     }
 

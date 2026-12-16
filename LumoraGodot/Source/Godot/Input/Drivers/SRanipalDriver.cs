@@ -11,7 +11,7 @@ using SR = Lumora.Source.Godot.Input.Drivers.SRanipalNative;
 namespace Lumora.Source.Godot.Input.Drivers;
 
 // UpdateOrder 100 so it lands after OpenXREyeGaze and wins where both are live -xlinka
-public sealed class SRanipalDriver : IInputDriver
+public sealed class SRanipalDriver : IInputDriver, IFaceSource
 {
     // after the VR driver, which owns the head pose and the OpenXR gaze this replaces
     public int UpdateOrder => 100;
@@ -206,6 +206,21 @@ public sealed class SRanipalDriver : IInputDriver
     private const int RuntimePollMs = 2000;
     private const int RuntimeSettleMs = 3000;
     private const int RetryDelayMs = 2000;
+
+    public FaceSourceKind Kind => FaceSourceKind.Vive;
+    public int Port => 0;
+
+    public FaceSourceState State
+    {
+        get
+        {
+            if (!Lumora.Core.EngineSettings.SRanipalTracking)
+                return FaceSourceState.Off;
+            if (_input?.HeadDevice?.OwnsEyes(this) == true || _input?.MouthDevice?.OwnsMouth(this) == true)
+                return FaceSourceState.Receiving;
+            return _unusable && !_layerMode ? FaceSourceState.Unavailable : FaceSourceState.Waiting;
+        }
+    }
 
     public void RegisterInputs(InputInterface inputInterface)
     {
