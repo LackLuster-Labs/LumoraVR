@@ -2,16 +2,18 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using System.Collections.Generic;
 using Helio.UI;
 using Helio.UI.Listing;
 using Lumora.Core;
 using Lumora.Core.Assets;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
 [UserspaceOnly]
-public abstract class HomeWidgetPreset : WidgetPreset
+public abstract class HomeWidgetPreset : WidgetPreset, ILocaleLineHolder
 {
     protected const float Pad = 14f;
     protected const float IconTile = 34f;
@@ -72,7 +74,6 @@ public abstract class HomeWidgetPreset : WidgetPreset
             BackgroundSprite.Target = dash.RoundedSpriteFor(CornerRadius.Value);
     }
 
-    // glyph is a bundled line icon, the tile takes the card's hue
     protected Slot IconTileAt(Slot root, string icon, in color tint, float left, float size)
     {
         var tile = root.AddSlot("IconTile");
@@ -81,20 +82,21 @@ public abstract class HomeWidgetPreset : WidgetPreset
         rect.AnchorMax.Value = new float2(0f, 0.5f);
         rect.OffsetMin.Value = new float2(left, -size * 0.5f);
         rect.OffsetMax.Value = new float2(left + size, size * 0.5f);
-        SettingsUI.Panel(tile, tint, color.Transparent, DashTheme.RadiusControl);
+        SettingsUI.Panel(tile, BigPaint.On(tint), color.Transparent, DashTheme.RadiusControl + 1f);
 
         var glyph = tile.AddSlot("Glyph");
         var glyphRect = glyph.AttachComponent<RectTransform>();
         glyphRect.AnchorMin.Value = float2.Zero;
         glyphRect.AnchorMax.Value = float2.One;
-        glyphRect.OffsetMin.Value = new float2(6f, 6f);
-        glyphRect.OffsetMax.Value = new float2(-6f, -6f);
+        glyphRect.OffsetMin.Value = new float2(8f, 8f);
+        glyphRect.OffsetMax.Value = new float2(-8f, -8f);
         var picture = glyph.AttachComponent<Lumora.Core.Assets.ImageProvider>();
         picture.GenerateMipmaps.Value = false;
         picture.URL.Value = new System.Uri("res://Assets/Textures/Icons/" + icon + ".svg");
         var image = glyph.AttachComponent<Image>();
         image.Texture.Target = picture;
-        image.Tint.Value = color.White;
+        image.PreserveAspect.Value = true;
+        image.Tint.Value = tint;
         return tile;
     }
 
@@ -220,6 +222,17 @@ public abstract class HomeWidgetPreset : WidgetPreset
         return button;
     }
 
+    protected void PaintPicked(StateTint? driver, bool on, in color hue)
+    {
+        if (on)
+            SetCardRamp(driver, BigPaint.On(hue), BigPaint.On(hue, true), BigPaint.Mix(DashTheme.Panel, hue, 0.34f));
+        else
+            SetCardRamp(driver, DashTheme.GlassCard, DashTheme.GlassCardHover, DashTheme.GlassCardPressed);
+        var rim = on ? BigPaint.OnRim(hue) : BorderColor.Value;
+        if (CardBackground is { IsDestroyed: false } card && !card.BorderTint.Value.Equals(rim))
+            card.BorderTint.Value = rim;
+    }
+
     // all four written, AddStateTint's ramp lands any old where on near-black fills
     // disabled = normal, a widget builds on an inactive slot so the first Apply paints disabled until hover -xlinka
     protected StateTint? DriveCard(Button button, in color normal, in color hover, in color pressed)
@@ -252,6 +265,9 @@ public abstract class HomeWidgetPreset : WidgetPreset
     protected virtual void Poll()
     {
     }
+
+    // a language switch polls on the next update instead of up to a second later
+    public virtual void SwapLines(Dictionary<string, string> keys) => _pollTimer = PollInterval;
 
     public override void OnUpdate(float delta)
     {

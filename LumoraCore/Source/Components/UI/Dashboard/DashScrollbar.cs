@@ -8,9 +8,14 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
+// Width is what a laser needs to hit, the bar drawn in it is a lot thinner - xlinka
 internal sealed class DashScrollbar
 {
     public const float Width = 18f;
+    private const float SlimWidth = 6f;
+    private const float HeldWidth = 8f;
+    // a bar in a page's margin has half the column, so its handle takes presses this far beside itself
+    private const float NarrowReach = 4f;
 
     // before layout the viewport is the default 100x100, sizing off it scrolls short forms into nothing, cheers -xlinka
     private const float LaidOutViewportFloor = 100f;
@@ -22,9 +27,14 @@ internal sealed class DashScrollbar
     // so hand shake would jitter the list by rows, eased it reads still and still keeps up
     private const float HandleFollowRate = 18f;
 
+    public static readonly color Rest = BigPaint.Mix(DashTheme.Panel, DashTheme.TextMuted, 0.62f);
+
     private readonly Slot _track;
     private readonly RectTransform? _trackRect;
     private readonly RectTransform _handle;
+    // the drawn part of the handle, null on older saves that dont have one
+    private readonly RectTransform? _slim;
+    private PointerElement? _hold;
 
     private ScrollRect? _scroll;
     private RectTransform? _viewport;
@@ -37,12 +47,16 @@ internal sealed class DashScrollbar
     private bool _dragging;
     private int _retries;
     private bool _retryQueued;
+    // 1 on the dash, a canvas with bigger text scales its bar up
+    private readonly float _scale;
 
-    private DashScrollbar(Slot track, RectTransform handle)
+    private DashScrollbar(Slot track, RectTransform handle, float scale = 1f)
     {
         _track = track;
         _trackRect = track.GetComponent<RectTransform>();
         _handle = handle;
+        _slim = handle.Slot.FindChild("Bar", recursive: false)?.GetComponent<RectTransform>();
+        _scale = scale;
     }
 
     // LayoutElement sized, for a HorizontalLayout scroll area. hiding the track gives its width back to the viewport
@@ -60,33 +74,63 @@ internal sealed class DashScrollbar
 
     // right-edge anchored, for pages that place the viewport by hand. caller keeps the viewport clear of the track
     // the inset stays when the track hides, rows reflowing sideways at the fit threshold look like a glitch
-    public static DashScrollbar OnRightEdge(Slot host, float right, float top, float bottom)
+    public static DashScrollbar OnRightEdge(Slot host, float right, float top, float bottom, float scale = 1f)
     {
         var track = SettingsUI.Child(host, "Scrollbar", new float2(1f, 0f), new float2(1f, 1f),
-            new float2(-(right + Width), bottom), new float2(-right, -top));
-        return Build(track);
+            new float2(-(right + Width * scale), bottom), new float2(-right, -top));
+        return Build(track, scale);
     }
 
-    private static DashScrollbar Build(Slot track)
+    private static DashScrollbar Build(Slot track, float scale = 1f)
     {
-        SettingsUI.Panel(track, DashTheme.Surface, DashTheme.Outline, DashTheme.RadiusControl);
-
         var handleSlot = track.AddSlot("Handle");
         var handle = handleSlot.AttachComponent<RectTransform>();
         handle.AnchorMin.Value = new float2(0f, 1f);
         handle.AnchorMax.Value = new float2(1f, 1f);
-        handle.OffsetMin.Value = new float2(HandleInset, -(MinHandleHeight * 2f));
-        handle.OffsetMax.Value = new float2(-HandleInset, 0f);
-        var handlePanel = SettingsUI.Panel(handleSlot, DashTheme.Accent, color.Transparent, DashTheme.RadiusControl);
-
-        var bar = new DashScrollbar(track, handle);
+        handle.OffsetMin.Value = new float2(HandleInset * scale, -(MinHandleHeight * scale * 2f));
+        handle.OffsetMax.Value = new float2(-HandleInset * scale, 0f);
+        float half = Half(SlimWidth, scale);
+        var slim = SettingsUI.Child(handleSlot, "Bar", new float2(0.5f, 0f), new float2(0.5f, 1f), new float2(-half, 0f), new float2(half, 0f));
+        var plate = SettingsUI.Panel(slim, Rest, color.Transparent, Half(HeldWidth, scale));
 
         // handle is the drag target, the viewport's ScrollRect already takes content drag and the wheel
-        var interaction = CreateHandleInteraction(handleSlot, handlePanel.Color);
-        interaction.Pressed += bar.OnPress;
-        interaction.Dragged += bar.OnDrag;
-        interaction.Released += bar.OnRelease;
+        var interaction = CreateHandleInteraction(handleSlot, plate.Color);
+        if (scale < 1f)
+            interaction.HitOutset.Value = NarrowReach;
+        var bar = new DashScrollbar(track, handle, scale);
+        bar.Hook(interaction);
         return bar;
+    }
+
+    private void Hook(PointerElement interaction)
+    {
+        interaction.Pressed += OnPress;
+        interaction.Dragged += OnDrag;
+        interaction.Released += OnRelease;
+        _hold = interaction;
+        interaction.HoverEntered += _ => Fatten();
+        interaction.HoverExited += _ => Fatten();
+        interaction.Released += _ => Fatten();
+    }
+
+    private static float Half(float width, float scale) => width * 0.5f * MathF.Max(1f, scale);
+
+    private void Fatten()
+    {
+        if (_slim == null || _slim.IsDestroyed || _hold == null || _hold.IsDestroyed)
+            return;
+        float half = Half(_hold.Hovered.Value || _hold.Pushed.Value ? HeldWidth : SlimWidth, _scale);
+        SettingsUI.SetOffsets(_slim, new float2(-half, 0f), new float2(half, 0f));
+    }
+
+    public void Paint(in color handle)
+    {
+        if (_handle.Slot.GetComponent<StateTint>() is not { } tint || _handle.Slot.GetComponent<PointerElement>() is not { } interaction)
+            return;
+        tint.SetColors(handle);
+        tint.HoverColor.Value = handle.WithAlpha(MathF.Min(1f, handle.a * 1.35f));
+        tint.PushedColor.Value = handle.WithAlpha(MathF.Min(1f, handle.a * 1.7f));
+        tint.Apply(interaction);
     }
 
     // drag closures dont travel with the slots so rehook on a saved track. null when its not one of these
@@ -98,9 +142,7 @@ internal sealed class DashScrollbar
         if (track == null || handle == null || interaction == null)
             return null;
         var bar = new DashScrollbar(track, handle);
-        interaction.Pressed += bar.OnPress;
-        interaction.Dragged += bar.OnDrag;
-        interaction.Released += bar.OnRelease;
+        bar.Hook(interaction);
         return bar;
     }
 
@@ -108,9 +150,9 @@ internal sealed class DashScrollbar
     {
         var interaction = handle.AttachComponent<PointerElement>();
         var driver = interaction.AddStateTint(tint, tint.Value, TintBlend.Replace);
-        driver.HoverColor.Value = DashTheme.AccentHover;
-        driver.PushedColor.Value = DashTheme.AccentPressed;
-        driver.DisabledColor.Value = DashTheme.TextMuted;
+        driver.HoverColor.Value = BigPaint.RowGlyph;
+        driver.PushedColor.Value = DashTheme.TextDim;
+        driver.DisabledColor.Value = Rest;
         driver.Apply(interaction);
         return interaction;
     }
@@ -133,6 +175,13 @@ internal sealed class DashScrollbar
             return;
         _scrollChanged = (_, _) => Refresh();
         _scroll.ScrollChanged += _scrollChanged;
+    }
+
+    // only for a bar with no scroll bound, a bound one shows and hides itself
+    public void Hide()
+    {
+        if (!_track.IsDestroyed && _track.ActiveSelf.Value)
+            _track.ActiveSelf.Value = false;
     }
 
     private void OnPress(UIInteractionContext context)
@@ -219,7 +268,7 @@ internal sealed class DashScrollbar
         if (!_track.ActiveSelf.Value)
             _track.ActiveSelf.Value = true;
         // a just-shown track has no rect until the next layout pass
-        if ((_trackRect?.ArrangedRect.height ?? 0f) <= MinHandleHeight)
+        if ((_trackRect?.ArrangedRect.height ?? 0f) <= MinHandleHeight * _scale)
         {
             if (!_retryQueued && _retries++ < MaxRetries)
             {
@@ -234,8 +283,43 @@ internal sealed class DashScrollbar
         float handleHeight = HandleHeight(track, viewportHeight, contentHeight);
         float fraction = System.Math.Clamp(_scroll.AbsolutePosition.y / maxScroll, 0f, 1f);
         float offset = fraction * (track - handleHeight);
-        SettingsUI.SetOffsets(_handle, new float2(HandleInset, -(offset + handleHeight)),
-            new float2(-HandleInset, -offset));
+        SettingsUI.SetOffsets(_handle, new float2(HandleInset * _scale, -(offset + handleHeight)),
+            new float2(-HandleInset * _scale, -offset));
+    }
+
+    // for right after a resize. the rects only catch up a layout or two later, so pass in the heights they are about to have
+    // or the bloody bar hangs out of the window
+    public void RefreshAt(float viewportHeight, float contentHeight)
+    {
+        Refresh();
+        _awaited = new float2(contentHeight, viewportHeight);
+        _waits = 0;
+        if (_waiting || _track.World == null)
+            return;
+        _waiting = true;
+        _track.World.RunInUpdates(1, AwaitHeight);
+    }
+
+    private float2 _awaited;
+    private int _waits;
+    private bool _waiting;
+
+    private void AwaitHeight()
+    {
+        if (_track.IsDestroyed || _viewport == null || _viewport.IsDestroyed)
+        {
+            _waiting = false;
+            return;
+        }
+        bool there = MathF.Abs(_viewport.ArrangedRect.height - _awaited.y) < 1f
+            && (_content == null || MathF.Abs(_content.ArrangedRect.height - _awaited.x) < 1f);
+        if (!there && _waits++ < MaxRetries)
+        {
+            _track.World?.RunInUpdates(1, AwaitHeight);
+            return;
+        }
+        _waiting = false;
+        Refresh();
     }
 
     private void RetryRefresh()
@@ -262,9 +346,9 @@ internal sealed class DashScrollbar
     private float TrackHeight(float viewportHeight)
     {
         float height = _trackRect?.ArrangedRect.height ?? 0f;
-        return height > MinHandleHeight ? height : viewportHeight;
+        return height > MinHandleHeight * _scale ? height : viewportHeight;
     }
 
-    private static float HandleHeight(float trackHeight, float viewportHeight, float contentHeight)
-        => MathF.Min(trackHeight, MathF.Max(MinHandleHeight, trackHeight * (viewportHeight / contentHeight)));
+    private float HandleHeight(float trackHeight, float viewportHeight, float contentHeight)
+        => MathF.Min(trackHeight, MathF.Max(MinHandleHeight * MathF.Max(1f, _scale), trackHeight * (viewportHeight / contentHeight)));
 }

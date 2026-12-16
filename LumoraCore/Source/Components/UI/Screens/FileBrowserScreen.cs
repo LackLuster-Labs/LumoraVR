@@ -7,14 +7,12 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 using Helio.UI;
-using Helio.UI.Layout;
+using Helio.UI.Listing;
 using Lumora.Core;
 using Lumora.Core.Assets;
-using Lumora.Core.Components.Assets;
 using Lumora.Core.Components.Files;
 using Lumora.Core.Components.Import;
 using Lumora.Core.Components.Interaction;
-using Lumora.Core.Components.UI.Worlds;
 using Lumora.Core.Files;
 using Lumora.Core.Localization;
 using Lumora.Core.Math;
@@ -27,54 +25,22 @@ namespace Lumora.Core.Components.UI;
 // userspace only, a path here never reaches a synced field or another machine
 [ComponentCategory("Hidden")]
 [UserspaceOnly]
-public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
+public sealed partial class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
 {
-    private const int MaxColumns = 8;
-    private const float MinCardWidth = 96f;
-    // toolbar = two strips, nav = Up + path and actions = search + tools
-    // side by side while the path keeps PathMinWidth, stacked below that
-    private const float ToolbarRow = 40f;
-    private const float ToolbarGap = 6f;
-    private const float UpWidth = 56f;
-    private const float DrivesWidth = 76f;
-    private const float PathMinWidth = 240f;
-    private const float SearchWidth = 180f;
-    private const float RefreshWidth = 84f;
-    private const float FolderWidth = 96f;
-    private const float OpenWidth = 110f;
-    private const float RawWidth = 104f;
-    private const float SaveHereWidth = 96f;
-    private const float ToolsWidth = SearchWidth + RefreshWidth + FolderWidth + OpenWidth + RawWidth + ToolbarGap * 4f;
-    // square-ish tile, art on top as folder shape or type badge, name under it
-    private const float CardHeight = 112f;
-    private const float TileArtHeight = 62f;
-    private const float CardSpacing = 6f;
-    private const float ContentPad = 6f;
+    private const int MaxColumns = 12;
+    private const float MinCardWidth = 112f;
+    // picture on top with up to three lines of name under it
+    private const float CardHeight = 106f;
+    private const float ArtHeight = 52f;
+    private const float CardSpacing = 8f;
+    private const float FootGap = 10f;
     // extra rows above/below the viewport so a fast scroll doesn't flash a blank row before recycle catches up
     // higher = smoother but more live draw surfaces -xlinka
     private const int BufferRows = 2;
-
-    private const float RailWidth = 196f;
-    private const float RailRowHeight = 46f;
-    // below this window width the drives go behind a button and the places grid
-    private const float RailMinWindow = 620f;
     private const double PlacesEverySeconds = 10.0;
     private const double HeldCheckEverySeconds = 0.4;
     private const double WaitShowsAfter = 0.3;
     private const string LastFolderKey = "Files.LastFolder";
-
-    // type tints are translucent washes over the viewport, so the folder tint keeps its alpha. opaque amber turns a
-    // folder card into a road sign -xlinka
-    private static readonly color FolderColor =
-        new color(DashTheme.Warning.r, DashTheme.Warning.g, DashTheme.Warning.b, 0.40f);
-    private static readonly color FileColor = DashTheme.Surface;
-    private static readonly color RowBorder = DashTheme.Outline;
-    private static readonly color ViewportFill = DashTheme.Field;
-    private static readonly color BarFill = DashTheme.Surface;
-    private static readonly color ToolFill = DashTheme.Surface;
-    private static readonly color TextPrimary = DashTheme.Text;
-    private static readonly color TextDim = DashTheme.TextDim;
-    private static readonly color ScrollHandleColor = DashTheme.Accent;
 
     private const float LaidOutViewportFloor = 100f;
 
@@ -84,14 +50,16 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
     private static readonly LocaleText UpLabel = "Files.Browser.Up".AsLocale("Up");
     private static readonly LocaleText DrivesLabel = "Files.Browser.Drives".AsLocale("Drives");
     private static readonly LocaleText RefreshLabel = "Files.Browser.Refresh".AsLocale("Refresh");
-    private static readonly LocaleText NewFolderLabel = "Files.Browser.NewFolder".AsLocale("+ Folder");
+    private static readonly LocaleText NewFolderLabel = "Files.Browser.NewFolder".AsLocale("New folder");
     private static readonly LocaleText OpenFolderLabel = "Files.Browser.OpenFolder".AsLocale("Open folder");
+    private static readonly LocaleText OpenFolderTip = "Files.Browser.OpenFolder.Tip".AsLocale("Puts this folder in front of you in the world");
     private static readonly LocaleText RawLabel = "Files.Browser.Raw".AsLocale("As raw file");
+    private static readonly LocaleText RawTip = "Files.Browser.Raw.Tip".AsLocale("Brings the picked file in as it is, nothing is opened or converted");
     private static readonly LocaleText SaveHereLabel = "Files.Browser.SaveHere".AsLocale("Save here");
     private static readonly LocaleText SearchHint = "Files.Browser.Search".AsLocale("Type to search");
     private static readonly LocaleText PathHint = "Files.Browser.PathHint".AsLocale("Type or paste a folder path");
-    private static readonly LocaleText FoldersHeading = "Files.Browser.Folders".AsLocale("FOLDERS");
-    private static readonly LocaleText DrivesHeading = "Files.Browser.DrivesHeading".AsLocale("DRIVES");
+    private static readonly LocaleText FoldersHeading = "Files.Browser.Folders".AsLocale("Folders");
+    private static readonly LocaleText DrivesHeading = "Files.Browser.DrivesHeading".AsLocale("Drives");
     private static readonly LocaleText Waiting = "Files.Browser.Waiting".AsLocale("Waiting for {0}  ·  {1} s");
     private static readonly LocaleText Silent = "Files.Browser.Silent".AsLocale("{0} didn't answer. It may be offline.");
     private static readonly LocaleText Stopped = "Files.Browser.Stopped".AsLocale("{0} stopped answering. Showing the {1} items that came through.");
@@ -126,10 +94,6 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
     private static readonly LocaleText AccessAllow = "Files.Browser.AccessAllow".AsLocale("Allow access");
     private static readonly LocaleText AccessSettings = "Files.Browser.AccessSettings".AsLocale("Open settings");
 
-    // a phone hides the files in its shared storage until the person allows it. the question goes up when a folder
-    // there opens, and a strip over the grid says when the answer was no, with the two ways to change it - xlinka
-    private const float AccessHeight = 46f;
-    private const float AccessChipWidth = 128f;
     private Slot? _accessStrip;
     private Text? _accessText;
     private bool _accessCovered;
@@ -143,7 +107,6 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
     private TextInput? _pathInput;
     private RoundedPanel? _pathPanel;
     private bool _pathSubmitted;
-    private bool _pathWrong;
     private Text? _statusLabel;
     private Text? _searchLabel;
     private Text? _waitLabel;
@@ -154,36 +117,19 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
 
     private ScrollRect? _scroll;
     private RectTransform? _viewportRect;
-    private Slot? _scrollTrack;
-    private RectTransform? _scrollHandle;
-    private float _handlePressY;
-    private float _handlePressScroll;
-    private float _handleTarget;
-    private bool _handleDragging;
-    private int _scrollHandleRetries;
-
-    private bool _newFolderActive;
-    private bool _newFolderBusy;
     private bool _searchFocused;
-    private BorderedImage? _searchWell;
-    private string _newFolderName = string.Empty;
-    private Slot? _newFolderSlot;
-    private Text? _newFolderNameText;
-    private Text? _newFolderErrorText;
+    private RoundedPanel? _searchWell;
+    private DashScrollbar? _bar;
+    private Slot? _hover;
     private readonly List<Entry> _entries = new();
     private readonly List<Entry> _filtered = new();
 
     private readonly List<CardView> _pool = new();
     private int _boundFirstRow = -1;
+    private int _boundRows = -1;
     private float _lastCardW = -1f;
     private int _columns = MaxColumns;
-    private RectTransform? _toolbarRect;
-    private LayoutElement? _toolbarElement;
-    private RectTransform? _navRect;
-    private RectTransform? _toolsRect;
-    private int _toolbarRows;
     private IAssetProvider<FontSet>? _font;
-    private RoundedRectTextureProvider? _rounded;
 
     private FolderListing? _pending;
     private string? _pendingSelect;
@@ -193,18 +139,7 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
     private string? _landingNote;
     private readonly ConcurrentQueue<Action> _fromWorkers = new();
 
-    private readonly List<FilePlace> _places = new();
-    private bool _placesBusy;
-    private double _placesAge = PlacesEverySeconds;
-    private Slot? _rail;
-    private Slot? _railContent;
-    private ScrollRect? _railScroll;
-    private string _railSignature = string.Empty;
-    private Slot? _drivesButton;
-    private bool? _railShown;
-
     private double _heldAge;
-    private Slot? _saveHereButton;
     private CarriedFile? _heldFile;
 
     private readonly struct Entry
@@ -228,14 +163,14 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
     }
 
     // pooled card. EntryIndex = filtered-list index shown, -1 = unbound/hidden
-    // Path/IsDirectory/BaseColor are read back by the click handler and selection highlight -xlinka
+    // Path/IsDirectory are read back by the click handler and the selection -xlinka
     private sealed class CardView
     {
         public Slot Slot = null!;
         public RectTransform Rect = null!;
-        public BorderedImage Bg = null!;
+        public RoundedPanel Plate = null!;
         public Text Label = null!;
-        public Slot FolderArt = null!;
+        public Image Art = null!;
         public Slot BadgeSlot = null!;
         public RoundedPanel Badge = null!;
         public Text BadgeLabel = null!;
@@ -244,7 +179,6 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         public bool IsDirectory;
         public long Size;
         public FilePlace? Place;
-        public color BaseColor;
         public int EntryIndex = -1;
         public bool Active;
     }
@@ -259,27 +193,11 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
     protected override void BuildContent(UIBuilder builder)
     {
         if (!IsExecutionAllowed) return;
-        _dashboard = FindDashboard();
-        var font = _dashboard?.Font.Target;
-        var rounded = _dashboard?.RoundedSprite;
-        _font = font;
-        _rounded = rounded;
-
-        var root = builder.Current;
-        var v = root.AttachComponent<VerticalLayout>();
-        v.Spacing.Value = 8f;
-        v.PaddingLeft.Value = 12f;
-        v.PaddingRight.Value = 12f;
-        v.PaddingTop.Value = 12f;
-        v.PaddingBottom.Value = 12f;
-        v.StretchWidth.Value = true;
-        v.StretchHeight.Value = false;
-
-        BuildToolbar(root, font, rounded);
-        BuildAccessStrip(root, font);
-        BuildViewport(root, font, rounded);
-        BuildStatusLine(root, font);
-        BuildNewFolderModal(root, font, rounded);
+        if (Dashboard.Of(Slot) is not { } dash)
+            return;
+        _dashboard = dash;
+        _font = dash.Font.Target;
+        BuildLook(dash, builder.Current);
 
         RefreshPlaces();
 
@@ -295,161 +213,6 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
     {
         try { return Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments); }
         catch (PlatformNotSupportedException) { return string.Empty; }
-    }
-
-    private Dashboard? FindDashboard() => Dashboard.Of(Slot);
-
-    private void BuildToolbar(Slot root, IAssetProvider<FontSet>? font, RoundedRectTextureProvider? rounded)
-    {
-        var toolbar = root.AddSlot("Toolbar");
-        _toolbarRect = toolbar.AttachComponent<RectTransform>();
-        _toolbarElement = toolbar.AttachComponent<LayoutElement>();
-        _toolbarRows = 0;
-
-        var nav = ToolbarStrip(toolbar, "Nav");
-        _navRect = nav.GetComponent<RectTransform>();
-        AddToolButton(nav, UpLabel, GoUp, font, rounded, UpWidth);
-        _drivesButton = AddToolButton(nav, DrivesLabel, ShowComputer, font, rounded, DrivesWidth);
-
-        var pathSlot = nav.AddSlot("Path");
-        pathSlot.AttachComponent<RectTransform>();
-        var pathLE = pathSlot.AttachComponent<LayoutElement>();
-        pathLE.FlexibleWidth.Value = 1f;
-        pathLE.MinHeight.Value = 40f;
-        pathLE.PreferredHeight.Value = 40f;
-        _pathInput = DashTextField.Attach(pathSlot, font, 13f, PathHint.Resolve(), 1024);
-        _pathPanel = pathSlot.GetComponent<RoundedPanel>();
-        _pathInput.EditingStarted += _ =>
-        {
-            _pathSubmitted = false;
-            SetSearchFocus(false);
-            _pathInput?.SelectRange(0, _pathInput.Text.Value?.Length ?? 0);
-        };
-        _pathInput.EditingFinished += (_, typed) => SubmitPath(typed);
-        // FocusLost fires first on Enter too, cheers, so restore waits a frame to see if a submit followed
-        _pathInput.FocusLost += (_, _) => RunInUpdates(1, RestorePathIfAbandoned);
-
-        // typing anywhere on this screen goes to search, no focus press needed. its press is for the VR keyboard
-        var tools = ToolbarStrip(toolbar, "Tools");
-        _toolsRect = tools.GetComponent<RectTransform>();
-        var well = tools.AddSlot("Search");
-        well.AttachComponent<RectTransform>();
-        var wellLE = well.AttachComponent<LayoutElement>();
-        wellLE.MinWidth.Value = 90f;
-        wellLE.PreferredWidth.Value = SearchWidth;
-        wellLE.FlexibleWidth.Value = 1f;
-        wellLE.MinHeight.Value = 40f;
-        wellLE.PreferredHeight.Value = 40f;
-        var wellBg = well.AttachComponent<BorderedImage>();
-        ApplyRounded(wellBg, DashTheme.Field, RowBorder, rounded);
-        _searchWell = wellBg;
-        well.AttachComponent<Button>().Clicked += (_, _) => SetSearchFocus(!_searchFocused);
-        var wb = new UIBuilder(well);
-        wb.Font(font).FontSize(13f);
-        _searchLabel = wb.Text(SearchHint, 13f, TextDim);
-        _searchLabel.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
-        _searchLabel.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-        _searchLabel.WordWrap.Value = false;
-        _searchLabel.Ellipsis.Value = true;
-        FillRect(_searchLabel.RectTransform!, 14f, 14f, 0f, 0f);
-
-        AddToolButton(tools, RefreshLabel, Refresh, font, rounded, RefreshWidth);
-        AddToolButton(tools, NewFolderLabel, OpenNewFolderDialog, font, rounded, FolderWidth);
-        AddToolButton(tools, OpenFolderLabel, OpenFolderHere, font, rounded, OpenWidth);
-        AddToolButton(tools, RawLabel, ImportSelectedRaw, font, rounded, RawWidth);
-        _saveHereButton = AddToolButton(tools, SaveHereLabel, SaveHeldHere, font, rounded, SaveHereWidth);
-        _saveHereButton.ActiveSelf.Value = false;
-        LayoutToolbar(1);
-    }
-
-    private static Slot ToolbarStrip(Slot toolbar, string name)
-    {
-        var strip = toolbar.AddSlot(name);
-        strip.AttachComponent<RectTransform>();
-        var h = strip.AttachComponent<HorizontalLayout>();
-        h.Spacing.Value = ToolbarGap;
-        h.StretchHeight.Value = true;
-        h.StretchWidth.Value = false;
-        return strip;
-    }
-
-    private void FitToolbar()
-    {
-        if (_toolbarRect == null)
-            return;
-        float width = _toolbarRect.ArrangedRect.width;
-        if (width <= 0f)
-            return;
-        int rows = width >= UpWidth + ToolbarGap + PathMinWidth + ToolbarGap + ToolsWidth ? 1 : 2;
-        if (rows != _toolbarRows)
-            LayoutToolbar(rows);
-
-        bool rail = width >= RailMinWindow;
-        if (rail != _railShown)
-        {
-            _railShown = rail;
-            if (_rail is { IsDestroyed: false })
-                _rail.ActiveSelf.Value = rail;
-            if (_drivesButton is { IsDestroyed: false })
-                _drivesButton.ActiveSelf.Value = !rail;
-        }
-    }
-
-    private void LayoutToolbar(int rows)
-    {
-        _toolbarRows = rows;
-        float height = rows == 1 ? ToolbarRow : ToolbarRow * 2f + ToolbarGap;
-        if (_toolbarElement != null)
-        {
-            _toolbarElement.MinHeight.Value = height;
-            _toolbarElement.PreferredHeight.Value = height;
-        }
-        if (_navRect == null || _toolsRect == null)
-            return;
-        if (rows == 1)
-        {
-            SettingsUI.SetAnchors(_navRect, float2.Zero, float2.One);
-            SettingsUI.SetOffsets(_navRect, float2.Zero, new float2(-(ToolsWidth + ToolbarGap), 0f));
-            SettingsUI.SetAnchors(_toolsRect, new float2(1f, 0f), float2.One);
-            SettingsUI.SetOffsets(_toolsRect, new float2(-ToolsWidth, 0f), float2.Zero);
-        }
-        else
-        {
-            SettingsUI.SetAnchors(_navRect, new float2(0f, 1f), float2.One);
-            SettingsUI.SetOffsets(_navRect, new float2(0f, -ToolbarRow), float2.Zero);
-            SettingsUI.SetAnchors(_toolsRect, float2.Zero, new float2(1f, 0f));
-            SettingsUI.SetOffsets(_toolsRect, float2.Zero, new float2(0f, ToolbarRow));
-        }
-    }
-
-    private void BuildAccessStrip(Slot root, IAssetProvider<FontSet>? font)
-    {
-        var strip = root.AddSlot("Access");
-        strip.AttachComponent<RectTransform>();
-        var le = strip.AttachComponent<LayoutElement>();
-        le.MinHeight.Value = AccessHeight;
-        le.PreferredHeight.Value = AccessHeight;
-        SettingsUI.Panel(strip, DashTheme.Surface, DashTheme.Warning, DashTheme.RadiusCard);
-        float chips = AccessChipWidth * 2f + ToolbarGap + 8f;
-        _accessText = SettingsUI.Label(strip, "Text", font, DashTheme.FontSmall, TextPrimary, TextHorizontalAlignment.Left,
-            float2.Zero, float2.One, new float2(12f, 2f), new float2(-(chips + 8f), -2f));
-        _accessText.WordWrap.Value = true;
-        AccessChip(strip, "Allow", font, AccessAllow, ActionColour.Files, chips, () => StorageAccess.Current?.Ask());
-        AccessChip(strip, "Settings", font, AccessSettings, ActionColour.Settings, AccessChipWidth + 8f,
-            () => StorageAccess.Current?.OpenSettings());
-        strip.ActiveSelf.Value = false;
-        _accessStrip = strip;
-    }
-
-    private static void AccessChip(Slot strip, string name, IAssetProvider<FontSet>? font, LocaleText label, int colour,
-        float right, Action press)
-    {
-        var host = SettingsUI.Child(strip, name, new float2(1f, 0.5f), new float2(1f, 0.5f),
-            new float2(-right, -15f), new float2(-right + AccessChipWidth, 15f));
-        var chip = SettingsChip.Build(host, font, DashTheme.FontSmall, DashTheme.RadiusControl);
-        chip.Text.Content.Value = label.Resolve();
-        ActionColour.PaintChip(chip, colour);
-        chip.Button.Clicked += (_, _) => press();
     }
 
     // asked at the folder that needs it, once a run, a no leaves the strip up with the way to ask again
@@ -472,455 +235,12 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         _accessCovered = covered;
         _accessState = state;
         bool show = state is StorageAccessState.Refused or StorageAccessState.Blocked;
-        if (_accessStrip is { IsDestroyed: false } && _accessStrip.ActiveSelf.Value != show)
-            _accessStrip.ActiveSelf.Value = show;
+        if (_accessStrip is { IsDestroyed: false })
+            ListingStyle.SetActive(_accessStrip, show);
         if (show && _accessText != null)
-            _accessText.Content.Value = (state == StorageAccessState.Blocked ? AccessBlocked : AccessRefused).Resolve();
+            LocaleTextRegistry.Bind(_accessText, state == StorageAccessState.Blocked ? AccessBlocked : AccessRefused);
         if (allowed)
             Refresh();
-    }
-
-    private void BuildViewport(Slot root, IAssetProvider<FontSet>? font, RoundedRectTextureProvider? rounded)
-    {
-        // viewport + scrollbar side by side, handle drag sets the scroll directly
-        // the grid is a wall of card buttons, drag-scrolling empty space or wheel only is unreliable -xlinka
-        var area = root.AddSlot("ViewportArea");
-        area.AttachComponent<RectTransform>();
-        var areaLE = area.AttachComponent<LayoutElement>();
-        areaLE.FlexibleHeight.Value = 1f;
-        areaLE.MinHeight.Value = 200f;
-        var areaLayout = area.AttachComponent<HorizontalLayout>();
-        areaLayout.Spacing.Value = 6f;
-        areaLayout.StretchWidth.Value = false;
-        areaLayout.StretchHeight.Value = true;
-
-        BuildRail(area, font);
-
-        var viewport = area.AddSlot("Viewport");
-        _viewportRect = viewport.AttachComponent<RectTransform>();
-        var le = viewport.AttachComponent<LayoutElement>();
-        le.FlexibleWidth.Value = 1f;
-        le.FlexibleHeight.Value = 1f;
-
-        var viewportBg = viewport.AttachComponent<BorderedImage>();
-        ApplyRounded(viewportBg, ViewportFill, RowBorder, rounded);
-
-        viewport.AttachComponent<Mask>();
-        _scroll = viewport.AttachComponent<ScrollRect>();
-        _scroll.ScrollSensitivity.Value = new float2(1f, 1f);
-        // a second press opens or imports, act on release so a drag can't trigger either
-        _scroll.RowsActOnRelease.Value = true;
-        _scroll.ScrollChanged += (_, _) => OnScrollChanged();
-
-        _contentSlot = viewport.AddSlot("Content");
-        _contentRect = _contentSlot.AttachComponent<RectTransform>();
-        _contentRect.AnchorMin.Value = new float2(0f, 1f);
-        _contentRect.AnchorMax.Value = new float2(1f, 1f);
-        _contentRect.OffsetMin.Value = new float2(0f, -CardHeight);
-        _contentRect.OffsetMax.Value = new float2(0f, 0f);
-
-        // no GridLayout on purpose, cards are virtualized, placed by index, RelayoutVirtual
-        // an auto-layout walking every child every frame defeats the bloody point -xlinka
-
-        _scroll.Content.Target = _contentRect;
-
-        _waitSlot = SettingsUI.Child(viewport, "Wait", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f), new float2(-210f, -28f), new float2(210f, 28f));
-        _waitSlot.AttachComponent<DrawBatchRoot>().OverlayLevel = 1;
-        SettingsUI.Panel(_waitSlot, DashTheme.Panel, DashTheme.OutlineStrong, DashTheme.RadiusCard);
-        _waitLabel = SettingsUI.FillLabel(_waitSlot, "Text", font, DashTheme.FontBody, TextPrimary, TextHorizontalAlignment.Center, shrinkToFit: true);
-        _waitSlot.ActiveSelf.Value = false;
-
-        BuildScrollbar(area, rounded);
-    }
-
-    private void BuildRail(Slot area, IAssetProvider<FontSet>? font)
-    {
-        _rail = area.AddSlot("Rail");
-        _rail.AttachComponent<RectTransform>();
-        var element = _rail.AttachComponent<LayoutElement>();
-        element.MinWidth.Value = RailWidth;
-        element.PreferredWidth.Value = RailWidth;
-        element.FlexibleWidth.Value = 0f;
-        element.FlexibleHeight.Value = 1f;
-
-        var ui = new UIBuilder(_rail);
-        ui.Font(font).FontSize(DashTheme.FontSmall);
-        _railScroll = ui.ScrollRect(out var content, background: color.Transparent);
-        FillRect(_railScroll.Slot.GetComponent<RectTransform>()!, 0f, 0f, 0f, 0f);
-        _railScroll.RowsActOnRelease.Value = true;
-        var layout = content.Slot.AttachComponent<VerticalLayout>();
-        layout.Spacing.Value = 3f;
-        layout.StretchHeight.Value = false;
-        layout.StretchWidth.Value = true;
-        _railContent = content.Slot;
-    }
-
-    private void RebuildRail()
-    {
-        if (_railContent == null || _railContent.IsDestroyed)
-            return;
-
-        var signature = new System.Text.StringBuilder();
-        foreach (var place in _places)
-            signature.Append(place.Path).Append('|').Append(place.Label).Append('|').Append(place.State).Append('|').Append(place.Free / (1 << 30)).Append('\n');
-        signature.Append(_currentPath);
-        if (signature.ToString() == _railSignature)
-            return;
-        _railSignature = signature.ToString();
-
-        foreach (var child in new List<Slot>(_railContent.Children))
-            child.Destroy();
-
-        bool headedFolders = false;
-        AddRailHeading(DrivesHeading);
-        foreach (var place in _places)
-        {
-            if (place.Kind == PlaceKind.Folder && !headedFolders)
-            {
-                AddRailHeading(FoldersHeading);
-                headedFolders = true;
-            }
-            AddRailRow(place);
-        }
-    }
-
-    private void AddRailHeading(LocaleText heading)
-    {
-        var slot = _railContent!.AddSlot("Heading");
-        slot.AttachComponent<RectTransform>();
-        BrowserParts.Height(slot, 22f);
-        var text = SettingsUI.FillLabel(slot, "Text", _font, DashTheme.FontLabel, DashTheme.TextMuted, TextHorizontalAlignment.Left);
-        text.Content.Value = heading.Resolve();
-    }
-
-    private void AddRailRow(FilePlace place)
-    {
-        var slot = _railContent!.AddSlot("Place");
-        slot.AttachComponent<RectTransform>();
-        BrowserParts.Height(slot, RailRowHeight);
-
-        bool here = IsInside(_currentPath, place.Path);
-        var fill = here ? DashTheme.SurfaceHover : DashTheme.Surface;
-        var plate = SettingsUI.Panel(slot, fill, here ? DashTheme.Accent : DashTheme.Outline, DashTheme.RadiusControl);
-        var button = slot.AttachComponent<Button>();
-        var path = place.Path;
-        button.Clicked += (_, _) => GoTo(path, serverOnly: false);
-        var driver = button.AddStateTint(plate.Color, fill, TintBlend.Replace);
-        driver.HoverColor.Value = DashTheme.SurfaceHover;
-        driver.PushedColor.Value = DashTheme.SurfacePressed;
-
-        bool dead = place.State == PlaceState.Unavailable;
-        var badgeTint = dead ? DashTheme.TextMuted
-            : place.Kind == PlaceKind.Network ? DashTheme.Accent
-            : place.Kind == PlaceKind.Folder ? DashTheme.Warning
-            : DashTheme.Positive;
-        var badgeSlot = SettingsUI.Child(slot, "Badge", new float2(0f, 0.5f), new float2(0f, 0.5f), new float2(7f, -14f), new float2(37f, 14f));
-        SettingsUI.Panel(badgeSlot, badgeTint.WithAlpha(0.85f), color.Transparent, 6f);
-        var badge = SettingsUI.FillLabel(badgeSlot, "Text", _font, DashTheme.FontLabel, DashTheme.Backdrop, TextHorizontalAlignment.Center, shrinkToFit: true);
-        badge.Content.Value = place.Badge;
-
-        var name = SettingsUI.Label(slot, "Name", _font, DashTheme.FontSmall, dead ? DashTheme.TextDim : DashTheme.Text, TextHorizontalAlignment.Left,
-            new float2(0f, 1f), new float2(1f, 1f), new float2(43f, -24f), new float2(-6f, -4f));
-        name.Content.Value = place.Label;
-
-        var detail = SettingsUI.Label(slot, "Detail", _font, DashTheme.FontLabel, dead ? DashTheme.Warning : DashTheme.TextMuted, TextHorizontalAlignment.Left,
-            new float2(0f, 0f), new float2(1f, 0f), new float2(43f, 4f), new float2(-6f, 22f));
-        detail.Content.Value = RailDetail(place);
-    }
-
-    private static string RailDetail(FilePlace place)
-    {
-        if (place.State == PlaceState.Unavailable)
-            return Unavailable.Resolve();
-        if (place.Target.Length > 0)
-            return place.Target;
-        if (place.State == PlaceState.Checking)
-            return place.Kind == PlaceKind.Folder ? string.Empty : Checking.Resolve();
-        return place.Free >= 0 ? FreeLine.WithArgs(FileNames.FormatBytes(place.Free)).Resolve() : string.Empty;
-    }
-
-    private static bool IsInside(string path, string root)
-    {
-        if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(root))
-            return false;
-        return string.Equals(path.TrimEnd('\\', '/'), root.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
-    }
-
-    private void RefreshPlaces()
-    {
-        if (_placesBusy)
-            return;
-        _placesBusy = true;
-        _placesAge = 0.0;
-        var source = FileSources.Current;
-        _ = Task.Run(async () =>
-        {
-            var listed = await BlockingCall.Run("drive list", FileSources.AnswerTimeout, source.ListPlaces).ConfigureAwait(false);
-            _fromWorkers.Enqueue(() =>
-            {
-                _placesBusy = false;
-                if (listed.Value != null)
-                    AdoptPlaces(listed.Value, source);
-            });
-        });
-    }
-
-    private void AdoptPlaces(List<FilePlace> listed, IFileSource source)
-    {
-        // what's known stays on show until the new check lands, so the rail doesn't blink through Checking
-        var known = new Dictionary<string, FilePlace>(StringComparer.OrdinalIgnoreCase);
-        foreach (var place in _places)
-            known[place.Path] = place;
-
-        _places.Clear();
-        foreach (var place in listed)
-        {
-            if (known.TryGetValue(place.Path, out var old) && place.State == PlaceState.Checking)
-            {
-                place.State = old.State;
-                place.Free = old.Free;
-                place.Total = old.Total;
-                if (old.Kind != PlaceKind.Folder && old.Label.Length > 0)
-                    place.Label = old.Label;
-            }
-            _places.Add(place);
-            ProbeInBackground(place, source);
-        }
-        RebuildRail();
-        if (_currentPath.Length == 0 && _pending == null)
-            ListPlacesInGrid();
-    }
-
-    private void ProbeInBackground(FilePlace place, IFileSource source)
-    {
-        string root = PathInput.RootOf(place.Path);
-        if (BlockingCall.StuckAt(root) > 0)
-            return;
-        var probing = new FilePlace { Path = place.Path, Label = place.Label, Target = place.Target, Badge = place.Badge, Kind = place.Kind, State = place.State };
-        _ = Task.Run(async () =>
-        {
-            var outcome = await BlockingCall.Run(root, FileSources.AnswerTimeout, () =>
-            {
-                source.Probe(probing);
-                return true;
-            }).ConfigureAwait(false);
-            if (!outcome.Answered || outcome.Error != null)
-                probing.State = PlaceState.Unavailable;
-            _fromWorkers.Enqueue(() =>
-            {
-                foreach (var place2 in _places)
-                {
-                    if (!string.Equals(place2.Path, probing.Path, StringComparison.OrdinalIgnoreCase))
-                        continue;
-                    place2.State = probing.State;
-                    place2.Free = probing.Free;
-                    place2.Total = probing.Total;
-                    place2.Label = probing.Label;
-                    break;
-                }
-                RebuildRail();
-                if (_currentPath.Length == 0 && _pending == null)
-                    ListPlacesInGrid();
-            });
-        });
-    }
-
-    private void BuildScrollbar(Slot area, RoundedRectTextureProvider? rounded)
-    {
-        var track = area.AddSlot("Scrollbar");
-        _scrollTrack = track;
-        track.AttachComponent<RectTransform>();
-        // own chunk, the handle moves every scroll frame and with no chunk boundary that layout change becomes
-        // a full fucking canvas rebuild of the file grid -xlinka
-        track.AttachComponent<DrawBatchRoot>();
-        var trackLE = track.AttachComponent<LayoutElement>();
-        trackLE.MinWidth.Value = 16f;
-        trackLE.PreferredWidth.Value = 16f;
-        trackLE.FlexibleWidth.Value = 0f;
-        trackLE.FlexibleHeight.Value = 1f;
-        var trackBg = track.AttachComponent<BorderedImage>();
-        ApplyRounded(trackBg, BarFill, RowBorder, rounded);
-
-        var handleSlot = track.AddSlot("Handle");
-        _scrollHandle = handleSlot.AttachComponent<RectTransform>();
-        _scrollHandle.AnchorMin.Value = new float2(0f, 1f);
-        _scrollHandle.AnchorMax.Value = new float2(1f, 1f);
-        _scrollHandle.OffsetMin.Value = new float2(2f, -60f);
-        _scrollHandle.OffsetMax.Value = new float2(-2f, 0f);
-        var handleBg = handleSlot.AttachComponent<BorderedImage>();
-        ApplyRounded(handleBg, ScrollHandleColor, new color(0f, 0f, 0f, 0f), rounded);
-
-        var interaction = DashScrollbar.CreateHandleInteraction(handleSlot, handleBg.Tint);
-        interaction.Pressed += OnHandlePress;
-        interaction.Dragged += OnHandleDrag;
-        interaction.Released += OnHandleRelease;
-    }
-
-    private void OnHandlePress(UIInteractionContext context)
-    {
-        _handlePressY = context.LocalPoint.y;
-        _handlePressScroll = _scroll?.AbsolutePosition.y ?? 0f;
-        _handleTarget = _handlePressScroll;
-        _handleDragging = false;
-    }
-
-    private void OnHandleDrag(UIInteractionContext context)
-    {
-        if (_scroll == null || _viewportRect == null || _contentRect == null)
-            return;
-        float viewportHeight = _viewportRect.ArrangedRect.height;
-        float contentHeight = _contentRect.ArrangedRect.height;
-        if (viewportHeight <= LaidOutViewportFloor || contentHeight <= 0f)
-            return;
-        float maxScroll = MathF.Max(0f, contentHeight - viewportHeight);
-        if (maxScroll <= 0f)
-            return;
-        float handleHeight = MathF.Max(30f, viewportHeight * (viewportHeight / contentHeight));
-        float travel = viewportHeight - handleHeight;
-        if (travel <= 0f)
-            return;
-        // handle down with local Y decreasing scrolls content down
-        float deltaY = context.LocalPoint.y - _handlePressY;
-        float scrolled = _handlePressScroll - deltaY * (maxScroll / travel);
-        // no explicit canvas dirty, parameterless MarkDirty() is a full rebuild of the grid on every drag frame, ffs -xlinka
-        _handleTarget = System.Math.Clamp(scrolled, 0f, maxScroll);
-        _handleDragging = true;
-        float shown = DashScrollbar.Follow(_scroll.AbsolutePosition.y, _handleTarget, World);
-        _scroll.AbsolutePosition = new float2(0f, System.Math.Clamp(shown, 0f, maxScroll));
-    }
-
-    // on release the list lands where the last drag frame put it, not where the release jolted it
-    private void OnHandleRelease(UIInteractionContext context)
-    {
-        if (!_handleDragging)
-            return;
-        _handleDragging = false;
-        if (_scroll != null && !_scroll.IsDestroyed)
-            _scroll.AbsolutePosition = new float2(0f, _handleTarget);
-    }
-
-    private void UpdateScrollHandle()
-    {
-        if (_scroll == null || _scrollTrack == null || _scrollHandle == null
-            || _viewportRect == null || _contentRect == null)
-            return;
-        float viewportHeight = _viewportRect.ArrangedRect.height;
-        if (viewportHeight <= LaidOutViewportFloor)
-        {
-            if (_scrollHandleRetries++ < 30)
-                World?.RunInUpdates(1, UpdateScrollHandle);
-            return;
-        }
-        _scrollHandleRetries = 0;
-
-        float contentHeight = _contentRect.ArrangedRect.height;
-        if (contentHeight <= 0f)
-        {
-            if (_scrollHandleRetries++ < 30)
-                World?.RunInUpdates(1, UpdateScrollHandle);
-            return;
-        }
-
-        float maxScroll = MathF.Max(0f, contentHeight - viewportHeight);
-        // gate ActiveSelf writes, Sync.Value isnt change gated so an unchanged write runs MarkVisibilityDirty()
-        // with root re-mesh + reconcile every bloody scroll frame -xlinka
-        if (maxScroll <= 0.5f)
-        {
-            if (_scrollTrack.ActiveSelf.Value)
-                _scrollTrack.ActiveSelf.Value = false; // everything fits, hide the bar
-            if (_scroll.NormalizedPosition.y != 0f)
-                _scroll.NormalizedPosition = float2.Zero;
-            return;
-        }
-        if (!_scrollTrack.ActiveSelf.Value)
-            _scrollTrack.ActiveSelf.Value = true;
-        if (_scroll.AbsolutePosition.y > maxScroll)
-            _scroll.AbsolutePosition = new float2(0f, maxScroll);
-        float handleHeight = MathF.Max(30f, viewportHeight * (viewportHeight / contentHeight));
-        float fraction = System.Math.Clamp(_scroll.AbsolutePosition.y / maxScroll, 0f, 1f);
-        float offset = fraction * (viewportHeight - handleHeight);
-        _scrollHandle.OffsetMax.Value = new float2(-2f, -offset);
-        _scrollHandle.OffsetMin.Value = new float2(2f, -(offset + handleHeight));
-    }
-
-    // status under the grid, selection or error. no controls here, every button is in the top row
-    private void BuildStatusLine(Slot root, IAssetProvider<FontSet>? font)
-    {
-        var status = root.AddSlot("Status");
-        status.AttachComponent<RectTransform>();
-        var le = status.AttachComponent<LayoutElement>();
-        le.MinHeight.Value = 24f;
-        le.PreferredHeight.Value = 24f;
-        var ib = new UIBuilder(status);
-        ib.Font(font).FontSize(13f);
-        _statusLabel = ib.Text(PressHint, 13f, TextDim);
-        _statusLabel.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
-        _statusLabel.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-        _statusLabel.WordWrap.Value = false;
-        _statusLabel.Ellipsis.Value = true;
-        FillRect(_statusLabel.RectTransform!, 4f, 4f, 0f, 0f);
-    }
-
-    private static Slot AddToolButton(Slot parent, LocaleText label, Action onClick, IAssetProvider<FontSet>? font, RoundedRectTextureProvider? rounded, float width)
-    {
-        var slot = parent.AddSlot(label.Fallback ?? "Button");
-        slot.AttachComponent<RectTransform>();
-        var le = slot.AttachComponent<LayoutElement>();
-        if (width > 0f)
-        {
-            // shrinks to 60% in a narrow window, label with it
-            le.MinWidth.Value = MathF.Round(width * 0.6f);
-            le.PreferredWidth.Value = width;
-        }
-        else
-        {
-            le.MinWidth.Value = 80f;
-            le.FlexibleWidth.Value = 1f;
-        }
-        le.MinHeight.Value = 40f;
-        le.PreferredHeight.Value = 40f;
-        var img = slot.AttachComponent<BorderedImage>();
-        ApplyRounded(img, ToolFill, RowBorder, rounded);
-        var b = new UIBuilder(slot);
-        b.Font(font).FontSize(13f);
-        var t = b.Text(label, 13f, TextPrimary);
-        t.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
-        t.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-        t.AutoSizeHorizontal.Value = true;
-        t.AutoSizeFloor.Value = 10f;
-        t.Ellipsis.Value = true;
-        FillRect(t.RectTransform!, 0f, 0f, 0f, 0f);
-        var btn = slot.AttachComponent<Button>();
-        btn.Clicked += (_, _) => onClick();
-        // DisabledColor too, the screen builds inactive and the drivers first Apply paints disabled grey and
-        // never fucking revisits it -xlinka
-        var toolDriver = btn.AddStateTint(img.Tint, ToolFill, TintBlend.Replace);
-        toolDriver.HoverColor.Value = DashTheme.SurfaceHover;
-        toolDriver.PushedColor.Value = DashTheme.SurfacePressed;
-        toolDriver.DisabledColor.Value = ToolFill;
-        toolDriver.Apply();
-        return slot;
-    }
-
-    private static void ApplyRounded(BorderedImage img, color tint, color border, RoundedRectTextureProvider? rounded)
-    {
-        img.Tint.Value = tint;
-        img.BorderTint.Value = border;
-        img.BorderThickness.Value = DashTheme.OutlineWidth;
-        if (rounded != null)
-        {
-            img.Texture.Target = rounded;
-            img.NineSlice.Value = true;
-            img.Borders.Value = new float4(12f, 12f, 12f, 12f);
-        }
-    }
-
-    private static void FillRect(RectTransform rect, float left, float right, float top, float bottom)
-    {
-        rect.AnchorMin.Value = float2.Zero;
-        rect.AnchorMax.Value = float2.One;
-        rect.OffsetMin.Value = new float2(left, bottom);
-        rect.OffsetMax.Value = new float2(-right, -top);
     }
 
     // GETTING AROUND
@@ -954,17 +274,16 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
 
     private void MarkPath(bool wrong)
     {
-        _pathWrong = wrong;
         if (_pathPanel is { IsDestroyed: false })
-            SettingsUI.SetPaint(_pathPanel, DashTheme.Field, wrong ? DashTheme.Negative : DashTheme.Outline);
+            SettingsUI.SetPaint(_pathPanel, DashTheme.Field, wrong ? DashTheme.Negative : BigPaint.CardRim);
     }
 
     private void Say(string text, in color tint)
     {
         if (_statusLabel == null)
             return;
-        _statusLabel.Content.Value = text;
-        _statusLabel.Color.Value = tint;
+        ListingStyle.SetText(_statusLabel, text);
+        ListingStyle.SetTextColor(_statusLabel, tint);
     }
 
     private void GoTo(string path, bool serverOnly, string? select = null, bool typed = false)
@@ -973,7 +292,7 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         _pendingSelect = select;
         _pendingTyped = typed;
         _pendingCommitted = false;
-        Say(string.Empty, TextDim);
+        Say(string.Empty, DashTheme.TextDim);
         AskForAccess(path);
         _pending = FolderListing.Start(path, serverOnly, FileSources.Current);
     }
@@ -1017,7 +336,7 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         _currentPath = string.Empty;
         _selectedName = null;
         ShowPathInBox();
-        Say(PressHint.Resolve(), TextDim);
+        Say(PressHint.Resolve(), DashTheme.TextDim);
         SetSearchQuietly();
         ListPlacesInGrid();
         RefreshPlaces();
@@ -1116,7 +435,7 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         else
         {
             ShowWait(null);
-            Say(SoFar.WithArgs(_entries.Count.ToString("N0")).Resolve(), TextDim);
+            Say(SoFar.WithArgs(_entries.Count.ToString("N0")).Resolve(), DashTheme.TextDim);
         }
     }
 
@@ -1158,7 +477,7 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         }
         FitContentHeight();
         RelayoutVirtual(force: true);
-        UpdateScrollHandle();
+        _bar?.Refresh();
     }
 
     private void Landed(FolderListing job)
@@ -1186,9 +505,9 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         else if (_heldFile is { IsDestroyed: false } held)
             Say(HoldingFile.WithArgs(held.SafeName).Resolve(), DashTheme.Accent);
         else if (_entries.Count == 0)
-            Say(job.ServerOnly ? NoShares.WithArgs(job.Path).Resolve() : Empty.Resolve(), TextDim);
+            Say(job.ServerOnly ? NoShares.WithArgs(job.Path).Resolve() : Empty.Resolve(), DashTheme.TextDim);
         else
-            Say(PressHint.Resolve(), TextDim);
+            Say(PressHint.Resolve(), DashTheme.TextDim);
     }
 
     private void Failed(FolderListing job, string message)
@@ -1246,17 +565,12 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         _search = text;
         if (_searchLabel != null)
         {
-            if (text.Length == 0)
-            {
-                _searchLabel.Content.Value = SearchHint.Resolve();
-                _searchLabel.Color.Value = TextDim;
-            }
-            else
-            {
-                _searchLabel.Content.Value = text;
-                _searchLabel.Color.Value = TextPrimary;
-            }
+            ListingStyle.SetText(_searchLabel, text.Length > 0 ? text : _hinted ? SearchHint.Resolve() : string.Empty);
+            SettingsUI.SetOffsets(SettingsUI.Rect(_searchLabel.Slot), new float2(32f, 0f), new float2(text.Length > 0 ? -30f : -8f, 0f));
+            ListingStyle.SetTextColor(_searchLabel, text.Length == 0 ? DashTheme.TextMuted : DashTheme.Text);
         }
+        if (_searchClear != null)
+            ListingStyle.SetActive(_searchClear, text.Length > 0);
         ApplyFilter();
     }
 
@@ -1281,8 +595,6 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         _boundFirstRow = -1;
         RelayoutVirtual(force: true);
 
-        UpdateScrollHandle();
-        World?.RunInUpdates(2, UpdateScrollHandle);
     }
 
     // sized to the FULL list so the scroll range is right, only on-screen cards are built
@@ -1290,14 +602,16 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
     {
         int rows = (_filtered.Count + _columns - 1) / _columns;
         if (rows < 1) rows = 1;
-        SetContentHeight(rows * CardHeight + (rows - 1) * CardSpacing + ContentPad * 2f);
+        SetContentHeight(rows * CardHeight + (rows - 1) * CardSpacing + FootGap);
     }
 
     private void SetContentHeight(float height)
     {
         if (_contentRect == null) return;
-        _contentRect.OffsetMin.Value = new float2(0f, -height);
-        _contentRect.OffsetMax.Value = new float2(0f, 0f);
+        SettingsUI.SetOffsets(_contentRect, new float2(0f, -height), float2.Zero);
+        _scroll?.SetContentExtent(height);
+        _contentHeight = height;
+        _bar?.RefreshAt(_gridHeight, height);
     }
 
     public override void OnUpdate(float delta)
@@ -1305,7 +619,7 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         base.OnUpdate(delta);
         if (!IsExecutionAllowed)
             return;
-        FitToolbar();
+        Lay();
         while (_fromWorkers.TryDequeue(out var work))
             work();
         PumpListing();
@@ -1327,12 +641,6 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         RelayoutVirtual(force: false);
     }
 
-    private void OnScrollChanged()
-    {
-        UpdateScrollHandle();
-        RelayoutVirtual(force: false);
-    }
-
     // early-out when no row boundary was crossed
     // ring buffer mapping, entry E -> pool slot E % poolCount, so only the wrapped row re-binds not every visible card -xlinka
     private void RelayoutVirtual(bool force)
@@ -1349,7 +657,7 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
             return;
         }
 
-        int cols = System.Math.Clamp((int)MathF.Floor((contentW - 2f * ContentPad + CardSpacing) / (MinCardWidth + CardSpacing)), 1, MaxColumns);
+        int cols = System.Math.Clamp((int)MathF.Floor((contentW + CardSpacing) / (MinCardWidth + CardSpacing)), 1, MaxColumns);
         if (cols != _columns)
         {
             _columns = cols;
@@ -1358,10 +666,16 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         }
         float rowStride = CardHeight + CardSpacing;
         int visibleRows = (int)MathF.Ceiling(viewportH / rowStride) + BufferRows;
+        // a taller window binds more rows from the same scroll spot
+        if (visibleRows != _boundRows)
+        {
+            _boundRows = visibleRows;
+            force = true;
+        }
         int poolCount = System.Math.Max(1, visibleRows * cols);
         EnsurePool(poolCount);
 
-        float cardW = (contentW - 2f * ContentPad - (cols - 1) * CardSpacing) / cols;
+        float cardW = (contentW - (cols - 1) * CardSpacing) / cols;
         if (cardW <= 0f)
             return;
 
@@ -1373,7 +687,7 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         }
 
         float scrollY = _scroll.AbsolutePosition.y;
-        int firstRow = (int)MathF.Floor((scrollY - ContentPad) / rowStride);
+        int firstRow = (int)MathF.Floor(scrollY / rowStride);
         if (firstRow < 0) firstRow = 0;
 
         if (!force && firstRow == _boundFirstRow)
@@ -1404,6 +718,7 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
             {
                 if (card.Slot.ActiveSelf.Value) card.Slot.ActiveSelf.Value = false;
                 card.Active = false;
+                ShowHover(card, false);
             }
         }
     }
@@ -1422,61 +737,22 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
             // anchored top-left, BindCard places each card by pixel offset from there
             card.Rect.AnchorMin.Value = new float2(0f, 1f);
             card.Rect.AnchorMax.Value = new float2(0f, 1f);
+            card.Plate = SettingsUI.Panel(slot, BigPaint.Card, BigPaint.CardRim, DashTheme.RadiusCard);
 
-            card.Bg = slot.AttachComponent<BorderedImage>();
-            ApplyRounded(card.Bg, FileColor, RowBorder, _rounded);
+            var top = new float2(0.5f, 1f);
+            const float middle = 4f + ArtHeight * 0.5f;
+            card.Art = SettingsUI.Child(slot, "Art", top, top, new float2(-17f, -(middle + 17f)), new float2(17f, -(middle - 17f))).AttachComponent<Image>();
+            card.Art.PreserveAspect.Value = true;
+            card.Art.HitTarget.Value = false;
 
-            // folder shape same as the inventory, a tab over a body in the folder tint
-            card.FolderArt = slot.AddSlot("Folder");
-            var folderRect = card.FolderArt.AttachComponent<RectTransform>();
-            folderRect.AnchorMin.Value = new float2(0.5f, 1f);
-            folderRect.AnchorMax.Value = new float2(0.5f, 1f);
-            folderRect.OffsetMin.Value = new float2(-26f, -TileArtHeight + 10f);
-            folderRect.OffsetMax.Value = new float2(26f, -10f);
-            var folderBody = card.FolderArt.AddSlot("Body");
-            var bodyRect = folderBody.AttachComponent<RectTransform>();
-            bodyRect.AnchorMin.Value = float2.Zero;
-            bodyRect.AnchorMax.Value = float2.One;
-            bodyRect.OffsetMin.Value = float2.Zero;
-            bodyRect.OffsetMax.Value = new float2(0f, -9f);
-            BrowserParts.Panel(folderBody, new color(FolderColor.r, FolderColor.g, FolderColor.b, 0.85f), 5f);
-            var folderTab = card.FolderArt.AddSlot("Tab");
-            var tabRect = folderTab.AttachComponent<RectTransform>();
-            tabRect.AnchorMin.Value = new float2(0f, 1f);
-            tabRect.AnchorMax.Value = new float2(0f, 1f);
-            tabRect.OffsetMin.Value = new float2(0f, -9f);
-            tabRect.OffsetMax.Value = new float2(22f, 0f);
-            BrowserParts.Panel(folderTab, FolderColor, 3f);
+            card.BadgeSlot = SettingsUI.Child(slot, "Badge", top, top, new float2(-25f, -(middle + 14f)), new float2(25f, -(middle - 14f)));
+            card.Badge = SettingsUI.Panel(card.BadgeSlot, DashTheme.Surface, BigPaint.CardRim, DashTheme.RadiusControl);
+            card.BadgeLabel = SettingsUI.Label(card.BadgeSlot, "Text", _dashboard?.FontSemibold.Target ?? _font, DashTheme.FontLabel, DashTheme.Text,
+                TextHorizontalAlignment.Center, float2.Zero, float2.One, new float2(3f, 0f), new float2(-3f, 0f)).Shrinks();
 
-            // file type badge on its class colour
-            card.BadgeSlot = slot.AddSlot("Badge");
-            var badgeRect = card.BadgeSlot.AttachComponent<RectTransform>();
-            badgeRect.AnchorMin.Value = new float2(0.5f, 1f);
-            badgeRect.AnchorMax.Value = new float2(0.5f, 1f);
-            badgeRect.OffsetMin.Value = new float2(-28f, -TileArtHeight + 12f);
-            badgeRect.OffsetMax.Value = new float2(28f, -12f);
-            card.Badge = BrowserParts.Panel(card.BadgeSlot, FileColor, 8f);
-            var badgeBuilder = new UIBuilder(card.BadgeSlot);
-            badgeBuilder.Font(_font).FontSize(12f);
-            card.BadgeLabel = badgeBuilder.Text(string.Empty, 12f, TextPrimary);
-            card.BadgeLabel.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
-            card.BadgeLabel.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-            FillRect(card.BadgeLabel.RectTransform!, 2f, 2f, 2f, 2f);
-
-            var nameSlot = slot.AddSlot("Name");
-            var nameRect = nameSlot.AttachComponent<RectTransform>();
-            nameRect.AnchorMin.Value = new float2(0f, 0f);
-            nameRect.AnchorMax.Value = new float2(1f, 0f);
-            nameRect.OffsetMin.Value = new float2(6f, 4f);
-            nameRect.OffsetMax.Value = new float2(-6f, CardHeight - TileArtHeight - 2f);
-            var nameBuilder = new UIBuilder(nameSlot);
-            nameBuilder.Font(_font).FontSize(11f);
-            card.Label = nameBuilder.Text(string.Empty, 11f, TextPrimary);
-            card.Label.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
-            card.Label.VerticalAlignment.Value = TextVerticalAlignment.Middle;
+            card.Label = SettingsUI.Label(slot, "Name", _font, DashTheme.FontLabel, DashTheme.Text, TextHorizontalAlignment.Center,
+                float2.Zero, float2.One, new float2(7f, 4f), new float2(-7f, -(ArtHeight + 3f)));
             card.Label.WordWrap.Value = true;
-            card.Label.Ellipsis.Value = true;
-            FillRect(card.Label.RectTransform!, 0f, 0f, 0f, 0f);
 
             // reads the cards live path/type not a captured value, cards recycle to other entries on scroll -xlinka
             var captured = card;
@@ -1503,9 +779,23 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
                 Select(captured);
                 SpawnImport(captured.Path);
             };
+            btn.HoverEntered += _ => ShowHover(captured, true);
+            btn.HoverExited += _ => ShowHover(captured, false);
 
             _pool.Add(card);
         }
+    }
+
+    private CardView? _hovered;
+
+    private void ShowHover(CardView card, bool over)
+    {
+        if (_hover == null || _hover.IsDestroyed || !over && !ReferenceEquals(_hovered, card))
+            return;
+        _hovered = over ? card : null;
+        if (over)
+            SettingsUI.SetOffsets(SettingsUI.Rect(_hover), card.Rect.OffsetMin.Value, card.Rect.OffsetMax.Value);
+        ListingStyle.SetActive(_hover, over);
     }
 
     private void BindCard(CardView card, in Entry entry, int entryIndex, int row, int col, float cardW)
@@ -1516,42 +806,45 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         card.IsDirectory = entry.IsDirectory;
         card.Size = entry.Size;
         card.Place = entry.Place;
-        card.BaseColor = FileColor;
-        card.Label.Content.Value = entry.Name;
-        card.Bg.Tint.Value = entry.Name == _selectedName ? Highlight(card.BaseColor) : card.BaseColor;
+        PaintCard(card);
 
-        bool folder = entry.IsDirectory && entry.Place == null;
-        if (card.FolderArt.ActiveSelf.Value != folder)
-            card.FolderArt.ActiveSelf.Value = folder;
-        if (card.BadgeSlot.ActiveSelf.Value == folder)
-            card.BadgeSlot.ActiveSelf.Value = !folder;
-        if (entry.Place is { } place)
+        bool dead = entry.Place is { State: PlaceState.Unavailable };
+        ListingStyle.SetText(card.Label, dead ? DriveUnavailable.WithArgs(entry.Name).Resolve() : entry.Name);
+        ListingStyle.SetActive(card.Art.Slot, entry.IsDirectory);
+        ListingStyle.SetActive(card.BadgeSlot, !entry.IsDirectory);
+        if (entry.IsDirectory)
         {
-            bool dead = place.State == PlaceState.Unavailable;
-            var tint = dead ? DashTheme.TextMuted : place.Kind == PlaceKind.Network ? DashTheme.Accent : DashTheme.Positive;
-            card.Badge.Color.Value = tint.WithAlpha(0.85f);
-            card.BadgeLabel.Content.Value = place.Badge;
-            card.BadgeLabel.Color.Value = DashTheme.Backdrop;
-            card.Label.Content.Value = dead ? DriveUnavailable.WithArgs(entry.Name).Resolve() : entry.Name;
+            var icon = _dashboard?.IconProvider(entry.Place is { } place ? IconOf(place) : "files");
+            if (!ReferenceEquals(card.Art.Texture.Target, icon))
+                card.Art.Texture.Target = icon!;
+            SettingsUI.SetTint(card.Art, dead ? DashTheme.TextMuted : Hue);
         }
-        else if (!folder)
+        else
         {
-            var known = FileTints.For(entry.Name);
-            card.Badge.Color.Value = known is { } tint ? tint.WithAlpha(0.85f) : DashTheme.Field;
-            card.BadgeLabel.Content.Value = FileNames.Badge(entry.Name);
-            card.BadgeLabel.Color.Value = known != null ? DashTheme.Backdrop : TextDim;
+            var tint = FileTints.For(entry.Name);
+            SettingsUI.SetPaint(card.Badge, tint is { } hue ? BigPaint.Soft(hue.ToLinear()) : DashTheme.Surface,
+                tint is { } rim ? BigPaint.Mix(DashTheme.Panel, rim.ToLinear(), 0.4f) : BigPaint.CardRim);
+            ListingStyle.SetText(card.BadgeLabel, FileNames.Badge(entry.Name));
+            ListingStyle.SetTextColor(card.BadgeLabel, tint?.ToLinear() ?? DashTheme.TextDim);
         }
 
-        float x = ContentPad + col * (cardW + CardSpacing);
-        float y = ContentPad + row * (CardHeight + CardSpacing);
-        card.Rect.OffsetMin.Value = new float2(x, -(y + CardHeight));
-        card.Rect.OffsetMax.Value = new float2(x + cardW, -y);
+        float x = col * (cardW + CardSpacing);
+        float y = row * (CardHeight + CardSpacing);
+        SettingsUI.SetOffsets(card.Rect, new float2(x, -(y + CardHeight)), new float2(x + cardW, -y));
 
         if (!card.Active)
         {
             card.Slot.ActiveSelf.Value = true;
             card.Active = true;
         }
+        if (ReferenceEquals(_hovered, card))
+            ShowHover(card, true);
+    }
+
+    private void PaintCard(CardView card)
+    {
+        bool picked = card.Name == _selectedName;
+        SettingsUI.SetPaint(card.Plate, picked ? BigPaint.On(Hue) : BigPaint.Card, picked ? BigPaint.OnRim(Hue) : BigPaint.CardRim);
     }
 
     private static string JoinPath(string folder, string name)
@@ -1583,10 +876,10 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
             if (!string.Equals(_filtered[i].Name, name, StringComparison.OrdinalIgnoreCase))
                 continue;
             int row = i / System.Math.Max(1, _columns);
-            float y = ContentPad + row * (CardHeight + CardSpacing);
+            float y = row * (CardHeight + CardSpacing);
             _scroll.AbsolutePosition = new float2(0f, y);
             RelayoutVirtual(force: true);
-            UpdateScrollHandle();
+            _bar?.Refresh();
             return;
         }
     }
@@ -1594,11 +887,10 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
     private void Select(CardView card)
     {
         _selectedName = card.Name;
-        for (int i = 0; i < _pool.Count; i++)
+        foreach (var other in _pool)
         {
-            var c = _pool[i];
-            if (c.Active)
-                c.Bg.Tint.Value = c.Name == _selectedName ? Highlight(c.BaseColor) : c.BaseColor;
+            if (other.Active)
+                PaintCard(other);
         }
         ShowSelected(new Entry(card.Name, card.IsDirectory, card.Size, card.Place));
     }
@@ -1614,15 +906,15 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
                 ? DriveUnavailable.WithArgs(place.Path).Resolve()
                 : place.Free >= 0 ? DriveFacts.WithArgs(place.Path, FileNames.FormatBytes(place.Free), FileNames.FormatBytes(place.Total)).Resolve()
                 : place.Path;
-            Say(line, TextPrimary);
+            Say(line, DashTheme.Text);
             return;
         }
         if (entry.IsDirectory)
         {
-            Say(FolderPressAgain.WithArgs(entry.Name).Resolve(), TextPrimary);
+            Say(FolderPressAgain.WithArgs(entry.Name).Resolve(), DashTheme.Text);
             return;
         }
-        Say($"{entry.Name}  ·  {FileNames.FormatBytes(entry.Size)}", TextPrimary);
+        Say($"{entry.Name}  ·  {FileNames.FormatBytes(entry.Size)}", DashTheme.Text);
     }
 
     private void OpenFolderHere()
@@ -1687,8 +979,7 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         if (ReferenceEquals(file, _heldFile))
             return;
         _heldFile = file;
-        if (_saveHereButton is { IsDestroyed: false })
-            _saveHereButton.ActiveSelf.Value = file != null;
+        _saveHereButton?.SetShown(file != null);
         if (file != null && _pending == null)
             Say(HoldingFile.WithArgs(file.SafeName).Resolve(), DashTheme.Accent);
     }
@@ -1738,193 +1029,6 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         });
     }
 
-    // NEW FOLDER
-
-    private void BuildNewFolderModal(Slot root, IAssetProvider<FontSet>? font, RoundedRectTextureProvider? rounded)
-    {
-        var modal = root.AddSlot("NewFolderModal");
-        var modalRect = modal.AttachComponent<RectTransform>();
-        modalRect.AnchorMin.Value = float2.Zero;
-        modalRect.AnchorMax.Value = float2.One;
-        modalRect.OffsetMin.Value = float2.Zero;
-        modalRect.OffsetMax.Value = float2.Zero;
-        modal.AttachComponent<SkipLayout>();
-        modal.ActiveSelf.Value = false;
-        _newFolderSlot = modal;
-
-        var backdrop = modal.AttachComponent<Image>();
-        backdrop.Tint.Value = new color(0f, 0f, 0f, 0.78f);
-        modal.AttachComponent<PointerBlocker>();
-
-        var panel = modal.AddSlot("Panel");
-        var panelRect = panel.AttachComponent<RectTransform>();
-        panelRect.AnchorMin.Value = new float2(0.5f, 0.5f);
-        panelRect.AnchorMax.Value = new float2(0.5f, 0.5f);
-        panelRect.OffsetMin.Value = new float2(-180f, -110f);
-        panelRect.OffsetMax.Value = new float2(180f, 110f);
-
-        var panelBg = panel.AttachComponent<BorderedImage>();
-        panelBg.Tint.Value = new color(0.10f, 0.09f, 0.16f, 1f);
-        panelBg.BorderTint.Value = new color(0.62f, 0.56f, 0.92f, 0.95f);
-        panelBg.BorderThickness.Value = DashTheme.OutlineWidth;
-        if (rounded != null)
-        {
-            panelBg.Texture.Target = rounded;
-            panelBg.NineSlice.Value = true;
-            panelBg.Borders.Value = new float4(12f, 12f, 12f, 12f);
-        }
-
-        var layout = panel.AttachComponent<VerticalLayout>();
-        layout.Spacing.Value = 10f;
-        layout.PaddingLeft.Value = 18f;
-        layout.PaddingRight.Value = 18f;
-        layout.PaddingTop.Value = 18f;
-        layout.PaddingBottom.Value = 18f;
-        layout.StretchWidth.Value = true;
-        layout.StretchHeight.Value = false;
-
-        AddDialogRow(panel, "Title", 26f, b =>
-        {
-            var t = b.Text(NewFolderTitle, 16f, TextPrimary);
-            t.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
-            t.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-            FillRect(t.RectTransform!, 0f, 0f, 0f, 0f);
-        }, font, 16f);
-
-        var inputSlot = panel.AddSlot("Input");
-        inputSlot.AttachComponent<RectTransform>();
-        var inputLE = inputSlot.AttachComponent<LayoutElement>();
-        inputLE.MinHeight.Value = 40f;
-        inputLE.PreferredHeight.Value = 40f;
-        var inputBg = inputSlot.AttachComponent<BorderedImage>();
-        ApplyRounded(inputBg, BarFill, RowBorder, rounded);
-        var inputBuilder = new UIBuilder(inputSlot);
-        inputBuilder.Font(font).FontSize(14f);
-        _newFolderNameText = inputBuilder.Text(NewFolderHint, 14f, TextDim);
-        _newFolderNameText.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
-        _newFolderNameText.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-        FillRect(_newFolderNameText.RectTransform!, 14f, 14f, 0f, 0f);
-
-        AddDialogRow(panel, "Error", 18f, b =>
-        {
-            _newFolderErrorText = b.Text(string.Empty, 11f, new color(1f, 0.45f, 0.45f, 1f));
-            _newFolderErrorText.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
-            _newFolderErrorText.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-            FillRect(_newFolderErrorText.RectTransform!, 0f, 0f, 0f, 0f);
-        }, font, 11f);
-
-        var spacer = panel.AddSlot("Spacer");
-        spacer.AttachComponent<RectTransform>();
-        spacer.AttachComponent<LayoutElement>().FlexibleHeight.Value = 1f;
-
-        var btnRow = panel.AddSlot("Buttons");
-        btnRow.AttachComponent<RectTransform>();
-        var btnRowLE = btnRow.AttachComponent<LayoutElement>();
-        btnRowLE.MinHeight.Value = 40f;
-        btnRowLE.PreferredHeight.Value = 40f;
-        var bh = btnRow.AttachComponent<HorizontalLayout>();
-        bh.Spacing.Value = 8f;
-        bh.StretchWidth.Value = true;
-        bh.StretchHeight.Value = true;
-
-        AddToolButton(btnRow, NewFolderCancel, CloseNewFolderDialog, font, rounded, 0f);
-        AddToolButton(btnRow, NewFolderCreate, ConfirmNewFolder, font, rounded, 0f);
-    }
-
-    private static void AddDialogRow(Slot panel, string name, float height, Action<UIBuilder> build, IAssetProvider<FontSet>? font, float fontSize)
-    {
-        var row = panel.AddSlot(name);
-        row.AttachComponent<RectTransform>();
-        var le = row.AttachComponent<LayoutElement>();
-        le.MinHeight.Value = height;
-        le.PreferredHeight.Value = height;
-        var b = new UIBuilder(row);
-        b.Font(font).FontSize(fontSize);
-        build(b);
-    }
-
-    private void OpenNewFolderDialog()
-    {
-        if (_newFolderSlot == null) return;
-        if (_currentPath.Length == 0)
-        {
-            Say(PickDrive.Resolve(), DashTheme.Warning);
-            return;
-        }
-        _newFolderActive = true;
-        _newFolderName = string.Empty;
-        if (_newFolderErrorText != null) _newFolderErrorText.Content.Value = string.Empty;
-        UpdateNewFolderUI();
-        _newFolderSlot.ActiveSelf.Value = true;
-    }
-
-    private void CloseNewFolderDialog()
-    {
-        _newFolderActive = false;
-        _newFolderName = string.Empty;
-        if (_newFolderSlot != null) _newFolderSlot.ActiveSelf.Value = false;
-    }
-
-    private void ConfirmNewFolder()
-    {
-        if (!IsExecutionAllowed || _newFolderBusy) return;
-        var name = _newFolderName.Trim();
-        if (string.IsNullOrWhiteSpace(name)) { ShowNewFolderError(NameEmpty.Resolve()); return; }
-        if (name.Length > 255) { ShowNewFolderError(NameLong.Resolve()); return; }
-        foreach (var ch in Path.GetInvalidFileNameChars())
-        {
-            if (name.IndexOf(ch) >= 0) { ShowNewFolderError(NameBad.Resolve()); return; }
-        }
-
-        _newFolderBusy = true;
-        var fullPath = JoinPath(_currentPath, name);
-        _ = Task.Run(async () =>
-        {
-            var made = await BlockingCall.Run(PathInput.RootOf(fullPath), FileSources.AnswerTimeout, () =>
-            {
-                if (Directory.Exists(fullPath))
-                    return false;
-                Directory.CreateDirectory(fullPath);
-                return true;
-            }).ConfigureAwait(false);
-            _fromWorkers.Enqueue(() =>
-            {
-                _newFolderBusy = false;
-                if (!made.Answered)
-                    ShowNewFolderError(Silent.WithArgs(_currentPath).Resolve());
-                else if (made.Error != null)
-                    ShowNewFolderError(made.Error.Message);
-                else if (!made.Value)
-                    ShowNewFolderError(NameTaken.Resolve());
-                else
-                {
-                    CloseNewFolderDialog();
-                    Refresh();
-                }
-            });
-        });
-    }
-
-    private void ShowNewFolderError(string msg)
-    {
-        if (_newFolderErrorText != null) _newFolderErrorText.Content.Value = msg;
-    }
-
-    private void UpdateNewFolderUI()
-    {
-        if (_newFolderNameText == null) return;
-        if (_newFolderName.Length == 0)
-        {
-            _newFolderNameText.Content.Value = NewFolderHint.Resolve();
-            _newFolderNameText.Color.Value = TextDim;
-        }
-        else
-        {
-            _newFolderNameText.Content.Value = _newFolderName;
-            _newFolderNameText.Color.Value = TextPrimary;
-        }
-    }
-
     public bool HasFieldFocus => _newFolderActive || _searchFocused;
     public string SearchText => _search;
     public string? CopyText => _newFolderActive ? _newFolderName : _searchFocused ? _search : null;
@@ -1938,7 +1042,7 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
     {
         _searchFocused = focused;
         if (_searchWell != null && !_searchWell.IsDestroyed)
-            _searchWell.BorderTint.Value = focused ? DashTheme.Accent : RowBorder;
+            SettingsUI.SetPaint(_searchWell, DashTheme.Field, focused ? DashTheme.Accent : BigPaint.CardRim);
     }
 
     public void ReleaseFieldFocus()
@@ -1994,14 +1098,5 @@ public sealed class FileBrowserScreen : DashboardScreen, IDashboardKeyInput
         if (!_searchFocused) return false;
         SetSearchFocus(false);
         return true;
-    }
-
-    private static color Highlight(in color c)
-    {
-        return new color(
-            c.r + (1f - c.r) * 0.35f,
-            c.g + (1f - c.g) * 0.35f,
-            c.b + (1f - c.b) * 0.35f,
-            c.a + (1f - c.a) * 0.55f);
     }
 }

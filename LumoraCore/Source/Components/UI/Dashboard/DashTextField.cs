@@ -28,8 +28,13 @@ internal static class DashTextField
 
     public static TextInput Attach(Slot slot, IAssetProvider<FontSet>? font, float fontSize, string placeholder,
         int maxLength)
+        => Attach(slot, font, fontSize, placeholder, maxLength, DashTheme.Outline);
+
+    // rim is the outline colour at rest
+    public static TextInput Attach(Slot slot, IAssetProvider<FontSet>? font, float fontSize, string placeholder,
+        int maxLength, color rim)
     {
-        var panel = SettingsUI.Panel(slot, DashTheme.Field, DashTheme.Outline, DashTheme.RadiusControl);
+        var panel = SettingsUI.Panel(slot, DashTheme.Field, rim, DashTheme.RadiusControl);
         slot.AttachComponent<Mask>().ShowShape.Value = true;
         var input = slot.AttachComponent<TextInput>();
         input.Placeholder.Value = placeholder;
@@ -48,7 +53,7 @@ internal static class DashTextField
             if (panel.IsDestroyed || text.IsDestroyed)
                 return;
             bool focused = input.IsFocused;
-            SettingsUI.SetPaint(panel, DashTheme.Field, focused ? DashTheme.Accent : DashTheme.Outline);
+            SettingsUI.SetPaint(panel, DashTheme.Field, focused ? DashTheme.Accent : rim);
             bool hint = !focused && string.IsNullOrEmpty(input.Text.Value);
             ListingStyle.SetTextColor(text, hint ? DashTheme.TextMuted
                 : input.ReadOnly.Value ? DashTheme.TextDim : DashTheme.Text);

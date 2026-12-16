@@ -123,23 +123,23 @@ public sealed class SystemFileSource : IFileSource
 
     private static void AddFolders(List<FilePlace> places)
     {
-        void Add(Environment.SpecialFolder folder, string label)
+        void Add(Environment.SpecialFolder folder, string label, string icon)
         {
             string path;
             try { path = Environment.GetFolderPath(folder); }
             catch (PlatformNotSupportedException) { return; }
-            AddFolder(places, path, label);
+            AddFolder(places, path, label, icon);
         }
-        Add(Environment.SpecialFolder.UserProfile, FilePlaceLocale.Home.Resolve());
-        Add(Environment.SpecialFolder.Desktop, FilePlaceLocale.Desktop.Resolve());
-        Add(Environment.SpecialFolder.MyDocuments, FilePlaceLocale.Documents.Resolve());
+        Add(Environment.SpecialFolder.UserProfile, FilePlaceLocale.Home.Resolve(), "home");
+        Add(Environment.SpecialFolder.Desktop, FilePlaceLocale.Desktop.Resolve(), "desktop");
+        Add(Environment.SpecialFolder.MyDocuments, FilePlaceLocale.Documents.Resolve(), "document");
         string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         if (!string.IsNullOrEmpty(home))
-            AddFolder(places, Path.Combine(home, "Downloads"), FilePlaceLocale.Downloads.Resolve());
-        Add(Environment.SpecialFolder.MyPictures, FilePlaceLocale.Pictures.Resolve());
+            AddFolder(places, Path.Combine(home, "Downloads"), FilePlaceLocale.Downloads.Resolve(), "save");
+        Add(Environment.SpecialFolder.MyPictures, FilePlaceLocale.Pictures.Resolve(), "image");
     }
 
-    private static void AddFolder(List<FilePlace> places, string path, string label)
+    private static void AddFolder(List<FilePlace> places, string path, string label, string icon)
     {
         if (string.IsNullOrEmpty(path))
             return;
@@ -148,7 +148,7 @@ public sealed class SystemFileSource : IFileSource
             if (string.Equals(known.Path, path, StringComparison.OrdinalIgnoreCase))
                 return;
         }
-        places.Add(new FilePlace { Path = path, Label = label, Kind = PlaceKind.Folder, Badge = label.Substring(0, 1) });
+        places.Add(new FilePlace { Path = path, Label = label, Kind = PlaceKind.Folder, Badge = label.Substring(0, 1), Icon = icon });
     }
 
     private static void AddWindowsDrives(List<FilePlace> places)
@@ -202,7 +202,7 @@ public sealed class SystemFileSource : IFileSource
 
     private static void AddAndroidStorage(List<FilePlace> places)
     {
-        AddFolder(places, "/sdcard", FilePlaceLocale.Storage.Resolve());
+        AddFolder(places, "/sdcard", FilePlaceLocale.Storage.Resolve(), "phone");
         try
         {
             foreach (var dir in Directory.GetDirectories("/storage"))

@@ -38,6 +38,8 @@ public static class DashTheme
     public static readonly color Field = S(0.086f, 0.082f, 0.125f, 1f);
 
     public static readonly color Veil = new color(Backdrop.r, Backdrop.g, Backdrop.b, 0.15f);
+    // only for what hangs over the world on its own, the chat box. windows use solid Panel, through glass the page behind
+    // reads as ghosts between the lines and its an absolute pain to read - xlinka
     public static readonly color GlassWindow = new color(Panel.r, Panel.g, Panel.b, 0.84f);
     public static readonly color GlassChrome = new color(Panel.r, Panel.g, Panel.b, 0.74f);
     public static readonly color GlassCard = new color(Surface.r, Surface.g, Surface.b, 0.66f);

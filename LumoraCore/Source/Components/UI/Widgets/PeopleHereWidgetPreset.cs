@@ -125,7 +125,7 @@ public sealed class PeopleHereWidgetPreset : HomeWidgetPreset
 
         if (_more != null)
         {
-            string more = world == null ? "No world" : _users.Count > shown ? "+" + (_users.Count - shown) : _users.Count.ToString();
+            string more = world == null ? WidgetLocale.NoWorld.Resolve() : _users.Count > shown ? "+" + (_users.Count - shown) : _users.Count.ToString();
             ListingStyle.SetText(_more, more);
         }
         _users.Clear();
@@ -144,7 +144,7 @@ public sealed class PeopleHereWidgetPreset : HomeWidgetPreset
     private void OpenSession()
     {
         var dash = Dash;
-        if (dash == null)
+        if (dash == null || QuickActions.PeopleHere(dash))
             return;
         foreach (var screen in dash.Screens)
         {

@@ -24,6 +24,8 @@ public sealed class DashWindowPanel : Component
     private const float GroupGap = 14f;
     private const float BarPad = 6f;
     private const float GripSize = 28f;
+    private const float ScaleReach = 44f;
+    private const float ScaleRim = 10f;
     private const float IconTile = 26f;
     private const float IconGlyph = 16f;
     private const float ButtonGlyph = 16f;
@@ -213,16 +215,17 @@ public sealed class DashWindowPanel : Component
 
         var frame = SettingsUI.Fill(canvas, "Frame");
         frame.AttachComponent<DrawBatchRoot>();
-        SettingsUI.Panel(frame, DashTheme.GlassWindow, DashTheme.OutlineStrong, DashTheme.RadiusPanel);
+        SettingsUI.Panel(frame, DashTheme.Panel, DashTheme.OutlineStrong, DashTheme.RadiusPanel);
 
         BuildBar(dash, window, frame);
 
         _body = SettingsUI.Child(frame, "Body", float2.Zero, float2.One,
             new float2(DashWindow.BodyInset, DashWindow.BodyInset), new float2(-DashWindow.BodyInset, -HeaderHeight));
         _body.AttachComponent<Mask>();
+        DashWindow.PlaceBody(_body, window.Screen, HeaderHeight);
 
-        BuildGrip(dash, frame, "Resize", "resize", right: true, OnResizePressed, OnResizeDragged, OnResizeReleased);
-        BuildGrip(dash, frame, "Scale", "scale", right: false, OnScalePressed, OnScaleDragged, OnScaleReleased);
+        BuildGrip(dash, frame, "Resize", "resize", OnResizePressed, OnResizeDragged, OnResizeReleased);
+        BuildScaleGrip(frame);
     }
 
     private void BuildBar(Dashboard dash, DashWindow window, Slot frame)
@@ -236,7 +239,7 @@ public sealed class DashWindowPanel : Component
 
         var tile = SettingsUI.Child(bar, "Icon", new float2(0f, 0.5f), new float2(0f, 0.5f),
             new float2(12f, -IconTile * 0.5f), new float2(12f + IconTile, IconTile * 0.5f));
-        SettingsUI.Panel(tile, window.Tint.WithAlpha(0.22f), color.Transparent, 8f);
+        SettingsUI.Panel(tile, BigPaint.On(window.Tint), color.Transparent, 8f);
         var glyph = SettingsUI.Child(tile, "Glyph", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f),
             new float2(-IconGlyph * 0.5f, -IconGlyph * 0.5f), new float2(IconGlyph * 0.5f, IconGlyph * 0.5f));
         var image = glyph.AttachComponent<Image>();
@@ -244,6 +247,8 @@ public sealed class DashWindowPanel : Component
         image.PreserveAspect.Value = true;
         image.HitTarget.Value = false;
         image.Tint.Value = window.Tint;
+
+        DashWindow.Rule(bar);
 
         float left = 12f + IconTile + 10f;
         var title = SettingsUI.Label(bar, "Title", dash.FontBold.Target ?? dash.Font.Target, DashTheme.FontBody, DashTheme.Text,
@@ -379,12 +384,42 @@ public sealed class DashWindowPanel : Component
         }
     }
 
-    private void BuildGrip(Dashboard dash, Slot frame, string name, string icon, bool right,
+    // scales the whole panel by its bottom left corner. a thin angle along the rim because a square one sits right on top of
+    // the first bloody button at the foot of an apps left column - xlinka
+    private void BuildScaleGrip(Slot frame)
+    {
+        var grip = SettingsUI.Child(frame, "Scale", float2.Zero, float2.Zero, float2.Zero, new float2(ScaleReach, ScaleReach));
+        grip.AttachComponent<DrawBatchRoot>();
+        var plates = new RoundedPanel[2];
+        for (int i = 0; i < plates.Length; i++)
+        {
+            bool up = i == 0;
+            var arm = SettingsUI.Child(grip, up ? "Side" : "Foot", float2.Zero, float2.Zero, float2.Zero, up ? new float2(ScaleRim, ScaleReach) : new float2(ScaleReach, ScaleRim));
+            var mark = SettingsUI.Child(arm, "Mark", float2.Zero, float2.Zero, up ? new float2(3f, 17f) : new float2(17f, 3f), up ? new float2(5.5f, 36f) : new float2(36f, 5.5f));
+            plates[i] = SettingsUI.Panel(mark, DashTheme.TextMuted, color.Transparent, 1.25f);
+            var element = arm.AttachComponent<PointerElement>();
+            element.Tip.Value = ScaleTip.Resolve();
+            element.Pressed += OnScalePressed;
+            element.Dragged += OnScaleDragged;
+            element.Released += OnScaleReleased;
+            element.HoverEntered += _ => Light(true);
+            element.HoverExited += _ => Light(false);
+        }
+
+        void Light(bool on)
+        {
+            foreach (var plate in plates)
+                SettingsUI.SetFill(plate, on ? DashTheme.Accent : DashTheme.TextMuted);
+        }
+    }
+
+    private static readonly LocaleText ScaleTip = "Dash.Window.Scale".AsLocale("Make bigger or smaller");
+
+    private void BuildGrip(Dashboard dash, Slot frame, string name, string icon,
         Action<UIInteractionContext> pressed, Action<UIInteractionContext> dragged, Action<UIInteractionContext> released)
     {
-        var anchor = new float2(right ? 1f : 0f, 0f);
-        var grip = SettingsUI.Child(frame, name, anchor, anchor,
-            new float2(right ? -GripSize : 0f, 0f), new float2(right ? 0f : GripSize, GripSize));
+        var anchor = new float2(1f, 0f);
+        var grip = SettingsUI.Child(frame, name, anchor, anchor, new float2(-GripSize, 0f), new float2(0f, GripSize));
         grip.AttachComponent<DrawBatchRoot>();
         var element = grip.AttachComponent<PointerElement>();
         element.Pressed += context => pressed(context);

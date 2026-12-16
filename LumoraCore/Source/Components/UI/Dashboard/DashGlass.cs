@@ -34,6 +34,16 @@ public static class DashGlass
     // darkened
     // ignores depth like any userspace surface, nothing in the room covers it
     public const string CompositeShader = "res://Shaders/DashComposite.gdshader";
+    // the simple menu is a solid plate with nothing round it. a shader of its own, one that names the screen texture
+    // makes the renderer copy the whole view for it whether it reads it or not - xlinka
+    public const string PlainShader = "res://Shaders/DashPlain.gdshader";
+
+    public static void SetPlain(CustomShaderMaterial? material, bool plain)
+    {
+        string path = plain ? PlainShader : CompositeShader;
+        if (material != null && !material.IsDestroyed && material.ShaderPath.Value != path)
+            material.ShaderPath.Value = path;
+    }
 
     public static CustomShaderMaterial AttachComposite(Slot slot, IAssetProvider<TextureAsset> capture, int renderQueue)
     {

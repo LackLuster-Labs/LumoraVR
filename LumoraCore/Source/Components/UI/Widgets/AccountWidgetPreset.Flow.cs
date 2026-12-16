@@ -281,7 +281,7 @@ public sealed partial class AccountWidgetPreset
         _flowBackdrop.AttachComponent<DrawBatchRoot>().OverlayLevel = 1;
         // outside click does nothing, losing half a sign-up to a stray click is worse
         _flowBackdrop.AttachComponent<Button>();
-        _flowBackdrop.AttachComponent<Image>().Tint.Value = ScrimFill;
+        DashScrim.Attach(_flowBackdrop);
         _flowBackdrop.ActiveSelf.Value = false;
 
         _flowPanel = host.AddSlot("AccountFlow");

@@ -6,11 +6,9 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// every built-in action has a colour of its own, the same wherever it shows, so one colour always means one thing.
-// twelve colours, spaced evenly by how far apart they look rather than by raw hue, with neighbours swapping between a
-// light and a deep shade so even the two closest read as different. red and everything near it is kept for what
-// destroys, removes, leaves or closes. within one dock, bar or ring page no two share one, check neighbours when adding
-// one. the ring moves anything without its own onto a free one -xlinka
+// one colour per action everywhere. twelve of them spaced by how far apart they look and not by raw hue, neighbours swap
+// between a light and a deep shade so even the closest two read apart. red and near red is only for what destroys,
+// removes, leaves or closes. no two in one dock or bar share one, check the neighbours when adding - xlinka
 public static class ActionColour
 {
     public const int Count = 12;
@@ -20,33 +18,13 @@ public static class ActionColour
     private const float FirstHue = 60f;
     private const float LastHue = 330f;
 
-    // ring
-    public const int Back = 5;
-    public const int Previous = 2;
-    public const int Next = 9;
-    public const int Undo = 0;
-    public const int Redo = 7;
-    public const int Locomotion = 4;
-    public const int Scaling = 10;
-    public const int ResetScale = 11;
+    // dash and widget actions only, the round menus have a table of their own in RingColour
     public const int Calibrate = 8;
     public const int Avatar = 9;
-    public const int EquipAvatar = 6;
-    public const int CreateNew = 3;
-    public const int UnequipTool = 1;
-    public const int EquipTool = 5;
-    public const int Inspector = 6;
-    public const int Gizmo = 9;
     public const int Selection = 2;
-    public const int AskToEdit = 8;
-    public const int Duplicate = 4;
-    // save to inventory and add to inventory are the same thing
     public const int Keep = 1;
     public const int PictureSave = 10;
-    public const int PictureCopy = 6;
-    public const int OpenFile = 2;
     public const int Profile = 7;
-    public const int Jump = 4;
     public const int Report = 11;
     public const int Join = 7;
     public const int Host = 3;
@@ -91,6 +69,7 @@ public static class ActionColour
     public const int Messages = 6;
     public const int Requests = 2;
     public const int PeopleHere = 5;
+    public const int Alerts = 11;
 
     // chats, the friends one and the session one
     public const int Send = 4;
@@ -136,20 +115,8 @@ public static class ActionColour
         return (int)(hash % Count);
     }
 
-    // nearest slot to an author's tint, false when its too grey to count as a colour or sits in the red kept for
-    // destroying
-    public static bool TrySlot(in color linear, out int slot, out bool red)
-    {
-        slot = 0;
-        red = false;
-        var (_, chroma, hue) = ToOklch(linear);
-        if (chroma < 0.035f)
-            return false;
-        red = hue < FirstHue - 20f || hue > LastHue + 20f;
-        float step = (LastHue - FirstHue) / (Count - 1);
-        slot = (int)MathF.Round((System.Math.Clamp(hue, FirstHue, LastHue) - FirstHue) / step);
-        return true;
-    }
+    // comes out linear like the rest
+    public static color Shade(float lightness, float chroma, float hue) => Oklch(lightness, chroma, hue);
 
     private static int Wrap(int slot) => ((slot % Count) + Count) % Count;
 
@@ -178,20 +145,6 @@ public static class ActionColour
         return (4.0767416621f * l - 3.3077115913f * m + 0.2309699292f * s,
             -1.2684380046f * l + 2.6097574011f * m - 0.3413193965f * s,
             -0.0041960863f * l - 0.7034186147f * m + 1.7076147010f * s);
-    }
-
-    private static (float L, float C, float H) ToOklch(in color linear)
-    {
-        float l = MathF.Cbrt(0.4122214708f * linear.r + 0.5363325363f * linear.g + 0.0514459929f * linear.b);
-        float m = MathF.Cbrt(0.2119034982f * linear.r + 0.6806995451f * linear.g + 0.1073969566f * linear.b);
-        float s = MathF.Cbrt(0.0883024619f * linear.r + 0.2817188376f * linear.g + 0.6299787005f * linear.b);
-        float lightness = 0.2104542553f * l + 0.7936177850f * m - 0.0040720468f * s;
-        float a = 1.9779984951f * l - 2.4285922050f * m + 0.4505937099f * s;
-        float b = 0.0259040371f * l + 0.7827717662f * m - 0.8086757660f * s;
-        float hue = MathF.Atan2(b, a) * 180f / MathF.PI;
-        if (hue < 0f)
-            hue += 360f;
-        return (lightness, MathF.Sqrt(a * a + b * b), hue);
     }
 
     private static float Cube(float x) => x * x * x;

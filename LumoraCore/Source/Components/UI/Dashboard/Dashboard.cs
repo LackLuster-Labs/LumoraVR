@@ -30,6 +30,7 @@ public class Dashboard : UIComponent, IUIDropTarget
     private const long QuickOrder = 15L;
     private const long WindowsOrder = 20L;
     private const long ShellOrder = 30L;
+    private const long DialogOrder = 40L;
     // snap guide is dashed so it reads as a preview, not a window
     private const float GuideDash = 14f;
     private const float GuideGap = 9f;
@@ -70,15 +71,26 @@ public class Dashboard : UIComponent, IUIDropTarget
     private float2 _guideDashed;
     private Slot? _tip;
     private Text? _tipText;
+    private DashDialog? _dialog;
+    private int _lifted;
     private Slot? _quickSlot;
     private QuickMenu? _quick;
-    private DashModeLink? _simpleLink;
+    private Image? _veil;
     private bool _simple;
 
     public IReadOnlyList<DashboardScreen> Screens => _screens;
 
-    // keyboard target, the front window or the desk when theres none
-    public DashboardScreen? CurrentScreen => _workspace?.Focused?.Screen ?? _desk;
+    // the screen that gets the keyboard. in the simple menu its that menus own screen, but account dialogs type through the
+    // desk
+    public DashboardScreen? CurrentScreen
+    {
+        get
+        {
+            if (_simple && Quick is { } quick)
+                return _topBar?.Account is { DialogOpen: true } ? _desk : quick.KeyTarget ?? _desk;
+            return Dialog?.Screen ?? _workspace?.Focused?.Screen ?? _desk;
+        }
+    }
 
     public DashboardScreen? DeskScreen => _desk;
     public DashWorkspace? Workspace => _workspace;
@@ -86,6 +98,7 @@ public class Dashboard : UIComponent, IUIDropTarget
     public DashStatusIsland? Island => _island;
     public DashTopBar? TopBar => _topBar;
     public DashSnapPicker? SnapPicker => _snapPicker;
+    public DashDialog? Dialog => _dialog is { IsDestroyed: false } dialog ? dialog : null;
     public Canvas? Canvas => _canvas;
     public Slot? ScreenHostSlot => _windowsSlot;
     public Slot? DeskSlot => _deskSlot;
@@ -96,7 +109,6 @@ public class Dashboard : UIComponent, IUIDropTarget
     // the quick menu in place of the desk, dock, bar and island
     public bool Simple => _simple;
     public QuickMenu? Quick => _quick is { IsDestroyed: false } quick ? quick : null;
-    public DashModeLink? SimpleLink => _simpleLink;
     public event Action<bool>? ModeChanged;
 
     // depth-writing material shared by every window backing, hides what's under a window
@@ -199,7 +211,6 @@ public class Dashboard : UIComponent, IUIDropTarget
         var window = _workspace!.AddWindow(KeyFor(typeof(T), label), label, icon ?? "workspace", tint, showInNav, dockGroup,
             DefaultSizeFor(typeof(T)), MinSizeFor(typeof(T)));
         window.OpensFilled = OpensFilledFor(typeof(T));
-        window.MaxSize = MaxSizeFor(typeof(T));
         var slot = window.Body!.AddSlot(label);
         Fill(slot.AttachComponent<RectTransform>());
         var screen = slot.AttachComponent<T>();
@@ -240,9 +251,7 @@ public class Dashboard : UIComponent, IUIDropTarget
         if (type == typeof(GroupsScreen)) return new float2(1000f, 620f);
         if (type == typeof(PeopleScreen)) return new float2(1000f, 620f);
         if (type == typeof(FileBrowserScreen)) return new float2(800f, 540f);
-        // tall enough for the card and the supporters panel under it, 542 of content plus bar and inset
-        if (type == typeof(ExitScreen)) return new float2(660f, 620f);
-        if (type == typeof(DebugScreen)) return new float2(600f, 460f);
+        if (type == typeof(DebugScreen)) return new float2(880f, 580f);
         return new float2(420f, 320f);
     }
 
@@ -255,16 +264,12 @@ public class Dashboard : UIComponent, IUIDropTarget
         if (type == typeof(GroupsScreen)) return new float2(460f, 500f);
         if (type == typeof(PeopleScreen)) return new float2(460f, 500f);
         if (type == typeof(SettingsScreen)) return new float2(600f, 440f);
-        if (type == typeof(DesktopScreen)) return new float2(DesktopScreen.StripWidth + 2f * DashWindow.BodyInset, 380f);
-        if (type == typeof(ExitScreen)) return new float2(480f, 600f);
+        if (type == typeof(DesktopScreen)) return new float2(560f, 400f);
         if (type == typeof(FileBrowserScreen)) return new float2(460f, 400f);
         if (type == typeof(DebugScreen)) return new float2(480f, 360f);
         if (type == typeof(DashboardScreen)) return new float2(300f, 200f);
         return new float2(380f, 280f);
     }
-
-    private static float2 MaxSizeFor(Type type)
-        => type == typeof(ExitScreen) ? new float2(700f, 720f) : new float2(3200f, 2000f);
 
     public DashWindow? WindowOf(DashboardScreen? screen) => _workspace?.WindowOf(screen);
 
@@ -272,6 +277,11 @@ public class Dashboard : UIComponent, IUIDropTarget
     // the desk gets it by having no window in front
     public void SwitchTo(DashboardScreen screen)
     {
+        if (_simple && Quick is { } quick)
+        {
+            quick.Present(screen);
+            return;
+        }
         if (ReferenceEquals(screen, _desk))
         {
             _workspace?.FocusDesk();
@@ -286,8 +296,10 @@ public class Dashboard : UIComponent, IUIDropTarget
     public void OpenFilled(DashboardScreen screen)
     {
         SwitchTo(screen);
+        if (_simple)
+            return;
         var window = WindowOf(screen);
-        if (window != null && window.Snap != DashWindow.WindowSnap.Fill)
+        if (window is { IsDialog: false } && window.Snap != DashWindow.WindowSnap.Fill)
             _workspace!.ApplySnap(window, DashWindow.WindowSnap.Fill);
     }
 
@@ -297,8 +309,10 @@ public class Dashboard : UIComponent, IUIDropTarget
     // re-showing also makes screens refresh
     public void ForceRebuild()
     {
-        _desk?.ShowScreen();
-        Quick?.Refresh();
+        if (_simple && Quick is { } quick)
+            quick.Wake();
+        else
+            _desk?.ShowScreen();
         if (_workspace != null)
         {
             foreach (var window in _workspace.Windows)
@@ -307,6 +321,7 @@ public class Dashboard : UIComponent, IUIDropTarget
                     window.Screen?.ShowScreen();
             }
         }
+        Dialog?.Screen?.ShowScreen();
         _canvas?.MarkDirty();
     }
 
@@ -334,16 +349,21 @@ public class Dashboard : UIComponent, IUIDropTarget
         (_desk as HomeScreen)?.SaveDesk();
     }
 
-    // the quick menu stands in for the desk, dock, bar and island, the screens stay as they are and open filled over it.
-    // windows open when it comes in go to the side so it shows, the big dash keeps whatever was open - xlinka
+    // the simple menu replaces the desk, dock, bar and island and takes the app screens into itself. open windows get
+    // minimised and only get their screens back when the big dash returns - xlinka
     public void SetSimple(bool simple)
     {
         EnsureBuilt();
         if (simple == _simple)
             return;
+        CloseDialog();
         _simple = simple;
         if (simple)
             EnsureQuick();
+        else
+            _quick?.ReturnScreens();
+        if (_veil != null)
+            _veil.Tint.Value = simple ? color.Transparent : DashTheme.Veil;
         _topBar?.SetPopover(false);
         _topBar?.SetVoiceOpen(false);
         _topBar?.SetMoreOpen(false);
@@ -367,16 +387,11 @@ public class Dashboard : UIComponent, IUIDropTarget
         ModeChanged?.Invoke(simple);
     }
 
-    // the big dash's way to the quick menu, under everything else on the desk so it only shows with the desk clear.
-    // the user's own dash only, a dash on a stand in a world has no mode
-    public void ShowModeLink()
+    // the users own dash only, one on a stand in a world has no mode to switch
+    public void ShowModeButton()
     {
         EnsureBuilt();
-        if (_simpleLink != null && !_simpleLink.IsDestroyed)
-            return;
-        var slot = SettingsUI.Child(_deskSlot!, "SimpleLink", float2.Zero, float2.Zero, new float2(4f, 0f), new float2(244f, 28f));
-        _simpleLink = slot.AttachComponent<DashModeLink>();
-        _simpleLink.Setup(this, EngineSettings.InterfaceMode.Simple, QuickLocale.ToSimple, TextHorizontalAlignment.Left);
+        _topBar?.ShowModeButton();
     }
 
     private void EnsureQuick()
@@ -424,17 +439,58 @@ public class Dashboard : UIComponent, IUIDropTarget
     public float2 CanvasPoint(in float2 topDown)
         => new(topDown.x - Size.Value.x * 0.5f, Size.Value.y * 0.5f - topDown.y);
 
+    internal void ShowDialog(DashWindow window)
+    {
+        if (_dialog == null || _dialog.IsDestroyed)
+        {
+            var slot = Slot.AddSlot("Dialog");
+            slot.OrderOffset.Value = DialogOrder;
+            Fill(slot.AttachComponent<RectTransform>());
+            _dialog = slot.AttachComponent<DashDialog>();
+            _dialog.Bind(this);
+        }
+        // popovers draw over everything, left open they sit on top of the dark
+        _topBar?.SetPopover(false);
+        _topBar?.SetVoiceOpen(false);
+        _topBar?.SetMoreOpen(false);
+        _topBar?.SetStatusOpen(false);
+        _snapPicker?.Close();
+        ShowDockTip(null, default);
+        _dialog.Show(window);
+    }
+
+    public bool CloseDialog()
+    {
+        if (Dialog is not { IsOpen: true } dialog)
+            return false;
+        dialog.Close();
+        return true;
+    }
+
+    internal void DialogChanged()
+    {
+        SetStackHeight(_lifted);
+        NotifyFocus();
+        _canvas?.MarkDirty();
+    }
+
     // STACK
 
     // shell sits one step above the top lifted window, overlays one step above that
     internal void SetStackHeight(int lifted)
     {
+        _lifted = lifted;
         float shell = DashWorkspace.LiftStep * (lifted + 1);
         if (_shellLayer != null && !_shellLayer.IsDestroyed && _shellLayer.Lift.Value != shell)
             _shellLayer.Lift.Value = shell;
         if (_canvas != null)
         {
             float overlay = shell + DashWorkspace.LiftStep;
+            if (Dialog is { IsOpen: true } dialog)
+            {
+                dialog.SetLift(overlay);
+                overlay += DashWorkspace.LiftStep * 2f;
+            }
             if (_canvas.OverlayLift != overlay)
             {
                 _canvas.OverlayLift = overlay;
@@ -647,6 +703,7 @@ public class Dashboard : UIComponent, IUIDropTarget
         // a veil, not a wall. the capture already sits over a blurred darkened world, this only calms the room behind the widgets
         var background = Slot.GetComponent<Image>() ?? Slot.AttachComponent<Image>();
         background.Tint.Value = DashTheme.Veil;
+        _veil = background;
 
         _rounded = Slot.AddSlot("Theme").AttachComponent<RoundedRectTextureProvider>();
         _rounded.Size.Value = 48;
@@ -719,7 +776,7 @@ public class Dashboard : UIComponent, IUIDropTarget
         // hangs over the window beside the dock, so it covers like a window
         var panel = _tip.AttachComponent<RoundedPanel>();
         panel.CornerRadius.Value = 8f;
-        panel.Color.Value = DashTheme.GlassWindow;
+        panel.Color.Value = DashTheme.Panel;
         panel.OutlineColor.Value = DashTheme.OutlineStrong;
         panel.OutlineThickness.Value = DashTheme.OutlineWidth;
         panel.Material.Target = _backing!;

@@ -231,7 +231,10 @@ public class UserspaceDashboard : UIComponent
         {
             var canvas = _canvasSlot?.GetComponent<Canvas>();
             if (canvas != null && canvas.ConsumeRenderRequested())
+            {
+                FrameLayout(canvas);
                 _renderTexture?.Asset?.RequestRender();
+            }
 
             // UVs can arrive before the bloody font atlas so render again after the generation changes
             // wait out the rebuild and leave the generation pending till that render can actually run - xlinka
@@ -625,6 +628,14 @@ public class UserspaceDashboard : UIComponent
     {
         IsOpen.Value = false;
         SetDashboardOpenFlag(false);
+        // an unanswered dialog gets dropped on close, and the capture has to redraw without it or it flashes up next time
+        bool asked = _dashboard?.CloseDialog() == true;
+        if (asked || _dashboard is { Simple: true })
+        {
+            if (_parkIn == 0)
+                World?.RunInUpdates(1, StepParking);
+            _parkIn = ParkFrames;
+        }
         ApplyOpenState();
         _dashboard?.FlushLayout();
         // the quick menu is where the dash opens next time, app windows wait minimised with what they had
@@ -633,6 +644,30 @@ public class UserspaceDashboard : UIComponent
             dash.Workspace?.MinimizeAll();
             dash.Quick?.Reset();
         }
+    }
+
+    // frames the rig keeps running after close. the simple menu goes back to its first page and that has to be laid out and
+    // captured, or the next open flashes the bloody old page for a frame or two - xlinka
+    private const int ParkFrames = 12;
+    private int _parkIn;
+
+    private void StepParking()
+    {
+        if (IsDestroyed || IsOpen.Value || _parkIn <= 0)
+        {
+            _parkIn = 0;
+            return;
+        }
+        var canvas = _canvasSlot?.GetComponent<Canvas>();
+        if (canvas != null && canvas.ConsumeRenderRequested())
+        {
+            FrameLayout(canvas);
+            _renderTexture?.Asset?.RequestRender();
+        }
+        if (--_parkIn > 0)
+            World?.RunInUpdates(1, StepParking);
+        else
+            ApplyOpenState();
     }
 
     private static void SetDashboardOpenFlag(bool value)
@@ -685,17 +720,42 @@ public class UserspaceDashboard : UIComponent
             canvas.TouchTarget = touch;
         if (w == _captureWidth && h == _captureHeight && capture == _capturePixels) return;
 
+        bool sameLayout = w == _captureWidth && h == _captureHeight;
         _captureWidth = w;
         _captureHeight = h;
         _capturePixels = capture;
+        _captureOnPhone = compact < 1f;
         if (_dashboard != null) _dashboard.Size.Value = new float2(w, h);
-        if (_renderTexture != null)
+        // only the resolution changed, no relayout so no redraw comes by itself either
+        if (sameLayout && _renderTexture != null)
         {
             _renderTexture.Size.Value = capture;
-            _renderTexture.OrthographicSize.Value = h * CanvasScale;
+            _renderTexture.ApplyNow();
         }
         if (_displayMesh != null)
             _displayMesh.Size.Value = new float2(DisplayHeight.Value * ((float)w / h), DisplayHeight.Value);
+    }
+
+    // the canvas takes a few frames to lay out at a new size. frame it at that size straight away and the old layout loses its
+    // sides or gets bare bands on every bloody step of a window drag, so the frame follows the layout that is really
+    // drawn and the picture just stretches a few percent till then - xlinka
+    private bool _captureOnPhone;
+
+    private void FrameLayout(Canvas canvas)
+    {
+        if (_renderTexture == null)
+            return;
+        int w = (int)MathF.Round(canvas.DrawnSize.x), h = (int)MathF.Round(canvas.DrawnSize.y);
+        if (w <= 0 || h <= 0)
+            return;
+        var pixels = w == _captureWidth && h == _captureHeight ? _capturePixels
+            : CaptureSize(Engine.Current?.InputInterface, w, h, _captureOnPhone);
+        float framed = h * CanvasScale;
+        if (_renderTexture.Size.Value == pixels && _renderTexture.OrthographicSize.Value == framed)
+            return;
+        _renderTexture.Size.Value = pixels;
+        _renderTexture.OrthographicSize.Value = framed;
+        _renderTexture.ApplyNow();
     }
 
     // the UI size row sits on the dash it sizes, so a new size waits for the press to let go, or the dash would move
@@ -763,7 +823,11 @@ public class UserspaceDashboard : UIComponent
 
     public bool FeedEscape()
     {
-        return KeyScreen is IDashboardKeyInput k && k.ConsumeEscape();
+        if (KeyScreen is IDashboardKeyInput k && k.ConsumeEscape())
+            return true;
+        if (!IsOpen.Value || PanelTakesKeys || _dashboard == null)
+            return false;
+        return _dashboard.CloseDialog() || _dashboard is { Simple: true, Quick: { } menu } && menu.StepBack();
     }
 
     public bool FeedKey(DashboardKey key)
@@ -835,6 +899,10 @@ public class UserspaceDashboard : UIComponent
         var forward = _canvasSlot.Forward;
         canvas.UpdatePointer(source, pointerId, worldPoint + forward * RigReach(reach), -forward, pressed, World?.LocalUser);
     }
+
+    // share is a fraction of the surface size measured from the middle
+    internal bool Covers(in float2 share)
+        => _dashboard is not { Simple: true, Quick: { } menu } || menu.Covers(new float2(share.x * _captureWidth, share.y * _captureHeight));
 
     // reach as the same angle at the rig, hover hold and drag slop are angles at the pointers distance
     // rig scale differs from the surface so a fixed reach gives a fixed pixel count at any reach
@@ -1088,12 +1156,18 @@ public class UserspaceDashboard : UIComponent
         // workspace. home widget positions persist
         dash.RestoreLayout(persist: false);
         home.RestoreDesk(persist: true);
-        dash.ShowModeLink();
+        dash.ShowModeButton();
         ApplyMode();
     }
 
     // which dash this person picked follows the account, so a change from any machine or page lands here next frame
-    private void ApplyMode() => _dashboard?.SetSimple(EngineSettings.UiMode == EngineSettings.InterfaceMode.Simple);
+    private void ApplyMode()
+    {
+        if (_dashboard == null)
+            return;
+        _dashboard.SetSimple(EngineSettings.UiMode == EngineSettings.InterfaceMode.Simple);
+        DashGlass.SetPlain(_displayMaterial, _dashboard.Simple);
+    }
 
     private void ApplyOpenState()
     {
@@ -1102,7 +1176,7 @@ public class UserspaceDashboard : UIComponent
 
         // rig lives beside this slot so closing the dash doesnt park it, deactivate it and pause the viewport
         // or a closed dash keeps rendering at full resolution for fuck all. stays on during startup warm-up
-        bool runRig = open || !_rigWarmed;
+        bool runRig = open || !_rigWarmed || _parkIn > 0;
         if (_renderRig != null && !_renderRig.IsDestroyed)
             _renderRig.ActiveSelf.Value = runRig;
         _renderTexture?.Asset?.SetRenderEnabled(runRig);

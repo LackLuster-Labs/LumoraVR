@@ -77,15 +77,9 @@ public sealed class StreamAudioWidgetPreset : HomeWidgetPreset
             return;
         }
 
-        var tint = IconTint;
-        color fill = streaming ? color.Lerp(DashTheme.Surface, tint, 0.62f) : DashTheme.GlassCard;
-        SetCardRamp(_driver, fill, streaming ? color.Lerp(DashTheme.Surface, tint, 0.72f) : DashTheme.GlassCardHover,
-            streaming ? color.Lerp(DashTheme.Surface, tint, 0.52f) : DashTheme.GlassCardPressed);
+        PaintPicked(_driver, streaming, IconTint);
         if (_title != null && !_title.IsDestroyed)
-        {
             ListingStyle.SetText(_title, (streaming ? "Widget.Voice.StopStreaming".AsLocale("Stop streaming") : "Widget.Voice.StreamAudio".AsLocale("Stream audio")).Resolve());
-            ListingStyle.SetTextColor(_title, WidgetScreen.OnFill(fill));
-        }
         if (_hint != null && !_hint.IsDestroyed)
             ListingStyle.SetText(_hint, streaming ? "Widget.Voice.Streaming".AsLocale("Streaming").Resolve() : string.Empty);
         Repaint();

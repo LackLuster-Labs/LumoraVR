@@ -26,7 +26,7 @@ public sealed class UiModePanel : Component
     public static readonly LocaleText Title = "Quick.Mode.Title".AsLocale("Menu and turning");
     public static readonly LocaleText Message = "Quick.Mode.Message".AsLocale("Choose a menu and how you turn in VR. You can change both in Settings.");
     public static readonly LocaleText SimpleName = "Quick.Mode.Simple".AsLocale("Simple");
-    public static readonly LocaleText SimpleHint = "Quick.Mode.Simple.Hint".AsLocale("One small menu with worlds, avatars, friends, groups and your settings. Best if you are new here.");
+    public static readonly LocaleText SimpleHint = "Quick.Mode.Simple.Hint".AsLocale("A small menu for quick things and a big one for worlds, friends and everything you own. Best if you are new here.");
     public static readonly LocaleText AdvancedName = "Quick.Mode.Advanced".AsLocale("Advanced");
     // as long as the simple card's, the two cards' pictures and names then line up when both are centred
     public static readonly LocaleText AdvancedHint = "Quick.Mode.Advanced.Hint".AsLocale("The full dashboard, with app windows, widgets and every building tool. Best if you build or script.");
@@ -214,18 +214,56 @@ public sealed class UiModePanel : Component
     private static void DrawSimple(Slot area)
     {
         SettingsUI.Panel(area, DashTheme.Field, color.Transparent, DashTheme.RadiusControl);
-        var panel = SettingsUI.Child(area, "Menu", new float2(0.22f, 0.08f), new float2(0.78f, 0.92f), float2.Zero, float2.Zero);
-        SettingsUI.Panel(panel, DashTheme.Panel, DashTheme.OutlineStrong, 6f);
-        Box(panel, "Header", new float2(0.06f, 0.8f), new float2(0.94f, 0.92f), DashTheme.Surface, 3f);
-        int[] hues = { ActionColour.Worlds, ActionColour.Avatar, ActionColour.Friends, ActionColour.Inventory };
+        const float tall = 78f, smallWide = 66f, bigWide = 134f, gap = 10f;
+        float left = -(smallWide + gap + bigWide) * 0.5f;
+        DrawSmallMenu(Menu(area, "Small", left, smallWide, tall));
+        DrawBigMenu(Menu(area, "Big", left + smallWide + gap, bigWide, tall));
+    }
+
+    private static Slot Menu(Slot area, string name, float left, float width, float height)
+    {
+        var slot = SettingsUI.Child(area, name, new float2(0.5f, 0.5f), new float2(0.5f, 0.5f),
+            new float2(left, -height * 0.5f), new float2(left + width, height * 0.5f));
+        SettingsUI.Panel(slot, DashTheme.Panel, DashTheme.OutlineStrong, 6f);
+        return slot;
+    }
+
+    private static void DrawSmallMenu(Slot panel)
+    {
+        Box(panel, "Face", new float2(0.07f, 0.85f), new float2(0.19f, 0.95f), DashTheme.Accent, 4f);
+        Box(panel, "Name", new float2(0.24f, 0.88f), new float2(0.52f, 0.92f), DashTheme.TextMuted, 1.5f);
+        int[] hues = { ActionColour.Worlds, ActionColour.Avatar, ActionColour.Friends, ActionColour.Inventory,
+            ActionColour.GoHome, ActionColour.Respawn, ActionColour.Safety, ActionColour.Seated };
+        for (int i = 0; i < hues.Length; i++)
+        {
+            float x = 0.07f + i % 4 * 0.2225f;
+            float y = i < 4 ? 0.6f : 0.39f;
+            Box(panel, "Tile" + i, new float2(x, y), new float2(x + 0.1925f, y + 0.17f), ActionColour.Of(hues[i]).WithAlpha(0.55f), 3f);
+        }
+        Box(panel, "Sound", new float2(0.07f, 0.25f), new float2(0.93f, 0.34f), DashTheme.Surface, 3f);
+        Box(panel, "Tabs", new float2(0.07f, 0.06f), new float2(0.93f, 0.18f), DashTheme.Surface, 3f);
+        Box(panel, "Tab", new float2(0.07f, 0.06f), new float2(0.22f, 0.18f), QuickMenu.HomeHue.WithAlpha(0.6f), 3f);
+    }
+
+    private static void DrawBigMenu(Slot panel)
+    {
+        Box(panel, "Face", new float2(0.035f, 0.85f), new float2(0.095f, 0.95f), DashTheme.Accent, 4f);
+        Box(panel, "Name", new float2(0.12f, 0.88f), new float2(0.28f, 0.92f), DashTheme.TextMuted, 1.5f);
         for (int i = 0; i < 4; i++)
         {
-            float x = 0.06f + i * 0.225f;
-            Box(panel, "Tile" + i, new float2(x, 0.5f), new float2(x + 0.19f, 0.72f), ActionColour.Of(hues[i]).WithAlpha(0.55f), 3f);
-            Box(panel, "Small" + i, new float2(x, 0.28f), new float2(x + 0.19f, 0.44f), DashTheme.Surface, 3f);
+            float y = 0.68f - i * 0.13f;
+            Box(panel, "Row" + i, new float2(0.035f, y), new float2(0.23f, y + 0.1f),
+                i == 0 ? ActionColour.Of(ActionColour.Worlds).WithAlpha(0.55f) : DashTheme.Surface, 3f);
         }
-        Box(panel, "Tabs", new float2(0.06f, 0.07f), new float2(0.94f, 0.19f), DashTheme.Surface, 3f);
-        Box(panel, "Tab", new float2(0.06f, 0.07f), new float2(0.24f, 0.19f), QuickMenu.HomeHue.WithAlpha(0.6f), 3f);
+        int[] hues = { ActionColour.Avatar, ActionColour.Inventory, ActionColour.Friends, ActionColour.GoHome, ActionColour.Respawn, ActionColour.Safety };
+        for (int i = 0; i < hues.Length; i++)
+        {
+            float x = 0.275f + i % 3 * 0.235f;
+            float y = i < 3 ? 0.54f : 0.27f;
+            Box(panel, "Card" + i, new float2(x, y), new float2(x + 0.215f, y + 0.24f), ActionColour.Of(hues[i]).WithAlpha(0.4f), 3f);
+        }
+        Box(panel, "Tabs", new float2(0.035f, 0.06f), new float2(0.965f, 0.18f), DashTheme.Surface, 3f);
+        Box(panel, "Tab", new float2(0.17f, 0.06f), new float2(0.3f, 0.18f), ActionColour.Of(ActionColour.Worlds).WithAlpha(0.6f), 3f);
     }
 
     private static void DrawAdvanced(Slot area)

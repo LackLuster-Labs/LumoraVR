@@ -37,7 +37,7 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
         CameraWidgetLocale.PageUsers, CameraWidgetLocale.PageStream, CameraWidgetLocale.PageChat,
     };
 
-    public static IReadOnlyList<string> PageTitles => PageNames;
+    public static IReadOnlyList<Localization.LocaleText> PageTitles => PageLabels;
 
     private const float TabsTop = 10f;
     private const float TabsHeight = 28f;
@@ -934,6 +934,7 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
             var text = Label(Row(lines, "Line" + i, i * ChatLinePitch, ChatLineHeight, 0f, 0f), "Text", string.Empty,
                 DashTheme.FontSmall, DashTheme.Text, TextHorizontalAlignment.Left, float2.Zero, float2.One, float2.Zero, float2.Zero);
             text.RichText.Value = true;
+            text.TrueTagColors.Value = true;
             _chatLines[i] = text;
         }
 

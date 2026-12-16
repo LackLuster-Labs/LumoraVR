@@ -1,16 +1,18 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using System.Collections.Generic;
 using Helio.UI;
 using Lumora.Core;
 using Lumora.Core.Assets;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
 [ComponentCategory("Hidden")]
 [UserspaceOnly]
-public sealed class ConnectionWidgetPreset : WidgetPreset
+public sealed class ConnectionWidgetPreset : WidgetPreset, ILocaleLineHolder
 {
     public readonly AssetRef<FontSet> Font;
     public readonly Sync<string> StatusText;
@@ -74,6 +76,12 @@ public sealed class ConnectionWidgetPreset : WidgetPreset
 
     // what the label last showed -1 offline 0 solo -2 guest N hosting N others, only rebuilt when it changes
     private int _shownState = int.MinValue;
+
+    public void SwapLines(Dictionary<string, string> keys)
+    {
+        _shownState = int.MinValue;
+        RefreshStatus();
+    }
 
     // same source as DebugScreen.BuildNetworkInfo, Engine.Current.ActiveSessionTransferer.Session. no session =
     // offline, only the local user = solo, else connected with a peer count

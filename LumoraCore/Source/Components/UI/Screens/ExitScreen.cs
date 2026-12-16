@@ -19,19 +19,12 @@ namespace Lumora.Core.Components.UI;
 [ComponentCategory("Hidden")]
 public sealed class ExitScreen : DashboardScreen
 {
-    private const float CornerRadius = DashTheme.RadiusCard;
-
-    private static readonly color CardFill = DashTheme.Surface;
-    private static readonly color CardBorder = DashTheme.Outline;
-    private static readonly color SaveFill = DashTheme.Accent;
-    private static readonly color DiscardFill = DashTheme.Negative;
     private static readonly color TextPrimary = DashTheme.Text;
     private static readonly color TextDim = DashTheme.TextDim;
 
     // Exit and Save only shows while the home has unsaved changes
     // checked once a second while the screen is up, the check hashes the whole home
     private const double SaveCheckSeconds = 1.0;
-    private static readonly color SaveOffFill = DashTheme.SurfaceHover;
     private static readonly LocaleText Message = "Exit.Message".AsLocale("Save your home, or exit and discard its changes.");
     private static readonly LocaleText NothingToSave = "Exit.NothingToSave".AsLocale("Your home has nothing new to save.");
 
@@ -40,19 +33,31 @@ public sealed class ExitScreen : DashboardScreen
     private Text? _titleText;
     private Text? _messageText;
     private Slot? _buttonsSlot;
-    private Button? _saveButton;
+    private Answer? _save;
     private bool _saveOffered = true;
     private double _nextSaveCheck = double.NegativeInfinity;
     private bool _exiting;
 
-    // supporters panel sits under the card and the pair centres as one block, with no list the card keeps its normal spot
-    // paired the card hugs its content, 28 + 46 + 18 + 30 + 18 + 60 + 18 + 22 + 28 = 268, no dead band over the panel
-    private const float CardHalfHeight = 160f;
-    // the panel is 214 with the cloud's three looser lines, the pair 268 + 14 + 214 = 496 centred
-    private const float PairedCardBottom = -20f;
-    private const float PairedCardTop = 248f;
-    private const float PanelBottom = -248f;
-    private const float PanelTop = -34f;
+    private sealed class Answer
+    {
+        public RoundedButton Button = null!;
+        public RoundedPanel Plate = null!;
+        public Text Word = null!;
+        public color Hue;
+        public bool Main;
+        public bool Offered = true;
+        public bool Hovered;
+    }
+
+    // ask card is 14 + 30 + 10 + 26 + 10 + 46 + 10 + 18 + 12, the supporters card under it 214 with the clouds three
+    // looser lines. side by side when the dash is too low for both
+    private const float AskTall = 176f;
+    private const float ThanksTall = 214f;
+    private const float PairGap = 12f;
+    private const float Margin = 16f;
+    private const float MaxWidth = 600f;
+    private const float BesideWidth = 860f;
+    private const float BesideLeast = 700f;
     private const float CloudHeight = 60f;
     // a little air between the cloud's lines so underscores clear the line below
     private const float CloudLineSpacing = 1.15f;
@@ -107,45 +112,52 @@ public sealed class ExitScreen : DashboardScreen
         _cardRect = cardRect;
         cardRect.AnchorMin.Value = new float2(0.5f, 0.5f);
         cardRect.AnchorMax.Value = new float2(0.5f, 0.5f);
-        cardRect.OffsetMin.Value = new float2(-300f, -160f);
-        cardRect.OffsetMax.Value = new float2(300f, 160f);
-        ApplyRoundedPanel(card, CardFill, CardBorder);
-        var cardPanel = card.GetComponent<BorderedImage>();
-        if (cardPanel != null)
-            cardPanel.Borders.Value = new float4(DashTheme.RadiusPanel, DashTheme.RadiusPanel,
-                DashTheme.RadiusPanel, DashTheme.RadiusPanel);
+        cardRect.OffsetMin.Value = new float2(-MaxWidth * 0.5f, -AskTall * 0.5f);
+        cardRect.OffsetMax.Value = new float2(MaxWidth * 0.5f, AskTall * 0.5f);
 
         var col = card.AttachComponent<VerticalLayout>();
-        col.Spacing.Value = 18f;
-        col.PaddingLeft.Value = 28f;
-        col.PaddingRight.Value = 28f;
-        col.PaddingTop.Value = 28f;
-        col.PaddingBottom.Value = 28f;
+        col.Spacing.Value = 10f;
+        col.PaddingLeft.Value = 20f;
+        col.PaddingRight.Value = 20f;
+        col.PaddingTop.Value = 14f;
+        col.PaddingBottom.Value = 12f;
         col.StretchWidth.Value = true;
         col.StretchHeight.Value = false;
 
-        _titleText = AddLabel(card, "Title", "Exit.Title".AsLocale("Exit Lumora"), DashTheme.FontDisplay, TextPrimary, 46f);
+        _titleText = AddLabel(card, "Title", "Exit.Title".AsLocale("Exit Lumora"), 22f, TextPrimary, 30f).Shrinks();
         _titleText.Font.Target = _dashboard?.FontBold.Target ?? _dashboard?.Font.Target!;
-        _messageText = AddLabel(card, "Message", Message, DashTheme.FontBody, TextDim, 30f);
+        _messageText = AddLabel(card, "Message", Message, 14f, TextDim, 26f).Shrinks();
 
         _buttonsSlot = card.AddSlot("Buttons");
         _buttonsSlot.AttachComponent<RectTransform>();
-        SetFixedHeight(_buttonsSlot, 60f);
+        SetFixedHeight(_buttonsSlot, 46f);
         var row = _buttonsSlot.AttachComponent<HorizontalLayout>();
-        row.Spacing.Value = 14f;
+        row.Spacing.Value = 10f;
         row.StretchWidth.Value = true;
         row.StretchHeight.Value = true;
 
-        _saveButton = AddButton(_buttonsSlot, "Save", "Exit.Save".AsLocale("Exit and Save"), SaveFill, OnExitAndSave);
-        AddButton(_buttonsSlot, "Discard", "Exit.Discard".AsLocale("Exit and Discard"), DiscardFill, OnExitAndDiscard);
+        _save = AddAnswer(_buttonsSlot, "Save", "Exit.Save".AsLocale("Exit and Save"), DashTheme.Accent, true, OnExitAndSave);
+        AddAnswer(_buttonsSlot, "Discard", "Exit.Discard".AsLocale("Exit and Discard"), DashTheme.Negative, false, OnExitAndDiscard);
 
-        AddLabel(card, "Hint", "Exit.Hint".AsLocale("Settings are always kept. Close this window to cancel."), DashTheme.FontSmall, DashTheme.TextMuted, 22f);
+        AddLabel(card, "Hint", "Exit.Hint".AsLocale("Settings are always kept. Close this window to cancel."), DashTheme.FontSmall, DashTheme.TextMuted, 18f).Shrinks();
 
         BuildSupporters(builder.Current);
         RequestSupporters();
     }
 
-    // card is 600 wide when there's room, shrinks to the window otherwise
+    internal float Tall => HasSupporters ? AskTall + PairGap + ThanksTall : AskTall;
+
+    private bool HasSupporters => _supporters is { Count: > 0 };
+
+    protected internal override bool AsDialog => true;
+
+    protected internal override float2 DialogSize(in float2 room)
+    {
+        var stacked = new float2(MaxWidth + Margin * 2f, Tall + Margin * 2f);
+        return !HasSupporters || stacked.y <= room.y || room.x < BesideLeast ? stacked
+            : new float2(BesideWidth, ThanksTall + Margin * 2f);
+    }
+
     public override void OnCommonUpdate()
     {
         base.OnCommonUpdate();
@@ -154,18 +166,35 @@ public sealed class ExitScreen : DashboardScreen
             _nextSaveCheck = World.Time.TotalTime + SaveCheckSeconds;
             UpdateSaveOffer();
         }
-        bool paired = _supportersSlot is { IsDestroyed: false } panel && panel.ActiveSelf.Value;
-        if (paired)
+        if (_supportersSlot is { IsDestroyed: false } panel && panel.ActiveSelf.Value)
             TickSpotlight();
-        var rect = _cardRect;
+        Lay();
+    }
+
+    private void Lay()
+    {
         var host = RectTransform;
-        if (rect == null || rect.IsDestroyed || host == null)
+        if (_cardRect is not { IsDestroyed: false } ask || _supportersRect is not { IsDestroyed: false } thanks || host == null)
             return;
-        float half = System.MathF.Max(150f, System.MathF.Min(300f, host.ArrangedRect.width * 0.5f - 16f));
-        SettingsUI.SetOffsets(rect, new float2(-half, paired ? PairedCardBottom : -CardHalfHeight),
-            new float2(half, paired ? PairedCardTop : CardHalfHeight));
-        if (paired && _supportersRect is { IsDestroyed: false } panelRect)
-            SettingsUI.SetOffsets(panelRect, new float2(-half, PanelBottom), new float2(half, PanelTop));
+        var room = host.ArrangedRect;
+        if (room.height <= 1f)
+            return;
+        bool stacked = HasSupporters && room.height >= Tall;
+        bool beside = HasSupporters && !stacked && room.width >= BesideLeast;
+        Helio.UI.Listing.ListingStyle.SetActive(thanks.Slot, stacked || beside);
+        float width = System.MathF.Max(300f, System.MathF.Min(beside ? BesideWidth : MaxWidth, room.width - Margin * 2f));
+        float half = width * 0.5f;
+        if (beside)
+        {
+            float middle = PairGap * 0.5f;
+            SettingsUI.SetOffsets(ask, new float2(-half, -AskTall * 0.5f), new float2(-middle, AskTall * 0.5f));
+            SettingsUI.SetOffsets(thanks, new float2(middle, -ThanksTall * 0.5f), new float2(half, ThanksTall * 0.5f));
+            return;
+        }
+        float top = (stacked ? Tall : AskTall) * 0.5f;
+        SettingsUI.SetOffsets(ask, new float2(-half, top - AskTall), new float2(half, top));
+        if (stacked)
+            SettingsUI.SetOffsets(thanks, new float2(-half, -top), new float2(half, -top + ThanksTall));
     }
 
     protected override void OnShow()
@@ -182,11 +211,9 @@ public sealed class ExitScreen : DashboardScreen
         var rect = panel.AttachComponent<RectTransform>();
         rect.AnchorMin.Value = new float2(0.5f, 0.5f);
         rect.AnchorMax.Value = new float2(0.5f, 0.5f);
-        rect.OffsetMin.Value = new float2(-300f, PanelBottom);
-        rect.OffsetMax.Value = new float2(300f, PanelTop);
-        ApplyRoundedPanel(panel, CardFill, CardBorder);
-        if (panel.GetComponent<BorderedImage>() is { } fill)
-            fill.Borders.Value = new float4(DashTheme.RadiusPanel, DashTheme.RadiusPanel, DashTheme.RadiusPanel, DashTheme.RadiusPanel);
+        rect.OffsetMin.Value = new float2(-MaxWidth * 0.5f, -ThanksTall * 0.5f);
+        rect.OffsetMax.Value = new float2(MaxWidth * 0.5f, ThanksTall * 0.5f);
+        SettingsUI.Panel(panel, BigPaint.Card, BigPaint.CardRim, DashTheme.RadiusCard);
 
         var col = panel.AttachComponent<VerticalLayout>();
         col.Spacing.Value = 10f;
@@ -220,20 +247,11 @@ public sealed class ExitScreen : DashboardScreen
         _spotFace = PeopleAvatar.Build(face, _dashboard?.FontSemibold.Target ?? _dashboard?.Font.Target, 48f, 0f, 0f, 18f);
         _spotPictures = new PeoplePictureCache(face.AddSlot("Pictures"));
 
-        var info = spot.AddSlot("Info");
-        info.AttachComponent<RectTransform>();
-        var lines = info.AttachComponent<VerticalLayout>();
-        lines.Spacing.Value = 2f;
-        lines.StretchWidth.Value = true;
-        lines.StretchHeight.Value = false;
-        _spotName = AddLabel(info, "Name", LocaleText.Empty, DashTheme.FontBody, TextPrimary, 22f);
-        _spotName.Font.Target = _dashboard?.FontSemibold.Target ?? _dashboard?.Font.Target!;
-        _spotTier = AddLabel(info, "Tier", LocaleText.Empty, DashTheme.FontSmall, TextDim, 18f);
-        foreach (var line in new[] { _spotName, _spotTier })
-        {
-            line.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
-            line.WordWrap.Value = false;
-        }
+        row.CrossAlignment.Value = LayoutAlignment.Center;
+        var info = QuickCentre.Lines(spot, "Info", 2f);
+        _spotName = QuickCentre.Word(info, "Name", _dashboard?.FontSemibold.Target ?? _dashboard?.Font.Target, DashTheme.FontBody, TextPrimary,
+            TextHorizontalAlignment.Left);
+        _spotTier = QuickCentre.Word(info, "Tier", _dashboard?.Font.Target, DashTheme.FontSmall, TextDim, TextHorizontalAlignment.Left);
 
         _cloudText = AddLabel(panel, "Cloud", LocaleText.Empty, DashTheme.FontSmall, TextPrimary, CloudHeight);
         _cloudText.RichText.Value = true;
@@ -288,9 +306,10 @@ public sealed class ExitScreen : DashboardScreen
             return;
         _supporters = list;
         _spotPool.Clear();
-        bool shown = list != null && list.Count > 0;
-        if (panel.ActiveSelf.Value != shown)
-            panel.ActiveSelf.Value = shown;
+        Lay();
+        bool shown = HasSupporters;
+        if (!shown)
+            Helio.UI.Listing.ListingStyle.SetActive(panel, false);
         if (shown)
         {
             // the list comes tier sorted so the first entry's tier is the top one there is
@@ -491,8 +510,7 @@ public sealed class ExitScreen : DashboardScreen
         if (_cloudText?.RectTransform is { } rect && rect.ArrangedRect.width > 1f)
             return rect.ArrangedRect.width;
         float screen = RectTransform?.ArrangedRect.width ?? 0f;
-        float half = screen > 1f ? MathF.Max(150f, MathF.Min(300f, screen * 0.5f - 16f)) : 300f;
-        return half * 2f - 40f;
+        return (screen > 1f ? MathF.Max(300f, MathF.Min(MaxWidth, screen - Margin * 2f)) : MaxWidth) - 40f;
     }
 
     // which runs end a line, read off the shaped plain text by the source index of each line's last glyph
@@ -596,19 +614,16 @@ public sealed class ExitScreen : DashboardScreen
 
     private void UpdateSaveOffer()
     {
-        var button = _saveButton;
-        if (button == null || button.IsDestroyed)
+        if (_save is not { Button.IsDestroyed: false } save)
             return;
         var home = Lumora.Core.Engine.Current?.WorldManager?.GetWorldByName("LocalHome");
         bool offer = home != null && !home.IsDestroyed && home.HasUnsavedChanges();
         if (offer == _saveOffered)
             return;
         _saveOffered = offer;
-        button.Interactable.Value = offer;
-        if (button.Slot.GetComponent<BorderedImage>() is { } fill)
-            fill.Tint.Value = offer ? SaveFill : SaveOffFill;
-        if (button.Slot.GetComponentInChildren<Text>() is { } label)
-            label.Color.Value = offer ? WidgetScreen.OnFill(SaveFill) : DashTheme.TextMuted;
+        save.Offered = offer;
+        Helio.UI.Listing.ListingStyle.SetInteractable(save.Button, offer);
+        Paint(save);
         if (_messageText != null)
             LocaleTextRegistry.Bind(_messageText, offer ? Message : NothingToSave);
         Slot.GetComponentInParents<Canvas>()?.MarkDirty();
@@ -669,50 +684,40 @@ public sealed class ExitScreen : DashboardScreen
     }
 
     // fixed slot name, label translated separately, or the hierarchy changes with the UI language
-    private Button AddButton(Slot parent, string name, LocaleText label, color fill, System.Action onClick)
+    private Answer AddAnswer(Slot parent, string name, LocaleText label, in color hue, bool main, Action press)
     {
-        var buttonSlot = parent.AddSlot(name);
-        buttonSlot.AttachComponent<RectTransform>();
-        var element = buttonSlot.AttachComponent<LayoutElement>();
+        var slot = parent.AddSlot(name);
+        slot.AttachComponent<RectTransform>();
+        slot.AttachComponent<DrawBatchRoot>();
+        var element = slot.AttachComponent<LayoutElement>();
         element.FlexibleWidth.Value = 1f;
         element.FlexibleHeight.Value = 1f;
-
-        ApplyRoundedPanel(buttonSlot, fill, CardBorder);
-
-        var button = buttonSlot.AttachComponent<Button>();
-        // both buttons quit, sliding off before release is the last way out
-        button.ActOnRelease.Value = true;
-        button.Clicked += (_, _) => onClick();
-
-        var labelSlot = buttonSlot.AddSlot("Label");
-        var labelRect = labelSlot.AttachComponent<RectTransform>();
-        labelRect.AnchorMin.Value = float2.Zero;
-        labelRect.AnchorMax.Value = float2.One;
-        labelRect.OffsetMin.Value = float2.Zero;
-        labelRect.OffsetMax.Value = float2.Zero;
-        var text = labelSlot.AttachComponent<Text>();
-        text.Font.Target = _dashboard?.FontSemibold.Target ?? _dashboard?.Font.Target!;
-        text.Size.Value = DashTheme.FontBody;
-        text.Color.Value = WidgetScreen.OnFill(fill);
-        text.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
-        text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-        LocaleTextRegistry.Bind(text, in label);
-        return button;
+        var answer = new Answer { Hue = hue, Main = main };
+        answer.Plate = SettingsUI.Panel(slot, DashTheme.Surface, BigPaint.CardRim, DashTheme.RadiusControl + 2f);
+        answer.Button = slot.AttachComponent<RoundedButton>();
+        answer.Button.CornerRadius.Value = DashTheme.RadiusControl + 2f;
+        // both answers quit, so act on release and a press can still slide off to cancel
+        answer.Button.ActOnRelease.Value = true;
+        answer.Button.Clicked += (_, _) => press();
+        answer.Button.HoverEntered += _ => { answer.Hovered = true; Paint(answer); };
+        answer.Button.HoverExited += _ => { answer.Hovered = false; Paint(answer); };
+        answer.Word = SettingsUI.Label(slot, "Label", _dashboard?.FontSemibold.Target ?? _dashboard?.Font.Target, DashTheme.FontBody, TextPrimary,
+            TextHorizontalAlignment.Center, float2.Zero, float2.One, new float2(10f, 0f), new float2(-10f, 0f)).Shrinks();
+        answer.Word.HitTarget.Value = false;
+        LocaleTextRegistry.Bind(answer.Word, in label);
+        Paint(answer);
+        return answer;
     }
 
-    private void ApplyRoundedPanel(Slot slot, color fill, color border)
+    private static void Paint(Answer answer)
     {
-        var image = slot.AttachComponent<BorderedImage>();
-        image.Tint.Value = fill;
-        image.BorderTint.Value = border;
-        image.BorderThickness.Value = DashTheme.OutlineWidth;
-        var rounded = _dashboard?.RoundedSprite;
-        if (rounded != null)
-        {
-            image.Texture.Target = rounded;
-            image.NineSlice.Value = true;
-            image.Borders.Value = new float4(CornerRadius, CornerRadius, CornerRadius, CornerRadius);
-        }
+        if (answer.Plate.IsDestroyed)
+            return;
+        bool lit = answer.Hovered && answer.Offered;
+        var fill = !answer.Offered ? BigPaint.Card : answer.Main ? BigPaint.Mix(DashTheme.Panel, answer.Hue, lit ? 0.5f : 0.36f) : BigPaint.Soft(answer.Hue, lit);
+        var rim = !answer.Offered ? BigPaint.CardRim : answer.Main ? answer.Hue : BigPaint.SoftRim(answer.Hue, lit);
+        SettingsUI.SetPaint(answer.Plate, fill, rim);
+        Helio.UI.Listing.ListingStyle.SetTextColor(answer.Word, !answer.Offered ? DashTheme.TextMuted : answer.Main ? TextPrimary : DashTheme.NegativeHover);
     }
 
     private static void SetFixedHeight(Slot slot, float height)

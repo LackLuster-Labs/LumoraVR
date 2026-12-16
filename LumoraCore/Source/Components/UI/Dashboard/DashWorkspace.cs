@@ -152,6 +152,11 @@ public sealed class DashWorkspace : UIComponent
     // opens it, or brings it back from the dock or the room, then raises it
     public void Present(DashWindow window)
     {
+        if (window.IsDialog)
+        {
+            _dash?.ShowDialog(window);
+            return;
+        }
         switch (window.State)
         {
             case DashWindow.WindowState.Out:
@@ -170,6 +175,11 @@ public sealed class DashWorkspace : UIComponent
     // dock plate press, open and focused goes to the dock, open behind comes forward, anything else opens
     public void Toggle(DashWindow window)
     {
+        if (window.IsDialog && ReferenceEquals(_dash?.Dialog?.Screen, window.Screen))
+        {
+            _dash.CloseDialog();
+            return;
+        }
         if (window.State == DashWindow.WindowState.Open && ReferenceEquals(Focused, window))
             Minimize(window);
         else
@@ -229,6 +239,27 @@ public sealed class DashWorkspace : UIComponent
         // popped into the room so the panel shrinks away and returns the app to the window
         if (popped != null && !popped.IsDestroyed)
             popped.Retire(animate: true);
+        Restack();
+        Touch();
+    }
+
+    // the simple menu shows the screen itself, so its window minimises with no animation and a popped out one comes back in
+    internal void Lend(DashWindow window)
+    {
+        if (window.State == DashWindow.WindowState.Closed)
+            return;
+        var popped = window.Popped;
+        window.Popped = null;
+        if (popped != null && !popped.IsDestroyed)
+        {
+            popped.ReturnScreen(hide: true);
+            popped.Retire(animate: false);
+        }
+        window.CancelMotion();
+        window.State = DashWindow.WindowState.Minimized;
+        window.SetShown(false);
+        if (ReferenceEquals(_focused, window))
+            _focused = TopOpen();
         Restack();
         Touch();
     }
@@ -1025,7 +1056,7 @@ public sealed class DashWorkspace : UIComponent
                 continue;
             var window = WindowByKey(parts[i].Substring(0, eq));
             var fields = parts[i].Substring(eq + 1).Split(',');
-            if (window == null || window.Screen == null || window.Placeholder || window.State == DashWindow.WindowState.Out
+            if (window == null || window.Screen == null || window.IsDialog || window.Placeholder || window.State == DashWindow.WindowState.Out
                 || fields.Length < 12 || !CanPopOut(window))
                 continue;
             if (!int.TryParse(fields[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int mode)
@@ -1151,7 +1182,7 @@ public sealed class DashWorkspace : UIComponent
                 continue;
             var window = WindowByKey(parts[i].Substring(0, eq));
             var fields = parts[i].Substring(eq + 1).Split(',');
-            if (window == null || fields.Length < 10 || fields[0].Length != 1)
+            if (window == null || window.IsDialog || fields.Length < 10 || fields[0].Length != 1)
                 continue;
             if (!TryFloats(fields, 1, 4, out var b) || !TryFloats(fields, 6, 4, out var r)
                 || !int.TryParse(fields[5], NumberStyles.Integer, CultureInfo.InvariantCulture, out int snap))

@@ -10,6 +10,7 @@ using Helio.UI.Layout;
 using Helio.UI.Listing;
 using Lumora.Core;
 using Lumora.Core.Input;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 using Lumora.Nexus.Cloud.Cdn;
 
@@ -59,7 +60,6 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
     private const float DialogHeightWithCode = 478f;
 
     // same scrim as the create-world modal so the two dialogs match
-    private static readonly color ScrimFill = DashTheme.ModalScrim;
 
     // STORAGE
     // StorageGap, StorageSettle = seconds. settle gives the service time to count the change -xlinka
@@ -180,6 +180,12 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
     public bool DialogOpen => _dialogOpen || _flowOpen;
     public bool HasStorageUsage { get; private set; }
     public string StorageLabel { get; private set; } = AccountCardLocale.LoadingStorage.Resolve();
+
+    public override void SwapLines(Dictionary<string, string> keys)
+    {
+        base.SwapLines(keys);
+        StorageLabel = LocaleLines.Swap(StorageLabel, keys);
+    }
     public long StorageUsedBytes { get; private set; }
     public long StorageLimitBytes { get; private set; }
     public float StorageFraction => !HasStorageUsage ? 0f : StorageLimitBytes <= 0 ? 1f
@@ -448,8 +454,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
                 return;
             CloseSignInDialog();
         };
-        // the dismiss button must not drive the scrim tint on hover or press
-        _dialogBackdrop.AttachComponent<Image>().Tint.Value = ScrimFill;
+        DashScrim.Attach(_dialogBackdrop);
         _dialogBackdrop.ActiveSelf.Value = false;
 
         _dialogPanel = host.AddSlot("SignInDialog");

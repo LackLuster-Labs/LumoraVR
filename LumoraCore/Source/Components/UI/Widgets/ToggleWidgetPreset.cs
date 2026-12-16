@@ -1,6 +1,7 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using System.Collections.Generic;
 using Helio.UI;
 using Helio.UI.Listing;
 using Lumora.Core;
@@ -41,6 +42,7 @@ public abstract class ToggleWidgetPreset : HomeWidgetPreset
     private bool _known;
     private bool _compact;
     private bool _layoutKnown;
+    private float _laidTall;
     private float _titleLeft = Pad;
 
     public override string Tip => Title + ": " + StateText(Value);
@@ -75,7 +77,7 @@ public abstract class ToggleWidgetPreset : HomeWidgetPreset
             TextHorizontalAlignment.Left, new float2(0f, 0f), new float2(1f, 1f),
             new float2(titleLeft, 0f), new float2(-Pad, 0f), SemiboldFont);
         _title.AutoSizeHorizontal.Value = true;
-        _title.AutoSizeFloor.Value = 11f;
+        _title.AutoSizeFloor.Value = BigWords.Least;
         _state = Label(root, "State", StateText(Value), DashTheme.FontSmall, DashTheme.TextDim,
             TextHorizontalAlignment.Left, new float2(0f, 0f), new float2(1f, 0.5f),
             new float2(titleLeft, 4f), new float2(-Pad, 0f));
@@ -83,7 +85,7 @@ public abstract class ToggleWidgetPreset : HomeWidgetPreset
         if (StateLine)
         {
             _state.AutoSizeHorizontal.Value = true;
-            _state.AutoSizeFloor.Value = 10f;
+            _state.AutoSizeFloor.Value = BigWords.Least;
         }
 
         _cardButton = AddCardButton(Flip);
@@ -101,22 +103,48 @@ public abstract class ToggleWidgetPreset : HomeWidgetPreset
         ListingStyle.SetInteractable(_cardButton, LiveInEditMode || !WidgetPanel.EditMode);
     }
 
+    public override void SwapLines(Dictionary<string, string> keys)
+    {
+        base.SwapLines(keys);
+        _known = false;
+        if (_cardButton is { IsDestroyed: false })
+            Refresh();
+    }
+
     private void ApplyCompact()
     {
-        float width = Slot.GetComponent<RectTransform>()?.ArrangedRect.width ?? 0f;
+        var size = Slot.GetComponent<RectTransform>()?.ArrangedRect.Size ?? float2.Zero;
+        float width = size.x;
         if (width <= 1f || _title == null || _title.IsDestroyed)
             return;
         bool compact = StateLine || width < CompactWidth;
-        if (_layoutKnown && _compact == compact)
+        // capped so a card pulled taller still keeps its two lines together
+        float tall = System.MathF.Min(size.y, 54f);
+        if (_layoutKnown && _compact == compact && _laidTall == tall)
             return;
         _layoutKnown = true;
+        _laidTall = tall;
         _compact = compact;
         _known = false;
         var rect = SettingsUI.Rect(_title.Slot);
-        SettingsUI.SetAnchors(rect, new float2(0f, compact ? 0.45f : 0f), float2.One);
-        SettingsUI.SetOffsets(rect, new float2(_titleLeft, 0f), new float2(-Pad, compact ? -4f : 0f));
+        var middle = new float2(0f, 0.5f);
+        if (compact)
+        {
+            SettingsUI.SetAnchors(rect, middle, new float2(1f, 0.5f));
+            SettingsUI.SetOffsets(rect, new float2(_titleLeft, tall * -0.05f), new float2(-Pad, tall * 0.5f - 4f));
+        }
+        else
+        {
+            SettingsUI.SetAnchors(rect, float2.Zero, float2.One);
+            SettingsUI.SetOffsets(rect, new float2(_titleLeft, 0f), new float2(-Pad, 0f));
+        }
         if (_state != null && !_state.IsDestroyed)
+        {
+            var line = SettingsUI.Rect(_state.Slot);
+            SettingsUI.SetAnchors(line, middle, new float2(1f, 0.5f));
+            SettingsUI.SetOffsets(line, new float2(_titleLeft, 4f - tall * 0.5f), new float2(-Pad, 0f));
             SetActive(_state.Slot, compact);
+        }
     }
 
     private void Flip()
@@ -142,22 +170,13 @@ public abstract class ToggleWidgetPreset : HomeWidgetPreset
             return;
         }
 
-        // lit in the card's own hue while on, deep enough that white words still read on it
-        var tint = IconTint;
-        color fill = on ? color.Lerp(DashTheme.Surface, tint, 0.62f) : DashTheme.GlassCard;
-        SetCardRamp(_driver, fill,
-            on ? color.Lerp(DashTheme.Surface, tint, 0.72f) : DashTheme.GlassCardHover,
-            on ? color.Lerp(DashTheme.Surface, tint, 0.52f) : DashTheme.GlassCardPressed);
-        var words = WidgetScreen.OnFill(fill);
+        PaintPicked(_driver, on, IconTint);
         if (_title != null && !_title.IsDestroyed)
-        {
             ListingStyle.SetText(_title, _compact ? Title : TitleFor(on));
-            ListingStyle.SetTextColor(_title, words);
-        }
         if (_state != null && !_state.IsDestroyed)
         {
             ListingStyle.SetText(_state, StateText(on));
-            ListingStyle.SetTextColor(_state, on ? words : DashTheme.TextDim);
+            ListingStyle.SetTextColor(_state, on ? BigPaint.RowWord : DashTheme.TextDim);
         }
         Repaint();
     }

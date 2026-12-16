@@ -34,7 +34,7 @@ internal static class SetupChoices
             int count = System.Math.Min(PerRow, labels.Length - start);
             float top = -row * (RowHeight + SettingsMetrics.SegmentGap);
             var strip = SettingsUI.Child(parent, "Choices", new float2(0f, 1f), float2.One,
-                new float2(LabelWidth, top - RowHeight), new float2(SettingsMetrics.SegmentGap, top));
+                new float2(LabelWidth, top - RowHeight), new float2(0f, top));
             var segments = rows[row] = new SettingsSegments(strip, fonts);
             segments.Grow(count, index => Select(start + index));
             segments.Layout(count);

@@ -71,7 +71,7 @@ public sealed class DashSnapPicker : UIComponent
         _sheet.AttachComponent<DrawBatchRoot>();
         var panel = _sheet.AttachComponent<RoundedPanel>();
         panel.CornerRadius.Value = 12f;
-        panel.Color.Value = DashTheme.GlassWindow;
+        panel.Color.Value = DashTheme.Panel;
         panel.OutlineColor.Value = DashTheme.OutlineStrong;
         panel.OutlineThickness.Value = DashTheme.OutlineWidth;
         panel.Material.Target = dash.BackingMaterial!;

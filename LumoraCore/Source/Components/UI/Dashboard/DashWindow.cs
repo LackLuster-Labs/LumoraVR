@@ -82,6 +82,7 @@ public sealed class DashWindow : UIComponent
     private RoundedPanel? _backing;
     private Slot? _body;
     private Text? _title;
+    private string _label = string.Empty;
     private Control? _pop;
     private Control? _min;
     private Control? _fill;
@@ -107,7 +108,8 @@ public sealed class DashWindow : UIComponent
 
     public DashboardScreen? Screen { get; private set; }
     public string Key { get; private set; } = string.Empty;
-    public string Label { get; private set; } = string.Empty;
+    // read from the title once its built, a language switch only changes it there
+    public string Label => _title is { IsDestroyed: false } title ? title.Content.Value : _label;
     public string Icon { get; private set; } = string.Empty;
     public color Tint { get; private set; } = DashTheme.Accent;
     public bool InDock { get; private set; }
@@ -148,6 +150,8 @@ public sealed class DashWindow : UIComponent
     public DashWorkspace? Workspace => _workspace;
     public Dashboard? Dashboard => _dash;
     public bool Placeholder => Screen?.Placeholder.Value == true;
+    // its screen opens as a dialog over the dash, this window only holds its place in the dock
+    public bool IsDialog => Screen?.AsDialog == true;
 
     internal void Build(Dashboard dash, DashWorkspace workspace, string key, string label, string icon, color tint,
         bool inDock, int dockGroup)
@@ -155,7 +159,7 @@ public sealed class DashWindow : UIComponent
         _dash = dash;
         _workspace = workspace;
         Key = key;
-        Label = label;
+        _label = label;
         Icon = icon;
         Tint = tint;
         InDock = inDock;
@@ -169,10 +173,10 @@ public sealed class DashWindow : UIComponent
 
         // backing writes depth and draws before all window content, highest window first, so covered parts of lower
         // windows are hidden not seen through
-        // still glass, so only the world behind the dash shows through
+        // solid, so nothing behind it is worth drawing and the composite has no room to blur there either
         _backing = Slot.AttachComponent<RoundedPanel>();
         _backing.CornerRadius.Value = Corner;
-        _backing.Color.Value = DashTheme.GlassWindow;
+        _backing.Color.Value = DashTheme.Panel;
         _backing.OutlineColor.Value = DashTheme.OutlineStrong;
         _backing.OutlineThickness.Value = DashTheme.OutlineWidth;
         _backing.Material.Target = dash.BackingMaterial!;
@@ -196,7 +200,7 @@ public sealed class DashWindow : UIComponent
 
         var tile = SettingsUI.Child(bar, "Icon", new float2(0f, 0.5f), new float2(0f, 0.5f),
             new float2(12f, -IconTile * 0.5f), new float2(12f + IconTile, IconTile * 0.5f));
-        SettingsUI.Panel(tile, Tint.WithAlpha(0.22f), color.Transparent, 8f);
+        SettingsUI.Panel(tile, BigPaint.On(Tint), color.Transparent, 8f);
         var glyph = SettingsUI.Child(tile, "Glyph", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f),
             new float2(-IconGlyph * 0.5f, -IconGlyph * 0.5f), new float2(IconGlyph * 0.5f, IconGlyph * 0.5f));
         var image = glyph.AttachComponent<Image>();
@@ -205,11 +209,13 @@ public sealed class DashWindow : UIComponent
         image.HitTarget.Value = false;
         image.Tint.Value = Tint;
 
+        Rule(bar);
+
         float buttons = BarPad + 4f * ButtonSize + 3f * ButtonGap;
         _title = SettingsUI.Label(bar, "Title", dash.FontBold.Target ?? dash.Font.Target, DashTheme.FontBody, DashTheme.Text,
             TextHorizontalAlignment.Left, float2.Zero, float2.One, new float2(12f + IconTile + 10f, 0f),
             new float2(-(buttons + 8f), 0f), shrinkToFit: true);
-        _title.Content.Value = Label;
+        _title.Content.Value = _label;
         _title.HitTarget.Value = false;
 
         float right = BarPad;
@@ -235,6 +241,13 @@ public sealed class DashWindow : UIComponent
         right += ButtonSize + ButtonGap;
         _pop = AddControl(dash, bar, "PopOut", "pop-out", "Dash.Window.PopOut".AsLocale("Pop out").Resolve(), right,
             DashTheme.AccentSoft, DashTheme.Accent, () => _workspace?.PopOutFromBar(this), ActionColour.Pale(ActionColour.PopOut));
+    }
+
+    internal static void Rule(Slot bar)
+    {
+        var rule = SettingsUI.Child(bar, "Rule", float2.Zero, new float2(1f, 0f), new float2(1f, 0f), new float2(-1f, 1f)).AttachComponent<Image>();
+        rule.Tint.Value = BigPaint.Rule;
+        rule.HitTarget.Value = false;
     }
 
     private static readonly LocaleText CloseTip = "Dash.Window.Close".AsLocale("Close");
@@ -336,6 +349,12 @@ public sealed class DashWindow : UIComponent
         _body.AttachComponent<Mask>();
     }
 
+    internal static void PlaceBody(Slot body, DashboardScreen? screen, float bar)
+    {
+        float inset = screen?.ToEdges == true ? 0f : BodyInset;
+        SettingsUI.SetOffsets(SettingsUI.Rect(body), new float2(inset, inset), new float2(-inset, -bar));
+    }
+
     private void BuildGrip(Dashboard dash)
     {
         var grip = SettingsUI.Child(Slot, "Grip", new float2(1f, 0f), new float2(1f, 0f),
@@ -425,6 +444,8 @@ public sealed class DashWindow : UIComponent
     internal void Attach(DashboardScreen screen)
     {
         Screen = screen;
+        if (_body != null)
+            PlaceBody(_body, screen, BarHeight);
         if (_close != null)
             ListingStyle.SetInteractable(_close.Button, true);
     }
@@ -589,7 +610,7 @@ public sealed class DashWindow : UIComponent
         _focusKnown = true;
         _focusedShown = focused;
         if (_backing != null && !_backing.IsDestroyed)
-            SettingsUI.SetPaint(_backing, DashTheme.GlassWindow, focused ? FocusEdge : DashTheme.OutlineStrong, focused ? 1.5f : DashTheme.OutlineWidth);
+            SettingsUI.SetPaint(_backing, DashTheme.Panel, focused ? FocusEdge : DashTheme.OutlineStrong, focused ? 1.5f : DashTheme.OutlineWidth);
         if (_title != null && !_title.IsDestroyed)
         {
             var ink = focused ? DashTheme.Text : DashTheme.TextDim;

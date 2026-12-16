@@ -41,12 +41,14 @@ public sealed class DashTopBar : UIComponent
     private const float PollInterval = 0.25f;
     private const float MeterInterval = 0.05f;
     private const float MeterWidth = 96f;
+    private const float MeterShort = 44f;
     private const float MeterHeight = 10f;
     private const float MeterPad = 2f;
     private const float MeterGap = 8f;
     private const float PeakWidth = 3f;
     private const float StatusGap = 8f;
     private const float StatusWidth = 108f;
+    private const float CompactDotLeft = 5f;
     private const float StatusDot = 10f;
     private const float StatusInset = 10f;
     private const float StatusWordLeft = StatusInset + StatusDot + 7f;
@@ -244,7 +246,7 @@ public sealed class DashTopBar : UIComponent
         base.OnCommonUpdate();
         if (_dash == null || World == null)
             return;
-        if (_dash.Size.Value.x != _laidWidth)
+        if (_dash.Size.Value.x != _laidWidth || _mode is { IsDestroyed: false } mode && mode.Width != _laidMode)
             Layout();
         HookTools();
         float delta = World.Time.RawDelta;
@@ -576,19 +578,53 @@ public sealed class DashTopBar : UIComponent
         _laidWidth = _dash.Size.Value.x;
         float inner = MathF.Max(1f, canvas - Dashboard.Outer * 2f);
 
-        float micLeft = Pad + ProfileWidth + 4f;
-        Place(_mic?.Slot, new float2(micLeft, -Control * 0.5f), new float2(micLeft + Control, Control * 0.5f));
-        float meterLeft = micLeft + Control + MeterGap;
-        Place(_micMeter, new float2(meterLeft, -MeterHeight * 0.5f), new float2(meterLeft + MeterWidth, MeterHeight * 0.5f));
-        float leftEnd = meterLeft + MeterWidth;
         float step = ToolWidth + ToolGap;
         float rightMin = IslandGap * 2f + DashStatusIsland.MinWidth + (Pad + Control + ToolGap)
             + (_sharingVisible ? SharingWidth + ToolGap : 0f);
 
-        // the word stays while there's room for the more button and a couple of tools, else dot only. a press still
-        // opens the same rows
+        // the tools have to stay one press away so room gets given up in order. the meter gets shorter, the status shrinks to its
+        // dot, then on a phone the mode button is just its icon and the profile just its picture - xlinka
+        float modeWidth = _mode is { IsDestroyed: false } ? _mode.Width : 0f;
+        _laidMode = modeWidth;
+        float profile = ProfileWidth;
+        float meter = MeterWidth;
+        bool compact = false;
+        bool iconOnly = false;
+        float tools = _tools.Count * step - ToolGap;
+        float status = _statusVisible ? StatusGap + StatusWidth : 0f;
+        float statusDot = _statusVisible ? StatusGap + Control : 0f;
+        float Left() => Pad + profile + 4f + Control + MeterGap + meter + (compact ? statusDot : status);
+        float Right() => rightMin + (modeWidth > 0f ? (iconOnly ? Control : modeWidth) + ModeGap : 0f);
+        if (modeWidth > 0f)
+        {
+            if (inner - Left() - Right() < tools)
+                meter = MeterShort;
+            if (inner - Left() - Right() < tools)
+                compact = true;
+            if (inner - Left() - Right() < Control + step * 3f)
+                iconOnly = true;
+            if (iconOnly)
+                modeWidth = Control;
+            rightMin = Right();
+        }
+        else
+        {
+            // the word stays while there's room for the more button and a couple of tools, else dot only. a press still
+            // opens the same rows
+            compact = inner - (Pad + profile + 4f + Control + MeterGap + meter + StatusGap + StatusWidth) - rightMin < Control + step * 2f;
+        }
+        float missing = Control - (inner - Left() - rightMin);
+        if (missing > 0f)
+            profile = MathF.Max(Disc + 8f, profile - missing);
+        Place(_profile, new float2(Pad, -Control * 0.5f), new float2(Pad + profile, Control * 0.5f));
+        ModeButton?.SetIconOnly(iconOnly);
+
+        float micLeft = Pad + profile + 4f;
+        Place(_mic?.Slot, new float2(micLeft, -Control * 0.5f), new float2(micLeft + Control, Control * 0.5f));
+        float meterLeft = micLeft + Control + MeterGap;
+        Place(_micMeter, new float2(meterLeft, -MeterHeight * 0.5f), new float2(meterLeft + meter, MeterHeight * 0.5f));
+        float leftEnd = meterLeft + meter;
         float statusLeft = leftEnd + StatusGap;
-        bool compact = inner - (statusLeft + StatusWidth) - rightMin < Control + step * 2f;
         ShapeStatus(compact);
         if (_statusVisible)
         {
@@ -607,6 +643,12 @@ public sealed class DashTopBar : UIComponent
         float right = Pad;
         Place(_leave?.Slot, new float2(-(right + Control), -Control * 0.5f), new float2(-right, Control * 0.5f));
         right += Control + ToolGap;
+        if (modeWidth > 0f)
+        {
+            right += ModeGap - ToolGap;
+            Place(_mode!.Slot, new float2(-(right + modeWidth), -Control * 0.5f), new float2(-right, Control * 0.5f));
+            right += modeWidth + ModeGap;
+        }
         SetActive(_sharing, _sharingVisible);
         if (_sharingVisible)
         {
@@ -944,8 +986,8 @@ public sealed class DashTopBar : UIComponent
             return;
         _statusCompact = compact;
         SetActive(_statusWord?.Slot, !compact);
-        SetActive(_status.Glyph.Slot, !compact);
-        float left = compact ? (Control - StatusDot) * 0.5f : StatusInset;
+        // the arrow stays beside the bare dot, so it still reads as something to press
+        float left = compact ? CompactDotLeft : StatusInset;
         Place(_statusDot.Slot, new float2(left, -StatusDot * 0.5f), new float2(left + StatusDot, StatusDot * 0.5f));
     }
 
@@ -1054,6 +1096,22 @@ public sealed class DashTopBar : UIComponent
 
     // SHARING
     // on the bar for as long as this machine shares a screen into a session, red so it is never missed, a press stops it
+
+    private const float ModeGap = 8f;
+    private DashModeButton? _mode;
+    private float _laidMode;
+
+    public DashModeButton? ModeButton => _mode is { IsDestroyed: false } mode ? mode : null;
+
+    internal void ShowModeButton()
+    {
+        if (_dash == null || ModeButton != null)
+            return;
+        var slot = SettingsUI.Child(Slot, "ToSimple", new float2(1f, 0.5f), new float2(1f, 0.5f), float2.Zero, float2.Zero);
+        _mode = slot.AttachComponent<DashModeButton>();
+        _mode.Setup(_dash);
+        Layout();
+    }
 
     private const float SharingWidth = 104f;
     private const float SharingDot = 9f;

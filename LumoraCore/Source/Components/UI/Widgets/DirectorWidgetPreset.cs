@@ -134,12 +134,11 @@ public abstract class DirectorWidgetPreset : HomeWidgetPreset
 
     // BUILDING
 
-    // upper cased once in this machine's words, so a language switch reaches it on the next build
     protected Text Caption(Slot parent, string name, LocaleText text, float top)
     {
         var row = Row(parent, name, top, 18f, 0f, 0f);
-        return Label(row, "Text", text.Resolve().ToUpperInvariant(), DashTheme.FontLabel, DashTheme.TextMuted,
-            TextHorizontalAlignment.Left, float2.Zero, float2.One, float2.Zero, float2.Zero, SemiboldFont);
+        return LocaleTextRegistry.Bind(Label(row, "Text", string.Empty, DashTheme.FontLabel, DashTheme.TextMuted,
+            TextHorizontalAlignment.Left, float2.Zero, float2.One, float2.Zero, float2.Zero, SemiboldFont), text.InCapitals());
     }
 
     // left-share label, shrinks before it runs into the control next to it

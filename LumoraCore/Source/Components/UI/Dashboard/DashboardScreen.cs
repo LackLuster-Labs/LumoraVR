@@ -2,14 +2,16 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using Helio.UI;
+using System.Collections.Generic;
 using Lumora.Core;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
 [ComponentCategory("Hidden")]
 [UserspaceOnly]
-public class DashboardScreen : UIComponent
+public class DashboardScreen : UIComponent, ILocaleLineHolder
 {
     public readonly Sync<string> Label;
     public readonly Sync<color> ActiveColor;
@@ -18,10 +20,21 @@ public class DashboardScreen : UIComponent
     // count on the dock plate, 0 shows nothing. read every frame, keep it cheap -xlinka
     public virtual int DockBadge => 0;
 
+    // lays out its own margins, so its window gives it the whole plate under the title bar. keep clear of the round
+    // corners and the resize corner, 28 square at the bottom right
+    protected internal virtual bool ToEdges => false;
+
+    protected internal virtual bool AsDialog => false;
+
+    protected internal virtual float2 DialogSize(in float2 room) => room;
+
     private bool _built;
     private Slot? _contentSlot;
     // overlays outside the content slot dont hide with it so HideScreen deactivates them. register at build time -xlinka
     private System.Collections.Generic.List<Slot>? _offRootOverlays;
+
+    // true while its shown in the simple menu, that one brings its own header and tabs
+    protected bool InMenu { get; private set; }
 
     public Slot? ContentSlot
     {
@@ -48,6 +61,12 @@ public class DashboardScreen : UIComponent
     public void ShowScreen()
     {
         EnsureContent();
+        bool inMenu = Slot.GetComponentInParents<QuickMenu>() != null;
+        if (inMenu != InMenu)
+        {
+            InMenu = inMenu;
+            OnFrame(inMenu);
+        }
         Slot.ActiveSelf.Value = true;
         OnShow();
         // activating the slot doesnt even dirty the canvas so chunks stay unbuilt till a full dirty. force
@@ -83,6 +102,16 @@ public class DashboardScreen : UIComponent
         _offRootOverlays ??= new System.Collections.Generic.List<Slot>();
         if (!_offRootOverlays.Contains(overlay))
             _offRootOverlays.Add(overlay);
+    }
+
+    // a language switch swaps every plain line on its own, override for lines put together from parts or kept in lists
+    public virtual void SwapLines(Dictionary<string, string> keys)
+    {
+    }
+
+    // moved between a window and the menu, lay it out for where it sits. content is always built for a window first
+    protected virtual void OnFrame(bool inMenu)
+    {
     }
 
     protected virtual void OnShow()

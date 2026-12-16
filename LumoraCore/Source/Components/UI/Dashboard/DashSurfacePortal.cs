@@ -15,6 +15,8 @@ namespace Lumora.Core.Components.UI;
 public class DashSurfacePortal : Component, ILaserPointerTarget, ILaserAxisTarget, ITouchSurface
 {
     private UserspaceDashboard? _dash;
+    // pointers with a press held, the whole surface stays solid for them so a drag doesnt stop at the panels edge
+    private readonly HashSet<int> _holding = new();
 
     public int InteractionTargetPriority => 1000;
 
@@ -38,7 +40,7 @@ public class DashSurfacePortal : Component, ILaserPointerTarget, ILaserAxisTarge
             return false;
 
         float distance = (world - rayOrigin).Length;
-        if (distance > maxDistance)
+        if (distance > maxDistance || !Solid(local, size, laser.PointerId))
             return false;
 
         hit = new LaserPointerHit(distance, world);
@@ -57,6 +59,10 @@ public class DashSurfacePortal : Component, ILaserPointerTarget, ILaserAxisTarge
             return;
         }
 
+        if (isPressed)
+            _holding.Add(pointerId);
+        else
+            _holding.Remove(pointerId);
         var size = SurfaceSize();
         float u = local.x / size.x + 0.5f;
         float v = 0.5f - local.y / size.y;
@@ -65,8 +71,14 @@ public class DashSurfacePortal : Component, ILaserPointerTarget, ILaserAxisTarge
 
     public void ClearLaserPointer(InteractionBeam laser, int pointerId)
     {
+        _holding.Remove(pointerId);
         Dash()?.ClearVrPointer(laser, pointerId);
     }
+
+    // in a headset the simple menu is only solid where its panel is, everywhere else the beam goes through to the world. on a
+    // monitor the whole window counts as solid - xlinka
+    private bool Solid(in float2 local, in float2 size, int pointerId)
+        => !InHeadset || _holding.Contains(pointerId) || Dash()?.Covers(new float2(local.x / size.x, local.y / size.y)) != false;
 
     public bool TryGetLaserDragPoint(InteractionBeam laser, in float3 rayOrigin, in float3 rayDirection, out float3 point)
         => TryProject(rayOrigin, rayDirection, out _, out point);
@@ -112,7 +124,7 @@ public class DashSurfacePortal : Component, ILaserPointerTarget, ILaserAxisTarge
             return false;
 
         float distance = (world - rayOrigin).Length;
-        if (distance > rayLength)
+        if (distance > rayLength || !Solid(local, size, 0))
             return false;
 
         float3 normal = Slot.Forward;

@@ -37,6 +37,8 @@ public sealed class FilePlace
     // real target of a mapped drive, \\server\share. empty otherwise
     public string Target = string.Empty;
     public string Badge = string.Empty;
+    // empty = goes by Kind
+    public string Icon = string.Empty;
     public PlaceKind Kind;
     public PlaceState State = PlaceState.Checking;
     public long Free = -1;

@@ -17,9 +17,10 @@ public sealed class PoseModeWidgetPreset : ToggleWidgetPreset
 {
     public const float CardHeight = 54f;
 
-    // the memory strip on the title line, a keep button then one chip per number -xlinka
-    private const float ChipWidth = 24f;
-    private const float ChipGap = 4f;
+    // title line strip, the first two cells are the balls and the keep button, then one cell per pose - xlinka
+    private const float ChipWidth = 22f;
+    private const float ChipGap = 3f;
+    private const int Lead = 2;
     // a narrower card keeps the title and the line under it only -xlinka
     private const float StripFrom = 270f;
     private const long NoteMs = 2500;
@@ -27,6 +28,8 @@ public sealed class PoseModeWidgetPreset : ToggleWidgetPreset
     private readonly SettingsChip?[] _numbers = new SettingsChip?[PoseMemory.Count];
     private SettingsChip? _keep;
     private Image? _keepGlyph;
+    private SettingsChip? _eye;
+    private Image? _eyeGlyph;
     private Slot? _strip;
     private bool _choosing;
     private int _painted = -1;
@@ -40,7 +43,8 @@ public sealed class PoseModeWidgetPreset : ToggleWidgetPreset
 
     protected override int StateRevision
         => (int)PoseMode.Refusal | ((Engine.Current?.InputInterface?.IsVRActive == true) ? 16 : 0) | (_choosing ? 32 : 0)
-           | (Noting ? 64 | (PoseMode.NotedNumber << 8) | (PoseMode.NotedKeep ? 1 << 7 : 0) : 0);
+           | (Noting ? 64 | (PoseMode.NotedNumber << 8) | (PoseMode.NotedKeep ? 1 << 7 : 0) : 0)
+           | (PoseMode.BallsHidden ? 1 << 12 : 0);
 
     protected override bool Value
     {
@@ -59,22 +63,26 @@ public sealed class PoseModeWidgetPreset : ToggleWidgetPreset
                 ? "Widget.PoseMode.Kept".AsLocale("Saved as pose {0}", number)
                 : "Widget.PoseMode.Recalled".AsLocale("Pose {0} on", number)).Resolve();
         }
+        if (on && PoseMode.BallsHidden)
+            return "Widget.PoseMode.BallsHidden".AsLocale("Balls hidden, the eye shows them again").Resolve();
         if (on)
         {
             return (Engine.Current?.InputInterface?.IsVRActive == true
                 ? "Widget.PoseMode.GrabBalls".AsLocale("Grab the balls to move your legs")
                 : "Widget.PoseMode.DragBalls".AsLocale("Drag the balls, hold E to turn one")).Resolve();
         }
-        return (PoseMode.Refusal switch
-        {
-            PoseRefusal.NoWorld => WidgetLocale.NoWorld,
-            PoseRefusal.NoAvatar => "Widget.PoseMode.NoAvatar".AsLocale("Wear an avatar first"),
-            PoseRefusal.NotHumanoid => "Widget.PoseMode.NotHumanoid".AsLocale("This body can't be posed yet"),
-            PoseRefusal.Seated => "Widget.PoseMode.Seated".AsLocale("Stand up first"),
-            PoseRefusal.Calibrating => "Widget.PoseMode.Calibrating".AsLocale("Finish calibration first"),
-            _ => "Widget.PoseMode.TurnOn".AsLocale("Lie down, sit or kneel anywhere"),
-        }).Resolve();
+        return Words(PoseMode.Refusal).Resolve();
     }
+
+    internal static LocaleText Words(PoseRefusal refusal) => refusal switch
+    {
+        PoseRefusal.NoWorld => WidgetLocale.NoWorld,
+        PoseRefusal.NoAvatar => "Widget.PoseMode.NoAvatar".AsLocale("Wear an avatar first"),
+        PoseRefusal.NotHumanoid => "Widget.PoseMode.NotHumanoid".AsLocale("This body can't be posed yet"),
+        PoseRefusal.Seated => "Widget.PoseMode.Seated".AsLocale("Stand up first"),
+        PoseRefusal.Calibrating => "Widget.PoseMode.Calibrating".AsLocale("Finish calibration first"),
+        _ => "Widget.PoseMode.TurnOn".AsLocale("Lie down, sit or kneel anywhere"),
+    };
 
     protected override void Build(Widget widget, Slot root)
     {
@@ -82,21 +90,37 @@ public sealed class PoseModeWidgetPreset : ToggleWidgetPreset
         _strip = null;
         _keep = null;
         _keepGlyph = null;
+        _eye = null;
+        _eyeGlyph = null;
         Array.Clear(_numbers);
         _painted = -1;
         if (IconOnly)
             return;
-        int cells = PoseMemory.Count + 1;
+        int cells = PoseMemory.Count + Lead;
         float width = cells * ChipWidth + (cells - 1) * ChipGap;
-        _strip = SettingsUI.Child(root, "Memory", new float2(1f, 0.45f), new float2(1f, 1f),
-            new float2(-Pad - width, 2f), new float2(-Pad, -6f));
+        _strip = SettingsUI.Child(root, "Memory", new float2(1f, 0.5f), new float2(1f, 0.5f),
+            new float2(-Pad - width, -1f), new float2(-Pad, 21f));
         for (int i = 0; i < cells; i++)
         {
             float left = i * (ChipWidth + ChipGap);
-            var cell = SettingsUI.Child(_strip, i == 0 ? "Keep" : "Pose" + i, float2.Zero, new float2(0f, 1f),
+            var cell = SettingsUI.Child(_strip, i == 0 ? "Balls" : i == 1 ? "Keep" : "Pose" + (i - Lead + 1), float2.Zero, new float2(0f, 1f),
                 new float2(left, 0f), new float2(left + ChipWidth, 0f));
             var chip = SettingsChip.Build(cell, SemiboldFont, DashTheme.FontSmall, DashTheme.RadiusControl);
             if (i == 0)
+            {
+                chip.Text.Content.Value = string.Empty;
+                _eyeGlyph = Glyph(cell, "eye");
+                chip.Button.Clicked += (_, _) =>
+                {
+                    if (PoseMode.Enabled)
+                        PoseMode.HideBalls(!PoseMode.BallsHidden);
+                    _painted = -1;
+                    Poll();
+                };
+                _eye = chip;
+                continue;
+            }
+            if (i == 1)
             {
                 chip.Text.Content.Value = string.Empty;
                 _keepGlyph = Glyph(cell, "save");
@@ -109,10 +133,10 @@ public sealed class PoseModeWidgetPreset : ToggleWidgetPreset
                 _keep = chip;
                 continue;
             }
-            int number = i;
+            int number = i - Lead + 1;
             chip.Text.Content.Value = number.ToString(CultureInfo.InvariantCulture);
             chip.Button.Clicked += (_, _) => Pick(number);
-            _numbers[i - 1] = chip;
+            _numbers[number - 1] = chip;
         }
         PaintStrip();
     }
@@ -169,11 +193,30 @@ public sealed class PoseModeWidgetPreset : ToggleWidgetPreset
             if (PoseMemory.Has(i + 1))
                 filled |= 1 << i;
         }
-        int revision = (roomy ? 1 : 0) | (on ? 2 : 0) | (_choosing ? 4 : 0) | (editing ? 8 : 0) | (filled << 4);
+        bool away = on && PoseMode.BallsHidden;
+        int revision = (roomy ? 1 : 0) | (on ? 2 : 0) | (_choosing ? 4 : 0) | (editing ? 8 : 0) | (filled << 4) | (away ? 1 << 12 : 0);
         if (revision == _painted)
             return;
         _painted = revision;
         SetActive(_strip, roomy);
+
+        if (_eye != null)
+        {
+            var hue = ActionColour.Of(ActionColour.Pose);
+            if (!on)
+                _eye.SetPaint(DashTheme.Field, DashTheme.Field, DashTheme.Outline, DashTheme.TextMuted);
+            else if (away)
+                _eye.SetPaint(DashTheme.Field, DashTheme.SurfaceHover, hue, DashTheme.TextMuted, DashTheme.OutlineWidth * 2f);
+            else
+                _eye.SetPaint(DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.Outline, DashTheme.Text);
+            _eye.SetInteractable(!editing);
+            if (_eyeGlyph != null && !_eyeGlyph.IsDestroyed)
+            {
+                var look = !on || away ? DashTheme.TextMuted.WithAlpha(0.5f) : DashTheme.GlyphInk(hue);
+                if (!_eyeGlyph.Tint.Value.Equals(look))
+                    _eyeGlyph.Tint.Value = look;
+            }
+        }
 
         var keepHue = ActionColour.Of(ActionColour.Keep);
         if (!on)

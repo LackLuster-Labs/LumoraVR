@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using Helio.UI;
 using Helio.UI.Layout;
+using Helio.UI.Listing;
 using Lumora.Core.Casting;
 using Lumora.Core.Components.Assets;
 using Lumora.Core.Components.Casting;
@@ -15,13 +16,8 @@ using Lumora.Core.Math;
 namespace Lumora.Core.Components.UI;
 
 [ComponentCategory("Hidden")]
-public sealed class DesktopScreen : WidgetScreen, IDashboardKeyInput
+public sealed partial class DesktopScreen : WidgetScreen, IDashboardKeyInput
 {
-    private const float StripHeight = 34f;
-    private const float StatusHeight = 20f;
-    private const float CellWidth = 34f;
-    private const float CellGap = 6f;
-    private const float Pad = DashTheme.Gap;
     private const double DisplayRefreshSeconds = 5.0;
 
     private IReadOnlyList<DesktopDisplay> _displays = Array.Empty<DesktopDisplay>();
@@ -40,10 +36,9 @@ public sealed class DesktopScreen : WidgetScreen, IDashboardKeyInput
     private DesktopTextureProvider? _pointerTexture;
     private Text? _waiting;
 
-    private Slot? _displayRow;
-    private readonly List<(DesktopDisplay Display, Cell Cell)> _displayButtons = new();
-    private Cell? _follow;
-    private Cell? _keyboardCell;
+    private SettingsSegments? _displayStrip;
+    private QuickButton? _follow;
+    private QuickButton? _keyboardButton;
     private Text? _brightnessValue;
     private Text? _status;
 
@@ -52,110 +47,9 @@ public sealed class DesktopScreen : WidgetScreen, IDashboardKeyInput
     private int _uploadsSeen;
     private Canvas? _canvas;
 
-    private sealed record Cell(BorderedImage Panel, Text Label, StateTint Driver);
-
     private static bool InVr => Lumora.Core.Engine.Current?.InputInterface?.IsVRActive == true;
 
     private static IDesktopInput? Input => DesktopPlatform.Backend?.Input;
-
-    // BUILD
-
-    protected override void BuildContent(UIBuilder builder)
-    {
-        ResolveDashboard();
-        var root = builder.Current;
-        BuildStrip(root);
-
-        // between the strip and the status line, picture centred at its own aspect
-        var viewport = root.AddSlot("Viewport");
-        Pin(viewport.AttachComponent<RectTransform>(), float2.Zero, float2.One, new float2(Pad, Pad + ShareHeight + 4f + StatusHeight + 4f),
-            new float2(-Pad, -(Pad + StripHeight + Pad)));
-
-        var picture = viewport.AddSlot("Picture");
-        Pin(picture.AttachComponent<RectTransform>(), float2.Zero, float2.One, float2.Zero, float2.Zero);
-        _aspect = picture.AttachComponent<AspectRatioConstraint>();
-        _aspect.Mode.Value = AspectRatioConstraint.AspectMode.FitInParent;
-        _aspect.AspectRatio.Value = 16f / 9f;
-        picture.AttachComponent<DrawBatchRoot>();
-        _surface = picture.AttachComponent<DesktopPointerSurface>();
-
-        _strips = picture.AddSlot("Strips");
-        Pin(_strips.AttachComponent<RectTransform>(), float2.Zero, float2.One, float2.Zero, float2.Zero);
-
-        // own chunk so pointer movement re-meshes one quad, not the whole screen. one band above the strips
-        _pointer = picture.AddSlot("Pointer");
-        _pointerRect = _pointer.AttachComponent<RectTransform>();
-        _pointer.AttachComponent<DrawBatchRoot>().OverlayLevel = 1;
-        _pointerTexture = _pointer.AttachComponent<DesktopTextureProvider>();
-        _pointerTexture.Layer.Value = IDesktopFrameSource.PointerLayer;
-        _pointer.AttachComponent<RawImage>().Texture.Target = _pointerTexture;
-        _pointer.ActiveSelf.Value = false;
-
-        var waiting = viewport.AddSlot("Waiting");
-        Pin(waiting.AttachComponent<RectTransform>(), float2.Zero, float2.One, float2.Zero, float2.Zero);
-        _waiting = LocaleTextRegistry.Bind(AddFillLabel(waiting, string.Empty, DashTheme.FontBody, TextDim),
-            "Desktop.Waiting".AsLocale("Waiting for the desktop..."));
-
-        var statusSlot = root.AddSlot("Status");
-        Pin(statusSlot.AttachComponent<RectTransform>(), float2.Zero, new float2(1f, 0f), new float2(Pad + 2f, Pad + ShareHeight + 4f),
-            new float2(-Pad, Pad + ShareHeight + 4f + StatusHeight));
-        _status = AddFillLabel(statusSlot, string.Empty, DashTheme.FontSmall, DashTheme.TextMuted);
-        _status.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
-        _status.AutoSizeHorizontal.Value = true;
-        _status.AutoSizeFloor.Value = 10f;
-
-        BuildShareRow(root);
-        RefreshDisplays();
-    }
-
-    // SHARE TO SESSION
-    // the monitor picked above goes out into the focused world's session, one share at a time
-
-    private static readonly ScreenCastQuality[] Qualities = { ScreenCastQuality.Hd720p30, ScreenCastQuality.Hd1080p30, ScreenCastQuality.Hd1080p60 };
-    private static readonly LocaleText ShareLabel = "Desktop.Share.Label".AsLocale("Share");
-    private static readonly LocaleText ShareStart = "Desktop.Share.Start".AsLocale("Share to session");
-    private static readonly LocaleText ShareStop = "Desktop.Share.Stop".AsLocale("Stop sharing");
-    private static readonly LocaleText ShareSharing = "Desktop.Share.Sharing".AsLocale("You are sharing display {0} into {1}.");
-    private static readonly LocaleText ShareIdle = "Desktop.Share.Idle".AsLocale("Everyone in the session sees the display picked above.");
-    private const float ShareHeight = 34f;
-    private const float SharePoll = 0.25f;
-
-    private readonly List<(ScreenCastQuality Quality, Cell Cell)> _qualityCells = new();
-    private Cell? _shareCell;
-    private Text? _shareStatus;
-    private bool? _shareShown;
-    private float _sharePoll;
-
-    private void BuildShareRow(Slot root)
-    {
-        var row = root.AddSlot("Share");
-        Pin(row.AttachComponent<RectTransform>(), float2.Zero, new float2(1f, 0f), new float2(Pad, Pad), new float2(-Pad, Pad + ShareHeight));
-        row.AttachComponent<DrawBatchRoot>();
-        var layout = row.AttachComponent<HorizontalLayout>();
-        layout.Spacing.Value = CellGap;
-        layout.StretchWidth.Value = false;
-        layout.StretchHeight.Value = true;
-
-        StripLabel(row, "ShareLabel", ShareLabel, 54f);
-        foreach (var quality in Qualities)
-        {
-            var pick = quality;
-            var cell = AddCell(StripItem(row, "Quality" + ScreenCastPreset.Label(quality), 78f), ScreenCastPreset.Label(quality), () => PickQuality(pick));
-            _qualityCells.Add((quality, cell));
-        }
-        _shareCell = AddCell(StripItem(row, "ShareButton", 150f), ShareStart, ToggleShare);
-
-        var statusSlot = row.AddSlot("ShareStatus");
-        statusSlot.AttachComponent<RectTransform>();
-        var element = statusSlot.AttachComponent<LayoutElement>();
-        element.MinWidth.Value = 40f;
-        element.FlexibleWidth.Value = 1f;
-        _shareStatus = AddFillLabel(statusSlot, string.Empty, DashTheme.FontSmall, DashTheme.TextMuted);
-        _shareStatus.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
-        _shareStatus.AutoSizeHorizontal.Value = true;
-        _shareStatus.AutoSizeFloor.Value = 10f;
-        RefreshShare();
-    }
 
     private static World? ShareTarget => Lumora.Core.Engine.Current?.WorldManager?.FocusedWorld;
 
@@ -195,24 +89,21 @@ public sealed class DesktopScreen : WidgetScreen, IDashboardKeyInput
 
     private void RefreshShare()
     {
-        foreach (var (quality, cell) in _qualityCells)
-            Paint(cell, quality == EngineSettings.ScreenShareQuality);
+        for (int i = 0; i < Qualities.Length; i++)
+            _qualityStrip?.Paint(i, ScreenCastPreset.Label(Qualities[i]), Qualities[i] == EngineSettings.ScreenShareQuality, true);
         bool sharing = ScreenCastShare.IsSharing;
-        if (_shareCell != null && _shareShown != sharing)
+        if (_shareButton != null)
         {
+            _shareButton.SetText((sharing ? ShareStop : ShareStart).Resolve());
+            _shareButton.SetLook(sharing ? QuickButton.Look.Danger : QuickButton.Look.Accent);
+            if (_shareShown != sharing)
+                _laid = float2.Zero;
             _shareShown = sharing;
-            LocaleTextRegistry.Bind(_shareCell.Label, sharing ? ShareStop : ShareStart);
-        }
-        if (_shareCell != null)
-        {
-            Paint(_shareCell, sharing);
-            if (sharing)
-                _shareCell.Label.Color.Value = DashTheme.Negative;
         }
         if (_shareStatus == null)
             return;
         LocaleText text;
-        color tint = DashTheme.TextMuted;
+        color tint = DashTheme.TextDim;
         if (sharing)
         {
             int index = 1;
@@ -222,7 +113,7 @@ public sealed class DesktopScreen : WidgetScreen, IDashboardKeyInput
                     index = i + 1;
             }
             text = ShareSharing.WithArgs(index, ScreenCastShare.WorldName);
-            tint = DashTheme.Negative;
+            tint = DashTheme.NegativeHover;
         }
         else if (!ScreenCastShare.Ended.IsEmpty)
         {
@@ -235,90 +126,7 @@ public sealed class DesktopScreen : WidgetScreen, IDashboardKeyInput
             text = refusal.IsEmpty ? ShareIdle : refusal;
         }
         LocaleTextRegistry.Bind(_shareStatus, in text);
-        if (!_shareStatus.Color.Value.Equals(tint))
-            _shareStatus.Color.Value = tint;
-    }
-
-    // one row along the top, fixed widths, the picture gets everything below
-    private void BuildStrip(Slot root)
-    {
-        var strip = root.AddSlot("Controls");
-        Pin(strip.AttachComponent<RectTransform>(), new float2(0f, 1f), float2.One, new float2(Pad, -(Pad + StripHeight)), new float2(-Pad, -Pad));
-        strip.AttachComponent<DrawBatchRoot>();
-        var layout = strip.AttachComponent<HorizontalLayout>();
-        layout.Spacing.Value = CellGap;
-        layout.StretchWidth.Value = false;
-        layout.StretchHeight.Value = true;
-
-        StripLabel(strip, "DisplayLabel", "Desktop.Strip.Display".AsLocale("Display"), 54f);
-        _displayRow = StripItem(strip, "Displays", CellWidth);
-        var row = _displayRow.AttachComponent<HorizontalLayout>();
-        row.Spacing.Value = CellGap;
-        row.StretchWidth.Value = true;
-        row.StretchHeight.Value = true;
-
-        _follow = AddCell(StripItem(strip, "Follow", 116f), "Desktop.Strip.Follow".AsLocale("Follow cursor"), ToggleFollow);
-        _keyboardCell = AddCell(StripItem(strip, "Keyboard", 92f), "Desktop.Strip.Keyboard".AsLocale("Keyboard"), ToggleKeyboard);
-        AddCell(StripItem(strip, "Start", 60f), "Desktop.Strip.Start".AsLocale("Start"), () => Press(DesktopKey.Start));
-        AddCell(StripItem(strip, "Copy", 56f), "Desktop.Strip.Copy".AsLocale("Copy"), () => Press(DesktopKey.Copy));
-        AddCell(StripItem(strip, "Paste", 60f), "Desktop.Strip.Paste".AsLocale("Paste"), () => Press(DesktopKey.Paste));
-
-        StripLabel(strip, "BrightnessLabel", "Desktop.Strip.Brightness".AsLocale("Brightness"), 74f);
-        var slider = StripItem(strip, "Brightness", 132f);
-        var sliderRow = slider.AttachComponent<HorizontalLayout>();
-        sliderRow.Spacing.Value = 6f;
-        sliderRow.StretchWidth.Value = false;
-        sliderRow.StretchHeight.Value = true;
-        var b = RowBuilder(slider);
-        b.MinWidth(60f).PreferredWidth(86f).FlexibleWidth(1f);
-        var brightnessSlider = b.Slider(EngineSettings.DesktopBrightness, SettingsCatalog.DesktopBrightness.Min, SettingsCatalog.DesktopBrightness.Max, (_, v) =>
-        {
-            EngineSettings.DesktopBrightness = v;
-            ApplyBrightness();
-        });
-        var sliderElement = brightnessSlider.Slot.GetComponent<LayoutElement>()!;
-        sliderElement.MinWidth.Value = 60f;
-        sliderElement.PreferredWidth.Value = 86f;
-        sliderElement.FlexibleWidth.Value = 1f;
-        b.MinWidth(40f).PreferredWidth(40f).FlexibleWidth(0f);
-        _brightnessValue = AddRowLabel(b, Percent(EngineSettings.DesktopBrightness), DashTheme.FontSmall, TextDim, TextHorizontalAlignment.Right);
-
-        RefreshToggles();
-    }
-
-    private static Slot StripItem(Slot strip, string name, float width)
-    {
-        var slot = strip.AddSlot(name);
-        slot.AttachComponent<RectTransform>();
-        SetWidth(slot.AttachComponent<LayoutElement>(), width);
-        return slot;
-    }
-
-    private static void SetWidth(LayoutElement element, float width)
-    {
-        element.MinWidth.Value = width;
-        element.PreferredWidth.Value = width;
-        element.FlexibleWidth.Value = 0f;
-    }
-
-    private void StripLabel(Slot strip, string name, in LocaleText text, float width)
-    {
-        var label = AddFillLabel(StripItem(strip, name, width), string.Empty, DashTheme.FontSmall, DashTheme.TextMuted, SemiboldFont);
-        LocaleTextRegistry.Bind(label, in text);
-        label.HorizontalAlignment.Value = TextHorizontalAlignment.Right;
-    }
-
-    // strip control width, the window's minimum
-    public const float StripWidth = 54f + CellWidth * 2f + CellGap + 116f + 92f + 60f + 56f + 60f + 74f + 132f + CellGap * 9f + Pad * 2f;
-
-    private Cell AddCell(Slot slot, in LocaleText label, Action onClick)
-    {
-        var panel = ApplyCard(slot, DashTheme.Surface, DashTheme.Outline, DashTheme.RadiusControl);
-        var button = slot.AttachComponent<Button>();
-        button.Clicked += (_, _) => onClick();
-        var driver = DriveCardStates(button, panel, DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed);
-        var text = LocaleTextRegistry.Bind(AddFillLabel(slot, string.Empty, DashTheme.FontBody, TextPrimary, SemiboldFont), in label);
-        return new Cell(panel, text, driver);
+        ListingStyle.SetTextColor(_shareStatus, tint);
     }
 
     private static void Pin(RectTransform rect, float2 anchorMin, float2 anchorMax, float2 offsetMin, float2 offsetMax)
@@ -395,10 +203,13 @@ public sealed class DesktopScreen : WidgetScreen, IDashboardKeyInput
         bool changed = displays.Count != _displays.Count;
         for (int i = 0; !changed && i < displays.Count; i++)
             changed = displays[i] != _displays[i];
-        if (!changed && _displayButtons.Count > 0)
+        if (!changed && _displaysListed)
             return;
+        _displaysListed = true;
         _displays = displays;
-        RebuildDisplayButtons();
+        _displayStrip?.Grow(_displays.Count, PickDisplay);
+        _displayStrip?.Layout(_displays.Count);
+        _laid = float2.Zero;
 
         DesktopDisplay? pick = null;
         foreach (var display in _displays)
@@ -409,31 +220,15 @@ public sealed class DesktopScreen : WidgetScreen, IDashboardKeyInput
         Select(pick ?? (_displays.Count > 0 ? _displays[0] : null));
     }
 
-    private void RebuildDisplayButtons()
+    private bool _displaysListed;
+
+    private void PickDisplay(int index)
     {
-        if (_displayRow == null)
+        if (index >= _displays.Count)
             return;
-        _displayRow.DestroyChildren();
-        _displayButtons.Clear();
-        var rowElement = _displayRow.GetComponent<LayoutElement>();
-        if (rowElement != null)
-            SetWidth(rowElement, System.Math.Max(1, _displays.Count) * (CellWidth + CellGap) - CellGap);
-        for (int i = 0; i < _displays.Count; i++)
-        {
-            var display = _displays[i];
-            var slot = _displayRow.AddSlot("Display" + (i + 1));
-            slot.AttachComponent<RectTransform>();
-            var element = slot.AttachComponent<LayoutElement>();
-            element.FlexibleWidth.Value = 1f;
-            element.FlexibleHeight.Value = 1f;
-            var cell = AddCell(slot, (i + 1).ToString(), () =>
-            {
-                EngineSettings.DesktopFollowCursor = false;
-                Select(display);
-                RefreshToggles();
-            });
-            _displayButtons.Add((display, cell));
-        }
+        EngineSettings.DesktopFollowCursor = false;
+        Select(_displays[index]);
+        RefreshToggles();
     }
 
     private void Select(DesktopDisplay? display)
@@ -446,8 +241,8 @@ public sealed class DesktopScreen : WidgetScreen, IDashboardKeyInput
             EngineSettings.DesktopMonitor = display.Key;
         if (_pointerTexture != null)
             _pointerTexture.Display.Value = display?.Key ?? string.Empty;
-        foreach (var (entry, cell) in _displayButtons)
-            Paint(cell, entry.Key == display?.Key);
+        for (int i = 0; i < _displays.Count; i++)
+            _displayStrip?.Paint(i, (i + 1).ToString(), _displays[i].Key == display?.Key, true);
         SyncHold();
     }
 
@@ -472,6 +267,7 @@ public sealed class DesktopScreen : WidgetScreen, IDashboardKeyInput
     public override void OnCommonUpdate()
     {
         base.OnCommonUpdate();
+        Lay();
         if ((World?.Time.TotalTime ?? 0.0) >= _nextDisplayRefresh)
             RefreshDisplays();
         FollowCursor();
@@ -611,23 +407,8 @@ public sealed class DesktopScreen : WidgetScreen, IDashboardKeyInput
 
     private void RefreshToggles()
     {
-        Paint(_follow, EngineSettings.DesktopFollowCursor);
-        Paint(_keyboardCell, _keyboard);
-    }
-
-    // on = selected dash tab look, soft accent wash under an accent label
-    // a solid accent fill is pale enough on the dash that a white label vanishes
-    private static void Paint(Cell? cell, bool on)
-    {
-        if (cell == null)
-            return;
-        var normal = on ? DashTheme.AccentSoft : DashTheme.Surface;
-        cell.Driver.RestColor.Value = normal;
-        cell.Driver.HoverColor.Value = on ? DashTheme.Accent.WithAlpha(0.26f) : DashTheme.SurfaceHover;
-        cell.Driver.PushedColor.Value = on ? DashTheme.Accent.WithAlpha(0.32f) : DashTheme.SurfacePressed;
-        cell.Driver.DisabledColor.Value = normal;
-        cell.Driver.Apply();
-        cell.Label.Color.Value = on ? DashTheme.Accent : DashTheme.Text;
+        _follow?.SetLook(EngineSettings.DesktopFollowCursor ? QuickButton.Look.Soft : QuickButton.Look.Plain);
+        _keyboardButton?.SetLook(_keyboard ? QuickButton.Look.Soft : QuickButton.Look.Plain);
     }
 
     private color BrightnessTint()

@@ -14,8 +14,11 @@ public partial class DashScreenOverlay : CanvasLayer
     // over the 3D view and world-loading indicator 99, under the desktop cursor layer 101
     private const int OverlayLayer = 100;
     private const string CompositeShader = "res://Shaders/DashCompositeScreen.gdshader";
+    private const string PlainShader = "res://Shaders/DashPlainScreen.gdshader";
 
     private TextureRect _view = null!;
+    private ShaderMaterial _glass = null!;
+    private ShaderMaterial _plain = null!;
     private Texture2D? _boundTexture;
     private UserspaceDashboard? _appliedDash;
     private bool _appliedExternal;
@@ -25,6 +28,8 @@ public partial class DashScreenOverlay : CanvasLayer
         Layer = OverlayLayer;
         Visible = false;
 
+        _glass = new ShaderMaterial { Shader = GD.Load<Shader>(CompositeShader) };
+        _plain = new ShaderMaterial { Shader = GD.Load<Shader>(PlainShader) };
         _view = new TextureRect
         {
             Name = "DashView",
@@ -35,7 +40,7 @@ public partial class DashScreenOverlay : CanvasLayer
             ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
             MouseFilter = Control.MouseFilterEnum.Ignore,
             // capture is drawn on a clear background, this lays it over the blurred frame under it
-            Material = new ShaderMaterial { Shader = GD.Load<Shader>(CompositeShader) },
+            Material = _glass,
         };
         _view.SetAnchorsPreset(Control.LayoutPreset.FullRect);
         AddChild(_view);
@@ -55,6 +60,10 @@ public partial class DashScreenOverlay : CanvasLayer
             _boundTexture = texture;
             _view.Texture = texture;
         }
+
+        var look = dash?.Dashboard?.Simple == true ? _plain : _glass;
+        if (!ReferenceEquals(_view.Material, look))
+            _view.Material = look;
 
         if (Visible != show)
             Visible = show;

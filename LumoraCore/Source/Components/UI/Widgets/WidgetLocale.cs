@@ -34,7 +34,7 @@ public static class WidgetLocale
     public static readonly LocaleText Someone = "Widget.PeopleHere.Someone".AsLocale("Someone");
     public static LocaleText You(string name) => "Widget.PeopleHere.You".AsLocale("{0} (you)", name);
 
-    public static readonly LocaleText PoppedOut = "Widget.PoppedOut.Title".AsLocale("POPPED OUT IN YOUR SPACE");
+    public static readonly LocaleText PoppedOut = "Widget.PoppedOut.Title".AsLocale("Popped out in your space");
     public static readonly LocaleText NoneYet = "Widget.PoppedOut.None".AsLocale("None yet");
     public static readonly LocaleText BringBack = "Widget.PoppedOut.BringBack".AsLocale("Bring back");
 }

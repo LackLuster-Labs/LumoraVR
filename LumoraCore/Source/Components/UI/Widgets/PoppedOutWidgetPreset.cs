@@ -61,7 +61,7 @@ public sealed class PoppedOutWidgetPreset : HomeWidgetPreset
         var title = SettingsUI.Child(root, "Title", new float2(0f, 0.5f), new float2(1f, 0.5f),
             new float2(Pad, -TitleHeight * 0.5f), new float2(-Pad, TitleHeight * 0.5f));
         _titleRect = SettingsUI.Rect(title);
-        LocaleTextRegistry.Bind(Label(title, "Text", string.Empty, DashTheme.FontLabel, DashTheme.TextMuted, TextHorizontalAlignment.Left,
+        LocaleTextRegistry.Bind(Label(title, "Text", string.Empty, DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Left,
             float2.Zero, float2.One, float2.Zero, new float2(-NoneWidth, 0f), SemiboldFont), WidgetLocale.PoppedOut);
         _none = Label(title, "None", string.Empty, DashTheme.FontSmall, DashTheme.TextMuted, TextHorizontalAlignment.Right,
             new float2(1f, 0f), float2.One, new float2(-NoneWidth, 0f), float2.Zero);

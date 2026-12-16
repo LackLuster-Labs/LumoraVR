@@ -435,7 +435,7 @@ public sealed class DashDock : UIComponent
         get
         {
             foreach (var entry in _entries)
-                yield return (entry.Name, entry.Button);
+                yield return (entry.Window?.Label ?? entry.Name, entry.Button);
         }
     }
 }
