@@ -148,8 +148,22 @@ internal sealed class ScriptGroupRuntime : IDisposable
         return false;
     }
 
-    // per wired exit, how many times flow left through it on this machine
+    // per exit, how many times flow left through it on this machine
     public int ReadTrace(int index) => Runner.Instance.ReadTrace(index);
+
+    // by node id. not a fault, the graph carries on through the failed exit
+    private readonly Dictionary<string, (string Message, double At)> _told = new(StringComparer.Ordinal);
+
+    public void Tell(string nodeId, string message, double now) => _told[nodeId] = (message, now);
+
+    public bool TryGetTold(string nodeId, double now, out string message)
+    {
+        message = string.Empty;
+        if (!_told.TryGetValue(nodeId, out var told) || now - told.At > FaultMarkSeconds)
+            return false;
+        message = told.Message;
+        return true;
+    }
 
     // last fault message for a node, only while it's recent
     public bool TryGetFaultMark(string nodeId, double now, out string message)
@@ -159,6 +173,18 @@ internal sealed class ScriptGroupRuntime : IDisposable
             return false;
         message = mark.Message;
         return true;
+    }
+
+    // world time
+    public double LastFaultAt { get; private set; } = double.NegativeInfinity;
+
+    public IEnumerable<(string NodeId, double At)> FaultsSince(double since)
+    {
+        foreach (var (id, mark) in _faultMarks)
+        {
+            if (mark.At > since)
+                yield return (id, mark.At);
+        }
     }
 
     private ScriptGroupRuntime(ScriptNodeGroup group, ScriptRunner runner, string graphHash, IReadOnlyList<object?> bindings, long memory)
@@ -344,6 +370,7 @@ internal sealed class ScriptGroupRuntime : IDisposable
         {
             string message = result.Message ?? result.Status.ToString();
             _faultMarks[result.NodeId] = (message.Length > MaxFaultText ? message[..(MaxFaultText - 3)] + "..." : message, now);
+            LastFaultAt = now;
         }
         Group.RuntimeFaulted(this, result.ToString());
         Runner.Context.Warn(ScriptWarning.Fault, result.ToString());

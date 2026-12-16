@@ -3,12 +3,13 @@
 
 using System.Collections.Generic;
 using Lumora.Core.Components.Scripting;
+using Lumora.Core.Localization;
 using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
-// this machine's copy only
-// first script with that Function name and exact ports runs it in its own turn, never inside the caller -xlinka
+// this machines copy only. takes the first script with that Function name and ports that line up
+// a Function run by Call Script Function gets its own turn, never inside the caller - xlinka
 internal static class ScriptFunctionCalls
 {
     // scripts running each other's Functions now, each a call nested in the one before, before one gets refused
@@ -22,75 +23,134 @@ internal static class ScriptFunctionCalls
     {
         if (target is not Slot slot || slot.IsDestroyed || !ScriptReads.Visible(caller, slot))
         {
-            ticket.Fail("there is no target slot to call on");
+            Refuse(caller, ticket, "there is no target slot to call on", ScriptFunctionWords.NoTarget);
             return;
         }
-        // the groups at home on the slot come first in On, so a match among them is the one the whole search finds
-        if (caller.World.Scripts.Groups.HomedOn(slot) is { } homed && First(homed, function, signature, out _) is { } first)
+        if (Find(caller, slot, function, signature, byPlace: false, out var found, out var missed))
         {
-            first.EnqueueFunctionCall(caller, ticket, function, arguments, Where(slot));
+            ticket.OutputPlaces = found.Fit.Outputs;
+            found.Runtime.EnqueueFunctionCall(caller, ticket, function, found.Fit.Arguments(arguments), Where(slot));
             return;
         }
-        string where = Where(slot);
-        string? ports = null;
-        bool running = false;
-        foreach (var group in caller.World.Scripts.Groups.On(slot))
-        {
-            if (group.Runtime is not { CanRun: true } runtime)
-                continue;
-            running = true;
-            foreach (var entry in runtime.Runner.Compiled.Functions)
-            {
-                if (entry.Name != function)
-                    continue;
-                if (entry.Signature.Canonical == signature.Canonical)
-                {
-                    runtime.EnqueueFunctionCall(caller, ticket, function, arguments, where);
-                    return;
-                }
-                ports ??= entry.Signature.Canonical;
-            }
-        }
-        if (ports != null)
-            ticket.Fail($"{function} on {where} takes {ports}, not {signature.Canonical}");
-        else if (!running)
-            ticket.Fail($"no nodes are running on {where}");
-        else
-            ticket.Fail($"no nodes on {where} have a function {function}");
+        Refuse(caller, ticket, missed.Reason(function, slot, signature), missed.Words(function));
+    }
+
+    private static void Refuse(ScriptContext caller, CallTicket ticket, string reason, in LocaleText words)
+    {
+        ticket.Fail(reason);
+        caller.Tell(ticket.NodeId, words.Resolve());
     }
 
     // sync Functions keep the caller's user cause but run under the callee group's permissions, nesting into a call
     // already going on that group. waiting Functions get refused up front, they cant answer synchronously - xlinka
-    public static object?[]? Run(ScriptContext caller, object? target, string? function, FunctionSignature signature, object?[] arguments)
+    public static object?[]? Run(ScriptContext caller, object? target, string? function, FunctionSignature signature, object?[] arguments,
+        bool byPlace)
     {
-        if (target is not Slot slot || slot.IsDestroyed || !ScriptReads.Visible(caller, slot))
-        {
-            caller.Fail("there is no target slot to run a function on");
+        if (!TryOpen(caller, target, function, signature, byPlace, out var found, out var slot))
             return null;
+        return RunOn(caller, found, function!, arguments, slot);
+    }
+
+    // found and checked once up front so a wrong Function errors before the first item and not halfway down a list - xlinka
+    public static ScriptFunctionCall? Open(ScriptContext caller, ScriptFunctionRef? function, FunctionSignature shape)
+        => TryOpen(caller, function?.Target, function?.Name, shape, byPlace: true, out var found, out var slot)
+            ? new Opened(caller, found, function!.Name, slot) : null;
+
+    private sealed class Opened : ScriptFunctionCall
+    {
+        private readonly ScriptContext _caller;
+        private readonly Found _found;
+        private readonly string _function;
+        private readonly Slot _target;
+
+        public Opened(ScriptContext caller, in Found found, string function, Slot target)
+        {
+            _caller = caller;
+            _found = found;
+            _function = function;
+            _target = target;
         }
+
+        public override object?[]? Call(object?[] arguments) => RunOn(_caller, _found, _function, arguments, _target);
+    }
+
+    private static bool TryOpen(ScriptContext caller, object? target, string? function, FunctionSignature signature, bool byPlace,
+        out Found found, out Slot slot)
+    {
+        found = default;
+        slot = null!;
+        if (target is not Slot at || at.IsDestroyed || !ScriptReads.Visible(caller, at))
+        {
+            if (byPlace && target == null)
+                caller.Fail("no function was handed over", ScriptFunctionWords.NoFunction.Resolve());
+            else
+                caller.Fail("there is no target slot to run a function on", ScriptFunctionWords.NoTarget.Resolve());
+            return false;
+        }
+        slot = at;
         if (string.IsNullOrEmpty(function))
         {
-            caller.Fail("no function named");
-            return null;
+            caller.Fail("no function named", ScriptFunctionWords.NoFunction.Resolve());
+            return false;
         }
         if (_depth >= MaxDepth)
         {
-            caller.Fail($"scripts ran each other's functions {MaxDepth} deep; this one would go deeper");
-            return null;
+            caller.Fail(TooDeep);
+            return false;
         }
-        // home groups first before walking descendants, this can run every frame - xlinka
+        if (Find(caller, slot, function, signature, byPlace, out found, out var missed))
+        {
+            if (!found.Waits)
+                return true;
+            caller.Fail($"{function} on {Where(slot)} waits, so it cannot answer now; use Call Script Function",
+                ScriptFunctionWords.Waits.WithArgs(function).Resolve());
+            return false;
+        }
+        if (missed.Misfit == null && !missed.Running && StillStarting(caller, slot))
+        {
+            // the graphs under a Start Together hold their own flows until all of them run, so only a flow from
+            // outside the set gets here, and it is told, never just stopped - xlinka
+            caller.Warn(ScriptWarning.Fault, "a function was called before the graphs it starts with were all running");
+            caller.Fail($"the nodes on {Where(slot)} are still starting with the graphs around them", missed.Words(function).Resolve());
+            return false;
+        }
+        caller.Fail(missed.Reason(function, slot, signature), missed.Words(function).Resolve());
+        return false;
+    }
+
+    private static string TooDeep => $"scripts ran each other's functions {MaxDepth} deep; this one would go deeper";
+
+    private readonly record struct Found(ScriptGroupRuntime Runtime, FunctionFit Fit, bool Waits);
+
+    // Ports and Misfit are from the first Function of that name with other ports
+    private readonly record struct Missed(bool Running, string? Ports, FunctionMisfit? Misfit)
+    {
+        public string Reason(string function, Slot slot, FunctionSignature signature)
+            => Misfit != null ? $"{function} on {Where(slot)} takes {Ports}, not {signature.Canonical}"
+                : Running ? $"no nodes on {Where(slot)} have a function {function}"
+                : $"no nodes are running on {Where(slot)}";
+
+        public LocaleText Words(string function)
+            => Misfit != null ? ScriptFunctionWords.Of(function, Misfit)
+                : (Running ? ScriptFunctionWords.NotThere : ScriptFunctionWords.NotRunning).WithArgs(function);
+    }
+
+    // groups at home on the slot come first in On and get checked before walking descendants, this can run every frame
+    // ports spelled the same always win over ones that only line up - xlinka
+    private static bool Find(ScriptContext caller, Slot slot, string function, FunctionSignature signature, bool byPlace, out Found found,
+        out Missed missed)
+    {
+        missed = default;
         if (caller.World.Scripts.Groups.HomedOn(slot) is { } homed && First(homed, function, signature, out bool waits) is { } first)
         {
-            if (waits)
-            {
-                caller.Fail($"{function} on {Where(slot)} waits, so it cannot answer now; use Call Script Function");
-                return null;
-            }
-            return RunOn(caller, first, function, arguments, slot);
+            found = new Found(first, FunctionFit.Of(signature, signature, byPlace), waits);
+            return true;
         }
-        string? ports = null;
+        found = default;
         bool running = false;
-        foreach (var group in caller.World.Scripts.Groups.On(slot))
+        string? ports = null;
+        FunctionMisfit? misfit = null;
+        foreach (var group in HeldBy(caller, slot))
         {
             if (group.Runtime is not { CanRun: true } runtime)
                 continue;
@@ -102,34 +162,34 @@ internal static class ScriptFunctionCalls
                 var entry = functions[i];
                 if (entry.Name != function)
                     continue;
-                if (entry.Signature.Canonical != signature.Canonical)
+                var fit = FunctionFit.Of(entry.Signature, signature, byPlace);
+                if (entry.Signature.Canonical == signature.Canonical)
+                {
+                    found = new Found(runtime, fit, entry.Async);
+                    return true;
+                }
+                if (!fit.Fits)
                 {
                     ports ??= entry.Signature.Canonical;
-                    continue;
+                    misfit ??= fit.Misfit;
                 }
-                if (entry.Async)
+                else if (found.Runtime == null)
                 {
-                    caller.Fail($"{function} on {Where(slot)} waits, so it cannot answer now; use Call Script Function");
-                    return null;
+                    found = new Found(runtime, fit, entry.Async);
                 }
-                return RunOn(caller, runtime, function, arguments, slot);
             }
         }
-        string where = Where(slot);
-        if (ports != null)
-            caller.Fail($"{function} on {where} takes {ports}, not {signature.Canonical}");
-        else if (!running && StillStarting(caller, slot))
-        {
-            // the graphs under a Start Together hold their own flows until all of them run, so only a flow from
-            // outside the set gets here, and it is told, never just stopped - xlinka
-            caller.Warn(ScriptWarning.Fault, $"{function} on {where} was called before the graphs it starts with were all running");
-            caller.Fail($"the nodes on {where} are still starting with the graphs around them");
-        }
-        else if (!running)
-            caller.Fail($"no nodes are running on {where}");
-        else
-            caller.Fail($"no nodes on {where} have a function {function}");
-        return null;
+        missed = new Missed(running, ports, misfit);
+        return found.Runtime != null;
+    }
+
+    // a function value may name the slot of the Function's own card, loose cards have no object of their own to name
+    private static List<ScriptNodeGroup> HeldBy(ScriptContext caller, Slot slot)
+    {
+        var groups = caller.World.Scripts.Groups.On(slot);
+        if (slot.GetComponent<ScriptGraphNode>() is { IsDestroyed: false, Group: { } own } && !groups.Contains(own))
+            groups.Add(own);
+        return groups;
     }
 
     // the first running group holding a function of that name and those exact ports, the order a search goes in
@@ -167,8 +227,15 @@ internal static class ScriptFunctionCalls
         return false;
     }
 
-    private static object?[]? RunOn(ScriptContext caller, ScriptGroupRuntime runtime, string function, object?[] arguments, Slot target)
+    private static object?[]? RunOn(ScriptContext caller, in Found found, string function, object?[] given, Slot target)
     {
+        if (_depth >= MaxDepth)
+        {
+            caller.Fail(TooDeep);
+            return null;
+        }
+        var runtime = found.Runtime;
+        var arguments = found.Fit.Arguments(given);
         var runner = runtime.Runner;
         var context = runner.Context;
         var by = caller.Cause;
@@ -219,10 +286,11 @@ internal static class ScriptFunctionCalls
         }
         if (!result.Ok)
         {
-            caller.Fail($"{function} on {Where(target)} stopped: {result.Message ?? result.Status.ToString()}");
+            string why = result.Message ?? result.Status.ToString();
+            caller.Fail($"{function} on {Where(target)} stopped: {why}", ScriptFunctionWords.Stopped.WithArgs(function, why).Resolve());
             return null;
         }
-        return outputs;
+        return found.Fit.Answers(outputs);
     }
 
     private static string Where(Slot slot) => $"'{(string.IsNullOrEmpty(slot.Name.Value) ? "(slot)" : slot.Name.Value)}'";

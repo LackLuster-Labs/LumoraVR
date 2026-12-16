@@ -71,7 +71,7 @@ public sealed class ScriptWireTarget : Component, ILaserPointerTarget
     private bool TryHit(InteractionBeam laser, in float3 rayOrigin, in float3 rayDirection, float maxDistance, out ScriptWireHit hit)
     {
         hit = default;
-        return Space is { IsDestroyed: false, IsShown: true } space && space.Kind == GraphKind.Script && space.View is { } view
+        return Space is { IsDestroyed: false, IsShown: true } space && space.View is { } view
             && ScriptNodeTool.Drives(laser) && view.TryHitWire(rayOrigin, rayDirection, maxDistance, Reach, out hit);
     }
 }

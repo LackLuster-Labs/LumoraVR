@@ -173,10 +173,17 @@ public sealed class ScriptGraphNode : Component, IInspectorNamed, ILiveInspector
         WatchValues(0, Values.Count);
         WatchWires(Inputs, 0, Inputs.Count);
         WatchWires(Exits, 0, Exits.Count);
-        Packed.Changed += _ => _group?.NodesChanged();
+        Packed.Changed += _ =>
+        {
+            Drawer = null;
+            _group?.NodesChanged();
+        };
         _watched = Slot;
         if (_watched != null)
+        {
             _watched.ParentChanged += OnMoved;
+            _watched.OnComponentAdded += GrabCame;
+        }
         World?.Scripts.Groups.Add(this);
     }
 
@@ -192,7 +199,10 @@ public sealed class ScriptGraphNode : Component, IInspectorNamed, ILiveInspector
     public override void OnDestroy()
     {
         if (_watched != null)
+        {
             _watched.ParentChanged -= OnMoved;
+            _watched.OnComponentAdded -= GrabCame;
+        }
         _watched = null;
         World?.ScriptsIfAny?.Groups.Remove(this);
         _group = null;
@@ -278,8 +288,15 @@ public sealed class ScriptGraphNode : Component, IInspectorNamed, ILiveInspector
         HookGrab();
     }
 
-    // a local grab keeps the old spot for the undo step, release records the move
-    // its grab body comes and goes with the card, so the card calls this again
+    // unpacking adds a new Grabbable and often its another machine that does it, so hook it when it shows up and not where
+    // its made
+    private static readonly Action<Slot, Component> GrabCame = static (slot, component) =>
+    {
+        if (component is Grabbable)
+            slot.GetComponent<ScriptGraphNode>()?.HookGrab();
+    };
+
+    // a local grab stores the start position, release needs it to record the move for undo
     internal void HookGrab()
     {
         if (Slot?.GetComponent<Grabbable>() is not { } grab || ReferenceEquals(_grabHooked, grab))
@@ -396,6 +413,10 @@ public sealed class ScriptGraphNode : Component, IInspectorNamed, ILiveInspector
     }
 
     public NodeOverload? Overload => Resolve(out _);
+
+    // kept here and not on the card, a wire to another graph moves the node to a new view and the open drawer would
+    // slam shut halfway through using it - xlinka
+    internal ScriptDrawerState? Drawer { get; set; }
 
     // why the last type/ports typed on this machine's card were refused, shown until an edit is accepted
     // local only, not part of the node

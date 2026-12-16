@@ -12,7 +12,7 @@ namespace Lumora.Script;
 // MODULE LAYOUT
 // memory: [0, StackBytes) continuation stack shared by a call and its Functions, then constant bytes
 // exports: on.<node id> after.<node id> await.<node id>.<exit> var.<node id>.<lane> show.<node id> fn.<name>
-// trace.<node id>.<exit> mem.<node id> drives (every frame, every machine running the script) -xlinka
+// mem.<node id> drives (every frame, every machine running the script) -xlinka
 public sealed class ScriptCompiler
 {
     // limits a script module is checked against. the engine caps are for outside modules
@@ -54,7 +54,6 @@ public sealed class ScriptCompiler
     public const string TimerExportPrefix = "after.";
     public const string AwaitExportPrefix = "await.";
     public const string DisplayExportPrefix = "show.";
-    public const string TraceExportPrefix = "trace.";
     public const string MemoryExportPrefix = "mem.";
     public const string HandleRootPrefix = "held.";
     public const string FunctionExportPrefix = "fn.";
@@ -208,10 +207,17 @@ public sealed class ScriptCompiler
     // as one this machine is too old for. add the class name here when a node goes -xlinka
     internal static readonly HashSet<string> Retired = new(StringComparer.Ordinal)
     {
-        "PackGraph", "UnpackGraph", "OnMessage", "SendToEveryMachine", "SendToHost",
+        "PackGraph", "UnpackGraph", "OnMessage", "SendToEveryMachine", "SendToHost", "Log",
     };
 
+    // removed nodes that flow just passed through. what was wired after one still runs, or every graph with a Log in the
+    // middle would stop dead there
+    private static readonly HashSet<string> RetiredSteps = new(StringComparer.Ordinal) { "Log" };
+
     private readonly HashSet<string> _retired = new(StringComparer.Ordinal);
+
+    // retired step to the wire out of its next, null when nothing follows
+    private readonly Dictionary<string, GraphWire?> _steps = new(StringComparer.Ordinal);
 
     // a card saved under a former name and the view holding its port names, same order as its real overload -xlinka
     private readonly Dictionary<ResolvedNode, NodeOverload> _shown = new();
@@ -249,6 +255,8 @@ public sealed class ScriptCompiler
                 if (Retired.Contains(node.Type))
                 {
                     _retired.Add(node.Id);
+                    if (RetiredSteps.Contains(node.Type))
+                        _steps[node.Id] = null;
                     _diagnostics.Add(new CompileDiagnostic(DiagnosticSeverity.Warning, node.Id,
                         $"'{node.Type}' was taken out of Lumora; this node does nothing, and the nodes around it run without it") { Unfinished = true });
                     continue;
@@ -381,8 +389,18 @@ public sealed class ScriptCompiler
 
     private void ResolveWires()
     {
-        foreach (var wire in _graph.Flow)
+        if (_steps.Count > 0)
         {
+            foreach (var wire in _graph.Flow)
+            {
+                if (wire.FromPort == ActionNode.NextExit && _steps.TryGetValue(wire.FromNode, out var after) && after == null)
+                    _steps[wire.FromNode] = wire;
+            }
+        }
+
+        foreach (var drawn in _graph.Flow)
+        {
+            var wire = PastSteps(drawn);
             if (!Ends(wire, out var from, out var to))
                 continue;
             int exit = IndexOf(Shown(from).FlowOutputs, wire.FromPort);
@@ -440,6 +458,25 @@ public sealed class ScriptCompiler
             }
             to.Inputs[input] = DataSource.Wired(from, output);
         }
+    }
+
+    // moves a wire past retired steps to whatever comes after them
+    // a loop of nothing but retired steps ends on one of them and goes nowhere
+    private GraphWire PastSteps(GraphWire wire)
+    {
+        if (!_steps.ContainsKey(wire.ToNode))
+            return wire;
+        var passed = new List<string>();
+        var end = wire;
+        while (_steps.TryGetValue(end.ToNode, out var after) && after is { } next)
+        {
+            passed.Add(end.ToNode);
+            _steps[end.ToNode] = null;
+            end = next;
+        }
+        foreach (var id in passed)
+            _steps[id] = end;
+        return wire with { ToNode = end.ToNode, ToPort = end.ToPort };
     }
 
     // a wire to or from a retired node goes nowhere, flow into it ends there and readers get the default
@@ -666,7 +703,7 @@ public sealed class ScriptCompiler
             string does = node.Kind == NodeKind.Return ? "returns from" : "calls";
             if (!node.Source.Values.TryGetValue("fn", out var target) || target.Kind != GraphValueKind.String)
             {
-                Unfinished(node, $"{does} no Function yet; drag its fn onto one");
+                Unfinished(node, $"{does} no Function yet; pick one on its card");
                 continue;
             }
             if (!_byId.TryGetValue(target.String!, out var function) || function.Kind != NodeKind.Function)
@@ -908,19 +945,6 @@ public sealed class ScriptCompiler
                     exits[exit] = Array.IndexOf(leads[entry], exit) >= 0 ? wired[exit] : null;
             }
         }
-    }
-
-    // flow can leave by this exit through any of the node's flow inputs
-    private static bool AnyEntryLeaves(ResolvedNode node, int exit)
-    {
-        if (node.Entries is not { } entries)
-            return node.Exits[exit] != null;
-        foreach (var entry in entries)
-        {
-            if (entry.Exits[exit] != null)
-                return true;
-        }
-        return false;
     }
 
     // sourced events "source" is a bound object, never a constant, never compiled in
@@ -1692,10 +1716,19 @@ public sealed class ScriptCompiler
             }
             return function;
         }
+        // one import per node so whatever goes wrong in the handed function lands on the right card
+        var nodeCalls = new List<ScriptNodeCallEntry>();
         foreach (var node in _nodes)
         {
             // picks work their picked input out in place and call nothing
-            if (node.Overload.IsHostCall && node.Overload.Pick == PickKind.None)
+            if (node.Overload.Definition.TakesFunction != null && node.Overload.IsHostCall)
+            {
+                var own = node.Overload.Real;
+                var name = own.ImportName + "@" + node.Id;
+                node.ImportIndex = module.ImportFunction(NodeModule, name, own.ImportType!);
+                nodeCalls.Add(new ScriptNodeCallEntry(node.Id, name, own));
+            }
+            else if (node.Overload.IsHostCall && node.Overload.Pick == PickKind.None)
                 node.ImportIndex = Import(node.Overload);
             if (node.Overload.Fires is { } fires)
                 node.FiresImport = Import(fires);
@@ -2078,7 +2111,8 @@ public sealed class ScriptCompiler
             memory.Add(new ScriptMemoryEntry(node.Id, kind!.Value, export));
         }
 
-        // counter on every wired flow exit for the editor's live view. four instructions per step whichever way the flow goes
+        // counter on every flow exit for the editor's live view, wired or not since a failure nobody wired is the one
+        // worth seeing. four instructions per step whichever way the flow goes -xlinka
         var traces = new List<ScriptTraceEntry>();
         foreach (var node in _nodes)
         {
@@ -2087,16 +2121,14 @@ public sealed class ScriptCompiler
             node.TraceGlobals = new int[node.Exits.Length];
             for (int exit = 0; exit < node.Exits.Length; exit++)
             {
-                if (!AnyEntryLeaves(node, exit))
+                if (node.Dead)
                 {
                     node.TraceGlobals[exit] = -1;
                     continue;
                 }
                 int global = module.AddGlobal(new WasmGlobalType(WasmValueType.I32, true), WasmConstInit.I32(0));
-                string export = $"{TraceExportPrefix}{node.Id}.{exit}";
-                module.Export(export, WasmExternKind.Global, global);
                 node.TraceGlobals[exit] = global;
-                traces.Add(new ScriptTraceEntry(node.Id, Shown(node).FlowOutputs[exit], export));
+                traces.Add(new ScriptTraceEntry(node.Id, Shown(node).FlowOutputs[exit], global));
             }
         }
         foreach (var node in _nodes)
@@ -2112,21 +2144,20 @@ public sealed class ScriptCompiler
             }
         }
         // a flow relay's exit count is summed from the counters of the exits that feed it, it has no counter of its own
-        var relayed = new Dictionary<ResolvedNode, List<string>>();
+        var relayed = new Dictionary<ResolvedNode, List<int>>();
         foreach (var (node, exit, passed) in _relayed)
         {
             if (exit >= node.TraceGlobals.Length || node.TraceGlobals[exit] < 0)
                 continue;
-            string export = $"{TraceExportPrefix}{node.Id}.{exit}";
             foreach (var relay in passed)
             {
-                if (!relayed.TryGetValue(relay, out var exports))
-                    relayed[relay] = exports = new List<string>();
-                exports.Add(export);
+                if (!relayed.TryGetValue(relay, out var counters))
+                    relayed[relay] = counters = new List<int>();
+                counters.Add(node.TraceGlobals[exit]);
             }
         }
-        foreach (var (relay, exports) in relayed)
-            traces.Add(new ScriptTraceEntry(relay.Id, relay.Overload.FlowOutputs[0], exports[0]) { Also = exports.Skip(1).ToArray() });
+        foreach (var (relay, counters) in relayed)
+            traces.Add(new ScriptTraceEntry(relay.Id, relay.Overload.FlowOutputs[0], counters[0]) { Also = counters.Skip(1).ToArray() });
 
         var displays = new List<ScriptDisplayEntry>();
         var free = new List<ResolvedNode>();
@@ -2399,7 +2430,7 @@ public sealed class ScriptCompiler
 
         var tags = _graph.Nodes.Select(n => n.Id).ToArray();
         return new CompileResult(hash, bytes, manifest, _diagnostics, imports, events, timers, variables, _bindings, tags,
-            displays) { Decoded = decoded, Traces = traces, FlowMemory = memory, Awaits = answered, Drives = drives, HandleRoots = _handleRoots.ToArray(), DriveSources = driveSources, DrivesRead = drivesRead, Functions = functions, ScriptCalls = scriptCalls, SharedFlags = sharedFlags, Loops = loops, Locals = locals, Stopwatches = stopwatches, MethodCalls = methodCalls };
+            displays) { Decoded = decoded, Traces = traces, FlowMemory = memory, Awaits = answered, Drives = drives, HandleRoots = _handleRoots.ToArray(), DriveSources = driveSources, DrivesRead = drivesRead, Functions = functions, ScriptCalls = scriptCalls, SharedFlags = sharedFlags, Loops = loops, Locals = locals, Stopwatches = stopwatches, MethodCalls = methodCalls, NodeCalls = nodeCalls };
     }
 
     // imports native code can call directly, a node import for a pure overload over plain numbers

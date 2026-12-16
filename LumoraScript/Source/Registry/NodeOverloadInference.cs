@@ -95,6 +95,33 @@ public static class NodeOverloadInference
         }
     }
 
+    // inputs before outputs, "list" says more than T when picking a type
+    // null for a node that declares its ports some other way
+    public static string? PortOfArgument(NodeOverload overload, int argument)
+    {
+        if (overload.Real.Method is not { } method || !overload.Definition.IsGeneric)
+            return null;
+        var open = overload.Definition.ClrType.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
+            .FirstOrDefault(m => m.MetadataToken == method.MetadataToken && m.Module == method.Module);
+        if (open == null)
+            return null;
+        foreach (var parameter in open.GetParameters())
+        {
+            if (Uses(parameter.ParameterType, argument))
+                return NodePort.NormalizeName(parameter.GetCustomAttribute<PortAttribute>()?.Name ?? parameter.Name ?? string.Empty);
+        }
+        return Uses(open.ReturnType, argument) && overload.Outputs.Count > 0 ? overload.Outputs[0].Name : null;
+    }
+
+    private static bool Uses(Type type, int argument)
+    {
+        if (type.HasElementType)
+            return Uses(type.GetElementType()!, argument);
+        if (type.IsGenericParameter)
+            return type.GenericParameterPosition == argument;
+        return type.IsGenericType && type.GetGenericArguments().Any(inner => Uses(inner, argument));
+    }
+
     private static bool Unify(Type pattern, Type given, ScriptType?[] arguments)
     {
         if (pattern.IsGenericParameter)

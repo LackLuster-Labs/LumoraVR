@@ -332,31 +332,48 @@ public sealed class ScriptGraphSpace : Component
         Board.Tick(World?.Time.TotalTime ?? 0.0);
     }
 
+    // ms a frame the host spends making or dropping bodies, a big graph's come over a few frames
+    private const double BodyBudgetMs = 3.0;
+
+    // nodes of a packed graph carry no collider and no Grabbable. older saves only had them switched off, the
+    // first frame after load drops those too. held cards are skipped, putting one down changes the child count
+    // and runs this again - xlinka
     private void KeepBodies(bool packed)
     {
         int count = Slot.ChildCount;
         if (_bodiesPacked == packed && _bodiesCount == count)
             return;
-        _bodiesPacked = packed;
-        _bodiesCount = count;
-        bool shown = !packed;
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
         using (World?.DataModelPermissions?.EnterSystemBypass())
         {
             foreach (var node in Nodes)
             {
                 if (node.Slot is not { IsDestroyed: false } at)
                     continue;
-                if (at.GetComponent<BoxCollider>() is { } box && box.Enabled.Value != shown)
-                    box.Enabled.Value = shown;
-                if (at.GetComponent<Grabbable>() is { } grab)
+                var grab = at.GetComponent<Grabbable>();
+                if (packed ? grab == null && at.GetComponent<BoxCollider>() == null : ScriptGraphEditing.HasNodeBody(node))
                 {
-                    if (grab.Enabled.Value != shown)
-                        grab.Enabled.Value = shown;
-                    if (grab.Scalable.Value)
+                    if (grab is { Scalable.Value: true })
                         grab.Scalable.Value = false;
+                    continue;
                 }
+                if (!packed)
+                {
+                    ScriptGraphEditing.FitNodeBody(node);
+                    if (at.GetComponent<Grabbable>() is { Scalable.Value: true } made)
+                        made.Scalable.Value = false;
+                }
+                else if (!ScriptGraphEditing.DropNodeBody(node))
+                {
+                    continue;
+                }
+                // only reached after real work, nodes that are already right skip out above and dont eat into the budget
+                if (System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds >= BodyBudgetMs)
+                    return;
             }
         }
+        _bodiesPacked = packed;
+        _bodiesCount = count;
     }
 
     public override void OnDestroy()

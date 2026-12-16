@@ -33,12 +33,23 @@ public sealed class ScriptCardLayout
     public float Width { get; private set; } = ScriptEditorStyle.CardWidth;
     public int OptionsRows { get; private set; }
     public bool OptionsOpen { get; set; }
+
+    // the open drawer's own height, 0 till its first page is out
+    public float OptionsHeight { get; set; }
+
+    public bool AddInput { get; private set; }
+    public bool AddOutput { get; private set; }
+    private bool AddRow => AddInput || AddOutput;
+
+    // true shows the button that takes over the called Functions ports, on this machine only
+    public bool Offer { get; set; }
     public bool Compact { get; private set; }
 
     // a row under the problems for the node's comment from the text form
     public bool NoteLine { get; private set; }
     public float NoteTop => ProblemTop(ProblemLines);
-    public float OptionsTop => NoteTop + (NoteLine ? ScriptEditorStyle.RowHeight : 0f) + ScriptEditorStyle.Padding;
+    public float OfferTop => NoteTop + (NoteLine ? ScriptEditorStyle.RowHeight : 0f);
+    public float OptionsTop => OfferTop + (Offer ? ScriptEditorStyle.RowHeight : 0f) + ScriptEditorStyle.Padding;
 
     public int PortRows => System.Math.Max(Left.Count, Right.Count);
 
@@ -51,9 +62,9 @@ public sealed class ScriptCardLayout
     public static float OutputWellHeight => PreviewSize + ScriptEditorStyle.RowHeight * 2f;
 
     public float Height => Compact ? CompactHeight
-        : ScriptEditorStyle.HeaderHeight + (PortRows + Settings.Count + ProblemLines + (NoteLine ? 1 : 0)) * ScriptEditorStyle.RowHeight
+        : ScriptEditorStyle.HeaderHeight + (PortRows + Settings.Count + (AddRow ? 1 : 0) + ProblemLines + (NoteLine ? 1 : 0) + (Offer ? 1 : 0)) * ScriptEditorStyle.RowHeight
         + ExtraHeight + PreviewHeight + ScriptEditorStyle.Padding * 2f
-        + (OptionsOpen ? OptionsRows * ScriptEditorStyle.RowHeight + ScriptEditorStyle.Padding : 0f);
+        + (OptionsOpen ? MathF.Max(OptionsHeight, OptionsRows * ScriptEditorStyle.RowHeight) + ScriptEditorStyle.Padding : 0f);
 
     public float RowTop(int row) => Compact
         ? (CompactHeight - ScriptEditorStyle.RowHeight) * 0.5f + row * ScriptEditorStyle.RowHeight
@@ -61,8 +72,9 @@ public sealed class ScriptCardLayout
 
     public float SettingTop(int index) => RowTop(PortRows + index);
 
+    public float AddTop => RowTop(PortRows + Settings.Count);
 
-    public float ExtraTop => RowTop(PortRows + Settings.Count);
+    public float ExtraTop => RowTop(PortRows + Settings.Count + (AddRow ? 1 : 0));
 
     public float PreviewTop => ExtraTop + ExtraHeight;
 
@@ -74,7 +86,7 @@ public sealed class ScriptCardLayout
         var layout = For(overload, node.ShaderSpace != null, problemLines);
         if (overload == null)
             layout.OptionsRows = string.IsNullOrEmpty(node.Signature.Value) ? 0 : 1;
-        else if (overload.Definition.HasPorts)
+        else if (ScriptCardDrawer.HasPage(node))
             layout.OptionsRows = 1;
         else
             layout.OptionsRows = (overload.Definition.IsGeneric || ScriptGraphEditing.SignatureChoices(node).Count > 1 ? 1 : 0)
@@ -162,6 +174,9 @@ public sealed class ScriptCardLayout
             layout.Right.Add(new ScriptCardPort(exit, ScriptCardHandleKind.FlowOutput, null));
         foreach (var output in overload.Outputs)
             layout.Right.Add(new ScriptCardPort(output.Name, ScriptCardHandleKind.DataOutput, output.Type));
+        // a methods ports come from its signature so no buttons to add one
+        layout.AddInput = overload.Definition.HasPorts && !overload.Definition.IsMethodCall;
+        layout.AddOutput = layout.AddInput || overload.Definition.Kind == NodeKind.Return;
         layout.Preview = preview && overload.Outputs.Count > 0;
         layout.OutputWell = preview && overload.Definition.ClrType == typeof(Lumora.Shading.MaterialOutput);
         foreach (var port in layout.Left)

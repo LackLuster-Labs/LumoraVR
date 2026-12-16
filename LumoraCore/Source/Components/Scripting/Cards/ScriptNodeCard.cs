@@ -27,6 +27,8 @@ public sealed class ScriptNodeCard
 
     private int _editing;
     private Slot? _options;
+    private ScriptCardDrawer? _drawer;
+    private readonly ScriptDrawerState _drawerState;
     private readonly Slot _content;
     private readonly RoundedPanel _background;
     private FontProvider? _font;
@@ -100,6 +102,7 @@ public sealed class ScriptNodeCard
         Layout = layout;
         Stamp = stamp;
         _node = node;
+        _drawerState = node.Drawer ??= new ScriptDrawerState();
         RectTransform rect;
         if (previous != null && !previous.Root.IsDestroyed && ReferenceEquals(previous.Root.Parent, node.Slot)
             && !previous._content.IsDestroyed && !previous._background.IsDestroyed)
@@ -151,8 +154,9 @@ public sealed class ScriptNodeCard
         IReadOnlyList<string>? notes = null, string? stale = null)
         => Build(node, problems, stamp, fault, optionsOpen, notes, stale, null);
 
+    // offer is the Function whose ports this card could take over, null when there is nothing to take
     internal static ScriptNodeCard Build(ScriptGraphNode node, IReadOnlyList<string> problems, int stamp, string? fault, bool optionsOpen,
-        IReadOnlyList<string>? notes, string? stale, ScriptNodeCard? previous)
+        IReadOnlyList<string>? notes, string? stale, ScriptNodeCard? previous, ScriptGraphNode? offer = null)
     {
         var world = node.World!;
         var overload = node.Resolve(out var resolveError);
@@ -164,7 +168,15 @@ public sealed class ScriptNodeCard
         var noted = notes ?? Array.Empty<string>();
         var layout = ScriptCardLayout.For(node, shown.Count + noted.Count + (faulted ? 1 : 0) + (stale != null ? 1 : 0));
         bool overview = !layout.Compact && ScriptCardOverview.Shows(node);
-        layout.OptionsOpen = !overview && !layout.Compact && optionsOpen && layout.OptionsRows > 0;
+        layout.Offer = offer != null && !overview && !layout.Compact;
+        var drawer = node.Drawer ??= new ScriptDrawerState();
+        bool asks = ScriptCardDrawer.Asks(node) && !drawer.Shut;
+        // it opened by itself and got answered some other way, dragged onto a Function say, so it shuts again
+        bool answered = !asks && drawer.OpenedItself;
+        bool open = asks || ((optionsOpen || drawer.Open) && !answered);
+        drawer.OpenedItself = asks && (drawer.OpenedItself || !drawer.Open);
+        drawer.Open = open;
+        layout.OptionsOpen = !overview && !layout.Compact && open && layout.OptionsRows > 0;
         var card = new ScriptNodeCard(node, layout, stamp, previous);
         if (layout.Compact)
             return BuildCompact(card, node);
@@ -180,16 +192,22 @@ public sealed class ScriptNodeCard
         card.BuildHeader(content, bold, node, bad);
         card.BuildPorts(content, font, node);
         card.BuildSettings(content, font, node);
+        card.BuildAddButtons(content, font, node);
         card.BuildExtra(content, font, node);
         card.BuildPreviewWell(content, font, node);
         card.BuildOutputWell(content, font, node);
         card.BuildProblems(content, font, shown, noted, faulted ? AtRunTimeLabel.WithArgs(fault!).Resolve() : null, stale);
         if (layout.NoteLine)
             card.BuildNote(content, font, node);
+        if (layout.Offer)
+            card.BuildOffer(content, font, node, offer!);
         // options drawer is shut on nearly every card and a sixth of its slots, so it's built on first open -xlinka
         card._font = font;
         if (layout.OptionsOpen)
-            card.BuildOptions(content, font, node, overload);
+        {
+            card.BuildOptions(content, font, node);
+            card.FitToLayout();
+        }
         return card;
     }
 
@@ -398,39 +416,181 @@ public sealed class ScriptNodeCard
     public void SetOptionsOpen(bool open)
     {
         Layout.OptionsOpen = open && Layout.OptionsRows > 0;
+        _drawerState.Open = Layout.OptionsOpen;
+        _drawerState.Shut = !open;
+        _drawerState.OpenedItself = false;
+        _drawerState.ForOnePick = false;
+        if (open)
+            _drawerState.GoHome();
+        if (Layout.OptionsOpen && _content is { IsDestroyed: false } content && _font != null && _node is { IsDestroyed: false } node)
+        {
+            if (_options is { IsDestroyed: false })
+                _options.Destroy();
+            BuildOptions(content, _font, node);
+        }
+        if (_options != null)
+            _options.ActiveSelf.Value = Layout.OptionsOpen;
+        FitToLayout();
+    }
+
+    private void FitToLayout()
+    {
         LayoutVersion++;
         if (FollowsCard)
             _movingPlate!.SetSlabs(new[] { Slab(1f) });
-        if (Layout.OptionsOpen && _options == null && _content is { IsDestroyed: false } content && _font != null
-            && _node is { IsDestroyed: false } node)
-            BuildOptions(content, _font, node, node.Resolve(out _));
-        if (_options != null)
-            _options.ActiveSelf.Value = Layout.OptionsOpen;
-        var rect = Root.GetComponent<RectTransform>()!;
-        rect.OffsetMin.Value = new float2(0f, -Layout.Height);
+        Root.GetComponent<RectTransform>()!.OffsetMin.Value = new float2(0f, -Layout.Height);
     }
 
-    private void BuildOptions(Slot content, FontProvider font, ScriptGraphNode node, NodeOverload? overload)
+    private void RefreshDrawer()
+    {
+        if (_drawer == null || !Layout.OptionsOpen || IsEditing || _node is not { IsDestroyed: false } node || _content.IsDestroyed || _font == null
+            || !_drawer.TakeStale(node.World?.Time.TotalTime ?? 0.0))
+            return;
+        if (_options is { IsDestroyed: false })
+            _options.Destroy();
+        BuildOptions(_content, _font, node);
+        FitToLayout();
+    }
+
+    internal void BeginEdit() => _editing++;
+
+    internal void EndEdit() => _editing = System.Math.Max(0, _editing - 1);
+
+    internal static string MayNotChange => MayNotChangeLabel.Resolve();
+
+    internal static string DoesNotFit => DoesNotFitLabel.Resolve();
+
+    private void BuildOptions(Slot content, FontProvider font, ScriptGraphNode node)
     {
         if (Layout.OptionsRows == 0)
             return;
         _options = content.AddSlot("Options");
-        Place(_options, 12f, Layout.OptionsTop, Layout.Width - 24f, Layout.OptionsRows * ScriptEditorStyle.RowHeight);
         _options.ActiveSelf.Value = Layout.OptionsOpen;
         float width = Layout.Width - 24f;
-        var ui = Builder(_options, font);
+        _drawer = new ScriptCardDrawer(this, node, font, _drawerState);
+        Layout.OptionsHeight = _drawer.Build(_options, width, slot => BuildTypeOptions(slot, font, node, width));
+        Place(_options, 12f, Layout.OptionsTop, width, Layout.OptionsHeight);
+    }
+
+    private static readonly Localization.LocaleText AddInputLabel = Localization.LocaleText.Keyed("Loom.Card.AddInput", "+ Input");
+    private static readonly Localization.LocaleText AddOutputLabel = Localization.LocaleText.Keyed("Loom.Card.AddOutput", "+ Output");
+    private static readonly Localization.LocaleText TakeShapeLabel = Localization.LocaleText.Keyed("Loom.Card.TakeShape", "Take the inputs and outputs of {0}");
+    private static readonly Localization.LocaleText TakeTypesLabel = Localization.LocaleText.Keyed("Loom.Card.TakeTypes", "Take the types of {0}");
+    private static readonly Localization.LocaleText ChooseLabel = Localization.LocaleText.Keyed("Loom.Card.Choose", "choose...");
+
+    // on the card face and not only in the drawer, otherwise it looks like a Function cant take inputs at all
+    private void BuildAddButtons(Slot content, FontProvider font, ScriptGraphNode node)
+    {
+        if (!Layout.AddInput && !Layout.AddOutput)
+            return;
+        const float gap = 8f;
+        float left = 12f;
+        float width = Layout.Width - left * 2f;
+        bool both = Layout.AddInput && Layout.AddOutput;
+        float each = both ? (width - gap) * 0.5f : width;
+        // a Return with no target Function has no ports to add to
+        bool live = ScriptGraphEditing.PortOwner(node) != null;
+        if (Layout.AddInput)
+            AddButton(content, font, node, AddInputLabel, false, left, each).Interactable.Value = live;
+        if (Layout.AddOutput)
+            AddButton(content, font, node, AddOutputLabel, true, both ? left + each + gap : left, each).Interactable.Value = live;
+    }
+
+    private Button AddButton(Slot content, FontProvider font, ScriptGraphNode node, in Localization.LocaleText label, bool gives, float x, float width)
+    {
+        var button = Builder(content, font).Button(label.Resolve(), (_, _) => AddPort(node, gives), DashTheme.Surface);
+        button.Slot.Name.Value = gives ? "Add output" : "Add input";
+        Place(button.Slot, x, Layout.AddTop + 4f, width, ScriptEditorStyle.RowHeight - 8f);
+        FitLabel(button);
+        return button;
+    }
+
+    internal void AddPort(ScriptGraphNode node, bool gives)
+    {
+        string? error = null;
+        bool added = false;
+        try
+        {
+            added = ScriptGraphEditing.PortOwner(node) is { } owner && ScriptGraphEditing.AddPort(owner, gives, null, out _, out error);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            error = MayNotChangeLabel.Resolve();
+        }
+        if (!added)
+        {
+            ToolNotice.Say(node.World, NothingMadeLabel.Resolve(), error ?? CouldNotMakeLabel.Resolve());
+            return;
+        }
+        _drawerState.GoHome();
+        if (!Layout.OptionsOpen)
+            SetOptionsOpen(true);
+    }
+
+    private void BuildOffer(Slot content, FontProvider font, ScriptGraphNode node, ScriptGraphNode function)
+    {
+        var words = (node.Overload?.Definition.TakesFunction != null ? TakeTypesLabel : TakeShapeLabel).WithArgs(ScriptGraphEditing.FunctionName(function));
+        var take = Builder(content, font).Button(words.Resolve(), (_, _) => TakeShape(node, function), DashTheme.Accent);
+        take.Slot.Name.Value = "Take shape";
+        Place(take.Slot, 12f, Layout.OfferTop + 4f, Layout.Width - 24f, ScriptEditorStyle.RowHeight - 8f);
+        FitLabel(take);
+    }
+
+    private static void TakeShape(ScriptGraphNode node, ScriptGraphNode function)
+    {
+        string? error = null;
+        bool taken = false;
+        try
+        {
+            taken = !node.IsDestroyed && !function.IsDestroyed && ScriptGraphEditing.TakeShape(node, function, out error);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            error = MayNotChangeLabel.Resolve();
+        }
+        if (!taken)
+            ToolNotice.Say(node.World, DoesNotFitLabel.Resolve(), error ?? MayNotChangeLabel.Resolve());
+    }
+
+    internal static void FitLabel(Button button)
+    {
+        if (button.Slot.GetComponentInChildren<Text>() is not { RectTransform: { } rect } text)
+            return;
+        rect.OffsetMin.Value = new float2(6f, 0f);
+        rect.OffsetMax.Value = new float2(-6f, 0f);
+        text.WordWrap.Value = false;
+        text.AutoSizeHorizontal.Value = true;
+        text.AutoSizeFloor.Value = 14f;
+        text.ClipToRect.Value = true;
+        text.Ellipsis.Value = true;
+    }
+
+    internal void PortsAsText(Slot slot, FontProvider font, float x, float y, float width)
+        => TypeEditor(slot, font, _node, SignatureText(_node, _node.Overload), x, width, "a:int,b:float|sum:float", y);
+
+    private float BuildTypeOptions(Slot options, FontProvider font, ScriptGraphNode node, float width)
+    {
+        var overload = node.Resolve(out _);
+        var ui = Builder(options, font);
         var choices = ScriptGraphEditing.SignatureChoices(node);
         var signature = SignatureText(node, overload);
-        bool ports = overload?.Definition.HasPorts == true;
-        bool typeRow = overload?.Definition.IsGeneric == true || choices.Count > 1 || overload == null || ports;
+        bool typeRow = overload?.Definition.IsGeneric == true || choices.Count > 1 || overload == null;
         if (typeRow)
         {
-            Label(_options, font, (ports ? PortsLabel : TypeLabel).Resolve(), 2f, 0f, 68f, ScriptEditorStyle.RowHeight, DashTheme.TextDim);
-            float fieldWidth = width - 76f - (choices.Count > 1 ? 96f : 0f);
-            if (overload?.Definition.IsGeneric == true || overload == null || ports)
-                TypeEditor(_options, font, node, signature, 74f, fieldWidth, ports ? "a:int,b:float|sum:float" : TypeHintLabel.Resolve());
+            if (overload?.Definition.IsGeneric == true && node.ShaderSpace == null)
+            {
+                var pick = ui.Button(TypeLabel.Resolve(), (_, _) => _drawer?.OpenTypes(0), DashTheme.Surface);
+                pick.Slot.Name.Value = "Pick type";
+                Place(pick.Slot, 0f, 3f, 68f, 42f);
+                FitLabel(pick);
+            }
             else
-                Label(_options, font, signature, 74f, 0f, fieldWidth, ScriptEditorStyle.RowHeight, ScriptEditorStyle.PortText);
+                Label(options, font, TypeLabel.Resolve(), 2f, 0f, 68f, ScriptEditorStyle.RowHeight, DashTheme.TextDim);
+            float fieldWidth = width - 76f - (choices.Count > 1 ? 96f : 0f);
+            if (overload?.Definition.IsGeneric == true || overload == null)
+                TypeEditor(options, font, node, signature, 74f, fieldWidth, TypeHintLabel.Resolve());
+            else
+                Label(options, font, signature, 74f, 0f, fieldWidth, ScriptEditorStyle.RowHeight, ScriptEditorStyle.PortText);
             if (choices.Count > 1)
             {
                 var previous = ui.Button("‹", (_, _) => ScriptGraphEditing.CycleOverload(node, -1), DashTheme.Field);
@@ -442,28 +602,32 @@ public sealed class ScriptNodeCard
         float top = typeRow ? ScriptEditorStyle.RowHeight : 0f;
         if (overload?.Definition.IsVariadic == true || overload?.Definition.GrowsPicks == true || overload?.Definition.GrowsRepeats == true)
         {
-            CountRow(ui, font, InputsLabel.Resolve(), width, top, step => ScriptGraphEditing.ChangeInputCount(node, step));
+            CountRow(options, ui, font, InputsLabel.Resolve(), width, top, step => ScriptGraphEditing.ChangeInputCount(node, step));
             top += ScriptEditorStyle.RowHeight;
         }
         if (overload?.Definition.GrowsExits == true)
-            CountRow(ui, font, OutputsLabel.Resolve(), width, top, step => ScriptGraphEditing.ChangeExitCount(node, step));
+        {
+            CountRow(options, ui, font, OutputsLabel.Resolve(), width, top, step => ScriptGraphEditing.ChangeExitCount(node, step));
+            top += ScriptEditorStyle.RowHeight;
+        }
+        return top;
     }
 
     // +/- row for a node's input or exit count
-    private void CountRow(UIBuilder ui, FontProvider font, string label, float width, float top, Func<int, bool> change)
+    private static void CountRow(Slot options, UIBuilder ui, FontProvider font, string label, float width, float top, Func<int, bool> change)
     {
-        Label(_options!, font, label, 2f, top, width - 92f, ScriptEditorStyle.RowHeight, DashTheme.TextDim);
+        Label(options, font, label, 2f, top, width - 92f, ScriptEditorStyle.RowHeight, DashTheme.TextDim);
         var fewer = ui.Button("−", (_, _) => change(-1), DashTheme.Field);
         Place(fewer.Slot, width - 88f, top + 3f, 42f, 42f);
         var more = ui.Button("+", (_, _) => change(1), DashTheme.Field);
         Place(more.Slot, width - 42f, top + 3f, 42f, 42f);
     }
 
-    private void TypeEditor(Slot header, FontProvider font, ScriptGraphNode node, string signature, float x, float width, string placeholder)
+    private void TypeEditor(Slot header, FontProvider font, ScriptGraphNode node, string signature, float x, float width, string placeholder, float y = 0f)
     {
         var ui = Builder(header, font);
         var input = ui.TextInput(signature, placeholder, null, false, DashTheme.Field);
-        Place(input.Slot, x, 2f, width, ScriptEditorStyle.RowHeight - 4f);
+        Place(input.Slot, x, y + 2f, width, ScriptEditorStyle.RowHeight - 4f);
         ClipField(input);
         input.EditingStarted += _ => _editing++;
         input.FocusLost += (field, text) =>
@@ -549,6 +713,7 @@ public sealed class ScriptNodeCard
     {
         var make = Builder(content, font).Button(MakeOneLabel.Resolve(), (_, _) => MakeTarget(node, port), DashTheme.Accent);
         Place(make.Slot, Layout.Width - MakeWidth - 10f, top + 4f, MakeWidth, ScriptEditorStyle.RowHeight - 8f);
+        FitLabel(make);
     }
 
     private void MakeTarget(ScriptGraphNode node, string port)
@@ -603,6 +768,7 @@ public sealed class ScriptNodeCard
     {
         RefreshPreviewControls();
         RefreshPointsAt();
+        RefreshDrawer();
         if (_readout == null || _readout.IsDestroyed || _shows == null || _shows.IsDestroyed)
             return;
         var text = ReadoutText(_shows);
@@ -697,7 +863,6 @@ public sealed class ScriptNodeCard
     private static readonly Localization.LocaleText SwapLabel = Localization.LocaleText.Keyed("Loom.Shader.Swap", "Swap in");
     private static readonly Localization.LocaleText KeepLabel = Localization.LocaleText.Keyed("Loom.Shader.Keep", "Keep");
     private static readonly Localization.LocaleText AtRunTimeLabel = Localization.LocaleText.Keyed("Loom.Card.AtRunTime", "at run time: {0}");
-    private static readonly Localization.LocaleText PortsLabel = Localization.LocaleText.Keyed("Loom.Card.Ports", "Ports");
     private static readonly Localization.LocaleText TypeLabel = Localization.LocaleText.Keyed("Loom.Card.Type", "Type");
     private static readonly Localization.LocaleText TypeHintLabel = Localization.LocaleText.Keyed("Loom.Card.TypeHint", "type");
     private static readonly Localization.LocaleText InputsLabel = Localization.LocaleText.Keyed("Loom.Card.Inputs", "Inputs");
@@ -909,6 +1074,21 @@ public sealed class ScriptNodeCard
         button.ApplyBackground(image.Tint);
     }
 
+    // the field that names a Function. "deal damage" typed there goes in as dealDamage so the compiler takes it
+    private static bool NamesFunction(ScriptGraphNode node, string port)
+        => node.ShaderSpace == null && node.Overload?.Definition is { } definition
+            && (port == "name" && (definition.Kind == NodeKind.Function || definition.ClrType == typeof(FunctionValue))
+                || port == ScriptGraphEditing.FunctionPort && (definition.IsScriptCall || definition.IsScriptRun));
+
+    private void ChooseFunction(string port)
+    {
+        bool shut = !Layout.OptionsOpen;
+        if (shut)
+            SetOptionsOpen(true);
+        _drawer?.OpenFunctions(port);
+        _drawerState.ForOnePick = shut;
+    }
+
     // typed constants get a text field, object inputs get a drop row for reference cards plus a clear button while set
     private void ValueEditor(Slot content, FontProvider font, ScriptGraphNode node, string port, ScriptType type, float x, float top)
     {
@@ -919,6 +1099,22 @@ public sealed class ScriptNodeCard
             Place(none.RectTransform, x, top + 3f, EditorWidth, ScriptEditorStyle.RowHeight - 6f);
             none.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
             none.VerticalAlignment.Value = TextVerticalAlignment.Middle;
+            return;
+        }
+        // a function cant be dropped in like an object, it gets picked off a list and wired in from a Function Value
+        if (type.ClrType == typeof(ScriptFunctionRef))
+        {
+            // a setting takes no wire, a Stored Value of functions starts with none
+            if (node.Overload?.ConnectableInputIndex(port) is null or < 0)
+            {
+                Label(content, font, NoneLabel.Resolve(), x, top, EditorWidth, ScriptEditorStyle.RowHeight, DashTheme.TextMuted,
+                    TextHorizontalAlignment.Center, ScriptEditorStyle.FontSize - 3f);
+                return;
+            }
+            var choose = Builder(content, font).Button(ChooseLabel.Resolve(), (_, _) => ChooseFunction(port), DashTheme.Field);
+            choose.Slot.Name.Value = "Choose " + port;
+            Place(choose.Slot, x, top + 3f, EditorWidth, ScriptEditorStyle.RowHeight - 6f);
+            FitLabel(choose);
             return;
         }
         if (type.Name == "texture" && node.ShaderSpace is { } shaderSpace)
@@ -973,12 +1169,16 @@ public sealed class ScriptNodeCard
         // unset shows the port or type default not blank, a blank Constant that evaluates false is misleading
         string fallback = DefaultText(node, port, type);
         var ui = Builder(content, font);
-        // string fields are multi line, enter adds a line break and clicking away commits
-        var input = ui.TextInput(Shown(entry, fallback), Placeholder(node, port, type), null, type == ScriptTypes.String, DashTheme.Field);
+        // string fields are multi line, enter adds a line break and clicking away commits. a Function's name is one word
+        bool name = NamesFunction(node, port);
+        var input = ui.TextInput(Shown(entry, fallback), name ? ScriptCardDrawer.NameHint.Resolve() : Placeholder(node, port, type), null,
+            type == ScriptTypes.String && !name, DashTheme.Field);
         Place(input.Slot, x, top + 3f, EditorWidth, ScriptEditorStyle.RowHeight - 6f);
         ClipField(input);
         string before = string.Empty;
         double start = 0d;
+        // nodes that call this Function by name, collected before the first key changes the name
+        List<ScriptGraphNode>? namers = null;
         bool number = ScriptValueText.IsNumber(type);
         if (number)
             input.Tip.Value = FieldMath.Tip;
@@ -986,15 +1186,19 @@ public sealed class ScriptNodeCard
         {
             _editing++;
             before = node.IsDestroyed ? string.Empty : node.FindValue(port)?.Json.Value ?? string.Empty;
+            namers = name && node.Overload?.Definition.Kind == NodeKind.Function ? ScriptGraphEditing.NamersOf(node) : null;
             if (number)
                 start = StartNumber(node, port, fallback);
         };
-        input.EditingChanged += (_, text) => Apply(node, port, type, text, fallback, start);
+        input.EditingChanged += (_, text) => Apply(node, port, type, name ? ScriptGraphEditing.PlainName(text) : text, fallback, start);
         input.FocusLost += (_, text) =>
         {
             _editing = System.Math.Max(0, _editing - 1);
-            Apply(node, port, type, text, fallback, start);
-            RecordSession(node, port, before);
+            Apply(node, port, type, name ? ScriptGraphEditing.PlainName(text) : text, fallback, start);
+            if (namers is { Count: > 0 } && !node.IsDestroyed)
+                ScriptGraphEditing.FollowName(node, namers, () => RecordSession(node, port, before));
+            else
+                RecordSession(node, port, before);
             if (!node.IsDestroyed && !input.IsDestroyed)
             {
                 var shown = Shown(node.FindValue(port), fallback);
@@ -1315,7 +1519,7 @@ public sealed class ScriptNodeCard
         return text.Length > 0 ? text : variable.Title;
     }
 
-    private static UIBuilder Builder(Slot slot, FontProvider font)
+    internal static UIBuilder Builder(Slot slot, FontProvider font)
     {
         var ui = new UIBuilder(slot);
         ui.Font(font).FontSize(ScriptEditorStyle.FontSize).TextColor(DashTheme.Text).ForegroundColor(DashTheme.Accent)
@@ -1323,7 +1527,7 @@ public sealed class ScriptNodeCard
         return ui;
     }
 
-    private static Text Label(Slot parent, FontProvider font, string value, float x, float y, float width,
+    internal static Text Label(Slot parent, FontProvider font, string value, float x, float y, float width,
         float height, color tint, TextHorizontalAlignment alignment = TextHorizontalAlignment.Left, float size = ScriptEditorStyle.FontSize)
     {
         var text = Builder(parent, font).Text(value, size, tint);
@@ -1338,7 +1542,7 @@ public sealed class ScriptNodeCard
         return text;
     }
 
-    private static void ClipField(TextInput input)
+    internal static void ClipField(TextInput input)
     {
         input.Slot.AttachComponent<Mask>().ShowShape.Value = true;
         var text = input.Slot.FindChild("Text")?.GetComponent<Text>();
@@ -1352,7 +1556,7 @@ public sealed class ScriptNodeCard
 
     private static string Shorten(string text, int max) => text.Length <= max ? text : text[..(max - 3)] + "...";
 
-    private static void Place(Slot slot, float x, float y, float w, float h)
+    internal static void Place(Slot slot, float x, float y, float w, float h)
         => Place(slot.GetComponent<RectTransform>() ?? slot.AttachComponent<RectTransform>(), x, y, w, h);
 
     // top-left anchored, y down from the parent's top edge

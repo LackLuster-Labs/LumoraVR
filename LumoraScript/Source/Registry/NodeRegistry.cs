@@ -75,14 +75,36 @@ public sealed class NodeRegistry
     public bool TryResolveSaved(NodeDefinition definition, string? savedType, string? signature, out NodeOverload overload, out string error)
     {
         var former = savedType == definition.Name ? null : definition.FormerNamed(savedType);
-        if (former == null)
-            return TryResolve(definition, signature, out overload, out error);
-        if (string.IsNullOrEmpty(signature))
+        if (former != null && string.IsNullOrEmpty(signature))
             signature = former.Signature;
         if (!TryResolve(definition, signature, out overload, out error))
-            return false;
-        overload = Viewed(overload, former);
+        {
+            if (!TryResolveGrown(definition, signature, out overload))
+                return false;
+            error = string.Empty;
+        }
+        if (former != null)
+            overload = Viewed(overload, former);
         return true;
+    }
+
+    // a card saved before the node got more inputs on the end only names the start of the longer form
+    // the new inputs read at default like on a card that saved no form, and of two that start alike the first one wins - xlinka
+    private static bool TryResolveGrown(NodeDefinition definition, string? signature, out NodeOverload overload)
+    {
+        overload = null!;
+        if (string.IsNullOrEmpty(signature) || definition.IsGeneric || definition.IsVariadic || definition.GrowsExits || definition.GrowsRepeats
+            || FunctionSignature.IsFunctionNode(definition.Kind) || definition.IsScriptCall || definition.IsScriptRun || definition.IsMethodCall
+            || definition.IsValueCall || !TryCanonicalSignature(signature, out var canonical))
+            return false;
+        foreach (var candidate in definition.Overloads)
+        {
+            if (!candidate.Signature.StartsWith(canonical + ",", StringComparison.Ordinal))
+                continue;
+            overload = candidate;
+            return true;
+        }
+        return false;
     }
 
     // overload as an old card under that former name sees it, a port renamed only where the name is free and a value

@@ -5,7 +5,7 @@ namespace Lumora.Script;
 
 // named by "function", ports per "sig" which is FunctionSignature, have to match. this machines copy only
 // next runs at once, the Function runs in the other scripts turn. returned runs as a separate call -xlinka
-[Node("Flow/Functions/Call Script Function", Capability.Events, Description = "Calls a named function on another script. The configured inputs and outputs must match that function.")]
+[Node("Flow/Functions/Call Script Function", Capability.Events, Description = "Calls a named function on another script. Pick it under the card's dots and its target, name, inputs and outputs are filled in.")]
 public sealed class CallScriptFunction : ScriptNode
 {
 }

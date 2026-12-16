@@ -22,7 +22,6 @@ public enum ScriptWarning : byte
     Copy,
     Memory,
     Fault,
-    Log,
     Undo,
     Drawings,
     ViewReads,

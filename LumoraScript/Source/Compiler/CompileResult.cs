@@ -24,7 +24,7 @@ public sealed class CompileResult
     // source map tag to node id, a trap reports the tag of the node it hit in
     public IReadOnlyList<string> TagNodes { get; }
 
-    // one per wired flow exit, for the editor's live view
+    // one per flow exit, for the editor's live view
     public IReadOnlyList<ScriptTraceEntry> Traces { get; init; } = Array.Empty<ScriptTraceEntry>();
 
     // one per Once, Toggle and Cooldown so a live graph swap carries their state over
@@ -46,6 +46,9 @@ public sealed class CompileResult
 
     // one per Call Method node, with the import that calls or starts it
     public IReadOnlyList<ScriptMethodEntry> MethodCalls { get; init; } = Array.Empty<ScriptMethodEntry>();
+
+    // one per node that calls a function handed to it, with the import only that node uses
+    public IReadOnlyList<ScriptNodeCallEntry> NodeCalls { get; init; } = Array.Empty<ScriptNodeCallEntry>();
 
     // node ids of every shared Once, Toggle and Latch, indexed by their number in the module
     public IReadOnlyList<string> SharedFlags { get; init; } = Array.Empty<string>();

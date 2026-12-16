@@ -282,7 +282,7 @@ public sealed class ScriptNodeBrowser : Component
         {
             bool readyHere = _shownReady != null && _tool?.ReadyKind == _kind;
             LocaleTextRegistry.Bind(_hint, _tool == null
-                ? "Loom.Browser.Hint.NoTool".AsLocale("Equip a node tool to place a node from this browser.")
+                ? "Loom.Browser.Hint.NoTool".AsLocale("Equip a Loom Tool to place a node from this browser.")
                 : readyHere && GraphLanguage.For(_kind).Registry.TryGetDefinition(_shownReady!, out var ready)
                 ? "Loom.Browser.Hint.Placing".AsLocale("Placing {0}: double press empty space.", TitleOf(ready))
                 : _kind == GraphKind.Shader

@@ -52,6 +52,9 @@ public sealed class NodeDefinition
     // Call Function Value = Run Script Function with the target and name in one function value
     public bool IsValueCall { get; }
 
+    // calls the function handed to its "function" input, see TakesFunctionAttribute. null for one that does not
+    public TakesFunctionAttribute? TakesFunction { get; }
+
     // ports typed in "sig" as a FunctionSignature on the card, a Function, Call Script Function, Run Script Function,
     // Call Function Value or a method call
     public bool HasPorts => Kind == NodeKind.Function || IsScriptCall || IsScriptRun || IsMethodCall || IsValueCall;
@@ -134,6 +137,8 @@ public sealed class NodeDefinition
         IsMethodCall = clrType == typeof(CallComponentMethod) || clrType == typeof(AwaitComponentMethod);
         IsScriptRun = clrType == typeof(RunScriptFunction);
         IsValueCall = clrType == typeof(CallFunctionValue);
+        if (kind == NodeKind.Action && clrType.GetCustomAttributes(typeof(TakesFunctionAttribute), false) is [TakesFunctionAttribute takes, ..])
+            TakesFunction = takes;
         IsActed = kind == NodeKind.Event && Attribute.IsDefined(clrType, typeof(ActedEventAttribute), inherit: false);
         IsChosen = IsActed && clrType.GetCustomAttributes(typeof(ActedEventAttribute), false) is [ActedEventAttribute { InPassing: false }, ..];
         IsWaitedOn = kind == NodeKind.Event && Attribute.IsDefined(clrType, typeof(WaitedOnAttribute), inherit: false);

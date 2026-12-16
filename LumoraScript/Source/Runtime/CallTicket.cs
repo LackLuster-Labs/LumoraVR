@@ -23,11 +23,18 @@ public sealed class CallTicket : AwaitTicket
 
     public FunctionSignature Signature => _overload.FunctionSignature ?? FunctionSignature.Empty;
 
+    // OutputPlaces[i] is the Function output that comes out at call output i, null for the same order. set before the call runs
+    public int[]? OutputPlaces { get; set; }
+
     public bool Return(IReadOnlyList<object?> outputs)
     {
         var values = new object?[_overload.Outputs.Count];
-        for (int i = 0; i < outputs.Count && i < Signature.Outputs.Count; i++)
-            values[i] = outputs[i];
+        for (int i = 0; i < Signature.Outputs.Count; i++)
+        {
+            int from = OutputPlaces is { } places && i < places.Length ? places[i] : i;
+            if (from < outputs.Count)
+                values[i] = outputs[from];
+        }
         return Post(HasExit(ReturnedExit) ? ReturnedExit : "next", new CallAnswer(Signature.Canonical, values));
     }
 

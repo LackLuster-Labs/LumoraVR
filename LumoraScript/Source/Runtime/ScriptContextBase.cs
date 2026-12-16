@@ -161,9 +161,10 @@ public abstract class ScriptContextBase
     }
 
     // state a nested call must not leave changed
-    internal readonly record struct CallState(int Word, object?[]? Carry, object? CarryFor, ScriptCarry? Resumed, string? Failure, ScriptRun? Run);
+    internal readonly record struct CallState(int Word, object?[]? Carry, object? CarryFor, ScriptCarry? Resumed, string? Failure, ScriptRun? Run,
+        string? CallingNode, string? CardWords);
 
-    internal CallState SaveCallState() => new(_word, _carry, _carryFor, _resumed, _failure, Run);
+    internal CallState SaveCallState() => new(_word, _carry, _carryFor, _resumed, _failure, Run, CallingNode, _cardWords);
 
     internal void RestoreCallState(in CallState state)
     {
@@ -173,6 +174,8 @@ public abstract class ScriptContextBase
         _resumed = state.Resumed;
         _failure = state.Failure;
         Run = state.Run;
+        CallingNode = state.CallingNode;
+        _cardWords = state.CardWords;
     }
 
     public int RefusalCount { get; private set; }
@@ -188,11 +191,33 @@ public abstract class ScriptContextBase
 
     public void Fail(string reason) => _failure ??= string.IsNullOrEmpty(reason) ? "it failed" : reason;
 
+    // onCard is what the nodes card shows when it isnt the same words a graph reads
+    public void Fail(string reason, string onCard)
+    {
+        if (_failure == null)
+            _cardWords = onCard;
+        Fail(reason);
+    }
+
+    // set only for nodes that call a function handed to them. without it a badly wired function just leaves by failed and
+    // nothing tells you why the hell it did, with it the card can say - xlinka
+    internal string? CallingNode { get; set; }
+
+    private string? _cardWords;
+
+    protected internal virtual void TellOnCard(string nodeId, string message)
+    {
+    }
+
     // the modules "failed" global, every action call sets it and the module reads it right after to leave by failed
     // or end the chain. null for a module with no action - xlinka
     internal Lumora.Wasm.WasmGlobal? FailedFlag { get; set; }
 
-    internal void BeginAction() => _failure = null;
+    internal void BeginAction()
+    {
+        _failure = null;
+        _cardWords = null;
+    }
 
     internal void EndAction()
     {
@@ -201,11 +226,18 @@ public abstract class ScriptContextBase
         {
             FailureReason = _failure!;
             _failure = null;
+            if (CallingNode != null)
+                TellOnCard(CallingNode, _cardWords ?? FailureReason);
         }
         FailedFlag?.SetRawValue(failed ? 1UL : 0UL);
     }
 
-    internal void ResetFailures() => _failure = null;
+    internal void ResetFailures()
+    {
+        _failure = null;
+        _cardWords = null;
+        CallingNode = null;
+    }
 
     // timer clock, seconds. world runtime returns world time, so a paused or throttled world's timers follow it
     public virtual double Now => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
@@ -213,34 +245,12 @@ public abstract class ScriptContextBase
     // host frame count, what frame counted Delays wait on. with no host counting frames none ever pass
     public virtual ulong Frame => 0;
 
-    // log lines per second past which the script is warned, every line is still written
-    public const int WarnLogLinesPerSecond = 10;
-
     private Random? _random;
-    private double _logWindow = double.NegativeInfinity;
-    private int _logLines;
 
     // one generator per instance. unseeded starts somewhere new every run, a seed makes a run repeat
     public Random Random => _random ??= new Random();
 
     public void SeedRandom(int seed) => _random = new Random(seed);
-
-    public void Log(string? text)
-    {
-        double now = Now;
-        if (now - _logWindow >= 1.0)
-        {
-            _logWindow = now;
-            _logLines = 0;
-        }
-        if (++_logLines == WarnLogLinesPerSecond + 1)
-            Warn(ScriptWarning.Log, $"more than {WarnLogLinesPerSecond} log lines in a second");
-        WriteLog(text ?? string.Empty);
-    }
-
-    protected virtual void WriteLog(string text)
-    {
-    }
 
     public void Warn(ScriptWarning kind, string text)
     {
@@ -488,9 +498,18 @@ public abstract class ScriptContextBase
     protected internal virtual void StartMethod(CallTicket ticket, object? target, string? method, FunctionSignature signature, object?[] arguments)
         => ticket.Fail("this script cannot call methods here");
 
-    // runs in this call, the other script's Function answering before the action carries on. null = it failed, the
-    // reason given through Fail. base has no other scripts so every call fails - xlinka
-    protected internal virtual object?[]? RunScriptFunction(object? target, string? function, FunctionSignature signature, object?[] arguments)
+    // synchronous, null = it failed and the reason went through Fail. base has no other scripts so every call fails
+    // byPlace is a function values call, matched by the types in order when the names differ, see FunctionFit - xlinka
+    protected internal virtual object?[]? RunScriptFunction(object? target, string? function, FunctionSignature signature, object?[] arguments,
+        bool byPlace)
+    {
+        Fail("this script cannot call other scripts here");
+        return null;
+    }
+
+    // for a node that calls it many times, the shape is checked once before the first call
+    // null = it failed and the reason went through Fail
+    protected internal virtual ScriptFunctionCall? OpenFunction(ScriptFunctionRef? function, FunctionSignature shape)
     {
         Fail("this script cannot call other scripts here");
         return null;

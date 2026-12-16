@@ -3,7 +3,7 @@
 
 namespace Lumora.Script;
 
-[Node("Flow/Functions/Return", Description = "Ends a Function's body, handing back what is wired into it. \"fn\" names the Function it returns from, and its inputs are what that Function gives. Drop a value's wire on this title to give the Function another output of that type.")]
+[Node("Flow/Functions/Return", Description = "Ends a Function's body, handing back what is wired into it. Its inputs are what that Function gives, + Output gives it another one, and so does a value's wire dropped on this title.")]
 public sealed class Return : ScriptNode
 {
 }

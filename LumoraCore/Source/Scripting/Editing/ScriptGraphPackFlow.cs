@@ -63,7 +63,7 @@ public static partial class ScriptGraphEditing
                 continue;
             (node.Packed.Value ? graphs.Packed : graphs.Shown).Add(node);
         }
-        // A graph can live under the object, on a separate material orb, or have no material yet.
+        // a graph can live under the object, on a material orb of its own, or have no material yet
         var seen = new HashSet<ScriptGraphSpace>();
         void Include(ScriptGraphSpace? graph)
         {
@@ -445,7 +445,7 @@ public static partial class ScriptGraphEditing
 
     private static string? PackShader(World world, ScriptGraphSpace graph, Slot? target)
     {
-        // The graph owns the wires and the packed flag. Moving individual cards detaches them.
+        // the graph holds the wires and the packed switch, cards moved one by one would come off it
         var slot = IsImplicit(graph) && graph.Slot.Parent != target ? graph.Slot.Parent! : graph.Slot;
         bool move = target != null && !OwnParts.IsUnder(slot, target);
         if (move && (slot.IsRootSlot || OwnParts.IsBody(slot) || graph.Slot.Components.Any(c => c != graph)))
@@ -596,7 +596,7 @@ public static partial class ScriptGraphEditing
         }
         foreach (var graph in packed ? graphs.Open : graphs.Parked)
         {
-            // A material can point outside this tree. A flow only controls cards under its input.
+            // a material can point outside this tree, a flow only gets the cards under the slot it was given
             if (!OwnParts.IsUnder(graph.Slot, root) || graph.Nodes.Any(n => n.Slot.GetComponent<Grabbable>()?.IsGrabbed == true))
                 continue;
             ScriptWrites.Write(ctx, graph.Packed, packed);

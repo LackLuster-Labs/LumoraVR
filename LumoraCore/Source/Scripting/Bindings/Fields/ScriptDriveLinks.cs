@@ -149,6 +149,21 @@ internal static class ScriptDriveLinks
         }
     }
 
+    // the node's own binding to a field its drive holds. the drive is made again from it every build and every load
+    public static SyncRef<IWorldElement>? BindingOf(IScriptDrive drive, IWorldElement held)
+    {
+        if (drive.Owner is not { IsDestroyed: false } node)
+            return null;
+        foreach (var value in node.Values)
+        {
+            var target = value.Reference.Target;
+            if (target != null && (ReferenceEquals(target, held) || (held as Networking.Sync.SyncElement)?.Parent is Components.Assets.ShaderUniformParam param
+                && ReferenceEquals(target, param)))
+                return value.Reference;
+        }
+        return null;
+    }
+
     public static List<IScriptDrive> Owned(ScriptNodeGroup group)
     {
         var owned = new List<IScriptDrive>();

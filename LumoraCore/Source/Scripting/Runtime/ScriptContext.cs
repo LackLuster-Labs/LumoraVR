@@ -242,11 +242,20 @@ public sealed class ScriptContext : ScriptContextBase
 
     public override ulong Frame => World.Time.UpdateIndex;
 
-    protected override void WriteLog(string text)
-        => LumoraLogger.LogEveryLine($"Loom {Self?.Name.Value}: {text}");
+    private const int MaxLoggedName = 80;
+    private const int MaxLoggedText = 400;
 
+    // names and fault texts are whatever a builder typed, so a script's warning is one line and cut short -xlinka
     protected override void WriteWarning(string text)
-        => LumoraLogger.Warn($"Loom {Self?.Name.Value} under '{Self?.Parent?.Name.Value}' in '{World.Name}': {text}");
+        => LumoraLogger.Warn($"Loom {OneLine(Self?.Name.Value, MaxLoggedName)} under '{OneLine(Self?.Parent?.Name.Value, MaxLoggedName)}' in "
+            + $"'{OneLine(World.Name, MaxLoggedName)}': {OneLine(text, MaxLoggedText)}");
+
+    private static string OneLine(string? text, int most)
+    {
+        if (string.IsNullOrEmpty(text))
+            return string.Empty;
+        return (text.Length > most ? text[..most] + "..." : text).ReplaceLineEndings(" ");
+    }
 
     protected override IDisposable? EnterCall(NodeOverload overload)
     {
@@ -302,8 +311,15 @@ public sealed class ScriptContext : ScriptContextBase
     protected override object?[]? CallMethod(object? target, string? method, FunctionSignature signature, object?[] arguments)
         => ScriptMethodCalls.Call(this, target, method, signature, arguments);
 
-    protected override object?[]? RunScriptFunction(object? target, string? function, FunctionSignature signature, object?[] arguments)
-        => ScriptFunctionCalls.Run(this, target, function, signature, arguments);
+    protected override object?[]? RunScriptFunction(object? target, string? function, FunctionSignature signature, object?[] arguments, bool byPlace)
+        => ScriptFunctionCalls.Run(this, target, function, signature, arguments, byPlace);
+
+    protected override ScriptFunctionCall? OpenFunction(ScriptFunctionRef? function, FunctionSignature shape)
+        => ScriptFunctionCalls.Open(this, function, shape);
+
+    protected override void TellOnCard(string nodeId, string message) => Tell(nodeId, message);
+
+    internal void Tell(string nodeId, string message) => Group?.Current.Runtime?.Tell(nodeId, message, Now);
 
     protected override void StartMethod(CallTicket ticket, object? target, string? method, FunctionSignature signature, object?[] arguments)
         => ScriptMethodCalls.Start(this, ticket, target, method, signature, arguments);

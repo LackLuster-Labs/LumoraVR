@@ -123,6 +123,7 @@ public sealed class ScriptGraphView
     private readonly ScriptMeshChunks<ScriptGraphNode, ScriptCardSlab> _slabChunks = new(SlabsPerMesh);
     private int _slabStamp;
     private readonly ScriptCardBatches _batches;
+    private readonly ScriptFunctionOffers _offers = new();
 
     public ScriptGraphView(NodeBoard space)
     {
@@ -226,18 +227,18 @@ public sealed class ScriptGraphView
                 // lifted for a delete that never went through, see ScriptCardWork.Lift, so a fresh one is built
                 if (!ReferenceEquals(card!.Root.Parent, slot))
                 {
-                    _due.Add((node, Stamp(node, fault), fault, true, 0f));
+                    _due.Add((node, Stamp(node, fault, now), fault, true, 0f));
                     continue;
                 }
                 // the stamp is only worked out again when something it reads changed, hashing every card's problem
                 // lists each frame was a sixth of a big open graph's view -xlinka
-                var inputs = shader ? default : InputsOf(node, fault);
+                var inputs = shader ? default : InputsOf(node, fault, now);
                 if (card!.IsEditing || (!shader && card.Inputs == inputs))
                 {
                     card.Refresh();
                     continue;
                 }
-                int stamp = Stamp(node, fault);
+                int stamp = Stamp(node, fault, now);
                 if (card.Stamp == stamp)
                 {
                     card.Inputs = inputs;
@@ -253,7 +254,7 @@ public sealed class ScriptGraphView
                 _due.Add((node, 0, fault, false, 0f));
             }
         }
-        if (BuildDue(budget))
+        if (BuildDue(budget, now))
             _wiresDirty = true;
         long room = BudgetTicks - budget.Spent;
         budget.Spent += _batches.Update(room);
@@ -279,6 +280,7 @@ public sealed class ScriptGraphView
                 if (!node.IsDestroyed)
                     node.Slot.OnPrepareDestroy -= LiftOnDestroy;
                 _batches.Remove(_cards[node]);
+                _offers.Forget(node);
                 Retire(_cards[node]);
                 _cards.Remove(node);
                 SeenCard(node, null);
@@ -303,8 +305,24 @@ public sealed class ScriptGraphView
             UpdateBackings();
         UpdateHover();
         UpdateSignals(now);
+        UpdateFlashes(now);
         UpdatePreviews(budget);
         UpdateSelection();
+    }
+
+    private ScriptFlowFlashes? _flashes;
+
+    internal ScriptFlowFlashes? Flashes => _flashes;
+
+    private void UpdateFlashes(double now)
+    {
+        if (ScriptFlowFlash.On && _space.Kind == GraphKind.Script)
+        {
+            (_flashes ??= new ScriptFlowFlashes(_space, this)).Update(now);
+            return;
+        }
+        _flashes?.Dispose();
+        _flashes = null;
     }
 
     // per-frame shared budget, reset on the world's first call each frame
@@ -405,7 +423,7 @@ public sealed class ScriptGraphView
         return shape.ToHashCode();
     }
 
-    private bool BuildDue(FrameBudget budget)
+    private bool BuildDue(FrameBudget budget, double now)
     {
         _waitingCards = _due.Count;
         if (_due.Count == 0)
@@ -435,16 +453,16 @@ public sealed class ScriptGraphView
             made = true;
             _builtFrame = frame;
             long since = Stopwatch.GetTimestamp();
-            int stamp = rebuild ? dueStamp : Stamp(node, fault);
+            int stamp = rebuild ? dueStamp : Stamp(node, fault, now);
             _cards.TryGetValue(node, out var old);
             if (old != null)
                 _batches.Remove(old);
             var built = ScriptNodeCard.Build(node, _space.ProblemsOf(node), stamp, fault, old?.Layout.OptionsOpen == true,
-                NotesOf(node), RunsStale ? StaleNote.Resolve() : null, old);
+                NotesOf(node, now), RunsStale ? StaleNote.Resolve() : null, old, _offers.Of(node, now).Function);
             if (node.CardHeld && !built.FollowsCard)
                 built.FollowMotion(true, _space.World?.Time.TotalTime ?? 0.0);
             if (_space.Kind != GraphKind.Shader)
-                built.Inputs = InputsOf(node, fault);
+                built.Inputs = InputsOf(node, fault, now);
             Group(built);
             if (_unplacedSet.Add(node))
                 _unplaced.Add(node);
@@ -564,6 +582,8 @@ public sealed class ScriptGraphView
         _unplaced.Clear();
         _unplacedSet.Clear();
         _batches.Dispose();
+        _flashes?.Dispose();
+        _flashes = null;
         foreach (var (node, card) in _cards)
         {
             if (!node.IsDestroyed)
@@ -911,12 +931,14 @@ public sealed class ScriptGraphView
     private static float Side(in float3 from, in float3 to, in float3 point)
         => (to.x - from.x) * (point.y - from.y) - (to.y - from.y) * (point.x - from.x);
 
-    internal readonly record struct StampInputs(int Content, int Check, string? Fault, string? Refusal, bool Overview, bool Stale);
+    internal readonly record struct StampInputs(int Content, int Check, string? Fault, string? Refusal, bool Overview, bool Stale, string Told,
+        ScriptFunctionOffers.Offer Offer);
 
-    private StampInputs InputsOf(ScriptGraphNode node, string? fault)
-        => new(node.ContentHash(), _space.CheckCount, fault, node.SignatureRefusal, ScriptCardOverview.Shows(node), RunsStale);
+    private StampInputs InputsOf(ScriptGraphNode node, string? fault, double now)
+        => new(node.ContentHash(), _space.CheckCount, fault, node.SignatureRefusal, ScriptCardOverview.Shows(node), RunsStale, ToldOf(node, now),
+            _offers.Of(node, now));
 
-    private int Stamp(ScriptGraphNode node, string? fault)
+    private int Stamp(ScriptGraphNode node, string? fault, double now)
     {
         var hash = new HashCode();
         hash.Add(node.ContentHash());
@@ -926,6 +948,8 @@ public sealed class ScriptGraphView
             hash.Add(note);
         hash.Add(node.SignatureRefusal);
         hash.Add(fault);
+        hash.Add(ToldOf(node, now));
+        hash.Add(_offers.Of(node, now));
         hash.Add(ScriptCardOverview.Shows(node));
         hash.Add(RunsStale);
         // a property's card gets its pull-out chip once the graph has compiled it
@@ -955,18 +979,28 @@ public sealed class ScriptGraphView
         RunsStale = behind && (_space.HasProblems || now - _staleSince >= StaleAfterSeconds);
     }
 
-    private IReadOnlyList<string> NotesOf(ScriptGraphNode node)
+    private IReadOnlyList<string> NotesOf(ScriptGraphNode node, double now)
     {
-        var notes = _space.NotesOf(node);
-        if (node.SignatureRefusal is not { } refusal)
+        // the card already asks for its Function in its own row, notes would only say it twice
+        var notes = ScriptCardDrawer.Asks(node) ? System.Array.Empty<string>() : _space.NotesOf(node);
+        string told = ToldOf(node, now);
+        string apart = _offers.Of(node, now).Note;
+        if (node.SignatureRefusal == null && told.Length == 0 && apart.Length == 0)
             return notes;
-        var all = new List<string>(notes.Count + 1)
-        {
-            "Loom.Card.NotTaken".AsLocale("not taken: {0}", refusal).Resolve(),
-        };
+        var all = new List<string>(notes.Count + 3);
+        if (node.SignatureRefusal is { } refusal)
+            all.Add("Loom.Card.NotTaken".AsLocale("not taken: {0}", refusal).Resolve());
+        if (told.Length > 0)
+            all.Add(told);
+        // a failed call can give the same message as the check before it ran, dont show it twice
+        if (apart.Length > 0 && apart != told)
+            all.Add(apart);
         all.AddRange(notes);
         return all;
     }
+
+    private string ToldOf(ScriptGraphNode node, double now)
+        => _space.Runtime is { } runtime && runtime.TryGetTold(node.RunId, now, out var message) ? message : string.Empty;
 
     // this machine's most recent run fault in this node
     private string? FaultOf(ScriptGraphNode node, double now)
@@ -1234,7 +1268,9 @@ public sealed class ScriptGraphView
                 continue;
             var curve = _curves[index];
             _hoverCurves.Add(curve with { FromColor = Lift(curve.FromColor), ToColor = Lift(curve.ToColor), Width = curve.Width * HoverWidth });
-            _hoverBeads.Add((on.Point, ScriptWireMesh.Radius * 2.6f, ScriptEditorStyle.Snap));
+            // the bead marks where a click adds a relay, material graphs have no relays
+            if (_space.Kind == GraphKind.Script)
+                _hoverBeads.Add((on.Point, ScriptWireMesh.Radius * 2.6f, ScriptEditorStyle.Snap));
             hash.Add(Quantize(curve.From));
             hash.Add(Quantize(curve.To));
             hash.Add(Quantize(on.Point));

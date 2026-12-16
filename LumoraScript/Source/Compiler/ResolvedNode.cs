@@ -61,7 +61,7 @@ internal sealed class ResolvedNode
     public HashSet<ResolvedNode>? Owners { get; set; }
     public bool CarriesWord { get; set; }
 
-    // per flow exit, the global counting flow through it, -1 if unwired
+    // per flow exit, the global counting flow through it, -1 on a node left out of the run
     public int[] TraceGlobals { get; set; } = Array.Empty<int>();
 
     // every action can fail, it leaves by failed and with nothing wired there its chain ends

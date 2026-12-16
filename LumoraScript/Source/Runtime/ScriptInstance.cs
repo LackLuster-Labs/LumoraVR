@@ -29,7 +29,8 @@ public sealed class ScriptInstance
     private readonly Dictionary<(string NodeId, string Exit), (ScriptAwaitEntry Entry, WasmFunction Function)> _answers = new();
     private readonly Dictionary<string, WasmFunction> _showFunctions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (ScriptFunctionEntry Entry, WasmFunction Function)> _functions = new(StringComparer.Ordinal);
-    private readonly WasmGlobal[][] _traces;
+    // looked up on first use, most runs never have a card open
+    private WasmGlobal[][]? _traces;
     private readonly Dictionary<string, (FlowShapeKind Kind, WasmGlobal[] Globals)> _memory = new(StringComparer.Ordinal);
     private readonly PriorityQueue<(int Timer, int Word, object? Mark), (double Due, long Order)> _timers;
     private readonly WasmFunction? _drivesFunction;
@@ -124,19 +125,6 @@ public sealed class ScriptInstance
                 _driveSources = lanes.ToArray();
                 _driveSeen = new ulong[_driveSources.Length];
             }
-        }
-
-        _traces = new WasmGlobal[compiled.Traces.Count][];
-        for (int i = 0; i < _traces.Length; i++)
-        {
-            var entry = compiled.Traces[i];
-            var counters = new WasmGlobal[1 + entry.Also.Count];
-            for (int c = 0; c < counters.Length; c++)
-            {
-                string export = c == 0 ? entry.Export : entry.Also[c - 1];
-                counters[c] = instance.GetGlobal(export) ?? throw new ScriptLinkException($"module has no export {export}");
-            }
-            _traces[i] = counters;
         }
 
         foreach (var entry in compiled.FlowMemory)
@@ -325,6 +313,27 @@ public sealed class ScriptInstance
             }
             linker.DefineFunction(ScriptCompiler.NodeModule, overload.ImportName, overload.ImportType!, overload.Invoker.Bind(context),
                 NodeOverload.HostFuel);
+        }
+
+        foreach (var entry in compiled.NodeCalls)
+        {
+            var definition = entry.Overload.Definition;
+            if (!context.AllowsCapability(definition.Capability))
+                throw new ScriptLinkException($"{definition.Name} needs {definition.Capability}, which this script may not use");
+            var run = entry.Overload.Invoker.Bind(context);
+            string node = entry.NodeId;
+            linker.DefineFunction(ScriptCompiler.NodeModule, entry.Import, entry.Overload.ImportType!, call =>
+            {
+                context.CallingNode = node;
+                try
+                {
+                    run(call);
+                }
+                finally
+                {
+                    context.CallingNode = null;
+                }
+            }, NodeOverload.HostFuel);
         }
 
         foreach (var entry in compiled.MethodCalls)
@@ -940,15 +949,33 @@ public sealed class ScriptInstance
         }
     }
 
-    // times flow has left by the wired exit Compiled.Traces[index] names, since this instance began
+    // times flow has left by the exit Compiled.Traces[index] names, since this instance began
     public int ReadTrace(int index)
     {
-        if ((uint)index >= (uint)_traces.Length)
+        var traces = _traces ??= FindTraces();
+        if ((uint)index >= (uint)traces.Length)
             return 0;
         int count = 0;
-        foreach (var counter in _traces[index])
+        foreach (var counter in traces[index])
             count += LaneCodec.ToInt(counter.RawValue);
         return count;
+    }
+
+    private WasmGlobal[][] FindTraces()
+    {
+        var traces = new WasmGlobal[Compiled.Traces.Count][];
+        for (int i = 0; i < traces.Length; i++)
+        {
+            var entry = Compiled.Traces[i];
+            var counters = new WasmGlobal[1 + entry.Also.Count];
+            for (int c = 0; c < counters.Length; c++)
+            {
+                int global = c == 0 ? entry.Global : entry.Also[c - 1];
+                counters[c] = _instance.GetGlobal(global) ?? throw new ScriptLinkException($"module has no global {global}");
+            }
+            traces[i] = counters;
+        }
+        return traces;
     }
 
     // read straight from the variable's globals
@@ -1402,15 +1429,18 @@ public sealed class ScriptInstance
     {
         var (target, method, arguments) = MethodInputs(call, context, entry, 0);
         object?[]? outputs = null;
+        bool byValue = entry.Overload.Definition.IsValueCall;
+        bool runs = byValue || entry.Overload.Definition.IsScriptRun;
         context.BeginAction();
+        context.CallingNode = runs ? entry.NodeId : null;
         try
         {
             context.TakeTurnedDown();
             context.BeginNodeInputs(entry.Overload);
             using (context.EnterCall(entry.Overload))
             {
-                outputs = entry.Overload.Definition.IsScriptRun || entry.Overload.Definition.IsValueCall
-                    ? context.RunScriptFunction(target, method, entry.Signature, arguments)
+                outputs = runs
+                    ? context.RunScriptFunction(target, method, entry.Signature, arguments, byValue)
                     : context.CallMethod(target, method, entry.Signature, arguments);
             }
             if (context.TakeTurnedDown() is { } reason)
@@ -1432,6 +1462,7 @@ public sealed class ScriptInstance
             context.Fail(bad.Message);
         }
         context.EndAction();
+        context.CallingNode = null;
         var ports = entry.Overload.Outputs;
         Span<ulong> lanes = stackalloc ulong[16];
         int at = 0;

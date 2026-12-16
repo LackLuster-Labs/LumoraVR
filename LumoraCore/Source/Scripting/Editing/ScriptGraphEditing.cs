@@ -271,11 +271,11 @@ public static partial class ScriptGraphEditing
     {
         if (node == null || node.IsDestroyed)
             return;
-        // packed script node is just the node, no collider to point at or grab
-        if (node.Packed.Value && node.ShaderSpace == null)
+        // a packed node has no collider to point at or grab. nodes of a material graph all go by the graphs own Packed
+        var material = node.ShaderSpace;
+        if (material != null ? material.Packed.Value : node.Packed.Value)
         {
-            node.Slot.GetComponent<BoxCollider>()?.Destroy();
-            node.Slot.GetComponent<Grabbable>()?.Destroy();
+            DropNodeBody(node);
             return;
         }
         var layout = ScriptCardLayout.For(node, 0);
@@ -284,7 +284,6 @@ public static partial class ScriptGraphEditing
         // just behind the card, the laser takes the nearest hit and the card's ports have to win
         var size = new Math.float3(width, height, BodyDepth);
         var offset = new Math.float3(width * 0.5f, -height * 0.5f, -(BodyDepth * 0.5f + BodyGap));
-        bool shown = node.ShaderSpace?.Packed.Value != true;
         var box = node.Slot.GetComponent<BoxCollider>() ?? node.Slot.AttachComponent<BoxCollider>();
         if (box.Size.Value != size)
             box.Size.Value = size;
@@ -294,15 +293,28 @@ public static partial class ScriptGraphEditing
             box.Type.Value = Physics.ColliderType.Trigger;
         if (box.CharacterSolid.Value)
             box.CharacterSolid.Value = false;
-        if (box.Enabled.Value != shown)
-            box.Enabled.Value = shown;
+        if (!box.Enabled.Value)
+            box.Enabled.Value = true;
         var grab = node.Slot.GetComponent<Grabbable>() ?? node.Slot.AttachComponent<Grabbable>();
         if (!grab.Scalable.Value)
             grab.Scalable.Value = true;
-        if (grab.Enabled.Value != shown)
-            grab.Enabled.Value = shown;
+        if (!grab.Enabled.Value)
+            grab.Enabled.Value = true;
         node.HookGrab();
     }
+
+    // false while a hand holds it, the Grabbable is what remembers where it came from
+    internal static bool DropNodeBody(ScriptGraphNode node)
+    {
+        if (node.ShaderSpace != null && node.Slot.GetComponent<Grabbable>() is { IsGrabbed: true })
+            return false;
+        node.Slot.GetComponent<BoxCollider>()?.Destroy();
+        node.Slot.GetComponent<Grabbable>()?.Destroy();
+        return true;
+    }
+
+    internal static bool HasNodeBody(ScriptGraphNode node)
+        => node.Slot.GetComponent<BoxCollider>() is { Enabled.Value: true } && node.Slot.GetComponent<Grabbable>() is { Enabled.Value: true };
 
     // own undo step
     public static ScriptGraphNode? AddNode(ScriptGraphSpace space, string type, string? signature, in Math.float3 localPosition,
@@ -483,12 +495,15 @@ public static partial class ScriptGraphEditing
 
         string type;
         string? signature = null;
+        bool names = false;
         bool leftOfPoint = from.Kind is ScriptCardHandleKind.DataInput or ScriptCardHandleKind.FlowInput or ScriptCardHandleKind.Variable;
         switch (from.Kind)
         {
             case ScriptCardHandleKind.DataInput when overload.ConnectableInputIndex(from.Port) is int input and >= 0:
-                type = "Constant";
-                signature = overload.Inputs[input].Type.Name;
+                // a Constant holds no function, a Function Value names one
+                names = overload.Inputs[input].Type.ClrType == typeof(ScriptFunctionRef);
+                type = names ? nameof(FunctionValue) : "Constant";
+                signature = names ? null : overload.Inputs[input].Type.Name;
                 break;
             case ScriptCardHandleKind.DataOutput when overload.OutputIndex(from.Port) is int output and >= 0:
                 type = "Display";
@@ -527,7 +542,7 @@ public static partial class ScriptGraphEditing
         switch (from.Kind)
         {
             case ScriptCardHandleKind.DataInput:
-                if (node.FindValue(from.Port) is { } given)
+                if (!names && node.FindValue(from.Port) is { } given)
                 {
                     if (given.Reference.Target is { IsDestroyed: false } bound and not ScriptGraphNode)
                         helper.SetReference("value", bound);
@@ -542,7 +557,7 @@ public static partial class ScriptGraphEditing
                         }
                     }
                 }
-                Wire(node, false, from.Port, helper, "result", out error);
+                Wire(node, false, from.Port, helper, names ? FunctionPort : "result", out error);
                 break;
             case ScriptCardHandleKind.DataOutput:
                 Wire(helper, false, "value", node, from.Port, out error);
@@ -554,7 +569,8 @@ public static partial class ScriptGraphEditing
                 Wire(node, true, from.Port, helper, "in", out error);
                 break;
             default:
-                PointVariable(node, helper, out error);
+                if (PointVariable(node, helper, out error) && helper.Overload?.Definition.Kind == NodeKind.Function)
+                    FinishFunction(helper, node);
                 break;
         }
         return helper;
@@ -570,8 +586,13 @@ public static partial class ScriptGraphEditing
         }
         var below = node.Slot.GlobalPosition + Along(node, 0f, -(cardHeight + MakeBelowGap));
         var made = AddHelper(from, below, out error);
-        if (made != null)
-            made.Slot.GlobalPosition = below;
+        if (made == null)
+            return null;
+        var shift = below - made.Slot.GlobalPosition;
+        made.Slot.GlobalPosition = below;
+        // a new Function comes with a Return, move that by the same amount so it stays beside it
+        if (made.Overload?.Definition.Kind == NodeKind.Function && made.FindExit("next")?.Node.Target is { } back && !ReferenceEquals(back, node))
+            back.Slot.GlobalPosition += shift;
         return made;
     }
 

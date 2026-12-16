@@ -41,6 +41,12 @@ public sealed class HeldInHand : ReadNode
                 if (!grabbable.IsDestroyed && ReferenceEquals(grabbable.Grabber, grabber))
                     Keep(ctx, grabbable.Slot, into);
             }
+            // an item held by its physics stays out in the world, only its GripPull is under the hand
+            foreach (var pull in grabber.Slot.GetComponentsInChildren<GripPull>())
+            {
+                if (pull.Counts && pull.Item.Target is { IsDestroyed: false } item)
+                    Keep(ctx, item.Slot, into);
+            }
             foreach (var grabbable in grabber.GrabbedObjects)
             {
                 if (grabbable is Component { IsDestroyed: false } component && ReferenceEquals(grabbable.Grabber, grabber))

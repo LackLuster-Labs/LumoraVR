@@ -593,7 +593,7 @@ internal sealed class EventFunctionEmitter
             }
             else
             {
-                _f.BrIf(_nest - 1 - end);
+                EndFailed(root, end);
                 Trace(root, 0);
                 Chain(next, end);
             }
@@ -612,15 +612,7 @@ internal sealed class EventFunctionEmitter
         _f.I32Const(Target(next));
         _f.LocalGet(_failedParam);
         _f.Select().LocalSet(_state);
-        if (failing != null)
-            TraceEither(root, root.FailedExit, 0, _failedParam);
-        else
-        {
-            _f.LocalGet(_failedParam).Op(WasmOp.I32Eqz);
-            _f.If();
-            Trace(root, 0);
-            _f.End();
-        }
+        TraceEither(root, root.FailedExit, 0, _failedParam);
         Dispatch();
         StoreDisplays();
     }
@@ -894,7 +886,8 @@ internal sealed class EventFunctionEmitter
                 case NodeKind.Action:
                     // a failure with nothing on failed ends the chain, no nesting so a long run of actions stays flat
                     RunAction(node);
-                    _f.GlobalGet(_imports.Failed).BrIf(_nest - 1 - label);
+                    _f.GlobalGet(_imports.Failed);
+                    EndFailed(node, label);
                     Trace(node, 0);
                     node = ExitOf(node, 0);
                     continue;
@@ -1078,6 +1071,20 @@ internal sealed class EventFunctionEmitter
                     continue;
             }
         }
+    }
+
+    // expects the failed flag on the stack. with nothing wired to failed the chain ends there, still counted like any other exit
+    private void EndFailed(ResolvedNode node, int label)
+    {
+        if (!Traced(node, node.FailedExit))
+        {
+            _f.BrIf(_nest - 1 - label);
+            return;
+        }
+        OpenIf();
+        Trace(node, node.FailedExit);
+        BranchTo(label);
+        Close();
     }
 
     // pushes the Once, Toggle or Latch bool, its global, or for a shared one read from where the host keeps it on the object
@@ -2253,7 +2260,6 @@ internal sealed class EventFunctionEmitter
     private static bool Traced(ResolvedNode node, int exit)
         => (uint)exit < (uint)node.TraceGlobals.Length && node.TraceGlobals[exit] >= 0;
 
-    // counts flow leaving a node by an exit, no-op for an unwired exit
     private void Trace(ResolvedNode node, int exit)
     {
         if (!Traced(node, exit))

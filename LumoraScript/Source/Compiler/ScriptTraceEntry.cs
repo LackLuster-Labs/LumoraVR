@@ -6,9 +6,10 @@ using System.Collections.Generic;
 
 namespace Lumora.Script;
 
-// run count of flow leaving NodeId by Exit, an exported global the host reads to animate the wire
-// a relay exit has no counter, its count is Export plus Also, the counters of the exits that feed it
-public sealed record ScriptTraceEntry(string NodeId, string Exit, string Export)
+// Global is the index of the counter for flow leaving NodeId by Exit, the host reads it to animate the wire
+// not exported, a name per exit would cost more than the counter
+// a relay exit has no counter, its count is Global plus the counters in Also - xlinka
+public sealed record ScriptTraceEntry(string NodeId, string Exit, int Global)
 {
-    public IReadOnlyList<string> Also { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<int> Also { get; init; } = Array.Empty<int>();
 }

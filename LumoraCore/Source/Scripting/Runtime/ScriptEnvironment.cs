@@ -290,6 +290,8 @@ public static class ScriptEnvironment
             // prepares link imports and native code here so the world thread doesn't
             foreach (var overload in result.Imports)
                 _ = overload.Invoker;
+            foreach (var entry in result.NodeCalls)
+                _ = entry.Overload.Invoker;
             foreach (var entry in result.Events)
                 ScriptContext.WarmCause(entry.PayloadType);
             result.PrepareNative();

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using Lumora.Core.Components.Interaction;
 using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
@@ -15,7 +16,7 @@ public sealed class UserOf : ReadNode
     {
         if (!ScriptReads.Visible(ctx, slot))
             return null;
-        User? user = slot!.ActiveUser;
+        User? user = slot!.ActiveUser ?? PhysicsGrab.HolderOf(slot);
         return ScriptReads.Visible(ctx, user) ? user : null;
     }
 
@@ -30,6 +31,8 @@ public sealed class UserOf : ReadNode
         if (!ScriptReads.Visible(ctx, slot))
             return null;
         var user = !wornOnly || ScriptReads.IsWornPart(slot!) ? slot!.ActiveUser : null;
+        if (user == null && !wornOnly)
+            user = PhysicsGrab.HolderOf(slot);
         if (!ScriptReads.Visible(ctx, user))
             return null;
         found = true;
