@@ -85,6 +85,8 @@ internal sealed class BodyPump
         _all.Remove(body);
         _gpuChanged |= _gpuRequested.Remove(body);
         _wakeLater.Remove(body);
+        if (_carried.Remove(body))
+            CarriedVersion++;
         Remove(Kind.Awake, body);
         Remove(Kind.Starting, body);
         Remove(Kind.Following, body);
@@ -102,6 +104,22 @@ internal sealed class BodyPump
 
     // wake from inside the physics step where the world cant be touched, so its taken up next frame
     public void WakeLater(RigidBodyHook body) => _wakeLater.Add(body);
+
+    // bodies held by physics, the users carrying one mustnt stand on it or bump into it
+    private readonly List<RigidBodyHook> _carried = new();
+
+    public IReadOnlyList<RigidBodyHook> Carried => _carried;
+
+    public int CarriedVersion { get; private set; }
+
+    public void CarriedChanged(RigidBodyHook body, bool carried)
+    {
+        CarriedVersion++;
+        if (!carried)
+            _carried.Remove(body);
+        else if (!_carried.Contains(body))
+            _carried.Add(body);
+    }
 
     public void ContactWatchingChanged()
     {
@@ -151,6 +169,12 @@ internal sealed class BodyPump
             (_gpu ??= new GpuRigidWorld(_world)).Step(_all, ticks);
         }
         float fraction = (float)global::Godot.Engine.GetPhysicsInterpolationFraction();
+        _world.Owner.Physics.StepRest = (1f - System.Math.Clamp(fraction, 0f, 1f)) / System.Math.Max(1, global::Godot.Engine.PhysicsTicksPerSecond);
+        if (_carried.Count > 0 && Frame % 30 == 0)
+        {
+            for (int i = _carried.Count - 1; i >= 0; i--)
+                _carried[i].LookAtGrip();
+        }
         int stride = (_awake.Count + PoseWritesPerStep - 1) / PoseWritesPerStep;
 
         if (ticks > 0 && _awake.Count >= ParallelReadsFrom)

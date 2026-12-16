@@ -74,8 +74,23 @@ public sealed class WorldPhysics
         _movedColliders.Clear();
     }
 
+    // seconds till the last step done is the one on screen, set each Step
+    public float StepRest { get; set; }
+
+    internal List<BodySpace>? Spaces;
+
     // once a frame from the world update, before scripts and components read poses
-    public void Step() => (_world.Hook as IPhysicsStepHook)?.StepBodies();
+    public void Step()
+    {
+        if (Spaces == null)
+        {
+            (_world.Hook as IPhysicsStepHook)?.StepBodies();
+            return;
+        }
+        BodySpace.SettleAll(Spaces);
+        (_world.Hook as IPhysicsStepHook)?.StepBodies();
+        BodySpace.SettleAll(Spaces);
+    }
 
     // RAYCAST
 

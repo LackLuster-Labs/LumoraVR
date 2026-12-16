@@ -100,6 +100,8 @@ public class Grabber : Component
         public readonly MotionWindow Motion;
         public float3 HolderScaleAtGrab = float3.One;
 
+        public PhysicsGrab.Stuck Stuck;
+
         public Hold(MotionWindow? motion = null) => Motion = motion ?? new MotionWindow();
     }
 
@@ -176,7 +178,7 @@ public class Grabber : Component
 
         // only record it if we really hold it. a contested grab the host rejected leaves the holder ref elsewhere
         // CleanupGrabbed would drop it anyway, so don't claim it -xlinka
-        bool isHeld = ReferenceEquals(grabbed.Grabber, this);
+        bool isHeld = Has(grabbed);
         if (!isHeld) return false;
 
         if (!_grabbed.Contains(grabbed)) _grabbed.Add(grabbed);
@@ -324,13 +326,19 @@ public class Grabber : Component
         _holds.Remove(target);
     }
 
+    internal bool Lists(Grabbable? item) => item is { IsDestroyed: false } && _grabbed.Contains(item);
+
+    // a physics held item can be in more than one hand
+    private bool Has(IGrabbable target)
+        => ReferenceEquals(target.Grabber, this) || target is Grabbable grabbable && grabbable.IsHeldBy(this);
+
     // replicated holder ref is the source of truth, stolen host-rejected or released elsewhere -xlinka
     private void CleanupGrabbed()
     {
         for (int i = _grabbed.Count - 1; i >= 0; i--)
         {
             var g = _grabbed[i];
-            if (g == null || (g is Component c && c.IsDestroyed) || !ReferenceEquals(g.Grabber, this))
+            if (g == null || (g is Component c && c.IsDestroyed) || !Has(g))
             {
                 if (g != null) _holds.Remove(g);
                 _grabbed.RemoveAt(i);
@@ -347,10 +355,17 @@ public class Grabber : Component
     private bool ReleaseHeld(IGrabbable target)
     {
         if (target == null || !_grabbed.Remove(target)) return false;
-        if (target is Component { IsDestroyed: true } || !ReferenceEquals(target.Grabber, this))
+        if (target is Component { IsDestroyed: true } || !Has(target))
         {
             _holds.Remove(target);
             return false;
+        }
+        // only a helping hand, the holder keeps it and nothing was dropped
+        if (!ReferenceEquals(target.Grabber, this))
+        {
+            _holds.Remove(target);
+            target.Release(this);
+            return true;
         }
 
         StageReleaseMomentum(target);
@@ -411,6 +426,7 @@ public class Grabber : Component
     {
         SampleHeldMotion();
         UpdateScaleReference();
+        UpdatePhysicsHolds();
         if (World?.IsAuthority == true && DispenseCount.Value != _dispenseSeen)
             ServeDispense();
     }
@@ -464,6 +480,113 @@ public class Grabber : Component
         _grabbed.Add(grabbable);
         _holds[grabbable] = new Hold { HolderScaleAtGrab = _holderSlot?.LocalScale.Value ?? float3.One };
         return true;
+    }
+
+    // the item isnt parented to the hand, so its scale, coming along on a teleport and letting go when its
+    // stuck are all handled here - xlinka
+    private Slot? _standing;
+    private float3 _stoodAt;
+    private floatQ _stoodTurned = floatQ.Identity;
+    private float _strode;
+    private float _turned;
+
+    // metres between the hand and what it holds on a beam, 0 for a touch
+    internal float BeamLength { get; set; }
+
+    private void UpdatePhysicsHolds()
+    {
+        bool any = false;
+        for (int i = 0; i < _grabbed.Count && !any; i++)
+            any = _grabbed[i] is Grabbable { HeldWithPhysics.Value: true };
+        if (!any || World is not { } world || OwningUser is not { } owner || !ReferenceEquals(owner, world.LocalUser))
+        {
+            _standing = null;
+            return;
+        }
+        bool put = WasPut(out var from, out var fromTurn, out var to, out var toTurn);
+        float size = Slot.ActiveUserRoot?.GlobalScale ?? 1f;
+        for (int i = _grabbed.Count - 1; i >= 0; i--)
+        {
+            if (i >= _grabbed.Count || _grabbed[i] is not Grabbable { HeldWithPhysics.Value: true } item)
+                continue;
+            bool holds = ReferenceEquals(item.GrabberRef.Target, this);
+            if (holds && PhysicsGrab.Missing(item) != null)
+            {
+                item.HoldPlainly(this);
+                continue;
+            }
+            if (item.PullOf(this) is not { } pull || PhysicsGrab.BodyOf(item) is not { } body)
+                continue;
+            if (holds)
+            {
+                if (put)
+                    Bring(item, body, pull, from, fromTurn, to, toTurn);
+                FollowSize(item.Slot, pull.Slot.GlobalScale);
+            }
+            if (!pull.Spots(out var spot, out var hand) || !_holds.TryGetValue(item, out var hold))
+                continue;
+            // the body is already stepped for the next frame, in a fast vehicle thats a real gap
+            float limit = PhysicsGrab.Limit(item, size, BeamLength);
+            if (limit > 0f)
+                limit += pull.Ride.Length * RideSlack;
+            if (hold.Stuck.Check(world.Time.TotalTime, spot, hand, limit))
+                Release(item);
+        }
+    }
+
+    private static void FollowSize(Slot slot, in float3 wanted)
+    {
+        var now = slot.GlobalScale;
+        float off = MathF.Max(MathF.Abs(now.x - wanted.x), MathF.Max(MathF.Abs(now.y - wanted.y), MathF.Abs(now.z - wanted.z)));
+        float size = MathF.Max(MathF.Abs(wanted.x), MathF.Max(MathF.Abs(wanted.y), MathF.Abs(wanted.z)));
+        if (off > size * 1e-4f && float.IsFinite(size) && size > 0f)
+            slot.GlobalScale = wanted;
+    }
+
+    // metres and radians moved in one frame to count as a teleport or a snap turn
+    // walking, falling and turning stay under it
+    private const float PutFar = 0.3f;
+    private const float PutTurn = 0.14f;
+
+    // seconds, extra let go distance per ride speed so a fast vehicle doesnt shake the item off
+    private const float RideSlack = 0.06f;
+
+    private bool WasPut(out float3 from, out floatQ fromTurn, out float3 to, out floatQ toTurn)
+    {
+        var root = Slot.ActiveUserRoot?.Slot;
+        from = _stoodAt;
+        fromTurn = _stoodTurned;
+        to = root?.GlobalPosition ?? float3.Zero;
+        toTurn = root?.GlobalRotation ?? floatQ.Identity;
+        bool known = root != null && ReferenceEquals(root, _standing);
+        _standing = root;
+        _stoodAt = to;
+        _stoodTurned = toTurn;
+        if (!known)
+        {
+            _strode = _turned = 0f;
+            return false;
+        }
+        float strode = float3.Distance(from, to), turned = Lumora.Core.Physics.GripSolve.Between(fromTurn, toTurn).Length;
+        // a turn about the head moves the feet along with it, so either one is enough
+        bool put = strode > PutFar && strode > _strode * 3f + 0.1f || turned > PutTurn && turned > _turned * 3f + 0.07f;
+        _strode = put ? 0f : strode;
+        _turned = put ? 0f : turned;
+        return put;
+    }
+
+    // a teleport takes the physics held item along with the user, unless its on a joint
+    private void Bring(Grabbable item, RigidBody body, GripPull pull, in float3 from, in floatQ fromTurn, in float3 to, in floatQ toTurn)
+    {
+        pull.Feed.Moved(pull.Slot.GlobalPosition, pull.Slot.GlobalRotation);
+        if (PhysicsGrab.OnJoint(body) || !body.IsSimulationOwner)
+            return;
+        body.RefreshPose();
+        var turn = (toTurn * fromTurn.Inverse).Normalized;
+        var linear = body.LinearVelocity.Value;
+        var angular = body.AngularVelocity.Value;
+        body.Teleport(to + turn * (item.Slot.GlobalPosition - from), (turn * item.Slot.GlobalRotation).Normalized);
+        body.SetVelocities(turn * linear, turn * angular);
     }
 
     private void SampleHeldMotion()
@@ -628,7 +751,7 @@ public class Grabber : Component
     // runs on the releasing peer, the receiver's Receive() handles replicated state -xlinka
     private void InformOfReleasedObjects(List<IGrabbable> objects)
     {
-        objects.RemoveAll(g => g == null || g is Component { IsDestroyed: true } || g.IsGrabbed || !g.Droppable);
+        objects.RemoveAll(g => g == null || g is Component { IsDestroyed: true } || g.IsGrabbed || !g.Droppable || g is Grabbable { IsPulled: true });
         if (objects.Count == 0) return;
 
         var holder = _holderSlot;
@@ -690,7 +813,8 @@ public class Grabber : Component
 
     private void ResetHolderTransform()
     {
-        if (_holderSlot == null || _holderSlot.IsRemoved) return;
+        // a closing world disposes the holder slots fields before this runs
+        if (_holderSlot == null || _holderSlot.IsRemoved || _holderSlot.LocalPosition.IsDisposed) return;
 
         _holderSlot.LocalPosition.Value = float3.Zero;
         _holderSlot.LocalRotation.Value = floatQ.Identity;

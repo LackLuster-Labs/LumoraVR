@@ -50,6 +50,10 @@ public class SlotHook : Hook<Slot>, ISlotHook
 	private static int _drawnElsewhere;
 	private bool _countedElsewhere;
 	private bool _drivenValid;
+
+	// placed in the world and not under the parents node, a body that goes with its simulation space
+	private bool _placedInWorld;
+	private float3 _drivenScale = float3.One;
 	private float3 _drivenPosition;
 	private floatQ _drivenRotation;
 	private bool _drawsDirect;
@@ -199,6 +203,7 @@ public class SlotHook : Hook<Slot>, ISlotHook
 	{
 		GeneratedNode3D = new Node3D();
 		_placed = false;
+		_placedInWorld = false;
 		_appliedName = SafeNodeName(Owner.SlotName.Value);
 		GeneratedNode3D.Name = _appliedName;
 
@@ -293,16 +298,20 @@ public class SlotHook : Hook<Slot>, ISlotHook
 	}
 	// render-only transform override, null leaves that part alone. main thread only
 	// writes the node straight away so an override changing without the slot changing still lands
-	public void SetLocalTransformOverride(float3? position, floatQ? rotation, float3? scale)
+	// true when it changed anything
+	public bool SetLocalTransformOverride(float3? position, floatQ? rotation, float3? scale)
 	{
 		if (SameOverride(_overridePosition, position)
 			&& SameOverride(_overrideRotation, rotation)
 			&& SameOverride(_overrideScale, scale))
-			return;
+			return false;
 
+		bool had = HasOverride;
 		_overridePosition = position;
 		_overrideRotation = rotation;
 		_overrideScale = scale;
+		if (had != HasOverride)
+			_overridden += had ? -1 : 1;
 		NoteDrawnElsewhere();
 
 		if (GeneratedNode3D != null && GodotObject.IsInstanceValid(GeneratedNode3D))
@@ -311,6 +320,25 @@ public class SlotHook : Hook<Slot>, ISlotHook
 			MovingShadowCasters.NoteMoved(this);
 		}
 		PlaceRenderersUnder(Owner, false);
+		return true;
+	}
+
+	// slots with a view override on their node, over every world
+	private static int _overridden;
+
+	internal static bool AnyOverridden => _overridden > 0;
+
+	// null means pose the bone from its slot. zero scale gives null too, a hide goes through each meshs binds so a mesh left
+	// off its list keeps drawing
+	internal static DrawnBones.Local? OverriddenLocal(Slot slot)
+	{
+		if (slot.Hook is not SlotHook { HasOverride: true } hook)
+			return null;
+		var scale = hook._overrideScale is { } size && !Lumora.Core.Components.Avatar.LocalViewOverride.IsEffectivelyZero(size) ? hook._overrideScale : null;
+		if (!hook._overridePosition.HasValue && !hook._overrideRotation.HasValue && !scale.HasValue)
+			return null;
+		return new DrawnBones.Local(hook._overridePosition ?? slot.LocalPosition.Value,
+			hook._overrideRotation ?? slot.LocalRotation.Value, scale ?? slot.LocalScale.Value);
 	}
 
 	private bool HasOverride => _overridePosition.HasValue || _overrideRotation.HasValue || _overrideScale.HasValue;
@@ -357,8 +385,8 @@ public class SlotHook : Hook<Slot>, ISlotHook
 		}
 		if (at == null || hook == null)
 			return slot.LocalToWorld;
-		var parent = at.Parent;
-		var world = parent == null ? hook.DrawnLocal() : DrawnWorld(parent) * hook.DrawnLocal();
+		var world = hook._placedInWorld ? float4x4.TRS(hook._drivenPosition, hook._drivenRotation, hook._drivenScale)
+			: at.Parent is not { } parent ? hook.DrawnLocal() : DrawnWorld(parent) * hook.DrawnLocal();
 		return ReferenceEquals(at, slot) ? world : world * Between(at, slot);
 	}
 
@@ -414,6 +442,7 @@ public class SlotHook : Hook<Slot>, ISlotHook
 		_scaleVersion = Owner.LocalScale.Version;
 		_appliedVisible = Owner.ActiveSelf.Value && !Owner.IsLocallyHidden;
 		GeneratedNode3D.Visible = _appliedVisible;
+		if (_placedInWorld) return;
 		_appliedPosition = ToGodotVector3(_overridePosition ?? Owner.LocalPosition.Value);
 		GeneratedNode3D.Position = _appliedPosition;
 		_appliedRotation = ToGodotQuaternion(_overrideRotation ?? Owner.LocalRotation.Value);
@@ -484,6 +513,7 @@ public class SlotHook : Hook<Slot>, ISlotHook
 		// nothing reads this nodes pose, a bone nothing hangs off or a slot with only renderers and colliders, so keep the
 		// pose here, leave the node
 		// when something needs it the whole pose goes over at once
+		// one placed in the world gets all of it from PlaceInWorld
 		if (Owner.NodePoseUnused || _poseReaders == 0)
 		{
 			if (moved)
@@ -499,13 +529,16 @@ public class SlotHook : Hook<Slot>, ISlotHook
 		}
 		else if (_cutLoose || _poseStale)
 		{
-			if (_cutLoose)
+			if (!_placedInWorld)
 			{
-				_cutLoose = false;
-				GeneratedNode3D.TopLevel = false;
+				if (_cutLoose)
+				{
+					_cutLoose = false;
+					GeneratedNode3D.TopLevel = false;
+				}
+				_poseStale = false;
+				WriteWholePose();
 			}
-			_poseStale = false;
-			WriteWholePose();
 		}
 		// each write notifies every node below so a move and a turn share one write
 		// positive scale only, the node reads scale back out of the matrix so a mirrored one comes back axes flipped,
@@ -525,7 +558,7 @@ public class SlotHook : Hook<Slot>, ISlotHook
 				GeneratedNode3D.Position = _appliedPosition;
 			if (rotationMoved)
 				GeneratedNode3D.Quaternion = _appliedRotation;
-			if (scaled)
+			if (scaled && !_placedInWorld)
 				GeneratedNode3D.Scale = _appliedScale;
 		}
 
@@ -598,6 +631,54 @@ public class SlotHook : Hook<Slot>, ISlotHook
 
 	private bool Placed => _placed || (_placed = GeneratedNode3D.GetParent() != null);
 
+	// world space, root is where the worlds own root node stands. whatever the parents node does from here on doesnt show
+	internal void PlaceInWorld(in float3 position, in floatQ rotation, in float3 scale, in Transform3D root)
+	{
+		var node = GeneratedNode3D;
+		if (node == null || !GodotObject.IsInstanceValid(node))
+			return;
+		if (!_placedInWorld)
+		{
+			_placedInWorld = true;
+			node.TopLevel = true;
+		}
+		var basis = new Basis(ToGodotQuaternion(rotation));
+		basis.Column0 *= scale.x;
+		basis.Column1 *= scale.y;
+		basis.Column2 *= scale.z;
+		node.Transform = root * new Transform3D(basis, ToGodotVector3(position));
+		_drivenPosition = position;
+		_drivenRotation = rotation;
+		_drivenScale = scale;
+		_drivenValid = true;
+		NoteDrawnElsewhere();
+		PlaceRenderersUnder(Owner, false);
+	}
+
+	internal void LeaveWorld()
+	{
+		if (!_placedInWorld)
+			return;
+		_placedInWorld = false;
+		_drivenPosition = Owner.LocalPosition.Value;
+		_drivenRotation = Owner.LocalRotation.Value;
+		if (GeneratedNode3D == null || !GodotObject.IsInstanceValid(GeneratedNode3D))
+			return;
+		_appliedPosition = ToGodotVector3(_overridePosition ?? Owner.LocalPosition.Value);
+		_appliedRotation = ToGodotQuaternion(_overrideRotation ?? Owner.LocalRotation.Value);
+		_appliedScale = ToGodotVector3(_overrideScale ?? Owner.LocalScale.Value);
+		if (_cutLoose && (Owner.NodePoseUnused || _poseReaders == 0))
+		{
+			_poseStale = true;
+			return;
+		}
+		_cutLoose = _poseStale = false;
+		GeneratedNode3D.TopLevel = false;
+		GeneratedNode3D.Position = _appliedPosition;
+		GeneratedNode3D.Quaternion = _appliedRotation;
+		GeneratedNode3D.Scale = _appliedScale;
+	}
+
 	// parent node's space, on and between physics steps
 	public void DrivePose(in Vector3 position, in Quaternion rotation)
 	{
@@ -658,6 +739,7 @@ public class SlotHook : Hook<Slot>, ISlotHook
 	// drive over, node goes back to the slot's own pose
 	public void EndDrive()
 	{
+		LeaveWorld();
 		if (_drivenValid)
 		{
 			_drivenValid = false;
@@ -686,6 +768,9 @@ public class SlotHook : Hook<Slot>, ISlotHook
 			MovingShadowCasters.Forget(this);
 		_drivenValid = false;
 		_drawsDirect = false;
+		_placedInWorld = false;
+		if (HasOverride)
+			_overridden--;
 		_overridePosition = null;
 		_overrideRotation = null;
 		_overrideScale = null;

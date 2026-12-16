@@ -31,6 +31,7 @@ public class GrabbedObjectContextActions : ContextMenuOffer
         {
             Group = ContextMenuGroup.Held,
             Destructive = true,
+            IconPath = "trash",
             Label = InteractionLocale.Destroy.Resolve(),
             IsEnabled = canDestroy,
             FillColor = new[] { 0.32f, 0.10f, 0.10f, 0.92f },
@@ -41,7 +42,8 @@ public class GrabbedObjectContextActions : ContextMenuOffer
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Held,
-            Colour = ActionColour.Duplicate,
+            Colour = RingColour.Duplicate,
+            IconPath = "copy",
             Label = InteractionLocale.Duplicate.Resolve(),
             Detail = canDuplicate ? null : SealRefusal(grabber, SealRule.SaveCopy),
             IsEnabled = canDuplicate,
@@ -56,7 +58,8 @@ public class GrabbedObjectContextActions : ContextMenuOffer
         page.AddItem(new ContextMenuItem
         {
             Group = ContextMenuGroup.Held,
-            Colour = ActionColour.Keep,
+            Colour = RingColour.Keep,
+            IconPath = "save",
             Label = canSave || saveRefused ? InteractionLocale.SaveToInventory.Resolve() : saveRefusal ?? InteractionLocale.SaveBlocked.Resolve(),
             Detail = canSave ? SaveDetail()
                 : saveRefused ? HeldPictureActions.ShortRefusal(refusedSlot!, World!)
@@ -70,6 +73,15 @@ public class GrabbedObjectContextActions : ContextMenuOffer
 
         if (World != null)
             HeldPictureActions.AddItems(page, grabber, World);
+
+        foreach (var slot in CollectGrabbedSlots(grabber))
+        {
+            if (RagdollActions.Entry(slot, grabber) is not { } ragdoll)
+                continue;
+            ragdoll.Group = ContextMenuGroup.Held;
+            page.AddItem(ragdoll);
+            break;
+        }
 
         // held unworn avatar, offer to wear it. releases the grab then goes through the body-node dispatch -xlinka
         var manager = Slot?.ActiveUserRoot?.GetRegisteredComponent<AvatarEquipManager>();
@@ -87,6 +99,8 @@ public class GrabbedObjectContextActions : ContextMenuOffer
                     page.AddItem(new ContextMenuItem
                     {
                         Group = ContextMenuGroup.Held,
+                        Colour = RingColour.EquipAvatar,
+                        IconPath = "lock",
                         Label = ProtectionLocale.MenuProtected.Resolve(),
                         Detail = equipRefusal,
                         IsEnabled = false,
@@ -97,7 +111,8 @@ public class GrabbedObjectContextActions : ContextMenuOffer
                 page.AddItem(new ContextMenuItem
                 {
                     Group = ContextMenuGroup.Held,
-                    Colour = ActionColour.EquipAvatar,
+                    Colour = RingColour.EquipAvatar,
+                    IconPath = "avatar",
                     Label = InteractionLocale.EquipAvatar.Resolve(),
                     FillColor = new[] { 0.14f, 0.30f, 0.18f, 0.92f },
                     OnPressed = _ =>

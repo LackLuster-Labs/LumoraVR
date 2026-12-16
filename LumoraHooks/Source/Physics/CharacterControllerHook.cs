@@ -84,6 +84,7 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
     private readonly Dictionary<ulong, Lumora.Core.Slot?> _colliderSlots = new();
     private bool _probeSkipsStale;
     private global::Godot.Collections.Array<Rid>? _probeSkips;
+    private int _carriedSeen;
 
     // GROUND HOLD
     // floors body lands after the characters first step, pain in the arse, so wait for solid ground while the world
@@ -664,6 +665,11 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
             _ownSkipped.RemoveAt(i);
             _probeSkipsStale = true;
         }
+        if (Owner.World?.Hook is WorldHook world && world.Bodies.CarriedVersion != _carriedSeen)
+        {
+            _carriedSeen = world.Bodies.CarriedVersion;
+            _probeSkipsStale = true;
+        }
     }
 
     // one list refilled every time, a query copies it when its handed over -xlinka
@@ -674,6 +680,15 @@ public partial class CharacterControllerHook : ComponentHook<CharacterController
         skips.Add(_characterBody.GetRid());
         foreach (var (rid, _) in _ownSkipped)
             skips.Add(rid);
+        // a body held by its physics sits out in the world, without this you bump into what you carry
+        if (Owner.World?.Hook is WorldHook world && world.Bodies.Carried.Count > 0)
+        {
+            foreach (var body in world.Bodies.Carried)
+            {
+                if (body.BodyRid.IsValid && body.CarriedBy(Owner.World.LocalUser))
+                    skips.Add(body.BodyRid);
+            }
+        }
         return skips;
     }
 

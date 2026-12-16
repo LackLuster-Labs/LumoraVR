@@ -102,6 +102,26 @@ public partial class WorldHook
             FreeStandIn(user);
     }
 
+    internal bool CapsuleOf(User person, out Rid capsule, out GodotObject? node)
+    {
+        capsule = default;
+        node = null;
+        if (ReferenceEquals(person, Owner?.LocalUser))
+        {
+            node = (person.Root?.Slot?.GetComponent<CharacterController>()?.Hook as CharacterControllerHook)?.GodotCharacterBody;
+            if (node is not CharacterBody3D body || !GodotObject.IsInstanceValid(body))
+                return false;
+            capsule = body.GetRid();
+            return true;
+        }
+        if (!_standIns.TryGetValue(person, out var standIn))
+            return false;
+        capsule = standIn.Body;
+        return true;
+    }
+
+    internal bool IsStandIn(Rid body) => _standInBodies.Contains(body);
+
     private static CapsuleCollider? CapsuleOf(Lumora.Core.Slot root)
     {
         foreach (var component in root.Components)

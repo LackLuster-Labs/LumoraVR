@@ -2,6 +2,8 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using System.Collections.Generic;
+using Helio.UI;
 using Lumora.Core.Components.Avatar;
 using Lumora.Core.Components.Interaction;
 using Lumora.Core.Math;
@@ -12,7 +14,7 @@ using Lumora.Script;
 namespace Lumora.Core.Components;
 
 [ComponentCategory("Interaction")]
-public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHolderSurface
+public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHolderSurface, ILiveInspectorBody
 {
     public readonly Sync<bool> AllowGrab = new();
     public readonly Sync<bool> Scalable = new();
@@ -77,6 +79,25 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
     // written in the release itself so only the holder can name a hand here -xlinka
     [NonPersistent]
     public readonly SyncRef<Grabber> PlacedBy = new();
+
+    // EngineSettings.PhysicsGrab turns it on for everything one user grabs, this turns it
+    // on for everyone who grabs this item
+    // see PhysicsGrab
+    public readonly Sync<GrabMotion> WhenGrabbed = new();
+
+    // the most a hand pulls and pushes with, gravity included
+    [Quantity(typeof(ForceKind))]
+    public readonly Sync<float> GrabForce = new();
+
+    // a hand this far from an item that doesnt follow lets go of it, 0 = never
+    [Quantity(typeof(DistanceKind))]
+    public readonly Sync<float> LetGoDistance = new();
+
+    // true while its held in UsePhysics mode, the item stays in the world and isnt parented to the hand
+    [NonPersistent]
+    [DontCopy]
+    [HideInInspector]
+    public readonly Sync<bool> HeldWithPhysics = new();
 
     // hand releasing on this machine, valid for that update only
     // a placer claims the placing during the release, same batch as the holder clear -xlinka
@@ -186,7 +207,8 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         if (ReferenceEquals(member, LastParentRef)
             || ReferenceEquals(member, ReleaseLinearVelocity)
             || ReferenceEquals(member, ReleaseAngularVelocity)
-            || ReferenceEquals(member, PlacedBy))
+            || ReferenceEquals(member, PlacedBy)
+            || ReferenceEquals(member, HeldWithPhysics))
             return GrabWriteKind.GrabState;
         return GrabWriteKind.None;
     }
@@ -205,7 +227,7 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
     public InteractionDescription GetInteractionDescription(InteractionBeam laser)
     {
         // grab cursor only when a grab would work, allowed AND free or stealable. a locked held object reads disabled -xlinka
-        bool grabbable = (!IsGrabbed || AllowSnatch.Value) && CanTake(World?.LocalUser);
+        bool grabbable = (!IsGrabbed || AllowSnatch.Value || HeldWithPhysics.Value) && CanTake(World?.LocalUser);
         // in the users other hand and resizable, a grip from this beam stretches it
         bool stretch = IsGrabbed && laser.Slot?.GetComponentInParents<Tool>()?.Grabber is { } hand && hand.IsScaleCandidate(this);
         return new InteractionDescription
@@ -234,6 +256,7 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         // runs on every instance incl network-decoded ones unlike OnInit. watches the holder ref so a steal the host
         // grants drops it locally -xlinka
         GrabberRef.OnTargetChange += OnHolderChanged;
+        HeldWithPhysics.OnChanged += OnPhysicsHoldChanged;
     }
 
     // a copy the authority made for one of our hands turns up already held and setting the holder during the build
@@ -244,7 +267,11 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         var holder = GrabberRef.Target;
         _lastKnownHolder ??= holder;
         if (holder != null && IsLocalGrabber(holder) && holder.Adopt(this))
+        {
             OnLocalGrabbed?.Invoke(this);
+            RunInUpdates(1, () => HoldByPhysics(holder));
+        }
+        TellBody();
         if (Slot is { } slot)
         {
             slot.ParentChanged += CheckHandParent;
@@ -259,6 +286,9 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
             Slot.ParentChanged -= CheckHandParent;
         PlacedBy.OnTargetChange -= OnPlacerChanged;
         GrabberRef.OnTargetChange -= OnHolderChanged;
+        HeldWithPhysics.OnChanged -= OnPhysicsHoldChanged;
+        _pulls.Clear();
+        TellBody();
         base.OnDestroy();
     }
 
@@ -282,6 +312,9 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         ThrowMultiplier.Value = 1f;
         // the throw ceiling, a body's own MaxSpeed can cut it lower after release -xlinka
         MaxThrowSpeed.Value = 8f;
+        WhenGrabbed.Value = GrabMotion.MoveFreely;
+        GrabForce.Value = PhysicsGrab.PersonStrength;
+        LetGoDistance.Value = PhysicsGrab.PersonReach;
     }
 
     // copy starts unheld. made while the original is held it claims that holder, a hand that doesnt list it, and
@@ -289,13 +322,14 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
     public override void OnDuplicate()
     {
         base.OnDuplicate();
-        if (GrabberRef.Value.IsNull && LastParentRef.Value.IsNull && PlacedBy.Value.IsNull)
+        if (GrabberRef.Value.IsNull && LastParentRef.Value.IsNull && PlacedBy.Value.IsNull && !HeldWithPhysics.Value)
             return;
         using (World?.DataModelPermissions?.EnterSystemBypass())
         {
             GrabberRef.Target = null!;
             LastParentRef.Target = null!;
             PlacedBy.Target = null!;
+            HeldWithPhysics.Value = false;
         }
     }
 
@@ -310,6 +344,7 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
     {
         var user = grabber.OwningUser ?? World?.LocalUser;
         if (!CanTake(user)) return false;
+        if (Joins(grabber)) return true;
 
         // the hosts own grab skips the gate and nothing else checks it so in Social/Event worlds it gets checked here
         // like a guest claim on arrival
@@ -336,9 +371,18 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
             || holdSlot.IsRemoved || holdSlot.IsDestroyed || !ReferenceEquals(slot.World, holdSlot.World))
             return this;
 
+        if (Joins(grabber))
+        {
+            GripPull.Make(holdSlot, this, holdSlot.GlobalPosition);
+            return this;
+        }
+
         var prior = GrabberRef.Target;
         var parent = slot.Parent;
         var moveUndo = prior == null ? GrabMoveUndo.Begin(this, grabber) : null;
+        // a hand that was already pulling on it stays in physics mode
+        bool physics = WantsPhysics(grabber) || (PullOf(grabber) != null && PhysicsGrab.Missing(this) == null);
+        var into = physics ? World!.RootSlot : holdSlot;
 
         // The pose writes need a holder. Only commit the handoff if the parent write succeeds.
         _grabbingHere = true;
@@ -349,8 +393,8 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
 
             if (!ReferenceEquals(GrabberRef.Target, grabber)) return this;
             FindMomentumBody()?.RefreshPose();
-            slot.SetParent(holdSlot, preserveGlobalTransform: true);
-            if (!ReferenceEquals(slot.Parent, holdSlot) || !ReferenceEquals(GrabberRef.Target, grabber))
+            slot.SetParent(into, preserveGlobalTransform: true);
+            if (!ReferenceEquals(slot.Parent, into) || !ReferenceEquals(GrabberRef.Target, grabber))
                 return this;
 
             using (World?.DataModelPermissions?.EnterSystemBypass())
@@ -359,12 +403,17 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
                     LastParentRef.Target = parent;
                 if (!PlacedBy.Value.IsNull)
                     PlacedBy.Target = null!;
+                HeldWithPhysics.Value = physics;
             }
+            if (!physics)
+                EndPull(grabber);
+            else if (PullOf(grabber) == null)
+                GripPull.Make(holdSlot, this, holdSlot.GlobalPosition);
         }
         finally
         {
             _grabbingHere = false;
-            if (!ReferenceEquals(slot.Parent, holdSlot) && ReferenceEquals(GrabberRef.Target, grabber))
+            if (!ReferenceEquals(slot.Parent, into) && ReferenceEquals(GrabberRef.Target, grabber))
             {
                 using (World?.DataModelPermissions?.EnterSystemBypass())
                     GrabberRef.Target = prior!;
@@ -384,7 +433,14 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
     {
         // only the recorded holder releases. a client that got stolen from must not yank it out of the new holder's
         // hand with a stale release -xlinka
-        if (_releasing || !ReferenceEquals(GrabberRef.Target, grabber)) return;
+        if (_releasing) return;
+        if (!ReferenceEquals(GrabberRef.Target, grabber))
+        {
+            // a helping hand, not the holder
+            EndPull(grabber);
+            return;
+        }
+        if (PassToOtherHand(grabber)) return;
 
         var moveUndo = _moveUndo;
         _moveUndo = null;
@@ -421,7 +477,9 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         {
             GrabberRef.Target = null!;
             LastParentRef.Target = null!;
+            HeldWithPhysics.Value = false;
         }
+        EndPull(grabber);
         _lastKnownHolder = null;
         _releasedBy = grabber;
         _releasedUpdate = World?.Time.UpdateIndex ?? 0;
@@ -509,6 +567,7 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         {
             GrabberRef.Target = null!;
             LastParentRef.Target = null!;
+            HeldWithPhysics.Value = false;
             slot.SetParent(restoreParent, preserveGlobalTransform: true);
         }
         _lastKnownHolder = null;
@@ -532,10 +591,12 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
 
         GrabRevision++;
         _moveUndo = null;
+        PullOf(oldHolder)?.End();
 
         // The parent and throw velocity can both arrive after the holder clears.
         if (oldHolder != null && newHolder == null)
             RunInUpdates(1, FinishRelease);
+        TellBody();
 
         // holder flipped to another user under a local hold = host handed it off as a steal, so let go here
         // skip null, a normal release goes through Release() and would fire the released event twice -xlinka
@@ -547,15 +608,21 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
 
         // the authority put it in one of our hands, a dispense for that hand, so adopt it like a local grip
         if (newHolder != null && !localGrab && IsLocalGrabber(newHolder) && newHolder.Adopt(this))
+        {
             OnLocalGrabbed?.Invoke(this);
+            RunInUpdates(1, () => HoldByPhysics(newHolder));
+        }
     }
 
     private void FinishRelease()
     {
         if (IsDestroyed || !GrabberRef.Value.IsNull) return;
-        if (RecoverOrphanedGrab()) return;
-        ApplyReleaseMomentum();
-        if (DiscardOnRelease.Value && World?.IsAuthority == true)
+        bool wasLoose = _wasLoose;
+        _wasLoose = false;
+        TakeOver();
+        if (IsGrabbed || RecoverOrphanedGrab()) return;
+        ApplyReleaseMomentum(wasLoose);
+        if (DiscardOnRelease.Value && World?.IsAuthority == true && !IsPulled)
             DestroyReleased();
     }
 
@@ -653,9 +720,16 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         }
     }
 
-    private void ApplyReleaseMomentum()
+    private void ApplyReleaseMomentum(bool wasLoose)
     {
-        if (IsDestroyed || IsGrabbed || !KeepMomentum.Value) return;
+        if (IsDestroyed || IsGrabbed) return;
+        if (!KeepMomentum.Value)
+        {
+            // a normally held item has no velocity when its let go, a physics held one does so clear it
+            if (wasLoose && !IsPulled)
+                FindMomentumBody()?.SetVelocities(float3.Zero, float3.Zero);
+            return;
+        }
 
         var linear = ReleaseLinearVelocity.Value;
         var angular = ReleaseAngularVelocity.Value;
@@ -670,7 +744,207 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         if (max > 0f && linear.LengthSquared > max * max) linear = linear.Normalized * max;
 
         body.SetVelocities(linear, angular);
+        body.PendingAtOrigin = wasLoose;
     }
+
+    // every hand pulling on it, the holder and any helpers. known on every machine, only the one
+    // simulating the body uses it - xlinka
+    private readonly List<GripPull> _pulls = new();
+    private bool _wasLoose;
+
+    public IReadOnlyList<GripPull> Pulls => _pulls;
+
+    // true while any hand pulls on it, also between a holder letting go and a helper taking over
+    public bool IsPulled
+    {
+        get
+        {
+            for (int i = 0; i < _pulls.Count; i++)
+            {
+                if (_pulls[i].Counts)
+                    return true;
+            }
+            return false;
+        }
+    }
+
+    // user whose machine should simulate it, the holder first, else the first helping hand
+    internal User? PullingUser
+    {
+        get
+        {
+            if (HeldWithPhysics.Value && GrabberRef.Target?.OwningUser is { IsDestroyed: false } holder)
+                return holder;
+            if (GrabberRef.Target != null)
+                return null;
+            for (int i = 0; i < _pulls.Count; i++)
+            {
+                if (_pulls[i].Counts && _pulls[i].Puller is { } helper)
+                    return helper;
+            }
+            return null;
+        }
+    }
+
+    internal GripPull? PullOf(Grabber? hand)
+    {
+        if (hand == null)
+            return null;
+        for (int i = 0; i < _pulls.Count; i++)
+        {
+            if (!_pulls[i].IsDestroyed && ReferenceEquals(_pulls[i].Hand, hand))
+                return _pulls[i];
+        }
+        return null;
+    }
+
+    internal bool IsHeldBy(Grabber hand) => ReferenceEquals(GrabberRef.Target, hand) || PullOf(hand) != null;
+
+    // pose on screen this frame. a physics held item can be stuck behind a wall or on a joint, so a hand drawn on it
+    // has to follow this and not the tracked hand
+    public void HeldPose(out float3 position, out floatQ rotation)
+    {
+        if (HeldWithPhysics.Value && PhysicsGrab.BodyOf(this) is { } body)
+        {
+            body.ShownPose(out position, out rotation);
+            return;
+        }
+        position = Slot.GlobalPosition;
+        rotation = Slot.GlobalRotation;
+    }
+
+    // slot to move when steering a held item. physics held ones use the GripPull slot
+    // in the hand, others the item itself
+    internal Slot PlaceIn(Grabber hand) => PullOf(hand)?.Slot is { IsDestroyed: false } place ? place : Slot;
+
+    private bool WantsPhysics(Grabber hand)
+        => IsLocalGrabber(hand) && (WhenGrabbed.Value == GrabMotion.UsePhysics || EngineSettings.PhysicsGrab)
+            && PhysicsGrab.Missing(this) == null;
+
+    // a second hand helps to pull a physics held item. with AllowSnatch another users hand takes it instead
+    private bool Joins(Grabber hand)
+        => HeldWithPhysics.Value && GrabberRef.Target is { } holder && !ReferenceEquals(holder, hand)
+            && (!AllowSnatch.Value || ReferenceEquals(holder.OwningUser, hand.OwningUser)) && PullOf(hand) == null;
+
+    internal bool LetsJoin(User user) => CanTake(user);
+
+    internal void PullCame(GripPull pull)
+    {
+        if (!_pulls.Contains(pull))
+            _pulls.Add(pull);
+        TellBody();
+    }
+
+    internal void PullGone(GripPull pull)
+    {
+        if (_pulls.Remove(pull))
+            TellBody();
+    }
+
+    private void OnPhysicsHoldChanged(bool _)
+    {
+        if (HeldWithPhysics.Value)
+            _wasLoose = true;
+        else if (IsGrabbed)
+            RunInUpdates(1, () => _wasLoose &= !IsGrabbed || HeldWithPhysics.Value);
+        TellBody();
+    }
+
+    internal void TellBody()
+    {
+        if (Slot is not { IsDestroyed: false } || PhysicsGrab.BodyOf(this) is not { } body)
+            return;
+        body.Grip(!IsDestroyed && (HeldWithPhysics.Value && IsGrabbed || (GrabberRef.Target == null && _pulls.Count > 0)) ? this : null);
+    }
+
+    private void EndPull(Grabber hand) => PullOf(hand)?.End();
+
+    // the holder let go but the same users other hand still pulls, so nothing was dropped
+    private bool PassToOtherHand(Grabber from)
+    {
+        if (!HeldWithPhysics.Value || !IsLocalGrabber(from))
+            return false;
+        GripPull? next = null;
+        foreach (var pull in _pulls)
+        {
+            if (pull.Hand is { IsDestroyed: false } hand && !ReferenceEquals(hand, from) && IsLocalGrabber(hand))
+                next = pull;
+        }
+        if (next == null)
+            return false;
+        _grabbingHere = true;
+        try
+        {
+            using (World?.DataModelPermissions?.EnterSystemBypass())
+                GrabberRef.Target = next.Hand!;
+        }
+        finally
+        {
+            _grabbingHere = false;
+        }
+        _lastKnownHolder = next.Hand;
+        _momentumStaged = false;
+        EndPull(from);
+        TellBody();
+        return true;
+    }
+
+    internal void LetGoHere()
+    {
+        for (int i = _pulls.Count - 1; i >= 0; i--)
+        {
+            if (i < _pulls.Count && _pulls[i].Hand is { } helper && IsLocalGrabber(helper) && !ReferenceEquals(GrabberRef.Target, helper))
+                Release(helper);
+        }
+        if (GrabberRef.Target is { } hand && IsLocalGrabber(hand))
+            Release(hand);
+    }
+
+    // the holder let go while a local hand was still helping, so that hand becomes the holder
+    private void TakeOver()
+    {
+        for (int i = _pulls.Count - 1; i >= 0; i--)
+        {
+            if (_pulls[i].Hand is not { IsDestroyed: false } hand || !IsLocalGrabber(hand))
+                continue;
+            if (!IsGrabbed && hand.HolderSlot is { } holder)
+                Grab(hand, holder);
+            if (!ReferenceEquals(GrabberRef.Target, hand) && !IsGrabbed)
+                EndPull(hand);
+        }
+    }
+
+    // back to a normal grab from where it is, for when its body cant be pulled on or the hand took it another way
+    internal void HoldPlainly(Grabber hand)
+    {
+        if (!HeldWithPhysics.Value || !ReferenceEquals(GrabberRef.Target, hand) || hand.HolderSlot is not { } holder || Slot is not { IsDestroyed: false } slot)
+            return;
+        PhysicsGrab.BodyOf(this)?.RefreshPose();
+        slot.SetParent(holder, preserveGlobalTransform: true);
+        using (World?.DataModelPermissions?.EnterSystemBypass())
+            HeldWithPhysics.Value = false;
+        EndPull(hand);
+    }
+
+    // the host put the item in this users hand. it cant read their settings or make the GripPull, so this machine does
+    internal void HoldByPhysics(Grabber hand)
+    {
+        if (IsDestroyed || HeldWithPhysics.Value || !ReferenceEquals(GrabberRef.Target, hand) || hand.HolderSlot is not { } holder || Slot is not { IsDestroyed: false } slot
+            || !WantsPhysics(hand) || World?.RootSlot is not { } root)
+            return;
+        slot.SetParent(root, preserveGlobalTransform: true);
+        if (!ReferenceEquals(slot.Parent, root))
+            return;
+        using (World?.DataModelPermissions?.EnterSystemBypass())
+            HeldWithPhysics.Value = true;
+        if (PullOf(hand) == null)
+            GripPull.Make(holder, this, holder.GlobalPosition);
+    }
+
+    string ILiveInspectorBody.InspectorState()
+        => PhysicsGrabInspector.State(this);
+
+    void ICustomInspectorUI.BuildInspectorBody(UIBuilder ui) => PhysicsGrabInspector.Build(ui, this);
 
     // body is normally on the grabbables slot, a compound prop can have the Grabbable on the root and the body on the
     // collider part

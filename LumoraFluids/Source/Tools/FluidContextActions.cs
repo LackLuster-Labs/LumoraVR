@@ -28,13 +28,15 @@ public sealed class FluidContextActions : ContextMenuOffer
             page.AddItem(new ContextMenuItem
             {
                 Label = FluidLocale.CleanOff.Resolve(),
+                IconPath = "close",
+                Colour = RingColour.CleanOff,
                 FillColor = CleanColour,
                 OnPressed = _ => FluidResidueBaker.Find(World)?.CleanOff(),
             });
         }
 
         var mode = FluidPersonPublisher.ReadStickMode();
-        var goo = page.GetOrAddSubPage(FluidLocale.FluidStick.WithArgs(Name(mode)).Resolve(), GooColour);
+        var goo = page.GetOrAddSubPage(FluidLocale.FluidStick.WithArgs(Name(mode)).Resolve(), GooColour, colour: RingColour.Goo);
         AddMode(goo, FluidStickMode.Sticky, mode);
         AddMode(goo, FluidStickMode.Wet, mode);
         AddMode(goo, FluidStickMode.Off, mode);
@@ -45,6 +47,7 @@ public sealed class FluidContextActions : ContextMenuOffer
         page.AddItem(new ContextMenuItem
         {
             Label = Name(mode),
+            Colour = RingColour.Goos[(int)mode % RingColour.Goos.Length],
             FillColor = mode == current ? PickedColour : GooColour,
             IsToggle = true,
             IsChoice = true,

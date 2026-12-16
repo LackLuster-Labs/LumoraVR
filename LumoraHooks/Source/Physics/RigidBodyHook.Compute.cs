@@ -16,7 +16,7 @@ public partial class RigidBodyHook
     private GpuRigidState _gpu;
     internal bool GpuEligible => _body.IsValid && _inSpace && _framesSinceInit >= 3 && Owner != null
         && !Owner.IsDestroyed && Owner.Enabled && Owner.Slot.IsActive && Owner.IsSimulationOwner
-        && !Owner.IsKinematic.Value && !IsHeld;
+        && !Owner.IsKinematic.Value && !IsHeld && Owner.Gripped == null && !Owner.InSpace;
     internal bool OnGpu => _gpuActive;
     internal Lumora.Core.Components.RigidBody Component => Owner;
 
@@ -34,7 +34,7 @@ public partial class RigidBodyHook
                 _gpu.Linear = new Vector4(state.LinearVelocity.X, state.LinearVelocity.Y, state.LinearVelocity.Z, 0);
                 _gpu.Angular = new Vector4(state.AngularVelocity.X, state.AngularVelocity.Y, state.AngularVelocity.Z, 0);
             }
-            _gpuActive = true;
+            _gpuActive = _aside = true;
             _freezeKinematic = true;
             SetFrozen(true);
             Rebase(ToCore(_gpu.Position), ToRotation(_gpu.Rotation));
@@ -121,6 +121,7 @@ public partial class RigidBodyHook
         if (Owner.IsSimulationOwner && !IsHeld && !MovedFromOutside(Owner.Slot.GlobalPosition, Owner.Slot.GlobalRotation))
             WritePose();
         _gpuActive = false;
+        _aside = _extras;
         Owner.IsSleeping = false;
         if (_body.IsValid)
         {

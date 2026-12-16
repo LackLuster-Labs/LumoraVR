@@ -98,6 +98,8 @@ public partial class RigidBodyHook : ComponentHook<LumoraRigidBody>, IRigidBodyH
 
         _pump = worldHook?.Bodies;
         _pump?.Register(this);
+        if (Owner.HasExtras)
+            ExtrasCame();
     }
 
     // adds the body to the drawn world's physics space at the object's pose, false until that space exists
@@ -354,7 +356,14 @@ public partial class RigidBodyHook : ComponentHook<LumoraRigidBody>, IRigidBodyH
         if (_gpuActive && !GpuEligible) StopGpu();
 
         _directChecked = false;
+        if (_extras)
+            SettleWithExtras();
+        else
+            Settle(woken: false);
+    }
 
+    private void Settle(bool woken)
+    {
         if (!Owner.IsSimulationOwner)
         {
             Owner.ClearPendingForces();
@@ -369,7 +378,7 @@ public partial class RigidBodyHook : ComponentHook<LumoraRigidBody>, IRigidBodyH
             }
             // held or worn, it moves with the holder whose motion arrives smoothed, drawing it between arrivals in
             // world space makes it trail the hand
-            SetDrive(Owner.Slot.ActiveUserRoot == null);
+            SetDrive(Owner.Slot.ActiveUserRoot == null || Owner.InSpace);
             EndTouches();
             return;
         }
@@ -441,7 +450,6 @@ public partial class RigidBodyHook : ComponentHook<LumoraRigidBody>, IRigidBodyH
             return;
         }
 
-        bool woken = false;
         if (_frozen)
         {
             SetFrozen(false);
@@ -496,6 +504,11 @@ public partial class RigidBodyHook : ComponentHook<LumoraRigidBody>, IRigidBodyH
         {
             var throwLinear = Owner.PendingLinearVelocity;
             var throwAngular = Owner.PendingAngularVelocity;
+            if (Owner.PendingAtOrigin && State is { } weighed)
+            {
+                var off = weighed.CenterOfMass;
+                throwLinear += float3.Cross(throwAngular, new float3(off.X, off.Y, off.Z));
+            }
             SetVelocities(new Vector3(throwLinear.x, throwLinear.y, throwLinear.z), new Vector3(throwAngular.x, throwAngular.y, throwAngular.z));
             woken = true;
         }
@@ -608,12 +621,16 @@ public partial class RigidBodyHook : ComponentHook<LumoraRigidBody>, IRigidBodyH
             return;
         }
         _driving = on;
-        slot.NodePoseDriven = on;
+        slot.NodePoseDriven = on || _inSpaceDrawn;
         _drawnPos = new float3(float.NaN, float.NaN, float.NaN);
         if (!on)
         {
             EndDirect();
-            (slot.Hook as SlotHook)?.EndDrive();
+            // in a simulation space the node still gets placed from here, at the slots own pose
+            if (_inSpaceDrawn)
+                Redraw(slot.GlobalPosition, slot.GlobalRotation);
+            else
+                (slot.Hook as SlotHook)?.EndDrive();
         }
     }
 
@@ -626,7 +643,10 @@ public partial class RigidBodyHook : ComponentHook<LumoraRigidBody>, IRigidBodyH
             return false;
         // reset to the slot pose in case it drifted while frozen
         if (_inSpace)
+        {
             PlaceBody(Owner.Slot.GlobalPosition, Owner.Slot.GlobalRotation);
+            MarkHere();
+        }
         ApplyChanges();
         return true;
     }
@@ -637,7 +657,12 @@ public partial class RigidBodyHook : ComponentHook<LumoraRigidBody>, IRigidBodyH
     // hook update queued here handles that
     internal bool PumpAwake(int ticks, float fraction, int stride)
     {
-        if (_gpuActive) return PumpGpu(ticks, fraction, stride);
+        // one flag covers all the rare cases, on the gpu, held by its physics or in a simulation space
+        if (_aside)
+        {
+            if (_gpuActive) return PumpGpu(ticks, fraction, stride);
+            stride = PumpExtras(ticks, stride);
+        }
         if (!_body.IsValid || Owner == null || Owner.IsDestroyed)
             return false;
         if (ticks > 0)
@@ -769,7 +794,7 @@ public partial class RigidBodyHook : ComponentHook<LumoraRigidBody>, IRigidBodyH
         if (_currPos == _writtenPos && _currRot == _writtenRot)
             return;
         var slot = Owner.Slot;
-        slot.SetSimulatedPose(_currPos, _currRot);
+        Owner.WriteSimulatedPose(_currPos, _currRot);
         _seenPoseWrites = slot.PoseWrites;
         _writtenPos = _currPos;
         _writtenRot = _currRot;
@@ -793,11 +818,16 @@ public partial class RigidBodyHook : ComponentHook<LumoraRigidBody>, IRigidBodyH
 
     private void WriteVelocities(bool atRest)
     {
-        if (_gpuActive)
+        if (_aside)
         {
-            Owner.ReportMotion(Owner.IsSleeping ? float3.Zero : ToCore(_gpu.Linear),
-                Owner.IsSleeping ? float3.Zero : ToCore(_gpu.Angular));
-            return;
+            if (_gpuActive)
+            {
+                Owner.ReportMotion(Owner.IsSleeping ? float3.Zero : ToCore(_gpu.Linear),
+                    Owner.IsSleeping ? float3.Zero : ToCore(_gpu.Angular));
+                return;
+            }
+            if (Owner.SpeedWaits)
+                return;
         }
         if (atRest)
         {
@@ -838,6 +868,12 @@ public partial class RigidBodyHook : ComponentHook<LumoraRigidBody>, IRigidBodyH
             node = Owner.Slot.Hook as SlotHook;
             if (node == null)
                 return;
+            // everything below can count on it not being placed in the world
+            if (_inSpaceDrawn)
+            {
+                DrawInSpace(node, position, rotation, still);
+                return;
+            }
             _slotHook = node;
         }
         bool direct = _pump != null && !_pump.FewMoving;
@@ -993,8 +1029,8 @@ public partial class RigidBodyHook : ComponentHook<LumoraRigidBody>, IRigidBodyH
         if (renderer == null || !GodotObject.IsInstanceValid(instance) || !renderer.CanBatch || !instance.IsVisibleInTree())
             return false;
         // a moving-shadow copy would leave the batch casting nothing, so the instance casts for itself again first
-        if (_slotHook != null)
-            MovingShadowCasters.Forget(_slotHook);
+        if ((_slotHook ?? Owner.Slot.Hook as SlotHook) is { } node)
+            MovingShadowCasters.Forget(node);
         var kind = MoverBatches.Kind.Of(instance);
         if (kind == null)
             return false;
@@ -1278,6 +1314,8 @@ public partial class RigidBodyHook : ComponentHook<LumoraRigidBody>, IRigidBodyH
     {
         if (!_body.IsValid || Owner == null || Owner.IsDestroyed || !_remote)
             return false;
+        if (_extras)
+            GoWithSpace();
         // 1.25x the gap between arrivals so a slightly late one lands while the object is still moving, not after it stopped
         double span = _interval * 1.25;
         double since = now - _sampleTime;
@@ -1420,7 +1458,7 @@ public partial class RigidBodyHook : ComponentHook<LumoraRigidBody>, IRigidBodyH
                 _grabbable = Owner?.Slot?.GetComponent<Grabbable>();
                 _grabbableChecked = true;
             }
-            return _grabbable != null && !_grabbable.IsDestroyed && _grabbable.IsGrabbed;
+            return _grabbable != null && !_grabbable.IsDestroyed && _grabbable.IsGrabbed && !_grabbable.HeldWithPhysics.Value;
         }
     }
 
@@ -1563,6 +1601,10 @@ public partial class RigidBodyHook : ComponentHook<LumoraRigidBody>, IRigidBodyH
     public override void Destroy(bool destroyingWorld)
     {
         LeaveBatch();
+        if (_inSpaceDrawn && !destroyingWorld)
+            (Owner?.Slot?.Hook as SlotHook)?.LeaveWorld();
+        EndGrip();
+        LeaveCarriers();
         _pump?.Unregister(this);
         _pump = null;
         if (!destroyingWorld)

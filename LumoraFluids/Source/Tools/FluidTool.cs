@@ -68,6 +68,23 @@ public sealed class FluidTool : EquippableTool
         new(0.42f, 0.30f, 0.20f, 1f),
     };
 
+    private static readonly Lumora.Core.Localization.LocaleText[] SwatchNames =
+    {
+        ColourNames.LightBlue, ColourNames.Green, ColourNames.Orange, ColourNames.Red, ColourNames.Yellow,
+        ColourNames.Purple, ColourNames.Pink, ColourNames.White, ColourNames.Brown,
+    };
+
+    private static int KindHue(FluidPreset kind) => kind switch
+    {
+        FluidPreset.Oil => RingColour.Oil,
+        FluidPreset.Paint => RingColour.Paint,
+        FluidPreset.Honey => RingColour.Honey,
+        FluidPreset.Slime => RingColour.Slime,
+        FluidPreset.Glue => RingColour.FluidGlue,
+        FluidPreset.Mud => RingColour.Mud,
+        _ => RingColour.Water,
+    };
+
     private static bool _toldViewOnly;
 
     // pour or blob in hand, holder's machine only
@@ -835,41 +852,55 @@ public sealed class FluidTool : EquippableTool
             {
                 Label = FluidLocale.KindName(each).Resolve(),
                 Detail = FluidLocale.KindDetail(each).Resolve(),
+                Colour = KindHue(each),
                 FillColor = each == kind ? ActiveFill : ItemFill,
+                IsToggle = true,
+                IsChoice = true,
+                IsToggled = each == kind,
                 OnPressed = _ => { if (!IsDestroyed) Guarded(() => Kind.Value = pick); },
             });
         }
         page.AddItem(new ContextMenuItem
         {
-            Label = FluidLocale.KindName(kind).Resolve(),
-            Detail = FluidLocale.Kind.Resolve(),
+            Label = RingWords.Is(FluidLocale.Kind, FluidLocale.KindName(kind)),
+            Detail = FluidLocale.KindDetail(kind).Resolve(),
+            Colour = RingColour.FluidKind,
             FillColor = ActiveFill,
             SubPage = kinds,
         });
 
         var colours = new ContextMenuPage(FluidLocale.Colour.Resolve());
-        foreach (var swatch in Swatches)
-        {
-            var pick = swatch;
-            colours.AddItem(new ContextMenuItem
-            {
-                Label = "",
-                Detail = Hex(swatch),
-                FillColor = Rgba(swatch),
-                OnPressed = _ => { if (!IsDestroyed) Guarded(() => Color.Value = pick); },
-            });
-        }
+        // add it first or it ends up on the next page of the menu
         colours.AddItem(new ContextMenuItem
         {
             Label = FluidLocale.Picker.Resolve(),
+            IconPath = "compass",
+            Colour = RingColour.Picker,
             FillColor = ItemFill,
             OnPressed = _ => OpenPicker(),
         });
+        for (int i = 0; i < Swatches.Length; i++)
+        {
+            var swatch = Swatches[i];
+            var pick = swatch;
+            colours.AddItem(new ContextMenuItem
+            {
+                Label = SwatchNames[i].Resolve(),
+                Detail = Hex(swatch),
+                FillColor = Rgba(swatch),
+                Swatch = true,
+                IsToggle = true,
+                IsChoice = true,
+                IsToggled = Hex(swatch) == Hex(Color.Value),
+                OnPressed = _ => { if (!IsDestroyed) Guarded(() => Color.Value = pick); },
+            });
+        }
         page.AddItem(new ContextMenuItem
         {
             Label = FluidLocale.Colour.Resolve(),
             Detail = Hex(Color.Value),
             FillColor = Rgba(Color.Value),
+            Swatch = true,
             SubPage = colours,
         });
 
@@ -882,28 +913,35 @@ public sealed class FluidTool : EquippableTool
             {
                 Label = FluidLocale.ModeName(each).Resolve(),
                 Detail = FluidLocale.ModeDetail(each).Resolve(),
+                Colour = RingColour.Pours[(int)each % RingColour.Pours.Length],
                 FillColor = each == mode ? ActiveFill : ItemFill,
+                IsToggle = true,
+                IsChoice = true,
+                IsToggled = each == mode,
                 OnPressed = _ => { if (!IsDestroyed) Guarded(() => Mode.Value = pick); },
             });
         }
         page.AddItem(new ContextMenuItem
         {
-            Label = FluidLocale.ModeName(mode).Resolve(),
-            Detail = FluidLocale.Mode.Resolve(),
+            Label = RingWords.Is(FluidLocale.Mode, FluidLocale.ModeName(mode)),
+            Detail = FluidLocale.ModeDetail(mode).Resolve(),
+            Colour = RingColour.FluidMode,
             FillColor = ItemFill,
             SubPage = modes,
         });
 
-        page.AddItem(DialItem(() => FluidLocale.Flow.WithArgs(Litres(Flow.Value)).Resolve(),
+        page.AddItem(DialItem(RingColour.FluidFlow, () => FluidLocale.Flow.WithArgs(Litres(Flow.Value)).Resolve(),
             () => ToDial(Flow.Value, MinFlow, MaxFlow), v => Flow.Value = FromDial(v, MinFlow, MaxFlow), ToDial(DefaultFlow, MinFlow, MaxFlow)));
-        page.AddItem(DialItem(() => FluidLocale.Thick.WithArgs(Percent(Thickness.Value)).Resolve(),
+        page.AddItem(DialItem(RingColour.FluidThick, () => FluidLocale.Thick.WithArgs(Percent(Thickness.Value)).Resolve(),
             () => Thickness.Value, v => Thickness.Value = System.Math.Clamp(v, 0f, 1f), 0.5f));
-        page.AddItem(DialItem(() => FluidLocale.Sticky.WithArgs(Percent(Stickiness.Value)).Resolve(),
+        page.AddItem(DialItem(RingColour.FluidSticky, () => FluidLocale.Sticky.WithArgs(Percent(Stickiness.Value)).Resolve(),
             () => Stickiness.Value, v => Stickiness.Value = System.Math.Clamp(v, 0f, 1f), 0.5f));
 
         page.AddItem(new ContextMenuItem
         {
             Label = FluidLocale.CleanMine.Resolve(),
+            IconPath = "trash",
+            Destructive = true,
             FillColor = ClearFill,
             OnPressed = _ => CleanMine(),
         });
@@ -931,11 +969,12 @@ public sealed class FluidTool : EquippableTool
         return any;
     }
 
-    private ContextMenuItem DialItem(Func<string> label, Func<float> read, Action<float> write, float initial)
+    private ContextMenuItem DialItem(int colour, Func<string> label, Func<float> read, Action<float> write, float initial)
     {
         return new ContextMenuItem
         {
             Label = label(),
+            Colour = colour,
             FillColor = ItemFill,
             ReadValue = () => IsDestroyed ? 0f : read(),
             WriteValue = v => { if (!IsDestroyed) Guarded(() => write(v)); },
