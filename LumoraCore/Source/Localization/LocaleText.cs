@@ -91,4 +91,21 @@ public static class LocaleTextExtensions
     // "Settings.Category.General".AsLocale("General")
     public static LocaleText AsLocale(this string key, string english, params object[] args)
         => new LocaleText(key, english, args);
+
+    // uppercased on every resolve so it still follows the language
+    public static LocaleText InCapitals(this LocaleText text)
+        => new LocaleText(null, "{0}", new object[] { new Capitals(text) });
+
+    private sealed class Capitals
+    {
+        private readonly LocaleText _text;
+
+        public Capitals(in LocaleText text) => _text = text;
+
+        public override string ToString() => _text.Resolve().ToUpperInvariant();
+
+        public override bool Equals(object? obj) => obj is Capitals other && other._text == _text;
+
+        public override int GetHashCode() => _text.GetHashCode();
+    }
 }

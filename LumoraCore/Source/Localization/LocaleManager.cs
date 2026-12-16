@@ -116,6 +116,30 @@ public static class LocaleManager
         }
     }
 
+    // every loaded line to its key, matched by the string object and not the text
+    // a shown line thats still one of those objects came straight from Resolve, whatever language was on then - xlinka
+    internal static Dictionary<string, string> KeysByLine()
+    {
+        EnsureLoaded();
+        lock (_lock)
+        {
+            int count = 0;
+            foreach (var table in _tables.Values)
+                count += table.Count;
+            var keys = new Dictionary<string, string>(count, ReferenceEqualityComparer.Instance);
+            foreach (var table in _tables.Values)
+            {
+                foreach (var pair in table)
+                {
+                    // every empty line is the same string object, so it cant point back at one key
+                    if (pair.Value.Length > 0)
+                        keys[pair.Value] = pair.Key;
+                }
+            }
+            return keys;
+        }
+    }
+
     public static void LoadJson(string? json, string? sourceName = null)
     {
         if (string.IsNullOrWhiteSpace(json))
