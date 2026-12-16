@@ -8,7 +8,7 @@ using Lumora.Script;
 namespace Lumora.Core.Components;
 
 // along the slot's local Y, Height = total end to end
-[ComponentCategory("Physics/Spring Chains")]
+[ComponentCategory("Physics/Dynamic Bones")]
 public class SpringCapsuleCollider : Component, ISpringCollider
 {
     [Quantity(typeof(DistanceKind))]

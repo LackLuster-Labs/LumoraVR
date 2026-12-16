@@ -38,6 +38,10 @@ public class GizmoModeMenuSource : ContextMenuOffer
     private static readonly Localization.LocaleText SpaceLocalLabel = Localization.LocaleText.Keyed("Gizmo.Menu.SpaceLocal", "Space: Local");
     private static readonly Localization.LocaleText SpaceGlobalLabel = Localization.LocaleText.Keyed("Gizmo.Menu.SpaceGlobal", "Space: Global");
     private static readonly Localization.LocaleText DeselectAllLabel = Localization.LocaleText.Keyed("Gizmo.Menu.DeselectAll", "Deselect All");
+    private static readonly Localization.LocaleText DeselectAllDetail = Localization.LocaleText.Keyed("Gizmo.Menu.DeselectAll.Detail", "lets go of what is picked");
+    private static readonly Localization.LocaleText GizmoDetail = Localization.LocaleText.Keyed("Gizmo.Menu.Title.Detail", "move, turn and scale it");
+    private static readonly Localization.LocaleText SingleDetail = Localization.LocaleText.Keyed("Tools.Dev.SelectionSingle.Detail", "a press picks one thing");
+    private static readonly Localization.LocaleText MultiDetail = Localization.LocaleText.Keyed("Tools.Dev.SelectionMulti.Detail", "every press adds one");
     private static readonly float[] DangerFill = { 0.48f, 0.15f, 0.18f, 0.92f };
     private static readonly float[] CancelFill = { 0.30f, 0.30f, 0.32f, 0.92f };
 
@@ -57,22 +61,13 @@ public class GizmoModeMenuSource : ContextMenuOffer
             return;
 
         int first = page.Items.Count;
-        var gizmos = GizmoPage();
-        if (gizmos.Items.Count > 0)
-        {
-            page.AddItem(new ContextMenuItem
-            {
-                Colour = ActionColour.Gizmo,
-                Label = GizmoLabel.Resolve(),
-                FillColor = GizmoFill,
-                SubPage = gizmos,
-            });
-        }
-
         page.AddItem(SelectionItem(tool));
         page.AddItem(new ContextMenuItem
         {
+            Colour = RingColour.DeselectAll,
+            IconPath = "close",
             Label = DeselectAllLabel.Resolve(),
+            Detail = DeselectAllDetail.Resolve(),
             FillColor = ClearFill,
             OnPressed = _ =>
             {
@@ -81,8 +76,28 @@ public class GizmoModeMenuSource : ContextMenuOffer
             },
         });
 
+        // after the ones that are always there, so those stay where they are when something gets picked
+        var gizmos = GizmoPage();
+        if (gizmos.Items.Count > 0)
+        {
+            page.AddItem(new ContextMenuItem
+            {
+                Colour = RingColour.Gizmo,
+                IconPath = "move",
+                Label = GizmoLabel.Resolve(),
+                Detail = GizmoDetail.Resolve(),
+                FillColor = GizmoFill,
+                SubPage = gizmos,
+            });
+        }
+
         if (AskItem(tool) is { } ask)
             page.AddItem(ask);
+
+        // only while nothing is held, held items already add this entry themselves
+        if (tool.SelectedSlot.Target is { IsDestroyed: false } picked && hand.Grabber?.IsHoldingObjects != true
+            && RagdollActions.Entry(picked, null) is { } ragdoll)
+            page.AddItem(ragdoll);
 
         for (int i = first; i < page.Items.Count; i++)
             page.Items[i].Group = ContextMenuGroup.Tool;
@@ -91,12 +106,16 @@ public class GizmoModeMenuSource : ContextMenuOffer
     // in Multi a second select press on a selected slot lets just that one go
     private static ContextMenuItem SelectionItem(Interaction.DevToolItem tool)
     {
-        static string Label(Interaction.DevToolItem t)
-            => (t.Selection.Value == Interaction.DevToolItem.SelectionMode.Multi ? MultiLabel : SingleLabel).Resolve();
-        return new ContextMenuItem
+        static void Say(ContextMenuItem item, Interaction.DevToolItem t)
         {
-            Colour = ActionColour.Selection,
-            Label = Label(tool),
+            bool many = t.Selection.Value == Interaction.DevToolItem.SelectionMode.Multi;
+            item.Label = (many ? MultiLabel : SingleLabel).Resolve();
+            item.Detail = (many ? MultiDetail : SingleDetail).Resolve();
+            item.IconPath = many ? "workspace" : "maximize";
+        }
+        var picks = new ContextMenuItem
+        {
+            Colour = RingColour.Selection,
             FillColor = ItemFill,
             KeepsOpen = true,
             OnPressed = _ =>
@@ -110,13 +129,13 @@ public class GizmoModeMenuSource : ContextMenuOffer
             {
                 if (tool.IsDestroyed)
                     return false;
-                var label = Label(tool);
-                if (item.Label == label)
-                    return false;
-                item.Label = label;
-                return true;
+                string was = item.Label;
+                Say(item, tool);
+                return item.Label != was;
             },
         };
+        Say(picks, tool);
+        return picks;
     }
 
     // confirms on a page first, and the slot is the one selected when the ring opened, not whatever is selected by the
@@ -130,13 +149,15 @@ public class GizmoModeMenuSource : ContextMenuOffer
         confirm.AddItem(new ContextMenuItem
         {
             Destructive = true,
+            IconPath = "trash",
             Label = DestroyConfirmLabel.WithArgs(slot.Name.Value ?? "").Resolve(),
             FillColor = DangerFill,
             OnPressed = _ => { if (!tool.IsDestroyed) tool.DestroySelected(slot); },
         });
         confirm.AddItem(new ContextMenuItem
         {
-            Colour = ActionColour.Back,
+            Colour = RingColour.Cancel,
+            IconPath = "close",
             Label = CancelLabel.Resolve(),
             FillColor = CancelFill,
             KeepsOpen = true,
@@ -145,6 +166,7 @@ public class GizmoModeMenuSource : ContextMenuOffer
         return new ContextMenuItem
         {
             Destructive = true,
+            IconPath = "trash",
             Label = DestroyLabel.Resolve(),
             Detail = slot.Name.Value,
             FillColor = ClearFill,
@@ -165,7 +187,8 @@ public class GizmoModeMenuSource : ContextMenuOffer
             return null;
         return new ContextMenuItem
         {
-            Colour = ActionColour.AskToEdit,
+            Colour = RingColour.AskToEdit,
+            IconPath = "lock",
             Label = RingLabel(state),
             Detail = SessionPermissionsPanel.DisplayName(person),
             FillColor = AskFill,
@@ -196,15 +219,17 @@ public class GizmoModeMenuSource : ContextMenuOffer
 
         if (gizmo != null && EngineSettings.GizmoControls == EngineSettings.GizmoControlStyle.ContextMenu)
         {
-            modes.AddItem(ModeItem(gizmo, TranslateLabel.Resolve(), 0, g => g.SwitchToTranslation()));
-            modes.AddItem(ModeItem(gizmo, RotateLabel.Resolve(), 1, g => g.SwitchToRotation()));
-            modes.AddItem(ModeItem(gizmo, ScaleLabel.Resolve(), 2, g => g.SwitchToScale()));
+            modes.AddItem(ModeItem(gizmo, TranslateLabel.Resolve(), "move", RingColour.Translate, 0, g => g.SwitchToTranslation()));
+            modes.AddItem(ModeItem(gizmo, RotateLabel.Resolve(), "rotate", RingColour.Rotate, 1, g => g.SwitchToRotation()));
+            modes.AddItem(ModeItem(gizmo, ScaleLabel.Resolve(), "scale", RingColour.Scale, 2, g => g.SwitchToScale()));
         }
         // Cubes have their own axes button, the combined gizmo still needs a local/world switch
         if (gizmo != null && EngineSettings.GizmoControls != EngineSettings.GizmoControlStyle.Cubes)
         {
             modes.AddItem(new ContextMenuItem
             {
+                Colour = RingColour.Space,
+                IconPath = gizmo.IsLocalSpace.Value ? "package" : "worlds",
                 Label = (gizmo.IsLocalSpace.Value ? SpaceLocalLabel : SpaceGlobalLabel).Resolve(),
                 FillColor = ItemFill,
                 OnPressed = _ => { if (!gizmo.IsDestroyed) gizmo.ToggleSpace(); },
@@ -220,6 +245,8 @@ public class GizmoModeMenuSource : ContextMenuOffer
         {
             modes.AddItem(new ContextMenuItem
             {
+                Colour = RingColour.SelectParent,
+                IconPath = "restore",
                 Label = SelectParentLabel.Resolve(),
                 Detail = gizmo.TargetSlot?.Parent?.Name.Value,
                 FillColor = ItemFill,
@@ -246,11 +273,13 @@ public class GizmoModeMenuSource : ContextMenuOffer
 
     // one gizmo mode, lit while in use. the ring stays up so a switch shows on the plates straight away and another
     // needs no reopen
-    private static ContextMenuItem ModeItem(SlotGizmo gizmo, string label, int mode, System.Action<SlotGizmo> switchTo)
+    private static ContextMenuItem ModeItem(SlotGizmo gizmo, string label, string icon, int colour, int mode, System.Action<SlotGizmo> switchTo)
     {
         return new ContextMenuItem
         {
             Label = label,
+            IconPath = icon,
+            Colour = colour,
             FillColor = ItemFill,
             IsToggle = true,
             IsChoice = true,

@@ -7,7 +7,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Components;
 
-[ComponentCategory("Physics/Spring Chains")]
+[ComponentCategory("Physics/Dynamic Bones")]
 public class SpringSphereCollider : Component, ISpringCollider
 {
     [Quantity(typeof(DistanceKind))]

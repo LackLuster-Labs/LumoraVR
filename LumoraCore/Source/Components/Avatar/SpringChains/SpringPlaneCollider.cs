@@ -8,7 +8,7 @@ using Lumora.Script;
 namespace Lumora.Core.Components;
 
 // chains stay on the front side of this infinite plane
-[ComponentCategory("Physics/Spring Chains")]
+[ComponentCategory("Physics/Dynamic Bones")]
 public class SpringPlaneCollider : Component, ISpringCollider
 {
     [Quantity(typeof(DistanceKind))]

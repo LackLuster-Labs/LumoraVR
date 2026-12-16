@@ -47,6 +47,14 @@ internal sealed class SimulationAuthority
         Look();
     }
 
+    public bool Gripped;
+
+    public void Taken(User? by)
+    {
+        if (by != null && ReferenceEquals(_letGoBy, by))
+            _letGoBy = null;
+    }
+
     // a touch counts this long after the last step it was seen in
     private const double TouchHold = 0.25;
 
@@ -114,9 +122,11 @@ internal sealed class SimulationAuthority
 
     private bool Touching(double now) => _toucher is { IsDestroyed: false } && now - _touchedAt <= TouchHold;
 
-    // a rigid body joints tie to others takes the strongest ask in its group, the first body in reference order on a
-    // tie, so the whole group runs on one machine and no joint is solved against a pose still on its way - xlinka
-    private const int HeldRank = 4, WornRank = 3, SeatedRank = 2, PushedRank = 1;
+    // jointed bodies act as one group. the highest rank wins and a tie goes to the first body in reference order, so
+    // one machine simulates them all and no joint is solved against a late pose
+    // physics held ranks under held, it can be pulled on from any machine so it never
+    // beats an item riding in a hand - xlinka
+    private const int HeldRank = 5, GrippedRank = 4, WornRank = 3, SeatedRank = 2, PushedRank = 1;
 
     [ThreadStatic] private static List<RigidBody>? _claimGroup;
     [ThreadStatic] private static List<RigidBody>? _aheadGroup;
@@ -142,6 +152,11 @@ internal sealed class SimulationAuthority
         {
             rank = HeldRank;
             return _heldNow;
+        }
+        if (Gripped && Gripper() is { } hand)
+        {
+            rank = GrippedRank;
+            return hand;
         }
         if (slot.ActiveUser is { IsDestroyed: false } wearer)
         {
@@ -185,6 +200,8 @@ internal sealed class SimulationAuthority
         JointGraph.Group(self, group);
         User? best = null;
         int bestRank = 0;
+        // two grips in one group, the user already simulating it keeps it
+        var keeper = group.Count > 0 ? Of(group[0])?._said.Target : null;
         for (int i = 0; i < group.Count; i++)
         {
             var member = group[i];
@@ -199,7 +216,7 @@ internal sealed class SimulationAuthority
                 ask = other.Claim(world, out asks);
             else
                 continue;
-            if (ask != null && asks > bestRank)
+            if (ask != null && (asks > bestRank || (asks == GrippedRank && asks == bestRank && ReferenceEquals(ask, keeper))))
             {
                 best = ask;
                 bestRank = asks;
@@ -220,7 +237,7 @@ internal sealed class SimulationAuthority
         for (int i = 0; i < group.Count && !ahead; i++)
         {
             if (!ReferenceEquals(group[i], rigid) && Of(group[i]) is { } other)
-                ahead = other.Ahead(world);
+                ahead = other.Ahead(world) || other.GrippedHere(world);
         }
         group.Clear();
         return ahead;
@@ -289,7 +306,22 @@ internal sealed class SimulationAuthority
             return true;
         if (_body.Slot?.ActiveUser == local && ReferenceEquals(Holder(), local))
             return true;
-        return Ahead(world) || GroupAhead(world);
+        return ((_localTouch | Gripped) && (Ahead(world) || GrippedHere(world))) || GroupAhead(world);
+    }
+
+    private User? Gripper() => _body is RigidBody { Gripped: { } item } ? item.PullingUser : null;
+
+    // a local grab simulates here straight away, the host confirms it a round trip later. a different
+    // user by then means they grabbed first. in a locked world jointed bodies wait for the host, the rest
+    // of the group cant be moved here yet
+    private bool GrippedHere(World world)
+    {
+        if (_body is not RigidBody { Gripped: not null } rigid || world.LocalUser is not { } local || !ReferenceEquals(Gripper(), local))
+            return false;
+        if (world.DataModelPermissions?.SocialLock == true && JointGraph.Linked(rigid))
+            return false;
+        double trip = (world.Session?.Connections?.PingToHost ?? 0) / 1000.0;
+        return Now(world) - rigid.GrippedAt < System.Math.Max(0.25, trip * 2.0 + 0.1);
     }
 
     // PUSHED HERE FIRST
@@ -366,7 +398,7 @@ internal sealed class SimulationAuthority
             _localTouch = false;
             _changed?.Invoke();
         }
-        bool ahead = Ahead(world);
+        bool ahead = (_localTouch | Gripped) && (Ahead(world) || GrippedHere(world));
         bool flipped = ahead != _ahead;
         if (flipped)
         {
@@ -378,7 +410,7 @@ internal sealed class SimulationAuthority
             Spread(flipped, decided);
         var said = _said.Target;
         bool hostHas = said == null || ReferenceEquals(said, world.IsAuthority ? world.LocalUser : HostOf(world));
-        if (_localTouch || Touching(Now(world)) || !hostHas || _released != null)
+        if (_localTouch || Touching(Now(world)) || !hostHas || _released != null || ahead)
             return true;
         _watched = false;
         return false;

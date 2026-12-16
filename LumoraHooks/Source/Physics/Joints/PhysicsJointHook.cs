@@ -20,7 +20,7 @@ namespace Lumora.Godot.Hooks;
 // a distance joint is no engine joint, it pushes its two bodies apart or together once a physics step
 // springs are swings a second and a damping ratio, the strength comes from what the bodies weigh, see SPRING STRENGTH - xlinka
 [ImplementableHook(typeof(PhysicsJoint))]
-public sealed class PhysicsJointHook : ComponentHook<PhysicsJoint>
+public sealed class PhysicsJointHook : ComponentHook<PhysicsJoint>, IBodyStep
 {
     protected override bool ReadsNodePose => false;
 
@@ -496,8 +496,6 @@ public sealed class PhysicsJointHook : ComponentHook<PhysicsJoint>
     private PhysicsDirectBodyState3D? _stateA;
     private PhysicsDirectBodyState3D? _stateB;
 
-    private const float Recover = 0.3f;
-
     private void HoldDistance(Rid a, Rid b, Transform3D frameA, Transform3D frameB)
     {
         var distance = (DistanceJoint)Owner;
@@ -551,6 +549,8 @@ public sealed class PhysicsJointHook : ComponentHook<PhysicsJoint>
         cached = PhysicsServer3D.BodyGetDirectState(body);
         return cached;
     }
+
+    void IBodyStep.Step() => Step();
 
     internal void Step()
     {
@@ -610,6 +610,12 @@ public sealed class PhysicsJointHook : ComponentHook<PhysicsJoint>
             return;
         float mass = 1f / give;
         float step = 1f / global::Godot.Engine.PhysicsTicksPerSecond;
+        // gravity still goes on in the step right after this. leave it out and the damping takes part of the pull for a swing,
+        // so a hanging thing hangs lower the more its damped, absolute pain - xlinka
+        if (movesB)
+            apart += (stateB!.GetConstantForce() * stateB.InverseMass).Dot(along) * step;
+        if (movesA)
+            apart -= (stateA.GetConstantForce() * stateA.InverseMass).Dot(along) * step;
 
         // the strength for the mass that moves along the line now, so the swing keeps its frequency whatever they weigh
         float stiffness = _oldStiffness, damping = _oldDamping;
@@ -619,21 +625,7 @@ public sealed class PhysicsJointHook : ComponentHook<PhysicsJoint>
             PhysicsJoint.Gains(_frequency, _ratio, moving > 0f ? 1f / moving : 0f, out stiffness, out damping);
         }
 
-        float push;
-        if (stiffness > 0f)
-        {
-            // implicit spring on the one line, m dv = -h (k (x + h v') + c v')
-            float settled = (mass * apart - step * stiffness * error) / (mass + step * step * stiffness + step * damping);
-            push = mass * (settled - apart);
-        }
-        else
-            push = mass * (-Recover * error / step - apart);
-
-        // past the longest it only pulls, short of the shortest it only pushes
-        if (error > 0f)
-            push = MathF.Min(push, 0f);
-        else
-            push = MathF.Max(push, 0f);
+        float push = DistanceSolve.Push(error, apart, mass, stiffness, damping, step, rod: _max <= _min);
         if (push == 0f)
             return;
 

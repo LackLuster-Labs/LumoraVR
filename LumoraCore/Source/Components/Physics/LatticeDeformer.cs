@@ -13,7 +13,7 @@ namespace Lumora.Core.Components;
 // a point sits on its grid spot or on its handle and swings there on a spring when Elasticity is above zero
 // sits on the slot whose renderer draws the mesh, that slots space is the mesh's space
 // solved on every machine on its own, only the handles are shared - xlinka
-[ComponentCategory("Physics/Spring Chains")]
+[ComponentCategory("Physics/Dynamic Bones")]
 [DefaultUpdateOrder(2000)]
 public class LatticeDeformer : Component
 {

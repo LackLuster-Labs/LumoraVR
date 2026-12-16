@@ -15,7 +15,7 @@ namespace Lumora.Core.Components;
 // particles kept out of the convex hull of a mesh or of listed points, or kept in it with Inside. for the shapes a
 // sphere, capsule or box sits badly on, a skull, a jaw, a tapered tail. the mesh is read in this slots own space so
 // it goes on the slot whose renderer draws it - xlinka
-[ComponentCategory("Physics/Spring Chains")]
+[ComponentCategory("Physics/Dynamic Bones")]
 public class SpringHullCollider : Component, ISpringCollider
 {
     // a mesh or a renderer whose mesh is taken, optional when Points is filled

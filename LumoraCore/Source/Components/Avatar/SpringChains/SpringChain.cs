@@ -15,7 +15,7 @@ namespace Lumora.Core.Components;
 
 // simulation is LOCAL per peer AFTER the IK solve, only the grab replicates
 // writes silent swings plus lengths on a stretching chain, never scale, so skinning stays scale safe -xlinka
-[ComponentCategory("Physics/Spring Chains")]
+[ComponentCategory("Physics/Dynamic Bones")]
 [DefaultUpdateOrder(2000)]
 public class SpringChain : Component, IGrabbable, IPermissionGrabSurface, IGrabHolderSurface
 {

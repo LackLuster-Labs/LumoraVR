@@ -1,6 +1,7 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using System;
 using System.Collections.Generic;
 using Helio.UI;
 using Lumora.Simulation;
@@ -13,7 +14,7 @@ namespace Lumora.Core.Components;
 
 // Includes solid colliders on this slot and its descendants, stopping at the next rigid body.
 [ComponentCategory("Physics")]
-public class RigidBody : ImplementableComponent, ICustomInspectorUI
+public class RigidBody : ImplementableComponent, ILiveInspectorBody
 {
     // SYNC FIELDS
 
@@ -54,6 +55,37 @@ public class RigidBody : ImplementableComponent, ICustomInspectorUI
     [DontCopy]
     public readonly SyncRef<User> SimulatingUser;
 
+    // see BodySpace. while simulated the body follows this slot and not its parent, without moving
+    // in the hierarchy. empty = the parent
+    public readonly SyncRef<Slot> SimulationSpace;
+
+    // which parts follow SimulationSpace, the rest follow the parent
+    public readonly Sync<bool> SpacePosition;
+    public readonly Sync<bool> SpaceRotation;
+    public readonly Sync<bool> SpaceScale;
+
+    // the space in use and the pose in it, written by the simulating machine
+    [NonPersistent]
+    [DontCopy]
+    [HideInInspector]
+    public readonly SyncRef<Slot> SpaceNow;
+    [NonPersistent]
+    [DontCopy]
+    [HideInInspector]
+    public readonly Sync<int> SpaceNowParts;
+    [NonPersistent]
+    [DontCopy]
+    [HideInInspector]
+    public readonly Sync<float3> PositionInSpace;
+    [NonPersistent]
+    [DontCopy]
+    [HideInInspector]
+    public readonly Sync<floatQ> RotationInSpace;
+    [NonPersistent]
+    [DontCopy]
+    [HideInInspector]
+    public readonly Sync<float3> ScaleInSpace;
+
     private readonly SimulationAuthority _authority;
 
     // RUNTIME STATE
@@ -71,7 +103,10 @@ public class RigidBody : ImplementableComponent, ICustomInspectorUI
     {
         InspectorStats.AddRow(ui, "Inspector.Physics.Simulation".AsLocale("Simulation"), SimulationStatus);
         InspectorStats.AddRow(ui, "Inspector.Physics.WorldGpuBuffers".AsLocale("World GPU buffers"), $"{SimulationGpuBytes / 1048576.0:F2} MiB");
+        BodySpaceInspector.Build(ui, this);
     }
+
+    string ILiveInspectorBody.InspectorState() => BodySpaceInspector.State(this);
 
     // INITIALIZATION
 
@@ -93,6 +128,15 @@ public class RigidBody : ImplementableComponent, ICustomInspectorUI
         FreezeRotationY = new Sync<bool>(this, false);
         FreezeRotationZ = new Sync<bool>(this, false);
         SimulatingUser = new SyncRef<User>(this);
+        SimulationSpace = new SyncRef<Slot>(this);
+        SpacePosition = new Sync<bool>(this, true);
+        SpaceRotation = new Sync<bool>(this, true);
+        SpaceScale = new Sync<bool>(this, false);
+        SpaceNow = new SyncRef<Slot>(this);
+        SpaceNowParts = new Sync<int>(this, 0);
+        PositionInSpace = new Sync<float3>(this, float3.Zero);
+        RotationInSpace = new Sync<floatQ>(this, new floatQ(0f, 0f, 0f, 0f));
+        ScaleInSpace = new Sync<float3>(this, float3.One);
         _authority = new SimulationAuthority(this, SimulatingUser, Settled, RunApplyChanges, keepThrower: false);
     }
 
@@ -108,12 +152,17 @@ public class RigidBody : ImplementableComponent, ICustomInspectorUI
         // only the host sets the simulating user, whoever it names takes over
         SimulatingUser.MarkHostOnly();
         SimulatingUser.OnTargetChange += OnNamed;
+        SimulationSpace.OnTargetChange += OnSpaceChanged;
+        SpaceNow.OnTargetChange += OnSpaceChanged;
     }
 
     public override void OnStart()
     {
         base.OnStart();
+        OnSpaceChanged(SimulationSpace);
+        OnSpaceChanged(SpaceNow);
         GatherColliders();
+        Slot.GetComponent<Grabbable>()?.TellBody();
     }
 
     public override void OnDestroy()
@@ -126,6 +175,14 @@ public class RigidBody : ImplementableComponent, ICustomInspectorUI
             Slot.ActiveUserRootChanged -= OnOwnerChanged;
         }
         SimulatingUser.OnTargetChange -= OnNamed;
+        SimulationSpace.OnTargetChange -= OnSpaceChanged;
+        SpaceNow.OnTargetChange -= OnSpaceChanged;
+        if (_space != null)
+        {
+            if (Slot != null)
+                Slot.WorldTransformChanged -= OnMovedInSpace;
+            _space.Gone();
+        }
         foreach (var collider in _colliders)
         {
             if (collider.Body != this)
@@ -192,6 +249,15 @@ public class RigidBody : ImplementableComponent, ICustomInspectorUI
     // with many bodies moving the object is only written every few steps
     public void RefreshPose() => (Hook as IRigidBodyHook)?.WritePoseNow();
 
+    // pose drawn this frame, the slots own pose when the hook draws it nowhere else
+    public void ShownPose(out float3 position, out floatQ rotation)
+    {
+        if (Hook is IRigidBodyHook hook && hook.TryShownPose(out position, out rotation))
+            return;
+        position = Slot.GlobalPosition;
+        rotation = Slot.GlobalRotation;
+    }
+
     // a collider further down the model moved, repose its shape relative to the body
     public void MarkPartMoved() => RunApplyChanges();
 
@@ -253,8 +319,100 @@ public class RigidBody : ImplementableComponent, ICustomInspectorUI
     {
         if (ReferenceEquals(member, LinearVelocity) || ReferenceEquals(member, AngularVelocity))
             return;
+        // these are read every physics step anyway
+        if (_space != null && (ReferenceEquals(member, PositionInSpace) || ReferenceEquals(member, RotationInSpace) || ReferenceEquals(member, ScaleInSpace)))
+            return;
         base.OnSyncMemberChanged(member);
     }
+
+    // true once it was physics held or given a SimulationSpace. most bodies never are, so the
+    // hook checks neither until ExtrasCame
+    public bool HasExtras { get; private set; }
+
+    private void GetExtras()
+    {
+        if (HasExtras)
+            return;
+        HasExtras = true;
+        (Hook as IRigidBodyHook)?.ExtrasCame();
+    }
+
+    // made the first time a space is named, nearly every body does without
+    private BodySpace? _space;
+
+    public bool InSpace => _space is { Active: true };
+
+    private void OnSpaceChanged(SyncRef<Slot> changed)
+    {
+        if (World is not { } world || IsDestroyed || Slot == null)
+            return;
+        if (_space == null)
+        {
+            if (changed.Value.IsNull)
+                return;
+            bool watching = _watchingMoves;
+            WatchMoves(false);
+            _space = new BodySpace(this);
+            WatchMoves(watching);
+            Slot.WorldTransformChanged += OnMovedInSpace;
+            GetExtras();
+        }
+        _space.List(world);
+    }
+
+    private void OnMovedInSpace(Slot _) => _space?.OnOwnMoved();
+
+    // applies a changed SimulationSpace, call before the hook reads the rest
+    public void SettleSpace() => _space?.Settle();
+
+    // in a locked world a grab moves the body here straight away, but the host only
+    // takes velocity from the user it named
+    public bool SpeedWaits => Gripped != null && !ReferenceEquals(SimulatingUser.Target, World?.LocalUser)
+        && World is { IsAuthority: false, DataModelPermissions.SocialLock: true };
+
+    public void WriteSimulatedPose(in float3 position, in floatQ rotation)
+    {
+        if (_space is { Active: true } space)
+            space.Write(position, rotation);
+        else
+            Slot.SetSimulatedPose(position, rotation);
+    }
+
+    // pose of the space at one moment, used to carry a stored pose along with it
+    public readonly struct SpaceMark
+    {
+        private readonly float3 _at;
+        private readonly floatQ _turn;
+        private readonly floatQ _facing;
+        private readonly Slot? _place;
+        private readonly Slot? _facer;
+
+        internal SpaceMark(Slot? place, Slot? facer)
+        {
+            _place = place;
+            _facer = facer;
+            _at = place?.GlobalPosition ?? float3.Zero;
+            _turn = place?.GlobalRotation ?? floatQ.Identity;
+            _facing = facer?.GlobalRotation ?? floatQ.Identity;
+        }
+
+        // false when the space didnt move or is a different one now
+        public bool Moved(in SpaceMark now)
+            => _place != null && ReferenceEquals(_place, now._place) && ReferenceEquals(_facer, now._facer) && (float3.DistanceSquared(_at, now._at) > 1e-12f
+                || MathF.Abs(floatQ.Dot(_turn, now._turn)) < 0.99999999f || MathF.Abs(floatQ.Dot(_facing, now._facing)) < 0.99999999f);
+
+        public void Carry(in SpaceMark now, ref float3 position, ref floatQ rotation)
+        {
+            position = now._at + now._turn * (_turn.Inverse * (position - _at));
+            rotation = (now._facing * (_facing.Inverse * rotation)).Normalized;
+        }
+
+        public float3 Turned(in SpaceMark now, in float3 way) => now._facing * (_facing.Inverse * way);
+    }
+
+    public SpaceMark MarkSpace() => _space is { Active: true } space ? space.Mark() : default;
+
+    internal void TellSpaceMoved() => (Hook as IRigidBodyHook)?.SpaceMoved();
 
     private User? _underUser;
 
@@ -264,6 +422,36 @@ public class RigidBody : ImplementableComponent, ICustomInspectorUI
         if (now == null && _underUser != null)
             _authority.LetGo(_underUser);
         _underUser = now;
+        _authority.Look();
+        RunApplyChanges();
+    }
+
+    // item whose hands pull on this body while its held in UsePhysics mode, else null
+    public Grabbable? Gripped { get; private set; }
+
+    // world time the person pulling on it last changed, -infinity before the first one
+    internal double GrippedAt { get; private set; } = double.NegativeInfinity;
+
+    private User? _gripper;
+
+    internal void Grip(Grabbable? by)
+    {
+        var user = by?.PullingUser;
+        if (by == null && Gripped == null)
+            return;
+        Gripped = by;
+        _authority.Gripped = by != null;
+        GetExtras();
+        if (!ReferenceEquals(user, _gripper))
+        {
+            if (_gripper != null)
+                _authority.LetGo(_gripper);
+            _gripper = user;
+            GrippedAt = World?.Time.TotalTime ?? 0d;
+            _authority.Taken(user);
+            foreach (var view in Slot.GetComponentsInChildren<HolderViewOverride>())
+                view.Look();
+        }
         _authority.Look();
         RunApplyChanges();
     }
@@ -310,6 +498,16 @@ public class RigidBody : ImplementableComponent, ICustomInspectorUI
             RunApplyChanges();
     }
 
+    private void OnSlotMovedWithSpace(Slot _)
+    {
+        // the parent moved but this body follows its space, put it back before that counts as a move
+        _space?.Settle();
+        if (Hook is IRigidBodyHook body)
+            body.SlotMovedWithSpace();
+        else
+            RunApplyChanges();
+    }
+
     private bool _watchingMoves;
 
     // off while the hook moves the object every physics step or each write would queue a notice
@@ -319,10 +517,11 @@ public class RigidBody : ImplementableComponent, ICustomInspectorUI
         if (watch == _watchingMoves || Slot == null)
             return;
         _watchingMoves = watch;
+        Action<Slot> moved = _space == null ? OnSlotMoved : OnSlotMovedWithSpace;
         if (watch)
-            Slot.WorldTransformChanged += OnSlotMoved;
+            Slot.WorldTransformChanged += moved;
         else
-            Slot.WorldTransformChanged -= OnSlotMoved;
+            Slot.WorldTransformChanged -= moved;
     }
 
     public override void OnInit()
@@ -330,9 +529,11 @@ public class RigidBody : ImplementableComponent, ICustomInspectorUI
         base.OnInit();
 
         // attach here not OnAwake, OnAwake runs inside the allocation soft-block and a component created there logs a
-        // "RefID allocation during OnAwake" warning per bloody member. OnInit runs after the block is released -xlinka
+        // "RefID allocation during OnAwake" warning per bloody member. OnInit runs after the block is released
+        // only the machine that made the body, the rest get it with the body. one made on each machine stays behind as an
+        // unsent add and the host then throws out the first component a guest puts on the body - xlinka
         var respawnData = Slot.GetComponent<RespawnData>();
-        if (respawnData == null)
+        if (respawnData == null && IsMintedHere)
         {
             respawnData = Slot.AttachComponent<RespawnData>();
             respawnData.StoreCurrentPosition();
@@ -445,6 +646,9 @@ public class RigidBody : ImplementableComponent, ICustomInspectorUI
     public float3 PendingAngularVelocity;
     public bool HasPendingVelocity;
 
+    // the velocity is for the slots origin, the centre of mass can be somewhere else
+    public bool PendingAtOrigin;
+
     // called by the hook after applying pending forces
     public void ClearPendingForces()
     {
@@ -454,6 +658,7 @@ public class RigidBody : ImplementableComponent, ICustomInspectorUI
         PendingLinearVelocity = float3.Zero;
         PendingAngularVelocity = float3.Zero;
         HasPendingVelocity = false;
+        PendingAtOrigin = false;
     }
 }
 

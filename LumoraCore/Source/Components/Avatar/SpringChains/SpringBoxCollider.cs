@@ -8,7 +8,7 @@ using Lumora.Script;
 namespace Lumora.Core.Components;
 
 // resting and penetrating particles get pushed out through the nearest box face
-[ComponentCategory("Physics/Spring Chains")]
+[ComponentCategory("Physics/Dynamic Bones")]
 public class SpringBoxCollider : Component, ISpringCollider
 {
     [Quantity(typeof(DistanceKind))]

@@ -27,6 +27,8 @@ public class LightGizmo : ComponentGizmo
         fields.Add(light.Range);
         fields.Add(light.SpotAngle);
         fields.Add(light.RotationOffset);
+        fields.Add(light.CookieShape);
+        fields.Add(light.CookieAspect);
     }
 
     // the lights own turn from its slot, see Light.RotationOffset. shapes and pads follow it
@@ -50,8 +52,16 @@ public class LightGizmo : ComponentGizmo
 
             case LightType.Spot:
             {
-                float radius = range * MathF.Tan(ClampAngle(light.SpotAngle.Value) * DegreesToRadians);
-                wire.Cone(float3.Zero, Turn(light) * float3.Backward, radius, range, segments: 32, ribs: 4);
+                float wide = MathF.Tan(HalfAngle(light.SpotAngle.Value));
+                var turn = Turn(light);
+                if (light.CookieShape.Value == LightCookieShape.Rectangle)
+                {
+                    var frame = light.CookieFrame;
+                    float tall = 2f * MathF.Atan(wide * frame.y) / DegreesToRadians;
+                    wire.Frustum(float3.Zero, turn * float3.Backward, turn * float3.Up, turn * float3.Right, tall, frame.x / frame.y, 0f, range);
+                    break;
+                }
+                wire.Cone(float3.Zero, turn * float3.Backward, range * wide, range, segments: 32, ribs: 4);
                 break;
             }
 
@@ -99,14 +109,13 @@ public class LightGizmo : ComponentGizmo
                 _range.DistancePerUnit.Value = 1f;
                 PlaceHandle(_range, turn * (float3.Backward * range));
 
-                float angle = ClampAngle(light.SpotAngle.Value);
-                float radians = angle * DegreesToRadians;
+                float radians = HalfAngle(light.SpotAngle.Value);
                 float radius = range * MathF.Tan(radians);
 
                 // d(radius)/d(degrees) at the current angle. recomputed every layout cos the tangents slope is
                 // nowhere near constant across the range
                 float cos = MathF.Cos(radians);
-                float perDegree = range * DegreesToRadians / MathF.Max(cos * cos, 1e-4f);
+                float perDegree = range * 0.5f * DegreesToRadians / MathF.Max(cos * cos, 1e-4f);
                 _spotAngle!.LocalAxis.Value = turn * float3.Right;
                 _spotAngle.DistancePerUnit.Value = perDegree;
                 PlaceHandle(_spotAngle, turn * (new float3(radius, 0f, 0f) + float3.Backward * range));
@@ -120,13 +129,15 @@ public class LightGizmo : ComponentGizmo
         }
     }
 
-    private static float ClampAngle(float degrees) => System.Math.Clamp(degrees, MinimumAngle, MaximumAngle);
+    // SpotAngle is the full cone angle so the rim is half of it from the axis. with the full angle the cone draws
+    // three times as wide as the light - xlinka
+    private static float HalfAngle(float degrees) => System.Math.Clamp(degrees, MinimumAngle, MaximumAngle) * 0.5f * DegreesToRadians;
 
     private const float DegreesToRadians = MathF.PI / 180f;
     private const float DirectionalLength = 0.5f;
     private const float MinimumRange = 0.01f;
 
-    // zero cone draws nothing and ninety is a plane, the spot light refuses both
-    private const float MinimumAngle = 0.5f;
-    private const float MaximumAngle = 89.5f;
+    // zero cone draws nothing and a half turn is a plane, the spot light refuses both
+    private const float MinimumAngle = 1f;
+    private const float MaximumAngle = 179f;
 }

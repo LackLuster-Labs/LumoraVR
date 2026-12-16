@@ -111,6 +111,38 @@ internal static class JointGraph
         return false;
     }
 
+    // joints on either end of this body, ones to the world included
+    public static void On(RigidBody body, List<PhysicsJoint> into)
+    {
+        into.Clear();
+        if (body.IsDestroyed || body.Slot == null)
+            return;
+        Own(body.Slot, isRoot: true, into);
+        if (!Joints.TryGetValue(body, out var list))
+            return;
+        lock (list)
+        {
+            foreach (var joint in list)
+            {
+                if (!joint.IsDestroyed && !into.Contains(joint))
+                    into.Add(joint);
+            }
+        }
+    }
+
+    private static void Own(Slot slot, bool isRoot, List<PhysicsJoint> into)
+    {
+        if (slot.IsDestroyed || (!isRoot && slot.GetComponent<RigidBody>() is { IsDestroyed: false }))
+            return;
+        foreach (var component in slot.Components)
+        {
+            if (component is PhysicsJoint { IsDestroyed: false } joint)
+                into.Add(joint);
+        }
+        foreach (var child in slot.Children)
+            Own(child, isRoot: false, into);
+    }
+
     // every body tied to this one through linked joints, itself included, in reference order so every member of a
     // group walks it the same way
     public static void Group(RigidBody body, List<RigidBody> into)

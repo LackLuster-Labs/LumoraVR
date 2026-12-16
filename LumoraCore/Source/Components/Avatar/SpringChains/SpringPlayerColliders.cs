@@ -9,7 +9,7 @@ namespace Lumora.Core.Components;
 
 // local, each peer builds these from replicated tracking and nothing gets sent
 // AffectOthersBones is replicated not EngineSettings, the peers that honour it cant read local settings -xlinka
-[ComponentCategory("Physics/Spring Chains")]
+[ComponentCategory("Physics/Dynamic Bones")]
 public class SpringPlayerColliders : UserRootPart, IPlayerColliderSource
 {
     public readonly Sync<bool> HeadCollider = new();
