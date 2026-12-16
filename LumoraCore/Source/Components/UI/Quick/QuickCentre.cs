@@ -111,12 +111,7 @@ internal static class QuickCentre
     }
 
     // only where the layout sets the width, a shrinking word tells a row it needs none
-    public static Text Shrink(Text text)
-    {
-        text.AutoSizeHorizontal.Value = true;
-        text.AutoSizeFloor.Value = SettingsMetrics.LabelMinSize;
-        return text;
-    }
+    public static Text Shrink(Text text) => text.Shrinks();
 
     // a lone label with no siblings to line up with, centred on what it draws
     public static Text Ink(Text text)

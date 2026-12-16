@@ -19,23 +19,46 @@ public abstract class QuickPage : UIComponent
     private float _poll = PollInterval;
 
     public QuickMenu? Menu { get; private set; }
-    protected Dashboard? Dash => Menu?.Dash;
+    internal IPageFrame? Frame { get; private set; }
+    protected Dashboard? Dash => Frame?.Dash;
+    internal bool Rich => Frame?.Rich == true;
+    // a small page's width, known before anything is laid out
+    protected float BodyWidth => (Menu?.PanelSize.x ?? QuickMenu.SmallWidth) - QuickMenu.Pad * 2f;
 
     public abstract LocaleText Title { get; }
 
     public bool Built => _built;
 
-    internal void Bind(QuickMenu menu) => Menu = menu;
+    // how tall this page wants to be in the small menu, it scrolls when that is more than the body. 0 = exactly the body
+    public virtual float ContentHeight => 0f;
+
+    // Escape and the back arrow ask the page first, true = it went back inside itself
+    protected internal virtual bool Back() => false;
+
+    // called when the pages own tab is pressed while its already up
+    internal virtual void Reselected()
+    {
+    }
+
+    internal void Bind(QuickMenu menu)
+    {
+        Menu = menu;
+        Frame = menu;
+    }
+
+    // for a page in a big dash window, Menu stays null
+    internal void Bind(IPageFrame frame) => Frame = frame;
 
     public void Show()
     {
         _ = RectTransform ?? Slot.GetComponent<RectTransform>() ?? Slot.AttachComponent<RectTransform>();
+        // has to be on before the build, of course text under a slot that is off never gets laid out - xlinka
+        Slot.ActiveSelf.Value = true;
         if (!_built && Dash != null)
         {
             _built = true;
             Build(Slot, Dash);
         }
-        Slot.ActiveSelf.Value = true;
         _poll = PollInterval;
         Poll();
         OnShown();
@@ -86,8 +109,8 @@ public abstract class QuickPage : UIComponent
 
     protected static Text Heading(Slot parent, Dashboard dash, string name, float top, in LocaleText text)
     {
-        var label = SettingsUI.Label(parent, name, Semibold(dash), DashTheme.FontBody, DashTheme.TextDim, TextHorizontalAlignment.Left,
-            new float2(0f, 1f), new float2(1f, 1f), new float2(2f, -(top + 22f)), new float2(0f, -top));
+        var label = SettingsUI.Label(parent, name, Semibold(dash), DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Left,
+            new float2(0f, 1f), new float2(1f, 1f), new float2(0f, -(top + 18f)), new float2(0f, -top));
         LocaleTextRegistry.Bind(label, text);
         label.HitTarget.Value = false;
         return label;
@@ -100,8 +123,9 @@ public abstract class QuickPage : UIComponent
         {
             float a = (float)i / count;
             float b = (float)(i + 1) / count;
-            float left = i == 0 ? 0f : gap * 0.5f;
-            float right = i == count - 1 ? 0f : gap * 0.5f;
+            // the gaps are split so every cell comes out the same width, the outer ones too
+            float left = gap * a;
+            float right = gap * (1f - b);
             cells[i] = SettingsUI.Child(band, "Cell" + i, new float2(a, 0f), new float2(b, 1f), new float2(left, 0f), new float2(-right, 0f));
             cells[i].AttachComponent<DrawBatchRoot>();
         }

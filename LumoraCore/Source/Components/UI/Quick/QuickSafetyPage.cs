@@ -14,139 +14,208 @@ namespace Lumora.Core.Components.UI;
 [UserspaceOnly]
 public sealed class QuickSafetyPage : QuickPage
 {
-    private const float HintHeight = 40f;
-    private const float ListTop = 50f;
-    private const float RowGap = 8f;
-    private const int MaxRows = 4;
-    private const float FooterHeight = 52f;
-    private const int MuteChip = 0;
-    private const int BlockChip = 1;
-    private const int ReportChip = 2;
+    private const float HintLine = 16f;
+    private const float RowHeight = 50f;
+    private const float RowGap = 6f;
+    private const float Face = 34f;
+    private const float WordWidth = 74f;
 
-    private readonly QuickPersonRow?[] _rows = new QuickPersonRow?[MaxRows];
+    private static readonly SettingsRowFit Fit = new();
+
+    internal sealed class PersonRow
+    {
+        public Slot Slot = null!;
+        public QuickFace Face = null!;
+        public Text Name = null!;
+        public Text Detail = null!;
+        public QuickButton Mute = null!;
+        public QuickButton Block = null!;
+        public QuickButton Report = null!;
+        public User? User;
+    }
+
+    private readonly List<PersonRow> _rows = new();
     private readonly List<User> _users = new();
+    private Text? _hint;
+    private Text? _heading;
     private Text? _empty;
-    private Text? _more;
-    private QuickTile? _blocked;
-    private QuickTile? _nameplates;
+    private Slot? _buttons;
+    private QuickButton? _blocked;
+    private QuickButton? _nameplates;
+    private string? _laidFor;
+    private float _listTop;
+    private float _height;
 
     public override LocaleText Title => QuickLocale.TitleSafety;
+    public override float ContentHeight => _height;
 
-    internal IReadOnlyList<QuickPersonRow?> Rows => _rows;
-    internal QuickTile? BlockedTile => _blocked;
-    internal QuickTile? NameplatesTile => _nameplates;
+    internal IReadOnlyList<PersonRow> Rows => _rows;
+    internal QuickButton? BlockedButton => _blocked;
+    internal QuickButton? NameplatesButton => _nameplates;
     public int PeopleShown { get; private set; }
 
     protected override void Build(Slot root, Dashboard dash)
     {
-        var hint = SettingsUI.Label(root, "Hint", Regular(dash), DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Left,
-            new float2(0f, 1f), new float2(1f, 1f), new float2(2f, -HintHeight), new float2(-2f, 0f));
-        hint.WordWrap.Value = true;
-        hint.Ellipsis.Value = false;
-        hint.HitTarget.Value = false;
-        LocaleTextRegistry.Bind(hint, QuickLocale.SafetyHint);
+        _hint = SettingsUI.Label(root, "Hint", Regular(dash), DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Left,
+            new float2(0f, 1f), float2.One, new float2(0f, -HintLine * 2f), float2.Zero);
+        _hint.WordWrap.Value = true;
+        _hint.Ellipsis.Value = false;
+        _hint.VerticalAlignment.Value = TextVerticalAlignment.Top;
+        _hint.HitTarget.Value = false;
+        LocaleTextRegistry.Bind(_hint, QuickLocale.SafetyHint);
 
-        for (int i = 0; i < MaxRows; i++)
-        {
-            var host = Band(root, "Person" + i, ListTop + i * (QuickPersonRow.Height + RowGap), QuickPersonRow.Height);
-            _rows[i] = QuickPersonRow.Build(dash, host, PressRow, 92f, 92f, 86f);
-            // a guest row has no Block or Report, Mute stays over the Mute above it
-            _rows[i]!.KeepPlaces = true;
-            host.ActiveSelf.Value = false;
-        }
-        _empty = SettingsUI.Label(root, "Empty", Regular(dash), DashTheme.FontBody, DashTheme.TextDim, TextHorizontalAlignment.Left,
-            new float2(0f, 1f), new float2(1f, 1f), new float2(2f, -(ListTop + 34f)), new float2(0f, -ListTop));
+        _buttons = Band(root, "Buttons", 0f, QuickButton.WideHeight);
+        var halves = Cells(_buttons, 2, 8f);
+        _blocked = QuickButton.Wide(dash, halves[0], "lock", ActionColour.Destroy, QuickLocale.BlockedAccounts, () => QuickActions.Blocked(Dash));
+        _nameplates = QuickButton.Wide(dash, halves[1], "nameplate", ActionColour.Of(ActionColour.Nameplates), QuickLocale.Nameplates,
+            () => Menu?.ShowPage(QuickMenu.Page.Nameplates));
+        _heading = Heading(root, dash, "PeopleHeading", 0f, QuickLocale.PeopleHere);
+        _empty = SettingsUI.Label(root, "Empty", Regular(dash), DashTheme.FontSmall, DashTheme.TextMuted, TextHorizontalAlignment.Left,
+            new float2(0f, 1f), float2.One, float2.Zero, float2.Zero);
         _empty.HitTarget.Value = false;
         LocaleTextRegistry.Bind(_empty, QuickLocale.SafetyEmpty);
-
-        var footer = SettingsUI.Child(root, "Footer", float2.Zero, new float2(0.5f, 0f), float2.Zero, new float2(-6f, FooterHeight));
-        footer.AttachComponent<DrawBatchRoot>();
-        _blocked = QuickTile.Inline(dash, footer, "lock", ActionColour.Destroy, QuickLocale.BlockedAccounts, () => QuickActions.Blocked(Dash));
-        var right = SettingsUI.Child(root, "Names", new float2(0.5f, 0f), new float2(1f, 0f), new float2(6f, 0f), new float2(0f, FooterHeight));
-        right.AttachComponent<DrawBatchRoot>();
-        _nameplates = QuickTile.Inline(dash, right, "nameplate", ActionColour.Of(ActionColour.Nameplates), QuickLocale.Nameplates,
-            () => Menu?.ShowPage(QuickMenu.Page.Nameplates));
-        _more = SettingsUI.Label(root, "More", Semibold(dash), DashTheme.FontSmall, DashTheme.Accent, TextHorizontalAlignment.Right,
-            new float2(0f, 1f), new float2(1f, 1f), new float2(0f, -(ListTop + MaxRows * (QuickPersonRow.Height + RowGap) + 20f)),
-            new float2(-2f, -(ListTop + MaxRows * (QuickPersonRow.Height + RowGap))));
-        _more.Slot.AttachComponent<Button>().Clicked += (_, _) => QuickActions.PeopleHere(Dash);
+        Lay();
     }
 
-    private void PressRow(QuickPersonRow row, int chip)
+    private void Lay()
     {
-        if (row.Tag is not User user || user.IsDestroyed || user.IsLocal)
+        var font = Dash?.Font.Target;
+        string now = LocaleManager.CurrentLocale + BodyWidth + (font?.Asset is { IsValid: true });
+        if (now == _laidFor || _hint == null || _buttons == null || _heading == null || _empty == null)
             return;
-        string? account = user.AccountId?.Value;
-        switch (chip)
+        _laidFor = now;
+        float top = Fit.MeasureLines(font, _hint.Content.Value, DashTheme.FontSmall, BodyWidth) * HintLine;
+        SettingsUI.SetOffsets(SettingsUI.Rect(_hint.Slot), new float2(0f, -top), float2.Zero);
+        top += 10f;
+        SettingsUI.SetOffsets(SettingsUI.Rect(_buttons), new float2(0f, -(top + QuickButton.WideHeight)), new float2(0f, -top));
+        top += QuickButton.WideHeight + 12f;
+        SettingsUI.SetOffsets(SettingsUI.Rect(_heading.Slot), new float2(0f, -(top + 18f)), new float2(0f, -top));
+        top += 25f;
+        SettingsUI.SetOffsets(SettingsUI.Rect(_empty.Slot), new float2(0f, -(top + 20f)), new float2(0f, -top));
+        _listTop = top;
+        for (int i = 0; i < _rows.Count; i++)
+            PlaceRow(_rows[i].Slot, i);
+    }
+
+    private void PlaceRow(Slot slot, int index)
+    {
+        float top = _listTop + index * (RowHeight + RowGap);
+        SettingsUI.SetOffsets(SettingsUI.Rect(slot), new float2(0f, -(top + RowHeight)), new float2(0f, -top));
+    }
+
+    private PersonRow RowAt(int index)
+    {
+        while (_rows.Count <= index)
         {
-            case MuteChip:
-                user.SetAudioLocallyBlocked(!user.IsAudioLocallyBlocked);
-                break;
-            case BlockChip:
-                if (string.IsNullOrEmpty(account))
-                    return;
-                if (user.IsBlockedByMe)
-                {
-                    _ = Engine.Current?.Social?.UnblockAsync(account!);
-                    break;
-                }
-                string name = user.UserName?.Value ?? account!;
-                ModalHost.Confirm(Slot, PeopleLocale.BlockTitle(name), PeopleLocale.BlockMessage, PeopleLocale.Block,
-                    () => _ = Engine.Current?.Social?.BlockAsync(account!));
-                break;
-            case ReportChip:
-                if (!string.IsNullOrEmpty(account))
-                    QuickActions.Open<PeopleScreen>(Dash, people => people.ShowPerson(account!, PersonView.Report));
-                break;
+            int i = _rows.Count;
+            var dash = Dash!;
+            var slot = Band(Slot, "Person" + i, 0f, RowHeight);
+            PlaceRow(slot, i);
+            slot.AttachComponent<DrawBatchRoot>();
+            SettingsUI.Panel(slot, BigPaint.Card, BigPaint.CardRim, DashTheme.RadiusCard);
+            var row = new PersonRow { Slot = slot };
+            var face = SettingsUI.Child(slot, "Face", new float2(0f, 0.5f), new float2(0f, 0.5f),
+                new float2(10f, -Face * 0.5f), new float2(10f + Face, Face * 0.5f));
+            row.Face = new QuickFace(dash, face, Face, dot: false);
+            const float words = WordWidth * 3f + 12f + 10f;
+            var lines = QuickCentre.Column(slot, "Lines", 1f, 10f + Face + 10f, words + 8f);
+            row.Name = QuickCentre.Shrink(QuickCentre.Word(lines, "Name", Semibold(dash), 14f, DashTheme.Text, TextHorizontalAlignment.Left));
+            row.Detail = QuickCentre.Shrink(QuickCentre.Word(lines, "Detail", Regular(dash), 11.5f, DashTheme.TextMuted, TextHorizontalAlignment.Left));
+            var right = QuickCentre.Row(slot, "Buttons", 6f, Helio.UI.Layout.MainAxisAlignment.End, 0f, 10f);
+            row.Mute = Word(dash, right, "Mute", QuickLocale.MuteForMe, ActionColour.Of(ActionColour.Safety), () => Mute(row));
+            row.Block = Word(dash, right, "Block", QuickLocale.Block, DashTheme.NegativeHover, () => Block(row));
+            row.Report = Word(dash, right, "Report", QuickLocale.Report, ActionColour.Of(ActionColour.Report), () => Report(row));
+            _rows.Add(row);
         }
+        return _rows[index];
+    }
+
+    private static QuickButton Word(Dashboard dash, Slot row, string name, in LocaleText label, in color hue, System.Action press)
+        => QuickButton.InRow(dash, row, name, null, label, QuickButton.Look.Soft, press, width: WordWidth, hue: hue);
+
+    // the user can leave between the last refresh and the press
+    private static User? Live(PersonRow row) => row.User is { IsDestroyed: false, IsLocal: false } user ? user : null;
+
+    private void Mute(PersonRow row)
+    {
+        if (Live(row) is not { } user)
+            return;
+        user.SetAudioLocallyBlocked(!user.IsAudioLocallyBlocked);
         Poll();
+    }
+
+    private void Block(PersonRow row)
+    {
+        if (Live(row) is not { } user || user.AccountId?.Value is not { Length: > 0 } account)
+            return;
+        if (user.IsBlockedByMe)
+            _ = Engine.Current?.Social?.UnblockAsync(account);
+        else
+            ModalHost.Confirm(Slot, PeopleLocale.BlockTitle(user.UserName?.Value ?? account), PeopleLocale.BlockMessage, PeopleLocale.Block,
+                () => _ = Engine.Current?.Social?.BlockAsync(account));
+        Poll();
+    }
+
+    private void Report(PersonRow row)
+    {
+        if (Live(row)?.AccountId?.Value is { Length: > 0 } account)
+            QuickActions.Report(Dash, account);
     }
 
     protected override void Poll()
     {
-        if (_rows[0] == null)
+        if (_hint == null)
             return;
+        Lay();
         var world = Engine.Current?.WorldManager?.FocusedWorld;
         _users.Clear();
         if (world != null && !world.IsDestroyed && !world.IsUserspace)
             world.GetAllUsers(_users);
         _users.RemoveAll(u => u == null || u.IsDestroyed || u.IsLocal);
-        int shown = System.Math.Min(_users.Count, MaxRows);
+        _users.Sort((a, b) => string.Compare(a.UserName?.Value, b.UserName?.Value, System.StringComparison.CurrentCultureIgnoreCase));
+        int shown = _users.Count;
         PeopleShown = shown;
-        bool signedIn = Engine.Current?.Social?.SelfId != null;
-        for (int i = 0; i < MaxRows; i++)
+        var social = Engine.Current?.Social;
+        bool signedIn = social?.SelfId != null;
+        for (int i = 0; i < shown; i++)
         {
-            var row = _rows[i]!;
-            bool on = i < shown;
-            ListingStyle.SetActive(row.Slot, on);
-            if (!on)
-            {
-                row.Tag = null;
-                continue;
-            }
             var user = _users[i];
-            row.Tag = user;
+            var row = RowAt(i);
+            row.User = user;
             bool muted = user.IsAudioLocallyBlocked;
             bool blocked = user.IsBlockedByMe;
             string? account = user.AccountId?.Value;
             bool guest = string.IsNullOrEmpty(account);
-            string detail = blocked ? SessionLocale.BlockedByYou.Resolve() : muted ? SessionLocale.MutedForMe.Resolve()
-                : guest ? QuickLocale.Guest.Resolve() : string.Empty;
-            var dot = blocked ? DashTheme.Negative : muted ? DashTheme.Warning : DashTheme.Positive;
-            row.Bind(user.UserName?.Value ?? WidgetLocale.Someone.Resolve(), guest ? Lumora.Core.Components.Avatar.NameplateTheme.GuestInk : DashTheme.Text, detail, dot, account);
-            row.SetChip(MuteChip, (muted ? QuickLocale.Unmute : QuickLocale.MuteForMe).Resolve(), ActionColour.Of(ActionColour.Safety), true, true);
-            row.SetChip(BlockChip, (blocked ? QuickLocale.Unblock : QuickLocale.Block).Resolve(),
-                blocked ? ActionColour.Of(ActionColour.Unblock) : ActionColour.Destroy, !guest, signedIn);
-            row.SetChip(ReportChip, QuickLocale.Report.Resolve(), ActionColour.Of(ActionColour.Report), !guest, signedIn);
+            var friend = guest ? null : social?.FindFriend(account!);
+            string name = user.UserName?.Value ?? WidgetLocale.Someone.Resolve();
+            row.Face.Bind(account, name, friend?.AvatarHash, friend?.AnimatedPictures == true, null);
+            ListingStyle.SetText(row.Name, name);
+            ListingStyle.SetTextColor(row.Name, guest ? Lumora.Core.Components.Avatar.NameplateTheme.GuestInk : DashTheme.Text);
+            string detail = (blocked ? SessionLocale.BlockedByYou : muted ? SessionLocale.MutedForMe : friend != null ? QuickLocale.AFriend
+                : guest ? QuickLocale.Guest : LocaleText.Empty).Resolve();
+            ListingStyle.SetText(row.Detail, detail);
+            ListingStyle.SetTextColor(row.Detail, blocked ? DashTheme.Negative : muted ? DashTheme.Warning : DashTheme.TextMuted);
+            ListingStyle.SetActive(row.Detail.Slot, detail.Length > 0);
+            row.Mute.SetText((muted ? QuickLocale.Unmute : QuickLocale.MuteForMe).Resolve());
+            row.Block.SetText((blocked ? QuickLocale.Unblock : QuickLocale.Block).Resolve());
+            row.Block.SetHue(blocked ? ActionColour.Of(ActionColour.Unblock) : DashTheme.NegativeHover);
+            // a guest has no account and can only be muted. the other two grey out instead of
+            // hiding so Mute never moves - xlinka
+            row.Block.SetAvailable(!guest && signedIn);
+            row.Report.SetAvailable(!guest && signedIn);
+            ListingStyle.SetActive(row.Slot, true);
         }
-        if (_empty != null)
-            ListingStyle.SetActive(_empty.Slot, shown == 0);
-        if (_more != null)
+        for (int i = shown; i < _rows.Count; i++)
         {
-            int rest = _users.Count - shown;
-            ListingStyle.SetText(_more, rest > 0 ? "+" + rest : string.Empty);
+            if (_rows[i].User == null)
+                continue;
+            _rows[i].User = null;
+            _rows[i].Face.Clear();
+            ListingStyle.SetActive(_rows[i].Slot, false);
         }
-        _blocked?.SetAvailable(signedIn ? null : QuickLocale.SignedOut.Resolve());
+        ListingStyle.SetActive(_empty!.Slot, shown == 0);
+        _blocked?.SetAvailable(signedIn);
+        _height = shown == 0 ? 0f : _listTop + shown * (RowHeight + RowGap) + 4f;
         _users.Clear();
     }
 }

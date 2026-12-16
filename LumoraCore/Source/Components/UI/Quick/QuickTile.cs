@@ -4,6 +4,7 @@
 using System;
 using Helio.UI;
 using Helio.UI.Listing;
+using Lumora.Core.Assets;
 using Lumora.Core.Localization;
 using Lumora.Core.Math;
 
@@ -11,13 +12,20 @@ namespace Lumora.Core.Components.UI;
 
 internal sealed class QuickTile
 {
-    private const float Glyph = 40f;
+    public const float Height = 74f;
+    private const float Glyph = 24f;
+    private const float GlyphGap = 7f;
+    private const float LeastLabel = 11.5f;
+    private const float PictureHeight = 40f;
     private const float InlineTile = 40f;
     private const float InlineGlyph = 22f;
     private const float InlineGap = 12f;
     // the left inset every quick row and tile shares, switch rows person rows and nameplate rows start here too
     public const float RowInset = 16f;
-    private const float BadgeHeight = 20f;
+    private const float BadgeHeight = 18f;
+
+    private static readonly color Rest = BigPaint.Card;
+    private static readonly color Rim = BigPaint.CardRim;
 
     public readonly Slot Slot;
     public readonly RoundedButton Button;
@@ -34,15 +42,22 @@ internal sealed class QuickTile
     private Text? _badgeText;
     private int _badgeShown;
     private string _icon;
+    private string _tip = string.Empty;
+    private string? _why;
     private bool _hovered;
     private bool _pushed;
-    private bool _available = true;
     private bool _lit;
     private bool _destructive;
+    private bool _arranged;
+
+    // gets the reason when a tile that cant run is pressed, a beam or a thumb never rests
+    // on it long enough to get the tip
+    public Action<string>? Refused;
 
     public string Label => _label.Content.Value;
     public string Note => _note?.Content.Value ?? string.Empty;
-    public bool Available => _available;
+    public bool Available => _why == null;
+    public bool Lit => _lit;
     public int BadgeCount => _badgeShown;
     public string Icon => _icon;
 
@@ -64,21 +79,16 @@ internal sealed class QuickTile
 
     public static QuickTile Stacked(Dashboard dash, Slot host, string icon, in color hue, in LocaleText label, Action press)
     {
-        var panel = SettingsUI.Panel(host, DashTheme.GlassCard, DashTheme.Outline, DashTheme.RadiusCard);
-        var column = QuickCentre.Column(host, "Group", 8f, 8f, 8f);
+        var panel = SettingsUI.Panel(host, Rest, Rim, DashTheme.RadiusCard);
+        var column = QuickCentre.Column(host, "Group", GlyphGap, 6f, 6f);
         var glyphBox = QuickCentre.Box(column, "GlyphBox", Glyph, Glyph);
         var glyphSlot = SettingsUI.Child(glyphBox, "Glyph", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f),
             new float2(-Glyph * 0.5f, -Glyph * 0.5f), new float2(Glyph * 0.5f, Glyph * 0.5f));
         var glyph = GlyphOn(glyphSlot, dash, icon, hue);
-        var text = QuickCentre.Word(column, "Label", dash.FontSemibold.Target ?? dash.Font.Target, DashTheme.FontHeading, DashTheme.Text);
+        var text = QuickCentre.Shrink(QuickCentre.Word(column, "Label", dash.FontSemibold.Target ?? dash.Font.Target, DashTheme.FontSmall, DashTheme.Text));
+        text.AutoSizeFloor.Value = LeastLabel;
         LocaleTextRegistry.Bind(text, label);
-        var note = QuickCentre.Word(column, "Note", dash.Font.Target, DashTheme.FontLabel, DashTheme.TextDim);
-        // the column gives the words its width, so a long one may shrink to fit it
-        QuickCentre.Shrink(text);
-        QuickCentre.Shrink(note);
-        var entry = Finish(dash, host, panel, glyph, null, text, note, hue, icon, press);
-        entry.SetNote(string.Empty);
-        return entry;
+        return Finish(dash, host, panel, glyph, null, text, null, hue, icon, press);
     }
 
     // glyph tile in a fixed column at the tile's left, word and note left-aligned after it, the pair centred up and
@@ -86,10 +96,10 @@ internal sealed class QuickTile
     // ragged - xlinka
     public static QuickTile Inline(Dashboard dash, Slot host, string icon, in color hue, in LocaleText label, Action press)
     {
-        var panel = SettingsUI.Panel(host, DashTheme.GlassCard, DashTheme.Outline, DashTheme.RadiusCard);
+        var panel = SettingsUI.Panel(host, Rest, Rim, DashTheme.RadiusCard);
         var row = QuickCentre.Row(host, "Group", InlineGap, Helio.UI.Layout.MainAxisAlignment.Start, left: RowInset, right: RowInset);
         var tileSlot = QuickCentre.Box(row, "Tile", InlineTile, InlineTile);
-        var tile = SettingsUI.Panel(tileSlot, hue.WithAlpha(0.18f), color.Transparent, DashTheme.RadiusControl);
+        var tile = SettingsUI.Panel(tileSlot, BigPaint.Soft(hue), color.Transparent, DashTheme.RadiusControl);
         var glyphSlot = SettingsUI.Child(tileSlot, "Glyph", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f),
             new float2(-InlineGlyph * 0.5f, -InlineGlyph * 0.5f), new float2(InlineGlyph * 0.5f, InlineGlyph * 0.5f));
         var glyph = GlyphOn(glyphSlot, dash, icon, hue);
@@ -133,21 +143,51 @@ internal sealed class QuickTile
 
     private void Press()
     {
-        if (_available)
+        if (_why == null)
             _press();
+        else
+            Refused?.Invoke(_why);
     }
 
     // null = can run, else greyed with the reason as its tip
     public void SetAvailable(string? reason)
     {
-        bool available = reason == null;
-        string tip = reason ?? string.Empty;
+        if (reason == _why)
+            return;
+        bool was = _why == null;
+        _why = reason;
+        ShowTip();
+        if (was == (reason == null))
+            return;
+        if (Refused == null)
+            ListingStyle.SetInteractable(Button, reason == null);
+        Paint();
+    }
+
+    public void SetTip(string tip)
+    {
+        if (tip == _tip)
+            return;
+        _tip = tip;
+        ShowTip();
+    }
+
+    private void ShowTip()
+    {
+        string tip = _arranged ? string.Empty : _why ?? _tip;
         if (Button.Tip.Value != tip)
             Button.Tip.Value = tip;
-        if (available == _available)
+    }
+
+    // while the page is edited, no rim and nothing greyed whatever the tile can do right now
+    public void SetArranged(bool arranged)
+    {
+        if (arranged == _arranged)
             return;
-        _available = available;
-        ListingStyle.SetInteractable(Button, available);
+        _arranged = arranged;
+        _hovered = false;
+        _pushed = false;
+        ShowTip();
         Paint();
     }
 
@@ -192,7 +232,64 @@ internal sealed class QuickTile
         _glyph.Texture.Target = _dash.IconProvider(icon);
     }
 
-    // a red count in the corner like the dock's, 0 hides it
+    private Slot? _pictureBox;
+    private RawImage? _picture;
+    private QuickFace? _face;
+
+    public bool PictureShown => _pictureBox is { IsDestroyed: false } box && box.ActiveSelf.Value;
+
+    // the glyph stands in until the picture has pixels
+    // square is for standing avatars, a wide crop cuts the bloody head off - xlinka
+    public void SetPicture(IAssetProvider<TextureAsset>? picture, bool square = false)
+    {
+        bool ready = PeoplePictureCache.Ready(picture);
+        if (_picture == null)
+        {
+            if (picture == null)
+                return;
+            _picture = BuildPictureBox(square).AttachComponent<RawImage>();
+            _picture.Cover.Value = true;
+            _picture.CornerRadius.Value = DashTheme.RadiusControl;
+            _picture.HitTarget.Value = false;
+        }
+        if (!ReferenceEquals(_picture.Texture.Target, picture))
+            _picture.Texture.Target = picture!;
+        ShowPicture(ready);
+    }
+
+    public void SetFace(string account, string name, string? hash, bool moving, string? mode)
+    {
+        _face ??= new QuickFace(_dash, BuildPictureBox(square: true), PictureHeight, behind: Rest);
+        _face.Bind(account, name, hash, moving, mode);
+        ShowPicture(true);
+    }
+
+    // call before the slot is destroyed so the face gives its picture back
+    public void Clear() => _face?.Clear();
+
+    private Slot BuildPictureBox(bool square)
+    {
+        var column = Slot.FindChild("Group", recursive: false)!;
+        _pictureBox = QuickCentre.Box(column, "PictureBox", PictureHeight, PictureHeight);
+        _pictureBox.OrderOffset.Value = -1;
+        _pictureBox.ActiveSelf.Value = false;
+        const float half = PictureHeight * 0.5f;
+        return square
+            ? SettingsUI.Child(_pictureBox, "Frame", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f), new float2(-half, -half), new float2(half, half))
+            : SettingsUI.Fill(_pictureBox, "Frame");
+    }
+
+    private void ShowPicture(bool shown)
+    {
+        if (_pictureBox == null || _pictureBox.ActiveSelf.Value == shown)
+            return;
+        _pictureBox.ActiveSelf.Value = shown;
+        ListingStyle.SetActive(_glyph.Slot.Parent!, !shown);
+        if (Slot.FindChild("Group", recursive: false)?.GetComponent<Helio.UI.Layout.VerticalLayout>() is { } column)
+            column.Spacing.Value = shown ? 3f : GlyphGap;
+    }
+
+    // 0 hides it
     public void SetBadge(int count)
     {
         if (count == _badgeShown)
@@ -208,11 +305,11 @@ internal sealed class QuickTile
         {
             _badge = SettingsUI.Child(Slot, "Badge", float2.One, float2.One, float2.Zero, float2.Zero);
             SettingsUI.Panel(_badge, DashTheme.Negative, color.Transparent, BadgeHeight * 0.5f);
-            _badgeText = SettingsUI.FillLabel(_badge, "Count", _dash.FontSemibold.Target ?? _dash.Font.Target, 12f, DashTheme.OnAccent);
+            _badgeText = SettingsUI.FillLabel(_badge, "Count", _dash.FontBold.Target ?? _dash.FontSemibold.Target ?? _dash.Font.Target, LeastLabel, DashTheme.OnAccent);
             _badgeText.HitTarget.Value = false;
         }
         string text = count > 99 ? "99+" : count.ToString();
-        float width = MathF.Max(BadgeHeight, 8f * text.Length + 10f);
+        float width = MathF.Max(BadgeHeight, 7f * text.Length + 10f);
         SettingsUI.SetOffsets(SettingsUI.Rect(_badge), new float2(-width - 6f, -BadgeHeight - 6f), new float2(-6f, -6f));
         ListingStyle.SetText(_badgeText!, text);
         ListingStyle.SetActive(_badge, true);
@@ -223,27 +320,31 @@ internal sealed class QuickTile
         if (_panel.IsDestroyed)
             return;
         var hue = _destructive ? DashTheme.Negative : Hue;
-        color fill;
-        color outline;
-        if (!_available)
+        bool available = _why == null || _arranged;
+        color fill = Rest;
+        color rim = Rim;
+        if (_arranged)
         {
-            fill = DashTheme.GlassCard.WithAlpha(0.4f);
-            outline = DashTheme.Outline;
+            rim = color.Transparent;
+        }
+        else if (!available)
+        {
+            fill = BigPaint.Mix(DashTheme.Panel, Rest, 0.45f);
         }
         else if (_lit)
         {
-            fill = hue.WithAlpha(_hovered ? 0.28f : 0.2f);
-            outline = hue.WithAlpha(0.7f);
+            fill = BigPaint.On(hue, _hovered);
+            rim = BigPaint.OnRim(hue);
         }
-        else
+        else if (_hovered)
         {
-            fill = _pushed ? DashTheme.GlassCardPressed : _hovered ? DashTheme.GlassCardHover : DashTheme.GlassCard;
-            outline = _hovered ? hue.WithAlpha(0.55f) : DashTheme.Outline;
+            fill = _pushed ? DashTheme.SurfacePressed : BigPaint.CardHover;
+            rim = BigPaint.SoftRim(hue);
         }
-        SettingsUI.SetPaint(_panel, fill, outline, _hovered || _lit ? 1.5f : DashTheme.OutlineWidth);
-        SettingsUI.SetTint(_glyph, _available ? hue : DashTheme.TextMuted.WithAlpha(0.6f));
+        SettingsUI.SetPaint(_panel, fill, rim);
+        SettingsUI.SetTint(_glyph, available ? hue : BigPaint.Mix(DashTheme.Panel, DashTheme.TextMuted, 0.7f));
         if (_glyphTile != null && !_glyphTile.IsDestroyed)
-            SettingsUI.SetFill(_glyphTile, _available ? hue.WithAlpha(0.18f) : DashTheme.Field);
-        ListingStyle.SetTextColor(_label, _available ? (_destructive ? DashTheme.Negative : DashTheme.Text) : DashTheme.TextMuted);
+            SettingsUI.SetFill(_glyphTile, available ? BigPaint.Soft(hue) : DashTheme.Field);
+        ListingStyle.SetTextColor(_label, !available ? DashTheme.TextMuted : _destructive ? DashTheme.Negative : DashTheme.Text);
     }
 }

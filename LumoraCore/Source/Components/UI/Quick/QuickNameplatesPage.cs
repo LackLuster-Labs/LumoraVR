@@ -13,9 +13,9 @@ namespace Lumora.Core.Components.UI;
 [UserspaceOnly]
 public sealed class QuickNameplatesPage : QuickPage
 {
-    private const float RowHeight = 52f;
-    private const float RowGap = 8f;
-    private const float Mark = 20f;
+    private const float RowHeight = 42f;
+    private const float RowGap = 6f;
+    private const float Mark = 18f;
 
     private sealed class Choice
     {
@@ -38,8 +38,11 @@ public sealed class QuickNameplatesPage : QuickPage
     private readonly List<Choice> _choices = new();
     private QuickSwitchRow? _bubbles;
     private color _hue;
+    private float _bubblesTop;
+    private float _height;
 
     public override LocaleText Title => QuickLocale.TitleNameplates;
+    public override float ContentHeight => _height;
 
     public IReadOnlyList<Slot> ChoiceSlots
     {
@@ -63,19 +66,19 @@ public sealed class QuickNameplatesPage : QuickPage
             var host = Band(root, mode.ToString(), top, RowHeight);
             host.AttachComponent<DrawBatchRoot>();
             var choice = new Choice { Mode = mode, Slot = host };
-            choice.Panel = SettingsUI.Panel(host, DashTheme.GlassCard, DashTheme.Outline, DashTheme.RadiusCard);
+            choice.Panel = SettingsUI.Panel(host, BigPaint.Card, BigPaint.CardRim, 10f);
             var ring = SettingsUI.Child(host, "Ring", new float2(0f, 0.5f), new float2(0f, 0.5f),
-                new float2(16f, -Mark * 0.5f), new float2(16f + Mark, Mark * 0.5f));
+                new float2(14f, -Mark * 0.5f), new float2(14f + Mark, Mark * 0.5f));
             choice.Ring = SettingsUI.Panel(ring, color.Transparent, DashTheme.TextDim, Mark * 0.5f);
             choice.Ring.OutlineThickness.Value = 2f;
             var dot = SettingsUI.Child(ring, "Dot", float2.Zero, float2.One, new float2(5f, 5f), new float2(-5f, -5f));
             choice.Dot = SettingsUI.Panel(dot, _hue, color.Transparent, (Mark - 10f) * 0.5f);
-            var text = SettingsUI.Label(host, "Label", Semibold(dash), DashTheme.FontBody, DashTheme.Text, TextHorizontalAlignment.Left,
-                float2.Zero, float2.One, new float2(16f + Mark + 14f, 0f), new float2(-14f, 0f), shrinkToFit: true);
+            var text = SettingsUI.Label(host, "Label", Semibold(dash), 14f, DashTheme.Text, TextHorizontalAlignment.Left,
+                float2.Zero, float2.One, new float2(14f + Mark + 12f, 0f), new float2(-14f, 0f)).Shrinks();
             LocaleTextRegistry.Bind(text, label);
             text.HitTarget.Value = false;
             var button = host.AttachComponent<RoundedButton>();
-            button.CornerRadius.Value = DashTheme.RadiusCard;
+            button.CornerRadius.Value = 10f;
             button.Clicked += (_, _) =>
             {
                 EngineSettings.Nameplates = choice.Mode;
@@ -86,16 +89,16 @@ public sealed class QuickNameplatesPage : QuickPage
             _choices.Add(choice);
             top += RowHeight + RowGap;
         }
-        top += 8f;
-        _bubbles = QuickSwitchRow.Build(dash, Band(root, "Bubbles", top, QuickSwitchRow.Height), QuickLocale.ChatBubbles,
+        _bubblesTop = top + 8f;
+        _bubbles = QuickSwitchRow.Build(dash, Band(root, "Bubbles", _bubblesTop, 50f), QuickLocale.ChatBubbles,
             QuickLocale.ChatBubblesHint, () => EngineSettings.ShowChatBubbles, v => EngineSettings.ShowChatBubbles = v);
     }
 
     private void Paint(Choice choice)
     {
         bool on = EngineSettings.Nameplates == choice.Mode;
-        SettingsUI.SetPaint(choice.Panel, on ? _hue.WithAlpha(choice.Hovered ? 0.26f : 0.18f) : choice.Hovered ? DashTheme.GlassCardHover : DashTheme.GlassCard,
-            on ? _hue.WithAlpha(0.7f) : DashTheme.Outline, on ? 1.5f : DashTheme.OutlineWidth);
+        SettingsUI.SetPaint(choice.Panel, on ? BigPaint.On(_hue, choice.Hovered) : choice.Hovered ? DashTheme.SurfaceHover : BigPaint.Card,
+            on ? BigPaint.OnRim(_hue) : BigPaint.CardRim);
         SettingsUI.SetPaint(choice.Ring, color.Transparent, on ? _hue : DashTheme.TextDim, 2f);
         ListingStyle.SetActive(choice.Dot.Slot, on);
     }
@@ -104,6 +107,11 @@ public sealed class QuickNameplatesPage : QuickPage
     {
         foreach (var choice in _choices)
             Paint(choice);
-        _bubbles?.Refresh();
+        if (_bubbles == null)
+            return;
+        _bubbles.Refresh();
+        float tall = _bubbles.HeightFor(BodyWidth);
+        SettingsUI.SetOffsets(SettingsUI.Rect(_bubbles.Slot), new float2(0f, -(_bubblesTop + tall)), new float2(0f, -_bubblesTop));
+        _height = _bubblesTop + tall + 4f;
     }
 }

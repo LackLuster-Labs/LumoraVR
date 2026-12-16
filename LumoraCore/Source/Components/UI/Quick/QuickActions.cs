@@ -41,22 +41,32 @@ internal static class QuickActions
         var screen = Screen<T>(dash);
         if (dash == null || screen == null)
             return false;
-        dash.OpenFilled(screen);
+        dash.SwitchTo(screen);
         then?.Invoke(screen);
         return true;
     }
 
-    public static bool Avatars(Dashboard? dash) => Open<InventoryScreen>(dash, inventory => inventory.ShowAvatars());
+    private static bool Big(Dashboard? dash, Action<QuickMenu> go)
+    {
+        if (dash is not { Simple: true, Quick: { } menu })
+            return false;
+        go(menu);
+        return true;
+    }
+
+    public static bool Worlds(Dashboard? dash) => Big(dash, menu => menu.OpenBig(QuickMenu.BigTab.Worlds));
+
+    public static bool Avatars(Dashboard? dash) => Big(dash, menu => menu.OpenBig(QuickMenu.BigTab.Avatars));
 
     public static bool Inventory(Dashboard? dash) => Open<InventoryScreen>(dash, inventory => inventory.ShowEverything());
 
-    public static bool Friends(Dashboard? dash) => Open<PeopleScreen>(dash, people => people.ShowFriends());
+    public static bool Friends(Dashboard? dash) => Big(dash, menu => menu.OpenSocial(QuickMenu.SocialSection.Friends));
 
     public static bool Groups(Dashboard? dash) => Open<GroupsScreen>(dash);
 
-    public static bool Requests(Dashboard? dash) => Open<PeopleScreen>(dash, people => people.ShowRequests());
+    public static bool Requests(Dashboard? dash) => Big(dash, menu => menu.OpenSocial(QuickMenu.SocialSection.Requests));
 
-    public static bool Blocked(Dashboard? dash) => Open<PeopleScreen>(dash, people => people.ShowBlocked());
+    public static bool Blocked(Dashboard? dash) => Big(dash, menu => menu.OpenSocial(QuickMenu.SocialSection.Blocked));
 
     public static bool Messages(Dashboard? dash)
     {
@@ -73,19 +83,25 @@ internal static class QuickActions
                 }
             }
         }
-        if (unread == null)
-            return Friends(dash);
-        return Open<PeopleScreen>(dash, people => people.ShowPerson(unread, PersonView.Chat));
+        return unread == null ? Big(dash, menu => menu.OpenSocial(QuickMenu.SocialSection.Messages)) : Chat(dash, unread);
     }
 
-    public static bool Chat(Dashboard? dash, string accountId)
-        => Open<PeopleScreen>(dash, people => people.ShowPerson(accountId, PersonView.Chat));
+    public static bool Chat(Dashboard? dash, string accountId) => Big(dash, menu => menu.OpenChat(accountId));
+
+    public static bool Person(Dashboard? dash, string accountId) => Big(dash, menu => menu.OpenPerson(accountId));
+
+    public static bool Report(Dashboard? dash, string accountId)
+    {
+        var people = Screen<PeopleScreen>(dash);
+        people?.ShowPerson(accountId, PersonView.Report);
+        return people != null;
+    }
 
     public static bool Session(Dashboard? dash) => Open<SessionScreen>(dash);
 
     public static bool Invite(Dashboard? dash) => Open<SessionScreen>(dash, session => session.OpenInvites());
 
-    public static bool PeopleHere(Dashboard? dash) => Open<SessionScreen>(dash, session => session.ShowUsers());
+    public static bool PeopleHere(Dashboard? dash) => Big(dash, menu => menu.OpenSocial(QuickMenu.SocialSection.Here));
 
     public static bool Settings(Dashboard? dash) => Open<SettingsScreen>(dash);
 
