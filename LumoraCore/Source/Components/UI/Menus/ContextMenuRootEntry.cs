@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
@@ -18,6 +19,10 @@ public class ContextMenuRootEntry : Component
 
     public readonly Sync<int>    Priority  = new();
 
+    // plate colour and word colour, white = none like on ContextMenuEntry
+    public readonly Sync<colorHDR> Tint     = new();
+    public readonly Sync<colorHDR> TextTint = new();
+
     // when set, pressing navigates into SubPage instead of firing Pressed
     public ContextMenuPage? SubPage { get; set; }
 
@@ -30,6 +35,8 @@ public class ContextMenuRootEntry : Component
         Label.Value     = "";
         IconPath.Value  = "";
         IsEnabled.Value = true;
+        Tint.Value      = colorHDR.White;
+        TextTint.Value  = colorHDR.White;
     }
 
     public ContextMenuItem ToMenuItem()
@@ -42,7 +49,11 @@ public class ContextMenuRootEntry : Component
             IsToggle  = IsToggle.Value,
             IsToggled = IsToggled.Value,
             SubPage   = SubPage,
+            Personal  = true,
         };
+        // without this a tint changed while the ring is open doesnt show
+        item.Refresh = Paint;
+        Paint(item);
 
         if (SubPage == null)
         {
@@ -55,6 +66,19 @@ public class ContextMenuRootEntry : Component
         }
 
         return item;
+    }
+
+    private bool Paint(ContextMenuItem item)
+    {
+        if (IsDestroyed)
+            return false;
+        var paint = ContextMenuPaint.Chosen(Tint.Value);
+        var ink = ContextMenuPaint.Chosen(TextTint.Value);
+        if (item.Paint == paint && item.Ink == ink)
+            return false;
+        item.Paint = paint;
+        item.Ink = ink;
+        return true;
     }
 
     public void Invoke()

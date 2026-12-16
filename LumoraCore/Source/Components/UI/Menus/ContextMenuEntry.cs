@@ -14,7 +14,7 @@ namespace Lumora.Core.Components.UI;
 public class ContextMenuEntry : Component
 {
     public readonly Sync<string> Label;
-    // white keeps the ring colours, anything else lights the plate edge
+    // plate colour, used exactly as set. white = none, then the ring picks a steady one from the label
     public readonly Sync<colorHDR> Tint;
     public readonly AssetRef<TextureAsset> Icon;
     public readonly Sync<bool> Interactable;
@@ -25,6 +25,8 @@ public class ContextMenuEntry : Component
     // the ring adds its own Back to the branch this opens. it already leaves it off when an entry in there goes back
     // up, this is for a back the ring cant spot, a graph doing it say -xlinka
     public readonly Sync<bool> ShowBack;
+    // colour of the words and of our own icons. white = auto, dark or light to read on the plate
+    public readonly Sync<colorHDR> TextTint;
 
     public ContextMenuEntry()
     {
@@ -36,13 +38,13 @@ public class ContextMenuEntry : Component
         Opens = new SyncRef<Slot>(this);
         Deep = new Sync<bool>(this, false);
         ShowBack = new Sync<bool>(this, true);
+        TextTint = new Sync<colorHDR>(this, colorHDR.White);
     }
 
-    // kept up to date by the ring while open
-    // content keeps the author's tint, untinted it gets a colour from its label like any other unnamed item
+    // the ring calls Refresh on the item while its open
     public virtual ContextMenuItem ToMenuItem()
     {
-        var item = new ContextMenuItem { SafeMarkup = true, Group = ContextMenuGroup.Self };
+        var item = new ContextMenuItem { SafeMarkup = true, Personal = true, Group = ContextMenuGroup.Self };
         Show(item);
         item.Refresh = Show;
         item.KeepsOpen = !CloseOnPress.Value || Opens.Target != null;
@@ -54,34 +56,34 @@ public class ContextMenuEntry : Component
     {
         if (IsDestroyed)
             return false;
-        string label = Sanitize(Label.Value);
-        var tint = Tint.Value;
-        float[]? outline = tint.r >= 0.99f && tint.g >= 0.99f && tint.b >= 0.99f ? null : new[] { tint.r, tint.g, tint.b, 1f };
+        var paint = ContextMenuPaint.Chosen(Tint.Value);
+        var ink = ContextMenuPaint.Chosen(TextTint.Value);
         bool enabled = Interactable.Value;
         var icon = Icon.Target;
         var target = Opens.Target;
         bool opens = target != null;
+        string label = Sanitize(Label.Value);
+        if (label.Length == 0)
+            label = Unlabelled(target);
         bool changed = item.Label != label || item.IsEnabled != enabled || !ReferenceEquals(item.IconAsset, icon)
-            || !SameColor(item.OutlineColor, outline) || item.OpensPage != opens || !ReferenceEquals(item.OpensKey, target);
+            || item.Paint != paint || item.Ink != ink || item.OpensPage != opens || !ReferenceEquals(item.OpensKey, target);
         item.Label = label;
         item.OpensPage = opens;
         item.OpensKey = target;
-        item.OutlineColor = outline;
+        item.Paint = paint;
+        item.Ink = ink;
         item.IsEnabled = enabled;
         item.IconAsset = icon;
         return changed;
     }
 
-    private static bool SameColor(float[]? a, float[]? b)
+    // no label, so an entry that opens a parent page says Back and anything else shows its slot name
+    private string Unlabelled(Slot? opens)
     {
-        if (a == null || b == null)
-            return a == b;
-        for (int i = 0; i < 4; i++)
-        {
-            if (MathF.Abs(a[i] - b[i]) > 0.001f)
-                return false;
-        }
-        return true;
+        if (opens != null && !opens.IsDestroyed && Slot.IsDescendantOf(opens))
+            return ContextMenuText.Cached(ContextMenuText.Back);
+        string name = Plain(Slot.Name.Value).Trim();
+        return name is "Slot" or "Entry" or "Button" ? string.Empty : name;
     }
 
     // order is receivers on this slot, then listening graphs, then the press, same as a panel button

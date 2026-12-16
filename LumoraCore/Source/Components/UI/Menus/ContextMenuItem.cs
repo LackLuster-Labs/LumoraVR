@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using Helio.UI;
 using Lumora.Core.Assets;
+using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
@@ -31,16 +32,24 @@ public class ContextMenuItem
     // plate painted in FillColor (sRGB), for colour pickers. every other plate takes its colour from Tone
     public bool Swatch { get; set; }
 
-    // null = menu derives it from FillColor or toggle state, set only to force an outline
-    public float[]? OutlineColor { get; set; }
+    // plate colour set by content, linear and used exactly as is. words go dark or light to read on it
+    // null = ours from Colour, or a steady one from the label
+    public color? Paint { get; set; }
 
-    public float[] LabelColor { get; set; } = { 1f, 1f, 1f, 1f };
+    // colour for words and icon set by content, null = picked to read on the plate
+    public color? Ink { get; set; }
+
+    // what the plate says when the whole Label is more than it needs, a toggle whose label repeats its state or an undo
+    // that names the step. the hub still says all of Label
+    public string? Word { get; set; }
+
+    // comes from content, so we never guess one of our icons for its label
+    public bool Personal { get; set; }
 
     // root ring position, see ContextMenuGroup
     public ContextMenuGroup Group { get; set; } = ContextMenuGroup.Content;
 
-    // this action's own ActionColour, the same wherever it shows. null = one from the label, moved off any colour
-    // already on the page
+    // RingColour index, the same wherever this action shows. null = a steady one from the label
     public int? Colour { get; set; }
 
     // destroys, removes or leaves, the only items drawn red
@@ -128,6 +137,9 @@ public class ContextMenuPage
     // set when the page is this item's dial or pad, not a ring
     public ContextMenuItem? Dial { get; set; }
 
+    // the first ring, opened by a press on nothing. entries keep their places on it
+    internal bool IsRoot { get; set; }
+
     // ring puts its own Back on a page it went into, off for a page whose own item already goes back
     public bool ShowsBack { get; set; } = true;
 
@@ -143,7 +155,7 @@ public class ContextMenuPage
     }
 
     // created on first use so sources adding to one topic share the entry
-    public ContextMenuPage GetOrAddSubPage(string label, float[] fillColor)
+    public ContextMenuPage GetOrAddSubPage(string label, float[] fillColor, bool personal = false, int? colour = null)
     {
         foreach (var existing in Items)
         {
@@ -155,6 +167,8 @@ public class ContextMenuPage
         {
             Label = label,
             FillColor = fillColor,
+            Personal = personal,
+            Colour = colour,
             SubPage = subPage,
         });
         return subPage;
