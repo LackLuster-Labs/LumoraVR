@@ -14,16 +14,21 @@ namespace Lumora.Core.Components.UI;
 
 internal sealed class InventorySidebar
 {
-    public const float Width = 200f;
-    private const float RootHeight = 34f;
-    private const float RowHeight = 27f;
+    private const float RootHeight = 38f;
+    private const float RowHeight = 34f;
     private const float RowSpacing = 3f;
+    private const float Side = 10f;
+    private const float Top = 14f;
+    private const float Icon = 17f;
+    private const float Radius = 9f;
+    private const float FootHeight = 32f;
+    private const float SyncLine = 15f;
+    private static readonly color Hue = ActionColour.Of(ActionColour.Inventory);
     private const float RowInset = 12f;
     private const float Indent = 13f;
     private const float StepInset = 22f;
     private const float CountGutter = 40f;
     private const float MarkSize = 22f;
-    private const float Stripe = 3f;
     private static readonly Uri OwnIcon = new("res://Assets/Textures/Icons/inventory.svg");
 
     public readonly Slot Root;
@@ -47,11 +52,15 @@ internal sealed class InventorySidebar
     private readonly Slot _filters;
     private readonly List<Row> _filterRows = new();
     private readonly List<(RectTransform rect, InventoryPlace place)> _treeRects = new();
+    private readonly Slot _foot;
+    private readonly Text _sync;
     private readonly PillButton _newFolder;
     private readonly PillButton _addLink;
+    private int _syncLines = -1;
     private readonly RoundedPanel _incomingPanel;
     private readonly Text _incomingName;
     private readonly Chip _incomingCount;
+    private readonly Image _incomingGlyph;
     private bool _incomingHovered;
     private static color IncomingInk => InventoryCard.IncomingInk;
     private int _incoming = -1;
@@ -60,19 +69,14 @@ internal sealed class InventorySidebar
     public InventorySidebar(BrowserParts parts, Slot parent, Action newFolder, Action addLink)
     {
         _parts = parts;
-        Root = parent.AddSlot("Sidebar");
-        Root.AttachComponent<RectTransform>();
-        var element = Root.AttachComponent<LayoutElement>();
-        element.MinWidth.Value = Width;
-        element.PreferredWidth.Value = Width;
-        element.FlexibleWidth.Value = 0f;
-        element.FlexibleHeight.Value = 1f;
+        Root = SettingsUI.Child(parent, "Sidebar", float2.Zero, new float2(0f, 1f), float2.Zero, new float2(BigSideList.Width + 1f, 0f));
+        var rule = SettingsUI.Child(Root, "Rule", new float2(1f, 0f), float2.One, new float2(-1f, 0f), float2.Zero);
+        rule.AttachComponent<Image>().Tint.Value = BigPaint.Rule;
         _pictures = new PeoplePictureCache(Root.AddSlot("Pictures"));
 
         var viewport = Root.AddSlot("Viewport");
         _viewportRect = viewport.AttachComponent<RectTransform>();
         BrowserParts.Fill(_viewportRect);
-        _viewportRect.OffsetMax.Value = new float2(-(DashScrollbar.Width + RowSpacing), 0f);
         viewport.AttachComponent<Mask>().ShowShape.Value = false;
         var scroll = viewport.AttachComponent<ScrollRect>();
         scroll.RowsActOnRelease.Value = true;
@@ -84,19 +88,13 @@ internal sealed class InventorySidebar
         _contentRect.OffsetMin.Value = new float2(0f, -RootHeight);
         _contentRect.OffsetMax.Value = float2.Zero;
         scroll.Content.Target = _contentRect;
-        _scrollbar = DashScrollbar.OnRightEdge(Root, 0f, 0f, 0f);
+        _scrollbar = DashScrollbar.OnRightEdge(Root, 2f, Top, Top, 0.35f);
         _scrollbar.Bind(scroll, _viewportRect, _contentRect);
 
         var column = content.AttachComponent<VerticalLayout>();
         column.Spacing.Value = RowSpacing;
         column.StretchWidth.Value = true;
         column.StretchHeight.Value = false;
-
-        var heading = content.AddSlot("Heading");
-        heading.AttachComponent<RectTransform>();
-        BrowserParts.Height(heading, 22f);
-        LocaleTextRegistry.Bind(_parts.Label(heading, string.Empty, DashTheme.FontSmall, DashTheme.TextMuted,
-            BrowserParts.Weight.Semibold, TextHorizontalAlignment.Left, RowInset, 0f), InventoryScreenLocale.Inventories);
 
         _tree = content.AddSlot("Tree");
         _tree.AttachComponent<RectTransform>();
@@ -113,16 +111,10 @@ internal sealed class InventorySidebar
         var incoming = content.AddSlot("Incoming");
         incoming.AttachComponent<RectTransform>();
         BrowserParts.Height(incoming, RowHeight + 2f).Margin.Value = new float4(0f, 4f, 0f, 0f);
-        _incomingPanel = BrowserParts.Panel(incoming, color.Transparent, DashTheme.RadiusControl, IncomingInk.WithAlpha(0.4f), 1f);
-        var dot = incoming.AddSlot("Dot");
-        var dotRect = dot.AttachComponent<RectTransform>();
-        dotRect.AnchorMin.Value = new float2(0f, 0.5f);
-        dotRect.AnchorMax.Value = new float2(0f, 0.5f);
-        dotRect.OffsetMin.Value = new float2(RowInset + 3f, -4f);
-        dotRect.OffsetMax.Value = new float2(RowInset + 11f, 4f);
-        BrowserParts.Panel(dot, IncomingInk, 4f);
-        _incomingName = LocaleTextRegistry.Bind(_parts.Label(incoming, string.Empty, DashTheme.FontBody, IncomingInk, BrowserParts.Weight.Semibold,
-            TextHorizontalAlignment.Left, RowInset + 20f, CountGutter), InventoryScreenLocale.Incoming);
+        _incomingPanel = BrowserParts.Panel(incoming, color.Transparent, Radius);
+        _incomingGlyph = GlyphOf(incoming, "save", IncomingInk);
+        _incomingName = LocaleTextRegistry.Bind(_parts.Label(incoming, string.Empty, 14f, IncomingInk, BrowserParts.Weight.Semibold,
+            TextHorizontalAlignment.Left, RowInset + Icon + 10f, CountGutter), InventoryScreenLocale.Incoming);
         _incomingCount = _parts.AddChip(incoming, string.Empty, IncomingInk, DashTheme.TextOnLight, 30f);
         var countRect = _incomingCount.Root.GetComponent<RectTransform>()!;
         countRect.AnchorMin.Value = new float2(1f, 0.5f);
@@ -135,19 +127,10 @@ internal sealed class InventorySidebar
         incomingButton.Clicked += (_, _) => IncomingPicked?.Invoke();
         SetIncoming(0);
 
-        var spacer = content.AddSlot("Spacer");
-        spacer.AttachComponent<RectTransform>();
-        var spacerElement = spacer.AttachComponent<LayoutElement>();
-        spacerElement.MinHeight.Value = RowSpacing;
-        spacerElement.PreferredHeight.Value = RowSpacing;
-        spacerElement.FlexibleHeight.Value = 1f;
-        spacerElement.FlexibleWidth.Value = 1f;
-
-        var showHeading = content.AddSlot("ShowHeading");
-        showHeading.AttachComponent<RectTransform>();
-        BrowserParts.Height(showHeading, 22f);
-        LocaleTextRegistry.Bind(_parts.Label(showHeading, string.Empty, DashTheme.FontSmall, DashTheme.TextMuted,
-            BrowserParts.Weight.Semibold, TextHorizontalAlignment.Left, RowInset, 0f), InventoryScreenLocale.ShowHeading);
+        var line = content.AddSlot("Line");
+        line.AttachComponent<RectTransform>();
+        BrowserParts.Height(line, 1f).Margin.Value = new float4(2f, 8f, 2f, 8f);
+        line.AttachComponent<Image>().Tint.Value = BigPaint.Rule;
 
         _filters = content.AddSlot("Filters");
         _filters.AttachComponent<RectTransform>();
@@ -156,27 +139,44 @@ internal sealed class InventorySidebar
         filterColumn.StretchWidth.Value = true;
         filterColumn.StretchHeight.Value = false;
 
-        var divider = content.AddSlot("Divider");
-        divider.AttachComponent<RectTransform>();
-        var dividerElement = BrowserParts.Height(divider, 1f);
-        dividerElement.Margin.Value = new float4(0f, 6f, 0f, 6f);
-        divider.AttachComponent<Image>().Tint.Value = DashTheme.Divider;
-
-        var actions = content.AddSlot("Actions");
-        actions.AttachComponent<RectTransform>();
-        BrowserParts.Height(actions, DashTheme.ControlHeight);
+        _foot = SettingsUI.Child(Root, "Foot", float2.Zero, new float2(1f, 0f), new float2(Side, Top), new float2(-(Side + 1f), Top + FootHeight));
+        var actions = SettingsUI.Child(_foot, "Actions", float2.Zero, new float2(1f, 0f), float2.Zero, new float2(0f, FootHeight));
         var actionRow = actions.AttachComponent<HorizontalLayout>();
         actionRow.Spacing.Value = 6f;
         actionRow.StretchWidth.Value = true;
         actionRow.StretchHeight.Value = true;
-        _newFolder = _parts.AddButton(actions, InventoryScreenLocale.NewFolder.Resolve(), 0f, DashTheme.ControlHeight, DashTheme.Accent,
-            DashTheme.AccentHover, DashTheme.AccentPressed, DashTheme.OnAccent, BrowserParts.Weight.Semibold, newFolder);
-        _addLink = _parts.AddButton(actions, InventoryScreenLocale.AddLink.Resolve(), 0f, DashTheme.ControlHeight, DashTheme.Surface,
-            DashTheme.SurfaceHover, DashTheme.SurfacePressed, DashTheme.Text, BrowserParts.Weight.Semibold, addLink);
-        LocaleTextRegistry.Bind(_newFolder.Text, InventoryScreenLocale.NewFolder);
-        LocaleTextRegistry.Bind(_addLink.Text, InventoryScreenLocale.AddLink);
-        _newFolder.Text.Size.Value = DashTheme.FontBody;
-        _addLink.Text.Size.Value = DashTheme.FontBody;
+        _newFolder = FootButton(actions, InventoryScreenLocale.NewFolder, newFolder);
+        _addLink = FootButton(actions, InventoryScreenLocale.AddLink, addLink);
+        _sync = SettingsUI.Label(_foot, "Sync", _parts.FontFor(BrowserParts.Weight.Regular), 12f, DashTheme.TextMuted, TextHorizontalAlignment.Left,
+            float2.Zero, float2.One, new float2(2f, FootHeight + 6f), float2.Zero);
+        _sync.WordWrap.Value = true;
+        _sync.VerticalAlignment.Value = TextVerticalAlignment.Top;
+        _sync.HitTarget.Value = false;
+        SetSync(string.Empty, warns: false);
+    }
+
+    private PillButton FootButton(Slot row, in LocaleText word, Action press)
+    {
+        var button = _parts.AddButton(row, word.Resolve(), 0f, FootHeight, DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed,
+            DashTheme.Text, BrowserParts.Weight.Semibold, press);
+        LocaleTextRegistry.Bind(button.Text, word);
+        button.Text.Size.Value = DashTheme.FontSmall;
+        BrowserParts.SetOutline(button.Panel, BigPaint.CardRim, 1f);
+        return button;
+    }
+
+    // empty = no line and its room goes to the rows
+    public void SetSync(string words, bool warns)
+    {
+        BrowserParts.SetText(_sync, words);
+        BrowserParts.SetColor(_sync.Color, warns ? DashTheme.Warning : DashTheme.TextMuted);
+        int lines = words.Length == 0 ? 0 : System.Math.Min(3, BigAction.LinesFor(words, 12f, BigSideList.Width - Side * 2f - 4f));
+        if (lines == _syncLines)
+            return;
+        _syncLines = lines;
+        float foot = FootHeight + (lines > 0 ? 6f + lines * SyncLine : 0f);
+        SettingsUI.SetOffsets(SettingsUI.Rect(_foot), new float2(Side, Top), new float2(-(Side + 1f), Top + foot));
+        SettingsUI.SetOffsets(_viewportRect, new float2(Side, Top + foot + 8f), new float2(-(Side + 1f), -Top));
     }
 
     // the pill shows while anything waits, the row stays so Blocked from sharing is always reachable
@@ -190,11 +190,22 @@ internal sealed class InventorySidebar
         PaintIncoming();
     }
 
+    private static Image GlyphOf(Slot row, string icon, in color tint)
+    {
+        var glyph = SettingsUI.Child(row, "Glyph", new float2(0f, 0.5f), new float2(0f, 0.5f), new float2(RowInset, -Icon * 0.5f), new float2(RowInset + Icon, Icon * 0.5f)).AttachComponent<Image>();
+        glyph.Texture.Target = Dashboard.Of(row)?.IconProvider(icon)!;
+        glyph.PreserveAspect.Value = true;
+        glyph.HitTarget.Value = false;
+        glyph.Tint.Value = tint;
+        return glyph;
+    }
+
     private void PaintIncoming()
     {
         var fill = _incomingHovered ? IncomingInk.WithAlpha(0.22f) : _incoming > 0 ? IncomingInk.WithAlpha(0.12f) : color.Transparent;
         BrowserParts.SetColor(_incomingPanel.Color, fill);
         BrowserParts.SetColor(_incomingName.Color, _incoming > 0 || _incomingHovered ? IncomingInk : IncomingInk.WithAlpha(0.7f));
+        SettingsUI.SetTint(_incomingGlyph, _incomingName.Color.Value);
     }
 
     // new folder wherever the account can edit, links only land in its own inventory
@@ -250,31 +261,22 @@ internal sealed class InventorySidebar
         var slot = _tree.AddSlot(root.Place.Name);
         var rect = slot.AttachComponent<RectTransform>();
         BrowserParts.Height(slot, RootHeight);
-        var fill = lit ? root.Tint.WithAlpha(0.9f) : open ? root.Tint.WithAlpha(0.16f) : color.Transparent;
-        var panel = BrowserParts.Panel(slot, fill, DashTheme.RadiusControl, open && !lit ? root.Tint.WithAlpha(0.35f) : null, 1f);
-
-        if (root.IsGroup)
-        {
-            var stripe = slot.AddSlot("Stripe");
-            var stripeRect = stripe.AttachComponent<RectTransform>();
-            stripeRect.AnchorMin.Value = new float2(0f, 0f);
-            stripeRect.AnchorMax.Value = new float2(0f, 1f);
-            stripeRect.OffsetMin.Value = new float2(1f, 6f);
-            stripeRect.OffsetMax.Value = new float2(1f + Stripe, -6f);
-            BrowserParts.Panel(stripe, lit ? DashTheme.OnAccent : root.Tint, Stripe * 0.5f);
-        }
+        var hue = root.IsGroup ? root.Tint : Hue;
+        var fill = lit ? BigPaint.On(hue) : color.Transparent;
+        var panel = BrowserParts.Panel(slot, fill, Radius, lit ? BigPaint.OnRim(hue) : null, 1f);
 
         var markHost = slot.AddSlot("Mark");
         var markRect = markHost.AttachComponent<RectTransform>();
         markRect.AnchorMin.Value = new float2(0f, 0.5f);
         markRect.AnchorMax.Value = new float2(0f, 0.5f);
-        markRect.OffsetMin.Value = new float2(RowInset, -MarkSize * 0.5f);
-        markRect.OffsetMax.Value = new float2(RowInset + MarkSize, MarkSize * 0.5f);
+        float mark = root.IsGroup ? MarkSize : Icon;
+        markRect.OffsetMin.Value = new float2(RowInset, -mark * 0.5f);
+        markRect.OffsetMax.Value = new float2(RowInset + mark, mark * 0.5f);
         if (root.IsGroup)
         {
-            var mark = GroupMark.Build(markHost, _parts.FontFor(BrowserParts.Weight.Bold), 6f, 10f);
-            mark.Bind(_pictures, root.IconHash, MarkLetters(root), root.Place.Name, root.Tint);
-            _marks.Add((mark, root));
+            var picture = GroupMark.Build(markHost, _parts.FontFor(BrowserParts.Weight.Bold), 6f, 10f);
+            picture.Bind(_pictures, root.IconHash, MarkLetters(root), root.Place.Name, root.Tint);
+            _marks.Add((picture, root));
         }
         else
         {
@@ -283,20 +285,18 @@ internal sealed class InventorySidebar
             picture.URL.Value = OwnIcon;
             var image = markHost.AttachComponent<Image>();
             image.Texture.Target = picture;
-            image.Tint.Value = lit ? DashTheme.OnAccent : DashTheme.TextDim;
+            image.Tint.Value = lit ? Hue : DashTheme.TextDim;
         }
 
         // note keeps its width on the right, a long group name truncates with an ellipsis instead of running under it
-        float textLeft = RowInset + MarkSize + 9f;
-        float noteRoom = root.Note.Length > 0 ? 12f + root.Note.Length * 5.6f : 8f;
-        var name = _parts.Label(slot, BrowserParts.Truncate(root.Place.Name, 18), DashTheme.FontBody,
-            lit ? DashTheme.OnAccent : root.IsGroup ? root.Ink : DashTheme.Text, BrowserParts.Weight.Semibold,
-            TextHorizontalAlignment.Left, textLeft, noteRoom);
+        float textLeft = RowInset + mark + (root.IsGroup ? 5f : 10f);
+        float noteRoom = root.Note.Length > 0 ? 12f + BigAction.Letters(root.Note) * 0.9f : 8f;
+        var name = _parts.Label(slot, root.Place.Name, 14f, open ? DashTheme.Text : DashTheme.TextDim, BrowserParts.Weight.Semibold,
+            TextHorizontalAlignment.Left, textLeft, noteRoom).Shrinks();
         name.Ellipsis.Value = true;
         if (root.Note.Length > 0)
         {
-            _parts.Label(slot, root.Note, DashTheme.FontLabel,
-                lit ? DashTheme.OnAccent.WithAlpha(0.8f) : root.Warns ? DashTheme.Warning : DashTheme.TextMuted,
+            _parts.Label(slot, root.Note, DashTheme.FontLabel, root.Warns ? DashTheme.Warning : DashTheme.TextMuted,
                 root.Warns ? BrowserParts.Weight.Semibold : BrowserParts.Weight.Regular, TextHorizontalAlignment.Right, 0f, 9f);
         }
 
@@ -320,7 +320,7 @@ internal sealed class InventorySidebar
         var slot = _tree.AddSlot("Requests");
         BrowserParts.Height(slot, RowHeight);
         var fill = DashTheme.Warning.WithAlpha(0.12f);
-        var panel = BrowserParts.Panel(slot, fill, DashTheme.RadiusControl, DashTheme.Warning.WithAlpha(0.45f), 1f);
+        var panel = BrowserParts.Panel(slot, fill, Radius, DashTheme.Warning.WithAlpha(0.45f), 1f);
         _parts.Label(slot, InventoryScreenLocale.SidebarRequests(root.Requests).Resolve(), DashTheme.FontSmall, DashTheme.Warning,
             BrowserParts.Weight.Semibold, TextHorizontalAlignment.Left, StepInset, 6f);
         _parts.Label(slot, InventoryScreenLocale.Review.Resolve(), DashTheme.FontLabel, DashTheme.Warning.WithAlpha(0.8f), BrowserParts.Weight.Regular,
@@ -341,14 +341,16 @@ internal sealed class InventorySidebar
         var slot = _tree.AddSlot(step.Name);
         var rect = slot.AttachComponent<RectTransform>();
         BrowserParts.Height(slot, RowHeight);
-        var fill = last ? tint.WithAlpha(0.9f) : color.Transparent;
-        var panel = BrowserParts.Panel(slot, fill, DashTheme.RadiusControl);
+        if (!library && !shared && !root.IsGroup)
+            tint = Hue;
+        var fill = last ? BigPaint.On(tint) : color.Transparent;
+        var panel = BrowserParts.Panel(slot, fill, Radius, last ? BigPaint.OnRim(tint) : null, 1f);
         float inset = StepInset + (depth - 1) * Indent;
         string label = "› " + BrowserParts.Truncate(step.Name, System.Math.Max(8, 19 - depth));
         if (shared && !library && step.OwnerName.Length > 0)
             label += " · " + BrowserParts.Truncate(step.OwnerName, 8);
-        var ink = last ? (shared ? DashTheme.TextOnLight : DashTheme.OnAccent) : library ? InventoryCard.LibraryInk : shared ? InventoryCard.ShareInk : DashTheme.TextDim;
-        _parts.Label(slot, label, DashTheme.FontBody, ink, last ? BrowserParts.Weight.Semibold : BrowserParts.Weight.Regular,
+        var ink = last ? DashTheme.Text : library ? InventoryCard.LibraryInk : shared ? InventoryCard.ShareInk : DashTheme.TextDim;
+        _parts.Label(slot, label, DashTheme.FontSmall, ink, last ? BrowserParts.Weight.Semibold : BrowserParts.Weight.Regular,
             TextHorizontalAlignment.Left, inset, 6f);
         _treeRects.Add((rect, step));
         if (last)
@@ -401,17 +403,17 @@ internal sealed class InventorySidebar
         return null;
     }
 
-    public void AddFilter(int id, in LocaleText label)
+    public void AddFilter(int id, in LocaleText label, string icon)
     {
         var slot = _filters.AddSlot(LocaleManager.ResolveEnglish(in label));
         slot.AttachComponent<RectTransform>();
         BrowserParts.Height(slot, RowHeight);
-        var panel = BrowserParts.Panel(slot, color.Transparent, DashTheme.RadiusControl);
-        var name = LocaleTextRegistry.Bind(_parts.Label(slot, string.Empty, DashTheme.FontBody, DashTheme.TextDim,
-            BrowserParts.Weight.Semibold, TextHorizontalAlignment.Left, RowInset, CountGutter), in label);
-        var count = _parts.Label(slot, string.Empty, DashTheme.FontSmall, DashTheme.TextMuted,
+        var panel = BrowserParts.Panel(slot, color.Transparent, Radius);
+        var name = LocaleTextRegistry.Bind(_parts.Label(slot, string.Empty, 14f, DashTheme.TextDim,
+            BrowserParts.Weight.Semibold, TextHorizontalAlignment.Left, RowInset + Icon + 10f, CountGutter), in label);
+        var count = _parts.Label(slot, string.Empty, DashTheme.FontLabel, DashTheme.TextMuted,
             BrowserParts.Weight.Regular, TextHorizontalAlignment.Right, 0f, RowInset);
-        var row = new Row(id, panel, name, count, color.Transparent, false);
+        var row = new Row(id, panel, name, count, color.Transparent, false) { Glyph = GlyphOf(slot, icon, DashTheme.TextDim) };
         _filterRows.Add(row);
         var button = slot.AttachComponent<Button>();
         button.HoverEntered += _ => row.SetHovered(true);
@@ -449,6 +451,7 @@ internal sealed class InventorySidebar
         private readonly Text? _name;
         private readonly color _rest;
         private readonly bool _lit;
+        public Image? Glyph;
         private bool _hovered;
         private bool _selected;
 
@@ -478,12 +481,14 @@ internal sealed class InventorySidebar
         {
             if (_lit)
                 return;
-            var fill = _selected ? DashTheme.Accent : _hovered ? DashTheme.SurfaceHover : _rest;
-            BrowserParts.SetColor(_panel.Color, fill);
-            if (_name != null)
-                BrowserParts.SetColor(_name.Color, _selected ? DashTheme.OnAccent : DashTheme.TextDim);
-            if (Count != null)
-                BrowserParts.SetColor(Count.Color, _selected ? DashTheme.OnAccent.WithAlpha(0.85f) : DashTheme.TextMuted);
+            // a lit filter is a step dimmer than the open place, two equally bright rows would read as two open places
+            BrowserParts.SetColor(_panel.Color, _selected ? _hovered ? DashTheme.SurfaceHover : DashTheme.Surface : _hovered ? DashTheme.Surface : _rest);
+            if (_name == null)
+                return;
+            BrowserParts.SetOutline(_panel, _selected ? BigPaint.CardRim : color.Transparent, _selected ? 1f : 0f);
+            BrowserParts.SetColor(_name.Color, _selected ? DashTheme.Text : DashTheme.TextDim);
+            if (Glyph != null)
+                SettingsUI.SetTint(Glyph, _selected ? Hue : DashTheme.TextDim);
         }
     }
 }

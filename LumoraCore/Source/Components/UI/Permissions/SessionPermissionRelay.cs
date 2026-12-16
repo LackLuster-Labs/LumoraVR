@@ -52,25 +52,6 @@ public sealed class SessionPermissionRelay : Component
     }
 
     [SyncMethod]
-    public void OnRolePillPressed(Button button, UIInteractionContext context)
-    {
-        if (Resolve(button, out var row, out int index) && row.Item?.Tag is User user)
-            Panel!.AssignRole(user, index);
-    }
-
-    // handles every plain segmented row, joiner role and violation response
-    [SyncMethod]
-    public void OnPillPressed(Button button, UIInteractionContext context)
-    {
-        if (!Resolve(button, out var row, out int index) || row.Item is not ListingChoice choice)
-            return;
-        if (!choice.Interactable || index < 0 || index >= choice.Options.Count)
-            return;
-        choice.Write(index);
-        row.Bind(choice);
-    }
-
-    [SyncMethod]
     public void OnMatrixCellPressed(Button button, UIInteractionContext context)
     {
         if (!Resolve(button, out var row, out int index) || row.Item is not PermMatrixItem matrix)
@@ -123,27 +104,5 @@ public sealed class SessionPermissionRelay : Component
         bool allowed = Panel.CapAllows(roles[index], matrix.Domain);
         Panel.SetCap(roles[index].Name, matrix.Domain,
             allowed ? DataModelPermissionToggle.Deny : DataModelPermissionToggle.Grant);
-    }
-
-    [SyncMethod]
-    public void OnResetCapsPressed(Button button, UIInteractionContext context)
-    {
-        if (Resolve(button, out var row, out _) && row.Item is PermMatrixItem { Row: PermMatrixKind.Header } head
-            && head.ShowReset)
-            Panel!.ResetCapsToMode();
-    }
-
-    [SyncMethod]
-    public void OnKickPressed(Button button, UIInteractionContext context)
-    {
-        if (Resolve(button, out var row, out _) && row.Item?.Tag is User user)
-            Panel!.RequestKick(user);
-    }
-
-    [SyncMethod]
-    public void OnTempBanPressed(Button button, UIInteractionContext context)
-    {
-        if (Resolve(button, out var row, out _) && row.Item?.Tag is User user)
-            Panel!.RequestTempBan(user);
     }
 }

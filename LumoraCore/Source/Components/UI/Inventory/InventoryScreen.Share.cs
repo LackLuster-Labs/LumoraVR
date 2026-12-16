@@ -165,8 +165,7 @@ public sealed partial class InventoryScreen
         var title = PinnedTop(body, "Title", 18f, 28f);
         _parts.Label(title, InventoryScreenLocale.ShareTitle(BrowserParts.Truncate(entry.Name, 24)).Resolve(), DashTheme.FontHeading, DashTheme.Text, BrowserParts.Weight.Bold,
             TextHorizontalAlignment.Left, 0f, 140f);
-        var spawn = _parts.AddButton(body, InventoryScreenLocale.SpawnCard.Resolve(), 132f, 28f, ShareFill, InventoryCard.ShareInk.WithAlpha(0.45f),
-            InventoryCard.ShareInk.WithAlpha(0.55f), InventoryCard.ShareInk, BrowserParts.Weight.Semibold, () => SpawnLinkCard(_shareEntry));
+        var spawn = SheetButton(body, InventoryScreenLocale.SpawnCard.Resolve(), 132f, 28f, InventoryCard.ShareInk, () => SpawnLinkCard(_shareEntry));
         var spawnRect = spawn.Root.GetComponent<RectTransform>()!;
         spawnRect.AnchorMin.Value = new float2(1f, 1f);
         spawnRect.AnchorMax.Value = new float2(1f, 1f);
@@ -241,7 +240,7 @@ public sealed partial class InventoryScreen
     private void SectionLabel(Slot parent, string text, float y)
     {
         var slot = PinnedTop(parent, "Section", y, 18f);
-        _parts.Label(slot, text, DashTheme.FontLabel, DashTheme.TextMuted, BrowserParts.Weight.Semibold);
+        _parts.Label(slot, text, DashTheme.FontSmall, DashTheme.TextDim, BrowserParts.Weight.Semibold);
     }
 
     private void Mark(Slot row, string letters, in color tint, bool ring = false)
@@ -275,9 +274,9 @@ public sealed partial class InventoryScreen
             _parts.Label(slot, note, DashTheme.FontSmall, noteInk ?? DashTheme.TextMuted, BrowserParts.Weight.Regular, TextHorizontalAlignment.Right, 0f, 8f);
     }
 
-    private PillButton RowPill(Slot row, string text, float right, float width, in color fill, in color hover, in color ink, Action pressed)
+    private PillButton RowPill(Slot row, string text, float right, float width, color? hue, Action pressed)
     {
-        var pill = _parts.AddButton(row, text, width, ShareRow - 8f, fill, hover, hover, ink, BrowserParts.Weight.Semibold, pressed);
+        var pill = SheetButton(row, text, width, ShareRow - 8f, hue, pressed);
         BrowserParts.PinRight(pill.Root.GetComponent<RectTransform>()!, right, width, 1f);
         pill.SetEnabled(!_shareBusy);
         return pill;
@@ -294,7 +293,7 @@ public sealed partial class InventoryScreen
         }
         else
         {
-            Mark(row, InventoryScreenLocale.MeMark.Resolve(), DashTheme.Accent);
+            Mark(row, InventoryScreenLocale.MeMark.Resolve(), Hue);
             RowText(row, InventoryScreenLocale.You.Resolve(), DashTheme.Text, InventoryScreenLocale.OwnerNote.Resolve(), 0f);
         }
     }
@@ -310,9 +309,8 @@ public sealed partial class InventoryScreen
         var (note, noteInk) = GrantNote(grant);
         RowText(row, GrantName(grant), group ? GroupsFormat.Ink(groupInfo?.Color) : DashTheme.Text, note, noteInk: noteInk);
         bool writes = grant.Access == Inventory.AccessWrite;
-        RowPill(row, InventoryScreenLocale.Remove.Resolve(), 0f, 78f, GroupPaint.DangerFill, GroupPaint.DangerHover, DashTheme.Negative, () => TakeBack(grant));
-        RowPill(row, (writes ? InventoryScreenLocale.CanSave : InventoryScreenLocale.CanLook).Resolve(), 86f, 96f, writes ? ShareFill : DashTheme.Surface, DashTheme.SurfaceHover,
-            writes ? InventoryCard.ShareInk : DashTheme.TextDim,
+        RowPill(row, InventoryScreenLocale.Remove.Resolve(), 0f, 78f, DashTheme.Negative, () => TakeBack(grant));
+        RowPill(row, (writes ? InventoryScreenLocale.CanSave : InventoryScreenLocale.CanLook).Resolve(), 86f, 96f, writes ? InventoryCard.ShareInk : null,
             () => SetGrantAccess(grant, writes ? Inventory.AccessRead : Inventory.AccessWrite));
     }
 
@@ -354,9 +352,7 @@ public sealed partial class InventoryScreen
         TabPill(tabs, InventoryScreenLocale.TabFriends.Resolve(), 104f, _shareTab == ShareTab.Friends, () => { _shareTab = ShareTab.Friends; _sharePage = 0; RebuildShare(); });
         TabPill(tabs, InventoryScreenLocale.TabGroups.Resolve(), 180f, _shareTab == ShareTab.Groups, () => { _shareTab = ShareTab.Groups; _sharePage = 0; RebuildShare(); });
         bool writes = _shareAccess == Inventory.AccessWrite;
-        var gives = _parts.AddButton(tabs, (writes ? InventoryScreenLocale.TheyCanSave : InventoryScreenLocale.TheyCanLook).Resolve(), 130f, 26f, writes ? ShareFill : DashTheme.Surface,
-            DashTheme.SurfaceHover, DashTheme.SurfacePressed, writes ? InventoryCard.ShareInk : DashTheme.TextDim, BrowserParts.Weight.Semibold,
-            () => { _shareAccess = writes ? Inventory.AccessRead : Inventory.AccessWrite; RebuildShare(); });
+        var gives = SheetButton(tabs, (writes ? InventoryScreenLocale.TheyCanSave : InventoryScreenLocale.TheyCanLook).Resolve(), 130f, 26f, writes ? InventoryCard.ShareInk : null, () => { _shareAccess = writes ? Inventory.AccessRead : Inventory.AccessWrite; RebuildShare(); });
         BrowserParts.PinRight(gives.Root.GetComponent<RectTransform>()!, 0f, 130f, 0f);
 
         var reached = new HashSet<string>(StringComparer.Ordinal);
@@ -399,8 +395,7 @@ public sealed partial class InventoryScreen
             int at = i - first;
             float x = ShareInset + (at % 3) * (ShareChipWidth + 8f);
             float cy = Top + 30f + (at / 3) * 32f;
-            var chip = _parts.AddButton(body, string.Empty, ShareChipWidth, 28f, DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed,
-                DashTheme.Text, BrowserParts.Weight.Semibold, () => Grant(kind, id, name));
+            var chip = SheetButton(body, string.Empty, ShareChipWidth, 28f, null, () => Grant(kind, id, name));
             var rect = chip.Root.GetComponent<RectTransform>()!;
             rect.AnchorMin.Value = new float2(0f, 1f);
             rect.AnchorMax.Value = new float2(0f, 1f);
@@ -422,19 +417,16 @@ public sealed partial class InventoryScreen
             var pager = PinnedTop(body, "Pager", Top + 30f + 2 * 32f, 22f);
             _parts.Label(pager, $"{_sharePage + 1} / {pages}", DashTheme.FontSmall, DashTheme.TextDim, BrowserParts.Weight.Regular,
                 TextHorizontalAlignment.Right, 0f, 92f);
-            var next = _parts.AddButton(pager, "›", 36f, 22f, DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed, DashTheme.Text,
-                BrowserParts.Weight.Semibold, () => { _sharePage = (_sharePage + 1) % pages; RebuildShare(); });
+            var next = SheetButton(pager, "›", 36f, 22f, null, () => { _sharePage = (_sharePage + 1) % pages; RebuildShare(); });
             BrowserParts.PinRight(next.Root.GetComponent<RectTransform>()!, 0f, 36f, 0f);
-            var prev = _parts.AddButton(pager, "‹", 36f, 22f, DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed, DashTheme.Text,
-                BrowserParts.Weight.Semibold, () => { _sharePage = (_sharePage + pages - 1) % pages; RebuildShare(); });
+            var prev = SheetButton(pager, "‹", 36f, 22f, null, () => { _sharePage = (_sharePage + pages - 1) % pages; RebuildShare(); });
             BrowserParts.PinRight(prev.Root.GetComponent<RectTransform>()!, 42f, 36f, 0f);
         }
     }
 
     private void TabPill(Slot parent, string text, float left, bool on, Action pressed)
     {
-        var pill = _parts.AddButton(parent, text, 70f, 26f, on ? DashTheme.Accent : DashTheme.Surface, on ? DashTheme.AccentHover : DashTheme.SurfaceHover,
-            on ? DashTheme.AccentPressed : DashTheme.SurfacePressed, on ? DashTheme.OnAccent : DashTheme.TextDim, BrowserParts.Weight.Semibold, pressed);
+        var pill = SheetButton(parent, text, 70f, 26f, on ? Hue : null, pressed);
         var rect = pill.Root.GetComponent<RectTransform>()!;
         rect.AnchorMin.Value = new float2(0f, 0f);
         rect.AnchorMax.Value = new float2(0f, 1f);
@@ -452,14 +444,12 @@ public sealed partial class InventoryScreen
         var foot = body.AddSlot("Foot");
         BrowserParts.PinBottom(foot.AttachComponent<RectTransform>(), 16f, DashTheme.ControlHeight, ShareInset);
 
-        var done = _parts.AddButton(foot, InventoryScreenLocale.Done.Resolve(), 84f, DashTheme.ControlHeight, DashTheme.Accent, DashTheme.AccentHover, DashTheme.AccentPressed,
-            DashTheme.OnAccent, BrowserParts.Weight.Semibold, CloseShare);
+        var done = SheetButton(foot, InventoryScreenLocale.Done.Resolve(), 84f, DashTheme.ControlHeight, Hue, CloseShare);
         BrowserParts.PinRight(done.Root.GetComponent<RectTransform>()!, 0f, 84f, 0f);
         bool any = _shareListing != null && _shareListing.Grants.Count > 0;
         if (any)
         {
-            var stop = _parts.AddButton(foot, InventoryScreenLocale.StopSharing.Resolve(), 116f, DashTheme.ControlHeight, GroupPaint.DangerFill, GroupPaint.DangerHover,
-                GroupPaint.DangerHover, DashTheme.Negative, BrowserParts.Weight.Semibold, StopSharing);
+            var stop = SheetButton(foot, InventoryScreenLocale.StopSharing.Resolve(), 116f, DashTheme.ControlHeight, DashTheme.Negative, StopSharing);
             BrowserParts.PinRight(stop.Root.GetComponent<RectTransform>()!, 92f, 116f, 0f);
             stop.SetEnabled(!_shareBusy);
         }
@@ -468,8 +458,7 @@ public sealed partial class InventoryScreen
             return;
         if (open == null)
         {
-            var make = _parts.AddButton(foot, InventoryScreenLocale.LinkOn.Resolve(), 150f, DashTheme.ControlHeight, DashTheme.Surface, DashTheme.SurfaceHover,
-                DashTheme.SurfacePressed, InventoryCard.ShareInk, BrowserParts.Weight.Semibold, () => Grant(Inventory.SharePublic, null, string.Empty));
+            var make = SheetButton(foot, InventoryScreenLocale.LinkOn.Resolve(), 150f, DashTheme.ControlHeight, InventoryCard.ShareInk, () => Grant(Inventory.SharePublic, null, string.Empty));
             var rect = make.Root.GetComponent<RectTransform>()!;
             rect.AnchorMin.Value = new float2(0f, 0f);
             rect.AnchorMax.Value = new float2(0f, 1f);
@@ -478,15 +467,13 @@ public sealed partial class InventoryScreen
             make.SetEnabled(!_shareBusy);
             return;
         }
-        var copy = _parts.AddButton(foot, InventoryScreenLocale.CopyLink.Resolve(), 104f, DashTheme.ControlHeight, ShareFill, InventoryCard.ShareInk.WithAlpha(0.45f),
-            InventoryCard.ShareInk.WithAlpha(0.55f), InventoryCard.ShareInk, BrowserParts.Weight.Semibold, () => CopyLink(_shareEntry));
+        var copy = SheetButton(foot, InventoryScreenLocale.CopyLink.Resolve(), 104f, DashTheme.ControlHeight, InventoryCard.ShareInk, () => CopyLink(_shareEntry));
         var copyRect = copy.Root.GetComponent<RectTransform>()!;
         copyRect.AnchorMin.Value = new float2(0f, 0f);
         copyRect.AnchorMax.Value = new float2(0f, 1f);
         copyRect.OffsetMin.Value = new float2(0f, 0f);
         copyRect.OffsetMax.Value = new float2(104f, 0f);
-        var off = _parts.AddButton(foot, InventoryScreenLocale.LinkOff.Resolve(), 84f, DashTheme.ControlHeight, DashTheme.Surface, DashTheme.SurfaceHover,
-            DashTheme.SurfacePressed, DashTheme.TextDim, BrowserParts.Weight.Semibold, () => TakeBack(open));
+        var off = SheetButton(foot, InventoryScreenLocale.LinkOff.Resolve(), 84f, DashTheme.ControlHeight, null, () => TakeBack(open));
         var offRect = off.Root.GetComponent<RectTransform>()!;
         offRect.AnchorMin.Value = new float2(0f, 0f);
         offRect.AnchorMax.Value = new float2(0f, 1f);

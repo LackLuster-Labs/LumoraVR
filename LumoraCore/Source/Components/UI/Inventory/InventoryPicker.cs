@@ -283,7 +283,7 @@ internal sealed class PeopleTileRowTemplate : ListingRowTemplate
         var thumb = PeopleThumb.Build(thumbHost, _fonts.Strong, DashTheme.RadiusControl, DashTheme.FontTitle, glyph: true);
         var name = SettingsUI.Label(slot, "Name", _fonts.Medium, DashTheme.FontSmall, DashTheme.Text, TextHorizontalAlignment.Left,
             new float2(0f, 0f), new float2(1f, 0f), new float2(Inset + 2f, 18f), new float2(-Inset, 36f));
-        var meta = SettingsUI.Label(slot, "Meta", _fonts.Body, DashTheme.FontLabel - 1f, DashTheme.TextMuted, TextHorizontalAlignment.Left,
+        var meta = SettingsUI.Label(slot, "Meta", _fonts.Body, DashTheme.FontLabel - 0.5f, DashTheme.TextMuted, TextHorizontalAlignment.Left,
             new float2(0f, 0f), new float2(1f, 0f), new float2(Inset + 2f, 4f), new float2(-Inset, 18f));
         _register(press, owner, index);
         slot.ActiveSelf.Value = false;

@@ -5,6 +5,7 @@ using System;
 using Helio.UI;
 using Helio.UI.Listing;
 using Lumora.Core.Assets;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
@@ -56,10 +57,6 @@ internal sealed class GroupMark
 
 internal static class GroupBand
 {
-    public static Slot Right(Slot row, string name, float right, float width, float height = GroupMetrics.PillHeight)
-        => SettingsUI.Child(row, name, new float2(1f, 0.5f), new float2(1f, 0.5f),
-            new float2(-(right + width), -height * 0.5f), new float2(-right, height * 0.5f));
-
     public static Slot Left(Slot row, string name, float left, float width, float height = GroupMetrics.PillHeight)
         => SettingsUI.Child(row, name, new float2(0f, 0.5f), new float2(0f, 0.5f),
             new float2(left, -height * 0.5f), new float2(left + width, height * 0.5f));
@@ -67,22 +64,15 @@ internal static class GroupBand
     public static void PaintAction(SettingsChip chip, string label, bool enabled, bool danger, bool lit)
     {
         ListingStyle.SetText(chip.Text, label);
-        if (danger)
+        if (chip.Slot.GetComponentInParents<GroupsScreen>() != null)
+            GroupsScreen.Paint(chip, danger, lit);
+        else if (danger)
             chip.SetPaint(GroupPaint.DangerFill, GroupPaint.DangerHover, DashTheme.Outline, DashTheme.Negative);
         else if (lit)
-            chip.SetPaint(DashTheme.Accent, DashTheme.AccentHover, DashTheme.Accent, DashTheme.OnAccent);
+            chip.SetPaint(BigPaint.Main(DashTheme.Accent), BigPaint.Main(DashTheme.Accent, hovered: true), DashTheme.Accent, DashTheme.Text);
         else
             chip.SetPaint(DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.Outline, DashTheme.TextDim);
         chip.SetInteractable(enabled);
-    }
-
-    // not pressable, no accent fill, only the label
-    public static void PaintChip(SettingsChip chip, string label, bool lit)
-    {
-        ListingStyle.SetText(chip.Text, label);
-        chip.SetPaint(lit ? DashTheme.AccentSoft : DashTheme.Field, lit ? DashTheme.AccentSoft : DashTheme.Field,
-            color.Transparent, lit ? DashTheme.Text : DashTheme.TextDim);
-        chip.SetInteractable(false);
     }
 }
 
@@ -150,26 +140,15 @@ internal static class GroupsFormat
     }
 
     public static string ShortDate(DateTime? when)
-        => when.HasValue ? when.Value.ToLocalTime().ToString("yyyy-MM-dd") : "soon";
+        => when.HasValue ? PlayerCulture.Day(when.Value) : "soon";
 
     public static string LongDate(DateTime when)
-        => when.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+        => PlayerCulture.Day(when) + ", " + when.ToLocalTime().ToString("t", PlayerCulture.Current);
 
     public static string ShortId(string userId)
     {
         if (string.IsNullOrEmpty(userId))
             return "?";
         return userId.Length <= 10 ? userId : userId.Substring(0, 10);
-    }
-
-    // estimates wrapped lines from chars per line, generous on purpose. too tall is padding, too short
-    // cuts the last line off
-    public static float ProseHeight(string text, float width, float size)
-    {
-        int perLine = System.Math.Max(8, (int)(width / (size * PeopleMetrics.GlyphWidth)));
-        int lines = 0;
-        foreach (var paragraph in text.Split('\n'))
-            lines += System.Math.Max(1, (paragraph.Length + perLine - 1) / perLine);
-        return lines * size * PeopleMetrics.LineHeight + 4f;
     }
 }

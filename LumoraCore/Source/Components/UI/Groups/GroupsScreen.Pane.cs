@@ -3,7 +3,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using Helio.UI;
 using Helio.UI.Listing;
 using Lumora.Core.Localization;
@@ -20,7 +19,7 @@ public sealed partial class GroupsScreen
 
     private enum PaneView { Empty, Group, Create, Pick }
 
-    private enum GroupPick { Icon, Banner }
+    internal enum GroupPick { Icon, Banner }
 
     private enum GroupTab { About, Members, Posts, Admin }
 
@@ -63,9 +62,9 @@ public sealed partial class GroupsScreen
     private void BuildGroupPane(Slot pane)
     {
         _bodyArea = SettingsUI.Fill(pane, "Body");
-        var viewport = SettingsUI.Fill(_bodyArea, "Viewport", 0f, 0f, DashScrollbar.Width + ScrollbarGap, 0f);
-        _body = ListingView.Attach(viewport, HouseStyle(), Templates(), _bodyItems);
-        _bodyBar = DashScrollbar.OnRightEdge(_bodyArea, 0f, 0f, 0f);
+        var viewport = SettingsUI.Fill(_bodyArea, "Viewport");
+        _body = ListingView.Attach(viewport, HouseStyle(), Templates(_bodyFit), _bodyItems);
+        _bodyBar = BigPane.SlimBar(_bodyArea);
         _bodyBar.Bind(_body.Scroll, SettingsUI.Rect(viewport), _body.ContentSlot == null ? null : SettingsUI.Rect(_body.ContentSlot), MarkDirty);
 
         BuildGroupHeader(pane);
@@ -108,7 +107,7 @@ public sealed partial class GroupsScreen
         _actions.AttachComponent<DrawBatchRoot>();
 
         _switch = SettingsUI.Child(header, "Switch", new float2(1f, 1f), new float2(1f, 1f), float2.Zero, float2.Zero);
-        SettingsUI.Panel(_switch, DashTheme.Field.WithAlpha(0.6f), DashTheme.Outline, DashTheme.RadiusControl + 1f);
+        SettingsUI.Panel(_switch, DashTheme.Field, BigPaint.CardRim, DashTheme.RadiusControl + 1f);
         for (int i = 0; i < TabCount; i++)
         {
             int index = i;
@@ -135,7 +134,7 @@ public sealed partial class GroupsScreen
         _titleText = SettingsUI.Label(header, "Title", _fonts.Strong, DashTheme.FontTitle, DashTheme.Text, TextHorizontalAlignment.Left,
             new float2(0f, 0f), new float2(1f, 1f), new float2(44f, 0f), new float2(-8f, 0f), shrinkToFit: true);
         _titleTextRect = SettingsUI.Rect(_titleText.Slot);
-        _titleSub = SettingsUI.Label(header, "Sub", _fonts.Body, DashTheme.FontSmall, DashTheme.TextMuted, TextHorizontalAlignment.Left,
+        _titleSub = SettingsUI.Label(header, "Sub", _fonts.Body, DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Left,
             new float2(0f, 0f), new float2(1f, 0f), new float2(44f, 0f), new float2(-8f, 16f));
         _titleSubRect = SettingsUI.Rect(_titleSub.Slot);
         SettingsUI.Divider(header, "Rule");
@@ -148,14 +147,14 @@ public sealed partial class GroupsScreen
         var column = SettingsUI.Child(_emptyPane, "Column", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f),
             new float2(-200f, -80f), new float2(200f, 80f));
         var tile = SettingsUI.Child(column, "Icon", new float2(0.5f, 1f), new float2(0.5f, 1f), new float2(-28f, -56f), new float2(28f, 0f));
-        SettingsUI.Panel(tile, DashTheme.AccentSoft, color.Transparent, 14f);
+        SettingsUI.Panel(tile, BigPaint.Soft(Hue), color.Transparent, 14f);
         var glyph = SettingsUI.Child(tile, "Glyph", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f), new float2(-15f, -15f), new float2(15f, 15f));
         var image = glyph.AttachComponent<Image>();
         if (_dashboard != null)
             image.Texture.Target = _dashboard.IconProvider("groups");
         image.PreserveAspect.Value = true;
         image.HitTarget.Value = false;
-        image.Tint.Value = DashTheme.Accent;
+        image.Tint.Value = Hue;
         var title = SettingsUI.Label(column, "Title", _fonts.Medium, DashTheme.FontHeading, DashTheme.Text, TextHorizontalAlignment.Center,
             new float2(0f, 1f), new float2(1f, 1f), new float2(0f, -96f), new float2(0f, -68f), shrinkToFit: true);
         title.Content.Value = GroupsLocale.PickGroup.Resolve();
@@ -407,7 +406,7 @@ public sealed partial class GroupsScreen
             if (shown.Mature)
                 x += _tags[tag++].Place(GroupsLocale.Mature.Resolve(), DashTheme.Accent, x, top, height) + 6f;
             if (!string.IsNullOrEmpty(shown.MyRole))
-                x += _tags[tag++].Place(shown.MyRole!, GroupsFormat.RoleTint(shown.MyRole), x, top, height) + 6f;
+                x += _tags[tag++].Place(GroupsLocale.Role(shown.MyRole), GroupsFormat.RoleTint(shown.MyRole), x, top, height) + 6f;
             else if (InviteFor(shown.Id) != null)
                 x += _tags[tag++].Place(GroupsLocale.Invited.Resolve(), DashTheme.Accent, x, top, height) + 6f;
         }
@@ -475,7 +474,7 @@ public sealed partial class GroupsScreen
                 GroupTab.Admin => GroupsLocale.TabAdmin.Resolve(),
                 _ => GroupsLocale.TabAbout.Resolve(),
             };
-            GroupBand.PaintAction(chip, label, true, false, tab == _tab);
+            PaintTab(chip, label, tab == _tab);
         }
     }
 
@@ -500,15 +499,7 @@ public sealed partial class GroupsScreen
 
         float x = 0f;
         void Pill(string slotName, LocaleText label, bool lit, bool danger, Action onClick, bool enabled = true)
-        {
-            string text = label.Resolve();
-            float width = MathF.Max(84f, 26f + text.Length * 7.4f);
-            var host = SettingsUI.Child(strip, slotName, float2.Zero, new float2(0f, 1f), new float2(x, 0f), new float2(x + width, 0f));
-            var chip = SettingsChip.Build(host, _fonts.Medium, DashTheme.FontSmall, DashTheme.RadiusControl);
-            GroupBand.PaintAction(chip, text, enabled, danger, lit);
-            chip.Button.Clicked += (_, _) => onClick();
-            x += width + GroupMetrics.PillGap;
-        }
+            => x += AddPill(strip, slotName, label, lit, danger, represented, onClick, enabled, x) + GroupMetrics.PillGap;
 
         if (loaded != null)
         {
@@ -591,14 +582,17 @@ public sealed partial class GroupsScreen
         if (width > 40f)
             return width;
         float pane = _groupPane != null ? SettingsUI.Rect(_groupPane).ArrangedRect.width : 0f;
-        return pane > 40f ? pane - DashScrollbar.Width - ScrollbarGap : 480f;
+        return pane > 40f ? pane : 480f;
     }
 
-    private void AddNote(string key, LocaleText text, color? tint = null, bool wrap = false)
-        => _bodyItems.AddRoot(new PeopleNoteItem(key, text) { Tint = tint ?? DashTheme.TextMuted, Wrap = wrap, Height = wrap ? 40f : GroupMetrics.NoteHeight });
+    private void AddNote(string key, LocaleText text, color? tint = null)
+        => _bodyItems.AddRoot(new GroupNoteItem(key, text) { Tint = tint ?? DashTheme.TextMuted });
+
+    private void AddEmpty(string key, LocaleText text)
+        => _bodyItems.AddRoot(new ListingLabel(key, text) { Interactable = false });
 
     private void AddFact(string key, LocaleText label, string value)
-        => _bodyItems.AddRoot(new PeopleFactItem(key, label, value));
+        => _bodyItems.AddRoot(new ListingLabel(key, label, () => value));
 
     private static string Counted(LocaleText title, int count) => title.Resolve() + "  " + count;
 
@@ -610,19 +604,19 @@ public sealed partial class GroupsScreen
             _tab = GroupTab.About;
 
         if (!string.IsNullOrEmpty(_paneError))
-            AddNote("error", _paneError!, DashTheme.Negative, wrap: true);
+            AddNote("error", _paneError!, DashTheme.Negative);
 
         if (group == null)
         {
             if (_groupLoad == LoadState.Error)
-                AddNote("load.error", _groupLoadError ?? GroupsLocale.LoadFailed.Resolve(), DashTheme.Negative, wrap: true);
+                AddNote("load.error", _groupLoadError ?? GroupsLocale.LoadFailed.Resolve(), DashTheme.Negative);
             else
                 AddNote("loading", GroupsLocale.Loading);
             return;
         }
 
         if (RequestPending(group))
-            AddNote("request.pending", GroupsLocale.RequestPendingNote, wrap: true);
+            AddNote("request.pending", GroupsLocale.RequestPendingNote);
 
         switch (_tab)
         {
@@ -649,24 +643,19 @@ public sealed partial class GroupsScreen
         _bodyItems.AddRoot(new ListingHeader("h.about", GroupsLocale.SectionAbout));
         bool hasBio = !string.IsNullOrWhiteSpace(group.Description);
         string bio = hasBio ? group.Description : GroupsLocale.NoBio.Resolve();
-        _bodyItems.AddRoot(new PeopleProseItem("about")
-        {
-            Text = bio,
-            Muted = !hasBio,
-            Height = GroupsFormat.ProseHeight(bio, BodyWidth() - 28f, DashTheme.FontBody) + 20f,
-        });
+        _bodyItems.AddRoot(new ListingLabel("about", LocaleText.Plain(bio)) { Kind = KindProse, Interactable = hasBio });
 
         _bodyItems.AddRoot(new ListingHeader("h.details", GroupsLocale.SectionDetails));
         bool library = IsLibrary(group);
         if (library)
-            AddNote("library.staff", GroupsLocale.LibraryStaffMembers, wrap: true);
+            AddNote("library.staff", GroupsLocale.LibraryStaffMembers);
         if (group.Tag.Length > 0)
             AddFact("fact.tag", GroupsLocale.FieldTag, group.Tag);
         AddFact("fact.members", GroupsLocale.SectionMembers, GroupsLocale.Members(group.MemberCount).Resolve());
         if (!library)
             AddFact("fact.door", GroupsLocale.FieldVisibility, GroupsFormat.Visibility(group.Visibility));
         if (IsMember(group))
-            AddFact("fact.role", GroupsLocale.FactRole, group.MyRole!);
+            AddFact("fact.role", GroupsLocale.FactRole, GroupsLocale.Role(group.MyRole));
         if (group.CreatedAt > DateTime.MinValue.AddDays(1))
             AddFact("fact.started", GroupsLocale.FactStarted, PeopleFormat.MonthYear(group.CreatedAt));
 
@@ -704,9 +693,9 @@ public sealed partial class GroupsScreen
         });
 
         if (group.StorageStatus == "Grace")
-            AddNote("storage.grace", GroupsLocale.StorageGrace(GroupsFormat.ShortDate(group.StorageLockAt)), DashTheme.Warning, wrap: true);
+            AddNote("storage.grace", GroupsLocale.StorageGrace(GroupsFormat.ShortDate(group.StorageLockAt)), DashTheme.Warning);
         else if (group.StorageStatus == "Locked")
-            AddNote("storage.locked", GroupsLocale.StorageLocked, DashTheme.Negative, wrap: true);
+            AddNote("storage.locked", GroupsLocale.StorageLocked, DashTheme.Negative);
 
         if (group.MyRole == "Owner")
             BuildShare(group);
@@ -721,19 +710,19 @@ public sealed partial class GroupsScreen
 
         if (pool.Status == "Locked")
         {
-            AddNote("share.locked", GroupsLocale.ShareLocked, DashTheme.TextDim, wrap: true);
+            AddNote("share.locked", GroupsLocale.ShareLocked);
             return;
         }
         if (pool.TotalBytes <= 0)
         {
-            AddNote("share.none", GroupsLocale.ShareNone, DashTheme.TextDim, wrap: true);
+            AddNote("share.none", GroupsLocale.ShareNone);
             return;
         }
 
         AddNote("share.total", pool.Groups.Count == 1
             ? GroupsLocale.OwnerPoolOne(GroupsFormat.Bytes(pool.TotalBytes), GroupsFormat.Bytes(pool.UsedBytes))
             : GroupsLocale.OwnerPool(GroupsFormat.Bytes(pool.TotalBytes), pool.Groups.Count, GroupsFormat.Bytes(pool.UsedBytes)),
-            DashTheme.TextDim, wrap: true);
+            DashTheme.TextDim);
 
         long pinnedElsewhere = 0;
         long evenOthers = 0;
@@ -769,8 +758,7 @@ public sealed partial class GroupsScreen
 
         if (row.PinnedBytes.HasValue)
         {
-            _bodyItems.AddRoot(new GroupActionsItem("share.even")
-                .Add(GroupsLocale.SplitEvenly.Resolve(), GroupAction.EvenShare, danger: false, lit: false, width: 130f));
+            _bodyItems.AddRoot(new GroupActionsItem("share.even").Add(GroupsLocale.SplitEvenly.Resolve(), GroupAction.EvenShare));
         }
     }
 
@@ -781,10 +769,10 @@ public sealed partial class GroupsScreen
         _bodyItems.AddRoot(new ListingHeader("h.members", Counted(GroupsLocale.SectionMembers, _members.Count)));
         bool library = IsLibrary(group);
         if (library)
-            AddNote("members.library", GroupsLocale.LibraryStaffMembers, wrap: true);
+            AddNote("members.library", GroupsLocale.LibraryStaffMembers);
         if (_members.Count == 0)
         {
-            AddNote("members.empty", GroupsLocale.MembersEmpty);
+            AddEmpty("members.empty", GroupsLocale.MembersEmpty);
             return;
         }
 
@@ -809,11 +797,12 @@ public sealed partial class GroupsScreen
             var entry = _members[i];
             bool self = entry.UserId == me;
             bool below = RankOf(entry.Role) > myRank;
-            var item = new GroupMemberItem("member." + entry.UserId)
+            var item = new GroupMemberItem("member." + entry.UserId, DisplayName(entry.Username, entry.UserId))
             {
                 UserId = entry.UserId,
-                Name = DisplayName(entry.Username, entry.UserId),
                 Role = entry.Role,
+                AvatarHash = entry.AvatarHash,
+                Animated = entry.AnimatedPictures,
                 IsSelf = self,
                 Line = entry.JoinedAt > DateTime.MinValue.AddDays(1)
                     ? GroupsLocale.JoinedOn(PeopleFormat.MonthYear(entry.JoinedAt)).Resolve()
@@ -821,7 +810,17 @@ public sealed partial class GroupsScreen
             };
             if (manage)
             {
-                item.Roles = below && !self ? assignable : Array.Empty<string>();
+                if (below && !self)
+                {
+                    string id = entry.UserId, role = entry.Role;
+                    item.Options = Array.ConvertAll(assignable, GroupsLocale.Role);
+                    item.Read = () => Array.IndexOf(assignable, role);
+                    item.Write = index =>
+                    {
+                        if (index >= 0 && index < assignable.Length && assignable[index] != role)
+                            SetMemberRole(id, assignable[index]);
+                    };
+                }
                 item.ShowMakeOwner = owner && !self;
             }
             // admins set anyone's slice, a rung below them that is given it only sets those under it
@@ -863,7 +862,7 @@ public sealed partial class GroupsScreen
 
         if (_events.Count == 0)
         {
-            AddNote("events.empty", GroupsLocale.EventsEmpty);
+            AddEmpty("events.empty", GroupsLocale.EventsEmpty);
             return;
         }
 
@@ -877,10 +876,10 @@ public sealed partial class GroupsScreen
             {
                 EventId = entry.Id,
                 Title = entry.Title,
-                Meta = where + local.ToString("ddd HH:mm", CultureInfo.InvariantCulture) + ",  "
+                Meta = where + local.ToString("ddd HH:mm", PlayerCulture.Current) + ",  "
                     + GroupsLocale.HostedBy(MemberName(entry.HostUserId)).Resolve(),
-                Month = local.ToString("MMM", CultureInfo.InvariantCulture).ToUpperInvariant(),
-                Day = local.Day.ToString(CultureInfo.InvariantCulture),
+                Month = local.ToString("MMM", PlayerCulture.Current).ToUpper(PlayerCulture.Current),
+                Day = local.Day.ToString(PlayerCulture.Current),
                 Tint = tint,
                 CanDelete = entry.HostUserId == MyId || RankOf(group.MyRole) <= RankOf("Moderator"),
                 // Builder and up, same rank that can post the event. opens the create form prefilled, nothing is
@@ -900,6 +899,7 @@ public sealed partial class GroupsScreen
         {
             _bodyItems.AddRoot(new GroupFormItem("news.new")
             {
+                Multiline = true,
                 PillLabel = GroupsLocale.Post.Resolve(),
                 Pill = GroupAction.PostAnnouncement,
                 Submit = () => Dispatch(GroupAction.PostAnnouncement, string.Empty, string.Empty),
@@ -909,11 +909,10 @@ public sealed partial class GroupsScreen
 
         if (_announcements.Count == 0)
         {
-            AddNote("news.empty", GroupsLocale.AnnouncementsEmpty);
+            AddEmpty("news.empty", GroupsLocale.AnnouncementsEmpty);
             return;
         }
 
-        float width = BodyWidth() - 28f;
         for (int i = 0; i < _announcements.Count; i++)
         {
             var entry = _announcements[i];
@@ -923,7 +922,6 @@ public sealed partial class GroupsScreen
                 Text = entry.Text,
                 Meta = GroupsLocale.PostedBy(MemberName(entry.AuthorId), GroupsFormat.LongDate(entry.CreatedAt)).Resolve(),
                 CanDelete = entry.AuthorId == MyId || RankOf(group.MyRole) <= RankOf("Moderator"),
-                Height = 48f + GroupsFormat.ProseHeight(entry.Text, width, DashTheme.FontBody),
             });
         }
     }
@@ -940,7 +938,7 @@ public sealed partial class GroupsScreen
         if (_adminLoad == LoadState.Loading)
             AddNote("admin.loading", GroupsLocale.Loading);
         else if (_adminLoad == LoadState.Error && !string.IsNullOrEmpty(_adminLoadError))
-            AddNote("admin.error", _adminLoadError!, DashTheme.Negative, wrap: true);
+            AddNote("admin.error", _adminLoadError!, DashTheme.Negative);
 
         bool owner = group.MyRole == "Owner";
         if (IsAdmin(group) && !BuildGroupSettings(group))
@@ -954,8 +952,12 @@ public sealed partial class GroupsScreen
         if (owner)
         {
             _bodyItems.AddRoot(new ListingHeader("h.danger", GroupsLocale.SectionDanger));
-            _bodyItems.AddRoot(new GroupActionsItem("danger.delete")
-                .Add(GroupsLocale.DeleteGroup.Resolve(), GroupAction.DeleteGroup, danger: true, lit: false, width: 140f));
+            _bodyItems.AddRoot(new ListingAction("danger.delete", GroupsLocale.DeleteGroup)
+            {
+                ButtonLabel = GroupsLocale.Delete,
+                Destructive = true,
+                Invoke = () => Dispatch(GroupAction.DeleteGroup, string.Empty, string.Empty),
+            });
         }
     }
 
@@ -1002,7 +1004,7 @@ public sealed partial class GroupsScreen
         _bodyItems.AddRoot(new GroupActionsItem("edit.save").Add(GroupsLocale.Save.Resolve(), GroupAction.Save, danger: false, lit: true));
         if (library)
         {
-            AddNote("admin.library", GroupsLocale.LibraryStaffMembers, wrap: true);
+            AddNote("admin.library", GroupsLocale.LibraryStaffMembers);
             return false;
         }
 
@@ -1015,12 +1017,13 @@ public sealed partial class GroupsScreen
     private void BuildPermits(GroupInfo group)
     {
         _bodyItems.AddRoot(new ListingHeader("h.permits", GroupsLocale.SectionPermissions));
-        AddNote("permits.hint", GroupsLocale.PermitsHint, wrap: true);
+        AddNote("permits.hint", GroupsLocale.PermitsHint);
         int mine = RankOf(group.MyRole);
         var offered = new List<string>();
         for (int i = System.Math.Max(0, mine); i < GroupPermits.Roles.Length; i++)
             offered.Add(GroupPermits.Roles[i]);
-        var options = offered.ToArray();
+        var ladder = offered.ToArray();
+        var options = Array.ConvertAll(ladder, GroupsLocale.Role);
         foreach (var entry in GroupPermits.All)
         {
             string key = entry.Key;
@@ -1030,18 +1033,18 @@ public sealed partial class GroupsScreen
                 AddFact("permit." + key, entry.Label, GroupPermits.Reach(current) + "  ·  " + GroupsLocale.PermitHeld.Resolve());
                 continue;
             }
-            _bodyItems.AddRoot(new GroupSegmentItem("permit." + key, entry.Label)
+            _bodyItems.AddRoot(new ListingChoice("permit." + key, entry.Label)
             {
+                DetailText = key == GroupPermits.OpenUnpublishedWorlds ? GroupsLocale.PermitsUnpublished : LocaleText.Empty,
                 Options = options,
-                Read = () => Array.IndexOf(options, PermitPick(key)),
+                Read = () => Array.IndexOf(ladder, PermitPick(key)),
                 Write = index =>
                 {
-                    if (index >= 0 && index < options.Length)
-                        _editPermits[key] = options[index];
+                    if (index >= 0 && index < ladder.Length)
+                        _editPermits[key] = ladder[index];
                 },
             });
         }
-        AddNote("permits.unpublished", GroupsLocale.PermitsUnpublished, wrap: true);
         _bodyItems.AddRoot(new GroupActionsItem("permits.save").Add(GroupsLocale.Save.Resolve(), GroupAction.Save, danger: false, lit: true));
     }
 
@@ -1052,7 +1055,7 @@ public sealed partial class GroupsScreen
     {
         _bodyItems.AddRoot(new ListingHeader("h.requests", Counted(GroupsLocale.SectionRequests, _requests.Count)));
         if (_requests.Count == 0)
-            AddNote("requests.empty", GroupsLocale.RequestsEmpty);
+            AddEmpty("requests.empty", GroupsLocale.RequestsEmpty);
         for (int i = 0; i < _requests.Count; i++)
         {
             var entry = _requests[i];
@@ -1061,6 +1064,8 @@ public sealed partial class GroupsScreen
                 UserId = entry.UserId,
                 Name = DisplayName(entry.Username, entry.UserId),
                 Note = GroupsLocale.AskedOn(GroupsFormat.LongDate(entry.RequestedAt)).Resolve(),
+                AvatarHash = entry.AvatarHash,
+                Animated = entry.AnimatedPictures,
                 PrimaryLabel = GroupsLocale.Approve.Resolve(),
                 Primary = GroupAction.Approve,
                 PrimaryLit = true,
@@ -1071,8 +1076,11 @@ public sealed partial class GroupsScreen
         }
 
         _bodyItems.AddRoot(new ListingHeader("h.invites", Counted(GroupsLocale.SectionInvites, _invites.Count)));
-        _bodyItems.AddRoot(new GroupActionsItem("invite.friend")
-            .Add(GroupsLocale.InviteFriend.Resolve(), GroupAction.InviteFriend, lit: true, width: 160f));
+        _bodyItems.AddRoot(new ListingAction("invite.friend", GroupsLocale.InviteFriend)
+        {
+            ButtonLabel = GroupsLocale.Invite,
+            Invoke = () => Dispatch(GroupAction.InviteFriend, string.Empty, string.Empty),
+        });
         _bodyItems.AddRoot(new GroupFormItem("invite.id")
         {
             PillLabel = GroupsLocale.Invite.Resolve(),
@@ -1081,7 +1089,7 @@ public sealed partial class GroupsScreen
         }
         .Add(GroupsLocale.InviteById, GroupsLocale.InviteHint, 64, () => _inviteId, t => _inviteId = t));
         if (_invites.Count == 0)
-            AddNote("invites.empty", GroupsLocale.InvitesEmpty);
+            AddEmpty("invites.empty", GroupsLocale.InvitesEmpty);
         for (int i = 0; i < _invites.Count; i++)
         {
             var entry = _invites[i];
@@ -1090,6 +1098,8 @@ public sealed partial class GroupsScreen
                 UserId = entry.UserId,
                 Name = DisplayName(entry.Username, entry.UserId),
                 Note = GroupsLocale.InvitedOn(GroupsFormat.LongDate(entry.InvitedAt)).Resolve(),
+                AvatarHash = entry.AvatarHash,
+                Animated = entry.AnimatedPictures,
                 PrimaryLabel = GroupsLocale.Withdraw.Resolve(),
                 Primary = GroupAction.Withdraw,
                 PrimaryDanger = true,
@@ -1101,7 +1111,7 @@ public sealed partial class GroupsScreen
     {
         _bodyItems.AddRoot(new ListingHeader("h.bans", Counted(GroupsLocale.SectionBans, _bans.Count)));
         if (_bans.Count == 0)
-            AddNote("bans.empty", GroupsLocale.BansEmpty);
+            AddEmpty("bans.empty", GroupsLocale.BansEmpty);
         for (int i = 0; i < _bans.Count; i++)
         {
             var entry = _bans[i];
@@ -1121,12 +1131,12 @@ public sealed partial class GroupsScreen
 
     private static readonly string[] Visibilities = { "Public", "Private", "Hidden" };
 
-    private static GroupSegmentItem VisibilityChoice(string key, Func<string> read, Action<string> write)
+    private static ListingChoice VisibilityChoice(string key, Func<string> read, Action<string> write)
     {
         var options = new string[Visibilities.Length];
         for (int i = 0; i < options.Length; i++)
             options[i] = GroupsFormat.Visibility(Visibilities[i]);
-        return new GroupSegmentItem(key, GroupsLocale.FieldVisibility)
+        return new ListingChoice(key, GroupsLocale.FieldVisibility)
         {
             Options = options,
             Read = () => Array.IndexOf(Visibilities, read()),
@@ -1138,13 +1148,13 @@ public sealed partial class GroupsScreen
         };
     }
 
-    private GroupSegmentItem WorldAccessChoice()
+    private ListingChoice WorldAccessChoice()
     {
         var levels = SettingsCatalog.GroupJoinLevel.Options;
         var options = new string[levels.Count];
         for (int i = 0; i < options.Length; i++)
             options[i] = AccessLabels.Label(levels[i]).Resolve();
-        return new GroupSegmentItem("edit.worldaccess", GroupsLocale.FieldWorldAccess)
+        return new ListingChoice("edit.worldaccess", GroupsLocale.FieldWorldAccess)
         {
             Options = options,
             Read = () => SettingsCatalog.GroupJoinLevel.IndexOf(_editWorldAccess),
@@ -1157,10 +1167,10 @@ public sealed partial class GroupsScreen
         _bodyItems.AddRoot(new ListingToggle(key, GroupsLocale.Mature)
         {
             Interactable = AccountEmail.AgeFlag,
+            DetailText = AccountEmail.AgeFlag ? GroupsLocale.MatureHint : GroupsLocale.MatureUnavailable,
             Read = read,
             Write = write,
         });
-        AddNote(key + ".hint", AccountEmail.AgeFlag ? GroupsLocale.MatureHint : GroupsLocale.MatureUnavailable, wrap: true);
     }
 
     // NEW GROUP
@@ -1168,7 +1178,7 @@ public sealed partial class GroupsScreen
     private void BuildCreateItems()
     {
         if (!string.IsNullOrEmpty(_createError))
-            AddNote("create.error", _createError!, DashTheme.Negative, wrap: true);
+            AddNote("create.error", _createError!, DashTheme.Negative);
         _bodyItems.AddRoot(new GroupFormItem("create.name") { Submit = () => Dispatch(GroupAction.Create, string.Empty, string.Empty) }
             .Add(GroupsLocale.CreateName, GroupsLocale.CreateNameHint, 64, () => _createName, t => _createName = t));
         _bodyItems.AddRoot(VisibilityChoice("create.visibility", () => _createVisibility, v => _createVisibility = v));
@@ -1194,50 +1204,9 @@ public sealed partial class GroupsScreen
                 else
                     OpenGroup(row.GroupId);
                 break;
-            case GroupMemberItem member:
-                if (index >= 0 && index < member.Roles.Count)
-                    SetMemberRole(member.UserId, member.Roles[index]);
-                else if (index == 10)
-                    Dispatch(GroupAction.Kick, string.Empty, member.UserId);
-                else if (index == 11)
-                    Dispatch(GroupAction.Ban, string.Empty, member.UserId);
-                else if (index == 12)
-                    Dispatch(GroupAction.MakeOwner, string.Empty, member.UserId);
-                break;
-            case GroupPersonItem person:
-                Dispatch(index == 1 ? person.Primary : person.Secondary, string.Empty, person.UserId);
-                break;
-            case GroupEventItem entry:
-                Dispatch(index switch
-                {
-                    2 => GroupAction.HostEventWorld,
-                    3 => GroupAction.JoinEventWorld,
-                    _ => GroupAction.DeleteEvent,
-                }, string.Empty, entry.EventId);
-                break;
-            case GroupPostItem post:
-                Dispatch(GroupAction.DeleteAnnouncement, string.Empty, post.PostId);
-                break;
-            case GroupFormItem form:
-                Dispatch(form.Pill, string.Empty, string.Empty);
-                break;
-            case GroupSegmentItem segment:
-                segment.Write?.Invoke(index);
-                _body?.RefreshValues();
-                break;
-            case GroupPictureItem picture:
-                if (index == 0)
-                    OpenPicker(picture.Banner ? GroupPick.Banner : GroupPick.Icon);
-                else
-                    ClearPicture(picture.Banner);
-                break;
             case PeopleTileRowItem tiles:
                 if (index >= 0 && index < tiles.Tiles.Count)
                     PickTile(tiles.Tiles[index]);
-                break;
-            case GroupActionsItem actions:
-                if (index >= 0 && index < actions.Buttons.Count)
-                    Dispatch(actions.Buttons[index].Action, string.Empty, string.Empty);
                 break;
         }
     }

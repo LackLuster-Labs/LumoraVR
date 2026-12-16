@@ -9,8 +9,6 @@ internal static class InventoryScreenLocale
 {
     // SIDEBAR
 
-    public static readonly LocaleText Inventories = "Inventory.Sidebar.Inventories".AsLocale("INVENTORIES");
-    public static readonly LocaleText ShowHeading = "Inventory.Sidebar.Show".AsLocale("SHOW");
     public static readonly LocaleText NewFolder = "Inventory.Sidebar.NewFolder".AsLocale("+ Folder");
     public static readonly LocaleText AddLink = "Inventory.Sidebar.AddLink".AsLocale("+ Link");
     public static LocaleText SidebarRequests(int count) => "Inventory.Sidebar.Requests".AsLocale("{0, plural, one {# delete request} other {# delete requests}}", count);
@@ -35,9 +33,9 @@ internal static class InventoryScreenLocale
     public static readonly LocaleText Cancel = InventoryFolderLocale.Cancel;
     public static readonly LocaleText Confirm = "Modal.Confirm".AsLocale("Confirm");
     public static readonly LocaleText Ok = "Modal.OK".AsLocale("OK");
-    public static readonly LocaleText SaveHeld = "Inventory.Action.SaveHeld".AsLocale("Save what I hold");
+    public static readonly LocaleText SaveHeld = "Inventory.Action.SaveHeld".AsLocale("Save held");
     public static readonly LocaleText SaveHeldToMine = "Inventory.Action.SaveHeldToMine".AsLocale("Save held to mine");
-    public static readonly LocaleText SaveAvatar = "Inventory.Action.SaveAvatar".AsLocale("Save my avatar");
+    public static readonly LocaleText SaveAvatar = "Inventory.Action.SaveAvatar".AsLocale("Save avatar");
     public static readonly LocaleText SaveAvatarToMine = "Inventory.Action.SaveAvatarToMine".AsLocale("Save avatar to mine");
     public static readonly LocaleText Pick = "Inventory.Action.Pick".AsLocale("Pick");
     public static readonly LocaleText Move = "Inventory.Action.Move".AsLocale("Move");
@@ -146,7 +144,10 @@ internal static class InventoryScreenLocale
     public static readonly LocaleText DescribePublic = "Inventory.Describe.Public".AsLocale("anyone with the link can see it");
     public static LocaleText SharedWith(int count) => "Inventory.Describe.SharedWith".AsLocale("shared with {0}", count);
 
-    public static readonly LocaleText SignedOut = "Inventory.Listing.SignedOut".AsLocale("Sign in with the profile widget on the workspace to use your inventory.");
+    public static readonly LocaleText SignedOut = "Inventory.Listing.SignedOut.Menu".AsLocale("Sign in to see your inventory.");
+    public static readonly LocaleText TitleAll = "Inventory.Title.All".AsLocale("Everything");
+    public static readonly LocaleText PagePrevious = "Inventory.Page.Previous".AsLocale("Page before");
+    public static readonly LocaleText PageNext = "Inventory.Page.Next".AsLocale("Next page");
     public static LocaleText Matches(int count, string query) => "Inventory.Listing.Matches".AsLocale("{0} match \"{1}\"", count, query);
     public static readonly LocaleText NothingSavedYet = "Inventory.Listing.NothingSaved".AsLocale("Nothing saved yet. Save what you hold or wear, or a world from the Session tab.");
     public static readonly LocaleText FolderEmpty = "Inventory.Listing.Empty".AsLocale("This folder is empty.");
@@ -218,7 +219,7 @@ internal static class InventoryScreenLocale
     public static readonly LocaleText SpawnCard = "Inventory.Share.SpawnCard".AsLocale("Spawn link card");
     public static readonly LocaleText ShareSubFolder = "Inventory.Share.Sub.Folder".AsLocale("Everything inside it goes along, and anything saved in it later.");
     public static readonly LocaleText ShareSubItem = "Inventory.Share.Sub.Item".AsLocale("Who can see it, spawn it and keep a copy.");
-    public static readonly LocaleText ReachHeading = "Inventory.Share.Section.Reach".AsLocale("WHO CAN REACH IT");
+    public static readonly LocaleText ReachHeading = "Inventory.Share.Section.Reach".AsLocale("Who can reach it");
     public static LocaleText More(int count) => "Inventory.Share.More".AsLocale("and {0} more", count);
     public static readonly LocaleText AskingReach = "Inventory.Share.Asking".AsLocale("Asking who can reach it…");
     public static readonly LocaleText GroupRowNote = "Inventory.Share.GroupNote".AsLocale("builders save, members look");
@@ -231,7 +232,7 @@ internal static class InventoryScreenLocale
     // access = write or read
     public static LocaleText Inherited(string who, string access, string from)
         => "Inventory.Share.Inherited".AsLocale("{0} · {1, select, write {can save} other {can look}}, through \"{2}\"", who, access, from);
-    public static readonly LocaleText WithHeading = "Inventory.Share.Section.With".AsLocale("SHARE WITH");
+    public static readonly LocaleText WithHeading = "Inventory.Share.Section.With".AsLocale("Share with");
     public static readonly LocaleText TabFriends = "Inventory.Share.Tab.Friends".AsLocale("Friends");
     public static readonly LocaleText TabGroups = "Inventory.Share.Tab.Groups".AsLocale("Groups");
     public static readonly LocaleText TheyCanSave = "Inventory.Share.TheyCanSave".AsLocale("They can save");
@@ -275,7 +276,7 @@ internal static class InventoryScreenLocale
     public static readonly LocaleText Block = "Inventory.Incoming.Block".AsLocale("Block");
     public static LocaleText ConfirmBlock(string name)
         => "Inventory.Incoming.ConfirmBlock".AsLocale("Press Block again and nothing {0} shares reaches you.", name);
-    public static readonly LocaleText BlockedHeading = "Inventory.Incoming.BlockedHeading".AsLocale("BLOCKED FROM SHARING");
+    public static readonly LocaleText BlockedHeading = "Inventory.Incoming.BlockedHeading".AsLocale("Blocked from sharing");
     public static readonly LocaleText NoneBlocked = "Inventory.Incoming.NoneBlocked".AsLocale("Nobody. Block someone from a request above.");
     public static readonly LocaleText Unblock = "Inventory.Incoming.Unblock".AsLocale("Unblock");
     public static LocaleText MoreBlocked(int count) => "Inventory.Incoming.MoreBlocked".AsLocale("+{0} more", count);

@@ -27,11 +27,13 @@ public static class PermissionLocale
         "Highest first. Anyone allowed to moderate can act on their own role and the ones below it, never above.");
     public static readonly LocaleText AddRole = "Session.Perm.RoleList.Add".AsLocale("Add a role");
     public static readonly LocaleText AddRoleHint = "Session.Perm.RoleList.AddHint".AsLocale("Name it, then pick what it acts like");
-    public static readonly LocaleText EditRole = "Session.Perm.RoleList.Edit".AsLocale("Change a role");
     public static readonly LocaleText RoleName = "Session.Perm.RoleList.Name".AsLocale("Name");
     public static readonly LocaleText ActsLike = "Session.Perm.RoleList.ActsLike".AsLocale("Acts like");
     public static readonly LocaleText ActsLikeHint = "Session.Perm.RoleList.ActsLikeHint".AsLocale(
         "What it may do to other people's things, who it counts as on arrival and which world modes offer it");
+    public static LocaleText ActsLikeNow(string role) => "Session.Perm.RoleList.ActsLikeNow".AsLocale("acts like {0}", role);
+    public static LocaleText ClassNow(string role) => "Session.Perm.Class.Now".AsLocale("{0} in this kind of world", role);
+    public static readonly LocaleText ThingCaps = "Session.Perm.Caps.Things".AsLocale("Things and tools");
     public static readonly LocaleText MoveUp = "Session.Perm.RoleList.Up".AsLocale("Move up");
     public static readonly LocaleText MoveDown = "Session.Perm.RoleList.Down".AsLocale("Move down");
     public static readonly LocaleText Up = "Session.Perm.RoleList.UpButton".AsLocale("Up");
@@ -156,14 +158,18 @@ public sealed class SessionPermissionsPanel
 {
     public const string KindNote = "permnote";
     public const string KindUser = "permuser";
-    public const string KindPills = "permpills";
     public const string KindMatrix = "permmatrix";
 
     // rebind is cheap since template writes are equality gated, and catches changes with no event
     // a per entry Role the host rewrote, a denial score decaying, a late user name
     private const float RefreshInterval = 0.25f;
 
-    private const float ScrollbarGap = 6f;
+    public enum Part
+    {
+        People,
+        Roles,
+        Abilities,
+    }
 
     private static readonly DataModelPermissionDomain[] Domains =
     {
@@ -217,6 +223,7 @@ public sealed class SessionPermissionsPanel
     internal static readonly string[] ToolKinds =
     {
         "BrushTool", "ShapeTool", "LightTool", "MaterialTool", "TintTool", "GlueTool", "DuplicatorTool", "MeshColliderTool",
+        "JointTool",
         "MeterTool", "MicTool", "CameraLeaveOutTool", "ScriptNodeTool", "ScriptedTool", "DevToolItem",
     };
 
@@ -257,11 +264,25 @@ public sealed class SessionPermissionsPanel
     private string _editRole = string.Empty;
     private float _accum;
     private bool _rebuildQueued;
+    private Part _part = Part.People;
+    private PermUserRowTemplate? _people;
+    private LocaleText _intro = PermissionLocale.NoWorld;
 
     public bool IsDetached => _host == null || _host.IsDestroyed;
     public ListingView? View => _view;
     public IReadOnlyList<ListingItem> Items => _items.ItemsAt(string.Empty);
     public bool IsHost => _world != null && !_world.IsDestroyed && _world.IsAuthority;
+    public Part Shown => _part;
+    public LocaleText Intro => _intro;
+
+    public void Show(Part part)
+    {
+        if (_part == part)
+            return;
+        _part = part;
+        Rebuild();
+        _view?.ResetToTop();
+    }
 
     public void Attach(Slot page, ListingStyle style)
     {
@@ -275,20 +296,12 @@ public sealed class SessionPermissionsPanel
         // text with no font renders fuck all so the style always leaves here with one
         _style.Font ??= _fonts.Body;
 
-        var host = page.AddSlot("Permissions");
-        host.AttachComponent<RectTransform>();
-        var element = host.AttachComponent<LayoutElement>();
-        element.FlexibleWidth.Value = 1f;
-        element.FlexibleHeight.Value = 1f;
-
-        _relay = host.AttachComponent<SessionPermissionRelay>();
+        _relay = page.AttachComponent<SessionPermissionRelay>();
         _relay.Panel = this;
+        var viewport = SettingsUI.Fill(page, "Viewport");
 
-        // viewport keeps its right inset with or without the bar, rows sliding sideways on every fit threshold
-        // crossing is worse than an empty strip
-        var viewport = SettingsUI.Fill(host, "Viewport", SettingsMetrics.PanelInset, SettingsMetrics.PanelInset,
-            SettingsMetrics.PanelInset + DashScrollbar.Width + ScrollbarGap, 0f);
-
+        _fit.IndentOf = static item => item.Key is "rolelist.name" or "rolelist.kind" or "rolelist.up" or "rolelist.down" or "rolelist.remove"
+            || item.Key.StartsWith("tools.", StringComparison.Ordinal) || item.Key is "voice.edit" or "scale.edit" ? SessionScreen.InsideIndent : 0f;
         var labels = new SettingsLabelTemplate(_fonts) { Fit = _fit };
         var templates = new ListingTemplateMapper { DefaultHeight = SettingsMetrics.RowHeight };
         templates.Map<ListingHeader>(new SettingsSectionTemplate(_fonts));
@@ -296,19 +309,21 @@ public sealed class SessionPermissionsPanel
         templates.Map<ListingToggle>(new SettingsToggleTemplate(_fonts) { Fit = _fit });
         templates.Map<ListingAction>(new SettingsActionTemplate(_fonts) { Fit = _fit });
         templates.Map<ListingTextField>(new SettingsTextFieldTemplate(_fonts) { Fit = _fit });
+        templates.Map<ListingChoice>(new SettingsChoiceTemplate(_fonts) { Fit = _fit });
+        templates.Map<SettingsOpener>(new SettingsOpenerTemplate(_fonts, ToggleRole, icon => dashboard?.IconProvider(icon)) { Fit = _fit });
         templates.Map<ListingLabel>(labels);
         templates.Fallback(labels);
         templates.MapKind(KindNote, new PermNoteTemplate(_fonts) { Fit = _fit });
-        templates.MapKind(KindUser, new PermUserRowTemplate(_fonts, this, _relay) { Fit = _fit });
-        templates.MapKind(KindPills, new PermPillRowTemplate(_fonts, _relay) { Fit = _fit });
-        templates.MapKind(KindMatrix, new PermMatrixRowTemplate(_fonts, this, _relay));
+        _people = new PermUserRowTemplate(dashboard!, _fonts, this) { Fit = _fit };
+        templates.MapKind(KindUser, _people);
+        templates.MapKind(KindMatrix, new PermMatrixRowTemplate(_fonts, this, _relay) { Fit = _fit });
         _viewport = SettingsUI.Rect(viewport);
         _view = ListingView.Attach(viewport, _style, templates, _items);
 
-        _scrollbar = DashScrollbar.OnRightEdge(host, SettingsMetrics.PanelInset, 0f, SettingsMetrics.PanelInset);
+        _scrollbar = BigPane.SlimBar(page);
         _scrollbar.Bind(_view.Scroll, SettingsUI.Rect(viewport),
             _view.ContentSlot == null ? null : SettingsUI.Rect(_view.ContentSlot), MarkDirty);
-        host.World?.RunInUpdates(2, RefreshScrollbar);
+        page.World?.RunInUpdates(2, RefreshScrollbar);
     }
 
     // listing pins content height in its own update, so the bar lags a frame behind item set changes
@@ -349,6 +364,8 @@ public sealed class SessionPermissionsPanel
             return;
 
         RefreshScrollbar();
+        if (_people?.FacesMoved() == true)
+            _view.RefreshValues();
         if (_viewport != null && _fit.Update(_viewport.ArrangedRect.width))
             _view.Refresh();
 
@@ -379,6 +396,7 @@ public sealed class SessionPermissionsPanel
             Rebuild();
             return;
         }
+        FollowClasses();
         _view.RefreshValues();
     }
 
@@ -445,14 +463,14 @@ public sealed class SessionPermissionsPanel
         var world = _world;
         if (world == null || world.IsDestroyed)
         {
-            AddNote("intro", PermissionLocale.NoWorld);
+            _intro = PermissionLocale.NoWorld;
             return;
         }
 
         var permissions = world.DataModelPermissions;
         if (permissions == null)
         {
-            AddNote("intro", PermissionLocale.Syncing);
+            _intro = PermissionLocale.Syncing;
             return;
         }
 
@@ -464,16 +482,25 @@ public sealed class SessionPermissionsPanel
         var me = world.LocalUser;
         bool delegated = !host && me != null && (permissions.AllowsFeature(me, DataModelPermissionFeature.AssignRoles)
             || permissions.AllowsFeature(me, DataModelPermissionFeature.Kick) || permissions.AllowsFeature(me, DataModelPermissionFeature.Ban));
-        AddNote("intro", host
+        _intro = host
             ? PermissionLocale.IntroHost(WorldLabel(world))
             : world.PermissionConfig == null ? PermissionLocale.Syncing
-            : delegated ? PermissionLocale.IntroModerator : PermissionLocale.IntroGuest);
+            : delegated ? PermissionLocale.IntroModerator : PermissionLocale.IntroGuest;
 
-        BuildPeople(world, host);
-        if (host)
-            BuildRoleList(roles);
-        BuildRoleClasses(roles, host);
-        BuildMatrix(host);
+        switch (_part)
+        {
+            case Part.Roles:
+                if (host)
+                    BuildRoleList(roles);
+                BuildRoleClasses(roles, host);
+                break;
+            case Part.Abilities:
+                BuildMatrix(host);
+                break;
+            default:
+                BuildPeople(world, host);
+                break;
+        }
     }
 
     private void AddNote(string key, LocaleText text)
@@ -481,8 +508,6 @@ public sealed class SessionPermissionsPanel
 
     private void BuildPeople(World world, bool host)
     {
-        _items.AddRoot(new ListingHeader("h.people", PermissionLocale.People));
-
         int shown = 0;
         foreach (var user in world.GetAllUsers())
         {
@@ -492,11 +517,7 @@ public sealed class SessionPermissionsPanel
             string key = "user." + (string.IsNullOrEmpty(user.UserID.Value)
                 ? user.ReferenceID.ToString()
                 : user.UserID.Value);
-            _items.AddRoot(new ListingCustom(key, KindUser, LocaleText.Plain(DisplayName(user)))
-            {
-                Tag = user,
-                Interactable = host || HasControls(user),
-            });
+            _items.AddRoot(PersonRow(key, user, host));
             shown++;
         }
 
@@ -504,13 +525,38 @@ public sealed class SessionPermissionsPanel
             AddNote("people.empty", PermissionLocale.PeopleEmpty);
     }
 
-    // THE ROLE ORDER, host only
-    // pick a role to rename, move or for one of the hosts own, change what it acts like or take it away -xlinka
+    private ListingChoice PersonRow(string key, User user, bool host)
+    {
+        var roles = GivableRoles();
+        var options = new List<string>(roles.Count);
+        for (int i = 0; i < roles.Count; i++)
+            options.Add(RoleLabels.Of(roles[i]));
+        return new ListingChoice(key, LocaleText.Plain(DisplayName(user)))
+        {
+            Kind = KindUser,
+            Tag = user,
+            Interactable = host || HasControls(user),
+            Options = options,
+            Read = () => user.IsDestroyed || RoleOf(user) is not { } role ? -1 : options.IndexOf(RoleLabels.Of(role)),
+            Write = index => AssignRole(user, index),
+        };
+    }
+
     private void BuildRoleList(IReadOnlyList<DataModelPermissionRole> roles)
     {
-        _items.AddRoot(new ListingHeader("h.rolelist", PermissionLocale.Roles));
-        AddNote("rolelist.note", PermissionLocale.RolesNote);
-
+        for (int i = 0; i < roles.Count; i++)
+        {
+            var role = roles[i];
+            bool open = role.Name == _editRole;
+            _items.AddRoot(new SettingsOpener("roleedit." + role.Name, LocaleText.Plain(RoleLabels.Of(role)))
+            {
+                Inside = role.Name,
+                Open = open,
+                Now = () => FindRole(role.Name) is { IsCustom: true, ActsLike: { } like } ? PermissionLocale.ActsLikeNow(RoleLabels.Of(like.Name)).Resolve() : string.Empty,
+            });
+            if (open)
+                BuildRoleEditor(role);
+        }
         _items.AddRoot(new ListingTextField("rolelist.add", PermissionLocale.AddRole)
         {
             Placeholder = PermissionLocale.AddRoleHint.Resolve(),
@@ -518,31 +564,16 @@ public sealed class SessionPermissionsPanel
             Read = () => string.Empty,
             Write = AddRole,
         });
+    }
 
-        var options = new List<string>(roles.Count);
-        var ids = new List<string>(roles.Count);
-        for (int i = 0; i < roles.Count; i++)
-        {
-            options.Add(RoleLabels.Of(roles[i]));
-            ids.Add(roles[i].Name);
-        }
-        _items.AddRoot(new PermChoiceItem("rolelist.pick", PermissionLocale.EditRole)
-        {
-            Kind = KindPills,
-            Options = options,
-            Read = () => ids.IndexOf(_editRole),
-            Write = index =>
-            {
-                if (index < 0 || index >= ids.Count)
-                    return;
-                _editRole = _editRole == ids[index] ? string.Empty : ids[index];
-                QueueRebuild();
-            },
-        });
+    private void ToggleRole(SettingsOpener opener)
+    {
+        _editRole = _editRole == opener.Inside ? string.Empty : opener.Inside;
+        QueueRebuild();
+    }
 
-        var editing = FindRole(_editRole);
-        if (editing == null)
-            return;
+    private void BuildRoleEditor(DataModelPermissionRole editing)
+    {
         string id = editing.Name;
         bool custom = editing.IsCustom;
 
@@ -560,9 +591,8 @@ public sealed class SessionPermissionsPanel
             var kindOptions = new List<string>(kinds.Count);
             foreach (var kind in kinds)
                 kindOptions.Add(RoleLabels.Of(kind.Name));
-            _items.AddRoot(new PermChoiceItem("rolelist.kind", PermissionLocale.ActsLike)
+            _items.AddRoot(new ListingChoice("rolelist.kind", PermissionLocale.ActsLike)
             {
-                Kind = KindPills,
                 DetailText = PermissionLocale.ActsLikeHint,
                 Options = kindOptions,
                 Read = () => FindRole(id) is { } role ? IndexOf(kinds, role.ActsLike) : -1,
@@ -652,10 +682,6 @@ public sealed class SessionPermissionsPanel
     private void BuildRoleClasses(IReadOnlyList<DataModelPermissionRole> roles, bool host)
     {
         _items.AddRoot(new ListingHeader("h.roles", PermissionLocale.RoleClasses));
-        string hostGroupTag = HostGroupLabel();
-        AddNote("roles.note", hostGroupTag.Length > 0
-            ? PermissionLocale.RoleClassesNoteGroup(hostGroupTag)
-            : PermissionLocale.RoleClassesNote);
 
         for (int c = 0; c < JoinClasses.Length; c++)
         {
@@ -677,23 +703,42 @@ public sealed class SessionPermissionsPanel
                 names.Add(roles[i].Name);
             }
 
-            _items.AddRoot(new PermChoiceItem(key, ClassLabel(accessClass))
+            _items.AddRoot(new ListingChoice(key, ClassLabel(accessClass))
             {
-                Kind = KindPills,
+                DetailText = ClassHint(accessClass),
                 Options = options,
-                Dimmed = () =>
-                {
-                    ResolveClassRole(accessClass, out bool chosen);
-                    return !chosen;
-                },
                 Read = () =>
                 {
-                    int index = names.IndexOf(ClassRoleName(accessClass));
-                    return index < 0 ? -1 : index + 1;
+                    var role = ResolveClassRole(accessClass, out bool chosen);
+                    return !chosen || role == null ? 0 : names.IndexOf(role.Name) + 1;
                 },
                 Write = index => WriteRoleClass(accessClass,
                     index <= 0 || index > names.Count ? string.Empty : names[index - 1]),
             });
+        }
+        string hostGroupTag = HostGroupLabel();
+        AddNote("roles.note", hostGroupTag.Length > 0
+            ? PermissionLocale.RoleClassesNoteGroup(hostGroupTag)
+            : PermissionLocale.RoleClassesNote);
+    }
+
+    private LocaleText ClassHint(DataModelAccessClass accessClass)
+        => ResolveClassRole(accessClass, out bool chosen) is { } role && !chosen ? PermissionLocale.ClassNow(RoleLabels.Of(role)) : default;
+
+    // a change of world mode can change the role each class comes out as
+    private void FollowClasses()
+    {
+        if (_part != Part.Roles || !IsHost)
+            return;
+        foreach (var item in _items.ItemsAt(string.Empty))
+        {
+            if (item is not ListingChoice || !item.Key.StartsWith("role.", StringComparison.Ordinal) || !Enum.TryParse(item.Key.AsSpan(5), out DataModelAccessClass accessClass))
+                continue;
+            var hint = ClassHint(accessClass);
+            if (hint == item.DetailText)
+                continue;
+            item.DetailText = hint;
+            _fit.MarkStale();
         }
     }
 
@@ -736,9 +781,6 @@ public sealed class SessionPermissionsPanel
         return permissions.SeedRoleFor(world.Mode, accessClass);
     }
 
-    private string ClassRoleName(DataModelAccessClass accessClass)
-        => ResolveClassRole(accessClass, out _)?.Name ?? string.Empty;
-
     private bool IsAssignableRole(DataModelPermissionRole role)
     {
         var roles = AssignableRoles();
@@ -769,14 +811,8 @@ public sealed class SessionPermissionsPanel
 
     private void BuildMatrix(bool host)
     {
-        _items.AddRoot(new ListingHeader("h.caps", PermissionLocale.Caps));
-        AddNote("caps.roles", PermissionLocale.RoleGuide);
-        AddNote("caps.legend", PermissionLocale.CapsLegend);
-        _items.AddRoot(new PermMatrixItem("caps.head", PermMatrixKind.Header, LocaleText.Empty)
-        {
-            Interactable = false,
-            ShowReset = host,
-        });
+        _items.AddRoot(new ListingHeader("h.caps", PermissionLocale.ThingCaps));
+        _items.AddRoot(new PermMatrixItem("caps.head", PermMatrixKind.Header, LocaleText.Empty) { Interactable = false });
 
         for (int i = 0; i < Domains.Length; i++)
         {
@@ -821,6 +857,7 @@ public sealed class SessionPermissionsPanel
 
         Section("camera", PermissionLocale.CameraCaps);
         AddFeatureRows(CameraFeatures, host);
+        AddNote("caps.roles", PermissionLocale.RoleGuide);
     }
 
     // a heading and the role names again so a long scroll keeps its columns labelled
@@ -853,9 +890,8 @@ public sealed class SessionPermissionsPanel
         var options = new List<string>(VoiceCeilings.Length + 1) { PermissionLocale.VoiceAny.Resolve() };
         foreach (var mode in VoiceCeilings)
             options.Add(VoiceLabel(mode).Resolve());
-        _items.AddRoot(new PermChoiceItem("voice.edit", PermissionLocale.VoiceFor(RoleLabels.Of(FindRole(roleName))))
+        _items.AddRoot(new ListingChoice("voice.edit", PermissionLocale.VoiceFor(RoleLabels.Of(FindRole(roleName))))
         {
-            Kind = KindPills,
             DetailText = PermissionLocale.ScaleHint,
             Options = options,
             Read = () =>
@@ -1200,8 +1236,17 @@ public sealed class SessionPermissionsPanel
         var config = GetWritableConfig();
         if (config == null)
             return;
-        using var configEdit = config.World!.EnterConfigEdit();
-        apply(config);
+        var hooks = config.World!.HookManager;
+        hooks?.DataModelLock(System.Threading.Thread.CurrentThread);
+        try
+        {
+            using var configEdit = config.World!.EnterConfigEdit();
+            apply(config);
+        }
+        finally
+        {
+            hooks?.DataModelUnlock();
+        }
     }
 
     public DataModelPermissionToggle CapState(string roleName, DataModelPermissionDomain domain)
@@ -1408,6 +1453,7 @@ public sealed class SessionPermissionsPanel
         "GlueTool" => "Session.Perm.Tool.Glue".AsLocale("Glue"),
         "DuplicatorTool" => "Session.Perm.Tool.Duplicator".AsLocale("Duplicator"),
         "MeshColliderTool" => "Session.Perm.Tool.MeshCollider".AsLocale("Colliders"),
+        "JointTool" => "Session.Perm.Tool.Joint".AsLocale("Joints"),
         "MeterTool" => "Session.Perm.Tool.Meter".AsLocale("Measure"),
         "MicTool" => "Session.Perm.Tool.Mic".AsLocale("Microphone"),
         "CameraLeaveOutTool" => "Session.Perm.Tool.CameraLeaveOut".AsLocale("Camera hide"),

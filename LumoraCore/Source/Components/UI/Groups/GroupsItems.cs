@@ -43,15 +43,9 @@ internal enum GroupAction
 
 internal static class GroupMetrics
 {
-    public const float Pad = 12f;
-    public const float SplitGap = 12f;
     public const float SplitMinWidth = 760f;
     public const float ListMinWidth = 270f;
     public const float ListMaxWidth = 340f;
-    public const float SearchHeight = 36f;
-    public const float SwitchHeight = 30f;
-    public const float NewWidth = 112f;
-    public const float IconButton = 36f;
 
     public const float RowHeight = 56f;
     public const float InviteRowHeight = 70f;
@@ -73,30 +67,6 @@ internal static class GroupMetrics
 
     public const float PillHeight = 26f;
     public const float PillGap = 8f;
-    public const float ActionWidth = 104f;
-
-    public const float NoteHeight = 26f;
-    public const float MemberHeight = 54f;
-    public const float MemberBand = 34f;
-    public const float MemberFace = 36f;
-    public const float MemberPill = 64f;
-    public const float OwnerPill = 104f;
-    public const float RolePill = 86f;
-    public const float PersonHeight = 52f;
-    public const float EventHeight = 64f;
-    public const float DateTile = 46f;
-    public const float EventPill = 64f;
-    public const float FormLine = 60f;
-    public const float FormField = 32f;
-    public const float FormBio = 96f;
-    public const float FormPill = 96f;
-    public const float SegmentHeight = 68f;
-    public const float ActionsHeight = 40f;
-    public const float StorageHeight = 58f;
-    public const float ShareHeight = 88f;
-    public const float PictureHeight = 96f;
-    public const float PicturePreview = 56f;
-    public const float BannerPreview = 150f;
 }
 
 internal sealed class GroupRowItem : ListingItem
@@ -119,16 +89,16 @@ internal sealed class GroupRowItem : ListingItem
     }
 }
 
-// read only for most, admins get the role ladder, storage slice and escalations
-internal sealed class GroupMemberItem : ListingItem
+internal sealed class GroupMemberItem : ListingChoice
 {
+    public readonly string Name;
     public string UserId = string.Empty;
-    public string Name = string.Empty;
     public string Role = string.Empty;
     public string Line = string.Empty;
+    public string? AvatarHash;
+    public bool? Animated;
     public bool IsSelf;
 
-    public IReadOnlyList<string> Roles = Array.Empty<string>();
     public bool ShowStorage;
     public long Allocated;
     public long UsedBytes;
@@ -139,11 +109,27 @@ internal sealed class GroupMemberItem : ListingItem
     public bool ShowBan;
     public bool ShowMakeOwner;
 
-    public bool HasActions => ShowKick || ShowBan || ShowMakeOwner;
+    public bool HasControls => ShowKick || ShowBan || ShowMakeOwner || Options.Count > 0;
 
-    public GroupMemberItem(string key) : base(key)
+    [System.Diagnostics.CodeAnalysis.SetsRequiredMembers]
+    public GroupMemberItem(string key, string name) : base(key, LocaleText.Plain(name))
     {
         Kind = GroupsScreen.KindMember;
+        Name = name;
+        Options = Array.Empty<string>();
+        Read = static () => -1;
+        Write = static _ => { };
+    }
+}
+
+internal sealed class GroupNoteItem : ListingItem
+{
+    public color Tint = DashTheme.TextMuted;
+
+    public GroupNoteItem(string key, LocaleText text) : base(key)
+    {
+        LabelText = text;
+        Kind = GroupsScreen.KindNote;
     }
 }
 
@@ -152,6 +138,8 @@ internal sealed class GroupPersonItem : ListingItem
     public string UserId = string.Empty;
     public string Name = string.Empty;
     public string Note = string.Empty;
+    public string? AvatarHash;
+    public bool? Animated;
 
     public string PrimaryLabel = string.Empty;
     public GroupAction Primary;
@@ -187,14 +175,12 @@ internal sealed class GroupEventItem : ListingItem
     }
 }
 
-// height is computed from the pane width
 internal sealed class GroupPostItem : ListingItem
 {
     public string PostId = string.Empty;
     public string Text = string.Empty;
     public string Meta = string.Empty;
     public bool CanDelete;
-    public float Height = 72f;
 
     public GroupPostItem(string key) : base(key)
     {
@@ -217,6 +203,7 @@ internal sealed class GroupFormItem : ListingItem
     }
 
     public readonly List<Cell> Cells = new();
+    // Enter starts a new line, only the button sends
     public bool Multiline;
     public string PillLabel = string.Empty;
     public GroupAction Pill;
@@ -227,8 +214,6 @@ internal sealed class GroupFormItem : ListingItem
     {
         get
         {
-            if (Multiline)
-                return false;
             for (int i = 0; i < Cells.Count; i++)
             {
                 if (Cells[i].Line != 0 || Cells[i].Label.Length > 0)
@@ -271,19 +256,6 @@ internal sealed class GroupFormItem : ListingItem
     }
 }
 
-internal sealed class GroupSegmentItem : ListingItem
-{
-    public string[] Options = Array.Empty<string>();
-    public Func<int>? Read;
-    public Action<int>? Write;
-
-    public GroupSegmentItem(string key, LocaleText label) : base(key)
-    {
-        LabelText = label;
-        Kind = GroupsScreen.KindSegment;
-    }
-}
-
 internal sealed class GroupActionsItem : ListingItem
 {
     internal readonly struct Entry
@@ -292,15 +264,13 @@ internal sealed class GroupActionsItem : ListingItem
         public readonly GroupAction Action;
         public readonly bool Danger;
         public readonly bool Lit;
-        public readonly float Width;
 
-        public Entry(string label, GroupAction action, bool danger, bool lit, float width)
+        public Entry(string label, GroupAction action, bool danger, bool lit)
         {
             Label = label;
             Action = action;
             Danger = danger;
             Lit = lit;
-            Width = width;
         }
     }
 
@@ -311,10 +281,9 @@ internal sealed class GroupActionsItem : ListingItem
         Kind = GroupsScreen.KindActions;
     }
 
-    public GroupActionsItem Add(string label, GroupAction action, bool danger = false, bool lit = false,
-        float width = GroupMetrics.ActionWidth)
+    public GroupActionsItem Add(string label, GroupAction action, bool danger = false, bool lit = false)
     {
-        Buttons.Add(new Entry(label, action, danger, lit, width));
+        Buttons.Add(new Entry(label, action, danger, lit));
         return this;
     }
 }

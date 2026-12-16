@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using Helio.UI;
+using Lumora.Core.Localization;
 using Lumora.Core.Components.UI.Worlds;
 using Lumora.Core.Math;
 using Lumora.Nexus.Cloud.Cdn;
@@ -133,7 +134,7 @@ public sealed partial class InventoryScreen
             if (Here.IsGroup && _quotas.TryGetValue(Here.OwnerId!, out var here))
                 _groupQuota = here;
             RebuildRoots();
-            RebuildStatusRow();
+            ShowHead();
         });
     }
 
@@ -421,22 +422,12 @@ public sealed partial class InventoryScreen
                     return;
                 }
                 TellOpenFolder();
-                RebuildStatusRow();
+                ShowHead();
             }
         });
     }
 
     // HOW HERE LOOKS
-
-    private color HereInk()
-    {
-        if (Here.IsOwn)
-            return DashTheme.TextDim;
-        if (Here.IsLibrary)
-            return InventoryCard.LibraryInk;
-        var root = ActiveRoot;
-        return root.IsGroup && Here.OwnerId == root.Place.OwnerId ? root.Ink : InventoryCard.ShareInk;
-    }
 
     private void AddPlaceChip(Slot nav)
     {
@@ -488,7 +479,7 @@ public sealed partial class InventoryScreen
             if (quota is { IsLocked: true })
                 return " · " + InventoryScreenLocale.PlaceLocked.Resolve();
             string grace = quota is { InGrace: true }
-                ? " · " + (quota.LockAt is { } at ? InventoryScreenLocale.PlaceGraceOn(at.ToLocalTime().ToString("d MMM")) : InventoryScreenLocale.PlaceGraceSoon).Resolve()
+                ? " · " + (quota.LockAt is { } at ? InventoryScreenLocale.PlaceGraceOn(at.ToLocalTime().ToString("d MMM", PlayerCulture.Current)) : InventoryScreenLocale.PlaceGraceSoon).Resolve()
                 : string.Empty;
             if (!_access.CanChange())
                 return " · " + InventoryScreenLocale.PlaceViewOnly.Resolve() + grace;

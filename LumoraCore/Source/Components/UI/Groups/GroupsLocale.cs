@@ -77,6 +77,16 @@ public static class GroupsLocale
     public static readonly LocaleText SectionDanger = "Groups.Section.Danger".AsLocale("Danger");
 
     public static readonly LocaleText NoBio = "Groups.NoBio".AsLocale("No description yet.");
+    public static string Role(string? role) => (role switch
+    {
+        "Owner" => "Groups.Role.Owner".AsLocale("Owner"),
+        "Admin" => "Groups.Role.Admin".AsLocale("Admin"),
+        "Moderator" => "Groups.Role.Moderator".AsLocale("Moderator"),
+        "Builder" => "Groups.Role.Builder".AsLocale("Builder"),
+        "Member" => "Groups.Role.Member".AsLocale("Member"),
+        _ => LocaleText.Plain(role ?? string.Empty),
+    }).Resolve();
+
     public static readonly LocaleText FactRole = "Groups.Fact.Role".AsLocale("Your role");
     public static readonly LocaleText FactStarted = "Groups.Fact.Started".AsLocale("Started");
 
@@ -117,8 +127,8 @@ public static class GroupsLocale
     public static readonly LocaleText FieldColorHint = "Groups.Field.ColorHint".AsLocale("#6F5FF0");
     public static readonly LocaleText FieldVisibility = "Groups.Field.Visibility".AsLocale("Who can join");
     public static readonly LocaleText Mature = "Groups.Mature".AsLocale("18+");
-    public static readonly LocaleText MatureHint = "Groups.Mature.Hint".AsLocale("Only accounts marked 18+ can find, view or join this group.");
-    public static readonly LocaleText MatureUnavailable = "Groups.Mature.Unavailable".AsLocale("Your account must be marked 18+ to use this setting.");
+    public static readonly LocaleText MatureHint = "Groups.Mature.Hint".AsLocale("Only accounts marked 18+ can find, view or join this group");
+    public static readonly LocaleText MatureUnavailable = "Groups.Mature.Unavailable".AsLocale("Your account must be marked 18+ to use this setting");
     public static readonly LocaleText FieldWorldAccess = "Groups.Field.WorldAccess".AsLocale("Who can join its worlds");
     public static readonly LocaleText Save = "Groups.Save".AsLocale("Save");
     public static readonly LocaleText NothingToSave = "Groups.NothingToSave".AsLocale("Nothing changed.");
@@ -213,7 +223,7 @@ public static class GroupsLocale
     public static readonly LocaleText PermitsHint = "Groups.Permissions.Hint".AsLocale(
         "Each permission is open to the role picked and every role above it. Unpublished worlds also need Open group worlds, deleting also needs Save.");
     public static readonly LocaleText PermitsUnpublished = "Groups.Permissions.Unpublished".AsLocale(
-        "A world counts as unpublished until it is published as listed or unlisted, and again once it is saved over.");
+        "A world counts as unpublished until it is published as listed or unlisted, and again once it is saved over");
     public static readonly LocaleText PermitHeld = "Groups.Permissions.Held".AsLocale("Only someone ranked higher can change this");
     public static readonly LocaleText PermitOwnerOnly = "Groups.Permissions.OwnerOnly".AsLocale("Owner only");
     public static LocaleText PermitAndUp(string role) => "Groups.Permissions.AndUp".AsLocale("{0} and up", role);

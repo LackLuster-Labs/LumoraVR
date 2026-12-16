@@ -18,7 +18,7 @@ internal static class SessionChatMetrics
     public const float NameHeight = 18f;
     public const float NameFont = DashTheme.FontSmall;
     public const float TextFont = PeopleMetrics.BubbleFont;
-    public const float MetaFont = DashTheme.FontLabel - 1f;
+    public const float MetaFont = BigWords.Least;
     public const float Share = PeopleMetrics.BubbleShare;
     public const float MinBubble = 84f;
     public const float MetaWidth = 40f;
@@ -140,6 +140,7 @@ internal sealed class SessionChatLineTemplate : ListingRowTemplate
                 new float2(-SessionChatMetrics.PadX, -top));
             ListingStyle.SetText(Text, shown.Text);
             ListingStyle.SetText(Meta, shown.Meta);
+            ListingStyle.SetTextColor(Meta, line.Own ? DashTheme.TextDim : DashTheme.TextMuted);
 
             ListingStyle.SetActive(Name.Slot, shown.ShowName);
             if (!shown.ShowName)

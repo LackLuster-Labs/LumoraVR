@@ -56,6 +56,7 @@ internal sealed class SessionChatPanel : IKeyboardPlacement
     private Action _markDirty = () => { };
 
     private Slot? _host;
+    private BigEmpty? _nothing;
     private ListingView? _view;
     private RectTransform? _viewport;
     private DashScrollbar? _bar;
@@ -98,20 +99,22 @@ internal sealed class SessionChatPanel : IKeyboardPlacement
     public ListingView? View => _view;
     public bool Following => _tail?.Following ?? true;
 
-    public void Attach(Slot page, float left, float right, Func<double> clock, Action markDirty)
+    public void Attach(Slot page, Func<double> clock, Action markDirty, float inset = 0f)
     {
         _clock = clock;
         _markDirty = markDirty;
 
-        var host = page.AddSlot("Chat");
-        host.AttachComponent<RectTransform>();
+        // a page places this by its rect, the world panel by its LayoutElement, so it needs both
+        var host = SettingsUI.Fill(page, "Chat");
         var element = host.AttachComponent<LayoutElement>();
         element.FlexibleWidth.Value = 1f;
         element.FlexibleHeight.Value = 1f;
         _host = host;
 
-        float composeTop = SettingsMetrics.PanelInset + SessionChatMetrics.ComposeHeight + SettingsMetrics.PanelInset;
-        var viewport = SettingsUI.Fill(host, "Viewport", left, composeTop, right, 0f);
+        // inset = padding for the standalone panel, a page already has margins
+        float composeTop = inset + SessionChatMetrics.ComposeHeight + 12f;
+        float barRoom = inset > 0f ? DashScrollbar.Width : 0f;
+        var viewport = SettingsUI.Fill(host, "Viewport", inset, composeTop, inset + barRoom, inset);
         _viewport = SettingsUI.Rect(viewport);
         var style = new ListingStyle
         {
@@ -137,18 +140,24 @@ internal sealed class SessionChatPanel : IKeyboardPlacement
         // the newest line stays in view only while the view sits on it, same rule as the friends chat
         if (_view.Scroll != null)
             _tail = new ScrollFollow(_view.Scroll);
-        _bar = DashScrollbar.OnRightEdge(host, SettingsMetrics.PanelInset, 0f, composeTop);
+        _bar = inset > 0f ? DashScrollbar.OnRightEdge(host, inset, inset, composeTop) : DashScrollbar.OnRightEdge(host, -(5f + DashScrollbar.Width * 0.5f), 0f, composeTop, 0.5f);
         _bar.Bind(_view.Scroll, _viewport, _view.ContentSlot == null ? null : SettingsUI.Rect(_view.ContentSlot), markDirty);
 
-        BuildCompose(host, left);
+        // the empty note is only for a page, the panel in the room has no dash to take it from
+        if (inset <= 0f && Dashboard.Of(page) is { } dash)
+        {
+            _nothing = new BigEmpty(dash, viewport, SessionScreen.Hue);
+            _nothing.Say(SessionLocale.ChatEmpty, "chat");
+        }
+        BuildCompose(host, inset);
     }
 
-    private void BuildCompose(Slot host, float left)
+    private void BuildCompose(Slot host, float inset)
     {
         var compose = SettingsUI.Child(host, "Compose", float2.Zero, new float2(1f, 0f),
-            new float2(left, SettingsMetrics.PanelInset), new float2(-SettingsMetrics.PanelInset, SettingsMetrics.PanelInset + SessionChatMetrics.ComposeHeight));
+            new float2(inset, inset), new float2(-inset, inset + SessionChatMetrics.ComposeHeight));
         compose.AttachComponent<DrawBatchRoot>();
-        SettingsUI.Panel(compose, DashTheme.Surface, DashTheme.Outline, DashTheme.RadiusCard);
+        SettingsUI.Panel(compose, BigPaint.Card, BigPaint.CardRim, DashTheme.RadiusCard);
 
         var field = SettingsUI.Child(compose, "Field", float2.Zero, float2.One,
             new float2(6f, 6f), new float2(-(SessionChatMetrics.SendWidth + 12f), -6f));
@@ -413,7 +422,10 @@ internal sealed class SessionChatPanel : IKeyboardPlacement
             previous = line;
         }
         (_sizes, _sizesNext) = (_sizesNext, _sizes);
-        if (_shown.Count == 0)
+        bool silent = _shown.Count == 0 && _shownTyping.Length == 0;
+        if (_nothing != null)
+            ListingStyle.SetActive(_nothing.Slot, silent);
+        else if (_shown.Count == 0)
         {
             _items.AddRoot(new PeopleNoteItem("empty", SessionLocale.ChatEmpty)
             {

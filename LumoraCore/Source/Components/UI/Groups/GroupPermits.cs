@@ -91,5 +91,5 @@ internal static class GroupPermits
 
     // the role and up, or owner only when it is the top one
     public static string Reach(string role)
-        => Rank(role) == 0 ? GroupsLocale.PermitOwnerOnly.Resolve() : GroupsLocale.PermitAndUp(role).Resolve();
+        => Rank(role) == 0 ? GroupsLocale.PermitOwnerOnly.Resolve() : GroupsLocale.PermitAndUp(GroupsLocale.Role(role)).Resolve();
 }

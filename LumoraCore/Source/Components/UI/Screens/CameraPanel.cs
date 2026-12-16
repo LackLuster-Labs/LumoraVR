@@ -255,17 +255,18 @@ public sealed class CameraPanel : Component
         for (int i = 0; i < count; i++)
         {
             float rightEdge = 6f + CloseWidth + ButtonGap + (count - 1 - i) * (PageButtonWidth + ButtonGap);
-            var host = SettingsUI.Child(header, CameraPagesWidgetPreset.PageTitles[i], new float2(1f, 0.5f), new float2(1f, 0.5f),
+            var page = CameraPagesWidgetPreset.PageTitles[i];
+            var host = SettingsUI.Child(header, page.Fallback ?? "Page", new float2(1f, 0.5f), new float2(1f, 0.5f),
                 new float2(-(rightEdge + PageButtonWidth), -ButtonHeight * 0.5f), new float2(-rightEdge, ButtonHeight * 0.5f));
             int index = i;
-            _pageButtons[i] = Button(host, CameraPagesWidgetPreset.PageTitles[i], () => TogglePage(index));
+            _pageButtons[i] = Button(host, page, () => TogglePage(index));
         }
     }
 
-    private SettingsChip Button(Slot host, string label, Action press)
+    private SettingsChip Button(Slot host, LocaleText label, Action press)
     {
         var chip = SettingsChip.Build(host, Font(semibold: true), DashTheme.FontSmall, DashTheme.RadiusControl);
-        ListingStyle.SetText(chip.Text, label);
+        LocaleTextRegistry.Bind(chip.Text, in label);
         chip.Button.Clicked += (_, _) => press();
         chip.SetPaint(DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.Outline, DashTheme.Text);
         return chip;

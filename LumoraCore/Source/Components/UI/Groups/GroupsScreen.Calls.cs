@@ -934,7 +934,7 @@ public sealed partial class GroupsScreen
             _headerDirty = true;
         });
 
-    private void OpenPicker(GroupPick purpose)
+    internal void OpenPicker(GroupPick purpose)
     {
         if (_pane != PaneView.Group || Loaded() == null)
             return;
@@ -956,7 +956,7 @@ public sealed partial class GroupsScreen
         _headerDirty = true;
     }
 
-    private void ClearPicture(bool banner)
+    internal void ClearPicture(bool banner)
     {
         if (banner)
         {
@@ -973,18 +973,18 @@ public sealed partial class GroupsScreen
 
     private void BuildPickItems()
     {
-        _bodyItems.AddRoot(new PeopleNoteItem("pick.hint", PeopleLocale.PickPictureHint));
+        _bodyItems.AddRoot(new GroupNoteItem("pick.hint", PeopleLocale.PickPictureHint));
         if (Picker.Load == InventoryPicker.LoadState.Loading)
         {
-            _bodyItems.AddRoot(new PeopleNoteItem("pick.loading", GroupsLocale.Loading));
+            _bodyItems.AddRoot(new GroupNoteItem("pick.loading", GroupsLocale.Loading));
             return;
         }
         if (!string.IsNullOrEmpty(Picker.Problem))
-            _bodyItems.AddRoot(new PeopleNoteItem("pick.problem", Picker.Problem!) { Tint = DashTheme.Warning, Wrap = true, Height = 40f });
+            _bodyItems.AddRoot(new GroupNoteItem("pick.problem", Picker.Problem!) { Tint = DashTheme.Warning });
 
         var tiles = Picker.Tiles(out int choosable);
         if (choosable == 0 && Picker.Load == InventoryPicker.LoadState.Loaded)
-            _bodyItems.AddRoot(new PeopleNoteItem("pick.empty", PeopleLocale.PickEmpty));
+            _bodyItems.AddRoot(new GroupNoteItem("pick.empty", PeopleLocale.PickEmpty));
         Picker.AddRows(_bodyItems, tiles, BodyWidth());
     }
 

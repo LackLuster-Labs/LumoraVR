@@ -17,11 +17,9 @@ namespace Lumora.Core.Components.UI;
 [ComponentCategory("Hidden")]
 public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
 {
-    private const float BarHeight = 40f;
+    private const float BarHeight = 32f;
     private const float BarGap = DashTheme.Gap;
-    private const float ControlTextInset = 12f;
     private const float HereMinWidth = 80f;
-    private const float StatusHeight = 30f;
     // as many MinCardWidth columns as fit, up to six, so a narrow window gets fewer wider cards, not six slivers
     private const int MaxColumns = 6;
     private const float MinCardWidth = 118f;
@@ -32,7 +30,6 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
     private const float LaidOutFloor = 20f;
     private const float DoublePressSeconds = 0.45f;
     private const float ConfirmSeconds = 3f;
-    private const float SyncWidth = 280f;
     private const int SyncChars = 46;
 
     private enum Sort { AToZ, ZToA, Newest, Oldest, ByType }
@@ -52,13 +49,8 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
     private Slot? _bar;
     private RectTransform? _barNav;
     private RectTransform? _barTools;
-    private float _barNavMin;
-    private float _barToolsMin;
-    private float _barToolsPref;
-    private int _barRows = 1;
-    private Slot? _statusRow;
+    private Slot? _pages;
     private Text? _status;
-    private Text? _syncLine;
     private long _listedRevision = -1;
     private RectTransform? _viewportRect;
     private RectTransform? _contentRect;
@@ -115,6 +107,8 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
 
     // LIFECYCLE
 
+    protected internal override bool ToEdges => true;
+
     protected override void OnShow()
     {
         base.OnShow();
@@ -150,70 +144,20 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         };
 
         var root = builder.Current;
-        var col = root.AttachComponent<VerticalLayout>();
-        col.Spacing.Value = DashTheme.Gap;
-        col.PaddingLeft.Value = DashTheme.GapLarge;
-        col.PaddingRight.Value = DashTheme.GapLarge;
-        col.PaddingTop.Value = DashTheme.GapLarge;
-        col.PaddingBottom.Value = DashTheme.GapLarge;
-        col.StretchWidth.Value = true;
-        col.StretchHeight.Value = false;
-
         var thumbHost = Slot.AddSlot("Thumbnails");
         _thumbnails = new ThumbnailCache(this, thumbHost);
 
-        // two strips, location and actions, FitBar puts them side by side or stacks them
-        _bar = root.AddSlot("Bar");
-        _bar.AttachComponent<RectTransform>();
-        BrowserParts.Height(_bar, BarHeight);
-
-        Rule(root, DashTheme.Divider);
-        BuildVerifyRow(root);
-
-        var body = root.AddSlot("Body");
-        body.AttachComponent<RectTransform>();
-        var bodyElement = body.AttachComponent<LayoutElement>();
-        bodyElement.FlexibleWidth.Value = 1f;
-        bodyElement.FlexibleHeight.Value = 1f;
-        bodyElement.MinHeight.Value = 200f;
-        var bodyLayout = body.AttachComponent<HorizontalLayout>();
-        bodyLayout.Spacing.Value = DashTheme.GapLarge;
-        bodyLayout.StretchWidth.Value = false;
-        bodyLayout.StretchHeight.Value = true;
-
-        _sidebar = new InventorySidebar(_parts, body, () => OpenDialog(DialogKind.NewFolder), () => OpenDialog(DialogKind.AddLink));
-        _sidebar.StepPicked += NavigateBackTo;
-        _sidebar.RootPicked += OpenRoot;
-        _sidebar.RequestsPicked += OpenRequests;
-        _sidebar.IncomingPicked += OpenIncoming;
-        _sidebar.FilterPicked += id => { _show = (Show)id; _sidebar.SelectFilter(id); _page = 0; ApplyView(); };
-        _sidebar.AddFilter((int)Show.All, InventoryScreenLocale.ShowAll);
-        _sidebar.AddFilter((int)Show.Worlds, InventoryScreenLocale.ShowWorlds);
-        _sidebar.AddFilter((int)Show.Items, InventoryScreenLocale.ShowItems);
-        _sidebar.AddFilter((int)Show.Avatars, InventoryScreenLocale.ShowAvatars);
-        _sidebar.SelectFilter((int)_show);
+        _sidebar = MakeSidebar(root);
         RebuildRoots();
-
-        var railEdge = body.AddSlot("RailEdge");
-        railEdge.AttachComponent<RectTransform>();
-        var railEdgeElement = railEdge.AttachComponent<LayoutElement>();
-        railEdgeElement.MinWidth.Value = 1f;
-        railEdgeElement.PreferredWidth.Value = 1f;
-        railEdgeElement.FlexibleWidth.Value = 0f;
-        railEdgeElement.FlexibleHeight.Value = 1f;
-        railEdge.AttachComponent<Image>().Tint.Value = DashTheme.OutlineStrong;
-
-        BuildViewport(body);
-
-        Rule(root, DashTheme.Divider);
-
-        _statusRow = root.AddSlot("Status");
-        _statusRow.AttachComponent<RectTransform>();
-        BrowserParts.Height(_statusRow, StatusHeight);
-        var statusLayout = _statusRow.AttachComponent<HorizontalLayout>();
-        statusLayout.Spacing.Value = 6f;
-        statusLayout.StretchWidth.Value = false;
-        statusLayout.StretchHeight.Value = true;
+        _bar = SettingsUI.Child(root, "Bar", new float2(0f, 1f), float2.One, float2.Zero, float2.Zero);
+        BuildVerifyRow(root);
+        BuildViewport(root);
+        _pages = SettingsUI.Child(root, "Pages", float2.Zero, new float2(1f, 0f), float2.Zero, float2.Zero);
+        var pageRow = _pages.AttachComponent<HorizontalLayout>();
+        pageRow.Spacing.Value = 8f;
+        pageRow.StretchWidth.Value = false;
+        pageRow.StretchHeight.Value = true;
+        pageRow.MainAlignment.Value = MainAxisAlignment.Center;
 
         // built last, above everything in the hit scan and draw order
         var catcherSlot = root.AddSlot("MoveCatcher");
@@ -244,20 +188,33 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         Reload();
     }
 
-    private void BuildViewport(Slot body)
+    private InventorySidebar MakeSidebar(Slot root)
     {
-        var host = body.AddSlot("Grid");
-        host.AttachComponent<RectTransform>();
-        var hostElement = host.AttachComponent<LayoutElement>();
-        hostElement.FlexibleWidth.Value = 1f;
-        hostElement.FlexibleHeight.Value = 1f;
+        var sidebar = new InventorySidebar(_parts, root, () => OpenDialog(DialogKind.NewFolder), () => OpenDialog(DialogKind.AddLink));
+        sidebar.StepPicked += NavigateBackTo;
+        sidebar.RootPicked += OpenRoot;
+        sidebar.RequestsPicked += OpenRequests;
+        sidebar.IncomingPicked += OpenIncoming;
+        sidebar.FilterPicked += id => { _show = (Show)id; _sidebar.SelectFilter(id); _page = 0; ApplyView(); };
+        sidebar.AddFilter((int)Show.All, InventoryScreenLocale.ShowAll, "workspace");
+        sidebar.AddFilter((int)Show.Worlds, InventoryScreenLocale.ShowWorlds, "worlds");
+        sidebar.AddFilter((int)Show.Items, InventoryScreenLocale.ShowItems, "package");
+        sidebar.AddFilter((int)Show.Avatars, InventoryScreenLocale.ShowAvatars, "avatar");
+        sidebar.SelectFilter((int)_show);
+        return sidebar;
+    }
 
+    private void BuildViewport(Slot root)
+    {
+        var host = SettingsUI.Fill(root, "Grid");
+        _gridHost = host;
         var viewport = host.AddSlot("Viewport");
         _viewportRect = viewport.AttachComponent<RectTransform>();
         _viewportRect.AnchorMin.Value = float2.Zero;
         _viewportRect.AnchorMax.Value = float2.One;
-        _viewportRect.OffsetMin.Value = float2.Zero;
-        _viewportRect.OffsetMax.Value = new float2(-(DashScrollbar.Width + 8f), 0f);
+        // the cards stand this far inside the view, so they line up with the title and the search
+        _viewportRect.OffsetMin.Value = new float2(-ContentPad, 0f);
+        _viewportRect.OffsetMax.Value = new float2(ContentPad, 0f);
         viewport.AttachComponent<Mask>();
         _scroll = viewport.AttachComponent<ScrollRect>();
         _scroll.ScrollSensitivity.Value = new float2(1f, 1f);
@@ -281,7 +238,7 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         _contentRect.OffsetMax.Value = float2.Zero;
         _scroll.Content.Target = _contentRect;
 
-        _scrollbar = DashScrollbar.OnRightEdge(host, 0f, 0f, 0f);
+        _scrollbar = BigPane.SlimBar(host);
         _scrollbar.Bind(_scroll, _viewportRect, _contentRect, MarkDirty);
     }
 
@@ -318,66 +275,37 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
 
     // THE BAR
 
-    private void RebuildBar()
+    public override void SwapLines(Dictionary<string, string> keys)
     {
-        var bar = _bar;
-        if (bar == null || bar.IsDestroyed)
+        if (_bar == null || _bar.IsDestroyed)
             return;
-        bar.DestroyChildren();
-        _dropRects.Clear();
-        var nav = BarStrip(bar, "Nav");
-        var tools = BarStrip(bar, "Tools");
-        _barNav = nav.GetComponent<RectTransform>();
-        _barTools = tools.GetComponent<RectTransform>();
-        FillBar(nav, tools);
-        _barNavMin = StripWidth(nav, preferred: false);
-        _barToolsMin = StripWidth(tools, preferred: false);
-        _barToolsPref = StripWidth(tools, preferred: true);
-        FitBar();
-        RebuildStatusRow();
-        MarkDirty();
+        RebuildRoots();
+        _boundFirstRow = -1;
+        RelayoutVirtual(force: true);
+        RebuildVerifyRow();
+        if (_incomingOpen)
+            RebuildIncoming();
+        if (_requestsOpen)
+            RebuildRequests();
+        if (_shareOpen)
+            RebuildShare();
     }
 
-    private void FillBar(Slot nav, Slot tools)
+    private void FillTools(Slot tools)
     {
-        bool signedIn = _source.SignedIn;
-        bool carrying = _carried.HasValue;
-        bool canUp = _chain.Count > 1;
         bool canChange = CanEditHere;
-        var up = AddBarButton(nav, InventoryScreenLocale.Up, canUp ? TabFill : ControlFill, 56f, GoUp);
-        if (canUp)
-            _dropRects.Add((up.GetComponent<RectTransform>()!, _chain[_chain.Count - 2]));
-
-        var here = nav.AddSlot("Here");
-        here.AttachComponent<RectTransform>();
-        var hereElement = here.AttachComponent<LayoutElement>();
-        hereElement.MinWidth.Value = HereMinWidth;
-        hereElement.FlexibleWidth.Value = 1f;
-        var hereText = _parts.Label(here, BrowserParts.Truncate(FolderName, 40), DashTheme.FontBody, HereInk(), BrowserParts.Weight.Semibold);
-        hereText.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
-        AddPlaceChip(nav);
-
-        if (!signedIn)
+        if (!_source.SignedIn)
             return;
 
-        if (carrying)
+        if (_carried.HasValue)
         {
-            var carried = _carried!.Value;
-            var hint = tools.AddSlot("Hint");
-            hint.AttachComponent<RectTransform>();
-            var hintElement = BrowserParts.Size(hint, 400f, BarHeight);
-            hintElement.MinWidth.Value = 120f;
-            hintElement.FlexibleWidth.Value = 1f;
-            var hintText = _parts.Label(hint, InventoryScreenLocale.Moving(BrowserParts.Truncate(carried.Name, 22)).Resolve(),
-                DashTheme.FontSmall, DashTheme.TextDim, BrowserParts.Weight.Regular);
-            hintText.HorizontalAlignment.Value = TextHorizontalAlignment.Right;
-            AddBarButton(tools, InventoryScreenLocale.Cancel, TabFill, 84f, CancelCarry);
+            AddBarButton(tools, InventoryScreenLocale.Cancel, TabFill, CancelCarry);
             return;
         }
 
-        if (_mergeOffer is { } offer)
+        if (_mergeOffer.HasValue)
         {
-            AddMergeOffer(tools, offer.Folder, offer.Target);
+            AddMergeOffer(tools);
             return;
         }
 
@@ -387,21 +315,20 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         {
             var entry = selected.Value;
             AddEntryActions(tools, entry, canChange);
-            _favourites?.AddButtons(tools, entry, AddBarButton, (text, tint) => SetStatus(text, tint));
+            _favourites?.AddButtons(tools, entry, AddStarButton, (text, tint) => SetStatus(text, tint));
         }
         else if (_search.Length == 0)
         {
-            AddBarButton(tools, canChange ? InventoryScreenLocale.SaveHeld : InventoryScreenLocale.SaveHeldToMine, TabFill, canChange ? 96f : 150f, SaveHeld);
-            AddBarButton(tools, canChange ? InventoryScreenLocale.SaveAvatar : InventoryScreenLocale.SaveAvatarToMine, TabFill, canChange ? 108f : 162f, SaveAvatar);
+            AddBarButton(tools, canChange ? InventoryScreenLocale.SaveHeld : InventoryScreenLocale.SaveHeldToMine, TabFill, SaveHeld);
+            AddBarButton(tools, canChange ? InventoryScreenLocale.SaveAvatar : InventoryScreenLocale.SaveAvatarToMine, TabFill, SaveAvatar);
             // the library is no root of the side tree, so its delete requests are reached from in here
             if (Here.IsLibrary && RankIn(Inventory.LibraryId) <= 2 && _requestCounts.TryGetValue(Inventory.LibraryId, out int asked) && asked > 0)
-                AddBarButton(tools, InventoryLibraryLocale.Requests(asked).Resolve(), ControlFill, 160f, () => OpenRequests(Inventory.LibraryId, LibraryName));
+                AddBarButton(tools, "trash", InventoryLibraryLocale.Requests(asked).Resolve(), TabFill, () => OpenRequests(Inventory.LibraryId, LibraryName));
         }
 
-        BuildSearchWell(tools);
-        AddBarButton(tools, SortLabel(_sort), TabFill, 80f, CycleSort);
+        AddBarButton(tools, SortLabel(_sort), TabFill, CycleSort);
         if (canChange)
-            AddBarButton(tools, _pickForMove ? InventoryScreenLocale.Pick : InventoryScreenLocale.Move, _pickForMove ? AccentColor : TabFill, 66f, StartMove);
+            AddBarButton(tools, _pickForMove ? InventoryScreenLocale.Pick : InventoryScreenLocale.Move, _pickForMove ? AccentColor : TabFill, StartMove);
     }
 
     // change where allowed, share where allowed, remove a shared thing from this inventory, and open/spawn/wear/orb anywhere
@@ -411,29 +338,29 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         bool reachable = entry.LinkAccess != InventoryAccess.None;
         if (entry.IsLibrary)
         {
-            AddBarButton(tools, InventoryScreenLocale.Open, AccentColor, 76f, () => NavigateInto(entry));
+            AddBarButton(tools, InventoryScreenLocale.Open, AccentColor, () => NavigateInto(entry));
             return;
         }
         if (entry.IsLink)
         {
             // anything shared in can be taken out, that is this account's no to it and nobody else's
             AddBarButton(tools, _confirmDeleteLeft > 0f ? InventoryScreenLocale.Confirm : InventoryScreenLocale.Remove,
-                _confirmDeleteLeft > 0f ? DashTheme.Negative : TabFill, 84f, DeleteSelected);
+                _confirmDeleteLeft > 0f ? DashTheme.Negative : TabFill, DeleteSelected);
             if (entry.IsKeptLink)
-                AddBarButton(tools, InventoryScreenLocale.Rename, TabFill, 80f, () => OpenDialog(DialogKind.Rename));
+                AddBarButton(tools, InventoryScreenLocale.Rename, TabFill, () => OpenDialog(DialogKind.Rename));
             if (reachable)
-                AddBarButton(tools, InventoryScreenLocale.CopyLink, TabFill, 96f, () => CopyLink(entry));
+                AddBarButton(tools, InventoryScreenLocale.CopyLink, TabFill, () => CopyLink(entry));
         }
         else
         {
             if (canChange)
-                AddBarButton(tools, InventoryScreenLocale.Rename, TabFill, 80f, () => OpenDialog(DialogKind.Rename));
+                AddBarButton(tools, InventoryScreenLocale.Rename, TabFill, () => OpenDialog(DialogKind.Rename));
             AddDeleteAction(tools, entry);
             if (_canShare)
             {
-                AddBarButton(tools, entry.IsShared ? InventoryScreenLocale.Sharing : InventoryScreenLocale.Share, entry.IsShared ? ShareFill : TabFill, 84f, () => OpenShare(entry));
+                AddBarButton(tools, entry.IsShared ? InventoryScreenLocale.Sharing : InventoryScreenLocale.Share, entry.IsShared ? ShareFill : TabFill, () => OpenShare(entry));
                 if (entry.IsShared)
-                    AddBarButton(tools, InventoryScreenLocale.SpawnLink, TabFill, 104f, () => SpawnLinkCard(entry));
+                    AddBarButton(tools, InventoryScreenLocale.SpawnLink, TabFill, () => SpawnLinkCard(entry));
             }
         }
         if (!reachable)
@@ -441,24 +368,24 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         // the group's own say, its file never came with the row
         if (entry.Locked && entry.Kind != InventoryEntryKind.Folder)
         {
-            AddBarButton(tools, InventoryScreenLocale.RoleLocked, ControlFill, 150f, () => RefuseLocked(entry));
+            AddBarButton(tools, InventoryScreenLocale.RoleLocked, ControlFill, () => RefuseLocked(entry));
             return;
         }
         switch (entry.Kind)
         {
             case InventoryEntryKind.Folder:
-                AddBarButton(tools, InventoryScreenLocale.Open, AccentColor, 76f, () => NavigateInto(entry));
+                AddBarButton(tools, InventoryScreenLocale.Open, AccentColor, () => NavigateInto(entry));
                 break;
             case InventoryEntryKind.Item:
                 if (entry.IsAvatar)
-                    AddBarButton(tools, InventoryScreenLocale.Equip, TabFill, 70f, () => EquipItem(entry));
-                AddBarButton(tools, InventoryScreenLocale.Spawn, AccentColor, 76f, () => SpawnItem(entry));
+                    AddBarButton(tools, InventoryScreenLocale.Equip, TabFill, () => EquipItem(entry));
+                AddBarButton(tools, InventoryScreenLocale.Spawn, AccentColor, () => SpawnItem(entry));
                 break;
             case InventoryEntryKind.World:
                 if (!entry.IsLink && _access.CanChange())
-                    AddBarButton(tools, WorldsPublishLabel, TabFill, 84f, () => PublishWorld(entry));
-                AddBarButton(tools, InventoryScreenLocale.Orb, TabFill, 60f, () => SpawnWorldOrb(entry));
-                AddBarButton(tools, InventoryScreenLocale.Open, AccentColor, 76f, () => OpenWorld(entry));
+                    AddBarButton(tools, WorldsPublishLabel, TabFill, () => PublishWorld(entry));
+                AddBarButton(tools, InventoryScreenLocale.Orb, TabFill, () => SpawnWorldOrb(entry));
+                AddBarButton(tools, InventoryScreenLocale.Open, AccentColor, () => OpenWorld(entry));
                 break;
         }
     }
@@ -471,17 +398,17 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
             if (entry.DeleteRequest is { } asked)
             {
                 bool mine = asked.ByName == _myName;
-                AddBarButton(tools, mine ? InventoryScreenLocale.TakeBackRequest : InventoryScreenLocale.DeleteAsked, mine ? TabFill : ControlFill, mine ? 150f : 116f,
+                AddBarButton(tools, mine ? InventoryScreenLocale.TakeBackRequest : InventoryScreenLocale.DeleteAsked, mine ? TabFill : ControlFill,
                     mine ? () => WithdrawRequest(entry, asked) : (Action)(() => SetStatus(InventoryScreenLocale.DeleteAskedBy(asked.ByName).Resolve(), DashTheme.TextDim)));
                 return;
             }
-            AddBarButton(tools, confirming ? InventoryScreenLocale.Confirm : InventoryScreenLocale.AskToDelete, confirming ? DashTheme.Warning : TabFill, confirming ? 84f : 120f,
+            AddBarButton(tools, confirming ? InventoryScreenLocale.Confirm : InventoryScreenLocale.AskToDelete, confirming ? DashTheme.Warning : TabFill,
                 DeleteSelected);
             return;
         }
         if (!_access.CanChange())
             return;
-        AddBarButton(tools, confirming ? InventoryScreenLocale.Confirm : InventoryScreenLocale.Delete, confirming ? DashTheme.Negative : TabFill, 76f, DeleteSelected);
+        AddBarButton(tools, confirming ? InventoryScreenLocale.Confirm : InventoryScreenLocale.Delete, confirming ? DashTheme.Negative : TabFill, DeleteSelected);
     }
 
     // saves in the group but may not delete there straight away, so asks. the listing says which, a service that does
@@ -533,184 +460,10 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         Refuse(InventoryScreenLocale.LinkCardRefused(refusal ?? string.Empty), readout);
     }
 
-    private Slot AddBarButton(Slot row, in LocaleText label, color fill, float width, Action onClick)
-        => BindLabel(AddBarButton(row, label.Resolve(), fill, width, onClick), in label);
-
-    // the label follows a language switch while the button is up
-    private static Slot BindLabel(Slot cell, in LocaleText label)
-    {
-        LocaleTextRegistry.Bind(cell.FindChild("Label", recursive: false)?.GetComponent<Text>(), in label);
-        return cell;
-    }
-
-    private Slot AddBarButton(Slot row, string label, color fill, float width, Action onClick)
-    {
-        var cell = AddInlineButton(row, label, fill, width, onClick);
-        var element = cell.GetComponent<LayoutElement>()!;
-        element.MinWidth.Value = width;
-        element.MinHeight.Value = BarHeight;
-        element.PreferredHeight.Value = BarHeight;
-        var textRect = cell.FindChild("Label", recursive: false)!.GetComponent<RectTransform>()!;
-        SettingsUI.SetOffsets(textRect, new float2(ControlTextInset, 0f), new float2(-ControlTextInset, 0f));
-        return cell;
-    }
-
-    private static Slot BarStrip(Slot bar, string name)
-    {
-        var strip = bar.AddSlot(name);
-        strip.AttachComponent<RectTransform>();
-        if (name == "Tools")
-        {
-            var flow = strip.AttachComponent<WrapLayout>();
-            flow.Spacing.Value = BarGap;
-            flow.LineSpacing.Value = BarGap;
-            return strip;
-        }
-        var layout = strip.AttachComponent<HorizontalLayout>();
-        layout.Spacing.Value = BarGap;
-        layout.StretchWidth.Value = false;
-        layout.StretchHeight.Value = true;
-        return strip;
-    }
-
-    private static float StripWidth(Slot strip, bool preferred)
-    {
-        float sum = 0f;
-        int count = 0;
-        foreach (var child in strip.Children)
-        {
-            var element = child.GetComponent<LayoutElement>();
-            if (element == null)
-                continue;
-            sum += preferred ? MathF.Max(element.MinWidth.Value, element.PreferredWidth.Value) : element.MinWidth.Value;
-            count++;
-        }
-        return count > 1 ? sum + BarGap * (count - 1) : sum;
-    }
-
-    // selection adds rename/delete/equip/spawn, so that strip wraps below the folder when needed, not clipped off a narrow window
-    private void FitBar()
-    {
-        var bar = _bar;
-        if (bar == null || bar.IsDestroyed || _barNav == null || _barTools == null)
-            return;
-        float width = bar.GetComponent<RectTransform>()?.ArrangedRect.width ?? 0f;
-        if (width <= 0f)
-            return;
-        bool hasTools = _barToolsMin > 0f;
-        bool inline = !hasTools || width >= _barNavMin + BarGap + _barToolsPref;
-        int toolRows = 1;
-        float used = 0f;
-        if (!inline)
-        {
-            foreach (var child in _barTools.Slot.Children)
-            {
-                if (!child.ActiveSelf.Value || child.GetComponent<LayoutElement>() is not { } element)
-                    continue;
-                float childWidth = MathF.Min(width, MathF.Max(element.MinWidth.Value, element.PreferredWidth.Value));
-                if (used > 0f && used + BarGap + childWidth > width)
-                {
-                    toolRows++;
-                    used = 0f;
-                }
-                used += (used > 0f ? BarGap : 0f) + childWidth;
-            }
-        }
-        int rows = inline ? 1 : toolRows + 1;
-        if (rows != _barRows)
-        {
-            _barRows = rows;
-            BrowserParts.Height(bar, BarHeight * rows + BarGap * (rows - 1));
-        }
-        if (rows == 1)
-        {
-            float toolsWidth = hasTools ? MathF.Min(_barToolsPref, width - _barNavMin - BarGap) : 0f;
-            SettingsUI.SetAnchors(_barNav, float2.Zero, float2.One);
-            SettingsUI.SetOffsets(_barNav, float2.Zero, new float2(-(hasTools ? toolsWidth + BarGap : 0f), 0f));
-            SettingsUI.SetAnchors(_barTools, new float2(1f, 0f), float2.One);
-            SettingsUI.SetOffsets(_barTools, new float2(-toolsWidth, 0f), float2.Zero);
-        }
-        else
-        {
-            SettingsUI.SetAnchors(_barNav, new float2(0f, 1f), float2.One);
-            SettingsUI.SetOffsets(_barNav, new float2(0f, -BarHeight), float2.Zero);
-            SettingsUI.SetAnchors(_barTools, float2.Zero, new float2(1f, 0f));
-            SettingsUI.SetOffsets(_barTools, float2.Zero, new float2(0f, BarHeight * toolRows + BarGap * (toolRows - 1)));
-        }
-    }
-
-    private void BuildSearchWell(Slot bar)
-    {
-        var cell = bar.AddSlot("SearchWell");
-        _searchCell = cell;
-        cell.AttachComponent<RectTransform>();
-        var element = cell.AttachComponent<LayoutElement>();
-        element.MinWidth.Value = 120f;
-        element.PreferredWidth.Value = 180f;
-        element.FlexibleWidth.Value = 1f;
-        element.FlexibleHeight.Value = 1f;
-        element.MinHeight.Value = BarHeight;
-        element.PreferredHeight.Value = BarHeight;
-        ApplyRoundedPanel(cell, ControlFill, _focus == Field.Search ? AccentColor : RowBorder);
-        var button = cell.AttachComponent<Button>();
-        button.Clicked += (_, _) => { _focus = _focus == Field.Search ? Field.None : Field.Search; RebuildBar(); };
-        bool empty = _search.Length == 0;
-        _parts.Label(cell, empty ? (_focus == Field.Search ? InventoryScreenLocale.TypeToSearch : InventoryScreenLocale.Search).Resolve() : _search,
-            DashTheme.FontBody, empty ? TextDim : TextPrimary, BrowserParts.Weight.Regular,
-            TextHorizontalAlignment.Left, padLeft: ControlTextInset, padRight: ControlTextInset);
-    }
-
-    // left = last message, selection info or listing. right = upload progress for saves made here, then the pages
-    private void RebuildStatusRow()
-    {
-        var row = _statusRow;
-        if (row == null || row.IsDestroyed)
-            return;
-        row.DestroyChildren();
-
-        var selected = SelectedEntry();
-        string? offer = _mergeOffer is { } pending ? InventoryFolderLocale.MergeOffer(pending.Folder.Name, pending.Target.Name).Resolve() : null;
-        string? broken = _notice == null && offer == null && !_loading && selected is { IsBroken: true } lost ? DescribeBroken(lost) : null;
-        string text = _notice ?? offer ?? broken ?? (_loading ? InventoryScreenLocale.Loading.Resolve() : selected.HasValue ? DescribeEntry(selected.Value) : DescribeListing());
-        var tint = _notice != null ? _noticeColor
-            : offer != null || broken != null || (PlaceWarns() && !selected.HasValue) ? DashTheme.Warning : DashTheme.TextDim;
-        _notice = null;
-
-        var textSlot = row.AddSlot("Text");
-        textSlot.AttachComponent<RectTransform>();
-        textSlot.AttachComponent<LayoutElement>().FlexibleWidth.Value = 1f;
-        _status = _parts.Label(textSlot, text, DashTheme.FontSmall, tint, BrowserParts.Weight.Regular);
-        _status.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
-
-        _syncLine = null;
-        if (_source.SyncStatus.HasValue)
-        {
-            var syncSlot = row.AddSlot("Sync");
-            syncSlot.AttachComponent<RectTransform>();
-            BrowserParts.Size(syncSlot, SyncWidth, StatusHeight);
-            _syncLine = _parts.Label(syncSlot, string.Empty, DashTheme.FontSmall, DashTheme.TextDim, BrowserParts.Weight.Regular);
-            _syncLine.HorizontalAlignment.Value = TextHorizontalAlignment.Right;
-            ShowSyncState();
-        }
-
-        int pages = PageCount();
-        if (pages <= 1)
-            return;
-        AddInlineButton(row, "‹", _page > 0 ? TabFill : ControlFill, 40f, PrevPage);
-        var pageSlot = row.AddSlot("Page");
-        pageSlot.AttachComponent<RectTransform>();
-        BrowserParts.Size(pageSlot, 72f, StatusHeight);
-        _parts.Label(pageSlot, $"{_page + 1} / {pages}", DashTheme.FontSmall, DashTheme.TextDim, BrowserParts.Weight.Regular);
-        AddInlineButton(row, "›", _page < pages - 1 ? TabFill : ControlFill, 40f, NextPage);
-    }
-
     private void ShowSyncState()
     {
-        if (_syncLine == null || _syncLine.IsDestroyed)
-            return;
         var state = _source.SyncStatus;
-        BrowserParts.SetText(_syncLine, state.HasValue ? BrowserParts.Truncate(InventorySync.Describe(state.Value), SyncChars) : string.Empty);
-        BrowserParts.SetColor(_syncLine.Color, state is { IsProblem: true } ? DashTheme.Warning : DashTheme.TextDim);
+        _sidebar.SetSync(state.HasValue ? BrowserParts.Truncate(InventorySync.Describe(state.Value), SyncChars) : string.Empty, state is { IsProblem: true });
     }
 
     // sync events come off their own thread. redraw the line here
@@ -731,11 +484,7 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
     {
         _notice = text;
         _noticeColor = tint;
-        if (_status != null && !_status.IsDestroyed)
-        {
-            BrowserParts.SetText(_status, text);
-            BrowserParts.SetColor(_status.Color, tint);
-        }
+        ShowLine(text, tint);
     }
 
     private string DescribeBroken(in InventoryEntry entry)
@@ -758,7 +507,7 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         else
         {
             string kind = entry.Kind == InventoryEntryKind.World ? "world" : entry.IsAvatar ? "avatar" : entry.IsImage ? "image" : "item";
-            facts.Add(InventoryScreenLocale.DescribeItem(entry.Name, kind, entry.ModifiedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+            facts.Add(InventoryScreenLocale.DescribeItem(entry.Name, kind, PlayerCulture.Day(entry.ModifiedUtc),
                 Inventory.FormatBytes(entry.SizeBytes)).Resolve());
             if (!string.IsNullOrEmpty(entry.SavedByName))
                 facts.Add(InventoryScreenLocale.SavedBy(entry.SavedByName).Resolve());
@@ -783,7 +532,7 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
     private string DescribeListing()
     {
         if (!_source.SignedIn)
-            return InventoryScreenLocale.SignedOut.Resolve();
+            return string.Empty;
         int folders = 0, worlds = 0, items = 0;
         foreach (var e in _entries)
         {
@@ -859,7 +608,7 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
             return;
         }
         _loading = true;
-        RebuildStatusRow();
+        ShowHead();
         // search covers the open root's inventory, own or group
         var task = _search.Length > 0 ? _source.Search(_search, _chain[0].OwnerId) : _source.List(Here);
         bool searching = _search.Length > 0;
@@ -923,17 +672,6 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         RebuildBar();
         _scrollbar?.Refresh();
         World?.RunInUpdates(2, () => _scrollbar?.Refresh());
-    }
-
-    // hairline as its own row in the column, not pinned inside the row above
-    // a pinned child resolves against the parents AUTHORED rect and a layout driven parent has the bloody
-    // RectTransform default -xlinka
-    private static void Rule(Slot column, in color tint)
-    {
-        var rule = column.AddSlot("Rule");
-        rule.AttachComponent<RectTransform>();
-        BrowserParts.Height(rule, 1f);
-        rule.AttachComponent<Image>().Tint.Value = tint;
     }
 
     private int CompareEntries(InventoryEntry a, InventoryEntry b)
@@ -1014,7 +752,7 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
     {
         base.OnUpdate(delta);
         ShowDialogCaret();
-        FitBar();
+        FitHead();
         _sidebar?.Tick();
         TickIncoming(delta);
         TickIncomingArt(delta);
@@ -1377,26 +1115,12 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         });
     }
 
-    private void AddMergeOffer(Slot tools, in InventoryEntry folder, in InventoryPlace target)
+    private void AddMergeOffer(Slot tools)
     {
-        var hint = tools.AddSlot("Hint");
-        hint.AttachComponent<RectTransform>();
-        var hintElement = BrowserParts.Size(hint, 400f, BarHeight);
-        hintElement.MinWidth.Value = 120f;
-        hintElement.FlexibleWidth.Value = 1f;
-        var hintText = _parts.Label(hint, InventoryFolderLocale.MergeQuestion(BrowserParts.Truncate(folder.Name, 22), BrowserParts.Truncate(target.Name, 22)).Resolve(),
-            DashTheme.FontSmall, DashTheme.TextDim, BrowserParts.Weight.Regular);
-        hintText.HorizontalAlignment.Value = TextHorizontalAlignment.Right;
-        string cancel = InventoryFolderLocale.Cancel.Resolve();
-        string merge = InventoryFolderLocale.MergeButton.Resolve();
-        AddBarButton(tools, cancel, TabFill, LabelWidth(cancel), CancelMerge);
-        AddBarButton(tools, merge, AccentColor, LabelWidth(merge), ConfirmMerge);
+        AddBarButton(tools, InventoryFolderLocale.MergeButton, AccentColor, ConfirmMerge);
+        AddBarButton(tools, InventoryFolderLocale.Cancel, TabFill, CancelMerge);
     }
 
-    // wide enough for a word in any UI language
-    private static float LabelWidth(string label) => MathF.Max(84f, 2f * ControlTextInset + 10f * label.Length);
-
-    // merges both folders into the existing one, then re-reads
     private void ConfirmMerge()
     {
         if (_mergeOffer is not { } offer || _busy)
@@ -1519,6 +1243,9 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         LoadFetched(world, path, entry.Name, readout, spawned => spawned.GlobalPosition = SpawnPosition(world), spawned =>
         {
             InspectorUndo.Record(world, SlotExistenceUndoBatch.Created(world, new[] { spawned }, UndoLocale.SpawnItem));
+            // noted so putting it on by hand later still counts as this entry
+            if (entry.IsAvatar)
+                AvatarWear.Note(OwnParts.Component<Lumora.Core.Components.Avatar.AvatarForm>(spawned)?.Slot ?? spawned, entry);
             ModelImportIndicator.Follow(readout, spawned, SpawnLocale.InFront, SpawnLocale.Spawned);
             TellLater(InventoryScreenLocale.InFront(entry.Name).Resolve(), DashTheme.TextDim);
         });
@@ -1580,63 +1307,22 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         return packed.Task.Unwrap();
     }
 
-    // once equipped the avatar's own arrival shows in the world, so the readout only covers the fetch
-    private void EquipItem(InventoryEntry entry) => FetchWithReadout(entry, SpawnLocale.PuttingOn, (world, path, readout) =>
+    // the avatars page goes through here too. only the fetch holds the screen, loading it doesnt
+    private void EquipItem(InventoryEntry entry)
     {
-        var manager = world.LocalUser?.Root?.GetRegisteredComponent<Lumora.Core.Components.Avatar.AvatarEquipManager>();
-        if (manager == null)
-        {
-            Refuse(InventoryScreenLocale.NothingToWear, readout);
+        if (_busy || World is not { } ui)
             return;
-        }
-        // equip isnt spawn, where props are refused the avatar still loads straight onto the user
-        if (!CanSpawnHere(world, out _))
+        _busy = true;
+        AvatarWear.Start(ui, entry, report =>
         {
-            Await(Task.Run(() => Inventory.ReadItem(path)), tree =>
-            {
-                if (tree == null || world.IsDestroyed || manager.IsDestroyed)
-                {
-                    Refuse(InventoryScreenLocale.CouldNotLoad(entry.Name), readout);
-                    return;
-                }
-                world.RunSynchronously(() =>
-                {
-                    var loading = !world.IsDestroyed && !manager.IsDestroyed
-                        ? manager.LoadToWear(tree, entry.Name, loaded =>
-                        {
-                            if (loaded != null && !manager.IsDestroyed && manager.EquipAvatar(loaded, replaceCurrent: true))
-                            {
-                                ModelImportIndicator.Hide(readout, SpawnLocale.Wearing, SpawnLocale.PutOn);
-                                TellLater(InventoryScreenLocale.Wearing(entry.Name).Resolve(), DashTheme.TextDim);
-                                return;
-                            }
-                            if (loaded != null && !loaded.IsDestroyed)
-                                loaded.Destroy();
-                            RefuseLater(InventoryScreenLocale.WouldNotGoOn(entry.Name), readout);
-                        })
-                        : null;
-                    if (loading == null)
-                        RefuseLater(InventoryScreenLocale.CouldNotLoad(entry.Name), readout);
-                });
-            }, why => ModelImportIndicator.Fail(LocaleText.Plain(why), readout));
-            return;
-        }
-        LoadFetched(world, path, entry.Name, readout, spawned => spawned.GlobalPosition = SpawnPosition(world), spawned =>
-        {
-            spawned.GlobalPosition = SpawnPosition(world);
-            if (!manager.IsDestroyed && manager.EquipAvatar(spawned, replaceCurrent: true))
-            {
-                ModelImportIndicator.Hide(readout, SpawnLocale.Wearing, SpawnLocale.PutOn);
-                TellLater(InventoryScreenLocale.Wearing(entry.Name).Resolve(), DashTheme.TextDim);
-            }
-            else
-            {
-                InspectorUndo.Record(world, SlotExistenceUndoBatch.Created(world, new[] { spawned }, UndoLocale.SpawnItem));
-                ModelImportIndicator.Follow(readout, spawned, SpawnLocale.WouldNotEquip, SpawnLocale.Spawned);
-                TellLater(InventoryScreenLocale.WouldNotEquip(entry.Name).Resolve(), DashTheme.TextDim);
-            }
-        });
-    });
+            if (IsDestroyed)
+                return;
+            if (report.Step != AvatarWear.Step.Fetching)
+                _busy = false;
+            if (report.Step != AvatarWear.Step.PuttingOn)
+                SetStatus(report.Words.Resolve(), report.Step == AvatarWear.Step.Refused ? DashTheme.Warning : DashTheme.TextDim);
+        }, (wanted, _) => _source.FetchToCache(wanted));
+    }
 
     private void Refuse(in LocaleText why, object? readout)
     {
@@ -1922,7 +1608,7 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
 
         var well = panel.AddSlot("Well");
         BrowserParts.PinTop(well.AttachComponent<RectTransform>(), 54f, DashTheme.ControlHeight, 20f);
-        BrowserParts.Panel(well, DashTheme.Field, DashTheme.RadiusControl, DashTheme.Accent, 1.5f);
+        BrowserParts.Panel(well, DashTheme.Field, DashTheme.RadiusControl, Hue, 1.5f);
         well.AttachComponent<Button>().Clicked += (_, _) => _focus = Field.Dialog;
         var wellText = well.AddSlot("Text");
         var wellTextRect = wellText.AttachComponent<RectTransform>();
@@ -1947,8 +1633,8 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
         var fill = buttons.AddSlot("Fill");
         fill.AttachComponent<RectTransform>();
         fill.AttachComponent<LayoutElement>().FlexibleWidth.Value = 1f;
-        BindLabel(AddInlineButton(buttons, InventoryScreenLocale.Cancel.Resolve(), TabFill, 84f, CloseDialog), InventoryScreenLocale.Cancel);
-        BindLabel(AddInlineButton(buttons, InventoryScreenLocale.Ok.Resolve(), AccentColor, 84f, ConfirmDialog), InventoryScreenLocale.Ok);
+        AddBarButton(buttons, InventoryScreenLocale.Cancel, TabFill, CloseDialog);
+        AddBarButton(buttons, InventoryScreenLocale.Ok, AccentColor, ConfirmDialog);
     }
 
     private void OpenDialog(DialogKind kind)

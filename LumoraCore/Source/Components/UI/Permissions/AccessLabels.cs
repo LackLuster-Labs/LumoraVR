@@ -18,16 +18,16 @@ public static class AccessLabels
     public static readonly LocaleText GroupPlus = "Access.GroupPlus".AsLocale("Group & guests");
     public static readonly LocaleText SignedIn = "Access.SignedIn".AsLocale("Signed in");
 
-    public static readonly LocaleText HintPrivate = "Access.Hint.Private".AsLocale("Not listed anywhere. Only you, your co-hosts and people you invite get in.");
-    public static readonly LocaleText HintLan = "Access.Hint.LAN".AsLocale("Listed to people on your local network.");
+    public static readonly LocaleText HintPrivate = "Access.Hint.Private".AsLocale("Not listed anywhere. Only you, your co-hosts and people you invite get in");
+    public static readonly LocaleText HintLan = "Access.Hint.LAN".AsLocale("Listed to people on your local network");
     public static readonly LocaleText HintFriends =
-        "Access.Hint.Friends".AsLocale("Unlisted until friends lists arrive.");
+        "Access.Hint.Friends".AsLocale("Unlisted until friends lists arrive");
     // Friends+ means the hosts friends can hand out invites, not friends of anyone already in
     public static readonly LocaleText HintFriendsPlus =
-        "Access.Hint.FriendsPlus".AsLocale("Unlisted until friends lists arrive. Your friends get in and can invite people too.");
-    public static readonly LocaleText HintAnyone = "Access.Hint.Anyone".AsLocale("Listed for everyone.");
+        "Access.Hint.FriendsPlus".AsLocale("Unlisted until friends lists arrive. Your friends get in and can invite people too");
+    public static readonly LocaleText HintAnyone = "Access.Hint.Anyone".AsLocale("Listed for everyone");
     public static readonly LocaleText HintMembersOnly =
-        "Access.Hint.MembersOnly".AsLocale("Listed for everyone. Only the group's members get in.");
+        "Access.Hint.MembersOnly".AsLocale("Listed for everyone. Only the group's members get in");
 
     // same sets the join level defaults use, so a default is always an offered level
     public static IReadOnlyList<World.WorldAccessLevel> Offered(bool hostedForGroup)

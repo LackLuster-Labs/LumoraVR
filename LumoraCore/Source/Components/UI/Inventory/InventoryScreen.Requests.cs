@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using Helio.UI;
 using Helio.UI.Layout;
+using Lumora.Core.Localization;
 using Lumora.Core.Components.UI.Worlds;
 using Lumora.Core.Math;
 using Lumora.Nexus.Cloud.Cdn;
@@ -151,11 +152,12 @@ public sealed partial class InventoryScreen
 
         var title = PinnedTop(body, "Title", 18f, 28f);
         _parts.Label(title, InventoryScreenLocale.RequestsTitle.Resolve(), DashTheme.FontHeading, DashTheme.Text, BrowserParts.Weight.Bold);
-        var sub = PinnedTop(body, "Sub", 46f, 18f);
-        _parts.Label(sub, InventoryScreenLocale.RequestsSub(_requestsGroupName).Resolve(),
-            DashTheme.FontSmall, DashTheme.TextDim, BrowserParts.Weight.Regular);
+        string why = InventoryScreenLocale.RequestsSub(_requestsGroupName).Resolve();
+        float tall = 18f * System.Math.Min(2, BigAction.LinesFor(why, DashTheme.FontSmall, RequestsWidth - ShareInset * 2f));
+        var sub = PinnedTop(body, "Sub", 46f, tall);
+        _parts.Label(sub, why, DashTheme.FontSmall, DashTheme.TextDim, BrowserParts.Weight.Regular, wrap: true);
 
-        float y = 78f;
+        float y = 60f + tall;
         var requests = _requests ?? new List<InventoryDeleteRequest>();
         if (_requests == null)
         {
@@ -180,8 +182,7 @@ public sealed partial class InventoryScreen
 
         var foot = body.AddSlot("Foot");
         BrowserParts.PinBottom(foot.AttachComponent<RectTransform>(), 16f, DashTheme.ControlHeight, ShareInset);
-        var done = _parts.AddButton(foot, InventoryScreenLocale.Done.Resolve(), 84f, DashTheme.ControlHeight, DashTheme.Accent, DashTheme.AccentHover, DashTheme.AccentPressed,
-            DashTheme.OnAccent, BrowserParts.Weight.Semibold, CloseRequests);
+        var done = SheetButton(foot, InventoryScreenLocale.Done.Resolve(), 84f, DashTheme.ControlHeight, Hue, CloseRequests);
         BrowserParts.PinRight(done.Root.GetComponent<RectTransform>()!, 0f, 84f, 0f);
         var line = foot.AddSlot("Line");
         var lineRect = line.AttachComponent<RectTransform>();
@@ -193,8 +194,7 @@ public sealed partial class InventoryScreen
             _requestsProblem != null ? DashTheme.Warning : DashTheme.TextDim, BrowserParts.Weight.Regular);
         if (pages > 1)
         {
-            var next = _parts.AddButton(foot, "›", 36f, DashTheme.ControlHeight, DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed,
-                DashTheme.Text, BrowserParts.Weight.Semibold, () => { _requestsPage = (_requestsPage + 1) % pages; RebuildRequests(); });
+            var next = SheetButton(foot, "›", 36f, DashTheme.ControlHeight, null, () => { _requestsPage = (_requestsPage + 1) % pages; RebuildRequests(); });
             BrowserParts.PinRight(next.Root.GetComponent<RectTransform>()!, 92f, 36f, 0f);
         }
     }
@@ -202,11 +202,10 @@ public sealed partial class InventoryScreen
     private void AddRequestRow(Slot body, InventoryDeleteRequest request, float y)
     {
         var row = PinnedTop(body, "Request", y, RequestRow - 8f);
-        BrowserParts.Panel(row, DashTheme.Surface.WithAlpha(0.7f), DashTheme.RadiusControl, DashTheme.Outline, 1f);
+        BrowserParts.Panel(row, BigPaint.Card, DashTheme.RadiusControl, BigPaint.CardRim, 1f);
         bool folder = request.TargetKind == "folder";
 
-        var chip = _parts.AddChip(row, (folder ? InventoryScreenLocale.KindFolder : InventoryScreenLocale.KindItem).Resolve(), folder ? DashTheme.Accent.WithAlpha(0.8f) : DashTheme.IconBlue.WithAlpha(0.8f),
-            DashTheme.OnAccent, 54f);
+        var chip = _parts.AddChip(row, (folder ? InventoryScreenLocale.KindFolder : InventoryScreenLocale.KindItem).Resolve(), DashTheme.SurfaceHover, DashTheme.TextDim, 54f);
         var chipRect = chip.Root.GetComponent<RectTransform>()!;
         chipRect.AnchorMin.Value = new float2(0f, 0.5f);
         chipRect.AnchorMax.Value = new float2(0f, 0.5f);
@@ -231,16 +230,14 @@ public sealed partial class InventoryScreen
             + (request.FolderId == null ? " · " + InventoryScreenLocale.AtTop.Resolve() : string.Empty),
             DashTheme.FontSmall, DashTheme.TextDim, BrowserParts.Weight.Regular);
 
-        var approve = _parts.AddButton(row, InventoryScreenLocale.Approve.Resolve(), 86f, 30f, GroupPaint.DangerFill, GroupPaint.DangerHover, GroupPaint.DangerHover,
-            DashTheme.Negative, BrowserParts.Weight.Semibold, () => Decide(request, approve: true));
+        var approve = SheetButton(row, InventoryScreenLocale.Approve.Resolve(), 86f, 30f, DashTheme.Negative, () => Decide(request, approve: true));
         var approveRect = approve.Root.GetComponent<RectTransform>()!;
         approveRect.AnchorMin.Value = new float2(1f, 0.5f);
         approveRect.AnchorMax.Value = new float2(1f, 0.5f);
         approveRect.OffsetMin.Value = new float2(-96f, -15f);
         approveRect.OffsetMax.Value = new float2(-10f, 15f);
         approve.SetEnabled(!_requestsBusy);
-        var deny = _parts.AddButton(row, InventoryScreenLocale.Deny.Resolve(), 76f, 30f, DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed,
-            DashTheme.Text, BrowserParts.Weight.Semibold, () => Decide(request, approve: false));
+        var deny = SheetButton(row, InventoryScreenLocale.Deny.Resolve(), 76f, 30f, null, () => Decide(request, approve: false));
         var denyRect = deny.Root.GetComponent<RectTransform>()!;
         denyRect.AnchorMin.Value = new float2(1f, 0.5f);
         denyRect.AnchorMax.Value = new float2(1f, 0.5f);
@@ -255,6 +252,6 @@ public sealed partial class InventoryScreen
         if (span.TotalMinutes < 1) return PeopleLocale.JustNow.Resolve();
         if (span.TotalHours < 1) return PeopleLocale.MinutesAgo((int)span.TotalMinutes).Resolve();
         if (span.TotalDays < 1) return PeopleLocale.HoursAgo((int)span.TotalHours).Resolve();
-        return at.ToLocalTime().ToString("d MMM HH:mm");
+        return at.ToLocalTime().ToString("d MMM HH:mm", PlayerCulture.Current);
     }
 }

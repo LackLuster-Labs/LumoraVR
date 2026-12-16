@@ -60,16 +60,15 @@ internal sealed class InventoryCard
     private readonly Chip _chip;
     private readonly Chip _shareChip;
     private FolderPaint _folderPaint = FolderPaint.Own;
-    private readonly Image _wash;
+    private readonly RoundedPanel _wash;
     private readonly StateTint _washDriver;
     private readonly Button _button;
-    private readonly int _nameBudget;
-    private readonly int _metaBudget;
+    private int _nameBudget;
+    private int _metaBudget;
 
     public InventoryCard(BrowserParts parts, Slot parent, float width)
     {
-        _nameBudget = (int)(width / 8.8f);
-        _metaBudget = (int)(width / 6.5f);
+        Budget(width);
 
         Root = parent.AddSlot("Card");
         Root.ActiveSelf.Value = false;
@@ -178,9 +177,9 @@ internal sealed class InventoryCard
 
         // hover wash above the art so a picture doesn't hide it
         var wash = BrowserParts.Child(artFrame, "Hover");
-        _wash = wash.AttachComponent<Image>();
-        _wash.Tint.Value = color.Transparent;
-        _washDriver = _button.AddStateTint(_wash.Tint, color.Transparent, TintBlend.Replace);
+        // as round as the picture under it, a plain square showed its corners
+        _wash = BrowserParts.Panel(wash, color.Transparent, DashTheme.RadiusCard - FrameThickness);
+        _washDriver = _button.AddStateTint(_wash.Color, color.Transparent, TintBlend.Replace);
         _washDriver.HoverColor.Value = new color(1f, 1f, 1f, 0.08f);
         _washDriver.PushedColor.Value = new color(1f, 1f, 1f, 0.14f);
         _washDriver.DisabledColor.Value = color.Transparent;
@@ -203,8 +202,16 @@ internal sealed class InventoryCard
         BrowserParts.Panel(spine, Blend(tint, 0.95f), 2.5f);
     }
 
+    // how many letters fit. the card gets another width in a resized window or in the simple menu
+    private void Budget(float width)
+    {
+        _nameBudget = (int)(width / 8.8f);
+        _metaBudget = (int)(width / 6.5f);
+    }
+
     public void Place(float x, float y, float width)
     {
+        Budget(width);
         Rect.OffsetMin.Value = new float2(x, -(y + Height));
         Rect.OffsetMax.Value = new float2(x + width, -y);
     }
@@ -331,7 +338,7 @@ internal sealed class InventoryCard
     // selected beats drop target, carried dims the whole card so the ghost reads as the live copy
     public void SetState(bool selected, bool dropTarget, bool carried)
     {
-        color outline = selected ? DashTheme.Accent : dropTarget ? DashTheme.Positive : _library ? Blend(LibraryInk, 0.6f) : DashTheme.Outline;
+        color outline = selected ? ActionColour.Of(ActionColour.Inventory) : dropTarget ? DashTheme.Positive : _library ? Blend(LibraryInk, 0.6f) : DashTheme.Outline;
         float thickness = selected || dropTarget ? 2.5f : FrameThickness;
         BrowserParts.SetOutline(_frame, outline, thickness);
         var fill = dropTarget ? DashTheme.SurfaceHover : DashTheme.Surface;

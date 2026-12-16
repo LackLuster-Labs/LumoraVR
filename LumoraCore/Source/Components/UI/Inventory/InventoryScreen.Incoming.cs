@@ -222,8 +222,7 @@ public sealed partial class InventoryScreen
 
         var foot = body.AddSlot("Foot");
         BrowserParts.PinBottom(foot.AttachComponent<RectTransform>(), 16f, DashTheme.ControlHeight, ShareInset);
-        var done = _parts.AddButton(foot, InventoryScreenLocale.Done.Resolve(), 84f, DashTheme.ControlHeight, DashTheme.Accent, DashTheme.AccentHover, DashTheme.AccentPressed,
-            DashTheme.OnAccent, BrowserParts.Weight.Semibold, CloseIncoming);
+        var done = SheetButton(foot, InventoryScreenLocale.Done.Resolve(), 84f, DashTheme.ControlHeight, Hue, CloseIncoming);
         BrowserParts.PinRight(done.Root.GetComponent<RectTransform>()!, 0f, 84f, 0f);
         var line = foot.AddSlot("Line");
         var lineRect = line.AttachComponent<RectTransform>();
@@ -234,8 +233,7 @@ public sealed partial class InventoryScreen
             _incomingProblem != null ? DashTheme.Warning : DashTheme.TextDim, BrowserParts.Weight.Regular);
         if (pages > 1)
         {
-            var next = _parts.AddButton(foot, "›", 36f, DashTheme.ControlHeight, DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed,
-                DashTheme.Text, BrowserParts.Weight.Semibold, () => { _incomingPage = (_incomingPage + 1) % pages; RebuildIncoming(); });
+            var next = SheetButton(foot, "›", 36f, DashTheme.ControlHeight, null, () => { _incomingPage = (_incomingPage + 1) % pages; RebuildIncoming(); });
             BrowserParts.PinRight(next.Root.GetComponent<RectTransform>()!, 92f, 36f, 0f);
         }
         _incomingArtLeft = _incomingArt.Count > 0 ? ArtPatience : 0f;
@@ -244,7 +242,7 @@ public sealed partial class InventoryScreen
     private void AddIncomingRow(Slot body, InventoryShareRequest request, float y)
     {
         var row = PinnedTop(body, "Request", y, IncomingRow - 8f);
-        BrowserParts.Panel(row, DashTheme.Surface.WithAlpha(0.7f), DashTheme.RadiusControl, IncomingInk.WithAlpha(0.3f), 1f);
+        BrowserParts.Panel(row, BigPaint.Card, DashTheme.RadiusControl, BigPaint.CardRim, 1f);
         bool folder = request.TargetKind == "folder";
 
         var artHost = row.AddSlot("Art");
@@ -264,15 +262,19 @@ public sealed partial class InventoryScreen
         nameRect.AnchorMin.Value = new float2(0f, 0.5f);
         nameRect.AnchorMax.Value = new float2(1f, 1f);
         nameRect.OffsetMin.Value = new float2(textLeft, 0f);
-        nameRect.OffsetMax.Value = new float2(-(IncomingButtonsRoom + 132f), -3f);
+        string kind = KindLabel(request).Resolve();
+        bool writes = request.Access == Inventory.AccessWrite;
+        string access = (writes ? InventoryScreenLocale.CanSave : InventoryScreenLocale.CanLook).Resolve();
+        float accessWidth = MathF.Max(58f, BigAction.Letters(access) + 14f), kindWidth = MathF.Max(54f, BigAction.Letters(kind) + 14f);
+        const float chips = IncomingButtonsRoom + 8f;
+        nameRect.OffsetMax.Value = new float2(-(chips + accessWidth + kindWidth + 12f), -3f);
         _parts.Label(name, BrowserParts.Truncate(request.Name, 30), DashTheme.FontBody, DashTheme.Text, BrowserParts.Weight.Semibold);
 
-        var kindChip = _parts.AddChip(row, KindLabel(request).Resolve(), (folder ? InventoryCard.ShareInk : DashTheme.Accent).WithAlpha(0.8f), DashTheme.OnAccent, 58f);
-        PinChip(kindChip.Root, IncomingButtonsRoom + 128f, 58f);
-        bool writes = request.Access == Inventory.AccessWrite;
-        var accessChip = _parts.AddChip(row, (writes ? InventoryScreenLocale.CanSave : InventoryScreenLocale.CanLook).Resolve(),
-            writes ? IncomingInk.WithAlpha(0.85f) : DashTheme.SurfaceHover, writes ? DashTheme.GlyphInk(IncomingInk) : DashTheme.TextDim, 64f);
-        PinChip(accessChip.Root, IncomingButtonsRoom + 60f, 64f);
+        var kindChip = _parts.AddChip(row, kind, DashTheme.SurfaceHover, DashTheme.TextDim, kindWidth);
+        PinChip(kindChip.Root, chips + accessWidth + 6f + kindWidth, kindWidth);
+        // write access gets its own colour, it should stand out before accepting
+        var accessChip = _parts.AddChip(row, access, writes ? BigPaint.Soft(IncomingInk) : DashTheme.SurfaceHover, writes ? IncomingInk : DashTheme.TextDim, accessWidth);
+        PinChip(accessChip.Root, chips + accessWidth, accessWidth);
 
         string sender = BrowserParts.Truncate(SenderLabel(request), 16);
         float senderWidth = MathF.Min(140f, 18f + 6.6f * sender.Length);
@@ -297,17 +299,14 @@ public sealed partial class InventoryScreen
         lineRect.OffsetMax.Value = new float2(-(IncomingButtonsRoom + 4f), 0f);
         _parts.Label(line, rest, DashTheme.FontSmall, DashTheme.TextDim, BrowserParts.Weight.Regular);
 
-        var accept = _parts.AddButton(row, InventoryScreenLocale.Accept.Resolve(), 86f, 30f, IncomingInk.WithAlpha(0.28f), IncomingInk.WithAlpha(0.4f), IncomingInk.WithAlpha(0.5f),
-            DashTheme.GlyphInk(IncomingInk), BrowserParts.Weight.Semibold, () => AcceptIncoming(request));
+        var accept = SheetButton(row, InventoryScreenLocale.Accept.Resolve(), 86f, 30f, IncomingInk, () => AcceptIncoming(request));
         PinRowButton(accept.Root, 10f, 86f);
         accept.SetEnabled(!_incomingBusy);
-        var decline = _parts.AddButton(row, InventoryScreenLocale.Decline.Resolve(), 84f, 30f, DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.SurfacePressed,
-            DashTheme.Text, BrowserParts.Weight.Semibold, () => DeclineIncoming(request));
+        var decline = SheetButton(row, InventoryScreenLocale.Decline.Resolve(), 84f, 30f, null, () => DeclineIncoming(request));
         PinRowButton(decline.Root, 102f, 84f);
         decline.SetEnabled(!_incomingBusy);
         bool armed = _blockArmed == request.SenderId;
-        var block = _parts.AddButton(row, (armed ? InventoryScreenLocale.Confirm : InventoryScreenLocale.Block).Resolve(), 74f, 30f, armed ? DashTheme.Negative : GroupPaint.DangerFill,
-            GroupPaint.DangerHover, GroupPaint.DangerHover, armed ? DashTheme.OnAccent : DashTheme.Negative, BrowserParts.Weight.Semibold, () => BlockSender(request));
+        var block = SheetButton(row, (armed ? InventoryScreenLocale.Confirm : InventoryScreenLocale.Block).Resolve(), 74f, 30f, DashTheme.Negative, () => BlockSender(request));
         PinRowButton(block.Root, 192f, 74f);
         block.SetEnabled(!_incomingBusy);
     }

@@ -21,9 +21,7 @@ public sealed partial class InventoryScreen
 
     private void BuildVerifyRow(Slot root)
     {
-        _verifyRow = root.AddSlot("Verify");
-        _verifyRow.AttachComponent<RectTransform>();
-        BrowserParts.Height(_verifyRow, VerifyHeight);
+        _verifyRow = SettingsUI.Child(root, "Verify", new float2(0f, 1f), float2.One, float2.Zero, float2.Zero);
         _verifyRow.ActiveSelf.Value = false;
         AccountEmail.Changed += OnEmailChanged;
     }
@@ -109,8 +107,8 @@ public sealed partial class InventoryScreen
         int wait = AccountEmail.ResendWaitSeconds;
         string send = _verifyBusy ? AccountEmailLocale.Sending.Resolve()
             : wait > 0 ? AccountEmailLocale.SendAgainIn(wait).Resolve() : AccountEmailLocale.SendAgain.Resolve();
-        AddInlineButton(row, send, wait > 0 || _verifyBusy ? ControlFill : AccentColor, 150f, SendFromInventory);
-        AddInlineButton(row, AccountEmailLocale.Check.Resolve(), TabFill, 116f, CheckFromInventory);
+        AddBarButton(row, "refresh", send, wait > 0 || _verifyBusy ? ControlFill : AccentColor, SendFromInventory);
+        AddBarButton(row, "check", AccountEmailLocale.Check.Resolve(), TabFill, CheckFromInventory);
         if (wait > 0 && !_verifyTicking && World != null)
         {
             _verifyTicking = true;

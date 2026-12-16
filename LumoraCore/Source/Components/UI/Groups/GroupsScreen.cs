@@ -20,13 +20,13 @@ public sealed partial class GroupsScreen : WidgetScreen
     public const string KindEvent = "grpevent";
     public const string KindPost = "grppost";
     public const string KindForm = "grpform";
-    public const string KindSegment = "grpseg";
+    public const string KindNote = "grpnote";
+    public const string KindProse = "grpprose";
     public const string KindActions = "grpactions";
     public const string KindStorage = "grpstorage";
     public const string KindShare = "grpshare";
     public const string KindPicture = "grppic";
 
-    private const float ScrollbarGap = 6f;
     private const float SearchDelay = 0.4f;
 
     private enum ListView { Browse, Mine }
@@ -36,6 +36,7 @@ public sealed partial class GroupsScreen : WidgetScreen
     private readonly SettingsFonts _fonts = new();
     private GroupsRelay? _relay;
     private PeoplePictureCache? _pictures;
+    private readonly GroupFaces _faces = new();
 
     private Slot? _listPane;
     private Slot? _groupPane;
@@ -44,10 +45,12 @@ public sealed partial class GroupsScreen : WidgetScreen
     private TextInput? _search;
     private SettingsChip? _tabBrowse;
     private SettingsChip? _tabMine;
-    private SettingsChip? _newButton;
+    private BigAction? _newButton;
     private ListingView? _list;
     private DashScrollbar? _listBar;
     private readonly ListingItemSource _listItems = new();
+    private readonly SettingsRowFit _listFit = new();
+    private readonly SettingsRowFit _bodyFit = new();
 
     private bool? _signedSeen;
     private bool _localeHooked;
@@ -76,6 +79,10 @@ public sealed partial class GroupsScreen : WidgetScreen
     private LumoraClient? Client => Engine.Current?.CDNClient;
     private string MyId => Client?.AccountUserId ?? string.Empty;
     private bool SignedIn => Client is { IsAuthenticated: true };
+
+    internal Dashboard? Dash => _dashboard;
+
+    protected internal override bool ToEdges => true;
 
     protected override void OnShow()
     {
@@ -113,14 +120,15 @@ public sealed partial class GroupsScreen : WidgetScreen
     {
         if (IsDestroyed)
             return;
+        _listFit.MarkStale();
+        _bodyFit.MarkStale();
         _listDirty = true;
         _paneDirty = true;
         _actionsSignature = string.Empty;
         _headerDirty = true;
         if (_search != null)
             _search.Placeholder.Value = GroupsLocale.SearchHint.Resolve();
-        if (_newButton != null)
-            GroupBand.PaintAction(_newButton, "+  " + GroupsLocale.NewGroup.Resolve(), true, false, true);
+        ApplyLayout();
     }
 
     // PER FRAME
@@ -142,6 +150,7 @@ public sealed partial class GroupsScreen : WidgetScreen
             }
             else
             {
+                _faces.Clear();
                 ResetPane();
                 _browse = new();
                 _mine = new();
@@ -168,6 +177,11 @@ public sealed partial class GroupsScreen : WidgetScreen
             }
         }
 
+        if (_list != null && _listFit.Update(SettingsUI.Rect(_list.Slot).ArrangedRect.width))
+            _list.Refresh();
+        if (_body != null && _bodyArea is { ActiveSelf.Value: true } && _bodyFit.Update(SettingsUI.Rect(_body.Slot).ArrangedRect.width))
+            _body.Refresh();
+
         if (_searchCountdown > 0f)
         {
             _searchCountdown -= delta;
@@ -178,7 +192,8 @@ public sealed partial class GroupsScreen : WidgetScreen
             }
         }
 
-        if (_pictures != null && _pictures.Settle())
+        bool faces = _faces.Tick();
+        if (_pictures != null && _pictures.Settle() | faces)
         {
             _list?.RefreshValues();
             _body?.RefreshValues();
@@ -231,7 +246,7 @@ public sealed partial class GroupsScreen : WidgetScreen
 
         _listPane = SettingsUI.Fill(root, "List");
         _divider = SettingsUI.Child(root, "Divider", new float2(0f, 0f), new float2(0f, 1f), float2.Zero, new float2(1f, 0f));
-        _divider.AttachComponent<Image>().Tint.Value = DashTheme.OutlineStrong;
+        _divider.AttachComponent<Image>().Tint.Value = BigPaint.Rule;
         _groupPane = SettingsUI.Fill(root, "Group");
 
         BuildListPane(_listPane);
@@ -252,8 +267,8 @@ public sealed partial class GroupsScreen : WidgetScreen
         CornerRadius = DashTheme.RadiusControl,
         RowHeight = SettingsMetrics.RowHeight,
         RowSpacing = 6f,
-        RowFill = DashTheme.Surface,
-        RowBorder = DashTheme.Outline,
+        RowFill = BigPaint.Card,
+        RowBorder = BigPaint.CardRim,
         RowSelectedFill = DashTheme.SurfaceHover,
         ControlFill = DashTheme.Surface,
         NeutralFill = DashTheme.Surface,
@@ -268,29 +283,30 @@ public sealed partial class GroupsScreen : WidgetScreen
     };
 
     // one mapper per list, a template instance owns a row pool
-    private ListingTemplateMapper Templates()
+    private ListingTemplateMapper Templates(SettingsRowFit fit)
     {
         var templates = new ListingTemplateMapper { DefaultHeight = SettingsMetrics.RowHeight };
-        var note = new PeopleNoteTemplate(_fonts);
+        var label = new SettingsLabelTemplate(_fonts) { Fit = fit };
         templates.Map<ListingHeader>(new SettingsSectionTemplate(_fonts));
-        templates.Map<ListingToggle>(new SettingsToggleTemplate(_fonts));
-        templates.MapKind(PeopleScreen.KindNote, note);
-        templates.MapKind(PeopleScreen.KindProse, new PeopleProseTemplate(_fonts));
-        templates.MapKind(PeopleScreen.KindFact, new PeopleFactTemplate(_fonts));
+        templates.Map<ListingLabel>(label);
+        templates.Map<ListingToggle>(new SettingsToggleTemplate(_fonts) { Fit = fit });
+        templates.Map<ListingChoice>(new SettingsChoiceTemplate(_fonts) { Fit = fit });
+        templates.Map<ListingAction>(new SettingsActionTemplate(_fonts) { Fit = fit });
+        templates.MapKind(KindNote, new PermNoteTemplate(_fonts) { Fit = fit });
+        templates.MapKind(KindProse, new GroupProseTemplate(this, _fonts, fit));
         templates.MapKind(KindRow, new GroupRowTemplate(_fonts, _relay!, _pictures!));
-        templates.MapKind(KindMember, new GroupMemberTemplate(_fonts, _relay!, this));
-        templates.MapKind(KindPerson, new GroupPersonTemplate(_fonts, _relay!));
-        templates.MapKind(KindEvent, new GroupEventTemplate(_fonts, _relay!));
-        templates.MapKind(KindPost, new GroupPostTemplate(_fonts, _relay!));
-        templates.MapKind(KindForm, new GroupFormTemplate(_fonts, _relay!));
-        templates.MapKind(KindSegment, new GroupSegmentTemplate(_fonts, _relay!));
-        templates.MapKind(KindActions, new GroupActionsTemplate(_fonts, _relay!));
-        templates.MapKind(KindStorage, new GroupStorageTemplate(_fonts));
-        templates.MapKind(KindShare, new GroupShareTemplate(_fonts, this));
-        templates.MapKind(KindPicture, new GroupPictureTemplate(_fonts, _relay!, _pictures!));
+        templates.MapKind(KindMember, new GroupMemberTemplate(this, _fonts, fit, _faces));
+        templates.MapKind(KindPerson, new GroupPersonTemplate(this, _fonts, fit, _faces));
+        templates.MapKind(KindEvent, new GroupEventTemplate(this, _fonts, fit));
+        templates.MapKind(KindPost, new GroupPostTemplate(this, _fonts, fit));
+        templates.MapKind(KindForm, new GroupFormTemplate(this, _fonts, fit));
+        templates.MapKind(KindActions, new GroupActionsTemplate(this, _fonts, fit));
+        templates.MapKind(KindStorage, new GroupStorageTemplate(this, _fonts, fit));
+        templates.MapKind(KindShare, new GroupShareTemplate(this, _fonts, fit));
+        templates.MapKind(KindPicture, new GroupPictureTemplate(this, _fonts, fit, _pictures!));
         templates.MapKind(PeopleScreen.KindTiles, new PeopleTileRowTemplate(_fonts, _relay!.Register, _pictures!,
             _dashboard?.IconProvider("files"), _dashboard?.IconProvider("back"), name => _dashboard?.IconProvider(name)));
-        templates.Fallback(note);
+        templates.Fallback(label);
         return templates;
     }
 
@@ -298,10 +314,8 @@ public sealed partial class GroupsScreen : WidgetScreen
 
     private void BuildListPane(Slot pane)
     {
-        float button = GroupMetrics.IconButton;
-        var searchHost = SettingsUI.Child(pane, "Search", new float2(0f, 1f), new float2(1f, 1f),
-            new float2(0f, -GroupMetrics.SearchHeight), new float2(-(button + 8f), 0f));
-        _search = DashTextField.Attach(searchHost, _fonts.Body, DashTheme.FontBody, GroupsLocale.SearchHint.Resolve(), 64);
+        _searchHost = SettingsUI.Child(pane, "Search", new float2(0f, 1f), new float2(1f, 1f), float2.Zero, float2.Zero);
+        _search = DashTextField.Attach(_searchHost, _fonts.Body, DashTheme.FontSmall, GroupsLocale.SearchHint.Resolve(), 64);
         _search.EditingChanged += (_, text) => OnSearchTyped(text);
         _search.Text.OnChanged += _ => OnSearchTyped(_search.Text.Value ?? string.Empty);
         _search.EditingFinished += (_, text) =>
@@ -310,26 +324,20 @@ public sealed partial class GroupsScreen : WidgetScreen
             _searchCountdown = -1f;
             LoadList();
         };
-        var refresh = SettingsUI.Child(pane, "Refresh", new float2(1f, 1f), new float2(1f, 1f),
-            new float2(-button, -GroupMetrics.SearchHeight), float2.Zero);
-        IconButton(refresh, "refresh", DashTheme.Surface, LoadList);
+        _listRefresh = SettingsUI.Child(pane, "Refresh", new float2(1f, 1f), new float2(1f, 1f), float2.Zero, float2.Zero);
+        IconButton(_listRefresh, "refresh", DashTheme.Surface, LoadList);
 
-        float top = GroupMetrics.SearchHeight + 8f;
-        var strip = SettingsUI.Child(pane, "Switch", new float2(0f, 1f), new float2(1f, 1f),
-            new float2(0f, -(top + GroupMetrics.SwitchHeight)), new float2(-(GroupMetrics.NewWidth + 8f), -top));
-        SettingsUI.Panel(strip, DashTheme.Field.WithAlpha(0.6f), DashTheme.Outline, DashTheme.RadiusControl + 1f);
-        _tabBrowse = Segment(strip, "Browse", 0, 2, () => SwitchList(ListView.Browse));
-        _tabMine = Segment(strip, "Mine", 1, 2, () => SwitchList(ListView.Mine));
-        var newHost = SettingsUI.Child(pane, "New", new float2(1f, 1f), new float2(1f, 1f),
-            new float2(-GroupMetrics.NewWidth, -(top + GroupMetrics.SwitchHeight)), new float2(0f, -top));
-        _newButton = SettingsChip.Build(newHost, _fonts.Medium, DashTheme.FontSmall, DashTheme.RadiusControl);
-        _newButton.Button.Clicked += (_, _) => OpenCreate();
-        GroupBand.PaintAction(_newButton, "+  " + GroupsLocale.NewGroup.Resolve(), true, false, true);
+        _listSwitch = SettingsUI.Child(pane, "Switch", new float2(0f, 1f), new float2(1f, 1f), float2.Zero, float2.Zero);
+        SettingsUI.Panel(_listSwitch, DashTheme.Field, BigPaint.CardRim, DashTheme.RadiusControl + 1f);
+        _tabBrowse = Segment(_listSwitch, "Browse", 0, 2, () => SwitchList(ListView.Browse));
+        _tabMine = Segment(_listSwitch, "Mine", 1, 2, () => SwitchList(ListView.Mine));
+        _newButton = new BigAction(_dashboard!, SettingsUI.Child(pane, "New", new float2(1f, 1f), float2.One, float2.Zero, float2.Zero),
+            "plus", GroupsLocale.NewGroup, Hue, BigAction.Look.Main, OpenCreate);
 
-        var area = SettingsUI.Fill(pane, "Area", 0f, 0f, 0f, top + GroupMetrics.SwitchHeight + 10f);
-        var viewport = SettingsUI.Fill(area, "Viewport", 0f, 0f, DashScrollbar.Width + ScrollbarGap, 0f);
-        _list = ListingView.Attach(viewport, HouseStyle(), Templates(), _listItems);
-        _listBar = DashScrollbar.OnRightEdge(area, 0f, 0f, 0f);
+        _listArea = SettingsUI.Fill(pane, "Area");
+        var viewport = SettingsUI.Fill(_listArea, "Viewport");
+        _list = ListingView.Attach(viewport, HouseStyle(), Templates(_listFit), _listItems);
+        _listBar = BigPane.SlimBar(_listArea);
         _listBar.Bind(_list.Scroll, SettingsUI.Rect(viewport), _list.ContentSlot == null ? null : SettingsUI.Rect(_list.ContentSlot), MarkDirty);
     }
 
@@ -399,8 +407,8 @@ public sealed partial class GroupsScreen : WidgetScreen
             return;
         if (_tabBrowse != null && _tabMine != null)
         {
-            GroupBand.PaintAction(_tabBrowse, GroupsLocale.TabBrowse.Resolve(), true, false, _view == ListView.Browse);
-            GroupBand.PaintAction(_tabMine, GroupsLocale.TabMine.Resolve(), true, false, _view == ListView.Mine);
+            PaintTab(_tabBrowse, GroupsLocale.TabBrowse.Resolve(), _view == ListView.Browse);
+            PaintTab(_tabMine, GroupsLocale.TabMine.Resolve(), _view == ListView.Mine);
         }
         _listItems.ClearAll();
         if (!SignedIn)
@@ -410,7 +418,7 @@ public sealed partial class GroupsScreen : WidgetScreen
         }
 
         if (!string.IsNullOrEmpty(_listProblem))
-            _listItems.AddRoot(new PeopleNoteItem("problem", _listProblem!) { Tint = DashTheme.Negative, Wrap = true, Height = 40f });
+            _listItems.AddRoot(new GroupNoteItem("problem", _listProblem!) { Tint = DashTheme.Negative });
 
         int invites = 0;
         for (int i = 0; i < _myInvites.Count; i++)
@@ -431,12 +439,11 @@ public sealed partial class GroupsScreen : WidgetScreen
         var source = _view == ListView.Browse ? _browse : _mine;
         if (_listLoad == LoadState.Error)
         {
-            _listItems.AddRoot(new PeopleNoteItem("error", _listError ?? GroupsLocale.LoadFailed.Resolve())
-                { Tint = DashTheme.Negative, Wrap = true, Height = 40f });
+            _listItems.AddRoot(new GroupNoteItem("error", _listError ?? GroupsLocale.LoadFailed.Resolve()) { Tint = DashTheme.Negative });
         }
         else if (_listLoad == LoadState.Loading && source.Count == 0)
         {
-            _listItems.AddRoot(new PeopleNoteItem("loading", GroupsLocale.Loading));
+            _listItems.AddRoot(new GroupNoteItem("loading", GroupsLocale.Loading));
         }
         else
         {
@@ -448,8 +455,7 @@ public sealed partial class GroupsScreen : WidgetScreen
             }
             if (shown.Count == 0)
             {
-                _listItems.AddRoot(new PeopleNoteItem("empty", _view == ListView.Mine ? GroupsLocale.MineEmpty : GroupsLocale.BrowseEmpty)
-                    { Wrap = true, Height = 44f });
+                _listItems.AddRoot(new GroupNoteItem("empty", _view == ListView.Mine ? GroupsLocale.MineEmpty : GroupsLocale.BrowseEmpty));
             }
             else
             {
@@ -477,7 +483,7 @@ public sealed partial class GroupsScreen : WidgetScreen
             Tint = GroupsFormat.Tint(group.Color),
             Ink = GroupsFormat.Ink(group.Color),
             Line = _view == ListView.Mine && member
-                ? group.MyRole + "  ·  " + members
+                ? GroupsLocale.Role(group.MyRole) + "  ·  " + members
                 : members + "  ·  " + GroupsFormat.Visibility(group.Visibility),
             IsShown = IsShown,
         };
@@ -491,7 +497,7 @@ public sealed partial class GroupsScreen : WidgetScreen
         else if (member && _view == ListView.Browse)
         {
             row.Chip = GroupsLocale.Member.Resolve();
-            row.ChipTint = DashTheme.Accent;
+            row.ChipTint = Hue;
         }
         return row;
     }
@@ -521,27 +527,15 @@ public sealed partial class GroupsScreen : WidgetScreen
             return;
         float width = _laidWidth > 1f ? _laidWidth : (RectTransform?.ArrangedRect.width ?? 0f);
         _wide = width <= 1f || width >= GroupMetrics.SplitMinWidth;
-        float pad = GroupMetrics.Pad;
+        float listWidth = System.Math.Clamp(width * 0.3f, GroupMetrics.ListMinWidth, GroupMetrics.ListMaxWidth);
+        float rule = SideRoom + listWidth + SideRoom;
         var listRect = SettingsUI.Rect(_listPane);
         var groupRect = SettingsUI.Rect(_groupPane);
-        var dividerRect = SettingsUI.Rect(_divider);
-        if (_wide)
-        {
-            float listWidth = System.Math.Clamp(width * 0.34f, GroupMetrics.ListMinWidth, GroupMetrics.ListMaxWidth);
-            SettingsUI.SetAnchors(listRect, float2.Zero, new float2(0f, 1f));
-            SettingsUI.SetOffsets(listRect, new float2(pad, pad), new float2(pad + listWidth, -pad));
-            SettingsUI.SetAnchors(groupRect, float2.Zero, float2.One);
-            SettingsUI.SetOffsets(groupRect, new float2(pad + listWidth + GroupMetrics.SplitGap * 2f + 1f, pad), new float2(-pad, -pad));
-            float x = pad + listWidth + GroupMetrics.SplitGap;
-            SettingsUI.SetOffsets(dividerRect, new float2(x, pad), new float2(x + 1f, -pad));
-        }
-        else
-        {
-            SettingsUI.SetAnchors(listRect, float2.Zero, float2.One);
-            SettingsUI.SetOffsets(listRect, new float2(pad, pad), new float2(-pad, -pad));
-            SettingsUI.SetAnchors(groupRect, float2.Zero, float2.One);
-            SettingsUI.SetOffsets(groupRect, new float2(pad, pad), new float2(-pad, -pad));
-        }
+        SettingsUI.SetAnchors(listRect, float2.Zero, _wide ? new float2(0f, 1f) : float2.One);
+        SettingsUI.SetOffsets(listRect, new float2(SideRoom, FootRoom), new float2(_wide ? SideRoom + listWidth : -SideRoom, -TopRoom));
+        SettingsUI.SetOffsets(groupRect, new float2(_wide ? rule + 1f + SideRoom : SideRoom, FootRoom), new float2(-SideRoom, -TopRoom));
+        SettingsUI.SetOffsets(SettingsUI.Rect(_divider), new float2(rule, 0f), new float2(rule + 1f, 0f));
+        LayListHead(_wide ? listWidth : MathF.Max(listWidth, width - SideRoom * 2f));
         ApplyPaneVisibility();
     }
 
@@ -564,14 +558,14 @@ public sealed partial class GroupsScreen : WidgetScreen
         var column = SettingsUI.Child(_signedOut, "Column", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f),
             new float2(-220f, -130f), new float2(220f, 130f));
         var tile = SettingsUI.Child(column, "Icon", new float2(0.5f, 1f), new float2(0.5f, 1f), new float2(-30f, -60f), new float2(30f, 0f));
-        SettingsUI.Panel(tile, DashTheme.AccentSoft, color.Transparent, 16f);
+        SettingsUI.Panel(tile, BigPaint.Soft(Hue), color.Transparent, 16f);
         var glyph = SettingsUI.Child(tile, "Glyph", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f), new float2(-16f, -16f), new float2(16f, 16f));
         var image = glyph.AttachComponent<Image>();
         if (_dashboard != null)
             image.Texture.Target = _dashboard.IconProvider("groups");
         image.PreserveAspect.Value = true;
         image.HitTarget.Value = false;
-        image.Tint.Value = DashTheme.Accent;
+        image.Tint.Value = Hue;
 
         var title = SettingsUI.Label(column, "Title", _fonts.Strong, DashTheme.FontTitle, DashTheme.Text, TextHorizontalAlignment.Center,
             new float2(0f, 1f), new float2(1f, 1f), new float2(0f, -96f), new float2(0f, -68f), shrinkToFit: true);
@@ -581,18 +575,8 @@ public sealed partial class GroupsScreen : WidgetScreen
         body.WordWrap.Value = true;
         body.Content.Value = GroupsLocale.SignedOutBody.Resolve();
 
-        var signIn = SettingsUI.Child(column, "SignIn", new float2(0.5f, 1f), new float2(0.5f, 1f), new float2(-80f, -206f), new float2(80f, -170f));
-        var plate = SettingsUI.Panel(signIn, DashTheme.Accent, color.Transparent, DashTheme.RadiusControl);
-        var button = signIn.AttachComponent<Button>();
-        button.Clicked += (_, _) => SignInFromBar();
-        var fill = button.AddStateTint(plate.Color, DashTheme.Accent, TintBlend.Replace);
-        fill.RestColor.Value = DashTheme.Accent;
-        fill.HoverColor.Value = DashTheme.AccentHover;
-        fill.PushedColor.Value = DashTheme.AccentPressed;
-        fill.DisabledColor.Value = DashTheme.Accent;
-        fill.Apply();
-        var label = SettingsUI.FillLabel(signIn, "Text", _fonts.Medium, DashTheme.FontBody, OnFill(DashTheme.Accent), TextHorizontalAlignment.Center, true);
-        label.Content.Value = GroupsLocale.SignIn.Resolve();
+        var signIn = SettingsUI.Child(column, "SignIn", new float2(0.5f, 1f), new float2(0.5f, 1f), new float2(-100f, -207f), new float2(100f, -169f));
+        _ = new BigAction(_dashboard!, signIn, string.Empty, GroupsLocale.SignIn, Hue, BigAction.Look.Main, SignInFromBar, centred: true);
 
         var after = SettingsUI.Label(column, "After", _fonts.Body, DashTheme.FontSmall, DashTheme.TextMuted, TextHorizontalAlignment.Center,
             new float2(0f, 1f), new float2(1f, 1f), new float2(0f, -258f), new float2(0f, -218f));
@@ -607,6 +591,8 @@ public sealed partial class GroupsScreen : WidgetScreen
         var dash = Dashboard.Of(Slot);
         if (dash?.DeskScreen is HomeScreen home)
             home.OpenSignIn();
+        else
+            dash?.TopBar?.Account?.OpenSignInDialog();
     }
 
     private void ShowSignedOut(bool signedOut)
