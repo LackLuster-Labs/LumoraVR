@@ -676,13 +676,14 @@ public sealed class UserspacePointer : Component
         HoldStick();
     }
 
-    // a load takes the stick and its click. a list on the simple menu takes the stick too, walking off or turning while
-    // reading down a page on your own hand is shit - xlinka
+    // a load takes the stick and its click. a list on the simple menu or the dash takes the stick too, walking off or
+    // turning while reading down a page is shit - xlinka
     private void HoldStick()
     {
         var input = Engine.Current?.InputInterface;
         bool vr = input?.IsVRActive == true;
-        bool scrolls = vr && !_laserHold && _laser != null && QuickStand.LocalInstance?.ScrollsUnder(_laser) == true;
+        bool scrolls = vr && !_laserHold && _laser != null
+            && (QuickStand.LocalInstance?.ScrollsUnder(_laser) == true || UserspaceDashboard.LocalInstance?.ScrollsUnder(_laser) == true);
         _scrolled = scrolls || _scrolled && _carryStickHeld && !_laserHold;
         LaserCarry.HoldStickWhile(input?.Actions?.Interaction(Side.Value), vr && (_laserHold || scrolls), ref _carryStickHeld, click: !_scrolled);
     }

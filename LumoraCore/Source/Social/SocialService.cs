@@ -26,6 +26,11 @@ public sealed class SocialService : ISocialService, IDisposable
     private static readonly TimeSpan ProfileRefreshDelay = TimeSpan.FromSeconds(2);
     private const int MessagesRemembered = 256;
 
+    // a friend back inside this long after going offline only dropped off for a moment, their feed reconnected or the
+    // service restarted, so no new online notice. the service clears them the instant their last feed link drops and
+    // tells everyone again on the reconnect - xlinka
+    internal static TimeSpan OnlineAgainGrace = TimeSpan.FromMinutes(3);
+
     private sealed record FriendList(IReadOnlyList<FriendInfo> List, IReadOnlyDictionary<string, FriendInfo> ById);
     private sealed record BlockList(IReadOnlyList<BlockInfo> List, IReadOnlySet<string> Ids);
     private sealed record UnreadCounts(IReadOnlyDictionary<string, int> ByUser, int Total);
@@ -60,6 +65,9 @@ public sealed class SocialService : ISocialService, IDisposable
     private readonly JoinAskLedger _asks = new();
     // an older service without join asks, stays set until the next sign in
     private volatile bool _noAsks;
+
+    // update thread only. when each friend was last seen going from online to offline, Environment.TickCount64
+    private readonly Dictionary<string, long> _wentOffline = new(StringComparer.Ordinal);
 
     private readonly HashSet<string> _seenMessages = new(StringComparer.Ordinal);
     private readonly Queue<string> _seenOrder = new();
@@ -190,6 +198,7 @@ public sealed class SocialService : ISocialService, IDisposable
         _recountAfterReplay = false;
         _asks.Clear();
         _noAsks = false;
+        _wentOffline.Clear();
         _seenMessages.Clear();
         _seenOrder.Clear();
         _goneMessages.Clear();
@@ -357,11 +366,21 @@ public sealed class SocialService : ISocialService, IDisposable
     private void SetFriends(List<FriendInfo> list)
     {
         list.Sort(FriendOrder);
+        var before = _friends.ById;
+        long now = Environment.TickCount64;
         var byId = new Dictionary<string, FriendInfo>(StringComparer.Ordinal);
         foreach (var friend in list)
+        {
             byId[friend.UserId] = friend;
+            // fetch, feed or replay alike, any read that drops an online friend to offline counts
+            if (!Online(friend) && before.TryGetValue(friend.UserId, out var was) && Online(was))
+                _wentOffline[friend.UserId] = now;
+        }
         _friends = new FriendList(list.AsReadOnly(), byId);
     }
+
+    private bool JustDroppedOff(string userId)
+        => _wentOffline.TryGetValue(userId, out long at) && Environment.TickCount64 - at < (long)OnlineAgainGrace.TotalMilliseconds;
 
     private void SetRequests(List<FriendRequestInfo> list)
     {
@@ -589,7 +608,7 @@ public sealed class SocialService : ISocialService, IDisposable
         if (Online(friend) != presence.IsOnline && !SameOrder(before, _friends.List))
             Raise(Changed);
         Raise(PresenceChanged, userId);
-        if (!Online(friend) && presence.Mode == StatusModes.Online)
+        if (!Online(friend) && presence.Mode == StatusModes.Online && !JustDroppedOff(userId))
             Raise(FriendCameOnline, userId);
     }
 

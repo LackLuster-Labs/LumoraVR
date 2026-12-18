@@ -300,6 +300,30 @@ internal sealed class AvatarArrivalCensus
         Progress = State == Stage.Ready ? 1f : System.Math.Min(progress, 0.99f);
     }
 
+    // for the log when the arrival gives up waiting, what was still out and whether anything was fetching it
+    public string DescribeWaiting()
+    {
+        var text = new System.Text.StringBuilder();
+        int shown = 0, left = 0;
+        foreach (var part in _parts)
+        {
+            if (part.Done || part.Failed || !IsWanted(part))
+                continue;
+            if (shown == 3)
+            {
+                left++;
+                continue;
+            }
+            if (shown++ > 0)
+                text.Append("; ");
+            text.Append(part.IsMesh ? "mesh " : "picture ").Append(part.Address)
+                .Append(part.Moving ? $" (listed as downloading, {part.Received} of {part.Total} bytes)" : " (nothing fetching it)");
+        }
+        if (left > 0)
+            text.Append("; and ").Append(left).Append(" more");
+        return shown == 0 ? "nothing" : text.ToString();
+    }
+
     // wanted if referenced or a renderer that would draw it is on, the hook only pins the mesh once it runs and the
     // first check of a fresh avatar can come earlier
     // a renderer with no hook on a headless peer never pins so it waits for nothing

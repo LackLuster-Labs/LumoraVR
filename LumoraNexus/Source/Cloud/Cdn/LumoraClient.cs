@@ -38,6 +38,10 @@ public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
 
     public static TimeSpan ApiTimeout { get; set; } = TimeSpan.FromSeconds(30);
     public static TimeSpan ContentTimeout { get; set; } = TimeSpan.FromMinutes(10);
+    // no body bytes for this long = a dead connection, same as ContentCache.StallTimeout. ContentTimeout stops at the
+    // headers when the body is streamed, so a read on a link that died mid-file waited for good and kept its transfer
+    // row Active, an avatar's arrival card sat at Downloading 99% behind it - xlinka
+    public static TimeSpan ContentStallTimeout { get; set; } = TimeSpan.FromSeconds(30);
     public static bool EnableCompression { get; set; } = false;
 
     public string DeviceId => _deviceId;
@@ -1275,6 +1279,7 @@ public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
 
         var url = ServiceConfig.Current.GetContentUrl(hash);
         var state = new TransferProgress { Hash = hash, State = TransferState.Active };
+        using var stall = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
         try
         {
@@ -1302,8 +1307,12 @@ public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
                 long received = 0;
                 int read;
 
-                while ((read = await stream.ReadAsync(chunk.AsMemory(0, 81920), ct)) > 0)
+                while (true)
                 {
+                    stall.CancelAfter(ContentStallTimeout);
+                    read = await stream.ReadAsync(chunk.AsMemory(0, 81920), stall.Token);
+                    if (read == 0)
+                        break;
                     await destination.WriteAsync(chunk.AsMemory(0, read), ct);
                     received += read;
                     ReportDownload(progress, state with { TransferredBytes = received });
@@ -1323,6 +1332,12 @@ public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
             {
                 ArrayPool<byte>.Shared.Return(chunk);
             }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && stall.IsCancellationRequested)
+        {
+            ContentTurns.For(ContentHost).Strained();
+            ReportDownload(progress, state with { State = TransferState.Error });
+            return ApiResponse<long>.Fail(HttpStatusCode.GatewayTimeout, $"The download stalled, nothing came for {ContentStallTimeout.TotalSeconds:0} s");
         }
         catch (OperationCanceledException)
         {

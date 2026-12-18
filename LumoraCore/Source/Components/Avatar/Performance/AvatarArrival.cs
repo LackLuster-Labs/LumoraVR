@@ -4,6 +4,7 @@
 using System;
 using Lumora.Core.Localization;
 using Lumora.Core.Math;
+using LumoraLogger = Lumora.Core.Logging.Logger;
 
 namespace Lumora.Core.Components.Avatar;
 
@@ -22,6 +23,11 @@ public sealed class AvatarArrival : Component
     private const float RetakeSeconds = 1f;
 
     private const float StuckGateSeconds = 10f;
+
+    // downloading or preparing with no part done, no part added and not one byte more for this long, the body shows as
+    // it is and a late part swaps in when it lands. one dead fetch held a whole body behind its figure at 99% for good.
+    // past the slowest quiet stretch a live transfer has (re-asks, a sender restart, the cache's own stall guard) - xlinka
+    internal static float StallGateSeconds = 60f;
 
     private const int MaxNameChars = 24;
 
@@ -43,6 +49,10 @@ public sealed class AvatarArrival : Component
     private float _retakeIn;
     private int _censusEpoch;
     private float _stuckFor;
+    private float _stalledFor;
+    private int _seenParts;
+    private int _seenDone;
+    private long _seenBytes;
     private bool _readySeen;
 
     private float _shown;
@@ -170,6 +180,9 @@ public sealed class AvatarArrival : Component
         _shown = _bar = 0f;
         _readySeen = false;
         _stuckFor = 0f;
+        _stalledFor = 0f;
+        _seenParts = _seenDone = -1;
+        _seenBytes = -1;
         _textStage = (AvatarArrivalCensus.Stage)(-1);
         _textPercent = _textParts = _textDone = _textMissing = _textBroken = -1;
         _textTenths = -1;
@@ -223,7 +236,17 @@ public sealed class AvatarArrival : Component
         _shown = MathF.Max(_shown, MathF.Min(_census.Progress, 0.99f));
 
         _stuckFor = _census.AssetsIn && _census.State == AvatarArrivalCensus.Stage.Building ? _stuckFor + interval : 0f;
-        bool ready = _census.Ready || _stuckFor >= StuckGateSeconds;
+        bool waiting = _census.State is AvatarArrivalCensus.Stage.Downloading or AvatarArrivalCensus.Stage.Preparing;
+        bool moved = _census.Parts != _seenParts || _census.PartsDone != _seenDone || _census.BytesReceived != _seenBytes;
+        _seenParts = _census.Parts;
+        _seenDone = _census.PartsDone;
+        _seenBytes = _census.BytesReceived;
+        bool stalled = waiting && !moved && _stalledFor < StallGateSeconds && _stalledFor + interval >= StallGateSeconds;
+        _stalledFor = waiting && !moved ? _stalledFor + interval : 0f;
+        if (stalled)
+            LumoraLogger.Warn($"AvatarArrival: showing '{_avatarName}' with {_census.PartsDone} of {_census.Parts} parts in, nothing arrived for "
+                + $"{StallGateSeconds:0} s; still waiting on {_census.DescribeWaiting()}");
+        bool ready = _census.Ready || _stuckFor >= StuckGateSeconds || _stalledFor >= StallGateSeconds;
 
         if (_census.BlockingFailure && _phase == Phase.Showing)
             Enter(Phase.Failed);
