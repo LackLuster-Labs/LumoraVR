@@ -507,7 +507,9 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             newParent = World.RootSlot;
         }
 
-        if (newParent != null && newParent.IsRemoved)
+        // a destroyed slot never reads as removed, that flag is only RemoveFromHierarchy. its id went out to every peer
+        // as a parent nobody has, then this machine wrote the root over it a moment later -xlinka
+        if (newParent != null && (newParent.IsRemoved || newParent.IsDestroyed))
         {
             Logging.Logger.Warn($"Trying to assign a removed parent for slot '{Name?.Value}', resetting to root.");
             newParent = World?.RootSlot!;
@@ -1658,13 +1660,16 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             restoreParent = World?.RootSlot;
         }
 
+        // a pending id never lands here, only a cleared value or a parent that is gone
         var target = syncRef.Target;
         if (target == null)
         {
-            if (World?.RootSlot != null)
+            if (World is { RootSlot: not null } world)
             {
-                Logging.Logger.Warn("Parent went missing, the slot goes under the root");
-                World.RunSynchronously(() => syncRef.Target = World.RootSlot);
+                // whether this machine made the change is read now while it is unsent, whether it may write is read
+                // when the queued step runs, not mid decode
+                bool changedHere = syncRef.WasLastModifiedBy(world.LocalUser);
+                world.RunSynchronously(() => FallBackToRoot(syncRef, changedHere));
             }
             return;
         }
@@ -1691,6 +1696,27 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
 
         MoveUnder(target);
+    }
+
+    // queued, a newer parent may have landed since. who writes the root: the machine that made the change, the slots
+    // maker or the authority, and only if it may. every other machine wrote it over the owners value too, a fight with
+    // refusals on anything sealed or on a body. the rest only lift the slot out of a dead parent and wait -xlinka
+    private void FallBackToRoot(SyncRef<Slot> parentRef, bool changedHere)
+    {
+        var world = World;
+        if (IsDestroyed || world?.RootSlot is not { } root || parentRef.State is not (ReferenceState.Null or ReferenceState.Removed))
+            return;
+        bool decides = IsLocalElement
+            || ((world.IsAuthority || IsMintedHere || changedHere) && parentRef.IsWriteAllowedQuietly());
+        if (decides)
+        {
+            Logging.Logger.Warn("Parent went missing, the slot goes under the root");
+            parentRef.Target = root;
+        }
+        else if (_parent == null || _parent.IsDestroyed)
+        {
+            ReattachLocally(root);
+        }
     }
 
     // local half of a parent change, lists, cached transforms, events, the hook
