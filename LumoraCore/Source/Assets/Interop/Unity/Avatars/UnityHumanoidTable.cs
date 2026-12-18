@@ -26,7 +26,7 @@ internal static class UnityHumanoidTable
             {
                 if (d.ClassId != AnimatorClass || d["m_Avatar"]?.Ref is not { Guid: { Length: > 0 } guid } avatar)
                     continue;
-                var table = Read(archive.ReadText(archive.Find(guid)), avatar.FileId);
+                var table = Read(archive.ObjectText(guid), avatar.FileId);
                 if (table != null)
                     return table;
             }

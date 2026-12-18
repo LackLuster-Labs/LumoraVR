@@ -36,6 +36,12 @@ internal static class UnityMeshAsset
 
     public static PhosMesh? ReadFile(UnityPackageArchive archive, UnityPackageAsset asset, long fileId, IReadOnlyList<string>? bones = null)
     {
+        // just the one mesh out of a text file, a bake keeps all its meshes and much more in the same file
+        if (!UnitySerializedFile.LooksBinary(asset.File))
+            return Read(archive.ObjectText(asset, fileId), fileId, bones);
+        // a binary one in the text form when its field layouts are kept, so it reads exactly like a text one
+        if (archive.Index(asset) is { Readable: true } index && index.Document(asset.File!, fileId, MeshClass) is { ClassId: MeshClass } doc)
+            return Read(doc.Body, bones);
         var obj = new UnityLightingObjects(archive).Read(asset, fileId, MeshClass);
         return obj == null ? null : Read(obj.Body, bones);
     }

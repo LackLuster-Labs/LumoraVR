@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Formats.Tar;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using Lumora.Core.Logging;
@@ -147,14 +148,135 @@ public sealed class UnityPackageArchive : IDisposable
         try { Directory.Delete(staging, true); } catch { }
     }
 
-    public UnityPackageAsset? Find(string? guid)
-        => guid != null && ByGuid.TryGetValue(guid, out var asset) ? asset : null;
+    // takes a bare guid or a "guid:fileID" key, the file either way
+    public UnityPackageAsset? Find(string? key)
+        => key != null && ByGuid.TryGetValue(key.Contains(':') ? UnityRef.GuidOf(key) : key, out var asset) ? asset : null;
 
     public string? ReadText(UnityPackageAsset? asset)
     {
         if (asset?.File == null || !System.IO.File.Exists(asset.File))
             return null;
         return System.IO.File.ReadAllText(asset.File, Encoding.UTF8);
+    }
+
+    private static readonly HashSet<string> SavedAssetExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".asset", ".mat", ".controller", ".overridecontroller", ".anim", ".mask",
+    };
+
+    // a file the package format saves objects into, as text or binary, rather than one an importer reads
+    internal static bool IsSavedAsset(UnityPackageAsset asset) => SavedAssetExtensions.Contains(asset.Extension);
+
+    private readonly Dictionary<string, UnityAssetIndex?> _indexes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SortedSet<string> _binary = new(StringComparer.OrdinalIgnoreCase);
+
+    // saved asset files asked for that are in binary form with no field layouts saved, so nothing inside them came across
+    public IReadOnlyList<string> BinaryAssets
+    {
+        get
+        {
+            lock (_binary)
+                return _binary.ToList();
+        }
+    }
+
+    // the text holding the object a key names, null when it isn't text
+    public string? ObjectText(string? key)
+        => Find(key) is { } asset ? ObjectText(asset, key!.Contains(':') ? UnityRef.FileIdOf(key) : 0) : null;
+
+    public string? ObjectText(UnityPackageAsset asset, long fileId)
+    {
+        if (asset.File == null || !System.IO.File.Exists(asset.File))
+            return null;
+        var index = Index(asset);
+        if (index == null)
+            return null;
+        if (!index.CanRead)
+        {
+            NoteBinary(asset);
+            return null;
+        }
+        try
+        {
+            var text = index.Read(asset.File, asset.Guid, fileId);
+            if (text == null && index.Binary)
+                NoteBinary(asset);
+            return text;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Logger.Warn($"UnityPackage: could not read {asset.Path}: {ex.Message}");
+            return null;
+        }
+    }
+
+    // one object a key names as nodes, a binary one straight from its stored bytes, else the main or first of the class
+    internal UnityDocument? ObjectDocument(string? key, int classId)
+    {
+        if (Find(key) is not { File: not null } asset || !System.IO.File.Exists(asset.File) || Index(asset) is not { } index)
+            return null;
+        long fileId = key!.Contains(':') ? UnityRef.FileIdOf(key) : 0;
+        if (index.Binary)
+        {
+            var doc = index.CanRead ? index.Document(asset.File, fileId, classId) : null;
+            if (doc == null)
+                NoteBinary(asset);
+            return doc;
+        }
+        UnityDocument? found = null;
+        foreach (var doc in UnityYaml.Parse(ObjectText(asset, fileId) ?? ""))
+        {
+            if (fileId != 0 ? doc.FileId == fileId : (classId == 0 || doc.ClassId == classId) && (found == null || doc.FileId == doc.ClassId * 100000L))
+                found = doc;
+        }
+        return found;
+    }
+
+    // the class of the object a key names, 0 when unknown
+    internal int ClassOf(string? key)
+    {
+        if (Find(key) is not { File: not null } asset || !SavedAssetExtensions.Contains(asset.Extension) || Index(asset) is not { CanRead: true } index)
+            return 0;
+        long fileId = key!.Contains(':') ? UnityRef.FileIdOf(key) : 0;
+        if (fileId != 0)
+            return index.ById.TryGetValue(fileId, out int at) ? index.Objects[at].ClassId : 0;
+        foreach (var entry in index.Objects)
+            if (entry.FileId == entry.ClassId * 100000L)
+                return entry.ClassId;
+        return index.Objects.Count == 1 ? index.Objects[0].ClassId : 0;
+    }
+
+    private void NoteBinary(UnityPackageAsset asset)
+    {
+        if (SavedAssetExtensions.Contains(asset.Extension) && asset.Size >= 20)
+            lock (_binary)
+                _binary.Add(asset.Path);
+    }
+
+    // how many objects of a class a saved asset file holds, 0 for a binary one with no field layouts saved
+    public int ObjectCount(UnityPackageAsset asset, int classId)
+        => asset.File != null && Index(asset) is { CanRead: true } index ? index.Count(classId) : 0;
+
+    internal UnityAssetIndex? Index(UnityPackageAsset asset)
+    {
+        lock (_indexes)
+        {
+            if (_indexes.TryGetValue(asset.Guid, out var known))
+                return known;
+        }
+        UnityAssetIndex? index;
+        try
+        {
+            index = UnityAssetIndex.Build(asset.File!);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Logger.Warn($"UnityPackage: could not index {asset.Path}: {ex.Message}");
+            index = null;
+        }
+        lock (_indexes)
+            _indexes[asset.Guid] = index;
+        return index;
     }
 
     public IEnumerable<UnityPackageAsset> OfExtension(string extension)

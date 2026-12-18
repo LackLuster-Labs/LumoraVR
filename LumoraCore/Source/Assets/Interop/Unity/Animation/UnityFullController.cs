@@ -31,7 +31,7 @@ public static class UnityFullController
         UnityAnimatorController? Controller(string guid)
         {
             if (!controllers.TryGetValue(guid, out var known))
-                controllers[guid] = known = UnityAnimatorController.Parse(archive.ReadText(archive.Find(guid)));
+                controllers[guid] = known = UnityAnimatorController.Parse(archive.ObjectText(guid));
             return known;
         }
 
@@ -47,7 +47,7 @@ public static class UnityFullController
             foreach (var layer in UnityVrcPlan.OwnLayers(descriptor))
                 if ((layer["isDefault"]?.Int(1) ?? 1) == 0 && layer["animatorController"]?.Ref.Guid is { Length: > 0 } guid && Controller(guid) is { } c)
                     own.UnionWith(c.Parameters.Select(p => p.Name));
-            if (UnityExpressionParameters.Parse(archive.ReadText(archive.Find(descriptor["expressionParameters"]?.Ref.Guid))) is { } set)
+            if (UnityExpressionParameters.Parse(archive.ObjectText(descriptor["expressionParameters"]?.Ref.Guid)) is { } set)
                 own.UnionWith(set.ByName.Keys);
         }
         var toggles = GlobalToggles(candidate);
@@ -107,7 +107,7 @@ public static class UnityFullController
 
             void AddParameters(UnityNode? wrapped)
             {
-                if (UnityVrcFury.Guid(wrapped) is not { } guid || UnityExpressionParameters.Parse(archive.ReadText(archive.Find(guid))) is not { } set)
+                if (UnityVrcFury.Guid(wrapped) is not { } guid || UnityExpressionParameters.Parse(archive.ObjectText(guid)) is not { } set)
                     return;
                 merge.ParameterSets.Add(guid);
                 names.UnionWith(set.ByName.Keys);

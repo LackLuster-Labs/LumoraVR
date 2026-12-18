@@ -190,12 +190,12 @@ public sealed partial class UnityVrcPlan
     public static UnityVrcPlan? Build(UnityPackageArchive archive, UnityDocument descriptor, IEnumerable<string>? contactParameters = null,
         IReadOnlyList<Merge>? merges = null)
     {
-        var parameters = UnityExpressionParameters.Parse(archive.ReadText(archive.Find(descriptor["expressionParameters"]?.Ref.Guid)));
+        var parameters = UnityExpressionParameters.Parse(archive.ObjectText(descriptor["expressionParameters"]?.Ref.Guid));
         var plan = new UnityVrcPlan(archive, parameters);
         merges ??= Array.Empty<Merge>();
         foreach (var merge in merges)
             foreach (var guid in merge.ParameterSets)
-                if (UnityExpressionParameters.Parse(archive.ReadText(archive.Find(guid))) is { } set)
+                if (UnityExpressionParameters.Parse(archive.ObjectText(guid)) is { } set)
                     foreach (var p in set.ByName.Values)
                     {
                         var name = merge.Rename(p.Name);
@@ -305,7 +305,7 @@ public sealed partial class UnityVrcPlan
     {
         if (string.IsNullOrEmpty(guid) || depth > 8 || !seen.Add(guid))
             return;
-        var menu = UnityExpressionMenu.Parse(_archive.ReadText(_archive.Find(guid)));
+        var menu = UnityExpressionMenu.Parse(_archive.ObjectText(guid));
         if (menu == null)
             return;
         // a control with only a picture gets named after the pictures file, one name each on its page
@@ -777,7 +777,7 @@ public sealed partial class UnityVrcPlan
             return placed;
         if (_clips.TryGetValue(key, out var known))
             return known;
-        var clip = UnityAnimationClip.Parse(_archive.ReadText(_archive.Find(UnityAnimatorController.Untag(key).Guid)));
+        var clip = UnityAnimationClip.Parse(_archive.ObjectText(UnityAnimatorController.Untag(key).Guid));
         _clips[key] = clip;
         return clip;
     }

@@ -131,6 +131,14 @@ public static class UnityImportLocale
         => "Import.Unity.SkinBindingInvalid".AsLocale("{0}: bone {1} has no valid skin binding. This mesh needs attention.", mesh, bone);
     public static LocaleText SkinBindingAmbiguous(string mesh, string bone)
         => "Import.Unity.SkinBindingAmbiguous".AsLocale("{0}: more than one object matches bone {1}. Its skin binding could not be verified.", mesh, bone);
+    public static LocaleText BinaryAsset(string path)
+        => "Import.Unity.BinaryAsset".AsLocale("{0} is saved in binary form without the layout of its fields, so the materials, animations and menus inside it were left out. Exporting the project with text asset serialisation brings them across.", path);
+    public static LocaleText TextureFormat(string file, string format)
+        => "Import.Unity.TextureFormat".AsLocale("{0}: its pixels are stored as {1}, which cannot be read yet, so the texture was left off.", file, format);
+    public static LocaleText TextureType(string file, string extension)
+        => "Import.Unity.TextureType".AsLocale("{0}: {1} textures cannot be read yet, so it was left off.", file, extension);
+    public static LocaleText TextureUnreadable(string file)
+        => "Import.Unity.TextureUnreadable".AsLocale("{0}: the texture saved inside it could not be read, so it was left off.", file);
     public static LocaleText Switches(int count)
         => "Import.Unity.Switches".AsLocale("{0, plural, one {# switch in the avatar's menu} other {# switches in the avatar's menu}}", count);
     public static LocaleText Dials(int count)

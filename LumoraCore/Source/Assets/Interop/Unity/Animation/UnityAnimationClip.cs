@@ -359,18 +359,20 @@ public sealed class UnityAnimationClip
     // the base clip a clip's text names, read without parsing the whole file
     public static string? ReferenceGuid(string text)
     {
-        int has = text.IndexOf("m_HasAdditiveReferencePose: 1", StringComparison.Ordinal);
         int at = text.IndexOf("m_AdditiveReferencePoseClip:", StringComparison.Ordinal);
-        if (has < 0 || at < 0)
+        bool has = text.Contains("m_HasAdditiveReferencePose: 1", StringComparison.Ordinal);
+        if (at < 0 || !has && !text.Contains("m_HasAdditiveReferencePose: '1'", StringComparison.Ordinal))
             return null;
-        int end = text.IndexOf('}', at);
-        int guid = text.IndexOf("guid:", at, StringComparison.Ordinal);
-        if (guid < 0 || end < 0 || guid > end)
-            return null;
-        var value = text.AsSpan(guid + 5, end - guid - 5).ToString();
-        int comma = value.IndexOf(',');
-        value = (comma >= 0 ? value[..comma] : value).Trim();
-        return value.Length > 0 ? value : null;
+        int lineEnd = text.IndexOf('\n', at);
+        if (lineEnd < 0)
+            lineEnd = text.Length;
+        int start = text.IndexOf('{', at, lineEnd - at);
+        int end = start < 0 ? -1 : text.IndexOf('}', start, lineEnd - start);
+        // keyed the way the clip reader keys it, one written as a block or quoted gets the full read
+        if (!has || start < 0 || end < 0)
+            return Parse(text)?.AdditiveReferenceClip;
+        var reference = UnityYaml.ParseMapping("r: " + text[start..(end + 1)])["r"]?.Ref ?? default;
+        return string.IsNullOrEmpty(reference.Guid) ? null : reference.Guid;
     }
 
     // every curve constant, so a pose not a motion

@@ -26,13 +26,33 @@ public abstract class UnityNode
         => float.TryParse(Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : fallback;
 
     // {fileID: n, guid: g, type: t} is an object in this file with no guid, or in another asset
-    public UnityRef Ref => new(this["fileID"]?.Long() ?? 0, this["guid"]?.Text, this["type"]?.Int() ?? 0);
+    public UnityRef Ref => UnityRef.Of(this["fileID"]?.Long() ?? 0, this["guid"]?.Text, this["type"]?.Int() ?? 0);
 }
 
 public readonly record struct UnityRef(long FileId, string? Guid, int Type)
 {
     public bool IsNull => FileId == 0 && string.IsNullOrEmpty(Guid);
     public bool IsLocal => string.IsNullOrEmpty(Guid) && FileId != 0;
+
+    public static UnityRef Of(long fileId, string? guid, int type) => new(fileId, KeyOf(guid, fileId, type), type);
+
+    // a file's main object keys as its bare guid, anything else inside a saved asset file as "guid:fileID" - xlinka
+    public static string? KeyOf(string? guid, long fileId, int type)
+        => string.IsNullOrEmpty(guid) || type != 2 || fileId == 0 || fileId > 0 && fileId % 100000 == 0
+            ? guid
+            : guid + ":" + fileId.ToString(CultureInfo.InvariantCulture);
+
+    public static long FileIdOf(string key)
+    {
+        int colon = key.IndexOf(':');
+        return colon >= 0 && long.TryParse(key.AsSpan(colon + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out long id) ? id : 0;
+    }
+
+    public static string GuidOf(string key)
+    {
+        int colon = key.IndexOf(':');
+        return colon >= 0 ? key[..colon] : key;
+    }
 }
 
 public sealed class UnityScalar : UnityNode

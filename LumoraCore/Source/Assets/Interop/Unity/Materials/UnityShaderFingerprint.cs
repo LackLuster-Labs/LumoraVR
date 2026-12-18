@@ -15,7 +15,8 @@ public static class UnityShaderFingerprint
 
     private sealed class Cache
     {
-        public Dictionary<string, List<UnityPackageAsset>>? ByShader;
+        // material keys by shader guid
+        public Dictionary<string, List<string>>? ByShader;
         public readonly Dictionary<string, UnityMaterialData?> Common = new(StringComparer.OrdinalIgnoreCase);
     }
 
@@ -33,8 +34,8 @@ public static class UnityShaderFingerprint
             if (cache.ByShader.TryGetValue(shaderGuid, out var mats) && mats.Count >= 2)
             {
                 var all = new List<UnityMaterialData>();
-                foreach (var asset in mats)
-                    if (UnityMaterialData.Parse(archive.ReadText(asset)) is { } data)
+                foreach (var key in mats)
+                    if (UnityMaterialData.Parse(archive.ObjectText(key)) is { } data)
                         all.Add(data);
                 if (all.Count >= 2)
                     common = Intersect(all);
@@ -44,25 +45,32 @@ public static class UnityShaderFingerprint
         }
     }
 
-    private static Dictionary<string, List<UnityPackageAsset>> Group(UnityPackageArchive archive)
+    private static Dictionary<string, List<string>> Group(UnityPackageArchive archive)
     {
-        var groups = new Dictionary<string, List<UnityPackageAsset>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var asset in archive.OfExtension(".mat"))
+        var groups = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        void Add(string key, string? text)
         {
-            var text = archive.ReadText(asset);
             if (text == null)
-                continue;
+                return;
             int at = text.IndexOf("m_Shader:", StringComparison.Ordinal);
             if (at < 0)
-                continue;
+                return;
             var match = ShaderGuid.Match(text, at, System.Math.Min(240, text.Length - at));
             if (!match.Success)
-                continue;
+                return;
             var guid = match.Groups[1].Value;
             if (!groups.TryGetValue(guid, out var list))
-                groups[guid] = list = new List<UnityPackageAsset>();
-            list.Add(asset);
+                groups[guid] = list = new List<string>();
+            list.Add(key);
         }
+        foreach (var asset in archive.OfExtension(".mat"))
+            Add(asset.Guid, archive.ObjectText(asset, 0));
+        // a bake keeps its materials inside asset files
+        foreach (var asset in archive.OfExtension(".asset"))
+            if (archive.Index(asset) is { CanRead: true } index)
+                foreach (var entry in index.Objects)
+                    if (entry.ClassId == 21 && UnityRef.KeyOf(asset.Guid, entry.FileId, 2) is { } key)
+                        Add(key, archive.ObjectText(key));
         return groups;
     }
 

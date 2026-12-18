@@ -218,7 +218,7 @@ public static class UnityModularAvatarPlan
             var (guid, folder, depth) = queue.Dequeue();
             if (!folders.TryAdd(guid, folder) || depth > 8)
                 continue;
-            var menu = UnityExpressionMenu.Parse(archive.ReadText(archive.Find(guid)));
+            var menu = UnityExpressionMenu.Parse(archive.ObjectText(guid));
             if (menu == null)
                 continue;
             foreach (var control in menu.Controls)

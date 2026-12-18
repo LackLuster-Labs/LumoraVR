@@ -64,7 +64,11 @@ public static class UnityVrcFury
         if (string.IsNullOrEmpty(id))
             return null;
         int bar = id.IndexOf('|');
-        return bar > 0 ? id[..bar] : null;
+        if (bar <= 0)
+            return null;
+        // "guid:fileID|path" names an object inside the file, keyed the way a plain pointer to it would be
+        var head = id[..bar];
+        return head.Contains(':') ? UnityRef.KeyOf(UnityRef.GuidOf(head), UnityRef.FileIdOf(head), 2) : head;
     }
 
     // the path half of a wrapped asset ref, where the project kept the asset

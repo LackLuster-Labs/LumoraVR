@@ -192,7 +192,7 @@ public sealed class UnityAnimatorProgram
         var sources = new List<Source>();
         foreach (var spec in specs)
         {
-            var text = archive.ReadText(archive.Find(spec.Guid));
+            var text = archive.ObjectText(spec.Guid);
             if (string.IsNullOrEmpty(text))
                 continue;
             var source = new Source { Playable = spec.Playable, PathPrefix = spec.PathPrefix.Trim('/'), RootBindingsApplyToAvatar = spec.RootBindingsApplyToAvatar };
@@ -205,7 +205,7 @@ public sealed class UnityAnimatorProgram
             if (text.Contains("--- !u!221 ", StringComparison.Ordinal))
             {
                 var root = UnityYaml.Parse(text).First(d => d.ClassId == 221);
-                var baseText = archive.ReadText(archive.Find(root["m_Controller"]?.Ref.Guid));
+                var baseText = archive.ObjectText(root["m_Controller"]?.Ref.Guid);
                 if (string.IsNullOrEmpty(baseText))
                     continue;
                 if (root["m_Clips"] is UnitySeq clips)
@@ -244,10 +244,12 @@ public sealed class UnityAnimatorProgram
         }
         while (queue.TryDequeue(out var guid))
         {
-            if (archive.Find(guid) is not { } asset || asset.Extension is not (".anim" or ".asset" or ".mask") || archive.ReadText(asset) is not { } text)
+            // a clip, tree or mask saved inside another asset file, a controller's own included, keys as "guid:fileID"
+            if (archive.Find(guid) is not { } asset || asset.Extension is not (".anim" or ".asset" or ".mask") && !guid.Contains(':')
+                || archive.ObjectText(guid) is not { } text)
                 continue;
             if (texts.Count >= MaxTexts) throw new InvalidDataException("Animator motion table exceeds the limit.");
-            texts[guid] = asset.Extension == ".anim" ? WithoutEditorCurves(text) : text;
+            texts[guid] = WithoutEditorCurves(text);
             Want(UnityAnimationClip.ReferenceGuid(text));
             if (text.Contains("--- !u!206 ", StringComparison.Ordinal))
                 foreach (var doc in UnityYaml.Parse(text).Where(d => d.ClassId == 206))
