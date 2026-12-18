@@ -228,7 +228,7 @@ public static class PoiyomiShaderSource
         if (selectors == null)
         {
             var names = new List<string>();
-            // the fur maps pick theirs for the fur shells alone, see FurDefines
+            // the fur maps pick a UV for the fur shells alone, see FurDefines
             foreach (var property in PoiyomiProperties.All)
                 if ((property.Type == ShaderUniformType.Float || property.Type == ShaderUniformType.Int)
                     && property.Name.Contains("uv", StringComparison.OrdinalIgnoreCase) && !property.Name.StartsWith(FurPrefix, StringComparison.Ordinal))
@@ -371,8 +371,9 @@ public static class PoiyomiShaderSource
         // godot only writes by replacing, of course. Disabled is no stencil at all whatever the ops are set to
         int compare = (int)value(stencilCompareProp);
         bool read = compare is >= 1 and <= 7;
-        bool write = compare != 0 && (int)value(stencilPassProp) == 2;
-        bool writeDepthFail = compare != 0 && (int)value(stencilZFailProp) == 2;
+        // Never passes nothing so it stores nothing either
+        bool write = compare >= 2 && (int)value(stencilPassProp) == 2;
+        bool writeDepthFail = compare >= 2 && (int)value(stencilZFailProp) == 2;
         string stencil = string.Empty;
         if (read || write || writeDepthFail)
         {
@@ -380,15 +381,16 @@ public static class PoiyomiShaderSource
             if (read) flags.Add("read");
             if (write) flags.Add("write");
             if (writeDepthFail) flags.Add("write_depth_fail");
-            int reference = System.Math.Clamp((int)value(stencilRefProp), 0, 255);
-            // HACKHACK godot has no fucking stencil write mask and stores the reference whole
-            // a mask storing less than the ref lets a greater-than test pass again over the surfaces own pixels
+            // godot has no compare_never and fails to compile it, 0 greater than whats stored never passes - xlinka
+            int reference = compare == 1 ? 0 : System.Math.Clamp((int)value(stencilRefProp), 0, 255);
+            // HACKHACK godot has no fucking stencil write mask and stores the value whole
+            // a mask storing less than the value lets a greater-than test pass again over the surfaces own pixels
             // here the first triangle drawn at a pixel would lock out every nearer one so let equal pass too -xlinka
             if (compare == 5 && write && (reference & (int)value(stencilWriteMaskProp)) < reference)
                 compare = 7;
             string cmp = compare switch
             {
-                1 => "compare_never",
+                1 => "compare_greater",
                 2 => "compare_less",
                 3 => "compare_equal",
                 4 => "compare_less_or_equal",
@@ -399,9 +401,12 @@ public static class PoiyomiShaderSource
             };
             stencil = $"stencil_mode {string.Join(", ", flags)}, {cmp}, {reference.ToString(CultureInfo.InvariantCulture)};\n";
         }
+        // godot tests a stencil read only in its alpha pass, an opaque reader stays opaque with an error and its depth
+        // prepass ignores the stencil, so it writes ALPHA to get there - xlinka
+        if (read && !blended && !readsDepth)
+            extra.Append("#define POI_FORCE_ALPHA_PASS\n");
 
-        // godot shoves any pass that reads the stencil in its alpha queue opaque or not, and only depth_draw_always
-        // writes depth there
+        // a stencil reader draws in the alpha queue opaque or not, and only depth_draw_always writes depth there
         // without it the surface draws in triangle order, back faces over front, a hull chained after it paints over
         // the lot and no shadow is cast, ffs -xlinka
         bool zWrite = value(zWriteProp) != 0f;

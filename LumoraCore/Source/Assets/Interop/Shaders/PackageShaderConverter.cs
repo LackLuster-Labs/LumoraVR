@@ -601,10 +601,11 @@ float3 SurfaceTangentToWorld(float3 n) { return normalize(_lmTangentW * n.x + _l
             int compare = (int)StateValue(mat, Get("Comp", "Always"), Compare);
             int pass = (int)StateValue(mat, Get("Pass", "Keep"), StencilOp);
             int zfail = (int)StateValue(mat, Get("ZFail", "Keep"), StencilOp);
-            int reference = System.Math.Clamp((int)StateValue(mat, Get("Ref", "0"), _ => 0), 0, 255);
+            // godot has no compare_never and fails to compile it, 0 greater than whats stored never passes or stores - xlinka
+            int reference = compare == 1 ? 0 : System.Math.Clamp((int)StateValue(mat, Get("Ref", "0"), _ => 0), 0, 255);
             bool read = compare is >= 1 and <= 7;
-            bool write = compare != 0 && pass == 2;
-            bool writeFail = compare != 0 && zfail == 2;
+            bool write = compare >= 2 && pass == 2;
+            bool writeFail = compare >= 2 && zfail == 2;
             if (read || write || writeFail)
             {
                 var flags = new List<string>();
@@ -613,7 +614,7 @@ float3 SurfaceTangentToWorld(float3 n) { return normalize(_lmTangentW * n.x + _l
                 if (writeFail) flags.Add("write_depth_fail");
                 string cmp = compare switch
                 {
-                    1 => "compare_never",
+                    1 => "compare_greater",
                     2 => "compare_less",
                     3 => "compare_equal",
                     4 => "compare_less_or_equal",

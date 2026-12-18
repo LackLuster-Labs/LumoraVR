@@ -119,6 +119,7 @@ public class Light : ImplementableComponent, IPrimaryColorSource, ICustomInspect
     public override void OnStart()
     {
         base.OnStart();
+        MainLight.Track(this);
         // lights saved before the default change carry the old pair. only the untouched pair migrates,
         // a tuned light keeps its numbers -xlinka
         if (World?.IsAuthority == true
@@ -128,6 +129,12 @@ public class Light : ImplementableComponent, IPrimaryColorSource, ICustomInspect
             ShadowBias.Value = DefaultShadowBias;
             ShadowNormalBias.Value = DefaultShadowNormalBias;
         }
+    }
+
+    public override void OnDestroy()
+    {
+        MainLight.Untrack(this);
+        base.OnDestroy();
     }
 
     // set by the platform, it holds the shadow budget. null with no platform

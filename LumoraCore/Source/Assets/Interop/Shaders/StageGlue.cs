@@ -37,7 +37,7 @@ internal sealed class StageGlue
 
     private readonly HashSet<string> _stageNames = new(StringComparer.Ordinal);
 
-    // a stage function's own names, clear of every name at the top of the source
+    // a stage function's own names, clear of every name declared at file scope
     private string Local(string name)
     {
         var n = name;
@@ -686,6 +686,9 @@ internal sealed class StageGlue
                 break;
             case PackageShaderConverter.Blending.Opaque:
                 sb.Append("\tALBEDO = ").Append(c).Append(".rgb;\n");
+                // a stencil read only gets tested in the alpha pass, writing ALPHA is what puts it there
+                if (rs.StencilRead)
+                    sb.Append("\tALPHA = 1.0;\n");
                 break;
             default:
                 sb.Append("\tALBEDO = ").Append(c).Append(".rgb;\n\tALPHA = ").Append(c).Append(".a;\n");
@@ -1035,6 +1038,9 @@ internal sealed class StageGlue
             if (cutout)
                 fragBody.Append("\tALPHA_SCISSOR_THRESHOLD = ").Append(Cutoff(cutoffProperty!)).Append(";\n");
         }
+        // a stencil read only gets tested in the alpha pass, writing ALPHA is what puts an opaque pass there - xlinka
+        if (rs.StencilRead && !blended && !cutout)
+            fragBody.Append("\tALPHA = 1.0;\n");
 
         foreach (var n in _b.Notes.Concat(_w.Notes))
             _result.Notes.Add(n);

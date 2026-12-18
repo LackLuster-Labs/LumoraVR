@@ -205,6 +205,7 @@ public static partial class UnityAvatarBuilder
             (LitSpecularMaterial s, MaterialValue.Albedo) => s.BaseColor,
             (LitSpecularMaterial s, MaterialValue.Emission) => s.GlowColor,
             (UnlitMaterial u, MaterialValue.Albedo) => u.BaseColor,
+            (PoiyomiFakeShadowMaterial f, MaterialValue.Albedo) => f.ShadowColor,
             _ => null,
         };
 
@@ -220,6 +221,7 @@ public static partial class UnityAvatarBuilder
             (LitMaterial m, MaterialValue.Cutoff) => m.AlphaCutoff,
             (LitSpecularMaterial s, MaterialValue.Cutoff) => s.AlphaCutoff,
             (UnlitMaterial u, MaterialValue.Cutoff) => u.AlphaCutoff,
+            (PoiyomiFakeShadowMaterial f, MaterialValue.Cutoff) => f.AlphaCutoff,
             _ => null,
         };
 
