@@ -154,6 +154,24 @@ internal sealed class LNLOutbox
     // file bytes held here waiting for the upload, not yet handed to LNL
     public long BulkBacklogBytes => Interlocked.Read(ref _bulkQueued);
 
+    // a file piece goes to LNL whole and out as one burst, a voice frame behind it at the bottleneck waits that long.
+    // 8 ms of the slower of this link and the shared upload, at least 4 KB - xlinka
+    private const double PieceSeconds = 0.008;
+    private const int LeastPiece = 4 * 1024;
+
+    public int BulkPieceBytes
+    {
+        get
+        {
+            if (!VoiceLane.On)
+                return int.MaxValue;
+            double rate = _pace.SendRate;
+            if (_uplink != null)
+                rate = Math.Min(rate, _uplink.Rate);
+            return (int)Math.Clamp(rate * PieceSeconds, LeastPiece, int.MaxValue) / 1024 * 1024;
+        }
+    }
+
     // file data this peer still has coming, the socket serves the least first
     public void RankBulk(long bytesLeft)
     {
@@ -406,6 +424,8 @@ internal sealed class LNLOutbox
         if (_unreliable.Count > 0 || _foreground.Count > 0 || _background.Count > 0 || _media.Count > 0 || _bulk.Count > 0
             || _charged * 5 >= _pace.Window * 4 || liveWaits)
             _pace.MarkBusy();
+        if (_bulk.Count > 0)
+            _pace.MarkBulkWaiting();
         // bulk or media held back for the rate or LNL's queue may have no ack coming to push it, so park it on the waker
         if ((_bulk.Count > 0 || _media.Count > 0) && Interlocked.Exchange(ref _bulkParked, 1) == 0)
             Waker.Park(this);

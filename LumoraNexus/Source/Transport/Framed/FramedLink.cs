@@ -44,6 +44,7 @@ public abstract class FramedLink : IConnection
     private long _sentBytes;
     private long _receivedBytes;
     private long _ackedReceived;
+    private long _ackedAtMs;
     private bool _loggedNotOpen;
     private readonly FramedPacer? _pacer;
 
@@ -117,6 +118,21 @@ public abstract class FramedLink : IConnection
             long pending = 0;
             foreach (var leg in Legs())
                 pending += leg.Outbox.PendingBytes;
+            return pending;
+        }
+    }
+
+    // file data the bulk lanes hold unsent. with the fan-out pacing the transferer then keeps a quarter MB queued here
+    // per viewer, not its whole 16 MB window, see FanOut
+    public long BulkBacklogBytes
+    {
+        get
+        {
+            if (!FanOut.On)
+                return 0;
+            long pending = 0;
+            foreach (var leg in Legs())
+                pending += leg.Outbox.BulkPendingBytes;
             return pending;
         }
     }
@@ -287,8 +303,15 @@ public abstract class FramedLink : IConnection
     internal void CountReceived(int bytes)
     {
         long total = Interlocked.Add(ref _receivedBytes, bytes);
-        if (_pacer == null || total - Interlocked.Read(ref _ackedReceived) < FramedPacer.AckEvery)
+        if (_pacer == null)
             return;
+        long unacked = total - Interlocked.Read(ref _ackedReceived);
+        // a voice lane receiver acks every few ms of data too, the sender's window then holds little more than the
+        // path. older senders take any ack, they only read the total - xlinka
+        if (unacked < FramedPacer.AckEvery
+            && (!VoiceLane.On || unacked < FramedPacer.AckLeast || NowMs - Volatile.Read(ref _ackedAtMs) < FramedPacer.AckMs))
+            return;
+        Volatile.Write(ref _ackedAtMs, NowMs);
         Interlocked.Exchange(ref _ackedReceived, total);
         var payload = new byte[8];
         BinaryPrimitives.WriteInt64LittleEndian(payload, total);
@@ -311,11 +334,19 @@ public abstract class FramedLink : IConnection
         }
         lock (_takeGate)
         {
+            // the check's ping goes in this same take when this is the control leg, control frames lead every batch
+            if (VoiceLane.On && _helloHeard && _pacer.Tick(Interlocked.Read(ref _sentBytes) - _pacer.Acked))
+                SendPing();
             long allowance = _pacer.Allowance(Interlocked.Read(ref _sentBytes));
             if (leg.Index == 0 && _legs.Count > 1)
                 allowance += ForegroundReserve;
             int count = leg.Outbox.Take(batch, allowance);
             CountSent(count);
+            if (VoiceLane.On)
+            {
+                long written = Interlocked.Read(ref _sentBytes);
+                _pacer.OnWritten(written, leg.Outbox.PendingBytes > 0 && _pacer.Allowance(written) < FramedWire.MaxFragment);
+            }
             return count;
         }
     }
@@ -357,7 +388,12 @@ public abstract class FramedLink : IConnection
                     if (sample >= 0 && sample < 60000)
                     {
                         _rttMs = _rttMs < 0 ? sample : _rttMs * 0.8 + sample * 0.2;
-                        _pacer?.OnRtt(sample);
+                        // the answer to a check lets the files go again
+                        if (_pacer != null && _pacer.OnRtt(sample, sent))
+                        {
+                            foreach (var each in Legs())
+                                each.Outbox.Wake();
+                        }
                     }
                 }
                 return true;
@@ -516,6 +552,12 @@ public abstract class FramedLink : IConnection
                 }
                 if (_helloHeard)
                     SendPing();
+                // a check waiting on a pipe that went quiet with no ack left to wake the writer
+                if (_pacer != null && _pacer.Checking)
+                {
+                    foreach (var each in Legs())
+                        each.Outbox.Wake();
+                }
             }
         }
         catch (OperationCanceledException)

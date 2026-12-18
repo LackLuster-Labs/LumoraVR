@@ -27,9 +27,12 @@ public partial class SessionSyncManager
 
     // AUDIO DOESNT WAIT FOR THE WORLD
     // the sync thread only got to audio between world frames, so a half second frame was half a second of nothing and
-    // then a lump, on the speaker sending, on the host relaying and on every listener. while it waits for the world now
-    // it plays and relays everyone elses audio and sends this machines own. only streams the model lock vouched for and
-    // only the next block of a users group, so nothing goes out of order. whisper and mute stay on the locked path -xlinka
+    // then a lump, on the host relaying and on every listener. while it waits for the world now it plays and relays
+    // everyone elses audio. only streams the model lock vouched for and only the next block of a users group, so nothing
+    // goes out of order
+    // this machines own audio never goes early. muted means nothing is sent, and a mute or push to talk only counts once
+    // a frame has run, so own audio waits for the locked gather after a frame that saw the state, see
+    // EncodedAudioStream.GateAt -xlinka
 
     // decode thread only, blocks counted per user and group as they land. never trimmed, one entry per group anyone had
     private readonly Dictionary<(ulong User, ushort Group), long> _blocksLanded = new();
@@ -115,10 +118,13 @@ public partial class SessionSyncManager
             _learnedGroups.Clear();
     }
 
-    private bool AheadWanted => _aheadAudio.Count > 0 || _localAudio.Count > 0;
+    // LUMORA_AUDIO_AHEAD=0 puts audio back on the locked path only, as it was before -xlinka
+    private static readonly bool AudioAheadOn = Environment.GetEnvironmentVariable("LUMORA_AUDIO_AHEAD") != "0";
+
+    private bool AheadWanted => AudioAheadOn && _aheadAudio.Count > 0;
 
     // a refresh timeout must not strand relays on a world update still holding the model lock - xlinka
-    // a guest with audio to play or send waits the same way, a blocking wait there was the world's stall in silence
+    // a guest with audio to play waits the same way, a blocking wait there was the world's stall in silence
     private bool TakeDataModelLock()
     {
         var hooks = World.HookManager;
@@ -155,20 +161,17 @@ public partial class SessionSyncManager
                 break;
             if (!_streamCandidates.IsEmpty)
                 continue;
-            // own audio comes from the encoder not the wire and nothing signals it, look again half a voice frame on
-            long wait = _localAudio.Count > 0 ? System.Math.Min(left, SendAheadPollMs) : left;
-            if (WaitHandle.WaitAny(handles, (int)wait) == 0)
+            if (WaitHandle.WaitAny(handles, (int)left) == 0)
                 return true;
         }
         return _refreshFinished.WaitOne(0);
     }
 
-    // the world may still be updating. relay, play and send only what views and streams captured under the model lock
-    // vouch for - xlinka
+    // the world may still be updating. relay and play only what views and streams captured under the model lock vouch
+    // for - xlinka
     private void RunAhead(bool stopOnRefresh = true)
     {
-        bool sending = SendAheadDue();
-        if (_streamCandidates.IsEmpty && !sending)
+        if (_streamCandidates.IsEmpty)
             return;
         var interest = Interest;
         interest.HoldViews = true;
@@ -190,8 +193,6 @@ public partial class SessionSyncManager
                 if (Stopwatch.GetTimestamp() >= until)
                     break;
             }
-            if (sending && !_isDisposed)
-                SendAhead();
             FlushRelay();
         }
         finally
@@ -226,7 +227,7 @@ public partial class SessionSyncManager
     // plays it here too, its Heard was set by the relay's listener pick
     private bool AudioAhead(StreamMessage block)
     {
-        if (block.Consumed || block.RelayRejected || block.Order <= 0 || _aheadAudio.Count == 0
+        if (!AudioAheadOn || block.Consumed || block.RelayRejected || block.Order <= 0 || _aheadAudio.Count == 0
             || block.IsOutdated || World.State != World.WorldState.Running)
             return false;
         var key = (block.UserID, block.StreamGroup);
@@ -362,44 +363,24 @@ public partial class SessionSyncManager
             _learnedGroups[key] = block.StreamStateVersion;
     }
 
-    // OWN AUDIO WHILE THE WORLD IS LATE
-    // two usual cycles since the last locked gather, 25 to 60 ms, the encoded packets go now in the message that gather
-    // would have made. a normal frame never gets there so voice still rides with the pose. a voice whose mode moved since
-    // that gather waits for the next one, so the switch to whisper never leaves at the old range, and whisper or mute
-    // never go early -xlinka
+    // HOW LATE THE WORLD IS
+    // two usual cycles since the last locked gather, 25 to 60 ms. a group from someone else that plays past that counts
+    // toward the line below, so a live log shows the early path working -xlinka
     private const double LeastLate = 0.025;
     private const double MostLate = 0.060;
     private const double LongestUsualCycle = 0.1;
-    private const int SendAheadPollMs = 10;
     private double _usualCycle = 1.0 / 60;
     private long _lateTicks = (long)(2.0 / 60 * Stopwatch.Frequency);
-
-    private sealed class LocalAudioGroup
-    {
-        public ushort Group;
-        public EncodedAudioStream[] Streams = Array.Empty<EncodedAudioStream>();
-        public bool Voice;
-    }
-
-    private readonly List<LocalAudioGroup> _localAudio = new();
-    private User? _localAudioUser;
-    private uint _localAudioVersion;
-    private Audio.VoiceMode _lockedVoiceMode;
     private long _lockedGatherAt = long.MaxValue / 2;
-    private MemoryStream? _aheadData;
-    private BinaryWriter? _aheadWriter;
-    private MemoryStream? _aheadEntry;
-    private BinaryWriter? _aheadEntryWriter;
 
     // what went early while the world was late, a line per half minute when it was about a second of voice or more, so
     // a live log shows it working and a stray slow frame says nothing
     private const int LateWorthALine = 50;
     private long _latePlayed;
-    private long _lateSent;
     private long _lateReportedAt;
 
-    // under the model lock after the gather, what the early sends work from until the next one
-    private void LearnLocalAudio()
+    // under the model lock after the gather
+    private void NoteLockedGather()
     {
         long now = Stopwatch.GetTimestamp();
         if (now > _lockedGatherAt)
@@ -410,102 +391,6 @@ public partial class SessionSyncManager
         }
         _lockedGatherAt = now;
         ReportLate();
-        var self = World.LocalUser;
-        if (self == null || self.IsDisposed)
-        {
-            _localAudio.Clear();
-            _localAudioUser = null;
-            return;
-        }
-        _lockedVoiceMode = self.voiceMode.Value;
-        uint version = self.StreamConfigurationVersion;
-        if (ReferenceEquals(self, _localAudioUser) && version == _localAudioVersion)
-            return;
-        _localAudioUser = self;
-        _localAudioVersion = version;
-        _localAudio.Clear();
-        var manager = self.StreamGroupManager;
-        if (manager == null)
-            return;
-        foreach (var group in manager.Groups)
-        {
-            var streams = group.Streams;
-            if (streams.Count == 0)
-                continue;
-            var audio = new EncodedAudioStream[streams.Count];
-            bool all = true;
-            for (int i = 0; i < streams.Count && all; i++)
-            {
-                if (streams[i] is EncodedAudioStream one)
-                    audio[i] = one;
-                else
-                    all = false;
-            }
-            if (!all)
-                continue;
-            _localAudio.Add(new LocalAudioGroup
-            {
-                Group = group.GroupIndex,
-                Streams = audio,
-                Voice = streams.Count == 1 && streams[0] is OpusStream { Name: Components.UserRoot.VoiceStreamName },
-            });
-        }
-    }
-
-    private bool SendAheadDue() => _localAudio.Count > 0 && World.State == World.WorldState.Running
-        && Stopwatch.GetTimestamp() - _lockedGatherAt >= _lateTicks;
-
-    private void SendAhead()
-    {
-        var self = _localAudioUser;
-        if (self == null || self.IsDisposed)
-            return;
-        var mode = self.voiceMode.Value;
-        var data = _aheadData ??= new MemoryStream();
-        var writer = _aheadWriter ??= new BinaryWriter(data);
-        var entry = _aheadEntry ??= new MemoryStream();
-        var entryWriter = _aheadEntryWriter ??= new BinaryWriter(entry);
-        ulong tick = World.SyncTick;
-        foreach (var group in _localAudio)
-        {
-            if (group.Voice && (mode != _lockedVoiceMode || mode is Audio.VoiceMode.Whisper or Audio.VoiceMode.Mute))
-                continue;
-            data.SetLength(0);
-            ulong previous = (ulong)self.ReferenceID;
-            bool any = false;
-            foreach (var stream in group.Streams)
-            {
-                if (stream.IsDestroyed || !stream.Active || !stream.IsExplicitUpdatePoint(tick))
-                    continue;
-                entry.SetLength(0);
-                stream.Encode(entryWriter);
-                entryWriter.Flush();
-                StreamEntryCodec.WriteId(writer, ref previous, (ulong)stream.ReferenceID);
-                writer.Write7BitEncodedInt((int)entry.Length);
-                writer.Write(entry.GetBuffer(), 0, (int)entry.Length);
-                any = true;
-            }
-            if (!any)
-                continue;
-            writer.Flush();
-            var message = new StreamMessage(World.StateVersion, tick)
-            {
-                UserID = (ulong)self.ReferenceID,
-                StreamStateVersion = self.StreamConfigurationVersion,
-                StreamTime = World.TotalTime,
-                StreamGroup = group.Group,
-            };
-            message.GetData().Write(data.GetBuffer(), 0, (int)data.Length);
-            AddStreamTargets(message, excludeSender: false);
-            if (World.IsAuthority)
-                Interest.ThinTargets(message, self, Session.Connections, LinkBehindTest);
-            if (message.Targets.Count > 0)
-            {
-                QueueRelay(message);
-                _lateSent++;
-            }
-            message.Dispose();
-        }
     }
 
     private void ReportLate()
@@ -514,10 +399,9 @@ public partial class SessionSyncManager
         if (now - _lateReportedAt < 30 * Stopwatch.Frequency)
             return;
         _lateReportedAt = now;
-        if (_latePlayed + _lateSent >= LateWorthALine)
-            LumoraLogger.Log($"[Sync] Audio kept moving while the world was late: {_latePlayed} group(s) from others played or relayed, {_lateSent} of our own sent, last 30 s");
+        if (_latePlayed >= LateWorthALine)
+            LumoraLogger.Log($"[Sync] Audio kept moving while the world was late: {_latePlayed} group(s) from others played or relayed, last 30 s");
         _latePlayed = 0;
-        _lateSent = 0;
     }
 
     // ownership is learned under the lock, after the full check. retain the stream so disposal invalidates it - xlinka
@@ -567,9 +451,5 @@ public partial class SessionSyncManager
         _streamOwners.Clear();
         _deadStreamOwners.Clear();
         _aheadAudio.Clear();
-        _localAudio.Clear();
-        _localAudioUser = null;
-        _aheadWriter?.Dispose();
-        _aheadEntryWriter?.Dispose();
     }
 }

@@ -77,6 +77,11 @@ public interface IConnection : IDisposable
     // file bytes this link holds back unsent waiting for its share of the upload, zero where unknown
     long BulkBacklogBytes => 0;
 
+    // largest piece of file data worth handing over at once. a piece leaves as one burst at the slowest point of the
+    // path and a voice frame landing behind it waits for all of it, so a thin link wants them small. where the
+    // transport cuts and orders pieces itself it can take the most a sender cuts -xlinka
+    int BulkPieceBytes => int.MaxValue;
+
     // file data this peer still has coming. where links share one upload the least goes first, the rest get what it
     // leaves. nothing where the transport shares nothing -xlinka
     void RankBulk(long bytesLeft) { }

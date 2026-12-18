@@ -378,6 +378,8 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
 
     public long BulkBacklogBytes => _outbox?.BulkBacklogBytes ?? 0;
 
+    public int BulkPieceBytes => _outbox?.BulkPieceBytes ?? int.MaxValue;
+
     public void RankBulk(long bytesLeft) => _outbox?.RankBulk(bytesLeft);
 
     // channel 0 foreground, 1 background. unreliable data too big for one packet goes reliable unordered

@@ -43,6 +43,7 @@ internal sealed class FramedOutbox
     private int _signaled;
     private int _turn;
     private long _pendingBytes;
+    private long _bulkPending;
     private int _unreliableBytes;
     private int _queued;
     private long _frames;
@@ -80,12 +81,20 @@ internal sealed class FramedOutbox
         FramedWire.LaneUnreliable => 32 * 1024,
         FramedWire.LaneForeground => 32 * 1024,
         FramedWire.LaneBackground => 12 * 1024,
-        _ => 24 * 1024,
+        _ => FanOut.On ? BulkTurn : 24 * 1024,
     };
+
+    // with the fan-out pacing a file's turn is 4 KB in frames no bigger, a world change or join slice that lands after
+    // a turn of file data waits for 4 KB of it, not 24. one viewer's share of a busy upload is a few hundred KB/s and
+    // 24 KB there was a world change 40 ms late every time files had the turn - xlinka
+    private const int BulkTurn = 4 * 1024;
 
     private static long NowMs => Stopwatch.GetTimestamp() * 1000 / Stopwatch.Frequency;
 
     public long PendingBytes => Interlocked.Read(ref _pendingBytes);
+
+    // file data on the bulk lanes not written yet
+    public long BulkPendingBytes => Interlocked.Read(ref _bulkPending);
 
     public int Queued => Volatile.Read(ref _queued);
 
@@ -124,6 +133,8 @@ internal sealed class FramedOutbox
             }
             target.Waiting.Enqueue(new Message { Data = data, Count = count, Pooled = pooled, StampMs = NowMs });
             _pendingBytes += count;
+            if (lane >= FramedWire.FirstBulkLane)
+                _bulkPending += count;
             _queued++;
         }
         Wake();
@@ -158,6 +169,7 @@ internal sealed class FramedOutbox
                     Release(lane.Waiting.Dequeue());
             }
             _pendingBytes = 0;
+            _bulkPending = 0;
             _unreliableBytes = 0;
             _queued = 0;
             if (last != null)
@@ -199,7 +211,38 @@ internal sealed class FramedOutbox
             }
             if (_control.Count > 0 || _sealed)
                 return written;
+            // live data first and outside the window, a voice frame never waits its turn behind files or for their
+            // acks - xlinka
+            if (VoiceLane.On && _byId[FramedWire.LaneUnreliable] is { } live)
+            {
+                while (Ready(live))
+                {
+                    var message = live.Current!;
+                    int room = batch.Length - written - FramedWire.HeaderBytes;
+                    if (room < Math.Min(message.Count - message.Offset, SmallestUsefulFragment) || room <= 0)
+                        return written;
+                    WriteFragment(live, batch, ref written, room);
+                }
+                live.Deficit = 0;
+                live.Visiting = false;
+            }
             int end = budget >= batch.Length - written ? batch.Length : written + (int)Math.Max(0, budget);
+            // world changes and join slices next, ahead of files inside the window, so they never wait a turn of file
+            // data. what they take comes off what files may send. past the window they only queued deeper at a thin
+            // host's upload and voice with them - xlinka
+            if (FanOut.On && _byId[FramedWire.LaneForeground] is { } front)
+            {
+                while (Ready(front))
+                {
+                    var message = front.Current!;
+                    int room = end - written - FramedWire.HeaderBytes;
+                    if (room < Math.Min(message.Count - message.Offset, SmallestUsefulFragment) || room <= 0)
+                        break;
+                    WriteFragment(front, batch, ref written, room);
+                }
+                front.Deficit = 0;
+                front.Visiting = false;
+            }
 
             int idle = 0;
             while (idle < _order.Length)
@@ -224,6 +267,8 @@ internal sealed class FramedOutbox
                     int room = end - written - FramedWire.HeaderBytes;
                     if (room < Math.Min(message.Count - message.Offset, SmallestUsefulFragment) || room <= 0)
                         return written;
+                    if (FanOut.On && lane.Id >= FramedWire.FirstBulkLane)
+                        room = Math.Min(room, Math.Max(lane.Deficit, SmallestUsefulFragment));
                     lane.Deficit -= WriteFragment(lane, batch, ref written, room);
                 }
                 if (lane.Current == null && lane.Waiting.Count == 0)
@@ -266,6 +311,8 @@ internal sealed class FramedOutbox
         written += FramedWire.HeaderBytes + take;
         message.Offset += take;
         _pendingBytes -= take;
+        if (lane.Id >= FramedWire.FirstBulkLane)
+            _bulkPending -= take;
         _frames++;
         if (last)
         {

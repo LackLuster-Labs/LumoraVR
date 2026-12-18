@@ -73,7 +73,7 @@ public class SessionAssetTransferer : IDisposable
         public bool Busy => Loading || Reading;
         public int Generation;
         // chunks read and waiting for window room, file order from SentBytes on
-        public readonly Queue<ControlMessage> Prepared = new();
+        public readonly Queue<(ControlMessage Chunk, int Size)> Prepared = new();
         public long ReadTo;
 
         public void ResumeAt(long offset)
@@ -90,7 +90,7 @@ public class SessionAssetTransferer : IDisposable
         public void ClearPrepared()
         {
             while (Prepared.TryDequeue(out var stale))
-                stale.Dispose();
+                stale.Chunk.Dispose();
         }
 
         public double LastHeard;
@@ -231,21 +231,21 @@ public class SessionAssetTransferer : IDisposable
             return msg;
         }
 
-        // up to count chunks from offset, one pass over the file. disk thread, never two at once per job
-        public List<ControlMessage> ReadChunks(long offset, int count)
+        // up to count chunks of piece bytes from offset, one pass over the file. disk thread, never two at once per job
+        public List<(ControlMessage Chunk, int Size)> ReadChunks(long offset, int count, int piece)
         {
-            var chunks = new List<ControlMessage>(count);
+            var chunks = new List<(ControlMessage, int)>(count);
             for (int i = 0; i < count && offset < TotalBytes; i++)
             {
-                chunks.Add(GetChunk(offset));
-                offset += System.Math.Min(ChunkSize, TotalBytes - offset);
+                int size = (int)System.Math.Min(piece, TotalBytes - offset);
+                chunks.Add((GetChunk(offset, size), size));
+                offset += size;
             }
             return chunks;
         }
 
-        public ControlMessage GetChunk(long offset)
+        public ControlMessage GetChunk(long offset, int size)
         {
-            int size = (int)System.Math.Min(ChunkSize, TotalBytes - offset);
             _scratch ??= new byte[ChunkSize];
             int read = 0;
             if (size > 0)
@@ -1754,10 +1754,11 @@ public class SessionAssetTransferer : IDisposable
                     RankPeer(peer, link);
                     return;
                 }
-                if (!job.Prepared.TryDequeue(out var chunk))
+                if (!job.Prepared.TryDequeue(out var prepared))
                     break;
+                var chunk = prepared.Chunk;
                 long offset = job.SentBytes;
-                int size = (int)System.Math.Min(ChunkSize, job.TotalBytes - offset);
+                int size = prepared.Size;
                 job.Advance(size);
                 chunk.Bulk = job.Lanes;
                 if (job.Lanes || !job.AllSent)
@@ -1795,11 +1796,12 @@ public class SessionAssetTransferer : IDisposable
         long offset = job.ReadTo;
         int count = ReadAheadChunks - job.Prepared.Count;
         int generation = job.Generation;
+        int piece = PieceFor(job.Target);
         Disk.Run(() =>
         {
-            List<ControlMessage>? chunks = null;
+            List<(ControlMessage Chunk, int Size)>? chunks = null;
             Exception? failure = null;
-            try { chunks = job.ReadChunks(offset, count); }
+            try { chunks = job.ReadChunks(offset, count, piece); }
             catch (Exception ex) { failure = ex; }
             lock (_lock)
             {
@@ -1810,7 +1812,7 @@ public class SessionAssetTransferer : IDisposable
                 {
                     if (chunks != null)
                         foreach (var stale in chunks)
-                            stale.Dispose();
+                            stale.Chunk.Dispose();
                     if (!live && !_transmitJobsToInitialize.Contains(job))
                         job.Dispose();
                     if (live)
@@ -1828,12 +1830,19 @@ public class SessionAssetTransferer : IDisposable
                 foreach (var chunk in chunks!)
                 {
                     job.Prepared.Enqueue(chunk);
-                    job.ReadTo += System.Math.Min(ChunkSize, job.TotalBytes - job.ReadTo);
+                    job.ReadTo += chunk.Size;
                 }
                 Pump(PeerFor(job.Target));
             }
         });
     }
+
+    // small pieces on a thin link, see IConnection.BulkPieceBytes. a receiver takes any size, the last piece of every
+    // file was always short. LUMORA_VOICE_LANE=0 keeps whole chunks -xlinka
+    private const int LeastPiece = 4 * 1024;
+
+    private static int PieceFor(IConnection link)
+        => VoiceLane.On ? System.Math.Clamp(link.BulkPieceBytes, LeastPiece, ChunkSize) : ChunkSize;
 
     private void HandleNotAvailable(ControlMessage message)
     {

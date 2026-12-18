@@ -20,7 +20,9 @@ internal sealed class LNLPace
         public long Window;
     }
 
-    private const double StartRate = 1024 * 1024;
+    // with the voice lane a link starts at 256 KB/s and doubles from there. 1 MB/s at twice gain was three times a
+    // 5 Mbit line, the first file on it filled the line's buffer and dropped voice for a second - xlinka
+    private static readonly double StartRate = VoiceLane.On ? 256 * 1024 : 1024 * 1024;
     private const double Floor = 64 * 1024;
     private const double Ceiling = 2048.0 * 1024 * 1024;
     private const long MinWindow = 64 * 1024;
@@ -105,7 +107,46 @@ internal sealed class LNLPace
     // times the rate backed off for a queue or resends, the outbox shrinks its live window with it
     public int Backoffs { get; private set; }
 
-    private double Gain => _startup ? StartupGain : Cycle[_cycle];
+    private double Gain => _drain ? DrainGain : _startup ? StartupGain : Cycle[_cycle];
+
+    // VOICE LANE STARTUP
+    // doubling found the line full only at the end of a round, by then a round's worth sat queued and the line's buffer
+    // overflowed. queued messages running for half a round trip end the climb at once and the next rounds run at half
+    // till the queue is gone, so the first file on a link costs voice a few tens of ms, not a second. two in a row was
+    // too few, a far end busy for a moment acked two late and the climb stopped at half the line - xlinka
+    private static readonly bool Lane = VoiceLane.On;
+    private const double DrainGain = 0.5;
+    private const int MostDrainRounds = 2;
+    private const int QueuedToEnd = 4;
+    private bool _drain;
+    private int _drainLeft;
+    private int _queuedRun;
+    private double _queuedSince;
+
+    private void WatchQueue(double queuedMs, double nowMs)
+    {
+        if (_drain)
+        {
+            if (queuedMs < QueueFloorMs * 0.5)
+                _drain = false;
+            return;
+        }
+        if (!_startup)
+            return;
+        if (queuedMs <= QueueFloorMs)
+        {
+            _queuedRun = 0;
+            return;
+        }
+        if (_queuedRun++ == 0)
+            _queuedSince = nowMs;
+        if (_queuedRun < QueuedToEnd || nowMs - _queuedSince < Math.Max(QueueFloorMs * 2, _minRtt * 0.5))
+            return;
+        _startup = false;
+        _drain = true;
+        _drainLeft = MostDrainRounds;
+        _queuedRun = 0;
+    }
 
     // ms a send waits for its ack when nothing is queued
     private double FeedbackMs => (_minRtt > 0 ? _minRtt : 100) + AckDelayMs;
@@ -173,6 +214,7 @@ internal sealed class LNLPace
             _lumpAt = nowMs;
         if (clean && rtt > 0)
         {
+            double trip = rtt;
             if (bytes <= RttSampleBytes)
             {
                 OnRtt(rtt, nowMs);
@@ -181,7 +223,12 @@ internal sealed class LNLPace
                     _roundLate++;
             }
             else
-                _roundMinRtt = Math.Min(_roundMinRtt, Math.Max(0, rtt - bytes * 1000.0 / _rate));
+            {
+                trip = Math.Max(0, rtt - bytes * 1000.0 / _rate);
+                _roundMinRtt = Math.Min(_roundMinRtt, trip);
+            }
+            if (Lane && _minRtt > 0)
+                WatchQueue(trip - _minRtt - AckDelayMs, nowMs);
         }
 
         // longer of send span and ack span, a clump of acks landing together isnt a burst of speed
@@ -211,6 +258,14 @@ internal sealed class LNLPace
     // something waited on the budget this round
     public void MarkBusy() => _roundBusy = true;
 
+    // files waited on the rate this round. with the voice lane only such a round can end the climb, a link carrying
+    // voice and poses alone went flat at its 256 KB/s start and the first file after crawled up from there - xlinka
+    public void MarkBulkWaiting() => _roundBulk = true;
+
+    private bool _roundBulk;
+    private double _lastBulkMs = double.MinValue / 2;
+    private const double RestartMs = 1000;
+
     // wireSent and received = LNL's running counts for this peer. heldBack = bytes LNL holds unsent because their
     // channel window is full
     public void Tick(double nowMs, long wireSent, long received, long heldBack)
@@ -228,6 +283,7 @@ internal sealed class LNLPace
         // a send's sample spans the next round, so an unreliable-only probe shows up in what the round itself sent
         double sample = Math.Max(_roundBest, _unreliableRate);
         bool busy = _roundBusy;
+        bool bulkRound = _roundBulk;
         long handed = _handed + _unreliable - heldBack - _roundHanded;
         long expected = handed + PacketOverhead * (_packets - _roundPackets + received - _roundReceived);
         long wire = wireSent - _roundWire;
@@ -242,6 +298,8 @@ internal sealed class LNLPace
         StartRound(nowMs, wireSent, received, heldBack);
         if (!_startup)
             _cycle = (_cycle + 1) % Cycle.Length;
+        if (_drain && --_drainLeft <= 0)
+            _drain = false;
 
         if (_drainRounds > 0)
         {
@@ -273,7 +331,19 @@ internal sealed class LNLPace
             best = Math.Max(best, _samples[i]);
         _rate = Math.Clamp(best, Floor, Ceiling);
 
-        if (_startup && busy)
+        // rounds of voice and poses alone wear the rate down to what they carry, so files after a quiet second climb
+        // again from there instead of creeping up a quarter per eight rounds
+        if (Lane && bulkRound)
+        {
+            if (!_startup && !_drain && nowMs - _lastBulkMs >= RestartMs)
+            {
+                _startup = true;
+                _startupBest = _rate;
+                _flatRounds = 0;
+            }
+            _lastBulkMs = nowMs;
+        }
+        if (_startup && busy && (!Lane || bulkRound))
         {
             if (_rate >= _startupBest * 1.25)
             {
@@ -297,6 +367,7 @@ internal sealed class LNLPace
         _roundReceived = received;
         _roundBest = 0;
         _roundBusy = false;
+        _roundBulk = false;
         _roundSmall = 0;
         _roundLate = 0;
         _lastMaxMessage = _roundMaxMessage;
