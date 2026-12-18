@@ -41,16 +41,21 @@ public sealed partial class SettingsScreen
         Header(path, "Volume", "Settings.Audio.Section.Volume".AsLocale("Volume"));
         // master = gain on the mixer's output device. the four below are per-group gains AudioOutput applies by
         // purpose, so a loud video can be turned down alone
-        Slider(path, "volume", "Settings.Audio.MasterVolume".AsLocale("Master Volume"), SettingsCatalog.MasterVolume,
-            () => EngineSettings.MasterVolume, v => EngineSettings.MasterVolume = v, v => $"{v * 100f:0}%");
-        Slider(path, "sfxvolume", "Settings.Audio.SoundEffectVolume".AsLocale("Sound Effects"), SettingsCatalog.SoundEffectVolume,
-            () => EngineSettings.SoundEffectVolume, v => EngineSettings.SoundEffectVolume = v, v => $"{v * 100f:0}%");
-        Slider(path, "mediavolume", "Settings.Audio.MultimediaVolume".AsLocale("Multimedia"), SettingsCatalog.MultimediaVolume,
-            () => EngineSettings.MultimediaVolume, v => EngineSettings.MultimediaVolume = v, v => $"{v * 100f:0}%");
-        Slider(path, "voicevolume", "Settings.Audio.VoiceVolume".AsLocale("Voice"), SettingsCatalog.VoiceVolume,
-            () => EngineSettings.VoiceVolume, v => EngineSettings.VoiceVolume = v, v => $"{v * 100f:0}%");
-        Slider(path, "uivolume", "Settings.Audio.UIVolume".AsLocale("Interface"), SettingsCatalog.UIVolume,
-            () => EngineSettings.UIVolume, v => EngineSettings.UIVolume = v, v => $"{v * 100f:0}%");
+        Volume(path, "volume", "Settings.Audio.MasterVolume".AsLocale("Master Volume"), SettingsCatalog.MasterVolume,
+            () => EngineSettings.MasterVolume, v => EngineSettings.MasterVolume = v,
+            () => EngineSettings.MasterMuted, v => EngineSettings.MasterMuted = v);
+        Volume(path, "sfxvolume", "Settings.Audio.SoundEffectVolume".AsLocale("Sound Effects"), SettingsCatalog.SoundEffectVolume,
+            () => EngineSettings.SoundEffectVolume, v => EngineSettings.SoundEffectVolume = v,
+            () => EngineSettings.SoundEffectMuted, v => EngineSettings.SoundEffectMuted = v);
+        Volume(path, "mediavolume", "Settings.Audio.MultimediaVolume".AsLocale("Multimedia"), SettingsCatalog.MultimediaVolume,
+            () => EngineSettings.MultimediaVolume, v => EngineSettings.MultimediaVolume = v,
+            () => EngineSettings.MultimediaMuted, v => EngineSettings.MultimediaMuted = v);
+        Volume(path, "voicevolume", "Settings.Audio.VoiceVolume".AsLocale("Voice"), SettingsCatalog.VoiceVolume,
+            () => EngineSettings.VoiceVolume, v => EngineSettings.VoiceVolume = v,
+            () => EngineSettings.VoiceMuted, v => EngineSettings.VoiceMuted = v);
+        Volume(path, "uivolume", "Settings.Audio.UIVolume".AsLocale("Interface"), SettingsCatalog.UIVolume,
+            () => EngineSettings.UIVolume, v => EngineSettings.UIVolume = v,
+            () => EngineSettings.UIMuted, v => EngineSettings.UIMuted = v);
 
         BuildMicrophonePage();
         BuildListeningPage();

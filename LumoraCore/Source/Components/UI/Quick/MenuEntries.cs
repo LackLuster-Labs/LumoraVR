@@ -173,22 +173,15 @@ internal static class MenuEntries
             say(PoseModeWidgetPreset.Words(PoseMode.Refusal).Resolve());
     }
 
-    // mute everyone is only the voice volume at 0, so anyone muted one by one stays muted after - xlinka
-
-    private static float _heardAt;
-
-    private static bool NobodyHeard => EngineSettings.VoiceVolume <= 0f;
+    // mute everyone is the voice mute from Settings > Audio, the level stays put and anyone muted one by one stays
+    // muted after. a voice level of 0 from before the mute existed still counts as nobody heard - xlinka
+    private static bool NobodyHeard => EngineSettings.VoiceMuted || EngineSettings.VoiceVolume <= 0f;
 
     private static void HearNobody(bool nobody)
     {
-        if (nobody)
-        {
-            _heardAt = EngineSettings.VoiceVolume;
-            EngineSettings.VoiceVolume = 0f;
-        }
-        else
-        {
-            EngineSettings.VoiceVolume = _heardAt > 0f ? _heardAt : SettingsCatalog.VoiceVolume.Max;
-        }
+        EngineSettings.VoiceMuted = nobody;
+        // someone who left it at 0 the old way needs a level to come back to - xlinka
+        if (!nobody && EngineSettings.VoiceVolume <= 0f)
+            EngineSettings.VoiceVolume = SettingsCatalog.VoiceVolume.Max;
     }
 }

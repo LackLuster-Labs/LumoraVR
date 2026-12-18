@@ -521,11 +521,11 @@ public sealed class AudioSystem : IDisposable
 
     public void Update()
     {
-        _master = Clamp01(EngineSettings.MasterVolume);
-        _soundEffect = Clamp01(EngineSettings.SoundEffectVolume);
-        _multimedia = Clamp01(EngineSettings.MultimediaVolume);
-        _voice = Clamp01(EngineSettings.VoiceVolume);
-        _ui = Clamp01(EngineSettings.UIVolume);
+        _master = EngineSettings.MasterMuted ? 0f : Level(EngineSettings.MasterVolume, SettingsCatalog.MasterVolume);
+        _soundEffect = EngineSettings.SoundEffectMuted ? 0f : Level(EngineSettings.SoundEffectVolume, SettingsCatalog.SoundEffectVolume);
+        _multimedia = EngineSettings.MultimediaMuted ? 0f : Level(EngineSettings.MultimediaVolume, SettingsCatalog.MultimediaVolume);
+        _voice = EngineSettings.VoiceMuted ? 0f : Level(EngineSettings.VoiceVolume, SettingsCatalog.VoiceVolume);
+        _ui = EngineSettings.UIMuted ? 0f : Level(EngineSettings.UIVolume, SettingsCatalog.UIVolume);
 
         if (IsLocalUserWhispering())
         {
@@ -603,4 +603,7 @@ public sealed class AudioSystem : IDisposable
 
     private static float Clamp01(float value)
         => float.IsNaN(value) ? 0f : (value < 0f ? 0f : (value > 1f ? 1f : value));
+
+    private static float Level(float value, in SettingRange range)
+        => float.IsNaN(value) ? 0f : range.Clamp(value);
 }

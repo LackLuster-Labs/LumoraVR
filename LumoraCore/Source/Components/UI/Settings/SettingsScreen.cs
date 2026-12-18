@@ -28,6 +28,7 @@ public sealed partial class SettingsScreen : DashboardScreen
     private const string KindVideoMemory = "videomemory";
     private const string KindHeight = "height";
     private const string KindFontPath = "fontpath";
+    private const string KindVolume = "volume";
     private const string AudioPath = "audio";
     private const string GeneralPath = "general";
     private const string DevicesPath = "devices";
@@ -133,6 +134,7 @@ public sealed partial class SettingsScreen : DashboardScreen
         mapper.Map<ListingHeader>(new SettingsSectionTemplate(_fonts));
         mapper.Map<ListingToggle>(new SettingsToggleTemplate(_fonts) { Fit = _rowFit });
         mapper.Map<ListingSlider>(new SettingsSliderTemplate(_fonts) { Fit = _rowFit });
+        mapper.MapKind(KindVolume, new SettingsSliderTemplate(_fonts) { Fit = _rowFit, Mutes = true, Icons = Icon });
         mapper.Map<ListingChoice>(new SettingsChoiceTemplate(_fonts) { Fit = _rowFit });
         mapper.Map<ListingDropdown>(new SettingsDropdownTemplate(_fonts) { Fit = _rowFit });
         mapper.Map<ListingAction>(new SettingsActionTemplate(_fonts) { Fit = _rowFit });
@@ -215,7 +217,22 @@ public sealed partial class SettingsScreen : DashboardScreen
     // bounded settings use this, so a row can't offer a narrower span than the engine accepts -xlinka
     private ListingSlider Slider(string path, string key, LocaleText label, in SettingRange range,
         Func<float> read, Action<float> write, Func<float, string> format)
-        => Slider(path, key, label, range.Min, range.Max, range.Step, read, write, format);
+    {
+        var slider = Slider(path, key, label, range.Min, range.Max, range.Step, read, write, format);
+        if (range.Top > range.Max)
+            slider.TypedMax = range.Top;
+        return slider;
+    }
+
+    // a level with its own mute beside it, the level stays where it is while muted - xlinka
+    private ListingSlider Volume(string path, string key, LocaleText label, in SettingRange range,
+        Func<float> read, Action<float> write, Func<bool> muted, Action<bool> mute)
+    {
+        var slider = Slider(path, key, label, range, read, write, v => $"{v * 100f:0}%");
+        slider.Kind = KindVolume;
+        slider.Tag = new SliderMute(muted, mute);
+        return slider;
+    }
 
     private ListingSlider Slider(string path, string key, LocaleText label, float min, float max, float step,
         Func<float> read, Action<float> write, Func<float, string> format)

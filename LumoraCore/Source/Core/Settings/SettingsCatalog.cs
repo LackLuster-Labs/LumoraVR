@@ -17,6 +17,11 @@ public readonly struct SettingRange
     // off-or-range, FPS cap 0 is uncapped and 1 is absurd so anything above off snaps up to this. zero = no off state
     public readonly float Floor;
 
+    // highest a typed value may go, past the end of the slider. at or under Max = the slider end is the limit - xlinka
+    public float Most { get; init; }
+
+    public float Top => Most > Max ? Most : Max;
+
     public SettingRange(float min, float max, float step = 0f)
     {
         Min = min;
@@ -33,7 +38,7 @@ public readonly struct SettingRange
         Floor = floor;
     }
 
-    public float Clamp(float value) => System.Math.Clamp(value, Min, Max);
+    public float Clamp(float value) => System.Math.Clamp(value, Min, Top);
 
     public int ClampInt(int value) => System.Math.Clamp(value, (int)Min, (int)Max);
 
@@ -80,7 +85,7 @@ public static class SettingsCatalog
     public static readonly SettingRange HapticsStrength = new(0f, 1f, 0.05f);
     // share of a full squeeze, never 0 or an open hand would hold forever -xlinka
     public static readonly SettingRange GripPressure = new(0.05f, 0.95f, 0.05f);
-    public static readonly SettingRange NoclipSpeed = new(1f, 30f, 0.5f);
+    public static readonly SettingRange NoclipSpeed = new(1f, 100f, 0.5f) { Most = 1000f };
     public static readonly SettingRange UserHeight = new(0.5f, 2.5f, 0.01f);
     // 1 keeps the arm its own length, a body built from rigid pieces comes apart at the elbow and wrist when it grows
     // - xlinka
@@ -90,14 +95,15 @@ public static class SettingsCatalog
     public static readonly SettingRange HandSpacing = new(0f, 60f, 1f);
     // 0 until measured, then headset height over the floor while seated. measured, never a slider
     public static readonly SettingRange SeatedHeadHeight = new(0f, 2.5f);
-    public static readonly SettingRange MasterVolume = new(0f, 1f, 0.05f);
-    public static readonly SettingRange SoundEffectVolume = new(0f, 1f, 0.05f);
-    public static readonly SettingRange MultimediaVolume = new(0f, 1f, 0.05f);
-    public static readonly SettingRange VoiceVolume = new(0f, 1f, 0.05f);
+    // a typed level goes to 200% for a quiet headset, the limiter on the output keeps the sum from clipping - xlinka
+    public static readonly SettingRange MasterVolume = new(0f, 1f, 0.05f) { Most = 2f };
+    public static readonly SettingRange SoundEffectVolume = new(0f, 1f, 0.05f) { Most = 2f };
+    public static readonly SettingRange MultimediaVolume = new(0f, 1f, 0.05f) { Most = 2f };
+    public static readonly SettingRange VoiceVolume = new(0f, 1f, 0.05f) { Most = 2f };
     public static readonly SettingRange VoiceDirectionality = new(0.5f, 2f, 0.05f);
     public static readonly SettingRange VoiceFalloff = new(0.5f, 3f, 0.05f);
     public static readonly SettingRange VoiceHearingRange = new(5f, 100f, 1f);
-    public static readonly SettingRange UIVolume = new(0f, 1f, 0.05f);
+    public static readonly SettingRange UIVolume = new(0f, 1f, 0.05f) { Most = 2f };
 
     // world volume while whispering, and what a whisperer hears the rest of the room at. 5% steps like every other gain
     public static readonly SettingRange WhisperAttenuationVolume = new(0f, 1f, 0.05f);
@@ -142,7 +148,7 @@ public static class SettingsCatalog
     public static readonly SettingRange AmbientOcclusion = new(0f, 1f, 0.05f);
     public static readonly SettingRange SnapTurnAngle = new(10f, 90f, 5f);
     public static readonly SettingRange PhotoTimerSeconds = new(2f, 30f, 1f);
-    public static readonly SettingRange SmoothTurnSpeed = new(30f, 360f, 5f);
+    public static readonly SettingRange SmoothTurnSpeed = new(30f, 720f, 5f) { Most = 1440f };
     public static readonly SettingRange ReticleSize = new(2f, 48f, 1f);
     // off at 0, otherwise floored. Max is what the ENGINE accepts and what the slider must offer
     public static readonly SettingRange MaxFps = new(0f, 480f, 10f, 30f);
@@ -158,13 +164,15 @@ public static class SettingsCatalog
     public static readonly SettingRange TooltipDelay = new(0.2f, 2f, 0.1f);
 
     // times the stock step of a wheel notch, stick push or touchpad swipe on any UI scroll -xlinka
-    public static readonly SettingRange ScrollSpeed = new(0.25f, 4f, 0.05f);
+    public static readonly SettingRange ScrollSpeed = new(0.25f, 16f, 0.05f) { Most = 64f };
 
     // headset dash placement limits in the users own metres, ahead of the eyes, height, size vs stock
     // moved by hand, never sliders. near enough to reach, far enough to read
     public static readonly SettingRange DashDistance = new(0.2f, 1.6f);
     public static readonly SettingRange DashHeight = new(-1f, 1f);
     public static readonly SettingRange DashSize = new(0.5f, 2f);
+    // degrees up from level for a lean set by hand, past 80 the panel is edge on to the eyes - xlinka
+    public static readonly SettingRange DashPitch = new(-60f, 80f);
 
     // the simple menu in a headset, moved by hand too but kept apart from the dash. metres are the users own, turn is
     // degrees to the side, positive left

@@ -631,6 +631,42 @@ public static class EngineSettings
         set => SetValue(ref _uiVolume, SettingsCatalog.UIVolume.Clamp(value));
     }
 
+    // a mute keeps the level its slider is at, unmuting brings the same level back -xlinka
+    private static bool _masterMuted;
+    public static bool MasterMuted
+    {
+        get => _masterMuted;
+        set => SetValue(ref _masterMuted, value);
+    }
+
+    private static bool _soundEffectMuted;
+    public static bool SoundEffectMuted
+    {
+        get => _soundEffectMuted;
+        set => SetValue(ref _soundEffectMuted, value);
+    }
+
+    private static bool _multimediaMuted;
+    public static bool MultimediaMuted
+    {
+        get => _multimediaMuted;
+        set => SetValue(ref _multimediaMuted, value);
+    }
+
+    private static bool _voiceMuted;
+    public static bool VoiceMuted
+    {
+        get => _voiceMuted;
+        set => SetValue(ref _voiceMuted, value);
+    }
+
+    private static bool _uiMuted;
+    public static bool UIMuted
+    {
+        get => _uiMuted;
+        set => SetValue(ref _uiMuted, value);
+    }
+
     private static float _whisperAttenuationVolume = 0.5f;
     public static float WhisperAttenuationVolume
     {
@@ -1475,6 +1511,30 @@ public static class EngineSettings
         set => SetValue(ref _dashSize, SettingsCatalog.DashSize.Clamp(value));
     }
 
+    // how the headset dash leans. upright never pitches, follow head leans it to face the eyes as you look up or lie
+    // back, by hand keeps the lean it was let go at - xlinka
+    public enum DashLean
+    {
+        Upright,
+        FollowHead,
+        ByHand,
+    }
+
+    private static DashLean _dashTilt = DashLean.Upright;
+    public static DashLean DashTilt
+    {
+        get => _dashTilt;
+        set => SetEnum(ref _dashTilt, Enum.IsDefined(value) ? value : DashLean.Upright);
+    }
+
+    // degrees up from level, by hand only - xlinka
+    private static float _dashPitch;
+    public static float DashPitch
+    {
+        get => _dashPitch;
+        set => SetValue(ref _dashPitch, SettingsCatalog.DashPitch.Clamp(value));
+    }
+
     // where the small menu stands in a headset. on the hand whose button opened it, or in front like the big one - xlinka
     public enum MenuPlace
     {
@@ -2085,6 +2145,13 @@ public static class EngineSettings
     private const string KeyDashDistance = "Engine.Interface.DashDistance";
     private const string KeyDashHeight = "Engine.Interface.DashHeight";
     private const string KeyDashSize = "Engine.Interface.DashSize";
+    private const string KeyDashTilt = "Engine.Interface.DashTilt";
+    private const string KeyDashPitch = "Engine.Interface.DashPitch";
+    private const string KeyMasterMuted = "Engine.Audio.MasterMuted";
+    private const string KeySoundEffectMuted = "Engine.Audio.SoundEffectMuted";
+    private const string KeyMultimediaMuted = "Engine.Audio.MultimediaMuted";
+    private const string KeyVoiceMuted = "Engine.Audio.VoiceMuted";
+    private const string KeyUIMuted = "Engine.Audio.UIMuted";
     private const string KeySmallMenuPlace = "Engine.Interface.SmallMenuPlace";
     private const string KeySmallMenuSize = "Engine.Interface.SmallMenuSize";
     private const string KeyMenuDistance = "Engine.Interface.MenuDistance";
@@ -2191,6 +2258,7 @@ public static class EngineSettings
         KeyBabbleTracking, KeySteamLinkFace, KeyVrcFaceTracking, KeyPimaxEyes, KeySRanipalTracking, KeyHeadsetEyeTracking, KeyVirtualDesktopFace, KeyEyeSpeed, KeyBlinkSpeed,
         KeySlimeVrTrackingEnabled, KeyPicoMotionTrackingEnabled,
         KeySoundEffectVolume, KeyMultimediaVolume, KeyVoiceVolume, KeyVoiceDirectionality, KeyVoiceFalloff, KeyVoiceHearingRange, KeyUIVolume, KeyWhisperAttenuationVolume,
+        KeySoundEffectMuted, KeyMultimediaMuted, KeyVoiceMuted, KeyUIMuted,
         KeyDefaultStreamBitrateKbps,
         KeyVideoMaxHeight, KeyCreateCloudVariablesOnImport,
         KeyDesktopFollowCursor, KeyDesktopBrightness, KeyScreenShareQuality,
@@ -2198,7 +2266,7 @@ public static class EngineSettings
         KeyTurnMode, KeySnapTurnAngle, KeySmoothTurnSpeed, KeyFreeHandTankControls, KeyStillWithBothHandsBusy, KeyMovementDirection, KeyHandGrabMode, KeyHandPosesOnItems, KeyPhysicsGrab,
         KeyReticleStyle, KeyGizmoControls, KeyReticleSize, KeyReticleThickness,
         KeyHotbarPosition, KeyHotbarAlign, KeyHotbarSpacing,
-        KeyImperialUnits, KeyTooltips, KeyTooltipDelay, KeyScrollSpeed, KeyDashDistance, KeyDashHeight, KeyDashSize,
+        KeyImperialUnits, KeyTooltips, KeyTooltipDelay, KeyScrollSpeed, KeyDashDistance, KeyDashHeight, KeyDashSize, KeyDashTilt, KeyDashPitch,
         KeySmallMenuPlace, KeySmallMenuSize, KeyMenuDistance, KeyMenuHeight, KeyMenuTurn, KeyMenuSize,
         KeyContextMenuSize, KeyContextMenuSizeVR, KeyContextMenuItems, KeyUiSize,
         KeyAvatarsDrawn, KeyAvatarMemoryLimit, KeyOverLimitAvatars, KeyAvatarFullMemory, KeyAvatarLightMemory,
@@ -2369,6 +2437,11 @@ public static class EngineSettings
             _voiceFalloff = SettingsCatalog.VoiceFalloff.Clamp(Settings.ReadValue(KeyVoiceFalloff, _voiceFalloff));
             _voiceHearingRange = SettingsCatalog.VoiceHearingRange.Clamp(Settings.ReadValue(KeyVoiceHearingRange, _voiceHearingRange));
             _uiVolume = SettingsCatalog.UIVolume.Clamp(Settings.ReadValue(KeyUIVolume, _uiVolume));
+            _masterMuted = Settings.ReadValue(KeyMasterMuted, _masterMuted);
+            _soundEffectMuted = Settings.ReadValue(KeySoundEffectMuted, _soundEffectMuted);
+            _multimediaMuted = Settings.ReadValue(KeyMultimediaMuted, _multimediaMuted);
+            _voiceMuted = Settings.ReadValue(KeyVoiceMuted, _voiceMuted);
+            _uiMuted = Settings.ReadValue(KeyUIMuted, _uiMuted);
             _whisperAttenuationVolume = SettingsCatalog.WhisperAttenuationVolume.Clamp(Settings.ReadValue(KeyWhisperAttenuationVolume, _whisperAttenuationVolume));
             _defaultStreamBitrateKbps = SettingsCatalog.DefaultStreamBitrateKbps.ClampInt(Settings.ReadValue(KeyDefaultStreamBitrateKbps, _defaultStreamBitrateKbps));
             _audioInputDevice = Settings.ReadValue(KeyAudioInputDevice, _audioInputDevice) ?? string.Empty;
@@ -2530,6 +2603,9 @@ public static class EngineSettings
             _dashDistance = SettingsCatalog.DashDistance.Clamp(Settings.ReadValue(KeyDashDistance, _dashDistance));
             _dashHeight = SettingsCatalog.DashHeight.Clamp(Settings.ReadValue(KeyDashHeight, _dashHeight));
             _dashSize = SettingsCatalog.DashSize.Clamp(Settings.ReadValue(KeyDashSize, _dashSize));
+            _dashTilt = ReadEnum(KeyDashTilt, DashLean.Upright);
+            if (!Enum.IsDefined(_dashTilt)) _dashTilt = DashLean.Upright;
+            _dashPitch = SettingsCatalog.DashPitch.Clamp(Settings.ReadValue(KeyDashPitch, _dashPitch));
             _smallMenuPlace = ReadEnum(KeySmallMenuPlace, MenuPlace.OnHand);
             if (!Enum.IsDefined(_smallMenuPlace)) _smallMenuPlace = MenuPlace.OnHand;
             _smallMenuSize = SettingsCatalog.SmallMenuSize.Clamp(Settings.ReadValue(KeySmallMenuSize, _smallMenuSize));
@@ -2685,6 +2761,11 @@ public static class EngineSettings
         yield return (KeyVoiceFalloff, Text(_voiceFalloff));
         yield return (KeyVoiceHearingRange, Text(_voiceHearingRange));
         yield return (KeyUIVolume, Text(_uiVolume));
+        yield return (KeyMasterMuted, Text(_masterMuted));
+        yield return (KeySoundEffectMuted, Text(_soundEffectMuted));
+        yield return (KeyMultimediaMuted, Text(_multimediaMuted));
+        yield return (KeyVoiceMuted, Text(_voiceMuted));
+        yield return (KeyUIMuted, Text(_uiMuted));
         yield return (KeyWhisperAttenuationVolume, Text(_whisperAttenuationVolume));
         yield return (KeyDefaultStreamBitrateKbps, Text(_defaultStreamBitrateKbps));
         yield return (KeyAudioInputDevice, Text(_audioInputDevice));
@@ -2795,6 +2876,8 @@ public static class EngineSettings
         yield return (KeyDashDistance, Text(_dashDistance));
         yield return (KeyDashHeight, Text(_dashHeight));
         yield return (KeyDashSize, Text(_dashSize));
+        yield return (KeyDashTilt, _dashTilt.ToString());
+        yield return (KeyDashPitch, Text(_dashPitch));
         yield return (KeySmallMenuPlace, _smallMenuPlace.ToString());
         yield return (KeySmallMenuSize, Text(_smallMenuSize));
         yield return (KeyMenuDistance, Text(_menuDistance));

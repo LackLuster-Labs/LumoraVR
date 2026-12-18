@@ -126,6 +126,9 @@ public class ListingSlider : ListingItem
     public required Func<float> Read;
     public required Action<float> Write;
     public Func<float, string>? Format;
+    // a typed value may go past the slider's ends up to these, null = the slider's own end - xlinka
+    public float? TypedMin;
+    public float? TypedMax;
 
     public ListingSlider(string key, LocaleText label) : base(key)
     {
