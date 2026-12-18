@@ -1,0 +1,90 @@
+name: Proposal
+description: Put an idea, plan or change up for discussion before anyone builds it.
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For ideas that need talking through first. If you already know exactly what you want built, use Feature Request instead.
+        Once a proposal settles, it can be turned into a feature request or closed.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      description: A proposal suggests a change. A discussion asks an open question.
+      options:
+        - "Proposal"
+        - "Discussion"
+    validations:
+      required: true
+  - type: textarea
+    id: about
+    attributes:
+      label: What is it about
+      description: The idea, plan or change, in a few sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: who
+    attributes:
+      label: Who does this concern
+      description: Players, creators, hosts, staff, a platform, everyone?
+    validations:
+      required: true
+  - type: textarea
+    id: pros
+    attributes:
+      label: Why it would be good
+      description: What gets better, and for whom.
+    validations:
+      required: true
+  - type: textarea
+    id: cons
+    attributes:
+      label: Why it might be bad
+      description: Costs, risks, who loses out, what it could break.
+    validations:
+      required: true
+  - type: dropdown
+    id: labels
+    attributes:
+      label: Labels
+      multiple: true
+      options:
+        - "Loom"
+        - "Meta"
+        - "UI"
+        - "UX"
+        - "Content"
+        - "hardware"
+        - "Threading"
+        - "Documentation"
+        - "Performance"
+        - "Networking"
+        - "Graphics"
+        - "shader node"
+    validations:
+      required: false
+  - type: dropdown
+    id: application-type
+    attributes:
+      label: Application Type
+      description: Where does it belong?
+      options:
+        - "Main Application"
+        - "Debug Window"
+        - "Other"
+    validations:
+      required: true
+  - type: textarea
+    id: additional-context
+    attributes:
+      label: Additional Context
+      description: Links, examples, earlier issues or anything else that helps.
+    validations:
+      required: false
+  - type: textarea
+    id: credits
+    attributes:
+      label: Credits
+      description: Who should we credit if this goes ahead?

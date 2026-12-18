@@ -16,7 +16,7 @@ jobs:
     steps:
       # no third party actions on a job anyone can start by opening an issue. the body is read as data inside the
       # script, never pasted into it, and only the forms own options can become labels. Other never does - xlinka
-      - name: Set labels from the bug form
+      - name: Set labels from the issue forms
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
@@ -24,6 +24,7 @@ jobs:
               'Labels': ['Loom', 'Meta', 'UI', 'UX', 'Content', 'hardware', 'Threading', 'Documentation',
                 'Performance', 'Networking', 'Graphics', 'shader node'],
               'Application Type': ['Main Application', 'Debug Window'],
+              'Kind': ['Proposal', 'Discussion'],
             };
             const lines = (context.payload.issue.body || '').split(/\r?\n/);
             const picked = [];
