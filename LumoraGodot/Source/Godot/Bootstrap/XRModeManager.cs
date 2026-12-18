@@ -27,6 +27,11 @@ public partial class XRModeManager : Node
     // STATE
     public bool IsVRActive { get; private set; }
 
+    // the runtime ended its session and the game let go of it. Godot cannot make a new runtime instance in a running
+    // process, so VR stays off until a restart - xlinka
+    public bool RuntimeGone { get; private set; }
+    private bool _runtimeGoneLogged;
+
     private bool _initialized = false;
     private bool _switching   = false;
     private bool _toggleQueued = false;
@@ -46,6 +51,12 @@ public partial class XRModeManager : Node
     private bool _savedTaa;
 
     private const ulong SwitchCooldownMsec = 500;
+
+    // the xr-desktop-idle engine patch - xlinka
+    private static readonly StringName FrameLoopIdleMethod = new("set_frame_loop_idle");
+
+    // the engine took the headset frame loop off, no frame waits while the session sits behind the desktop view - xlinka
+    public bool FrameLoopResting { get; private set; }
 
     // REFERENCES (provided at Initialize)
     private Lumora.Core.Engine _engine = null!;
@@ -170,6 +181,10 @@ public partial class XRModeManager : Node
             RetryVR();
         _f9WasDown = f9Down;
 
+        // a switch that was already running when the runtime left gets its desktop switch once it is done - xlinka
+        if (RuntimeGone && IsVRActive)
+            QueueDesktopAfterRuntimeLeft();
+
         if (IsVRActive)
         {
             SyncDesktopMirrorCamera();
@@ -199,7 +214,7 @@ public partial class XRModeManager : Node
 
     private void WatchForHeadset(double delta)
     {
-        if (!_autoVrAllowed || _switching || _toggleQueued)
+        if (!_autoVrAllowed || _switching || _toggleQueued || RuntimeGone)
             return;
 
         if (_headsetProbe != null)
@@ -360,6 +375,12 @@ public partial class XRModeManager : Node
             return;
         }
 
+        if (RuntimeGone)
+        {
+            LogRuntimeGone();
+            return;
+        }
+
         var xrInterface = XRServer.FindInterface("OpenXR");
         if (xrInterface == null)
         {
@@ -388,6 +409,12 @@ public partial class XRModeManager : Node
         if (targetVR == IsVRActive)
             return;
 
+        if (targetVR && RuntimeGone)
+        {
+            LogRuntimeGone();
+            return;
+        }
+
         if (_switching || _toggleQueued)
         {
             LumoraLogger.Debug("XRModeManager: Mode switch already queued or active; ignoring duplicate request.");
@@ -405,6 +432,37 @@ public partial class XRModeManager : Node
         _toggleQueued = true;
         LumoraLogger.Debug($"XRModeManager: Queued {(targetVR ? "Desktop -> VR" : "VR -> Desktop")} switch.");
         CallDeferred(nameof(ProcessQueuedModeSwitch));
+    }
+
+    // LumoraEngineRunner let go of a runtime that ended the session. the window carries on in desktop mode with its
+    // own vsync and frame cap, the world and its session stay as they are - xlinka
+    public void RuntimeLeft()
+    {
+        if (!_initialized || RuntimeGone)
+            return;
+        RuntimeGone = true;
+        if (IsVRActive)
+            QueueDesktopAfterRuntimeLeft();
+        else
+            ApplyRenderingMode(false);
+    }
+
+    // past the cooldown, a lost headset doesn't wait on the last switch settling - xlinka
+    private void QueueDesktopAfterRuntimeLeft()
+    {
+        if (!_initialized || _switching || _toggleQueued)
+            return;
+        _queuedVRTarget = false;
+        _toggleQueued = true;
+        CallDeferred(nameof(ProcessQueuedModeSwitch));
+    }
+
+    private void LogRuntimeGone()
+    {
+        if (_runtimeGoneLogged)
+            return;
+        _runtimeGoneLogged = true;
+        LumoraLogger.Log("XRModeManager: the headset runtime ended this run's VR session; restart the game to use VR again.");
     }
 
     private async void ProcessQueuedModeSwitch()
@@ -519,6 +577,8 @@ public partial class XRModeManager : Node
             TeardownDesktopInput();
             await WaitProcessFrames(1);
 
+            // a flat start's stereo variants build before the world reaches the eyes, see StereoHold - xlinka
+            StereoHold.Begin(_xrCamera);
             ApplyRenderingMode(true);
             _headOutput?.NotifyVRActiveChanged(true);
             _headOutput?.SwitchOutputType(HeadOutput.OutputType.VR);
@@ -551,6 +611,9 @@ public partial class XRModeManager : Node
                 SetupDesktopInput();
 
             IsVRActive = false;
+            // the switch had already turned window vsync off for the headset, the desktop settings go back on here
+            // same as after F8 - xlinka
+            ModeChanged?.Invoke(false);
         }
         catch
         {
@@ -588,6 +651,14 @@ public partial class XRModeManager : Node
                 ViewportQuality.ConfigureOpenXRAfterInitialize(
                     XRServer.FindInterface("OpenXR") as OpenXRInterface, xrViewport, LumoraLogger.Log);
             XRViewportLayout.ApplySessionState(rootViewport, xrViewport, sessionActive, vrActive);
+            // with the session up and nothing drawing to the headset the engine stops waiting on its frames, F8 back
+            // starts them again. an engine without the call skips this - xlinka
+            bool rest = sessionActive && !vrActive;
+            if (XRServer.FindInterface("OpenXR") is { } xr && xr.HasMethod(FrameLoopIdleMethod))
+                xr.Call(FrameLoopIdleMethod, rest);
+            else
+                rest = false;
+            FrameLoopResting = rest;
         }
 
         if (_xrOrigin != null && GodotObject.IsInstanceValid(_xrOrigin))
@@ -690,6 +761,7 @@ public partial class XRModeManager : Node
         var root = GetTree()?.Root;
         if (root == null)
             return;
+        RestWhileMinimised(root);
 
         bool separate = _xrViewport is SubViewport && GodotObject.IsInstanceValid(_xrViewport) && !CamerasShareViewport();
         bool room = vrActive ? separate : Lumora.Core.Engine.Current?.InputInterface?.IsDashboardOpen != true;
@@ -732,6 +804,25 @@ public partial class XRModeManager : Node
 
     private EyeMirror? _eyeMirror;
 
+    // a minimised window shows nothing, but with a headset session up Godot keeps drawing every frame and handing the
+    // window its picture. minimised it has no pictures to take one, so each frame waited for the graphics card to go
+    // idle and then rebuilt them, 423,587 rebuilds in one player's evening, issue 456. the window's own view rests
+    // until it is back, the eyes draw in their own viewport and carry on. not when the eyes are the window's - xlinka
+    private bool _windowResting;
+
+    private void RestWhileMinimised(Window root)
+    {
+        bool rest = !root.UseXR && !DisplayServer.WindowCanDraw();
+        if (rest == _windowResting)
+            return;
+        _windowResting = rest;
+        RenderingServer.ViewportSetUpdateMode(root.GetViewportRid(),
+            rest ? RenderingServer.ViewportUpdateMode.Disabled : RenderingServer.ViewportUpdateMode.WhenVisible);
+        LumoraLogger.Log(rest
+            ? "Window: minimised, its own view rests until it is back"
+            : "Window: back from minimised, its own view draws again");
+    }
+
     // the eyes' viewport, the window's own when they share one
     public Viewport? HeadsetViewport => _xrViewport != null && GodotObject.IsInstanceValid(_xrViewport) ? _xrViewport : null;
 
@@ -739,6 +830,11 @@ public partial class XRModeManager : Node
     {
         if ((_monitorPresentation is { Visible: true } || _eyeMirror?.Showing == true) && GetTree()?.Root is { } root)
             root.Disable3D = false;
+        if (_windowResting && GetTree()?.Root is { } window)
+        {
+            _windowResting = false;
+            RenderingServer.ViewportSetUpdateMode(window.GetViewportRid(), RenderingServer.ViewportUpdateMode.WhenVisible);
+        }
         base._ExitTree();
     }
 

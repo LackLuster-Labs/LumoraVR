@@ -36,6 +36,20 @@ public class WorldManager : IDisposable
     private bool _initialized = false;
     private Engine _engine = null!;
 
+    // set once shutdown starts. a world asked for after that, like a favourite home whose fetch lands mid quit, finds
+    // the transports already stopped and would join the list being disposed - xlinka
+    private volatile bool _closing;
+
+    public bool IsClosing => _closing || _engine?.State is EngineState.ShuttingDown or EngineState.Disposed;
+
+    private bool RefusedWhileClosing(string what)
+    {
+        if (!IsClosing)
+            return false;
+        LumoraLogger.Log($"WorldManager: not opening '{what}', the game is shutting down");
+        return true;
+    }
+
     private const double BackgroundWorldTickHz = 10.0;
     // a tick costing more than the gap between ticks runs every frame so an unseen world sets the frame rate
     // the gap grows with the ticks cost, a world out of sight takes a fifth of the time at most -xlinka
@@ -155,6 +169,8 @@ public class WorldManager : IDisposable
 
     public World StartLocal(string name, string templateName = "", Action<World> init = null!)
     {
+        if (RefusedWhileClosing(name))
+            return null!;
         try
         {
             LumoraLogger.Log($"WorldManager: Starting local world '{name}' with template '{templateName}'");
@@ -193,6 +209,8 @@ public class WorldManager : IDisposable
         WorldMode mode = WorldMode.Builder,
         GroupHosting? group = null)
     {
+        if (RefusedWhileClosing(name))
+            return null!;
         try
         {
             LumoraLogger.Log($"WorldManager: Starting session '{name}' on port {port} with template '{templateName}', visibility {visibility}, max {maxUsers}, mode {mode}");
@@ -223,6 +241,8 @@ public class WorldManager : IDisposable
         Action<World, T> integrate,
         WorldMode mode = WorldMode.Builder)
     {
+        if (RefusedWhileClosing(name))
+            return null!;
         try
         {
             LumoraLogger.Log($"WorldManager: Starting session '{name}' on port {port} with template '{templateName}', visibility {visibility}, max {maxUsers}, mode {mode}");
@@ -345,6 +365,8 @@ public class WorldManager : IDisposable
     private World StartTemplateSession(string name, ushort port, string hostUserName, string templateName,
         SessionVisibility visibility, int maxUsers, WorldMode mode, GroupHosting? group, World.WorldAccessLevel access, bool mature)
     {
+        if (RefusedWhileClosing(name))
+            return null!;
         try
         {
             LumoraLogger.Log($"WorldManager: Starting session '{name}' on port {port} with template '{templateName}', visibility {visibility}, max {maxUsers}, mode {mode}{(mature ? ", 18+" : string.Empty)}");
@@ -401,6 +423,8 @@ public class WorldManager : IDisposable
 
     public World JoinSession(string name, Uri uri)
     {
+        if (RefusedWhileClosing(name))
+            return null!;
         if (AccountEmail.JoinsHeld)
         {
             LumoraLogger.Warn($"WorldManager: not joining {uri}, the account's email is not verified");
@@ -423,6 +447,8 @@ public class WorldManager : IDisposable
 
     public async Task<World> JoinSessionAsync(string name, string address, ushort port)
     {
+        if (RefusedWhileClosing(name))
+            return null!;
         if (await EmailJoinGate.HoldsAsync())
         {
             LumoraLogger.Warn($"WorldManager: not joining {address}:{port}, the account's email is not verified");
@@ -455,6 +481,14 @@ public class WorldManager : IDisposable
     {
         if (world == null)
             return;
+
+        // made on another thread before shutdown began and handed in after, nothing would dispose it - xlinka
+        if (_closing)
+        {
+            try { world.Dispose(); }
+            catch (Exception ex) { LumoraLogger.Error($"WorldManager: Error disposing a world that arrived during shutdown: {ex.Message}"); }
+            return;
+        }
 
         world.WorldManager = this;
 
@@ -960,22 +994,34 @@ public class WorldManager : IDisposable
     public void Dispose()
     {
         LumoraLogger.Log("WorldManager: Disposing...");
+        _closing = true;
         using var hold = WorldStepper.HoldPark();
 
-        lock (_worldsLock)
+        // a world's dispose runs its queued actions and one of those could still add a world, so the list is copied
+        // first and walked again till nothing new came in - xlinka
+        for (int pass = 0; pass < 4; pass++)
         {
-            foreach (var world in _worlds)
+            World[] worlds;
+            lock (_worldsLock)
             {
+                worlds = _worlds.ToArray();
+                _worlds.Clear();
+            }
+            if (worlds.Length == 0)
+                break;
+            foreach (var world in worlds)
+            {
+                if (world == null || world.IsDisposed)
+                    continue;
                 try
                 {
-                    world?.Dispose();
+                    world.Dispose();
                 }
                 catch (Exception ex)
                 {
                     LumoraLogger.Error($"WorldManager: Error disposing world: {ex.Message}");
                 }
             }
-            _worlds.Clear();
         }
 
         lock (_destroyWorlds)

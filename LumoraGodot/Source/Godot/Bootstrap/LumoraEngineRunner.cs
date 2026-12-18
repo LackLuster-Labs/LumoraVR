@@ -192,7 +192,7 @@ public partial class LumoraEngineRunner : Node
 
 		width = image.GetWidth();
 		height = image.GetHeight();
-		return image.GetData();
+		return Lumora.Godot.Helpers.GodotImageLoader.PixelsOf(image);
 	}
 
 	// godot's push error builds a managed stack trace with file and line for the editor's error list, the first one in a
@@ -903,6 +903,8 @@ public partial class LumoraEngineRunner : Node
 		xrInterface.SessionVisible += OnOpenXRVisibleState;
 		xrInterface.SessionFocussed += OnOpenXRFocusedState;
 		xrInterface.SessionStopping += OnOpenXRStopping;
+		xrInterface.SessionLossPending += OnOpenXRLossPending;
+		xrInterface.InstanceExiting += OnOpenXRExiting;
 		xrInterface.PoseRecentered += OnOpenXRPoseRecentered;
 		_openXRSignalsConnected = true;
 
@@ -921,6 +923,8 @@ public partial class LumoraEngineRunner : Node
 		_openXRInterface.SessionVisible -= OnOpenXRVisibleState;
 		_openXRInterface.SessionFocussed -= OnOpenXRFocusedState;
 		_openXRInterface.SessionStopping -= OnOpenXRStopping;
+		_openXRInterface.SessionLossPending -= OnOpenXRLossPending;
+		_openXRInterface.InstanceExiting -= OnOpenXRExiting;
 		_openXRInterface.PoseRecentered -= OnOpenXRPoseRecentered;
 		_openXRSignalsConnected = false;
 	}
@@ -1064,6 +1068,54 @@ public partial class LumoraEngineRunner : Node
 		_xrPacing.Reset();
 		_engine?.InputInterface?.ReportHeadsetFocus(false);
 		LumoraLogger.Log("OpenXR: stopping");
+		RuntimeLeaving("it stopped the session");
+	}
+
+	private void OnOpenXRLossPending()
+	{
+		LumoraLogger.Log("OpenXR: session loss pending");
+		RuntimeLeaving("it is about to lose the session");
+	}
+
+	private void OnOpenXRExiting()
+	{
+		LumoraLogger.Log("OpenXR: the runtime is exiting");
+		RuntimeLeaving("it is exiting");
+	}
+
+	// a PC runtime stops the session when it quits, crashes or hands the headset to another app, never to resume it.
+	// SteamVR's client inside this process calls abort() on a game that keeps asking it for events a few seconds after
+	// its server went, that was the 22:50 crash in issue 456, so the frame loop lets go of it here and the window goes on
+	// in desktop mode with the world and its session. standalone headsets stop and resume across sleep, they keep it - xlinka
+	private bool _runtimeLeaving;
+
+	private void RuntimeLeaving(string why)
+	{
+		if (_runtimeLeaving || XRModeManager.IsStandalone)
+			return;
+		_runtimeLeaving = true;
+		LumoraLogger.Warn($"OpenXR: the headset runtime ended the session ({why}); the game carries on in desktop mode, VR is back after a restart");
+		// the signal comes from inside the runtime's event poll, the interface lets go once that poll is done - xlinka
+		Callable.From(LetGoOfRuntime).CallDeferred();
+	}
+
+	private void LetGoOfRuntime()
+	{
+		_xrIsFocused = false;
+		_xrPacing.Reset();
+		try
+		{
+			// an uninitialized interface is skipped by the frame loop, no more event polls, frame waits or input syncs
+			// go to the runtime. the session and instance are freed when the process exits - xlinka
+			if (_openXRInterface != null && GodotObject.IsInstanceValid(_openXRInterface) && _openXRInterface.IsInitialized())
+				_openXRInterface.Uninitialize();
+		}
+		catch (Exception ex)
+		{
+			LumoraLogger.Warn($"OpenXR: letting go of the runtime threw: {ex.Message}");
+		}
+		if (_xrModeManager != null && GodotObject.IsInstanceValid(_xrModeManager))
+			_xrModeManager.RuntimeLeft();
 	}
 
 	private void OnOpenXRPoseRecentered()
@@ -1295,8 +1347,11 @@ public partial class LumoraEngineRunner : Node
 		AddChild(_xrModeManager);
 		_xrModeManager.Initialize(
 			_engine, _headOutput, _inputInterface, _mainCamera, _vrDriver,
-			startingInVR: _vrInitializedAtBoot,
+			startingInVR: _vrInitializedAtBoot && !_runtimeLeaving,
 			allowAutoVr: _xrLaunchMode != XrLaunchMode.Desktop);
+		// a runtime that already ended the session during loading - xlinka
+		if (_runtimeLeaving)
+			_xrModeManager.RuntimeLeft();
 		if (AndroidDeviceMode.IsPhone)
 		{
 			_xrModeManager.EnableTouchControls(_mouseDriver);
@@ -2230,8 +2285,9 @@ public partial class LumoraEngineRunner : Node
 			$"XrPacing: {1000.0 / sample.FrameMs:0.0} fps, frame {sample.FrameMs:0.00} ms, frame gap {gap}; "
 			+ $"runtime period {sample.RuntimePeriodMs:0.00} ms, display-time step {sample.DisplayStepMs:0.00} ms, advertised {_openXRInterface.DisplayRefreshRate:0.0} Hz; "
 			+ $"cap {(global::Godot.Engine.MaxFps)}, render thread {(RenderThreadModel.Separate ? "separate" : "main")}, focused {_xrIsFocused}; "
-			// after F8 the session stays and its frame wait still paces every frame of the desktop view - xlinka
-			+ $"{(_xrModeManager != null && GodotObject.IsInstanceValid(_xrModeManager) && !_xrModeManager.IsVRActive ? "desktop mode, the headset session's frame wait still paces the window; " : string.Empty)}"
+			// after F8 the session stays. an engine with xr-desktop-idle takes the headset frame loop off then, on an older
+			// one its frame wait still paces every frame of the desktop view - xlinka
+			+ $"{(_xrModeManager != null && GodotObject.IsInstanceValid(_xrModeManager) && !_xrModeManager.IsVRActive ? (_xrModeManager.FrameLoopResting ? "desktop mode, the headset frame loop rests, nothing waits on headset frames; " : "desktop mode, the headset session's frame wait still paces the window; ") : string.Empty)}"
 			+ $"low processor {OS.LowProcessorUsageMode}, sleep {OS.LowProcessorUsageModeSleepUsec} us; {DisplayServer.GetName()} window vsync ");
 		var windows = DisplayServer.GetWindowList();
 		for (int i = 0; i < windows.Length; i++)

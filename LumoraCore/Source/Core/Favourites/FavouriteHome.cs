@@ -25,7 +25,7 @@ public static class FavouriteHome
         var manager = Engine.Current?.WorldManager;
         manager?.UserspaceWorld?.RunSynchronously(() =>
         {
-            if (!WorldManager.IsLocalHome(manager.FocusedWorld) || Current is { IsDestroyed: false })
+            if (manager.IsClosing || !WorldManager.IsLocalHome(manager.FocusedWorld) || Current is { IsDestroyed: false })
                 return;
             _openedFor = account;
             _ = OpenAsync(manager);
@@ -47,8 +47,9 @@ public static class FavouriteHome
         }
         manager.UserspaceWorld?.RunSynchronously(() =>
         {
+            // userspace runs what it still has queued while it is disposed at quit, home is gone by then - xlinka
             var here = manager.FocusedWorld;
-            if (fetched == null || !WorldManager.IsLocalHome(here))
+            if (fetched == null || here == null || here.IsDestroyed || manager.IsClosing || !WorldManager.IsLocalHome(here))
                 return;
             if (fetched.Path == null || !fetched.Ok)
             {

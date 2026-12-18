@@ -138,7 +138,10 @@ public partial class SessionConnectionManager : IDisposable
 
         if (_listeners.Count == 0)
         {
-            LumoraLogger.Error($"[lnl] StartListener: no transport could open a listener on port {port}");
+            // none registered is the quit path, the transports stop before the worlds go, not a taken port - xlinka
+            LumoraLogger.Error(NetworkManagerRegistry.Managers.Count == 0
+                ? $"[lnl] StartListener: no transports are running (the game is shutting down), nothing listens on port {port}"
+                : $"[lnl] StartListener: no transport could open a listener on port {port}");
             return false;
         }
 
@@ -1206,8 +1209,8 @@ public partial class SessionConnectionManager : IDisposable
             return null;
 
         // session id lets the account service withhold the key from a session registered under a different build than
-        // this login reported
-        var joiner = await cdn.GetJoinerKeyAsync(accountUserId, accountSessionId, World?.Session?.Metadata?.SessionId, IsMature);
+        // this login reported. an empty answer gets one more ask, see SessionKeyLookup
+        var joiner = await LookUpJoinerKeyAsync(cdn, accountUserId, accountSessionId);
         var (publishedKey, keyRefusal, devices) = (joiner.Key, joiner.Refusal, joiner.Devices);
         if (publishedKey == null)
         {
@@ -1252,7 +1255,7 @@ public partial class SessionConnectionManager : IDisposable
         // public or account ban blocks the join
         // mute ban force-silences. spectator ban, theres no spectator mode yet so silence + flag the gap -xlinka
         bool forceSilenced = false;
-        var userInfo = await cdn.GetPlatformUserAsync(accountUserId);
+        var userInfo = await LookUpPlatformUserAsync(cdn, accountUserId);
 
         // fail closed, backend unreachable means ban status unknown so refuse the join -xlinka
         if (!userInfo.Success || userInfo.Data == null)

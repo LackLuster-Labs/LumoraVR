@@ -338,7 +338,13 @@ public partial class SettingsApplier : Node
 		if (AndroidDeviceMode.IsHeadset)
 			return;
 		var mode = ResolveVSyncMode();
-		if (_appliedVsyncMode == mode)
+		// a window left off while vsync is wanted gets it again, not only a changed request. a VR switch writes the
+		// window's vsync itself and one that failed partway left it off in desktop mode with this cache still saying on,
+		// issue 445. one way only, Godot falls back from an unsupported mode to fifo and never to off, so off asked and
+		// on shown is that fallback and asking again would rebuild the window's pictures on every settings write - xlinka
+		bool offButWanted = mode != DisplayServer.VSyncMode.Disabled
+			&& DisplayServer.WindowGetVsyncMode() == DisplayServer.VSyncMode.Disabled;
+		if (_appliedVsyncMode == mode && !offButWanted)
 			return;
 		_appliedVsyncMode = mode;
 

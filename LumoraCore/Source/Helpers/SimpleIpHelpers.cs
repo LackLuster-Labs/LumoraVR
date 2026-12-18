@@ -26,7 +26,8 @@ namespace Lumora.Core.Helpers
         public const int HostingPortSpan = 32;
 
         // first free port from the settings hosting port, what a forwarded range needs, any free one when unset or
-        // the range is full
+        // the range is full. the TCP transport listens on the same number, so a port only one side has free is taken
+        // too, or the TCP listener got skipped and joiners whose network blocks UDP could not get in - xlinka
         public static ushort HostingPortUdp()
         {
             int first = EngineSettings.HostingPort;
@@ -34,13 +35,23 @@ namespace Lumora.Core.Helpers
             {
                 for (int port = first; port < first + HostingPortSpan && port <= ushort.MaxValue; port++)
                 {
-                    if (CanBind(port, ProtocolType.Udp, SocketType.Dgram))
+                    if (CanHost(port))
                         return (ushort)port;
                 }
                 Logging.Logger.Warn($"[lnl] Hosting ports {first}-{first + HostingPortSpan - 1} are all taken; using any free port");
             }
+            var rand = new Random();
+            for (int i = 0; i < 10; i++)
+            {
+                int port = rand.Next(minPort, maxPort);
+                if (CanHost(port))
+                    return (ushort)port;
+            }
             return (ushort)(GetAvailablePortUdp(10) ?? 6000);
         }
+
+        private static bool CanHost(int port)
+            => CanBind(port, ProtocolType.Udp, SocketType.Dgram) && CanBind(port, ProtocolType.Tcp, SocketType.Stream);
 
         public static int? GetAvailablePortTcp(int maxAtemptsint)
             => Probe(maxAtemptsint, ProtocolType.Tcp, SocketType.Stream);
