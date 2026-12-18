@@ -125,6 +125,9 @@ public class ReferenceController : IDisposable
         if (position > _latestUserPosition[userByte])
             _latestUserPosition[userByte] = position;
 
+        if (_taken != null && _taken.Remove(id))
+            QueueReattach();
+
         if (_pendingRequests.TryGetValue(id, out var receivers))
         {
             _pendingRequests.Remove(id);
@@ -269,6 +272,78 @@ public class ReferenceController : IDisposable
         }
     }
     
+    #endregion
+
+    #region Taken And Back
+
+    // GUEST. what this machine took out and the host can still refuse. a refusal sends it back under the same id as a
+    // new object, and a ref here still holding the removed one stays empty, a renderer undrawn. id, taken at - xlinka
+    private Dictionary<RefID, double>? _taken;
+    private bool _reattachQueued;
+    private const int MostTaken = 4096;
+    private const double TakenSeconds = 30.0;
+
+    public void NoteTaken(in RefID id)
+    {
+        if (id.IsNull)
+            return;
+        double now = World?.TotalTime ?? 0.0;
+        _taken ??= new Dictionary<RefID, double>();
+        if (_taken.Count >= MostTaken)
+        {
+            List<RefID>? old = null;
+            foreach (var pair in _taken)
+            {
+                if (pair.Value < now - TakenSeconds)
+                    (old ??= new List<RefID>()).Add(pair.Key);
+            }
+            if (old == null)
+                _taken.Clear();
+            else
+            {
+                foreach (var key in old)
+                    _taken.Remove(key);
+            }
+        }
+        _taken[id] = now;
+    }
+
+    private void QueueReattach()
+    {
+        if (_reattachQueued || World == null)
+            return;
+        _reattachQueued = true;
+        World.RunSynchronously(Reattach);
+    }
+
+    // once the batch that brought it back is in, a ref still holding a removed object whose id lives again takes the
+    // new one, through its usual events so drives and renderers pick it up. one walk, only after a refusal - xlinka
+    private void Reattach()
+    {
+        _reattachQueued = false;
+        List<(IWorldElementReceiver Ref, IWorldElement Back)>? back = null;
+        foreach (var pair in _objects)
+        {
+            if (pair.Value is not ISyncRef { RawTarget: { IsDestroyed: true } } held || pair.Value is not IWorldElementReceiver receiver)
+                continue;
+            if (_objects.TryGetValue(held.Value, out var live) && !live.IsDestroyed)
+                (back ??= new List<(IWorldElementReceiver, IWorldElement)>()).Add((receiver, live));
+        }
+        if (back == null)
+            return;
+        foreach (var (receiver, live) in back)
+        {
+            try
+            {
+                receiver.OnWorldElementAvailable(live);
+            }
+            catch (Exception ex)
+            {
+                LumoraLogger.Error($"Exception re-attaching a ref: {ex}");
+            }
+        }
+    }
+
     #endregion
     
     #region Allocation Block Management
@@ -677,6 +752,7 @@ public class ReferenceController : IDisposable
         _objects.Clear();
         _pendingRequests.Clear();
         _trashedObjects.Clear();
+        _taken = null;
         _allocationStack.Clear();
         _localAllocationPosition = 1;
         _localAllocationDepth = 0;

@@ -269,9 +269,24 @@ public class GrabbedObjectContextActions : ContextMenuOffer
     {
         var slots = CollectGrabbedSlots(grabber);
         slots.RemoveAll(DestroyGuard.Blocks);
+        int offered = slots.Count;
         slots.RemoveAll(NotTheirsToDestroy);
+        // the Delete key has no greyed item to read, a hand of nothing deletable says why - xlinka
+        if (slots.Count == 0 && offered > 0)
+        {
+            foreach (var stays in CollectGrabbedSlots(grabber))
+            {
+                if (!DestroyGuard.Blocks(stays))
+                {
+                    DeleteRefusal.Tell(stays);
+                    break;
+                }
+            }
+        }
         if (slots.Count == 0)
             return;
+        foreach (var slot in slots)
+            DeleteRefusal.Watch(slot);
         // release only what's being deleted, protected items in a mixed hand stay held
         foreach (var held in new List<IGrabbable>(grabber.GrabbedObjects))
         {

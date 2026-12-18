@@ -75,6 +75,8 @@ public sealed class SlotExistenceUndoBatch : IUndoBatch, IUndoTargetQuery, IUndo
         public Slot? Live;
         public Slot? Parent;
         public SlotSnapshot? Saved;
+        // the id it had when taken out, the host can refuse the delete after it went here and give it back whole - xlinka
+        public RefID Taken;
         // in the undo pen. Parked sits whole in the graveyard while Taking writes its snapshot, then Razing takes it
         // down. Loading is an undo coming back through the pen
         public Slot? Parked;
@@ -268,6 +270,7 @@ public sealed class SlotExistenceUndoBatch : IUndoBatch, IUndoTargetQuery, IUndo
             if (UndoTargets.ContainsWornAvatar(slot) || !slot.MayDestroy())
                 continue;
             var parent = slot.Parent;
+            entry.Taken = slot.ReferenceID;
             if (pen && Park(slot))
             {
                 entry.Parent = parent;
@@ -351,6 +354,18 @@ public sealed class SlotExistenceUndoBatch : IUndoBatch, IUndoTargetQuery, IUndo
             MoveBack(parked, entry.Parent ?? _world.RootSlot);
             Regroup(parked);
             entry.Live = parked;
+            any = true;
+        }
+
+        // the host kept it and gave it back with its own ids, so it is here already. a rebuild would be a second copy,
+        // and its ids stay remembered so the rest of the step still points at it - xlinka
+        foreach (var entry in _entries)
+        {
+            var taken = entry.Taken;
+            if (entry.Saved == null || taken.IsNull || _world.ReferenceController?.GetObjectOrNull(in taken) is not Slot { IsDestroyed: false } kept)
+                continue;
+            entry.Saved = null;
+            entry.Live = kept;
             any = true;
         }
 

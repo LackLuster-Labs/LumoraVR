@@ -72,6 +72,10 @@ public class ItemRemovalContextActions : ContextMenuOffer
     {
         if (item.IsDestroyed)
             return;
+        // the ring was built a moment ago, someone may have taken hold of it since - xlinka
+        if (DeleteRefusal.Refuses(item))
+            return;
+        DeleteRefusal.Watch(item);
         try
         {
             item.Destroy();
@@ -79,6 +83,7 @@ public class ItemRemovalContextActions : ContextMenuOffer
         catch (UnauthorizedAccessException ex)
         {
             Logging.Logger.Log($"Remove refused for '{item.Name.Value}': {ex.Message}");
+            DeleteRefusal.Tell(item);
         }
     }
 }

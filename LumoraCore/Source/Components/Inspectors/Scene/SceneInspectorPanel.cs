@@ -2245,6 +2245,12 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
     {
         if (selected.IsDestroyed || selected.IsRootSlot)
             return;
+        // refused here is refused on the host too, the person pressing it hears why instead of a log line - xlinka
+        bool mine = ReferenceEquals(_actionActor ?? World?.LocalUser, World?.LocalUser);
+        if (Interaction.DeleteRefusal.Refuses(selected, tell: mine))
+            return;
+        if (mine)
+            Interaction.DeleteRefusal.Watch(selected);
         var parent = selected.Parent;
         bool shown = Selected.Target is { } current && (ReferenceEquals(current, selected) || current.IsDescendantOf(selected));
         // a focused slot is the tabs own root, the tab walks out to its parent first like Up does or the root going

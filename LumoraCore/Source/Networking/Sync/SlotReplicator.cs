@@ -69,6 +69,15 @@ public class ReplicatedSlotCollection : ReplicatedObjectCollection<Slot>
         if (validity != MessageValidity.Valid || World?.IsAuthority != true)
             return validity;
 
+        // refused here the removals in the record stay too, same as a refusal in the base - xlinka
+        validity = JudgeOnHost(syncMessage, reader);
+        if (validity != MessageValidity.Valid)
+            NoteKeptRemovals(syncMessage, reader);
+        return validity;
+    }
+
+    private MessageValidity JudgeOnHost(BinaryMessageBatch syncMessage, BinaryReader reader)
+    {
         var sender = syncMessage.SenderUser;
         var permissions = World.DataModelPermissions;
 

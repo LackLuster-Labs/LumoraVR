@@ -423,6 +423,10 @@ public sealed class DevToolItem : ToolItem, ILaserHitClassifier
     {
         if (slot == null || slot.IsDestroyed || RefusesSelection(slot) || slot.GetComponent<UserRoot>() != null || EditingDisabled)
             return false;
+        // the strip below throws on a refusal and the press went nowhere, now it says why - xlinka
+        if (DeleteRefusal.Refuses(slot))
+            return false;
+        DeleteRefusal.Watch(slot);
         bool ours = ReferenceEquals(SelectedSlot.Target, slot);
         GizmoHelper.DestroyGizmo(slot);
         bool held = ObjectAssetHolders.HolderAround(slot) != null;

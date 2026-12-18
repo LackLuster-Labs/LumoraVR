@@ -1,6 +1,7 @@
 ﻿// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using System.Collections.Generic;
 using Lumora.Core.Networking;
 using Lumora.Nexus.Transport;
 
@@ -23,6 +24,21 @@ public class DeltaBatch : BinaryMessageBatch
     public const byte PartLast = 2;
 
     public byte Part { get; set; } = Whole;
+
+    // HOST only, never on the wire. a removal this batch asked for that the host refused while the thing stays, with the
+    // collection it was asked of. its sender took it out already and gets it back, see SessionSyncManager.ReturnKept - xlinka
+    internal List<(SyncElement Collection, RefID Key)>? Kept { get; private set; }
+
+    internal void NoteKept(SyncElement collection, RefID key)
+    {
+        Kept ??= new List<(SyncElement Collection, RefID Key)>();
+        foreach (var kept in Kept)
+        {
+            if (kept.Key == key)
+                return;
+        }
+        Kept.Add((collection, key));
+    }
 
     public DeltaBatch(ulong stateVersion, ulong syncTick, IConnection sender = null!)
         : base(stateVersion, syncTick, sender)

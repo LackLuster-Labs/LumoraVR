@@ -62,6 +62,9 @@ public partial class SessionSyncManager : IDisposable
     private readonly ConcurrentQueue<SyncMessage> _messagesToTransmit = new();
     // separate thread for asset chunks, in the shared queue a chunk window holds up poses, voice and world changes
     private readonly ConcurrentQueue<SyncMessage> _bulkToTransmit = new();
+    // stream bundles jump the encode queue, voice and poses never wait behind a big world change or a join slice
+    // being written out. off with LUMORA_VOICE_LANE=0 - xlinka
+    private readonly ConcurrentQueue<SyncMessage> _streamsToTransmit = new();
     // LinkedList not Queue, replay has to stop at the head and leave the rest alone
     // order is the whole point so a batch we cant apply yet stays put
     private readonly LinkedList<DeltaBatch> _pendingDeltaBatches = new();
@@ -408,9 +411,16 @@ public partial class SessionSyncManager : IDisposable
             _bulkEncodeThreadEvent.Set();
             return;
         }
-        _messagesToTransmit.Enqueue(message);
+        if (message is StreamRelayBatch && VoiceLane.On)
+            _streamsToTransmit.Enqueue(message);
+        else
+            _messagesToTransmit.Enqueue(message);
         _encodeThreadEvent.Set();
     }
+
+    // encode thread, streams first
+    private bool NextToEncode(out SyncMessage message)
+        => _streamsToTransmit.TryDequeue(out message!) || _messagesToTransmit.TryDequeue(out message!);
 
     private void EnqueueForProcessing(SyncMessage message)
     {
@@ -520,7 +530,7 @@ public partial class SessionSyncManager : IDisposable
 
             if (_isDisposed) break;
 
-            while (_messagesToTransmit.TryDequeue(out var message))
+            while (NextToEncode(out var message))
             {
                 if (message is StreamRelayBatch relay)
                 {
@@ -896,7 +906,7 @@ public partial class SessionSyncManager : IDisposable
                     }
                     // a guests groups go to the host in one send, the hosts own in one per receiver
                     FlushRelay();
-                    LearnLocalAudio();
+                    NoteLockedGather();
 
                     // stream send summary every 60 ticks, ~1s at 60 fps
                     if (streams.Count > 0 && World.SyncTick % 60 == 0)
@@ -2694,6 +2704,77 @@ public partial class SessionSyncManager : IDisposable
             }
             confirmation.Targets.Add(batch.Sender);
             EnqueueForTransmission(confirmation);
+            ReturnKept(batch, conflicting);
+        }
+    }
+
+    // HOST. a removal refused here that its sender already made on its own machine. the confirmation above only puts the
+    // keys back, an empty slot where everyone else still sees the thing in someones hand. the sender gets back the whole
+    // of it as it stands here, a partial full batch behind the confirmation on the same ordered link - xlinka
+    private void ReturnKept(DeltaBatch batch, List<RefID> conflicting)
+    {
+        if (batch.Kept is not { Count: > 0 } kept || batch.Sender == null)
+            return;
+
+        var ids = new HashSet<RefID>();
+        var walk = new List<RefID>();
+        var elements = new List<SyncElement>();
+        foreach (var (collection, key) in kept)
+        {
+            if (!collection.IsDisposed && !conflicting.Contains(collection.ReferenceID) && ids.Add(collection.ReferenceID))
+                elements.Add(collection);
+            switch (World.ReferenceController?.GetObjectOrNull(in key))
+            {
+                case Slot { IsDestroyed: false, IsLocalElement: false } slot:
+                    KeptParts(slot, walk);
+                    break;
+                case Component { IsDestroyed: false, IsLocalElement: false } component:
+                    Components.UndoSerialization.CollectIdentities(component, walk);
+                    break;
+            }
+            if (walk.Count > MostKeptReturned)
+            {
+                LumoraLogger.Debug($"[Sync] {LinkName(batch.Sender)} had a removal refused on something past {MostKeptReturned} parts, not sent back whole");
+                return;
+            }
+        }
+        foreach (var id in walk)
+        {
+            if (ids.Add(id) && World.SyncController.TryGetElement(id, out var element) && !element.IsLocalElement)
+                elements.Add(element);
+        }
+        if (elements.Count == 0)
+            return;
+
+        var restore = World.SyncController.EncodeFullBatch(elements);
+        restore.Targets.Add(batch.Sender);
+        EnqueueForTransmission(restore);
+        TotalCorrections += elements.Count;
+    }
+
+    // a modified game asking over and over to remove something huge it may not would have the host write all of it out
+    // each time. past this the sender keeps only what the plain correction gives it - xlinka
+    private const int MostKeptReturned = 65536;
+
+    // every replicated part of a slot, its components and what is under it, the way a joiner gets them - xlinka
+    private static void KeptParts(Slot top, List<RefID> into)
+    {
+        var pending = new Stack<Slot>();
+        pending.Push(top);
+        while (pending.Count > 0 && into.Count <= MostKeptReturned)
+        {
+            var slot = pending.Pop();
+            Components.UndoSerialization.CollectIdentities(slot, into);
+            foreach (var component in slot.Components)
+            {
+                if (!component.IsLocalElement && !component.IsDestroyed)
+                    Components.UndoSerialization.CollectIdentities(component, into);
+            }
+            foreach (var child in slot.Children)
+            {
+                if (!child.IsLocalElement && !child.IsDestroyed)
+                    pending.Push(child);
+            }
         }
     }
 

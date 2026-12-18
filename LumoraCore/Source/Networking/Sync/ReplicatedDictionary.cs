@@ -306,7 +306,7 @@ public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumera
             {
                 TKey key = DecodeKey(reader);
 
-                if (_elements.ContainsKey(key))
+                if (_elements.ContainsKey(key) || SentAfter(key, inboundMessage))
                 {
                     SkipElement(reader);
                     continue;
@@ -353,6 +353,56 @@ public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumera
         {
             EncodeKey(writer, key);
         }
+
+        if (_pendingRemovals.Count > 0 && outboundMessage != null && World is { IsAuthority: false })
+        {
+            _sentRemovals ??= new Dictionary<TKey, ulong>();
+            ulong tick = outboundMessage.SenderSyncTick;
+            if (_sentRemovals.Count > MostSentRemovals && tick > StaleSentTicks)
+                ForgetSentRemovals(tick - StaleSentTicks);
+            var refs = World.ReferenceController;
+            foreach (var key in _pendingRemovals)
+            {
+                _sentRemovals[key] = tick;
+                // a refusal brings it back as a new object, refs here holding this one take that - xlinka
+                if (key is RefID taken)
+                    refs?.NoteTaken(in taken);
+            }
+        }
+    }
+
+    // GUEST. keys this machine took out, with the tick of the batch that sent them. a correction answers one batch,
+    // and a key sent out after it is still on its way to the host. putting that back would leave an empty slot here
+    // that the host is about to take out for everyone else - xlinka
+    private Dictionary<TKey, ulong>? _sentRemovals;
+    private const int MostSentRemovals = 4096;
+    private const ulong StaleSentTicks = 1200;
+
+    private bool SentAfter(TKey key, BinaryMessageBatch? inboundMessage)
+        => _sentRemovals != null && inboundMessage is ConfirmationMessage confirm
+            && _sentRemovals.TryGetValue(key, out ulong sentAt) && sentAt > confirm.ConfirmTime;
+
+    private void ForgetSentRemovals(ulong upTo)
+    {
+        if (_sentRemovals is not { Count: > 0 } sent)
+            return;
+        List<TKey>? done = null;
+        foreach (var pair in sent)
+        {
+            if (pair.Value <= upTo)
+                (done ??= new List<TKey>()).Add(pair.Key);
+        }
+        if (done == null)
+            return;
+        foreach (var key in done)
+            sent.Remove(key);
+    }
+
+    // the batch that sent them is answered, an earlier correction can no longer reach them - xlinka
+    public override void Confirm(ulong confirmSyncTime)
+    {
+        base.Confirm(confirmSyncTime);
+        ForgetSentRemovals(confirmSyncTime);
     }
 
     protected override void InternalDecodeDelta(BinaryReader reader, BinaryMessageBatch inboundMessage)
@@ -405,6 +455,48 @@ public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumera
     }
 
     public override MessageValidity Validate(BinaryMessageBatch syncMessage, BinaryReader reader, List<ValidationGroup.Rule> rules)
+    {
+        var validity = JudgeRecord(syncMessage, reader);
+        if (validity != MessageValidity.Valid)
+            NoteKeptRemovals(syncMessage, reader);
+        return validity;
+    }
+
+    // HOST. a refused record takes none of its removals here, and the sender already made them on its own machine. each
+    // key still here goes on the batch so the sender gets back the whole of it, see SessionSyncManager.ReturnKept - xlinka
+    protected void NoteKeptRemovals(BinaryMessageBatch syncMessage, BinaryReader reader)
+    {
+        if (syncMessage is not DeltaBatch batch || World?.IsAuthority != true || !reader.BaseStream.CanSeek)
+            return;
+        long position = reader.BaseStream.Position;
+        try
+        {
+            uint addCount = (uint)reader.Read7BitEncoded();
+            for (int i = 0; i < addCount; i++)
+            {
+                _ = reader.ReadBoolean();
+                DecodeKey(reader);
+                SkipElement(reader);
+            }
+            uint removeCount = (uint)reader.Read7BitEncoded();
+            for (int i = 0; i < removeCount; i++)
+            {
+                TKey key = DecodeKey(reader);
+                if (key is RefID id && _elements.ContainsKey(key))
+                    batch.NoteKept(this, id);
+            }
+        }
+        catch
+        {
+            // a record too broken to read again was refused whole, nothing of it applied here - xlinka
+        }
+        finally
+        {
+            reader.BaseStream.Position = position;
+        }
+    }
+
+    private MessageValidity JudgeRecord(BinaryMessageBatch syncMessage, BinaryReader reader)
     {
         if (World?.IsAuthority != true)
         {
@@ -484,6 +576,7 @@ public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumera
         _elements.Clear();
         _pendingAdditions.Clear();
         _pendingRemovals.Clear();
+        _sentRemovals = null;
         base.Dispose();
     }
 
