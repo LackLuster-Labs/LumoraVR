@@ -907,17 +907,31 @@ public sealed class LibVlcBackend : IVideoDecoderBackend
         _lastWantSeconds = now;
     }
 
-    // Stop blocks till libVLC tears the decoder down, never on the frame thread, and libVLC forbids restarting from
-    // inside EndReached ffs
+    // STOPPING NEVER RUNS ON THE FRAME THREAD
+    // player.Stop waits till libVLC's own threads finish, a closing world held the frame inside it for 6 s and both
+    // links timed out behind it. restart, stop and release go one after another on one chain off the frame, so a release
+    // never lands while a stop or a restart is still inside the player - xlinka
+    private readonly object _teardownSync = new();
+    private Task _teardown = Task.CompletedTask;
+
+    private void QueueTeardown(Action step)
+    {
+        lock (_teardownSync)
+            _teardown = _teardown.ContinueWith(_ => step(), CancellationToken.None, TaskContinuationOptions.DenyChildAttach, TaskScheduler.Default);
+    }
+
+    // libVLC forbids restarting from inside EndReached ffs
     private void Restart(MediaPlayer player)
     {
         if (_restarting) return;
         _restarting = true;
         _tracks.SlavesLost();
-        Task.Run(() =>
+        QueueTeardown(() =>
         {
             try
             {
+                if (_stopping || _disposed)
+                    return;
                 player.Stop();
                 player.Play();
             }
@@ -934,21 +948,20 @@ public sealed class LibVlcBackend : IVideoDecoderBackend
 
     public void Stop()
     {
-        // player.Stop blocks till libVLC's threads finish. those threads leave the device alone from here so nothing
-        // waited on can be waiting on this thread
+        // libVLC's threads leave the device alone from here so nothing they wait on can be waiting on the frame
         _stopping = true;
         StopReleaseThread();
         DropQueuedAudio();
-        StopInternal();
-    }
-
-    private void StopInternal()
-    {
+        // the audio callbacks drop everything once stopping is set, so the sink empties now and a backend opened
+        // straight after on the same sink keeps its first blocks
+        _sink?.Flush();
         var player = _player;
         if (player == null) return;
-        try { player.Stop(); }
-        catch (Exception ex) { LumoraLogger.Debug($"LibVlcBackend: stop failed: {ex.Message}"); }
-        _sink?.Flush();
+        QueueTeardown(() =>
+        {
+            try { player.Stop(); }
+            catch (Exception ex) { LumoraLogger.Debug($"LibVlcBackend: stop failed: {ex.Message}"); }
+        });
     }
 
     public void Dispose()
@@ -991,7 +1004,8 @@ public sealed class LibVlcBackend : IVideoDecoderBackend
             FreeSuperseded();
         }
 
-        // off the frame thread, strictly ordered, buffers outlive the writing player
+        // off the frame thread, strictly ordered behind any stop or restart still running, buffers outlive the writing
+        // player
         // delegates captured so the GC cant fucking collect them while libVLC holds the function pointers -xlinka
         List<VideoFrameBuffer> frames;
         lock (_frameSync)
@@ -1008,7 +1022,7 @@ public sealed class LibVlcBackend : IVideoDecoderBackend
             _formatCb, _videoCleanupCb, _lockCb, _unlockCb, _displayCb,
             _audioPlayCb, _audioPauseCb, _audioResumeCb, _audioFlushCb, _audioDrainCb, _audioSetupCb, _audioCleanupCb,
         };
-        Task.Run(() =>
+        QueueTeardown(() =>
         {
             try
             {
@@ -1170,7 +1184,8 @@ public sealed class LibVlcBackend : IVideoDecoderBackend
             _audioFirstSeenTicks = System.Diagnostics.Stopwatch.GetTimestamp();
 
         var sink = _sink;
-        if (sink == null || count == 0) return;
+        // the stop finishes off the frame now, sound libVLC still hands over before it does is dropped
+        if (sink == null || count == 0 || _stopping) return;
 
         // count is frames, the block holds count * channels interleaved 16-bit samples
         int channels = _audioChannels;

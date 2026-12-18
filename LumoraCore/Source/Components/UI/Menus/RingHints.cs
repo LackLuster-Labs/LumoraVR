@@ -1,0 +1,113 @@
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+
+using Lumora.Core.Localization;
+
+namespace Lumora.Core.Components.UI;
+
+// what the hub says under the name of an entry. plain words, about 40 letters at most so it fits in three short lines, no full
+// stop. an entry whose name already says it has none - xlinka
+public static class RingHints
+{
+    public static readonly LocaleText Scaling = "ContextMenu.Hint.Scaling".AsLocale("Lets you change your own size");
+    public static readonly LocaleText ResetScale = "ContextMenu.Hint.ResetScale".AsLocale("Back to your normal size");
+    public static readonly LocaleText Calibrate = "ContextMenu.Hint.Calibrate".AsLocale("Lines your trackers up with your body");
+    public static readonly LocaleText ForgetCalibration = "ContextMenu.Hint.ForgetCalibration".AsLocale("Forgets how your trackers sit");
+    public static readonly LocaleText Avatar = "ContextMenu.Hint.Avatar".AsLocale("Switches and sliders of your avatar");
+    public static readonly LocaleText WearAvatar = "ContextMenu.Hint.WearAvatar".AsLocale("Wear this avatar yourself");
+    public static readonly LocaleText Destroy = "ContextMenu.Hint.Destroy".AsLocale("Takes it out of this world");
+    public static readonly LocaleText Duplicate = "ContextMenu.Hint.Duplicate".AsLocale("Makes a second one just like it");
+    public static readonly LocaleText GoLimp = "ContextMenu.Hint.GoLimp".AsLocale("Falls over and lies there");
+    public static readonly LocaleText GetUp = "ContextMenu.Hint.GetUp".AsLocale("Stands up on its own again");
+    public static readonly LocaleText EquipTool = "ContextMenu.Hint.EquipTool".AsLocale("Takes it in your hand to use");
+    public static readonly LocaleText WorldJoin = "ContextMenu.Hint.WorldJoin".AsLocale("Takes you to that world");
+    public static readonly LocaleText WorldHost = "ContextMenu.Hint.WorldHost".AsLocale("Opens it as a session of your own");
+    public static readonly LocaleText WorldFocus = "ContextMenu.Hint.WorldFocus".AsLocale("Switches over, you are in it already");
+    public static readonly LocaleText WorldHostAs = "ContextMenu.Hint.WorldHostAs".AsLocale("Choose its name and rules first");
+    public static readonly LocaleText WorldPublish = "ContextMenu.Hint.WorldPublish".AsLocale("Shows it to everyone in Worlds");
+    public static readonly LocaleText WorldManage = "ContextMenu.Hint.WorldManage".AsLocale("Change what others see of it");
+    public static readonly LocaleText WorldPortal = "ContextMenu.Hint.WorldPortal".AsLocale("A doorway others can walk through");
+    public static readonly LocaleText KeepCard = "ContextMenu.Hint.KeepCard".AsLocale("Keeps a copy for you");
+    public static readonly LocaleText Translate = "ContextMenu.Hint.Translate".AsLocale("Pull an arrow to move it");
+    public static readonly LocaleText Rotate = "ContextMenu.Hint.Rotate".AsLocale("Pull a ring to turn it");
+    public static readonly LocaleText Scale = "ContextMenu.Hint.Scale".AsLocale("Pull an end to make it bigger or smaller");
+    public static readonly LocaleText SpaceLocal = "ContextMenu.Hint.SpaceLocal".AsLocale("Arrows follow the object");
+    public static readonly LocaleText SpaceGlobal = "ContextMenu.Hint.SpaceGlobal".AsLocale("Arrows follow the world");
+    public static readonly LocaleText ShapeSize = "ContextMenu.Hint.ShapeSize".AsLocale("How big the next one gets");
+    public static readonly LocaleText HullPoint = "ContextMenu.Hint.HullPoint".AsLocale("How big the dots you press are");
+    public static readonly LocaleText HullMerge = "ContextMenu.Hint.HullMerge".AsLocale("Dots closer than this become one");
+    public static readonly LocaleText BrushColour = "ContextMenu.Hint.BrushColour".AsLocale("Pick the brush colour");
+    public static readonly LocaleText BrushWidth = "ContextMenu.Hint.BrushWidth".AsLocale("How thick your strokes are");
+    public static readonly LocaleText EraserSize = "ContextMenu.Hint.EraserSize".AsLocale("How much it rubs out at once");
+    public static readonly LocaleText Smooth = "ContextMenu.Hint.Smooth".AsLocale("Steadies a shaky hand");
+    public static readonly LocaleText Picker = "ContextMenu.Hint.Picker".AsLocale("Mix any colour you like");
+    public static readonly LocaleText MaterialSize = "ContextMenu.Hint.MaterialSize".AsLocale("How far round the tip it reaches");
+    public static readonly LocaleText MaterialLoaded = "ContextMenu.Hint.MaterialLoaded".AsLocale("The one the tool is holding");
+    public static readonly LocaleText MaterialEdit = "ContextMenu.Hint.MaterialEdit".AsLocale("Opens its settings");
+    public static readonly LocaleText MaterialCopy = "ContextMenu.Hint.MaterialCopy".AsLocale("A second one to change freely");
+    public static readonly LocaleText MaterialConvert = "ContextMenu.Hint.MaterialConvert".AsLocale("Turns it into another kind");
+    public static readonly LocaleText MaterialEject = "ContextMenu.Hint.MaterialEject".AsLocale("Takes it out of the tool");
+    public static readonly LocaleText ConvertAll = "ContextMenu.Hint.ConvertAll".AsLocale("Every material on what you hold");
+    public static readonly LocaleText NewMaterial = "ContextMenu.Hint.NewMaterial".AsLocale("Pick a kind to start from");
+    public static readonly LocaleText LightPoint = "ContextMenu.Hint.LightPoint".AsLocale("Shines all round, like a bulb");
+    public static readonly LocaleText LightDirectional = "ContextMenu.Hint.LightDirectional".AsLocale("Shines one way, like the sun");
+    public static readonly LocaleText LightSpot = "ContextMenu.Hint.LightSpot".AsLocale("Shines in a cone, like a torch");
+    public static readonly LocaleText Shadows = "ContextMenu.Hint.Shadows".AsLocale("What shadows its light throws");
+    public static readonly LocaleText GlueParent = "ContextMenu.Hint.GlueParent".AsLocale("First thing goes inside the second");
+    public static readonly LocaleText GlueGroup = "ContextMenu.Hint.GlueGroup".AsLocale("Puts both inside a new one");
+    public static readonly LocaleText GlueBake = "ContextMenu.Hint.GlueBake".AsLocale("Melts all its parts into one mesh");
+    public static readonly LocaleText GlueClear = "ContextMenu.Hint.GlueClear".AsLocale("Forgets the first thing you pressed");
+    public static readonly LocaleText ColliderPiece = "ContextMenu.Hint.ColliderPiece".AsLocale("Only the part you point at");
+    public static readonly LocaleText ColliderObject = "ContextMenu.Hint.ColliderObject".AsLocale("Every part of the thing");
+    public static readonly LocaleText StopsPeople = "ContextMenu.Hint.StopsPeople".AsLocale("Nobody can walk through it");
+    public static readonly LocaleText PlaceBeside = "ContextMenu.Hint.PlaceBeside".AsLocale("The copy lands next to it");
+    public static readonly LocaleText PlaceInPlace = "ContextMenu.Hint.PlaceInPlace".AsLocale("The copy stays right on top of it");
+    public static readonly LocaleText TintColour = "ContextMenu.Hint.TintColour".AsLocale("Pick the colour it paints with");
+    public static readonly LocaleText PackInto = "ContextMenu.Hint.PackInto".AsLocale("Folds the picked nodes into it");
+    public static readonly LocaleText Unpack = "ContextMenu.Hint.Unpack".AsLocale("Lays its nodes out to edit");
+    public static readonly LocaleText ShaderGraph = "ContextMenu.Hint.ShaderGraph".AsLocale("Opens the nodes that draw it");
+    public static readonly LocaleText NodeDrive = "ContextMenu.Hint.NodeDrive".AsLocale("A node that keeps setting it");
+    public static readonly LocaleText NodeWrite = "ContextMenu.Hint.NodeWrite".AsLocale("A node that sets it when told to");
+    public static readonly LocaleText NodeRead = "ContextMenu.Hint.NodeRead".AsLocale("A node that gives its value");
+    public static readonly LocaleText NodeReference = "ContextMenu.Hint.NodeReference".AsLocale("A node that points at it");
+    public static readonly LocaleText NodeCall = "ContextMenu.Hint.NodeCall".AsLocale("A node that makes it do this");
+    public static readonly LocaleText ListWrite = "ContextMenu.Hint.ListWrite".AsLocale("Fills the whole list at once");
+    public static readonly LocaleText ListRead = "ContextMenu.Hint.ListRead".AsLocale("Gives you every entry");
+    public static readonly LocaleText ListChange = "ContextMenu.Hint.ListChange".AsLocale("Add, replace or remove entries");
+    public static readonly LocaleText ListLookUp = "ContextMenu.Hint.ListLookUp".AsLocale("Find or count entries");
+    public static readonly LocaleText ListAdd = "ContextMenu.Hint.ListAdd".AsLocale("Puts one at the end");
+    public static readonly LocaleText ListInsert = "ContextMenu.Hint.ListInsert".AsLocale("Puts one in at a number");
+    public static readonly LocaleText ListSet = "ContextMenu.Hint.ListSet".AsLocale("Replaces the one at a number");
+    public static readonly LocaleText ListRemoveAt = "ContextMenu.Hint.ListRemoveAt".AsLocale("Takes out the one at a number");
+    public static readonly LocaleText ListRemove = "ContextMenu.Hint.ListRemove".AsLocale("Takes out the first match");
+    public static readonly LocaleText ListRemoveAll = "ContextMenu.Hint.ListRemoveAll".AsLocale("Takes out every match");
+    public static readonly LocaleText ListClear = "ContextMenu.Hint.ListClear".AsLocale("Takes everything out");
+    public static readonly LocaleText ListGet = "ContextMenu.Hint.ListGet".AsLocale("Gives you the one at a number");
+    public static readonly LocaleText ListIndex = "ContextMenu.Hint.ListIndex".AsLocale("Tells where it stands");
+    public static readonly LocaleText ListContains = "ContextMenu.Hint.ListContains".AsLocale("Tells whether it is in there");
+    public static readonly LocaleText ListCount = "ContextMenu.Hint.ListCount".AsLocale("Tells how many there are");
+    public static readonly LocaleText ListEmpty = "ContextMenu.Hint.ListEmpty".AsLocale("Tells whether there are none");
+    public static readonly LocaleText SwapArrow = "ContextMenu.Hint.SwapArrow".AsLocale("Turns the arrow another way");
+    public static readonly LocaleText StartOver = "ContextMenu.Hint.StartOver".AsLocale("Forgets what you picked first");
+    public static readonly LocaleText FluidColour = "ContextMenu.Hint.FluidColour".AsLocale("Pick the colour of the fluid");
+    public static readonly LocaleText FluidFlow = "ContextMenu.Hint.FluidFlow".AsLocale("How much comes out");
+    public static readonly LocaleText FluidThick = "ContextMenu.Hint.FluidThick".AsLocale("Runny like water or stiff like paste");
+    public static readonly LocaleText FluidSticky = "ContextMenu.Hint.FluidSticky".AsLocale("How well it clings to things");
+    public static readonly LocaleText FluidClean = "ContextMenu.Hint.FluidClean".AsLocale("Wipes up everything you poured");
+    public static readonly LocaleText CleanOff = "ContextMenu.Hint.CleanOff".AsLocale("Wipes the goo off you");
+    public static readonly LocaleText Goo = "ContextMenu.Hint.Goo".AsLocale("What fluid does when it hits you");
+    public static readonly LocaleText GooSticky = "ContextMenu.Hint.GooSticky".AsLocale("Clings to you and pulls strings");
+    public static readonly LocaleText GooWet = "ContextMenu.Hint.GooWet".AsLocale("A light film that dries fast");
+    public static readonly LocaleText GooOff = "ContextMenu.Hint.GooOff".AsLocale("Nothing stays on you");
+    public static readonly LocaleText ResetDefault = "ContextMenu.Hint.ResetDefault".AsLocale("Back to the value it started with");
+    public static readonly LocaleText BreakDrive = "ContextMenu.Hint.BreakDrive".AsLocale("Cuts this field loose");
+    public static readonly LocaleText OpenDriver = "ContextMenu.Hint.OpenDriver".AsLocale("Shows what sets this field");
+    public static readonly LocaleText Vector = "ContextMenu.Hint.Vector".AsLocale("Even out its axes");
+    public static readonly LocaleText Normalise = "ContextMenu.Hint.Normalise".AsLocale("Makes its length exactly 1");
+    public static readonly LocaleText Average = "ContextMenu.Hint.Average".AsLocale("Every axis gets the average");
+    public static readonly LocaleText AllAxes = "ContextMenu.Hint.AllAxes".AsLocale("Every axis gets the value of this one");
+    public static readonly LocaleText CopyPart = "ContextMenu.Hint.CopyPart".AsLocale("The first one stays where it is");
+    public static readonly LocaleText MovePart = "ContextMenu.Hint.MovePart".AsLocale("Takes it off where it was");
+    public static readonly LocaleText DriveField = "ContextMenu.Hint.DriveField".AsLocale("This field follows the other");
+    public static readonly LocaleText DriveBack = "ContextMenu.Hint.DriveBack".AsLocale("Both fields follow each other");
+}

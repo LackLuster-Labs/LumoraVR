@@ -14,7 +14,7 @@ namespace Lumora.Core.Components.UI;
 public class ContextMenuEntry : Component
 {
     public readonly Sync<string> Label;
-    // plate colour, used exactly as set. white = none, then the ring picks a steady one from the label
+    // slice colour, used exactly as set. white = none, then the ring picks a steady one from the label
     public readonly Sync<colorHDR> Tint;
     public readonly AssetRef<TextureAsset> Icon;
     public readonly Sync<bool> Interactable;
@@ -25,7 +25,7 @@ public class ContextMenuEntry : Component
     // the ring adds its own Back to the branch this opens. it already leaves it off when an entry in there goes back
     // up, this is for a back the ring cant spot, a graph doing it say -xlinka
     public readonly Sync<bool> ShowBack;
-    // colour of the words and of our own icons. white = auto, dark or light to read on the plate
+    // colour of the words and of our own icons. white = auto, dark or light to read on the slice
     public readonly Sync<colorHDR> TextTint;
 
     public ContextMenuEntry()

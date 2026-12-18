@@ -231,7 +231,7 @@ internal sealed class QuickAddPanel
 
     private void Layout()
     {
-        var canvas = _dash.Size.Value;
+        var canvas = _dash.FaceSize;
         var panel = _menu.PanelSize;
         if (canvas == _laidCanvas && panel == _laidPanel)
             return;

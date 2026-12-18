@@ -42,6 +42,7 @@ public class UserScaleContextActions : ContextMenuOffer
                 Colour = RingColour.Scaling,
                 IconPath = "scale",
                 Word = UsersLocale.Scaling.Resolve(),
+                Hint = RingHints.Scaling.Resolve(),
                 IsToggle = true,
                 KeepsOpen = true,
                 OnPressed = _ =>
@@ -62,6 +63,7 @@ public class UserScaleContextActions : ContextMenuOffer
             Colour = RingColour.ResetScale,
             IconPath = "refresh",
             Label = UsersLocale.ResetScale.Resolve(),
+            Hint = RingHints.ResetScale.Resolve(),
             FillColor = new[] { 0.32f, 0.19f, 0.10f, 0.92f },
             OnPressed = _ => ResetScale(userRoot),
         });

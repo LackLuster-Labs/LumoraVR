@@ -288,7 +288,7 @@ public sealed class UserInspectorPanel : Component, IInspectorActionHandler
         InspectorUI.FixedRow(pane, "Title", 30f, out var ui, Slot);
         ui.PushStyle();
         ui.FlexibleWidth(1f);
-        var text = ui.Text(string.Empty, InspectorUI.FontSize, InspectorUI.MutedColor);
+        var text = WindowLook.Caption(ui.Text(string.Empty, InspectorUI.FontSize, InspectorLook.Dim));
         InspectorUI.FillParent(text.RectTransform!);
         text.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
         text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
@@ -415,13 +415,10 @@ public sealed class UserInspectorPanel : Component, IInspectorActionHandler
             bool open = IsExpanded(user);
             var row = InspectorUI.FixedRow(container, "Person", InspectorUI.RowHeight, out var ui, Slot);
             if (picked)
-                Tint(row, InspectorUI.SelectionColor);
-            ui.PushStyle();
-            ui.BackgroundColor(color.Transparent);
-            ui.TextColor(InspectorUI.MutedColor);
-            InspectorUI.RelayButton(ui, this, "expand:" + id, open ? "v" : ">", 26f);
-            ui.PopStyle();
-            LeftLabel(InspectorUI.RelayButton(ui, this, "user:" + id, SessionPermissionsPanel.DisplayName(user), 0f));
+                Tint(row, InspectorLook.Selected, DashTheme.Accent);
+            InspectorLook.IconButton(ui, this, "expand:" + id, open ? "chevron-down" : "forward", 26f, InspectorLook.Dim, 13f);
+            WindowLook.Lefted(InspectorLook.Button(ui, this, "user:" + id, LocaleText.Plain(SessionPermissionsPanel.DisplayName(user)), 0f, null,
+                InspectorLook.Tone.Quiet, InspectorUI.FontSize), 6f);
             bool you = ReferenceEquals(user, viewer);
             LocaleText tags = user.IsHost ? (you ? HostAndYouTag : HostTag) : you ? YouTag : LocaleText.Empty;
             if (!tags.IsEmpty)
@@ -454,27 +451,16 @@ public sealed class UserInspectorPanel : Component, IInspectorActionHandler
         var row = InspectorUI.FixedRow(container, "Part", InspectorUI.RowHeight - 4f, out var ui, Slot);
         row.GetComponent<HorizontalLayout>()!.PaddingLeft.Value = ChildIndent;
         if (on)
-            Tint(row, InspectorUI.SelectionColor);
-        ui.PushStyle();
-        ui.FontSize(InspectorUI.FontSize - 1f);
-        LeftLabel(InspectorUI.RelayButton(ui, this, action, label, 0f));
-        ui.PopStyle();
+            Tint(row, InspectorLook.Selected, DashTheme.Accent);
+        WindowLook.Lefted(InspectorLook.Button(ui, this, action, in label, 0f, null, InspectorLook.Tone.Quiet, InspectorUI.FontSize - 1f), 6f);
     }
 
-    private static void Tint(Slot row, color tint)
+    private static void Tint(Slot row, color fill, color rim)
     {
-        var image = row.AttachComponent<Image>();
-        image.Tint.Value = tint;
-        image.CornerRadius.Value = DashTheme.RadiusControl;
-    }
-
-    private static void LeftLabel(Button button)
-    {
-        if (button.Slot.GetComponentInChildren<Text>() is { } text)
-        {
-            text.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
-            text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-        }
+        var plate = row.AttachComponent<LookPlate>();
+        plate.Tint.Value = fill;
+        plate.Rim.Value = rim;
+        plate.CornerRadius.Value = InspectorLook.Radius;
     }
 
     private static List<StreamGroup> SortedGroups(User user)
@@ -628,10 +614,11 @@ public sealed class UserInspectorPanel : Component, IInspectorActionHandler
     private void SectionRow(Slot container, string label)
     {
         var header = InspectorUI.FixedRow(container, "Section", InspectorUI.RowHeight + 4f, out var ui, Slot);
-        Tint(header, InspectorUI.HeaderColor);
+        Tint(header, InspectorLook.Card, InspectorLook.HeaderRim);
         ui.PushStyle();
         ui.FlexibleWidth(1f);
         var text = ui.Text(label, InspectorUI.FontSize + 1f, InspectorUI.TextColor);
+        InspectorLook.Embolden(text, header);
         InspectorUI.FillParent(text.RectTransform!);
         text.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
         text.VerticalAlignment.Value = TextVerticalAlignment.Middle;

@@ -55,7 +55,7 @@ public sealed class LoomDiagnostic : Component, IInspectorActionHandler
         double Ms, double CompileMs, string Status, CostBand Band);
 
     private readonly List<Live> _live = new();
-    private readonly Dictionary<Tab, Text> _tabLabels = new();
+    private readonly Dictionary<Tab, Button> _tabButtons = new();
     private readonly List<ScriptNodeGroup> _groups = new();
     private readonly List<ScriptNodeGroup> _listed = new();
     private readonly StringBuilder _text = new(512);
@@ -205,7 +205,7 @@ public sealed class LoomDiagnostic : Component, IInspectorActionHandler
         column.StretchHeight.Value = false;
 
         InspectorUI.FixedRow(page, "Tabs", 36f, out var tabs, Slot);
-        _tabLabels.Clear();
+        _tabButtons.Clear();
         AddTab(tabs, Tab.Overview, L.TabOverview);
         AddTab(tabs, Tab.Groups, L.TabGroups);
         AddTab(tabs, Tab.Memory, L.TabMemory);
@@ -236,9 +236,7 @@ public sealed class LoomDiagnostic : Component, IInspectorActionHandler
 
     private void AddTab(UIBuilder ui, Tab tab, in LocaleText label)
     {
-        var button = InspectorUI.RelayButton(ui, this, "tab:" + tab, in label, 0f);
-        if (button.Slot.GetComponentInChildren<Text>() is { } text)
-            _tabLabels[tab] = text;
+        _tabButtons[tab] = InspectorLook.Button(ui, this, "tab:" + tab, in label, 0f, null, InspectorLook.Tone.Sunk, WindowLook.ButtonSize);
     }
 
     private void ShowTab(Tab tab)
@@ -248,10 +246,15 @@ public sealed class LoomDiagnostic : Component, IInspectorActionHandler
         _notice = LocaleText.Empty;
         if (tab == Tab.Memory)
             ReadProcessDetail();
-        foreach (var (key, label) in _tabLabels)
+        foreach (var (key, button) in _tabButtons)
         {
-            if (!label.IsDestroyed)
-                label.Color.Value = key == tab ? InspectorUI.AccentColor : InspectorUI.MutedColor;
+            if (button.IsDestroyed)
+                continue;
+            if (key == tab)
+                WindowLook.Paint(button, InspectorLook.Tone.Accent);
+            else
+                WindowLook.Paint(button, InspectorUI.RowColor, color.Transparent, InspectorLook.Soft, DashTheme.SurfaceHover,
+                    DashTheme.SurfacePressed, InspectorLook.Soft);
         }
         Rebuild();
     }
@@ -394,7 +397,7 @@ public sealed class LoomDiagnostic : Component, IInspectorActionHandler
 
     // ------------------------------------------------------------------ rows
 
-    private void Section(in LocaleText title) => InspectorUI.SectionHeader(_body!, in title, Slot);
+    private void Section(in LocaleText title) => WindowLook.Section(_body!, in title, Slot);
 
     private void Info(in LocaleText label, Func<string> value, Func<color>? tint = null)
     {
@@ -431,8 +434,19 @@ public sealed class LoomDiagnostic : Component, IInspectorActionHandler
     {
         InspectorUI.FixedRow(_body!, "Actions", RowHeight + 2f, out var ui, Slot);
         foreach (var (label, action) in buttons)
-            InspectorUI.RelayButton(ui, this, action, in label, 0f);
+            InspectorLook.Centred(ui, this, action, in label, ActionIcon(action), InspectorLook.Tone.Plain, WindowLook.ButtonSize, bold: false);
     }
+
+    private static string? ActionIcon(string action) => action switch
+    {
+        "sort" => "filter",
+        "jump" => "location",
+        "recompile-one" or "recompile" => "refresh",
+        "back" => "close",
+        "bench" or "test" => "media-play",
+        "copy" => "copy",
+        _ => null,
+    };
 
     private static void Align(Text text)
     {
@@ -629,7 +643,7 @@ public sealed class LoomDiagnostic : Component, IInspectorActionHandler
             var group = views[i].Group;
             _listed.Add(group);
             InspectorUI.FixedRow(_body!, "Group", GroupRowHeight, out var ui, Slot);
-            var button = InspectorUI.RelayButton(ui, this, "sel:" + i.ToString(Inv), string.Empty, 0f);
+            var button = InspectorLook.Button(ui, this, "sel:" + i.ToString(Inv), LocaleText.Empty, 0f, null, InspectorLook.Tone.Sunk);
             if (button.Slot.GetComponentInChildren<Text>() is not { } text)
                 continue;
             text.RichText.Value = true;

@@ -71,13 +71,18 @@ public sealed class TextInputFloatParser : Component
         if (input == null || input.IsDestroyed)
             return;
         _input = input;
-        _changed = (_, text) =>
+        // typing arrives as the field's events, outside its press, so the write runs as a use of the field like the
+        // press does or a frozen world refuses a guest typing a number -xlinka
+        _changed = (field, text) =>
         {
-            if (ParseContinuously.Value && TryParse(text, out float value))
+            if (!ParseContinuously.Value || !TryParse(text, out float value))
+                return;
+            using (World?.DataModelPermissions?.EnterControlUse(field, World.LocalUser) ?? default)
                 Take(value);
         };
         _ended = (field, text) =>
         {
+            using var use = World?.DataModelPermissions?.EnterControlUse(field, World.LocalUser) ?? default;
             if (TryParse(text, out float value))
                 Take(value);
             string shown = Show(ParsedValue.Value);

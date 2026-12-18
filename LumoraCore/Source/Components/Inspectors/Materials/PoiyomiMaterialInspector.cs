@@ -8,6 +8,7 @@ using Helio.UI.Layout;
 using Lumora.Core.Assets;
 using Lumora.Core.Assets.Poiyomi;
 using Lumora.Core.Components.Assets;
+using Lumora.Core.Localization;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
@@ -309,14 +310,15 @@ public sealed class PoiyomiMaterialInspector : Component, IInspectorActionHandle
             row.ActiveSelf.Value = shown;
     }
 
-    private static string HeaderText(PoiyomiNode node, bool open) => (open ? "-   " : "+   ") + node.Label;
+    private static string FoldIcon(bool open) => open ? "chevron-down" : "forward";
 
     private static void SetHeaderState(Slot container, int id, bool open)
     {
         var header = container.FindChild("H" + id);
-        var text = header?.GetComponentInChildren<Text>();
-        if (text != null && PoiyomiSections.Node(id) is { } node)
-            text.Content.Value = HeaderText(node, open);
+        var glyph = header?.FindChild("Icon", recursive: false)?.GetComponent<LookGlyph>();
+        var shape = open ? LookGlyph.Kind.ChevronDown : LookGlyph.Kind.ChevronRight;
+        if (glyph != null && glyph.Shape.Value != shape)
+            glyph.Shape.Value = shape;
     }
 
     // header row, then an empty body the rows go into once opened
@@ -325,17 +327,12 @@ public sealed class PoiyomiMaterialInspector : Component, IInspectorActionHandle
         float height = node.Depth == 0 ? InspectorUI.RowHeight + 4f : node.Depth == 1 ? InspectorUI.RowHeight : InspectorUI.RowHeight - 4f;
         var header = InspectorUI.FixedRow(parent, "H" + node.Id, height, out var ui, Slot);
 
-        ui.PushStyle();
-        ui.BackgroundColor(node.Depth == 0 ? InspectorUI.HeaderColor : InspectorUI.RowColor);
-        ui.TextColor(node.Depth == 0 ? InspectorUI.CyanColor : node.Depth == 1 ? InspectorUI.TextColor : InspectorUI.MutedColor);
-        var button = InspectorUI.RelayButton(ui, this, node.Id.ToString(), HeaderText(node, IsOpen(node.Id)), 0f);
-        ui.PopStyle();
-        var label = button.Slot.GetComponentInChildren<Text>();
-        if (label != null)
-        {
-            label.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
-            label.RectTransform!.OffsetMin.Value = new float2(10f, 0f);
-        }
+        // the row is the button, a toggle at its end takes its own presses
+        var tone = node.Depth == 0 ? InspectorLook.Tone.Plain : node.Depth == 1 ? InspectorLook.Tone.Sunk : InspectorLook.Tone.Quiet;
+        float size = node.Depth == 0 ? InspectorUI.FontSize : node.Depth == 1 ? InspectorUI.FontSize - 1f : InspectorUI.FontSize - 2f;
+        var button = WindowLook.RowButton(header, ui, this, node.Id.ToString(), LocaleText.Plain(node.Label), FoldIcon(IsOpen(node.Id)), tone, size);
+        if (node.Depth == 0)
+            InspectorLook.Embolden(WindowLook.Words(button), Slot);
 
         if (node.Toggle != null && Entry(material, node.Toggle) is { } toggle)
         {

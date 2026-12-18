@@ -60,8 +60,9 @@ public class PrimitiveEditor : EditorRow
     {
         ui.PushStyle();
         ui.FlexibleWidth(1f);
-        var input = InspectorUI.CreateTextInput(ui, alignment:
-            IsLiveString || LeafType == typeof(Uri) ? TextHorizontalAlignment.Left : TextHorizontalAlignment.Center);
+        var input = InspectorLook.Input(ui, "Input",
+            IsLiveString || LeafType == typeof(Uri) ? TextHorizontalAlignment.Left : TextHorizontalAlignment.Center,
+            InspectorLook.AxisRule(MemberPath.Value));
         if (IsLiveString)
         {
             input.SetChangeAction(OnTyped);
@@ -80,7 +81,7 @@ public class PrimitiveEditor : EditorRow
         _text.DriveTarget(input.Text);
         // state color on the input backing, driven reads magenta so its obvious why typing does nothing, writes get
         // refused while driven
-        BindStateTint(input.Slot?.GetComponent<Image>()?.Tint, InspectorUI.RowColor);
+        BindStateTint(input.Slot?.GetComponent<LookPlate>()?.Tint, InspectorUI.RowColor);
         ui.PopStyle();
         HookSession();
     }
@@ -117,6 +118,8 @@ public class PrimitiveEditor : EditorRow
 
     private void OnEditingStarted(TextInput input)
     {
+        if (RoundsAtRest)
+            ShowExact(input);
         if (!IsLiveString)
             return;
         _sessionBefore = Field?.BoxedValue;
@@ -147,7 +150,51 @@ public class PrimitiveEditor : EditorRow
     }
 
     private string Shown(object? value)
-        => Quantity is { } quantity && value is IConvertible and not string ? quantity.Show(FieldMath.ToDouble(value), value is float) : FormatValue(value);
+        => Quantity is { } quantity && value is IConvertible and not string ? quantity.Show(FieldMath.ToDouble(value), value is float)
+            : RoundsAtRest ? Rounded(value) : FormatValue(value);
+
+    // a plain float shows 3 places while nobody types in it. typing starts from the exact value and only a changed
+    // value is written, so nothing ever goes back rounded
+    private bool RoundsAtRest => Quantity == null && (LeafType == typeof(float) || LeafType == typeof(double));
+
+    // what the box holds while typing, and what a submit is held against
+    private string Typed(object? value) => RoundsAtRest ? FormatValue(value) : Shown(value);
+
+    // local to the typist's machine like the rest of the box's text
+    private void ShowExact(TextInput input)
+    {
+        string exact = FormatValue(GetMemberValue());
+        if (input.IsDestroyed || string.Equals(input.Text.Value, exact, StringComparison.Ordinal))
+            return;
+        if (_text.IsLinkValid && ReferenceEquals(_text.Target, input.Text))
+            _text.SetValue(exact);
+        else if (World?.IsAuthority == true)
+            input.Text.Value = exact;
+        else
+            return;
+        input.SelectRange(exact.Length, exact.Length);
+    }
+
+    internal static string Rounded(object? value) => value switch
+    {
+        float f => Round(f, f.ToString("R", CultureInfo.InvariantCulture)),
+        double d => Round(d, d.ToString("R", CultureInfo.InvariantCulture)),
+        _ => FormatValue(value),
+    };
+
+    // tiny values keep 3 figures so 0.0004 never reads as 0
+    private static string Round(double value, string exact)
+    {
+        if (!double.IsFinite(value) || value == 0d)
+            return exact;
+        double size = System.Math.Abs(value);
+        if (size >= 1e7)
+            return exact;
+        if (size < 0.001)
+            return value.ToString("G3", CultureInfo.InvariantCulture);
+        string shown = System.Math.Round(value, 3, MidpointRounding.AwayFromZero).ToString("0.###", CultureInfo.InvariantCulture);
+        return shown == "-0" ? "0" : shown;
+    }
 
     // live per-keystroke write for string members, undo is handled by the session hooks
     [SyncMethod]
@@ -180,7 +227,7 @@ public class PrimitiveEditor : EditorRow
     private void SubmitNumber(TextInput input, string text, Type leafType)
     {
         object? current = GetMemberValue();
-        if (string.Equals((text ?? "").Trim(), Shown(current), StringComparison.Ordinal))
+        if (string.Equals((text ?? "").Trim(), Typed(current), StringComparison.Ordinal))
         {
             RefreshDisplay();
             return;

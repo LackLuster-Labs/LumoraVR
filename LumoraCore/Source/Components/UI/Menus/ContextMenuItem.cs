@@ -29,19 +29,26 @@ public class ContextMenuItem
     // RGBA 0-1
     public float[] FillColor { get; set; } = { 0.12f, 0.12f, 0.12f, 0.9f };
 
-    // plate painted in FillColor (sRGB), for colour pickers. every other plate takes its colour from Tone
+    // slice painted in FillColor (sRGB), for colour pickers. every other one takes its colour from Colour
     public bool Swatch { get; set; }
 
-    // plate colour set by content, linear and used exactly as is. words go dark or light to read on it
+    // slice colour set by content, linear and used exactly as is. words go dark or light to read on it
     // null = ours from Colour, or a steady one from the label
     public color? Paint { get; set; }
 
-    // colour for words and icon set by content, null = picked to read on the plate
+    // colour for words and icon set by content, null = picked to read on the slice
     public color? Ink { get; set; }
 
-    // what the plate says when the whole Label is more than it needs, a toggle whose label repeats its state or an undo
+    // what the slice says when the whole Label is more than it needs, a toggle whose label repeats its state or an undo
     // that names the step. the hub still says all of Label
     public string? Word { get; set; }
+
+    // with Word, a values number on a smaller line under it
+    public string? Reading { get; set; }
+
+    // one short line for the hub saying what it does, plain words, up to about 40 letters, no full stop. Detail is about
+    // what its on right now and goes first
+    public string? Hint { get; set; }
 
     // comes from content, so we never guess one of our icons for its label
     public bool Personal { get; set; }
@@ -75,6 +82,12 @@ public class ContextMenuItem
 
     // dial mark for the default value, null = no mark
     public float? DefaultValue { get; set; }
+
+    // share of the range a value counts from, 0.5 for one that runs both ways from the middle. null = the low end
+    public float? ZeroAt { get; set; }
+
+    // what the dial has at either end, null = 0 and 100
+    public (string Low, string High)? Ends { get; set; }
 
     // true when this item's dial or pad opens, false when it closes, however it closes
     public Action<bool>? DialOpen { get; set; }
@@ -155,7 +168,7 @@ public class ContextMenuPage
     }
 
     // created on first use so sources adding to one topic share the entry
-    public ContextMenuPage GetOrAddSubPage(string label, float[] fillColor, bool personal = false, int? colour = null)
+    public ContextMenuPage GetOrAddSubPage(string label, float[] fillColor, bool personal = false, int? colour = null, string? hint = null)
     {
         foreach (var existing in Items)
         {
@@ -169,6 +182,7 @@ public class ContextMenuPage
             FillColor = fillColor,
             Personal = personal,
             Colour = colour,
+            Hint = hint,
             SubPage = subPage,
         });
         return subPage;

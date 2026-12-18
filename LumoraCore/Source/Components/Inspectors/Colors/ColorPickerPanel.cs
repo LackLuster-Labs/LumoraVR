@@ -74,15 +74,14 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
     private const float PickerHeight = 300f;
     private const float PreviewHeight = 64f;
     private const float CaptionHeight = 20f;
-    private const float PickButtonWidth = 110f;
+    private const float PickButtonWidth = 150f;
     // a hue of 360 is red again and the refresh would throw the slider back to 0 under the hand -xlinka
     private const float MostHue = 359.9f;
     // three more channel rows, each a row plus the panel gap -xlinka
     private const float HsvRowsHeight = 3f * (InspectorUI.RowHeight + 8f);
 
-    private static readonly color FrameColor = new color(0.52f, 0.46f, 0.82f, 0.55f);
+    private static readonly color FrameColor = InspectorLook.CardRim;
     private static readonly color TrackColor = new color(0.16f, 0.15f, 0.24f, 0.96f);
-    private static readonly color ButtonFill = new color(0.22f, 0.20f, 0.34f, 1f);
     private static readonly color CheckerLight = new color(0.20f, 0.20f, 0.24f, 1f);
     private static readonly color CheckerDark = new color(0.12f, 0.12f, 0.15f, 1f);
 
@@ -440,12 +439,7 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
         if (label != null && !label.IsDestroyed)
             LocaleTextRegistry.Bind(label, _sampling ? ColorPickerLocale.PickArmed : ColorPickerLocale.Pick);
 
-        var button = _pickButton.Target;
-        if (button != null && !button.IsDestroyed)
-        {
-            InspectorUI.ApplyStateTint(button.Slot.GetComponent<Image>()?.Tint,
-                _sampling ? InspectorUI.AccentColor : ButtonFill);
-        }
+        WindowLook.Paint(_pickButton.Target, _sampling ? InspectorLook.Tone.Accent : InspectorLook.Tone.Plain);
     }
 
     // LAYOUT
@@ -477,10 +471,11 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
     {
         // eyedropper toggle rides the section header instead of costing another row, the label eats the flexible
         // width so the button lands hard right
-        var header = InspectorUI.SectionHeader(page, ColorPickerLocale.SectionPreview, Slot);
+        var header = WindowLook.Section(page, ColorPickerLocale.SectionPreview, Slot);
         var headerUi = new UIBuilder(header);
         InspectorUI.ApplyTheme(headerUi, Slot);
-        var pickButton = InspectorUI.RelayButton(headerUi, this, "pick", string.Empty, PickButtonWidth);
+        var pickButton = InspectorLook.Button(headerUi, this, "pick", LocaleText.Plain(string.Empty), PickButtonWidth, "laser",
+            size: WindowLook.ButtonSize);
         _pickButton.Target = pickButton;
         _pickLabel.Target = pickButton.Slot.GetComponentInChildren<Text>();
         RefreshPickButton();
@@ -521,7 +516,7 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
 
     private void BuildPickerSection(Slot page)
     {
-        InspectorUI.SectionHeader(page, ColorPickerLocale.SectionPicker, Slot);
+        WindowLook.Section(page, ColorPickerLocale.SectionPicker, Slot);
 
         Row(page, "Picker", PickerHeight, out var pickerUi);
 
@@ -543,7 +538,7 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
 
     private void BuildChannelsSection(Slot page)
     {
-        InspectorUI.SectionHeader(page, ColorPickerLocale.SectionChannels, Slot);
+        WindowLook.Section(page, ColorPickerLocale.SectionChannels, Slot);
 
         _sliderR.Target = BuildChannelRow(page, "R", InspectorUI.AxisXColor, OnRedChanged, OnRedSubmitted, out var inputR);
         _inputR.Target = inputR;
@@ -552,17 +547,17 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
         _sliderB.Target = BuildChannelRow(page, "B", InspectorUI.AxisZColor, OnBlueChanged, OnBlueSubmitted, out var inputB);
         _inputB.Target = inputB;
         // hue in degrees, saturation and value in percent. the sliders run the same numbers as the square and strip -xlinka
-        _sliderH.Target = BuildChannelRow(page, "H", InspectorUI.MutedColor, OnHueChanged, OnHueSubmitted, out var inputH, MostHue);
+        _sliderH.Target = BuildChannelRow(page, "H", InspectorLook.Dim, OnHueChanged, OnHueSubmitted, out var inputH, MostHue);
         _inputH.Target = inputH;
-        _sliderS.Target = BuildChannelRow(page, "S", InspectorUI.MutedColor, OnSaturationChanged, OnSaturationSubmitted, out var inputS);
+        _sliderS.Target = BuildChannelRow(page, "S", InspectorLook.Dim, OnSaturationChanged, OnSaturationSubmitted, out var inputS);
         _inputS.Target = inputS;
-        _sliderV.Target = BuildChannelRow(page, "V", InspectorUI.MutedColor, OnValueChanged, OnValueSubmitted, out var inputV);
+        _sliderV.Target = BuildChannelRow(page, "V", InspectorLook.Dim, OnValueChanged, OnValueSubmitted, out var inputV);
         _inputV.Target = inputV;
-        _sliderA.Target = BuildChannelRow(page, "A", InspectorUI.MutedColor, OnAlphaChanged, OnAlphaSubmitted, out var inputA);
+        _sliderA.Target = BuildChannelRow(page, "A", InspectorLook.Dim, OnAlphaChanged, OnAlphaSubmitted, out var inputA);
         _inputA.Target = inputA;
 
         Row(page, "Hex", InspectorUI.RowHeight, out var hexUi);
-        BuildLabelChip(hexUi, "#", InspectorUI.MutedColor);
+        BuildLabelChip(hexUi, "#", InspectorLook.Dim);
         hexUi.PushStyle();
         hexUi.FlexibleWidth(1f);
         var hexInput = InspectorUI.CreateTextInput(hexUi, "HexInput");
@@ -574,8 +569,8 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
 
     private void BuildGainSection(Slot page)
     {
-        InspectorUI.SectionHeader(page, ColorPickerLocale.SectionGain, Slot);
-        _sliderGain.Target = BuildChannelRow(page, "×", InspectorUI.MutedColor,
+        WindowLook.Section(page, ColorPickerLocale.SectionGain, Slot);
+        _sliderGain.Target = BuildChannelRow(page, "×", InspectorLook.Dim,
             OnGainChanged, OnGainSubmitted, out var input, 16f);
         _inputGain.Target = input;
         input.Tip.Value = ColorPickerLocale.GainHint.Resolve() + "\n" + FieldMath.Tip;
@@ -583,7 +578,7 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
 
     private void BuildSwatchSection(Slot page)
     {
-        InspectorUI.SectionHeader(page, ColorPickerLocale.SectionSwatches, Slot);
+        WindowLook.Section(page, ColorPickerLocale.SectionSwatches, Slot);
 
         Row(page, "SwatchMode", InspectorUI.RowHeight, out var modeUi);
         modeUi.PushStyle();
@@ -595,7 +590,8 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
         _modeHint.Target = hint;
         modeUi.PopStyle();
 
-        var modeButton = InspectorUI.RelayButton(modeUi, this, "swatchmode", string.Empty, 96f);
+        var modeButton = InspectorLook.Button(modeUi, this, "swatchmode", LocaleText.Plain(string.Empty), 110f, null,
+            size: WindowLook.ButtonSize);
         _modeButton.Target = modeButton;
         _modeLabel.Target = modeButton.Slot.GetComponentInChildren<Text>();
 
@@ -627,18 +623,10 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
     private void BuildFooter(Slot page)
     {
         Row(page, "Actions", 38f, out var actionsUi);
-
-        actionsUi.PushStyle();
-        actionsUi.BackgroundColor(ButtonFill);
-        actionsUi.TextColor(InspectorUI.MutedColor);
-        InspectorUI.RelayButton(actionsUi, this, "cancel", ColorPickerLocale.Cancel, 0f);
-        actionsUi.PopStyle();
-
-        actionsUi.PushStyle();
-        actionsUi.BackgroundColor(InspectorUI.AccentColor);
-        actionsUi.TextColor(color.White);
-        InspectorUI.RelayButton(actionsUi, this, "save", ColorPickerLocale.Save, 0f);
-        actionsUi.PopStyle();
+        InspectorLook.Centred(actionsUi, this, "cancel", ColorPickerLocale.Cancel, "close", InspectorLook.Tone.Plain,
+            InspectorUI.FontSize - 1f, bold: false);
+        InspectorLook.Centred(actionsUi, this, "save", ColorPickerLocale.Save, "check", InspectorLook.Tone.Accent,
+            InspectorUI.FontSize, bold: true);
     }
 
     // SWATCH GRID
@@ -655,12 +643,7 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
         if (hint != null && !hint.IsDestroyed)
             LocaleTextRegistry.Bind(hint, remove ? ColorPickerLocale.RemoveHint : ColorPickerLocale.ApplyHint);
 
-        var modeButton = _modeButton.Target;
-        if (modeButton != null && !modeButton.IsDestroyed)
-        {
-            InspectorUI.ApplyStateTint(modeButton.Slot.GetComponent<Image>()?.Tint,
-                remove ? InspectorUI.DangerColor : ButtonFill);
-        }
+        WindowLook.Paint(_modeButton.Target, remove ? InspectorLook.Tone.Danger : InspectorLook.Tone.Plain);
 
         var host = _swatchHost.Target;
         if (host == null || host.IsDestroyed)
@@ -739,10 +722,10 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
 
     private void BuildAddChip(UIBuilder ui)
     {
-        var chip = BeginChip(ui, ButtonFill, "swatchadd");
+        var chip = BeginChip(ui, FrameColor, "swatchadd");
         var inner = InsetChild(chip, "Inner");
         var fill = inner.AttachComponent<Image>();
-        fill.Tint.Value = InspectorUI.RowColor;
+        fill.Tint.Value = InspectorLook.Card;
 
         var markUi = new UIBuilder(inner);
         InspectorUI.ApplyTheme(markUi, Slot);
@@ -787,7 +770,7 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
 
         var ui = new UIBuilder(row);
         InspectorUI.ApplyTheme(ui, Slot);
-        var text = ui.Text(in label, InspectorUI.FontSize - 2f, InspectorUI.CyanColor);
+        var text = WindowLook.Caption(ui.Text(in label, InspectorUI.FontSize - 2f, InspectorLook.Dim));
         InspectorUI.FillParent(text.RectTransform!);
         text.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
         text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
@@ -946,9 +929,11 @@ public class ColorPickerPanel : Component, IInspectorActionHandler
         ui.FlexibleWidth(0f);
         var chip = ui.Next("Chip");
         var backing = chip.AttachComponent<Image>();
-        backing.Tint.Value = new color(tint.r, tint.g, tint.b, 0.28f);
+        backing.Tint.Value = InspectorUI.RowColor;
+        backing.CornerRadius.Value = InspectorLook.WellRadius;
         ui.DescendInto(chip);
         var text = ui.Text(label, InspectorUI.FontSize, tint);
+        InspectorLook.Embolden(text, chip);
         InspectorUI.FillParent(text.RectTransform!);
         text.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
         text.VerticalAlignment.Value = TextVerticalAlignment.Middle;

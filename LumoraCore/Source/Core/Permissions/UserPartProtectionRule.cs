@@ -17,10 +17,26 @@ internal sealed class UserPartProtectionRule : IDataModelPermissionRule
         reason = null;
         if ((request.Action & PermissionAction.Mutation) == 0 || actor.IsWorldContent)
             return DataModelPermissionResult.Abstain;
-        if (PartOf(request.Target as IWorldElement ?? request.Parent as IWorldElement) is not { } part)
-            return DataModelPermissionResult.Abstain;
-        reason = Refusal(part, actor as User);
+        if (PartOf(request.Target as IWorldElement ?? request.Parent as IWorldElement) is { } part)
+            reason = Refusal(part, actor as User);
+        else if (request.IsNetwork)
+            reason = ListRefusal(in request, actor as User);
         return reason == null ? DataModelPermissionResult.Abstain : DataModelPermissionResult.Deny;
+    }
+
+    // the stream and component lists on a user record sit above every part so the host judges what goes in or out
+    // here. streams stay the owners alone and a part taken off is judged as that part, without it a modified game
+    // pulls someones voice and body streams off their record and they freeze for everyone - xlinka
+    private static string? ListRefusal(in DataModelPermissionRequest request, User? writer)
+    {
+        if (writer == null)
+            return null;
+        if (request.Target is UserStreamStorage { Owner: { IsDestroyed: false } owner } && !ReferenceEquals(owner, writer))
+            return "a person's streams are written by that person's machine alone";
+        if ((request.Action & PermissionAction.CollectionRemove) != 0 && request.Parent is User && request.Key is RefID id
+            && writer.World?.ReferenceController?.GetObjectOrNull(in id) is UserComponent removed)
+            return Refusal(removed, writer);
+        return null;
     }
 
     // user component or stream holding the element, else null. the user record's own fields don't count

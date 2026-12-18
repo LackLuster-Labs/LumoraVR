@@ -52,8 +52,8 @@ public class FaceTarget : Component
     {
         base.OnStart();
         // ShouldApplyDefault not IsLinkValid, a link from the wire or a save already names a field and one saved
-        // empty was emptied on purpose. leave both alone
-        if (Rotation.ShouldApplyDefault)
+        // empty was emptied on purpose. leave both alone. only the maker wires it, see PlaceAtUser - xlinka
+        if (IsMintedHere && Rotation.ShouldApplyDefault)
             Rotation.DriveTarget(Slot.LocalRotation);
     }
 

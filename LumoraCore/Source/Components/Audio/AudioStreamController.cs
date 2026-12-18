@@ -9,8 +9,11 @@ using Lumora.Core.Assets;
 using Lumora.Core.Audio;
 using Lumora.Core.Components.Assets;
 using Lumora.Core.Components.Import;
+using Lumora.Core.Components.Media;
 using Lumora.Core.Components.Meshes;
 using Lumora.Core.Components.UI;
+using Lumora.Core.Components.UI.Boards;
+using Lumora.Core.Components.Variables;
 using Lumora.Core.Localization;
 using Lumora.Core.Math;
 using Lumora.Core.Networking.Streams;
@@ -86,6 +89,7 @@ public sealed class AudioStreamController : Component
     private FontProvider? _font;
     private FontProvider? _strong;
     private FontProvider? _glyphs;
+    private BoardParts? _parts;
 
     private Text? _title;
     private Text? _device;
@@ -99,8 +103,8 @@ public sealed class AudioStreamController : Component
     private Text? _reachLabel;
     private Text? _volumeValue;
     private Text? _reachValue;
-    private Text? _playGlyph;
-    private Slot? _pauseGlyph;
+    private Image? _playGlyph;
+    private Image? _pauseGlyph;
     private ArcSegment? _gaugeLevel;
 
     private Slot? _cover;
@@ -119,12 +123,14 @@ public sealed class AudioStreamController : Component
     private Control? _everywhere;
     private Control? _listen;
     private RoundedPanel? _listenDot;
+    private Slot? _listenKnob;
     private Control? _end;
+    private MediaPaneCaption? _endCaption;
     private Control? _previous;
     private Control? _playPause;
     private Control? _next;
-    private Slider? _volume;
-    private Slider? _reach;
+    private MediaPaneSlider? _volume;
+    private MediaPaneSlider? _reach;
 
     private float _lastPanelWidth = -1f;
     private float _poll;
@@ -410,7 +416,14 @@ public sealed class AudioStreamController : Component
         if (_poll > 0f)
             return;
         _poll = 0.1f;
+        PublishPlaying();
         Repaint();
+    }
+
+    private void PublishPlaying()
+    {
+        if (IsOwnedByLocalUser && Slot.ReadVariable(AudioStreamSlots.Playing, out bool playing) && playing != IsLive)
+            Slot.WriteVariable(AudioStreamSlots.Playing, IsLive);
     }
 
     public override void OnDestroy()
@@ -713,7 +726,10 @@ public sealed class AudioStreamController : Component
         if (!_panel.IsDestroyed)
             _panel.LocalScale.Value = new float3(scale, scale, scale);
         if (_backingMesh is { IsDestroyed: false })
+        {
             _backingMesh.Size.Value = size;
+            _backingMesh.CornerRadius.Value = DashTheme.RadiusPanel * scale + BackingMargin;
+        }
         if (_backingCollider is { IsDestroyed: false })
         {
             _backingCollider.Size.Value = new float3(size.x, size.y, ColliderThickness);
@@ -734,18 +750,12 @@ public sealed class AudioStreamController : Component
         _font = Font(fonts, ImportPanel.ResolveFontUrl(World) ?? DashTheme.FontRegular);
         _strong = Font(fonts, DashTheme.FontSemibold);
         _glyphs = Font(fonts, DashTheme.FontMono);
+        _parts = new BoardParts(fonts);
 
         _backing = Slot.AddLocalSlot("Stream Backing");
         _backing.LocalPosition.Value = new float3(0f, 0f, -BackingDepth);
-        _backingMesh = _backing.AttachComponent<RoundedQuadMesh>();
-        _backingMesh.CornerRadius.Value = 0.02f;
-        _backingMesh.CornerSegments.Value = 4;
-        _backingMesh.DoubleSided.Value = false;
-        var glass = DashGlass.Attach(_backing);
-        var renderer = _backing.AttachComponent<MeshRenderer>();
-        renderer.Mesh.Target = _backingMesh;
-        renderer.Material.Target = glass;
-        renderer.ShadowCastMode.Value = ShadowCastMode.Off;
+        _backingMesh = MediaLook.Edge(_backing, 6);
+        _backing.GetComponent<UnlitMaterial>()!.BaseColor.Value = DashTheme.MeshTint(MediaLook.Card);
         _backingCollider = _backing.AttachComponent<BoxCollider>();
 
         _panel = Slot.AddLocalSlot("Stream Panel");
@@ -756,7 +766,8 @@ public sealed class AudioStreamController : Component
         rect.OffsetMax.Value = new float2(CanvasWidth * 0.5f, CanvasHeight * 0.5f);
         var canvas = _panel.AttachComponent<Canvas>();
         canvas.MaxViewDistance.Value = 30f;
-        SettingsUI.Panel(_panel, DashTheme.GlassBackdrop, DashTheme.OutlineStrong, DashTheme.RadiusPanel);
+        canvas.OpaqueBehind = true;
+        SettingsUI.Panel(_panel, color.Transparent, color.Transparent, DashTheme.RadiusPanel);
 
         // own chunk, or the content batches into the root's and draws under the backdrop
         var content = SettingsUI.Fill(_panel, "Content");
@@ -786,11 +797,11 @@ public sealed class AudioStreamController : Component
     private void BuildDeck(Slot content)
     {
         var deck = Box(content, "Deck", 14f, 14f, DeckWidth, 272f);
-        SettingsUI.Panel(deck, DashTheme.Field.WithAlpha(0.6f), DashTheme.Outline, DashTheme.RadiusCard);
+        SettingsUI.Panel(deck, MediaLook.Dark, MediaLook.Rim, DashTheme.RadiusCard);
 
         var dial = Box(deck, "Dial", 10f, 12f, 140f, 140f);
         var track = SettingsUI.Fill(dial, "Track").AttachComponent<ArcSegment>();
-        Gauge(track, DashTheme.TextMuted.WithAlpha(0.22f));
+        Gauge(track, MediaLook.Track);
         track.ArcLength.Value = GaugeSweep;
         // own chunk cos it moves every frame with the music, that should cost one ring not the whole panel
         var levelSlot = SettingsUI.Fill(dial, "Gauge");
@@ -803,11 +814,8 @@ public sealed class AudioStreamController : Component
         var liveSlot = SettingsUI.Child(dial, "Live", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f),
             new float2(-50f, -50f), new float2(50f, 50f));
         _live = NewControl(liveSlot, 50f, () => SetLive(!IsLive));
-        _playGlyph = SettingsUI.FillLabel(liveSlot, "Play", _glyphs, 34f, DashTheme.Accent);
-        _playGlyph.Content.Value = "▶";
-        _pauseGlyph = SettingsUI.Fill(liveSlot, "Pause");
-        PauseBar(_pauseGlyph, -10f);
-        PauseBar(_pauseGlyph, 4f);
+        _playGlyph = Icon(liveSlot, "media-play", 40f, DashTheme.Accent);
+        _pauseGlyph = Icon(liveSlot, "media-pause", 40f, DashTheme.OnAccent);
         BuildCover(liveSlot, _live);
 
         _status = Label(deck, "Status", _strong, DashTheme.FontLabel, DashTheme.Positive, TextHorizontalAlignment.Center, 0f, StatusTop, DeckWidth, StatusHeight);
@@ -826,11 +834,16 @@ public sealed class AudioStreamController : Component
         _next = TransportButton(_transport, "Next", 104f, 34f, "media-next", MediaCommand.Next);
         _transport.ActiveSelf.Value = false;
 
-        var listenSlot = Box(deck, "Listen", 10f, 226f, 140f, 36f);
-        _listen = NewControl(listenSlot, 18f, ToggleListen);
-        var dot = Box(listenSlot, "Dot", 12f, 12f, 12f, 12f);
-        _listenDot = SettingsUI.Panel(dot, DashTheme.TextMuted, color.Transparent, 6f);
-        _listen.Text = Label(listenSlot, "Text", _font, DashTheme.FontSmall, DashTheme.Text, TextHorizontalAlignment.Left, 30f, 0f, 104f, 36f, shrink: true);
+        var listenSlot = Box(deck, "Listen", 6f, 226f, 148f, 36f);
+        _listen = NewControl(listenSlot, DashTheme.RadiusControl, ToggleListen);
+        var dot = Box(listenSlot, "Switch", 6f, 9f, 30f, 18f);
+        _listenDot = SettingsUI.Panel(dot, MediaLook.Well, MediaLook.Rim, 9f);
+        _listenKnob = Box(dot, "Knob", 3f, 3f, 12f, 12f);
+        SettingsUI.Panel(_listenKnob, color.White, color.Transparent, 6f);
+        // two lines rather than cut, some languages say it long
+        _listen.Text = Label(listenSlot, "Text", _font, DashTheme.FontSmall, DashTheme.Text, TextHorizontalAlignment.Left, 42f, 0f, 104f, 36f);
+        _listen.Text.WordWrap.Value = true;
+        _listen.Text.Ellipsis.Value = false;
     }
 
     // the cover sits where the on-air glyph was and a press on it still pauses the stream, a shade and the pause bars
@@ -841,7 +854,7 @@ public sealed class AudioStreamController : Component
         float half = CoverSide * 0.5f;
         _cover = SettingsUI.Child(live, "Cover", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f),
             new float2(-half, -half), new float2(half, half));
-        SettingsUI.Panel(_cover, DashTheme.Field, DashTheme.Outline, DashTheme.RadiusChip);
+        SettingsUI.Panel(_cover, MediaLook.Well, MediaLook.Rim, DashTheme.RadiusChip);
         Icon(_cover, "stream-audio", 30f, DashTheme.TextMuted);
 
         _coverPicture = SettingsUI.Fill(_cover, "Picture");
@@ -889,13 +902,6 @@ public sealed class AudioStreamController : Component
         arc.Tint.Value = tint;
     }
 
-    private static void PauseBar(Slot parent, float x)
-    {
-        var bar = SettingsUI.Child(parent, "Bar", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f),
-            new float2(x, -16f), new float2(x + 6f, 16f));
-        SettingsUI.Panel(bar, DashTheme.OnAccent, color.Transparent, 3f);
-    }
-
     private void BuildHeader(Slot content)
     {
         var badge = Box(content, "Badge", 190f, 18f, 40f, 40f);
@@ -916,17 +922,17 @@ public sealed class AudioStreamController : Component
     private void BuildRows(Slot content)
     {
         _volumeLabel = RowLabel(content, "VolumeLabel", 88f);
-        _volume = RowSlider(content, "Volume", 88f, VolumeTravel, (_, value) => SetVolumeTravel(value));
+        _volume = RowSlider(content, "Volume", 88f, VolumeTravel, MediaLook.Mine, (_, value) => SetVolumeTravel(value));
         _volumeValue = Label(content, "VolumeValue", _glyphs, DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Right, 590f, 88f, 56f, 34f);
 
         _heardLabel = RowLabel(content, "HeardLabel", 134f);
         var strip = Box(content, "Heard", 272f, 134f, 374f, 34f);
-        SettingsUI.Panel(strip, DashTheme.Field.WithAlpha(0.7f), DashTheme.Outline, DashTheme.RadiusControl + 1f);
+        SettingsUI.Panel(strip, MediaLook.Well, color.Transparent, DashTheme.RadiusControl + 1f);
         _room = Segment(strip, "Room", 0, () => SetEverywhere(false));
         _everywhere = Segment(strip, "Everywhere", 1, () => SetEverywhere(true));
 
         _reachLabel = RowLabel(content, "ReachLabel", 180f);
-        _reach = RowSlider(content, "Reach", 180f, ReachToTravel(Reach), (_, value) => SetReach(TravelToReach(value)));
+        _reach = RowSlider(content, "Reach", 180f, ReachToTravel(Reach), DashTheme.Accent, (_, value) => SetReach(TravelToReach(value)));
         _reachValue = Label(content, "ReachValue", _glyphs, DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Right, 590f, 180f, 56f, 34f);
     }
 
@@ -938,7 +944,8 @@ public sealed class AudioStreamController : Component
 
         var endSlot = Box(content, "End", 506f, 238f, 140f, 36f);
         _end = NewControl(endSlot, DashTheme.RadiusControl, () => EndStream());
-        _end.Text = SettingsUI.FillLabel(endSlot, "Text", _strong, DashTheme.FontSmall, DashTheme.Negative);
+        _endCaption = new MediaPaneCaption(_parts!, endSlot, "media-stop", 16f, DashTheme.FontSmall, DashTheme.Negative, 124f);
+        _end.Text = _endCaption.Text;
         // ending deletes the item, so it acts on release, a press that slides off doesn't count
         _end.Button.ActOnRelease.Value = true;
     }
@@ -946,20 +953,8 @@ public sealed class AudioStreamController : Component
     private Text RowLabel(Slot content, string name, float top)
         => Label(content, name, _font, DashTheme.FontBody, DashTheme.TextDim, TextHorizontalAlignment.Left, 190f, top, 76f, 34f);
 
-    private Slider RowSlider(Slot content, string name, float top, float initial, Action<Slider, float> changed)
-    {
-        var host = Box(content, name, 272f, top, 312f, 34f);
-        var ui = new UIBuilder(host);
-        ui.ForegroundColor(DashTheme.Accent);
-        var slider = ui.Slider(Clamp01(initial), 0f, 1f, null, DashTheme.Field);
-        slider.ValueChanged += changed;
-        var rect = SettingsUI.Rect(slider.Slot);
-        rect.AnchorMin.Value = float2.Zero;
-        rect.AnchorMax.Value = float2.One;
-        rect.OffsetMin.Value = float2.Zero;
-        rect.OffsetMax.Value = float2.Zero;
-        return slider;
-    }
+    private static MediaPaneSlider RowSlider(Slot content, string name, float top, float initial, in color hue, Action<Slider, float> changed)
+        => new(Box(content, name, 272f, top, 312f, 34f), Clamp01(initial), hue, changed);
 
     private Control Segment(Slot strip, string name, int index, Action onClick)
     {
@@ -1039,8 +1034,9 @@ public sealed class AudioStreamController : Component
 
         PaintLive(live, mine, playing);
         SetActive(_playGlyph?.Slot, !playing && !live);
-        SetActive(_pauseGlyph, !playing && live);
-        SetColor(_playGlyph, mine ? DashTheme.Accent : DashTheme.TextMuted);
+        SetActive(_pauseGlyph?.Slot, !playing && live);
+        if (_playGlyph is { IsDestroyed: false })
+            SettingsUI.SetTint(_playGlyph, mine ? DashTheme.Accent : DashTheme.TextMuted);
         PaintNowPlaying(playing, controls);
 
         SetText(_volumeLabel, Words.Volume.Resolve());
@@ -1048,11 +1044,11 @@ public sealed class AudioStreamController : Component
         SetText(_reachLabel, Words.Reach.Resolve());
         SetText(_room?.Text, Words.InTheRoom.Resolve());
         SetText(_everywhere?.Text, Words.Everywhere.Resolve());
-        Paint(_room, !everywhere, mine);
-        Paint(_everywhere, everywhere, mine);
+        PaintSegment(_room, !everywhere, mine);
+        PaintSegment(_everywhere, everywhere, mine);
 
-        PaintSlider(_volume, travel, true);
-        PaintSlider(_reach, ReachToTravel(reach), mine && !everywhere);
+        PaintSlider(_volume, travel, true, MediaLook.Mine);
+        PaintSlider(_reach, ReachToTravel(reach), mine && !everywhere, DashTheme.Accent);
         SetText(_volumeValue, $"{MathF.Round(travel * 100f)}%");
         SetText(_reachValue, $"{MathF.Round(reach)} m");
         SetColor(_volumeLabel, DashTheme.TextDim);
@@ -1063,18 +1059,18 @@ public sealed class AudioStreamController : Component
 
         bool hears = HearsHere;
         bool canListen = mine ? CanHearMyself : true;
-        Paint(_listen, mine ? hears : _mutedHere, canListen);
+        bool lit = mine ? hears : _mutedHere;
+        PaintListen(_listen, lit, canListen);
         SetText(_listen?.Text, (mine ? Words.HearMyself : _mutedHere ? Words.MutedForMe : Words.MuteForMe).Resolve());
         if (_listenDot is { IsDestroyed: false })
-        {
-            bool lit = mine ? hears : _mutedHere;
-            SettingsUI.SetFill(_listenDot, !canListen ? DashTheme.TextMuted.WithAlpha(0.5f) : lit ? (mine ? DashTheme.Positive : DashTheme.Negative) : DashTheme.TextMuted);
-        }
+            SettingsUI.SetPaint(_listenDot, lit ? DashTheme.Accent.WithAlpha(canListen ? 1f : 0.4f) : MediaLook.Well, lit ? color.Transparent : MediaLook.Rim);
+        if (_listenKnob is { IsDestroyed: false })
+            SettingsUI.Place(_listenKnob, lit ? 15f : 3f, 3f, 12f, 12f);
 
         SetActive(_end?.Slot, mine);
         if (_end != null)
         {
-            SetText(_end.Text, Words.End.Resolve());
+            _endCaption?.Say(Words.End.Resolve());
             PaintEnd(_end);
         }
         if (_hint is { IsDestroyed: false })
@@ -1157,17 +1153,28 @@ public sealed class AudioStreamController : Component
         return everywhere ? Words.HintEverywhere.Resolve() : Words.HintRoom.WithArgs(MathF.Round(reach)).Resolve();
     }
 
-    private static void Paint(Control? control, bool on, bool enabled)
+    // the picked one solid accent in a dark well, same as the video players options
+    private static void PaintSegment(Control? control, bool on, bool enabled)
     {
         if (control == null || control.Button.IsDestroyed)
             return;
-        color normal = on ? DashTheme.AccentSoft : DashTheme.Surface.WithAlpha(0.55f);
-        color hover = on ? DashTheme.Accent.WithAlpha(0.28f) : DashTheme.SurfaceHover;
-        color disabled = on ? DashTheme.Accent.WithAlpha(0.12f) : DashTheme.Field.WithAlpha(0.5f);
-        Drive(control.Driver, normal, hover, DashTheme.Accent.WithAlpha(0.34f), disabled);
+        if (on)
+            Drive(control.Driver, DashTheme.Accent, DashTheme.AccentHover, DashTheme.AccentPressed, DashTheme.Accent.WithAlpha(0.4f));
+        else
+            Drive(control.Driver, color.Transparent, MediaLook.Hover, MediaLook.Hover, color.Transparent);
         Interactable(control.Button, enabled);
-        SettingsUI.SetPaint(control.Plate, control.Plate.Color.Value, on ? (enabled ? DashTheme.Accent : DashTheme.Accent.WithAlpha(0.45f)) : DashTheme.Outline, on ? 2f : DashTheme.OutlineWidth);
-        SetColor(control.Text, !enabled ? (on ? DashTheme.TextDim : DashTheme.TextMuted) : on ? DashTheme.Text : DashTheme.TextDim);
+        SettingsUI.SetPaint(control.Plate, control.Plate.Color.Value, color.Transparent);
+        SetColor(control.Text, on ? color.White.WithAlpha(enabled ? 1f : 0.6f) : enabled ? MediaLook.Dim : MediaLook.Faint);
+    }
+
+    private static void PaintListen(Control? control, bool on, bool enabled)
+    {
+        if (control == null || control.Button.IsDestroyed)
+            return;
+        Drive(control.Driver, color.Transparent, MediaLook.Hover, MediaLook.Hover, color.Transparent);
+        Interactable(control.Button, enabled);
+        SettingsUI.SetPaint(control.Plate, control.Plate.Color.Value, color.Transparent);
+        SetColor(control.Text, !enabled ? MediaLook.Faint : on ? DashTheme.Text : MediaLook.Dim);
     }
 
     private void PaintLive(bool live, bool enabled, bool covered)
@@ -1200,33 +1207,27 @@ public sealed class AudioStreamController : Component
     {
         if (control == null || control.Button.IsDestroyed)
             return;
-        Drive(control.Driver, DashTheme.Surface.WithAlpha(0.55f), DashTheme.SurfaceHover, DashTheme.Accent.WithAlpha(0.34f), DashTheme.Field.WithAlpha(0.5f));
+        Drive(control.Driver, color.Transparent, MediaLook.Hover, DashTheme.Accent.WithAlpha(0.24f), color.Transparent);
         Interactable(control.Button, enabled);
+        SettingsUI.SetPaint(control.Plate, control.Plate.Color.Value, color.Transparent);
         if (control.Icon is { IsDestroyed: false } icon)
-            SettingsUI.SetTint(icon, enabled ? DashTheme.Text : DashTheme.TextMuted);
+            SettingsUI.SetTint(icon, enabled ? DashTheme.Text : MediaLook.Faint);
     }
 
     private static void PaintEnd(Control control)
     {
         if (control.Button.IsDestroyed)
             return;
-        Drive(control.Driver, DashTheme.Negative.WithAlpha(0.1f), DashTheme.Negative.WithAlpha(0.22f), DashTheme.Negative.WithAlpha(0.32f), DashTheme.Field);
+        Drive(control.Driver, DashTheme.Negative.WithAlpha(0.12f), DashTheme.Negative.WithAlpha(0.22f), DashTheme.Negative.WithAlpha(0.32f), MediaLook.Well);
         SettingsUI.SetPaint(control.Plate, control.Plate.Color.Value, DashTheme.Negative.WithAlpha(0.45f), DashTheme.OutlineWidth);
     }
 
-    private static void PaintSlider(Slider? slider, float travel, bool enabled)
+    private static void PaintSlider(MediaPaneSlider? bar, float travel, bool enabled, in color hue)
     {
-        if (slider == null || slider.IsDestroyed)
+        if (bar == null || bar.Slider.IsDestroyed)
             return;
-        Interactable(slider, enabled);
-        if (!slider.Pushed.Value && MathF.Abs(slider.Value.Value - travel) > 0.005f)
-        {
-            slider.Value.Value = travel;
-            slider.UpdateHandleDrives();
-        }
-        var fill = slider.Slot.FindChild("Track", recursive: false)?.FindChild("Fill", recursive: false)?.GetComponent<Image>();
-        if (fill != null)
-            SettingsUI.SetTint(fill, enabled ? DashTheme.Accent : DashTheme.TextMuted.WithAlpha(0.7f));
+        bar.Paint(hue, enabled);
+        bar.Show(travel);
     }
 
     private static void Drive(StateTint? driver, in color normal, in color hover, in color pressed, in color disabled)

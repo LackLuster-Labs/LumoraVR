@@ -131,6 +131,7 @@ public sealed class ScriptNodeGroup : NodeBoard
 
     internal void SetMembers(List<ScriptGraphNode> nodes)
     {
+        _personByteKnown = false;
         _members.Clear();
         _members.AddRange(nodes);
         foreach (var node in _members)
@@ -144,6 +145,7 @@ public sealed class ScriptNodeGroup : NodeBoard
     {
         if (added.Count == 0)
             return;
+        _personByteKnown = false;
         int before = _members.Count;
         _members.AddRange(added);
         if (before > 0 && _members[before - 1].ReferenceID.CompareTo(added[0].ReferenceID) > 0)
@@ -183,6 +185,7 @@ public sealed class ScriptNodeGroup : NodeBoard
         _dissolved = true;
         CloseView();
         _members.Clear();
+        _personByteKnown = false;
         // a group taking over reads the stored values first, then stops this runtime
         var runtime = _runtime;
         _runtime = null;
@@ -456,6 +459,7 @@ public sealed class ScriptNodeGroup : NodeBoard
         _refused = false;
         _runtime = next;
         _runningGraph = graph;
+        GiveSyncedStore();
         // read before the old runtime goes, a disposed one never reads as running so a live swap would look fresh
         bool swapped = previous is { CanRun: true };
         if (swapped)
@@ -766,6 +770,53 @@ public sealed class ScriptNodeGroup : NodeBoard
                     return false;
             }
             return _members.Count > 0;
+        }
+    }
+
+    // a guest cant add parts to the worlds things in a frozen world, so when the host starts a world graph that keeps
+    // synced values it gives the graph its store up front and a guests press writes into that -xlinka
+    private void GiveSyncedStore()
+    {
+        if (_home is not { IsDestroyed: false } home || home.World is not { IsAuthority: true } world
+            || world.DataModelPermissions?.SocialLock != true || PersonByte != 0
+            || home.GetComponent<Components.Scripting.ScriptObjectState>() != null)
+            return;
+        foreach (var node in _members)
+        {
+            if (node.NodeType.Value is "WriteSynced" or "RemoveSynced")
+            {
+                Components.Scripting.ScriptObjectState.Of(home);
+                return;
+            }
+        }
+    }
+
+    // byte of the first node a persons game made, the node or the slot it stands on, 0 when the world made them all.
+    // read on every write a graph makes so its kept till the members change, ids never change hands -xlinka
+    private byte _personByte;
+    private bool _personByteKnown;
+
+    internal byte PersonByte
+    {
+        get
+        {
+            if (_personByteKnown)
+                return _personByte;
+            byte found = 0;
+            foreach (var node in _members)
+            {
+                byte each = node.ReferenceID.GetUserByte();
+                if (!RefIDConstants.IsValidUserByte(each) && node.Slot is { } slot)
+                    each = slot.ReferenceID.GetUserByte();
+                if (RefIDConstants.IsValidUserByte(each))
+                {
+                    found = each;
+                    break;
+                }
+            }
+            _personByte = found;
+            _personByteKnown = true;
+            return found;
         }
     }
 

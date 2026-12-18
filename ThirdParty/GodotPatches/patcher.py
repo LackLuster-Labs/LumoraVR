@@ -70,6 +70,8 @@ PATCH_ORDER = (
     "x11-waits.gdpatch",
     "light-projector-frame.gdpatch",
     "transparency-shells.gdpatch",
+    "compile-ceiling.gdpatch",
+    "xr-battery-state.gdpatch",
 )
 
 

@@ -31,6 +31,7 @@ public class UserspaceDashboard : UIComponent
     private const int MaxCaptureSide = 2560;
     // 1 on a standalone headset, a ViewportTexture has no mipmaps so minification aliases like hell and text turns to noise -xlinka
     private static int SupersampleScale => Engine.IsStandaloneHeadset ? 1 : 2;
+    internal static float PixelsPerUnit => SupersampleScale;
     private const float CanvasScale = 0.001f;
     private const float CaptureDistance = 1f;
 
@@ -121,8 +122,15 @@ public class UserspaceDashboard : UIComponent
 
     public RenderTextureProvider? RenderTextureSource => _renderTexture;
 
-    // lasers are restricted to this slot while the dash is open on desktop
-    public Slot? SurfaceSlot => _surfaceSlot != null && !_surfaceSlot.IsDestroyed ? _surfaceSlot : null;
+    private QuickStand? _stand;
+
+    // the simple menu in a headset has a panel of its own. this component still says open and closed for it and routes the
+    // keys, but its surface, its capture and where it stands are all switched off - xlinka
+    public bool OnStand => _stand is { IsDestroyed: false, Holds: true };
+    public QuickStand? Stand => OnStand ? _stand : null;
+
+    // what the menu is drawn on. lasers are restricted to this slot while the dash is open on desktop
+    public Slot? SurfaceSlot => OnStand ? _stand!.Surface?.Slot : _surfaceSlot != null && !_surfaceSlot.IsDestroyed ? _surfaceSlot : null;
 
     // null until built
     public static UserspaceDashboard? LocalInstance { get; private set; }
@@ -157,6 +165,7 @@ public class UserspaceDashboard : UIComponent
             directorSlot.AttachComponent<SocialNotifications>();
         if (directorSlot.GetComponent<MuteCue>() == null)
             directorSlot.AttachComponent<MuteCue>();
+        _stand = (Slot.Parent ?? World!.RootSlot).AddSlot("Quick Menu").AttachComponent<QuickStand>();
         EnsureBuilt();
         ApplyOpenState();
         ScheduleRigParkAfterWarmup();
@@ -205,8 +214,9 @@ public class UserspaceDashboard : UIComponent
         // desktop cursor steers the laser over it so the laser dot is the only pointer
         bool open = IsOpen.Value;
         bool vr = input?.VR_Active ?? false;
+        bool here = open && !OnStand;
         if (_surfaceSlot != null)
-            _surfaceSlot.ActiveSelf.Value = open;
+            _surfaceSlot.ActiveSelf.Value = here;
 
         if (_displayMesh != null)
             _displayMesh.Curvature.Value = vr ? 0.5f : 0f;
@@ -227,7 +237,7 @@ public class UserspaceDashboard : UIComponent
         // offscreen UI only renders on change, the canvas flags a render after each mesh submit and we pulse the
         // viewport once for it
         // a static dash keeps its last frame at zero GPU cost, no 2x supersampled capture every frame -xlinka
-        if (open)
+        if (here)
         {
             var canvas = _canvasSlot?.GetComponent<Canvas>();
             if (canvas != null && canvas.ConsumeRenderRequested())
@@ -252,7 +262,7 @@ public class UserspaceDashboard : UIComponent
         // clicks are untouched. edit mode grips a widget instead -xlinka
         if (_grabHandle != null)
         {
-            bool movable = open && !WidgetPanel.EditMode && Engine.Current?.InputInterface?.IsVRActive == true;
+            bool movable = here && !WidgetPanel.EditMode && Engine.Current?.InputInterface?.IsVRActive == true;
             if (_grabHandle.AllowGrab.Value != movable)
                 _grabHandle.AllowGrab.Value = movable;
             if (_grabHandle.InteractionPriority.Value != -1)
@@ -272,7 +282,7 @@ public class UserspaceDashboard : UIComponent
         // late update cos common update reads a stale head, userspace updates before the session world, and the dash
         // trails
         // pointer hit-testing is fine, at cast time surface and rig poses both come from this late phase -xlinka
-        if (!IsOpen.Value)
+        if (!IsOpen.Value || OnStand)
             return;
 
         var input = Engine.Current?.InputInterface;
@@ -593,10 +603,21 @@ public class UserspaceDashboard : UIComponent
         EnsureBuilt();
         ApplyMode();
         ApplyOpenState();
+        var input = Engine.Current?.InputInterface;
+        if (OnStand)
+        {
+            var hand = OpeningHand(input!);
+            _stand!.Open(hand);
+            if (!wasOpen)
+            {
+                Haptics.Pulse(_stand.Hand != Chirality.None ? _stand.Hand : hand, TouchHaptics.Light);
+                _openMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            }
+            return;
+        }
         // placed fresh in front of the view, so movement while the dash was closed isn't carried
         _originSeen = false;
         StepOrigin(out _, out _, out _);
-        var input = Engine.Current?.InputInterface;
         if (input?.VR_Active == true)
         {
             // straight ahead again at the distance and height it was last put at. a turn to the side lasts while it
@@ -615,10 +636,12 @@ public class UserspaceDashboard : UIComponent
             _openMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     }
 
+    // the hand that has the menu button down, None for both, neither or an open nobody pressed for
     private static Chirality OpeningHand(InputInterface input)
     {
-        bool left = input.LeftController is { } l && (l.PrimaryButtonPressed || l.MenuHoldFired);
-        bool right = input.RightController is { } r && (r.PrimaryButtonPressed || r.MenuHoldFired);
+        var toggle = input.Actions?.Menu.ToggleDashboard;
+        bool left = toggle != null && input.Actions!.HandHolds(toggle, Chirality.Left);
+        bool right = toggle != null && input.Actions!.HandHolds(toggle, Chirality.Right);
         if (left == right)
             return Chirality.None;
         return left ? Chirality.Left : Chirality.Right;
@@ -630,7 +653,8 @@ public class UserspaceDashboard : UIComponent
         SetDashboardOpenFlag(false);
         // an unanswered dialog gets dropped on close, and the capture has to redraw without it or it flashes up next time
         bool asked = _dashboard?.CloseDialog() == true;
-        if (asked || _dashboard is { Simple: true })
+        Stand?.Close();
+        if (!OnStand && (asked || _dashboard is { Simple: true }))
         {
             if (_parkIn == 0)
                 World?.RunInUpdates(1, StepParking);
@@ -784,7 +808,7 @@ public class UserspaceDashboard : UIComponent
 
     public bool FeedAxis(float2 axis)
     {
-        var canvas = _canvasSlot?.GetComponent<Canvas>();
+        var canvas = OnStand ? _dashboard?.FaceCanvas : _canvasSlot?.GetComponent<Canvas>();
         if (canvas == null) return false;
         // dash hover runs under a VR* source, the laser, and a fixed (Desktop,0) feed never matches it so the wheel
         // goes to whichever pointer is over the canvas -xlinka
@@ -900,10 +924,6 @@ public class UserspaceDashboard : UIComponent
         canvas.UpdatePointer(source, pointerId, worldPoint + forward * RigReach(reach), -forward, pressed, World?.LocalUser);
     }
 
-    // share is a fraction of the surface size measured from the middle
-    internal bool Covers(in float2 share)
-        => _dashboard is not { Simple: true, Quick: { } menu } || menu.Covers(new float2(share.x * _captureWidth, share.y * _captureHeight));
-
     // reach as the same angle at the rig, hover hold and drag slop are angles at the pointers distance
     // rig scale differs from the surface so a fixed reach gives a fixed pixel count at any reach
     private float RigReach(float reach)
@@ -932,6 +952,8 @@ public class UserspaceDashboard : UIComponent
     // lifted off it -xlinka
     public bool TryCanvasToSurface(in float2 canvasPoint, out float3 position, out floatQ rotation, out float metersPerPixel)
     {
+        if (OnStand)
+            return _stand!.TryPointOn(canvasPoint, out position, out rotation, out metersPerPixel);
         position = default;
         rotation = floatQ.Identity;
         metersPerPixel = 0f;
@@ -1136,6 +1158,8 @@ public class UserspaceDashboard : UIComponent
         dash.AddScreen<WorldsScreen>("Dash.Screen.Worlds".AsLocale("Worlds").Resolve(), ActionColour.Of(ActionColour.Worlds), icon: "worlds");
         dash.AddScreen<GroupsScreen>("Dash.Screen.Groups".AsLocale("Groups").Resolve(), ActionColour.Of(ActionColour.Groups), icon: "groups");
         dash.AddScreen<PeopleScreen>("Dash.Screen.Friends".AsLocale("Friends").Resolve(), ActionColour.Of(ActionColour.Friends), icon: "friends");
+        // opened from Edit profile on your own page, not the dock
+        dash.AddScreen<ProfileScreen>(PeopleLocale.EditProfile.Resolve(), ActionColour.Of(ActionColour.Profile), showInNav: false, icon: "pencil");
         dash.AddScreen<InventoryScreen>("Dash.Screen.Inventory".AsLocale("Inventory").Resolve(), ActionColour.Of(ActionColour.Inventory),
             icon: "inventory");
         dash.AddScreen<SessionScreen>("Dash.Screen.Session".AsLocale("Session").Resolve(), ActionColour.Of(ActionColour.Session), icon: "session");
@@ -1165,8 +1189,50 @@ public class UserspaceDashboard : UIComponent
     {
         if (_dashboard == null)
             return;
-        _dashboard.SetSimple(EngineSettings.UiMode == EngineSettings.InterfaceMode.Simple);
+        bool simple = EngineSettings.UiMode == EngineSettings.InterfaceMode.Simple;
+        bool stands = simple && Engine.Current?.InputInterface?.VR_Active == true;
+        if (!stands && OnStand)
+            LeaveStand();
+        _dashboard.SetSimple(simple);
         DashGlass.SetPlain(_displayMaterial, _dashboard.Simple);
+        if (stands && !OnStand && _stand is { IsDestroyed: false })
+            TakeStand();
+    }
+
+    internal void FollowMode()
+    {
+        if (IsOpen.Value || _dashboard == null)
+            return;
+        bool simple = EngineSettings.UiMode == EngineSettings.InterfaceMode.Simple;
+        if (simple != _dashboard.Simple || (simple && Engine.Current?.InputInterface?.VR_Active == true) != OnStand)
+            ApplyMode();
+    }
+
+    // headset on, or Simple picked in one. an open menu stays open and goes on with the page it was on
+    private void TakeStand()
+    {
+        if (_grabHandle is { IsGrabbed: true, Grabber: { } grabber })
+            grabber.Release(_grabHandle);
+        _stand!.Take(_dashboard!);
+        ApplyOpenState();
+        if (IsOpen.Value)
+            _stand.Open(Chirality.None);
+    }
+
+    private void LeaveStand()
+    {
+        _stand!.GiveBack();
+        // the dash stood nowhere meanwhile, so it opens like new
+        _originSeen = false;
+        _anchorValid = false;
+        _turn = 0f;
+        _settle = 1f;
+        ApplyOpenState();
+        if (!IsOpen.Value)
+            return;
+        _wasOpen = false;
+        if (Engine.Current?.InputInterface?.VR_Active == true)
+            ResetFollowAnchor();
     }
 
     private void ApplyOpenState()
@@ -1179,7 +1245,9 @@ public class UserspaceDashboard : UIComponent
         bool runRig = open || !_rigWarmed || _parkIn > 0;
         if (_renderRig != null && !_renderRig.IsDestroyed)
             _renderRig.ActiveSelf.Value = runRig;
-        _renderTexture?.Asset?.SetRenderEnabled(runRig);
+        // the dialogs behind every prompt live on the rig and have to keep ticking while the menu stands elsewhere, only
+        // the picture stops - xlinka
+        _renderTexture?.Asset?.SetRenderEnabled(runRig && !(open && OnStand));
     }
 
     private void PositionInFrontOfFocusedView()

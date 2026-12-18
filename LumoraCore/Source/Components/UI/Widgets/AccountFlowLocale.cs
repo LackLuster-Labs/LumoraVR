@@ -41,6 +41,8 @@ public static class AccountFlowLocale
         "Too many new accounts from this connection lately. Try again later.");
     public static readonly LocaleText ErrorFailed = LocaleText.Keyed("Account.Flow.ErrorFailed",
         "The account could not be made right now. Try again in a moment.");
+    // the service turned the machine away, the same words a banned sign-in gets
+    public static readonly LocaleText ErrorSuspended = LocaleText.Keyed("Account.Flow.ErrorSuspended", "This account is suspended.");
     public static readonly LocaleText Offline = LocaleText.Keyed("Account.Flow.Offline", "You're offline.");
     public static readonly LocaleText SignInCode = LocaleText.Keyed("Account.Flow.SignInCode", "App code or recovery code");
 

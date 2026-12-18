@@ -102,9 +102,17 @@ public static class TextureGpuCache
             return false;
         var key = BuildKey(uri, variant, width, height, mipCount, intent);
         var path = GetPath(db, key);
+        if (path == null)
+            return false;
+        // a load that finds it here reads it a moment later, the cache budget must not take it in between
+        CacheUse.Touch(path);
         try
         {
-            return path != null && (File.Exists(path) || File.Exists(LegacyFileFor(Path.GetDirectoryName(path)!, key)));
+            if (File.Exists(path))
+                return true;
+            var legacy = LegacyFileFor(Path.GetDirectoryName(path)!, key);
+            CacheUse.Touch(legacy);
+            return File.Exists(legacy);
         }
         catch (Exception)
         {

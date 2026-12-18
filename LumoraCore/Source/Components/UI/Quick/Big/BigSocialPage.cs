@@ -329,6 +329,7 @@ public sealed partial class BigSocialPage : QuickPage
     private void OnSomeone(string accountId)
     {
         _dirty = true;
+        _faces.Forget(accountId);
         if (accountId == _personId)
             _person?.Stale();
     }

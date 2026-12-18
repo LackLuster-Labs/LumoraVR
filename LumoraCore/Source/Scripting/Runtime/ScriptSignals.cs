@@ -46,7 +46,7 @@ internal static class ScriptSignals
         string sent = tag ?? string.Empty;
         var found = _found is { Count: 0 } spare ? spare : new List<ScriptGraphNode>();
         _found = null;
-        Collect(target, activeOnly, ReceiverNames(receiver), signature, found);
+        Collect(ctx.World, target, activeOnly, ReceiverNames(receiver), signature, found);
         bool acted = ctx.IsActedFlow;
         var by = ctx.Cause;
         int heard = 0;
@@ -166,26 +166,173 @@ internal static class ScriptSignals
         }
     }
 
-    // nothing local to this machine is ever collected
-    private static void Collect(Slot target, bool activeOnly, string[] receivers, string? signature, List<ScriptGraphNode> into)
+    // nothing local to this machine is ever collected. receivers come in tree order under target, a slot's own before
+    // anything under it, siblings in child order, a slot's nodes in component order
+    // a send to the root walked every slot and component in the world for the few receivers there are, 18.9 ms at a
+    // join. past as many slots as the world has nodes the nodes themselves are looked at instead, same ones, same
+    // order - xlinka
+    private static void Collect(World world, Slot target, bool activeOnly, string[] receivers, string? signature, List<ScriptGraphNode> into)
     {
-        var pending = new Stack<Slot>();
-        pending.Push(target);
-        while (pending.Count > 0)
+        var registered = world?.ScriptsIfAny?.Groups.Registered;
+        if (registered == null)
         {
-            var slot = pending.Pop();
-            if (slot.IsDestroyed || slot.IsLocalElement || (activeOnly && !slot.IsActive))
-                continue;
-            foreach (var component in slot.Components)
+            Walk(target, activeOnly, receivers, signature, into, int.MaxValue);
+            return;
+        }
+        if (!target.IsRootSlot && Walk(target, activeOnly, receivers, signature, into, registered.Count))
+            return;
+        into.Clear();
+        Scan(target, activeOnly, receivers, signature, registered, into);
+    }
+
+    private static bool Listens(ScriptGraphNode node, bool activeOnly, string[] receivers, string? signature)
+        => Array.IndexOf(receivers, node.NodeType.Value) >= 0
+           && (!activeOnly || node.Enabled.Value)
+           && (signature == null || string.Equals(node.Signature.Value, signature, StringComparison.Ordinal));
+
+    [ThreadStatic]
+    private static Stack<Slot>? _pending;
+
+    // false when it gave up past budget slots, into then holds a part
+    private static bool Walk(Slot target, bool activeOnly, string[] receivers, string? signature, List<ScriptGraphNode> into, int budget)
+    {
+        var pending = _pending ??= new Stack<Slot>();
+        pending.Clear();
+        pending.Push(target);
+        int visited = 0;
+        try
+        {
+            while (pending.Count > 0)
             {
-                if (component is ScriptGraphNode { IsDestroyed: false } node && Array.IndexOf(receivers, node.NodeType.Value) >= 0
-                    && (!activeOnly || node.Enabled.Value)
-                    && (signature == null || string.Equals(node.Signature.Value, signature, StringComparison.Ordinal)))
-                    into.Add(node);
+                if (++visited > budget)
+                    return false;
+                var slot = pending.Pop();
+                if (slot.IsDestroyed || slot.IsLocalElement || (activeOnly && !slot.IsActive))
+                    continue;
+                foreach (var component in slot.Components)
+                {
+                    if (component is ScriptGraphNode { IsDestroyed: false } node && Listens(node, activeOnly, receivers, signature))
+                        into.Add(node);
+                }
+                var children = slot.Children;
+                for (int i = children.Count - 1; i >= 0; i--)
+                    pending.Push(children[i]);
             }
-            var children = slot.Children;
-            for (int i = children.Count - 1; i >= 0; i--)
-                pending.Push(children[i]);
+            return true;
+        }
+        finally
+        {
+            pending.Clear();
+        }
+    }
+
+    private readonly struct Placed
+    {
+        public readonly ScriptGraphNode Node;
+        public readonly int Start;
+        public readonly int Length;
+        public readonly int Component;
+
+        public Placed(ScriptGraphNode node, int start, int length, int component)
+        {
+            Node = node;
+            Start = start;
+            Length = length;
+            Component = component;
+        }
+    }
+
+    // reused between sends, a scan runs no graph so nothing nests inside one. every path in one list, cleared after so
+    // it never holds a gone slot or node
+    private sealed class ScanScratch : IComparer<Placed>
+    {
+        public readonly List<Placed> Found = new();
+        public readonly List<int> Paths = new();
+        public readonly List<int> Steps = new();
+        public readonly Dictionary<Slot, int> Indices = new();
+
+        // tree order, a slot's own nodes before anything under it, siblings in child order, a slot's nodes in component
+        // order
+        public int Compare(Placed a, Placed b)
+        {
+            int shared = System.Math.Min(a.Length, b.Length);
+            for (int i = 0; i < shared; i++)
+            {
+                int x = Paths[a.Start + i], y = Paths[b.Start + i];
+                if (x != y)
+                    return x.CompareTo(y);
+            }
+            if (a.Length != b.Length)
+                return a.Length.CompareTo(b.Length);
+            return a.Component.CompareTo(b.Component);
+        }
+
+        public void Clear()
+        {
+            Found.Clear();
+            Paths.Clear();
+            Steps.Clear();
+            Indices.Clear();
+        }
+    }
+
+    [ThreadStatic]
+    private static ScanScratch? _scan;
+
+    // the walk's set and order from the world's nodes: a node counts when every slot from its own up to target is there,
+    // shared and on, as the walk only goes down through those
+    private static void Scan(Slot target, bool activeOnly, string[] receivers, string? signature, IReadOnlyCollection<ScriptGraphNode> registered,
+        List<ScriptGraphNode> into)
+    {
+        var scratch = _scan ??= new ScanScratch();
+        scratch.Clear();
+        try
+        {
+            foreach (var node in registered)
+            {
+                if (node.IsDestroyed || node.Slot is not { } slot || !Listens(node, activeOnly, receivers, signature))
+                    continue;
+                if (!PathFrom(target, slot, activeOnly, scratch))
+                    continue;
+                int component = slot.Components.IndexOf(node);
+                if (component < 0)
+                    continue;
+                int start = scratch.Paths.Count;
+                for (int i = scratch.Steps.Count - 1; i >= 0; i--)
+                    scratch.Paths.Add(scratch.Steps[i]);
+                scratch.Found.Add(new Placed(node, start, scratch.Steps.Count, component));
+            }
+            if (scratch.Found.Count > 1)
+                scratch.Found.Sort(scratch);
+            foreach (var entry in scratch.Found)
+                into.Add(entry.Node);
+        }
+        finally
+        {
+            scratch.Clear();
+        }
+    }
+
+    // child indices from slot up to target into the scratch's steps, leaf first. false when the walk from target would
+    // not reach it
+    private static bool PathFrom(Slot target, Slot slot, bool activeOnly, ScanScratch scratch)
+    {
+        var steps = scratch.Steps;
+        steps.Clear();
+        for (var at = slot; ; at = at.Parent)
+        {
+            if (at == null || at.IsDestroyed || at.IsLocalElement || (activeOnly && !at.IsActive))
+                return false;
+            if (ReferenceEquals(at, target))
+                return true;
+            var parent = at.Parent;
+            if (parent == null)
+                return false;
+            if (!scratch.Indices.TryGetValue(at, out int index))
+                scratch.Indices[at] = index = parent.Children.IndexOf(at);
+            if (index < 0)
+                return false;
+            steps.Add(index);
         }
     }
 }

@@ -476,6 +476,10 @@ public class Engine : IDisposable
                 var deviceId = Environment.MachineName;
                 CDNClient = new LumoraClient(deviceId, "LumoraVR", EngineVersion.VersionString);
                 CDNClient.BuildProvider = () => Security.Integrity.BuildIdentity.TryGetHash(out var build) ? build : null;
+                // hashed machine identifiers ride along with sign-in once the account service runs device checks
+                CDNClient.DeviceEvidenceProvider = Security.DeviceTraits.EvidenceAsync;
+                Security.DeviceService.Attach(CDNClient);
+                Security.DeviceAttestation.Attach(CDNClient);
                 Security.Integrity.IntegrityGuard.Attach(this);
                 AccountSettings.Attach(CDNClient);
                 CloudVariables.Attach(CDNClient);
@@ -759,9 +763,9 @@ public class Engine : IDisposable
     private void OnRepresentedGroupChanged(Lumora.Nexus.Cloud.Cdn.RepresentedGroupInfo? group)
         => OnAccountIdentityChanged();
 
-    // the backend pushes ProfileChanged about us when our supporter tier moves, so nameplates, the Is Supporter node
-    // and the account card follow without a restart. a status or bio edit raises the same event, so only a changed
-    // supporter look is applied and hosts get no account claim for nothing -xlinka
+    // the backend pushes ProfileChanged about us when our supporter tier, name colour, picture or badges move, so
+    // nameplates, the Is Supporter node and the account card follow without a restart or a rejoin. a status or bio
+    // edit raises the same event, so only a changed look is applied and hosts get no account claim for nothing -xlinka
     private void OnOwnProfileChanged(string userId)
     {
         var client = CDNClient;
@@ -787,11 +791,13 @@ public class Engine : IDisposable
                 || ticket != System.Threading.Volatile.Read(ref _accountRefresh) || !ReferenceEquals(known, LocalAccount))
                 return;
             if (card.IsSupporter == known.IsSupporter && card.SupporterTier == known.SupporterTier
-                && card.SupporterColor.Equals(known.SupporterColor) && card.SupporterStyle == known.SupporterStyle)
+                && card.SupporterColor.Equals(known.SupporterColor) && card.SupporterStyle == known.SupporterStyle
+                && card.NameColor.Equals(known.NameColor) && card.IsStaff == known.IsStaff && card.ProfileStamp == known.ProfileStamp
+                && card.NameplateEffect == known.NameplateEffect && card.PictureHash == known.PictureHash && card.PictureMoves == known.PictureMoves)
                 return;
 
             LocalAccount = card;
-            LumoraLogger.Log($"Engine: supporter state is now {(card.IsSupporter ? "'" + card.SupporterTier + "'" : "none")}");
+            LumoraLogger.Log($"Engine: account card moved, supporter {(card.IsSupporter ? "'" + card.SupporterTier + "'" : "none")}");
             ApplyLocalAccountToWorlds();
         });
     }

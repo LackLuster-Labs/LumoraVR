@@ -15,8 +15,6 @@ namespace Lumora.Core.Components.UI;
 public class DashSurfacePortal : Component, ILaserPointerTarget, ILaserAxisTarget, ITouchSurface
 {
     private UserspaceDashboard? _dash;
-    // pointers with a press held, the whole surface stays solid for them so a drag doesnt stop at the panels edge
-    private readonly HashSet<int> _holding = new();
 
     public int InteractionTargetPriority => 1000;
 
@@ -40,7 +38,7 @@ public class DashSurfacePortal : Component, ILaserPointerTarget, ILaserAxisTarge
             return false;
 
         float distance = (world - rayOrigin).Length;
-        if (distance > maxDistance || !Solid(local, size, laser.PointerId))
+        if (distance > maxDistance)
             return false;
 
         hit = new LaserPointerHit(distance, world);
@@ -59,10 +57,6 @@ public class DashSurfacePortal : Component, ILaserPointerTarget, ILaserAxisTarge
             return;
         }
 
-        if (isPressed)
-            _holding.Add(pointerId);
-        else
-            _holding.Remove(pointerId);
         var size = SurfaceSize();
         float u = local.x / size.x + 0.5f;
         float v = 0.5f - local.y / size.y;
@@ -71,14 +65,8 @@ public class DashSurfacePortal : Component, ILaserPointerTarget, ILaserAxisTarge
 
     public void ClearLaserPointer(InteractionBeam laser, int pointerId)
     {
-        _holding.Remove(pointerId);
         Dash()?.ClearVrPointer(laser, pointerId);
     }
-
-    // in a headset the simple menu is only solid where its panel is, everywhere else the beam goes through to the world. on a
-    // monitor the whole window counts as solid - xlinka
-    private bool Solid(in float2 local, in float2 size, int pointerId)
-        => !InHeadset || _holding.Contains(pointerId) || Dash()?.Covers(new float2(local.x / size.x, local.y / size.y)) != false;
 
     public bool TryGetLaserDragPoint(InteractionBeam laser, in float3 rayOrigin, in float3 rayDirection, out float3 point)
         => TryProject(rayOrigin, rayDirection, out _, out point);
@@ -124,7 +112,7 @@ public class DashSurfacePortal : Component, ILaserPointerTarget, ILaserAxisTarge
             return false;
 
         float distance = (world - rayOrigin).Length;
-        if (distance > rayLength || !Solid(local, size, 0))
+        if (distance > rayLength)
             return false;
 
         float3 normal = Slot.Forward;
@@ -158,8 +146,6 @@ public class DashSurfacePortal : Component, ILaserPointerTarget, ILaserAxisTarge
         return mesh != null ? mesh.Size.Value : new float2(1f, 0.5625f);
     }
 
-    // hit the curved mesh not the flat z=0 plane or the laser lands off the curve. curvature 0.5 = 90 degree arc
-    // local.x stays unrolled, arc length from the centre scaled so the full width spans [-w/2, w/2] -xlinka
     private bool TryProject(in float3 origin, in float3 direction, out float2 local, out float3 world)
     {
         local = default;
@@ -171,70 +157,8 @@ public class DashSurfacePortal : Component, ILaserPointerTarget, ILaserAxisTarge
         var localDir = Slot.GlobalDirectionToLocal(direction.Normalized);
 
         var mesh = Slot.GetComponent<CurvedPlaneMesh>();
-        float curvature = mesh != null ? System.Math.Clamp(mesh.Curvature.Value, 0f, 1f) : 0f;
-        if (curvature < 0.01f)
-            return ProjectFlat(localOrigin, localDir, out local, out world);
-
-        // same numbers as CurvedPlaneMesh.BuildPlane so the hit lands on the drawn verts
-        var size = SurfaceSize();
-        float width = size.x;
-        float radius = width * 0.5f;
-        float totalAngle = MathF.PI * curvature;
-        float startAngle = (MathF.PI - totalAngle) * 0.5f;
-        float globalOffset = MathF.Sin(startAngle) * radius;
-        float widthAdjust = 1f / MathF.Cos(startAngle);
-        float rx = radius * widthAdjust;
-
-        // points satisfy (x / rx)^2 + ((g - z) / r)^2 = 1, an ellipse in XZ centred at (0, g)
-        float ox = localOrigin.x / rx, oz = (globalOffset - localOrigin.z) / radius;
-        float dx = localDir.x / rx, dz = -localDir.z / radius;
-        float a = dx * dx + dz * dz;
-        float b = 2f * (ox * dx + oz * dz);
-        float c = ox * ox + oz * oz - 1f;
-        if (a < 1e-9f)
+        if (!CurvedPlaneRay.TryHit(SurfaceSize(), mesh?.Curvature.Value ?? 0f, localOrigin, localDir, out local, out var point))
             return false;
-        float disc = b * b - 4f * a * c;
-        if (disc < 0f)
-            return false;
-        float sq = MathF.Sqrt(disc);
-
-        // nearest root in front of the ray that lands on the drawn arc
-        float tNear = (-b - sq) / (2f * a);
-        float tFar = (-b + sq) / (2f * a);
-        for (int i = 0; i < 2; i++)
-        {
-            float t = i == 0 ? tNear : tFar;
-            if (t < 0f)
-                continue;
-            var point = localOrigin + localDir * t;
-            float px = point.x / rx;
-            float pz = (globalOffset - point.z) / radius;
-            // BuildPlane has x = -cos(angle) * rx, z = g - sin(angle) * r
-            float angle = MathF.Atan2(pz, -px);
-            if (angle < startAngle - 1e-4f || angle > startAngle + totalAngle + 1e-4f)
-                continue;
-
-            float u = (angle - startAngle) / totalAngle;
-            local = new float2((u - 0.5f) * width, point.y);
-            world = Slot.LocalPointToGlobal(point);
-            return true;
-        }
-        return false;
-    }
-
-    private bool ProjectFlat(in float3 localOrigin, in float3 localDir, out float2 local, out float3 world)
-    {
-        local = default;
-        world = default;
-        if (MathF.Abs(localDir.z) < 1e-6f)
-            return false;
-
-        float t = -localOrigin.z / localDir.z;
-        if (t < 0f)
-            return false;
-
-        var point = localOrigin + localDir * t;
-        local = new float2(point.x, point.y);
         world = Slot.LocalPointToGlobal(point);
         return true;
     }

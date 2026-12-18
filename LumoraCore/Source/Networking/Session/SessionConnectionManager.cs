@@ -998,7 +998,7 @@ public partial class SessionConnectionManager : IDisposable
                     return;
                 }
 
-                var (verifiedCard, forceSilenced) = verified.Value;
+                var (verifiedCard, forceSilenced, verifiedDevices) = verified.Value;
                 var verifiedAccountId = verifiedCard.AccountId;
 
                 // threadpool continuation after the HTTP await so the grant, which creates + registers the User, goes
@@ -1013,7 +1013,8 @@ public partial class SessionConnectionManager : IDisposable
                 var req = pending.Request;
 
                 // account-scoped bans, ValidateJoinRequest only had the client-supplied machine id -xlinka
-                if (Lumora.Core.Security.BanManager.IsBanned(verifiedAccountId, req.MachineID, world))
+                // the pseudonyms catch this host's own ban of the machine under a fresh account
+                if (Lumora.Core.Security.BanManager.IsBanned(verifiedAccountId, req.MachineID, world, verifiedDevices))
                 {
                     bool held = Lumora.Core.Security.BanManager.IsHeldOut(world, verifiedAccountId, req.MachineID);
                     LumoraLogger.Warn($"[lnl] HandleJoinAuthenticate: {connection.Identifier} (account '{verifiedAccountId}') is {(held ? "held out after a kick" : "banned from this world")} - rejecting");
@@ -1057,11 +1058,18 @@ public partial class SessionConnectionManager : IDisposable
 
                 LumoraLogger.Log($"[lnl] HandleJoinAuthenticate: {connection.Identifier} authenticated (account='{verifiedAccountId}', silenced={forceSilenced}) - granting");
                 RememberLogin(conn, verifiedAccountId, req.AccountSessionId);
-                world.RunSynchronously(() => SendJoinGrant(conn, verifiedCard, req.MachineID, forceSilenced, verdict.Role));
+                world.RunSynchronously(() =>
+                {
+                    SendJoinGrant(conn, verifiedCard, req.MachineID, forceSilenced, verdict.Role);
+                    RememberDevicesAfterGrant(conn, verifiedDevices);
+                });
                 return;
             }
 
-            var guestRefusal = CheckGroupDoor(string.Empty) ?? CheckFriendsDoor(string.Empty) ?? CheckPrivateDoor(string.Empty)
+            // no account, local network only. checked here on the address the guest really came from, whatever its
+            // own game said up front
+            var guestRefusal = (GuestDoor.IsLocalConnection(connection) ? null : GuestDoor.Refusal)
+                ?? CheckGroupDoor(string.Empty) ?? CheckFriendsDoor(string.Empty) ?? CheckPrivateDoor(string.Empty)
                 ?? (IsMature ? AgeJoinGate.GuestRefusal : null);
             if (guestRefusal != null)
             {
@@ -1185,7 +1193,7 @@ public partial class SessionConnectionManager : IDisposable
         return SessionInvites.Admits(world, verifiedAccountId) ? null : PrivateRefusal;
     }
 
-    private async Task<(AccountCard card, bool forceSilenced)?> VerifyAccountAsync(string accountUserId, string accountSessionId, byte[] nonce, byte[] accountSignature, string context,
+    private async Task<(AccountCard card, bool forceSilenced, IReadOnlyList<string> devices)?> VerifyAccountAsync(string accountUserId, string accountSessionId, byte[] nonce, byte[] accountSignature, string context,
         byte[]? linkBinding, Action<string>? refused = null)
     {
         var cdn = Engine.Current?.CDNClient;
@@ -1199,9 +1207,17 @@ public partial class SessionConnectionManager : IDisposable
 
         // session id lets the account service withhold the key from a session registered under a different build than
         // this login reported
-        var (publishedKey, keyRefusal) = await cdn.GetSessionPublicKeyAsync(accountUserId, accountSessionId, World?.Session?.Metadata?.SessionId, IsMature);
+        var joiner = await cdn.GetJoinerKeyAsync(accountUserId, accountSessionId, World?.Session?.Metadata?.SessionId, IsMature);
+        var (publishedKey, keyRefusal, devices) = (joiner.Key, joiner.Refusal, joiner.Devices);
         if (publishedKey == null)
         {
+            // a machine under a ban: an account level one, or a public level one in someone else's session
+            if (keyRefusal == DeviceBannedCode || keyRefusal == DevicePublicBannedCode)
+            {
+                LumoraLogger.Warn($"[lnl] VerifyAccount: the account service says {accountUserId} is on a banned machine ({keyRefusal}).");
+                refused?.Invoke(SessionModeration.BannedRefusal);
+                return null;
+            }
             if (keyRefusal == AccountEmail.NotVerifiedCode)
             {
                 LumoraLogger.Warn($"[lnl] VerifyAccount: the account service holds {accountUserId} back until its email is verified.");
@@ -1267,7 +1283,10 @@ public partial class SessionConnectionManager : IDisposable
             return null;
         }
 
-        return (card, forceSilenced);
+        // a machine muted or made a spectator by a ban at that level gets the same as the account would
+        if (joiner.Muted || joiner.Spectator)
+            forceSilenced = true;
+        return (card, forceSilenced, devices);
     }
 
     // removal runs inside the world update cos transports raise disconnects on network threads

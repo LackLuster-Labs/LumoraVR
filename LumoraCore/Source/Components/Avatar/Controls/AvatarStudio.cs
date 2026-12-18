@@ -1722,7 +1722,7 @@ public sealed class AvatarStudio : Component
                 else
                     AvatarCalibration.AutoPlaceQuadReferences(avatar, quadrupedIk.Rig.Target, rig);
             }
-            quadrupedIk.GenerateBodyColliders();
+            quadrupedIk.GenerateBodyColliders(again: true);
         }
         else
         {
@@ -1733,7 +1733,7 @@ public sealed class AvatarStudio : Component
             AvatarCalibration.AlignAvatarFacing(avatar, rig);
             if (!BuildReferencesFromMarkers(avatar))
                 AvatarCalibration.AutoPlaceReferences(avatar, rig, CalibrateFeet.Value, CalibratePelvis.Value);
-            avatarIk.GenerateBodyColliders();
+            avatarIk.GenerateBodyColliders(again: true);
         }
 
         // unworn avatar grabbable, coarse body colliders + one root Grabbable

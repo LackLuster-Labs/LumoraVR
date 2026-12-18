@@ -89,10 +89,10 @@ public sealed class ModelImportPanel : ImportPanel
         var body = SetupSection(ui, ImportLocale.ModelQuestion, backButton: false);
         AnswerNote(body);
         SetupGrid(body);
-        GridButton(body, ImportLocale.Regular, PresetRegular);
-        GridButton(body, ImportLocale.ModelVertexColor, PresetVertexColor);
-        GridButton(body, ImportLocale.ModelAdvanced, () => OpenPage(MenuCustom));
-        GridButton(body, ImportLocale.AsRaw, AsRawFile, BackColor);
+        GridButton(body, ImportLocale.Regular, PresetRegular, icon: "package");
+        GridButton(body, ImportLocale.ModelVertexColor, PresetVertexColor, icon: "material");
+        GridButton(body, ImportLocale.ModelAdvanced, () => OpenPage(MenuCustom), icon: "settings");
+        GridButton(body, ImportLocale.AsRaw, AsRawFile, BackColor, icon: "document");
     }
 
     public void PresetRegular()
@@ -134,8 +134,8 @@ public sealed class ModelImportPanel : ImportPanel
         AnswerNote(body);
         TextureSizeButton(body, MaxTextureSize, MenuFinish);
         SetupGrid(body);
-        GridButton(body, ImportLocale.ModelImport, RunImport, primary: true);
-        GridButton(body, ImportLocale.ModelAdvanced, () => OpenPage(MenuCustom));
+        GridButton(body, ImportLocale.ModelImport, RunImport, primary: true, icon: "save");
+        GridButton(body, ImportLocale.ModelAdvanced, () => OpenPage(MenuCustom), icon: "settings");
     }
 
     // preset vertex colours never persist into later ordinary imports
@@ -383,6 +383,7 @@ public sealed class ModelImportPanel : ImportPanel
     }
 
     private readonly HashSet<string> _openGroups = new(StringComparer.Ordinal);
+    private DashScrollbar? _bar;
 
     private const float GroupHeaderHeight = 46f;
     private const float OptionRowHeight = 54f;
@@ -391,14 +392,14 @@ public sealed class ModelImportPanel : ImportPanel
     private void MenuCustom(UIBuilder ui)
     {
         var body = SetupSection(ui, L("Title", "Advanced Settings"));
-        var list = ScrollContent(body);
+        var list = ScrollContent(body, out _bar);
         TextureSizeButton(list, MaxTextureSize, MenuCustom);
         foreach (var group in Groups)
             BuildGroup(list, group);
 
         SetupGrid(body);
-        GridButton(body, L("Reset", "Defaults"), ResetAnswers, BackColor);
-        GridButton(body, L("Import", "Import Model"), RunImport, primary: true);
+        GridButton(body, L("Reset", "Defaults"), ResetAnswers, BackColor, icon: "undo");
+        GridButton(body, L("Import", "Import Model"), RunImport, primary: true, icon: "save");
     }
 
     private void BuildGroup(UIBuilder list, Group group)
@@ -412,7 +413,7 @@ public sealed class ModelImportPanel : ImportPanel
         headerElement.PreferredHeight.Value = GroupHeaderHeight;
         var panel = header.AttachComponent<RoundedPanel>();
         panel.Color.Value = DashTheme.Surface;
-        panel.OutlineColor.Value = DashTheme.OutlineStrong;
+        panel.OutlineColor.Value = DashTheme.Outline;
         panel.OutlineThickness.Value = DashTheme.OutlineWidth;
         panel.CornerRadius.Value = DashTheme.RadiusControl;
         var row = header.AttachComponent<HorizontalLayout>();
@@ -445,11 +446,15 @@ public sealed class ModelImportPanel : ImportPanel
         summary.HorizontalAlignment.Value = TextHorizontalAlignment.Right;
         summary.VerticalAlignment.Value = TextVerticalAlignment.Middle;
 
-        hb.PushStyle().MinWidth(16f).PreferredWidth(16f).FlexibleWidth(0f);
-        var sign = hb.Text(open ? "-" : "+", DashTheme.FontHeading, DashTheme.TextDim);
-        hb.PopStyle();
-        sign.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
-        sign.VerticalAlignment.Value = TextVerticalAlignment.Middle;
+        var signSlot = header.AddSlot("Sign");
+        signSlot.AttachComponent<RectTransform>();
+        var signElement = signSlot.AttachComponent<LayoutElement>();
+        signElement.MinWidth.Value = 18f;
+        signElement.PreferredWidth.Value = 18f;
+        signElement.FlexibleWidth.Value = 0f;
+        var openIcon = PaneIcons.Provider(Slot, "chevron-down");
+        var shutIcon = PaneIcons.Provider(Slot, "forward");
+        var sign = PaneIcons.Centred(signSlot, open ? openIcon : shutIcon, DashTheme.TextDim, 16f);
 
         var content = list.Root.AddSlot(group.Name + " Options");
         content.AttachComponent<RectTransform>();
@@ -488,9 +493,11 @@ public sealed class ModelImportPanel : ImportPanel
                 return;
             bool nowOpen = !content.ActiveSelf.Value;
             content.ActiveSelf.Value = nowOpen;
-            sign.Content.Value = nowOpen ? "-" : "+";
+            sign.Texture.Target = nowOpen ? openIcon : shutIcon;
             if (nowOpen) _openGroups.Add(group.Name);
             else _openGroups.Remove(group.Name);
+            // the list changed height under the bar, layout lands a frame or two later
+            RunInUpdates(2, () => _bar?.Refresh());
         };
         var driver = button.AddStateTint(panel.Color, DashTheme.Surface, TintBlend.Replace);
         driver.HoverColor.Value = DashTheme.SurfaceHover;
@@ -511,20 +518,35 @@ public sealed class ModelImportPanel : ImportPanel
         layout.StretchWidth.Value = false;
         layout.StretchHeight.Value = true;
 
-        var rb = new UIBuilder(row).SetStyle(ui.Style);
-        rb.PushStyle().MinWidth(28f).PreferredWidth(28f).FlexibleWidth(0f);
-        rb.Checkbox(toggle.Field.Value, (_, v) =>
+        // the whole row flips it, the switch alone is a small target for a beam
+        var hover = row.AttachComponent<RoundedPanel>();
+        hover.Color.Value = color.Transparent;
+        hover.CornerRadius.Value = DashTheme.RadiusControl;
+        var switchSlot = row.AddSlot("Switch");
+        switchSlot.AttachComponent<RectTransform>();
+        var switchElement = switchSlot.AttachComponent<LayoutElement>();
+        switchElement.MinWidth.Value = ToggleSwitch.TrackWidth;
+        switchElement.PreferredWidth.Value = ToggleSwitch.TrackWidth;
+        switchElement.FlexibleWidth.Value = 0f;
+        var knob = ToggleSwitch.Build(switchSlot, null, worded: false);
+        knob.SetValue(toggle.Field.Value, true);
+
+        Words(row, ui.Style, toggle.Label, toggle.Hint);
+
+        var button = row.AttachComponent<Button>();
+        var tint = button.AddStateTint(hover.Color, color.Transparent, TintBlend.Replace);
+        tint.HoverColor.Value = DashTheme.SurfaceHover.WithAlpha(0.6f);
+        tint.PushedColor.Value = DashTheme.SurfacePressed.WithAlpha(0.7f);
+        button.Clicked += (_, _) =>
         {
             if (!CanInteract)
                 return;
-            toggle.Field.Value = v;
+            toggle.Field.Value = !toggle.Field.Value;
+            knob.SetValue(toggle.Field.Value, true);
             if (ReferenceEquals(toggle.Field, ImportVertexColors))
                 _vertexColorsByPreset = false;
             changed();
-        });
-        rb.PopStyle();
-
-        Words(row, ui.Style, toggle.Label, toggle.Hint);
+        };
     }
 
     private void Words(Slot row, UIStyle style, LocaleText label, LocaleText hint)
@@ -623,7 +645,7 @@ public sealed class ModelImportPanel : ImportPanel
         var label = _perMaterial.Count > 0
             ? L("PerMaterialCount", "Per Material ({0} set)").WithArgs(_perMaterial.Count)
             : L("PerMaterial", "Per Material");
-        var button = ActionButton(ui, label, () => { if (CanInteract) OpenPage(MenuPerMaterial); });
+        var button = ActionButton(ui, label, () => { if (CanInteract) OpenPage(MenuPerMaterial); }, icon: "material");
         var element = button.Slot.GetComponent<LayoutElement>();
         if (element != null)
         {
@@ -660,7 +682,7 @@ public sealed class ModelImportPanel : ImportPanel
         {
             _perMaterial.Clear();
             Wizard?.Refresh();
-        }, BackColor);
+        }, BackColor, icon: "undo");
     }
 
     private void MaterialRow(UIBuilder ui, string name)

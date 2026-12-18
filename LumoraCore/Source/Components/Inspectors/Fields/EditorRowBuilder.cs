@@ -51,15 +51,7 @@ public static class EditorRowBuilder
         {
             var actions = row.AttachComponent<MemberActionsRelay>();
             actions.TargetMember.Target = actionTarget;
-            ui.PushStyle();
-            ui.MinWidth(InspectorUI.ActionsWidth);
-            ui.PreferredWidth(InspectorUI.ActionsWidth);
-            ui.FlexibleWidth(0f);
-            ui.PushStyle();
-            ui.TextColor(InspectorUI.MutedColor);
-            ui.Button("…", actions.OnActionsPressed);
-            ui.PopStyle();
-            ui.PopStyle();
+            Dots(ui, actions);
         }
 
         // FIXED label width so the editor always gets ALL the remaining row width
@@ -67,7 +59,7 @@ public static class EditorRowBuilder
         ui.MinWidth(InspectorUI.LabelMinWidth);
         ui.PreferredWidth(InspectorUI.LabelWidth);
         ui.FlexibleWidth(0f);
-        var label = ui.Text($"{name}:", InspectorUI.FontSize, driven ? InspectorUI.DrivenColor : InspectorUI.MutedColor);
+        var label = ui.Text(name, InspectorUI.FontSize, driven ? InspectorUI.DrivenColor : InspectorUI.LabelColor);
         InspectorUI.FillParent(label.RectTransform!);
         label.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
         label.VerticalAlignment.Value = TextVerticalAlignment.Middle;
@@ -79,8 +71,8 @@ public static class EditorRowBuilder
             var tint = row.AttachComponent<MemberStateTint>();
             tint.TargetMember.Target = stateTarget;
             tint.Label.Target = label;
-            tint.BaseColor.Value = InspectorUI.MutedColor;
-            if (proxySource?.GrabArea.Target?.GetComponent<Image>() is { } chip)
+            tint.BaseColor.Value = InspectorUI.LabelColor;
+            if (proxySource?.GrabArea.Target?.GetComponent<GripPill>() is { } chip)
             {
                 tint.ChipTint.Target = chip.Tint;
                 tint.ChipBaseColor.Value = MemberKindColor(member, driven: false);
@@ -127,6 +119,19 @@ public static class EditorRowBuilder
     internal static int RowCount(ISyncMember member)
         => IsComposite(member) ? 1 + CompositeFields(member.GetType()).Length : 1;
 
+    // the member menu, its own backing drawn as the dots so the row has no slot for them
+    internal static void Dots(UIBuilder ui, MemberActionsRelay actions)
+    {
+        ui.PushStyle();
+        ui.MinWidth(InspectorUI.ActionsWidth);
+        ui.PreferredWidth(InspectorUI.ActionsWidth);
+        ui.FlexibleWidth(0f);
+        var slot = ui.Next("Actions");
+        ui.PopStyle();
+        var button = InspectorLook.MarkButton(slot, "more", 15f, InspectorLook.Dots, InspectorLook.Ink, InspectorUI.AccentColor);
+        button.SetAction(actions.OnActionsPressed);
+    }
+
     private static void BuildComposite(ISyncMember member, string name, Slot container, Slot themeContext)
     {
         var header = InspectorUI.FixedRow(container, name, InspectorUI.RowHeight, out var ui, themeContext);
@@ -140,7 +145,7 @@ public static class EditorRowBuilder
 
         ui.PushStyle();
         ui.FlexibleWidth(1f);
-        var label = ui.Text($"{name}:", InspectorUI.FontSize, InspectorUI.MutedColor);
+        var label = ui.Text(name, InspectorUI.FontSize, InspectorUI.LabelColor);
         InspectorUI.FillParent(label.RectTransform!);
         label.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
         label.VerticalAlignment.Value = TextVerticalAlignment.Middle;
@@ -311,7 +316,19 @@ public static class EditorRowBuilder
             var fields = type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
             if (fields.Length > 0 && fields.Length <= 6)
             {
-                ui.HorizontalLayout(InspectorUI.ColumnSpacing);
+                // an empty editor slot with its own row layout takes the lanes itself, a wrapper between them is a
+                // slot per row for nothing
+                var lanes = ReferenceEquals(ui.Root, editorSlot) && editorSlot.ChildCount == 0
+                    ? editorSlot.GetComponent<Helio.UI.Layout.HorizontalLayout>() : null;
+                if (lanes != null)
+                {
+                    lanes.Spacing.Value = InspectorUI.ColumnSpacing;
+                    lanes.StretchHeight.Value = true;
+                }
+                else
+                {
+                    ui.HorizontalLayout(InspectorUI.ColumnSpacing);
+                }
                 foreach (var structField in fields)
                 {
                     ui.PushStyle();
@@ -327,7 +344,8 @@ public static class EditorRowBuilder
                     ui.Ascend();
                     ui.PopStyle();
                 }
-                ui.Ascend();
+                if (lanes == null)
+                    ui.Ascend();
                 return;
             }
         }

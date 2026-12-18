@@ -218,9 +218,24 @@ public class LinkManager
         foreach (var user in world.GetAllUsers())
         {
             if (user.HoldsByte(authorByte))
-                return OwnWiring(link, target) || MayWrite(user, target);
+                return !FrozenWorldRefuses(user, target) && (OwnWiring(link, target) || MayWrite(user, target));
         }
         return false;
+    }
+
+    // a drive is part of the worlds shape. in a frozen world, or from someone who may not build, one a guest made
+    // lands only on what that guest made or on their own body, never on world content even inside a prop they hold.
+    // the host makes the worlds own drives and user record members are judged by MayWrite -xlinka
+    private bool FrozenWorldRefuses(User? user, ILinkable target)
+    {
+        if (World?.DataModelPermissions is not { Enabled: true } permissions || user == null || user.IsHost
+            || !permissions.FreezesWireFor(user))
+            return false;
+        var slot = ObjectBoundary.SlotOf(target as IWorldElement);
+        if (slot == null || user.HoldsByte(slot.ReferenceID.GetUserByte()))
+            return false;
+        Lumora.Warden.IPermissionTarget gateSlot = slot;
+        return !ReferenceEquals(slot.ActiveUser, user) || gateSlot.IsCarriedBy(user);
     }
 
     // link inside the held or worn object it drives is the object working, not its author reaching into the user
@@ -328,7 +343,7 @@ public class LinkManager
             return MessageValidity.Valid;
 
         // the links author has to be allowed to write the target, drive or hook. see AuthorMayLink
-        if (!OwnWiring(link, target) && !MayWrite(sender, target))
+        if (FrozenWorldRefuses(sender, target) || (!OwnWiring(link, target) && !MayWrite(sender, target)))
         {
             return MessageValidity.Conflict;
         }

@@ -450,7 +450,8 @@ public static partial class Inventory
     public static Task<InventoryResult> SaveItemAsync(Slot slot, string? name, string? folderId, byte[]? picture)
         => SaveItemAsync(slot, name, OwnFolder(folderId), picture);
 
-    public static Task<InventoryResult> SaveItemAsync(Slot slot, string? name, InventoryPlace place, byte[]? picture = null)
+    // over = the id of a saved item this replaces, it keeps its own name and folder
+    public static Task<InventoryResult> SaveItemAsync(Slot slot, string? name, InventoryPlace place, byte[]? picture = null, string? over = null)
     {
         if (slot == null || slot.IsDestroyed || slot.World == null)
             return Task.FromResult(InventoryResult.Failure(InventoryLocale.NothingToSave.Resolve()));
@@ -479,7 +480,7 @@ public static partial class Inventory
             return Task.FromResult(InventoryResult.Failure(InventoryLocale.PackFailed(label, ex.Message).Resolve()));
         }
         var image = picture == null && kind == ImageKind ? PictureOf(slot)?.URL.Value : null;
-        return SavePicturedAsync(slot, tree, label, kind, place, picture, image);
+        return SavePicturedAsync(slot, tree, label, kind, place, picture, image, over);
     }
 
     // the item as the inventory keeps it, with where it sat noted so it comes back the same size. world update thread
@@ -514,7 +515,7 @@ public static partial class Inventory
     // never the handed image, files are by content so dropping the cards copy after upload deletes the photo
     // from the world it stands in. nasty -xlinka
     private static async Task<InventoryResult> SavePicturedAsync(Slot slot, Persistence.DataTreeDictionary tree, string label,
-        string kind, InventoryPlace place, byte[]? picture, Uri? image)
+        string kind, InventoryPlace place, byte[]? picture, Uri? image, string? over)
     {
         byte[]? card = null;
         // decoded off the world thread, a large picture is a long decode
@@ -527,7 +528,7 @@ public static partial class Inventory
                 : null).ConfigureAwait(false);
         }
         card ??= await Photos.ItemThumbnail.CaptureAsync(slot).ConfigureAwait(false);
-        return await InventorySync.SaveAsync(tree, ItemExtension, label, kind, place, card, null).ConfigureAwait(false);
+        return await InventorySync.SaveAsync(tree, ItemExtension, label, kind, place, card, null, over).ConfigureAwait(false);
     }
 
     public static async Task<string?> TopFolderAsync(string name)

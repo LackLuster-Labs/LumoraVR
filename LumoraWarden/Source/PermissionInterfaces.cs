@@ -56,6 +56,12 @@ public interface IPermissionActor
     // true when a running graphs nodes are wholly this users, under their root, minted by them, untouched by anyone else since
     bool IsOwnGraphOf(IPermissionActor user) => false;
 
+    // a graph a persons game made a node of, read off the allocation bytes. false for a graph wholly the worlds
+    bool IsPersonMade => false;
+
+    // the person holding the byte of the first such node while they are here, else null
+    IPermissionActor? Maker => null;
+
     // from the users own record, only written by that machine so `other` cant forge it
     bool AllowsEditsBy(IPermissionActor other) => false;
 }
@@ -105,6 +111,10 @@ public interface IPermissionTarget
     bool IsSlotPlacement => false;
 
     bool IsUiState => false;
+
+    // a member the world hands people to work, a controls value, a press or graph target, a players state. only read
+    // on the host for StrictWorldWrites
+    bool IsOperable => false;
 
     // a value the host keeps for everyone off the session, an orbs user count. its components own pass on the host
     // writing it is upkeep on what the world or the host made, whoever holds it

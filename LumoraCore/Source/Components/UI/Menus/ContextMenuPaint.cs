@@ -6,12 +6,12 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// ours are dark plates with a quiet wash of their colour, the icon carries it and the words stay near white. a painted one
-// keeps the colour it was given and the words go dark or light to read on it. hovered and in use only show by
-// brightness, rim and shape, never by another colour - xlinka
+// a slice of ours is bare dark ring with its colour on the rim and on the icon. under the pointer or in use the whole slice
+// fills. one painted by its maker is always filled with exactly that colour and the words go dark or light to read on it.
+// what state its in also shows by shape and brightness, never by colour alone - xlinka
 internal static class ContextMenuPaint
 {
-    // Tone is the icon and the rim, the rest are plate colours
+    // Tone is the icon and the rim, the rest fill a slice
     public readonly struct Hue
     {
         public readonly color Tone;
@@ -19,20 +19,26 @@ internal static class ContextMenuPaint
         public readonly color Hover;
         public readonly color On;
 
-        public Hue(float hue, float lightness, float chroma)
+        public Hue(float hue, float lightness, float chroma, float strength = 1f)
         {
             Tone = ActionColour.Shade(lightness, chroma, hue);
-            Rest = ActionColour.Shade(0.345f, 0.054f, hue);
-            Hover = ActionColour.Shade(0.43f, 0.07f, hue);
-            On = ActionColour.Shade(0.475f, 0.085f, hue);
+            Rest = ActionColour.Shade(0.345f, 0.054f * strength, hue);
+            On = ActionColour.Shade(0.36f, 0.07f * strength, hue);
+            Hover = ActionColour.Shade(0.50f, 0.10f * strength, hue);
         }
     }
 
     public struct Look
     {
+        // 0 = a thin arc on the rim, 1 = the whole slice
+        public float Fill;
+        // past the rim, 0 to 1
+        public float Out;
         public color Ground;
         public color Edge;
         public float EdgeWidth;
+        // what the words stand on once it has settled
+        public color Under;
         // Ink = words, Glyph = icon, Mark = switch or dot
         public color Ink;
         public color Glyph;
@@ -40,53 +46,89 @@ internal static class ContextMenuPaint
     }
 
     private static readonly Hue[] Hues = MakeHues();
-    public static readonly Hue Red = new(21f, 0.74f, 0.115f);
+    // the one that has to look like red and not like brown
+    public static readonly Hue Red = new(21f, 0.70f, 0.18f, 1.6f);
 
     private static Hue[] MakeHues()
     {
         var hues = new Hue[ActionColour.Count];
         for (int slot = 0; slot < hues.Length; slot++)
-            hues[slot] = ActionColour.IsLight(slot) ? new Hue(ActionColour.HueOf(slot), 0.85f, 0.08f) : new Hue(ActionColour.HueOf(slot), 0.76f, 0.10f);
+            hues[slot] = ActionColour.IsLight(slot) ? new Hue(ActionColour.HueOf(slot), 0.83f, 0.13f) : new Hue(ActionColour.HueOf(slot), 0.72f, 0.16f);
         return hues;
     }
 
     public static Hue Of(int slot) => Hues[((slot % Hues.Length) + Hues.Length) % Hues.Length];
 
     // a little see through, but not enough for a white sky to wash the words out
-    public const float Cover = 0.97f;
+    public const float Cover = 0.985f;
 
-    private static readonly color Grey = DashTheme.Surface;
+    public static readonly color Plate = DashTheme.Panel.WithAlpha(Cover);
     private static readonly color GreyInk = color.Lerp(DashTheme.TextDim, DashTheme.Text, 0.1f);
-    private static readonly color Hairline = new(1f, 1f, 1f, 0.12f);
+    private static readonly color GreyRim = GreyInk.WithAlpha(0.16f);
 
-    public static Look Calm(in Hue hue, bool enabled, bool switchable, float on, float hover, bool pressed)
+    public static Look Calm(in Hue hue, bool enabled, float on, float hover, bool pressed)
     {
         if (!enabled)
         {
             return new Look
             {
-                Ground = Grey.WithAlpha(Cover),
-                Edge = Hairline,
-                EdgeWidth = 1f,
+                Ground = GreyRim,
+                Edge = color.Transparent,
+                Under = Plate,
                 Ink = GreyInk,
-                Glyph = color.Lerp(GreyInk, hue.Tone, 0.25f).WithAlpha(0.7f),
+                Glyph = color.Lerp(GreyInk, hue.Tone, 0.25f).WithAlpha(0.6f),
                 Mark = GreyInk,
             };
         }
-        var rest = switchable ? color.Lerp(hue.Rest, hue.On, on) : hue.Rest;
-        var ground = color.Lerp(rest, switchable ? color.Lerp(hue.Hover, hue.On, on) : hue.Hover, hover);
+        var filled = color.Lerp(hue.On, hue.Hover, hover);
         if (pressed)
-            ground = color.Lerp(ground, DashTheme.Backdrop, 0.35f);
-        var lit = color.Lerp(hue.Tone, DashTheme.Text, 0.55f);
+            filled = color.Lerp(filled, DashTheme.Backdrop.WithAlpha(1f), 0.45f);
+        float fill = MathF.Max(on, hover);
+        var lit = color.Lerp(hue.Tone, color.White, 0.35f);
         return new Look
         {
+            Fill = fill,
+            Out = hover * (pressed ? 0.3f : 1f),
+            Ground = color.Lerp(hue.Tone.WithAlpha(0.88f), filled, fill),
+            Edge = color.Lerp(hue.Tone, lit, pressed ? 1f : 0f).WithAlpha(fill),
+            EdgeWidth = 1.3f + 0.5f * hover,
+            Under = fill > 0f ? color.Lerp(Plate, filled, fill) : Plate,
+            Ink = color.Lerp(DashTheme.Text, color.White, hover),
+            Glyph = color.Lerp(hue.Tone, color.White, hover),
+            Mark = color.Lerp(hue.Tone, color.White, hover),
+        };
+    }
+
+    // the pieces outside the ring are always filled, quietly
+    public static Look Piece(in Hue hue, bool enabled, float hover, bool pressed)
+    {
+        if (!enabled)
+        {
+            return new Look
+            {
+                Fill = 1f,
+                Ground = Plate,
+                Edge = color.White.WithAlpha(0.03f),
+                EdgeWidth = 1f,
+                Under = Plate,
+                Ink = GreyInk,
+                Glyph = color.Lerp(GreyInk, hue.Tone, 0.25f).WithAlpha(0.6f),
+                Mark = GreyInk,
+            };
+        }
+        var ground = color.Lerp(hue.Rest, hue.Hover, hover);
+        if (pressed)
+            ground = color.Lerp(ground, DashTheme.Backdrop.WithAlpha(1f), 0.45f);
+        return new Look
+        {
+            Fill = 1f,
             Ground = ground.WithAlpha(Cover),
-            Edge = color.Lerp(hue.Tone.WithAlpha(0.32f + 0.6f * on), lit, hover),
-            EdgeWidth = 1f + MathF.Max(1.25f * hover, on),
-            Ink = DashTheme.Text,
-            // the icon brightens along with the plate so the contrast stays the same
-            Glyph = color.Lerp(hue.Tone, lit, MathF.Max(hover, on * 0.7f)),
-            Mark = color.Lerp(hue.Tone, lit, on * 0.5f),
+            Edge = hue.Tone.WithAlpha(0.55f + 0.45f * hover),
+            EdgeWidth = 1.1f + 0.5f * hover,
+            Under = ground.WithAlpha(Cover),
+            Ink = color.Lerp(DashTheme.Text, color.White, hover),
+            Glyph = color.Lerp(hue.Tone, color.White, hover),
+            Mark = hue.Tone,
         };
     }
 
@@ -95,10 +137,12 @@ internal static class ContextMenuPaint
         var read = InkOn(paint);
         var ink = words ?? read;
         bool dark = Luminance(read) < Luminance(paint);
-        // hover moves the plate colour away from the words, so contrast only ever goes up
+        // hover moves the slice away from the words, so contrast only ever goes up
         var ground = color.Lerp(paint, dark ? color.White : color.Black, 0.16f * hover + (pressed ? 0.12f : 0f));
         var look = new Look
         {
+            Fill = 1f,
+            Out = hover * (pressed ? 0.3f : 1f),
             Ground = ground.WithAlpha(1f),
             Edge = read.WithAlpha(0.22f + 0.78f * MathF.Max(hover, on)),
             EdgeWidth = 1f + 1.25f * MathF.Max(hover, on),
@@ -108,11 +152,12 @@ internal static class ContextMenuPaint
         };
         if (!enabled)
         {
-            look.Ground = color.Lerp(paint, Grey, 0.65f).WithAlpha(1f);
-            look.Edge = Hairline;
+            look.Ground = color.Lerp(paint, DashTheme.Surface, 0.65f).WithAlpha(1f);
+            look.Edge = GreyRim;
             look.EdgeWidth = 1f;
             look.Ink = look.Glyph = look.Mark = InkOn(look.Ground);
         }
+        look.Under = look.Ground;
         return look;
     }
 

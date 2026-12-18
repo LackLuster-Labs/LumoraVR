@@ -189,6 +189,7 @@ public sealed partial class QuickMenu
         ListingStyle.SetActive(_big, big);
         if (!swapped)
             return;
+        _dash?.RefitFace();
         Layout();
         Refresh();
     }

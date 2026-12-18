@@ -130,7 +130,7 @@ public sealed class UnityPackageImportPanel : ImportPanel
             int files = entries.Select(c => c.SourcePath).Distinct().Count();
             var shown = listing;
             ActionButton(body, Count(listing, entries.Count, files),
-                () => { if (CanInteract) OpenPage(ui2 => BuildListing(ui2, shown)); });
+                () => { if (CanInteract) OpenPage(ui2 => BuildListing(ui2, shown)); }, icon: "files");
         }
 
         Spacer(body, 8f);
@@ -144,8 +144,8 @@ public sealed class UnityPackageImportPanel : ImportPanel
 
         Spacer(body, 8f);
         SetupGrid(section);
-        GridButton(section, ImportLocale.AsRaw, AsRawFile, BackColor);
-        GridButton(section, ImportLocale.Close, () => Slot.Destroy());
+        GridButton(section, ImportLocale.AsRaw, AsRawFile, BackColor, icon: "document");
+        GridButton(section, ImportLocale.Close, () => Slot.Destroy(), icon: "close");
     }
 
     // what the package is for shown first, its avatars, else a world that really is one, else whatever comes first
@@ -180,7 +180,8 @@ public sealed class UnityPackageImportPanel : ImportPanel
                 Line(body, candidate.SourceName, 12f, MutedColor);
             }
             var picked = candidate;
-            ActionButton(body, modelFile ? Path.GetFileName(candidate.SourcePath) : candidate.Name, () => Pick(picked), primary: candidate.IsAvatar);
+            ActionButton(body, modelFile ? Path.GetFileName(candidate.SourcePath) : candidate.Name, () => Pick(picked), primary: candidate.IsAvatar,
+                icon: candidate.IsAvatar ? "avatar" : candidate.IsWorld ? "worlds" : "package");
         }
     }
 
@@ -277,8 +278,8 @@ public sealed class UnityPackageImportPanel : ImportPanel
 
         Spacer(body, 8f);
         SetupGrid(section);
-        GridButton(section, UnityImportLocale.AsAvatar, () => RunImport(asAvatar: true), primary: c.IsAvatar);
-        GridButton(section, UnityImportLocale.AsObject, () => RunImport(asAvatar: false), primary: !c.IsAvatar);
+        GridButton(section, UnityImportLocale.AsAvatar, () => RunImport(asAvatar: true), primary: c.IsAvatar, icon: "avatar");
+        GridButton(section, UnityImportLocale.AsObject, () => RunImport(asAvatar: false), primary: !c.IsAvatar, icon: "package");
     }
 
     private void BuildWorldCandidate(UIBuilder ui, UnityImportCandidate c)
@@ -293,9 +294,9 @@ public sealed class UnityPackageImportPanel : ImportPanel
         Line(body, UnityImportLocale.WorldScripts, 12f, LossColor);
         Spacer(body, 8f);
         SetupGrid(section);
-        GridButton(section, UnityImportLocale.OpenAsNewWorld, RunNewWorldImport, primary: true);
-        GridButton(section, UnityImportLocale.ImportWorld, RunWorldImport);
-        GridButton(section, ImportLocale.Close, () => Slot.Destroy());
+        GridButton(section, UnityImportLocale.OpenAsNewWorld, RunNewWorldImport, primary: true, icon: "new-world");
+        GridButton(section, UnityImportLocale.ImportWorld, RunWorldImport, icon: "worlds");
+        GridButton(section, ImportLocale.Close, () => Slot.Destroy(), icon: "close");
     }
 
     // built behind the world the user is in, then opened whole. a package with no ground of its own goes on the Grid's -xlinka
@@ -506,8 +507,8 @@ public sealed class UnityPackageImportPanel : ImportPanel
             _failure = null;
             ClaimCanvas(Panel?.ContentSlot, ImportingUser);
             OpenPage(OpenRoot);
-        });
-        GridButton(section, ImportLocale.Close, () => Slot.Destroy());
+        }, icon: "back");
+        GridButton(section, ImportLocale.Close, () => Slot.Destroy(), icon: "close");
     }
 
     private static LocaleText Family(UnityShaderFamily family) => family switch
@@ -546,8 +547,8 @@ public sealed class UnityPackageImportPanel : ImportPanel
         if (_error != null || _reading)
         {
             SetupGrid(body);
-            GridButton(body, ImportLocale.AsRaw, AsRawFile, BackColor);
-            GridButton(body, ImportLocale.Close, () => Slot.Destroy());
+            GridButton(body, ImportLocale.AsRaw, AsRawFile, BackColor, icon: "document");
+            GridButton(body, ImportLocale.Close, () => Slot.Destroy(), icon: "close");
         }
     }
 

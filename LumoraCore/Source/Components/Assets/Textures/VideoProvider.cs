@@ -95,6 +95,8 @@ public sealed class VideoProvider : DynamicAssetProvider<VideoTexture>, IPlayabl
 
     private bool _isLive;
     private bool _autoPlayed;
+    private bool _sourceIsHere;
+    private bool _ranLive;
 
     // below this a correction isn't worth a change event, the decoder reports a new number every frame
     private const float ClockErrorEpsilon = 0.01f;
@@ -121,6 +123,29 @@ public sealed class VideoProvider : DynamicAssetProvider<VideoTexture>, IPlayabl
     }
 
     public bool IsLive => _isLive;
+
+    // what is fetched before the decoder can open anything
+    public VideoLookup Looking { get; private set; }
+
+    // seconds this machines decoder was paused on a live stream, after a pause it plays on from there
+    public double BehindLive { get; private set; }
+
+    // 1 for a file on this machine, -1 = unknown. the decoder doesnt report how far ahead of a stream it is
+    public float LoadedShare => _sourceIsHere && IsReady ? 1f : -1f;
+
+    private bool IsReady => Asset is { IsReady: true };
+
+    // opens the same source again on this machine only
+    public void Reload()
+    {
+        if (Asset is not { } asset)
+            return;
+        CancelResolve();
+        _loadedSource = null;
+        _serviceKey = null;
+        ClearError();
+        UpdateAsset(asset);
+    }
 
     public float Position
     {
@@ -705,7 +730,8 @@ public sealed class VideoProvider : DynamicAssetProvider<VideoTexture>, IPlayabl
             ? url.LocalPath
             : url.OriginalString;
 
-        if (!Path.IsPathRooted(path) || !File.Exists(path))
+        // a share path makes windows dial that machine with the signed-in persons login, so it is never looked at
+        if (AssetFiles.IsNetworkPath(url) || AssetFiles.IsNetworkPath(path) || !Path.IsPathRooted(path) || !File.Exists(path))
         {
             SetError($"file not found: {path}");
             return;
@@ -715,6 +741,7 @@ public sealed class VideoProvider : DynamicAssetProvider<VideoTexture>, IPlayabl
 
     private void IssueLoad(VideoTexture asset, string source, string? engine, string? mime, bool isStream, bool isLive = false, string? audioSource = null, VideoSourceHints? hints = null)
     {
+        Looking = VideoLookup.None;
         int track = EffectiveAudioTrack ?? -1;
         int subtitle = _localSubtitle ?? -1;
         int maxWidth = EffectiveMaxWidth ?? 0;
@@ -743,6 +770,9 @@ public sealed class VideoProvider : DynamicAssetProvider<VideoTexture>, IPlayabl
             return;
         }
 
+        BehindLive = 0.0;
+        _ranLive = false;
+        _sourceIsHere = _resolution == null && !isLive && !source.StartsWith("http", StringComparison.OrdinalIgnoreCase);
         _loadedSource = source;
         _loadedStream = isStream;
         _loadedLive = isLive;
@@ -784,6 +814,7 @@ public sealed class VideoProvider : DynamicAssetProvider<VideoTexture>, IPlayabl
         _serviceKey = key;
 
         CancelResolve();
+        Looking = VideoLookup.File;
         var cancellation = new CancellationTokenSource();
         _resolve = cancellation;
 
@@ -837,6 +868,7 @@ public sealed class VideoProvider : DynamicAssetProvider<VideoTexture>, IPlayabl
         if (!string.IsNullOrEmpty(locale))
             dubs.Add(locale);
         string? dub = _localDub;
+        Looking = VideoLookup.Link;
         var request = new VideoServiceRequest(EffectiveMaxWidth, EffectiveMaxHeight, AudioOnly.Value, cookies, dubs);
         var cancellation = new CancellationTokenSource();
         _resolve = cancellation;
@@ -892,6 +924,7 @@ public sealed class VideoProvider : DynamicAssetProvider<VideoTexture>, IPlayabl
 
     private void CancelResolve()
     {
+        Looking = VideoLookup.None;
         var running = _resolve;
         _resolve = null;
         if (running == null)
@@ -923,6 +956,10 @@ public sealed class VideoProvider : DynamicAssetProvider<VideoTexture>, IPlayabl
 
         // only write of the audio thread's playing state
         _audioActive = play;
+        if (_isLive && play)
+            _ranLive = true;
+        else if (_isLive && _ranLive)
+            BehindLive += world?.Time?.Delta ?? 0f;
 
         asset.UpdateState(play, Loop, IsStreaming ? 0.0 : Playback.Position, Playback.Speed);
 
@@ -991,6 +1028,8 @@ public sealed class VideoProvider : DynamicAssetProvider<VideoTexture>, IPlayabl
     // a plain silent write gets refused for a viewer, who then never sees the failure -xlinka
     private void SetError(string reason)
     {
+        if (!string.IsNullOrEmpty(reason))
+            Looking = VideoLookup.None;
         using (World?.DataModelPermissions?.EnterSystemBypass())
             LoadError.SetValueSilently(reason ?? string.Empty);
     }

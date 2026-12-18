@@ -230,11 +230,11 @@ public sealed class LightingWizard : Component, IInspectorActionHandler
 
     private void BuildGlobals(Slot container)
     {
-        InspectorUI.SectionHeader(container, WizardLocale.Global, Slot);
+        WindowLook.Section(container, WizardLocale.Global, Slot);
         AddInfo(container, "Shadow quality", WizardLocale.ShadowQuality(WizardLocale.ShadowQualityName(EngineSettings.ShadowQuality)), InspectorUI.TextColor);
         AddInfo(container, "Shadow distance", WizardLocale.ShadowDistance(EngineSettings.ShadowDistanceScale), InspectorUI.TextColor);
         AddInfo(container, "Shadowed lights", WizardLocale.ShadowedLights(EngineSettings.ShadowedLights, EngineSettings.ShadowedLightsVR), InspectorUI.TextColor);
-        AddButton(container, WizardLocale.CycleQuality, "quality", InspectorUI.TextColor);
+        AddButton(container, WizardLocale.CycleQuality, "quality", "refresh");
     }
 
     // point light shadow passes = 6 cube faces, 2 hemispheres on the Hard preset
@@ -270,10 +270,10 @@ public sealed class LightingWizard : Component, IInspectorActionHandler
             };
         }
 
-        InspectorUI.SectionHeader(container, WizardLocale.Cost, Slot);
+        WindowLook.Section(container, WizardLocale.Cost, Slot);
         AddInfo(container, "Lights", WizardLocale.LightCount(_lights.Count, unshadowed, casters), InspectorUI.TextColor);
         AddInfo(container, "Shadow passes / frame", WizardLocale.Passes(passes),
-            passes > 24 ? InspectorUI.DangerColor : passes > 8 ? InspectorUI.CyanColor : InspectorUI.TextColor);
+            passes > 24 ? InspectorLook.Danger : passes > 8 ? DashTheme.Warning : InspectorUI.TextColor);
         AddInfo(container, "Casting now", WizardLocale.CastingNow(ShadowBudgetPlanner.LastGranted, ShadowBudgetPlanner.LastCandidates, ShadowBudgetPlanner.LastBudget),
             InspectorUI.TextColor);
         AddInfo(container, null, WizardLocale.NearlyFree, InspectorUI.MutedColor);
@@ -281,15 +281,15 @@ public sealed class LightingWizard : Component, IInspectorActionHandler
 
     private void BuildActions(Slot container)
     {
-        InspectorUI.SectionHeader(container, WizardLocale.Actions, Slot);
-        AddButton(container, WizardLocale.RunAudit, "audit", InspectorUI.CyanColor);
-        AddButton(container, WizardLocale.AllOffButton, "alloff", InspectorUI.DangerColor);
-        AddButton(container, WizardLocale.AllOnButton, "allon", InspectorUI.TextColor);
-        AddButton(container, WizardLocale.FadeAllButton, "fadeall", InspectorUI.AccentColor);
-        AddButton(container, IncludeDisabled.Value ? WizardLocale.HidingNothing : WizardLocale.IncludeDisabled, "toggledisabled", InspectorUI.MutedColor);
+        WindowLook.Section(container, WizardLocale.Actions, Slot);
+        AddButton(container, WizardLocale.RunAudit, "audit", "inspect");
+        AddButton(container, WizardLocale.AllOffButton, "alloff", "minus");
+        AddButton(container, WizardLocale.AllOnButton, "allon", "plus");
+        AddButton(container, WizardLocale.FadeAllButton, "fadeall", "scale");
+        AddButton(container, IncludeDisabled.Value ? WizardLocale.HidingNothing : WizardLocale.IncludeDisabled, "toggledisabled", "filter");
         // written in the presser's words on the presser's machine
         if (!string.IsNullOrEmpty(Result.Value))
-            AddInfo(container, null, LocaleText.Plain(Result.Value), InspectorUI.CyanColor);
+            AddInfo(container, null, LocaleText.Plain(Result.Value), InspectorLook.Soft);
         long left = WizardReach.AskRows(container, this, _waiting, Viewer, Slot);
         // a refusal or wait can expire without either record changing, recheck then
         if (left > 0 && !_recheckArmed && World != null)
@@ -306,7 +306,7 @@ public sealed class LightingWizard : Component, IInspectorActionHandler
 
     private void BuildList(Slot container)
     {
-        InspectorUI.SectionHeader(container, WizardLocale.LightsSection, Slot);
+        WindowLook.Section(container, WizardLocale.LightsSection, Slot);
         if (_lights.Count == 0)
         {
             AddInfo(container, null, WizardLocale.NoLights, InspectorUI.MutedColor);
@@ -329,9 +329,8 @@ public sealed class LightingWizard : Component, IInspectorActionHandler
             var label = WizardLocale.LightRow($"{(picked ? "> " : "  ")}{light.Slot.SlotName.Value}", light.Type.Value.ToString(),
                 cost, count, light.ShadowFadeDistance.Value, !light.Enabled.Value);
 
-            AddButton(container, label, "sel:" + light.ReferenceID.RawValue.ToString(CultureInfo.InvariantCulture),
-                picked ? InspectorUI.AccentColor
-                : casts ? InspectorUI.TextColor : InspectorUI.MutedColor);
+            AddPick(container, label, "sel:" + light.ReferenceID.RawValue.ToString(CultureInfo.InvariantCulture), picked,
+                casts || picked ? InspectorUI.TextColor : InspectorUI.MutedColor);
         }
     }
 
@@ -341,39 +340,44 @@ public sealed class LightingWizard : Component, IInspectorActionHandler
         if (light == null)
             return;
 
-        InspectorUI.SectionHeader(container, WizardLocale.Selected(light.Slot.SlotName.Value), Slot);
+        WindowLook.Section(container, WizardLocale.Selected(light.Slot.SlotName.Value), Slot);
         AddInfo(container, "Shadows", WizardLocale.Shadows(light.Shadows.Value.ToString()), InspectorUI.TextColor);
         AddInfo(container, "Strength", WizardLocale.Strength(light.ShadowStrength.Value), InspectorUI.TextColor);
         AddInfo(container, "Range", WizardLocale.Range(light.Range.Value), InspectorUI.TextColor);
         if (light.Type.Value == LightType.Directional)
             AddInfo(container, "Cascades", WizardLocale.Cascades(light.ShadowSplits.Value.ToString(), light.ShadowMaxDistance.Value), InspectorUI.TextColor);
 
-        AddButton(container, WizardLocale.ToggleShadow, "toggle", InspectorUI.TextColor);
-        AddButton(container, WizardLocale.CycleShadow, "cycle", InspectorUI.TextColor);
-        AddButton(container, WizardLocale.FadeShadow, "fade", InspectorUI.TextColor);
+        AddButton(container, WizardLocale.ToggleShadow, "toggle", "eye");
+        AddButton(container, WizardLocale.CycleShadow, "cycle", "refresh");
+        AddButton(container, WizardLocale.FadeShadow, "fade", "scale");
         if (light.Type.Value == LightType.Point)
-            AddButton(container, WizardLocale.ToSpot, "tospot", InspectorUI.AccentColor);
+            AddButton(container, WizardLocale.ToSpot, "tospot", "laser");
         if (light.Type.Value == LightType.Directional)
-            AddButton(container, WizardLocale.HalveCascades, "halve", InspectorUI.TextColor);
-        AddButton(container, WizardLocale.JumpHere, "jump", InspectorUI.TextColor);
+            AddButton(container, WizardLocale.HalveCascades, "halve", "minus");
+        AddButton(container, WizardLocale.JumpHere, "jump", "location");
     }
 
     private void BuildAudit(Slot container)
     {
         if (_audit.Count == 0)
             return;
-        InspectorUI.SectionHeader(container, WizardLocale.Audit(_audit.Count), Slot);
+        WindowLook.Section(container, WizardLocale.Audit(_audit.Count), Slot);
         foreach (var line in _audit)
-            AddInfo(container, null, line, InspectorUI.DangerColor);
+            AddInfo(container, null, line, InspectorLook.Danger);
     }
 
-    private void AddButton(Slot container, in LocaleText label, string action, color tint)
+    private void AddButton(Slot container, in LocaleText label, string action, string icon,
+        InspectorLook.Tone tone = InspectorLook.Tone.Plain)
     {
         InspectorUI.FixedRow(container, LocaleManager.ResolveEnglish(in label), RowHeight, out var ui, Slot);
-        ui.PushStyle();
-        ui.TextColor(tint);
-        InspectorUI.RelayButton(ui, this, action, in label, 0f);
-        ui.PopStyle();
+        InspectorLook.Button(ui, this, action, in label, 0f, icon, tone, WindowLook.ButtonSize);
+    }
+
+    private void AddPick(Slot container, in LocaleText label, string action, bool picked, color ink)
+    {
+        InspectorUI.FixedRow(container, LocaleManager.ResolveEnglish(in label), RowHeight, out var ui, Slot);
+        var button = WindowLook.Lefted(InspectorLook.Button(ui, this, action, in label, 0f, null, InspectorLook.Tone.Sunk, WindowLook.ButtonSize));
+        WindowLook.Picked(button, picked, ink);
     }
 
     // the row slot keeps the English name, the line shows in each machine's language

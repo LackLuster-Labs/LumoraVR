@@ -18,7 +18,7 @@ internal static class RenderThreadModel
 {
     public const string OverridePath = "user://render_thread.cfg";
     private const string OverrideKey = "application/config/project_settings_override";
-    private const string SeparateBody = "[rendering]\n\ndriver/threads/thread_model=2\n";
+    private const string SeparateLine = "driver/threads/thread_model=2\n";
     private const string BlockOption = "--block-xr-layers=";
     // set by the csharp-binding-race engine patch. without it a handle the renderer lets go of can be freed twice and
     // the game dies within minutes on its own thread, so builds on older templates keep the main thread - xlinka
@@ -44,7 +44,11 @@ internal static class RenderThreadModel
             Report(want);
             ReportLayers();
         }
-        string body = want ? SeparateBody : string.Empty;
+        // the worker pool's share and the stereo variants of a desktop start ride the same file, see WorkerLanes
+        string rendering = (want ? SeparateLine : string.Empty) + WorkerLanes.RenderingLines();
+        string threading = WorkerLanes.ThreadingLines();
+        string body = (rendering.Length > 0 ? "[rendering]\n\n" + rendering : string.Empty)
+            + (threading.Length > 0 ? (rendering.Length > 0 ? "\n" : string.Empty) + "[threading]\n\n" + threading : string.Empty);
         if (_written == body)
             return;
         _written = body;
@@ -87,10 +91,10 @@ internal static class RenderThreadModel
     private static void Write(string body)
     {
         string path = ProjectSettings.GlobalizePath(OverridePath);
-        bool separate = body.Length > 0;
+        bool any = body.Length > 0;
         try
         {
-            if (separate)
+            if (any)
             {
                 var directory = Path.GetDirectoryName(path);
                 if (!string.IsNullOrEmpty(directory))
@@ -104,7 +108,7 @@ internal static class RenderThreadModel
         }
         catch (Exception ex)
         {
-            LumoraLogger.Warn($"Render thread: could not {(separate ? "write" : "remove")} {path}: {ex.Message}");
+            LumoraLogger.Warn($"Render thread: could not {(any ? "write" : "remove")} {path}: {ex.Message}");
         }
     }
 }

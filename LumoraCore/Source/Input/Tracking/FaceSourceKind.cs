@@ -11,4 +11,5 @@ public enum FaceSourceKind
     VrcFaceTracking,
     Pimax,
     Vive,
+    VirtualDesktop,
 }

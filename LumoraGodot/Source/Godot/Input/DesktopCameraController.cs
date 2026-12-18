@@ -249,6 +249,8 @@ public partial class DesktopCameraController : Node
 
         if (input != null && !input.IsVRActive && camera != null)
             HandleKeys(input, camera);
+        if (_mode != CameraMode.FirstPerson)
+            KeepWorldCameraRules();
 
         bool dash = DashboardToggle.IsDashboardVisible;
         bool held = UserInputState.FocusedDesktopInputSuppressed || UserInputState.FocusedViewHeld;
@@ -306,13 +308,16 @@ public partial class DesktopCameraController : Node
 
     private void HandleKeys(Lumora.Core.Input.InputInterface input, CameraActions camera)
     {
-        if (camera.ThirdPerson.Pressed)
+        var world = Lumora.Core.Engine.Current?.WorldManager?.FocusedWorld;
+
+        // a world can switch either camera off, the key just does nothing there
+        if (camera.ThirdPerson.Pressed && (_mode == CameraMode.ThirdPerson || Lumora.Core.WorldCameraRules.AllowsThirdPerson(world)))
         {
             LeavePanel(transition: false);
             SwitchMode(_mode == CameraMode.ThirdPerson ? CameraMode.FirstPerson : CameraMode.ThirdPerson);
         }
 
-        if (camera.FreeCam.Pressed)
+        if (camera.FreeCam.Pressed && (_mode == CameraMode.FreeCam || Lumora.Core.WorldCameraRules.AllowsFreeCamera(world)))
         {
             LeavePanel(transition: false);
             if (_mode == CameraMode.FreeCam)
@@ -337,6 +342,23 @@ public partial class DesktopCameraController : Node
             Unfocus();
         if (camera.FocusPanel.Pressed)
             FocusPanel(input);
+    }
+
+    // a world that turns a camera off mid session, or one walked into, puts the view back. free camera falls back to
+    // third person only when that one is still allowed
+    private void KeepWorldCameraRules()
+    {
+        var world = Lumora.Core.Engine.Current?.WorldManager?.FocusedWorld;
+        if (_mode == CameraMode.FreeCam && !Lumora.Core.WorldCameraRules.AllowsFreeCamera(world))
+        {
+            _focusTarget = null;
+            SwitchMode(_freeCamReturn == CameraMode.ThirdPerson && Lumora.Core.WorldCameraRules.AllowsThirdPerson(world)
+                ? CameraMode.ThirdPerson : CameraMode.FirstPerson);
+        }
+        else if (_mode == CameraMode.ThirdPerson && !Lumora.Core.WorldCameraRules.AllowsThirdPerson(world))
+        {
+            SwitchMode(CameraMode.FirstPerson);
+        }
     }
 
     // MODE SWITCHING
@@ -523,6 +545,9 @@ public partial class DesktopCameraController : Node
     {
         var hit = PointerHit();
         if (hit == null || hit.IsUnderLocalUser)
+            return;
+        // focusing flies the free camera, so it goes with it when the world turns that off
+        if (!Lumora.Core.WorldCameraRules.AllowsFreeCamera(Lumora.Core.Engine.Current?.WorldManager?.FocusedWorld))
             return;
         if (!DesktopViewFraming.TryFrameObject(hit, ViewPosition().ToLumora(), out var frame))
             return;

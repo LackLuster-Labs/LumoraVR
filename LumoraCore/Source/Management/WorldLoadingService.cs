@@ -139,6 +139,20 @@ public class WorldLoadingService
         }
         replaced?.Cancel();
 
+        // no account, local network only. a guest keeps the session's addresses on its own network and hears straight
+        // away when there are none, the host would turn it away anyway and that can take the whole connect timeout
+        if (_engine.CDNClient?.HasAccountIdentity != true)
+        {
+            var local = Networking.Session.GuestDoor.LocalOnly(uris);
+            if (local.Count == 0)
+            {
+                _ = RefuseGuestAsync(operation);
+                return operation;
+            }
+            operation.Addresses = local;
+            operation.Address = local[0];
+        }
+
         // every join goes through here, browser, invites, orbs, portals, links, Discord, the one email check
         // a known result holds it before anything shows, a pending one gets waited on in the load
         if (AccountEmail.Known && AccountEmail.JoinsHeld)
@@ -149,6 +163,14 @@ public class WorldLoadingService
 
         Start(operation);
         return operation;
+    }
+
+    // a beat later, like any refusal. the screens note when they started a join after this call returns and only
+    // show a failure that came after that
+    private async Task RefuseGuestAsync(WorldLoadingOperation operation)
+    {
+        await Task.Delay(100).ConfigureAwait(false);
+        FailOperation(operation, Networking.Session.GuestDoor.RefusalText.Resolve());
     }
 
     // resumes a held join with the same name and addresses, rechecks the account first

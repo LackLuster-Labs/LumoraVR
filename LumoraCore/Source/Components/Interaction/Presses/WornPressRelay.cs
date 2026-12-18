@@ -146,6 +146,17 @@ public sealed class WornPressRelay : Component
         int phase = signal & 3;
         var hand = (Chirality)((signal >> 2) & 3);
         var kind = (TouchProbeKind)((signal >> 4) & 3);
+        if (phase == WornPress.Submit && Tip.Value.x >= 1f)
+        {
+            foreach (var taker in target.GetComponentsImplementing<IWornPressTaker>())
+            {
+                if (!ReferenceEquals(WornPress.WearerOf(taker as Component), local))
+                    continue;
+                taker.TakeWornPress(presser, (int)Tip.Value.x);
+                return;
+            }
+            return;
+        }
         if (phase == WornPress.Submit)
         {
             if (target.GetComponent<Button>() is { IsDestroyed: false } button && ReferenceEquals(WornPress.WearerOf(button), local))

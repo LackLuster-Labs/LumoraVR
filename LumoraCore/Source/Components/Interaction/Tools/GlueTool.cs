@@ -137,6 +137,12 @@ public sealed partial class GlueTool : EquippableTool
         page.AddItem(new ContextMenuItem
         {
             Label = ModeLabel(Mode.Value).Resolve(),
+            Hint = (Mode.Value switch
+            {
+                GlueToolMode.GroupUnderNew => RingHints.GlueGroup,
+                GlueToolMode.BakeMeshes => RingHints.GlueBake,
+                _ => RingHints.GlueParent,
+            }).Resolve(),
             Colour = RingColour.Mode,
             IconPath = "workspace",
             FillColor = Mode.Value != GlueToolMode.ParentUnder ? ActiveFill : ItemFill,
@@ -148,6 +154,7 @@ public sealed partial class GlueTool : EquippableTool
             page.AddItem(new ContextMenuItem
             {
                 Label = LocaleText.Keyed("Tools.Glue.ClearPick", "Clear Pick").Resolve(),
+                Hint = RingHints.GlueClear.Resolve(),
                 Colour = RingColour.ClearPick,
                 IconPath = "close",
                 FillColor = ClearFill,

@@ -45,11 +45,15 @@ internal sealed class ColliderUserRound
         {
             int turn = _turn;
             _turn = (_turn + 1) % Interval;
+            var permissions = _world.DataModelPermissions;
             for (int i = turn; i < _trackers.Count; i += Interval)
             {
                 try
                 {
-                    _trackers[i].Look();
+                    // the host keeps the who is inside list as the trackers own upkeep, a frozen world refused it as an
+                    // edit and the round threw every frame
+                    using (permissions != null ? permissions.EnterOwnUpkeep(_trackers[i]) : default)
+                        _trackers[i].Look();
                 }
                 catch (Exception ex)
                 {

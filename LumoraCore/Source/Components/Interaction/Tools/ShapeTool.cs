@@ -173,7 +173,7 @@ public sealed class ShapeTool : EquippableTool
             page.AddItem(new ContextMenuItem
             {
                 Label = ToolMenuLocale.Shape(shape).Resolve(),
-                Detail = shape == ToolShape.Hull ? ToolMenuLocale.HullDetail.Resolve() : null,
+                Hint = shape == ToolShape.Hull ? ToolMenuLocale.HullDetail.Resolve() : null,
                 Colour = ShapeColour(shape),
                 FillColor = Shape.Value == shape ? ActiveFill : ItemFill,
                 IsToggle = true,
@@ -188,6 +188,7 @@ public sealed class ShapeTool : EquippableTool
             page.AddItem(new ContextMenuItem
             {
                 Label = ToolMenuLocale.HullPoint(HullPointSize.Value * 100f).Resolve(),
+                Hint = RingHints.HullPoint.Resolve(),
                 Colour = RingColour.HullPoint,
                 IconPath = "resize",
                 FillColor = ItemFill,
@@ -196,6 +197,7 @@ public sealed class ShapeTool : EquippableTool
             page.AddItem(new ContextMenuItem
             {
                 Label = ToolMenuLocale.HullMerge(HullMergeDistance.Value * 100f).Resolve(),
+                Hint = RingHints.HullMerge.Resolve(),
                 Colour = RingColour.HullMerge,
                 IconPath = "resize",
                 FillColor = ItemFill,
@@ -204,7 +206,7 @@ public sealed class ShapeTool : EquippableTool
             page.AddItem(new ContextMenuItem
             {
                 Label = ToolMenuLocale.Flat.Resolve(),
-                Detail = ToolMenuLocale.FlatDetail.Resolve(),
+                Hint = ToolMenuLocale.FlatDetail.Resolve(),
                 Colour = RingColour.HullFlat,
                 FillColor = HullFlatShading.Value ? ActiveFill : ItemFill,
                 IsToggle = true,
@@ -230,6 +232,7 @@ public sealed class ShapeTool : EquippableTool
             page.AddItem(new ContextMenuItem
             {
                 Label = ToolMenuLocale.SizeMetres(preset).Resolve(),
+                Hint = RingHints.ShapeSize.Resolve(),
                 Colour = RingColour.Sizes[i % RingColour.Sizes.Length],
                 FillColor = MathF.Abs(ShapeSize.Value - preset) < 1e-4f ? ActiveFill : ItemFill,
                 IsToggle = true,

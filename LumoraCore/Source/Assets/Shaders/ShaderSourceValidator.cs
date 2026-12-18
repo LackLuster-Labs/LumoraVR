@@ -55,13 +55,45 @@ public static class ShaderSourceValidator
     private static readonly Regex UniformArrayRegex = new(
         @"\buniform\s+(?:(?:lowp|mediump|highp)\s+)?(?<type>\w+)[^;:=\[]*\[(?<size>[^\[\]]*)\]", RegexOptions.Compiled);
 
+    // read the way godot reads it: a quote opens a hint_enum label no comment starts in, and the label ends at the next
+    // quote or the end of its line. ShaderLoopGuard refuses one that never closes there - xlinka
     internal static string WithoutComments(string source)
     {
-        var mask = ShaderRenderModes.CodeMask(source);
         var code = source.ToCharArray();
-        for (int i = 0; i < code.Length; i++)
-            if (!mask[i] && code[i] != '\n' && code[i] != '\r')
-                code[i] = ' ';
+        int i = 0;
+        while (i < code.Length)
+        {
+            char c = source[i];
+            if (c == '"')
+            {
+                i++;
+                while (i < code.Length && source[i] != '"' && source[i] != '\n')
+                    i++;
+                if (i < code.Length && source[i] == '"')
+                    i++;
+                continue;
+            }
+            int end = -1;
+            if (c == '/' && i + 1 < code.Length && source[i + 1] == '/')
+            {
+                end = source.IndexOf('\n', i + 2);
+                if (end < 0)
+                    end = code.Length;
+            }
+            else if (c == '/' && i + 1 < code.Length && source[i + 1] == '*')
+            {
+                int close = source.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                end = close < 0 ? code.Length : close + 2;
+            }
+            if (end < 0)
+            {
+                i++;
+                continue;
+            }
+            for (; i < end; i++)
+                if (code[i] != '\n' && code[i] != '\r')
+                    code[i] = ' ';
+        }
         return new string(code);
     }
 
@@ -81,8 +113,9 @@ public static class ShaderSourceValidator
             return result;
         }
 
-        // a keyword can straddle a line continuation
-        string code = WithoutComments(source.Replace("\\\r\n", "").Replace("\\\n", ""));
+        // a keyword can straddle a line continuation. comments come out first like godot takes them, a line comment ending
+        // in a backslash ends at its newline and never swallows the line under it - xlinka
+        string code = WithoutComments(source).Replace("\\\r\n", "").Replace("\\\n", "");
 
         var typeMatch = ShaderTypeRegex.Match(code);
         result.ShaderType = typeMatch.Success ? typeMatch.Groups[1].Value : "";

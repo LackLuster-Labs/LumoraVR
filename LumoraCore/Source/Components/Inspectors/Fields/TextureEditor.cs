@@ -79,21 +79,8 @@ public class TextureEditor : EditorRow, IGripReceiver, IGripSource
         infoUi.PopStyle();
         ui.PopStyle();
 
-        ui.PushStyle();
-        ui.MinWidth(28f);
-        ui.PreferredWidth(28f);
-        ui.FlexibleWidth(0f);
-        ui.TextColor(InspectorUI.AccentColor);
-        ui.Button("≡", OnPullPressed);
-        ui.PopStyle();
-
-        ui.PushStyle();
-        ui.MinWidth(28f);
-        ui.PreferredWidth(28f);
-        ui.FlexibleWidth(0f);
-        ui.TextColor(InspectorUI.DangerColor);
-        ui.Button("Ø", OnClearPressed);
-        ui.PopStyle();
+        InspectorLook.Tool(ui, "grip-dots", OnPullPressed, InspectorUI.AccentColor, 28f);
+        InspectorLook.Tool(ui, "close", OnClearPressed, InspectorLook.Dim, 28f, 11f);
     }
 
     // preview frame backing while the member is in its ordinary, undriven state

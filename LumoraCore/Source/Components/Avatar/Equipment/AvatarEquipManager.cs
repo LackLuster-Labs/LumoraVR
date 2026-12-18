@@ -135,6 +135,10 @@ public class AvatarEquipManager : UserRootPart
         BadgeText.OnChanged += _ => UpdateBadges();
         BadgeColor.OnChanged += _ => UpdateBadges();
         BadgeOutline.OnChanged += _ => UpdateBadges();
+        // the host keeps these off the record it proved, see PushDisplayName
+        BadgeText.MarkHostKept();
+        BadgeColor.MarkHostKept();
+        BadgeRim.MarkHostKept();
         ProtectionNotice.MarkHostOnly();
         ProtectionNotice.OnChanged += ShowProtectionNotice;
         Logger.Debug($"AvatarEquipManager: Awake on slot '{Slot.SlotName.Value}'");
@@ -259,16 +263,15 @@ public class AvatarEquipManager : UserRootPart
     {
         if (World?.IsAuthority != true || _nameSource == null || _nameSource.IsDestroyed)
             return;
+        // a card the host proves after the join changes these on a body that is the wearers. the host keeps them, as
+        // its own upkeep on the manager it built, or the person boundary refused every later change - xlinka
+        using var keep = World.DataModelPermissions?.EnterOwnUpkeep(this) ?? default;
         var name = _nameSource.UserName.Value ?? string.Empty;
         if (BadgeText.Value != name)
             BadgeText.Value = name;
 
         var user = _nameSource;
-        color ink;
-        if (user.IsGuest)
-            ink = NameplateTheme.GuestInk;
-        else
-            ink = user.NameColor.Value.a > 0f ? user.NameColor.Value : color.White;
+        var ink = NameplateLook.InkFor(user.IsGuest, user.NameColor.Value);
         if (!BadgeColor.Value.Equals(ink))
             BadgeColor.Value = ink;
 
@@ -436,6 +439,15 @@ public class AvatarEquipManager : UserRootPart
             // bone forever and the avatar is one part short -xlinka
             if (dq is not AvatarForm && dqc.Slot.GetComponentInParents<AvatarForm>() != null)
                 continue;
+
+            // a default piece goes away on unequip anyway. moved out first it sat at the world root as the worlds own,
+            // and in a Social world its wearer's pose write there was refused like a world edit - xlinka
+            if (underManager && dqc.Slot.GetComponent<DiscardOnUnequip>() != null)
+            {
+                if (forceDestroyOld)
+                    dqc.Slot.Destroy();
+                continue;
+            }
 
             // reparent keeping the world pose, keeping the local numbers drops it near the world origin
             if (underManager)

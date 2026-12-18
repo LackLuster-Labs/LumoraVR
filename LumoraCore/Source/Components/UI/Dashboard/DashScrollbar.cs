@@ -319,14 +319,20 @@ internal sealed class DashScrollbar
             return;
         }
         _waiting = false;
-        Refresh();
+        using (Upkeep())
+            Refresh();
     }
 
     private void RetryRefresh()
     {
         _retryQueued = false;
-        Refresh();
+        using (Upkeep())
+            Refresh();
     }
+
+    // a deferred refresh lands outside the components passes, the bar is still its scrolls own upkeep
+    private Lumora.Warden.PermissionEngine.OwnUpkeepScope Upkeep()
+        => _scroll is { World.DataModelPermissions: { } gate } scroll ? gate.EnterOwnUpkeep(scroll) : default;
 
     // never less than the scroll's own range. a list that pins its height tells the scroll at once and its rect a
     // layout pass later, read off the rect alone the bar pulled a growing chat up by every new line - xlinka

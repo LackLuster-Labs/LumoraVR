@@ -59,6 +59,13 @@ public sealed class NameplateTheme : Component
     private const string StaffAccentShader = "res://Shaders/Nameplate_StaffAccent.gdshader";
     private const string FlowRimShader = "res://Shaders/Nameplate_FlowRim.gdshader";
     private const string FlowAccentShader = "res://Shaders/Nameplate_FlowAccent.gdshader";
+    // the profile picture's circle, cover fit and frame sheet on the card so a moving picture costs nothing per frame
+    public const string PictureShader = "res://Shaders/Nameplate_Picture.gdshader";
+    // a bare badge icon with its soft dark halo, the quad runs BadgeSpan times the icon so the halo has room
+    private const string BadgeShader = "res://Shaders/Nameplate_Badge.gdshader";
+    public const float BadgeSpan = 1.4f;
+    // the december snow round a plate, flakes and frost both in the shader, one quad per plate wearing it
+    public const string SnowShader = "res://Shaders/Nameplate_Snow.gdshader";
 
     // faint not a black keyline, the plate does most of the contrast and the ring only matters where the plate has
     // faded out from under the name
@@ -69,7 +76,7 @@ public sealed class NameplateTheme : Component
     public FontProvider? Font { get; private set; }
     public UnlitMaterial? PlateMaterial { get; private set; }
 
-    private readonly Dictionary<string, UnlitMaterial> _iconMaterials = new();
+    private readonly Dictionary<string, CustomShaderMaterial> _iconMaterials = new();
     private CustomShaderMaterial? _staffRim;
     private CustomShaderMaterial? _staffAccent;
     private CustomShaderMaterial? _staffPanel;
@@ -126,7 +133,8 @@ public sealed class NameplateTheme : Component
 
     // one material and texture per ICON KIND per world, twenty muted users draw off one mute texture
     // NO material colour, badge ink rides icon mesh vertex colours so badges sharing an icon cant fight a tint -xlinka
-    public UnlitMaterial? IconMaterial(string icon)
+    // no chip under it any more, the shader lays the soft halo that keeps a bare icon readable
+    public CustomShaderMaterial? IconMaterial(string icon)
     {
         if (Slot == null || Slot.IsDestroyed || string.IsNullOrEmpty(icon))
             return null;
@@ -147,15 +155,18 @@ public sealed class NameplateTheme : Component
         }
 
         var provider = slot.AttachComponent<ImageProvider>();
-        provider.GenerateMipmaps.Value = false;
+        // mips now there is no chip, a bare icon a few pixels wide across a room has to average not sparkle
+        provider.GenerateMipmaps.Value = true;
         provider.URL.Value = url;
 
-        var material = slot.AttachComponent<UnlitMaterial>();
-        material.BaseColor.Value = colorHDR.White;
-        material.UseVertexColor.Value = true;
+        var material = slot.AttachComponent<CustomShaderMaterial>();
+        material.ShaderPath.Value = BadgeShader;
         material.BlendMode.Value = BlendMode.Alpha;
         material.Culling.Value = Culling.None;
-        material.BaseTexture.Target = provider;
+        var art = material.Parameters.Add();
+        art.Name.Value = "icon";
+        art.Type.Value = ShaderUniformType.Texture2D;
+        art.Texture.Target = provider;
 
         _iconMaterials[icon] = material;
         return material;

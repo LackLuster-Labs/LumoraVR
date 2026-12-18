@@ -19,6 +19,8 @@ public sealed class ScreenCastStream : Stream, IRawFrameSink
     public readonly Sync<int> Height = new();
     public readonly Sync<int> FrameRate = new();
     public readonly Sync<bool> Paused = new();
+    // the owner went to another world and the sender went with it. only a fresh stream shares again
+    public readonly Sync<bool> Away = new();
 
     private ScreenCastSender? _sender;
     private ScreenCastReceiver? _receiver;
@@ -80,6 +82,14 @@ public sealed class ScreenCastStream : Stream, IRawFrameSink
     {
         _sender?.Dispose();
         _sender = null;
+    }
+
+    // OWNER. the capture and the encoder go now, nothing more leaves this machine on this stream
+    public void GoAway()
+    {
+        StopSending();
+        if (IsLocal && !Away.Value)
+            Away.Value = true;
     }
 
     public void SetPaused(bool paused)

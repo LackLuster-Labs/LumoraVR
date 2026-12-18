@@ -324,35 +324,30 @@ public class TaurIK : QuadrupedIK
 
     // COLLIDERS
 
-    public override void GenerateBodyColliders()
+    protected override bool FitBodyColliders(bool makeMissing)
     {
-        base.GenerateBodyColliders();
+        bool whole = base.FitBodyColliders(makeMissing);
         var upper = UpperRig.Target;
         if (upper == null || upper.IsDestroyed || !_upper.IsReady)
-            return;
+            return false;
         var head = upper.TryGetBone(BodyNode.Head);
         var neck = upper.TryGetBone(BodyNode.Neck);
         var spineBase = _upper.Bones.Count > 0 ? _upper.Bones[0] : null;
-        AddCapsule(spineBase, neck ?? head, 0.3f);
+        whole &= BodyColliders.FitCapsule(spineBase, neck ?? head, 0.3f, makeMissing);
         foreach (bool left in new[] { true, false })
         {
             var upperArm = upper.TryGetBone(left ? BodyNode.LeftUpperArm : BodyNode.RightUpperArm);
             var lowerArm = upper.TryGetBone(left ? BodyNode.LeftLowerArm : BodyNode.RightLowerArm);
             var hand = upper.TryGetBone(left ? BodyNode.LeftHand : BodyNode.RightHand);
-            AddCapsule(upperArm, lowerArm, 0.16f);
-            AddCapsule(lowerArm, hand, 0.14f);
+            whole &= BodyColliders.FitCapsule(upperArm, lowerArm, 0.16f, makeMissing);
+            whole &= BodyColliders.FitCapsule(lowerArm, hand, 0.14f, makeMissing);
         }
-        if (head != null && !head.IsDestroyed && RemoveBodyCollider(head))
+        if (head is { IsDestroyed: false })
         {
             float radius = neck != null ? System.Math.Clamp(float3.Distance(head.GlobalPosition, neck.GlobalPosition), 0.06f, 0.14f) : 0.1f;
-            float scale = MathF.Abs(head.GlobalScale.x);
-            if (scale < 1e-4f)
-                scale = 1f;
-            var slot = head.AddSlot("BodyCollider");
-            var sphere = slot.AttachComponent<SphereCollider>();
-            sphere.Type.Value = Lumora.Core.Physics.ColliderType.Trigger;
-            sphere.Radius.Value = radius / scale;
+            whole &= BodyColliders.FitSphere(head, radius, makeMissing);
         }
+        return whole;
     }
 
     // ATTACH

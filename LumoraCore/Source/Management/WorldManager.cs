@@ -263,6 +263,9 @@ public class WorldManager : IDisposable
         var settings = w.RootSlot?.GetComponent<WorldSettings>();
         if (settings == null || settings.SeededByEngine)
             w.Mode = mode;
+        // the start line names the mode asked for, a save that keeps its own reads like a Builder start otherwise
+        else if (w.Mode != mode)
+            LumoraLogger.Log($"WorldManager: '{w.WorldName.Value}' keeps its saved mode {w.Mode}, not the {mode} it was started with");
         // mode tag in the session listing, the browser shows it
         WorldModePermissions.StampModeTag(w.Session?.Metadata?.Tags, w.Mode);
         if (group == null && access.HasValue)

@@ -1,0 +1,720 @@
+about: shader variant compiles, block encodes and pipeline compiles run on two lanes of their own below the frame's threads, together half the logical cores, a readiness check never waits on a version another thread holds, a renderer cache copy read is marked used, and a capture camera with no depth culls nothing instead of erroring every face, and a new default specialisation drops only the specialised pipelines, the ubershaders draws fall back on stay
+# rendering/rendering_device/shaders/compile_lane_threads: int, 0 = half the logical cores (shader lane gets half, pipeline lane the rest, at least two)
+# lane threads start at low priority (windows lowest, linux and android nice 5, apple utility), the frame's pool keeps every core at normal priority
+# cvtt block encodes outside the editor go on the shader lane, they took every frame worker at high priority for seconds a face
+
+@@ create: core/object/worker_thread_lanes.h
+// lumora: compiles and block encodes run on two lanes of their own below the frame's threads, together half the logical
+// cores, so the frame's culling and physics jobs never queue behind them and the main thread, audio and a headset's
+// compositor keep their cores. pipeline builds wait on shader groups, never the other way, so they get a lane each. a
+// lane's threads start at low priority under its name - xlinka
+#pragma once
+
+class WorkerThreadPool;
+
+namespace WorkerThreadLanes {
+WorkerThreadPool *shader();
+WorkerThreadPool *pipeline();
+void finish();
+} // namespace WorkerThreadLanes
+@@ end
+
+@@ file: core/object/worker_thread_pool.cpp
+@@ hunk: settings for the lane size
+@@ near: #include "core/object/class_db.h"
+@@ find
+#include "core/object/class_db.h"
+@@ replace
+#include "core/config/project_settings.h"
+#include "core/object/class_db.h"
+#include "core/object/worker_thread_lanes.h"
+@@ end
+
+@@ hunk: lane pools
+@@ near: WorkerThreadPool::Task *const WorkerThreadPool::ThreadData::YIELDING = (Task *)1;
+@@ find
+WorkerThreadPool::Task *const WorkerThreadPool::ThreadData::YIELDING = (Task *)1;
+@@ replace
+WorkerThreadPool::Task *const WorkerThreadPool::ThreadData::YIELDING = (Task *)1;
+
+// the lane pools, set before a lane's threads start, so its threads and its init know it by its address - xlinka
+static WorkerThreadPool *shader_lane = nullptr;
+static WorkerThreadPool *pipeline_lane = nullptr;
+static BinaryMutex lanes_mutex;
+
+static const char *_lane_name(const WorkerThreadPool *p_pool) {
+	return p_pool == nullptr ? nullptr : p_pool == shader_lane ? "ShaderLane" : p_pool == pipeline_lane ? "PipelineLane" : nullptr;
+}
+@@ end
+
+@@ hunk: a lane's thread name
+@@ in: void WorkerThreadPool::_thread_function(void *p_user) {
+@@ find
+	Thread::set_name(vformat("WorkerThread %d", thread_data->index));
+@@ replace
+	const char *lane = _lane_name(thread_data->pool);
+	Thread::set_name(lane == nullptr ? vformat("WorkerThread %d", thread_data->index) : vformat("%s %d", lane, thread_data->index));
+@@ end
+
+@@ hunk: a lane's threads start low
+@@ in: void WorkerThreadPool::init(int p_thread_count, float p_low_priority_task_ratio) {
+@@ find
+		threads[i].thread.start(&WorkerThreadPool::_thread_function, &threads[i]);
+@@ replace
+		Thread::Settings settings;
+		if (_lane_name(this) != nullptr) {
+			settings.priority = Thread::PRIORITY_LOW;
+		}
+		threads[i].thread.start(&WorkerThreadPool::_thread_function, &threads[i], settings);
+@@ end
+
+@@ hunk: the lanes
+@@ near: WorkerThreadPool *WorkerThreadPool::get_named_pool(const StringName &p_name) {
+@@ find
+WorkerThreadPool *WorkerThreadPool::get_named_pool(const StringName &p_name) {
+@@ replace
+// half the logical cores for both, the shader lane takes half of that and the pipeline lane the rest, at least two so an
+// ubershader never waits behind a specialised build. each pool is known by its address before init starts its threads - xlinka
+static void _make_lanes() {
+	int total = 0;
+	if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("rendering/rendering_device/shaders/compile_lane_threads")) {
+		total = GLOBAL_GET("rendering/rendering_device/shaders/compile_lane_threads");
+	}
+	if (total <= 0) {
+		total = MAX(2, OS::get_singleton()->get_processor_count() / 2);
+	}
+	const int shader_threads = MAX(1, total / 2);
+	const int pipeline_threads = MAX(2, total - shader_threads);
+	WorkerThreadPool *shaders = memnew(WorkerThreadPool(false));
+	WorkerThreadPool *pipelines = memnew(WorkerThreadPool(false));
+	shader_lane = shaders;
+	pipeline_lane = pipelines;
+	shaders->init(shader_threads, 0.5);
+	pipelines->init(pipeline_threads, 0.5);
+	print_verbose(vformat("WorkerThreadPool: compile lanes, %d shader and %d pipeline threads of %d logical cores.", shader_threads, pipeline_threads, OS::get_singleton()->get_processor_count()));
+}
+
+WorkerThreadPool *WorkerThreadLanes::shader() {
+	MutexLock lock(lanes_mutex);
+	if (shader_lane == nullptr) {
+		_make_lanes();
+	}
+	return shader_lane;
+}
+
+WorkerThreadPool *WorkerThreadLanes::pipeline() {
+	MutexLock lock(lanes_mutex);
+	if (pipeline_lane == nullptr) {
+		_make_lanes();
+	}
+	return pipeline_lane;
+}
+
+// the pipeline lane goes first, its builds wait on shader groups and never the other way - xlinka
+void WorkerThreadLanes::finish() {
+	MutexLock lock(lanes_mutex);
+	if (pipeline_lane != nullptr) {
+		pipeline_lane->finish();
+		memdelete(pipeline_lane);
+		pipeline_lane = nullptr;
+	}
+	if (shader_lane != nullptr) {
+		shader_lane->finish();
+		memdelete(shader_lane);
+		shader_lane = nullptr;
+	}
+}
+
+WorkerThreadPool *WorkerThreadPool::get_named_pool(const StringName &p_name) {
+@@ end
+
+@@ file: drivers/windows/thread_windows.cpp
+@@ hunk: low priority threads
+@@ near: static Error set_name(const String &p_name) {
+@@ find
+static Error set_name(const String &p_name) {
+@@ replace
+// a thread started at low priority sits at the bottom of the process's class, other priorities are left as they were - xlinka
+static void set_priority(Thread::Priority p_priority) {
+	if (p_priority == Thread::PRIORITY_LOW) {
+		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+	}
+}
+
+static Error set_name(const String &p_name) {
+@@ end
+
+@@ hunk: low priority threads 2
+@@ in: void init_thread_win() {
+@@ find
+	Thread::_set_platform_functions({ set_name });
+@@ replace
+	Thread::_set_platform_functions({ set_name, set_priority });
+@@ end
+
+@@ file: drivers/unix/thread_posix.cpp
+@@ hunk: low priority threads
+@@ near: static Error set_name(const String &p_name) {
+@@ find
+static Error set_name(const String &p_name) {
+@@ replace
+#if defined(__linux__)
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
+
+// a thread started at low priority gets nice 5 for itself alone, other priorities are left as they were - xlinka
+static void set_priority(Thread::Priority p_priority) {
+#if defined(__linux__)
+	if (p_priority == Thread::PRIORITY_LOW) {
+		setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 5);
+	}
+#endif
+}
+
+static Error set_name(const String &p_name) {
+@@ end
+
+@@ hunk: low priority threads 2
+@@ near: static Error set_name(const String &p_name) {
+@@ find
+	Thread::_set_platform_functions({ .set_name = set_name });
+@@ replace
+	Thread::_set_platform_functions({ .set_name = set_name, .set_priority = set_priority });
+@@ end
+
+@@ file: platform/android/thread_jandroid.cpp
+@@ hunk: low priority threads
+@@ near: static JavaVM *java_vm = nullptr;
+@@ find
+static JavaVM *java_vm = nullptr;
+@@ replace
+#include <sys/resource.h>
+#include <unistd.h>
+
+static JavaVM *java_vm = nullptr;
+
+// a thread started at low priority gets nice 5 for itself alone, other priorities are left as they were - xlinka
+static void set_priority(Thread::Priority p_priority) {
+	if (p_priority == Thread::PRIORITY_LOW) {
+		setpriority(PRIO_PROCESS, (id_t)gettid(), 5);
+	}
+}
+@@ end
+
+@@ hunk: low priority threads 2
+@@ in: void init_thread_jandroid(JavaVM *p_jvm, JNIEnv *p_env) {
+@@ find
+	Thread::_set_platform_functions({ .init = init_thread, .term = &term_thread });
+@@ replace
+	Thread::_set_platform_functions({ .set_priority = set_priority, .init = init_thread, .term = &term_thread });
+@@ end
+
+@@ file: servers/rendering/rendering_server.cpp | servers/rendering_server.cpp
+@@ hunk: lane size setting
+@@ in: void RenderingServer::init() {
+@@ find
+	GLOBAL_DEF("rendering/textures/vram_compression/compress_with_gpu", true);
+@@ replace
+	GLOBAL_DEF("rendering/textures/vram_compression/compress_with_gpu", true);
+	// threads for the compile lanes, shaders and pipelines together, 0 = half the logical cores - xlinka
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/shaders/compile_lane_threads", PROPERTY_HINT_RANGE, "0,64,1"), 0);
+@@ end
+
+@@ file: servers/rendering/renderer_rd/shader_rd.h
+@@ hunk: which pool a group compiles on
+@@ near: Vector<bool> group_loaded_from_cache;
+@@ find
+		Vector<bool> group_loaded_from_cache;
+@@ replace
+		Vector<bool> group_loaded_from_cache;
+		// a group's compile runs on the shader lane, a cache load on the frame's pool - xlinka
+		Vector<bool> group_on_lane;
+@@ end
+
+@@ hunk: which pool a group compiles on 2
+@@ near: void _initialize_version(Version *p_version);
+@@ find
+	void _initialize_version(Version *p_version);
+	void _clear_version(Version *p_version);
+@@ replace
+	void _initialize_version(Version *p_version);
+	void _clear_version(Version *p_version);
+	WorkerThreadPool *_group_pool(const Version *p_version, int p_group) const;
+@@ end
+
+@@ file: servers/rendering/renderer_rd/shader_rd.cpp
+@@ hunk: file times
+@@ near: #include "shader_rd.h"
+@@ find
+#include "shader_rd.h"
+#include "servers/rendering/renderer_rd/pipeline_hash_map_rd.h"
+@@ replace
+#include "shader_rd.h"
+#include "servers/rendering/renderer_rd/pipeline_hash_map_rd.h"
+
+#include "core/config/project_settings.h"
+#include "core/object/worker_thread_lanes.h"
+
+#ifdef WINDOWS_ENABLED
+#include <sys/utime.h>
+#elif defined(UNIX_ENABLED)
+#include <utime.h>
+#endif
+
+// a copy read from the cache gets the time it was read, so the game's cache budget lets the least recently used go - xlinka
+static void _mark_cache_file_used(const String &p_path) {
+	const String path = ProjectSettings::get_singleton()->globalize_path(p_path);
+#ifdef WINDOWS_ENABLED
+	_wutime64((const wchar_t *)path.utf16().get_data(), nullptr);
+#elif defined(UNIX_ENABLED)
+	utime(path.utf8().get_data(), nullptr);
+#endif
+}
+@@ end
+
+@@ hunk: lane per group
+@@ in: void ShaderRD::_initialize_version(Version *p_version) {
+@@ find
+	p_version->group_loaded_from_cache.resize_initialized(group_enabled.size());
+}
+@@ replace
+	p_version->group_loaded_from_cache.resize_initialized(group_enabled.size());
+	p_version->group_on_lane.resize_initialized(group_enabled.size());
+}
+
+WorkerThreadPool *ShaderRD::_group_pool(const Version *p_version, int p_group) const {
+	return p_group < p_version->group_on_lane.size() && p_version->group_on_lane[p_group] ? WorkerThreadLanes::shader() : WorkerThreadPool::get_singleton();
+}
+@@ end
+
+@@ hunk: cache read marks the copy
+@@ in: bool ShaderRD::_load_from_cache(Version *p_version, int p_group) {
+@@ find
+	Ref<FileAccess> f;
+	if (shader_cache_user_dir_valid) {
+		f = FileAccess::open(_get_cache_file_path(p_version, p_group, api_safe_name, true), FileAccess::READ);
+	}
+@@ replace
+	Ref<FileAccess> f;
+	String user_path;
+	if (shader_cache_user_dir_valid) {
+		user_path = _get_cache_file_path(p_version, p_group, api_safe_name, true);
+		f = FileAccess::open(user_path, FileAccess::READ);
+		if (f.is_null()) {
+			user_path = String();
+		}
+	}
+@@ end
+
+@@ hunk: cache read marks the copy 2
+@@ in: bool ShaderRD::_load_from_cache(Version *p_version, int p_group) {
+@@ find
+	CompileData compile_data;
+	compile_data.version = p_version;
+	compile_data.group = p_group;
+
+	// Set before spawning the group task. If a cached shader fails to load, this will be set to `false`, allowing the recompiled shader to be resaved to the cache.
+	p_version->group_loaded_from_cache.write[p_group] = true;
+@@ replace
+	f.unref();
+	if (!user_path.is_empty()) {
+		_mark_cache_file_used(user_path);
+	}
+
+	CompileData compile_data;
+	compile_data.version = p_version;
+	compile_data.group = p_group;
+
+	// Set before spawning the group task. If a cached shader fails to load, this will be set to `false`, allowing the recompiled shader to be resaved to the cache.
+	p_version->group_loaded_from_cache.write[p_group] = true;
+	p_version->group_on_lane.write[p_group] = false;
+@@ end
+
+@@ hunk: compiles on the shader lane
+@@ in: void ShaderRD::_compile_version_start(Version *p_version, int p_group, int p_tasks, bool p_speculative) {
+@@ find
+	WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &ShaderRD::_compile_variant, compile_data, group_to_variant_map[p_group].size(), p_tasks, true, SNAME("ShaderCompilation"));
+	p_version->group_compilation_tasks.write[p_group] = group_task;
+	p_version->group_loaded_from_cache.write[p_group] = false;
+@@ replace
+	// the shader lane, beside the frame's pool, so culling and physics jobs never queue behind a compile - xlinka
+	WorkerThreadPool::GroupID group_task = WorkerThreadLanes::shader()->add_template_group_task(this, &ShaderRD::_compile_variant, compile_data, group_to_variant_map[p_group].size(), p_tasks, true, SNAME("ShaderCompilation"));
+	p_version->group_compilation_tasks.write[p_group] = group_task;
+	p_version->group_loaded_from_cache.write[p_group] = false;
+	p_version->group_on_lane.write[p_group] = true;
+@@ end
+
+@@ hunk: speculative room on the lane
+@@ in: bool ShaderRD::_speculative_room() const {
+@@ find
+	return speculative_running.get() < MAX(1, WorkerThreadPool::get_singleton()->get_thread_count() / 4);
+@@ replace
+	// half the shader lane, the rest stays for groups a draw waits on - xlinka
+	return speculative_running.get() < MAX(1, WorkerThreadLanes::shader()->get_thread_count() / 2);
+@@ end
+
+@@ hunk: pipeline builds on the pipeline lane
+@@ near: void ShaderRD::_compile_version_groups(Version *p_version) {
+@@ find
+static WorkerThreadPool *pipeline_compile_pool = nullptr;
+static BinaryMutex pipeline_compile_pool_mutex;
+
+WorkerThreadPool *PipelineCompilePoolRD::get() {
+	MutexLock lock(pipeline_compile_pool_mutex);
+	if (pipeline_compile_pool == nullptr) {
+		// half the frame's worker count, at least two, half of them free for ubershaders whatever specialised ones queue - xlinka
+		pipeline_compile_pool = memnew(WorkerThreadPool(false));
+		pipeline_compile_pool->init(MAX(2, WorkerThreadPool::get_singleton()->get_thread_count() / 2), 0.5);
+	}
+	return pipeline_compile_pool;
+}
+
+void PipelineCompilePoolRD::finish() {
+	MutexLock lock(pipeline_compile_pool_mutex);
+	if (pipeline_compile_pool != nullptr) {
+		pipeline_compile_pool->finish();
+		memdelete(pipeline_compile_pool);
+		pipeline_compile_pool = nullptr;
+	}
+}
+@@ replace
+// the pipeline lane, half of it free for ubershaders whatever specialised builds queue - xlinka
+WorkerThreadPool *PipelineCompilePoolRD::get() {
+	return WorkerThreadLanes::pipeline();
+}
+
+void PipelineCompilePoolRD::finish() {
+	WorkerThreadLanes::finish();
+}
+@@ end
+
+@@ hunk: base readiness never waits on a held version
+@@ in: bool ShaderRD::version_base_ready(RID p_version) {
+@@ find
+	MutexLock lock(*version->mutex);
+	if (version->dirty) {
+		_initialize_version(version);
+		_compile_version_groups(version);
+	}
+@@ replace
+	// a thread holding the version waits on its compile or sets its code, asking again next frame never waits behind it - xlinka
+	if (!version->mutex->try_lock()) {
+		return false;
+	}
+	MutexLock lock(*version->mutex);
+	version->mutex->unlock();
+	if (version->dirty) {
+		_initialize_version(version);
+		_compile_version_groups(version);
+	}
+@@ end
+
+@@ hunk: base readiness never waits on a held version 2
+@@ in: bool ShaderRD::version_base_ready(RID p_version) {
+@@ find
+	WorkerThreadPool::GroupID task = version->group_compilation_tasks[0];
+	return task == 0 || WorkerThreadPool::get_singleton()->is_group_task_completed(task);
+@@ replace
+	WorkerThreadPool::GroupID task = version->group_compilation_tasks[0];
+	return task == 0 || _group_pool(version, 0)->is_group_task_completed(task);
+@@ end
+
+@@ hunk: a group is waited for on its own pool
+@@ in: void ShaderRD::_compile_version_end(Version *p_version, int p_group) {
+@@ find
+		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+@@ replace
+		_group_pool(p_version, p_group)->wait_for_group_task_completion(group_task);
+@@ end
+
+@@ hunk: group state never waits on a held version
+@@ in: int ShaderRD::version_groups_state(RID p_version, bool p_start, bool p_end) {
+@@ find
+	MutexLock lock(*version->mutex);
+	if (version->dirty) {
+		// new code compiles on its first use, as it always did - xlinka
+		return 1;
+	}
+@@ replace
+	if (!version->mutex->try_lock()) {
+		return 0;
+	}
+	MutexLock lock(*version->mutex);
+	version->mutex->unlock();
+	if (version->dirty) {
+		// new code compiles on its first use, as it always did - xlinka
+		return 1;
+	}
+@@ end
+
+@@ hunk: group state never waits on a held version 2
+@@ in: int ShaderRD::version_groups_state(RID p_version, bool p_start, bool p_end) {
+@@ find
+		} else if (!WorkerThreadPool::get_singleton()->is_group_task_completed(task) || !p_end || state == 2) {
+@@ replace
+		} else if (!_group_pool(version, g)->is_group_task_completed(task) || !p_end || state == 2) {
+@@ end
+
+@@ hunk: busy never waits on a held version
+@@ in: bool ShaderRD::version_group_busy(RID p_version, int p_group) {
+@@ find
+	MutexLock lock(*version->mutex);
+	if (version->dirty) {
+		return true;
+	}
+@@ replace
+	if (!version->mutex->try_lock()) {
+		return true;
+	}
+	MutexLock lock(*version->mutex);
+	version->mutex->unlock();
+	if (version->dirty) {
+		return true;
+	}
+@@ end
+
+@@ hunk: busy never waits on a held version 2
+@@ in: bool ShaderRD::version_group_busy(RID p_version, int p_group) {
+@@ find
+	return task == GROUP_PENDING || (task != 0 && !WorkerThreadPool::get_singleton()->is_group_task_completed(task));
+@@ replace
+	return task == GROUP_PENDING || (task != 0 && !_group_pool(version, p_group)->is_group_task_completed(task));
+@@ end
+
+@@ hunk: ready never waits on a held version
+@@ in: bool ShaderRD::version_group_ready_or_start(RID p_version, int p_group) {
+@@ find
+	MutexLock lock(*version->mutex);
+	if (version->dirty) {
+		return false;
+	}
+@@ replace
+	if (!version->mutex->try_lock()) {
+		return false;
+	}
+	MutexLock lock(*version->mutex);
+	version->mutex->unlock();
+	if (version->dirty) {
+		return false;
+	}
+@@ end
+
+@@ hunk: ready never waits on a held version 2
+@@ in: bool ShaderRD::version_group_ready_or_start(RID p_version, int p_group) {
+@@ find
+	return task == 0 || WorkerThreadPool::get_singleton()->is_group_task_completed(task);
+@@ replace
+	return task == 0 || _group_pool(version, p_group)->is_group_task_completed(task);
+@@ end
+
+@@ hunk: compiled check on the group's own pool
+@@ in: bool ShaderRD::is_group_compiled(int p_group, int p_max_ends) {
+@@ find
+			if (!WorkerThreadPool::get_singleton()->is_group_task_completed(task)) {
+@@ replace
+			if (!_group_pool(version, g)->is_group_task_completed(task)) {
+@@ end
+
+@@ file: modules/cvtt/image_compress_cvtt.cpp
+@@ hunk: editor check
+@@ near: #include "core/object/worker_thread_pool.h"
+@@ find
+#include "core/object/worker_thread_pool.h"
+@@ replace
+#include "core/config/engine.h"
+#include "core/object/worker_thread_lanes.h"
+#include "core/object/worker_thread_pool.h"
+@@ end
+
+@@ hunk: encodes on the shader lane
+@@ in: static void _digest_job_queue(void *p_job_queue, uint32_t p_index) {
+@@ find
+	uint32_t total_threads = WorkerThreadPool::get_singleton()->get_thread_count();
+@@ replace
+	uint32_t total_threads = job_queue->pool->get_thread_count();
+@@ end
+
+@@ hunk: encodes on the shader lane 2
+@@ near: uint32_t num_tasks = 0;
+@@ find
+	uint32_t num_tasks = 0;
+@@ replace
+	uint32_t num_tasks = 0;
+	WorkerThreadPool *pool = nullptr;
+@@ end
+
+@@ hunk: encodes on the shader lane 3
+@@ in: void image_compress_cvtt(Image *p_image, Image::UsedChannels p_channels, Image::BPTCFormat p_bptc_format) {
+@@ find
+	WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_native_group_task(&_digest_job_queue, &job_queue, WorkerThreadPool::get_singleton()->get_thread_count(), -1, true, SNAME("CVTT Compress"));
+	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+@@ replace
+	// outside the editor the encode takes the shader lane, on the frame's pool it took every worker at high priority for
+	// seconds a face and the frame's culling and physics jobs queued behind it - xlinka
+	job_queue.pool = Engine::get_singleton()->is_editor_hint() ? WorkerThreadPool::get_singleton() : WorkerThreadLanes::shader();
+	WorkerThreadPool::GroupID group_task = job_queue.pool->add_native_group_task(&_digest_job_queue, &job_queue, job_queue.pool->get_thread_count(), -1, true, SNAME("CVTT Compress"));
+	job_queue.pool->wait_for_group_task_completion(group_task);
+@@ end
+
+@@ file: servers/rendering/rendering_light_culler.h
+@@ hunk: a frustum with no depth culls nothing
+@@ near: bool light_culling_active = true;
+@@ find
+		bool light_culling_active = true;
+
+		// Light culling is a basic on / off switch.
+		// Caster culling only works if light culling is also on.
+		bool is_active() const { return light_culling_active; }
+@@ replace
+		bool light_culling_active = true;
+		// false for a camera whose frustum has no depth, a reflection probe face whose far plane sits at its near one - xlinka
+		bool frustum_ok = true;
+
+		// Light culling is a basic on / off switch.
+		// Caster culling only works if light culling is also on.
+		bool is_active() const { return light_culling_active && frustum_ok; }
+@@ end
+
+@@ file: servers/rendering/rendering_light_culler.cpp
+@@ hunk: a frustum with no depth culls nothing
+@@ in: bool RenderingLightCuller::prepare_camera(const Transform3D &p_cam_transform, const Projection &p_cam_matrix) {
+@@ find
+	if (!data.is_active()) {
+		return false;
+	}
+	// These are needed later to build per-cascade cull frustums for directional lights.
+@@ replace
+	// every camera starts trusted, one with no depth culls nothing rather than culling with the last camera's corners - xlinka
+	data.frustum_ok = true;
+	if (!data.is_active()) {
+		return false;
+	}
+	// These are needed later to build per-cascade cull frustums for directional lights.
+@@ end
+
+@@ hunk: a frustum with no depth culls nothing 2
+@@ in: bool RenderingLightCuller::prepare_camera(const Transform3D &p_cam_transform, const Projection &p_cam_matrix) {
+@@ find
+	return create_frustum_points(&data.frustum_planes[0], data.frustum_points);
+@@ replace
+	data.frustum_ok = create_frustum_points(&data.frustum_planes[0], data.frustum_points);
+	return data.frustum_ok;
+@@ end
+
+@@ hunk: a frustum with no depth culls nothing 3
+@@ in: bool RenderingLightCuller::create_frustum_points(const Plane *p_frustum_planes, Vector3 *r_result) const {
+@@ find
+		// What happens with a zero frustum? NYI - deal with this.
+		ERR_FAIL_COND_V(!res, false);
+@@ replace
+		// a frustum with no depth has no corners, the caller culls nothing for that camera, an error here printed on every
+		// face of a flat probe - xlinka
+		if (!res) {
+			return false;
+		}
+@@ end
+
+@@ file: servers/rendering/renderer_scene_cull.cpp
+@@ hunk: a probe face keeps depth
+@@ in: bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int p_step) {
+@@ find
+			cm.set_perspective(90, 1, 0.01, max_distance);
+@@ replace
+			// a flat probe's face had its far plane at or before the near one, a frustum with no depth - xlinka
+			cm.set_perspective(90, 1, 0.01, MAX(max_distance, 0.02f));
+@@ end
+
+@@ file: servers/rendering/renderer_rd/pipeline_hash_map_rd.h
+@@ hunk: the ubershaders a map keeps
+@@ near: LocalVector<WorkerThreadPool::TaskID> orphaned_tasks;
+@@ find
+	LocalVector<WorkerThreadPool::TaskID> orphaned_tasks;
+@@ replace
+	LocalVector<WorkerThreadPool::TaskID> orphaned_tasks;
+	// pipelines asked for at high priority, the ubershaders a draw falls back on, they stay when only the specialised go - xlinka
+	RBSet<uint32_t> kept_hashes;
+@@ end
+
+@@ hunk: the ubershaders a map keeps 2
+@@ in: void compile_pipeline(const Key &p_key, uint32_t p_key_hash, RSE::PipelineSource p_source, bool p_high_priority) {
+@@ find
+		// Record the pipeline as submitted, a task can't be started for it again.
+		compilation_set.insert(p_key_hash);
+@@ replace
+		// Record the pipeline as submitted, a task can't be started for it again.
+		compilation_set.insert(p_key_hash);
+		if (p_high_priority) {
+			kept_hashes.insert(p_key_hash);
+		}
+@@ end
+
+@@ hunk: the ubershaders a map keeps 3
+@@ near: void clear_pipelines() {
+@@ find
+		hash_map.clear();
+		compilation_set.clear();
+		compilation_claimed.clear();
+	}
+@@ replace
+		hash_map.clear();
+		compilation_set.clear();
+		compilation_claimed.clear();
+		kept_hashes.clear();
+	}
+
+	// the specialised pipelines go and the ubershaders stay. a new default specialisation makes every specialised key a new
+	// one, while the ubershaders take their constants from each draw, so dropping those too had every visible surface
+	// build its ubershader again on the frame. a compile still queued is forgotten so it can be asked for again - xlinka
+	void clear_specialized_pipelines() {
+		_wait_for_all_pipelines();
+		_add_new_pipelines_to_map();
+
+		MutexLock local_lock(local_mutex);
+		LocalVector<uint32_t> dropped;
+		for (const KeyValue<uint32_t, RID> &entry : hash_map) {
+			if (!kept_hashes.has(entry.key)) {
+				dropped.push_back(entry.key);
+			}
+		}
+		for (uint32_t hash : dropped) {
+			RBMap<uint32_t, RID>::Element *e = hash_map.find(hash);
+			if (e->value().is_valid()) {
+				RD::get_singleton()->free_rid(e->value());
+			}
+			hash_map.erase(e);
+		}
+		LocalVector<uint32_t> forgotten;
+		for (const uint32_t &hash : compilation_set) {
+			if (!hash_map.has(hash)) {
+				forgotten.push_back(hash);
+			}
+		}
+		for (uint32_t hash : forgotten) {
+			compilation_set.erase(hash);
+			compilation_claimed.erase(hash);
+			kept_hashes.erase(hash);
+		}
+	}
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.cpp
+@@ hunk: a new default specialisation keeps the ubershaders
+@@ in: void SceneShaderForwardClustered::set_default_specialization(const ShaderSpecialization &p_specialization) {
+@@ find
+		shader_data.pipeline_hash_map.clear_pipelines();
+@@ replace
+		// the ubershaders take their constants from each draw, only the specialised pipelines are stale - xlinka
+		shader_data.pipeline_hash_map.clear_specialized_pipelines();
+@@ end
+
+@@ file: servers/rendering/renderer_rd/forward_mobile/scene_shader_forward_mobile.cpp
+@@ hunk: a new default specialisation keeps the ubershaders
+@@ in: void SceneShaderForwardMobile::set_default_specialization(const ShaderSpecialization &p_specialization) {
+@@ find
+		shader_data.pipeline_hash_map.clear_pipelines();
+@@ replace
+		// the ubershaders take their constants from each draw, only the specialised pipelines are stale - xlinka
+		shader_data.pipeline_hash_map.clear_specialized_pipelines();
+@@ end

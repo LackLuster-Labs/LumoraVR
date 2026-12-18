@@ -55,6 +55,7 @@ public sealed class WorldOrbContextActions : ContextMenuOffer
                 Colour = RingColour.WorldJoin,
                 IconPath = "friends",
                 Label = JoinLabel.Resolve(),
+                Hint = RingHints.WorldJoin.Resolve(),
                 FillColor = OpenFill,
                 OnPressed = _ => orb.Open(),
             });
@@ -69,6 +70,7 @@ public sealed class WorldOrbContextActions : ContextMenuOffer
                 Colour = RingColour.WorldHostAs,
                 IconPath = "settings",
                 Label = HostAsPage.MenuLabel.Resolve(),
+                Hint = RingHints.WorldHostAs.Resolve(),
                 FillColor = OpenFill,
                 OnPressed = _ => orb.OpenHostAs(),
             });
@@ -88,6 +90,7 @@ public sealed class WorldOrbContextActions : ContextMenuOffer
             Colour = RingColour.WorldOpen,
             IconPath = "worlds",
             Label = FirstLabel(orb),
+            Hint = FirstHint(orb),
             FillColor = OpenFill,
             OnPressed = _ => orb.Open(),
             Refresh = item =>
@@ -96,9 +99,16 @@ public sealed class WorldOrbContextActions : ContextMenuOffer
                 if (label == item.Label)
                     return false;
                 item.Label = label;
+                item.Hint = FirstHint(orb);
                 return true;
             },
         });
+    }
+
+    private static string FirstHint(WorldOrb orb)
+    {
+        string label = FirstLabel(orb);
+        return (label == JoinLabel.Resolve() ? RingHints.WorldJoin : label == FocusLabel.Resolve() ? RingHints.WorldFocus : RingHints.WorldHost).Resolve();
     }
 
     private static string FirstLabel(WorldOrb orb)
@@ -121,6 +131,7 @@ public sealed class WorldOrbContextActions : ContextMenuOffer
             Colour = RingColour.WorldPublish,
             IconPath = "broadcast",
             Label = (published ? ManageLabel : PublishLabel).Resolve(),
+            Hint = (published ? RingHints.WorldManage : RingHints.WorldPublish).Resolve(),
             FillColor = PublishFill,
             OnPressed = _ => orb.OpenPublishPage(),
             Refresh = item =>
@@ -131,6 +142,7 @@ public sealed class WorldOrbContextActions : ContextMenuOffer
                 if (label == item.Label)
                     return false;
                 item.Label = label;
+                item.Hint = (now ? RingHints.WorldManage : RingHints.WorldPublish).Resolve();
                 return true;
             },
         });
@@ -153,6 +165,7 @@ public sealed class WorldOrbContextActions : ContextMenuOffer
             Colour = RingColour.WorldPortal,
             IconPath = "new-world",
             Label = allowed ? PortalLabel.Resolve() : reason ?? PortalLabel.Resolve(),
+            Hint = allowed ? RingHints.WorldPortal.Resolve() : null,
             IsEnabled = allowed,
             FillColor = allowed ? PortalFill : BlockedFill,
             OnPressed = allowed ? item => WorldPortal.Drop(into, orb, into.LocalUser, out _) : null,

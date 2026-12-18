@@ -28,6 +28,7 @@ public sealed class FluidContextActions : ContextMenuOffer
             page.AddItem(new ContextMenuItem
             {
                 Label = FluidLocale.CleanOff.Resolve(),
+                Hint = RingHints.CleanOff.Resolve(),
                 IconPath = "close",
                 Colour = RingColour.CleanOff,
                 FillColor = CleanColour,
@@ -36,7 +37,7 @@ public sealed class FluidContextActions : ContextMenuOffer
         }
 
         var mode = FluidPersonPublisher.ReadStickMode();
-        var goo = page.GetOrAddSubPage(FluidLocale.FluidStick.WithArgs(Name(mode)).Resolve(), GooColour, colour: RingColour.Goo);
+        var goo = page.GetOrAddSubPage(FluidLocale.FluidStick.WithArgs(Name(mode)).Resolve(), GooColour, colour: RingColour.Goo, hint: RingHints.Goo.Resolve());
         AddMode(goo, FluidStickMode.Sticky, mode);
         AddMode(goo, FluidStickMode.Wet, mode);
         AddMode(goo, FluidStickMode.Off, mode);
@@ -47,6 +48,12 @@ public sealed class FluidContextActions : ContextMenuOffer
         page.AddItem(new ContextMenuItem
         {
             Label = Name(mode),
+            Hint = (mode switch
+            {
+                FluidStickMode.Sticky => RingHints.GooSticky,
+                FluidStickMode.Wet => RingHints.GooWet,
+                _ => RingHints.GooOff,
+            }).Resolve(),
             Colour = RingColour.Goos[(int)mode % RingColour.Goos.Length],
             FillColor = mode == current ? PickedColour : GooColour,
             IsToggle = true,

@@ -407,7 +407,7 @@ public sealed partial class JointTool : EquippableTool
             {
                 Label = JointToolLocale.Name(kind).Resolve(),
                 Colour = KindColour(kind),
-                Detail = JointToolLocale.Detail(kind).Resolve(),
+                Hint = JointToolLocale.Detail(kind).Resolve(),
                 FillColor = Kind.Value == kind ? ActiveFill : ItemFill,
                 IsToggle = true,
                 IsChoice = true,
@@ -429,6 +429,7 @@ public sealed partial class JointTool : EquippableTool
                 page.AddItem(new ContextMenuItem
                 {
                     Label = JointToolLocale.SwapArrow.Resolve(),
+                    Hint = RingHints.SwapArrow.Resolve(),
                     IconPath = "rotate",
                     Colour = RingColour.SwapArrow,
                     FillColor = ArmFill,
@@ -439,6 +440,7 @@ public sealed partial class JointTool : EquippableTool
             page.AddItem(new ContextMenuItem
             {
                 Label = JointToolLocale.StartOver.Resolve(),
+                Hint = RingHints.StartOver.Resolve(),
                 IconPath = "refresh",
                 Colour = RingColour.StartOver,
                 FillColor = ClearFill,

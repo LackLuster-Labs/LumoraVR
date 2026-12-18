@@ -24,7 +24,14 @@ public sealed class CreateNewPanel : Component, IInspectorActionHandler
     private readonly SyncRef<Slot> _listContent;
     private readonly Sync<string> _builtPath;
 
-    private const float RowHeight = InspectorUI.RowHeight;
+    private const float RowHeight = SelectorLook.RowHeight;
+
+    private enum RowKind
+    {
+        Back,
+        Folder,
+        Entry,
+    }
 
     public CreateNewPanel()
     {
@@ -67,11 +74,11 @@ public sealed class CreateNewPanel : Component, IInspectorActionHandler
         InspectorUI.ApplyTheme(ui, Slot);
 
         var vLayout = page.AttachComponent<VerticalLayout>();
-        vLayout.Spacing.Value = 6f;
-        vLayout.PaddingLeft.Value = 6f;
-        vLayout.PaddingRight.Value = 6f;
-        vLayout.PaddingTop.Value = 6f;
-        vLayout.PaddingBottom.Value = 6f;
+        vLayout.Spacing.Value = SelectorLook.Gap;
+        vLayout.PaddingLeft.Value = SelectorLook.PagePad;
+        vLayout.PaddingRight.Value = SelectorLook.PagePad;
+        vLayout.PaddingTop.Value = SelectorLook.Gap;
+        vLayout.PaddingBottom.Value = SelectorLook.PagePad;
         vLayout.StretchWidth.Value = true;
         vLayout.StretchHeight.Value = false;
 
@@ -80,15 +87,19 @@ public sealed class CreateNewPanel : Component, IInspectorActionHandler
         var hostLE = host.AttachComponent<LayoutElement>();
         hostLE.FlexibleHeight.Value = 1f;
         hostLE.MinHeight.Value = 200f;
+        SelectorLook.Plate(host, SelectorLook.Well, SelectorLook.WellRim, SelectorLook.WellRadius);
 
         var scrollUi = new UIBuilder(host);
         InspectorUI.ApplyTheme(scrollUi, Slot);
-        var scroll = scrollUi.ScrollRect(out var content, null, InspectorUI.PaneColor);
+        var scroll = scrollUi.ScrollRect(out var content, null, color.Transparent);
         scroll.RowsActOnRelease.Value = true;
-        InspectorUI.FillParent(scroll.Slot.GetComponent<RectTransform>()!);
+        var viewport = scroll.Slot.GetComponent<RectTransform>()!;
+        InspectorUI.FillParent(viewport);
+        viewport.OffsetMin.Value = new float2(SelectorLook.WellInset, SelectorLook.WellInset);
+        viewport.OffsetMax.Value = new float2(-SelectorLook.WellInset, -SelectorLook.WellInset);
 
         var contentLayout = content.Slot.AttachComponent<VerticalLayout>();
-        contentLayout.Spacing.Value = 2f;
+        contentLayout.Spacing.Value = SelectorLook.RowGap;
         contentLayout.StretchWidth.Value = true;
         contentLayout.StretchHeight.Value = false;
         _listContent.Target = content.Slot;
@@ -116,27 +127,72 @@ public sealed class CreateNewPanel : Component, IInspectorActionHandler
         var node = CreateNewCatalog.GetNode(CategoryPath.Value) ?? CreateNewCatalog.Root;
 
         if (!string.IsNullOrEmpty(CategoryPath.Value))
-            AddRow(container, "< Back", CreateNewLocale.Back, "back:", InspectorUI.MutedColor);
+            AddRow(container, "< Back", CreateNewLocale.Back, "back:", RowKind.Back);
 
         foreach (var sub in node.Subcategories.Values)
-            AddRow(container, sub.Name + " >", CreateNewLocale.Open(sub.Label), "cat:" + sub.Path, InspectorUI.AccentColor);
+            AddRow(container, sub.Name + " >", sub.Label, "cat:" + sub.Path, RowKind.Folder);
 
         bool inspectors = World?.AllowsWorldEditing == true;
         for (int i = 0; i < node.Entries.Count; i++)
         {
             if (node.Entries[i].OpensInspector && !inspectors)
                 continue;
-            AddRow(container, node.Entries[i].Name, node.Entries[i].Label, "make:" + i, InspectorUI.TextColor);
+            AddRow(container, node.Entries[i].Name, node.Entries[i].Label, "make:" + i, RowKind.Entry);
         }
     }
 
-    private void AddRow(Slot container, string name, in LocaleText label, string action, color tint)
+    // the icons are drawn by the row slot itself as shares of its width, worked out from the window's own size so the
+    // first build before any layout gets them right too. the window has no resize handle
+    private float ListWidth()
     {
-        InspectorUI.FixedRow(container, name, RowHeight, out var ui, Slot);
-        ui.PushStyle();
-        ui.TextColor(tint);
-        var button = InspectorUI.RelayButton(ui, this, action, in label, 0f);
-        ui.PopStyle();
+        var shell = Slot.GetComponent<PanelShell>();
+        float width = (shell?.Size.Value.x ?? 520f) - (shell?.Padding.Value ?? 8f) * 2f;
+        return width - SelectorLook.PagePad * 2f - SelectorLook.WellInset * 2f;
+    }
+
+    private void Glyph(Slot row, string icon, in color tint, float left, float size)
+        => SelectorLook.Glyph(row, InspectorLook.Picture(row, icon), tint, left, size, ListWidth(), RowHeight);
+
+    private void AddRow(Slot container, string name, in LocaleText label, string action, RowKind kind)
+    {
+        var row = SelectorLook.Row(container, name, RowHeight);
+        var (rest, hover, pushed, rim) = kind switch
+        {
+            RowKind.Folder => (SelectorLook.FolderFill, SelectorLook.FolderHover, SelectorLook.FolderPushed, color.Transparent),
+            RowKind.Back => (color.Transparent, SelectorLook.RowHover, SelectorLook.RowPushed, SelectorLook.BackRim),
+            _ => (color.Transparent, SelectorLook.RowHover, SelectorLook.RowPushed, color.Transparent),
+        };
+        var plate = SelectorLook.Plate(row, rest, rim, SelectorLook.RowRadius);
+        var button = row.AttachComponent<Button>();
+        var relay = row.AttachComponent<InspectorButtonRelay>();
+        relay.Argument.Value = action;
+        relay.Handler.Target = this;
+        button.SetAction(relay.OnPressed);
+        SelectorLook.Tint(button, plate, rest, hover, pushed);
+
+        var ink = kind switch
+        {
+            RowKind.Folder => SelectorLook.Folder,
+            RowKind.Back => SelectorLook.Dim,
+            _ => SelectorLook.Body,
+        };
+        switch (kind)
+        {
+            case RowKind.Folder:
+                Glyph(row, SelectorLook.Category, ink, SelectorLook.IconLeft, SelectorLook.Icon);
+                Glyph(row, SelectorLook.Open, ink, -SelectorLook.RightPad, 14f);
+                break;
+            case RowKind.Back:
+                Glyph(row, SelectorLook.Back, ink, SelectorLook.IconLeft + 2f, 16f);
+                break;
+            default:
+                Glyph(row, "package", SelectorLook.Dim, SelectorLook.IconLeft + 1f, SelectorLook.Icon - 2f);
+                break;
+        }
+        var font = kind == RowKind.Folder ? InspectorLook.Bold(row) : Slot.GetComponent<UITheme>()?.ThemeFont;
+        var words = SelectorLook.Words(row, "Text", font, SelectorLook.Font, ink, SelectorLook.TextLeft,
+            kind == RowKind.Folder ? 40f : SelectorLook.RightPad);
+        LocaleTextRegistry.Bind(words, in label);
     }
 
     public void HandleInspectorAction(string action)

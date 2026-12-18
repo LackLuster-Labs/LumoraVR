@@ -1070,6 +1070,7 @@ public class UserRoot : Component
         Slot.SetLocallyHidden(ActiveUser?.IsBlockedByMe == true);
 
         _awayLook.Tick(this);
+        _voicePresence.Tick(this);
 
         if (_scaling)
             StepScale(delta);
@@ -1160,10 +1161,16 @@ public class UserRoot : Component
 
         // a part that outlives the root, an avatar left in the world, goes back to its own materials
         _awayLook.Clear();
+        _voicePresence.Clear();
 
         base.OnDestroy();
     }
 
     // see AwayLook, plain local state, not a member
     private readonly AwayLook _awayLook = new();
+
+    // see VoicePresence, plain local state like the away look
+    private readonly VoicePresence _voicePresence = new();
+
+    internal VoicePresence VoicePresence => _voicePresence;
 }

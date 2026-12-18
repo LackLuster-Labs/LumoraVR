@@ -156,14 +156,19 @@ public partial class SceneInspectorPanel
     private static Slot SectionHeaderOf(Slot child)
         => child.Name.Value == SectionNodeName && child.ChildCount > 0 ? child.Children[0] : child;
 
+    private const float HeaderHeight = InspectorUI.RowHeight + 6f;
+    private const float BodyIndent = 16f;
+
     private void BuildComponentSection(Slot container, Component component, bool expanded)
     {
         ulong componentId = component.ReferenceID.RawValue;
 
-        var header = InspectorUI.FixedRow(container, component.GetType().Name, InspectorUI.RowHeight + 4f, out var ui, Slot);
-        var headerImage = header.AttachComponent<Image>();
-        headerImage.Tint.Value = InspectorUI.HeaderColor;
-        headerImage.CornerRadius.Value = DashTheme.RadiusControl;
+        var header = InspectorUI.FixedRow(container, component.GetType().Name, HeaderHeight, out var ui, Slot);
+        header.GetComponent<HorizontalLayout>()!.PaddingRight.Value = 5f;
+        var card = header.AttachComponent<LookPlate>();
+        card.Tint.Value = InspectorUI.HeaderColor;
+        card.Rim.Value = InspectorLook.HeaderRim;
+        card.CornerRadius.Value = DashTheme.RadiusCard;
 
         // only the handle at the left pulls the component's card so a squeeze while pressing anything else on the
         // header never hands one over
@@ -171,11 +176,16 @@ public partial class SceneInspectorPanel
         headerSource.Target.Target = component;
         BuildComponentHandle(ui, component, headerSource);
 
-        ui.PushStyle();
-        ui.BackgroundColor(color.Transparent);
-        ui.TextColor(InspectorUI.MutedColor);
-        SetChipColors(InspectorUI.RelayButton(ui, this, $"comp:{componentId}", expanded ? "v" : ">", 26f), color.Transparent);
+        ui.PushStyle().MinWidth(26f).PreferredWidth(26f).FlexibleWidth(0f);
+        var fold = ui.Next("Button");
         ui.PopStyle();
+        var foldButton = InspectorLook.MarkButton(fold, expanded ? "chevron-down" : "forward", 15f, InspectorLook.Ink, InspectorUI.AccentColor, InspectorUI.AccentColor);
+        BindRelay(foldButton, $"comp:{componentId}");
+
+        ui.PushStyle().MinWidth(24f).PreferredWidth(24f).FlexibleWidth(0f);
+        var kind = ui.Next("Kind");
+        ui.PopStyle();
+        InspectorLook.Mark(kind, InspectorLook.CategoryIcon(component.GetType()), 18f, InspectorUI.TextColor);
 
         ui.PushStyle();
         ui.FlexibleWidth(1f);
@@ -184,16 +194,17 @@ public partial class SceneInspectorPanel
         InspectorUI.FillParent(nameText.RectTransform!);
         nameText.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
         nameText.VerticalAlignment.Value = TextVerticalAlignment.Middle;
+        nameText.Ellipsis.Value = true;
+        InspectorLook.Embolden(nameText, Slot);
         ui.PopStyle();
 
         if (component.TryGetField("Enabled") is IField enabledField)
         {
             ui.PushStyle();
-            ui.MinWidth(28f);
-            ui.PreferredWidth(28f);
+            ui.MinWidth(46f);
+            ui.PreferredWidth(46f);
             ui.FlexibleWidth(0f);
             var editorHost = ui.Next("Enabled");
-            editorHost.AttachComponent<HorizontalLayout>();
             var editorUi = new UIBuilder(editorHost);
             InspectorUI.ApplyTheme(editorUi, Slot);
             editorHost.AttachComponent<BoolEditor>().Setup(enabledField, "", editorUi);
@@ -204,8 +215,11 @@ public partial class SceneInspectorPanel
         {
             ui.PushStyle();
             ui.TextColor(InspectorUI.MutedColor);
-            var gizmoButton = InspectorUI.RelayButton(ui, this, $"gizmo:{componentId}", InspectorLocale.SectionGizmo, 40f);
+            ui.BackgroundColor(InspectorLook.Well);
+            var gizmoButton = InspectorUI.RelayButton(ui, this, $"gizmo:{componentId}", InspectorLocale.SectionGizmo, 44f);
             ui.PopStyle();
+            if (gizmoButton.Slot.GetComponent<Image>() is { } plate)
+                plate.CornerRadius.Value = InspectorLook.WellRadius;
             var light = gizmoButton.Slot.AttachComponent<ComponentGizmoLight>();
             light.Target.Target = component;
             light.Label.Target = gizmoButton.Slot.GetComponentInChildren<Text>()!;
@@ -214,26 +228,42 @@ public partial class SceneInspectorPanel
         bool stays = component is UI.ContextMenuSystem { IsPersonsMenu: true };
         if (!WorldConfigLock.IsConfigComponent(component))
         {
-            InspectorUI.RelayButton(ui, this, $"dupcomp:{componentId}", InspectorLocale.SectionDuplicate, 46f);
+            InspectorLook.Button(ui, this, $"dupcomp:{componentId}", InspectorLocale.SectionDuplicate, 76f, "copy", InspectorLook.Tone.Sunk, InspectorUI.FontSize - 2f);
 
-            ui.PushStyle();
             if (stays)
             {
+                ui.PushStyle();
                 ui.MinWidth(46f).PreferredWidth(46f).FlexibleWidth(0f);
                 var kept = ui.Text(InspectorLocale.ComponentStays, InspectorUI.FontSize, InspectorUI.MutedColor);
                 kept.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
                 kept.VerticalAlignment.Value = TextVerticalAlignment.Middle;
+                ui.PopStyle();
             }
             else
             {
-                ui.TextColor(InspectorUI.DangerColor).FontSize(InspectorUI.FontSize + 3f);
-                InspectorUI.RelayButton(ui, this, $"remove:{componentId}", "×", 30f);
+                InspectorLook.IconButton(ui, this, $"remove:{componentId}", "trash", 32f, InspectorLook.Danger, 15f, backed: true);
             }
-            ui.PopStyle();
         }
 
         if (expanded)
-            BuildComponentBody(container, component, Slot);
+            BuildComponentBody(SectionBody(container), component, Slot);
+    }
+
+    // the open rows sit in a little from the card with a faint line down their left
+    private static Slot SectionBody(Slot node)
+    {
+        var body = node.AddSlot("Body");
+        body.AttachComponent<RectTransform>();
+        var layout = body.AttachComponent<VerticalLayout>();
+        layout.Spacing.Value = SectionSpacing;
+        layout.PaddingLeft.Value = BodyIndent;
+        layout.PaddingTop.Value = 2f;
+        layout.StretchWidth.Value = true;
+        layout.StretchHeight.Value = false;
+        var rule = body.AttachComponent<EdgeRule>();
+        rule.Tint.Value = InspectorLook.Guide;
+        rule.Inset.Value = 7f;
+        return body;
     }
 
     // everything under an open component's header. the component window builds the very same rows so both stay one

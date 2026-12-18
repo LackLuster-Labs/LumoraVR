@@ -66,6 +66,8 @@ public interface IWorldElement : IPermissionTarget
 
 	bool IPermissionTarget.IsUiState => this is SyncElement { IsUiState: true };
 
+	bool IPermissionTarget.IsOperable => WorldOperables.Covers(this);
+
 	bool IPermissionTarget.IsHostKept => this is SyncElement { IsHostKept: true };
 
 	bool IPermissionTarget.IsInside(IPermissionTarget other)

@@ -54,7 +54,7 @@ public class ContactSender : ContactVolume, IPlayerColliderSource
     {
         if (!PushesBones.Value || IsDestroyed)
             return;
-        var owner = Owner(World?.Time.UpdateIndex ?? 0, out _);
+        var owner = Owner(World?.Time.UpdateIndex ?? 0);
         if (World == null || !Live(World, owner) || !Shape(out var a, out var b, out float radius))
             return;
         manager.AddPlayerCollider(a, b, radius, owner as User);

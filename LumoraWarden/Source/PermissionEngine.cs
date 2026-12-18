@@ -275,6 +275,18 @@ public sealed class PermissionEngine
     // grabbables and hinges still work by the ordinary grab rules
     public bool SocialLock { get; set; }
 
+    // for whoever FreezesWireFor holds. on, a value they send into world content stands only when the world hands it to
+    // people to work, a control, a press target, a graph binding, a player, see IPermissionTarget.IsOperable. off,
+    // their value writes on world content stand as before. the shape of the world is locked for them either way
+    public bool StrictWorldWrites { get; set; }
+
+    // whose remote changes go through the freeze: everyone in a frozen world, in an open one whoever the hosts own role
+    // table doesnt let build, so a guest without the right cant plant nodes or parts in world content -xlinka
+    public bool FreezesWireFor(IPermissionActor? actor)
+        => SocialLock || (actor != null && !IsHostUser(actor) && !GetRole(actor).Allows(BuildActions, ownsTarget: false));
+
+    private const PermissionAction BuildActions = PermissionAction.Write | PermissionAction.Create;
+
     public PermissionEngine(IPermissionWorldFacts world, IPermissionIdSpace ids)
     {
         _world = world ?? throw new ArgumentNullException(nameof(world));
@@ -866,9 +878,13 @@ public sealed class PermissionEngine
 
     private bool IsOwnUpkeep(in PermissionRequest request, IPermissionWorldFacts world)
     {
-        if (s_ownUpkeep is not { } keeper || !ReferenceEquals(s_ownUpkeepEngine, this) || request.IsNetwork || !world.IsAuthority
+        if (s_ownUpkeep is not { } keeper || !ReferenceEquals(s_ownUpkeepEngine, this) || request.IsNetwork
             || request.Actor != null || s_currentActor != null || s_controlInUse != null || s_controlPresser != null || s_worldControlDepth > 0)
             return false;
+        // a guests copy of a world part only writes what the host would take from it, nothing gets sent to be refused
+        if (!world.IsAuthority)
+            return world.LocalActor is { } here && IsWorldUpkeep(in request, keeper, world, host: false)
+                && PassesFrozenWire(in request, here, world);
         // a value the host keeps for everyone, written straight onto the keeper by its own pass, a plain write and
         // nothing more. only on what the world or the host made, one in someones hands still needs its count. a guests
         // own link is filled from their own machine, the hosts view of its other sessions is none of their business -xlinka
@@ -879,10 +895,35 @@ public sealed class PermissionEngine
             return false;
         // own object only and world made only, nothing moved in or out of it
         var reached = request.Target ?? request.Parent;
-        if (reached == null || reached.IsSlotPlacement)
+        if (reached == null)
             return false;
-        return reached.IsOwnPartOf(keeper) && IsAuthorityAuthored(keeper) && !BelongsToAUser(keeper)
-            && IsAuthorityAuthored(reached) && !BelongsToAUser(reached);
+        if (!reached.IsSlotPlacement && reached.IsOwnPartOf(keeper) && IsAuthorityAuthored(keeper) && !BelongsToAUser(keeper)
+            && IsAuthorityAuthored(reached) && !BelongsToAUser(reached))
+            return true;
+        return IsWorldUpkeep(in request, keeper, world, host: true);
+    }
+
+    // where the world is locked for this machines person, the worlds own parts still keep the worlds content, a list
+    // building its rows, a variable passing its value on, a tally counting. a person cant add a part there so any world
+    // made keeper is the world makers. on the host that is the world itself, shape included. on a guest only values,
+    // which go out and get judged on the host like any other remote write -xlinka
+    private bool IsWorldUpkeep(in PermissionRequest request, IPermissionTarget keeper, IPermissionWorldFacts world, bool host)
+    {
+        if (!FreezesWireFor(world.LocalActor) || !IsAuthorityAuthored(keeper) || BelongsToAUser(keeper))
+            return false;
+        if (host ? (request.Action & ~(PermissionAction.Mutation | PermissionAction.Read | PermissionAction.CollectionEnumerate)) != 0
+                : !IsValueWrite(in request))
+            return false;
+        var reached = request.Target ?? request.Parent;
+        if (reached == null || !IsAuthorityAuthored(reached) || BelongsToAUser(reached))
+            return false;
+        // a removal names what it takes by key, that has to be the worlds too
+        if ((request.Action & RemovalActions) != 0 && _ids.TryGetElementId(request.Key, out var keyId))
+        {
+            var removed = world.FindTarget(keyId);
+            return removed != null ? IsAuthorityAuthored(removed) && !BelongsToAUser(removed) : _ids.IsAuthority(keyId);
+        }
+        return true;
     }
 
     // authority upkeep scope open over shared UI this element is part of
@@ -1331,8 +1372,9 @@ public sealed class PermissionEngine
 
         // a marker naming an owner travels with every copy and the copys byte is the copiers. only the named owner
         // and the host can change, disable or remove it
-        // judged where the change is made -xlinka
-        if (!request.IsNetwork && (request.Action & PermissionAction.Mutation) != 0
+        // judged where the change is made and again on the host, a modified game skips its own check and the host
+        // knows the senders account and machine for itself -xlinka
+        if ((request.Action & PermissionAction.Mutation) != 0
             && NamedMarkerTouched(in request, world) is { } named && !IsKeyOf(actor, named.OwnerKey) && !IsHostUser(actor))
         {
             reason = "this protection belongs to whoever it names; only they or the host can change or remove it";
@@ -1347,6 +1389,28 @@ public sealed class PermissionEngine
         // wholly the local users own
         // it continues as the local user, hand, root, role and freeze included. the host sees that users write and
         // checks the same consent, a world graph never gets here -xlinka
+        // a graph a persons game made a node of, on world content or someone elses loose thing, gets what that person
+        // gets from the wire wherever the world is locked for them, a frozen world or no build right: values the world
+        // hands out and loose props, never its shape. otherwise anyone could carry a graph in and have every machine,
+        // the host included, change the world for them. a copy a world spawner made on a guests press is the guests too,
+        // its bindings to the worlds own values are what the world handed out -xlinka
+        if (actor.IsWorldContent && actor.IsPersonMade && (request.Action & PermissionAction.Mutation) != 0
+            && PersonReached(in request, world, out _, out _) == null)
+        {
+            var maker = actor.Maker;
+            if (maker != null ? FreezesWireFor(maker) : SocialLock)
+            {
+                if (PassesFrozenWire(in request, maker ?? actor, world))
+                    return true;
+                if (maker == null)
+                {
+                    reason = "a graph a person brought changes no more of a frozen world once they are gone";
+                    return Deny(request, reason);
+                }
+                actor = maker;
+            }
+        }
+
         if (actor.IsWorldContent)
         {
             const PermissionAction graphActions =
@@ -1434,7 +1498,10 @@ public sealed class PermissionEngine
         // roles and freeze get judged where the change is made by an unmodified clients gate, client integrity covers
         // modified ones
         // host only and config locked members are refused on the wire before this -xlinka
-        if (request.IsNetwork && (request.Action & PermissionAction.Copy) == 0)
+        // a frozen world and a sender who may not build are the exception. the worlds shape and other peoples loose
+        // things go through the freeze and role checks below like a change made here, so a modified game cant add,
+        // remove or move what the world is made of -xlinka
+        if (request.IsNetwork && (request.Action & PermissionAction.Copy) == 0 && (!FreezesWireFor(actor) || PassesFrozenWire(in request, actor, world)))
         {
             return true;
         }
@@ -1525,7 +1592,7 @@ public sealed class PermissionEngine
             {
                 return true;
             }
-            if (!IsItemRemoval(in request, actor, world))
+            if (!IsItemRemoval(in request, actor, world) && !HostKeepsRecord(in request, actor, world))
             {
                 reason = "editing is disabled in this world (social)";
                 return Deny(request, reason);
@@ -1780,6 +1847,26 @@ public sealed class PermissionEngine
         return user.IsHost || (_world.IsAuthority && ReferenceEquals(_world.LocalActor, user));
     }
 
+    // a users record is the sessions, not the worlds, so the social freeze isnt about it. the host keeps everyones,
+    // the account card a join proved and the silence that comes with it. only the hosts own change made on the host,
+    // nothing off the wire, and only members of a record, nothing in the world tree. the role check and each fields
+    // host only or own user only mark still decide after this - xlinka
+    private bool HostKeepsRecord(in PermissionRequest request, IPermissionActor actor, IPermissionWorldFacts world)
+    {
+        if (request.IsNetwork || !world.IsAuthority || !IsHostUser(actor) || actor.IsWorldContent)
+            return false;
+        var target = request.Target ?? request.Parent;
+        for (int depth = 0; target != null && depth < 8; depth++)
+        {
+            if (target.PermissionKind is PermissionTargetKind.Slot or PermissionTargetKind.Component)
+                return false;
+            if (target is IPermissionActor { IsWorldContent: false })
+                return true;
+            target = target.OwnershipParent;
+        }
+        return false;
+    }
+
     // false isnt refused, grab protocol has no opinion so ownership/role rules decide
     // SAME BATCH HolderRef claim buys Transform, GrabState, validated pre-decode, never on a held unstealable object
     // Placing = releaser keeps Transform and GrabState till the receiver puts it down or a new grab ends it
@@ -1935,6 +2022,55 @@ public sealed class PermissionEngine
 
     private bool KeepsSharedUi(in PermissionRequest request, IPermissionTarget? reached)
         => request.Member is { IsUiState: true } || (!request.IsNetwork && InUpkeepOf(reached));
+
+    // a remote change FreezesWireFor holds, already past the person boundary. true stands, false goes on to the freeze
+    // and role checks, which pass grab writes, a removal the role allows and the senders own things and nothing else
+    // only a value write on something the world made can stand here, never a slot, a component, a parent or an order
+    private bool PassesFrozenWire(in PermissionRequest request, IPermissionActor actor, IPermissionWorldFacts world)
+    {
+        var reached = request.Target ?? request.Parent;
+        if (!IsAuthorityAuthored(reached))
+            return false;
+        if (IsLoosePropMove(in request, actor))
+            return true;
+        if (!IsValueWrite(in request))
+            return false;
+        if (!StrictWorldWrites || IsAllowedGrabWrite(in request, actor, world))
+            return true;
+        // hover, press, caret and scroll on the worlds own ui, look only
+        if (request.Member is { IsUiState: true } && (request.Action & ~PermissionAction.Replicate) == PermissionAction.Write)
+            return AllowsDomain(actor, PermissionDomain.Touch);
+        return (request.Member ?? reached) is { IsOperable: true };
+    }
+
+    // a world prop nobody else holds that the sender may pick up, its pose, parent or order written by the senders game.
+    // carrying it does the same, and a world graph dealing cards or a magnet putting a tool back runs on whoever
+    // pressed or let go. where it lands is checked on the parent ref, never under someone unless grabbed into a hand
+    private static bool IsLoosePropMove(in PermissionRequest request, IPermissionActor actor)
+    {
+        if (request.Parent is not IPermissionGrabSurface surface || request.Member is not { } member
+            || (request.Action & ~PermissionAction.Replicate) != PermissionAction.Write)
+            return false;
+        if (surface.ClassifyGrabWrite(member) != GrabWriteKind.Transform && !member.IsSlotPlacement)
+            return false;
+        if (!surface.AllowsGrab || !surface.AllowsGrabBy(actor))
+            return false;
+        var holder = surface.CurrentHolder;
+        return holder == null || ReferenceEquals(holder, actor);
+    }
+
+    // values only. a list, array or table on a component holds values so adding or taking one counts, the slot
+    // registry and a slots components are the worlds shape and go through ReplicatedDictionary
+    private static bool IsValueWrite(in PermissionRequest request)
+    {
+        if (request.Member is { IsSlotPlacement: true } || request.Target is { IsSlotPlacement: true })
+            return false;
+        var action = request.Action & ~PermissionAction.Replicate;
+        if ((action & ~(PermissionAction.Write | PermissionAction.ReferenceWrite | PermissionAction.CollectionSet)) == 0)
+            return true;
+        return request.Surface is PermissionSurface.List or PermissionSurface.Array or PermissionSurface.Dictionary or PermissionSurface.Bag
+            && (action & ~(PermissionAction.Write | PermissionAction.Create | PermissionAction.Destroy | PermissionAction.CollectionMutation)) == 0;
+    }
 
     public bool AllowsPlacingUnder(IPermissionActor? actor, IPermissionTarget? placed, IPermissionTarget? parent, bool isNetwork)
     {

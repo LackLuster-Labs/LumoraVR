@@ -840,12 +840,6 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
         return plan;
     }
 
-    private static readonly TextureUploadRequest HdrFace = new() { IsHdr = true };
-
-    // a cubemap face of half floats takes the same plan as an HDR texture, BC6H where the chip samples it and this
-    // build can write it
-    internal static bool TryCompressHdr(Image image) => TryCompress(image, HdrFace);
-
     // block-compress in place. true only when the format changed, a device that cant compress keeps the uncompressed
     // image and the load still works
     private static bool TryCompress(Image image, TextureUploadRequest request)
@@ -914,15 +908,32 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
         return TextureGpuCache.FileFor(request.CacheDirectory!, request.CacheKey!);
     }
 
+    // the cache budget reads the head of an older blob with this, one TryReadCache would refuse goes on the next trim
+    public static void RegisterCacheFormat() => CacheFolder.SetFormat(CacheFolder.Gpu, "gpu" + GpuCacheVersion, IsCurrentBlob);
+
+    // version, width, height, format, mipmaps, data length, the header TryWriteCache puts down
+    private static bool IsCurrentBlob(ReadOnlySpan<byte> head, long length)
+    {
+        const int HeaderBytes = 4 + 4 + 4 + 4 + 1 + 4;
+        if (head.Length < HeaderBytes || BitConverter.ToInt32(head) != GpuCacheVersion)
+            return false;
+        int width = BitConverter.ToInt32(head[4..]);
+        int height = BitConverter.ToInt32(head[8..]);
+        int data = BitConverter.ToInt32(head[17..]);
+        return width > 0 && height > 0 && data > 0 && data <= length - HeaderBytes;
+    }
+
     // sealed blob or a pre-sealing one under its plain name, the background pass seals those
     private static bool TryReadCache(TextureUploadRequest request, string path, out Image image)
     {
         image = null!;
         try
         {
+            CacheUse.Touch(path);
             if (!File.Exists(path))
             {
                 var legacy = TextureGpuCache.LegacyFileFor(request.CacheDirectory!, request.CacheKey!);
+                CacheUse.Touch(legacy);
                 if (!File.Exists(legacy))
                     return false;
                 path = legacy;
@@ -988,6 +999,7 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
     private static bool TryWriteCache(string path, int width, int height, Image.Format format, bool mipmaps, byte[] data)
     {
         string? temp = null;
+        CacheUse.Touch(path);
         try
         {
             // write beside then move, a crash mid-write cant leave a truncated blob that loads as a texture

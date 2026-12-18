@@ -25,6 +25,7 @@ public sealed class DebugScreen : DashboardScreen
     private const float UnderGap = 8f;
     private const float ReloadHeight = 54f;
     private const double CopiedSeconds = 1.6;
+    private const double FitSeconds = 0.4;
 
     private enum Page
     {
@@ -61,6 +62,7 @@ public sealed class DebugScreen : DashboardScreen
     private float2 _laid;
     private float _refreshAccum;
     private double _copiedUntil = -1;
+    private double _fitUntil = -1;
 
     private DebugCard _session = null!;
     private DebugCard _traffic = null!;
@@ -220,6 +222,7 @@ public sealed class DebugScreen : DashboardScreen
     private void Say(in LocaleText word)
     {
         _copy?.SetText(word.Resolve());
+        _fitUntil = (World?.Time.TotalTime ?? 0.0) + FitSeconds;
         Slot.GetComponentInParents<Canvas>()?.MarkLayoutDirty();
     }
 
@@ -260,6 +263,9 @@ public sealed class DebugScreen : DashboardScreen
             _copiedUntil = -1;
             Say(CopyWord);
         }
+        // the word is measured a few frames after it changed, laid only once the button keeps the old words width
+        if (World.Time.TotalTime < _fitUntil)
+            Slot.GetComponentInParents<Canvas>()?.MarkLayoutDirty();
         _refreshAccum += delta;
         if (_refreshAccum >= RefreshInterval)
             Refresh();

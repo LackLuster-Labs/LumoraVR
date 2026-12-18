@@ -35,6 +35,7 @@ public class BodyCalibrationContextActions : ContextMenuOffer
             Group = ContextMenuGroup.Self,
             Colour = RingColour.Calibrate,
             Label = (cancels ? UsersLocale.CancelCalibration : UsersLocale.Calibrate).Resolve(),
+            Hint = cancels ? null : RingHints.Calibrate.Resolve(),
             IconPath = cancels ? "close" : "pose",
             FillColor = cancels ? CancelFill : CalibrateFill,
             KeepsOpen = true,
@@ -63,6 +64,7 @@ public class BodyCalibrationContextActions : ContextMenuOffer
         {
             Group = ContextMenuGroup.Self,
             Label = UsersLocale.ResetCalibration.Resolve(),
+            Hint = RingHints.ForgetCalibration.Resolve(),
             IconPath = "refresh",
             Destructive = true,
             OnPressed = _ =>

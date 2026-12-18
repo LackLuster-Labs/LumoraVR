@@ -91,12 +91,13 @@ public sealed class AgeCheckPanel : Component
     public static AgeCheckPanel? Open(Slot? context = null)
     {
         var dash = UserspaceDashboard.LocalInstance;
-        var host = dash?.Dashboard is { IsDestroyed: false } board ? board.Slot
+        // opening can put the menu on another panel, so first that and then where it draws
+        if (dash != null && !dash.IsDestroyed && !dash.IsOpen.Value)
+            dash.Open();
+        var host = dash?.Dashboard is { IsDestroyed: false } board ? board.FaceSlot
             : context?.GetComponentInParents<Canvas>()?.Slot;
         if (host == null || host.IsDestroyed)
             return null;
-        if (dash != null && !dash.IsDestroyed && !dash.IsOpen.Value)
-            dash.Open();
         // the account popover the button sits in would cover half the panel
         dash?.Dashboard?.TopBar?.SetPopover(false);
         return OpenOn(host);

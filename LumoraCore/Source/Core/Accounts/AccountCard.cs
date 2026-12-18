@@ -21,7 +21,11 @@ public sealed record AccountCard(
     bool IsStaff = false,
     RepresentedGroupInfo? Group = null,
     string SupporterStyle = "",
-    string AccountKind = AccountKinds.User)
+    string AccountKind = AccountKinds.User,
+    string ProfileStamp = "",
+    string NameplateEffect = "",
+    string PictureHash = "",
+    bool PictureMoves = false)
 {
     public const int MaxNameLength = 32;
 
@@ -53,7 +57,25 @@ public sealed record AccountCard(
             info.IsStaff,
             UsableGroup(info.RepresentedGroup),
             supporter ? Clip(info.SupporterStyle ?? string.Empty) : string.Empty,
-            AccountKinds.IsBot(info.AccountKind?.Trim()) ? Clip(info.AccountKind!.Trim()) : AccountKinds.User);
+            AccountKinds.IsBot(info.AccountKind?.Trim()) ? Clip(info.AccountKind!.Trim()) : AccountKinds.User,
+            StampOf(info),
+            NameplateEffects.IsKnown(info.NameplateEffect?.Trim()) ? info.NameplateEffect!.Trim() : NameplateEffects.None,
+            Components.UI.PeopleFormat.IsHash(info.AvatarHash) ? info.AvatarHash! : string.Empty,
+            info.AnimatedPictures);
+    }
+
+    // short hash of what others see of the account outside the name, picture, banner, shown badges. hosts copy it
+    // onto the user so everyone in the room knows to reread the profile when it moves, the profile itself still
+    // comes off the service -xlinka
+    public static string StampOf(PublicUserInfo info)
+    {
+        var text = new StringBuilder();
+        text.Append(info.NameColor).Append('|').Append(info.AvatarHash).Append('|').Append(info.BannerHash)
+            .Append('|').Append(info.AnimatedPictures ? '1' : '0').Append('|').Append(info.NameplateEffect);
+        foreach (var badge in info.ShownBadges)
+            text.Append('|').Append(badge.Key);
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString()));
+        return Convert.ToHexString(hash, 0, 8);
     }
 
     public bool IsBot => AccountKinds.IsBot(AccountKind);

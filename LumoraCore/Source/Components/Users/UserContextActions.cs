@@ -39,7 +39,7 @@ public class UserContextActions : ContextMenuOffer
             Group = ContextMenuGroup.Self,
             Colour = RingColour.WorldChat,
             Label = ChatLocale.Title.Resolve(),
-            Detail = ChatLocale.OpenHint.Resolve(),
+            Hint = ChatLocale.OpenHint.Resolve(),
             IconPath = "chat",
             OnPressed = _ => WorldChatPanel.Open(),
         });

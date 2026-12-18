@@ -15,7 +15,7 @@ public static class ProtocolCompatibility
 {
     // bump when wire formats, handshakes or encoders change outside the component schema.
     // User members and nested row layouts are not covered by the schema hash - xlinka
-    private const int ProtocolVersion = 24;
+    private const int ProtocolVersion = 25;
 
     private static byte[]? _baseHash;
     private static readonly object _lock = new();

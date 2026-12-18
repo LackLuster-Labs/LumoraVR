@@ -16,8 +16,8 @@ public sealed class ShaderImportPanel : ImportPanel
     {
         var body = SetupSection(ui, ImportLocale.ShaderQuestion, backButton: false);
         SetupGrid(body);
-        GridButton(body, ImportLocale.ShaderOrb, RunImport, primary: true);
-        GridButton(body, ImportLocale.AsRaw, AsRawFile, BackColor);
+        GridButton(body, ImportLocale.ShaderOrb, RunImport, primary: true, icon: "material");
+        GridButton(body, ImportLocale.AsRaw, AsRawFile, BackColor, icon: "document");
     }
 
     public void RunImport()

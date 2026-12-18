@@ -205,13 +205,14 @@ public static class ViewportQuality
         // clear the previous algorithm too, not only enable the new one
         viewport.UseTaa = false;
         viewport.ScreenSpaceAA = mode == 1 ? Viewport.ScreenSpaceAAEnum.Fxaa : Viewport.ScreenSpaceAAEnum.Disabled;
-        viewport.Msaa3D = mode switch
+        // a new sample count lands once its pipelines are built, see MsaaHandover
+        MsaaHandover.Set(viewport, mode switch
         {
             2 => Viewport.Msaa.Msaa2X,
             4 => Viewport.Msaa.Msaa4X,
             8 => Viewport.Msaa.Msaa8X,
             _ => Viewport.Msaa.Disabled,
-        };
+        });
     }
 
     public static void ApplyHeadsetQuality(Viewport? viewport, OpenXRInterface? xrInterface)
@@ -240,8 +241,7 @@ public static class ViewportQuality
             _ => Viewport.Msaa.Disabled,
         };
         var screenAa = mode == 1 ? Viewport.ScreenSpaceAAEnum.Fxaa : Viewport.ScreenSpaceAAEnum.Disabled;
-        if (viewport.Msaa3D != msaa)
-            viewport.Msaa3D = msaa;
+        MsaaHandover.Set(viewport, msaa);
         if (viewport.ScreenSpaceAA != screenAa)
             viewport.ScreenSpaceAA = screenAa;
     }

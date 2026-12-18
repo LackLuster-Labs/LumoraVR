@@ -5,6 +5,7 @@ using System;
 using Helio.UI;
 using Lumora.Core;
 using Lumora.Core.Components.Interaction;
+using Lumora.Core.Components.Meshes;
 using Lumora.Core.Components.Touch;
 using Lumora.Core.Input;
 using Lumora.Core.Math;
@@ -41,7 +42,7 @@ public sealed class PanelSurfacePortal : Component, ILaserPointerTarget, ILaserA
     public bool TryGetLaserPointerHit(InteractionBeam laser, in float3 rayOrigin, in float3 rayDirection, float maxDistance, out LaserPointerHit hit)
     {
         hit = default;
-        if (Surface is not { Shown: true } || !TryProject(rayOrigin, rayDirection, out var local, out var world))
+        if (Surface is not { Shown: true, Seen: true, Hold: false } || !TryProject(rayOrigin, rayDirection, out var local, out var world))
             return false;
         float distance = (world - rayOrigin).Length;
         if (distance > maxDistance)
@@ -56,7 +57,7 @@ public sealed class PanelSurfacePortal : Component, ILaserPointerTarget, ILaserA
         if (surface == null)
             return;
         // off the edge while pressed still counts, a drag that leaves the quad keeps its press
-        if (!surface.Shown || !Slot.IsActive || !TryProjectPlane(rayOrigin, rayDirection, out var local, out var world))
+        if (!surface.Shown || !surface.Seen || surface.Hold || !Slot.IsActive || !TryProjectPlane(rayOrigin, rayDirection, out var local, out var world))
         {
             surface.ClearPoint(SourceOf(laser), pointerId, World?.LocalUser);
             return;
@@ -81,7 +82,7 @@ public sealed class PanelSurfacePortal : Component, ILaserPointerTarget, ILaserA
     public bool TryTouchProject(in float3 rayOrigin, in float3 rayDirection, float rayLength, out TouchSurfaceHit hit)
     {
         hit = default;
-        if (Slot == null || !Slot.IsActive || Surface is not { Shown: true })
+        if (Slot == null || !Slot.IsActive || Surface is not { Shown: true, Seen: true, Hold: false })
             return false;
         float length = rayDirection.Length;
         if (length <= 0.000001f)
@@ -123,7 +124,7 @@ public sealed class PanelSurfacePortal : Component, ILaserPointerTarget, ILaserA
         float radius = MathF.Min(DashTheme.RadiusPanel * PanelSurface.UnitMeters, MathF.Min(half.x, half.y));
         float x = MathF.Max(0f, MathF.Abs(local.x) - (half.x - radius));
         float y = MathF.Max(0f, MathF.Abs(local.y) - (half.y - radius));
-        return x * x + y * y <= radius * radius;
+        return x * x + y * y <= radius * radius && Surface is { } surface && surface.Covers?.Invoke(surface.CanvasPointOf(local)) != false;
     }
 
     private bool TryProjectPlane(in float3 origin, in float3 direction, out float2 local, out float3 world)
@@ -135,6 +136,12 @@ public sealed class PanelSurfacePortal : Component, ILaserPointerTarget, ILaserA
         // back face is backing, not controls. also rejects grazing/invalid rays
         if (!float.IsFinite(localOrigin.z) || !float.IsFinite(localDir.z) || localOrigin.z < 0f || localDir.z >= -1e-6f)
             return false;
+        // past the ends of the bend it goes on as the flat plane through both of them, so a drag keeps its press
+        if (Surface is { Bend: > 0f } bent && CurvedPlaneRay.TryHit(SurfaceSize(), bent.Bend, localOrigin, localDir, out local, out var on))
+        {
+            world = Slot.LocalPointToGlobal(on);
+            return true;
+        }
         float t = -localOrigin.z / localDir.z;
         if (!float.IsFinite(t) || t < 0f)
             return false;

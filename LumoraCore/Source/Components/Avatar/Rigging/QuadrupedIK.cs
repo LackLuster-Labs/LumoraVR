@@ -98,6 +98,10 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
     // their rest when it changes
     private readonly Sync<int> _restRevision = new();
 
+    // once true a missing body collider was deleted by a person and is not made again
+    [HideInInspector]
+    private readonly Sync<bool> _bodyCollidersMade = new();
+
     private readonly SyncRefList<Slot> _restBones = new();
     private readonly SyncArray<float3> _restPositions = null!;
     private readonly SyncArray<floatQ> _restRotations = null!;
@@ -216,6 +220,9 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
         base.OnStart();
         if (UpdateOrder == -5000)
             UpdateOrder = 1000;
+        // a save with a rest revision was made after these defaults moved, an old number in it was typed by a person
+        if (_restRevision.ValueCameFromData)
+            return;
         if (MathF.Abs(BodyBob.Value - 0.02f) < 1e-6f)
             BodyBob.Value = 0f;
         if (MathF.Abs(StepPrediction.Value - 0.12f) < 1e-6f)
@@ -2826,113 +2833,47 @@ public class QuadrupedIK : Component, IAvatarEquipReceiver
     // COLLIDERS
 
     // trigger never solid, a worn avatars bone capsules collide with the wearers character controller
-    public virtual void GenerateBodyColliders()
+    // again = the bones were set up anew, deleted ones come back too
+    public void GenerateBodyColliders(bool again = false)
+    {
+        if (Rig.Target is not { IsDestroyed: false })
+            return;
+        bool whole = FitBodyColliders(makeMissing: again || !_bodyCollidersMade.Value);
+        if (whole && !_bodyCollidersMade.Value && (Slot.HostSetsUp || Slot.IsMintedHere))
+            _bodyCollidersMade.Value = true;
+    }
+
+    protected virtual bool FitBodyColliders(bool makeMissing)
     {
         var rig = Rig.Target;
         if (rig == null || rig.IsDestroyed)
-            return;
+            return false;
 
         var head = rig.TryGetBone(QuadNode.Head);
-        if (head != null && !head.IsDestroyed && RemoveBodyCollider(head))
+        float radius = 0.08f;
+        if (head is { IsDestroyed: false } && (rig.TryGetBone(QuadNode.Neck0) ?? rig.TryGetBone(QuadNode.Chest)) is { IsDestroyed: false } neck)
         {
-            float radius = 0.08f;
-            var neck = rig.TryGetBone(QuadNode.Neck0) ?? rig.TryGetBone(QuadNode.Chest);
-            if (neck != null && !neck.IsDestroyed)
-            {
-                float len = float3.Distance(head.GlobalPosition, neck.GlobalPosition);
-                if (len > 1e-4f)
-                    radius = System.Math.Clamp(len * 0.5f, 0.04f, 0.1f);
-            }
-            // local bone units, physics multiplies by the bones global scale which settles a frame after import and
-            // changes again on equip
-            float scale = head.GlobalScale.x;
-            if (scale < 1e-4f) scale = 1f;
-            var slot = head.AddSlot("BodyCollider");
-            var sphere = slot.AttachComponent<SphereCollider>();
-            sphere.Type.Value = Lumora.Core.Physics.ColliderType.Trigger;
-            sphere.Radius.Value = radius / scale;
+            float length = float3.Distance(head.GlobalPosition, neck.GlobalPosition);
+            if (length > 1e-4f)
+                radius = System.Math.Clamp(length * 0.5f, 0.04f, 0.1f);
         }
+        bool whole = BodyColliders.FitSphere(head, radius, makeMissing);
 
         for (int i = 0; i < QuadLimb.Count; i++)
         {
             var id = (QuadLimbId)i;
-            AddCapsule(rig.TryGetLimbBone(id, QuadLimb.SegUpper), rig.TryGetLimbBone(id, QuadLimb.SegLower), 0.14f);
-            AddCapsule(rig.TryGetLimbBone(id, QuadLimb.SegLower), rig.TryGetLimbBone(id, QuadLimb.SegCannon)
-                                                                  ?? rig.TryGetLimbBone(id, QuadLimb.SegPaw), 0.12f);
             var cannon = rig.TryGetLimbBone(id, QuadLimb.SegCannon);
+            var paw = rig.TryGetLimbBone(id, QuadLimb.SegPaw);
+            whole &= BodyColliders.FitCapsule(rig.TryGetLimbBone(id, QuadLimb.SegUpper), rig.TryGetLimbBone(id, QuadLimb.SegLower), 0.14f, makeMissing);
+            whole &= BodyColliders.FitCapsule(rig.TryGetLimbBone(id, QuadLimb.SegLower), cannon ?? paw, 0.12f, makeMissing);
             if (cannon != null)
-                AddCapsule(cannon, rig.TryGetLimbBone(id, QuadLimb.SegPaw), 0.11f);
+                whole &= BodyColliders.FitCapsule(cannon, paw, 0.11f, makeMissing);
         }
 
         // body = pelvis to chest, the horizontal barrel on a quadruped
-        AddCapsule(rig.TryGetBone(QuadNode.Pelvis), rig.TryGetBone(QuadNode.Chest), 0.22f);
-        AddCapsule(rig.TryGetBone(QuadNode.Chest), rig.TryGetBone(QuadNode.Neck0) ?? rig.TryGetBone(QuadNode.Head), 0.18f);
-    }
-
-    protected static void AddCapsule(Slot? proximal, Slot? distal, float radiusRatio)
-    {
-        if (proximal == null || proximal.IsDestroyed || distal == null || distal.IsDestroyed)
-            return;
-        if (!RemoveBodyCollider(proximal))
-            return;
-
-        var pg = proximal.GlobalPosition;
-        var cg = distal.GlobalPosition;
-        var dir = cg - pg;
-        float worldLen = dir.Length;
-        if (worldLen < 1e-4f)
-            return;
-
-        float scale = proximal.GlobalScale.x;
-        if (scale < 1e-4f) scale = 1f;
-
-        var slot = proximal.AddSlot("BodyCollider");
-        slot.GlobalPosition = (pg + cg) * 0.5f;
-        slot.GlobalRotation = RotateUpTo(dir.Normalized);
-
-        var capsule = slot.AttachComponent<CapsuleCollider>();
-        capsule.Type.Value = Lumora.Core.Physics.ColliderType.Trigger;
-        capsule.Radius.Value = System.Math.Clamp(worldLen * radiusRatio, 0.02f, 0.12f) / scale;
-        capsule.Height.Value = worldLen / scale;
-    }
-
-    protected static bool RemoveBodyCollider(Slot bone)
-    {
-        System.Collections.Generic.List<Slot>? toRemove = null;
-        foreach (var child in bone.Children)
-        {
-            if (child.SlotName.Value == "BodyCollider")
-                (toRemove ??= new System.Collections.Generic.List<Slot>()).Add(child);
-        }
-        if (toRemove == null)
-            return true;
-
-        bool cleared = true;
-        foreach (var c in toRemove)
-        {
-            if (MayDestroyHere(c))
-                c.Destroy();
-            else
-                cleared = false;
-        }
-        return cleared;
-    }
-
-    private static bool MayDestroyHere(Slot slot)
-    {
-        var world = slot.World;
-        return world == null || slot.HostSetsUp || slot.IsMintedHere;
-    }
-
-    private static floatQ RotateUpTo(float3 to)
-    {
-        float3 from = float3.Up;
-        float d = float3.Dot(from, to);
-        if (d >= 0.99999f) return floatQ.Identity;
-        if (d <= -0.99999f) return floatQ.AxisAngle(float3.Right, MathF.PI);
-        float3 axis = float3.Cross(from, to).Normalized;
-        float ang = MathF.Acos(System.Math.Clamp(d, -1f, 1f));
-        return floatQ.AxisAngleRad(axis, ang);
+        whole &= BodyColliders.FitCapsule(rig.TryGetBone(QuadNode.Pelvis), rig.TryGetBone(QuadNode.Chest), 0.22f, makeMissing);
+        whole &= BodyColliders.FitCapsule(rig.TryGetBone(QuadNode.Chest), rig.TryGetBone(QuadNode.Neck0) ?? rig.TryGetBone(QuadNode.Head), 0.18f, makeMissing);
+        return whole;
     }
 
     // DIAGNOSTICS

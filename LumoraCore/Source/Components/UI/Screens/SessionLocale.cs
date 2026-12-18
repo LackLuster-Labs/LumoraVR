@@ -105,6 +105,9 @@ public static class SessionLocale
     public static readonly LocaleText TickRate = "Session.Settings.TickRate".AsLocale("Tick rate");
     public static readonly LocaleText TickRateHint =
         "Session.Settings.TickRate.Hint".AsLocale("How often the session syncs. Everyone runs at this rate");
+    public static readonly LocaleText StrictWrites = "Session.Settings.StrictWrites".AsLocale("Strict world lock");
+    public static readonly LocaleText StrictWritesHint =
+        "Session.Settings.StrictWrites.Hint".AsLocale("Guests only change what the world lets people use, like its buttons, players and props. Turn it off if something stops working for them");
     public static readonly LocaleText MobileFriendly = "Session.Settings.MobileFriendly".AsLocale("Mobile friendly");
     public static readonly LocaleText KickIdle = "Session.Settings.KickIdle".AsLocale("Kick idle people");
     public static readonly LocaleText IdleLimit = "Session.Settings.IdleLimit".AsLocale("Idle limit");

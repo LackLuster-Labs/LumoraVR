@@ -34,7 +34,9 @@ public abstract class ContactVolume : Component
     private bool _tagsDirty = true;
 
     private object? _owner;
+    private Slot? _top;
     private bool _onAvatar;
+    private bool _onAvatarKnown;
     private ulong _ownerFrame;
     private bool _ownerKnown;
 
@@ -100,40 +102,57 @@ public abstract class ContactVolume : Component
 
     // the wearing user, else its object, the nearest marked object root or the slot right under the world root
     // looked up again every 120 frames and when the slot changes user
+    internal object? Owner(ulong frame)
+    {
+        ResolveOwner(frame);
+        return _owner;
+    }
+
+    // whether an unworn object holds a rig is only asked by senders, a receiver never reads it - xlinka
     internal object? Owner(ulong frame, out bool onAvatar)
     {
-        if (!_ownerKnown || frame - _ownerFrame > 120)
+        ResolveOwner(frame);
+        if (!_onAvatarKnown)
         {
-            _ownerKnown = true;
-            _ownerFrame = frame;
-            var user = Slot.ActiveUser;
-            if (user != null)
-            {
-                _owner = user;
-                _onAvatar = true;
-            }
-            else
-            {
-                Slot? top = null;
-                for (var s = Slot; s != null; s = s.Parent)
-                {
-                    if (s.GetComponent<ObjectRoot>() != null)
-                    {
-                        top = s;
-                        break;
-                    }
-                    if (s.Parent != null && s.Parent.Parent == null)
-                    {
-                        top = s;
-                        break;
-                    }
-                }
-                _owner = top;
-                _onAvatar = OwnParts.Component<HumanoidRig>(top) != null;
-            }
+            _onAvatarKnown = true;
+            _onAvatar = HumanoidRigs.AnyUnder(World, _top);
         }
         onAvatar = _onAvatar;
         return _owner;
+    }
+
+    private void ResolveOwner(ulong frame)
+    {
+        if (_ownerKnown && frame - _ownerFrame <= 120)
+            return;
+        _ownerKnown = true;
+        _ownerFrame = frame;
+        var user = Slot.ActiveUser;
+        if (user != null)
+        {
+            _owner = user;
+            _top = null;
+            _onAvatar = true;
+            _onAvatarKnown = true;
+            return;
+        }
+        Slot? top = null;
+        for (var s = Slot; s != null; s = s.Parent)
+        {
+            if (s.GetComponent<ObjectRoot>() != null)
+            {
+                top = s;
+                break;
+            }
+            if (s.Parent != null && s.Parent.Parent == null)
+            {
+                top = s;
+                break;
+            }
+        }
+        _owner = top;
+        _top = top;
+        _onAvatarKnown = false;
     }
 
     internal bool Live(World world, object? owner)

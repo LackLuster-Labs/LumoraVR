@@ -30,6 +30,7 @@ public static class BuildRefusals
         Networking.Session.JoinProof.HostUnproven => Networking.Session.JoinProof.HostUnprovenText.Resolve(),
         Networking.Session.SessionModeration.KickedRefusal => Networking.Session.SessionModeration.KickedRefusalText.Resolve(),
         Networking.Session.SessionModeration.BannedRefusal => Networking.Session.SessionModeration.BannedRefusalText.Resolve(),
+        Networking.Session.GuestDoor.Refusal => Networking.Session.GuestDoor.RefusalText.Resolve(),
         _ => reason ?? string.Empty,
     };
 }

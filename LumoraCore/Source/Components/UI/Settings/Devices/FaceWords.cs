@@ -15,6 +15,7 @@ internal static class FaceWords
         FaceSourceKind.VrcFaceTracking => "VRCFaceTracking",
         FaceSourceKind.Pimax => "Pimax Dream Air",
         FaceSourceKind.Vive => "VIVE",
+        FaceSourceKind.VirtualDesktop => "Virtual Desktop",
         _ => "Settings.Devices.Face.YourHeadset".AsLocale("your headset").Resolve(),
     };
 

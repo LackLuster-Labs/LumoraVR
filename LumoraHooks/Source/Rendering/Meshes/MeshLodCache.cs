@@ -208,6 +208,18 @@ public static class MeshLodCache
         return Path.Combine(directory, Lumora.Nexus.Storage.SealedKeys.NameFor(NameScope, key));
     }
 
+    // the cache budget reads the head of an older file with this, a chain TryLoad would refuse goes on the next trim
+    // sidecars are text and name the container their blob was written in
+    public static void RegisterFormat() => CacheFolder.SetFormat(CacheFolder.MeshLod, "lod" + ContainerVersion, IsCurrentFile);
+
+    private static bool IsCurrentFile(ReadOnlySpan<byte> head, long length)
+    {
+        if (head.Length >= 6 && BitConverter.ToUInt32(head) == Magic)
+            return BitConverter.ToUInt16(head[4..]) == ContainerVersion;
+        var text = System.Text.Encoding.UTF8.GetString(head);
+        return text.StartsWith("source=", StringComparison.Ordinal) && text.Contains($"\ncontainer={ContainerVersion}\n", StringComparison.Ordinal);
+    }
+
     public static void RegisterSealing()
     {
         Lumora.Core.Assets.CacheSealing.Add("mesh LOD", async (pace, ct) =>
@@ -293,9 +305,11 @@ public static class MeshLodCache
         var path = BlobPath(directory, key);
         try
         {
+            CacheUse.Touch(path);
             if (!File.Exists(path))
             {
                 path = Path.Combine(directory, key + Extension);
+                CacheUse.Touch(path);
                 if (!File.Exists(path))
                     return false;
             }
@@ -339,6 +353,8 @@ public static class MeshLodCache
             }
 
             set = loaded;
+            // the sidecar ages with its blob
+            CacheUse.Touch(SidecarPath(directory, key));
             return true;
         }
         catch (Exception ex)
@@ -352,6 +368,7 @@ public static class MeshLodCache
     {
         var path = BlobPath(directory, key);
         string? temp = null;
+        CacheUse.Touch(path);
         try
         {
             Directory.CreateDirectory(directory);
@@ -426,9 +443,12 @@ public static class MeshLodCache
         catch { }
     }
 
+    private static string SidecarPath(string directory, string key) => Path.Combine(directory, Lumora.Nexus.Storage.SealedKeys.NameFor(MetadataScope, key));
+
     private static void WriteSidecar(string directory, string key, MeshLodSet set, string sourceLabel, double bakeMs)
     {
-        var path = Path.Combine(directory, Lumora.Nexus.Storage.SealedKeys.NameFor(MetadataScope, key));
+        var path = SidecarPath(directory, key);
+        CacheUse.Touch(path);
         try
         {
             var text = new System.Text.StringBuilder();

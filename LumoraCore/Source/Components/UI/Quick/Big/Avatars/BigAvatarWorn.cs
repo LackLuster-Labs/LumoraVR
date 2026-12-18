@@ -35,6 +35,7 @@ internal sealed class BigAvatarWorn
     private readonly Text _name;
     private readonly Text _line;
     private readonly BigAction _first;
+    private readonly BigAction _save;
     private readonly BigAction _takeOff;
     private readonly Slot _fit;
     private readonly Text _heightWords;
@@ -66,6 +67,7 @@ internal sealed class BigAvatarWorn
     public string NoControlsShown => _noControls.Slot.ActiveSelf.Value ? _noControls.Content.Value : string.Empty;
     public int ControlCount => _found.Count;
     public BigAction FirstButton => _first;
+    public BigAction SaveButton => _save;
     public BigAction TakeOffButton => _takeOff;
     public BigAction HeightButton => _heightSet;
     public BigAction SizeButton => _sizeReset;
@@ -94,6 +96,7 @@ internal sealed class BigAvatarWorn
         _line.HitTarget.Value = false;
 
         _first = new BigAction(dash, At(root, "First"), "avatar", BigAvatarLocale.ItsPage, hue, BigAction.Look.Plain, PressFirst);
+        _save = new BigAction(dash, At(root, "Save"), "save", BigAvatarLocale.SaveChanges, hue, BigAction.Look.Plain, SaveWorn);
         _takeOff = new BigAction(dash, At(root, "TakeOff"), "undo", BigAvatarLocale.TakeOff, DashTheme.TextDim, BigAction.Look.Plain, TakeOff);
 
         _fit = Card(root, "Fit");
@@ -188,6 +191,7 @@ internal sealed class BigAvatarWorn
             _first.Set(BigAvatarLocale.ItsPage, "avatar", BigAction.Look.Plain);
         else
             _first.Set(BigAvatarLocale.Keep, "save", BigAction.Look.Main);
+        ListingStyle.SetActive(_save.Slot, _avatar != null && AvatarWear.OwnItem(world) != null);
         ListingStyle.SetActive(_takeOff.Slot, worn != null);
         LocaleTextRegistry.Bind(_noControls, worn == null ? BigAvatarLocale.PlainControls : BigAvatarLocale.NoControls);
         Lay();
@@ -206,6 +210,7 @@ internal sealed class BigAvatarWorn
         _sizeReset.SetAvailable(scaled);
         bool free = !_busy && !_page.Coming;
         _first.SetAvailable(free && (_worn == null || _avatar != null || InventorySync.SignedIn));
+        _save.SetAvailable(free && InventorySync.SignedIn);
         var refused = AvatarWear.RefusedHere(world);
         _takeOff.SetAvailable(free && refused.IsEmpty, refused.IsEmpty ? string.Empty : refused.Resolve());
         _art.Refresh();
@@ -303,23 +308,24 @@ internal sealed class BigAvatarWorn
     private float Place(float width)
     {
         bool folded = width < FoldUnder;
-        bool two = _takeOff.Slot.ActiveSelf.Value;
+        var buttons = new List<BigAction> { _first };
+        if (_save.Slot.ActiveSelf.Value)
+            buttons.Add(_save);
+        if (_takeOff.Slot.ActiveSelf.Value)
+            buttons.Add(_takeOff);
         float left = folded ? width : LeftWidth;
-        float stack = folded ? BigAction.Height : two ? BigAction.Height * 2f + Space : BigAction.Height;
+        float stack = folded ? BigAction.Height : buttons.Count * (BigAction.Height + Space) - Space;
         float card = folded ? MathF.Min(300f, width * 0.85f) : MathF.Min(360f, MathF.Max(220f, _room.y - stack - Space));
         SettingsUI.Place(_card, 0f, 0f, left, card);
         _artShape = (left - ArtInset * 2f) / (card - WordsHeight - ArtInset);
         float y = card + Space;
-        if (folded && two)
+        float share = (width + Space) / buttons.Count;
+        for (int i = 0; i < buttons.Count; i++)
         {
-            float half = (width - Space) * 0.5f;
-            SettingsUI.Place(_first.Slot, 0f, y, half, BigAction.Height);
-            SettingsUI.Place(_takeOff.Slot, half + Space, y, half, BigAction.Height);
-        }
-        else
-        {
-            SettingsUI.Place(_first.Slot, 0f, y, left, BigAction.Height);
-            SettingsUI.Place(_takeOff.Slot, 0f, y + BigAction.Height + Space, left, BigAction.Height);
+            if (folded)
+                SettingsUI.Place(buttons[i].Slot, i * share, y, share - Space, BigAction.Height);
+            else
+                SettingsUI.Place(buttons[i].Slot, 0f, y + i * (BigAction.Height + Space), left, BigAction.Height);
         }
         float foot = y + stack;
         float x = folded ? 0f : LeftWidth + Gap;
@@ -360,10 +366,17 @@ internal sealed class BigAvatarWorn
             _page.OpenAvatar(avatar.Id);
             return;
         }
+        Keep(BigAvatarLocale.Keeping);
+    }
+
+    private void SaveWorn() => Keep(BigAvatarLocale.SavingChanges);
+
+    private void Keep(in LocaleText words)
+    {
         if (_busy || _page.World is not { } ui)
             return;
         _busy = true;
-        _page.Notice.Say(BigAvatarLocale.Keeping, BigAvatarNotice.Tone.Busy);
+        _page.Notice.Say(words, BigAvatarNotice.Tone.Busy);
         Step();
         AvatarWear.KeepWorn(ui, result =>
         {

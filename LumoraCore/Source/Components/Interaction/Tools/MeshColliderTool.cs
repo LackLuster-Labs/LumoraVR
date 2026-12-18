@@ -96,6 +96,7 @@ public sealed class MeshColliderTool : EquippableTool
             Label = (WholeObject.Value
                 ? LocaleText.Keyed("Tools.MeshCollider.Scope.Object", "Apply To: Whole Object")
                 : LocaleText.Keyed("Tools.MeshCollider.Scope.Piece", "Apply To: Piece")).Resolve(),
+            Hint = (WholeObject.Value ? RingHints.ColliderObject : RingHints.ColliderPiece).Resolve(),
             Colour = RingColour.ApplyTo,
             IconPath = WholeObject.Value ? "package" : "maximize",
             FillColor = WholeObject.Value ? ActiveFill : ItemFill,
@@ -107,6 +108,7 @@ public sealed class MeshColliderTool : EquippableTool
                 ? LocaleText.Keyed("Tools.MeshCollider.Stops.On", "Stops People: On")
                 : LocaleText.Keyed("Tools.MeshCollider.Stops.Off", "Stops People: Off")).Resolve(),
             Word = LocaleText.Keyed("Tools.MeshCollider.Stops", "Stops People").Resolve(),
+            Hint = RingHints.StopsPeople.Resolve(),
             Colour = RingColour.StopsPeople,
             IconPath = "shield",
             FillColor = StopsPeople.Value ? ActiveFill : ItemFill,

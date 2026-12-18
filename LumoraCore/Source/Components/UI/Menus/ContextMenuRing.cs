@@ -7,70 +7,126 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// units are the ring canvas's. the ring is as small as it can get with the plates off each other and off the hub - xlinka
+// units are the ring canvas's. angles run clockwise in degrees, 0 = right, like on an ArcSegment
 internal static class ContextMenuRing
 {
-    public const float PlateWidth = 96f;
-    public const float PlateHeight = 68f;
-    // between two plates, the press areas fill it
-    public const float PlateGap = 6f;
-    public const float Hub = 66f;
-    // from the hub to the nearest plate, the pointer arc runs in it
-    private const float HubGap = 9f;
+    public const float Hub = 60f;
+    public const float Inner = 68.5f;
+    // outer edge of the ring, it only gets bigger once there are too many slices for their words
+    public const float Rim = 162f;
+    public const float RimWidth = 3.7f;
+    // how far a slice under the pointer stands out past the rim
+    public const float Grow = 6f;
+    // the curved pieces outside, undo and redo at the top, back and the pages at the bottom
+    public const float PieceGap = 8f;
+    public const float PieceHeight = 21f;
+    // between two pieces
+    public const float PieceSplit = 3f;
+    private const float PieceLeast = 25f;
+    private const int Roomy = 10;
 
-    // the first ring has these places whether they are all taken or not, so an entry stays where it was when another
-    // one comes or goes
-    public const int HomePlaces = 8;
+    // a ring always has three places at least, so one slice on its own never goes all the way round
+    private const int LeastPlaces = 3;
 
-    // angles run clockwise in degrees, 0 = right
     public static float2 Direction(float degrees)
     {
         float radians = degrees * (MathF.PI / 180f);
         return new float2(MathF.Cos(radians), -MathF.Sin(radians));
     }
 
-    public static float AngleOf(in float2 at) => Wrap(MathF.Atan2(-at.y, at.x) * (180f / MathF.PI));
-
     public static float Wrap(float degrees) => degrees - MathF.Floor(degrees / 360f) * 360f;
 
-    // openTop puts a gap at twelve oclock and not a plate
-    public static float Start(int places, bool openTop) => 270f + (openTop ? 180f / System.Math.Max(places, 1) : 0f);
+    // the short way round, -180 to 180
+    public static float Between(float from, float to) => Wrap(to - from + 180f) - 180f;
 
-    // asked for every frame, so every radius is only worked out once
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(int, bool), float> Radii = new();
+    public static float Width(int slices) => 360f / System.Math.Max(slices, LeastPlaces);
 
-    public static float RadiusFor(int places, bool openTop) => Radii.GetOrAdd((places, openTop), static key => Smallest(key.Item1, key.Item2));
-
-    private static float Smallest(int places, bool openTop)
+    // the first slice is straight up with an odd number of them and right beside it with an even one, so there is always a
+    // line straight down for back to sit on. two on a ring with nothing outside it go up and down, words have more room there
+    public static float Middle(int index, int slices, bool stacked)
     {
-        float start = Start(places, openTop);
-        float step = 360f / System.Math.Max(places, 1);
-        float radius = Hub + HubGap + PlateHeight * 0.5f;
-        for (int i = 0; i < places; i++)
-        {
-            var a = Direction(start + step * i);
-            for (int j = i + 1; j < places; j++)
-            {
-                var b = Direction(start + step * j);
-                float across = MathF.Abs(a.x - b.x), up = MathF.Abs(a.y - b.y);
-                radius = MathF.Max(radius, MathF.Min(Over(PlateWidth + PlateGap, across), Over(PlateHeight + PlateGap, up)));
-            }
-            while (Nearest(a * radius, new float2(PlateWidth, PlateHeight)) < Hub + HubGap)
-                radius += 0.5f;
-        }
-        return radius;
+        float half = slices % 2 == 0 && !(slices == 2 && stacked) ? 0.5f : 0f;
+        return Wrap(270f + (index + half) * 360f / System.Math.Max(slices, 1));
     }
 
-    private static float Over(float size, float share) => share > 1e-4f ? size / share : float.MaxValue;
+    // a slice keeps room for a ten letter word where its words stand
+    public static float RimFor(int slices) => slices <= Roomy ? Rim : MathF.Max(Rim, 48f + 36f / MathF.Sin(MathF.PI / slices));
 
-    // at is the box centre measured from the middle of the ring
-    public static float Nearest(in float2 at, in float2 size)
-        => MathF.Sqrt(Square(MathF.Max(0f, MathF.Abs(at.x) - size.x * 0.5f)) + Square(MathF.Max(0f, MathF.Abs(at.y) - size.y * 0.5f)));
+    public static float Outermost(float rim) => rim + PieceGap + PieceHeight;
 
-    public static float Furthest(in float2 at, in float2 size)
-        => MathF.Sqrt(Square(MathF.Abs(at.x) + size.x * 0.5f) + Square(MathF.Abs(at.y) + size.y * 0.5f));
+    // the two outer corners of a slice. the first is the one nearer twelve o'clock, for a slice at the bottom the one nearer
+    // six, its words hang down past the other
+    public static (float2 First, float2 Other) Corners(float middle, float width, float radius)
+    {
+        var at = Direction(middle);
+        bool later = at.y < -0.6f ? at.x > 0.001f : at.x <= 0.001f;
+        float side = later ? 0.31f * width : -0.31f * width;
+        return (Direction(middle + side) * radius, Direction(middle - side) * radius);
+    }
 
-    private static float Square(float x) => x * x;
+    // a piece as wide as its words need, in degrees
+    public static float PieceWidth(float content, float rim) => MathF.Max(PieceLeast, content / (rim + PieceGap + PieceHeight * 0.5f) * (180f / MathF.PI));
+
+    // which way a stick has to point for the pieces, they share their directions with the slices under them. undo and redo
+    // leave straight up to a slice thats there, the ones at the bottom stand on a line and take a bit of either side. a
+    // slice keeps about 25 degrees of its own on a ring of eight - xlinka
+    public static (float Start, float Length) Aim(int piece, int pieces, bool top, int slices)
+    {
+        float middle = top ? 270f : 90f;
+        // at the top the first piece is on the left, at the bottom too and clockwise runs right to left there
+        float side = top ? 1f : -1f;
+        float share = MathF.Min(1f, Width(slices) / 45f);
+        if (pieces == 1)
+            return (middle - 8f * share, 16f * share);
+        if (pieces == 2)
+        {
+            bool underSlice = top && slices % 2 == 1;
+            float near = underSlice ? 13f : 0f;
+            float length = underSlice ? 14f : 16f * share;
+            float at = (piece == 0 ? -1f : 1f) * side * (near + length * 0.5f);
+            return (middle + at - length * 0.5f, length);
+        }
+        float each = 13f * share;
+        return (middle + (piece - 1) * side * each - each * 0.5f, each);
+    }
+
+    // how far a box centred on x can reach to either side at height y and still stay off the edges of a slice by margin.
+    // 0 = no room. a slice is never wider than a half circle
+    public static float Room(float x, float y, float middle, float width, float inner, float outer, float margin)
+    {
+        float far = outer * outer - y * y;
+        if (far <= 0f)
+            return 0f;
+        far = MathF.Sqrt(far);
+        float left = -far, right = far;
+        for (int side = -1; side <= 1; side += 2)
+        {
+            // normal of the straight edge pointing into the slice
+            var edge = Direction(middle + side * width * 0.5f);
+            var normal = new float2(-edge.y, edge.x) * side;
+            float reach = margin - normal.y * y;
+            if (MathF.Abs(normal.x) < 1e-5f)
+            {
+                if (reach > 0f)
+                    return 0f;
+            }
+            else if (normal.x > 0f)
+                left = MathF.Max(left, reach / normal.x);
+            else
+                right = MathF.Min(right, reach / normal.x);
+        }
+        if (MathF.Abs(y) < inner)
+        {
+            float hole = MathF.Sqrt(inner * inner - y * y);
+            if (x >= hole)
+                left = MathF.Max(left, hole);
+            else if (x <= -hole)
+                right = MathF.Min(right, -hole);
+            else
+                return 0f;
+        }
+        return MathF.Max(0f, MathF.Min(right - x, x - left));
+    }
 
     // a group stays on one ring when that costs no extra ring, so the tool entries or the users own dont get split over two
     public static List<List<ContextMenuItem>> Pages(List<ContextMenuItem> items, int limit, bool keepGroups)
@@ -117,47 +173,4 @@ internal static class ContextMenuRing
         ContextMenuGroup.Content => 3,
         _ => 2,
     };
-
-    // places fill in rows, left then right, so one added at the end moves none before it. middleFirst is for the users own
-    // entries and starts with the two middle rows, left and right are the easiest to reach - xlinka
-    public static int[] HomeOrder(int places, bool middleFirst)
-    {
-        var order = new int[places];
-        int rows = places / 2, at = 0;
-        for (int i = 0; i < rows; i++)
-        {
-            int row = middleFirst ? MiddleRow(i, rows) : i;
-            order[at++] = places - 1 - row;
-            order[at++] = row;
-        }
-        return order;
-    }
-
-    // straight down under the hub, none of the ring's own places
-    public const int Under = -1;
-
-    // exactly three entries of the users own stand left, right and under the hub so no corner sits empty. entries for the
-    // pointer go round them and move none. null when there arent three - xlinka
-    public static int[]? ThreeOwn(List<ContextMenuItem> shown)
-    {
-        int own = 0;
-        while (own < shown.Count && shown[own].Group == ContextMenuGroup.Self)
-            own++;
-        if (own != 3 || shown.Count >= HomePlaces)
-            return null;
-        var order = new List<int>(HomeOrder(HomePlaces, middleFirst: true));
-        order.Insert(2, Under);
-        // the bottom row would overlap the one under the hub, seven fit without it
-        order.RemoveAt(order.Count - 1);
-        return order.ToArray();
-    }
-
-    // with four rows the order is 1, 2, 0, 3
-    private static int MiddleRow(int index, int rows)
-    {
-        int upper = (rows - 1) / 2;
-        int off = index / 2;
-        bool up = rows % 2 == 0 ? index % 2 == 0 : index % 2 == 1;
-        return rows % 2 == 0 ? (up ? upper - off : upper + 1 + off) : (index == 0 ? upper : up ? upper - (index + 1) / 2 : upper + index / 2);
-    }
 }

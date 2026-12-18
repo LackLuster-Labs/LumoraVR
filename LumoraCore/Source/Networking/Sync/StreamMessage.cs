@@ -25,6 +25,12 @@ public class StreamMessage : SyncMessage
     internal bool Consumed { get; set; }
     internal int? EntryLength { get; set; }
 
+    // played before the world let the sync thread in, the locked pass only lets it go -xlinka
+    internal bool DecodedAhead { get; set; }
+
+    // arrival count of this block among its user's group, 1 up, 0 for one made here
+    internal long Order { get; set; }
+
     public bool IsAsynchronous { get; set; }
     public ulong UserID { get; set; }
     public uint StreamStateVersion { get; set; }

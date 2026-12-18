@@ -322,6 +322,7 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
             if (_deliveredRank >= 0)
             {
                 Logger.Warn($"TextureAsset: no source data for {AssetURL}; staying on the {_deliveredRank}px rung");
+                AskAgainAfterBlip();
                 return;
             }
             FailLoad($"No image data gathered for {AssetURL}");
@@ -557,6 +558,54 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
         var urgency = _deliveredRank < 0 ? Lumora.Nexus.Cloud.Cdn.ContentUrgency.FirstLook
             : final ? Lumora.Nexus.Cloud.Cdn.ContentUrgency.Final : Lumora.Nexus.Cloud.Cdn.ContentUrgency.Refine;
         return Lumora.Nexus.Cloud.Cdn.ContentAsk.Use(urgency, this, final ? sourceMeta?.SourceBytes ?? 0 : 0);
+    }
+
+    // A BLIP IS NOT A MISSING PICTURE
+    // a cloud fetch that failed while the link or the service hiccuped left the picture on its small rung for the rest of
+    // the run, 36 of them after one frozen join. ask again later each time and only once the service answers, till the
+    // full one lands or the picture goes. a part the service says it hasn't stays where it is - xlinka
+    private const int MostBlipRetries = 8;
+    private int _blipRetries;
+
+    private void AskAgainAfterBlip()
+    {
+        var hash = _cloudHash;
+        if (hash == null || CloudVariants.IsMissing(hash))
+            return;
+        int attempt = System.Threading.Interlocked.Increment(ref _blipRetries);
+        if (attempt > MostBlipRetries)
+            return;
+        var token = LadderToken;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(Lumora.Nexus.Cloud.Cdn.ContentCache.WaitAfter(attempt), token).ConfigureAwait(false);
+                while (!Lumora.Nexus.Cloud.Cdn.Connectivity.IsOnline)
+                    await Task.Delay(Lumora.Nexus.Cloud.Cdn.Connectivity.CheckInterval, token).ConfigureAwait(false);
+                if (token.IsCancellationRequested || ActiveRequestCount == 0
+                    || LoadState is not (AssetLoadState.PartiallyLoaded or AssetLoadState.FullyLoaded))
+                    return;
+                Logger.Debug($"TextureAsset: asking again for the full {AssetURL} (try {attempt}), it stayed on the {_deliveredRank}px rung");
+                Loading(1);
+                try
+                {
+                    using var ask = Lumora.Nexus.Cloud.Cdn.ContentAsk.Use(Lumora.Nexus.Cloud.Cdn.ContentUrgency.Final, this);
+                    await LoadPictureAsync().ConfigureAwait(false);
+                }
+                finally
+                {
+                    Loading(-1);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"TextureAsset: asking again for {AssetURL} failed: {ex.Message}");
+            }
+        });
     }
 
     // original. a cloud address has no machine to gather from, so use the local copy or fetch it from the service and keep it

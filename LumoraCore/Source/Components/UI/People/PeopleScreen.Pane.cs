@@ -16,15 +16,6 @@ namespace Lumora.Core.Components.UI;
 
 public sealed partial class PeopleScreen
 {
-    private const int TagCount = 5;
-    private const float TagHeight = 18f;
-    private const float ModeHeight = 16f;
-    private const float ModeSpill = 10f;
-    private const float BubbleTop = 8f;
-    private const float BubbleHeight = 22f;
-    private const float BubbleLeft = 10f;
-    private const float RowGap = 12f;
-
     private PaneView _pane = PaneView.Empty;
     private string _personId = string.Empty;
     private PersonTab _tab = PersonTab.Profile;
@@ -34,29 +25,12 @@ public sealed partial class PeopleScreen
     private string? _paneNotice;
     private readonly Dictionary<string, ProfileInfo> _profiles = new(StringComparer.Ordinal);
 
-    private Slot? _personHeader;
     private Slot? _titleHeader;
     private Slot? _bodyArea;
     private ListingView? _body;
     private DashScrollbar? _bodyBar;
     private readonly ListingItemSource _bodyItems = new();
     private float _headerHeight;
-
-    private PeopleBanner? _banner;
-    private Slot? _faceHost;
-    private PeopleAvatar? _face;
-    private Text? _name;
-    private RectTransform? _nameRect;
-    private readonly PeopleTag[] _tags = new PeopleTag[TagCount];
-    private Text? _languagesText;
-    private Slot? _bubble;
-    private RectTransform? _bubbleRect;
-    private Text? _bubbleText;
-    private Text? _modeText;
-    private Slot? _actions;
-    private SettingsChip? _save;
-    private SettingsChip? _cancel;
-    private Slot? _rule;
 
     private Text? _titleText;
     private Text? _titleSub;
@@ -75,88 +49,7 @@ public sealed partial class PeopleScreen
             _chatFollow = new ScrollFollow(_body.Scroll);
 
         BuildCompose(pane);
-        BuildPersonHeader(pane);
         BuildTitleHeader(pane);
-    }
-
-    // face and buttons sit on separate chunks so they always draw over the banner picture
-    private void BuildPersonHeader(Slot pane)
-    {
-        var header = SettingsUI.Fill(pane, "PersonHeader");
-        header.AttachComponent<DrawBatchRoot>();
-        _personHeader = header;
-
-        var bannerHost = SettingsUI.Child(header, "Banner", new float2(0f, 1f), new float2(1f, 1f),
-            new float2(0f, -PeopleMetrics.BannerHeight), float2.Zero);
-        _banner = PeopleBanner.Build(bannerHost, DashTheme.RadiusCard, round: false);
-
-        _faceHost = SettingsUI.Child(header, "Face", new float2(0f, 1f), new float2(0f, 1f),
-            new float2(PeopleMetrics.FaceLeft, -(PeopleMetrics.FaceTop + PeopleMetrics.FaceSize)),
-            new float2(PeopleMetrics.FaceLeft + PeopleMetrics.FaceSize, -PeopleMetrics.FaceTop));
-        _faceHost.AttachComponent<DrawBatchRoot>();
-        _face = PeopleAvatar.Build(_faceHost, _fonts.Strong, PeopleMetrics.FaceSize, PeopleMetrics.FaceRing, 0f, DashTheme.FontDisplay);
-        BuildBubble(header);
-
-        // official status under the picture, where the report button used to leave a gap (issue 382)
-        float faceBottom = PeopleMetrics.FaceTop + PeopleMetrics.FaceSize;
-        _modeText = SettingsUI.Label(header, "Mode", _fonts.Medium, DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Center,
-            new float2(0f, 1f), new float2(0f, 1f), new float2(PeopleMetrics.FaceLeft - ModeSpill, -(faceBottom + 2f + ModeHeight)),
-            new float2(PeopleMetrics.FaceLeft + PeopleMetrics.FaceSize + ModeSpill, -(faceBottom + 2f)), shrinkToFit: true);
-
-        _name = SettingsUI.Label(header, "Name", _fonts.Strong, DashTheme.FontTitle, DashTheme.Text, TextHorizontalAlignment.Left,
-            new float2(0f, 1f), new float2(1f, 1f), new float2(PeopleMetrics.NameLeft, -104f), new float2(-150f, -80f), shrinkToFit: true);
-        _nameRect = SettingsUI.Rect(_name.Slot);
-        // rich for the pronouns after the name, PeopleFormat.NameWithPronouns escapes both
-        _name.RichText.Value = true;
-        for (int i = 0; i < TagCount; i++)
-            _tags[i] = PeopleTag.Build(header, "Tag" + i, _fonts.Medium, TagHeight);
-
-        _languagesText = SettingsUI.Label(header, "Languages", _fonts.Medium, DashTheme.FontLabel, DashTheme.TextDim, TextHorizontalAlignment.Left,
-            new float2(0f, 1f), new float2(1f, 1f), float2.Zero, float2.Zero);
-
-        _actions = SettingsUI.Child(header, "Actions", new float2(0f, 1f), new float2(1f, 1f), float2.Zero, float2.Zero);
-        _actions.AttachComponent<DrawBatchRoot>();
-        _save = Act("Save", true, SaveProfile);
-        _cancel = Act("CancelEdit", false, CancelEdit);
-
-        _rule = SettingsUI.Child(header, "Rule", new float2(0f, 1f), new float2(1f, 1f), float2.Zero, float2.Zero);
-        _rule.AttachComponent<Image>().Tint.Value = DashTheme.OutlineStrong;
-        header.ActiveSelf.Value = false;
-    }
-
-    private SettingsChip Act(string name, bool lit, Action press)
-    {
-        var chip = SettingsChip.Build(SettingsUI.Child(_actions!, name, float2.Zero, new float2(0f, 1f), float2.Zero, float2.Zero),
-            _fonts.Medium, DashTheme.FontSmall, DashTheme.RadiusControl);
-        GroupBand.PaintAction(chip, string.Empty, true, false, lit);
-        chip.Button.Clicked += (_, _) => press();
-        return chip;
-    }
-
-    private static float LayAct(SettingsChip chip, in LocaleText word, float left)
-    {
-        string text = word.Resolve();
-        ListingStyle.SetText(chip.Text, text);
-        float width = MathF.Max(84f, 26f + FavouriteNotice.Ems(text) * 12.35f);
-        SettingsUI.SetOffsets(SettingsUI.Rect(chip.Slot), new float2(left, 0f), new float2(left + width, 0f));
-        return left + width + PeopleMetrics.PillGap;
-    }
-
-    // the line they set themselves, a bubble on the banner trailing two dots down to the face
-    private void BuildBubble(Slot header)
-    {
-        var bubble = SettingsUI.Child(header, "Bubble", new float2(0f, 1f), new float2(0f, 1f), float2.Zero, float2.Zero);
-        bubble.AttachComponent<DrawBatchRoot>();
-        SettingsUI.Panel(bubble, DashTheme.Panel.WithAlpha(0.92f), DashTheme.OutlineStrong, BubbleHeight * 0.5f);
-        _bubbleText = SettingsUI.Label(bubble, "Text", _fonts.Body, DashTheme.FontSmall, DashTheme.Text, TextHorizontalAlignment.Left,
-            float2.Zero, float2.One, new float2(10f, 0f), new float2(-10f, 0f), shrinkToFit: true);
-        var big = SettingsUI.Child(bubble, "Dot", float2.Zero, float2.Zero, new float2(14f, -10f), new float2(21f, -3f));
-        SettingsUI.Panel(big, DashTheme.Panel.WithAlpha(0.92f), DashTheme.OutlineStrong, 3.5f);
-        var small = SettingsUI.Child(bubble, "Dot2", float2.Zero, float2.Zero, new float2(20f, -17f), new float2(24f, -13f));
-        SettingsUI.Panel(small, DashTheme.Panel.WithAlpha(0.92f), DashTheme.OutlineStrong, 2f);
-        _bubble = bubble;
-        _bubbleRect = SettingsUI.Rect(bubble);
-        bubble.ActiveSelf.Value = false;
     }
 
     private void BuildTitleHeader(Slot pane)
@@ -352,8 +245,7 @@ public sealed partial class PeopleScreen
                     _profileLoad = LoadState.Error;
                     _paneError = string.IsNullOrWhiteSpace(result.Message) ? PeopleLocale.LoadFailed.Resolve() : result.Message;
                 }
-                if (_tab != PersonTab.Edit)
-                    _paneDirty = true;
+                _paneDirty = true;
                 _headerDirty = true;
             });
         }
@@ -375,16 +267,12 @@ public sealed partial class PeopleScreen
 
     private void BindHeader()
     {
-        if (_personPane == null || _personHeader == null || _titleHeader == null || _bodyArea == null)
+        if (_personPane == null || _titleHeader == null || _bodyArea == null)
             return;
         // a chat borrowed by the friends page already shows the face and name above it
-        bool person = _pane == PaneView.Person && _tab == PersonTab.Edit;
         bool title = _pane is PaneView.Pick or PaneView.Report;
-        PeopleShow.Set(_personHeader, person);
         PeopleShow.Set(_titleHeader, title);
-        if (person)
-            BindPersonHeader();
-        else if (title)
+        if (title)
             BindTitleHeader();
         else
             _headerHeight = 0f;
@@ -413,13 +301,7 @@ public sealed partial class PeopleScreen
                 sub = ReportLocale.Sub.Resolve();
                 break;
             default:
-                title = _pick switch
-                {
-                    PickPurpose.Banner => PeopleLocale.PickBannerTitle.Resolve(),
-                    PickPurpose.Item => PeopleLocale.PickItemTitle.Resolve(),
-                    PickPurpose.Report => ReportLocale.PickTitle.Resolve(),
-                    _ => PeopleLocale.PickPictureTitle.Resolve(),
-                };
+                title = _pick == PickPurpose.Report ? ReportLocale.PickTitle.Resolve() : PeopleLocale.PickItemTitle.Resolve();
                 sub = PickPath();
                 break;
         }
@@ -431,69 +313,6 @@ public sealed partial class PeopleScreen
         ListingStyle.SetText(_titleSub!, sub);
         PeopleShow.Set(_titleSub!.Slot, hasSub);
         _headerHeight = PeopleMetrics.TitleHeight + 10f;
-    }
-
-    private void BindPersonHeader()
-    {
-        var shown = Shown();
-        string name = ShownName();
-        var tint = PeopleFormat.NameColor(shown?.NameColor);
-        string mode = Social?.OwnStatusMode ?? shown?.StatusMode ?? StatusModes.Online;
-        float paneWidth = SettingsUI.Rect(_personPane!).ArrangedRect.width;
-
-        bool animate = shown?.AnimatedPictures == true;
-        _banner!.Bind(_pictures, shown?.BannerHash, tint, animate);
-        _face!.Bind(_pictures, shown?.AvatarHash, name, tint, mode, animate);
-        BindBubble(shown?.StatusText ?? string.Empty, paneWidth);
-        ListingStyle.SetText(_name!, PeopleFormat.NameWithPronouns(name, shown?.Pronouns));
-        ListingStyle.SetTextColor(_name!, tint);
-        SettingsUI.SetOffsets(_nameRect!, new float2(PeopleMetrics.NameLeft, -104f), new float2(-BarRoom, -80f));
-
-        float x = PeopleMetrics.NameLeft;
-        int tag = 0;
-        if (shown != null)
-        {
-            // our own tags first and ringed, anyone's flair after them - xlinka
-            if (AccountKinds.IsBot(shown.AccountKind))
-                x += _tags[tag++].Place(PeopleLocale.ChipBot.Resolve(), PeopleFormat.BotTint, x, 108f, TagHeight, system: true) + 6f;
-            if (shown.IsStaff)
-                x += _tags[tag++].Place(PeopleLocale.ChipStaff.Resolve(), DashTheme.Accent, x, 108f, TagHeight, system: true) + 6f;
-            if (shown.IsModerator)
-                x += _tags[tag++].Place(PeopleLocale.ChipModerator.Resolve(), DashTheme.Positive, x, 108f, TagHeight, system: true) + 6f;
-            if (shown.AgeVerified)
-                x += _tags[tag++].Place(PeopleLocale.ChipAdult.Resolve(), DashTheme.Warning, x, 108f, TagHeight, system: true) + 6f;
-            if (!string.IsNullOrEmpty(shown.SupporterTier) && tag < TagCount)
-                x += _tags[tag++].Place(shown.SupporterTier!, PeopleFormat.ParseColor(shown.SupporterColor, DashTheme.Warning), x, 108f, TagHeight) + 6f;
-        }
-        for (int i = tag; i < TagCount; i++)
-            _tags[i].Place(string.Empty, DashTheme.Field, 0f, 0f, 0f);
-        string languages = PeopleFormat.LanguageCodes(shown?.Languages ?? (IReadOnlyList<string>)Array.Empty<string>());
-        ListingStyle.SetText(_languagesText!, languages);
-        PeopleShow.Set(_languagesText!.Slot, languages.Length > 0);
-        SettingsUI.SetOffsets(SettingsUI.Rect(_languagesText.Slot), new float2(x + (tag > 0 ? 4f : 0f), -(108f + TagHeight)), new float2(-BarRoom, -108f));
-        ListingStyle.SetText(_modeText!, PeopleFormat.StatusLabel(mode));
-
-        float y = PeopleMetrics.FaceTop + PeopleMetrics.FaceSize + ModeHeight + 2f + RowGap;
-        float height = PeopleMetrics.ActionHeight;
-        SettingsUI.SetOffsets(SettingsUI.Rect(_actions!), new float2(0f, -(y + height)), new float2(-BarRoom, -y));
-        LayAct(_cancel!, PeopleLocale.Cancel, LayAct(_save!, PeopleLocale.Save, 0f));
-        y += height + RowGap;
-        SettingsUI.SetOffsets(SettingsUI.Rect(_rule!), new float2(0f, -(y + 1f)), new float2(-BarRoom, -y));
-        _headerHeight = y + 1f + 10f;
-    }
-
-    // one line, sized to its words up to most of the banner, gone when they set none
-    private void BindBubble(string said, float paneWidth)
-    {
-        said = said.Trim();
-        PeopleShow.Set(_bubble!, said.Length > 0);
-        if (said.Length == 0)
-            return;
-        const float left = BubbleLeft;
-        float room = MathF.Max(120f, (paneWidth - left - 14f) * 0.7f);
-        float width = MathF.Min(room, 22f + said.Length * DashTheme.FontSmall * 0.58f);
-        SettingsUI.SetOffsets(_bubbleRect!, new float2(left, -(BubbleTop + BubbleHeight)), new float2(left + width, -BubbleTop));
-        ListingStyle.SetText(_bubbleText!, said);
     }
 
     // THE BODY
@@ -511,8 +330,6 @@ public sealed partial class PeopleScreen
 
         if (!string.IsNullOrEmpty(_paneError))
             _bodyItems.AddRoot(new PeopleNoteItem("error", _paneError!) { Tint = DashTheme.Negative, Wrap = true, Height = 40f });
-        if (_paneError == PeopleLocale.AnimatedPerk.Resolve())
-            _bodyItems.AddRoot(new PeopleLinkItem("link.patreon", PeopleLocale.SupportPatreon) { Action = PeopleAction.OpenPatreon, Lit = true });
         if (!string.IsNullOrEmpty(_paneNotice))
             _bodyItems.AddRoot(new PeopleNoteItem("notice", _paneNotice!) { Tint = DashTheme.Positive });
 
@@ -521,8 +338,6 @@ public sealed partial class PeopleScreen
             case PaneView.Person:
                 if (_tab == PersonTab.Chat)
                     BuildChatItems();
-                else if (_tab == PersonTab.Edit)
-                    BuildEditItems();
                 break;
             case PaneView.Pick:
                 BuildPickItems();
@@ -567,9 +382,6 @@ public sealed partial class PeopleScreen
             return;
         switch (item)
         {
-            case PeopleLinkItem { Action: PeopleAction.OpenPatreon }:
-                Lumora.Core.Components.Utility.WebLink.AskToOpen(PatreonPage, PeopleLocale.PatreonReason.Resolve());
-                break;
             case PeopleInviteMessageItem invite:
                 PressInvite(invite, index);
                 break;
@@ -600,28 +412,6 @@ public sealed partial class PeopleScreen
             case PeopleActionsItem actions:
                 if (index >= 0 && index < actions.Buttons.Count)
                     Act(actions.Buttons[index].Action);
-                break;
-            case PeopleSegmentItem segment:
-                segment.Write?.Invoke(index);
-                _body?.RefreshValues();
-                break;
-            case PeoplePictureItem picture:
-                if (index == 0)
-                    OpenPicker(picture.Banner ? PickPurpose.Banner : PickPurpose.Picture);
-                else
-                    ClearPicture(picture.Banner);
-                break;
-            case PeopleLanguagesItem languages:
-                if (index < languages.Codes.Count)
-                    RemoveLanguage(languages.Codes[index]);
-                else
-                    PickLanguage();
-                break;
-            case PeopleChoiceItem choice:
-                Act(index == 0 ? choice.Primary : choice.Secondary);
-                break;
-            case PeoplePronounsItem:
-                PickPronouns();
                 break;
             case PeopleTileRowItem tiles:
                 if (index >= 0 && index < tiles.Tiles.Count)
@@ -662,18 +452,6 @@ public sealed partial class PeopleScreen
                 break;
             case PeopleAction.LoadOlder:
                 LoadOlder();
-                break;
-            case PeopleAction.ChooseZone:
-                PickZone();
-                break;
-            case PeopleAction.LocalZone:
-                UseLocalZone();
-                break;
-            case PeopleAction.Save:
-                SaveProfile();
-                break;
-            case PeopleAction.CancelEdit:
-                CancelEdit();
                 break;
         }
     }

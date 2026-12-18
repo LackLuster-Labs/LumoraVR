@@ -14,7 +14,7 @@ using Lumora.Core.Math;
 namespace Lumora.Core.Components.Import;
 
 [ComponentCategory("Assets/Import")]
-public sealed class FolderImportPanel : Component
+public sealed class FolderImportPanel : Component, IPaneScrolls
 {
     public string Path { get; set; } = string.Empty;
 
@@ -55,6 +55,15 @@ public sealed class FolderImportPanel : Component
 
     public override void OnUserLeft(User user) => ImportPanel.TakeDownForLeaver(this, ImportingUser, user);
 
+    PaneScrollWatch IPaneScrolls.Scrolls => _scrolls;
+    private readonly PaneScrollWatch _scrolls = new();
+
+    public override void OnUpdate(float delta)
+    {
+        base.OnUpdate(delta);
+        _scrolls.Tick();
+    }
+
     private void EnsureBuilt(bool copied)
     {
         if (_panel != null) return;
@@ -66,9 +75,11 @@ public sealed class FolderImportPanel : Component
         _panel = Slot.GetComponent<PanelShell>() ?? Slot.AttachComponent<PanelShell>();
         _panel.SetTitle(ImportLocale.FolderTitle);
         _panel.Size.Value = canvasSize;
+        _panel.BackgroundColor.Value = DashTheme.Panel;
         if (copied)
         {
             Slot.FindChild("DialogFont", recursive: false)?.Destroy();
+            Slot.FindChild(PaneIcons.HolderName, recursive: false)?.Destroy();
             _panel.ClearContent();
         }
 
@@ -105,13 +116,22 @@ public sealed class FolderImportPanel : Component
         for (int i = 0; i < importers.Count; i++)
         {
             int captured = i;
-            ImportPanel.ActionButton(ui, importers[captured].Name, () => RunImport(captured));
+            ImportPanel.ActionButton(ui, importers[captured].Name, () => RunImport(captured), icon: "files");
             if (importers[captured].Description.IsEmpty)
                 continue;
+            // a wrapped hint gets no height from its text, without this its second line runs under the next button
+            var words = importers[captured].Description;
+            float height = HintLines(System.Math.Max(LocaleManager.ResolveEnglish(in words).Length, words.Resolve().Length)) * 17f + 6f;
+            ui.PushStyle().MinHeight(height).PreferredHeight(height).FlexibleHeight(0f);
             var hint = ui.Text(importers[captured].Description, DashTheme.FontSmall, DashTheme.TextDim);
+            ui.PopStyle();
             hint.WordWrap.Value = true;
+            hint.VerticalAlignment.Value = TextVerticalAlignment.Top;
         }
     }
+
+    // the height is synced, so it takes the longer of the English and this machines words
+    private static int HintLines(int chars) => System.Math.Max(1, (chars + 59) / 60);
 
     private void ShowRefusal(UIBuilder ui, LocaleText refusal)
     {
@@ -119,7 +139,7 @@ public sealed class FolderImportPanel : Component
         text.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
         text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         text.WordWrap.Value = true;
-        ImportPanel.ActionButton(ui, ImportLocale.Close, () => { if (CanInteract) Slot.Destroy(); });
+        ImportPanel.ActionButton(ui, ImportLocale.Close, () => { if (CanInteract) Slot.Destroy(); }, icon: "close");
     }
 
     private void RunImport(int index)

@@ -28,12 +28,12 @@ public static class BrushLocale
 
     public static LocaleText TipDetail(BrushTip tip) => tip switch
     {
-        BrushTip.Ribbon => LocaleText.Keyed("Tools.Brush.Detail.Ribbon", "flat, turns with the brush"),
-        BrushTip.Tube => LocaleText.Keyed("Tools.Brush.Detail.Tube", "round, solid"),
-        BrushTip.Neon => LocaleText.Keyed("Tools.Brush.Detail.Neon", "glowing line"),
-        BrushTip.Spline => LocaleText.Keyed("Tools.Brush.Detail.Spline", "smooth, even wire"),
-        BrushTip.Confetti => LocaleText.Keyed("Tools.Brush.Detail.Confetti", "scattered chips"),
-        BrushTip.Fill => LocaleText.Keyed("Tools.Brush.Detail.Fill", "draw a loop, get a sheet"),
-        _ => LocaleText.Keyed("Tools.Brush.Detail.Eraser", "rubs out your strokes"),
+        BrushTip.Ribbon => LocaleText.Keyed("Tools.Brush.Detail.Ribbon", "Flat, turns with the brush"),
+        BrushTip.Tube => LocaleText.Keyed("Tools.Brush.Detail.Tube", "Round, solid"),
+        BrushTip.Neon => LocaleText.Keyed("Tools.Brush.Detail.Neon", "Glowing line"),
+        BrushTip.Spline => LocaleText.Keyed("Tools.Brush.Detail.Spline", "Smooth, even wire"),
+        BrushTip.Confetti => LocaleText.Keyed("Tools.Brush.Detail.Confetti", "Scattered chips"),
+        BrushTip.Fill => LocaleText.Keyed("Tools.Brush.Detail.Fill", "Draw a loop, get a sheet"),
+        _ => LocaleText.Keyed("Tools.Brush.Detail.Eraser", "Rubs out your strokes"),
     };
 }

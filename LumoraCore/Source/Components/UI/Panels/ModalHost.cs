@@ -61,17 +61,25 @@ public sealed partial class ModalHost : UIComponent
 
     public event Action<ModalHost, Slot?>? Closed;
 
+    // the one host a slots dialogs go to, null while it has none
+    public static ModalHost? Over(Slot? context)
+    {
+        if (context == null || context.IsDestroyed)
+            return null;
+        var host = context.GetComponentInParents<ModalHost>() ?? QuickStand.Of(context)?.Dash?.Slot.GetComponent<ModalHost>();
+        return host is { IsDestroyed: false } ? host : null;
+    }
+
     // nearest host above this slot, else makes one on the dashboard or canvas root. non-null in a world
     // since a missing modal branch at call sites would quietly skip confirmations
     public static ModalHost? For(Slot? context)
     {
         if (context == null || context.IsDestroyed)
             return null;
-        var existing = context.GetComponentInParents<ModalHost>();
-        if (existing != null && !existing.IsDestroyed)
+        if (Over(context) is { } existing)
             return existing;
 
-        var owner = context.GetComponentInParents<Dashboard>()?.Slot
+        var owner = (context.GetComponentInParents<Dashboard>() ?? QuickStand.Of(context)?.Dash)?.Slot
             ?? context.GetComponentInParents<Canvas>()?.Slot
             ?? context;
         return owner.GetComponent<ModalHost>() ?? owner.AttachComponent<ModalHost>();
@@ -143,6 +151,7 @@ public sealed partial class ModalHost : UIComponent
 
         _stack.Add(request);
         Build(request);
+        Refit();
         return true;
     }
 
@@ -165,6 +174,7 @@ public sealed partial class ModalHost : UIComponent
         // callback runs LAST so it can open another dialog on an idle host
         request.Completed?.Invoke(new ModalResult(index, text, request.SelectedChoice));
         Closed?.Invoke(this, invoker);
+        Refit();
     }
 
     public void CompleteDefault()
@@ -209,7 +219,15 @@ public sealed partial class ModalHost : UIComponent
             pending[i].Completed?.Invoke(new ModalResult(pending[i].CancelIndex, string.Empty, -1));
             Closed?.Invoke(this, pending[i].Invoker);
         }
+        Refit();
     }
+
+    // the dashs own host draws wherever the dash has its face
+    private Dashboard? OwnDash => Slot?.GetComponent<Dashboard>() is { IsDestroyed: false } dash ? dash : null;
+
+    private Slot Face => OwnDash?.FaceSlot ?? Slot;
+
+    private void Refit() => OwnDash?.RefitFace();
 
     public override void OnDestroy()
     {
@@ -254,7 +272,7 @@ public sealed partial class ModalHost : UIComponent
         var dash = Dashboard.Of(Slot);
         var strong = dash?.FontSemibold.Target ?? font;
 
-        _scrim = Slot.AddSlot("ModalScrim");
+        _scrim = Face.AddSlot("ModalScrim");
         _scrim.Persistent.Value = false;
         var scrimRect = _scrim.AttachComponent<RectTransform>();
         Fill(scrimRect);
@@ -266,7 +284,7 @@ public sealed partial class ModalHost : UIComponent
         // on the scrim itself
         _scrim.AttachComponent<PointerBlocker>();
 
-        _panel = Slot.AddSlot("ModalPanel");
+        _panel = Face.AddSlot("ModalPanel");
         _panel.Persistent.Value = false;
         float width = request.FitOptions ? FittedWidth(request)
             : request.BuildBody != null ? PanelWidth
@@ -538,7 +556,9 @@ public sealed partial class ModalHost : UIComponent
         foreach (var option in request.Options)
             row += OptionWidth(option.Label.Resolve());
         row += ButtonSpacing * System.Math.Max(0, request.Options.Count - 1) + SidePadding * 2f;
-        return System.Math.Min(System.Math.Max(PanelWidth, row), System.Math.Max(PanelWidth, AvailableSize.x - 32f));
+        // a menu on a panel of its own makes room for what its dialog needs
+        float room = OwnDash is { OnOwnPanel: true } ? QuickMenu.BigWidth : AvailableSize.x;
+        return System.Math.Min(System.Math.Max(PanelWidth, row), System.Math.Max(PanelWidth, room - 32f));
     }
 
     // sized to the text, but with widgets or ExtraMessageHeight it keeps at least the room it asked for
@@ -635,5 +655,9 @@ public sealed partial class ModalHost : UIComponent
         rect.OffsetMax.Value = float2.Zero;
     }
 
-    private void MarkDirty() => Slot?.GetComponentInParents<Canvas>()?.MarkLayoutDirty();
+    private void MarkDirty()
+    {
+        if (Slot != null)
+            Face.GetComponentInParents<Canvas>()?.MarkLayoutDirty();
+    }
 }

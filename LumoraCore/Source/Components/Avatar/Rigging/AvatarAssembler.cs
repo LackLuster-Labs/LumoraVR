@@ -212,7 +212,9 @@ public class AvatarAssembler : Component, IAvatarAssembler, IAvatarSocketFiller
             menuSlot.AttachComponent<AvatarContextActions>();
             menuSlot.AttachComponent<UserContextActions>();
             menuSlot.AttachComponent<LocomotionContextActions>();
-            menuSlot.AttachComponent<InspectorContextActions>();
+            // the mode is baked for the session, a frozen world never opens an inspector so it never gets the entry
+            if (World?.AllowsWorldEditing != false)
+                menuSlot.AttachComponent<InspectorContextActions>();
             menuSlot.AttachComponent<Interaction.ToolContextActions>();
             menuSlot.AttachComponent<Interaction.GrabbedObjectContextActions>();
             menuSlot.AttachComponent<Interaction.ItemRemovalContextActions>();

@@ -3,14 +3,18 @@
 
 using System;
 using Helio.UI;
+using Lumora.Core.Assets;
 using Lumora.Core.Components.Assets;
 using Lumora.Core.Components.Import;
+using Lumora.Core.Components.Media;
 using Lumora.Core.Components.Meshes;
 using Lumora.Core.Components.UI;
+using Lumora.Core.Components.UI.Boards;
 using Lumora.Core.Localization;
 using Lumora.Core.Math;
 using Lumora.Core.Networking.Streams;
 using Lumora.Core.Casting;
+using Lumora.Core.Desktop;
 using Lumora.Script;
 
 namespace Lumora.Core.Components.Casting;
@@ -55,6 +59,12 @@ public sealed class ScreenCast : Component
         public static readonly LocaleText Stop = "ScreenCast.Stop".AsLocale("Stop sharing");
         public static readonly LocaleText Watching = "ScreenCast.Watching".AsLocale("{0} · {1} · {2} Mbit/s · {3} watching · {4}% lost");
         public static readonly LocaleText Viewing = "ScreenCast.Viewing".AsLocale("{0} · {1}% lost");
+        public static readonly LocaleText Away = "ScreenCast.Away".AsLocale("AWAY");
+        public static readonly LocaleText Stopped = "ScreenCast.Stopped".AsLocale("STOPPED");
+        public static readonly LocaleText AwayLine = "ScreenCast.AwayLine".AsLocale("{0} is away, the share stopped.");
+        public static readonly LocaleText StoppedLine = "ScreenCast.StoppedLine".AsLocale("{0}'s share stopped.");
+        public static readonly LocaleText YouWereAway = "ScreenCast.YouWereAway".AsLocale("You went to another world, so the share stopped.");
+        public static readonly LocaleText ShareAgain = "ScreenCast.ShareAgain".AsLocale("Share again");
     }
 
     private bool _built;
@@ -64,6 +74,7 @@ public sealed class ScreenCast : Component
     private BoxCollider? _backingCollider;
     private FontProvider? _font;
     private FontProvider? _strong;
+    private BoardParts? _parts;
     private Text? _title;
     private Text? _state;
     private RoundedPanel? _statePlate;
@@ -71,8 +82,9 @@ public sealed class ScreenCast : Component
     private Text? _stats;
     private RawImage? _picture;
     private Slot? _controls;
-    private Text? _pauseLabel;
-    private Text? _stopLabel;
+    private MediaPaneCaption? _pauseLabel;
+    private MediaPaneCaption? _stopLabel;
+    private LocaleText _refusedAgain = LocaleText.Empty;
     private float _lastPanelWidth = -1f;
     private float _poll;
     private bool _stopping;
@@ -89,6 +101,23 @@ public sealed class ScreenCast : Component
     public bool IsMine => Sharer != null && ReferenceEquals(Sharer, World?.LocalUser);
 
     public bool IsPaused => Stream.Target?.Paused.Value == true;
+
+    // the sharer went to another world, the screen stays with nothing on it till they share again or stop
+    public bool IsAway => Stream.Target?.Away.Value == true;
+
+    // what a stopped share starts again with, this machine only
+    internal DesktopDisplay? Display { get; set; }
+    internal ScreenCastQuality Quality { get; set; }
+
+    // SHARER, the one press back after going away. never called by itself
+    public bool ShareAgain()
+    {
+        if (!IsMine || !IsAway || World is not { } world || world.Focus == World.WorldFocus.Background)
+            return false;
+        _refusedAgain = ScreenCastShare.Again(this);
+        Repaint();
+        return _refusedAgain.IsEmpty;
+    }
 
     // SHARER ACTIONS, the sharer's machine only
 
@@ -139,6 +168,10 @@ public sealed class ScreenCast : Component
             BuildPanel();
         UpdateSurfaces();
 
+        // a world behind another still ticks, about ten times a second and slower when its heavy, the sender goes on the next one
+        if (IsMine && !IsAway && World is { Focus: World.WorldFocus.Background })
+            GoAway();
+
         _poll -= World?.Time?.Delta ?? 0f;
         if (_poll > 0f)
             return;
@@ -157,6 +190,8 @@ public sealed class ScreenCast : Component
             Stop();
             return;
         }
+        if (stream.Away.Value)
+            return;
         var sender = stream.Sender;
         if (sender == null)
         {
@@ -175,6 +210,14 @@ public sealed class ScreenCast : Component
             ScreenCastShare.NoteEnded(this, ScreenCastShare.RoleRefused);
             Stop();
         }
+    }
+
+    private void GoAway()
+    {
+        Stream.Target?.GoAway();
+        ScreenCastShare.NoteEnded(this, ScreenCastShare.AwayEnded);
+        ScreenCastShare.Forget(this);
+        Repaint();
     }
 
     public override void OnDestroy()
@@ -217,7 +260,10 @@ public sealed class ScreenCast : Component
         if (!_panel.IsDestroyed)
             _panel.LocalScale.Value = new float3(scale, scale, scale);
         if (_backingMesh is { IsDestroyed: false })
+        {
             _backingMesh.Size.Value = size;
+            _backingMesh.CornerRadius.Value = DashTheme.RadiusPanel * scale + BackingMargin;
+        }
         if (_backingCollider is { IsDestroyed: false })
         {
             _backingCollider.Size.Value = new float3(size.x, size.y, ColliderThickness);
@@ -237,18 +283,12 @@ public sealed class ScreenCast : Component
         var fonts = Slot.AddLocalSlot("Cast Fonts");
         _font = Font(fonts, ImportPanel.ResolveFontUrl(World) ?? DashTheme.FontRegular);
         _strong = Font(fonts, DashTheme.FontSemibold);
+        _parts = new BoardParts(fonts);
 
         _backing = Slot.AddLocalSlot("Cast Backing");
         _backing.LocalPosition.Value = new float3(0f, 0f, -BackingDepth);
-        _backingMesh = _backing.AttachComponent<RoundedQuadMesh>();
-        _backingMesh.CornerRadius.Value = 0.02f;
-        _backingMesh.CornerSegments.Value = 4;
-        _backingMesh.DoubleSided.Value = false;
-        var glass = DashGlass.Attach(_backing);
-        var renderer = _backing.AttachComponent<MeshRenderer>();
-        renderer.Mesh.Target = _backingMesh;
-        renderer.Material.Target = glass;
-        renderer.ShadowCastMode.Value = ShadowCastMode.Off;
+        _backingMesh = MediaLook.Edge(_backing, 6);
+        _backing.GetComponent<UnlitMaterial>()!.BaseColor.Value = DashTheme.MeshTint(MediaLook.Card);
         _backingCollider = _backing.AttachComponent<BoxCollider>();
 
         _panel = Slot.AddLocalSlot("Cast Panel");
@@ -259,7 +299,8 @@ public sealed class ScreenCast : Component
         rect.OffsetMax.Value = new float2(CanvasWidth * 0.5f, CanvasHeight * 0.5f);
         var canvas = _panel.AttachComponent<Canvas>();
         canvas.MaxViewDistance.Value = 40f;
-        SettingsUI.Panel(_panel, DashTheme.GlassBackdrop, DashTheme.OutlineStrong, DashTheme.RadiusPanel);
+        canvas.OpaqueBehind = true;
+        SettingsUI.Panel(_panel, color.Transparent, color.Transparent, DashTheme.RadiusPanel);
 
         var content = SettingsUI.Fill(_panel, "Content");
         content.AttachComponent<DrawBatchRoot>();
@@ -267,12 +308,12 @@ public sealed class ScreenCast : Component
         _title = Label(content, "Title", _strong, DashTheme.FontTitle, DashTheme.Text, TextHorizontalAlignment.Left,
             Pad + 4f, HeaderTop, 700f, HeaderHeight);
         var pill = Box(content, "State", CanvasWidth - Pad - 120f, HeaderTop + 6f, 120f, 28f);
-        _statePlate = SettingsUI.Panel(pill, DashTheme.Surface, color.Transparent, 14f);
-        _state = SettingsUI.FillLabel(pill, "Text", _strong, DashTheme.FontLabel, DashTheme.TextDim, shrinkToFit: true);
+        _statePlate = SettingsUI.Panel(pill, DashTheme.Surface, color.Transparent, 8f);
+        _state = SettingsUI.FillLabel(pill, "Text", _strong, DashTheme.FontSmall, DashTheme.TextDim, shrinkToFit: true);
 
         // the picture gets its own chunk, its texture changes in place every frame and that must never re-mesh the rest
         var frame = Box(content, "Frame", Pad + 4f, PictureTop, CanvasWidth - (Pad + 4f) * 2f, PictureHeight);
-        SettingsUI.Panel(frame, new color(0f, 0f, 0f, 1f), DashTheme.Outline, DashTheme.RadiusCard);
+        SettingsUI.Panel(frame, MediaLook.Well, color.Transparent, DashTheme.RadiusCard);
         _notice = SettingsUI.FillLabel(frame, "Notice", _font, DashTheme.FontBody, DashTheme.TextDim);
         var picture = SettingsUI.Fill(frame, "Picture", 4f, 4f, 4f, 4f);
         picture.AttachComponent<DrawBatchRoot>();
@@ -285,13 +326,19 @@ public sealed class ScreenCast : Component
 
         _controls = Box(content, "Controls", CanvasWidth - Pad - 320f, FooterTop, 320f, FooterHeight);
         var pause = Box(_controls, "Pause", 0f, 0f, 140f, FooterHeight);
-        NewControl(pause, () => SetPaused(!IsPaused));
-        _pauseLabel = SettingsUI.FillLabel(pause, "Text", _strong, DashTheme.FontSmall, DashTheme.Text);
+        NewControl(pause, () =>
+        {
+            if (IsAway)
+                ShareAgain();
+            else
+                SetPaused(!IsPaused);
+        }, DashTheme.Surface, DashTheme.SurfaceHover, MediaLook.Rim);
+        _pauseLabel = new MediaPaneCaption(_parts, pause, "media-pause", 18f, DashTheme.FontBody, DashTheme.Text, 124f);
         var stop = Box(_controls, "Stop", 152f, 0f, 168f, FooterHeight);
-        var stopButton = NewControl(stop, () => Stop());
+        var stopButton = NewControl(stop, () => Stop(), DashTheme.Negative.WithAlpha(0.12f), DashTheme.Negative.WithAlpha(0.22f), DashTheme.Negative.WithAlpha(0.45f));
         // stopping takes the share down for everyone, so it acts on release, a press that slides off doesnt count
         stopButton.ActOnRelease.Value = true;
-        _stopLabel = SettingsUI.FillLabel(stop, "Text", _strong, DashTheme.FontSmall, DashTheme.Negative);
+        _stopLabel = new MediaPaneCaption(_parts, stop, "media-stop", 18f, DashTheme.FontBody, DashTheme.Negative, 152f);
 
         _lastPanelWidth = -1f;
         UpdateSurfaces();
@@ -306,16 +353,19 @@ public sealed class ScreenCast : Component
         return font;
     }
 
-    private Button NewControl(Slot slot, Action onClick)
+    private Button NewControl(Slot slot, Action onClick, in color rest, in color over, in color rim)
     {
-        var plate = SettingsUI.Panel(slot, DashTheme.Surface, DashTheme.Outline, DashTheme.RadiusControl);
+        var plate = SettingsUI.Panel(slot, rest, rim, DashTheme.RadiusControl);
         var button = slot.AttachComponent<Button>();
         button.Clicked += (_, context) =>
         {
             if (context.Actor == null || ReferenceEquals(context.Actor, World?.LocalUser))
                 onClick();
         };
-        button.AddStateTint(plate.Color, DashTheme.Surface, TintBlend.Replace);
+        var driver = button.AddStateTint(plate.Color, rest, TintBlend.Replace);
+        driver.HoverColor.Value = over;
+        driver.PushedColor.Value = over;
+        driver.Apply();
         return button;
     }
 
@@ -337,31 +387,49 @@ public sealed class ScreenCast : Component
         var stream = Stream.Target;
         bool mine = IsMine;
         bool paused = IsPaused;
-        bool picture = stream?.HasPicture == true;
+        bool away = IsAway;
+        // gone means in another world right now, once they are back the others see the share stopped till they share again
+        bool gone = away && Sharer?.IsPresent.Value != true;
+        bool picture = !away && stream?.HasPicture == true;
         // a dropped frame mended within a second keeps the last good picture up and stays live
         bool synced = mine || stream?.Receiver?.Live == true;
         string name = Sharer?.UserName.Value ?? string.Empty;
 
         SetText(_title, name.Length > 0 ? Words.Title.WithArgs(name).Resolve() : Words.Untitled.Resolve());
 
-        var state = paused ? Words.Paused : picture && synced ? Words.Live : Words.Waiting;
-        var tint = paused ? DashTheme.Warning : picture && synced ? DashTheme.Negative : DashTheme.TextDim;
+        var state = away ? (gone ? Words.Away : Words.Stopped) : paused ? Words.Paused : picture && synced ? Words.Live : Words.Waiting;
+        bool live = !away && !paused && picture && synced;
+        var tint = away ? (gone ? DashTheme.IconBlue : DashTheme.TextDim) : paused ? DashTheme.Warning : live ? DashTheme.Negative : DashTheme.TextDim;
         SetText(_state, state.Resolve());
-        SetColor(_state, tint);
+        // live is the solid red chip the video player shows
+        SetColor(_state, live ? color.White : tint);
         if (_statePlate is { IsDestroyed: false })
-            SettingsUI.SetFill(_statePlate, tint.WithAlpha(0.16f));
+            SettingsUI.SetFill(_statePlate, live ? DashTheme.Negative : tint.WithAlpha(0.16f));
 
         if (_picture is { IsDestroyed: false } image && !ReferenceEquals(image.Texture.Target, Texture.Target))
             image.Texture.Target = Texture.Target!;
         SetActive(_picture?.Slot, picture);
         var problem = mine ? stream?.Sender?.Problem ?? LocaleText.Empty : stream?.Receiver?.Problem ?? LocaleText.Empty;
-        SetText(_notice, !problem.IsEmpty ? problem.Resolve() : picture ? Words.Catching.Resolve() : Words.Starting.Resolve());
-        SetActive(_notice?.Slot, !picture || !problem.IsEmpty || !synced);
+        if (away)
+            SetText(_notice, AwayNotice(mine, gone, name));
+        else
+            SetText(_notice, !problem.IsEmpty ? problem.Resolve() : picture ? Words.Catching.Resolve() : Words.Starting.Resolve());
+        SetActive(_notice?.Slot, away || !picture || !problem.IsEmpty || !synced);
 
-        SetText(_stats, StatsLine(stream, mine));
+        SetText(_stats, away ? string.Empty : StatsLine(stream, mine));
         SetActive(_controls, mine);
-        SetText(_pauseLabel, (paused ? Words.Resume : Words.Pause).Resolve());
-        SetText(_stopLabel, Words.Stop.Resolve());
+        if (away)
+            _pauseLabel?.Say(Words.ShareAgain.Resolve(), "broadcast");
+        else
+            _pauseLabel?.Say((paused ? Words.Resume : Words.Pause).Resolve(), paused ? "media-play" : "media-pause");
+        _stopLabel?.Say(Words.Stop.Resolve());
+    }
+
+    private string AwayNotice(bool mine, bool gone, string name)
+    {
+        if (mine && !gone)
+            return (_refusedAgain.IsEmpty ? Words.YouWereAway : _refusedAgain).Resolve();
+        return (gone ? Words.AwayLine : Words.StoppedLine).WithArgs(name).Resolve();
     }
 
     private static string StatsLine(ScreenCastStream? stream, bool mine)

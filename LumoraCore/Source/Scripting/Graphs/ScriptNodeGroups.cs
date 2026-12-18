@@ -49,6 +49,9 @@ public sealed class ScriptNodeGroups
 
     public int NodeCount => _nodes.Count;
 
+    // every node in the world grouped or not, for a lookup that would otherwise walk the whole tree for a few of them
+    internal IReadOnlyCollection<ScriptGraphNode> Registered => _nodes;
+
     public int Regroups { get; private set; }
 
     // cards being taken down and grab bodies still to come, over frames
@@ -385,8 +388,15 @@ public sealed class ScriptNodeGroups
         var reached = new List<ScriptGraphNode>();
         foreach (var node in seen)
         {
+            bool present = _nodes.Contains(node);
+            if (present)
+                Reached(node, reached);
             if (_pointsAt.TryGetValue(node, out var before))
             {
+                // a regroup sees every member of the touched groups, nearly all of them wired the same as before. their
+                // links stay filed, taking each one out and back in made a list and a set a node for nothing - xlinka
+                if (present && SameTargets(before, reached))
+                    continue;
                 foreach (var to in before)
                 {
                     if (_pointedFrom.TryGetValue(to, out var sources))
@@ -398,12 +408,11 @@ public sealed class ScriptNodeGroups
                 }
                 _pointsAt.Remove(node);
             }
-            if (!_nodes.Contains(node))
+            if (!present)
             {
                 _pointedFrom.Remove(node);
                 continue;
             }
-            Reached(node, reached);
             if (reached.Count == 0)
                 continue;
             var now = new List<ScriptGraphNode>(reached);
@@ -415,6 +424,18 @@ public sealed class ScriptNodeGroups
                 sources.Add(node);
             }
         }
+    }
+
+    private static bool SameTargets(List<ScriptGraphNode> filed, List<ScriptGraphNode> now)
+    {
+        if (filed.Count != now.Count)
+            return false;
+        for (int i = 0; i < filed.Count; i++)
+        {
+            if (!ReferenceEquals(filed[i], now[i]))
+                return false;
+        }
+        return true;
     }
 
     private void Regroup(bool whole)

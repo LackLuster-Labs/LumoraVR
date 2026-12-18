@@ -221,7 +221,7 @@ public static class SessionModeration
                 break;
             case ModerationAct.TempBan:
                 // TEMP not durable, one bad session doesnt warrant permanent and User.Ban() writes a permanent record
-                Security.BanManager.TempBan(target.AccountId.Value, target.MachineID.Value);
+                Security.BanManager.TempBan(target.AccountId.Value, target.MachineID.Value, Security.BanManager.DevicesOf(target));
                 target.Kick();
                 break;
             // another users record, the social freeze would refuse it, so the host writes it as policy

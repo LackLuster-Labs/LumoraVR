@@ -32,8 +32,8 @@ public static class MicLocale
 
     public static LocaleText FormatDetail(RecordingFormat format) => format switch
     {
-        RecordingFormat.Wav => LocaleText.Keyed("Tools.Mic.Format.WavDetail", "uncompressed file"),
-        _ => LocaleText.Keyed("Tools.Mic.Format.OpusDetail", "small file"),
+        RecordingFormat.Wav => LocaleText.Keyed("Tools.Mic.Format.WavDetail", "Uncompressed file"),
+        _ => LocaleText.Keyed("Tools.Mic.Format.OpusDetail", "Small file"),
     };
 
     public static LocaleText PressName(MicPress press) => press switch
@@ -44,8 +44,8 @@ public static class MicLocale
 
     public static LocaleText PressDetail(MicPress press) => press switch
     {
-        MicPress.Toggle => LocaleText.Keyed("Tools.Mic.Press.ToggleDetail", "press to start, again to stop"),
-        _ => LocaleText.Keyed("Tools.Mic.Press.HoldDetail", "records while held"),
+        MicPress.Toggle => LocaleText.Keyed("Tools.Mic.Press.ToggleDetail", "Press to start, again to stop"),
+        _ => LocaleText.Keyed("Tools.Mic.Press.HoldDetail", "Records while held"),
     };
 
     public static LocaleText SignalName(MicSignal signal) => signal switch
@@ -56,7 +56,7 @@ public static class MicLocale
 
     public static LocaleText SignalDetail(MicSignal signal) => signal switch
     {
-        MicSignal.Raw => LocaleText.Keyed("Tools.Mic.Signal.RawDetail", "the device as it is"),
-        _ => LocaleText.Keyed("Tools.Mic.Signal.VoiceDetail", "cleaned up like voice chat"),
+        MicSignal.Raw => LocaleText.Keyed("Tools.Mic.Signal.RawDetail", "The device as it is"),
+        _ => LocaleText.Keyed("Tools.Mic.Signal.VoiceDetail", "Cleaned up like voice chat"),
     };
 }

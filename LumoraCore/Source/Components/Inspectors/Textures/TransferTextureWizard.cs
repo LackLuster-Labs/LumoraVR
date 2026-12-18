@@ -310,7 +310,7 @@ public sealed class TransferTextureWizard : Component, IInspectorActionHandler
             stack.Spacing.Value = 6f;
         Spacer(mid);
         Line(mid, LocaleText.Plain("→"), 46f, InspectorUI.AccentColor, 62f, TextHorizontalAlignment.Center);
-        ButtonLine(mid, "swap", TransferTextureLocale.Swap, InspectorUI.TextColor, 34f);
+        ButtonLine(mid, "swap", TransferTextureLocale.Swap, null, 34f);
         Spacer(mid);
 
         Card(ui, plan.ToRoot, plan.To, true, false);
@@ -362,7 +362,7 @@ public sealed class TransferTextureWizard : Component, IInspectorActionHandler
         if (avatar != null)
         {
             Spacer(words);
-            ButtonLine(words, isTo ? "clear:to" : "clear:from", TransferTextureLocale.Clear, InspectorUI.MutedColor, 32f, 120f);
+            ButtonLine(words, isTo ? "clear:to" : "clear:from", TransferTextureLocale.Clear, "close", 32f, 120f);
         }
     }
 
@@ -372,8 +372,8 @@ public sealed class TransferTextureWizard : Component, IInspectorActionHandler
         var summary = TransferTextureLocale.Summary(plan.Matched, plan.Rows.Count, plan.Unmatched, plan.LeftOver().Count);
         Cell(ui, summary, 0f, InspectorUI.TextColor, InspectorUI.FontSize - 1f);
         if (TextureTransferPlan.ReadPicks(Picks.Value).Count > 0)
-            InspectorUI.RelayButton(ui, this, "forget", TransferTextureLocale.ClearPicks, 190f);
-        InspectorUI.RelayButton(ui, this, "rescan", TransferTextureLocale.LookAgain, 150f);
+            InspectorLook.Button(ui, this, "forget", TransferTextureLocale.ClearPicks, 220f, "undo", size: WindowLook.ButtonSize);
+        InspectorLook.Button(ui, this, "rescan", TransferTextureLocale.LookAgain, 160f, "refresh", size: WindowLook.ButtonSize);
         return InspectorUI.RowHeight;
     }
 
@@ -399,11 +399,8 @@ public sealed class TransferTextureWizard : Component, IInspectorActionHandler
         if (state == EditAskState.None)
         {
             InspectorUI.FixedRow(top, "Ask", InspectorUI.RowHeight, out var ui, Slot);
-            ui.PushStyle();
-            ui.TextColor(DashTheme.Warning);
-            InspectorUI.RelayButton(ui, this, "ask:" + person.ReferenceID.RawValue.ToString(CultureInfo.InvariantCulture),
-                TransferTextureLocale.AskToChange(name, TextureTransferCopy.NameOf(avatar)), 0f);
-            ui.PopStyle();
+            WindowLook.Inked(InspectorLook.Button(ui, this, "ask:" + person.ReferenceID.RawValue.ToString(CultureInfo.InvariantCulture),
+                TransferTextureLocale.AskToChange(name, TextureTransferCopy.NameOf(avatar)), 0f, "shield", size: WindowLook.ButtonSize), DashTheme.Warning);
             return InspectorUI.RowHeight;
         }
         var line = state switch
@@ -421,7 +418,7 @@ public sealed class TransferTextureWizard : Component, IInspectorActionHandler
 
     private void MainList(Slot list, TextureTransferPlan plan)
     {
-        InspectorUI.SectionHeader(list, TransferTextureLocale.SlotsSection(plan.Rows.Count), Slot);
+        WindowLook.Section(list, TransferTextureLocale.SlotsSection(plan.Rows.Count), Slot);
         if (plan.Rows.Count == 0)
         {
             NoteRow(list, TransferTextureLocale.NoSlots, InspectorUI.MutedColor);
@@ -435,7 +432,7 @@ public sealed class TransferTextureWizard : Component, IInspectorActionHandler
         var left = plan.LeftOver();
         if (left.Count == 0)
             return;
-        InspectorUI.SectionHeader(list, TransferTextureLocale.LeftSection(left.Count), Slot);
+        WindowLook.Section(list, TransferTextureLocale.LeftSection(left.Count), Slot);
         foreach (var old in left)
             LeftRow(list, old);
     }
@@ -443,8 +440,8 @@ public sealed class TransferTextureWizard : Component, IInspectorActionHandler
     private void HeaderRow(Slot list)
     {
         InspectorUI.FixedRow(list, "Columns", 26f, out var ui, Slot);
-        Cell(ui, TransferTextureLocale.ColumnNew, 296f, InspectorUI.CyanColor, InspectorUI.FontSize - 3f);
-        Cell(ui, TransferTextureLocale.ColumnTakes, 0f, InspectorUI.CyanColor, InspectorUI.FontSize - 3f);
+        Cell(ui, TransferTextureLocale.ColumnNew, 296f, InspectorLook.Dim, InspectorUI.FontSize - 3f);
+        Cell(ui, TransferTextureLocale.ColumnTakes, 0f, InspectorLook.Dim, InspectorUI.FontSize - 3f);
     }
 
     private void SlotRow(Slot list, TransferRow row)
@@ -486,12 +483,11 @@ public sealed class TransferTextureWizard : Component, IInspectorActionHandler
                 InspectorUI.MutedColor, 20f);
         }
 
-        InspectorUI.RelayButton(ui, this, "pick:" + row.To.Key, TransferTextureLocale.Change, 92f);
-        ui.PushStyle();
-        ui.TextColor(InspectorUI.MutedColor);
-        InspectorUI.RelayButton(ui, this, (row.Skipped ? "restore:" : "skip:") + row.To.Key,
-            row.Skipped ? TransferTextureLocale.Restore : TransferTextureLocale.Skip, 92f);
-        ui.PopStyle();
+        WindowLook.Snug(InspectorLook.Button(ui, this, "pick:" + row.To.Key, TransferTextureLocale.Change, 92f, null, size: WindowLook.ButtonSize));
+        // wide enough for the German on one line
+        WindowLook.Inked(WindowLook.Snug(InspectorLook.Button(ui, this, (row.Skipped ? "restore:" : "skip:") + row.To.Key,
+            row.Skipped ? TransferTextureLocale.Restore : TransferTextureLocale.Skip, 112f, null, InspectorLook.Tone.Sunk, WindowLook.ButtonSize)),
+            InspectorLook.Soft);
     }
 
     private void LeftRow(Slot list, TransferRenderer old)
@@ -513,14 +509,12 @@ public sealed class TransferTextureWizard : Component, IInspectorActionHandler
 
     private void PickerList(Slot list, TextureTransferPlan plan, TransferRow row)
     {
-        InspectorUI.SectionHeader(list, TransferTextureLocale.PickTitle(SlotLabel(row.To)), Slot);
+        WindowLook.Section(list, TransferTextureLocale.PickTitle(SlotLabel(row.To)), Slot);
         InspectorUI.FixedRow(list, "Choices", InspectorUI.RowHeight, out var ui, Slot);
-        InspectorUI.RelayButton(ui, this, "auto", TransferTextureLocale.Automatic, 0f);
-        ui.PushStyle();
-        ui.TextColor(InspectorUI.MutedColor);
-        InspectorUI.RelayButton(ui, this, "skipthis", TransferTextureLocale.SkipThis, 0f);
-        ui.PopStyle();
-        InspectorUI.RelayButton(ui, this, "back", TransferTextureLocale.Back, 0f);
+        InspectorLook.Centred(ui, this, "auto", TransferTextureLocale.Automatic, "refresh", InspectorLook.Tone.Plain, WindowLook.ButtonSize, bold: false);
+        WindowLook.Inked(InspectorLook.Centred(ui, this, "skipthis", TransferTextureLocale.SkipThis, "close", InspectorLook.Tone.Plain,
+            WindowLook.ButtonSize, bold: false), InspectorLook.Soft);
+        InspectorLook.Centred(ui, this, "back", TransferTextureLocale.Back, "back", InspectorLook.Tone.Plain, WindowLook.ButtonSize, bold: false);
         if (plan.From.Count == 0)
         {
             NoteRow(list, TransferTextureLocale.PickNone, InspectorUI.MutedColor);
@@ -528,7 +522,7 @@ public sealed class TransferTextureWizard : Component, IInspectorActionHandler
         }
         foreach (var old in plan.From)
         {
-            NoteRow(list, LocaleText.Plain(PathLabel(old)), InspectorUI.CyanColor, "Renderer");
+            NoteRow(list, LocaleText.Plain(PathLabel(old)), InspectorLook.Dim, "Renderer");
             foreach (var slot in old.Slots)
                 PickRow(list, slot, ReferenceEquals(row.From, slot));
         }
@@ -553,7 +547,7 @@ public sealed class TransferTextureWizard : Component, IInspectorActionHandler
             Cell(ui, TransferTextureLocale.InUse, 130f, InspectorUI.AccentColor, InspectorUI.FontSize - 1f, TextHorizontalAlignment.Center);
             return;
         }
-        InspectorUI.RelayButton(ui, this, "use:" + slot.Key, TransferTextureLocale.UseThis, 130f);
+        InspectorLook.Button(ui, this, "use:" + slot.Key, TransferTextureLocale.UseThis, 130f, "check", size: WindowLook.ButtonSize);
     }
 
     // THE FOOT: the one button and how the last press went
@@ -572,15 +566,13 @@ public sealed class TransferTextureWizard : Component, IInspectorActionHandler
         }
         bool live = plan.Ready && ready > 0;
         InspectorUI.FixedRow(foot, "Transfer", 64f, out var ui, Slot);
-        ui.PushStyle();
-        ui.BackgroundColor(live ? DashTheme.Accent : DashTheme.Surface);
-        ui.TextColor(live ? DashTheme.OnAccent : InspectorUI.MutedColor);
-        ui.FontSize(23f);
-        InspectorUI.RelayButton(ui, this, "transfer", TransferTextureLocale.TransferButton(plan.Ready ? ready : 0), 0f);
-        ui.PopStyle();
+        var transfer = InspectorLook.Centred(ui, this, "transfer", TransferTextureLocale.TransferButton(plan.Ready ? ready : 0), "copy",
+            live ? InspectorLook.Tone.Accent : InspectorLook.Tone.Plain, 23f, bold: live);
+        if (!live)
+            WindowLook.Inked(transfer, InspectorUI.MutedColor);
         // written in the presser's words on the presser's machine
         if (!string.IsNullOrEmpty(Result.Value))
-            NoteRow(foot, LocaleText.Plain(Result.Value), InspectorUI.CyanColor, "Result");
+            NoteRow(foot, LocaleText.Plain(Result.Value), InspectorLook.Soft, "Result");
     }
 
     // PRESSES
@@ -904,7 +896,7 @@ public sealed class TransferTextureWizard : Component, IInspectorActionHandler
     }
 
     // a column stretches what it holds across, so a button of its own width sits in a row of its own
-    private void ButtonLine(UIBuilder ui, string action, in LocaleText label, color tint, float height, float width = 0f)
+    private void ButtonLine(UIBuilder ui, string action, in LocaleText label, string? icon, float height, float width = 0f)
     {
         ui.PushStyle();
         ui.MinHeight(height);
@@ -912,8 +904,7 @@ public sealed class TransferTextureWizard : Component, IInspectorActionHandler
         ui.FlexibleHeight(0f);
         if (width <= 0f)
         {
-            ui.TextColor(tint);
-            InspectorUI.RelayButton(ui, this, action, label, 0f);
+            InspectorLook.Button(ui, this, action, label, 0f, icon, size: WindowLook.ButtonSize);
             ui.PopStyle();
             return;
         }
@@ -924,8 +915,7 @@ public sealed class TransferTextureWizard : Component, IInspectorActionHandler
         across.StretchHeight.Value = true;
         var row = new UIBuilder(holder);
         InspectorUI.ApplyTheme(row, Slot);
-        row.TextColor(tint);
-        InspectorUI.RelayButton(row, this, action, label, width);
+        InspectorLook.Button(row, this, action, label, width, icon, size: WindowLook.ButtonSize);
     }
 
     private static void Spacer(UIBuilder ui)

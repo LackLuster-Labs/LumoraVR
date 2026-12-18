@@ -132,6 +132,10 @@ public record SessionKeyInfo
     [JsonPropertyName("sessionId")] public string SessionId { get; init; } = "";
     [JsonPropertyName("publicKey")] public string PublicKey { get; init; } = ""; // base64 DER SPKI
     [JsonPropertyName("expiresAt")] public DateTime ExpiresAt { get; init; }
+    // per host pseudonyms of the joiner's machine, only when the host asked signed in
+    [JsonPropertyName("devices")] public List<string>? Devices { get; init; }
+    // set only by a service with device checks on
+    [JsonPropertyName("machine")] public MachineStanding? Machine { get; init; }
 }
 
 // Visibility and MyRole arrive as strings, such as Public and Owner. - xlinka
@@ -332,6 +336,12 @@ public record PublicUserInfo
     // null when the user isn't representing a group
     [JsonPropertyName("representedGroup")] public RepresentedGroupInfo? RepresentedGroup { get; init; }
     [JsonPropertyName("animatedPictures")] public bool AnimatedPictures { get; init; }
+    [JsonPropertyName("avatarHash")] public string? AvatarHash { get; init; }
+    [JsonPropertyName("bannerHash")] public string? BannerHash { get; init; }
+    // From Lumora ones first, then the earned ones the account picked. empty from an older service
+    [JsonPropertyName("shownBadges")] public List<ProfileBadgeInfo> ShownBadges { get; init; } = new();
+    // NameplateEffects id, only ever one the account owns. empty for none or from an older service
+    [JsonPropertyName("nameplateEffect")] public string NameplateEffect { get; init; } = "";
 }
 
 public record UploadHandle

@@ -184,7 +184,7 @@ public sealed class FileSavePanel : Component
         float third = (width - 20f) / 3f;
         _clashRow = BottomRow(content, "Clash", width);
         Bottom(_clashRow, strong, KeepBoth, 0f, third, primary: true, () => Begin(replace: false, keepBoth: true));
-        Bottom(_clashRow, strong, Replace, third + 10f, third, primary: false, () => Begin(replace: true));
+        Bottom(_clashRow, strong, Replace, third + 10f, third, primary: false, () => Begin(replace: true), danger: true);
         Bottom(_clashRow, strong, Cancel, (third + 10f) * 2f, third, primary: false, () => ShowRow(_idleRow));
         SetActive(_clashRow, false);
 
@@ -199,17 +199,19 @@ public sealed class FileSavePanel : Component
             new float2(Pad, Pad - 6f), new float2(Pad + width, Pad - 6f + 44f));
     }
 
-    private void Bottom(Slot row, IAssetProvider<FontSet>? font, LocaleText label, float x, float width, bool primary, Action onClick)
+    // replacing throws the old file away, so it gets the red of the destroy buttons
+    private void Bottom(Slot row, IAssetProvider<FontSet>? font, LocaleText label, float x, float width, bool primary, Action onClick, bool danger = false)
     {
         var slot = SettingsUI.Child(row, label.Fallback ?? "Button", float2.Zero, new float2(0f, 1f), new float2(x, 0f), new float2(x + width, 0f));
-        var fill = primary ? DashTheme.Accent : DashTheme.Surface;
-        var plate = SettingsUI.Panel(slot, fill, DashTheme.Outline, DashTheme.RadiusControl);
+        var fill = primary ? DashTheme.Accent : danger ? DashTheme.Negative.WithAlpha(0.14f) : DashTheme.Surface;
+        var plate = SettingsUI.Panel(slot, fill, danger ? DashTheme.Negative.WithAlpha(0.45f) : DashTheme.Outline, DashTheme.RadiusControl);
         var button = slot.AttachComponent<Button>();
         button.Clicked += (_, _) => onClick();
         var driver = button.AddStateTint(plate.Color, fill, TintBlend.Replace);
-        driver.HoverColor.Value = primary ? DashTheme.AccentHover : DashTheme.SurfaceHover;
-        driver.PushedColor.Value = primary ? DashTheme.AccentPressed : DashTheme.SurfacePressed;
-        var text = SettingsUI.FillLabel(slot, "Label", font, DashTheme.FontSmall, primary ? DashTheme.OnAccent : DashTheme.Text, TextHorizontalAlignment.Center, shrinkToFit: true);
+        driver.HoverColor.Value = primary ? DashTheme.AccentHover : danger ? DashTheme.Negative.WithAlpha(0.24f) : DashTheme.SurfaceHover;
+        driver.PushedColor.Value = primary ? DashTheme.AccentPressed : danger ? DashTheme.Negative.WithAlpha(0.32f) : DashTheme.SurfacePressed;
+        var ink = primary ? DashTheme.OnAccent : danger ? DashTheme.NegativeHover : DashTheme.Text;
+        var text = SettingsUI.FillLabel(slot, "Label", font, DashTheme.FontSmall, ink, TextHorizontalAlignment.Center, shrinkToFit: true);
         text.Content.Value = label.Resolve();
     }
 

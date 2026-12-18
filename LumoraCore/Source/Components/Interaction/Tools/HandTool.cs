@@ -267,9 +267,14 @@ public sealed class HandTool : Tool
             return;
         }
 
+        // a ring this hand still has open could only be closed by its own button, and that is off while it carries the menu
+        bool carriesMenu = dashOwner?.MenuHand == Side.Value;
+        if (carriesMenu && IsContextMenuOpenByThisHand())
+            FindContextMenu()?.Close();
+
         SampleInput(_laser);
         // a beam with a captured trigger can't click so it hides, unless it's already carrying a load
-        _laser.SetDormant(_triggerCaptured && !IsHoldingObjectsWithLaser);
+        _laser.SetDormant((_triggerCaptured || carriesMenu) && !IsHoldingObjectsWithLaser);
         // desktop, the menu owns a mouse pointer so the laser goes inactive or its frozen center aim presses menu items
         var inputInterface = Engine.Current?.InputInterface;
         bool vrActive = inputInterface?.IsVRActive == true;

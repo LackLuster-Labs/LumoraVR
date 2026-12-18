@@ -57,6 +57,7 @@ public class MemberActionsRelay : Component
             page.AddItem(new UI.ContextMenuItem
             {
                 Label = InspectorLocale.ResetDefault.Resolve(),
+                Hint = UI.RingHints.ResetDefault.Resolve(),
                 IconPath = "refresh",
                 Colour = UI.RingColour.ResetDefault,
                 FillColor = ItemFill,
@@ -70,6 +71,7 @@ public class MemberActionsRelay : Component
             page.AddItem(new UI.ContextMenuItem
             {
                 Label = label,
+                Hint = UI.RingHints.BreakDrive.Resolve(),
                 IconPath = "leave",
                 Colour = UI.RingColour.BreakDrive,
                 FillColor = ItemFill,
@@ -80,6 +82,7 @@ public class MemberActionsRelay : Component
                 page.AddItem(new UI.ContextMenuItem
                 {
                     Label = (linkable.IsDriven ? OpenDriverLabel : OpenLinkLabel).Resolve(),
+                    Hint = UI.RingHints.OpenDriver.Resolve(),
                     IconPath = "inspect",
                     Colour = UI.RingColour.OpenDriver,
                     FillColor = ItemFill,
@@ -98,7 +101,7 @@ public class MemberActionsRelay : Component
             if (nodes)
             {
                 vectorPage = new UI.ContextMenuPage(VectorLabel.Resolve());
-                page.AddItem(new UI.ContextMenuItem { Label = VectorLabel.Resolve(), IconPath = "move", Colour = UI.RingColour.Vector, FillColor = ItemFill, SubPage = vectorPage });
+                page.AddItem(new UI.ContextMenuItem { Label = VectorLabel.Resolve(), Hint = UI.RingHints.Vector.Resolve(), IconPath = "move", Colour = UI.RingColour.Vector, FillColor = ItemFill, SubPage = vectorPage });
             }
             AddVectorItems(vectorPage, menu, comps);
         }
@@ -139,6 +142,7 @@ public class MemberActionsRelay : Component
         page.AddItem(new UI.ContextMenuItem
         {
             Label = InspectorLocale.Normalize.Resolve(),
+            Hint = UI.RingHints.Normalise.Resolve(),
             Colour = UI.RingColour.Normalise,
             FillColor = ItemFill,
             OnPressed = _ => { menu.Close(); MutateVector(comps, Normalize); },
@@ -146,6 +150,7 @@ public class MemberActionsRelay : Component
         page.AddItem(new UI.ContextMenuItem
         {
             Label = InspectorLocale.SetAllAverage.Resolve(),
+            Hint = UI.RingHints.Average.Resolve(),
             Colour = UI.RingColour.Average,
             FillColor = ItemFill,
             OnPressed = _ => { menu.Close(); MutateVector(comps, SetAllToAverage); },
@@ -156,6 +161,7 @@ public class MemberActionsRelay : Component
             page.AddItem(new UI.ContextMenuItem
             {
                 Label = InspectorLocale.SetAllTo(comps[i].Name.ToUpperInvariant()).Resolve(),
+                Hint = UI.RingHints.AllAxes.Resolve(),
                 Colour = UI.RingColour.Axes[i],
                 FillColor = ItemFill,
                 OnPressed = _ => { menu.Close(); MutateVector(comps, v => SetAllToComponent(v, axis)); },

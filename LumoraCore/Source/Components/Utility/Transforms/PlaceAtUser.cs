@@ -49,6 +49,10 @@ public class PlaceAtUser : Component
     public override void OnStart()
     {
         base.OnStart();
+        // the default is the maker's to set and it replicates from there. a peer starting one with an empty drive wired
+        // it again itself, on someone else's thing that got refused and logged - xlinka
+        if (!IsMintedHere)
+            return;
         if (Position.ShouldApplyDefault)
             Position.DriveTarget(Slot.LocalPosition);
         if (Rotation.ShouldApplyDefault)

@@ -33,7 +33,7 @@ public sealed class CameraPanel : Component
 
     private const float TitleWidth = 70f;
     private const float DotSize = 10f;
-    private const float PageButtonWidth = 66f;
+    private const float PageButtonWidth = 84f;
     private const float CloseWidth = 30f;
     private const float ButtonHeight = 24f;
     private const float ButtonGap = 4f;
@@ -211,7 +211,7 @@ public sealed class CameraPanel : Component
             surface.WatchFont(dash.FontBold.Target);
         }
         var canvas = surface.CanvasSlot!;
-        SettingsUI.Panel(canvas, DashTheme.GlassBackdrop, DashTheme.OutlineStrong, DashTheme.RadiusPanel);
+        SettingsUI.Panel(canvas, DashTheme.Panel, DashTheme.OutlineStrong, DashTheme.RadiusPanel);
         return canvas;
     }
 
@@ -251,7 +251,9 @@ public sealed class CameraPanel : Component
 
         var close = SettingsUI.Child(header, "Close", new float2(1f, 0.5f), new float2(1f, 0.5f),
             new float2(-(6f + CloseWidth), -ButtonHeight * 0.5f), new float2(-6f, ButtonHeight * 0.5f));
-        _close = Button(close, "×", Close);
+        _close = Button(close, string.Empty, Close);
+        if (Icon("close") is { } cross)
+            PaneIcons.Centred(close, cross, DashTheme.TextDim, 14f);
         for (int i = 0; i < count; i++)
         {
             float rightEdge = 6f + CloseWidth + ButtonGap + (count - 1 - i) * (PageButtonWidth + ButtonGap);
@@ -270,6 +272,12 @@ public sealed class CameraPanel : Component
         chip.Button.Clicked += (_, _) => press();
         chip.SetPaint(DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.Outline, DashTheme.Text);
         return chip;
+    }
+
+    private Lumora.Core.Assets.ImageProvider? Icon(string name)
+    {
+        var dash = UserspaceDashboard.LocalInstance?.Dashboard;
+        return dash != null && !dash.IsDestroyed && ReferenceEquals(dash.World, World) ? dash.IconProvider(name) : PaneIcons.Provider(Slot, name);
     }
 
     // font faces come from this world's dash, a Text with none draws nothing

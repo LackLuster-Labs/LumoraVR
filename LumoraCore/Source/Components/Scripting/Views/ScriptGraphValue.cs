@@ -82,4 +82,20 @@ public sealed class ScriptGraphValue : SyncElement
     }
 
     public override object? GetValueAsObject() => Json.Value;
+
+    // the last text read and what it read as. every check of a graph read every constant again, a json document a
+    // value, a third of a 3000 node check and most of its garbage. kept as one object so a reader on another thread
+    // never pairs a text with another text's value - xlinka
+    private sealed record ParsedText(string Text, Lumora.Script.GraphValue Value);
+
+    private ParsedText? _parsed;
+
+    internal Lumora.Script.GraphValue ParseJson(string json)
+    {
+        if (_parsed is { } parsed && string.Equals(parsed.Text, json, System.StringComparison.Ordinal))
+            return parsed.Value;
+        var value = Lumora.Script.GraphValue.ParseJson(json);
+        _parsed = new ParsedText(json, value);
+        return value;
+    }
 }

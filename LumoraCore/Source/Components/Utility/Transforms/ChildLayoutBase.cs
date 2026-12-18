@@ -30,8 +30,23 @@ public abstract class ChildLayoutBase : Component
         Items = new SyncList<LayoutItem>();
     }
 
-    // a local layout belongs to its own machine and nothing it holds replicates, so a guest fills its own
-    private bool OwnsItems => IsLocalElement || World?.IsAuthority == true;
+    // a local layout belongs to its own machine and nothing it holds replicates, so a guest fills its own. a replicated
+    // one is kept by the machine that made it, the host for the worlds own and for one whose maker left. the host
+    // filling a guests list got refused on their body and in a Social world on their loose things too, and retried for
+    // ever - xlinka
+    private bool OwnsItems
+    {
+        get
+        {
+            if (IsLocalElement || IsMintedHere)
+                return true;
+            var world = World;
+            if (world is not { IsAuthority: true } || ReferenceID.IsNull)
+                return false;
+            byte maker = ReferenceID.GetUserByte();
+            return !RefIDConstants.IsValidUserByte(maker) || world.UserHoldingByte(maker) == null;
+        }
+    }
 
     public int ItemCount => Items.Count;
 

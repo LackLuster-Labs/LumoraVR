@@ -102,9 +102,10 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         public int OverflowCount;
 
         public Text? Label;
-        public Text? ExpanderLabel;
+        public LookGlyph? Expander;
+        public Graphic? Icon;
         public Text? BranchLabel;
-        public Image? Background;
+        public LookPlate? Background;
         public color BaseColor;
         public bool EffectivePersistent;
         public bool Expanded;
@@ -294,6 +295,8 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         base.OnAttach();
 
         var theme = Slot.GetOrAttachComponent<UITheme>();
+        // buttons a component builds in its own body take the panel's fill, a rebuild of that body keeps it
+        theme.ButtonFill.Value = InspectorLook.Card;
 
         var shell = Slot.GetOrAttachComponent<PanelShell>();
         shell.SetTitle(InspectorLocale.Title);
@@ -301,6 +304,8 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         // content scrolls on overflow anyway, bounded viewport -xlinka
         shell.Size.Value = new float2(1000f, 1360f);
         theme.ApplyTo(shell);
+        // no band behind the tabs, the tools and tabs carry their own fills
+        shell.HeaderColor.Value = shell.BackgroundColor.Value;
         Slot.GetOrAttachComponent<PanelWorkspace>();
 
         shell.RebuildContent(BuildLayout);
@@ -591,19 +596,17 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         BuildSelectionRow(page);
 
         // destructive actions at the far end, away from the everyday ones
+        // each button as wide as its icon and words
         InspectorUI.FixedRow(page, "Actions", ChromeRowHeight, out var actionsUi, Slot);
-        actionsUi.FontSize(ChromeFontSize);
-        InspectorUI.RelayButton(actionsUi, this, "addchild", InspectorLocale.AddChild, 74f);
-        _insertParentButton.Target = InspectorUI.RelayButton(actionsUi, this, "insertparent", InspectorLocale.AddParent, 84f).Slot;
-        _duplicateButton.Target = InspectorUI.RelayButton(actionsUi, this, "duplicate", InspectorLocale.Duplicate, 88f).Slot;
-        actionsUi.PushStyle().FlexibleWidth(1f);
+        InspectorLook.Fitted(actionsUi, this, "addchild", InspectorLocale.AddChild, "plus");
+        _insertParentButton.Target = InspectorLook.Fitted(actionsUi, this, "insertparent", InspectorLocale.AddParent, "plus").Slot;
+        _duplicateButton.Target = InspectorLook.Fitted(actionsUi, this, "duplicate", InspectorLocale.Duplicate, "copy").Slot;
+        actionsUi.PushStyle().FlexibleWidth(1f).MinWidth(0f);
         actionsUi.Empty("Spacer");
         actionsUi.PopStyle();
-        _focusButton.Target = InspectorUI.RelayButton(actionsUi, this, "focus", InspectorLocale.Focus, 68f).Slot;
-        actionsUi.PushStyle().TextColor(InspectorUI.DangerColor);
-        _destroyAssetsButton.Target = InspectorUI.RelayButton(actionsUi, this, "destroyassets", InspectorLocale.DestroyKeepAssets, 160f).Slot;
-        _destroyButton.Target = InspectorUI.RelayButton(actionsUi, this, "destroy", InspectorLocale.Destroy, 76f).Slot;
-        actionsUi.PopStyle();
+        _focusButton.Target = InspectorLook.Fitted(actionsUi, this, "focus", InspectorLocale.Focus, "inspect").Slot;
+        _destroyAssetsButton.Target = InspectorLook.Fitted(actionsUi, this, "destroyassets", InspectorLocale.DestroyKeepAssets, "trash", InspectorLook.Tone.Danger).Slot;
+        _destroyButton.Target = InspectorLook.Fitted(actionsUi, this, "destroy", InspectorLocale.Destroy, "trash", InspectorLook.Tone.Danger).Slot;
 
         var bodyRow = page.AddSlot("Body");
         bodyRow.AttachComponent<RectTransform>();
@@ -637,10 +640,8 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
 
         InspectorUI.FixedRow(leftCol, "RootRow", 30f, out var rootUi, Slot);
         _rootTitle.Target = ClippedLabel(rootUi, "Root", 1f, ChromeFontSize, InspectorUI.MutedColor, TextHorizontalAlignment.Left);
-        rootUi.PushStyle().FontSize(ChromeFontSize);
-        InspectorUI.RelayButton(rootUi, this, "rootobject", InspectorLocale.ObjectRoot, 84f);
-        InspectorUI.RelayButton(rootUi, this, "rootup", InspectorLocale.Up, 56f);
-        rootUi.PopStyle();
+        InspectorLook.Fitted(rootUi, this, "rootobject", InspectorLocale.ObjectRoot, "up", size: ChromeFontSize - 1f, pad: 9f);
+        InspectorLook.Fitted(rootUi, this, "rootup", InspectorLocale.Up, "up", size: ChromeFontSize - 1f, pad: 9f);
 
         BuildTreeSearch(leftCol);
         _hierarchyContent.Target = BuildScrollList(leftCol, "Tree", TreeSpacing, tree: true);
@@ -669,12 +670,9 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         _componentsContent.Target = BuildScrollList(rightCol, "Sections", SectionSpacing, tree: false);
 
         // right padding keeps the button off the resize corner
-        var footer = InspectorUI.FixedRow(page, "Footer", ChromeRowHeight + 4f, out var footerUi, Slot);
+        var footer = InspectorUI.FixedRow(page, "Footer", ChromeRowHeight + 10f, out var footerUi, Slot);
         footer.GetComponent<HorizontalLayout>()!.PaddingRight.Value = 36f;
-        footerUi.PushStyle();
-        footerUi.FlexibleWidth(1f);
-        InspectorUI.RelayButton(footerUi, this, "attach", InspectorLocale.Attach, 0f);
-        footerUi.PopStyle();
+        InspectorLook.Centred(footerUi, this, "attach", InspectorLocale.Attach, "plus", InspectorLook.Tone.Accent, InspectorUI.FontSize, bold: true);
         BuildResizeHandle();
     }
 
@@ -1049,15 +1047,13 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
             return;
         if (_rows.TryGetValue(_highlightedId, out var previous))
         {
-            if (previous.Background != null && !previous.Background.IsDestroyed)
-                previous.Background.Tint.Value = color.Transparent;
+            ShowSelected(previous, false);
             if (previous.Label != null && !previous.Label.IsDestroyed)
                 previous.Label.Color.Value = previous.BaseColor;
         }
         if (_rows.TryGetValue(newId, out var current))
         {
-            if (current.Background != null && !current.Background.IsDestroyed)
-                current.Background.Tint.Value = InspectorUI.SelectionColor;
+            ShowSelected(current, true);
             if (current.Label != null && !current.Label.IsDestroyed)
                 current.Label.Color.Value = InspectorUI.TextColor;
         }
@@ -1355,9 +1351,11 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         var target = row.Target;
         var rowSlot = InspectorUI.FixedRow(row.NodeSlot, "Row", RowHeight, out var ui, Slot);
         row.RowSlot = rowSlot;
-        var rowBackground = rowSlot.AttachComponent<Image>();
+        var rowBackground = rowSlot.AttachComponent<LookPlate>();
         rowBackground.Tint.Value = color.Transparent;
-        rowBackground.CornerRadius.Value = DashTheme.RadiusChip;
+        rowBackground.Rim.Value = color.Transparent;
+        rowBackground.RimWidth.Value = 1.5f;
+        rowBackground.CornerRadius.Value = InspectorLook.Radius;
         row.Background = rowBackground;
         rowSlot.GetComponent<HorizontalLayout>()!.PaddingLeft.Value = 4f + IndentFor(row.Depth);
 
@@ -1373,14 +1371,17 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         ui.PushStyle();
         ui.BackgroundColor(color.Transparent);
 
-        // expander cell is ALWAYS a button, blank with no children, so gaining or losing the first child only retexts
-        // one glyph
+        // expander cell is ALWAYS a button, its own backing drawn as the chevron and switched off with no children, so
+        // gaining or losing the first child only flips one graphic
         // swapping it for a spacer relayouts the row and re-meshes its chunk on every bloody add -xlinka
-        ui.PushStyle();
-        ui.TextColor(InspectorUI.MutedColor);
-        var expander = InspectorUI.RelayButton(ui, this, $"expand:{row.TargetId}", "", 28f);
-        row.ExpanderLabel = expander.Slot.GetComponentInChildren<Text>();
+        ui.PushStyle().MinWidth(28f).PreferredWidth(28f).FlexibleWidth(0f);
+        var expander = ui.Next("Button");
         ui.PopStyle();
+        var expanderButton = InspectorLook.MarkButton(expander, "forward", 14f, InspectorLook.Dim, InspectorLook.Ink, InspectorUI.AccentColor);
+        BindRelay(expanderButton, $"expand:{row.TargetId}");
+        var chevron = expander.GetComponent<LookGlyph>()!;
+        chevron.Enabled.Value = false;
+        row.Expander = chevron;
 
         ui.PushStyle();
         ui.FlexibleWidth(1f);
@@ -1391,8 +1392,11 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         var nameButton = InspectorUI.RelayButton(ui, this, $"select:{row.TargetId}",
             TreeName(target.SlotName.Value), 0f);
         var nameText = nameButton.Slot.GetComponentInChildren<Text>();
+        // the slot's icon in front of its name, the text moves over for it
+        row.Icon = InspectorLook.IconAt(nameButton.Slot, "package", 1f, 16f, InspectorLook.Dim);
         if (nameText != null)
         {
+            nameText.RectTransform!.OffsetMin.Value = new float2(26f, 0f);
             nameText.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
             nameText.RichText.Value = true;
             nameText.WordWrap.Value = false;
@@ -1418,10 +1422,11 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         ui.PreferredWidth(28f);
         ui.FlexibleWidth(0f);
         var editorHost = ui.Next("Active");
-        editorHost.AttachComponent<HorizontalLayout>();
         var editorUi = new UIBuilder(editorHost);
         InspectorUI.ApplyTheme(editorUi, Slot);
-        editorHost.AttachComponent<BoolEditor>().Setup(target.ActiveSelf, "", editorUi);
+        var active = editorHost.AttachComponent<BoolEditor>();
+        active.TickBox = true;
+        active.Setup(target.ActiveSelf, "", editorUi);
         ui.PopStyle();
 
         ApplyRowTint(row, ancestorsPersistent);
@@ -1446,8 +1451,19 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         bool selected = row.TargetId == (Selected.Target?.ReferenceID.RawValue ?? 0);
         if (row.Label != null && !row.Label.IsDestroyed)
             row.Label.Color.Value = selected ? InspectorUI.TextColor : baseColor;
-        if (row.Background != null && !row.Background.IsDestroyed)
-            row.Background.Tint.Value = selected ? InspectorUI.SelectionColor : color.Transparent;
+        ShowSelected(row, selected);
+    }
+
+    // accent fill and outline on the picked row, every write gated so a refresh of an unchanged row costs nothing
+    private static void ShowSelected(HierarchyRow row, bool selected)
+    {
+        if (row.Background is { IsDestroyed: false } background)
+        {
+            SetColor(background.Tint, selected ? InspectorLook.Selected : color.Transparent);
+            SetColor(background.Rim, selected ? InspectorUI.AccentColor : color.Transparent);
+        }
+        if (InspectorLook.TintOf(row.Icon) is { IsDestroyed: false } icon)
+            SetColor(icon, selected ? InspectorUI.TextColor : InspectorLook.Dim);
     }
 
     private void RefreshRowTint(HierarchyRow row)
@@ -1466,13 +1482,15 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
 
     private void UpdateExpanderGlyph(HierarchyRow row)
     {
-        var label = row.ExpanderLabel;
-        if (label == null || label.IsDestroyed || row.Target == null || row.Target.IsDestroyed)
+        var chevron = row.Expander;
+        if (chevron == null || chevron.IsDestroyed || row.Target == null || row.Target.IsDestroyed)
             return;
         bool hasChildren = HasVisibleChildren(row.Target);
-        string glyph = hasChildren ? (row.Expanded ? "v" : ">") : "";
-        if (label.Content.Value != glyph)
-            label.Content.Value = glyph;
+        if (chevron.Enabled.Value != hasChildren)
+            chevron.Enabled.Value = hasChildren;
+        var shape = row.Expanded ? LookGlyph.Kind.ChevronDown : LookGlyph.Kind.ChevronRight;
+        if (hasChildren && chevron.Shape.Value != shape)
+            chevron.Shape.Value = shape;
         var branch = row.BranchLabel;
         string branchGlyph = hasChildren ? "↘" : "";
         if (branch != null && !branch.IsDestroyed && branch.Content.Value != branchGlyph)
@@ -1743,29 +1761,29 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         InspectorUI.FixedRow(container, "ResetRow", 34f, out var resetUi, Slot);
         InspectorUI.MemberLead(resetUi, InspectorLocale.Reset);
         InspectorUI.Columns(resetUi, "Buttons");
-        InspectorUI.RelayButton(resetUi, this, "resetpos", InspectorLocale.ResetPosition, 0f);
-        InspectorUI.RelayButton(resetUi, this, "resetrot", InspectorLocale.ResetRotation, 0f);
-        InspectorUI.RelayButton(resetUi, this, "resetscale", InspectorLocale.ResetScale, 0f);
+        InspectorLook.Button(resetUi, this, "resetpos", InspectorLocale.ResetPosition, 0f, "refresh");
+        InspectorLook.Button(resetUi, this, "resetrot", InspectorLocale.ResetRotation, 0f, "refresh");
+        InspectorLook.Button(resetUi, this, "resetscale", InspectorLocale.ResetScale, 0f, "refresh");
         resetUi.Ascend();
 
         InspectorUI.FixedRow(container, "ResetAllRow", InspectorUI.RowHeight, out var resetAllUi, Slot);
-        InspectorUI.RelayButton(resetAllUi, this, "resetall", InspectorLocale.ResetAll, 0f);
+        InspectorLook.Button(resetAllUi, this, "resetall", InspectorLocale.ResetAll, 0f, "refresh");
 
         InspectorUI.FixedRow(container, "PivotRow", 34f, out var pivotUi, Slot);
         pivotUi.PushStyle();
         pivotUi.FlexibleWidth(1f);
-        InspectorUI.RelayButton(pivotUi, this, "pivot", InspectorLocale.CreatePivot, 0f);
+        InspectorLook.Button(pivotUi, this, "pivot", InspectorLocale.CreatePivot, 0f, "package");
         pivotUi.PopStyle();
 
         InspectorUI.FixedRow(container, "FocusRow", 34f, out var focusUi, Slot);
-        InspectorUI.RelayButton(focusUi, this, "jumpto", InspectorLocale.JumpTo, 0f);
-        InspectorUI.RelayButton(focusUi, this, "bringto", InspectorLocale.BringTo, 0f);
+        InspectorLook.Button(focusUi, this, "jumpto", InspectorLocale.JumpTo, 0f, "location");
+        InspectorLook.Button(focusUi, this, "bringto", InspectorLocale.BringTo, 0f, "move");
 
         InspectorUI.FixedRow(container, "ParentRow", 34f, out var parentUi, Slot);
         InspectorUI.MemberLead(parentUi, InspectorLocale.ParentUnder);
         InspectorUI.Columns(parentUi, "Buttons");
-        InspectorUI.RelayButton(parentUi, this, "parentuser", InspectorLocale.ParentUser, 0f);
-        InspectorUI.RelayButton(parentUi, this, "parentroot", InspectorLocale.ParentRoot, 0f);
+        InspectorLook.Button(parentUi, this, "parentuser", InspectorLocale.ParentUser, 0f, "avatar");
+        InspectorLook.Button(parentUi, this, "parentroot", InspectorLocale.ParentRoot, 0f, "worlds");
         parentUi.Ascend();
 
         // last, right above the sections it opens and closes. built either way and hidden over none so the first
@@ -1773,8 +1791,8 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
         var componentsRow = InspectorUI.FixedRow(container, "ComponentsRow", 34f, out var componentsUi, Slot);
         InspectorUI.MemberLead(componentsUi, InspectorLocale.Components);
         InspectorUI.Columns(componentsUi, "Buttons");
-        InspectorUI.RelayButton(componentsUi, this, "expandall", InspectorLocale.ExpandAll, 0f);
-        InspectorUI.RelayButton(componentsUi, this, "collapseall", InspectorLocale.CollapseAll, 0f);
+        InspectorLook.Button(componentsUi, this, "expandall", InspectorLocale.ExpandAll, 0f, "chevron-down");
+        InspectorLook.Button(componentsUi, this, "collapseall", InspectorLocale.CollapseAll, 0f, "forward");
         componentsUi.Ascend();
         componentsRow.ActiveSelf.Value = HasInspectedComponents(selected);
         _componentsRow = componentsRow;
@@ -1797,10 +1815,11 @@ public partial class SceneInspectorPanel : Component, IInspectorActionHandler, I
     {
         ui.PushStyle();
         ui.FlexibleWidth(1f);
-        var text = ui.Text(label, InspectorUI.FontSize, tint);
+        var text = ui.Text(label, InspectorUI.FontSize - 2f, tint);
         InspectorUI.FillParent(text.RectTransform!);
         text.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
-        text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
+        text.VerticalAlignment.Value = TextVerticalAlignment.Bottom;
+        InspectorLook.Embolden(text, ui.Root);
         ui.PopStyle();
     }
 

@@ -29,16 +29,26 @@ public class CubemapAssetHook : AssetHook, ICubemapAssetHook
             return;
 
         var tcs = NewUploadTcs();
-        Task.Run(() =>
+        Task.Run(async () =>
         {
             global::Godot.Collections.Array<Image> images = null!;
+            // a world of probe cubes arrives at once, two at a time below the frame's threads keeps the faces of all of
+            // them out of memory together and the cores free for the frame - xlinka
+            await Builds.WaitAsync().ConfigureAwait(false);
+            var priority = System.Threading.Thread.CurrentThread.Priority;
             try
             {
+                System.Threading.Thread.CurrentThread.Priority = System.Threading.ThreadPriority.BelowNormal;
                 images = BuildImages(faces, request.FaceSize, request.GenerateMipmaps, request.Hdr);
             }
             catch (Exception ex)
             {
                 LumoraLogger.Error($"CubemapAssetHook: failed to prepare {request.FaceSize} px faces: {ex.Message}");
+            }
+            finally
+            {
+                System.Threading.Thread.CurrentThread.Priority = priority;
+                Builds.Release();
             }
 
             MainThreadWork.Post("cubemap build", () =>
@@ -75,10 +85,12 @@ public class CubemapAssetHook : AssetHook, ICubemapAssetHook
     // sRGB view, so they read those bytes as light and the cube comes out washed bright. LDR faces go linear here
     // into half floats instead, the light every sampler then reads, the sRGB hinted ones too since these formats have
     // no sRGB view to decode through
-    // HDR goes BC6H where the chip and the build allow, all six or none since a cube holds one format. LDR goes up as
-    // RGB9E5, four bytes a texel like the bytes it came as, since BC6H takes seconds a cube and an LDR cube never
-    // waited for packing before. faces with alpha stay half floats, the toon cube blend reads alpha and neither
-    // packed format keeps it -xlinka
+    // HDR and LDR both go up as RGB9E5, four bytes a texel, all six or none since a cube holds one format. BC6H went
+    // through the engine's block encoder, which takes every engine worker at high priority for seconds a face, so a
+    // world of probe cubes held culling, physics jobs and shader compiles behind it for over a minute. faces with
+    // alpha stay half floats, the toon cube blend reads alpha and the packed format drops it -xlinka
+    private static readonly System.Threading.SemaphoreSlim Builds = new(2, 2);
+
     private static global::Godot.Collections.Array<Image> BuildImages(byte[][] faces, int size, bool mipmaps, bool hdr)
     {
         var images = new global::Godot.Collections.Array<Image>();
@@ -93,8 +105,7 @@ public class CubemapAssetHook : AssetHook, ICubemapAssetHook
         if (!hdr && HasAlpha(faces, size))
             return images;
 
-        Func<Image, bool> pack = hdr ? TextureAssetHook.TryCompressHdr : ToRgb9e5;
-        var packed = PackEach(images, pack);
+        var packed = PackEach(images, ToRgb9e5);
         if (packed == null)
             return images;
         foreach (var image in images)

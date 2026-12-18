@@ -159,7 +159,7 @@ public sealed partial class QuickMenu : UIComponent
         base.OnCommonUpdate();
         if (!_built || _dash == null || World == null)
             return;
-        if (_dash.Size.Value != _laidCanvas || !BigOpen && (PageOf(_page)?.ContentHeight ?? 0f) != _laidContent)
+        if (_dash.FaceSize != _laidCanvas || !BigOpen && (PageOf(_page)?.ContentHeight ?? 0f) != _laidContent)
             Layout();
         if (_carded is ExitScreen exit && exit.Tall != _cardTall)
             LaySheets(_laidCanvas);
@@ -528,9 +528,10 @@ public sealed partial class QuickMenu : UIComponent
     {
         if (_dash == null || _smallRect == null)
             return;
-        var canvas = _dash.Size.Value;
+        var canvas = _dash.FaceSize;
         _laidCanvas = canvas;
-        var room = new float2(MathF.Max(320f, canvas.x - Dashboard.Outer * 2f), MathF.Max(240f, canvas.y - Dashboard.Outer * 2f));
+        float rim = _dash.FaceRim * 2f;
+        var room = new float2(MathF.Max(320f, canvas.x - rim), MathF.Max(240f, canvas.y - rim));
         var size = new float2(MathF.Min(SmallWidth, room.x), MathF.Min(SmallHeight, room.y));
         PanelSize = size;
         SettingsUI.SetOffsets(_smallRect, size * -0.5f - new float2(_shift, 0f), size * 0.5f - new float2(_shift, 0f));

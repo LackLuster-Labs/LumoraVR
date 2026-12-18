@@ -144,12 +144,16 @@ public sealed class AssetLoadTally<A> : Component where A : Asset
         if (total == TotalUsers.Value && none == NotLoaded.Value && loading == Loading.Value && partial == PartiallyLoaded.Value
             && full == FullyLoaded.Value && failed == Failed.Value)
             return;
-        TotalUsers.SetValueSilently(total);
-        NotLoaded.SetValueSilently(none);
-        Loading.SetValueSilently(loading);
-        PartiallyLoaded.SetValueSilently(partial);
-        FullyLoaded.SetValueSilently(full);
-        Failed.SetValueSilently(failed);
+        // this machines own count, never sent, so a frozen world has no say in it
+        using (world.DataModelPermissions?.EnterSystemBypass())
+        {
+            TotalUsers.SetValueSilently(total);
+            NotLoaded.SetValueSilently(none);
+            Loading.SetValueSilently(loading);
+            PartiallyLoaded.SetValueSilently(partial);
+            FullyLoaded.SetValueSilently(full);
+            Failed.SetValueSilently(failed);
+        }
     }
 
     public override void OnUserLeft(User user)

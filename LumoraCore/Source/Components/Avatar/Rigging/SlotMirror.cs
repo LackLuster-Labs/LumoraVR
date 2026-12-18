@@ -19,7 +19,7 @@ public class SlotMirror : Component
         base.OnUpdate(delta);
 
         var target = DriveTarget.Target;
-        if (target == null || target.IsDestroyed) return;
+        if (target == null || target.IsDestroyed || !KeepsPose(target)) return;
 
         var parent = target.Parent;
         if (parent != null)
@@ -35,5 +35,24 @@ public class SlotMirror : Component
 
         if (MirrorScale.Value)
             target.LocalScale.Value = Slot.LocalScale.Value;
+    }
+
+    // the pose is synced, so one machine writes it and everyone else shows that one. the person whose body it is on, or
+    // for a loose one whoever made the mirror, the host once they left. a mirror on someone's avatar went through the
+    // whole gate every frame on every other machine and got refused, a loose one let every builder write their own
+    // view of it - xlinka
+    private bool KeepsPose(Slot target)
+    {
+        var world = World;
+        if (world == null)
+            return false;
+        if (target.ActiveUserRoot is { } holder)
+            return holder.ActiveUser == world.LocalUser;
+        if (IsMintedHere)
+            return true;
+        if (!world.IsAuthority || ReferenceID.IsNull)
+            return false;
+        byte maker = ReferenceID.GetUserByte();
+        return !RefIDConstants.IsValidUserByte(maker) || world.UserHoldingByte(maker) == null;
     }
 }

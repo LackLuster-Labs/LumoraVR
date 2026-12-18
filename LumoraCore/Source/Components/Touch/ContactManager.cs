@@ -189,7 +189,7 @@ public sealed class ContactManager
     {
         receiver.Raw = 0f;
         receiver.RawTouching = false;
-        var owner = receiver.Owner(frame, out _);
+        var owner = receiver.Owner(frame);
         if (!receiver.Live(_world, owner) || !receiver.Shape(out var a, out var b, out float radius))
         {
             receiver.WasTouching = false;

@@ -5,11 +5,10 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 using Helio.UI;
-using Helio.UI.Layout;
 using Lumora.Core.Components.Assets;
 using Lumora.Core.Components.Import;
-using Lumora.Core.Components.Meshes;
 using Lumora.Core.Components.UI;
+using Lumora.Core.Components.UI.Boards;
 using Lumora.Core.Localization;
 using Lumora.Core.Math;
 using Lumora.Core.Media;
@@ -17,280 +16,98 @@ using WorldAudioOutput = Lumora.Core.Components.Audio.AudioOutput;
 
 namespace Lumora.Core.Components.Media;
 
-// local to whoever opened it, these playback choices never write a synced field
-[ComponentCategory("Media")]
+// shape, 3D, loop, stats and stop change the player for everyone. language, subtitles and where the sound comes from never
+// write a synced field
+[ComponentCategory("Hidden")]
 public sealed class VideoOptionsPanel : Component
 {
     public readonly SyncRef<VideoPlayer> Player;
 
-    // pixels, scaled at placement like the chat column
-    public const float PanelWidth = 470f;
-    public const float PanelHeight = 900f;
-    public const float FrameMargin = 30f;
-    private const float FrameDepth = 6f;
-    private const float Padding = 14f;
-    private const float HeaderHeight = 74f;
-    private const float HeadingHeight = 30f;
-    private const float RowHeight = 42f;
-    private const float NoteHeight = 24f;
-    private const float RowSpacing = 6f;
-    private const float PollSeconds = 0.2f;
+    // on a low screen the rows shrink to LeastScale first, then the card scrolls
+    private const float FullScale = 1.18f;
+    private const float LeastScale = 0.98f;
+    private const float Width = 330f;
+    private const float Pad = 16f;
+    private const float PadTop = 8f;
+    private const float PadFoot = 10f;
+    private const float RowTall = 40f;
+    private const float HeadTall = 23f;
+    private const float ItemTall = 36f;
+    private const float RowSize = 14f;
+    private const float ItemSize = 12.5f;
+    private const float StripTall = 31f;
+    private const float FromRight = 92f;
+    private const float FromFoot = 76f;
+    private const float FromTop = 12f;
 
-    private FontProvider? _font;
-    private FontProvider? _titleFont;
-    private Slot? _rows;
-    private RectTransform? _rowsRect;
-    private RectTransform? _viewportRect;
+    private BoardParts _parts = null!;
+    private MediaPaint _paint = null!;
+    private Action<MediaPress> _press = null!;
+    private Slot _card = null!;
+    private RoundedPanel _plate = null!;
+    private Slot? _body;
     private ScrollRect? _scroll;
-    private DashScrollbar? _bar;
-    private bool _built;
-    private float _poll;
-    private string? _shown;
-    private readonly List<Entry> _entries = new();
+    private string _shown = string.Empty;
+    private float _wide;
+    private float _high;
+    private float _scale = 1f;
+    private float _top;
+    private Slot _rows = null!;
     private readonly StringBuilder _signature = new(512);
 
-    private enum EntryKind : byte
-    {
-        Heading,
-        Note,
-        Choice,
-        Pair,
-    }
+    public VideoOptionsPage Page { get; private set; }
 
-    private readonly struct Entry
-    {
-        public readonly EntryKind Kind;
-        public readonly string Text;
-        public readonly bool Current;
-        public readonly Action? Pick;
-        public readonly string SecondText;
-        public readonly bool SecondCurrent;
-        public readonly Action? SecondPick;
+    internal bool Held => _scroll is { IsDestroyed: false, Pushed.Value: true };
 
-        public Entry(EntryKind kind, string text, bool current = false, Action? pick = null,
-            string secondText = "", bool secondCurrent = false, Action? secondPick = null)
-        {
-            Kind = kind;
-            Text = text;
-            Current = current;
-            Pick = pick;
-            SecondText = secondText;
-            SecondCurrent = secondCurrent;
-            SecondPick = secondPick;
-        }
-    }
+    private float Inner => Width * _scale - Pad * 2f * _scale;
 
     public VideoOptionsPanel()
     {
         Player = new SyncRef<VideoPlayer>(this);
     }
 
-    public override void OnStart()
+    internal void Build(BoardParts parts, MediaPaint paint, Action<MediaPress> press)
     {
-        base.OnStart();
-        Build();
-        Refresh(force: true);
+        _parts = parts;
+        _paint = paint;
+        _press = press;
+        _card = SettingsUI.Child(Slot, "Card", new float2(1f, 0f), new float2(1f, 0f), float2.Zero, float2.Zero);
+        _plate = SettingsUI.Panel(_card, color.Transparent, color.White, 16f);
+        _paint.Ink(_plate.Color, MediaLook.Card);
+        _paint.Ink(_plate.OutlineColor, MediaLook.CardRim);
+        _card.AttachComponent<PointerBlocker>();
     }
 
-    public override void OnCommonUpdate()
+    // width left for the title beside the card, all of it while the card stays below titleFoot
+    internal float TitleRoom(float titleFoot)
     {
-        base.OnCommonUpdate();
-        if (Slot == null || !Slot.IsActive)
-        {
-            _poll = 0f;
+        var rect = SettingsUI.Rect(_card);
+        return rect.OffsetMax.Value.y > titleFoot ? _wide + rect.OffsetMin.Value.x : _wide;
+    }
+
+    internal bool Covers(in float2 point) => SettingsUI.Rect(_card).ArrangedRect.Contains(point);
+
+    internal void Lay(float width, float height)
+    {
+        if (width == _wide && height == _high)
             return;
-        }
-        _poll -= World?.Time?.Delta ?? 0f;
-        if (_poll > 0f)
-            return;
-        _poll = PollSeconds;
-        Refresh(force: false);
+        _wide = width;
+        _high = height;
+        _shown = string.Empty;
+        Refresh();
     }
 
-    // BUILD
-
-    private void Build()
+    internal void Turn(VideoOptionsPage page)
     {
-        if (_built || Slot == null || Slot.IsDestroyed)
-            return;
-        _built = true;
-
-        var frameSlot = Slot.AddSlot("Frame");
-        frameSlot.LocalPosition.Value = new float3(0f, 0f, -FrameDepth);
-        var frameMesh = frameSlot.AttachComponent<RoundedQuadMesh>();
-        frameMesh.Size.Value = new float2(PanelWidth + FrameMargin * 2f, PanelHeight + FrameMargin * 2f);
-        frameMesh.CornerRadius.Value = FrameMargin;
-        frameMesh.CornerSegments.Value = 4;
-        frameMesh.DoubleSided.Value = false;
-        var frameMaterial = DashGlass.Attach(frameSlot);
-        var frameRenderer = frameSlot.AttachComponent<MeshRenderer>();
-        frameRenderer.Mesh.Target = frameMesh;
-        frameRenderer.Material.Target = frameMaterial;
-        frameRenderer.ShadowCastMode.Value = ShadowCastMode.Off;
-
-        var root = Slot.AddSlot("OptionsPanel");
-        var rect = root.AttachComponent<RectTransform>();
-        rect.AnchorMin.Value = new float2(0.5f, 0.5f);
-        rect.AnchorMax.Value = new float2(0.5f, 0.5f);
-        rect.OffsetMin.Value = new float2(PanelWidth * -0.5f, PanelHeight * -0.5f);
-        rect.OffsetMax.Value = new float2(PanelWidth * 0.5f, PanelHeight * 0.5f);
-        root.AttachComponent<Canvas>();
-        SettingsUI.Panel(root, DashTheme.GlassBackdrop, DashTheme.OutlineStrong, DashTheme.RadiusPanel);
-
-        var fontSlot = root.AddSlot("Font");
-        _font = fontSlot.AttachComponent<FontProvider>();
-        _font.URL.Value = ImportPanel.ResolveFontUrl(World) ?? DashTheme.FontRegular;
-        if (_font.FallbackURLs.Count == 0)
-            _font.FallbackURLs.Add(DashTheme.FontRegular);
-        _titleFont = fontSlot.AttachComponent<FontProvider>();
-        _titleFont.URL.Value = DashTheme.FontSemibold;
-        if (_titleFont.FallbackURLs.Count == 0)
-            _titleFont.FallbackURLs.Add(DashTheme.FontRegular);
-
-        var content = root.AddSlot("Content");
-        Fill(content.AttachComponent<RectTransform>());
-        // own chunk so the row panels draw over the backdrop, same as the chat column
-        content.AttachComponent<DrawBatchRoot>();
-        var column = content.AttachComponent<VerticalLayout>();
-        column.Spacing.Value = 10f;
-        column.PaddingLeft.Value = Padding;
-        column.PaddingRight.Value = Padding;
-        column.PaddingTop.Value = Padding;
-        column.PaddingBottom.Value = Padding;
-        column.StretchWidth.Value = true;
-        column.StretchHeight.Value = false;
-
-        BuildHeader(content);
-
-        var body = content.AddSlot("Body");
-        body.AttachComponent<RectTransform>();
-        Metrics(body, 0f, 1f);
-        var bodyLayout = body.AttachComponent<HorizontalLayout>();
-        bodyLayout.Spacing.Value = 6f;
-        bodyLayout.StretchWidth.Value = false;
-        bodyLayout.StretchHeight.Value = true;
-
-        var viewport = body.AddSlot("Viewport");
-        _viewportRect = viewport.AttachComponent<RectTransform>();
-        var viewportElement = viewport.AttachComponent<LayoutElement>();
-        viewportElement.MinWidth.Value = 0f;
-        viewportElement.PreferredWidth.Value = 0f;
-        viewportElement.FlexibleWidth.Value = 1f;
-        viewportElement.FlexibleHeight.Value = 1f;
-        viewport.AttachComponent<Mask>().ShowShape.Value = false;
-        _scroll = viewport.AttachComponent<ScrollRect>();
-
-        _rows = viewport.AddSlot("Rows");
-        _rowsRect = _rows.AttachComponent<RectTransform>();
-        _rowsRect.AnchorMin.Value = new float2(0f, 1f);
-        _rowsRect.AnchorMax.Value = new float2(1f, 1f);
-        _rowsRect.OffsetMin.Value = new float2(0f, -PanelHeight);
-        _rowsRect.OffsetMax.Value = float2.Zero;
-        var rowsLayout = _rows.AttachComponent<VerticalLayout>();
-        rowsLayout.Spacing.Value = RowSpacing;
-        rowsLayout.PaddingRight.Value = 2f;
-        rowsLayout.StretchWidth.Value = true;
-        rowsLayout.StretchHeight.Value = false;
-        _scroll.Content.Target = _rowsRect;
-
-        _bar = DashScrollbar.InColumn(body);
-        _bar.Bind(_scroll, _viewportRect, _rowsRect);
+        Page = page;
+        _shown = string.Empty;
+        Refresh();
     }
 
-    private void BuildHeader(Slot content)
+    private readonly record struct Choice(string Words, bool Current, bool Waiting, Action Pick);
+
+    private static List<Choice> Languages(VideoProvider video)
     {
-        var header = content.AddSlot("Header");
-        header.AttachComponent<RectTransform>();
-        Metrics(header, HeaderHeight, 0f);
-        SettingsUI.Panel(header, DashTheme.Surface, DashTheme.Outline, DashTheme.RadiusControl);
-        var layout = header.AttachComponent<HorizontalLayout>();
-        layout.Spacing.Value = 8f;
-        layout.PaddingLeft.Value = 14f;
-        layout.PaddingRight.Value = 8f;
-        layout.PaddingTop.Value = 8f;
-        layout.PaddingBottom.Value = 8f;
-        layout.StretchWidth.Value = false;
-        layout.StretchHeight.Value = true;
-
-        var words = header.AddSlot("Words");
-        words.AttachComponent<RectTransform>();
-        var wordsElement = words.AttachComponent<LayoutElement>();
-        wordsElement.MinWidth.Value = 0f;
-        wordsElement.PreferredWidth.Value = 0f;
-        wordsElement.FlexibleWidth.Value = 1f;
-        var wordsLayout = words.AttachComponent<VerticalLayout>();
-        wordsLayout.Spacing.Value = 2f;
-        wordsLayout.StretchWidth.Value = true;
-        wordsLayout.StretchHeight.Value = true;
-
-        var ui = new UIBuilder(words);
-        ui.Font(_titleFont);
-        var title = ui.Text("VideoOptions.Title".AsLocale("Options"), 21f, DashTheme.Text);
-        title.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
-        title.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-        title.WordWrap.Value = false;
-        ui.Font(_font);
-        var note = ui.Text("VideoOptions.OnlyYou".AsLocale("What you pick here changes only what you see and hear."), 13f, DashTheme.TextMuted);
-        note.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
-        note.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-        note.WordWrap.Value = true;
-
-        var closeUi = new UIBuilder(header);
-        closeUi.Font(_titleFont);
-        closeUi.PushStyle().MinWidth(36f).PreferredWidth(36f).FlexibleWidth(0f);
-        var close = closeUi.Button("×", OnClosePressed, DashTheme.Field);
-        closeUi.PopStyle();
-        close.Slot.Name.Value = "Close";
-        foreach (var driver in close.StateTints)
-        {
-            if (driver == null || driver.IsDestroyed)
-                continue;
-            driver.HoverColor.Value = DashTheme.Negative;
-            driver.PushedColor.Value = DashTheme.SurfacePressed;
-            driver.Apply();
-        }
-    }
-
-    public void OnClosePressed(Button button, UIInteractionContext context)
-    {
-        var player = Player.Target;
-        if (player != null && !player.IsDestroyed)
-            player.CloseOptions();
-        else if (Slot is { IsDestroyed: false } slot && slot.IsLocalElement)
-            slot.Destroy();
-    }
-
-    // CHOICES
-
-    private void Refresh(bool force)
-    {
-        var player = Player.Target;
-        var video = player?.Provider;
-        if (player == null || player.IsDestroyed || video == null || video.IsDestroyed || _rows == null)
-            return;
-
-        _entries.Clear();
-        AddAudio(video);
-        AddSubtitles(video);
-        AddSound(player.AudioOutput.Target);
-
-        _signature.Clear();
-        _signature.Append(LocaleManager.CurrentLocale).Append('\n');
-        foreach (var entry in _entries)
-        {
-            _signature.Append((int)entry.Kind).Append(entry.Current ? '*' : ' ').Append(entry.Text)
-                .Append('|').Append(entry.SecondCurrent ? '*' : ' ').Append(entry.SecondText).Append('\n');
-        }
-        string signature = _signature.ToString();
-        if (!force && signature == _shown)
-            return;
-        _shown = signature;
-        Rebuild();
-    }
-
-    private void AddAudio(VideoProvider video)
-    {
-        _entries.Add(new Entry(EntryKind.Heading, "VideoOptions.Audio".AsLocale("Audio track").Resolve()));
         var tracks = video.Tracks;
         var offered = video.ServiceAudioLanguages;
         string? original = video.OriginalAudioLanguage;
@@ -312,66 +129,53 @@ public sealed class VideoOptionsPanel : Component
             }
             if (track >= 0)
                 used.Add(track);
-            bool current = track >= 0 && track == tracks.CurrentAudio;
-            rows.Add((language, language, track, current));
+            rows.Add((language, language, track, track >= 0 && track == tracks.CurrentAudio));
         }
         foreach (var candidate in tracks.AudioTracks)
         {
-            if (used.Contains(candidate.Index))
-                continue;
-            rows.Add((candidate.Language, candidate.Name, candidate.Index, candidate.Index == tracks.CurrentAudio));
-        }
-
-        if (rows.Count < 2)
-        {
-            _entries.Add(new Entry(EntryKind.Note, "VideoOptions.OneAudio".AsLocale("This video has one audio track.").Resolve()));
-            return;
+            if (!used.Contains(candidate.Index))
+                rows.Add((candidate.Language, candidate.Name, candidate.Index, candidate.Index == tracks.CurrentAudio));
         }
 
         var names = new List<(string? Language, string Name)>(rows.Count);
-        foreach (var row in rows)
-            names.Add((row.Language, row.Name));
-        var labels = MediaLanguages.Labels(names);
         bool anyCurrent = false;
         foreach (var row in rows)
+        {
+            names.Add((row.Language, row.Name));
             anyCurrent |= row.Current;
+        }
+        var labels = MediaLanguages.Labels(names);
+        var choices = new List<Choice>(rows.Count);
         for (int i = 0; i < rows.Count; i++)
         {
             var row = rows[i];
             string label = labels[i];
-            if (pending != null && MediaLanguages.Same(row.Language, pending))
-                label = "VideoOptions.Loading".AsLocale("{0} (loading)", label).Resolve();
+            bool waiting = pending != null && MediaLanguages.Same(row.Language, pending);
+            if (waiting)
+                label = MediaLocale.Fetching(label).Resolve();
             else if (offered.Count > 1 && MediaLanguages.Same(row.Language, original))
-                label = "VideoOptions.Original".AsLocale("{0} (original)", label).Resolve();
-            // select the original track until the decoder reports its actual selection - xlinka
-            bool current = row.Current || (!anyCurrent && pending == null && offered.Count > 0 && MediaLanguages.Same(row.Language, original));
+                label = MediaLocale.Original(label).Resolve();
+            // the original counts as picked until the decoder reports its own choice - xlinka
+            bool current = row.Current || !anyCurrent && pending == null && offered.Count > 0 && MediaLanguages.Same(row.Language, original);
             int track = row.Track;
-            string? language = row.Language;
-            Action pick = track >= 0
-                ? () => video.ChooseAudioTrack(track)
-                : () => video.ChooseAudioLanguage(language ?? string.Empty);
-            _entries.Add(new Entry(EntryKind.Choice, label, current, pick));
+            string language = row.Language ?? string.Empty;
+            choices.Add(new Choice(label, current, waiting, track >= 0 ? () => video.ChooseAudioTrack(track) : () => video.ChooseAudioLanguage(language)));
         }
+        return choices;
     }
 
-    private void AddSubtitles(VideoProvider video)
+    private static List<Choice> Subtitles(VideoProvider video)
     {
-        _entries.Add(new Entry(EntryKind.Heading, "VideoOptions.Subtitles".AsLocale("Subtitles").Resolve()));
         var tracks = video.Tracks;
         var subtitles = tracks.SubtitleTracks;
+        var choices = new List<Choice>(subtitles.Count + 1);
         if (subtitles.Count == 0)
-        {
-            _entries.Add(new Entry(EntryKind.Note, "VideoOptions.NoSubtitles".AsLocale("This video has no subtitles.").Resolve()));
-            return;
-        }
-
+            return choices;
         int? chosen = video.ChosenSubtitle;
         int playing = tracks.CurrentSubtitle;
-        _entries.Add(new Entry(EntryKind.Choice, "VideoOptions.Off".AsLocale("Off").Resolve(), playing < 0 && chosen == null,
-            () => video.ChooseSubtitleTrack(null)));
+        choices.Add(new Choice(MediaLocale.Off.Resolve(), playing < 0 && chosen == null, false, () => video.ChooseSubtitleTrack(null)));
 
-        // written and automatic captions are told apart by the automatic mark, so each set only needs its own labels
-        // apart
+        // written and automatic captions are told apart by the automatic mark, so each set only needs its own labels apart
         var labels = new string[subtitles.Count];
         foreach (bool automatic in new[] { false, true })
         {
@@ -391,158 +195,335 @@ public sealed class VideoOptionsPanel : Component
         for (int i = 0; i < subtitles.Count; i++)
         {
             var track = subtitles[i];
-            string label = labels[i];
-            if (track.Automatic)
-                label = "VideoOptions.Automatic".AsLocale("{0} (automatic)", label).Resolve();
+            string label = track.Automatic ? MediaLocale.Automatic(labels[i]).Resolve() : labels[i];
             bool current = playing == track.Index;
-            if (!current && chosen == track.Index)
-                label = "VideoOptions.Loading".AsLocale("{0} (loading)", label).Resolve();
+            bool waiting = !current && chosen == track.Index;
+            if (waiting)
+                label = MediaLocale.Fetching(label).Resolve();
             int index = track.Index;
-            _entries.Add(new Entry(EntryKind.Choice, label, current || chosen == track.Index, () => video.ChooseSubtitleTrack(index)));
+            choices.Add(new Choice(label, current || waiting, waiting, () => video.ChooseSubtitleTrack(index)));
         }
+        return choices;
     }
 
-    private void AddSound(WorldAudioOutput? output)
+    private static string Picked(List<Choice> choices)
     {
-        _entries.Add(new Entry(EntryKind.Heading, "VideoOptions.Sound".AsLocale("Sound").Resolve()));
-        if (output == null || output.IsDestroyed)
-            return;
-        bool global = output.HeardGlobally;
-        string local = "VideoOptions.Local".AsLocale("Local").Resolve();
-        string everywhere = "VideoOptions.Global".AsLocale("Global").Resolve();
-        // picking what the world already does drops the override, so a later change to the world default reaches you
-        _entries.Add(new Entry(EntryKind.Pair, local, !global, () => output.LocalGlobal = output.AuthoredGlobal ? false : (bool?)null,
-            everywhere, global, () => output.LocalGlobal = output.AuthoredGlobal ? (bool?)null : true));
-        _entries.Add(new Entry(EntryKind.Note, "VideoOptions.WorldDefault".AsLocale("World default: {0}", output.AuthoredGlobal ? everywhere : local).Resolve()));
-        _entries.Add(new Entry(EntryKind.Note, "VideoOptions.LocalHint".AsLocale("Local: comes from the screen and gets quieter further away.").Resolve()));
-        _entries.Add(new Entry(EntryKind.Note, "VideoOptions.GlobalHint".AsLocale("Global: the same level everywhere in the world.").Resolve()));
-    }
-
-    // ROWS
-
-    private void Rebuild()
-    {
-        if (_rows == null || _rows.IsDestroyed)
-            return;
-        foreach (var old in new List<Slot>(_rows.Children))
-            old.Destroy();
-
-        float total = 0f;
-        int index = 0;
-        foreach (var entry in _entries)
+        foreach (var choice in choices)
         {
-            float height = entry.Kind switch
-            {
-                EntryKind.Heading => HeadingHeight,
-                EntryKind.Note => NoteHeight,
-                _ => RowHeight,
-            };
-            if (index > 0)
-                total += RowSpacing;
-            total += height;
-            var row = _rows.AddSlot("Row" + index++);
-            row.AttachComponent<RectTransform>();
-            Metrics(row, height, 0f);
-            switch (entry.Kind)
-            {
-                case EntryKind.Heading:
-                    RowText(row, entry.Text, 15f, DashTheme.TextDim, _titleFont, 4f);
-                    break;
-                case EntryKind.Note:
-                    RowText(row, entry.Text, 13f, DashTheme.TextMuted, _font, 4f);
-                    break;
-                case EntryKind.Choice:
-                    ChoiceButton(row, entry.Text, entry.Current, entry.Pick, fill: true);
-                    break;
-                case EntryKind.Pair:
-                    var pair = row.AttachComponent<HorizontalLayout>();
-                    pair.Spacing.Value = 6f;
-                    pair.StretchWidth.Value = true;
-                    pair.StretchHeight.Value = true;
-                    ChoiceButton(row, entry.Text, entry.Current, entry.Pick, fill: false);
-                    ChoiceButton(row, entry.SecondText, entry.SecondCurrent, entry.SecondPick, fill: false);
-                    break;
-            }
+            if (choice.Waiting)
+                return choice.Words;
         }
-
-        total += 4f;
-        float viewportHeight = _viewportRect != null && !_viewportRect.IsDestroyed ? _viewportRect.ArrangedRect.height : 0f;
-        if (total < viewportHeight)
-            total = viewportHeight;
-        if (_rowsRect != null && !_rowsRect.IsDestroyed)
+        foreach (var choice in choices)
         {
-            _rowsRect.OffsetMin.Value = new float2(0f, -total);
-            _rowsRect.OffsetMax.Value = float2.Zero;
+            if (choice.Current)
+                return choice.Words;
         }
-        _bar?.Refresh();
+        return choices.Count > 0 ? choices[0].Words : string.Empty;
     }
 
-    private static void RowText(Slot row, string content, float size, in color tint, FontProvider? font, float inset)
+    internal void Refresh()
     {
-        var ui = new UIBuilder(row);
-        ui.Font(font);
-        var text = ui.Text(content, size, tint);
-        var rect = text.Slot.GetComponent<RectTransform>() ?? text.Slot.AttachComponent<RectTransform>();
-        rect.AnchorMin.Value = float2.Zero;
-        rect.AnchorMax.Value = float2.One;
-        rect.OffsetMin.Value = new float2(inset, 0f);
-        rect.OffsetMax.Value = float2.Zero;
-        text.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
+        if (Player.Target is not { IsDestroyed: false } player || player.Provider is not { IsDestroyed: false } video || _wide <= 0f)
+            return;
+        var languages = Languages(video);
+        var subtitles = Subtitles(video);
+        var output = player.AudioOutput.Target is { IsDestroyed: false } there ? there : null;
+        bool may = player.MayDrive;
+
+        _signature.Clear();
+        _signature.Append(LocaleManager.CurrentLocale).Append(_parts.Generation).Append((int)Page).Append(may).Append('\n');
+        if (Page == VideoOptionsPage.Main)
+        {
+            _signature.Append((int)player.Projection.Value).Append((int)player.StereoLayout.Value).Append(video.Loop).Append(player.ShowStats.Value)
+                .Append(video.URL.Value != null).Append(video.IsStreaming).Append(output?.HeardGlobally).Append(output?.AuthoredGlobal)
+                .Append(languages.Count < 2).Append(Picked(languages)).Append('|').Append(subtitles.Count).Append(Picked(subtitles));
+        }
+        else
+        {
+            foreach (var choice in Page == VideoOptionsPage.Language ? languages : subtitles)
+                _signature.Append(choice.Current ? '*' : ' ').Append(choice.Words).Append('\n');
+        }
+        string signature = _signature.ToString();
+        if (signature == _shown)
+            return;
+        bool same = _shown.Length > 0;
+        _shown = signature;
+
+        float scrolled = same && _scroll is { IsDestroyed: false } old ? old.Scroll.Value.y : 0f;
+        float room = _high - FromFoot - FromTop;
+        // always counts the left eye row, or the card would resize under the pointer when 3D is switched on
+        float full = PadTop + PadFoot + HeadTall * 3f + RowTall * 9f;
+        _scale = System.Math.Clamp((room - 6f) / full, LeastScale, FullScale);
+
+        _body?.Destroy();
+        _body = SettingsUI.Fill(_card, "Body");
+        _scroll = null;
+        var viewport = SettingsUI.Fill(_body, "Viewport", 1f, 4f, 1f, 4f);
+        viewport.AttachComponent<Mask>().ShowShape.Value = false;
+        _rows = SettingsUI.Child(viewport, "Rows", new float2(0f, 1f), float2.One, float2.Zero, float2.Zero);
+        _top = PadTop * _scale - 4f;
+        if (Page == VideoOptionsPage.Main)
+            Main(player, video, output, languages, subtitles, may);
+        else
+            List(Page == VideoOptionsPage.Language ? MediaLocale.Language : MediaLocale.Subtitles, Page == VideoOptionsPage.Language ? languages : subtitles);
+
+        float tall = _top + PadFoot * _scale;
+        float wide = MathF.Min(Width * _scale, _wide - 24f);
+        float high = MathF.Min(tall + 8f, room);
+        float right = MathF.Min(FromRight, _wide - wide - 12f);
+        SettingsUI.SetOffsets(SettingsUI.Rect(_card), new float2(-right - wide, FromFoot), new float2(-right, FromFoot + high));
+        _plate.CornerRadius.Value = 16f * _scale;
+        SettingsUI.SetOffsets(SettingsUI.Rect(_rows), new float2(0f, -tall), float2.Zero);
+        if (tall + 8f <= high + 0.5f)
+            return;
+        _scroll = viewport.AttachComponent<ScrollRect>();
+        _scroll.Content.Target = SettingsUI.Rect(_rows);
+        _scroll.RowsActOnRelease.Value = true;
+        _scroll.Scroll.Value = new float2(0f, scrolled);
+        DashScrollbar.OnRightEdge(_body, 0f, 10f, 10f, 0.8f).Bind(_scroll, SettingsUI.Rect(viewport), SettingsUI.Rect(_rows));
+    }
+
+    private void Main(VideoPlayer player, VideoProvider video, WorldAudioOutput? output, List<Choice> languages, List<Choice> subtitles, bool may)
+    {
+        string refused = may ? string.Empty : MediaLocale.Refused.Resolve();
+        Head(MediaLocale.Picture);
+        var shape = player.Projection.Value;
+        Strip("Shape", MediaLocale.Shape.Resolve(), may, new Item(MediaLocale.Flat.Resolve(), shape == VideoProjection.Flat, () => _press(MediaPress.Flat), refused),
+            new Item("180", shape == VideoProjection.Sphere180, () => _press(MediaPress.Sphere180), refused),
+            new Item("360", shape == VideoProjection.Sphere360, () => _press(MediaPress.Sphere360), refused));
+        var depth = player.StereoLayout.Value;
+        bool side = depth is StereoLayout.SideBySideLR or StereoLayout.SideBySideRL, over = depth is StereoLayout.TopBottomLR or StereoLayout.TopBottomRL;
+        Strip("Stereo", MediaLocale.Stereo.Resolve(), may, new Item(MediaLocale.Off.Resolve(), depth == StereoLayout.None, () => _press(MediaPress.StereoOff), refused),
+            new Item(MediaLocale.SideBySide.Resolve(), side, () => _press(MediaPress.SideBySideLeft), refused),
+            new Item(MediaLocale.TopBottom.Resolve(), over, () => _press(MediaPress.TopBottomTop), refused));
+        if (side)
+            Strip("LeftEye", MediaLocale.LeftEye.Resolve(), may,
+                new Item(MediaLocale.LeftHalf.Resolve(), depth == StereoLayout.SideBySideLR, () => _press(MediaPress.SideBySideLeft), refused),
+                new Item(MediaLocale.RightHalf.Resolve(), depth == StereoLayout.SideBySideRL, () => _press(MediaPress.SideBySideRight), refused));
+        else if (over)
+            Strip("LeftEye", MediaLocale.LeftEye.Resolve(), may,
+                new Item(MediaLocale.TopHalf.Resolve(), depth == StereoLayout.TopBottomLR, () => _press(MediaPress.TopBottomTop), refused),
+                new Item(MediaLocale.BottomHalf.Resolve(), depth == StereoLayout.TopBottomRL, () => _press(MediaPress.TopBottomBottom), refused));
+
+        Head(MediaLocale.OnlyYou);
+        bool many = languages.Count > 1;
+        Pick("Language", MediaLocale.Language, many ? Picked(languages) : MediaLocale.OnlyOne.Resolve(), many,
+            (many ? MediaLocale.OnlyYouTip : MediaLocale.OneAudio).Resolve(), () => Turn(VideoOptionsPage.Language));
+        bool some = subtitles.Count > 0;
+        Pick("Subtitles", MediaLocale.Subtitles, some ? Picked(subtitles) : MediaLocale.NoneHere.Resolve(), some,
+            (some ? MediaLocale.OnlyYouTip : MediaLocale.NoSubtitles).Resolve(), () => Turn(VideoOptionsPage.Subtitles));
+        if (output != null)
+        {
+            bool global = output.HeardGlobally;
+            string screen = MediaLocale.Screen.Resolve(), around = MediaLocale.AllAround.Resolve();
+            string usual = "\n" + MediaLocale.WorldDefault(output.AuthoredGlobal ? around : screen).Resolve();
+            // picking what the world already does drops the override, so a later change to the world default reaches you
+            Strip("SoundFrom", MediaLocale.SoundFrom.Resolve(), true,
+                new Item(screen, !global, () => Hear(output, false), MediaLocale.ScreenHint.Resolve() + usual),
+                new Item(around, global, () => Hear(output, true), MediaLocale.AroundHint.Resolve() + usual));
+        }
+
+        Head(MediaLocale.More);
+        Switch("Loop", MediaLocale.Loop, video.Loop, may, refused, () => _press(MediaPress.Loop));
+        Switch("Stats", MediaLocale.ShowStats, player.ShowStats.Value, may, refused, () => _press(MediaPress.Stats));
+        StopRow(may, may ? MediaLocale.StopTip.Resolve() : refused);
+    }
+
+    private void Hear(WorldAudioOutput output, bool around)
+    {
+        output.LocalGlobal = output.AuthoredGlobal == around ? null : around;
+        Refresh();
+    }
+
+    private readonly record struct Item(string Words, bool On, Action Press, string Tip);
+
+    private void Head(in LocaleText words)
+    {
+        float size = 12f * _scale;
+        var text = Line("Head", words.Resolve(), size, MediaLook.Dim, Pad * _scale, _top + 6f * _scale, Inner, (HeadTall - 6f) * _scale, strong: true);
         text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-        text.WordWrap.Value = false;
+        _top += HeadTall * _scale;
     }
 
-    // closures are fine here, the rows are this machines own and never saved or copied
-    private void ChoiceButton(Slot row, string label, bool current, Action? pick, bool fill)
+    private Text Line(string name, string words, float size, in color ink, float x, float top, float width, float height, bool strong = false)
     {
-        var ui = new UIBuilder(row);
-        ui.Font(_font);
-        ui.FontSize(16f);
-        ui.TextColor(current ? DashTheme.OnAccent : DashTheme.Text);
-        var button = ui.Button(label, (_, _) => pick?.Invoke(), current ? DashTheme.Accent : DashTheme.Surface);
-        if (fill)
+        var text = _parts.Label(_rows, name, size, ink, x, top, width, height, strong: strong, shrink: true);
+        text.AutoSizeFloor.Value = 9f;
+        text.Content.Value = words;
+        _paint.Ink(text.Color, ink);
+        return text;
+    }
+
+    // a label too long for the space beside its control goes above it
+    private float Row(string name, string words, float control, out float top)
+    {
+        float tall = RowTall * _scale;
+        float need = _parts.Width(words, RowSize * _scale, strong: true) + 2f;
+        float left = Inner - control - 10f * _scale;
+        if (need > left && control > Inner * 0.55f)
         {
-            var rect = button.Slot.GetComponent<RectTransform>()!;
-            rect.AnchorMin.Value = float2.Zero;
-            rect.AnchorMax.Value = float2.One;
-            rect.OffsetMin.Value = float2.Zero;
-            rect.OffsetMax.Value = float2.Zero;
-            var text = button.Slot.FindChild("Text", recursive: false)?.GetComponent<Text>();
-            if (text != null)
+            Line(name, words, RowSize * _scale, MediaLook.Text, Pad * _scale, _top, Inner, 30f * _scale, strong: true);
+            top = _top + 28f * _scale;
+            _top += 28f * _scale + tall;
+            return top + tall * 0.5f - 2f * _scale;
+        }
+        Line(name, words, RowSize * _scale, MediaLook.Text, Pad * _scale, _top, MathF.Max(20f, left), tall, strong: true);
+        top = _top;
+        _top += tall;
+        return top + tall * 0.5f;
+    }
+
+    private void Strip(string name, string words, bool may, params Item[] items)
+    {
+        float pad = 3f * _scale, gap = 2f * _scale, size = ItemSize * _scale;
+        var widths = new float[items.Length];
+        float total = pad * 2f + gap * (items.Length - 1);
+        for (int i = 0; i < items.Length; i++)
+        {
+            widths[i] = MathF.Ceiling(_parts.Width(items[i].Words, size, strong: true)) + 20f * _scale;
+            total += widths[i];
+        }
+        if (total > Inner)
+        {
+            float squeeze = (Inner - pad * 2f - gap * (items.Length - 1)) / (total - pad * 2f - gap * (items.Length - 1));
+            for (int i = 0; i < widths.Length; i++)
+                widths[i] *= squeeze;
+            total = Inner;
+        }
+        float middle = Row(name + "Label", words, total, out _);
+        float tall = StripTall * _scale;
+        var well = BoardParts.Box(_rows, name, Pad * _scale + Inner - total, middle - tall * 0.5f, total, tall);
+        _paint.Ink(SettingsUI.Panel(well, color.Transparent, color.Transparent, 9f * _scale).Color, MediaLook.Well);
+        float x = pad;
+        for (int i = 0; i < items.Length; i++)
+        {
+            var item = items[i];
+            var slot = BoardParts.Box(well, "Item" + i, x, pad, widths[i], tall - pad * 2f);
+            x += widths[i] + gap;
+            var plate = SettingsUI.Panel(slot, color.Transparent, color.Transparent, 7f * _scale);
+            var ink = item.On ? color.White : MediaLook.Dim;
+            var text = SettingsUI.FillLabel(slot, "Text", _parts.Strong, size, ink, shrinkToFit: true);
+            text.AutoSizeFloor.Value = 8f;
+            text.Content.Value = item.Words;
+            _paint.Ink(text.Color, ink.WithAlpha(may ? 1f : 0.45f));
+            Press(slot, plate, item.On ? DashTheme.Accent.WithAlpha(may ? 1f : 0.4f) : color.Transparent, item.On ? DashTheme.AccentHover : MediaLook.Hover, item.Tip, item.Press);
+        }
+    }
+
+    private void Press(Slot slot, RoundedPanel plate, color rest, color over, string tip, Action act)
+    {
+        _paint.Ink(plate.Color, rest);
+        var button = slot.AttachComponent<Button>();
+        button.UnfocusOnPress.Value = true;
+        button.Tip.Value = tip;
+        button.HoverEntered += _ => _paint.Ink(plate.Color, over);
+        button.HoverExited += _ => _paint.Ink(plate.Color, rest);
+        button.Clicked += (_, _) => act();
+    }
+
+    private void Pick(string name, in LocaleText words, string value, bool can, string tip, Action open)
+    {
+        float size = ItemSize * _scale, arrow = can ? 12f * _scale : 0f;
+        string label = words.Resolve();
+        float most = Inner - MathF.Min(_parts.Width(label, RowSize * _scale, strong: true) + 14f, Inner * 0.5f);
+        float wide = MathF.Min(most, MathF.Ceiling(_parts.Width(value, size, strong: true)) + 20f * _scale + (can ? arrow + 8f * _scale : 0f) + 2f);
+        float middle = Row(name + "Label", label, wide, out _);
+        float tall = (StripTall - 1f) * _scale;
+        var slot = BoardParts.Box(_rows, name, Pad * _scale + Inner - wide, middle - tall * 0.5f, wide, tall);
+        var plate = SettingsUI.Panel(slot, color.Transparent, color.Transparent, 9f * _scale);
+        var text = SettingsUI.Label(slot, "Value", _parts.Strong, size, MediaLook.Text, TextHorizontalAlignment.Left, float2.Zero, float2.One,
+            new float2(10f * _scale, 0f), new float2(-10f * _scale - (can ? arrow + 6f * _scale : 0f), 0f));
+        text.HitTarget.Value = false;
+        text.Content.Value = value;
+        _paint.Ink(text.Color, can ? MediaLook.Text : MediaLook.Faint);
+        if (can)
+        {
+            var icon = _parts.Icon(slot, "chevron-down", MediaLook.Dim, arrow);
+            icon.HitTarget.Value = false;
+            var at = SettingsUI.Rect(icon.Slot);
+            SettingsUI.SetAnchors(at, new float2(1f, 0.5f), new float2(1f, 0.5f));
+            SettingsUI.SetOffsets(at, new float2(-10f * _scale - arrow, -arrow * 0.5f), new float2(-10f * _scale, arrow * 0.5f));
+            _paint.Ink(icon.Tint, MediaLook.Dim);
+        }
+        Press(slot, plate, MediaLook.Well, can ? DashTheme.Surface : MediaLook.Well, tip, () =>
+        {
+            if (can)
+                open();
+        });
+    }
+
+    private void Switch(string name, in LocaleText words, bool on, bool may, string tip, Action flip)
+    {
+        float wide = 38f * _scale, tall = 22f * _scale, knob = 14f * _scale, inset = 4f * _scale;
+        float middle = Row(name + "Label", words.Resolve(), wide, out _);
+        var slot = BoardParts.Box(_rows, name, Pad * _scale + Inner - wide, middle - tall * 0.5f, wide, tall);
+        var plate = SettingsUI.Panel(slot, color.Transparent, color.White, tall * 0.5f);
+        _paint.Ink(plate.OutlineColor, MediaLook.Rim);
+        var dot = BoardParts.Box(slot, "Knob", on ? wide - inset - knob : inset, inset, knob, knob);
+        _paint.Ink(SettingsUI.Panel(dot, color.Transparent, color.Transparent, knob * 0.5f).Color, color.White.WithAlpha(may ? 1f : 0.4f));
+        Press(slot, plate, on ? DashTheme.Accent.WithAlpha(may ? 1f : 0.4f) : MediaLook.Well, on ? DashTheme.AccentHover : DashTheme.Surface, tip, flip);
+        slot.GetComponent<Button>()!.HitOutset.Value = 6f;
+    }
+
+    private void StopRow(bool may, string tip)
+    {
+        float wide = 38f * _scale, tall = 28f * _scale;
+        float middle = Row("StopLabel", MediaLocale.Stop.Resolve(), wide, out _);
+        var slot = BoardParts.Box(_rows, "Stop", Pad * _scale + Inner - wide, middle - tall * 0.5f, wide, tall);
+        var plate = SettingsUI.Panel(slot, color.Transparent, color.Transparent, 9f * _scale);
+        var mark = SettingsUI.Child(slot, "Mark", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f), new float2(-5.5f, -5.5f) * _scale, new float2(5.5f, 5.5f) * _scale);
+        _paint.Ink(SettingsUI.Panel(mark, color.Transparent, color.Transparent, 2.5f * _scale).Color, MediaLook.Text.WithAlpha(may ? 1f : 0.4f));
+        Press(slot, plate, MediaLook.Well, DashTheme.Surface, tip, () => _press(MediaPress.Stop));
+    }
+
+    private void List(in LocaleText title, List<Choice> choices)
+    {
+        float tall = RowTall * _scale;
+        var back = BoardParts.Box(_rows, "Back", 8f * _scale, _top, Width * _scale - 16f * _scale, tall);
+        var plate = SettingsUI.Panel(back, color.Transparent, color.Transparent, 9f * _scale);
+        var icon = _parts.Icon(back, "back", MediaLook.Dim, 16f * _scale);
+        icon.HitTarget.Value = false;
+        var at = SettingsUI.Rect(icon.Slot);
+        SettingsUI.SetAnchors(at, new float2(0f, 0.5f), new float2(0f, 0.5f));
+        SettingsUI.SetOffsets(at, new float2(8f, -8f) * _scale, new float2(24f, 8f) * _scale);
+        _paint.Ink(icon.Tint, MediaLook.Dim);
+        var name = _parts.Label(back, "Title", RowSize * _scale, MediaLook.Text, 32f * _scale, 0f, Inner - 30f * _scale, tall, strong: true);
+        name.Content.Value = title.Resolve();
+        _paint.Ink(name.Color, MediaLook.Text);
+        Press(back, plate, color.Transparent, MediaLook.Hover, MediaLocale.OnlyYouTip.Resolve(), () => Turn(VideoOptionsPage.Main));
+        _top += tall + 2f * _scale;
+
+        if (choices.Count == 0)
+        {
+            Line("None", (Page == VideoOptionsPage.Language ? MediaLocale.OneAudio : MediaLocale.NoSubtitles).Resolve(), ItemSize * _scale, MediaLook.Dim,
+                Pad * _scale, _top, Inner, ItemTall * _scale);
+            _top += ItemTall * _scale;
+            return;
+        }
+        for (int i = 0; i < choices.Count; i++)
+        {
+            var choice = choices[i];
+            float high = ItemTall * _scale;
+            var slot = BoardParts.Box(_rows, "Choice" + i, 8f * _scale, _top, Width * _scale - 24f * _scale, high - 2f * _scale);
+            var ground = SettingsUI.Panel(slot, color.Transparent, color.Transparent, 8f * _scale);
+            var words = _parts.Label(slot, "Text", 13.5f * _scale, MediaLook.Text, 32f * _scale, 0f, Inner - 48f * _scale, high - 2f * _scale, strong: choice.Current);
+            words.Content.Value = choice.Words;
+            _paint.Ink(words.Color, choice.Current ? MediaLook.Text : MediaLook.Dim);
+            if (choice.Current)
             {
-                text.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
-                var textRect = text.Slot.GetComponent<RectTransform>();
-                if (textRect != null)
-                    textRect.OffsetMin.Value = new float2(14f, 0f);
+                var tick = _parts.Icon(slot, "check", DashTheme.Accent, 14f * _scale);
+                tick.HitTarget.Value = false;
+                var place = SettingsUI.Rect(tick.Slot);
+                SettingsUI.SetAnchors(place, new float2(0f, 0.5f), new float2(0f, 0.5f));
+                SettingsUI.SetOffsets(place, new float2(9f, -7f) * _scale, new float2(23f, 7f) * _scale);
+                _paint.Ink(tick.Tint, DashTheme.Accent);
             }
+            Press(slot, ground, choice.Current ? DashTheme.Accent.WithAlpha(0.12f) : color.Transparent, MediaLook.Hover, string.Empty, () =>
+            {
+                choice.Pick();
+                Refresh();
+            });
+            _top += high;
         }
-        foreach (var driver in button.StateTints)
-        {
-            if (driver == null || driver.IsDestroyed)
-                continue;
-            driver.RestColor.Value = current ? DashTheme.Accent : DashTheme.Surface;
-            driver.HoverColor.Value = current ? DashTheme.AccentHover : DashTheme.SurfaceHover;
-            driver.PushedColor.Value = current ? DashTheme.AccentPressed : DashTheme.SurfacePressed;
-            driver.Apply();
-        }
-    }
-
-    private static void Metrics(Slot slot, float height, float flexibleHeight)
-    {
-        var element = slot.GetComponent<LayoutElement>() ?? slot.AttachComponent<LayoutElement>();
-        element.MinWidth.Value = 0f;
-        element.PreferredWidth.Value = 0f;
-        element.FlexibleWidth.Value = 1f;
-        element.MinHeight.Value = height;
-        element.PreferredHeight.Value = height;
-        element.FlexibleHeight.Value = flexibleHeight;
-    }
-
-    private static void Fill(RectTransform rect)
-    {
-        rect.AnchorMin.Value = float2.Zero;
-        rect.AnchorMax.Value = float2.One;
-        rect.OffsetMin.Value = float2.Zero;
-        rect.OffsetMax.Value = float2.Zero;
     }
 }

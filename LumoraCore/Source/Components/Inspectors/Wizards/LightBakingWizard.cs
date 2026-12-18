@@ -289,7 +289,7 @@ public sealed class LightBakingWizard : Component, IInspectorActionHandler
         _clearButton.Target = null!;
         _estimateText = null;
         _estimate = null;
-        InspectorUI.SectionHeader(page, Step.Value == 0 ? LightBakingLocale.Setup : LightBakingLocale.Review, Slot);
+        WindowLook.Section(page, Step.Value == 0 ? LightBakingLocale.Setup : LightBakingLocale.Review, Slot);
         if (SourceLight.Target is { IsDestroyed: false } light) Info(page, LightBakingLocale.ForLight(light.Slot.Name.Value));
         if (Step.Value == 0)
         {
@@ -297,9 +297,9 @@ public sealed class LightBakingWizard : Component, IInspectorActionHandler
             Field(page, Root, LightBakingLocale.Scope, nameof(Root));
             Field(page, Lighting, LightBakingLocale.Existing, nameof(Lighting));
             InspectorUI.FixedRow(page, "Presets", InspectorUI.RowHeight, out var presets, Slot);
-            InspectorUI.RelayButton(presets, this, "draft", LightBakingLocale.Draft, 0f).ActOnRelease.Value = true;
-            InspectorUI.RelayButton(presets, this, "balanced", LightBakingLocale.Balanced, 0f).ActOnRelease.Value = true;
-            InspectorUI.RelayButton(presets, this, "detailed", LightBakingLocale.Detailed, 0f).ActOnRelease.Value = true;
+            InspectorLook.Button(presets, this, "draft", LightBakingLocale.Draft, 0f, null, size: WindowLook.ButtonSize).ActOnRelease.Value = true;
+            InspectorLook.Button(presets, this, "balanced", LightBakingLocale.Balanced, 0f, null, size: WindowLook.ButtonSize).ActOnRelease.Value = true;
+            InspectorLook.Button(presets, this, "detailed", LightBakingLocale.Detailed, 0f, null, size: WindowLook.ButtonSize).ActOnRelease.Value = true;
             Field(page, Quality, LightBakingLocale.Quality, nameof(Quality));
             Field(page, TexelSize, LightBakingLocale.TexelSize, nameof(TexelSize));
             Field(page, Bounces, LightBakingLocale.Bounces, nameof(Bounces));
@@ -365,7 +365,18 @@ public sealed class LightBakingWizard : Component, IInspectorActionHandler
     private Button Button(Slot page, string action, LocaleText label)
     {
         InspectorUI.FixedRow(page, action, InspectorUI.RowHeight, out var ui, Slot);
-        var button = InspectorUI.RelayButton(ui, this, action, label, 0f);
+        var (icon, tone) = action switch
+        {
+            "review" => ("forward", InspectorLook.Tone.Accent),
+            "bake" => ("media-play", InspectorLook.Tone.Accent),
+            "cancel" => ("media-stop", InspectorLook.Tone.Plain),
+            "clear" => ("trash", InspectorLook.Tone.Danger),
+            "inspect" => ("inspect", InspectorLook.Tone.Plain),
+            "back" => ("back", InspectorLook.Tone.Plain),
+            _ => ((string?)null, InspectorLook.Tone.Plain),
+        };
+        var button = WindowLook.Dimmable(InspectorLook.Centred(ui, this, action, label, icon, tone, WindowLook.ButtonSize,
+            bold: tone == InspectorLook.Tone.Accent));
         button.ActOnRelease.Value = true;
         return button;
     }

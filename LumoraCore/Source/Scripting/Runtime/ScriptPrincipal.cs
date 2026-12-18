@@ -30,6 +30,16 @@ public sealed class ScriptPrincipal : IPermissionActor
     // checks the group as it is now, not as it was when the flow began. a write with no group behind it is nobody's
     public bool IsOwnGraphOf(IPermissionActor user) => user is User person && _running?.Group?.IsOwnGraphOf(person) == true;
 
+    // a graph with a node a person made reaches world content as that person where the world is locked for them, see
+    // PermissionEngine. with no group behind it the slot it runs for says -xlinka
+    private byte PersonByte => _running?.Group?.PersonByte
+        ?? (ScriptHome is Slot home && RefIDConstants.IsValidUserByte(home.ReferenceID.GetUserByte()) ? home.ReferenceID.GetUserByte() : (byte)0);
+
+    public bool IsPersonMade => PersonByte != 0;
+
+    public IPermissionActor? Maker
+        => PersonByte is var made && made != 0 ? (_running?.World ?? (ScriptHome as Slot)?.World)?.UserHoldingByte(made) : null;
+
     public static ScriptPrincipal At(Slot? home) => new(home, null);
 
     internal static ScriptPrincipal Of(ScriptContext running, Slot? home) => new(home, running);

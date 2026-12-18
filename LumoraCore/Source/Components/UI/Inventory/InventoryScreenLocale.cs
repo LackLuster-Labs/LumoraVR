@@ -37,6 +37,11 @@ internal static class InventoryScreenLocale
     public static readonly LocaleText SaveHeldToMine = "Inventory.Action.SaveHeldToMine".AsLocale("Save held to mine");
     public static readonly LocaleText SaveAvatar = "Inventory.Action.SaveAvatar".AsLocale("Save avatar");
     public static readonly LocaleText SaveAvatarToMine = "Inventory.Action.SaveAvatarToMine".AsLocale("Save avatar to mine");
+    public static readonly LocaleText SaveAvatarAsk = "Inventory.SaveAvatar.Ask".AsLocale("Save your changes?");
+    public static LocaleText SaveAvatarAskBody(string name) => "Inventory.SaveAvatar.Ask.Body".AsLocale(
+        "You're wearing \"{0}\" from your inventory. Update it, or leave it as it is and save a second one", name);
+    public static readonly LocaleText SaveAvatarUpdate = "Inventory.SaveAvatar.Update".AsLocale("Update it");
+    public static readonly LocaleText SaveAvatarSecond = "Inventory.SaveAvatar.Second".AsLocale("Save a second one");
     public static readonly LocaleText Pick = "Inventory.Action.Pick".AsLocale("Pick");
     public static readonly LocaleText Move = "Inventory.Action.Move".AsLocale("Move");
     public static readonly LocaleText Open = "Inventory.Action.Open".AsLocale("Open");

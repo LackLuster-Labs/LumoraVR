@@ -39,12 +39,6 @@ public static class Connectivity
     {
         get
         {
-            if (_consecutiveFailures >= FailureThreshold)
-            {
-                if (DateTime.UtcNow - _lastFailure < BackoffDuration)
-                    return false;
-                _consecutiveFailures = 0;
-            }
             // offline but past BackoffDuration so let the next call through to find out. success brings us back,
             // failure restarts the wait, so one bad minute never leaves us offline for the whole run -xlinka
             if (!_isOnline && DateTime.UtcNow - _lastFailure >= BackoffDuration)
@@ -65,18 +59,20 @@ public static class Connectivity
         }
     }
 
+    // failed calls only ask the health check, it alone takes us offline. three queued downloads timing out behind a
+    // stalled frame isnt the service being down, and refusing every call on that guess failed 125 textures in the two
+    // seconds the check took to answer - xlinka
     public static void ReportFailure()
     {
-        _lastFailure = DateTime.UtcNow;
-        var failures = Interlocked.Increment(ref _consecutiveFailures);
-
-        if (failures >= FailureThreshold && _isOnline)
+        if (!_isOnline)
         {
-            _isOnline = false;
-            StatusChanged?.Invoke(false);
-            EnsureMonitoring();
-            _ = CheckConnectivityAsync();
+            _lastFailure = DateTime.UtcNow;
+            return;
         }
+
+        var failures = Interlocked.Increment(ref _consecutiveFailures);
+        if (failures >= FailureThreshold && !_isChecking)
+            _ = CheckConnectivityAsync(force: true);
     }
 
     public static async Task<bool> CheckAsync() => await CheckConnectivityAsync(force: true);

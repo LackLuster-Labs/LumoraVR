@@ -33,6 +33,7 @@ public class GrabbedObjectContextActions : ContextMenuOffer
             Destructive = true,
             IconPath = "trash",
             Label = InteractionLocale.Destroy.Resolve(),
+            Hint = RingHints.Destroy.Resolve(),
             IsEnabled = canDestroy,
             FillColor = new[] { 0.32f, 0.10f, 0.10f, 0.92f },
             OnPressed = canDestroy ? _ => DestroyGrabbed(grabber) : null,
@@ -45,6 +46,7 @@ public class GrabbedObjectContextActions : ContextMenuOffer
             Colour = RingColour.Duplicate,
             IconPath = "copy",
             Label = InteractionLocale.Duplicate.Resolve(),
+            Hint = RingHints.Duplicate.Resolve(),
             Detail = canDuplicate ? null : SealRefusal(grabber, SealRule.SaveCopy),
             IsEnabled = canDuplicate,
             FillColor = new[] { 0.10f, 0.28f, 0.14f, 0.92f },
@@ -114,6 +116,7 @@ public class GrabbedObjectContextActions : ContextMenuOffer
                     Colour = RingColour.EquipAvatar,
                     IconPath = "avatar",
                     Label = InteractionLocale.EquipAvatar.Resolve(),
+                    Hint = RingHints.WearAvatar.Resolve(),
                     FillColor = new[] { 0.14f, 0.30f, 0.18f, 0.92f },
                     OnPressed = _ =>
                     {

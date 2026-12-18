@@ -165,11 +165,11 @@ public sealed class ReflectionWizard : Component, IInspectorActionHandler
 
     private void BuildWorldState(Slot container)
     {
-        InspectorUI.SectionHeader(container, WizardLocale.ProbeWorld, Slot);
+        WindowLook.Section(container, WizardLocale.ProbeWorld, Slot);
 
         AddInfo(container, "Reflections",
             EngineSettings.ReflectionsEnabled ? WizardLocale.ReflectionsOn : WizardLocale.ReflectionsOff,
-            EngineSettings.ReflectionsEnabled ? InspectorUI.TextColor : InspectorUI.DangerColor);
+            EngineSettings.ReflectionsEnabled ? InspectorUI.TextColor : InspectorLook.Danger);
 
         // the sky is the only other specular source and every shipped template uses the gradient skybox whose hook
         // keeps sky reflections off
@@ -206,23 +206,23 @@ public sealed class ReflectionWizard : Component, IInspectorActionHandler
                 always++;
         }
         AddInfo(container, "Always-update", WizardLocale.AlwaysUpdate(always),
-            always == 0 ? InspectorUI.TextColor : InspectorUI.DangerColor);
+            always == 0 ? InspectorUI.TextColor : InspectorLook.Danger);
     }
 
     private void BuildActions(Slot container)
     {
-        InspectorUI.SectionHeader(container, WizardLocale.Actions, Slot);
-        AddButton(container, WizardLocale.BakeAll, "bakeall", InspectorUI.AccentColor);
-        AddButton(container, WizardLocale.ShowVolumes, "volumes", InspectorUI.TextColor);
-        AddButton(container, WizardLocale.HideVolumes, "novolumes", InspectorUI.TextColor);
-        AddButton(container, WizardLocale.RunAudit, "audit", InspectorUI.CyanColor);
-        AddButton(container, IncludeDisabled.Value ? WizardLocale.HidingNothing : WizardLocale.IncludeDisabled, "toggledisabled", InspectorUI.MutedColor);
-        AddButton(container, WizardLocale.ClearTest, "cleartest", InspectorUI.MutedColor);
+        WindowLook.Section(container, WizardLocale.Actions, Slot);
+        AddButton(container, WizardLocale.BakeAll, "bakeall", "camera", InspectorLook.Tone.Accent);
+        AddButton(container, WizardLocale.ShowVolumes, "volumes", "eye");
+        AddButton(container, WizardLocale.HideVolumes, "novolumes", "close");
+        AddButton(container, WizardLocale.RunAudit, "audit", "inspect");
+        AddButton(container, IncludeDisabled.Value ? WizardLocale.HidingNothing : WizardLocale.IncludeDisabled, "toggledisabled", "filter");
+        AddButton(container, WizardLocale.ClearTest, "cleartest", "trash", InspectorLook.Tone.Danger);
     }
 
     private void BuildProbeList(Slot container)
     {
-        InspectorUI.SectionHeader(container, WizardLocale.ProbeSection, Slot);
+        WindowLook.Section(container, WizardLocale.ProbeSection, Slot);
 
         if (_probes.Count == 0)
         {
@@ -240,9 +240,7 @@ public sealed class ReflectionWizard : Component, IInspectorActionHandler
                 $"{size.x:0.#}x{size.y:0.#}x{size.z:0.#}", probe.UpdateMode.Value.ToString(), reach,
                 probe.Interior.Value, !probe.Enabled.Value);
 
-            AddButton(container, label,
-                "sel:" + i,
-                i == SelectedIndex.Value ? InspectorUI.AccentColor : InspectorUI.TextColor);
+            AddPick(container, label, "sel:" + i, i == SelectedIndex.Value, InspectorUI.TextColor);
         }
     }
 
@@ -252,21 +250,21 @@ public sealed class ReflectionWizard : Component, IInspectorActionHandler
         if (probe == null)
             return;
 
-        InspectorUI.SectionHeader(container, WizardLocale.Selected(probe.Slot.SlotName.Value), Slot);
+        WindowLook.Section(container, WizardLocale.Selected(probe.Slot.SlotName.Value), Slot);
 
         AddInfo(container, "Capture at", WizardLocale.CaptureAt(Describe(probe.Slot.LocalPointToGlobal(probe.OriginOffset.Value))), InspectorUI.TextColor);
         AddInfo(container, "Box", WizardLocale.Box(Describe(probe.Size.Value)), InspectorUI.TextColor);
         AddInfo(container, "Blend", WizardLocale.Blend(probe.BlendDistance.Value), InspectorUI.TextColor);
         AddInfo(container, "Ambient", WizardLocale.Ambient(probe.AmbientMode.Value.ToString()), InspectorUI.TextColor);
 
-        AddButton(container, WizardLocale.Bake, "bake", InspectorUI.AccentColor);
-        AddButton(container, WizardLocale.Gizmo, "gizmo", InspectorUI.TextColor);
-        AddButton(container, WizardLocale.TestSphere, "test", InspectorUI.CyanColor);
-        AddButton(container, WizardLocale.Refit, "refit", InspectorUI.TextColor);
-        AddButton(container, WizardLocale.Interior, "interior", InspectorUI.TextColor);
-        AddButton(container, WizardLocale.Once, "once", InspectorUI.TextColor);
-        AddButton(container, WizardLocale.Live, "live", InspectorUI.CyanColor);
-        AddButton(container, WizardLocale.JumpHere, "jump", InspectorUI.TextColor);
+        AddButton(container, WizardLocale.Bake, "bake", "camera", InspectorLook.Tone.Accent);
+        AddButton(container, WizardLocale.Gizmo, "gizmo", "eye");
+        AddButton(container, WizardLocale.TestSphere, "test", "plus");
+        AddButton(container, WizardLocale.Refit, "refit", "scale");
+        AddButton(container, WizardLocale.Interior, "interior", "home");
+        AddButton(container, WizardLocale.Once, "once", "refresh");
+        AddButton(container, WizardLocale.Live, "live", "live");
+        AddButton(container, WizardLocale.JumpHere, "jump", "location");
     }
 
     private void BuildAudit(Slot container)
@@ -274,18 +272,23 @@ public sealed class ReflectionWizard : Component, IInspectorActionHandler
         if (_audit.Count == 0)
             return;
 
-        InspectorUI.SectionHeader(container, WizardLocale.Audit(_audit.Count), Slot);
+        WindowLook.Section(container, WizardLocale.Audit(_audit.Count), Slot);
         foreach (var line in _audit)
-            AddInfo(container, null, line, InspectorUI.DangerColor);
+            AddInfo(container, null, line, InspectorLook.Danger);
     }
 
-    private void AddButton(Slot container, in LocaleText label, string action, color tint)
+    private void AddButton(Slot container, in LocaleText label, string action, string icon,
+        InspectorLook.Tone tone = InspectorLook.Tone.Plain)
     {
         InspectorUI.FixedRow(container, LocaleManager.ResolveEnglish(in label), RowHeight, out var ui, Slot);
-        ui.PushStyle();
-        ui.TextColor(tint);
-        InspectorUI.RelayButton(ui, this, action, in label, 0f);
-        ui.PopStyle();
+        InspectorLook.Button(ui, this, action, in label, 0f, icon, tone, WindowLook.ButtonSize);
+    }
+
+    private void AddPick(Slot container, in LocaleText label, string action, bool picked, color ink)
+    {
+        InspectorUI.FixedRow(container, LocaleManager.ResolveEnglish(in label), RowHeight, out var ui, Slot);
+        var button = WindowLook.Lefted(InspectorLook.Button(ui, this, action, in label, 0f, null, InspectorLook.Tone.Sunk, WindowLook.ButtonSize));
+        WindowLook.Picked(button, picked, ink);
     }
 
     // the row slot keeps the English name, the line shows in each machine's language

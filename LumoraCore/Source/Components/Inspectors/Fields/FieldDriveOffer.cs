@@ -59,6 +59,7 @@ public static class FieldDriveOffer
         page.AddItem(new UI.ContextMenuItem
         {
             Label = Drive.Resolve(),
+            Hint = UI.RingHints.DriveField.Resolve(),
             IconPath = "forward",
             Colour = UI.RingColour.NodeDrive,
             FillColor = ItemFill,
@@ -67,6 +68,7 @@ public static class FieldDriveOffer
         page.AddItem(new UI.ContextMenuItem
         {
             Label = DriveWriteBack.Resolve(),
+            Hint = UI.RingHints.DriveBack.Resolve(),
             IconPath = "refresh",
             Colour = UI.RingColour.DriveBack,
             FillColor = ItemFill,

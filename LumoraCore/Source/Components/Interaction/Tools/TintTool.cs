@@ -51,7 +51,7 @@ public sealed class TintTool : EquippableTool
         page.AddItem(new ContextMenuItem
         {
             Label = BrushLocale.Colour.Resolve(),
-            Detail = BrushLocale.Picker.Resolve(),
+            Hint = RingHints.TintColour.Resolve(),
             IconPath = "material",
             FillColor = new[] { tint.r, tint.g, tint.b, 1f },
             Swatch = true,

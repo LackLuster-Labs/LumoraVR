@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using Helio.UI;
 using Lumora.Core.Localization;
+using Lumora.Core.Math;
 using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Components;
@@ -26,10 +27,23 @@ public partial class SceneInspectorPanel
 
     private void BuildTreeSearch(Slot column)
     {
-        InspectorUI.FixedRow(column, "TreeSearch", 32f, out var ui, Slot);
+        // one dark box, the magnifier, the words and the clear cross inside it
+        var row = InspectorUI.FixedRow(column, "TreeSearch", 34f, out var ui, Slot);
+        var box = row.AttachComponent<LookPlate>();
+        box.Tint.Value = InspectorUI.RowColor;
+        box.CornerRadius.Value = InspectorLook.Radius;
+        var rowLayout = row.GetComponent<Helio.UI.Layout.HorizontalLayout>()!;
+        rowLayout.PaddingLeft.Value = 10f;
+        rowLayout.Spacing.Value = 2f;
+        ui.PushStyle().MinWidth(18f).PreferredWidth(18f).FlexibleWidth(0f);
+        var lens = ui.Next("Lens");
+        ui.PopStyle();
+        InspectorLook.Mark(lens, "magnifier", 16f, InspectorLook.Hint);
         ui.PushStyle().FlexibleWidth(1f);
         var input = InspectorUI.CreateTextInput(ui, "Search");
         ui.PopStyle();
+        if (input.Slot.GetComponent<Image>() is { } inputPlate)
+            inputPlate.Tint.Value = color.Transparent;
         input.MaxLength.Value = 96;
         input.SubmitOnEnter.Value = true;
         input.Text.MarkUiState();
@@ -37,7 +51,7 @@ public partial class SceneInspectorPanel
         input.SetChangeAction(OnTreeSearchChanged);
         input.SetSubmitAction(OnTreeSearchSubmitted);
         _treeSearch.Target = input;
-        InspectorUI.RelayButton(ui, this, "clearsearch", "×", 32f);
+        InspectorLook.IconButton(ui, this, "clearsearch", "close", 30f, InspectorLook.Hint, 11f);
     }
 
     [SyncMethod]

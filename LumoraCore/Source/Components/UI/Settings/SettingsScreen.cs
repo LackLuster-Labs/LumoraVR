@@ -280,6 +280,7 @@ public sealed partial class SettingsScreen : DashboardScreen
         ApplyTurnModeGating();
         ApplyTooltipGating();
         ApplyHeightStep();
+        FollowStandRows();
         RefreshHotbarChoices();
         RefreshGraphicsPreset();
         RefreshDevices(RefreshInterval);

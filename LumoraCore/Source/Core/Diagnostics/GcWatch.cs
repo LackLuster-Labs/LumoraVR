@@ -24,6 +24,8 @@ public sealed class GcWatch : EventListener
     private long _suspendTicks;
     private int _gen = -1;
     private int _type = -1;
+    private int _reason = -1;
+    private string _worstWhy = "";
     private long _handles = -1;
     private long _finalizable = -1;
     private long _pinned = -1;
@@ -78,6 +80,7 @@ public sealed class GcWatch : EventListener
             {
                 _gen = (int)Read(e, "Depth");
                 _type = (int)Read(e, "Type");
+                _reason = (int)Read(e, "Reason");
             }
         }
         else if (name.StartsWith("GCSuspendEEBegin", StringComparison.Ordinal))
@@ -118,6 +121,7 @@ public sealed class GcWatch : EventListener
             {
                 _worstMs = ms;
                 _worstKind = Kind(_gen, _type);
+                _worstWhy = Why(_gen, _type, _reason);
             }
             long now = Environment.TickCount64;
             if (_lastLog != 0 && now - _lastLog < QuietMs)
@@ -128,7 +132,7 @@ public sealed class GcWatch : EventListener
                 : "this process's RAM share unknown";
             int load = OwnProcessMemory.MachineLoad();
             string machine = load >= 0 ? $", machine memory {load}% in use" : "";
-            line = $"GcWatch: {_stopsOver} stop(s) of {StopMs:0} ms or more, worst {_worstMs:0} ms in {_worstKind}; "
+            line = $"GcWatch: {_stopsOver} stop(s) of {StopMs:0} ms or more, worst {_worstMs:0} ms in {_worstKind}{_worstWhy}; "
                 + $"{_handles:N0} handles, {_finalizable:N0} waiting on finalisers, {_pinned:N0} pinned, old heap {_gen2Mb:0} MB, "
                 + $"large objects {_largeMb:0} MB; {ram}{machine}";
             _stopsOver = 0;
@@ -136,6 +140,33 @@ public sealed class GcWatch : EventListener
         }
         if (line != null)
             Logging.Logger.Log(line);
+    }
+
+    // WHY A FULL COLLECTION STOPPED THE GAME
+    // the runtime goes blocking on a full pass only once memory load reaches its high threshold, checked in a harness:
+    // under it every full pass ran in the background, over it they went blocking. the machine share logged beside this
+    // is read after the pass freed memory, so the line also says what the runtime saw when it started - xlinka
+    private static string Why(int gen, int type, int reason)
+    {
+        string cause = reason switch
+        {
+            0 => "small allocations",
+            1 => "asked for",
+            2 => "low memory",
+            4 => "large allocations",
+            5 or 6 => "out of space",
+            7 => "asked for, not forced",
+            12 => "a young pass turned full under memory pressure",
+            9 or 11 or 13 => "low memory",
+            _ => reason >= 0 ? $"reason {reason}" : "",
+        };
+        if (gen < 2 || type != 0)
+            return cause.Length > 0 ? $" ({cause})" : "";
+        var info = GC.GetGCMemoryInfo(GCKind.FullBlocking);
+        long total = info.TotalAvailableMemoryBytes;
+        if (total <= 0 || info.MemoryLoadBytes <= 0)
+            return cause.Length > 0 ? $" ({cause})" : "";
+        return $" ({cause}, the runtime saw memory {100 * info.MemoryLoadBytes / total}% loaded against its {100 * info.HighMemoryLoadThresholdBytes / total}% threshold)";
     }
 
     // the collection a stop belongs to. a background full collection stops twice, the second time near its end

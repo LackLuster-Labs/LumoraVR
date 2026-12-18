@@ -85,8 +85,8 @@ public static class TrackerRoles
     }
 
     // camera and keyboard drive nothing, mapped onto a limb a spare puck drags an elbow around
-    // an ankle puck is a foot puck. wrists name the hand only so the calibrator knows the puck isnt for an elbow, the
-    // controllers own the hands
+    // an ankle puck is a foot puck. wrists name the hand and shoulders the clavicle only so the calibrator knows the
+    // puck isnt for an elbow, the controllers own the hands and the solver turns the clavicles off the hands
     public static BodyNode ToBodyNode(TrackerRole role) => role switch
     {
         TrackerRole.Waist => BodyNode.Hips,
@@ -107,9 +107,12 @@ public static class TrackerRoles
     };
 
     // only nodes the IK reads. the calibrator offers exactly these so a puck can't land on a joint that drives nothing
+    // with the headset and both hands that is the eleven point body, a chest goes on the avatars chest bone, else its
+    // upper chest, else its spine - xlinka
     public static readonly BodyNode[] Mappable =
     {
         BodyNode.Hips,
+        BodyNode.Chest,
         BodyNode.LeftFoot,
         BodyNode.RightFoot,
         BodyNode.LeftLowerLeg,

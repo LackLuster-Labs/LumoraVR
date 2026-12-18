@@ -7,7 +7,7 @@ using Lumora.Core.Social;
 
 namespace Lumora.Core.Components.UI;
 
-// the friends page borrows this pane for one job at a time, a chat, a report or your profile editor,
+// the friends page borrows this pane for one job at a time, a chat or a report,
 // and draws everything round it itself - xlinka
 public sealed partial class PeopleScreen
 {
@@ -16,7 +16,6 @@ public sealed partial class PeopleScreen
         Whole,
         Chat,
         Report,
-        Editor,
     }
 
     // below this height the compose box drops to one line or the chat above it has no room left
@@ -28,7 +27,7 @@ public sealed partial class PeopleScreen
 
     internal Part Shows { get; private set; }
 
-    // fires when a report is sent or given up, the editor is saved or left, or the friend in the chat gets unfriended
+    // fires when a report is sent or given up, or the friend in the chat gets unfriended
     internal event Action? PartOver;
 
     internal void ShowPart(Part part, string accountId = "")
@@ -46,13 +45,7 @@ public sealed partial class PeopleScreen
             case Part.Report:
                 OpenReport(accountId);
                 break;
-            case Part.Editor:
-                OpenSelf();
-                BeginEdit();
-                break;
             default:
-                if (_tab == PersonTab.Edit)
-                    CancelEdit();
                 if (_pane is PaneView.Pick)
                     ClosePicker();
                 if (_pane is PaneView.Report)
@@ -80,7 +73,7 @@ public sealed partial class PeopleScreen
         {
             Part.Chat => _pane == PaneView.Person && _tab == PersonTab.Chat,
             Part.Report => _pane == PaneView.Report,
-            _ => _pane == PaneView.Person && _tab == PersonTab.Edit,
+            _ => false,
         };
         if (busy)
             return;

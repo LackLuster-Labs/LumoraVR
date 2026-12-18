@@ -42,6 +42,7 @@ public sealed class ShareCardContextActions : ContextMenuOffer
             Colour = RingColour.AddToInventory,
             IconPath = "inventory",
             Label = InteractionLocale.AddToInventory.Resolve(),
+            Hint = RingHints.KeepCard.Resolve(),
             FillColor = KeepFill,
             OnPressed = _ => card.AddToInventory(),
         });

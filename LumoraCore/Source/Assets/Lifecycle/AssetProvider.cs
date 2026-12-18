@@ -368,6 +368,12 @@ public abstract class AssetProvider<A> : Component, IAssetProvider<A> where A : 
 
         LumoraLogger.Debug($"AssetProvider.ProcessURL: Processing {assetURL} (scheme: {assetURL.Scheme})");
 
+        if (AssetFiles.IsNetworkPath(assetURL))
+        {
+            LumoraLogger.Warn($"AssetProvider: refused a file address on another machine ({assetURL.Host})");
+            return null!;
+        }
+
         if (assetURL.Scheme == "lumdb")
         {
             var filename = GetUriRelativePath(assetURL);
@@ -421,6 +427,11 @@ public abstract class AssetProvider<A> : Component, IAssetProvider<A> where A : 
             }
 
             var filePath = ResolveResourcePath(resourceRoot, relativePath);
+            if (filePath == null)
+            {
+                LumoraLogger.Warn($"AssetProvider: refused a resource address that leaves the game folder: {assetURL}");
+                return null!;
+            }
             if (!File.Exists(filePath))
             {
                 // expected in a .pck export, bytes live in the VFS and the asset hook loads it through ResourceLoader
@@ -448,10 +459,24 @@ public abstract class AssetProvider<A> : Component, IAssetProvider<A> where A : 
         return assetURL;
     }
 
-    private static string ResolveResourcePath(string resourceRoot, string relativePath)
+    // null when the path climbs out of the game folder or names a drive or share of its own, a res address comes from
+    // world data like any other and must not read the rest of the disk
+    private static string? ResolveResourcePath(string resourceRoot, string relativePath)
     {
         relativePath = relativePath.Replace('/', Path.DirectorySeparatorChar);
         var filePath = Path.Combine(resourceRoot, relativePath);
+        // checked on the full forms only, the hooks strip the root as given so the path handed on keeps its shape
+        try
+        {
+            string root = Path.GetFullPath(resourceRoot);
+            string inside = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
+            if (!Path.GetFullPath(filePath).StartsWith(inside, StringComparison.OrdinalIgnoreCase))
+                return null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
         return ResolveExistingPathCaseInsensitive(filePath) ?? filePath;
     }
 
@@ -480,7 +505,7 @@ public abstract class AssetProvider<A> : Component, IAssetProvider<A> where A : 
             }
 
             var filePath = ResolveResourcePath(resourceRoot, relativePath);
-            if (File.Exists(filePath))
+            if (filePath != null && File.Exists(filePath))
             {
                 resolvedUri = new Uri(filePath);
                 return true;

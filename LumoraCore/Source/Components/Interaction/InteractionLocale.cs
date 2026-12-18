@@ -23,9 +23,9 @@ public static class InteractionLocale
     public static readonly LocaleText SomeonesItem = "Menu.Item.Someones".AsLocale("Someone's item");
 
     public static readonly LocaleText CreateNew = "Menu.Tool.CreateNew".AsLocale("Create New");
-    public static readonly LocaleText CreateNewDetail = "Menu.Tool.CreateNew.Detail".AsLocale("shapes, lights, tools and more");
+    public static readonly LocaleText CreateNewDetail = "Menu.Tool.CreateNew.Detail".AsLocale("Shapes, lights, tools and more");
     public static readonly LocaleText UnequipTool = "Menu.Tool.Unequip".AsLocale("Unequip Tool");
-    public static readonly LocaleText UnequipDetail = "Menu.Tool.Unequip.Detail".AsLocale("puts it out of your hand");
+    public static readonly LocaleText UnequipDetail = "Menu.Tool.Unequip.Detail".AsLocale("Puts it out of your hand");
     public static readonly LocaleText EquipTool = "Menu.Tool.Equip".AsLocale("Equip Tool");
     public static readonly LocaleText ToolsOffHere = "Menu.Tool.OffHere".AsLocale("Tools are off here");
     public static readonly LocaleText NotForRole = "Menu.Tool.NotForRole".AsLocale("Not for your role");

@@ -128,7 +128,10 @@ public sealed class UserspacePointer : Component
         // dash closed
         // only takes the hand while on something, or with the dash open on desktop where the dash has the one pointer
         // -xlinka
-        bool live = input != null && (vr || Side.Value == Chirality.Right);
+        // the hand the simple menu rides points at nothing but the keyboard, what it carries stays on its beam
+        bool carriesMenu = vr && input!.MenuHand == Side.Value;
+        bool keyboardOnly = carriesMenu && !_laserHold;
+        bool live = input != null && (vr || Side.Value == Chirality.Right) && (!keyboardOnly || VrKeyboard.LocalShown);
         _laser.ClaimsDesktop = !vr && wantsPointer;
 
         // while something else owns the triggers only a dash or keyboard brought up meanwhile takes them
@@ -139,10 +142,10 @@ public sealed class UserspacePointer : Component
             _primaryOff = true;
         else if (!primaryRaw)
             _primaryOff = false;
-        bool primaryHeld = primaryRaw && !_primaryOff;
+        bool primaryHeld = primaryRaw && !_primaryOff && !(carriesMenu && (_laserHold || !VrKeyboard.LocalShown));
         bool primaryPressed = primaryHeld && !_prevPrimaryHeld;
         _prevPrimaryHeld = primaryHeld;
-        LaserCarry.HoldStickWhile(input?.Actions?.Interaction(Side.Value), vr && _laserHold, ref _carryStickHeld, click: true);
+        HoldStick();
         // wheel goes to the carried item, widgets lifted off the dash included
         CaptureWheel(live && !vr && _laserHold);
 
@@ -152,7 +155,8 @@ public sealed class UserspacePointer : Component
         {
             // whole userspace subtree, keyboard is a sibling of the dash, restricting to one makes the other
             // unclickable -xlinka
-            _laser.SetExclusiveRoot(Templates.Userspace.LocalRoot ?? UserspaceDashboard.LocalInstance?.SurfaceSlot);
+            _laser.SetExclusiveRoot(keyboardOnly ? VrKeyboard.LocalInstance?.Slot
+                : Templates.Userspace.LocalRoot ?? UserspaceDashboard.LocalInstance?.SurfaceSlot);
             // carrying on the beam the trigger doesnt press the panel under it, same as the world hand tool, or
             // moving the keyboard types on it -xlinka
             _laser.SetToolState(primaryHeld && !_laserHold, _laserHold);
@@ -259,7 +263,7 @@ public sealed class UserspacePointer : Component
         _holdDistance = MathF.Max(AtTheirSize(MinHoldDistance), _laser.CurrentHitDistance);
         _freePanelCarry = false;
         ResetCarryTurn();
-        PlaceHolder(WidgetPanel.From(grabbable) != null);
+        PlaceHolder(!NoDeskUp && WidgetPanel.From(grabbable) != null);
         if (!_grabber!.TryGrab(grabbable))
             return;
         _laserHold = true;
@@ -378,13 +382,16 @@ public sealed class UserspacePointer : Component
             var slot = (load[i] as Component)?.Slot;
             if (slot == null || slot.IsDestroyed)
                 continue;
-            if (slot.GetComponent<UserspaceDashboard>() != null)
+            var stand = QuickStand.LocalInstance;
+            bool menu = stand != null && ReferenceEquals(stand.PanelSlot, slot);
+            if (menu || slot.GetComponent<UserspaceDashboard>() != null)
             {
                 float now = MathF.Abs(slot.GlobalScale.y) / person;
                 if (!float.IsFinite(now) || now <= 0f)
                     continue;
-                shrink = MathF.Max(shrink, SettingsCatalog.DashSize.Min / now);
-                grow = MathF.Min(grow, SettingsCatalog.DashSize.Max / now);
+                var range = !menu ? SettingsCatalog.DashSize : stand!.Surface?.Bend > 0f ? SettingsCatalog.MenuSize : SettingsCatalog.SmallMenuSize;
+                shrink = MathF.Max(shrink, range.Min / now);
+                grow = MathF.Min(grow, range.Max / now);
                 measured = true;
                 continue;
             }
@@ -402,8 +409,13 @@ public sealed class UserspacePointer : Component
 
     // true for a widget panel load, this hand's own or the one it's stretching, so a hand that takes over the carry
     // holds it the same way
+    // nothing to lay a widget on while the simple menu stands on a panel of its own, so it is carried like anything else
+    private static bool NoDeskUp => UserspaceDashboard.LocalInstance is { OnStand: true };
+
     private bool CarriesPanel()
     {
+        if (NoDeskUp)
+            return false;
         if (HeldPanel != null)
             return true;
         var partner = _grabber?.ScaleReference;
@@ -661,6 +673,19 @@ public sealed class UserspacePointer : Component
     {
         if (IsDestroyed || !IsExecutionAllowed || !Enabled.Value || !Slot.IsActive
             || Engine.Current?.InputInterface?.IsVRActive != true) return;
-        LaserCarry.HoldStickWhile(_carryInput?.Interaction(Side.Value), _laserHold, ref _carryStickHeld, click: true);
+        HoldStick();
     }
+
+    // a load takes the stick and its click. a list on the simple menu takes the stick too, walking off or turning while
+    // reading down a page on your own hand is shit - xlinka
+    private void HoldStick()
+    {
+        var input = Engine.Current?.InputInterface;
+        bool vr = input?.IsVRActive == true;
+        bool scrolls = vr && !_laserHold && _laser != null && QuickStand.LocalInstance?.ScrollsUnder(_laser) == true;
+        _scrolled = scrolls || _scrolled && _carryStickHeld && !_laserHold;
+        LaserCarry.HoldStickWhile(input?.Actions?.Interaction(Side.Value), vr && (_laserHold || scrolls), ref _carryStickHeld, click: !_scrolled);
+    }
+
+    private bool _scrolled;
 }

@@ -369,6 +369,11 @@ public static class AssetFetcher
     // the platform reader gets bytes from either. both names in the warning -xlinka
     private static byte[] ReadFile(Uri u, string uri)
     {
+        if (AssetFiles.IsNetworkPath(u))
+        {
+            LumoraLogger.Warn($"AssetFetcher: refused a file address on another machine ({u.Host})");
+            return null!;
+        }
         var path = u.LocalPath;
         if (File.Exists(path))
             return AssetFiles.ReadAllBytes(path);

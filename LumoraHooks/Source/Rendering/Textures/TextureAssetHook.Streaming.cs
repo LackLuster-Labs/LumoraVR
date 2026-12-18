@@ -255,6 +255,7 @@ public partial class TextureAssetHook
             {
                 try
                 {
+                    Lumora.Core.Assets.CacheUse.Touch(path);
                     if (File.Exists(path))
                         return Lumora.Nexus.Storage.SealedFile.OpenAny(path);
                 }

@@ -25,7 +25,7 @@ public sealed class VideoStatsPanel : Component
     public const float PanelHeight = 372f;
     private const float RowHeight = 50f;
     private const float PollSeconds = 0.5f;
-    private const float FrameMargin = 26f;
+    public const float FrameMargin = 4f;
 
     private Slot? _canvasSlot;
     private FontProvider? _font;
@@ -54,17 +54,10 @@ public sealed class VideoStatsPanel : Component
         _built = true;
 
         var frameSlot = Slot.AddLocalSlot("Frame");
-        frameSlot.LocalPosition.Value = new float3(0f, 0f, -FrameMargin * 0.25f);
-        var frameMesh = frameSlot.AttachComponent<RoundedQuadMesh>();
+        frameSlot.LocalPosition.Value = new float3(0f, 0f, -6f);
+        var frameMesh = MediaLook.Edge(frameSlot);
         frameMesh.Size.Value = new float2(PanelWidth + FrameMargin * 2f, PanelHeight + FrameMargin * 2f);
-        frameMesh.CornerRadius.Value = FrameMargin;
-        frameMesh.CornerSegments.Value = 4;
-        frameMesh.DoubleSided.Value = false;
-        var frameMaterial = DashGlass.Attach(frameSlot);
-        var frameRenderer = frameSlot.AttachComponent<MeshRenderer>();
-        frameRenderer.Mesh.Target = frameMesh;
-        frameRenderer.Material.Target = frameMaterial;
-        frameRenderer.ShadowCastMode.Value = ShadowCastMode.Off;
+        frameMesh.CornerRadius.Value = DashTheme.RadiusPanel + FrameMargin;
 
         var fontSlot = Slot.AddLocalSlot("Font");
         _font = fontSlot.AttachComponent<FontProvider>();
@@ -83,7 +76,7 @@ public sealed class VideoStatsPanel : Component
         rect.OffsetMin.Value = new float2(PanelWidth * -0.5f, PanelHeight * -0.5f);
         rect.OffsetMax.Value = new float2(PanelWidth * 0.5f, PanelHeight * 0.5f);
         _canvasSlot.AttachComponent<Canvas>();
-        SettingsUI.Panel(_canvasSlot, DashTheme.GlassBackdrop, DashTheme.OutlineStrong, DashTheme.RadiusPanel);
+        SettingsUI.Panel(_canvasSlot, DashTheme.Panel, DashTheme.OutlineStrong, DashTheme.RadiusPanel);
 
         var content = _canvasSlot.AddSlot("Content");
         Fill(content.AttachComponent<RectTransform>());

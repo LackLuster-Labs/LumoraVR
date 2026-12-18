@@ -62,6 +62,9 @@ public class Jitter : Component
     public override void OnStart()
     {
         base.OnStart();
+        // the maker wires the defaults and they replicate, see PlaceAtUser - xlinka
+        if (!IsMintedHere)
+            return;
         if (Position.ShouldApplyDefault)
             Position.DriveTarget(Slot.LocalPosition);
         if (Rotation.ShouldApplyDefault)

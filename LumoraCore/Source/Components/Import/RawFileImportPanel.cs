@@ -153,7 +153,7 @@ public sealed class RawFileImportPanel : ImportPanel
                 text.WordWrap.Value = true;
                 body.PopStyle();
                 SetupGrid(body);
-                ActionButton(body, Close, () => Slot.Destroy());
+                ActionButton(body, Close, () => Slot.Destroy(), icon: "close");
             });
             return;
         }
@@ -173,8 +173,8 @@ public sealed class RawFileImportPanel : ImportPanel
             text.WordWrap.Value = true;
             body.PopStyle();
             SetupGrid(body);
-            GridButton(body, Bring, AsRawFile, primary: true);
-            GridButton(body, Close, () => Slot.Destroy());
+            GridButton(body, Bring, AsRawFile, primary: true, icon: "save");
+            GridButton(body, Close, () => Slot.Destroy(), icon: "close");
         });
     }
 }

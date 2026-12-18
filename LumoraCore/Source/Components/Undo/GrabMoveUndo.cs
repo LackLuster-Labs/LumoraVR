@@ -31,8 +31,10 @@ internal sealed class GrabMoveUndo
     public static GrabMoveUndo? Begin(Grabbable grab, Grabber hand)
     {
         var world = grab.World;
+        // a frozen world isnt built here, only a persons own things get a step, never a move of the worlds props
         if (world?.LocalUser is not { } user || !ReferenceEquals(hand.OwningUser, user)
             || grab.DiscardOnRelease.Value
+            || (!world.AllowsWorldEditing && (grab.Slot is not { } held || !user.HoldsByte(held.ReferenceID.GetUserByte())))
             || OwnParts.Component<UndoManager>(user.Root?.Slot) is not { IsDestroyed: false } history
             || SlotTransformUndoBatch.Begin(grab.Slot, UndoLocale.Move) is not { } pose)
             return null;

@@ -15,7 +15,9 @@ namespace Lumora.Core.Assets;
 internal sealed class ShaderLoopGuard
 {
     private const string Counter = "lumoraLoopGuard";
-    private static readonly Regex Token = new(@"\w+|[^\s]", RegexOptions.Compiled);
+    // a hint_enum label is one token so a bracket in its words pairs with nothing. no backslash and no line break in
+    // one, a quote left over from that is refused below - xlinka
+    private static readonly Regex Token = new(@"""[^""\\\r\n]*""|\w+|[^\s]", RegexOptions.Compiled);
     private static readonly Regex Counted = new(
         @"^\s*(?:u?int\s+)?(\w+)\s*=\s*(-?\d+)u?\s*;\s*\1\s*(<=?)\s*(-?\d+)u?\s*;",
         RegexOptions.Compiled);
@@ -271,6 +273,14 @@ internal sealed class ShaderLoopGuard
 
     private string Rewrite(string code, Result result)
     {
+        for (int i = 0; i < _tokens.Count; i++)
+        {
+            if (At(i) == "\"")
+            {
+                result.Errors.Add("a shader string is never closed on its line, or has a backslash in it");
+                return "";
+            }
+        }
         if (!PairDelimiters())
         {
             result.Errors.Add("unmatched shader parentheses or braces");

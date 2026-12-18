@@ -429,7 +429,7 @@ public sealed class MicTool : EquippableTool
         => new ContextMenuItem
         {
             Label = label(),
-            Detail = detail(),
+            Hint = detail(),
             IconPath = icon,
             Colour = colour,
             FillColor = ItemFill,
@@ -445,10 +445,10 @@ public sealed class MicTool : EquippableTool
                     return false;
                 string now = label();
                 string more = detail();
-                if (item.Label == now && item.Detail == more)
+                if (item.Label == now && item.Hint == more)
                     return false;
                 item.Label = now;
-                item.Detail = more;
+                item.Hint = more;
                 return true;
             },
         };

@@ -29,6 +29,11 @@ public sealed class GodotAudioDeviceOutput : IAudioDeviceOutput
     private const long LowerAfterMs = 20_000;
     // fresh playback mixes empty until the first write lands, those skips aren't starvation
     private const long SkipGraceMs = 250;
+    // the mixer not writing for longer than the ceiling could ever cover is the whole process stopped, a collection
+    // or the machine paging. no fill target rides that out, raising for it left every sound 50 ms later for three
+    // minutes. skips counted just after one still belong to it -xlinka
+    private const long FrozenMs = TargetCeiling * 1000L / MixRate;
+    private const long FrozenGraceMs = 250;
 
     private volatile AudioStreamPlayer? _player;
     private volatile AudioStreamGeneratorPlayback? _playback;
@@ -47,6 +52,8 @@ public sealed class GodotAudioDeviceOutput : IAudioDeviceOutput
     private int _underruns;
     private long _openedAt;
     private long _lastStarvedAt;
+    private long _lastWriteAt;
+    private long _frozenAt = long.MinValue / 2;
 
     public int SampleRate => MixRate;
 
@@ -125,6 +132,7 @@ public sealed class GodotAudioDeviceOutput : IAudioDeviceOutput
 
             playback.PushBuffer(MemoryMarshal.Cast<StereoSample, Vector2>(frames));
             _queued += frames.Length;
+            _lastWriteAt = System.Environment.TickCount64;
         }
         catch
         {
@@ -279,8 +287,13 @@ public sealed class GodotAudioDeviceOutput : IAudioDeviceOutput
         if (skips > seen)
         {
             Interlocked.Add(ref _underruns, skips - seen);
-            _target = Math.Min(TargetCeiling, _target + TargetRaise);
-            Volatile.Write(ref _lastStarvedAt, now);
+            if (now - _lastWriteAt > FrozenMs)
+                _frozenAt = now;
+            if (now - _frozenAt > FrozenGraceMs)
+            {
+                _target = Math.Min(TargetCeiling, _target + TargetRaise);
+                Volatile.Write(ref _lastStarvedAt, now);
+            }
         }
         else if (now - Volatile.Read(ref _lastStarvedAt) >= LowerAfterMs && _target > TargetFloor)
         {

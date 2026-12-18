@@ -268,7 +268,7 @@ public sealed partial class AccountWidgetPreset
 
     private void BuildFlowShell()
     {
-        var host = Dash?.Slot;
+        var host = Dash?.FaceSlot;
         if (host == null)
             return;
         _flowBackdrop = host.AddSlot("AccountFlowBackdrop");
@@ -778,6 +778,8 @@ public sealed partial class AccountWidgetPreset
             _flowErrors[Focus.NewName] = AccountFlowLocale.ErrorNameTaken.Resolve();
         else if (refusal.Status == HttpStatusCode.TooManyRequests)
             SetFlowStatus(AccountFlowLocale.ErrorTooMany, DashTheme.Warning);
+        else if (refusal.Status == HttpStatusCode.Locked)
+            SetFlowStatus(AccountFlowLocale.ErrorSuspended, DashTheme.Negative);
         else if (refusal.Status == HttpStatusCode.BadRequest)
             ReadFieldErrors(refusal.RawBody, refusal.Message);
         else

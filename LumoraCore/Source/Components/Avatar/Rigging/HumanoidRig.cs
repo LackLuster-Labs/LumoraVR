@@ -147,6 +147,19 @@ public class HumanoidRig : Component, ILiveInspectorBody, IInspectorActionHandle
 
     // Bones is a discovered worker member (readonly field), no OnAwake construction. ForwardAxis defaults to null
 
+    // listed per world for the rig-under-an-object question, see HumanoidRigs - xlinka
+    public override void OnAwake()
+    {
+        base.OnAwake();
+        HumanoidRigs.Add(this);
+    }
+
+    public override void OnDestroy()
+    {
+        HumanoidRigs.Remove(this);
+        base.OnDestroy();
+    }
+
     public Slot TryGetBone(BodyNode boneType)
     {
         if (Bones.TryGetValue(boneType, out var reference) && reference.Target != null)

@@ -77,8 +77,14 @@ public sealed partial class SettingsScreen
         AddPage(path, PhotosPath, "camera", "Settings.Interface.Section.Photos".AsLocale("Photos"),
             "Settings.Page.Photos.Blurb".AsLocale("Taking photos and where they go"));
 
-        Header(path, "Menu", "Settings.Interface.Section.LookFeel".AsLocale("Look & Feel"));
-        _entries.Add(path, ModeChoice());
+        // ahead of everything, the rows that come and go with a headset sit right under the mode
+        _entries.Add(path, new ListingHeader(path + ".h.Menu", "Settings.Interface.Section.LookFeel".AsLocale("Look & Feel")) { Order = StandOrder - 2 });
+        var mode = ModeChoice();
+        mode.Order = StandOrder - 1;
+        _entries.Add(path, mode);
+        _standRows.Clear();
+        _standBack = null;
+        FollowStandRows();
         // screens only, in VR the panel is sized by stretching it
         if (DrawsOwnScreen)
         {

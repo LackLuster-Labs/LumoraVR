@@ -61,8 +61,12 @@ public sealed class TrackerCalibration : Component
     // small enough that it never overrides where the user put the puck
     private const float RoleTieBreak = 0.01f;
 
-    // a puck about as near a real joint as a stand-in goes to the joint, losing the hips costs more than a chest
+    // a puck about as near a real joint as a stand-in goes to the joint, losing an elbow costs more than a wrist
     private const float StandInBias = 0.05f;
+
+    // a lone puck on the belly goes to the hips unless it sits well up the chest. hips left untracked cost the whole
+    // body, a chest left untracked only the twist. a puck the runtime calls a chest pays nothing - xlinka
+    private const float ChestBias = 0.06f;
 
     private const float HandReach = 0.08f;
 
@@ -100,7 +104,7 @@ public sealed class TrackerCalibration : Component
         public float Radius;
     }
 
-    // stand ins give chest and wrist trackers a calibration position, they have no handle and drive nothing
+    // stand ins give wrist trackers a calibration position, they have no handle and drive nothing
     private sealed class JointBall
     {
         public BodyNode Node;
@@ -336,7 +340,7 @@ public sealed class TrackerCalibration : Component
         bool anyJoint = false;
         foreach (var node in TrackerRoles.Mappable)
         {
-            if (humanoid.TryGetBone(node) is { IsDestroyed: false })
+            if (TrackerFit.BoneOf(humanoid, node) != null)
             {
                 anyJoint = true;
                 break;
@@ -509,6 +513,7 @@ public sealed class TrackerCalibration : Component
         ReleaseClaimedJoints();
         TrackerBody.Note(_fitJoints);
         _userRoot?.Slot?.GetComponent<TrackerSlotManager>()?.NoteCalibrated(_avatarRoot!, _written);
+        TakeHeightFromStance(input);
 
         Buzz(input, 1f, 0.25f);
         SetMessage(ResultText(names));
@@ -926,14 +931,13 @@ public sealed class TrackerCalibration : Component
 
         foreach (var node in TrackerRoles.Mappable)
         {
-            var bone = rig.TryGetBone(node);
-            if (bone == null || bone.IsDestroyed)
+            var bone = TrackerFit.BoneOf(rig, node);
+            if (bone == null)
                 continue;
             var ball = AddGuide("Joint " + node, GuideRadius(bone, scale), Dim(FillFor(node)));
             ball.Slot.GlobalPosition = bone.GlobalPosition;
             _joints.Add(new JointBall { Node = node, Bone = bone, Ball = ball, Valid = true, Position = bone.GlobalPosition });
         }
-        AddStandIn(BodyNode.Chest, rig.TryGetBone(BodyNode.Chest) ?? rig.TryGetBone(BodyNode.UpperChest));
         AddStandIn(BodyNode.LeftHand, rig.TryGetBone(BodyNode.LeftHand));
         AddStandIn(BodyNode.RightHand, rig.TryGetBone(BodyNode.RightHand));
 
@@ -1011,8 +1015,8 @@ public sealed class TrackerCalibration : Component
         float radius = JointRadius * scale;
         foreach (var node in TrackerRoles.Mappable)
         {
-            var other = _rig?.TryGetBone(node);
-            if (other == null || other.IsDestroyed || other == bone)
+            var other = TrackerFit.BoneOf(_rig, node);
+            if (other == null || other == bone)
                 continue;
             float distance = float3.Distance(bone.GlobalPosition, other.GlobalPosition);
             if (distance > 1e-4f * scale)
@@ -1382,7 +1386,7 @@ public sealed class TrackerCalibration : Component
                 var joint = _joints[j];
                 if (!joint.Valid)
                     continue;
-                // a wrist/chest/prop role must never steal a nearby elbow or hip - xlinka
+                // a wrist/shoulder/prop role must never steal a nearby elbow or hip - xlinka
                 if (tracker.Role != TrackerRole.None && !TrackerRoles.IsMappable(tracker.Suggested)
                     && tracker.Suggested != joint.Node)
                     continue;
@@ -1394,6 +1398,8 @@ public sealed class TrackerCalibration : Component
                     key -= RoleTieBreak * scale;
                 if (joint.StandIn)
                     key += StandInBias * scale;
+                else if (joint.Node == BodyNode.Chest && tracker.Suggested != BodyNode.Chest)
+                    key += ChestBias * scale;
                 if (key > maxDistance)
                     continue;
                 _matcher.Offer(t, j, key / maxDistance);
@@ -1551,7 +1557,7 @@ public sealed class TrackerCalibration : Component
     }
 
     // a camera or keyboard puck is a prop and left out. one labelled for a part with no joint to drive gets named so a
-    // chest tracker doesnt read as a failed one
+    // shoulder tracker doesnt read as a failed one
     private void CountUnpaired(TrackerRole role)
     {
         if (role is TrackerRole.Camera or TrackerRole.Keyboard)
@@ -1596,6 +1602,29 @@ public sealed class TrackerCalibration : Component
             else if (claimed && !claimant && TrackerMappingStore.SetEnabled(mapping.UniqueID, false))
                 LumoraLogger.Debug($"TrackerCalibration: {NodeLabel(mapping.Node)} went to another tracker, older mapping disabled");
         }
+    }
+
+    // a cm under what the height setting steps in, the same height
+    private const float HeightStep = 0.01f;
+
+    // the person holds still and straight for the T-pose, so the headset here is their real eye height. the avatar is
+    // sized from the height setting and calibration puts its eyes on the headset, so a setting taller than the person
+    // sinks the feet through the floor and the floor pin folds the knees, shorter stretches the legs. a stance read
+    // the way the height measure reads one sets it, the trackers refit to the new size by themselves once this closes
+    // - xlinka
+    private static void TakeHeightFromStance(InputInterface input)
+    {
+        if (!HeightMeasure.CanOffer(input) || input.HeadDevice is not { IsTracked: true } head)
+            return;
+        float eyes = head.Position.Y;
+        if (!float.IsFinite(eyes) || eyes < HeightMeasure.LowestStandingEyes || eyes > HeightMeasure.HighestEyes)
+            return;
+        float metres = MathF.Round(BodyHeight.FromEyes(eyes), 2);
+        float before = EngineSettings.UserHeight;
+        if (MathF.Abs(metres - before) < HeightStep)
+            return;
+        EngineSettings.UserHeight = metres;
+        LumoraLogger.Log($"TrackerCalibration: height {before:F2} m -> {metres:F2} m from the T-pose stance (eyes {eyes:F2} m)");
     }
 
     // tracker-local bone pose in user-root units with elbow/knee bend facing instead of bone rotation

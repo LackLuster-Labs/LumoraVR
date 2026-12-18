@@ -20,6 +20,7 @@ internal enum JoinProblem
     OtherVersion,
     CantReach,
     Closed,
+    NeedsAccount,
 }
 
 // a failed join in plain words. the host's own sentence stays underneath as the detail, the headline says what it
@@ -42,6 +43,8 @@ internal sealed class JoinFailure
     private static readonly LocaleText ReachHint = "Worlds.JoinFail.Reach.Hint".AsLocale("The host may have left or their connection is down. Try again in a moment.");
     private static readonly LocaleText ClosedTitle = "Worlds.JoinFail.Closed".AsLocale("That session has ended");
     private static readonly LocaleText ClosedHint = "Worlds.JoinFail.Closed.Hint".AsLocale("Its host closed it. Start your own session of this world or pick another.");
+    private static readonly LocaleText AccountTitle = "Worlds.JoinFail.NeedsAccount".AsLocale("You need an account to join public sessions");
+    private static readonly LocaleText AccountHint = "Worlds.JoinFail.NeedsAccount.Hint".AsLocale("Sign in or make one. Without an account you can still join sessions on your own network.");
     private static readonly LocaleText OtherTitle = "Worlds.JoinFail.Other".AsLocale("The join didn't work");
     private static readonly LocaleText OtherHint = "Worlds.JoinFail.Other.Hint".AsLocale("Try again, or pick another session.");
 
@@ -69,6 +72,9 @@ internal sealed class JoinFailure
         var problem = Classify(raw);
         if (problem == JoinProblem.Other)
             problem = Classify(shown);
+        // the account sentence is the headline and the hint together, as the detail it would only say it all twice
+        if (problem == JoinProblem.NeedsAccount)
+            return new JoinFailure(problem, operation.WorldName ?? string.Empty, AccountTitle.Resolve());
         return new JoinFailure(problem, operation.WorldName ?? string.Empty, shown.Length > 0 ? shown : BuildRefusals.Localize(raw));
     }
 
@@ -82,6 +88,7 @@ internal sealed class JoinFailure
         JoinProblem.OtherVersion => VersionTitle,
         JoinProblem.CantReach => ReachTitle,
         JoinProblem.Closed => ClosedTitle,
+        JoinProblem.NeedsAccount => AccountTitle,
         _ => OtherTitle,
     };
 
@@ -95,6 +102,7 @@ internal sealed class JoinFailure
         JoinProblem.OtherVersion => VersionHint,
         JoinProblem.CantReach => ReachHint,
         JoinProblem.Closed => ClosedHint,
+        JoinProblem.NeedsAccount => AccountHint,
         _ => OtherHint,
     };
 
@@ -121,6 +129,9 @@ internal sealed class JoinFailure
 
         if (text == EmailJoinGate.Refusal || text == EmailJoinGate.Unverifiable)
             return JoinProblem.NeedsEmail;
+
+        if (text == GuestDoor.Refusal || text == GuestDoor.RefusalText.Resolve())
+            return JoinProblem.NeedsAccount;
 
         if (text == SessionModeration.KickedRefusal || text == SessionModeration.BannedRefusal
             || text == SessionModeration.KickedRefusalText.Resolve() || text == SessionModeration.BannedRefusalText.Resolve()

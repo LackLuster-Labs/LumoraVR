@@ -20,6 +20,7 @@ public partial class SessionConnectionManager
     private static readonly TimeSpan AccountClaimLifetime = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan AccountClaimSpacing = TimeSpan.FromSeconds(2);
     private const int MaxAccountFieldLength = 128;
+    private static readonly TimeSpan AccountChangeMargin = TimeSpan.FromMilliseconds(250);
 
     private sealed class PendingClaim
     {
@@ -32,6 +33,8 @@ public partial class SessionConnectionManager
     private readonly Dictionary<IConnection, PendingClaim> _pendingClaims = new();
     private readonly Dictionary<IConnection, DateTime> _settling = new();
     private readonly Dictionary<IConnection, DateTime> _lastClaimAt = new();
+    private DateTime _accountChangeSent = DateTime.MinValue;
+    private int _accountChangeWaiting;
 
     public void SendAccountChange()
     {
@@ -39,6 +42,24 @@ public partial class SessionConnectionManager
         var host = HostConnection;
         if (world == null || world.IsAuthority || host == null)
             return;
+
+        // the host drops a claim that lands inside its spacing, so a second save that quick waits the spacing out
+        // instead of the room keeping the first look -xlinka
+        var wait = _accountChangeSent + AccountClaimSpacing + AccountChangeMargin - DateTime.UtcNow;
+        if (wait > TimeSpan.Zero)
+        {
+            if (System.Threading.Interlocked.Exchange(ref _accountChangeWaiting, 1) == 0)
+            {
+                _ = Task.Delay(wait).ContinueWith(_ =>
+                {
+                    System.Threading.Interlocked.Exchange(ref _accountChangeWaiting, 0);
+                    if (!world.IsDestroyed)
+                        world.RunSynchronously(SendAccountChange);
+                }, TaskScheduler.Default);
+            }
+            return;
+        }
+        _accountChangeSent = DateTime.UtcNow;
 
         var cdn = Engine.Current?.CDNClient;
         bool hasAccount = cdn != null && cdn.HasAccountIdentity;
@@ -78,6 +99,12 @@ public partial class SessionConnectionManager
             if (IsMature)
             {
                 DisconnectUser(user, AgeJoinGate.GuestRefusal);
+                return;
+            }
+            // nor anywhere off the local network
+            if (!GuestDoor.IsLocalConnection(connection))
+            {
+                DisconnectUser(user, GuestDoor.Refusal);
                 return;
             }
             user.ApplyAccount(null, user.MachineID.Value);
@@ -162,7 +189,7 @@ public partial class SessionConnectionManager
             return;
         }
 
-        (AccountCard card, bool forceSilenced)? verified = null;
+        (AccountCard card, bool forceSilenced, IReadOnlyList<string> devices)? verified = null;
         try
         {
             verified = await VerifyAccountAsync(claim.AccountId, claim.SessionId, claim.Nonce,
@@ -191,14 +218,19 @@ public partial class SessionConnectionManager
                     DisconnectUser(user, AgeJoinGate.Refusal);
                     return;
                 }
+                if (!GuestDoor.IsLocalConnection(connection))
+                {
+                    DisconnectUser(user, GuestDoor.Refusal);
+                    return;
+                }
                 user.ApplyAccount(null, user.MachineID.Value);
                 ForgetLogin(connection);
                 LumoraLogger.Warn($"[lnl] {connection.Identifier} claimed account '{claim.AccountId}' and could not prove it; shown as '{user.UserName.Value}'");
                 return;
             }
 
-            var (card, forceSilenced) = verified.Value;
-            if (Lumora.Core.Security.BanManager.IsBanned(card.AccountId, user.MachineID.Value, world))
+            var (card, forceSilenced, devices) = verified.Value;
+            if (Lumora.Core.Security.BanManager.IsBanned(card.AccountId, user.MachineID.Value, world, devices))
             {
                 DisconnectUser(user, "signed in as an account banned from this world");
                 return;
@@ -211,6 +243,7 @@ public partial class SessionConnectionManager
             }
 
             user.ApplyAccount(card, user.MachineID.Value);
+            Lumora.Core.Security.BanManager.RememberDevices(user, devices);
             RememberLogin(connection, card.AccountId, claim.SessionId);
             if (forceSilenced)
                 user.IsSilenced.Value = true;

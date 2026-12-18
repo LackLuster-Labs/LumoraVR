@@ -57,6 +57,17 @@ public static class ContextMenuDial
 
     public static string Percent(float value) => $"{MathF.Round(Clamp01(value) * 100f):0}%";
 
+    // counted from a zero somewhere in the range, the longer side of it is a hundred
+    public static string Percent(float value, float zero)
+    {
+        zero = Clamp01(zero);
+        if (zero <= 0f)
+            return Percent(value);
+        float percent = MathF.Round((Clamp01(value) - zero) / MathF.Max(zero, 1f - zero) * 100f);
+        // a rounded -0 prints its sign
+        return $"{(percent == 0f ? 0f : percent):0}%";
+    }
+
     public sealed class Follower
     {
         private bool _armed;

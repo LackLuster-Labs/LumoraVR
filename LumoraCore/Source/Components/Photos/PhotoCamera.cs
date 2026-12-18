@@ -972,7 +972,8 @@ public class PhotoCamera : Component
                 input.ClaimHand(side, this);
             _claimed = side;
         }
-        if (input == null || side == Chirality.None)
+        // the trigger is dead on the hand the simple menu rides
+        if (input == null || side == Chirality.None || input.MenuHand == side)
             return;
         var hand = input.Actions?.Interaction(side);
         if (hand == null)

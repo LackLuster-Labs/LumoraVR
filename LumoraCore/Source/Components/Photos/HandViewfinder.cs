@@ -134,7 +134,7 @@ public class HandViewfinder : Component
         if (!_armed)
             return;
         var right = input.Actions?.Interaction(Chirality.Right);
-        if (right == null)
+        if (right == null || input.MenuHand == Chirality.Right)
             return;
         if (right.Primary.Pressed)
             Take(_held, "Hand viewfinder");

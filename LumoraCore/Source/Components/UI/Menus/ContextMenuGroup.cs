@@ -3,8 +3,8 @@
 
 namespace Lumora.Core.Components.UI;
 
-// order on the first ring, held object, the tool in that hand, the users own entries, then what the pointer is on. inside
-// a group its the order sources added them. ContextMenuRing has the actual places - xlinka
+// order on the first ring clockwise from the top, held object, the tool in that hand, the users own entries, then what the
+// pointer is on. inside a group its the order sources added them - xlinka
 public enum ContextMenuGroup
 {
     // held items = destroy, duplicate, save and what the held things offer

@@ -34,7 +34,7 @@ internal static class RagdollInspector
                 return;
             }
             InspectorUI.FixedRow(ui.Root, "MakeRagdoll", InspectorUI.RowHeight, out var make, ui.Root);
-            InspectorUI.RelayButton(make, rig, MakeIt, RagdollLocale.Make, 0f);
+            InspectorLook.Button(make, rig, MakeIt, RagdollLocale.Make, 0f, "body", size: WindowLook.ButtonSize);
             Note(ui, RagdollLocale.MakeHint);
             return;
         }
@@ -44,8 +44,8 @@ internal static class RagdollInspector
         InspectorStats.AddRow(ui, RagdollLocale.Title, RagdollLocale.Parts(doll.Parts.Count, sum.ToString("0.##")));
         InspectorUI.FixedRow(ui.Root, "Ragdoll", InspectorUI.RowHeight, out var row, ui.Root);
         InspectorUI.Columns(row, "Buttons");
-        InspectorUI.RelayButton(row, rig, SwitchIt, doll.Limp.Value ? RagdollLocale.GetUp : RagdollLocale.Fall, 0f);
-        InspectorUI.RelayButton(row, rig, RemoveIt, RagdollLocale.Remove, 0f);
+        InspectorLook.Button(row, rig, SwitchIt, doll.Limp.Value ? RagdollLocale.GetUp : RagdollLocale.Fall, 0f, "pose", size: WindowLook.ButtonSize);
+        InspectorLook.Button(row, rig, RemoveIt, RagdollLocale.Remove, 0f, "trash", InspectorLook.Tone.Danger, WindowLook.ButtonSize);
     }
 
     private static void Note(UIBuilder ui, in LocaleText text)

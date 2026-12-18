@@ -67,7 +67,7 @@ public sealed class NameplatePress : Component, ILaserPointerTarget
         if (t <= 0f)
             return false;
         var local = from + along * t;
-        if (MathF.Abs(local.x) > size.x * 0.5f || MathF.Abs(local.y) > size.y * 0.5f)
+        if ((MathF.Abs(local.x) > size.x * 0.5f || MathF.Abs(local.y) > size.y * 0.5f) && !OnPicture(local))
             return false;
 
         var point = space.LocalPointToGlobal(local);
@@ -77,6 +77,17 @@ public sealed class NameplatePress : Component, ILaserPointerTarget
             return false;
         hit = new LaserPointerHit(distance, point);
         return true;
+    }
+
+    // the picture hangs half off the plates left edge, that half presses too
+    private bool OnPicture(in float3 local)
+    {
+        var body = Manager is { IsDestroyed: false } manager ? manager.Body : null;
+        if (body == null || body.PictureRadius <= 0f)
+            return false;
+        var centre = body.PictureCentre;
+        float dx = local.x - centre.x, dy = local.y - centre.y;
+        return dx * dx + dy * dy <= body.PictureRadius * body.PictureRadius;
     }
 
     public void UpdateLaserPointer(InteractionBeam laser, int pointerId, in float3 rayOrigin, in float3 rayDirection, bool isPressed)

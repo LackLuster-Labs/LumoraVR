@@ -38,12 +38,22 @@ public sealed class PanelPlacement : Component
     private float _animTo = 1f;
     private float _animSeconds;
     private Action? _animDone;
+    // eases from where it was put down to where it belongs, in the anchor frame
+    private float _ease = 1f;
+    private float _easeSeconds;
+    private float3 _easePosition;
+    private floatQ _easeRotation = floatQ.Identity;
+    private float _easeScale = 1f;
+    // the hand slot it hangs under and where it goes back to
+    private Slot? _perch;
+    private Slot? _home;
     // headset origin frame at the last update, to detect a jump to another
     private World? _originWorld;
     private UserRoot? _originRoot;
     private Slot? _originSlot;
     private float3 _originPosition;
     private floatQ _originRotation = floatQ.Identity;
+    private float _originScale = 1f;
     private bool _originSeen;
 
     public PanelAnchor Mode { get; private set; } = PanelAnchor.World;
@@ -55,6 +65,14 @@ public sealed class PanelPlacement : Component
     public bool Pending { get; private set; }
     public bool Held { get; set; }
     public bool Animating => _animStart >= 0;
+    // offsets, resting size and the follow limits count in the users own metres, so it stays the same to the eye at any
+    // size they are. windows keep room metres
+    public bool InTheirMetres { get; set; }
+    // how far the head may go before a Follow panel comes after it
+    public float FollowsFromMetres { get; set; } = FollowDistance;
+    public float FollowsFromDegrees { get; set; } = FollowAngle;
+
+    private float Metre => InTheirMetres ? UserspaceScale() : 1f;
 
     // mode, offset or rest pose changed, whatever persists the layout saves it again
     public new event Action? Changed;
@@ -230,6 +248,160 @@ public sealed class PanelPlacement : Component
         Settle();
     }
 
+    // stands at a pose given in the modes frame, at once or eased there from where it is now. Follow takes the view it has
+    // when placed, an eased one keeps the view it already hangs on - xlinka
+    public void Place(PanelAnchor mode, Chirality side, in float3 position, in floatQ rotation, float scale, float easeSeconds = 0f)
+    {
+        if (mode != PanelAnchor.Wrist || side != Side)
+            LeaveHand();
+        if (easeSeconds > 0f && Mode == mode && TryAnchor(out var from, out var fromTurn))
+        {
+            var inverse = fromTurn.Inverse;
+            _easePosition = inverse * (Slot.GlobalPosition - from) * (1f / Metre);
+            _easeRotation = (inverse * Slot.GlobalRotation).Normalized;
+            _easeScale = MathF.Abs(Slot.GlobalScale.y) / Metre;
+            _easeSeconds = easeSeconds;
+            _ease = 0f;
+        }
+        else
+        {
+            _ease = 1f;
+            _anchorValid = false;
+            _following = false;
+        }
+        Mode = mode;
+        Side = side;
+        Pending = false;
+        OffsetPosition = position;
+        OffsetRotation = rotation;
+        _restScale = scale;
+        Stand();
+    }
+
+    // stays in the room right where it is
+    public void Pin()
+    {
+        LeaveHand();
+        _ease = 1f;
+        Mode = PanelAnchor.World;
+        _anchorValid = false;
+    }
+
+    // on the anchor it has, without stepping anything
+    public void Stand()
+    {
+        if (Mode == PanelAnchor.Wrist && InTheirMetres)
+        {
+            Perch();
+            return;
+        }
+        if (Mode is not (PanelAnchor.Follow or PanelAnchor.Wrist) || !TryAnchor(out var position, out var rotation))
+            return;
+        float metre = Metre;
+        var offset = OffsetPosition;
+        var turn = OffsetRotation;
+        if (_ease < 1f)
+        {
+            float t = _ease * _ease * (3f - 2f * _ease);
+            offset = float3.Lerp(_easePosition, offset, t);
+            turn = floatQ.Slerp(_easeRotation, turn, t);
+        }
+        Slot.GlobalPosition = position + rotation * (offset * metre);
+        Slot.GlobalRotation = rotation * turn;
+        if (InTheirMetres && !Animating)
+            SetScale(1f);
+    }
+
+    // under the hand, not just put where it is every frame. whatever hangs under a tracked slot is moved once more right
+    // before the draw with the newest pose, the hand with it, and a panel beside that swims against the hand like shit
+    // it hangs on the users own rig so it has their size from there - xlinka
+    private void Perch()
+    {
+        var hand = UserspacePointer.ForSide(Side)?.Slot;
+        if (hand == null || hand.IsDestroyed)
+            return;
+        if (!ReferenceEquals(_perch, hand))
+        {
+            LeaveHand();
+            _home = Slot.Parent;
+            _perch = hand;
+            hand.OnPrepareDestroy += OnHandGone;
+            Slot.SetParent(hand, preserveGlobalTransform: false);
+        }
+        if (Slot.LocalPosition.Value != OffsetPosition)
+            Slot.LocalPosition.Value = OffsetPosition;
+        if (Slot.LocalRotation.Value != OffsetRotation)
+            Slot.LocalRotation.Value = OffsetRotation;
+        if (!Animating)
+            SetScale(1f);
+    }
+
+    // the rig gets rebuilt now and then, a panel still under it would go with it and take the whole menu along
+    private void OnHandGone(Slot hand) => LeaveHand();
+
+    private void LeaveHand()
+    {
+        if (_perch == null)
+            return;
+        _perch.OnPrepareDestroy -= OnHandGone;
+        _perch = null;
+        if (Slot is { IsDestroyed: false } && _home is { IsDestroyed: false })
+            Slot.SetParent(_home, preserveGlobalTransform: true);
+    }
+
+    public override void OnDestroy()
+    {
+        if (_perch != null)
+            _perch.OnPrepareDestroy -= OnHandGone;
+        _perch = null;
+        base.OnDestroy();
+    }
+
+    private float RestScale => (_ease < 1f ? _easeScale + (_restScale - _easeScale) * _ease * _ease * (3f - 2f * _ease) : _restScale)
+        * (_perch != null ? 1f : Metre);
+
+    private void SetScale(float factor)
+    {
+        var scale = float3.One * (RestScale * factor);
+        if (Slot.LocalScale.Value != scale)
+            Slot.LocalScale.Value = scale;
+    }
+
+    // the frame the offsets count in right now, the place a Follow panel hangs on and not the head itself
+    public bool TryAnchorPose(out float3 position, out floatQ rotation) => TryAnchor(out position, out rotation);
+
+    // no body in the focused world, a join or a respawn under way. the rig of this space still has the headset
+    private bool TryOwnHead(out float3 position, out floatQ rotation)
+    {
+        position = default;
+        rotation = floatQ.Identity;
+        if (World?.LocalUser?.Root is not { IsDestroyed: false, HeadSlot: { IsDestroyed: false } head })
+            return false;
+        position = head.GlobalPosition;
+        rotation = YawOf(head.GlobalRotation);
+        return true;
+    }
+
+    private bool TryAnchor(out float3 position, out floatQ rotation)
+    {
+        if (Mode != PanelAnchor.Follow)
+            return TryFrame(Mode, Side, out position, out rotation);
+        if (!_anchorValid)
+        {
+            if (!TryHeadFrame(out _anchorPosition, out _anchorRotation) && !(InTheirMetres && TryOwnHead(out _anchorPosition, out _anchorRotation)))
+            {
+                position = default;
+                rotation = floatQ.Identity;
+                return false;
+            }
+            _anchorValid = true;
+            _following = false;
+        }
+        position = _anchorPosition;
+        rotation = _anchorRotation;
+        return true;
+    }
+
     public void Settle()
     {
         _restScale = Slot.LocalScale.Value.y;
@@ -343,14 +515,28 @@ public sealed class PanelPlacement : Component
 
     public void Appear()
     {
-        _restScale = Slot.LocalScale.Value.y > 0f ? Slot.LocalScale.Value.y : _restScale;
+        KeepRestScale();
         StartScale(AppearFrom, 1f, AppearSeconds, null);
     }
 
     public void Vanish(Action done)
     {
-        _restScale = Slot.LocalScale.Value.y > 0f ? Slot.LocalScale.Value.y : _restScale;
+        KeepRestScale();
         StartScale(1f, AppearFrom, VanishSeconds, done);
+    }
+
+    // drops an animation where it is, its done never runs
+    public void StopAnimation()
+    {
+        _animStart = -1;
+        _animDone = null;
+        SetScale(1f);
+    }
+
+    private void KeepRestScale()
+    {
+        if (!InTheirMetres && Slot.LocalScale.Value.y > 0f)
+            _restScale = Slot.LocalScale.Value.y;
     }
 
     private void StartScale(float from, float to, float seconds, Action? done)
@@ -360,7 +546,7 @@ public sealed class PanelPlacement : Component
         _animSeconds = seconds;
         _animDone = done;
         _animStart = World?.Time.TotalTime ?? 0.0;
-        Slot.LocalScale.Value = float3.One * (_restScale * from);
+        Slot.LocalScale.Value = float3.One * (RestScale * from);
     }
 
     private void StepAnimation()
@@ -370,7 +556,7 @@ public sealed class PanelPlacement : Component
         float t = _animSeconds <= 0f ? 1f : (float)((World.Time.TotalTime - _animStart) / _animSeconds);
         if (t >= 1f)
         {
-            Slot.LocalScale.Value = float3.One * (_restScale * _animTo);
+            Slot.LocalScale.Value = float3.One * (RestScale * _animTo);
             _animStart = -1;
             var done = _animDone;
             _animDone = null;
@@ -378,34 +564,32 @@ public sealed class PanelPlacement : Component
             return;
         }
         float eased = 1f - (1f - t) * (1f - t) * (1f - t);
-        Slot.LocalScale.Value = float3.One * (_restScale * (_animFrom + (_animTo - _animFrom) * eased));
+        Slot.LocalScale.Value = float3.One * (RestScale * (_animFrom + (_animTo - _animFrom) * eased));
     }
 
     public override void OnLateUpdate(float delta)
     {
         base.OnLateUpdate(delta);
         StepAnimation();
-        bool jumped = StepOrigin(out var shift, out var turn);
+        bool jumped = StepOrigin(out var shift, out var turn, out float grow);
         if (Pending)
         {
             TryPlacePending();
             return;
         }
         if (jumped)
-            Carry(shift, turn);
+            Carry(shift, turn, grow);
         if (Held)
             return;
+        if (_ease < 1f)
+            _ease = MathF.Min(1f, _ease + delta / _easeSeconds);
         switch (Mode)
         {
             case PanelAnchor.Facing:
                 FaceViewer();
                 break;
             case PanelAnchor.Wrist:
-                if (TryHandFrame(Side, out var hand, out var handRotation))
-                {
-                    Slot.GlobalPosition = hand + handRotation * OffsetPosition;
-                    Slot.GlobalRotation = handRotation * OffsetRotation;
-                }
+                Stand();
                 break;
             case PanelAnchor.Follow:
                 Follow(delta);
@@ -415,17 +599,26 @@ public sealed class PanelPlacement : Component
 
     // Follow panels ride locomotion at once, only tracked head motion eases
     // World and Facing stay put unless the view switches origin -xlinka
-    private bool StepOrigin(out float3 shift, out floatQ turn)
+    private bool StepOrigin(out float3 shift, out floatQ turn, out float grow)
     {
         shift = float3.Zero;
         turn = floatQ.Identity;
+        grow = 1f;
         if (!TryOriginFrame(out var world, out var root, out var frame, out var position, out var rotation))
             return false;
+        // a root out where nothing stands gets rebuilt next frame, at 1e33 and back theres nothing left of the offsets
+        if (InTheirMetres && frame != null && !UserRoot.CanStand(position, rotation))
+            return false;
+        float scale = Metre;
         bool jumped = _originSeen && (!ReferenceEquals(world, _originWorld) || !ReferenceEquals(root, _originRoot)
             || !ReferenceEquals(frame, _originSlot)
-            || (Mode == PanelAnchor.Follow && (position != _originPosition || rotation != _originRotation)));
+            || (Mode == PanelAnchor.Follow && (position != _originPosition || rotation != _originRotation || scale != _originScale)));
         if (jumped)
-            FrameShift(_originPosition, _originRotation, position, rotation, out shift, out turn);
+        {
+            grow = scale / _originScale;
+            FrameShift(_originPosition * grow, _originRotation, position, rotation, out shift, out turn);
+        }
+        _originScale = scale;
         _originWorld = world;
         _originRoot = root;
         _originSlot = frame;
@@ -437,16 +630,16 @@ public sealed class PanelPlacement : Component
 
     // moves into the view's new frame keeping its place around the user, dash closed or not
     // Follow anchor goes too, kept level. Wrist rides the hand which already moved, a carried one rides the holding hand
-    private void Carry(in float3 shift, in floatQ turn)
+    private void Carry(in float3 shift, in floatQ turn, float grow)
     {
         if (Mode == PanelAnchor.Follow && _anchorValid)
         {
-            _anchorPosition = shift + turn * _anchorPosition;
+            _anchorPosition = shift + turn * (_anchorPosition * grow);
             _anchorRotation = YawOf(turn * _anchorRotation);
         }
         if (Mode == PanelAnchor.Wrist || Slot.GetComponent<Grabbable>() is { IsGrabbed: true })
             return;
-        Slot.GlobalPosition = shift + turn * Slot.GlobalPosition;
+        Slot.GlobalPosition = shift + turn * (Slot.GlobalPosition * grow);
         Slot.GlobalRotation = turn * Slot.GlobalRotation;
     }
 
@@ -460,20 +653,20 @@ public sealed class PanelPlacement : Component
             _anchorRotation = yaw;
             _anchorValid = true;
         }
-        float distance = (head - _anchorPosition).Length;
+        float metre = Metre;
+        float distance = (head - _anchorPosition).Length / metre;
         float angle = AngleDegrees(yaw, _anchorRotation);
-        if (distance >= FollowDistance || angle >= FollowAngle)
+        if (distance >= FollowsFromMetres || angle >= FollowsFromDegrees)
             _following = true;
         if (_following)
         {
             float k = MathF.Min(1f, delta * FollowSpeed);
             _anchorPosition = float3.Lerp(_anchorPosition, head, k);
             _anchorRotation = floatQ.Slerp(_anchorRotation, yaw, k);
-            if ((head - _anchorPosition).Length <= SettleDistance && AngleDegrees(yaw, _anchorRotation) <= SettleAngle)
+            if ((head - _anchorPosition).Length / metre <= SettleDistance && AngleDegrees(yaw, _anchorRotation) <= SettleAngle)
                 _following = false;
         }
-        Slot.GlobalPosition = _anchorPosition + _anchorRotation * OffsetPosition;
-        Slot.GlobalRotation = _anchorRotation * OffsetRotation;
+        Stand();
     }
 
     private static float AngleDegrees(in floatQ a, in floatQ b)

@@ -36,6 +36,16 @@ public abstract class NodeBoard
     {
         public ulong Frame = ulong.MaxValue;
         public long Spent;
+        public int Boards;
+        public int Nodes;
+    }
+
+    // checks begun this world frame, for a slow frame's line to say a big graph's nodes were read again - xlinka
+    internal static (int Boards, int Nodes, double Ms) ChecksThisFrame(World world)
+    {
+        if (!CheckTurns.TryGetValue(world, out var turn) || turn.Frame != world.Time.UpdateIndex)
+            return default;
+        return (turn.Boards, turn.Nodes, turn.Spent * 1000.0 / Stopwatch.Frequency);
     }
 
     private static readonly ConditionalWeakTable<World, CheckTurn> CheckTurns = new();
@@ -216,6 +226,8 @@ public abstract class NodeBoard
         {
             turn.Frame = frame;
             turn.Spent = 0;
+            turn.Boards = 0;
+            turn.Nodes = 0;
         }
         else if (turn.Spent * 1000.0 / Stopwatch.Frequency >= CheckBudgetMs)
         {
@@ -224,6 +236,8 @@ public abstract class NodeBoard
         long since = Stopwatch.GetTimestamp();
         BeginCheck();
         turn.Spent += Stopwatch.GetTimestamp() - since;
+        turn.Boards++;
+        turn.Nodes += _checkingBuild?.Nodes.Count ?? 0;
     }
 
     // only reading the nodes has to be on this thread, the json round trip and the hash both serialise the whole graph

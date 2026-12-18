@@ -19,7 +19,7 @@ public class ContextMenuRootEntry : Component
 
     public readonly Sync<int>    Priority  = new();
 
-    // plate colour and word colour, white = none like on ContextMenuEntry
+    // slice colour and word colour, white = none like on ContextMenuEntry
     public readonly Sync<colorHDR> Tint     = new();
     public readonly Sync<colorHDR> TextTint = new();
 

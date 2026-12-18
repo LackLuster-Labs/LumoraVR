@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <LangVersion>13</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>Lumora.Device</RootNamespace>
+    <AssemblyName>LumoraDevice</AssemblyName>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <Description>Hashed machine identifiers for account safety.</Description>
+    <Company>Lumora Project</Company>
+    <Product>LumoraDevice</Product>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+
+  <!-- leaf on purpose, no references. the identifier readers stay out of the engine and desktop assemblies so
+       neither carries firmware and TPM reads next to everything else -xlinka -->
+</Project>

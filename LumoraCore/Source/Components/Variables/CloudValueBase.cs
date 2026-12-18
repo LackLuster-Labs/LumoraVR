@@ -46,7 +46,9 @@ public abstract class CloudValueBase<T> : CloudVariableLink<T>
         _lastSet = false;
         if (!soft && !EqualityComparer<T>.Default.Equals(TargetField.Value, SyncCoder.GetDefault<T>()))
             TargetField.Value = SyncCoder.GetDefault<T>();
-        if (Linked.Value)
+        // every machine lets go of its old key, only one that may change this writes it. everyone else showed the
+        // updater's flag anyway and their try on someone's worn value was refused - xlinka
+        if (Linked.Value && Linked.IsWriteAllowedQuietly())
             Linked.Value = false;
     }
 }

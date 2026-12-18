@@ -18,35 +18,45 @@ jobs:
         with:
           fetch-depth: 0
 
+      # file names come from whoever opened the pr. they only ever travel in env vars, never pasted into a script or
+      # a shell line, and the log is fenced so a name cant pass for a runner command - xlinka
       - name: Check for .old.N files in PR diff
         id: check
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
-          git fetch origin ${{ github.base_ref }}
-          CHANGED_FILES=$(git diff --name-only --diff-filter=ACMR origin/${{ github.base_ref }}...HEAD)
+          git fetch origin "$BASE_REF"
+          CHANGED_FILES=$(git diff --name-only --diff-filter=ACMR "origin/$BASE_REF...HEAD")
 
+          FENCE=$(dd if=/dev/urandom bs=15 count=1 status=none | base64 | tr -d '/+=')
+          echo "::stop-commands::$FENCE"
           echo "Changed files:"
-          echo "$CHANGED_FILES"
+          printf '%s\n' "$CHANGED_FILES"
+          echo "::$FENCE::"
 
-          OLD_FILES=$(echo "$CHANGED_FILES" | grep -E '\.old(\.[0-9]+)?$' || true)
+          OLD_FILES=$(printf '%s\n' "$CHANGED_FILES" | grep -E '\.old(\.[0-9]+)?$' || true)
 
           if [ -n "$OLD_FILES" ]; then
-            echo "found=true" >> $GITHUB_OUTPUT
+            echo "found=true" >> "$GITHUB_OUTPUT"
             # filenames can contain newlines - xlinka
             EOF=$(dd if=/dev/urandom bs=15 count=1 status=none | base64)
-            echo "files<<$EOF" >> $GITHUB_OUTPUT
-            echo "$OLD_FILES" >> $GITHUB_OUTPUT
-            echo "$EOF" >> $GITHUB_OUTPUT
+            echo "files<<$EOF" >> "$GITHUB_OUTPUT"
+            printf '%s\n' "$OLD_FILES" >> "$GITHUB_OUTPUT"
+            echo "$EOF" >> "$GITHUB_OUTPUT"
           else
-            echo "found=false" >> $GITHUB_OUTPUT
+            echo "found=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Comment on PR if .old files found
         if: steps.check.outputs.found == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          OLD_FILES: ${{ steps.check.outputs.files }}
         with:
           script: |
-            const files = `${{ steps.check.outputs.files }}`;
-            const fileList = files.trim().split('\n').map(f => `- \`${f}\``).join('\n');
+            // backticks would close the code span and let a name write its own markdown
+            const files = (process.env.OLD_FILES || '').trim().split('\n').filter(f => f.length > 0);
+            const fileList = files.slice(0, 50).map(f => `- \`${f.replace(/`/g, "'")}\``).join('\n');
 
             await github.rest.issues.createComment({
               owner: context.repo.owner,
@@ -57,10 +67,15 @@ jobs:
 
       - name: Fail if .old files found
         if: steps.check.outputs.found == 'true'
+        env:
+          OLD_FILES: ${{ steps.check.outputs.files }}
         run: |
           echo "::error::This PR contains .old.N files. Please remove them before merging."
+          FENCE=$(dd if=/dev/urandom bs=15 count=1 status=none | base64 | tr -d '/+=')
+          echo "::stop-commands::$FENCE"
           echo "Offending files:"
-          echo "${{ steps.check.outputs.files }}"
+          printf '%s\n' "$OLD_FILES"
+          echo "::$FENCE::"
           exit 1
 
       - name: All clear

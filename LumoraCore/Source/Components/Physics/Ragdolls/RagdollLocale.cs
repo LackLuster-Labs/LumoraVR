@@ -10,7 +10,7 @@ public static class RagdollLocale
     public static readonly LocaleText Title = "Ragdoll.Title".AsLocale("Ragdoll");
     public static readonly LocaleText Make = "Ragdoll.Make".AsLocale("Make Ragdoll");
     public static readonly LocaleText MakeHint = "Ragdoll.Make.Hint".AsLocale("It can fall over, be dragged by a hand or a foot, and get up again.");
-    public static readonly LocaleText MakeDetail = "Ragdoll.Make.Detail".AsLocale("can fall over and get up");
+    public static readonly LocaleText MakeDetail = "Ragdoll.Make.Detail".AsLocale("Can fall over and get up");
     public static readonly LocaleText Fall = "Ragdoll.Fall".AsLocale("Go Limp");
     public static readonly LocaleText GetUp = "Ragdoll.GetUp".AsLocale("Get Up");
     public static readonly LocaleText Remove = "Ragdoll.Remove".AsLocale("Remove Ragdoll");

@@ -1,0 +1,159 @@
+about: ask the runtime for XR_EXT_interaction_profile_battery_state_display and hand out what it shows as the battery of a controller or tracker
+
+@@ create: modules/openxr/extensions/openxr_battery_state_lumora_extension.h
+#pragma once
+
+#include "openxr_extension_wrapper.h"
+
+// the runtimes own battery display for whatever is bound under a top level path. the extension has to be in the list the
+// instance is created with, so this cannot be done from outside the engine - xlinka
+class OpenXRBatteryStateLumoraExtension : public OpenXRExtensionWrapper {
+	GDCLASS(OpenXRBatteryStateLumoraExtension, OpenXRExtensionWrapper);
+
+	static OpenXRBatteryStateLumoraExtension *singleton;
+	bool available = false;
+	XrSession session = XR_NULL_HANDLE;
+	PFN_xrGetCurrentInteractionProfile get_profile = nullptr;
+
+protected:
+	static void _bind_methods() {}
+
+public:
+	OpenXRBatteryStateLumoraExtension();
+	~OpenXRBatteryStateLumoraExtension() override;
+	static OpenXRBatteryStateLumoraExtension *get_singleton() { return singleton; }
+
+	HashMap<String, bool *> get_requested_extensions(XrVersion p_version) override;
+	void on_instance_created(XrInstance p_instance) override;
+	void on_instance_destroyed() override;
+	void on_session_created(XrSession p_session) override;
+	void on_session_destroyed() override;
+
+	// x = 0..1, y = the runtimes flags. y 0 = it said nothing
+	Vector2 read(const String &p_user_path) const;
+};
+@@ end
+
+@@ create: modules/openxr/extensions/openxr_battery_state_lumora_extension.cpp
+#include "openxr_battery_state_lumora_extension.h"
+
+#include "../openxr_api.h"
+
+OpenXRBatteryStateLumoraExtension *OpenXRBatteryStateLumoraExtension::singleton = nullptr;
+
+OpenXRBatteryStateLumoraExtension::OpenXRBatteryStateLumoraExtension() {
+	singleton = this;
+}
+
+OpenXRBatteryStateLumoraExtension::~OpenXRBatteryStateLumoraExtension() {
+	singleton = nullptr;
+}
+
+HashMap<String, bool *> OpenXRBatteryStateLumoraExtension::get_requested_extensions(XrVersion p_version) {
+	HashMap<String, bool *> extensions;
+	// optional, a runtime without it starts as before
+	extensions[XR_EXT_INTERACTION_PROFILE_BATTERY_STATE_DISPLAY_EXTENSION_NAME] = &available;
+	return extensions;
+}
+
+void OpenXRBatteryStateLumoraExtension::on_instance_created(XrInstance p_instance) {
+	get_profile = nullptr;
+	if (available) {
+		OpenXRAPI::get_singleton()->get_instance_proc_addr("xrGetCurrentInteractionProfile", (PFN_xrVoidFunction *)&get_profile);
+	}
+}
+
+void OpenXRBatteryStateLumoraExtension::on_instance_destroyed() {
+	available = false;
+	session = XR_NULL_HANDLE;
+	get_profile = nullptr;
+}
+
+void OpenXRBatteryStateLumoraExtension::on_session_created(XrSession p_session) {
+	session = p_session;
+}
+
+void OpenXRBatteryStateLumoraExtension::on_session_destroyed() {
+	session = XR_NULL_HANDLE;
+}
+
+Vector2 OpenXRBatteryStateLumoraExtension::read(const String &p_user_path) const {
+	if (!available || !get_profile || session == XR_NULL_HANDLE) {
+		return Vector2(-1.0, 0.0);
+	}
+	XrPath path = OpenXRAPI::get_singleton()->get_xr_path(p_user_path);
+	if (path == XR_NULL_PATH) {
+		return Vector2(-1.0, 0.0);
+	}
+	XrBatteryStateDisplayEXT battery = { XR_TYPE_BATTERY_STATE_DISPLAY_EXT, nullptr, 0, 0.0f };
+	XrInteractionProfileState state = { XR_TYPE_INTERACTION_PROFILE_STATE, &battery, XR_NULL_PATH };
+	if (XR_FAILED(get_profile(session, path, &state))) {
+		return Vector2(-1.0, 0.0);
+	}
+	return Vector2(battery.batteryLevel, real_t(battery.stateFlags & 0xF));
+}
+@@ end
+
+@@ file: modules/openxr/register_types.cpp
+@@ hunk: battery state include
+@@ near: #include "extensions/openxr_performance_settings_extension.h"
+@@ find
+#include "extensions/openxr_performance_settings_extension.h"
+@@ replace
+#include "extensions/openxr_performance_settings_extension.h"
+#include "extensions/openxr_battery_state_lumora_extension.h"
+@@ end
+
+@@ file: modules/openxr/register_types.cpp
+@@ hunk: register the battery state extension
+@@ near: _register_extension(memnew(OpenXRPerformanceSettingsExtension));
+@@ find
+			_register_extension(memnew(OpenXRPerformanceSettingsExtension));
+@@ replace
+			_register_extension(memnew(OpenXRPerformanceSettingsExtension));
+			_register_extension(memnew(OpenXRBatteryStateLumoraExtension));
+@@ end
+
+@@ file: modules/openxr/openxr_interface.h
+@@ hunk: battery state accessor
+@@ near: bool is_hand_interaction_supported() const;
+@@ find
+	bool is_hand_interaction_supported() const;
+@@ replace
+	bool is_hand_interaction_supported() const;
+	Vector2 get_interaction_battery(const String &p_user_path) const;
+@@ end
+
+@@ file: modules/openxr/openxr_interface.cpp
+@@ hunk: battery state interface include
+@@ near: #include "extensions/openxr_performance_settings_extension.h"
+@@ find
+#include "extensions/openxr_performance_settings_extension.h"
+@@ replace
+#include "extensions/openxr_performance_settings_extension.h"
+#include "extensions/openxr_battery_state_lumora_extension.h"
+@@ end
+
+@@ file: modules/openxr/openxr_interface.cpp
+@@ hunk: battery state binding
+@@ near: ClassDB::bind_method(D_METHOD("is_hand_interaction_supported"), &OpenXRInterface::is_hand_interaction_supported);
+@@ find
+	ClassDB::bind_method(D_METHOD("is_hand_interaction_supported"), &OpenXRInterface::is_hand_interaction_supported);
+@@ replace
+	ClassDB::bind_method(D_METHOD("is_hand_interaction_supported"), &OpenXRInterface::is_hand_interaction_supported);
+	ClassDB::bind_method(D_METHOD("get_interaction_battery", "user_path"), &OpenXRInterface::get_interaction_battery);
+@@ end
+
+@@ file: modules/openxr/openxr_interface.cpp
+@@ hunk: battery state read
+@@ near: bool OpenXRInterface::is_hand_interaction_supported() const {
+@@ find
+bool OpenXRInterface::is_hand_interaction_supported() const {
+@@ replace
+Vector2 OpenXRInterface::get_interaction_battery(const String &p_user_path) const {
+	OpenXRBatteryStateLumoraExtension *extension = OpenXRBatteryStateLumoraExtension::get_singleton();
+	return extension ? extension->read(p_user_path) : Vector2(-1.0, 0.0);
+}
+
+bool OpenXRInterface::is_hand_interaction_supported() const {
+@@ end

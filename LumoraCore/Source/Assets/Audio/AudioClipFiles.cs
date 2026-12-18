@@ -38,7 +38,7 @@ internal static class AudioClipFiles
             return held == null ? null : new Opened(held, () => Task.FromResult(db.OpenRead(address)));
         }
 
-        if (url.IsAbsoluteUri && url.IsFile)
+        if (url.IsAbsoluteUri && url.IsFile && !AssetFiles.IsNetworkPath(url))
         {
             string path = url.LocalPath;
             if (File.Exists(path))

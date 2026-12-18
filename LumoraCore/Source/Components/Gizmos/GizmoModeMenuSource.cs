@@ -38,10 +38,10 @@ public class GizmoModeMenuSource : ContextMenuOffer
     private static readonly Localization.LocaleText SpaceLocalLabel = Localization.LocaleText.Keyed("Gizmo.Menu.SpaceLocal", "Space: Local");
     private static readonly Localization.LocaleText SpaceGlobalLabel = Localization.LocaleText.Keyed("Gizmo.Menu.SpaceGlobal", "Space: Global");
     private static readonly Localization.LocaleText DeselectAllLabel = Localization.LocaleText.Keyed("Gizmo.Menu.DeselectAll", "Deselect All");
-    private static readonly Localization.LocaleText DeselectAllDetail = Localization.LocaleText.Keyed("Gizmo.Menu.DeselectAll.Detail", "lets go of what is picked");
-    private static readonly Localization.LocaleText GizmoDetail = Localization.LocaleText.Keyed("Gizmo.Menu.Title.Detail", "move, turn and scale it");
-    private static readonly Localization.LocaleText SingleDetail = Localization.LocaleText.Keyed("Tools.Dev.SelectionSingle.Detail", "a press picks one thing");
-    private static readonly Localization.LocaleText MultiDetail = Localization.LocaleText.Keyed("Tools.Dev.SelectionMulti.Detail", "every press adds one");
+    private static readonly Localization.LocaleText DeselectAllDetail = Localization.LocaleText.Keyed("Gizmo.Menu.DeselectAll.Detail", "Lets go of what is picked");
+    private static readonly Localization.LocaleText GizmoDetail = Localization.LocaleText.Keyed("Gizmo.Menu.Title.Detail", "Move, turn and scale it");
+    private static readonly Localization.LocaleText SingleDetail = Localization.LocaleText.Keyed("Tools.Dev.SelectionSingle.Detail", "A press picks one thing");
+    private static readonly Localization.LocaleText MultiDetail = Localization.LocaleText.Keyed("Tools.Dev.SelectionMulti.Detail", "Every press adds one");
     private static readonly float[] DangerFill = { 0.48f, 0.15f, 0.18f, 0.92f };
     private static readonly float[] CancelFill = { 0.30f, 0.30f, 0.32f, 0.92f };
 
@@ -67,7 +67,7 @@ public class GizmoModeMenuSource : ContextMenuOffer
             Colour = RingColour.DeselectAll,
             IconPath = "close",
             Label = DeselectAllLabel.Resolve(),
-            Detail = DeselectAllDetail.Resolve(),
+            Hint = DeselectAllDetail.Resolve(),
             FillColor = ClearFill,
             OnPressed = _ =>
             {
@@ -85,7 +85,7 @@ public class GizmoModeMenuSource : ContextMenuOffer
                 Colour = RingColour.Gizmo,
                 IconPath = "move",
                 Label = GizmoLabel.Resolve(),
-                Detail = GizmoDetail.Resolve(),
+                Hint = GizmoDetail.Resolve(),
                 FillColor = GizmoFill,
                 SubPage = gizmos,
             });
@@ -110,7 +110,7 @@ public class GizmoModeMenuSource : ContextMenuOffer
         {
             bool many = t.Selection.Value == Interaction.DevToolItem.SelectionMode.Multi;
             item.Label = (many ? MultiLabel : SingleLabel).Resolve();
-            item.Detail = (many ? MultiDetail : SingleDetail).Resolve();
+            item.Hint = (many ? MultiDetail : SingleDetail).Resolve();
             item.IconPath = many ? "workspace" : "maximize";
         }
         var picks = new ContextMenuItem
@@ -219,9 +219,9 @@ public class GizmoModeMenuSource : ContextMenuOffer
 
         if (gizmo != null && EngineSettings.GizmoControls == EngineSettings.GizmoControlStyle.ContextMenu)
         {
-            modes.AddItem(ModeItem(gizmo, TranslateLabel.Resolve(), "move", RingColour.Translate, 0, g => g.SwitchToTranslation()));
-            modes.AddItem(ModeItem(gizmo, RotateLabel.Resolve(), "rotate", RingColour.Rotate, 1, g => g.SwitchToRotation()));
-            modes.AddItem(ModeItem(gizmo, ScaleLabel.Resolve(), "scale", RingColour.Scale, 2, g => g.SwitchToScale()));
+            modes.AddItem(ModeItem(gizmo, TranslateLabel.Resolve(), RingHints.Translate, "move", RingColour.Translate, 0, g => g.SwitchToTranslation()));
+            modes.AddItem(ModeItem(gizmo, RotateLabel.Resolve(), RingHints.Rotate, "rotate", RingColour.Rotate, 1, g => g.SwitchToRotation()));
+            modes.AddItem(ModeItem(gizmo, ScaleLabel.Resolve(), RingHints.Scale, "scale", RingColour.Scale, 2, g => g.SwitchToScale()));
         }
         // Cubes have their own axes button, the combined gizmo still needs a local/world switch
         if (gizmo != null && EngineSettings.GizmoControls != EngineSettings.GizmoControlStyle.Cubes)
@@ -231,6 +231,7 @@ public class GizmoModeMenuSource : ContextMenuOffer
                 Colour = RingColour.Space,
                 IconPath = gizmo.IsLocalSpace.Value ? "package" : "worlds",
                 Label = (gizmo.IsLocalSpace.Value ? SpaceLocalLabel : SpaceGlobalLabel).Resolve(),
+                Hint = (gizmo.IsLocalSpace.Value ? RingHints.SpaceLocal : RingHints.SpaceGlobal).Resolve(),
                 FillColor = ItemFill,
                 OnPressed = _ => { if (!gizmo.IsDestroyed) gizmo.ToggleSpace(); },
             });
@@ -273,11 +274,12 @@ public class GizmoModeMenuSource : ContextMenuOffer
 
     // one gizmo mode, lit while in use. the ring stays up so a switch shows on the plates straight away and another
     // needs no reopen
-    private static ContextMenuItem ModeItem(SlotGizmo gizmo, string label, string icon, int colour, int mode, System.Action<SlotGizmo> switchTo)
+    private static ContextMenuItem ModeItem(SlotGizmo gizmo, string label, Localization.LocaleText hint, string icon, int colour, int mode, System.Action<SlotGizmo> switchTo)
     {
         return new ContextMenuItem
         {
             Label = label,
+            Hint = hint.Resolve(),
             IconPath = icon,
             Colour = colour,
             FillColor = ItemFill,

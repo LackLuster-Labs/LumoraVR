@@ -43,8 +43,8 @@ public sealed class LightmapPreview : Component, IInspectorActionHandler
         ui.FlexibleWidth(0f);
         var well = ui.Next("Well");
         var frame = well.AttachComponent<BorderedImage>();
-        frame.Tint.Value = new color(0.03f, 0.03f, 0.06f, 1f);
-        frame.BorderTint.Value = new color(0.45f, 0.38f, 0.80f, 0.6f);
+        frame.Tint.Value = InspectorUI.RowColor;
+        frame.BorderTint.Value = InspectorLook.CardRim;
         frame.BorderThickness.Value = 1.5f;
         var pull = well.AttachComponent<PictureSource>();
         pull.Target.Target = (Component)provider;
@@ -86,8 +86,8 @@ public sealed class LightmapPreview : Component, IInspectorActionHandler
         infoUi.PopStyle();
         var actionsUi = new UIBuilder(actions);
         InspectorUI.ApplyTheme(actionsUi, themeContext);
-        actionsUi.TextColor(InspectorUI.AccentColor);
-        InspectorUI.RelayButton(actionsUi, preview, "load", "Inspector.TexturePreview.Load".AsLocale("Load preview"), 160f);
+        InspectorLook.Button(actionsUi, preview, "load", "Inspector.TexturePreview.Load".AsLocale("Load preview"), 180f, "image",
+            size: WindowLook.ButtonSize);
         actions.ActiveSelf.Value = false;
         preview.LoadRow.Target = actions;
         ui.PopStyle();

@@ -262,7 +262,25 @@ public class User : ContainerWorker<UserComponent>, ISyncObject, IDisposable, IP
         if (IsStaff.Value != (card?.IsStaff ?? false))
             IsStaff.Value = card?.IsStaff ?? false;
         SetIfChanged(AccountKind, card?.AccountKind ?? string.Empty);
+        SetIfChanged(ProfileStamp, card?.ProfileStamp ?? string.Empty);
+        SetIfChanged(NameplateEffect, card?.NameplateEffect ?? string.Empty);
+        SetIfChanged(PictureHash, card?.PictureHash ?? string.Empty);
+        if (PictureMoves.Value != (card?.PictureMoves ?? false))
+            PictureMoves.Value = card?.PictureMoves ?? false;
         ApplyRepresentedGroup(card?.Group);
+    }
+
+    // the first stamp is the join, only a later move is news. our own machine already has its own card
+    private void OnProfileStampChanged()
+    {
+        string stamp = ProfileStamp.Value ?? string.Empty;
+        string before = _stampSeen;
+        _stampSeen = stamp;
+        if (before.Length == 0 || stamp.Length == 0 || stamp == before || IsLocal)
+            return;
+        string account = AccountId.Value ?? string.Empty;
+        if (account.Length > 0)
+            Engine.Current?.Social?.NoteProfileMoved(account);
     }
 
     private static void SetIfChanged(Sync<string> field, string value)
@@ -491,6 +509,18 @@ public class User : ContainerWorker<UserComponent>, ISyncObject, IDisposable, IP
     // append synced fields so existing members keep their wire positions - xlinka
     public readonly Sync<bool> PlatformDashOpen = new();
 
+    // host written off the proved account card (AccountCard.StampOf). peers reread the profile when it moves, the
+    // profile itself still comes off the service. appended last like the rest -xlinka
+    public readonly Sync<string> ProfileStamp = new();
+    private string _stampSeen = string.Empty;
+
+    // THE PROVED CARD'S LOOK FOR THE NAMEPLATE
+    // host written in ApplyAccount from the card the host fetched itself, "" and false on a guest. appended after
+    // ProfileStamp -xlinka
+    public readonly Sync<string> NameplateEffect = new();
+    public readonly Sync<string> PictureHash = new();
+    public readonly Sync<bool> PictureMoves = new();
+
     public bool IsBot => Nexus.Cloud.Cdn.AccountKinds.IsBot(AccountKind.Value);
 
     // host and self = root registered here. others on a guest = root the reference names, if it claims this user
@@ -556,6 +586,10 @@ public class User : ContainerWorker<UserComponent>, ISyncObject, IDisposable, IP
             SupporterStyle.MarkHostOnly();
             IsStaff.MarkHostOnly();
             AccountKind.MarkHostOnly();
+            ProfileStamp.MarkHostOnly();
+            NameplateEffect.MarkHostOnly();
+            PictureHash.MarkHostOnly();
+            PictureMoves.MarkHostOnly();
             GroupId.MarkHostOnly();
             GroupTag.MarkHostOnly();
             GroupName.MarkHostOnly();
@@ -605,7 +639,9 @@ public class User : ContainerWorker<UserComponent>, ISyncObject, IDisposable, IP
             ViewMode.MarkOwnUserOnly();
             PrimaryHand.MarkOwnUserOnly();
             streamConfiguration.MarkOwnUserOnly();
-            // guest can only name its own body, the host binds whatever root this names
+            // guest can only name its own body, the host binds whatever root this names. own user only as well cos a
+            // cleared ref skips the check below and everyone else then loses this persons body -xlinka
+            UserRootRef.MarkOwnUserOnly();
             UserRootRef.CheckRemoteSets((sender, _, root) => root != null && ReferenceEquals(sender, this)
                 && ReferenceEquals(root.TargetUser.Target, this));
 
@@ -632,6 +668,7 @@ public class User : ContainerWorker<UserComponent>, ISyncObject, IDisposable, IP
             ModerationAsks.OnChanged += _ => OnModerationAsked();
             EditAsks.OnChanged += _ => Networking.Session.SessionEditConsent.AsksChanged(this);
             EditGrants.OnChanged += _ => Networking.Session.SessionEditConsent.GrantsChanged(this);
+            ProfileStamp.OnChanged += _ => OnProfileStampChanged();
 
             if (world.IsAuthority)
             {
@@ -732,8 +769,10 @@ public class User : ContainerWorker<UserComponent>, ISyncObject, IDisposable, IP
         }
         LumoraLogger.Log($"Banning user '{UserName.Value}'");
         // held by the proven account, empty for a guest, and the machine. UserID is only this sessions slot
-        Security.BanManager.TempBan(AccountId.Value, MachineID.Value);
-        Security.BanManager.AddBan(UserName.Value, AccountId.Value, MachineID.Value, World);
+        // the machine pseudonyms too, a new account on the same PC stays out of this host's world
+        var devices = Security.BanManager.DevicesOf(this);
+        Security.BanManager.TempBan(AccountId.Value, MachineID.Value, devices);
+        Security.BanManager.AddBan(UserName.Value, AccountId.Value, MachineID.Value, World, devices);
         Networking.Session.SessionInvites.Revoke(World, AccountId.Value);
         Drop("banned");
     }

@@ -11,6 +11,7 @@ permissions:
   issues: write
   statuses: write
 
+# pull_request_target runs with a write token. never check out, build or run anything from the pr here - xlinka
 jobs:
   cla-check:
     runs-on: ubuntu-latest
@@ -18,16 +19,16 @@ jobs:
       (github.event_name == 'pull_request_target') ||
       (github.event_name == 'issue_comment' && github.event.issue.pull_request != null)
     steps:
+      # signatures live on their own unprotected branch so the built in token can write them, no personal token
+      # sits in actions - xlinka
       - name: CLA Assistant
         uses: contributor-assistant/github-action@ca4a40a7d1004f18d9960b404b97e5f30a505a08 # v2.6.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # needed to commit signatures to main - xlinka
-          PERSONAL_ACCESS_TOKEN: ${{ secrets.GH_PAT }}
         with:
           path-to-signatures: '.github/cla-signatures.json'
           path-to-document: 'https://github.com/${{ github.repository }}/blob/main/.github/CLA.md'
-          branch: 'main'
+          branch: 'cla-signatures'
           allowlist: 'bot*,dependabot[bot],github-actions[bot]'
           signed-commit-message: 'CLA signed by @$contributorName'
           re-trigger-comment: 'recheck cla'

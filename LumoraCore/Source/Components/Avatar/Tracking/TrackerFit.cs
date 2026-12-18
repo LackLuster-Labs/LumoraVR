@@ -196,7 +196,7 @@ public static class TrackerFit
 
         foreach (var node in TrackerRoles.Mappable)
         {
-            var bone = Bone(rig, node);
+            var bone = BoneOf(rig, node);
             if (bone == null)
                 continue;
             ToFrame(origin, turn, userRoot.GlobalPointToLocal(read.P(bone)), userRoot.GlobalRotationToLocal(read.R(bone)),
@@ -213,6 +213,17 @@ public static class TrackerFit
 
     private static Slot? Bone(HumanoidRig rig, BodyNode node)
         => rig.TryGetBone(node) is { IsDestroyed: false } bone ? bone : null;
+
+    // the bone a tracker on that place drives. plenty of bodies have no chest bone, a chest tracker goes on the upper
+    // chest then, else the spine. calibration, the refit and the solver all ask here so they agree on the bone - xlinka
+    public static Slot? BoneOf(HumanoidRig? rig, BodyNode node)
+    {
+        if (rig == null || rig.IsDestroyed)
+            return null;
+        if (node != BodyNode.Chest)
+            return Bone(rig, node);
+        return Bone(rig, BodyNode.Chest) ?? Bone(rig, BodyNode.UpperChest) ?? Bone(rig, BodyNode.Spine);
+    }
 
     // worn, the IK puts the eyes on the view and the head bone behind them, so the frame hangs off the eyes too. the
     // eyes ride the head bone, read off it as it is now they carry onto the posed copy

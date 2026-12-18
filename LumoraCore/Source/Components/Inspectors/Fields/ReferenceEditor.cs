@@ -29,16 +29,9 @@ public class ReferenceEditor : EditorRow, IGripReceiver, IGripSource
 
     protected override void BuildUI(UIBuilder ui)
     {
-        ui.PushStyle();
-        ui.MinWidth(26f);
-        ui.PreferredWidth(26f);
-        ui.FlexibleWidth(0f);
-        ui.PushStyle();
-        ui.TextColor(InspectorUI.AccentColor);
-        _pullArea.Target = ui.Button("≡", OnPullPressed).Slot;
-        ui.Button("↑", OnOpenPressed);   // open as a tab
-        ui.PopStyle();
-        ui.PopStyle();
+        // pull a card, open it as a tab, the target, clear. each a clear button with its icon, the target a well
+        _pullArea.Target = InspectorLook.Tool(ui, "grip-dots", OnPullPressed, InspectorUI.AccentColor).Slot;
+        InspectorLook.Tool(ui, "up", OnOpenPressed, InspectorLook.Dim);
 
         ui.PushStyle();
         ui.FlexibleWidth(1f);
@@ -54,17 +47,13 @@ public class ReferenceEditor : EditorRow, IGripReceiver, IGripSource
             _targetText.Target = text;
         }
         var backing = targetButton.Slot.GetComponent<Image>();
+        if (backing != null)
+            backing.CornerRadius.Value = InspectorLook.WellRadius;
         _targetTint.Target = backing?.Tint!;
         BindStateTint(backing?.Tint, InspectorUI.RowColor);
         ui.PopStyle();
 
-        ui.PushStyle();
-        ui.MinWidth(26f);
-        ui.PreferredWidth(26f);
-        ui.FlexibleWidth(0f);
-        ui.TextColor(InspectorUI.DangerColor);
-        ui.Button("Ø", OnClearPressed);  // null the reference
-        ui.PopStyle();
+        InspectorLook.Tool(ui, "close", OnClearPressed, InspectorLook.Dim, size: 11f);  // null the reference
     }
 
     [SyncMethod]

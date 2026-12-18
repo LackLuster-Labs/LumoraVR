@@ -75,6 +75,13 @@ public static class ShapeBuildCache
         return Path.Combine(directory, SealedKeys.NameFor(NameScope, key));
     }
 
+    // the cache budget reads this much of an older file to see whether it still loads, see CacheFolder
+    public static void RegisterFormat() => Assets.CacheFolder.SetFormat(Assets.CacheFolder.Shapes, "shape" + Version, IsCurrent);
+
+    private static bool IsCurrent(ReadOnlySpan<byte> head, long length)
+        => head.Length >= HeaderLength && BitConverter.ToUInt32(head) == Magic && BitConverter.ToUInt16(head[4..]) == Version
+           && BitConverter.ToInt32(head[(8 + KeyLength)..]) == length - HeaderLength;
+
     // the engine's bytes, null on a miss or anything that doesn't check out, which also clears the file
     public static byte[]? Read(string key, ShapeBuildKind kind)
     {
@@ -82,6 +89,7 @@ public static class ShapeBuildCache
         try
         {
             path = PathFor(key);
+            Assets.CacheUse.Touch(path);
             if (path == null || !File.Exists(path))
                 return null;
             var plain = SealedFile.ReadAllBytes(path);
@@ -111,6 +119,7 @@ public static class ShapeBuildCache
         var path = PathFor(key);
         if (directory == null || path == null || bytes.Length == 0 || key.Length != KeyLength)
             return false;
+        Assets.CacheUse.Touch(path);
         string? temp = null;
         try
         {

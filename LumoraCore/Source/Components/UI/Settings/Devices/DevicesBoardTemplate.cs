@@ -197,7 +197,7 @@ internal sealed class DevicesBoardTemplate : ListingRowTemplate
             if (hasBody)
             {
                 ListingStyle.SetText(Caption, "Settings.Devices.Map".AsLocale("Where each one sits on you").Resolve());
-                Body.Show(devices, trackersOnly: false, rings: AnyTracker(devices));
+                Body.Show(devices, rings: AnyTracker(devices));
                 Body.Light(_pointed);
             }
             float left = hasBody && wide ? MapWidth + Between : 0f;

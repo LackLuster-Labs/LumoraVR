@@ -533,6 +533,17 @@ public class UpdateManager
         _worstChange = null;
         _worstChangeTicks = 0;
     }
+    // stopwatch ticks less any collector stop since pauseBefore, a GC.GetTotalPauseDuration().Ticks reading. a stop
+    // lands on whatever runs when it hits, 35 of a canvas's 36 ms were the collector, the slow frame line names the stop
+    // on its own - xlinka
+    internal static long OwnTicks(long ticks, long pauseBefore)
+    {
+        long paused = GC.GetTotalPauseDuration().Ticks - pauseBefore;
+        if (paused <= 0)
+            return ticks;
+        return System.Math.Max(0L, ticks - paused * Stopwatch.Frequency / TimeSpan.TicksPerSecond);
+    }
+
     public string DescribeUpdateCost() => Describe(_worstUpdate, _worstUpdateTicks);
     public string DescribeChangeCost() => Describe(_worstChange, _worstChangeTicks);
     private static string Describe(IUpdatable? who, long ticks)
@@ -546,7 +557,19 @@ public class UpdateManager
         string slot = at?.SlotName?.Value ?? "";
         // parent too, half the canvas and skeleton slots are named Canvas or Skeleton
         string parent = at?.Parent?.SlotName?.Value ?? "";
-        return slot.Length > 0 ? $"{who.GetType().Name} {ms:F0}ms on '{slot}'{(parent.Length > 0 ? $" under '{parent}'" : "")}" : $"{who.GetType().Name} {ms:F0}ms";
+        string named = slot.Length > 0 ? $"{who.GetType().Name} {ms:F0}ms on '{slot}'{(parent.Length > 0 ? $" under '{parent}'" : "")}" : $"{who.GetType().Name} {ms:F0}ms";
+        return named + WholeWorldPass(who);
+    }
+
+    // the first of these to update runs the pass for the whole world, the one named only went first. 'Snake' carried
+    // every avatar's pose and 'Nose Boop' every contact in the 17-12 log - xlinka
+    private static string WholeWorldPass(IUpdatable who)
+    {
+        if (who is Components.Avatar.AvatarIK ik && Components.Avatar.AvatarPoseBatch.For(ik.World) is { LastPosed: > 1 } batch)
+            return $" (posing {batch.LastPosed} avatars: prepare {batch.LastPrepareMilliseconds:F0}ms, solve wait {batch.LastSolveMilliseconds:F0}ms, finish {batch.LastFinishMilliseconds:F0}ms)";
+        if (who is Components.Touch.ContactReceiver receiver && Components.Touch.ContactManager.For(receiver.World) is { } contacts)
+            return $" (the world's contact pass: {contacts.ReceiverCount} receivers, {contacts.SenderCount} senders, {contacts.LastShapes} shapes)";
+        return "";
     }
     public void RunUpdates(float deltaTime)
     {
@@ -560,6 +583,7 @@ public class UpdateManager
         EnsureBucketLists();
         using var pass = gate != null ? gate.EnterOwnUpkeepPass() : default;
         long last = attribute ? Stopwatch.GetTimestamp() : 0;
+        long lastPause = attribute ? GC.GetTotalPauseDuration().Ticks : 0;
         if (prof)
             SyncGcSeen();
         for (int b = 0; b < _updateBucketList.Count; b++)
@@ -570,7 +594,10 @@ public class UpdateManager
             {
                 // a park isnt the next components cost
                 if (WorldStepper.Yield() && attribute)
+                {
                     last = Stopwatch.GetTimestamp();
+                    lastPause = GC.GetTotalPauseDuration().Ticks;
+                }
                 var updatable = bucket[i];
                 if (updatable == null || updatable.IsDestroyed)
                     continue;
@@ -584,13 +611,14 @@ public class UpdateManager
                     if (prof)
                     {
                         long bytes = GC.GetAllocatedBytesForCurrentThread();
+                        long pauseAt = attribute ? GC.GetTotalPauseDuration().Ticks : 0;
                         long start = Stopwatch.GetTimestamp();
                         updatable.InternalRunUpdate();
                         long ticks = Stopwatch.GetTimestamp() - start;
                         RecordProfile(updatable, ticks, "", GC.GetAllocatedBytesForCurrentThread() - bytes);
-                        if (attribute && ticks > _worstUpdateTicks)
+                        if (attribute && OwnTicks(ticks, pauseAt) is var own && own > _worstUpdateTicks)
                         {
-                            _worstUpdateTicks = ticks;
+                            _worstUpdateTicks = own;
                             _worstUpdate = updatable;
                         }
                     }
@@ -598,12 +626,14 @@ public class UpdateManager
                     {
                         updatable.InternalRunUpdate();
                         long now = Stopwatch.GetTimestamp();
-                        if (now - last > _worstUpdateTicks)
+                        long own = OwnTicks(now - last, lastPause);
+                        if (own > _worstUpdateTicks)
                         {
-                            _worstUpdateTicks = now - last;
+                            _worstUpdateTicks = own;
                             _worstUpdate = updatable;
                         }
                         last = now;
+                        lastPause = GC.GetTotalPauseDuration().Ticks;
                     }
                     else
                     {
@@ -615,7 +645,10 @@ public class UpdateManager
                     ReportError("update", updatable, ex);
                     // the log line isnt the next ones cost
                     if (attribute)
+                    {
                         last = Stopwatch.GetTimestamp();
+                        lastPause = GC.GetTotalPauseDuration().Ticks;
+                    }
                 }
                 finally
                 {
@@ -864,14 +897,15 @@ public class UpdateManager
                     if (prof || attribute)
                     {
                         long bytes = prof ? GC.GetAllocatedBytesForCurrentThread() : 0;
+                        long pauseAt = attribute ? GC.GetTotalPauseDuration().Ticks : 0;
                         long start = Stopwatch.GetTimestamp();
                         updatable.InternalRunApplyChanges(_changeUpdateIndex);
                         long ticks = Stopwatch.GetTimestamp() - start;
                         if (prof)
                             RecordProfile(updatable, ticks, PhaseChanges, GC.GetAllocatedBytesForCurrentThread() - bytes);
-                        if (attribute && ticks > _worstChangeTicks)
+                        if (attribute && OwnTicks(ticks, pauseAt) is var own && own > _worstChangeTicks)
                         {
-                            _worstChangeTicks = ticks;
+                            _worstChangeTicks = own;
                             _worstChange = updatable;
                         }
                     }
@@ -992,6 +1026,9 @@ public class UpdateManager
         _hookBytesByType.Clear();
         _hookPauseMs = 0.0;
         _hookPauseCalls = 0;
+        _slowestHook = null;
+        _slowestHookType = null;
+        _slowestHookMs = 0.0;
 
         _profPool.AddRange(_profByType.Values);
         _profPool.AddRange(_profBySlot.Values);
@@ -1044,8 +1081,40 @@ public class UpdateManager
                 break;
             if (sb.Length > 0) sb.Append(", ");
             sb.Append(name).Append(' ').Append(ms.ToString("F0")).Append("ms");
+            if (n == 1)
+                AppendSlowestHook(sb, name, ms);
         }
         return sb.ToString();
+    }
+
+    // the one call behind most of the top row, so "MeshHook 33ms" says which mesh. under SlowHookMs nothing else
+    // names it - xlinka
+    private IImplementable? _slowestHook;
+    private Type? _slowestHookType;
+    private double _slowestHookMs;
+
+    private void NoteHookCall(IImplementable who, Type hookType, double ms)
+    {
+        if (ms <= _slowestHookMs)
+            return;
+        _slowestHookMs = ms;
+        _slowestHook = who;
+        _slowestHookType = hookType;
+    }
+
+    private void AppendSlowestHook(System.Text.StringBuilder sb, string rowName, double rowMs)
+    {
+        if (_slowestHook == null || _slowestHookType?.Name != rowName || _slowestHookMs < 2.0 || _slowestHookMs < rowMs * 0.5)
+            return;
+        var slot = _slowestHook as Slot ?? (_slowestHook as Component)?.Slot;
+        string name = slot?.SlotName?.Value ?? "";
+        if (name.Length == 0)
+            return;
+        string parent = slot?.Parent?.SlotName?.Value ?? "";
+        sb.Append(" (one ").Append(_slowestHookMs.ToString("F0")).Append("ms on '").Append(name).Append('\'');
+        if (parent.Length > 0)
+            sb.Append(" under '").Append(parent).Append('\'');
+        sb.Append(')');
     }
 
     public void ProcessHookUpdates(float deltaTime)
@@ -1109,6 +1178,7 @@ public class UpdateManager
                     slotBytes = GC.GetAllocatedBytesForCurrentThread() - slotBytes;
 
                 var slotHookType = slotFlush.Hook.GetType();
+                NoteHookCall(slotFlush, slotHookType, slotMs);
                 if (slotHookType != runType)
                 {
                     if (runType != null)
@@ -1198,6 +1268,7 @@ public class UpdateManager
             if (hookMs >= SlowHookMs)
                 NoteSlowHook(implementable, hookMs, hookPaused);
             AccumulateHookCost(hookType, hookMs, 1, ProfilingEnabled ? GC.GetAllocatedBytesForCurrentThread() - hookBytes : 0);
+            NoteHookCall(implementable, hookType, hookMs);
 
             processed++;
             if (processed >= maxUpdates)

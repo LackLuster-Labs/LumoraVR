@@ -109,6 +109,10 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
     // UserspacePointer reads this to keep a laser alive for the keyboard, same as the dash
     public static bool LocalShown => LocalInstance is { IsDestroyed: false } keyboard && keyboard.IsShown;
 
+    // up for a field of the simple menus own panel. holds through the short gap between two fields
+    private bool _typesOnMenu;
+    internal bool TypesOnMenu => _typesOnMenu && IsShown;
+
     public bool IsShown => Slot != null && !Slot.IsDestroyed && Slot.ActiveSelf.Value;
 
     // keys do nothing while grabbed, a grab is a move not a press
@@ -185,6 +189,7 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
 
         if (WantsKeys)
         {
+            _typesOnMenu = TypesOnStand(focused);
             _typingSession = true;
             _focusLostAt = double.NaN;
             if (!IsShown && Engine.Current?.InputInterface?.IsVRActive == true)
@@ -265,7 +270,7 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
         {
             if (PlaceForField(field))
                 _dockFrames = DockSettleFrames;
-            else if (_fieldPlaced || !_placed || !IsWithinReach())
+            else if (_fieldPlaced || !_placed || !IsWithinReach() || TypesOnStand(field) && (!_userPlaced || HiddenByMenu()))
             {
                 Dock();
                 _dockFrames = DockSettleFrames;
@@ -360,9 +365,7 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
             return false;
         bool reachable = _placed && IsWithinReach();
         ApplyDefaultScale(head);
-        var scale = Slot.GlobalScale;
-        var size = new float2(VrKeyboardLayout.PanelWidth * MathF.Abs(scale.x), VrKeyboardLayout.PanelHeight * MathF.Abs(scale.y));
-        if (!placement.TryPlaceKeyboard(field, head, size, reachable, out var centre, out var rotation))
+        if (!placement.TryPlaceKeyboard(field, head, PanelSize(), reachable, out var centre, out var rotation))
             return false;
         Slot.GlobalPosition = centre;
         Slot.GlobalRotation = rotation;
@@ -380,6 +383,16 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
         _fieldPlaced = false;
 
         var head = HeadSlot();
+        if (head != null && TypesOnStand(TextInput.Focused))
+        {
+            ApplyDefaultScale(head);
+            if (UserspaceDashboard.LocalInstance!.Stand!.TryKeyboardSpot(PanelSize().y, out var centre, out var turn))
+            {
+                Slot.GlobalPosition = centre;
+                Slot.GlobalRotation = turn;
+                return;
+            }
+        }
         if (head == null)
         {
             Slot.LocalPosition.Value = new float3(0f, 1.4f, -Distance.Value);
@@ -415,6 +428,20 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
         ApplyDefaultScale(head);
     }
 
+    private float2 PanelSize()
+    {
+        var scale = Slot.GlobalScale;
+        return new float2(VrKeyboardLayout.PanelWidth * MathF.Abs(scale.x), VrKeyboardLayout.PanelHeight * MathF.Abs(scale.y));
+    }
+
+    // the field is on the simple menus own panel, or its one the dash feeds its keys to and that panel shows it
+    private static bool TypesOnStand(TextInput? field)
+        => UserspaceDashboard.LocalInstance?.Stand is { IsUp: true } && !DashWindowPanel.TakesKeys
+            && (field is { IsDestroyed: false } ? QuickStand.Of(field.Slot) != null : DashFieldFocused());
+
+    private bool HiddenByMenu()
+        => UserspaceDashboard.LocalInstance?.Stand?.Hides(Slot.GlobalPosition, Slot.GlobalRotation, PanelSize()) == true;
+
     // first of the typed-into app and the open dash the aim line crosses from its readable side within reach, normal
     // toward the viewer
     private static bool NearerPanel(float3 from, float3 direction, float reach, out float3 hit, out float3 normal)
@@ -432,8 +459,10 @@ public sealed class VrKeyboard : Component, Helio.UI.IKeepsTextFocus
         }
 
         var dash = UserspaceDashboard.LocalInstance;
+        // the dash is taken as an endless plane, the simple menus panel only counts where it is
+        float2? bounds = dash?.Stand is { Surface: { } panelOfMenu } ? panelOfMenu.Size * (PanelSurface.UnitMeters * 0.5f) : null;
         if (dash is { IsDestroyed: false } && dash.IsOpen.Value && dash.SurfaceSlot is { } surface)
-            found |= CrossesPlane(surface, null, from, direction, ref best, ref hit, ref normal);
+            found |= CrossesPlane(surface, bounds, from, direction, ref best, ref hit, ref normal);
         return found;
     }
 

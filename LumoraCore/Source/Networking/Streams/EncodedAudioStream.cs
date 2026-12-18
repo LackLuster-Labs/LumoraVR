@@ -40,6 +40,8 @@ public abstract class EncodedAudioStream : AudioStream
     private int _encodeInFlight;
     private volatile int _readyCount;
     private volatile bool _encodeStopped;
+    // set under CodecLock on dispose
+    private bool _disposed;
 
     // codec isnt bloody thread safe. guards every use and rebuild, pool thread encoding vs world thread swapping
     // bitrate or
@@ -309,6 +311,8 @@ public abstract class EncodedAudioStream : AudioStream
     }
 
     // SYNC THREAD. copy only, the packets were built on a pool thread during the rest of the tick
+    // taken first and the count written after, an early send runs off the model lock and a mute flushing the queue
+    // underneath would leave a count the packets after it dont fill -xlinka
     public override void Encode(BinaryWriter writer)
     {
         if (!_encodePositionValid)
@@ -317,24 +321,20 @@ public abstract class EncodedAudioStream : AudioStream
             _encodePositionValid = true;
         }
 
-        int count = System.Math.Min(_readyCount, MaxFramesPerEncode);
-        if (count <= 0)
+        var taken = _taken;
+        int count = 0;
+        while (count < taken.Length && _ready.TryDequeue(out var packet))
         {
-            writer.Write7BitEncodedInt(0);
-            // audio here but not encoded, the worker might have finished between the send check and now
-            // kick one, the next capture block could be a while
-            TriggerEncode();
-            return;
+            System.Threading.Interlocked.Decrement(ref _readyCount);
+            taken[count++] = packet;
         }
 
         writer.Write7BitEncodedInt(count);
 
         for (int i = 0; i < count; i++)
         {
-            if (!_ready.TryDequeue(out var packet))
-                break;
-            System.Threading.Interlocked.Decrement(ref _readyCount);
-
+            var packet = taken[i];
+            taken[i] = default;
             writer.Write7BitEncodedInt(packet.Index);
             writer.Write7BitEncodedInt(packet.Length);
             if (packet.Length > 0)
@@ -343,12 +343,16 @@ public abstract class EncodedAudioStream : AudioStream
             ReturnBuffer(packet.Data);
         }
 
-        // more audio may have landed meanwhile
+        // more audio may have landed meanwhile, or audio is here but not encoded yet, the worker might have finished
+        // between the send check and now. kick one, the next capture block could be a while
         TriggerEncode();
     }
 
-    // SYNC THREAD. consume exactly what Encode wrote, several streams share one message and the reader goes
-    // straight on to the next, piss easy to break
+    // sync thread only
+    private readonly EncodedPacket[] _taken = new EncodedPacket[MaxFramesPerEncode];
+
+    // SYNC THREAD, with or without the model lock, a voice plays as it lands while the world is busy. consume exactly
+    // what Encode wrote, several streams share one message and the reader goes straight on to the next, piss easy to break
     public override void Decode(BinaryReader reader, StreamMessage message)
     {
         int count = reader.Read7BitEncodedInt();
@@ -396,6 +400,9 @@ public abstract class EncodedAudioStream : AudioStream
             // mixer conceals under the same lock, decoder state is one timeline
             lock (CodecLock)
             {
+                // the world can let the stream go while an early decode is in here, a decoder built after that leaks
+                if (_disposed)
+                    continue;
                 EnsureCapacity(ref _concealScratch, OpusVoiceDecoder.MaxFrameSize);
                 ConcealGap(index, frameSize);
                 _expectedIndex = index + 1;
@@ -543,7 +550,10 @@ public abstract class EncodedAudioStream : AudioStream
         while (_ready.TryDequeue(out _))
             System.Threading.Interlocked.Decrement(ref _readyCount);
         lock (CodecLock)
+        {
+            _disposed = true;
             ResetCodecs();
+        }
         base.Dispose();
     }
 }

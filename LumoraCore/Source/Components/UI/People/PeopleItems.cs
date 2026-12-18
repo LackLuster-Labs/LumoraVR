@@ -16,11 +16,6 @@ internal enum PeopleAction
     AddFriend,
     Accept,
     LoadOlder,
-    ChooseZone,
-    LocalZone,
-    Save,
-    CancelEdit,
-    OpenPatreon,
 }
 
 internal static class PeopleMetrics
@@ -28,12 +23,6 @@ internal static class PeopleMetrics
     public const float LinkRowHeight = 40f;
     public const float NoteHeight = 26f;
 
-    public const float BannerHeight = 76f;
-    public const float FaceSize = 74f;
-    public const float FaceRing = 4f;
-    public const float FaceTop = 38f;
-    public const float FaceLeft = 18f;
-    public const float NameLeft = FaceLeft + FaceSize + 14f;
     public const float ActionHeight = 30f;
     public const float TitleHeight = 44f;
     public const float ComposeHeight = 84f;
@@ -51,10 +40,7 @@ internal static class PeopleMetrics
     public const float ActionsHeight = 40f;
     public const float FieldHeight = 68f;
     public const float BioHeight = 168f;
-    public const float BioEditHeight = 372f;
     public const float SegmentHeight = 68f;
-    public const float SegmentHintHeight = 88f;
-    public const float PictureHeight = 96f;
     public const float TileHeight = 150f;
     public const float TileMinWidth = 132f;
     public const float TileGap = 10f;
@@ -255,88 +241,5 @@ internal sealed class PeopleFieldItem : ListingItem
     {
         LabelText = label;
         Kind = PeopleScreen.KindField;
-    }
-}
-
-internal sealed class PeopleSegmentItem : ListingItem
-{
-    public string[] Options = Array.Empty<string>();
-    public Func<int>? Read;
-    public Action<int>? Write;
-    public string Hint = string.Empty;
-
-    public PeopleSegmentItem(string key, LocaleText label) : base(key)
-    {
-        LabelText = label;
-        Kind = PeopleScreen.KindSegment;
-    }
-}
-
-internal sealed class PeoplePictureItem : ListingItem
-{
-    public bool Banner;
-    public string? Hash;
-    public string Name = string.Empty;
-    public color Tint = DashTheme.Accent;
-    public string Status = string.Empty;
-    // the preview plays an animated picture
-    public bool Animate;
-    public string AnimatedStatus = string.Empty;
-
-    public PeoplePictureItem(string key, LocaleText label) : base(key)
-    {
-        LabelText = label;
-        Kind = PeopleScreen.KindPicture;
-    }
-}
-
-internal sealed class PeopleLanguagesItem : ListingItem
-{
-    public readonly List<string> Codes = new();
-    public string Hint = string.Empty;
-
-    public PeopleLanguagesItem(string key, LocaleText label) : base(key)
-    {
-        LabelText = label;
-        Kind = PeopleScreen.KindLanguages;
-    }
-}
-
-internal sealed class PeopleBioEditItem : ListingItem
-{
-    public Func<string>? Read;
-    public Action<string>? Write;
-
-    public PeopleBioEditItem(string key, LocaleText label) : base(key)
-    {
-        LabelText = label;
-        Kind = PeopleScreen.KindBioEdit;
-    }
-}
-
-internal sealed class PeoplePronounsItem : ListingItem
-{
-    public Func<string>? Read;
-    public Action<string>? Write;
-
-    public PeoplePronounsItem(string key, LocaleText label) : base(key)
-    {
-        LabelText = label;
-        Kind = PeopleScreen.KindPronouns;
-    }
-}
-
-internal sealed class PeopleChoiceItem : ListingItem
-{
-    public string Value = string.Empty;
-    public string PrimaryLabel = string.Empty;
-    public PeopleAction Primary;
-    public string SecondaryLabel = string.Empty;
-    public PeopleAction Secondary;
-
-    public PeopleChoiceItem(string key, LocaleText label) : base(key)
-    {
-        LabelText = label;
-        Kind = PeopleScreen.KindChoice;
     }
 }

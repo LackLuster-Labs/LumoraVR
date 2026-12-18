@@ -1561,10 +1561,51 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
             SetStatus(InventoryScreenLocale.AvatarRefused(reason ?? InventoryScreenLocale.NotAllowed.Resolve()).Resolve(), DashTheme.Warning);
             return;
         }
+        if (Lumora.Core.AvatarWear.OwnItem(world) is not { } own)
+        {
+            SaveAvatarNew(world, avatar);
+            return;
+        }
+        var ask = new ModalRequest
+        {
+            Title = InventoryScreenLocale.SaveAvatarAsk,
+            Message = InventoryScreenLocale.SaveAvatarAskBody(own.Name),
+            Invoker = Slot,
+            CancelIndex = 0,
+            DefaultIndex = 2,
+            Completed = result =>
+            {
+                if (IsDestroyed || _busy || avatar.IsDestroyed)
+                    return;
+                if (result.Index == 1)
+                    SaveAvatarNew(world, avatar);
+                else if (result.Index == 2)
+                    SaveAvatarTo(world, avatar, null, () => _source.SaveItemOver(avatar, own.Name, own.Place, own.Id));
+            },
+        };
+        ask.AddOption(InventoryScreenLocale.Cancel);
+        ask.AddOption(InventoryScreenLocale.SaveAvatarSecond);
+        ask.AddOption(InventoryScreenLocale.SaveAvatarUpdate, ModalOptionStyle.Accent);
+        ModalHost.For(Slot)?.Open(ask);
+    }
+
+    private void SaveAvatarNew(World world, Slot avatar)
+    {
+        var place = SaveHere(out var notice);
+        SaveAvatarTo(world, avatar, notice, async () =>
+        {
+            var result = await _source.SaveItem(avatar, avatar.Name, place).ConfigureAwait(false);
+            if (result.Ok && place.IsOwn)
+                Lumora.Core.AvatarWear.NoteSaved(avatar, result.ItemId, avatar.Name, place.FolderId);
+            return result;
+        });
+    }
+
+    private void SaveAvatarTo(World world, Slot avatar, string? notice, Func<Task<InventoryResult>> save)
+    {
         _busy = true;
         SetStatus(InventoryScreenLocale.SavingAvatar.Resolve(), DashTheme.TextDim);
-        var place = SaveHere(out var notice);
-        Await(SaveInWorld(world, () => _source.SaveItem(avatar, avatar.Name, place)), result =>
+        Await(SaveInWorld(world, save), result =>
         {
             _busy = false;
             _notice = notice != null && result.Ok ? Inventory.WentToOwn(notice, result.Message) : result.Message;

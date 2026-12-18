@@ -164,6 +164,9 @@ public class UserAudioStream : Component, IWorldAudioFeed
         // push to talk with the control up stays subscribed so the device and the filters keep running, only the
         // send stops and the half built frame goes
         bool talking = !voice || MicTalk.Sending;
+        // the same goes for a whisper nobody near can hear yet, see VoiceSendGate
+        if (voice && talking && VoiceSendGate.Holds(owner))
+            talking = false;
         bool wasSending = !_muted;
         _muted = !_subscribed || !talking;
         if (wasSending && !talking)

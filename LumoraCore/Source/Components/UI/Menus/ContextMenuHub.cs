@@ -8,28 +8,23 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
 
-// words that fit their usual places stay there. when one wraps past its place the three get stacked instead, each as
-// tall as it turned out, and all of them shrink a bit at a time until the stack fits inside the round hub - xlinka
+// the page name, the name of whats under the pointer and one line about it, stacked round the middle. all three shrink a bit
+// at a time until the stack fits inside the round hub - xlinka
 internal sealed class ContextMenuHub
 {
-    // a lines usual place. Size is the largest it draws at, Smallest the least before something else has to give
-    public readonly record struct Place(float Y, float Width, float Height, float Size, float Smallest);
-
-    public static readonly Place Title = new(34f, 91f, 15.5f, 12f, 10.6f);
-    public static readonly Place Label = new(1f, 113f, 50f, 20f, 14f);
-    public static readonly Place Detail = new(-33f, 91f, 17f, 13f, 11f);
+    private const float TitleSize = 11.5f, TitleLeast = 10.6f;
+    private const float LabelSize = 15.5f, LabelLeast = 12f;
+    // a name with nothing over or under it
+    private const float AloneSize = 18f;
+    private const float DetailSize = 11.6f, DetailLeast = 10.6f;
 
     public const float LineSpacing = 0.9f;
 
     // radius the words stay inside of
-    private const float Round = 62f;
+    private const float Round = ContextMenuRing.Hub - 4f;
     private const float Gap = 3f;
     private const int Steps = 12;
     private const int MostLines = 4;
-    // smallest sizes while stacked, both go under their usual Smallest so more lines fit
-    private const float SmallLabel = 12f;
-    private const float SmallDetail = 10.6f;
-
     // Cut = too long even at the smallest size, ends in an ellipsis
     public struct Spot
     {
@@ -46,6 +41,9 @@ internal sealed class ContextMenuHub
     private int _generation;
     private string _title = string.Empty, _label = string.Empty, _detail = string.Empty;
     private bool _known;
+
+    // no room for the page name over a name that has a line of its own, better gone than cut
+    public bool NoTitle { get; private set; }
 
     public Spot TitleSpot;
     public Spot LabelSpot;
@@ -65,21 +63,26 @@ internal sealed class ContextMenuHub
         _title = title;
         _label = label;
         _detail = detail;
+        NoTitle = false;
 
-        TitleSpot = Usual(Title);
-        LabelSpot = Usual(Label);
-        DetailSpot = Usual(Detail);
-        if (font is not { IsValid: true } || (Fits(font, title, Title) && Fits(font, label, Label) && Fits(font, detail, Detail)))
+        if (font is { IsValid: true })
+        {
+            if (!Stack(font) && title.Length > 0 && detail.Length > 0)
+            {
+                NoTitle = true;
+                _title = string.Empty;
+                Stack(font);
+                _title = title;
+            }
             return true;
-        Stack(font);
+        }
+        // nothing to measure with yet
+        float over = title.Length > 0 ? 30f : 0f;
+        TitleSpot = Put(new Spot { Y = over, Width = 86f, Height = title.Length > 0 ? 14f : 0f }, TitleLeast, cut: true);
+        LabelSpot = Put(new Spot { Y = detail.Length > 0 ? 8f : 0f, Width = 104f, Height = 20f }, LabelLeast, cut: false);
+        DetailSpot = Put(new Spot { Y = -20f, Width = 90f, Height = 28f }, DetailLeast, cut: true);
         return true;
     }
-
-    private static Spot Usual(in Place place)
-        => new() { Y = place.Y, Width = place.Width, Height = place.Height, Size = place.Size, Smallest = place.Smallest };
-
-    private bool Fits(FontSet font, string words, in Place place)
-        => words.Length == 0 || Measure(font, words, place.Smallest, place.Width, out float wide) <= place.Height * 1.001f && wide <= place.Width * 1.001f;
 
     private float Measure(FontSet font, string words, float size, float width, out float wide)
     {
@@ -104,23 +107,25 @@ internal sealed class ContextMenuHub
         return 2f * MathF.Sqrt(Round * Round - edge * edge);
     }
 
-    private void Stack(FontSet font)
+    // false when something had to be cut
+    private bool Stack(FontSet font)
     {
         for (int step = 0; step <= Steps; step++)
         {
             float small = step / (float)Steps;
             // the page name matters least of the three so it shrinks first
-            float title = Between(Title.Size, Title.Smallest, MathF.Min(1f, small * 2f));
-            float label = Between(Label.Size, SmallLabel, small);
-            float detail = Between(Detail.Size, SmallDetail, small);
-            if (Try(font, title, label, detail, last: step == Steps))
-                return;
+            float title = Between(TitleSize, TitleLeast, MathF.Min(1f, small * 2f));
+            float label = Between(_title.Length + _detail.Length == 0 ? AloneSize : LabelSize, LabelLeast, small);
+            float detail = Between(DetailSize, DetailLeast, small);
+            if (Try(font, title, label, detail, last: step == Steps, out bool whole))
+                return whole;
         }
+        return false;
     }
 
     private static float Between(float from, float to, float share) => from + (to - from) * share;
 
-    private bool Try(FontSet font, float titleSize, float labelSize, float detailSize, bool last)
+    private bool Try(FontSet font, float titleSize, float labelSize, float detailSize, bool last, out bool whole)
     {
         float titleLine = LineHeight(font, titleSize), labelLine = LineHeight(font, labelSize), detailLine = LineHeight(font, detailSize);
         float titleTall = _title.Length > 0 ? titleLine : 0f;
@@ -137,7 +142,7 @@ internal sealed class ContextMenuHub
             float ran = Measure(font, _title, titleSize, title.Width, out float titleRan);
             named = ran <= titleLine * 1.001f && titleRan <= title.Width * 1.001f;
             // a long page name takes a second line once it cant get smaller, past that its cut
-            if (_title.Length > 0 && titleSize <= Title.Smallest + 0.01f)
+            if (_title.Length > 0 && titleSize <= TitleLeast + 0.01f)
                 titleTall = MathF.Max(titleTall, MathF.Min(ran, titleLine * 2f));
             float labelNeeds = Measure(font, _label, labelSize, label.Width, out float labelRan);
             float detailNeeds = Measure(font, _detail, detailSize, detail.Width, out float detailRan);
@@ -151,7 +156,8 @@ internal sealed class ContextMenuHub
 
         float room = 2f * (Round - 8f);
         float full = Total(titleTall, labelTall, detailTall);
-        if ((full > room || !words || (!named && titleSize > Title.Smallest + 0.01f)) && !last)
+        whole = full <= room && words && named;
+        if ((full > room || !words || (!named && titleSize > TitleLeast + 0.01f)) && !last)
             return false;
         bool cut = full > room;
         if (cut)
@@ -177,7 +183,7 @@ internal sealed class ContextMenuHub
         label.Height = labelTall;
         float labelTop = top - titleTall - (titleTall > 0f ? Gap : 0f);
         label.Y = labelTop - labelTall * 0.5f;
-        label.Width = MathF.Min(Label.Width + 6f, Chord(labelTop, labelTop - labelTall));
+        label.Width = Chord(labelTop, labelTop - labelTall);
         detail.Height = detailTall;
         detail.Y = -top + detailTall * 0.5f;
         detail.Width = Chord(-top + detailTall, -top);
@@ -187,6 +193,8 @@ internal sealed class ContextMenuHub
     private static Spot Put(Spot spot, float size, bool cut)
     {
         spot.Height += size * 0.26f;
+        // and a hair of width, a word that fits to the last digit gets cut by the text itself
+        spot.Width += 0.5f;
         spot.Size = spot.Smallest = size;
         spot.Cut = cut;
         return spot;

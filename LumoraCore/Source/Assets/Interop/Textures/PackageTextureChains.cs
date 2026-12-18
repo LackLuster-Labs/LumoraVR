@@ -56,6 +56,7 @@ internal static class PackageTextureChains
         if (path == null)
             return false;
 
+        CacheUse.Touch(path);
         if (!System.IO.File.Exists(path))
         {
             var blocks = BuildChain(archive, signature, rungs, bc3.Value, width, height, levels);

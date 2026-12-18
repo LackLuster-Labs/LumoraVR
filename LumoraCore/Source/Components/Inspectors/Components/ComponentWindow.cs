@@ -133,12 +133,7 @@ public sealed class ComponentWindow : Component, IInspectorActionHandler, IInspe
         var shade = press.AddStateTint(backing.Tint, color.Transparent);
         shade.HoverColor.Value = HandleHover;
         shade.PushedColor.Value = HandlePressed;
-        var glyphUi = new UIBuilder(handle);
-        InspectorUI.ApplyTheme(glyphUi, Slot);
-        var glyph = glyphUi.Text("≡", InspectorUI.FontSize + 2f, InspectorUI.MutedColor);
-        InspectorUI.FillParent(glyph.RectTransform!);
-        glyph.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
-        glyph.VerticalAlignment.Value = TextVerticalAlignment.Middle;
+        InspectorLook.Icon(handle, "grip-dots", 15f, InspectorLook.Dim);
         var grip = bar.AttachComponent<ReferenceGripSource>();
         grip.GrabArea.Target = handle;
         _grip.Target = grip;
@@ -183,9 +178,7 @@ public sealed class ComponentWindow : Component, IInspectorActionHandler, IInspe
         // slot names are user content and can carry inline style tags, same as the inspector shows them
         line.RichText.Value = true;
         _where.Target = line;
-        whereUi.PushStyle().TextColor(InspectorUI.AccentColor);
-        _openButton.Target = InspectorUI.RelayButton(whereUi, this, "open", OpenInspector, OpenWidth).Slot;
-        whereUi.PopStyle();
+        _openButton.Target = InspectorLook.Button(whereUi, this, "open", OpenInspector, OpenWidth, "pop-out", size: WindowLook.ButtonSize).Slot;
 
         var host = page.AddSlot("Rows");
         host.AttachComponent<RectTransform>();

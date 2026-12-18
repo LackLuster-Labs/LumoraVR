@@ -13,6 +13,19 @@ namespace Lumora.Core.Assets;
 // no path here ever leads to a plaintext copy on disk -xlinka
 public static class AssetFiles
 {
+    // a file address that names another machine. anyone can put an address in a synced field and windows answers a
+    // share path by sending the signed-in persons login hash to that machine, so these never get touched - xlinka
+    public static bool IsNetworkPath(Uri? address)
+    {
+        if (address == null || !address.IsAbsoluteUri || !address.IsFile)
+            return false;
+        return address.IsUnc || !string.IsNullOrEmpty(address.Host) || IsNetworkPath(address.LocalPath);
+    }
+
+    public static bool IsNetworkPath(string? path)
+        => !string.IsNullOrEmpty(path) && path.Length >= 2
+           && (path[0] == '\\' || path[0] == '/') && (path[1] == '\\' || path[1] == '/');
+
     public static Stream Open(string path, byte[]? key = null)
     {
         LocalEncryption.WireSealedStorage();

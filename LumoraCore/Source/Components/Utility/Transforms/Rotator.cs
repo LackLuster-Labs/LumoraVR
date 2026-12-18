@@ -37,7 +37,8 @@ public class Rotator : Component
     public override void OnStart()
     {
         base.OnStart();
-        if (Rotation.ShouldApplyDefault)
+        // the maker wires the default and it replicates, see PlaceAtUser - xlinka
+        if (IsMintedHere && Rotation.ShouldApplyDefault)
             Rotation.DriveTarget(Slot.LocalRotation);
     }
 

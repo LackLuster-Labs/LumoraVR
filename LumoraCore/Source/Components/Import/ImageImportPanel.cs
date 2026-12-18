@@ -23,10 +23,10 @@ public sealed class ImageImportPanel : ImportPanel
     {
         var body = SetupSection(ui, ImportLocale.ImageQuestion, backButton: false);
         SetupGrid(body);
-        GridButton(body, ImportLocale.Regular, RunImport, primary: true);
-        GridButton(body, ImportLocale.ImageSkybox, AsSkybox);
-        GridButton(body, ImportLocale.ImageCubemap, AsCubemap);
-        GridButton(body, ImportLocale.AsRaw, AsRawFile, BackColor);
+        GridButton(body, ImportLocale.Regular, RunImport, primary: true, icon: "image");
+        GridButton(body, ImportLocale.ImageSkybox, AsSkybox, icon: "worlds");
+        GridButton(body, ImportLocale.ImageCubemap, AsCubemap, icon: "material");
+        GridButton(body, ImportLocale.AsRaw, AsRawFile, BackColor, icon: "document");
     }
 
     public void RunImport()

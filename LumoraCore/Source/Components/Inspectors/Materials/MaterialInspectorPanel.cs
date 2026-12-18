@@ -154,10 +154,7 @@ public class MaterialInspectorPanel : Component, IInspectorActionHandler
         headerUi.PopStyle();
 
         // destroy is undoable, serialize then destroy, the panel closes itself after
-        headerUi.PushStyle();
-        headerUi.TextColor(InspectorUI.DangerColor);
-        InspectorUI.RelayButton(headerUi, this, "destroymat", InspectorLocale.Destroy, 74f);
-        headerUi.PopStyle();
+        InspectorLook.Fitted(headerUi, this, "destroymat", InspectorLocale.Destroy, "trash", InspectorLook.Tone.Danger, WindowLook.ButtonSize);
 
         // scroll list fills the rest, rows stack from the top at fixed heights
         var host = page.AddSlot("Rows");
@@ -393,7 +390,7 @@ public class MaterialInspectorPanel : Component, IInspectorActionHandler
             var group = fieldInfo?.GetCustomAttribute<GroupAttribute>();
             if (group != null && !string.Equals(group.Name, currentGroup, StringComparison.Ordinal))
             {
-                InspectorUI.SectionHeader(content, group.Name.ToUpperInvariant(), Slot);
+                WindowLook.Section(content, group.Name.ToUpperInvariant(), Slot);
                 currentGroup = group.Name;
             }
             EditorRowBuilder.Build(member, material.GetSyncMemberName(i), fieldInfo, content, Slot);
@@ -401,7 +398,7 @@ public class MaterialInspectorPanel : Component, IInspectorActionHandler
 
         if (custom != null)
         {
-            InspectorUI.SectionHeader(content, Uniforms, Slot);
+            WindowLook.Section(content, Uniforms, Slot);
             int paramCount = 0;
             foreach (var param in custom.Parameters)
             {
@@ -419,7 +416,7 @@ public class MaterialInspectorPanel : Component, IInspectorActionHandler
         if (material is ICustomInspectorUI extra)
         {
             if (material is not PoiyomiMaterial)
-                InspectorUI.SectionHeader(content, Diagnostics, Slot);
+                WindowLook.Section(content, Diagnostics, Slot);
             var bodyHost = content.AddSlot("CustomBody");
             bodyHost.AttachComponent<RectTransform>();
             var bodyLayout = bodyHost.AttachComponent<VerticalLayout>();
@@ -438,23 +435,18 @@ public class MaterialInspectorPanel : Component, IInspectorActionHandler
         if (custom?.Shader.Target is ShaderGraphSource graph)
         {
             _graphWasOpen = graph.IsGraphOpen;
-            InspectorUI.SectionHeader(content, GraphSection, Slot);
+            WindowLook.Section(content, GraphSection, Slot);
             InspectorUI.FixedRow(content, "GraphToggle", InspectorUI.RowHeight, out var graphUi, Slot);
-            graphUi.PushStyle();
-            graphUi.TextColor(InspectorUI.AccentColor);
-            InspectorUI.RelayButton(graphUi, this, "togglegraph", _graphWasOpen ? CloseGraph : OpenGraph, 0f);
-            graphUi.PopStyle();
+            InspectorLook.Button(graphUi, this, "togglegraph", _graphWasOpen ? CloseGraph : OpenGraph, 0f, "pop-out", size: WindowLook.ButtonSize);
         }
         // shader source LAST and FOLDED by default so the code box doesn't take over the panel -xlinka
         else if (custom != null)
         {
-            InspectorUI.SectionHeader(content, SourceSection, Slot);
+            WindowLook.Section(content, SourceSection, Slot);
             InspectorUI.FixedRow(content, "SourceToggle", InspectorUI.RowHeight, out var toggleUi, Slot);
-            toggleUi.PushStyle();
-            toggleUi.TextColor(InspectorUI.AccentColor);
-            InspectorUI.RelayButton(toggleUi, this, "togglesource",
-                SourceExpanded.Value ? HideSource : EditSource, 0f);
-            toggleUi.PopStyle();
+            // the words carry their own fold mark, so no icon
+            InspectorLook.Button(toggleUi, this, "togglesource", SourceExpanded.Value ? HideSource : EditSource, 0f, null,
+                size: WindowLook.ButtonSize);
             // built ONLY when expanded and always ACTIVE, the editor text needs a live layout pass to shape and an
             // inactive slot never gets one
             // collapse rebuilds without it

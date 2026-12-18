@@ -433,7 +433,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
 
     private void BuildDialog()
     {
-        var host = Dash?.Slot;
+        var host = Dash?.FaceSlot;
         if (host == null)
             return;
 

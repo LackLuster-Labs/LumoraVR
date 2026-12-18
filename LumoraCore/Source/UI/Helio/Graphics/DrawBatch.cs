@@ -25,7 +25,7 @@ public sealed class DrawBatch
         private readonly Dictionary<SurfaceKey, List<PhosTriangleSubmesh>> _requestedMaterials = new();
         // filled on main, drained on the worker in EmitQueued
         // worker never walks the live slot tree, Bounds gets measured on main -xlinka
-        private readonly List<(Graphic Graphic, Rect? Clip, Rect? RidingClip, StencilRole Stencil, Rect? Bounds)> _emitQueue = new();
+        private readonly List<(Graphic Graphic, Rect? Clip, Rect? RidingClip, StencilRole Stencil, Rect? Bounds, float Turn, float2 Pivot)> _emitQueue = new();
         private readonly DrawBatch _chunk;
         // submeshes opened this pass in creation order with their box so far and stencil role, surface order IS draw
         // order and GetSubmesh needs both to tell whether a graphic can drop back into an earlier surface - xlinka
@@ -98,9 +98,11 @@ public sealed class DrawBatch
             _graphicBounds = bounds;
         }
 
-        public void QueueGraphic(Graphic graphic, Rect? clip, Rect? ridingClip = null, StencilRole stencil = StencilRole.None, Rect? bounds = null)
+        // turn is radians counter clockwise about pivot, bounds already turned with it
+        public void QueueGraphic(Graphic graphic, Rect? clip, Rect? ridingClip = null, StencilRole stencil = StencilRole.None, Rect? bounds = null,
+            float turn = 0f, float2 pivot = default)
         {
-            _emitQueue.Add((graphic, clip, ridingClip, stencil, bounds));
+            _emitQueue.Add((graphic, clip, ridingClip, stencil, bounds, turn, pivot));
         }
 
         // WORKER, no slot/datamodel access and no tree walk, materials are keyed by identity and resolved at submit
@@ -109,15 +111,29 @@ public sealed class DrawBatch
         {
             for (int i = 0; i < _emitQueue.Count; i++)
             {
-                var (graphic, clip, ridingClip, stencil, bounds) = _emitQueue[i];
+                var (graphic, clip, ridingClip, stencil, bounds, turn, pivot) = _emitQueue[i];
                 BeginGraphic(bounds);
                 SetClipRect(clip, ridingClip);
                 _stencilRole = stencil;
                 _graphicTrims = graphic.TrimsGeometryToClip;
+                int from = Mesh.VertexCount;
                 graphic.EmitGeometry(this);
+                if (turn != 0f)
+                    TurnVertices(from, turn, pivot);
             }
             _graphicTrims = false;
             PushForward();
+        }
+
+        private void TurnVertices(int from, float turn, in float2 pivot)
+        {
+            float cos = System.MathF.Cos(turn), sin = System.MathF.Sin(turn);
+            for (int i = from; i < Mesh.VertexCount; i++)
+            {
+                var at = Mesh.RawPositions[i];
+                float x = at.x - pivot.x, y = at.y - pivot.y;
+                Mesh.RawPositions[i] = new float3(pivot.x + x * cos - y * sin, pivot.y + x * sin + y * cos, at.z);
+            }
         }
 
         // merges forward only across non-overlapping surfaces, sheet walls stay first - xlinka

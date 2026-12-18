@@ -34,8 +34,8 @@ public sealed class TwitchChatPanel : Component
     private const float Padding = 12f;
     private const float RowSpacing = 6f;
     // backing frame, same pixel space so it scales with the column
-    public const float FrameMargin = 30f;
-    private const float FrameRadius = 30f;
+    public const float FrameMargin = 4f;
+    private const float FrameRadius = 20f;
     private const float FrameDepth = 6f;
     // glyph width as a fraction of font size, for the row height estimate
     // generous on purpose, a line too tall is padding, a line too short clips text
@@ -128,16 +128,9 @@ public sealed class TwitchChatPanel : Component
 
         var frameSlot = Slot.AddLocalSlot("Frame");
         frameSlot.LocalPosition.Value = new float3(0f, 0f, -FrameDepth);
-        var frameMesh = frameSlot.AttachComponent<RoundedQuadMesh>();
+        var frameMesh = Media.MediaLook.Edge(frameSlot);
         frameMesh.Size.Value = new float2(PanelWidth + FrameMargin * 2f, PanelHeight + FrameMargin * 2f);
         frameMesh.CornerRadius.Value = FrameRadius;
-        frameMesh.CornerSegments.Value = 4;
-        frameMesh.DoubleSided.Value = false;
-        var frameMaterial = DashGlass.Attach(frameSlot);
-        var frameRenderer = frameSlot.AttachComponent<MeshRenderer>();
-        frameRenderer.Mesh.Target = frameMesh;
-        frameRenderer.Material.Target = frameMaterial;
-        frameRenderer.ShadowCastMode.Value = ShadowCastMode.Off;
 
         _root = Slot.AddLocalSlot("ChatPanel");
         var rect = _root.AttachComponent<RectTransform>();
@@ -146,7 +139,7 @@ public sealed class TwitchChatPanel : Component
         rect.OffsetMin.Value = new float2(PanelWidth * -0.5f, PanelHeight * -0.5f);
         rect.OffsetMax.Value = new float2(PanelWidth * 0.5f, PanelHeight * 0.5f);
         _root.AttachComponent<Canvas>();
-        SettingsUI.Panel(_root, DashTheme.GlassBackdrop, DashTheme.OutlineStrong, DashTheme.RadiusPanel);
+        SettingsUI.Panel(_root, DashTheme.Panel, DashTheme.OutlineStrong, DashTheme.RadiusPanel);
 
         var fontSlot = _root.AddSlot("Font");
         _font = fontSlot.AttachComponent<FontProvider>();

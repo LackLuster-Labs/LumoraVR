@@ -65,12 +65,28 @@ internal sealed class TrackerBoardTemplate : ListingRowTemplate
         }
     }
 
+    // the headset and both hands, on the map with the trackers and listed under them with their battery
+    private static IEnumerable<WornDevice> Held()
+    {
+        var all = Engine.Current?.InputInterface?.Worn.All;
+        if (all == null)
+            yield break;
+        foreach (var device in all)
+        {
+            if (device.Kind != WornKind.Tracker && BodyMap.Shows(device))
+                yield return device;
+        }
+    }
+
     private float ListHeight()
     {
         float height = 0f;
         foreach (var device in Trackers())
             height += TrackerRow.HeightFor(_fit, _fonts, device, _screen.TrackerNote(device.Key), ListWidth, _screen.OpenedTracker == device.Key);
-        return Label + (height > 0f ? height : EmptyHeight(NoneHint));
+        float held = 0f;
+        foreach (var device in Held())
+            held += WornRow.HeightFor(_fit, _fonts, device, ListWidth);
+        return Label + (height > 0f ? height : EmptyHeight(NoneHint)) + (held > 0f ? Between + Label + held : 0f);
     }
 
     // a standalone headset has no SteamVR to give roles in
@@ -110,6 +126,8 @@ internal sealed class TrackerBoardTemplate : ListingRowTemplate
 
         made.Title = SettingsUI.Label(row, "Section", _fonts.Medium, DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Left,
             new float2(0f, 1f), new float2(0f, 1f), float2.Zero, float2.Zero, shrinkToFit: true);
+        made.HeldTitle = SettingsUI.Label(row, "Section held", _fonts.Medium, DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Left,
+            new float2(0f, 1f), new float2(0f, 1f), float2.Zero, float2.Zero, shrinkToFit: true);
         var which = SettingsUI.Child(row, "Which", new float2(0f, 1f), new float2(0f, 1f), float2.Zero, float2.Zero);
         which.AttachComponent<DrawBatchRoot>();
         made.Which = SettingsChip.Build(which, _fonts.Medium, WhichWords, 7f);
@@ -125,7 +143,7 @@ internal sealed class TrackerBoardTemplate : ListingRowTemplate
         made.EmptyLine.WordWrap.Value = true;
         made.EmptyLine.VerticalAlignment.Value = TextVerticalAlignment.Top;
         body.Pointed = made.Point;
-        body.Pressed = _screen.OpenTracker;
+        body.Pressed = made.Press;
         return made;
     }
 
@@ -135,11 +153,12 @@ internal sealed class TrackerBoardTemplate : ListingRowTemplate
         public required Slot Map;
         public required BodyMap Body;
         public WornButton Calibrate = null!;
-        public Text Words = null!, Title = null!, EmptyTitle = null!, EmptyLine = null!;
+        public Text Words = null!, Title = null!, HeldTitle = null!, EmptyTitle = null!, EmptyLine = null!;
         public SettingsChip Which = null!;
         public Slot Empty = null!;
 
         private readonly List<TrackerRow> _rows = new();
+        private readonly List<WornRow> _held = new();
         private string? _pointed;
         private int _seen = -1, _asked = -1, _measures = -1;
         private string? _lit, _opened, _language;
@@ -155,6 +174,13 @@ internal sealed class TrackerBoardTemplate : ListingRowTemplate
                 _pointed = null;
             if (Item != null)
                 Bind(Item);
+        }
+
+        // only a tracker opens, the headset and the hands have nothing to set here
+        public void Press(string key)
+        {
+            if (Engine.Current?.InputInterface?.Worn.Find(key) is { Kind: WornKind.Tracker })
+                Template._screen.OpenTracker(key);
         }
 
         public override void Bind(ListingItem item)
@@ -190,7 +216,7 @@ internal sealed class TrackerBoardTemplate : ListingRowTemplate
             bool wide = Template.Wide;
             float mapWidth = wide ? MapWidth : _width;
             float mapHeight = Template.MapCard(_words);
-            Body.Show(worn.All, trackersOnly: true, rings: true);
+            Body.Show(worn.All, rings: true);
             Body.Light(_lit);
 
             string press = screen.CalibrationButton;
@@ -258,10 +284,52 @@ internal sealed class TrackerBoardTemplate : ListingRowTemplate
             }
             if (!any)
                 top += Template.EmptyHeight(NoneHint);
+            top = ArrangeHeld(left, width, top);
             SettingsUI.Place(Map, 0f, wide ? 0f : top + Between, mapWidth, mapHeight);
             if (_tall > 0f && _tall != top)
                 Template._fit.MarkStale();
             _tall = top;
+        }
+
+        // the start pages own rows under the start pages own section words
+        private float ArrangeHeld(float left, float width, float top)
+        {
+            int count = 0;
+            foreach (var _ in Held())
+                count++;
+            ListingStyle.SetActive(HeldTitle.Slot, count > 0);
+            int used = 0;
+            if (count > 0)
+            {
+                top += Between;
+                SettingsUI.Place(HeldTitle.Slot, left + 2f, top, width - 4f, WhichHeight);
+                ListingStyle.SetText(HeldTitle, "Settings.Devices.Section.OnYou".AsLocale("On you").Resolve());
+                top += Label;
+                foreach (var device in Held())
+                {
+                    if (used == _held.Count)
+                        _held.Add(MakeHeldRow());
+                    var row = _held[used];
+                    float height = WornRow.HeightFor(Template._fit, Template._fonts, device, width);
+                    ListingStyle.SetActive(row.Slot, true);
+                    SettingsUI.Place(row.Slot, left, top, width, height);
+                    row.Edges(used == 0, used == count - 1);
+                    row.Show(device, width, device.Key == _lit);
+                    top += height;
+                    used++;
+                }
+            }
+            for (int i = used; i < _held.Count; i++)
+                ListingStyle.SetActive(_held[i].Slot, false);
+            return top;
+        }
+
+        private WornRow MakeHeldRow()
+        {
+            var slot = Slot.AddSlot("Held " + _held.Count);
+            slot.AttachComponent<RectTransform>();
+            slot.AttachComponent<DrawBatchRoot>();
+            return new WornRow(slot, Template._fonts, Template._fit, Template._icons) { Pointed = Point };
         }
 
         private TrackerRow MakeRow()

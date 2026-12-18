@@ -24,6 +24,7 @@ public static class ScreenCastShare
     private static readonly LocaleText NeedSession = "ScreenCast.Problem.Session".AsLocale("Join or host a session to share your screen.");
     private static readonly LocaleText NoCapture = "ScreenCast.Problem.Capture".AsLocale("Screen capture isn't available here.");
     private static readonly LocaleText Checking = "ScreenCast.Problem.Checking".AsLocale("Checking the video libraries...");
+    public static readonly LocaleText AwayEnded = "ScreenCast.Ended.Away".AsLocale("The share stopped when you went to another world.");
 
     private static ScreenCast? _active;
     private static string _displayKey = string.Empty;
@@ -116,14 +117,63 @@ public static class ScreenCastShare
             Ended = reason;
     }
 
+    // WORLD THREAD. a share stopped by going away starts again on the same screen with a fresh stream, a viewer's
+    // receiver never has to pick up a sender that began over. Empty when it went, else why not
+    internal static LocaleText Again(ScreenCast cast)
+    {
+        var world = cast.World;
+        var display = cast.Display;
+        var user = world?.LocalUser;
+        if (world == null || user == null || display == null || cast.Slot is not { IsDestroyed: false })
+            return NoCapture;
+        var refused = Refusal(world);
+        if (!refused.IsEmpty)
+            return refused;
+        var previous = Active;
+        if (previous != null && !ReferenceEquals(previous, cast))
+        {
+            if (ReferenceEquals(previous.World, world))
+                previous.Stop();
+            else
+                Stop();
+        }
+        var stream = NewStream(user);
+        if (!stream.StartSending(new DesktopCastInput(display), cast.Quality))
+        {
+            user.RemoveStream(stream);
+            return NoCapture;
+        }
+        var old = cast.Stream.Target;
+        if (cast.Texture.Target is { IsDestroyed: false } texture)
+            texture.Stream.Target = stream;
+        cast.Stream.Target = stream;
+        if (old != null && !old.IsDestroyed)
+        {
+            old.StopSending();
+            user.RemoveStream(old);
+        }
+        Ended = LocaleText.Empty;
+        _active = cast;
+        _displayKey = display.Key;
+        _worldName = world.WorldName?.Value ?? string.Empty;
+        LumoraLogger.Log($"ScreenCast: sharing {display.Name} again into {_worldName}");
+        return LocaleText.Empty;
+    }
+
+    private static ScreenCastStream NewStream(User user)
+    {
+        var stream = user.AddStream<ScreenCastStream>();
+        stream.Name = "ScreenCast." + Guid.NewGuid().ToString("N").Substring(0, 8);
+        stream.Group = StreamGroup;
+        return stream;
+    }
+
     private static ScreenCast? Spawn(World world, DesktopDisplay display, ScreenCastQuality quality)
     {
         var user = world.LocalUser;
         if (user == null || world.RootSlot == null)
             return null;
-        var stream = user.AddStream<ScreenCastStream>();
-        stream.Name = "ScreenCast." + Guid.NewGuid().ToString("N").Substring(0, 8);
-        stream.Group = StreamGroup;
+        var stream = NewStream(user);
 
         using var own = world.EnterSpawnAllocation();
         var slot = world.RootSlot.AddSlot("Screen Cast");
@@ -145,6 +195,8 @@ public static class ScreenCastShare
         var cast = slot.AttachComponent<ScreenCast>();
         cast.Stream.Target = stream;
         cast.Texture.Target = texture;
+        cast.Display = display;
+        cast.Quality = quality;
 
         if (!stream.StartSending(new DesktopCastInput(display), quality))
         {

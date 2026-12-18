@@ -166,10 +166,18 @@ public static class SettingsCatalog
     public static readonly SettingRange DashHeight = new(-1f, 1f);
     public static readonly SettingRange DashSize = new(0.5f, 2f);
 
+    // the simple menu in a headset, moved by hand too but kept apart from the dash. metres are the users own, turn is
+    // degrees to the side, positive left
+    public static readonly SettingRange SmallMenuSize = new(0.6f, 1.5f, 0.05f);
+    public static readonly SettingRange MenuDistance = new(0.3f, 1.6f);
+    public static readonly SettingRange MenuHeight = new(-0.8f, 0.8f);
+    public static readonly SettingRange MenuTurn = new(-80f, 80f);
+    public static readonly SettingRange MenuSize = new(0.5f, 2f);
+
     // context menu size against the stock ring, screen and headset. 1 is the stock size, 0.75 a little under it, 2 is
     // as big as a full page can get and still fit a 16:9 window - xlinka
     public static readonly SettingRange ContextMenuSize = new(0.75f, 2f, 0.05f);
-    // most plates on one ring before the page splits. past 16 each plate is too narrow to flick a stick at and the
+    // most slices on one ring before the page splits. past 16 each slice is too narrow to flick a stick at and the
     // words get too small since the ring stops growing at the window - xlinka
     public static readonly SettingRange ContextMenuItems = new(6f, 16f, 1f);
 

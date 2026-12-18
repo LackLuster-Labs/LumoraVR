@@ -39,7 +39,8 @@ public class ScaleWithUser : Component
     public override void OnStart()
     {
         base.OnStart();
-        if (Scale.ShouldApplyDefault)
+        // the maker wires the default and it replicates, see PlaceAtUser - xlinka
+        if (IsMintedHere && Scale.ShouldApplyDefault)
             Scale.DriveTarget(Slot.LocalScale);
     }
 

@@ -263,6 +263,14 @@ public static class EngineSettings
         set => SetValue(ref _headsetEyeTracking, value);
     }
 
+    // only reads what the Virtual Desktop Streamer shares, so on by default
+    private static bool _virtualDesktopFace = true;
+    public static bool VirtualDesktopFace
+    {
+        get => _virtualDesktopFace;
+        set => SetValue(ref _virtualDesktopFace, value);
+    }
+
     // machine-local like the Babble port
     private static int _steamLinkPort = SettingsCatalog.DefaultSteamLinkPort;
     public static int SteamLinkPort
@@ -1467,10 +1475,74 @@ public static class EngineSettings
         set => SetValue(ref _dashSize, SettingsCatalog.DashSize.Clamp(value));
     }
 
+    // where the small menu stands in a headset. on the hand whose button opened it, or in front like the big one - xlinka
+    public enum MenuPlace
+    {
+        OnHand,
+        InFront,
+    }
+
+    private static MenuPlace _smallMenuPlace = MenuPlace.OnHand;
+    public static MenuPlace SmallMenuPlace
+    {
+        get => _smallMenuPlace;
+        set => SetEnum(ref _smallMenuPlace, Enum.IsDefined(value) ? value : MenuPlace.OnHand);
+    }
+
+    private static float _smallMenuSize = 1f;
+    public static float SmallMenuSize
+    {
+        get => _smallMenuSize;
+        set => SetValue(ref _smallMenuSize, SettingsCatalog.SmallMenuSize.Clamp(value));
+    }
+
+    // the simple menu in front of somebody, from the eyes to the middle of it along the floor and up. set by moving or
+    // stretching it, the dash never reads these and the menu never reads the dashs
+    public const float DefaultMenuDistance = 0.65f;
+    public const float DefaultMenuHeight = -0.19f;
+
+    private static float _menuDistance = DefaultMenuDistance;
+    public static float MenuDistance
+    {
+        get => _menuDistance;
+        set => SetValue(ref _menuDistance, SettingsCatalog.MenuDistance.Clamp(value));
+    }
+
+    private static float _menuHeight = DefaultMenuHeight;
+    public static float MenuHeight
+    {
+        get => _menuHeight;
+        set => SetValue(ref _menuHeight, SettingsCatalog.MenuHeight.Clamp(value));
+    }
+
+    private static float _menuTurn;
+    public static float MenuTurn
+    {
+        get => _menuTurn;
+        set => SetValue(ref _menuTurn, SettingsCatalog.MenuTurn.Clamp(value));
+    }
+
+    private static float _menuSize = 1f;
+    public static float MenuSize
+    {
+        get => _menuSize;
+        set => SetValue(ref _menuSize, SettingsCatalog.MenuSize.Clamp(value));
+    }
+
+    public static bool MenuMoved => _menuDistance != DefaultMenuDistance || _menuHeight != DefaultMenuHeight || _menuTurn != 0f || _menuSize != 1f;
+
+    public static void PutMenuBack()
+    {
+        MenuDistance = DefaultMenuDistance;
+        MenuHeight = DefaultMenuHeight;
+        MenuTurn = 0f;
+        MenuSize = 1f;
+    }
+
     // context menu size against the stock ring, on a screen and in a headset, 1 is the size it always had. the screen
     // one is that at the stock 75 degree view and keeps its share of the window at any other. both start a little up
     // since the stock ring read small, its smallest words under 10 px on a 1080p window. the headset one less so, its
-    // plates have to stay in reach of the hand - xlinka
+    // slices have to stay in reach of the hand - xlinka
     private static float _contextMenuSize = 1.25f;
     public static float ContextMenuSize
     {
@@ -1485,8 +1557,8 @@ public static class EngineSettings
         set => SetValue(ref _contextMenuSizeVR, SettingsCatalog.ContextMenuSize.Clamp(value));
     }
 
-    // most plates on one ring before the page splits into windows. eight ways are easy to tell apart with a stick
-    // and leave each plate room to say what it is - xlinka
+    // most slices on one ring before the page splits into windows. eight ways are easy to tell apart with a stick
+    // and leave each slice room to say what it is - xlinka
     private static int _contextMenuItems = 8;
     public static int ContextMenuItems
     {
@@ -1862,6 +1934,7 @@ public static class EngineSettings
     private const string KeyPicoMotionTrackingEnabled = "Engine.Tracking.PicoMotionEnabled";
     // new key, offs saved under the old Engine.Avatar.HeadsetEyeGaze switch are ignored and stay that way -xlinka
     private const string KeyHeadsetEyeTracking = "Engine.Avatar.HeadsetEyeTracking";
+    private const string KeyVirtualDesktopFace = "Engine.Avatar.VirtualDesktopFace";
     private const string KeySRanipalTracking = "Engine.Avatar.SRanipalTracking";
     private const string KeyEyeSpeed = "Engine.Avatar.EyeSpeed";
     private const string KeyBlinkSpeed = "Engine.Avatar.BlinkSpeed";
@@ -2012,6 +2085,12 @@ public static class EngineSettings
     private const string KeyDashDistance = "Engine.Interface.DashDistance";
     private const string KeyDashHeight = "Engine.Interface.DashHeight";
     private const string KeyDashSize = "Engine.Interface.DashSize";
+    private const string KeySmallMenuPlace = "Engine.Interface.SmallMenuPlace";
+    private const string KeySmallMenuSize = "Engine.Interface.SmallMenuSize";
+    private const string KeyMenuDistance = "Engine.Interface.MenuDistance";
+    private const string KeyMenuHeight = "Engine.Interface.MenuHeight";
+    private const string KeyMenuTurn = "Engine.Interface.MenuTurn";
+    private const string KeyMenuSize = "Engine.Interface.MenuSize";
     private const string KeyContextMenuSize = "Engine.Interface.ContextMenuSize";
     private const string KeyContextMenuSizeVR = "Engine.Interface.ContextMenuSizeVR";
     private const string KeyContextMenuItems = "Engine.Interface.ContextMenuItems";
@@ -2109,7 +2188,7 @@ public static class EngineSettings
         KeyUiMode, KeyUiModeDue,
         KeyNoticeJoins, KeyNoticeLeaves, KeyNoticeFriendsOnline, KeyNoticeJoinAsks, KeyNoticeCorner,
         KeyNoticeSoundMessages, KeyNoticeSoundInvites, KeyNoticeSoundJoins, KeyNoticeSoundOnline, KeyNoticeMute, KeyNoticeSoundMute, KeyNoticeLowBattery,
-        KeyBabbleTracking, KeySteamLinkFace, KeyVrcFaceTracking, KeyPimaxEyes, KeySRanipalTracking, KeyHeadsetEyeTracking, KeyEyeSpeed, KeyBlinkSpeed,
+        KeyBabbleTracking, KeySteamLinkFace, KeyVrcFaceTracking, KeyPimaxEyes, KeySRanipalTracking, KeyHeadsetEyeTracking, KeyVirtualDesktopFace, KeyEyeSpeed, KeyBlinkSpeed,
         KeySlimeVrTrackingEnabled, KeyPicoMotionTrackingEnabled,
         KeySoundEffectVolume, KeyMultimediaVolume, KeyVoiceVolume, KeyVoiceDirectionality, KeyVoiceFalloff, KeyVoiceHearingRange, KeyUIVolume, KeyWhisperAttenuationVolume,
         KeyDefaultStreamBitrateKbps,
@@ -2120,6 +2199,7 @@ public static class EngineSettings
         KeyReticleStyle, KeyGizmoControls, KeyReticleSize, KeyReticleThickness,
         KeyHotbarPosition, KeyHotbarAlign, KeyHotbarSpacing,
         KeyImperialUnits, KeyTooltips, KeyTooltipDelay, KeyScrollSpeed, KeyDashDistance, KeyDashHeight, KeyDashSize,
+        KeySmallMenuPlace, KeySmallMenuSize, KeyMenuDistance, KeyMenuHeight, KeyMenuTurn, KeyMenuSize,
         KeyContextMenuSize, KeyContextMenuSizeVR, KeyContextMenuItems, KeyUiSize,
         KeyAvatarsDrawn, KeyAvatarMemoryLimit, KeyOverLimitAvatars, KeyAvatarFullMemory, KeyAvatarLightMemory,
         KeyDefaultJoinLevel,
@@ -2255,6 +2335,7 @@ public static class EngineSettings
             _slimeVrServerPort = SettingsCatalog.SlimeVrPort.ClampInt(Settings.ReadValue(KeySlimeVrServerPort, _slimeVrServerPort));
             _picoMotionTrackingEnabled = Settings.ReadValue(KeyPicoMotionTrackingEnabled, _picoMotionTrackingEnabled);
             _headsetEyeTracking = Settings.ReadValue(KeyHeadsetEyeTracking, _headsetEyeTracking);
+            _virtualDesktopFace = Settings.ReadValue(KeyVirtualDesktopFace, _virtualDesktopFace);
             _sranipalTracking = Settings.ReadValue(KeySRanipalTracking, _sranipalTracking);
             _eyeSpeed = SettingsCatalog.EyeSpeed.Clamp(Settings.ReadValue(KeyEyeSpeed, _eyeSpeed));
             _blinkSpeed = SettingsCatalog.BlinkSpeed.Clamp(Settings.ReadValue(KeyBlinkSpeed, _blinkSpeed));
@@ -2449,6 +2530,13 @@ public static class EngineSettings
             _dashDistance = SettingsCatalog.DashDistance.Clamp(Settings.ReadValue(KeyDashDistance, _dashDistance));
             _dashHeight = SettingsCatalog.DashHeight.Clamp(Settings.ReadValue(KeyDashHeight, _dashHeight));
             _dashSize = SettingsCatalog.DashSize.Clamp(Settings.ReadValue(KeyDashSize, _dashSize));
+            _smallMenuPlace = ReadEnum(KeySmallMenuPlace, MenuPlace.OnHand);
+            if (!Enum.IsDefined(_smallMenuPlace)) _smallMenuPlace = MenuPlace.OnHand;
+            _smallMenuSize = SettingsCatalog.SmallMenuSize.Clamp(Settings.ReadValue(KeySmallMenuSize, _smallMenuSize));
+            _menuDistance = SettingsCatalog.MenuDistance.Clamp(Settings.ReadValue(KeyMenuDistance, _menuDistance));
+            _menuHeight = SettingsCatalog.MenuHeight.Clamp(Settings.ReadValue(KeyMenuHeight, _menuHeight));
+            _menuTurn = SettingsCatalog.MenuTurn.Clamp(Settings.ReadValue(KeyMenuTurn, _menuTurn));
+            _menuSize = SettingsCatalog.MenuSize.Clamp(Settings.ReadValue(KeyMenuSize, _menuSize));
             _contextMenuSize = SettingsCatalog.ContextMenuSize.Clamp(Settings.ReadValue(KeyContextMenuSize, _contextMenuSize));
             _contextMenuSizeVR = SettingsCatalog.ContextMenuSize.Clamp(Settings.ReadValue(KeyContextMenuSizeVR, _contextMenuSizeVR));
             _contextMenuItems = SettingsCatalog.ContextMenuItems.ClampInt(Settings.ReadValue(KeyContextMenuItems, _contextMenuItems));
@@ -2565,6 +2653,7 @@ public static class EngineSettings
         yield return (KeySlimeVrServerPort, Text(_slimeVrServerPort));
         yield return (KeyPicoMotionTrackingEnabled, Text(_picoMotionTrackingEnabled));
         yield return (KeyHeadsetEyeTracking, Text(_headsetEyeTracking));
+        yield return (KeyVirtualDesktopFace, Text(_virtualDesktopFace));
         yield return (KeySRanipalTracking, Text(_sranipalTracking));
         yield return (KeyEyeSpeed, Text(_eyeSpeed));
         yield return (KeyBlinkSpeed, Text(_blinkSpeed));
@@ -2706,6 +2795,12 @@ public static class EngineSettings
         yield return (KeyDashDistance, Text(_dashDistance));
         yield return (KeyDashHeight, Text(_dashHeight));
         yield return (KeyDashSize, Text(_dashSize));
+        yield return (KeySmallMenuPlace, _smallMenuPlace.ToString());
+        yield return (KeySmallMenuSize, Text(_smallMenuSize));
+        yield return (KeyMenuDistance, Text(_menuDistance));
+        yield return (KeyMenuHeight, Text(_menuHeight));
+        yield return (KeyMenuTurn, Text(_menuTurn));
+        yield return (KeyMenuSize, Text(_menuSize));
         yield return (KeyContextMenuSize, Text(_contextMenuSize));
         yield return (KeyContextMenuSizeVR, Text(_contextMenuSizeVR));
         yield return (KeyContextMenuItems, Text(_contextMenuItems));

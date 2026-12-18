@@ -784,11 +784,12 @@ public sealed class TextInput : PointerElement, IGripSource, IGripReceiver
         _focused = this;
         _focusedAt = World?.Time.UpdateIndex ?? 0UL;
         ResetRepeats();
-        _focusText = Text.Value ?? string.Empty;
-        _caret = _focusText.Length;
+        _caret = (Text.Value ?? string.Empty).Length;
         _selStart = -1;
         UpdateDisplay();
         EditingStarted?.Invoke(this);
+        // the text a blur is held against is taken after the hooks, one may swap a rounded number for the full one
+        _focusText = Text.Value ?? string.Empty;
     }
 
     // a press anywhere but the field ends the edit like a click away. the field, anything inside it and a surface

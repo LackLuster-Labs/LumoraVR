@@ -62,7 +62,6 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
     private const float ZoomStep = 1.25f;
     private const float KeyMatchPixels = 6f;
 
-    private static readonly color ButtonFill = new(0.20f, 0.19f, 0.30f, 1f);
     private static readonly color GraphBackdrop = new(0.055f, 0.055f, 0.08f, 0.97f);
     private static readonly color GroupColor = new(0.62f, 0.60f, 0.74f, 1f);
     private static readonly color ValueColor = new(0.72f, 0.56f, 1f, 1f);
@@ -874,7 +873,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
     private void BuildToolbar(Slot page)
     {
         InspectorUI.FixedRow(page, "Toolbar", 40f, out var bar, Slot);
-        Tool(bar, "fit", CurvesLocale.Fit, 64f);
+        Tool(bar, "fit", CurvesLocale.Fit, 80f);
         Tool(bar, "time-", CurvesLocale.TimeOut, 84f);
         Tool(bar, "time+", CurvesLocale.TimeIn, 84f);
         Tool(bar, "value-", CurvesLocale.ValueOut, 90f);
@@ -896,13 +895,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
     }
 
     private Button Tool(UIBuilder ui, string action, in LocaleText label, float width)
-    {
-        ui.PushStyle();
-        ui.BackgroundColor(ButtonFill);
-        var button = InspectorUI.RelayButton(ui, this, action, in label, width);
-        ui.PopStyle();
-        return button;
-    }
+        => WindowLook.Snug(InspectorLook.Button(ui, this, action, in label, width, null, size: WindowLook.ButtonSize));
 
     private void BuildBody(Slot page)
     {
@@ -933,7 +926,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         layout.StretchWidth.Value = true;
         layout.StretchHeight.Value = false;
 
-        InspectorUI.SectionHeader(rail, CurvesLocale.Tracks, Slot);
+        WindowLook.Section(rail, CurvesLocale.Tracks, Slot);
 
         var host = rail.AddSlot("List");
         host.AttachComponent<RectTransform>();
@@ -1047,9 +1040,9 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
     {
         InspectorUI.FixedRow(page, "Key", 42f, out var strip, Slot);
 
-        Caption(strip, CurvesLocale.KeyCaption, 46f, InspectorUI.CyanColor);
-        Tool(strip, "prev", "<", 40f);
-        Tool(strip, "next", ">", 40f);
+        WindowLook.Caption(Caption(strip, CurvesLocale.KeyCaption, 46f, InspectorLook.Dim));
+        WindowLook.Side(strip, this, "prev", "back", 40f);
+        WindowLook.Side(strip, this, "next", "forward", 40f);
         Caption(strip, CurvesLocale.TimeCaption, 48f, InspectorUI.MutedColor);
         _timeInput.Target = Input(strip, "Time Input", 110f, OnTimeSubmitted);
         Caption(strip, CurvesLocale.ValueCaption, 54f, InspectorUI.MutedColor);
@@ -1060,10 +1053,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         Tool(strip, "flat", CurvesLocale.Flat, 60f);
         Tool(strip, "add", CurvesLocale.AddKey, 86f);
 
-        strip.PushStyle();
-        strip.BackgroundColor(InspectorUI.DangerColor);
-        InspectorUI.RelayButton(strip, this, "delete", CurvesLocale.Delete, 76f);
-        strip.PopStyle();
+        InspectorLook.Button(strip, this, "delete", CurvesLocale.Delete, 100f, "trash", InspectorLook.Tone.Danger, WindowLook.ButtonSize);
 
         strip.PushStyle();
         strip.FlexibleWidth(1f);
@@ -1077,7 +1067,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         _keyLabel.Target = keyLabel;
     }
 
-    private static void Caption(UIBuilder ui, in LocaleText label, float width, color tint)
+    private static Text Caption(UIBuilder ui, in LocaleText label, float width, color tint)
     {
         ui.PushStyle();
         ui.MinWidth(width);
@@ -1088,6 +1078,7 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         text.HorizontalAlignment.Value = TextHorizontalAlignment.Right;
         text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         ui.PopStyle();
+        return text;
     }
 
     private static TextInput Input(UIBuilder ui, string name, float width, Action<TextInput, string> submit)
@@ -1144,9 +1135,9 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         if (selected != _highlightedTrack)
         {
             if (_trackButtons.TryGetValue(_highlightedTrack, out var old) && !old.IsDestroyed)
-                InspectorUI.ApplyStateTint(old.Slot.GetComponent<Image>()?.Tint, ButtonFill);
+                WindowLook.Picked(old, false, WindowLook.Words(old)?.Color.Value ?? InspectorUI.TextColor);
             if (_trackButtons.TryGetValue(selected, out var now) && !now.IsDestroyed)
-                InspectorUI.ApplyStateTint(now.Slot.GetComponent<Image>()?.Tint, InspectorUI.SelectionColor);
+                WindowLook.Picked(now, true, WindowLook.Words(now)?.Color.Value ?? InspectorUI.TextColor);
             _highlightedTrack = selected;
         }
     }
@@ -1183,20 +1174,16 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
                     Note(host, group, GroupColor, TextHorizontalAlignment.Left);
             }
             InspectorUI.FixedRow(host, "Track", 32f, out var row, Slot);
-            row.PushStyle();
-            row.BackgroundColor(ButtonFill);
-            row.TextColor(track.Editable ? InspectorUI.TextColor : InspectorUI.MutedColor);
             string channels = track.Channels.Length > 1 ? "  " + string.Join("", track.Channels) : "";
-            var button = InspectorUI.RelayButton(row, this, $"track:{i}", track.Name + channels, 0f);
-            var label = button.Slot.GetComponentInChildren<Text>();
-            if (label != null)
+            var button = WindowLook.Lefted(InspectorLook.Button(row, this, $"track:{i}", LocaleText.Plain(track.Name + channels), 0f, null,
+                InspectorLook.Tone.Sunk, WindowLook.ButtonSize));
+            if (WindowLook.Words(button) is { } label)
             {
-                label.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
+                label.Color.Value = track.Editable ? InspectorUI.TextColor : InspectorUI.MutedColor;
                 label.WordWrap.Value = false;
+                label.AutoSizeHorizontal.Value = false;
                 label.ClipToRect.Value = true;
-                label.RectTransform!.OffsetMin.Value = new float2(12f, 0f);
             }
-            row.PopStyle();
             _trackButtons[i] = button;
         }
         if (tracks.Count > shown)
@@ -1246,11 +1233,12 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
         {
             bool active = c == Channel.Value;
             var tint = ChannelColor(info, c);
-            ui.PushStyle();
-            ui.BackgroundColor(active ? tint : new color(tint.r * 0.35f, tint.g * 0.35f, tint.b * 0.35f, 1f));
-            ui.TextColor(active ? new color(0.05f, 0.05f, 0.08f, 1f) : InspectorUI.TextColor);
-            var chip = InspectorUI.RelayButton(ui, this, $"chan:{c}", CurvesLocale.Channel(info.Channels[c]), info.Channels[c].Length > 2 ? 72f : 44f);
-            ui.PopStyle();
+            var chip = InspectorLook.Button(ui, this, $"chan:{c}", CurvesLocale.Channel(info.Channels[c]), info.Channels[c].Length > 2 ? 72f : 44f,
+                null, size: WindowLook.ButtonSize);
+            if (active)
+                WindowLook.Paint(chip, tint, color.Transparent, new color(0.05f, 0.05f, 0.08f, 1f), tint, tint, tint);
+            else
+                WindowLook.Paint(chip, InspectorUI.RowColor, color.Transparent, tint, DashTheme.SurfaceHover, DashTheme.SurfacePressed, tint);
             chip.Slot.OrderOffset.Value = c - 100;
         }
     }
@@ -1377,15 +1365,9 @@ public sealed class CurveStudioPanel : Component, IInspectorActionContextHandler
     {
         if (button == null || button.IsDestroyed)
             return;
-        var fill = on ? InspectorUI.AccentColor : available ? ButtonFill : new color(0.14f, 0.13f, 0.18f, 1f);
-        InspectorUI.ApplyStateTint(button.Slot.GetComponent<Image>()?.Tint, fill);
-        var label = button.Slot.GetComponentInChildren<Text>();
-        if (label != null)
-        {
-            var textColor = available ? InspectorUI.TextColor : InspectorUI.BrokenColor;
-            if (label.Color.Value != textColor)
-                label.Color.Value = textColor;
-        }
+        WindowLook.Paint(button, on ? InspectorLook.Tone.Accent : available ? InspectorLook.Tone.Plain : InspectorLook.Tone.Sunk);
+        if (!available && !on && WindowLook.Words(button) is { } label && label.Color.Value != InspectorLook.Faded)
+            label.Color.Value = InspectorLook.Faded;
     }
 
     private void RefreshStatus()

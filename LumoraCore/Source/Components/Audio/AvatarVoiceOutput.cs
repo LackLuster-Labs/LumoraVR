@@ -166,6 +166,10 @@ public class AvatarVoiceOutput : Component
         if (MuteWhispers.Value && mode == VoiceMode.Whisper)
             mode = VoiceMode.Mute;
 
+        // free camera far off the body, the voice comes from there for everyone
+        var presence = user.Root?.VoicePresence;
+        output.HeardFrom = presence is { AtCamera: true } ? presence.CameraPoint : null;
+
         if (mode == VoiceMode.Mute)
         {
             Silence();
@@ -174,8 +178,9 @@ public class AvatarVoiceOutput : Component
 
         float distance = user.DistanceToLocalUserHead;
 
-        // past whisper range drop the emitter rather than volume 0 so the voice leaves the mixer
-        if (mode == VoiceMode.Whisper && !isLocal && distance > Whisper.MaxDistance.Value)
+        // judged between where the two voices are, same as the host cut. past it drop the emitter so it leaves the mixer
+        float whisperStretch = 1f;
+        if (mode == VoiceMode.Whisper && !isLocal && !WhisperHeardHere(output, user, localUser, out whisperStretch))
         {
             Silence();
             return;
@@ -187,11 +192,19 @@ public class AvatarVoiceOutput : Component
         float attenuation = isLocal ? 1f : WhisperAttenuationFor(localUser, distance);
         float compensation = isLocal ? ScaleCompensation(output, user) : 1f;
 
+        float minDistance = config.MinDistance.Value;
+        float maxDistance = config.MaxDistance.Value;
+        if (mode == VoiceMode.Whisper && !isLocal)
+        {
+            minDistance = WhisperReach.FadeFrom * whisperStretch;
+            maxDistance = WhisperReach.Radius * whisperStretch;
+        }
+
         EnabledDrive.SetValue(true);
         VolumeDrive.SetValue(Sanitize(config.Volume.Value) * attenuation);
-        RangeSpaceDrive.SetValue(config.RangeSpace.Value);
-        MinDistanceDrive.SetValue(Scaled(config.MinDistance.Value, compensation));
-        MaxDistanceDrive.SetValue(Scaled(config.MaxDistance.Value, compensation));
+        RangeSpaceDrive.SetValue(mode == VoiceMode.Whisper && !isLocal ? AudioRangeSpace.Global : config.RangeSpace.Value);
+        MinDistanceDrive.SetValue(Scaled(minDistance, compensation));
+        MaxDistanceDrive.SetValue(Scaled(maxDistance, compensation));
         RolloffDrive.SetValue(config.RolloffMode.Value);
         MinRangeScaleDrive.SetValue(Unscaled(config.MinRangeScale.Value, compensation));
         MaxRangeScaleDrive.SetValue(Unscaled(config.MaxRangeScale.Value, compensation));
@@ -199,6 +212,30 @@ public class AvatarVoiceOutput : Component
         SpatialBlendDrive.SetValue(Clamp01(config.SpatialBlend.Value));
         DopplerDrive.SetValue(Sanitize(config.DopplerLevel.Value));
         BypassEffectsDrive.SetValue(config.BypassEffects.Value);
+    }
+
+    // the mixer measures from the ear, a whisper from where each voice is. third person puts the ear metres off that so
+    // the fade gets stretched till the mixer lands on what the whisper distance says -xlinka
+    private bool WhisperHeardHere(Lumora.Core.Components.Audio.AudioOutput output, User speaker, User? localUser, out float stretch)
+    {
+        stretch = 1f;
+        var speakerRoot = speaker.Root;
+        var listenerRoot = localUser?.Root;
+        var audio = World?.Audio;
+        if (speakerRoot == null || speakerRoot.IsDestroyed || listenerRoot == null || listenerRoot.IsDestroyed
+            || audio == null || !audio.HasPrimaryEar)
+            return false;
+
+        float judged = WhisperReach.Distance(speakerRoot.VoicePresence.Point(speakerRoot),
+            listenerRoot.VoicePresence.Point(listenerRoot));
+        if (!(judged <= WhisperReach.Radius))
+            return false;
+
+        var from = output.HeardFrom ?? output.Slot.GlobalPosition;
+        float heard = (from - audio.LastPrimaryEarPosition).Length;
+        float ratio = heard / System.MathF.Max(judged, 0.001f);
+        stretch = float.IsFinite(ratio) ? System.Math.Clamp(ratio, 0.001f, 10000f) : 1f;
+        return true;
     }
 
     private void Silence()

@@ -13,7 +13,7 @@ public static class WorldLinkLocale
     public static readonly LocaleText SpawningOff = "Worlds.Link.SpawningOff".AsLocale("spawning is off in this world");
     public static readonly LocaleText MayNotSpawn = "Worlds.Link.MayNotSpawn".AsLocale("you may not spawn items in this world");
     public static readonly LocaleText PrivateSession = "Worlds.Link.Private".AsLocale("private session, nobody else can join it (change Who Can Join in Session settings)");
-    public static readonly LocaleText NoAddressYet = "Worlds.Link.NoAddressYet".AsLocale("no join address yet");
+    public static readonly LocaleText NoAddressYet = "Worlds.Link.NoAddressYet".AsLocale("No join address yet");
     public static readonly LocaleText NotReady = "Worlds.Link.NotReady".AsLocale("not ready");
     public static readonly LocaleText NoAddress = "Worlds.Link.NoAddress".AsLocale("no join address");
     public static readonly LocaleText AlreadyJoining = "Worlds.Link.AlreadyJoining".AsLocale("already joining a world");

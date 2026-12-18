@@ -24,6 +24,8 @@ internal sealed class StreamInterest
     {
         public float3 Head;
         public float3 Forward;
+        // where the voice comes from, the head or a free camera flown off the body
+        public float3 Voice;
     }
 
     private readonly World _world;
@@ -41,6 +43,8 @@ internal sealed class StreamInterest
         Body,
         Face,
         Voice,
+        // every stream in it is audio and it isnt the voice, kept whole like Kept but may relay early
+        Audio,
     }
     private readonly Dictionary<ushort, double> _ownSent = new();
     private ulong _prunedTick;
@@ -182,11 +186,11 @@ internal sealed class StreamInterest
     }
 
     // cap nearest audible talkers with hysteresis for active speech
-    // broadcasts bypass the cap and whispers remain range-limited - xlinka
+    // broadcasts bypass the cap. a whisper goes to nobody past the whisper range and to nobody whose spot isnt known,
+    // a mute to nobody at all, so a modified game outside has nothing to turn up - xlinka
     private const int HeardVoices = 12;
     private const double TalkingSeconds = 0.5;
     private const double SpurtSeconds = 0.3;
-    private const float WhisperReach = 2f;
     private readonly Dictionary<User, double> _voiceAt = new();
     private readonly List<(int Seat, float Scale)> _talkers = new();
     private float[] _reach = System.Array.Empty<float>();
@@ -229,7 +233,7 @@ internal sealed class StreamInterest
             {
                 if (seat == r)
                     continue;
-                _talkScratch[m++] = (_seen[seat].Head - _seen[r].Head).Length * scale;
+                _talkScratch[m++] = (_seen[seat].Voice - _seen[r].Voice).Length * scale;
             }
             if (m <= HeardVoices)
             {
@@ -247,28 +251,54 @@ internal sealed class StreamInterest
         _voiceAt[owner] = now;
         var mode = owner.voiceMode.Value;
         float scale = VoiceScale(owner);
+        bool closed = Closed(mode);
         var targets = message.Targets;
         for (int i = targets.Count - 1; i >= 0; i--)
         {
-            if (!_receivers.TryGetValue(targets[i], out var receiver) || Hears(message.UserID, receiver, ownerView, mode, scale, now))
+            if (_receivers.TryGetValue(targets[i], out var receiver)
+                ? Hears(message.UserID, receiver, ownerView, mode, scale, now)
+                : !closed)
                 continue;
             targets.RemoveAt(i);
             VoicesHeld++;
+            if (closed)
+                WhispersHeld++;
         }
         // host voice decode follows the same rule, what it wouldn't send itself it doesn't decode
         if (_here.User != null && !ReferenceEquals(_here.User, owner) && VoiceOf(owner) is { } voice)
             voice.Heard = Hears(message.UserID, _here, ownerView, mode, scale, now);
     }
 
+    // whisper and mute never go anywhere they arent known to be heard
+    private static bool Closed(Audio.VoiceMode mode) => mode is Audio.VoiceMode.Whisper or Audio.VoiceMode.Mute;
+
+    // voice the whisper or mute rule kept off a receiver's link
+    public long WhispersHeld { get; private set; }
+
+    // owner with no known spot, a whisper or mute from them goes nowhere
+    private void HoldClosed(StreamMessage message, User owner)
+    {
+        if (!Closed(owner.voiceMode.Value))
+            return;
+        int held = message.Targets.Count;
+        message.Targets.Clear();
+        VoicesHeld += held;
+        WhispersHeld += held;
+        if (_here.User != null && !ReferenceEquals(_here.User, owner) && VoiceOf(owner) is { } voice)
+            voice.Heard = false;
+    }
+
     private bool Hears(ulong ownerId, Receiver receiver, in View ownerView, Audio.VoiceMode mode, float scale, double now)
     {
+        if (mode == Audio.VoiceMode.Mute)
+            return false;
+        if (mode == Audio.VoiceMode.Whisper)
+            return receiver.Seat >= 0 && Audio.WhisperReach.Inside(ownerView.Voice, _seen[receiver.Seat].Voice) && Stamp(ownerId, receiver, now);
         if (mode == Audio.VoiceMode.Broadcast || receiver.Seat < 0)
             return true;
-        float distance = (ownerView.Head - _seen[receiver.Seat].Head).Length;
+        float distance = (ownerView.Voice - _seen[receiver.Seat].Voice).Length;
         bool heard;
-        if (mode == Audio.VoiceMode.Whisper)
-            heard = distance <= WhisperReach;
-        else if (!_reachActive)
+        if (!_reachActive)
             heard = true;
         else
         {
@@ -278,9 +308,13 @@ internal sealed class StreamInterest
             heard = near <= reach || (playing && near <= reach * 1.5f);
         }
         // stamp it even when every voice is heard, so a voice already playing keeps going once the room passes the cap
-        if (heard)
-            receiver.Heard[ownerId] = now;
-        return heard;
+        return heard && Stamp(ownerId, receiver, now);
+    }
+
+    private static bool Stamp(ulong ownerId, Receiver receiver, double now)
+    {
+        receiver.Heard[ownerId] = now;
+        return true;
     }
 
     private readonly Dictionary<User, OpusStream> _voices = new();
@@ -289,6 +323,9 @@ internal sealed class StreamInterest
     {
         if (_voices.TryGetValue(owner, out var voice) && !voice.IsDestroyed)
             return voice;
+        // an early relay never walks a users streams off the model lock
+        if (HoldViews)
+            return null;
         voice = owner.GetStream<OpusStream>(s => s.Name == Components.UserRoot.VoiceStreamName);
         if (voice != null)
             _voices[owner] = voice;
@@ -341,6 +378,16 @@ internal sealed class StreamInterest
         && known.Version == owner.StreamConfigurationVersion
         && known.Kind is Kind.Body or Kind.Face;
 
+    // VOICE THROUGH A HOST THATS BUSY
+    // voice waited for the hosts world frame like a delta, so a host loading an avatar held everyones voice and let it go
+    // in lumps. normal, shout and broadcast go on early from the last locked views, the sync manager keeps each users
+    // packets in order. whisper and mute keep the locked path so the range is judged on fresh views, and a switch to
+    // whisper is safe anyway, the speaker holds its voice till the host confirmed the mode -xlinka
+    internal bool CanRelayAudioAhead(User owner, ushort group) =>
+        _groups.TryGetValue(((ulong)owner.ReferenceID, group), out var known)
+        && known.Version == owner.StreamConfigurationVersion
+        && (known.Kind == Kind.Audio || (known.Kind == Kind.Voice && !Closed(owner.voiceMode.Value)));
+
     // once a sync tick from the tracked heads, sync thread holds the data model lock here
     private void RefreshViews()
     {
@@ -355,10 +402,13 @@ internal sealed class StreamInterest
         _world.GetAllUsers(_users);
         foreach (var user in _users)
         {
-            var head = user?.Root?.HeadSlot;
+            var root = user?.Root;
+            var head = root?.HeadSlot;
             if (user == null || head == null || head.IsDestroyed)
                 continue;
             var view = new View { Head = head.GlobalPosition, Forward = head.GlobalRotation * float3.Backward };
+            var presence = root!.VoicePresence;
+            view.Voice = presence.AtCamera ? presence.CameraPoint : view.Head;
             _views[user] = view;
             _seat[user] = _seen.Count;
             _seen.Add(view);
@@ -370,6 +420,12 @@ internal sealed class StreamInterest
             if (camera.IsDestroyed || !camera.Enabled.Value || camera.Slot is not { IsActive: true } body || camera.Operator.Target is not { } op)
                 continue;
             _cameras[op] = new View { Head = body.GlobalPosition, Forward = body.GlobalRotation * float3.Backward };
+        }
+        // a free camera out is where that person looks from, the people in front of it keep their rate
+        foreach (var user in _views.Keys)
+        {
+            if (user.Root?.VoicePresence is { CameraOut: true } flying && !_cameras.ContainsKey(user))
+                _cameras[user] = new View { Head = flying.CameraPoint, Forward = flying.CameraTurn * float3.Backward };
         }
         // only the host ranks what it relays, a guest just needs how often to send its own
         _ranked = 0;
@@ -396,6 +452,10 @@ internal sealed class StreamInterest
         if (streams != null && streams.Count == 1 && streams[0] is OpusStream { Name: Components.UserRoot.VoiceStreamName })
         {
             kind = Kind.Voice;
+        }
+        else if (streams != null && streams.Count > 0 && AllAudio(streams))
+        {
+            kind = Kind.Audio;
         }
         else if (streams != null && streams.Count > 0)
         {
@@ -424,6 +484,16 @@ internal sealed class StreamInterest
         return kind;
     }
 
+    private static bool AllAudio(IReadOnlyList<IStream> streams)
+    {
+        foreach (var stream in streams)
+        {
+            if (stream is not EncodedAudioStream)
+                return false;
+        }
+        return true;
+    }
+
     // receiver on a behind link gets bodies at most 15/s, face and fingers at most 5/s, whatever its view
     // on a thin link those samples queue in front of world changes and arrive late anyway, fewer still play back
     // smooth. voice never thins -xlinka
@@ -448,7 +518,7 @@ internal sealed class StreamInterest
         if (_here.User == null || owner == null || ReferenceEquals(_here.User, owner) || _here.Tick != _viewsTick || _here.Seat < 0)
             return true;
         var kind = Classify(owner, message.StreamGroup);
-        if (kind == Kind.Kept || kind == Kind.Voice || !_seat.TryGetValue(owner, out int ownerSeat))
+        if (kind == Kind.Kept || kind == Kind.Voice || kind == Kind.Audio || !_seat.TryGetValue(owner, out int ownerSeat))
             return true;
         float spacing = SpacingFor(_seen[ownerSeat], ownerSeat, _here, kind);
         return Due(_here, message, spacing, counted: false);
@@ -481,7 +551,7 @@ internal sealed class StreamInterest
         if (owner == null)
             return;
         var kind = Classify(owner, message.StreamGroup);
-        if (kind == Kind.Kept)
+        if (kind == Kind.Kept || kind == Kind.Audio)
             return;
         RefreshViews();
         RefreshReceivers(connections);
@@ -491,6 +561,8 @@ internal sealed class StreamInterest
         {
             if (ownerSeat >= 0)
                 PickListeners(message, owner, _seen[ownerSeat]);
+            else
+                HoldClosed(message, owner);
             return;
         }
         if (ownerSeat < 0 && behind == null)
@@ -526,7 +598,7 @@ internal sealed class StreamInterest
         if (self == null)
             return true;
         var kind = Classify(self, group);
-        if (kind == Kind.Kept || kind == Kind.Voice)
+        if (kind == Kind.Kept || kind == Kind.Voice || kind == Kind.Audio)
             return true;
         RefreshViews();
         if (!_views.TryGetValue(self, out var own))

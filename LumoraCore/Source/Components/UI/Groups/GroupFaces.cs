@@ -43,6 +43,9 @@ internal sealed class GroupFaces
         return have ? known.Look : default;
     }
 
+    // the picture moved, the next Of asks again
+    public void Forget(string userId) => _known.Remove(userId);
+
     // called every frame while the page shows, true = a picture arrived and the rows need a refresh
     public bool Tick()
     {

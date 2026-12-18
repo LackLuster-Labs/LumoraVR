@@ -22,6 +22,8 @@ public static class InspectorUI
     public const float PanelScale = 0.00065f;
     public static readonly color TextColor = DashTheme.Text;
     public static readonly color MutedColor = new color(0.78f, 0.77f, 0.85f, 1f);
+    // a member row's name
+    public static readonly color LabelColor = DashTheme.Text;
     // slot's own persistence flag is off
     public static readonly color NonPersistentColor = new color(0.95f, 0.58f, 0.20f, 1f);
     // non-persistent only through an ancestor
@@ -248,26 +250,23 @@ public static class InspectorUI
     public static void MemberChip(UIBuilder ui, color tint, MethodProxySource pullSource)
         => Chip(ui, tint, pullSource.OnPullPressed, pullSource.GrabArea);
 
+    // the grip draws as a slim pill in the middle of the chip's width, the whole width still takes the press
     private static void Chip(UIBuilder ui, color tint, Action<Button, UIInteractionContext>? pull, SyncRef<Slot>? grabArea)
     {
         ui.PushStyle();
         ui.MinWidth(ChipWidth);
         ui.PreferredWidth(ChipWidth);
         ui.FlexibleWidth(0f);
+        var slot = ui.Next("Chip");
+        var pill = slot.AttachComponent<GripPill>();
+        pill.Tint.Value = tint;
         if (pull != null)
         {
-            ui.PushStyle();
-            ui.BackgroundColor(tint);
-            var button = ui.Button("", null!);
+            var button = slot.AttachComponent<Button>();
+            button.AddStateTint(pill.Tint, tint);
             button.SetAction(pull);
             if (grabArea != null)
-                grabArea.Target = button.Slot;
-            ui.PopStyle();
-        }
-        else
-        {
-            var chip = ui.Image(null, tint);
-            FillParent(chip.RectTransform!);
+                grabArea.Target = slot;
         }
         ui.PopStyle();
     }
@@ -298,7 +297,7 @@ public static class InspectorUI
         }
         else
         {
-            var text = ui.Text(in words, FontSize, MutedColor);
+            var text = ui.Text(in words, FontSize, InspectorLook.Soft);
             FillParent(text.RectTransform!);
             text.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
             text.VerticalAlignment.Value = TextVerticalAlignment.Middle;

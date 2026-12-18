@@ -300,6 +300,13 @@ public partial class LumoraEngineRunner : Node
 			string pipelineCacheFolder = ProjectSettings.GlobalizePath("user://vulkan");
 			System.Threading.Tasks.Task.Run(() => Lumora.Core.StalePipelineCache.Remove(pipelineCacheFolder));
 		}
+		// a minute in, below the frame's threads, so a join's disk reads come first - xlinka
+		string shaderCacheFolder = ProjectSettings.GlobalizePath("user://shader_cache");
+		new System.Threading.Thread(() =>
+		{
+			System.Threading.Thread.Sleep(60_000);
+			Lumora.Core.ShaderCacheBudget.Trim(shaderCacheFolder);
+		}) { IsBackground = true, Priority = System.Threading.ThreadPriority.BelowNormal, Name = "Shader cache trim" }.Start();
 
 		if (HasCommandLineFlag(DebugFlag))
 		{
@@ -1185,6 +1192,12 @@ public partial class LumoraEngineRunner : Node
 			// desktop capture and input live in their own assembly, handed in before anything asks for a monitor
 			Lumora.Core.Desktop.DesktopPlatform.Use(Lumora.Core.Desktop.DesktopBackends.Pick);
 
+			// the machine ids only the engine can read, taken here on the main thread before the engine starts reading the rest
+			Lumora.Core.Security.DeviceTraits.Use(DeviceHostValues.Read());
+#if GODOT_PC
+			SteamAccountTicket.Attach();
+#endif
+
 			// BEFORE InitializeAsync cos it auto-hosts the local home and that listener shits itself with no manager
 			// registered
 			// Steam is already initialized here, early in _Ready -xlinka
@@ -1344,6 +1357,8 @@ public partial class LumoraEngineRunner : Node
 		}
 		if (SteamLinkFaceDriver.ShouldRegister())
 			_inputInterface.RegisterInputDriver(new SteamLinkFaceDriver());
+		if (VirtualDesktopFaceDriver.ShouldRegister())
+			_inputInterface.RegisterInputDriver(new VirtualDesktopFaceDriver());
 		if (BabbleFaceDriver.ShouldRegister())
 			_inputInterface.RegisterInputDriver(new BabbleFaceDriver());
 		if (VrcFaceTrackingDriver.ShouldRegister())

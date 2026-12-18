@@ -169,6 +169,12 @@ public sealed class LightTool : EquippableTool
             page.AddItem(new ContextMenuItem
             {
                 Label = ToolMenuLocale.Light(kind).Resolve(),
+                Hint = (kind switch
+                {
+                    LightType.Directional => RingHints.LightDirectional,
+                    LightType.Spot => RingHints.LightSpot,
+                    _ => RingHints.LightPoint,
+                }).Resolve(),
                 Colour = kind switch
                 {
                     LightType.Directional => RingColour.LightDirectional,
@@ -186,6 +192,7 @@ public sealed class LightTool : EquippableTool
         page.AddItem(new ContextMenuItem
         {
             Label = ToolMenuLocale.Shadows(Shadows.Value).Resolve(),
+            Hint = RingHints.Shadows.Resolve(),
             Colour = RingColour.Shadows,
             FillColor = ItemFill,
             OnPressed = _ =>

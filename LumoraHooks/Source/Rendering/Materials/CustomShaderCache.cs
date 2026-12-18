@@ -70,11 +70,56 @@ internal static class CustomShaderCache
     // leaves out card node previews, a world behind two hundred of those held the user out for every single one -xlinka
     public static int Pending => Volatile.Read(ref _pending);
 
+    // every shader holds the graphics driver's copy of each pipeline built for it, most of a megabyte each, for as long as
+    // the shader lives. one no material has held for five minutes, a closed world's, goes back to the retire queue, a
+    // material asking for it again builds it from the disk cache and its pipelines in the background - xlinka
+    private const double IdleSeconds = 300.0;
+    private const double SweepEverySeconds = 30.0;
+    private static long _nextSweep;
+    private static readonly Dictionary<string, long> _unheldSince = new(StringComparer.Ordinal);
+
+    private static void SweepIdle()
+    {
+        long now = Stopwatch.GetTimestamp();
+        if (now < _nextSweep)
+            return;
+        _nextSweep = now + (long)(SweepEverySeconds * Stopwatch.Frequency);
+        int dropped = 0;
+        var node = _recent.Last;
+        while (node != null)
+        {
+            var previous = node.Previous;
+            var (source, shader) = node.Value;
+            // the cache's own wrapper is the one reference left when no material holds the shader
+            bool unheld = !GodotObject.IsInstanceValid(shader) || shader.GetReferenceCount() <= 1;
+            if (!unheld)
+                _unheldSince.Remove(source);
+            else if (!_unheldSince.TryGetValue(source, out long since))
+                _unheldSince[source] = now;
+            else if (Stopwatch.GetElapsedTime(since, now).TotalSeconds >= IdleSeconds)
+            {
+                _recent.Remove(node);
+                _bySource.Remove(source);
+                _unheldSince.Remove(source);
+                if (GodotObject.IsInstanceValid(shader))
+                    Retire(shader);
+                dropped++;
+            }
+            node = previous;
+        }
+        if (dropped > 0)
+            LumoraLogger.Log($"CustomShaderCache: let go of {dropped} shader(s) no material held for {IdleSeconds / 60:0} minutes, {_recent.Count} kept");
+    }
+
     // null till compiled, then ready fires on a later frame. late = a cards node preview, builds once no material is waiting
     public static Shader? Get(string source, Action<Shader> ready, bool late = false)
     {
+        SweepIdle();
         if (TryCached(source, out var shader))
+        {
+            _unheldSince.Remove(source);
             return shader;
+        }
 
         bool small = source.Length <= SmallSourceChars;
         if (!_waiting.TryGetValue(source, out var callbacks))

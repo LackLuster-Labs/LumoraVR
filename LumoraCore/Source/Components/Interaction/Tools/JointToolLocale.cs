@@ -18,11 +18,11 @@ public static class JointToolLocale
 
     public static LocaleText Detail(JointToolKind kind) => kind switch
     {
-        JointToolKind.Slider => "Tools.Joint.Slider.Detail".AsLocale("slides, like a drawer"),
-        JointToolKind.Ball => "Tools.Joint.Ball.Detail".AsLocale("swings any way, like a lamp on a hook"),
-        JointToolKind.Fixed => "Tools.Joint.Fixed.Detail".AsLocale("holds two things together"),
-        JointToolKind.Distance => "Tools.Joint.Distance.Detail".AsLocale("keeps them close, like a rope"),
-        _ => "Tools.Joint.Hinge.Detail".AsLocale("turns, like a door or a lid"),
+        JointToolKind.Slider => "Tools.Joint.Slider.Detail".AsLocale("Slides, like a drawer"),
+        JointToolKind.Ball => "Tools.Joint.Ball.Detail".AsLocale("Swings any way, like a lamp on a hook"),
+        JointToolKind.Fixed => "Tools.Joint.Fixed.Detail".AsLocale("Holds two things together"),
+        JointToolKind.Distance => "Tools.Joint.Distance.Detail".AsLocale("Keeps them close, like a rope"),
+        _ => "Tools.Joint.Hinge.Detail".AsLocale("Turns, like a door or a lid"),
     };
 
     public static LocaleText NameOf(PhysicsJoint joint) => joint switch
@@ -64,10 +64,10 @@ public static class JointToolLocale
     public static readonly LocaleText GiveBody = "Tools.Joint.GiveBody".AsLocale("Let It Move");
     public static readonly LocaleText GiveBoth = "Tools.Joint.GiveBoth".AsLocale("Let Both Move");
     public static readonly LocaleText HoldHere = "Tools.Joint.HoldHere".AsLocale("Hold Here");
-    public static LocaleText GiveBodyWeighs(string kilograms) => "Tools.Joint.GiveBody.Detail".AsLocale("adds a Rigid Body, about {0} kg", kilograms);
+    public static LocaleText GiveBodyWeighs(string kilograms) => "Tools.Joint.GiveBody.Detail".AsLocale("Adds a Rigid Body, about {0} kg", kilograms);
     public static LocaleText GiveBodyBox(string kilograms)
-        => "Tools.Joint.GiveBody.Box".AsLocale("adds a Rigid Body, about {0} kg, and a box collider", kilograms);
-    public static readonly LocaleText GiveBothDetail = "Tools.Joint.GiveBoth.Detail".AsLocale("a Rigid Body for each");
+        => "Tools.Joint.GiveBody.Box".AsLocale("Adds a Rigid Body, about {0} kg, and a box collider", kilograms);
+    public static readonly LocaleText GiveBothDetail = "Tools.Joint.GiveBoth.Detail".AsLocale("A Rigid Body for each");
     public static LocaleText HoldHereDetail(string thing) => "Tools.Joint.HoldHere.Detail".AsLocale("{0} stays at this spot", thing);
 
     public static readonly LocaleText RefusedTitle = "Tools.Joint.Refused".AsLocale("Not joined");

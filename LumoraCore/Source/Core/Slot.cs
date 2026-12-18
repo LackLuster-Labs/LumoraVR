@@ -645,6 +645,15 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     internal static int StructureEpoch => System.Threading.Volatile.Read(ref s_structureEpoch);
 
+    // the slot part of the structure epoch only: a child added, removed or put in a new place. a name search caches
+    // on it, every component made anywhere in a world threw a graph's Find Child results away and walked the world
+    // again - xlinka
+    private static int s_childrenEpoch;
+
+    internal static int ChildrenEpoch => System.Threading.Volatile.Read(ref s_childrenEpoch);
+
+    private static void ChildrenMoved() => System.Threading.Interlocked.Increment(ref s_childrenEpoch);
+
     // bumped on any slot name or tag change, cached name/tag searches check it too
     private static int s_labelEpoch;
 
@@ -1477,6 +1486,12 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         // any sender, merging two owners protected items is how an older one gets ahead of the items own
         if (newParent != null && world.IsAuthority && Security.ItemSeals.WouldStack(this, newParent) != null)
             return false;
+        // loose props can be moved about inside a frozen world or by someone who may not build, but the worlds own
+        // things only go into a body by a grab, the hand claiming it in this batch or already holding it. pulled under
+        // a root any other way a world prop would read as that persons own -xlinka
+        if (newParent?.ActiveUserRoot != null && ActiveUserRoot == null && ReferenceID.IsAuthorityID && world.IsAuthority
+            && permissions is { Enabled: true } && permissions.FreezesWireFor(sender) && !GrabbedBy(world, sender))
+            return false;
 
         byte senderByte = sender.AllocationID.Value;
         if (ReferenceID.GetUserByte() != senderByte)
@@ -1490,6 +1505,12 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
         Lumora.Warden.IPermissionTarget? target = newParent;
         return target != null && target.IsUnderActorRoot(sender);
+    }
+
+    private bool GrabbedBy(World world, User sender)
+    {
+        IPermissionGrabSurface surface = this;
+        return ReferenceEquals(surface.CurrentHolder, sender) || ((IPermissionWorldFacts)world).BatchClaimsGrab(surface, sender);
     }
 
     private void InitializeSyncFields()
@@ -3220,6 +3241,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
                 _children.Insert(OrderedIndex(child), child);
             child._filedUnder = this;
             child._filedLocal = local;
+            ChildrenMoved();
             if (IsInInitPhase && !refiled)
             {
                 childInitializables.Add(child);
@@ -3289,6 +3311,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         _children.RemoveAt(at);
         _children.Insert(OrderedIndex(child), child);
         System.Threading.Interlocked.Increment(ref s_structureEpoch);
+        ChildrenMoved();
         ChildOrderChanged?.Invoke(this);
     }
 
@@ -3313,6 +3336,7 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
         if (removed)
         {
+            ChildrenMoved();
             OnChildRemoved?.Invoke(this, child);
             RaiseSubtreeStructureChanged();
         }

@@ -84,7 +84,7 @@ public sealed class PackageImportPanel : ImportPanel
             Line(body, r.FailureReason, 13f, LossColor);
             Spacer(body, 8f);
             SetupGrid(section);
-            GridButton(section, ImportLocale.Close, () => Slot.Destroy());
+            GridButton(section, ImportLocale.Close, () => Slot.Destroy(), icon: "close");
             return;
         }
 
@@ -127,8 +127,8 @@ public sealed class PackageImportPanel : ImportPanel
 
         Spacer(body, 8f);
         SetupGrid(section);
-        GridButton(section, PackageImportLocale.LogDetails, DumpToLog);
-        GridButton(section, ImportLocale.Close, () => Slot.Destroy());
+        GridButton(section, PackageImportLocale.LogDetails, DumpToLog, icon: "prompt");
+        GridButton(section, ImportLocale.Close, () => Slot.Destroy(), icon: "close");
     }
 
     // internal so ImportDispatcher can drive a silent package import, same as it already can for images, models,
@@ -240,8 +240,8 @@ public sealed class PackageImportPanel : ImportPanel
 
         // the file itself needs none of the reading so its on offer from the start
         SetupGrid(body);
-        GridButton(body, ImportLocale.AsRaw, AsRawFile, BackColor);
-        GridButton(body, ImportLocale.Close, () => Slot.Destroy());
+        GridButton(body, ImportLocale.AsRaw, AsRawFile, BackColor, icon: "document");
+        GridButton(body, ImportLocale.Close, () => Slot.Destroy(), icon: "close");
     }
 
     private void BuildError(UIBuilder ui)
@@ -255,8 +255,8 @@ public sealed class PackageImportPanel : ImportPanel
         body.PopStyle();
 
         SetupGrid(body);
-        GridButton(body, ImportLocale.AsRaw, AsRawFile, BackColor);
-        GridButton(body, ImportLocale.Close, () => Slot.Destroy());
+        GridButton(body, ImportLocale.AsRaw, AsRawFile, BackColor, icon: "document");
+        GridButton(body, ImportLocale.Close, () => Slot.Destroy(), icon: "close");
     }
 
     private void BuildReport(UIBuilder ui)
@@ -271,14 +271,16 @@ public sealed class PackageImportPanel : ImportPanel
         Line(body, PackageImportLocale.SlotsAndComponents(arrivingSlots, report.ComponentInstances - report.InstancesOfFate(PackageTypeFate.Stripped)), 12f, MutedColor);
 
         Spacer(body, 8f);
-        ActionButton(body, _createCloudVariables ? PackageImportLocale.CreateCloudVariablesOn : PackageImportLocale.CreateCloudVariablesOff, () =>
+        // a setting not the main action, so its state is a switch and the accent stays for Import Package
+        var cloud = ActionButton(body, _createCloudVariables ? PackageImportLocale.CreateCloudVariablesOn : PackageImportLocale.CreateCloudVariablesOff, () =>
         {
             if (!CanInteract)
                 return;
             _createCloudVariables = !_createCloudVariables;
             EngineSettings.CreateCloudVariablesOnImport = _createCloudVariables;
             OpenPage(BuildReport);
-        }, primary: _createCloudVariables);
+        });
+        SwitchOn(cloud.Slot, _createCloudVariables);
         Line(body, PackageImportLocale.CreateCloudVariablesHint, 11f, MutedColor);
 
         int stripped = report.InstancesOfFate(PackageTypeFate.Stripped);
@@ -313,11 +315,25 @@ public sealed class PackageImportPanel : ImportPanel
         }
 
         Spacer(body, 8f);
-        ActionButton(section, PackageImportLocale.ImportPackage, () => { if (CanInteract) RunImport(); }, primary: true);
+        ActionButton(section, PackageImportLocale.ImportPackage, () => { if (CanInteract) RunImport(); }, primary: true, icon: "save");
         SetupGrid(section);
-        GridButton(section, ImportLocale.AsRaw, AsRawFile, BackColor);
-        GridButton(section, PackageImportLocale.LogDetails, DumpToLog);
-        GridButton(section, ImportLocale.Close, () => Slot.Destroy());
+        GridButton(section, ImportLocale.AsRaw, AsRawFile, BackColor, icon: "document");
+        GridButton(section, PackageImportLocale.LogDetails, DumpToLog, icon: "prompt");
+        GridButton(section, ImportLocale.Close, () => Slot.Destroy(), icon: "close");
+    }
+
+    private static void SwitchOn(Slot button, bool on)
+    {
+        if (button.GetComponentInChildren<Text>() is { } words)
+        {
+            words.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
+            var rect = words.RectTransform!;
+            rect.OffsetMin.Value = new float2(PaneIcons.Inset, rect.OffsetMin.Value.y);
+            rect.OffsetMax.Value = new float2(-(PaneIcons.Inset + ToggleSwitch.TrackWidth + PaneIcons.Gap), rect.OffsetMax.Value.y);
+        }
+        var host = SettingsUI.Child(button, "Switch", new float2(1f, 0f), new float2(1f, 1f),
+            new float2(-(PaneIcons.Inset + ToggleSwitch.TrackWidth), 0f), new float2(-PaneIcons.Inset, 0f));
+        ToggleSwitch.Build(host, null, worded: false).SetValue(on, true);
     }
 
     private static LocaleText Describe(PackageInspection report)

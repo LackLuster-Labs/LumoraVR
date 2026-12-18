@@ -23,6 +23,8 @@ internal interface IInventorySource
     Task<InventoryResult> Merge(InventoryEntry folder, InventoryPlace target);
     Task<InventoryResult> Delete(InventoryEntry entry);
     Task<InventoryResult> SaveItem(Slot slot, string name, InventoryPlace place);
+    // replaces the saved item over
+    Task<InventoryResult> SaveItemOver(Slot slot, string name, InventoryPlace place, string over) => SaveItem(slot, name, place);
     Task<(string? path, string? problem)> FetchToCache(InventoryEntry entry);
     Task<byte[]?> FetchThumbnail(InventoryEntry entry);
     Task<InventoryResult> KeepSentHere(InventoryEntry sent);
@@ -51,6 +53,8 @@ internal sealed class CloudInventorySource : IInventorySource
     public Task<InventoryResult> Merge(InventoryEntry folder, InventoryPlace target) => Inventory.MergeAsync(folder, target.FolderId, target.Name);
     public Task<InventoryResult> Delete(InventoryEntry entry) => Inventory.DeleteAsync(entry);
     public Task<InventoryResult> SaveItem(Slot slot, string name, InventoryPlace place) => Inventory.SaveItemAsync(slot, name, place);
+    public Task<InventoryResult> SaveItemOver(Slot slot, string name, InventoryPlace place, string over)
+        => Inventory.SaveItemAsync(slot, name, place, null, over);
     public Task<(string? path, string? problem)> FetchToCache(InventoryEntry entry) => Inventory.FetchToCacheAsync(entry);
     public Task<byte[]?> FetchThumbnail(InventoryEntry entry) => Inventory.FetchThumbnailAsync(entry);
     public Task<InventoryResult> KeepSentHere(InventoryEntry sent) => Inventory.KeepSentHereAsync(sent);

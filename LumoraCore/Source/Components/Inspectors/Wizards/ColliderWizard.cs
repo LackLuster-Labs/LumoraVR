@@ -468,33 +468,20 @@ public sealed class ColliderWizard : Component, IInspectorActionHandler, IInspec
     private void TabButton(UIBuilder ui, View view, LocaleText label)
     {
         bool on = Showing.Value == view;
-        ui.PushStyle();
-        if (on)
-            ui.BackgroundColor(InspectorUI.SelectionColor);
-        ui.TextColor(on ? InspectorUI.TextColor : InspectorUI.MutedColor);
-        InspectorUI.RelayButton(ui, this, view == View.Colliders ? "tab:colliders" : "tab:meshes", label, 0f);
-        ui.PopStyle();
+        var tab = InspectorLook.Button(ui, this, view == View.Colliders ? "tab:colliders" : "tab:meshes", label, 0f, null,
+            on ? InspectorLook.Tone.Accent : InspectorLook.Tone.Sunk, WindowLook.ButtonSize);
+        if (!on)
+            WindowLook.Inked(tab, InspectorLook.Soft);
     }
 
     private void CycleRow(Slot container, LocaleText label, LocaleText value, string key)
     {
         InspectorUI.FixedRow(container, key, InspectorUI.RowHeight, out var ui, Slot);
         InspectorUI.MemberLead(ui, Labelled(label));
-        ui.PushStyle();
-        ui.TextColor(InspectorUI.AccentColor);
-        InspectorUI.RelayButton(ui, this, "cycle:" + key + ":-1", "<", 34f);
-        ui.PopStyle();
-        ui.PushStyle();
-        ui.FlexibleWidth(1f);
-        var text = ui.Text(in value, InspectorUI.FontSize, InspectorUI.TextColor);
-        InspectorUI.FillParent(text.RectTransform!);
-        text.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
-        text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-        ui.PopStyle();
-        ui.PushStyle();
-        ui.TextColor(InspectorUI.AccentColor);
-        InspectorUI.RelayButton(ui, this, "cycle:" + key + ":1", ">", 34f);
-        ui.PopStyle();
+        WindowLook.Side(ui, this, "cycle:" + key + ":-1", "back", 34f);
+        var text = InspectorLook.StepValue(ui);
+        LocaleTextRegistry.Bind(text, in value);
+        WindowLook.Side(ui, this, "cycle:" + key + ":1", "forward", 34f);
     }
 
     // THE LIST: what matches, what is left alone and why, the bulk changes, then the rows themselves
@@ -524,23 +511,23 @@ public sealed class ColliderWizard : Component, IInspectorActionHandler, IInspec
             NoteRow(list, WizardReach.LeftAlone(skipped), DashTheme.Warning);
         AskRows(list, viewer);
 
-        InspectorUI.SectionHeader(list, ChangeSection, Slot);
+        WindowLook.Section(list, ChangeSection, Slot);
         if (Showing.Value == View.Colliders)
         {
-            ButtonRow(list, "Stops", (StopsOn, "do:stops-on", InspectorUI.TextColor), (StopsOff, "do:stops-off", InspectorUI.TextColor));
+            ButtonRow(list, "Stops", (StopsOn, "do:stops-on", null), (StopsOff, "do:stops-off", null));
             TypeRow(list);
-            ButtonRow(list, "Lasers", (LasersHit, "do:lasers-hit", InspectorUI.TextColor), (LasersPass, "do:lasers-pass", InspectorUI.TextColor));
-            ButtonRow(list, "Switch", (EnableLabel, "do:enable", InspectorUI.TextColor), (DisableLabel, "do:disable", InspectorUI.TextColor),
-                (RemoveLabel, "do:remove", InspectorUI.DangerColor));
+            ButtonRow(list, "Lasers", (LasersHit, "do:lasers-hit", null), (LasersPass, "do:lasers-pass", null));
+            ButtonRow(list, "Switch", (EnableLabel, "do:enable", null), (DisableLabel, "do:disable", null),
+                (RemoveLabel, "do:remove", "trash"));
         }
         else
         {
-            ButtonRow(list, "AddWalk", (AddWalk, "do:add-walk", InspectorUI.TextColor));
-            ButtonRow(list, "AddStops", (AddStops, "do:add-stops", InspectorUI.TextColor));
+            ButtonRow(list, "AddWalk", (AddWalk, "do:add-walk", "plus"));
+            ButtonRow(list, "AddStops", (AddStops, "do:add-stops", "plus"));
         }
         // written in the presser's words on the presser's machine
         if (!string.IsNullOrEmpty(Result.Value))
-            NoteRow(list, LocaleText.Plain(Result.Value), InspectorUI.CyanColor, "Result");
+            NoteRow(list, LocaleText.Plain(Result.Value), InspectorLook.Soft, "Result");
 
         int pages = System.Math.Max(1, (changeable + PageSize - 1) / PageSize);
         if (PageIndex.Value >= pages || PageIndex.Value < 0)
@@ -555,7 +542,7 @@ public sealed class ColliderWizard : Component, IInspectorActionHandler, IInspec
             : Showing.Value == View.Colliders
                 ? ListColliders(Number(from + 1), Number(to), Number(changeable))
                 : ListMeshes(Number(from + 1), Number(to), Number(changeable));
-        InspectorUI.SectionHeader(list, heading, Slot);
+        WindowLook.Section(list, heading, Slot);
         PagingRow(list, from > 0, to < changeable);
         if (changeable == 0)
             return;
@@ -605,15 +592,13 @@ public sealed class ColliderWizard : Component, IInspectorActionHandler, IInspec
         }
     }
 
-    private void ButtonRow(Slot container, string name, params (LocaleText Label, string Action, color Tint)[] buttons)
+    private void ButtonRow(Slot container, string name, params (LocaleText Label, string Action, string? Icon)[] buttons)
     {
         InspectorUI.FixedRow(container, name, InspectorUI.RowHeight, out var ui, Slot);
-        foreach (var (label, action, tint) in buttons)
+        foreach (var (label, action, icon) in buttons)
         {
-            ui.PushStyle();
-            ui.TextColor(tint);
-            InspectorUI.RelayButton(ui, this, action, label, 0f);
-            ui.PopStyle();
+            InspectorLook.Centred(ui, this, action, label, icon, icon == "trash" ? InspectorLook.Tone.Danger : InspectorLook.Tone.Plain,
+                WindowLook.ButtonSize, bold: false);
         }
     }
 
@@ -630,28 +615,24 @@ public sealed class ColliderWizard : Component, IInspectorActionHandler, IInspec
         label.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         ui.PopStyle();
         foreach (var type in new[] { ColliderType.Passthrough, ColliderType.Static, ColliderType.Trigger, ColliderType.Active })
-            InspectorUI.RelayButton(ui, this, "do:type-" + type, TypeName(type), 0f);
+            InspectorLook.Centred(ui, this, "do:type-" + type, TypeName(type), null, InspectorLook.Tone.Plain, WindowLook.ButtonSize, bold: false);
     }
 
     private void PagingRow(Slot container, bool back, bool more)
     {
         InspectorUI.FixedRow(container, "Paging", InspectorUI.RowHeight, out var ui, Slot);
-        ui.PushStyle();
-        ui.TextColor(back ? InspectorUI.TextColor : InspectorUI.MutedColor);
-        InspectorUI.RelayButton(ui, this, "page:-1", ArrowBack(PrevLabel), 0f);
-        ui.PopStyle();
-        InspectorUI.RelayButton(ui, this, "rescan", RescanLabel, 0f);
-        ui.PushStyle();
-        ui.TextColor(more ? InspectorUI.TextColor : InspectorUI.MutedColor);
-        InspectorUI.RelayButton(ui, this, "page:1", ArrowNext(NextLabel), 0f);
-        ui.PopStyle();
+        WindowLook.Inked(InspectorLook.Centred(ui, this, "page:-1", ArrowBack(PrevLabel), null, InspectorLook.Tone.Plain, WindowLook.ButtonSize, bold: false),
+            back ? InspectorUI.TextColor : InspectorLook.Faded);
+        InspectorLook.Centred(ui, this, "rescan", RescanLabel, "refresh", InspectorLook.Tone.Plain, WindowLook.ButtonSize, bold: false);
+        WindowLook.Inked(InspectorLook.Centred(ui, this, "page:1", ArrowNext(NextLabel), null, InspectorLook.Tone.Plain, WindowLook.ButtonSize, bold: false),
+            more ? InspectorUI.TextColor : InspectorLook.Faded);
     }
 
     private void HeaderRow(Slot container, params (LocaleText Label, float Width)[] columns)
     {
         InspectorUI.FixedRow(container, "Columns", RowHeight, out var ui, Slot);
         foreach (var (label, width) in columns)
-            Cell(ui, label, width, InspectorUI.CyanColor);
+            Cell(ui, label, width, InspectorLook.Dim);
     }
 
     private void ColliderRow(Slot container, in Hit hit, Slot scope)
@@ -685,10 +666,8 @@ public sealed class ColliderWizard : Component, IInspectorActionHandler, IInspec
 
     private void JumpButton(UIBuilder ui, Component target)
     {
-        ui.PushStyle();
-        ui.TextColor(InspectorUI.AccentColor);
-        InspectorUI.RelayButton(ui, this, "jump:" + target.ReferenceID.RawValue.ToString(CultureInfo.InvariantCulture), JumpLabel, JumpWidth);
-        ui.PopStyle();
+        InspectorLook.Button(ui, this, "jump:" + target.ReferenceID.RawValue.ToString(CultureInfo.InvariantCulture), JumpLabel, JumpWidth,
+            null, size: WindowLook.ButtonSize);
     }
 
     private static void Cell(UIBuilder ui, in LocaleText words, float width, color tint)

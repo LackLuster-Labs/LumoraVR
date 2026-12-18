@@ -2441,6 +2441,7 @@ public class World : IPermissionWorldFacts
 		_worstPassTicks = 0;
 		for (int i = 0; i < _framePasses.Count; i++)
 		{
+			long pauseAt = GC.GetTotalPauseDuration().Ticks;
 			long start = System.Diagnostics.Stopwatch.GetTimestamp();
 			try
 			{
@@ -2450,7 +2451,7 @@ public class World : IPermissionWorldFacts
 			{
 				LumoraLogger.Error($"World: frame pass failed: {ex.Message}");
 			}
-			long ticks = System.Diagnostics.Stopwatch.GetTimestamp() - start;
+			long ticks = UpdateManager.OwnTicks(System.Diagnostics.Stopwatch.GetTimestamp() - start, pauseAt);
 			if (ticks > _worstPassTicks)
 			{
 				_worstPassTicks = ticks;
@@ -2590,9 +2591,10 @@ public class World : IPermissionWorldFacts
 	{
 		if (action == null)
 			return;
+		long pauseAt = GC.GetTotalPauseDuration().Ticks;
 		long start = System.Diagnostics.Stopwatch.GetTimestamp();
 		action();
-		long ticks = System.Diagnostics.Stopwatch.GetTimestamp() - start;
+		long ticks = UpdateManager.OwnTicks(System.Diagnostics.Stopwatch.GetTimestamp() - start, pauseAt);
 		if (ticks > _worstActionTicks)
 		{
 			_worstActionTicks = ticks;
@@ -2608,7 +2610,12 @@ public class World : IPermissionWorldFacts
 		if (ms < 0.5)
 			return "";
 		var method = action.Method;
-		return $"action {method.DeclaringType?.Name}.{method.Name} {ms:F0}ms";
+		// a canvas finishing its rebuild is one action per canvas, the slot says which one - xlinka
+		var at = (action.Target as Component)?.Slot;
+		string slot = at?.SlotName?.Value ?? "";
+		string parent = at?.Parent?.SlotName?.Value ?? "";
+		string where = slot.Length > 0 ? $" on '{slot}'{(parent.Length > 0 ? $" under '{parent}'" : "")}" : "";
+		return $"action {method.DeclaringType?.Name}.{method.Name} {ms:F0}ms{where}";
 	}
 	private void ProcessSynchronousActions()
 	{
@@ -2908,7 +2915,8 @@ public class World : IPermissionWorldFacts
 		if (total > _slowWorstMs)
 		{
 			_slowWorstMs = total;
-			string who = DescribeWorstPhase(sync, comp, change, hooks, pre, scripts);
+			string who = LeadWithCollector(DescribeWorstPhase(sync, comp, change, hooks, pre, scripts),
+				System.Math.Max(System.Math.Max(System.Math.Max(sync, pre), System.Math.Max(scripts, comp)), System.Math.Max(change, hooks)));
 			_slowWorstDetail = $"sync={sync:F0} pre={pre:F0} scripts={scripts:F0} comp={comp:F0} change={change:F0} hooks={hooks:F0} end={end:F0}"
 				+ (who.Length > 0 ? $" [{who}]" : "") + gc;
 		}
@@ -2934,6 +2942,17 @@ public class World : IPermissionWorldFacts
 		_gen0AtStart = GC.CollectionCount(0);
 		_gen1AtStart = GC.CollectionCount(1);
 		_gen2AtStart = GC.CollectionCount(2);
+	}
+
+	// a stop that took most of the worst phase is named first, the name after it is only what ran when it hit. the
+	// 17-12 log blamed a pool table menu, a user list, the avatar collider pass and a mug script for young collections
+	// -xlinka
+	private string LeadWithCollector(string who, double worstPhaseMs)
+	{
+		double paused = (GC.GetTotalPauseDuration().Ticks - _gcPauseTicksAtStart) / (double)TimeSpan.TicksPerMillisecond;
+		if (paused < 1.0 || paused < worstPhaseMs * 0.5 || who.StartsWith("GC pause", StringComparison.Ordinal))
+			return who;
+		return who.Length > 0 ? $"GC pause {paused:F0}ms; {who}" : $"GC pause {paused:F0}ms";
 	}
 
 	private string DescribeGcThisFrame()

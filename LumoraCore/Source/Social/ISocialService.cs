@@ -39,6 +39,8 @@ public interface ISocialService
     event Action<string>? FriendCameOnline { add { } remove { } }
     // userId = profile edited, cached copy is stale
     event Action<string>? ProfileChanged;
+    // a host told the room this account's card moved, raises ProfileChanged for it like a push would
+    void NoteProfileMoved(string userId) { }
     event Action<FriendRequestInfo>? RequestReceived;
     event Action<ChatMessageInfo>? MessageReceived;
     // userId read this account's messages up to the given time

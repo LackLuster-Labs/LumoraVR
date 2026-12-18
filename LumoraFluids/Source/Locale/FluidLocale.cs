@@ -43,14 +43,14 @@ public static class FluidLocale
 
     private static readonly LocaleText[] KindDetails =
     {
-        K("Tools.Fluid.Detail.Custom", "your own mix"),
-        K("Tools.Fluid.Detail.Water", "runs, splashes, pools"),
-        K("Tools.Fluid.Detail.Oil", "slick, slow to settle"),
-        K("Tools.Fluid.Detail.Paint", "coats, then dries to a stain"),
-        K("Tools.Fluid.Detail.Honey", "thick, coils as it falls"),
-        K("Tools.Fluid.Detail.Slime", "holds a mound, clings"),
-        K("Tools.Fluid.Detail.Glue", "strings long, then sets"),
-        K("Tools.Fluid.Detail.Mud", "heavy, slumps"),
+        K("Tools.Fluid.Detail.Custom", "Your own mix"),
+        K("Tools.Fluid.Detail.Water", "Runs, splashes, pools"),
+        K("Tools.Fluid.Detail.Oil", "Slick, slow to settle"),
+        K("Tools.Fluid.Detail.Paint", "Coats, then dries to a stain"),
+        K("Tools.Fluid.Detail.Honey", "Thick, coils as it falls"),
+        K("Tools.Fluid.Detail.Slime", "Holds a mound, clings"),
+        K("Tools.Fluid.Detail.Glue", "Strings long, then sets"),
+        K("Tools.Fluid.Detail.Mud", "Heavy, slumps"),
     };
 
     private static readonly LocaleText[] ModeNames =
@@ -62,9 +62,9 @@ public static class FluidLocale
 
     private static readonly LocaleText[] ModeDetails =
     {
-        K("Tools.Fluid.Mode.Detail.Pour", "a steady stream"),
-        K("Tools.Fluid.Mode.Detail.Blob", "hold to grow it, let go to throw"),
-        K("Tools.Fluid.Mode.Detail.Spray", "a cone of fine drops"),
+        K("Tools.Fluid.Mode.Detail.Pour", "A steady stream"),
+        K("Tools.Fluid.Mode.Detail.Blob", "Hold to grow it, let go to throw"),
+        K("Tools.Fluid.Mode.Detail.Spray", "A cone of fine drops"),
     };
 
     public static LocaleText KindName(FluidPreset kind) => Pick(KindNames, (int)kind);

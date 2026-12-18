@@ -896,6 +896,7 @@ public partial class SessionSyncManager : IDisposable
                     }
                     // a guests groups go to the host in one send, the hosts own in one per receiver
                     FlushRelay();
+                    LearnLocalAudio();
 
                     // stream send summary every 60 ticks, ~1s at 60 fps
                     if (streams.Count > 0 && World.SyncTick % 60 == 0)
@@ -2437,6 +2438,7 @@ public partial class SessionSyncManager : IDisposable
     // just applies it
     private void ProcessStreamBlock(StreamMessage streamMessage)
     {
+        NoteTaken(streamMessage);
         if (streamMessage.RelayRejected)
         {
             streamMessage.Dispose();
@@ -2638,10 +2640,12 @@ public partial class SessionSyncManager : IDisposable
         }
     }
 
+    // one played early while the world was busy is only let go here
     private void ApplyStreamMessage(StreamMessage streamMessage)
     {
-        if (World.State == World.WorldState.Running)
+        if (World.State == World.WorldState.Running && !streamMessage.DecodedAhead)
         {
+            LearnAheadAudio(streamMessage);
             World.SyncController.ApplyStreams(streamMessage);
         }
         streamMessage.Dispose();

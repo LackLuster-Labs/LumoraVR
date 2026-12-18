@@ -6,8 +6,8 @@ namespace Lumora.Core.Components.UI;
 // slots on the ActionColour wheel of twelve, fixed by hand so an entry has the same colour on every ring
 // making is green, changing orange to yellow, looking sky, getting about blue to mint, the body purple
 // no red in here, Destructive is red and only for what destroys, removes or leaves
-// two side by side on a ring must not share one, check every ring an entry can
-// turn up on before adding it - xlinka
+// two side by side on a ring must not share one, and the last slice stands beside
+// the first. check every ring an entry can turn up on before adding it - xlinka
 public static class RingColour
 {
     public const int Orange = 0;
@@ -25,7 +25,8 @@ public static class RingColour
 
     public const int Back = Cyan;
     public const int Cancel = Cyan;
-    public const int Previous = Yellow;
+    // one pair, so one colour
+    public const int Previous = Periwinkle;
     public const int Next = Periwinkle;
     public const int Undo = Orange;
     public const int Redo = Blue;

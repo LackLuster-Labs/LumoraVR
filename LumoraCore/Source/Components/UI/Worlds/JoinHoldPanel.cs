@@ -225,7 +225,7 @@ public sealed class JoinHoldPanel : Component
             surface.WatchFont(dash.FontBold.Target);
         }
         var canvas = surface.CanvasSlot!;
-        _frame = SettingsUI.Panel(canvas, DashTheme.GlassBackdrop, DashTheme.Warning, DashTheme.RadiusPanel);
+        _frame = SettingsUI.Panel(canvas, DashTheme.Panel, DashTheme.Warning, DashTheme.RadiusPanel);
         _frame.OutlineThickness.Value = FrameRing;
 
         var top = new float2(0f, 1f);
@@ -304,7 +304,7 @@ public sealed class JoinHoldPanel : Component
         var ink = ready ? DashTheme.Positive : DashTheme.Warning;
 
         if (_frame != null)
-            SettingsUI.SetPaint(_frame, DashTheme.GlassBackdrop, ink, FrameRing);
+            SettingsUI.SetPaint(_frame, DashTheme.Panel, ink, FrameRing);
         if (_badge != null)
             SettingsUI.SetFill(_badge, Soft(ink));
         SetText(_badgeText, (ready ? AccountEmailLocale.Verified : AccountEmailLocale.NotVerified).Resolve(), ink);

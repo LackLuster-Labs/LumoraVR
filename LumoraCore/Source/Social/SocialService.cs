@@ -479,6 +479,14 @@ public sealed class SocialService : ISocialService, IDisposable
             Raise(Changed);
     });
 
+    // no friend list refetch, a friend gets the services own push for the same change
+    public void NoteProfileMoved(string userId) => _post(() =>
+    {
+        if (_selfId == null || _disposed || string.IsNullOrEmpty(userId) || userId == _selfId)
+            return;
+        Raise(ProfileChanged, userId);
+    });
+
     private void OnProfileChanged(string userId) => _post(() =>
     {
         if (_selfId == null || _disposed || string.IsNullOrEmpty(userId))

@@ -79,6 +79,7 @@ internal sealed class BodyMap
     private static float2 At(BodyNode node) => node switch
     {
         BodyNode.Head => new float2(120f, 42f),
+        BodyNode.Chest => new float2(120f, 132f),
         BodyNode.LeftHand => new float2(48f, 262f),
         BodyNode.RightHand => new float2(192f, 262f),
         BodyNode.LeftFoot => new float2(94f, 374f),
@@ -114,7 +115,7 @@ internal sealed class BodyMap
         SettingsUI.SetOffsets(rect, new float2((at.x - half) * _scale, -(at.y + half) * _scale), new float2((at.x + half) * _scale, -(at.y - half) * _scale));
     }
 
-    public void Show(IReadOnlyList<WornDevice> devices, bool trackersOnly, bool rings)
+    public void Show(IReadOnlyList<WornDevice> devices, bool rings)
     {
         foreach (var (node, ring) in _rings)
         {
@@ -128,7 +129,7 @@ internal sealed class BodyMap
         {
             var device = devices[i];
             var spot = SpotOf(device);
-            if (spot == BodyNode.NONE || (trackersOnly && device.Kind != WornKind.Tracker))
+            if (spot == BodyNode.NONE)
                 continue;
             if (used == _dots.Count)
                 _dots.Add(Make());

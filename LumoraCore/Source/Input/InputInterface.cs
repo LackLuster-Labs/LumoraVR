@@ -83,6 +83,10 @@ public class InputInterface : IDisposable
 
     public bool IsDashboardOpen { get; set; }
 
+    // the hand the simple menu rides, None while it stands in front or is closed. that hand has no beam and its trigger
+    // does nothing
+    public Chirality MenuHand { get; set; }
+
     public bool IsPlatformDashboardOpen => _vrDrivers.Any(d => d.IsVRActive && d.IsPlatformDashboardOpen);
 
     public IClipboardText? ClipboardText { get; set; }
@@ -220,7 +224,7 @@ public class InputInterface : IDisposable
     public bool IsHandClaimed(Chirality side)
     {
         int i = (int)side;
-        return i >= 0 && i < _handClaims.Length && _handClaims[i] != null;
+        return i >= 0 && i < _handClaims.Length && (_handClaims[i] != null || MenuHand == side && side != Chirality.None);
     }
 
     public bool IsUserspaceLaserActive(Chirality side)

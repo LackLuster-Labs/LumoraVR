@@ -1,8 +1,10 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using System;
 using System.Collections.Generic;
 using Lumora.Core.Audio;
+using Lumora.Core.Components.Variables;
 using Lumora.Core.Math;
 using Lumora.Core.Networking.Streams;
 
@@ -12,6 +14,11 @@ public static class AudioStreamSlots
 {
     // must differ from the voice streams name, peers find streams by name
     public const string StreamName = "AudioStream";
+
+    // builders' graphs look these up by name, so a rename breaks their worlds
+    public const string Tag = "AudioStream";
+    public const string Scope = "AudioStream";
+    public const string Playing = Scope + "/Playing";
 
     public static AudioStreamController? SpawnForLocalUser(World world, int bitrate, AudioInput? input)
     {
@@ -79,7 +86,33 @@ public static class AudioStreamSlots
         controller.Source.Target = source;
         controller.DeviceKind.Value = input?.InputType ?? AudioInputType.Unknown;
         controller.Configure();
+
+        slot.Tag.Value = Tag;
+        AddVariables(slot, localUser, controller);
         return controller;
+    }
+
+    private static void AddVariables(Slot slot, User owner, AudioStreamController controller)
+    {
+        slot.AttachComponent<VariableScope>().ScopeName.Value = Scope;
+        slot.CreateReferenceVariable(Scope + "/Owner", owner);
+        slot.CreateReferenceVariable(Scope + "/Stream", controller.Stream.Target);
+        // plain components, the type speakers, analysers and graph nodes take. a variable only reads back as its own type
+        slot.CreateReferenceVariable<Component>(Scope + "/Source", controller.Source.Target);
+        slot.CreateReferenceVariable<Component>(Scope + "/Output", controller.AudioOutput.Target);
+        // a copy, so a graph can't put a paused streamer back on air by writing it. the controller keeps it right
+        slot.CreateVariable(Playing, controller.IsLive);
+        Expose(slot, "Volume", controller.AudioOutput.Target.Volume);
+        Expose(slot, "Title", controller.NowPlayingTitle);
+        Expose(slot, "Artist", controller.NowPlayingArtist);
+        Expose<Uri>(slot, "Cover", controller.NowPlayingArt);
+    }
+
+    private static void Expose<T>(Slot slot, string name, IField<T> field)
+    {
+        var variable = slot.AttachComponent<FieldVariable<T>>();
+        variable.TargetField.Target = field;
+        variable.VariableName.Value = Scope + "/" + name;
     }
 
     private static void DestroyExisting(World world, User localUser)

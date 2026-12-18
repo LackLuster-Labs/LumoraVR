@@ -91,6 +91,16 @@ public sealed class DataModelPermissionController
         set => _engine.SocialLock = value;
     }
 
+    // from WorldSettings. see PermissionEngine.StrictWorldWrites and WorldOperables
+    public bool StrictWorldWrites
+    {
+        get => _engine.StrictWorldWrites;
+        set => _engine.StrictWorldWrites = value;
+    }
+
+    // a frozen world, or a sender the hosts role table doesnt let build
+    public bool FreezesWireFor(User? sender) => _engine.FreezesWireFor(sender);
+
     public DataModelPermissionRole GetDefaultRole(DataModelAccessClass accessClass) => _engine.GetDefaultRole(accessClass);
 
     public void SetDefaultRole(DataModelAccessClass accessClass, DataModelPermissionRole role)

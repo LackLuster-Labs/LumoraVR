@@ -16,7 +16,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.Import;
 
-public abstract class ImportPanel : Component
+public abstract class ImportPanel : Component, IPaneScrolls
 {
     public const int GridItemsPerRow = 2;
     public const float GridItemSpacing = 10f;
@@ -73,6 +73,15 @@ public abstract class ImportPanel : Component
 
     public PanelShell? Panel => _panel;
     public WizardSheet? Wizard => _wizard;
+
+    PaneScrollWatch IPaneScrolls.Scrolls => _scrolls;
+    private readonly PaneScrollWatch _scrolls = new();
+
+    public override void OnUpdate(float delta)
+    {
+        base.OnUpdate(delta);
+        _scrolls.Tick();
+    }
 
     public void SetLocalUserAsImporting()
     {
@@ -132,14 +141,25 @@ public abstract class ImportPanel : Component
     {
         var canvas = inside?.GetComponentInParents<Helio.UI.Canvas>();
         if (canvas != null && importer.Target is { } user)
-            canvas.Exclusive.Target = user;
+        {
+            using (CanvasUpkeep(canvas))
+                canvas.Exclusive.Target = user;
+        }
     }
 
     internal static void ReleaseClaim(Slot? inside)
     {
         if (inside?.GetComponentInParents<Helio.UI.Canvas>() is { } canvas)
-            canvas.Exclusive.Target = null!;
+        {
+            using (CanvasUpkeep(canvas))
+                canvas.Exclusive.Target = null!;
+        }
     }
+
+    // the claim comes and goes in the panels own steps, often after a wait, so it runs as the canvas keeping itself.
+    // a panel the world made would be refused in a frozen world otherwise, a persons own panel is judged as before
+    private static Lumora.Warden.PermissionEngine.OwnUpkeepScope CanvasUpkeep(Helio.UI.Canvas canvas)
+        => canvas.World?.DataModelPermissions is { } gate ? gate.EnterOwnUpkeep(canvas) : default;
 
     private void EnsureBuilt(bool copied)
     {
@@ -153,9 +173,11 @@ public abstract class ImportPanel : Component
         _panel = Slot.GetComponent<PanelShell>() ?? Slot.AttachComponent<PanelShell>();
         _panel.SetTitle(TitleText);
         _panel.Size.Value = CanvasSize;
+        _panel.BackgroundColor.Value = DashTheme.Panel;
         if (copied)
         {
             Slot.FindChild("DialogFont", recursive: false)?.Destroy();
+            Slot.FindChild(PaneIcons.HolderName, recursive: false)?.Destroy();
             _panel.ClearContent();
         }
 
@@ -206,7 +228,7 @@ public abstract class ImportPanel : Component
         body.PopStyle();
 
         SetupGrid(body);
-        GridButton(body, ImportLocale.Close, () => Slot.Destroy());
+        GridButton(body, ImportLocale.Close, () => Slot.Destroy(), icon: "close");
     }
 
     protected abstract void OpenRoot(UIBuilder ui);
@@ -357,22 +379,23 @@ public abstract class ImportPanel : Component
                         OpenPage(returnPage);
                     }, primary: size.Value == cap);
             });
-        });
+        }, icon: "image");
     }
 
-    protected void GridButton(UIBuilder ui, LocaleText label, Action onClick, color? tint = null, bool primary = false)
+    protected void GridButton(UIBuilder ui, LocaleText label, Action onClick, color? tint = null, bool primary = false, string? icon = null)
     {
         _gridButtonCount++;
         GrowGridRow();
 
-        ActionButton(ui, label, () => { if (CanInteract) onClick(); }, tint, primary);
+        ActionButton(ui, label, () => { if (CanInteract) onClick(); }, tint, primary, icon);
     }
 
-    internal static Button ActionButton(UIBuilder ui, LocaleText label, Action onClick, color? tint = null, bool primary = false)
-        => ActionButton(ui, label, onClick, out _, tint, primary);
+    internal static Button ActionButton(UIBuilder ui, LocaleText label, Action onClick, color? tint = null, bool primary = false, string? icon = null)
+        => ActionButton(ui, label, onClick, out _, tint, primary, icon);
 
+    // with an icon the words sit left of a fixed icon column so stacked buttons line up, without one they centre
     internal static Button ActionButton(UIBuilder ui, LocaleText label, Action onClick, out StateTint driver,
-        color? tint = null, bool primary = false)
+        color? tint = null, bool primary = false, string? icon = null)
     {
         var slot = ui.Next(label.Args == null ? label.Fallback ?? string.Empty : LocaleManager.ResolveEnglish(in label));
         var le = slot.GetComponent<LayoutElement>() ?? slot.AttachComponent<LayoutElement>();
@@ -384,16 +407,27 @@ public abstract class ImportPanel : Component
         var bg = slot.AttachComponent<RoundedPanel>();
         var fill = primary ? DashTheme.Accent : tint ?? ButtonFill;
         bg.Color.Value = fill;
-        bg.OutlineColor.Value = DashTheme.OutlineStrong;
-        bg.OutlineThickness.Value = DashTheme.OutlineWidth;
+        bg.OutlineColor.Value = primary ? color.Transparent : DashTheme.Outline;
+        bg.OutlineThickness.Value = primary ? 0f : DashTheme.OutlineWidth;
         bg.CornerRadius.Value = DashTheme.RadiusControl;
 
+        var ink = primary ? DashTheme.OnAccent : ButtonText;
+        var window = icon != null ? PaneIcons.WindowOf(slot) : null;
         var labelBuilder = new UIBuilder(slot).SetStyle(ui.Style);
-        var text = labelBuilder.Text(label, DashTheme.FontBody, primary ? DashTheme.OnAccent : ButtonText);
-        text.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
+        var text = labelBuilder.Text(label, DashTheme.FontBody, ink);
         text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
         text.WordWrap.Value = true;
-        FillRect(text.RectTransform!, 12f, 12f, 8f, 8f);
+        if (window != null)
+        {
+            PaneIcons.Glyph(slot, PaneIcons.Provider(window, icon!), primary ? ink : DashTheme.TextDim);
+            text.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
+            FillRect(text.RectTransform!, PaneIcons.Inset + PaneIcons.Size + PaneIcons.Gap, 12f, 8f, 8f);
+        }
+        else
+        {
+            text.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
+            FillRect(text.RectTransform!, 12f, 12f, 8f, 8f);
+        }
 
         var button = slot.AttachComponent<Button>();
         button.Clicked += (_, _) => onClick();
@@ -411,7 +445,10 @@ public abstract class ImportPanel : Component
     }
 
     // the scrolling content owns its layout, the caller keeps its body builder for fixed actions
-    internal static UIBuilder ScrollContent(UIBuilder ui)
+    internal static UIBuilder ScrollContent(UIBuilder ui) => ScrollContent(ui, out _);
+
+    // rows keep clear of the slim bar so it never sits over a button
+    internal static UIBuilder ScrollContent(UIBuilder ui, out DashScrollbar bar)
     {
         ui.PushStyle().MinHeight(0f).PreferredHeight(0f).FlexibleHeight(1f);
         var scroll = ui.ScrollRect(out var content, background: color.Transparent);
@@ -423,9 +460,16 @@ public abstract class ImportPanel : Component
         layout.Spacing.Value = 6f;
         layout.PaddingTop.Value = 4f;
         layout.PaddingBottom.Value = 4f;
+        layout.PaddingRight.Value = ScrollRoom;
         layout.StretchHeight.Value = false;
+        bar = DashScrollbar.OnRightEdge(scroll.Slot, -6f, 4f, 4f);
+        var viewportRect = scroll.Slot.GetComponent<RectTransform>()!;
+        bar.Bind(scroll, viewportRect, content);
+        PaneIcons.ScrollsOf(scroll.Slot)?.Add(bar, viewportRect, content);
         return new UIBuilder(content.Slot).SetStyle(ui.Style);
     }
+
+    private const float ScrollRoom = 10f;
 
     protected void ShowUnsupported(LocaleText message)
     {
@@ -441,7 +485,7 @@ public abstract class ImportPanel : Component
             body.PopStyle();
 
             SetupGrid(body);
-            GridButton(body, ImportLocale.Close, () => Slot.Destroy());
+            GridButton(body, ImportLocale.Close, () => Slot.Destroy(), icon: "close");
         });
     }
 
@@ -450,8 +494,8 @@ public abstract class ImportPanel : Component
         var slot = parent.AddSlot("Back");
         slot.AttachComponent<RectTransform>();
         var le = slot.AttachComponent<LayoutElement>();
-        le.MinWidth.Value = 80f;
-        le.PreferredWidth.Value = 80f;
+        le.MinWidth.Value = BackWidth;
+        le.PreferredWidth.Value = BackWidth;
         le.FlexibleWidth.Value = 0f;
 
         var bg = slot.AttachComponent<RoundedPanel>();
@@ -460,17 +504,23 @@ public abstract class ImportPanel : Component
         bg.OutlineThickness.Value = DashTheme.OutlineWidth;
         bg.CornerRadius.Value = DashTheme.RadiusControl;
 
+        PaneIcons.Glyph(slot, PaneIcons.Provider(Slot, "back"), DashTheme.TextDim, 10f, 18f);
         var b = new UIBuilder(slot);
         if (_fontProvider != null) b.Font(_fontProvider);
         var t = b.Text(ImportLocale.Back, DashTheme.FontBody, ButtonText);
-        t.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
+        t.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
         t.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-        FillRect(t.RectTransform!);
+        t.AutoSizeHorizontal.Value = true;
+        t.AutoSizeFloor.Value = 12f;
+        FillRect(t.RectTransform!, 34f, 8f);
 
         var button = slot.AttachComponent<Button>();
         button.Clicked += (_, _) => { if (CanInteract) _wizard?.Return(); };
         StyleButton(button, bg, BackColor);
     }
+
+    // room for the arrow and Zurück
+    private const float BackWidth = 104f;
 
     private static void FillRect(RectTransform rect, float left = 0f, float right = 0f, float top = 0f, float bottom = 0f)
     {
@@ -526,7 +576,7 @@ public abstract class ImportPanel : Component
                 msg.WordWrap.Value = true;
                 body.PopStyle();
                 SetupGrid(body);
-                ActionButton(body, RawClose, () => Slot.Destroy());
+                ActionButton(body, RawClose, () => Slot.Destroy(), icon: "close");
             });
         });
     }

@@ -67,6 +67,18 @@ public sealed class WorldSettings : Component
     [Quantity(typeof(FrequencyKind))]
     public readonly Sync<int> NetworkTickRate = new();
 
+    // frozen worlds and anyone the role table doesnt let build. on, a value they send into world content stands only on
+    // what the world hands people to work, see WorldOperables. saved with the world so one that needs the open way
+    // can keep it -xlinka
+    [Group("Mode")]
+    public readonly Sync<bool> StrictWorldWrites = new();
+
+    // desktop third person and free camera, off puts everyone back in their eyes. a modified game can still fly its own
+    // camera but every other machine keeps its voice on the body -xlinka
+    [Group("Cameras")]
+    public readonly Sync<bool> AllowThirdPersonCamera = new();
+    public readonly Sync<bool> AllowFreeCamera = new();
+
     // the shared Worker.Load writes the members directly, so the load runs inside the edit scope or its own lock
     // refuses it -xlinka
     public override void Load(Persistence.DataTreeNode node, Persistence.LoadControl control)
@@ -104,6 +116,9 @@ public sealed class WorldSettings : Component
         MaxWorldSizeMB.Value = 512;
         NetworkTickRate.Value = DefaultTickRate;
         PublishedFrom.Value = string.Empty;
+        StrictWorldWrites.Value = true;
+        AllowThirdPersonCamera.Value = true;
+        AllowFreeCamera.Value = true;
     }
 
     public override void OnAwake()
@@ -182,6 +197,8 @@ public sealed class WorldSettings : Component
                 StampModeTag();
             }
         };
+        ApplyStrictWrites();
+        StrictWorldWrites.OnChanged += _ => ApplyStrictWrites();
 
         // access level is live host state, a runtime change re-advertises the session and starts/stops the LAN beacon
         // gated to host and a Running world so the StartSession create-time seed cant fire before the session exists
@@ -209,6 +226,12 @@ public sealed class WorldSettings : Component
         MaxUsers.OnChanged += _ => ApplyMaxUsers();
         ApplySessionId();
         SessionId.OnChanged += _ => ApplySessionId();
+    }
+
+    private void ApplyStrictWrites()
+    {
+        if (World?.DataModelPermissions is { } permissions)
+            permissions.StrictWorldWrites = StrictWorldWrites.Value;
     }
 
     // listing mode tag follows Mode. hosting stamps it before a saved worlds settings are in, so a Social or Event

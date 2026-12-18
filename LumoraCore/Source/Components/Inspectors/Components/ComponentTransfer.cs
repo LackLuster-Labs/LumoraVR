@@ -47,6 +47,7 @@ public static class ComponentTransfer
         page.AddItem(new UI.ContextMenuItem
         {
             Label = CopyLabel.Resolve(),
+            Hint = UI.RingHints.CopyPart.Resolve(),
             IconPath = "copy",
             Colour = UI.RingColour.CopyPart,
             FillColor = CopyFill,
@@ -55,6 +56,7 @@ public static class ComponentTransfer
         page.AddItem(new UI.ContextMenuItem
         {
             Label = MoveLabel.Resolve(),
+            Hint = UI.RingHints.MovePart.Resolve(),
             IconPath = "move",
             Colour = UI.RingColour.MovePart,
             FillColor = MoveFill,

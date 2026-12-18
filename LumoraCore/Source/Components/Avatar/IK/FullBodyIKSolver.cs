@@ -1,4 +1,4 @@
-﻿// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
@@ -120,6 +120,10 @@ public sealed class FullBodyIKSolver
     // a point the chest turns to face, a posing rig's chest handle, the spine from the hips up bends to it and the head
     // keeps its facing. left invalid unless something forces it - xlinka
     public Target ChestGoal;
+    // a tracker on the chest, Rotation is the bone rotation calibration measured on TrackerFit.BoneOf(Chest). the trunk
+    // bends through its point and the ribcage takes its turn about the spine, the head stays on the view. left invalid
+    // without one - xlinka
+    public Target ChestTarget;
     public float HeldFootReach { get; private set; } // metres a planted foot can stand from under hips that cannot fall
     public float LocomotionWeight;          // 0..1 how much the body is walking, speed-faded by the component
 
@@ -277,6 +281,13 @@ public sealed class FullBodyIKSolver
     private Slot _rHip = null!, _rKnee = null!, _rFoot = null!, _rToe = null!;
     private Slot? _neck;
     private Slot? _chestBone;
+
+    // where in the spine the bone a chest tracker drives sits, -1 without one it can drive. how much the tracker holds
+    // the chest this solve, and the turns and lines the twist pass works from
+    private int _trackedChest = -1;
+    private float _chestHeld;
+    private floatQ[] _twistFrom = Array.Empty<floatQ>();
+    private float3[] _twistAxes = Array.Empty<float3>();
 
     private struct LimbRestPose
     {
@@ -451,6 +462,7 @@ public sealed class FullBodyIKSolver
             return;
 
         _spine.Clear();
+        _trackedChest = -1;
         _boneSetRevision++;
         AddSpineBone(BodyNode.Hips);
         AddSpineBone(BodyNode.Spine);
@@ -501,6 +513,12 @@ public sealed class FullBodyIKSolver
         _rFoot = _rig.TryGetBone(BodyNode.RightFoot);
         _rToe = _rig.TryGetBone(BodyNode.RightToes);
         _neck = _rig.TryGetBone(BodyNode.Neck) is { IsDestroyed: false } neck && _spine.Contains(neck) ? neck : null;
+        // never the hips, the neck or the head, a chest tracker on those would fight what already holds them
+        _trackedChest = TrackerFit.BoneOf(_rig, BodyNode.Chest) is { } trackedChest ? _spine.IndexOf(trackedChest) : -1;
+        if (_trackedChest < 1 || _trackedChest >= _spine.Count - 1 || ReferenceEquals(_spine[_trackedChest], _neck))
+            _trackedChest = -1;
+        _twistFrom = new floatQ[_spine.Count];
+        _twistAxes = new float3[_spine.Count];
 
         // snapshot bind locals of every driven bone, then measure once so lengths and standing metrics are valid
         // before the first solve
@@ -1281,6 +1299,7 @@ public sealed class FullBodyIKSolver
         // arms ease into and out of a crouch over a few frames, not in step with a jumpy view
         _armCrouch += (_crouchLerp - _armCrouch) * (1f - MathF.Exp(-MathF.Max(DeltaTime, 0f) * 8f));
 
+        _chestHeld = ChestHeld();
         SolveSpine(in headTarget, in pelvisTarget, in leftFoot, in rightFoot);
         ApplyChestGoal();
         TurnChestTowardHands(in leftHand, in rightHand, in headTarget);
@@ -1620,6 +1639,170 @@ public sealed class FullBodyIKSolver
         WriteGlobalPosition(hips, SolveEffectorCenter + turn * (_bindHipsPos - SolveSkeletonCenter));
     }
 
+    // CHEST TRACKER
+    // the ribcage takes the trackers turn about the spine, all of it, whatever else holds the body. the trunk bends
+    // through the trackers point only while the hips are free: tracked hips and the view already hold the trunk at its
+    // own length between them, a point of its own could only pull the head off the view or the hips off their tracker.
+    // its lean comes off the bend for the same reason - xlinka
+    private const float ChestPinMost = 0.25f;        // of the spines reach, the most a chest tracker moves the chest
+    private const int ChestPinPasses = 8;
+    private const float ChestTwistNeckShare = 0.5f;  // of the ribcages turn, the neck turns halfway back to the head
+
+    private float ChestHeld()
+    {
+        var target = ChestTarget;
+        if (!target.Valid || _trackedChest < 1 || _trackedChest >= _spine.Count - 1)
+            return 0f;
+        return System.Math.Clamp(MathF.Max(target.PositionWeight, target.RotationWeight), 0f, 1f);
+    }
+
+    // top is the last joint the trunk solve held, the neck base where the neck pivots, else the head. loose is how much
+    // the hips are left to the solve, 0 with a tracker turning them
+    private void PinChest(int top, float loose)
+    {
+        int c = _trackedChest;
+        var target = ChestTarget;
+        float weight = System.Math.Clamp(target.PositionWeight, 0f, 1f) * loose;
+        if (_chestHeld <= 0f || weight <= 1e-4f || c < 1 || c >= top)
+            return;
+
+        float3 root = _spineJoints[0], end = _spineJoints[top], free = _spineJoints[c];
+        float3 pin = float3.Lerp(free, target.Position, weight);
+        float3 pull = pin - free;
+        float most = SpineReach * ChestPinMost;
+        if (pull.Length > most)
+            pin = free + pull * (most / pull.Length);
+
+        float below = 0f, above = 0f;
+        for (int i = 0; i < c; i++)
+            below += _spineLengths[i];
+        for (int i = c; i < top; i++)
+            above += _spineLengths[i];
+        // moved by what lies between the reach of where it is and the reach of where it is asked, so a trunk the solve
+        // left a hair off its own lengths never shifts the chest by itself
+        bool oneBelow = c == 1, oneAbove = top - c == 1;
+        pin = free + Reachable(pin, free, root, below, oneBelow, end, above, oneAbove)
+            - Reachable(free, free, root, below, oneBelow, end, above, oneAbove);
+
+        ChestFabrik(0, c, root, pin);
+        ChestFabrik(c, top, _spineJoints[c], end);
+    }
+
+    // the nearest point the spine can put the chest on. one bone on a side reaches only its own length, more bones
+    // anything up to theirs. a trunk already stretched between its ends has nowhere to go and keeps the solves chest
+    // - xlinka
+    private static float3 Reachable(float3 want, float3 free, float3 root, float below, bool oneBelow, float3 end, float above, bool oneAbove)
+    {
+        float3 span = end - root;
+        float d = span.Length;
+        if (d < 1e-6f || d >= below + above - 1e-5f)
+            return free;
+        float3 along = span / d;
+        float3 near = oneBelow ? OnSphere(root, want, below) : Within(root, want, below);
+        if (Fits(near, end, above, oneAbove))
+            return near;
+        near = oneAbove ? OnSphere(end, want, above) : Within(end, want, above);
+        if (Fits(near, root, below, oneBelow))
+            return near;
+        // on the circle where both reaches meet, the closest point of it to where the chest was asked to be. a point
+        // asked for near the middle of the circle names no side of it, a jittering puck there would swing the chest
+        // round, so it only leaves where the solve had it as far as the ask sits out from the middle
+        float a = (below * below - above * above + d * d) / (2f * d);
+        float h = below * below - a * a;
+        if (h <= 0f)
+            return free;
+        float radius = MathF.Sqrt(h);
+        float3 middle = root + along * a;
+        float3 had = free - middle;
+        had -= along * float3.Dot(had, along);
+        float3 side = want - middle;
+        side -= along * float3.Dot(side, along);
+        float3 held = had.LengthSquared > 1e-12f ? middle + had.Normalized * radius : free;
+        float away = side.Length;
+        if (away < 1e-6f)
+            return held;
+        return float3.Lerp(held, middle + side * (radius / away), System.Math.Clamp(away / radius, 0f, 1f));
+    }
+
+    private static bool Fits(float3 point, float3 anchor, float reach, bool exact)
+    {
+        float distance = float3.Distance(point, anchor);
+        return exact ? MathF.Abs(distance - reach) <= 1e-4f : distance <= reach + 1e-4f;
+    }
+
+    private static float3 Within(float3 anchor, float3 point, float reach)
+    {
+        float3 away = point - anchor;
+        float length = away.Length;
+        return length > reach && length > 1e-6f ? anchor + away * (reach / length) : point;
+    }
+
+    private static float3 OnSphere(float3 anchor, float3 point, float reach)
+    {
+        float3 away = point - anchor;
+        float length = away.Length;
+        return length > 1e-6f ? anchor + away * (reach / length) : point;
+    }
+
+    // plain FABRIK on part of the spine joints, the bend side kept from where the joints already are
+    private void ChestFabrik(int from, int to, float3 root, float3 end)
+    {
+        for (int pass = 0; pass < ChestPinPasses; pass++)
+        {
+            _spineJoints[to] = end;
+            for (int i = to - 1; i > from; i--)
+                _spineJoints[i] = Toward(_spineJoints[i + 1], _spineJoints[i], _spineLengths[i]);
+            _spineJoints[from] = root;
+            for (int i = from; i < to; i++)
+                _spineJoints[i + 1] = Toward(_spineJoints[i], _spineJoints[i + 1], _spineLengths[i]);
+        }
+    }
+
+    private static float3 Toward(float3 anchor, float3 point, float length)
+    {
+        float3 away = point - anchor;
+        float distance = away.Length;
+        return distance > 1e-6f ? anchor + away * (length / distance) : point;
+    }
+
+    // the turn about the trunk between the ribcage as the spine aimed it and the tracker, given in full to the ribcage,
+    // growing up the spine below it and half of it to the neck. each bone turns about its own line so no joint leaves
+    // where the spine put it, and every bone is put back on its own turn first since its parent just turned under it
+    private void TwistChest()
+    {
+        int c = _trackedChest;
+        var target = ChestTarget;
+        float weight = System.Math.Clamp(target.RotationWeight, 0f, 1f);
+        if (_chestHeld <= 0f || weight <= 1e-4f || c < 1 || c >= _spine.Count - 1)
+            return;
+        int n = _spine.Count;
+        for (int i = 0; i < n; i++)
+        {
+            _twistFrom[i] = Gr(_spine[i]);
+            _twistAxes[i] = i < n - 1 ? Gp(_spine[i + 1]) - Gp(_spine[i]) : float3.Zero;
+        }
+        float3 axis = _twistAxes[c];
+        if (axis.LengthSquared < 1e-10f)
+            return;
+        axis = axis.Normalized;
+        floatQ delta = (target.Rotation.Normalized * _twistFrom[c].Inverse).Normalized;
+        float turn = WrapPi(2f * MathF.Atan2(delta.x * axis.x + delta.y * axis.y + delta.z * axis.z, delta.w)) * weight;
+        if (MathF.Abs(turn) < 1e-5f)
+            return;
+        for (int i = 1; i < n; i++)
+        {
+            float share = i < c ? (float)i / c
+                : i == n - 1 ? 0f
+                : ReferenceEquals(_spine[i], _neck) ? ChestTwistNeckShare
+                : 1f;
+            floatQ rotation = _twistFrom[i];
+            float3 own = _twistAxes[i];
+            if (share > 0f && own.LengthSquared > 1e-10f)
+                rotation = floatQ.AxisAngleRad(own.Normalized, turn * share) * rotation;
+            WriteGlobalRotation(_spine[i], rotation.Normalized);
+        }
+    }
+
     // the chest turned to face the goal, the share of the turn growing up the spine from the hips to the chest, then the
     // head given its facing back. the turn is the chests forward swung onto the line to the goal - xlinka
     private void ApplyChestGoal()
@@ -1651,7 +1834,8 @@ public sealed class FullBodyIKSolver
 
     private void TurnChestTowardHands(in Target leftHand, in Target rightHand, in Target headTarget)
     {
-        if (ChestFollowHands <= 1e-4f || ChestBone() is not { } chest)
+        float follow = ChestFollowHands * (1f - _chestHeld);
+        if (follow <= 1e-4f || ChestBone() is not { } chest)
             return;
 
         float3 chestPos = Gp(chest);
@@ -1662,7 +1846,7 @@ public sealed class FullBodyIKSolver
         if (totalW < 1e-4f)
             return;
 
-        float yaw = System.Math.Clamp(yawSum / totalW * ChestFollowHands, -MaxChestYaw, MaxChestYaw);
+        float yaw = System.Math.Clamp(yawSum / totalW * follow, -MaxChestYaw, MaxChestYaw);
         if (MathF.Abs(yaw) < 1e-4f)
             return;
 
@@ -1672,12 +1856,14 @@ public sealed class FullBodyIKSolver
 
     private void ApplyBreathing(in Target headTarget)
     {
-        if (BreathingWeight <= 1e-4f || ChestBone() is not { } chest)
+        // a tracked chest breathes on its own
+        float weight = BreathingWeight * (1f - _chestHeld);
+        if (weight <= 1e-4f || ChestBone() is not { } chest)
             return;
 
         float t = TimeSeconds * (MathF.PI * 2f / BreathPeriodSeconds);
         float breath = MathF.Sin(t) + 0.35f * MathF.Sin(t * 2f + 0.8f);
-        float angle = breath * BreathPitchRad * BreathingWeight;
+        float angle = breath * BreathPitchRad * weight;
         if (MathF.Abs(angle) < 1e-5f)
             return;
 
@@ -1907,11 +2093,14 @@ public sealed class FullBodyIKSolver
             SolveSpineChain(_spineJoints, _spineRestJoints, _spineLengths, n, hipsPos, headPos);
         }
 
+        float pelvisTurn = pelvisWeight > 0f ? System.Math.Clamp(pelvisTarget.RotationWeight, 0f, 1f) : 0f;
+
+        if (_chestHeld > 0f)
+            PinChest(pivots ? n - 2 : n - 1, 1f - pelvisTurn);
         FabrikSolver.ReconcilePinnedEnds(_spineJoints, _spineLengths, hipsPos, headPos);
 
         // pelvis turns the hips before the bones above are aimed. turn it last and the upper body swings off the head
         // target -xlinka
-        float pelvisTurn = pelvisWeight > 0f ? System.Math.Clamp(pelvisTarget.RotationWeight, 0f, 1f) : 0f;
         for (int i = 0; i < n - 1; i++)
         {
             var bone = _spine[i];
@@ -1924,8 +2113,12 @@ public sealed class FullBodyIKSolver
                 WriteGlobalRotation(bone, (floatQ.AxisAngleRad(_curBodyForward, PelvisRoll * (1f - pelvisTurn)) * Gr(bone)).Normalized);
         }
 
-        if (pelvisTurn < 1f && MathF.Abs(ChestYaw) > 1e-5f && ChestBone() is { } chestBone)
-            WriteGlobalRotation(chestBone, (floatQ.AxisAngleRad(SolveUp, ChestYaw * (1f - pelvisTurn)) * Gr(chestBone)).Normalized);
+        TwistChest();
+
+        // a chest tracker says where the shoulders point, the strides wind-up would only fight it
+        float windUp = ChestYaw * (1f - pelvisTurn) * (1f - _chestHeld);
+        if (MathF.Abs(windUp) > 1e-5f && ChestBone() is { } chestBone)
+            WriteGlobalRotation(chestBone, (floatQ.AxisAngleRad(SolveUp, windUp) * Gr(chestBone)).Normalized);
 
         // view yaw, pitch and roll over the head bones authored offset from the body facing
         var head = _spine[n - 1];
@@ -2064,9 +2257,9 @@ public sealed class FullBodyIKSolver
         if (MathF.Abs(yaw) < 1e-4f)
             return;
         float left = yaw;
-        if (pelvisTurn < 1f && ChestBone() is { } chest)
+        if (pelvisTurn < 1f && _chestHeld < 1f && ChestBone() is { } chest)
         {
-            float share = System.Math.Clamp(yaw * HeadTurnChestShare * (1f - pelvisTurn), -HeadTurnChestMost, HeadTurnChestMost);
+            float share = System.Math.Clamp(yaw * HeadTurnChestShare * (1f - pelvisTurn) * (1f - _chestHeld), -HeadTurnChestMost, HeadTurnChestMost);
             TwistSpineBone(chest, share);
             left -= share;
         }

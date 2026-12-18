@@ -99,17 +99,23 @@ public sealed class Mirror : PlanarView
     {
         var size = new float2(System.Math.Clamp(Size.Value.x, 0.05f, 100f),
             System.Math.Clamp(Size.Value.y, 0.05f, 100f));
-        SurfaceSize.Value = size;
-        if (Surface.Target != null) Surface.Target.Size.Value = size;
+        SetDerived(SurfaceSize, size);
+        if (Surface.Target != null) SetDerived(Surface.Target.Size, size);
         if (Slot?.GetComponent<BoxCollider>() is { } collider)
-        {
-            var box = new float3(size.x, size.y, 0.02f);
-            if (collider.Size.Value != box) collider.Size.Value = box;
-        }
+            SetDerived(collider.Size, new float3(size.x, size.y, 0.02f));
         if (Texture.Target != null)
         {
             int resolution = System.Math.Clamp(Resolution.Value, MinimumResolution, MaximumResolution);
-            Texture.Target.Size.Value = new int2(resolution, resolution);
+            SetDerived(Texture.Target.Size, new int2(resolution, resolution));
         }
+    }
+
+    // every machine works these out from the same synced size and resolution, so one that may change them writes and
+    // the rest take it from there. a mirror in someone's hand changing its resolution got refused on everyone else
+    // when the new resolution landed before the texture size it sets - xlinka
+    private static void SetDerived<T>(Sync<T> field, T value)
+    {
+        if (!System.Collections.Generic.EqualityComparer<T>.Default.Equals(field.Value, value) && field.IsWriteAllowedQuietly())
+            field.Value = value;
     }
 }

@@ -92,6 +92,37 @@ public sealed class ArcSegment : Graphic
         _edgeSoftness = EdgeSoftness.Value;
     }
 
+    // without a box every arc gets a surface of its own, and a canvas drawn on top has twelve priorities for all of them.
+    // the thirteenth is drawn in whatever order godot likes - xlinka
+    public override Rect? MeasureBounds()
+    {
+        if (RectTransform is not { } rectTransform)
+            return null;
+        var rect = rectTransform.ArrangedRect;
+        ResolveRadii(in rect);
+        var center = new float2(rect.xMin + rect.width * 0.5f, rect.yMin + rect.height * 0.5f);
+        float outer = MathF.Max(_outerRadius, 0f);
+        float inner = System.Math.Clamp(_innerRadius, 0f, outer);
+        float soft = MathF.Max(_edgeSoftness, 0f);
+        var min = new float2(float.MaxValue, float.MaxValue);
+        var max = new float2(float.MinValue, float.MinValue);
+        void Reach(in float2 at)
+        {
+            min = new float2(MathF.Min(min.x, at.x), MathF.Min(min.y, at.y));
+            max = new float2(MathF.Max(max.x, at.x), MathF.Max(max.y, at.y));
+        }
+        float length = System.Math.Clamp(_arcLength, 0f, 360f);
+        foreach (float end in stackalloc[] { _angleStart, _angleStart + length })
+        {
+            Reach(Direction(end) * inner);
+            Reach(Direction(end) * outer);
+        }
+        for (float quarter = MathF.Ceiling(_angleStart / 90f) * 90f; quarter <= _angleStart + length; quarter += 90f)
+            Reach(Direction(quarter) * outer);
+        var pad = new float2(soft, soft);
+        return Rect.FromMinMax(center + min - pad, center + max + pad);
+    }
+
     public override void EmitGeometry(DrawBatch.RenderData renderData)
     {
         var rectTransform = RectTransform;
@@ -407,15 +438,19 @@ public sealed class ArcSegment : Graphic
         ResolveRadii(in rect);
         float dx = point.x - (rect.xMin + rect.width * 0.5f);
         float dy = point.y - (rect.yMin + rect.height * 0.5f);
+        return Covers(dx, dy, _angleStart, _arcLength, _innerRadius, _outerRadius);
+    }
 
+    internal static bool Covers(float dx, float dy, float start, float length, float inner, float outer)
+    {
         float distance = MathF.Sqrt(dx * dx + dy * dy);
-        if (distance < _innerRadius || distance > _outerRadius)
+        if (distance < inner || distance > outer)
             return false;
 
         // invert dy to match the clockwise convention
         float angle = MathF.Atan2(-dy, dx) * (180f / MathF.PI);
-        float relative = angle - _angleStart;
+        float relative = angle - start;
         relative -= MathF.Floor(relative / 360f) * 360f;
-        return relative <= _arcLength;
+        return relative <= length;
     }
 }

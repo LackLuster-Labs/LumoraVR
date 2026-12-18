@@ -112,9 +112,11 @@ public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
         if (!Connectivity.IsOnline)
             return ApiResponse<Session>.Fail(HttpStatusCode.ServiceUnavailable, "Offline");
 
+        // the machine name stays home, it often carries the owner's real name. hashed identifiers go instead
+        var device = await EvidenceAsync();
         object payload = string.IsNullOrEmpty(twoFactorCode)
-            ? new { Username = username, Password = password, Remember = remember, DeviceId = _deviceId }
-            : new { Username = username, Password = password, Remember = remember, DeviceId = _deviceId, TwoFactorCode = twoFactorCode };
+            ? new { Username = username, Password = password, Remember = remember, Device = device }
+            : new { Username = username, Password = password, Remember = remember, Device = device, TwoFactorCode = twoFactorCode };
 
         var result = await PostAsync<Session>($"{ServiceConfig.Current.ApiBase}/api/user/login", payload);
         if (result.Failed)
@@ -156,7 +158,7 @@ public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
         if (!Connectivity.IsOnline)
             return ApiResponse<Session>.Fail(HttpStatusCode.ServiceUnavailable, "Offline");
 
-        var payload = new { UserId = userId, Token = token, DeviceId = _deviceId };
+        var payload = new { UserId = userId, Token = token, Device = await EvidenceAsync() };
         var result = await PostAsync<Session>($"{ServiceConfig.Current.ApiBase}/api/user/token", payload);
 
         if (result.Success && result.Data != null)
@@ -317,6 +319,8 @@ public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
     // "age_not_verified" = session marked mature by the host or directory, account has no age flag
     public async Task<(byte[]? Key, string? Refusal)> GetSessionPublicKeyAsync(string userId, string sessionId, string? worldSessionId = null, bool mature = false)
     {
+        if (!IsPlainId(userId) || !IsPlainId(sessionId))
+            return (null, null);
         var query = string.IsNullOrEmpty(worldSessionId) ? string.Empty : "?world=" + Uri.EscapeDataString(worldSessionId);
         if (mature)
             query += (query.Length == 0 ? "?" : "&") + "mature=true";
@@ -324,14 +328,35 @@ public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
             $"{ServiceConfig.Current.ApiBase}/api/user/{userId}/rsa/{sessionId}{query}", null, auth: false, CancellationToken.None);
         if (result.Failed || result.Data == null || string.IsNullOrEmpty(result.Data.PublicKey))
             return (null, result.Error);
+        // a key filed under any other account or login proves nothing about this one
+        if (!string.Equals(result.Data.UserId, userId, StringComparison.Ordinal)
+            || !string.Equals(result.Data.SessionId, sessionId, StringComparison.Ordinal))
+            return (null, null);
         try { return (Convert.FromBase64String(result.Data.PublicKey), null); }
         catch { return (null, null); }
+    }
+
+    // ids a peer hands us end up in api paths and Uri folds dot segments away, so a session id like
+    // ../../<id>/rsa/<login> would fetch somebody elses key and walk the joiner in as whoever they named.
+    // letters digits - and _ only - xlinka
+    public static bool IsPlainId(string? id)
+    {
+        if (string.IsNullOrEmpty(id) || id.Length > 128)
+            return false;
+        foreach (char c in id)
+        {
+            if (!char.IsAsciiLetterOrDigit(c) && c != '-' && c != '_')
+                return false;
+        }
+        return true;
     }
 
     // public user record incl platform ban status, for a host to gate a join
     // world bans are separate, host side in BanManager. null if the call fails -xlinka
     public Task<ApiResponse<PublicUserInfo>> GetPlatformUserAsync(string userId)
-        => GetAsync<PublicUserInfo>($"{ServiceConfig.Current.ApiBase}/api/user/{userId}");
+        => IsPlainId(userId)
+            ? GetAsync<PublicUserInfo>($"{ServiceConfig.Current.ApiBase}/api/user/{userId}")
+            : Task.FromResult(ApiResponse<PublicUserInfo>.Fail(HttpStatusCode.BadRequest, "Not an account id"));
 
     #endregion
 
@@ -342,7 +367,9 @@ public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
 
     // public profile by id, bio, status, badges, ban status -xlinka
     public Task<ApiResponse<PublicUserInfo>> GetPublicUser(string userId)
-        => GetAsync<PublicUserInfo>($"{ServiceConfig.Current.ApiBase}/api/user/{userId}");
+        => IsPlainId(userId)
+            ? GetAsync<PublicUserInfo>($"{ServiceConfig.Current.ApiBase}/api/user/{userId}")
+            : Task.FromResult(ApiResponse<PublicUserInfo>.Fail(HttpStatusCode.BadRequest, "Not an account id"));
 
     public Task<ApiResponse<AccountSettingsResponse>> GetAccountSettings()
         => GetAsync<AccountSettingsResponse>($"{ServiceConfig.Current.ApiBase}/api/user/settings");
@@ -400,9 +427,10 @@ public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
     }
 
     // no credentials come back, caller signs in with what it sent. a refusal keeps the body naming the field
-    public Task<ApiResponse<UserProfile>> Register(string username, string email, string password)
-        => SendAsync<UserProfile>(_api, HttpMethod.Post, $"{ServiceConfig.Current.ApiBase}/api/user/register",
-            CreateJsonContent(new { Username = username, Email = email, Password = password }), auth: false, CancellationToken.None);
+    // 423 = this machine may not make an account, the same answer a banned sign-in gets
+    public async Task<ApiResponse<UserProfile>> Register(string username, string email, string password)
+        => await SendAsync<UserProfile>(_api, HttpMethod.Post, $"{ServiceConfig.Current.ApiBase}/api/user/register",
+            CreateJsonContent(new { Username = username, Email = email, Password = password, Device = await EvidenceAsync() }), auth: false, CancellationToken.None);
 
     // resends the confirmation mail to the signed-in accounts address
     // refusal in Error is too_soon (retryAfter in the body), mail_unavailable or already_verified

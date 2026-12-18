@@ -24,27 +24,9 @@ public class FloatChoiceEditor : EditorRow
 
     protected override void BuildUI(UIBuilder ui)
     {
-        ui.PushStyle();
-        ui.MinWidth(30f);
-        ui.PreferredWidth(30f);
-        ui.FlexibleWidth(0f);
-        ui.Button("<", OnShiftDown);
-        ui.PopStyle();
-
-        ui.PushStyle();
-        ui.FlexibleWidth(1f);
-        _valueText.Target = ui.Text("", InspectorUI.FontSize, InspectorUI.TextColor);
-        InspectorUI.FillParent(_valueText.Target.RectTransform!);
-        _valueText.Target.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
-        _valueText.Target.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-        ui.PopStyle();
-
-        ui.PushStyle();
-        ui.MinWidth(30f);
-        ui.PreferredWidth(30f);
-        ui.FlexibleWidth(0f);
-        ui.Button(">", OnShiftUp);
-        ui.PopStyle();
+        InspectorLook.Step(ui, "back", OnShiftDown);
+        _valueText.Target = InspectorLook.StepValue(ui);
+        InspectorLook.Step(ui, "forward", OnShiftUp);
     }
 
     protected override void RefreshDisplay()

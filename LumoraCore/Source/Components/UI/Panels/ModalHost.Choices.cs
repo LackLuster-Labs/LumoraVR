@@ -20,6 +20,8 @@ public sealed partial class ModalHost
     {
         get
         {
+            if (OwnDash is { OnOwnPanel: true } dash)
+                return dash.FaceSize;
             var rect = Slot.GetComponent<RectTransform>()?.ArrangedRect ?? default;
             return new float2(rect.width > 0f ? rect.width : 720f, rect.height > 0f ? rect.height : 720f);
         }

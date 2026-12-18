@@ -77,6 +77,7 @@ public class Dashboard : UIComponent, IUIDropTarget
     private QuickMenu? _quick;
     private Image? _veil;
     private bool _simple;
+    private PanelSurface? _face;
 
     public IReadOnlyList<DashboardScreen> Screens => _screens;
 
@@ -123,7 +124,7 @@ public class Dashboard : UIComponent, IUIDropTarget
         if (slot == null)
             return null;
         return slot.GetComponentInParents<Dashboard>() ?? DashWindowPanel.Of(slot)?.Owner
-            ?? slot.GetComponentInParents<DashWindowPanel>()?.Owner;
+            ?? slot.GetComponentInParents<DashWindowPanel>()?.Owner ?? QuickStand.Of(slot)?.Dash;
     }
 
     public Dashboard()
@@ -154,6 +155,8 @@ public class Dashboard : UIComponent, IUIDropTarget
     {
         if (_canvas != null)
             _canvas.PressBegan -= OnPressBegan;
+        if (_face is { IsDestroyed: false, Canvas: { } lent })
+            lent.PressBegan -= OnPressBegan;
         base.OnDestroy();
     }
 
@@ -250,6 +253,7 @@ public class Dashboard : UIComponent, IUIDropTarget
         if (type == typeof(InventoryScreen)) return new float2(960f, 600f);
         if (type == typeof(GroupsScreen)) return new float2(1000f, 620f);
         if (type == typeof(PeopleScreen)) return new float2(1000f, 620f);
+        if (type == typeof(ProfileScreen)) return new float2(1160f, 640f);
         if (type == typeof(FileBrowserScreen)) return new float2(800f, 540f);
         if (type == typeof(DebugScreen)) return new float2(880f, 580f);
         return new float2(420f, 320f);
@@ -263,6 +267,7 @@ public class Dashboard : UIComponent, IUIDropTarget
         // below this width the list and page stack, the header still needs the height
         if (type == typeof(GroupsScreen)) return new float2(460f, 500f);
         if (type == typeof(PeopleScreen)) return new float2(460f, 500f);
+        if (type == typeof(ProfileScreen)) return new float2(640f, 480f);
         if (type == typeof(SettingsScreen)) return new float2(600f, 440f);
         if (type == typeof(DesktopScreen)) return new float2(560f, 400f);
         if (type == typeof(FileBrowserScreen)) return new float2(460f, 400f);
@@ -322,7 +327,7 @@ public class Dashboard : UIComponent, IUIDropTarget
             }
         }
         Dialog?.Screen?.ShowScreen();
-        _canvas?.MarkDirty();
+        FaceCanvas?.MarkDirty();
     }
 
     // restore last session's layout or open the first-run pair. only the user's own dash persists
@@ -392,6 +397,61 @@ public class Dashboard : UIComponent, IUIDropTarget
     {
         EnsureBuilt();
         _topBar?.ShowModeButton();
+    }
+
+    // FACE, where the simple menu and every dialog are drawn. the dash itself, or the panel the menu has for itself in a
+    // headset. anything put over the menu goes on FaceSlot or nobody in a headset ever sees it - xlinka
+
+    public bool OnOwnPanel => _face is { IsDestroyed: false };
+    public Slot FaceSlot => _face is { IsDestroyed: false, CanvasSlot: { } slot } ? slot : Slot;
+    public Canvas? FaceCanvas => _face is { IsDestroyed: false } face ? face.Canvas : _canvas;
+    public float2 FaceSize => _face is { IsDestroyed: false } face ? face.NextSize : Size.Value;
+    // kept free round the menu, its own panel ends where the menu does
+    internal float FaceRim => OnOwnPanel ? 0f : Outer;
+    // a page or a dialog that needs another size went up or away
+    internal event Action? FaceRefit;
+
+    internal void RefitFace() => FaceRefit?.Invoke();
+
+    internal void MoveFace(PanelSurface? face)
+    {
+        EnsureBuilt();
+        if (ReferenceEquals(_face, face))
+            return;
+        var from = FaceSlot;
+        if (_face is { IsDestroyed: false, Canvas: { } left })
+        {
+            left.PressBegan -= OnPressBegan;
+            left.OverlayLift = 0f;
+        }
+        _face = face;
+        if (face?.Canvas is { } taken)
+            taken.PressBegan += OnPressBegan;
+        var to = FaceSlot;
+        foreach (var part in new List<Slot>(from.Children))
+        {
+            if (!part.IsDestroyed && part.GetComponent<RectTransform>() != null && !ReferenceEquals(part, _deskSlot) && !ReferenceEquals(part, _windowsSlot)
+                && !ReferenceEquals(part, _shellSlot) && !ReferenceEquals(part, _dialog?.Slot))
+                Canvas.Move(part, to);
+        }
+        SetStackHeight(_lifted);
+        _canvas?.MarkDirty();
+        FaceCanvas?.MarkDirty();
+    }
+
+    // the most room an open dialog takes, zero with none up. one that fills the face with its backdrop has no size
+    internal float2 DialogRoom()
+    {
+        var most = float2.Zero;
+        foreach (var part in FaceSlot.Children)
+        {
+            if (!part.ActiveSelf.Value || ReferenceEquals(part, _quickSlot) || part.GetComponent<RectTransform>() is not { } rect
+                || rect.AnchorMin.Value != rect.AnchorMax.Value)
+                continue;
+            var size = rect.OffsetMax.Value - rect.OffsetMin.Value;
+            most = new float2(MathF.Max(most.x, size.x), MathF.Max(most.y, size.y));
+        }
+        return most;
     }
 
     private void EnsureQuick()
@@ -483,20 +543,23 @@ public class Dashboard : UIComponent, IUIDropTarget
         float shell = DashWorkspace.LiftStep * (lifted + 1);
         if (_shellLayer != null && !_shellLayer.IsDestroyed && _shellLayer.Lift.Value != shell)
             _shellLayer.Lift.Value = shell;
-        if (_canvas != null)
+        float overlay = shell + DashWorkspace.LiftStep;
+        if (Dialog is { IsOpen: true } dialog)
         {
-            float overlay = shell + DashWorkspace.LiftStep;
-            if (Dialog is { IsOpen: true } dialog)
-            {
-                dialog.SetLift(overlay);
-                overlay += DashWorkspace.LiftStep * 2f;
-            }
-            if (_canvas.OverlayLift != overlay)
-            {
-                _canvas.OverlayLift = overlay;
-                _canvas.MarkPlacementDirty();
-            }
+            dialog.SetLift(overlay);
+            overlay += DashWorkspace.LiftStep * 2f;
         }
+        LiftOverlays(_canvas, overlay);
+        if (OnOwnPanel)
+            LiftOverlays(FaceCanvas, overlay);
+    }
+
+    private static void LiftOverlays(Canvas? canvas, float lift)
+    {
+        if (canvas == null || canvas.OverlayLift == lift)
+            return;
+        canvas.OverlayLift = lift;
+        canvas.MarkPlacementDirty();
     }
 
     internal void NotifyFocus()

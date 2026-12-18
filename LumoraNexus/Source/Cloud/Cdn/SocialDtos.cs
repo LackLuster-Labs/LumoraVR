@@ -61,8 +61,6 @@ public record ProfileInfo : PublicUserInfo
     [JsonPropertyName("timeZone")] public string TimeZone { get; init; } = "";
     // empty when the account shows none (ProfilePronouns)
     [JsonPropertyName("pronouns")] public string Pronouns { get; init; } = "";
-    [JsonPropertyName("avatarHash")] public string? AvatarHash { get; init; }
-    [JsonPropertyName("bannerHash")] public string? BannerHash { get; init; }
     [JsonPropertyName("isModerator")] public bool IsModerator { get; init; }
     [JsonPropertyName("ageVerified")] public bool AgeVerified { get; init; }
     [JsonPropertyName("supporterTier")] public string? SupporterTier { get; init; }
@@ -75,6 +73,74 @@ public record ProfileInfo : PublicUserInfo
     [JsonPropertyName("note")] public string? Note { get; init; }
     [JsonPropertyName("presence")] public PresenceInfo? Presence { get; init; }
     [JsonPropertyName("locationPrivacy")] public string? LocationPrivacy { get; init; }
+    // own profile only, null from anyone else's or an older service
+    [JsonPropertyName("nameLook")] public string? NameLook { get; init; }
+    [JsonPropertyName("looks")] public List<NameLookInfo>? Looks { get; init; }
+    [JsonPropertyName("effects")] public List<NameLookInfo>? Effects { get; init; }
+    [JsonPropertyName("earnedBadges")] public List<ProfileBadgeInfo>? EarnedBadges { get; init; }
+}
+
+public static class NameLookStates
+{
+    public const string Free = "free";
+    public const string Tier = "tier";
+    public const string Owned = "owned";
+    public const string Locked = "locked";
+}
+
+public record NameLookInfo
+{
+    [JsonPropertyName("key")] public string Key { get; init; } = "";
+    [JsonPropertyName("name")] public string Name { get; init; } = "";
+    // "#RRGGBB"
+    [JsonPropertyName("color")] public string Color { get; init; } = "";
+    [JsonPropertyName("state")] public string State { get; init; } = NameLookStates.Free;
+    // the tier that unlocks it, null for the free one
+    [JsonPropertyName("tier")] public string? Tier { get; init; }
+    [JsonPropertyName("source")] public string? Source { get; init; }
+    [JsonPropertyName("note")] public string? Note { get; init; }
+}
+
+public static class NameplateEffects
+{
+    public const string None = "";
+    public const string Snowfall = "snowfall";
+
+    public static readonly string[] All = { Snowfall };
+
+    // owned look key for an id, effect.snowfall
+    public static string KeyOf(string id) => "effect." + id;
+
+    public static bool IsKnown(string? id) => id != null && Array.IndexOf(All, id) >= 0;
+}
+
+public static class ProfileBadgeKinds
+{
+    // staff, moderator and the like, shown while the role holds and never picked
+    public const string Lumora = "lumora";
+    public const string Earned = "earned";
+
+    public const string StaffKey = "lumora:staff";
+    public const string ModeratorKey = "lumora:moderator";
+    public const string TierPrefix = "tier:";
+    public const string AwardPrefix = "award:";
+
+    public const int Picked = 3;
+}
+
+public record ProfileBadgeInfo
+{
+    [JsonPropertyName("key")] public string Key { get; init; } = "";
+    [JsonPropertyName("kind")] public string Kind { get; init; } = ProfileBadgeKinds.Earned;
+    [JsonPropertyName("name")] public string Name { get; init; } = "";
+    [JsonPropertyName("description")] public string Description { get; init; } = "";
+    [JsonPropertyName("color")] public string Color { get; init; } = "";
+    [JsonPropertyName("iconHash")] public string? IconHash { get; init; }
+    [JsonPropertyName("since")] public DateTime? Since { get; init; }
+    // earned list only, shown on the profile right now
+    [JsonPropertyName("shown")] public bool Shown { get; init; }
+
+    public bool IsLumora => Kind == ProfileBadgeKinds.Lumora;
 }
 
 public record BadgeInfo
@@ -124,6 +190,12 @@ public record ProfileUpdate
     [JsonPropertyName("avatarHash")] public string? AvatarHash { get; init; }
     [JsonPropertyName("bannerHash")] public string? BannerHash { get; init; }
     [JsonPropertyName("locationPrivacy")] public string? LocationPrivacy { get; init; }
+    // a colour this account may wear, the service refuses any other
+    [JsonPropertyName("nameLook")] public string? NameLook { get; init; }
+    // earned badge keys in the order they show, at most three
+    [JsonPropertyName("shownBadges")] public List<string>? ShownBadges { get; init; }
+    // a NameplateEffects id the account owns, "" takes it off
+    [JsonPropertyName("nameplateEffect")] public string? NameplateEffect { get; init; }
 }
 
 public record UserSearchResult

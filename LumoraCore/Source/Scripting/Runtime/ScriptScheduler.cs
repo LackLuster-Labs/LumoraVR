@@ -92,7 +92,15 @@ public sealed class ScriptScheduler
     {
         _runtimes.Add(runtime);
         _snapshotDirty = true;
+        _started++;
     }
+
+    // runs started and the regroup count, read at the start of a lap so its line can say what it rebuilt
+    private int _started;
+    private int _startedAtLap;
+    private int _regroupsAtLap;
+    private int _lapStarted;
+    private bool _lapRegrouped;
 
     internal void Remove(ScriptGroupRuntime runtime)
     {
@@ -104,6 +112,12 @@ public sealed class ScriptScheduler
     {
         long start = Stopwatch.GetTimestamp();
         long allocated = GC.GetAllocatedBytesForCurrentThread();
+        long pausedAt = GC.GetTotalPauseDuration().Ticks;
+        _startedAtLap = _started;
+        _regroupsAtLap = Groups.Regroups;
+        Array.Clear(_partTicks);
+        Array.Clear(_partBytes);
+        Mark();
         _heaviest = null;
         _heaviestMs = 0;
         _ranLastFrame = 0;
@@ -124,11 +138,15 @@ public sealed class ScriptScheduler
 
         Undo.Update(now);
         UserAsks.Update(now);
+        Charge(PartGraphs);
 
         var runtimes = Snapshot();
         if (runtimes.Length == 0)
         {
             LastUpdateMs = 0;
+            LastPausedMs = 0;
+            _lapStarted = _started - _startedAtLap;
+            _lapRegrouped = Groups.Regroups != _regroupsAtLap;
             Phase.EndFrame(now, 0, 0, GC.GetAllocatedBytesForCurrentThread() - allocated);
             return;
         }
@@ -140,8 +158,10 @@ public sealed class ScriptScheduler
             if (!runtime.Held && runtime.TakeDue())
                 _due.Add(runtime);
         }
+        Charge(PartSources);
 
         double spent = Pass(runtimes, now, delta);
+        Mark();
         UserAsks.Flush();
         foreach (var runtime in runtimes)
         {
@@ -149,7 +169,11 @@ public sealed class ScriptScheduler
                 runtime.Dispose();
         }
 
+        Charge(PartClose);
         LastUpdateMs = (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
+        LastPausedMs = System.Math.Clamp((GC.GetTotalPauseDuration().Ticks - pausedAt) / (double)TimeSpan.TicksPerMillisecond, 0.0, LastUpdateMs);
+        _lapStarted = _started - _startedAtLap;
+        _lapRegrouped = Groups.Regroups != _regroupsAtLap;
 
         _heaviestNodes = string.Empty;
         foreach (var runtime in runtimes)
@@ -185,13 +209,64 @@ public sealed class ScriptScheduler
     private string _heaviestNodes = string.Empty;
     private int _ranLastFrame;
 
+    // where the upkeep went, by time and by what it made. a lap that made 16 MB in a log had no way to say where
+    // it went - xlinka
+    private const int PartGraphs = 0;
+    private const int PartSources = 1;
+    private const int PartDrives = 2;
+    private const int PartClose = 3;
+    private static readonly string[] UpkeepParts = { "graphs and their checks", "event sources", "drive writes", "closing the lap" };
+    private readonly long[] _partTicks = new long[4];
+    private readonly long[] _partBytes = new long[4];
+    private long _markTicks;
+    private long _markBytes;
+
+    private void Mark()
+    {
+        _markTicks = Stopwatch.GetTimestamp();
+        _markBytes = GC.GetAllocatedBytesForCurrentThread();
+    }
+
+    private void Charge(int part)
+    {
+        long ticks = Stopwatch.GetTimestamp();
+        long bytes = GC.GetAllocatedBytesForCurrentThread();
+        _partTicks[part] += ticks - _markTicks;
+        _partBytes[part] += bytes - _markBytes;
+        _markTicks = ticks;
+        _markBytes = bytes;
+    }
+
+    // collector stops inside the lap, the calls already leave them out so before this they all landed on the upkeep.
+    // a 72 ms upkeep in a log was a 70 ms gen1 stop and 2 ms of upkeep - xlinka
+    public double LastPausedMs { get; private set; }
+
     internal string DescribeLastFrame()
     {
-        double upkeep = System.Math.Max(0, LastUpdateMs - Phase.LastScriptsMs);
+        double upkeep = System.Math.Max(0, LastUpdateMs - Phase.LastScriptsMs - LastPausedMs);
         string heaviest = _heaviest != null ? $", heaviest on {_heaviest.Slot?.Name.Value ?? "a removed object"} {_heaviestMs:F0}ms" : "";
         if (_heaviest != null && _heaviestNodes.Length > 0)
             heaviest += $" ({_heaviestNodes})";
-        return $"script calls {Phase.LastScriptsMs:F0}ms in {_ranLastFrame} groups{heaviest}, group upkeep {upkeep:F0}ms, "
+        string paused = LastPausedMs >= 1.0 ? $", collector {LastPausedMs:F0}ms" : "";
+        // what the upkeep rebuilt, a graph's nodes read again for a check, a regroup or a run started over
+        string rebuilt = "";
+        var (boards, read, readMs) = NodeBoard.ChecksThisFrame(_world);
+        if (boards > 0)
+            rebuilt += $", {read} nodes read for checks of {boards} graph(s) in {readMs:F0}ms";
+        if (_lapRegrouped)
+            rebuilt += $", regrouped {Groups.LastRegroupNodes} nodes in {Groups.LastRegroupMs:F0}ms";
+        if (_lapStarted > 0)
+            rebuilt += $", {_lapStarted} runs started";
+        int most = 0;
+        for (int part = 1; part < _partTicks.Length; part++)
+        {
+            if (_partBytes[part] > _partBytes[most] || (_partBytes[part] == _partBytes[most] && _partTicks[part] > _partTicks[most]))
+                most = part;
+        }
+        double mostMs = _partTicks[most] * 1000.0 / Stopwatch.Frequency;
+        if (mostMs >= 5.0 || _partBytes[most] >= 1L << 20)
+            rebuilt += $", most in {UpkeepParts[most]} {mostMs:F0}ms {_partBytes[most] / 1024} KB";
+        return $"script calls {Phase.LastScriptsMs:F0}ms in {_ranLastFrame} groups{heaviest}, group upkeep {upkeep:F0}ms{paused}{rebuilt}, "
             + $"{Phase.LastAllocatedBytes / 1024} KB made, {_runtimes.Count} running {Groups.NodeCount} nodes";
     }
 
@@ -238,7 +313,11 @@ public sealed class ScriptScheduler
             if (!runtime.Runner.DrivesCurrent)
                 spent += Run(runtime, static runner => runner.RunDrives());
             if (runtime.CanRun)
+            {
+                Mark();
                 runtime.ApplyDrives(now);
+                Charge(PartDrives);
+            }
         }
 
         foreach (var runtime in runtimes)

@@ -53,12 +53,11 @@ public partial class SceneInspectorPanel
     private const float TearOffLift = 0.03f;
     private const int BranchExpandBudget = RowBudget;
     private const float WorkspaceRefreshInterval = 0.25f;
-    private const string IconRoot = "res://Assets/Textures/Icons/";
 
     private static readonly color ChipHover = new(1f, 1f, 1f, 0.08f);
     private static readonly color ChipPressed = new(1f, 1f, 1f, 0.14f);
-    private static readonly color ActiveTabFill = new(1f, 1f, 1f, 0.10f);
-    private static readonly color GroupFill = new(1f, 1f, 1f, 0.04f);
+    private static readonly color ActiveTabFill = InspectorLook.Card;
+    private static readonly color GroupFill = InspectorLook.Well;
     private static readonly color SwatchIdle = new(InspectorUI.MutedColor.r, InspectorUI.MutedColor.g, InspectorUI.MutedColor.b, 0.35f);
 
     private static readonly (string Key, LocaleText Label, float Width)[] JumpTargets =
@@ -123,14 +122,20 @@ public partial class SceneInspectorPanel
         stripLayout.StretchHeight.Value = true;
         _tabStrip.Target = strip;
 
+        // the tools sit together in one dark strip
         const int toolCount = 6;
-        const float toolGap = 2f;
-        float toolsWidth = toolCount * ToolSize + (toolCount - 1) * toolGap;
+        const float toolGap = 2f, stripPad = 3f;
+        float toolsWidth = toolCount * ToolSize + (toolCount - 1) * toolGap + stripPad * 2f;
         ui.PushStyle().MinWidth(toolsWidth).PreferredWidth(toolsWidth).FlexibleWidth(0f);
         var tools = ui.Next("Tools");
         ui.PopStyle();
+        var toolStrip = tools.AttachComponent<Image>();
+        toolStrip.Tint.Value = GroupFill;
+        toolStrip.CornerRadius.Value = 11f;
         var toolLayout = tools.AttachComponent<HorizontalLayout>();
         toolLayout.Spacing.Value = toolGap;
+        toolLayout.PaddingLeft.Value = toolLayout.PaddingRight.Value = stripPad;
+        toolLayout.PaddingTop.Value = toolLayout.PaddingBottom.Value = stripPad;
         toolLayout.StretchWidth.Value = false;
         toolLayout.StretchHeight.Value = true;
         var toolUi = new UIBuilder(tools);
@@ -171,20 +176,7 @@ public partial class SceneInspectorPanel
     }
 
     private static Image AddIcon(Slot host, string icon, float size, in color tint)
-    {
-        var glyph = host.AddSlot("Icon");
-        Center(glyph.AttachComponent<RectTransform>(), size);
-        var picture = glyph.AttachComponent<ImageProvider>();
-        // UI shader samples without mips, icons authored at 64 px close to draw size so thin strokes dont shimmer
-        picture.GenerateMipmaps.Value = false;
-        picture.AllowCompression.Value = false;
-        picture.MaxSizeOverride.Value = -1;
-        picture.URL.Value = new Uri(IconRoot + icon + ".svg");
-        var image = glyph.AttachComponent<Image>();
-        image.Texture.Target = picture;
-        image.Tint.Value = tint;
-        return image;
-    }
+        => InspectorLook.Picture(host, icon, size, tint);
 
     // hover label above the control not below, the content under the title bar draws later and covers it
     private void AddHint(Slot host, in LocaleText text)
@@ -215,10 +207,11 @@ public partial class SceneInspectorPanel
     {
         InspectorUI.FixedRow(page, "Selection", ChromeRowHeight, out var ui, Slot);
         BuildHistoryButtons(ui);
-        _selectedTitle.Target = ClippedLabel(ui, "Selected", 1.4f, InspectorUI.FontSize + 1f, InspectorUI.TextColor, TextHorizontalAlignment.Left);
+        _selectedTitle.Target = ClippedLabel(ui, "Selected", 1.4f, InspectorUI.FontSize + 4f, InspectorUI.TextColor, TextHorizontalAlignment.Left);
+        InspectorLook.Embolden(_selectedTitle.Target, Slot);
         _objectTitle.Target = ClippedLabel(ui, "Object", 1f, ChromeFontSize, InspectorUI.MutedColor, TextHorizontalAlignment.Right);
 
-        float width = 4f;
+        float width = 6f + (JumpTargets.Length - 1) * 2f;
         foreach (var target in JumpTargets)
             width += target.Width;
         ui.PushStyle().MinWidth(width).PreferredWidth(width).FlexibleWidth(0f);
@@ -226,15 +219,16 @@ public partial class SceneInspectorPanel
         ui.PopStyle();
         var fill = group.AttachComponent<Image>();
         fill.Tint.Value = GroupFill;
-        fill.CornerRadius.Value = DashTheme.RadiusControl;
+        fill.CornerRadius.Value = 11f;
         var layout = group.AttachComponent<HorizontalLayout>();
-        layout.PaddingLeft.Value = layout.PaddingRight.Value = 2f;
-        layout.PaddingTop.Value = layout.PaddingBottom.Value = 2f;
+        layout.Spacing.Value = 2f;
+        layout.PaddingLeft.Value = layout.PaddingRight.Value = 3f;
+        layout.PaddingTop.Value = layout.PaddingBottom.Value = 3f;
         layout.StretchWidth.Value = false;
         layout.StretchHeight.Value = true;
         var jumpUi = new UIBuilder(group);
         InspectorUI.ApplyTheme(jumpUi, Slot);
-        jumpUi.FontSize(ChromeFontSize).TextColor(InspectorUI.MutedColor).BackgroundColor(color.Transparent);
+        jumpUi.FontSize(ChromeFontSize).TextColor(InspectorLook.Soft).BackgroundColor(color.Transparent);
         foreach (var target in JumpTargets)
             SetChipColors(InspectorUI.RelayButton(jumpUi, this, "nav:" + target.Key, target.Label, target.Width), color.Transparent);
     }
@@ -302,12 +296,14 @@ public partial class SceneInspectorPanel
         layout.MinWidth.Value = layout.PreferredWidth.Value = 8f;
         layout.FlexibleWidth.Value = 0f;
         layout.FlexibleHeight.Value = 1f;
+        // drawn as a slim line in the middle of its width, the whole width still takes the drag
         var image = divider.AttachComponent<Image>();
-        image.Tint.Value = InspectorUI.HeaderColor;
-        image.CornerRadius.Value = 4f;
+        image.Tint.Value = InspectorLook.Line;
+        image.CornerRadius.Value = 1f;
+        image.DrawRect.Value = new Rect(0.375f, 0f, 0.25f, 1f);
         var grip = divider.AttachComponent<InspectorDivider>();
         grip.Panel.Target = this;
-        grip.AddStateTint(image.Tint);
+        InspectorLook.Shades(grip.AddStateTint(image.Tint), InspectorLook.Line, InspectorLook.Dim, InspectorUI.AccentColor);
     }
 
     public void SetHierarchyWidth(float width)
@@ -584,10 +580,7 @@ public partial class SceneInspectorPanel
             if (tab is { IsDestroyed: false })
                 _tabChips[tab] = BuildTab(ui, tab);
         }
-        ui.PushStyle().BackgroundColor(color.Transparent).TextColor(InspectorUI.MutedColor).FontSize(24f);
-        var add = InspectorUI.RelayButton(ui, this, "tab:new", "+", ToolSize);
-        ui.PopStyle();
-        SetChipColors(add, color.Transparent);
+        InspectorLook.IconButton(ui, this, "tab:new", "plus", ToolSize, InspectorLook.Dim, 16f);
         LeaveUnsaved(strip);
     }
 
@@ -599,7 +592,7 @@ public partial class SceneInspectorPanel
         ui.PopStyle();
         var background = chip.AttachComponent<Image>();
         background.Tint.Value = color.Transparent;
-        background.CornerRadius.Value = DashTheme.RadiusControl;
+        background.CornerRadius.Value = InspectorLook.Radius;
         var button = chip.AttachComponent<Button>();
         BindRelay(button, $"tab:pick:{id}");
         var grip = chip.AttachComponent<InspectorTabGrip>();
@@ -633,12 +626,7 @@ public partial class SceneInspectorPanel
         var closeButton = close.AttachComponent<Button>();
         BindRelay(closeButton, $"tab:close:{id}");
         SetChipColors(closeButton, color.Transparent);
-        var closeUi = new UIBuilder(close);
-        InspectorUI.ApplyTheme(closeUi, Slot);
-        var cross = closeUi.Text("×", ChromeFontSize + 3f, InspectorUI.MutedColor);
-        InspectorUI.FillParent(cross.RectTransform!);
-        cross.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
-        cross.VerticalAlignment.Value = TextVerticalAlignment.Middle;
+        InspectorLook.Icon(close, "close", 11f, InspectorLook.Dim);
 
         return new TabChip { Button = button, Label = label };
     }
@@ -806,6 +794,7 @@ public partial class SceneInspectorPanel
             RefreshWorkspace();
             RefreshScrollControls();
             RelayoutHierarchyWidth();
+            FitSlotButtons();
         }
         UpdateCompass();
     }
@@ -873,6 +862,21 @@ public partial class SceneInspectorPanel
         }
         if (_colorSwatch.Target is { IsDestroyed: false } swatch)
             SetColor(swatch.Tint, workspace?.FrameColor ?? SwatchIdle);
+    }
+
+    // the slot's own buttons sit in columns that a narrow panel squeezes, see InspectorLook.FitIcon
+    private void FitSlotButtons()
+    {
+        if (World?.IsAuthority != true || _componentsContent.Target is not { IsDestroyed: false } pane)
+            return;
+        using var keep = Upkeep();
+        foreach (var row in pane.Children)
+        {
+            if (row.GetComponent<MemberStateTint>() != null || row.Name.Value == SectionNodeName)
+                continue;
+            foreach (var relay in row.GetComponentsInChildren<InspectorButtonRelay>())
+                InspectorLook.FitIcon(relay.Slot);
+        }
     }
 
     private void RefreshScrollControls()
@@ -960,28 +964,19 @@ public partial class SceneInspectorPanel
         return hash.ToHashCode();
     }
 
-    // one handle, press and drag reorders, grab pulls the components card
+    // one handle, press and drag reorders, grab pulls the components card. its backing draws the dots
     private void BuildComponentHandle(UIBuilder ui, Component component, ReferenceGripSource source)
     {
         ui.PushStyle().MinWidth(22f).PreferredWidth(22f).FlexibleWidth(0f);
         var handle = ui.Next("Handle");
         ui.PopStyle();
-        var backing = handle.AttachComponent<Image>();
-        backing.Tint.Value = color.Transparent;
-        backing.CornerRadius.Value = DashTheme.RadiusChip;
+        var face = (LookGlyph)InspectorLook.Mark(handle, "grip-dots", 15f, InspectorLook.GripInk);
         var drag = handle.AttachComponent<InspectorComponentDrag>();
         drag.Panel.Target = this;
         drag.Target.Target = component;
-        var driver = drag.AddStateTint(backing.Tint, color.Transparent);
-        driver.HoverColor.Value = ChipHover;
-        driver.PushedColor.Value = ChipPressed;
+        var driver = drag.AddStateTint(face.Tint, InspectorLook.GripInk);
+        InspectorLook.Shades(driver, InspectorLook.GripInk, InspectorLook.Ink, InspectorUI.AccentColor);
         source.GrabArea.Target = handle;
-        var glyphUi = new UIBuilder(handle);
-        InspectorUI.ApplyTheme(glyphUi, Slot);
-        var glyph = glyphUi.Text("≡", InspectorUI.FontSize + 2f, InspectorUI.MutedColor);
-        InspectorUI.FillParent(glyph.RectTransform!);
-        glyph.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
-        glyph.VerticalAlignment.Value = TextVerticalAlignment.Middle;
     }
 
     private static void BuildComponentNote(Slot container, Component target, Slot theme)
@@ -990,7 +985,8 @@ public partial class SceneInspectorPanel
         var editor = row.AttachComponent<InspectorNoteEditor>();
         editor.Target.Target = target;
         ui.FlexibleWidth(1f).FontSize(ChromeFontSize);
-        editor.Input.Target = ui.TextInput(InspectorComponentNote.Find(target)?.Note.Value ?? "", "Note", editor.OnTyped);
+        ui.CornerRadius(InspectorLook.WellRadius);
+        editor.Input.Target = ui.TextInput(InspectorComponentNote.Find(target)?.Note.Value ?? "", "Note", editor.OnTyped, background: InspectorUI.RowColor);
     }
 
     // header rows come from the list, not a map filled at build time, so a drag works on any peer and not only the builder
@@ -1049,7 +1045,9 @@ public partial class SceneInspectorPanel
         {
             if (!ReferenceEquals(candidate, component))
                 continue;
-            if (header.GetComponent<Image>() is { } image)
+            if (header.GetComponent<LookPlate>() is { } card)
+                SetColor(card.Tint, tint);
+            else if (header.GetComponent<Image>() is { } image)
                 SetColor(image.Tint, tint);
             return;
         }

@@ -242,7 +242,7 @@ public static class GcPacer
             SettleAfterArrival();
         // texture ladders start once loads go quiet and drop gigabytes of large buffers, so the sweeps go on with
         // them. background passes only, the young budget still follows loads alone - xlinka
-        SweepWhileLoading(loading || Assets.VariantWorkers.Busy);
+        Sweep(loading || Assets.VariantWorkers.Busy);
         var giveBack = (GiveBack)Volatile.Read(ref _giveBack);
         if (giveBack != GiveBack.None)
             GiveBackWhenDue(giveBack);
@@ -326,7 +326,15 @@ public static class GcPacer
     // android builds run on a runtime with no background collection, asking for one there stops the game
     private static readonly bool NoBackgroundCollection = Type.GetType("Mono.RuntimeStructs") != null;
 
-    private static void SweepWhileLoading(bool loading)
+    // OUT OF A LOAD THE LARGE ARRAYS STILL PILE UP. -xlinka
+    // a world that keeps loading pictures and meshes as people come and go makes dead large arrays that only a full
+    // collection frees, and the runtime let ~3 GB of them sit in the large heap till memory ran short and its own full
+    // pass stopped the game for 650-720 ms. out of a load a background pass runs once this many large bytes have been
+    // made since the last full one, so the heap never grows into that. measured: peak heap 1413 MB -> 1079 MB on the
+    // same churn, each pass stops the frame 2-4 ms - xlinka
+    private static long SteadyLargeSweepBytes => Engine.UseConstrainedResources ? 256L << 20 : 1024L << 20;
+
+    private static void Sweep(bool loading)
     {
         if (NoBackgroundCollection)
             return;
@@ -338,7 +346,9 @@ public static class GcPacer
             _fullAllocatedAt = allocated;
             return;
         }
-        if (!loading || allocated - _fullAllocatedAt < SweepBytes || NearMemoryLimit())
+        long made = allocated - _fullAllocatedAt;
+        bool due = loading ? made >= SweepBytes : made * (1.0 - _smallShare) >= SteadyLargeSweepBytes;
+        if (!due || NearMemoryLimit())
             return;
         _fullAllocatedAt = allocated;
         Volatile.Write(ref _sweepDue, 1);

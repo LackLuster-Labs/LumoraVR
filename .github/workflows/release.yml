@@ -36,11 +36,18 @@ jobs:
       version: ${{ steps.set.outputs.version }}
       tag: ${{ steps.set.outputs.tag }}
     steps:
+      # the override travels in env and has to read as a version, it ends up in file names, code and a tag - xlinka
       - id: set
+        env:
+          VERSION_OVERRIDE: ${{ inputs.version_override }}
         run: |
           set -euo pipefail
-          if [ -n "${{ inputs.version_override }}" ]; then
-            VERSION="${{ inputs.version_override }}"
+          if [ -n "$VERSION_OVERRIDE" ]; then
+            if ! printf '%s' "$VERSION_OVERRIDE" | grep -Eq '^[0-9]+(\.[0-9]+){1,3}$'; then
+              echo "::error::version_override must look like 2026.12.18.1"
+              exit 1
+            fi
+            VERSION="$VERSION_OVERRIDE"
           else
             VERSION="$(date -u +%Y.%m.%d).${{ github.run_number }}"
           fi
@@ -66,18 +73,30 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
+      # the sums come from the engines own release on github, a different host from the download, so a file swapped
+      # on either one fails the build before anything from it runs - xlinka
       - name: Install Godot + export templates
         run: |
           set -euo pipefail
           GV="${GODOT_VERSION}"
 
           curl -fLO "https://godot-releases.nbg1.your-objectstorage.com/${GV}/Godot_v${GV}_mono_linux_x86_64.zip"
+          curl -fLO "https://godot-releases.nbg1.your-objectstorage.com/${GV}/Godot_v${GV}_mono_export_templates.tpz"
+          curl -fsSL "https://github.com/godotengine/godot-builds/releases/download/${GV}/SHA512-SUMS.txt" -o godot-SHA512-SUMS.txt
+          for FILE in "Godot_v${GV}_mono_linux_x86_64.zip" "Godot_v${GV}_mono_export_templates.tpz"; do
+            WANT="$(awk -v n="$FILE" '$2 == n || $2 == "*" n { print $1; exit }' godot-SHA512-SUMS.txt)"
+            if [ -z "$WANT" ]; then
+              echo "::error::$FILE is not listed in the official SHA512-SUMS.txt"
+              exit 1
+            fi
+            echo "${WANT}  ${FILE}" | sha512sum -c -
+          done
+
           unzip -q "Godot_v${GV}_mono_linux_x86_64.zip"
           sudo mv "Godot_v${GV}_mono_linux_x86_64" /opt/godot
           sudo ln -s "/opt/godot/Godot_v${GV}_mono_linux.x86_64" /usr/local/bin/godot
           godot --version
 
-          curl -fLO "https://godot-releases.nbg1.your-objectstorage.com/${GV}/Godot_v${GV}_mono_export_templates.tpz"
           TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/${GV/-/.}.mono"
           mkdir -p "$TEMPLATE_DIR"
           rm -rf /tmp/tpl
@@ -189,7 +208,23 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $gv = $env:GODOT_VERSION
 
+          # same check as the linux jobs, sums from the engines own github release - xlinka
+          Invoke-WebRequest -Uri "https://github.com/godotengine/godot-builds/releases/download/$gv/SHA512-SUMS.txt" -OutFile godot-SHA512-SUMS.txt
+          $sums = Get-Content -LiteralPath godot-SHA512-SUMS.txt
+          function Test-GodotDownload([string]$path, [string]$name) {
+            $want = $null
+            foreach ($line in $sums) {
+              $parts = $line.Trim() -split '\s+'
+              if ($parts.Count -ge 2 -and ($parts[1] -eq $name -or $parts[1] -eq "*$name")) { $want = $parts[0].ToLowerInvariant(); break }
+            }
+            if (-not $want) { throw "$name is not listed in the official SHA512-SUMS.txt" }
+            $have = (Get-FileHash -Algorithm SHA512 -LiteralPath $path).Hash.ToLowerInvariant()
+            if ($have -ne $want) { throw "$name does not match the official SHA512 sum" }
+            Write-Host "$name OK"
+          }
+
           Invoke-WebRequest -Uri "https://godot-releases.nbg1.your-objectstorage.com/$gv/Godot_v${gv}_mono_win64.zip" -OutFile godot.zip
+          Test-GodotDownload godot.zip "Godot_v${gv}_mono_win64.zip"
           Expand-Archive -Path godot.zip -DestinationPath godot
           $consoleExe = Get-ChildItem godot -Recurse -Filter "*console*.exe" | Select-Object -First 1
           if (-not $consoleExe) { throw "Godot console exe not found in archive" }
@@ -198,6 +233,7 @@ jobs:
           & $consoleExe.FullName --version
 
           Invoke-WebRequest -Uri "https://godot-releases.nbg1.your-objectstorage.com/$gv/Godot_v${gv}_mono_export_templates.tpz" -OutFile templates.tpz
+          Test-GodotDownload templates.tpz "Godot_v${gv}_mono_export_templates.tpz"
           $templatesDir = Join-Path $env:APPDATA "Godot\export_templates\$($gv -replace '-','.').mono"
           New-Item -ItemType Directory -Force -Path $templatesDir | Out-Null
           if (Test-Path tpl) {
@@ -330,18 +366,29 @@ jobs:
         with:
           packages: "platform-tools platforms;${{ env.ANDROID_PLATFORM }} build-tools;${{ env.ANDROID_BUILD_TOOLS_VERSION }} ndk;${{ env.ANDROID_NDK_VERSION }}"
 
+      # same check as build-linux - xlinka
       - name: Install Godot + export templates
         run: |
           set -euo pipefail
           GV="${GODOT_VERSION}"
 
           curl -fLO "https://godot-releases.nbg1.your-objectstorage.com/${GV}/Godot_v${GV}_mono_linux_x86_64.zip"
+          curl -fLO "https://godot-releases.nbg1.your-objectstorage.com/${GV}/Godot_v${GV}_mono_export_templates.tpz"
+          curl -fsSL "https://github.com/godotengine/godot-builds/releases/download/${GV}/SHA512-SUMS.txt" -o godot-SHA512-SUMS.txt
+          for FILE in "Godot_v${GV}_mono_linux_x86_64.zip" "Godot_v${GV}_mono_export_templates.tpz"; do
+            WANT="$(awk -v n="$FILE" '$2 == n || $2 == "*" n { print $1; exit }' godot-SHA512-SUMS.txt)"
+            if [ -z "$WANT" ]; then
+              echo "::error::$FILE is not listed in the official SHA512-SUMS.txt"
+              exit 1
+            fi
+            echo "${WANT}  ${FILE}" | sha512sum -c -
+          done
+
           unzip -q "Godot_v${GV}_mono_linux_x86_64.zip"
           sudo mv "Godot_v${GV}_mono_linux_x86_64" /opt/godot
           sudo ln -s "/opt/godot/Godot_v${GV}_mono_linux.x86_64" /usr/local/bin/godot
           godot --version
 
-          curl -fLO "https://godot-releases.nbg1.your-objectstorage.com/${GV}/Godot_v${GV}_mono_export_templates.tpz"
           TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/${GV/-/.}.mono"
           mkdir -p "$TEMPLATE_DIR"
           rm -rf /tmp/tpl

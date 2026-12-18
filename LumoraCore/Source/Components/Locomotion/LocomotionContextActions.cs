@@ -40,7 +40,7 @@ public class LocomotionContextActions : ContextMenuOffer
             {
                 Group = ContextMenuGroup.Self,
                 Label = look.Name,
-                Detail = look.Detail,
+                Hint = look.Detail,
                 IconPath = look.Icon,
                 Colour = look.Colour,
                 IsToggle = true,
@@ -69,7 +69,7 @@ public class LocomotionContextActions : ContextMenuOffer
             Colour = RingColour.Locomotion,
             IconPath = "walk",
             Label = LocomotionLocale.Menu.Resolve(),
-            Detail = LocomotionLocale.MenuDetail.Resolve(),
+            Hint = LocomotionLocale.MenuDetail.Resolve(),
             FillColor = new[] { 0.13f, 0.16f, 0.24f, 0.92f },
             SubPage = subPage,
         });
@@ -81,11 +81,11 @@ public class LocomotionContextActions : ContextMenuOffer
 
     private static (string Name, string? Detail, string? Icon, int? Colour) LookOf(LocomotionModule module) => module.DisplayName switch
     {
-        "Walk" => Ours("Session.Perm.Feature.Walk", "Walk", "Menu.Self.Locomotion.Walk.Detail", "on your feet", "walk", RingColour.Walk),
-        "Fly" => Ours("Session.Perm.Feature.Fly", "Fly", "Menu.Self.Locomotion.Fly.Detail", "up, down, anywhere", "flight-stick", RingColour.Fly),
-        "Blink" => Ours("Menu.Self.Locomotion.Blink", "Blink", "Menu.Self.Locomotion.Blink.Detail", "jump to where you point", "compass", RingColour.Blink),
-        "Noclip" => Ours("Session.Perm.Feature.Noclip", "Noclip", "Menu.Self.Locomotion.Noclip.Detail", "fly, even through walls", "move", RingColour.Noclip),
-        "Drag World" => Ours("Menu.Self.Locomotion.DragWorld", "Drag World", "Menu.Self.Locomotion.DragWorld.Detail", "pull yourself along", "worlds", RingColour.DragWorld),
+        "Walk" => Ours("Session.Perm.Feature.Walk", "Walk", "Menu.Self.Locomotion.Walk.Detail", "On your feet", "walk", RingColour.Walk),
+        "Fly" => Ours("Session.Perm.Feature.Fly", "Fly", "Menu.Self.Locomotion.Fly.Detail", "Up, down, anywhere", "flight-stick", RingColour.Fly),
+        "Blink" => Ours("Menu.Self.Locomotion.Blink", "Blink", "Menu.Self.Locomotion.Blink.Detail", "Jump to where you point", "compass", RingColour.Blink),
+        "Noclip" => Ours("Session.Perm.Feature.Noclip", "Noclip", "Menu.Self.Locomotion.Noclip.Detail", "Fly, even through walls", "move", RingColour.Noclip),
+        "Drag World" => Ours("Menu.Self.Locomotion.DragWorld", "Drag World", "Menu.Self.Locomotion.DragWorld.Detail", "Pull yourself along", "worlds", RingColour.DragWorld),
         var other => (other, null, null, null),
     };
 

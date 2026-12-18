@@ -78,7 +78,7 @@ public class DashboardScreen : UIComponent, ILocaleLineHolder
     {
         Slot.ActiveSelf.Value = false;
         OnHide();
-        Slot.GetComponentInParents<ModalHost>()?.CloseAll();
+        ModalHost.Over(Slot)?.CloseAll();
         // safety net for off-root overlays like canvas-root modals/backdrops. stateful screens still override OnHide
         // to reset
         // this stops anything parented above the content surviving the switch and drawing over the next screen -xlinka

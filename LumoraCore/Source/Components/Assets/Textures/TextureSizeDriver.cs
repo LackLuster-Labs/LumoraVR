@@ -63,17 +63,25 @@ public sealed class TextureSizeDriver : Component
             ? new float2(maxSide * aspect, maxSide)
             : new float2(maxSide, maxSide / aspect);
 
-        quad.Size.Value = size;
+        SetShared(quad.Size, size);
 
         var collider = ColliderTarget.Target;
         if (collider != null)
         {
-            collider.Size.Value = new float3(size.x, size.y, System.Math.Max(0.001f, ColliderDepth.Value));
+            SetShared(collider.Size, new float3(size.x, size.y, System.Math.Max(0.001f, ColliderDepth.Value)));
         }
 
         _lastWidth = width;
         _lastHeight = height;
         _lastMaxSide = maxSide;
         _hasApplied = true;
+    }
+
+    // every machine works out the same size from the same picture, so only one that may change the field writes it and
+    // the rest take it from there. a print in someone else's hand got refused and logged on everyone else - xlinka
+    private static void SetShared<T>(Sync<T> field, T value)
+    {
+        if (!System.Collections.Generic.EqualityComparer<T>.Default.Equals(field.Value, value) && field.IsWriteAllowedQuietly())
+            field.Value = value;
     }
 }

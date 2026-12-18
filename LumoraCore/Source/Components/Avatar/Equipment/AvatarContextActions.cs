@@ -26,6 +26,7 @@ public class AvatarContextActions : ContextMenuOffer
                 Colour = RingColour.EquipAvatar,
                 IconPath = "avatar",
                 Label = AvatarLocale.Equip.Resolve(),
+                Hint = RingHints.WearAvatar.Resolve(),
                 FillColor = new[] { 0.14f, 0.30f, 0.18f, 0.92f },
                 OnPressed = _ =>
                 {

@@ -48,7 +48,7 @@ public sealed class AudioImportPanel : ImportPanel
     private const int StretchFrames = 2048;
     private const float NormalizePeakDb = -1f;
 
-    private static readonly color CardFill = DashTheme.GlassCard;
+    private static readonly color CardFill = MediaLook.Card;
     private static readonly color BarRest = DashTheme.Accent.WithAlpha(0.32f);
     private static readonly color BarPlayed = DashTheme.Accent;
 
@@ -83,7 +83,10 @@ public sealed class AudioImportPanel : ImportPanel
         public Text Text = null!;
         public Text? Detail;
         public RoundedPanel? Badge;
-        public Text? Glyph;
+        public Image? Mark;
+        public RoundedPanel? Dot;
+        public RoundedPanel? Track;
+        public Slot? Knob;
     }
 
     private readonly List<ClipInfo> _clips = new();
@@ -91,14 +94,14 @@ public sealed class AudioImportPanel : ImportPanel
     private int _shown;
 
     private IAssetProvider<FontSet>? _font;
-    private FontProvider? _glyphFont;
-    private Text? _title, _meta, _waveNote, _counter, _status, _hint, _volumeValue, _playGlyph, _sectionNote;
+    private Text? _title, _meta, _waveNote, _counter, _status, _hint, _volumeValue, _sectionNote;
+    private Image? _playIcon, _stopIcon;
     private RoundedPanel? _playPlate;
     private Button? _playButton, _prev, _next;
     private readonly List<RoundedPanel> _bars = new();
     private Choice? _player, _orb, _fromObject, _everywhere, _effect, _music, _loop, _arrive, _normalize, _import;
     private Text? _heardLabel, _kindLabel, _volumeLabel;
-    private Slider? _volume;
+    private MediaPaneSlider? _volume;
     private int _barsLit = -1;
 
     private Slot? _previewSlot;
@@ -125,7 +128,6 @@ public sealed class AudioImportPanel : ImportPanel
     {
         Collect();
         _font = ui.Style.Font;
-        _glyphFont = GlyphFont();
         _bars.Clear();
         _barsLit = -1;
         var page = ui.Root;
@@ -135,16 +137,6 @@ public sealed class AudioImportPanel : ImportPanel
         BuildActions(page);
         Repaint();
         StartReading();
-    }
-
-    private FontProvider? GlyphFont()
-    {
-        if (_glyphFont is { IsDestroyed: false })
-            return _glyphFont;
-        var slot = Slot.FindChild("GlyphFont", recursive: false) ?? Slot.AddSlot("GlyphFont");
-        var font = slot.GetComponent<FontProvider>() ?? slot.AttachComponent<FontProvider>();
-        font.URL.Value = DashTheme.FontMono;
-        return font;
     }
 
     private void Collect()
@@ -170,7 +162,7 @@ public sealed class AudioImportPanel : ImportPanel
     private void BuildCard(Slot page)
     {
         var card = Pin(page, "Clip", 6f, 162f);
-        SettingsUI.Panel(card, CardFill, DashTheme.OutlineStrong, DashTheme.RadiusCard + 2f);
+        SettingsUI.Panel(card, CardFill, MediaLook.CardRim, DashTheme.RadiusCard + 2f);
 
         var play = SettingsUI.Child(card, "Play", new float2(0f, 1f), new float2(0f, 1f), new float2(16f, -74f), new float2(74f, -16f));
         _playPlate = SettingsUI.Panel(play, DashTheme.Accent, color.Transparent, 29f);
@@ -180,7 +172,8 @@ public sealed class AudioImportPanel : ImportPanel
         playDriver.HoverColor.Value = DashTheme.AccentHover;
         playDriver.PushedColor.Value = DashTheme.AccentPressed;
         playDriver.DisabledColor.Value = DashTheme.Field;
-        _playGlyph = SettingsUI.FillLabel(play, "Glyph", _glyphFont, 22f, DashTheme.OnAccent);
+        _playIcon = Icon(play, "media-play", 30f, DashTheme.OnAccent);
+        _stopIcon = Icon(play, "media-stop", 30f, DashTheme.OnAccent);
 
         bool several = _clips.Count > 1;
         float titleRight = several ? 120f : 18f;
@@ -191,8 +184,8 @@ public sealed class AudioImportPanel : ImportPanel
 
         if (several)
         {
-            _prev = StepButton(card, "Prev", "←", 88f, -1);
-            _next = StepButton(card, "Next", "→", 18f, 1);
+            _prev = StepButton(card, "Prev", "back", 88f, -1);
+            _next = StepButton(card, "Next", "forward", 18f, 1);
             _counter = SettingsUI.Label(card, "Counter", _font, DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Center,
                 new float2(1f, 1f), new float2(1f, 1f), new float2(-88f, -46f), new float2(-48f, -18f));
         }
@@ -208,18 +201,34 @@ public sealed class AudioImportPanel : ImportPanel
         _waveNote.WordWrap.Value = true;
     }
 
-    private Button StepButton(Slot card, string name, string glyph, float right, int step)
+    private Button StepButton(Slot card, string name, string icon, float right, int step)
     {
         var slot = SettingsUI.Child(card, name, new float2(1f, 1f), new float2(1f, 1f), new float2(-right - 30f, -46f), new float2(-right, -18f));
-        var panel = SettingsUI.Panel(slot, DashTheme.Surface, DashTheme.Outline, DashTheme.RadiusControl);
+        var panel = SettingsUI.Panel(slot, color.Transparent, color.Transparent, DashTheme.RadiusControl);
         var button = slot.AttachComponent<Button>();
         button.Clicked += (_, _) => { if (CanInteract) Step(step); };
-        var driver = button.AddStateTint(panel.Color, DashTheme.Surface, TintBlend.Replace);
-        driver.HoverColor.Value = DashTheme.SurfaceHover;
-        driver.PushedColor.Value = DashTheme.SurfacePressed;
-        driver.DisabledColor.Value = DashTheme.Field;
-        SettingsUI.FillLabel(slot, "Glyph", _glyphFont, 15f, DashTheme.Text).Content.Value = glyph;
+        var driver = button.AddStateTint(panel.Color, color.Transparent, TintBlend.Replace);
+        driver.HoverColor.Value = MediaLook.Hover;
+        driver.PushedColor.Value = DashTheme.Accent.WithAlpha(0.24f);
+        driver.DisabledColor.Value = color.Transparent;
+        Icon(slot, icon, 16f, DashTheme.Text);
         return button;
+    }
+
+    private static Image Icon(Slot host, string icon, float size, in color tint)
+    {
+        var slot = SettingsUI.Child(host, "Icon", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f),
+            new float2(-size * 0.5f, -size * 0.5f), new float2(size * 0.5f, size * 0.5f));
+        var picture = slot.AttachComponent<ImageProvider>();
+        picture.GenerateMipmaps.Value = false;
+        picture.AllowCompression.Value = false;
+        picture.MaxSizeOverride.Value = -1;
+        picture.URL.Value = new Uri("res://Assets/Textures/Icons/" + icon + ".svg");
+        var image = slot.AttachComponent<Image>();
+        image.Texture.Target = picture;
+        image.Tint.Value = tint;
+        image.HitTarget.Value = false;
+        return image;
     }
 
     private void BuildForm(Slot page)
@@ -227,17 +236,21 @@ public sealed class AudioImportPanel : ImportPanel
         SectionLabel(page, "BringLabel", AudioImportLocale.BringInAs, 182f);
         var left = SettingsUI.Child(page, "Player", new float2(0f, 1f), new float2(0.5f, 1f), new float2(Pad, -296f), new float2(-5f, -204f));
         var right = SettingsUI.Child(page, "Orb", new float2(0.5f, 1f), new float2(1f, 1f), new float2(5f, -296f), new float2(-Pad, -204f));
-        _player = Tile(left, "▶", AudioImportLocale.Player, AudioImportLocale.PlayerDetail, () => SetForm(AudioImportForm.Player));
-        _orb = Tile(right, "●", AudioImportLocale.Orb, AudioImportLocale.OrbDetail, () => SetForm(AudioImportForm.Orb));
+        _player = Tile(left, "media-play", AudioImportLocale.Player, AudioImportLocale.PlayerDetail, () => SetForm(AudioImportForm.Player));
+        _orb = Tile(right, null, AudioImportLocale.Orb, AudioImportLocale.OrbDetail, () => SetForm(AudioImportForm.Orb));
     }
 
-    private Choice Tile(Slot slot, string glyph, in LocaleText name, in LocaleText detail, Action onClick)
+    // no icon is the orb, a plain bead
+    private Choice Tile(Slot slot, string? icon, in LocaleText name, in LocaleText detail, Action onClick)
     {
         var choice = NewChoice(slot, onClick, DashTheme.RadiusCard);
         var badgeSlot = SettingsUI.Child(slot, "Badge", new float2(0f, 1f), new float2(0f, 1f), new float2(14f, -52f), new float2(50f, -16f));
         choice.Badge = SettingsUI.Panel(badgeSlot, DashTheme.AccentSoft, color.Transparent, 10f);
-        choice.Glyph = SettingsUI.FillLabel(badgeSlot, "Glyph", _glyphFont, 16f, DashTheme.Accent);
-        choice.Glyph.Content.Value = glyph;
+        if (icon != null)
+            choice.Mark = Icon(badgeSlot, icon, 18f, DashTheme.Accent);
+        else
+            choice.Dot = SettingsUI.Panel(SettingsUI.Child(badgeSlot, "Bead", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f), new float2(-6f, -6f), new float2(6f, 6f)),
+                DashTheme.Accent, color.Transparent, 6f);
         choice.Text = SettingsUI.Label(slot, "Name", _font, DashTheme.FontHeading, DashTheme.Text, TextHorizontalAlignment.Left,
             new float2(0f, 1f), new float2(1f, 1f), new float2(62f, -40f), new float2(-12f, -14f));
         LocaleTextRegistry.Bind(choice.Text, in name);
@@ -267,23 +280,17 @@ public sealed class AudioImportPanel : ImportPanel
         _music = Segment(kind, "Music", AudioImportLocale.Music, 1, () => SetKind(GroupKind.Media));
 
         float x = Pad;
-        _loop = Chip(page, "Loop", AudioImportLocale.Loop, ref x, 92f, () => Toggle(Loop));
-        _arrive = Chip(page, "Arrive", AudioImportLocale.PlayOnArrival, ref x, 150f, () => Toggle(PlayOnArrival));
-        _normalize = Chip(page, "Normalize", AudioImportLocale.Normalize, ref x, 124f, () => Toggle(Normalize));
+        _loop = Chip(page, "Loop", AudioImportLocale.Loop, ref x, 108f, () => Toggle(Loop));
+        _arrive = Chip(page, "Arrive", AudioImportLocale.PlayOnArrival, ref x, 200f, () => Toggle(PlayOnArrival));
+        _normalize = Chip(page, "Normalize", AudioImportLocale.Normalize, ref x, 164f, () => Toggle(Normalize));
         _hint = SettingsUI.Label(page, "Hint", _font, DashTheme.FontLabel, DashTheme.TextMuted, TextHorizontalAlignment.Left,
             new float2(0f, 1f), new float2(1f, 1f), new float2(Pad + 4f, -480f), new float2(-Pad, -460f));
 
         _volumeLabel = RowLabel(page, "VolumeLabel", AudioImportLocale.Volume, 486f);
         var host = SettingsUI.Child(page, "VolumeBar", new float2(0f, 1f), new float2(1f, 1f), new float2(150f, -522f), new float2(-76f, -486f));
         host.AttachComponent<DrawBatchRoot>();
-        var builder = new UIBuilder(host);
-        builder.ForegroundColor(DashTheme.Accent);
-        _volume = builder.Slider(Clamp01(Volume.Value), 0f, 1f, OnVolume, DashTheme.Field);
-        var rect = SettingsUI.Rect(_volume.Slot);
-        rect.AnchorMin.Value = float2.Zero;
-        rect.AnchorMax.Value = float2.One;
-        rect.OffsetMin.Value = float2.Zero;
-        rect.OffsetMax.Value = float2.Zero;
+        _volume = new MediaPaneSlider(host, Clamp01(Volume.Value), DashTheme.Accent, null);
+        _volume.Bind(OnVolume);
         _volumeValue = SettingsUI.Label(page, "VolumeValue", _font, DashTheme.FontBody, DashTheme.TextDim, TextHorizontalAlignment.Right,
             new float2(1f, 1f), new float2(1f, 1f), new float2(-Pad - 56f, -522f), new float2(-Pad, -486f));
     }
@@ -327,7 +334,7 @@ public sealed class AudioImportPanel : ImportPanel
     private static Slot Strip(Slot page, string name, float top)
     {
         var strip = SettingsUI.Child(page, name, new float2(0f, 1f), new float2(1f, 1f), new float2(150f, -(top + 36f)), new float2(-Pad, -top));
-        SettingsUI.Panel(strip, DashTheme.Field.WithAlpha(0.7f), DashTheme.Outline, DashTheme.RadiusControl + 1f);
+        SettingsUI.Panel(strip, MediaLook.Well, color.Transparent, DashTheme.RadiusControl + 1f);
         return strip;
     }
 
@@ -346,9 +353,20 @@ public sealed class AudioImportPanel : ImportPanel
         var slot = SettingsUI.Child(page, name, new float2(0f, 1f), new float2(0f, 1f), new float2(x, -454f), new float2(x + width, -420f));
         x += width + 8f;
         var choice = NewChoice(slot, onClick, 17f);
-        choice.Text = SettingsUI.FillLabel(slot, "Text", _font, DashTheme.FontSmall, DashTheme.TextDim, shrinkToFit: true);
+        var track = SettingsUI.Child(slot, "Switch", new float2(0f, 0.5f), new float2(0f, 0.5f), new float2(10f, -7f), new float2(36f, 7f));
+        choice.Track = SettingsUI.Panel(track, MediaLook.Track, MediaLook.Rim, 7f);
+        choice.Knob = SwitchKnob(track);
+        choice.Text = SettingsUI.Label(slot, "Text", _font, DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Left,
+            float2.Zero, float2.One, new float2(43f, 0f), new float2(-8f, 0f), shrinkToFit: true);
         LocaleTextRegistry.Bind(choice.Text, in label);
         return choice;
+    }
+
+    private static Slot SwitchKnob(Slot track)
+    {
+        var knob = SettingsUI.Child(track, "Knob", new float2(0f, 0.5f), new float2(0f, 0.5f), new float2(2f, -5f), new float2(12f, 5f));
+        SettingsUI.Panel(knob, color.White, color.Transparent, 5f);
+        return knob;
     }
 
     private Choice NewChoice(Slot slot, Action onClick, float radius)
@@ -379,7 +397,7 @@ public sealed class AudioImportPanel : ImportPanel
         }
         if (choice.Button.Interactable.Value != enabled)
             choice.Button.Interactable.Value = enabled;
-        var outline = on && !primary ? DashTheme.Accent : DashTheme.Outline;
+        var outline = on && !primary ? DashTheme.Accent : MediaLook.Rim;
         float ring = on && !primary ? 2f : DashTheme.OutlineWidth;
         if (!choice.Panel.OutlineColor.Value.Equals(outline))
             choice.Panel.OutlineColor.Value = outline;
@@ -388,13 +406,67 @@ public sealed class AudioImportPanel : ImportPanel
         var text = !enabled ? DashTheme.TextMuted : primary ? DashTheme.OnAccent : on ? DashTheme.Text : DashTheme.TextDim;
         SetColor(choice.Text, text);
         SetColor(choice.Detail, enabled ? DashTheme.TextDim : DashTheme.TextMuted);
-        SetColor(choice.Glyph, enabled ? DashTheme.Accent : DashTheme.TextMuted);
+        if (choice.Mark is { IsDestroyed: false } mark)
+            SettingsUI.SetTint(mark, enabled ? DashTheme.Accent : DashTheme.TextMuted);
+        if (choice.Dot is { IsDestroyed: false } dot)
+            SettingsUI.SetFill(dot, enabled ? DashTheme.Accent : DashTheme.TextMuted);
         if (choice.Badge != null)
         {
             var badge = enabled ? (on ? DashTheme.Accent.WithAlpha(0.3f) : DashTheme.AccentSoft) : DashTheme.Field;
             if (!choice.Badge.Color.Value.Equals(badge))
                 choice.Badge.Color.Value = badge;
         }
+    }
+
+    // the picked one solid accent in a dark well, same as the video players options
+    private static void PaintSegment(Choice? choice, bool on, bool enabled)
+    {
+        if (choice == null || choice.Button.IsDestroyed)
+            return;
+        Tints(choice.Button, on ? DashTheme.Accent : color.Transparent, on ? DashTheme.AccentHover : MediaLook.Hover,
+            on ? DashTheme.AccentPressed : MediaLook.Hover, on ? DashTheme.Accent.WithAlpha(0.35f) : color.Transparent);
+        if (choice.Button.Interactable.Value != enabled)
+            choice.Button.Interactable.Value = enabled;
+        SettingsUI.SetPaint(choice.Panel, choice.Panel.Color.Value, color.Transparent);
+        SetColor(choice.Text, on ? color.White.WithAlpha(enabled ? 1f : 0.6f) : enabled ? MediaLook.Dim : MediaLook.Faint);
+    }
+
+    private static void PaintSwitch(Choice? choice, bool on, bool enabled)
+    {
+        if (choice == null || choice.Button.IsDestroyed)
+            return;
+        Tints(choice.Button, MediaLook.Well, DashTheme.Surface, DashTheme.SurfaceHover, MediaLook.Well);
+        if (choice.Button.Interactable.Value != enabled)
+            choice.Button.Interactable.Value = enabled;
+        SettingsUI.SetPaint(choice.Panel, choice.Panel.Color.Value, MediaLook.Rim);
+        SetColor(choice.Text, !enabled ? MediaLook.Faint : on ? DashTheme.Text : MediaLook.Dim);
+        if (choice.Track is { IsDestroyed: false } track)
+            SettingsUI.SetPaint(track, on ? DashTheme.Accent.WithAlpha(enabled ? 1f : 0.4f) : MediaLook.Track, on ? color.Transparent : MediaLook.Rim);
+        if (choice.Knob is { IsDestroyed: false } knob)
+            SettingsUI.SetOffsets(SettingsUI.Rect(knob), new float2(on ? 14f : 2f, -5f), new float2(on ? 24f : 12f, 5f));
+    }
+
+    private static void Tints(Button button, in color normal, in color hover, in color pressed, in color disabled)
+    {
+        foreach (var driver in button.StateTints)
+        {
+            if (driver == null || driver.IsDestroyed)
+                continue;
+            if (driver.RestColor.Value.Equals(normal) && driver.HoverColor.Value.Equals(hover)
+                && driver.PushedColor.Value.Equals(pressed) && driver.DisabledColor.Value.Equals(disabled))
+                continue;
+            driver.RestColor.Value = normal;
+            driver.HoverColor.Value = hover;
+            driver.PushedColor.Value = pressed;
+            driver.DisabledColor.Value = disabled;
+            driver.Apply();
+        }
+    }
+
+    private static void SetActive(Slot? slot, bool active)
+    {
+        if (slot != null && !slot.IsDestroyed && slot.ActiveSelf.Value != active)
+            slot.ActiveSelf.Value = active;
     }
 
     private void SetForm(AudioImportForm form)
@@ -455,30 +527,33 @@ public sealed class AudioImportPanel : ImportPanel
         bool canPreview = shown is { Playable: true, Remote: false } && World?.LocalUser != null;
         if (_playButton is { IsDestroyed: false } && _playButton.Interactable.Value != canPreview)
             _playButton.Interactable.Value = canPreview;
-        SetText(_playGlyph, _previewing ? "■" : "▶");
-        SetColor(_playGlyph, canPreview ? DashTheme.OnAccent : DashTheme.TextMuted);
+        SetActive(_playIcon?.Slot, !_previewing);
+        SetActive(_stopIcon?.Slot, _previewing);
+        if (_playIcon is { IsDestroyed: false })
+            SettingsUI.SetTint(_playIcon, canPreview ? DashTheme.OnAccent : DashTheme.TextMuted);
+        if (_stopIcon is { IsDestroyed: false })
+            SettingsUI.SetTint(_stopIcon, canPreview ? DashTheme.OnAccent : DashTheme.TextMuted);
         RepaintBars(shown);
 
         Paint(_player, player, true);
         Paint(_orb, !player, true);
         SetText(_sectionNote, player ? LocaleText.Empty : AudioImportLocale.OrbNote);
-        Paint(_fromObject, Spatial.Value, player);
-        Paint(_everywhere, !Spatial.Value, player);
+        PaintSegment(_fromObject, Spatial.Value, player);
+        PaintSegment(_everywhere, !Spatial.Value, player);
         var kind = KindShown();
-        Paint(_effect, kind == GroupKind.Effects, player);
-        Paint(_music, kind == GroupKind.Media, player);
+        PaintSegment(_effect, kind == GroupKind.Effects, player);
+        PaintSegment(_music, kind == GroupKind.Media, player);
         SetText(_kindLabel, KindChosen.Value ? AudioImportLocale.CountsAs : AudioImportLocale.CountsAsGuess);
         SetColor(_heardLabel, player ? DashTheme.TextDim : DashTheme.TextMuted);
         SetColor(_kindLabel, player ? DashTheme.TextDim : DashTheme.TextMuted);
         SetColor(_volumeLabel, player ? DashTheme.TextDim : DashTheme.TextMuted);
-        Paint(_loop, Loop.Value, player);
-        Paint(_arrive, PlayOnArrival.Value, player);
-        Paint(_normalize, Normalize.Value, true);
+        PaintSwitch(_loop, Loop.Value, player);
+        PaintSwitch(_arrive, PlayOnArrival.Value, player);
+        PaintSwitch(_normalize, Normalize.Value, true);
         SetText(_hint, Normalize.Value
             ? AudioImportLocale.NormalizeHint
             : player ? (Spatial.Value ? AudioImportLocale.SpatialHint : AudioImportLocale.FlatHint) : LocaleText.Empty);
-        if (_volume is { IsDestroyed: false } && _volume.Interactable.Value != player)
-            _volume.Interactable.Value = player;
+        _volume?.Paint(DashTheme.Accent, player);
         RepaintVolume();
 
         int playable = 0;

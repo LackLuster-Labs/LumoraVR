@@ -205,7 +205,9 @@ public class TemplateList : Component
             return;
         }
         _pending.Enqueue((entry, change));
-        Drain();
+        // a join or leave lands outside the components passes, the rows are still this lists own upkeep
+        using (World?.DataModelPermissions is { } gate ? gate.EnterOwnUpkeep(this) : default)
+            Drain();
     }
 
     private void Drain()

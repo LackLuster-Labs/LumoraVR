@@ -50,6 +50,20 @@ public sealed class ReflectionProbeHook : NodeBackedComponentHook<LumoraProbe, G
     private static bool _budgetHooked;
     private static double _nextBudget;
     private static bool _capLogged;
+    private static bool _lightStartedThisPass;
+
+    // the capture's near plane is 1 cm, a box under 5 cm on a side or a slot scaled to nothing leaves no depth behind it
+    private const float MinRoom = 0.05f;
+
+    private static bool HasRoom(Lumora.Core.Math.float3 size, Slot? slot)
+    {
+        if (!(size.x >= MinRoom && size.y >= MinRoom && size.z >= MinRoom))
+            return false;
+        if (slot == null)
+            return true;
+        var scale = slot.GlobalScale;
+        return MathF.Abs(scale.x) >= 1e-3f && MathF.Abs(scale.y) >= 1e-3f && MathF.Abs(scale.z) >= 1e-3f;
+    }
     private bool _wanted;
     private bool _withinBudget = true;
 
@@ -74,7 +88,9 @@ public sealed class ReflectionProbeHook : NodeBackedComponentHook<LumoraProbe, G
 
         // quality toggle is a hard off, an invisible probe isnt captured so reflections off removes the cost instead
         // of just dimming it
-        bool enabled = Owner.Enabled && EngineSettings.ReflectionsEnabled;
+        // a probe with no room inside reaches nothing, and its capture faces put the far plane at or before the near
+        // one, a frustum the renderer's light culler refused on every face - xlinka
+        bool enabled = Owner.Enabled && EngineSettings.ReflectionsEnabled && HasRoom(Owner.Size.Value, Owner.Slot);
         _wanted = enabled;
         if (!Live.Contains(this))
             Live.Add(this);
@@ -295,12 +311,42 @@ void fragment() {
 }
 ";
 
+    // a rebake draws all six faces in one frame, a world's probes settling together or a settings change turning them
+    // on drew every one of them in the same frame. they queue and one starts a frame - xlinka
+    private static readonly Queue<ReflectionProbeHook> Rebakes = new();
+    private bool _rebakeQueued;
+
     private void BeginRebake(GodotProbe probe)
     {
-        probe.UpdateMode = GodotProbe.UpdateModeEnum.Always;
         if (_rebaking)
+        {
+            probe.UpdateMode = GodotProbe.UpdateModeEnum.Always;
             return;
+        }
+        if (_rebakeQueued)
+            return;
+        _rebakeQueued = true;
+        Rebakes.Enqueue(this);
+    }
 
+    // pre-draw, the frame about to draw counts as the capture frame
+    private static void StartQueuedRebake()
+    {
+        while (Rebakes.Count > 0)
+        {
+            var hook = Rebakes.Dequeue();
+            hook._rebakeQueued = false;
+            var probe = hook.PlatformNode;
+            if (probe == null || !GodotObject.IsInstanceValid(probe) || hook.Owner is not { IsDestroyed: false } || hook._rebaking)
+                continue;
+            hook.StartRebake(probe, true);
+            return;
+        }
+    }
+
+    private void StartRebake(GodotProbe probe, bool inPreDraw)
+    {
+        probe.UpdateMode = GodotProbe.UpdateModeEnum.Always;
         _rebaking = true;
         var tree = probe.GetTree();
         if (tree == null)
@@ -314,7 +360,8 @@ void fragment() {
 
         // the first draw after the switch captures in Always, the next gets Once back. counted at pre-draw, with the
         // renderer on its own thread a post-draw can be the frame before the switch and the capture never ran, sneaky -xlinka
-        _rebakeDraws = 0;
+        // started inside pre-draw the hook joins from the next one, so this frame's draw is already counted
+        _rebakeDraws = inPreDraw ? 1 : 0;
         _frameHooked = true;
         RenderingServer.FramePreDraw += EndRebake;
     }
@@ -349,6 +396,11 @@ void fragment() {
         bool live = owner.UpdateMode.Value == ProbeUpdateMode.Always;
         if (owner.CapturedRadiance != null && _bakesLit == _bakes && !(live && now - _litAt >= LiveLightEverySeconds))
             return;
+        // six small views of the world each, one probe starts a capture each budget pass so a world's worth never
+        // draws in the same frame - xlinka
+        if (_lightStartedThisPass)
+            return;
+        _lightStartedThisPass = true;
         _bakesLit = _bakes;
         _litAt = now;
         _lightCapture = new ProbeLightCapture(probe);
@@ -398,10 +450,12 @@ void fragment() {
     private static void Budget()
     {
         using var godotSideCost = global::Lumora.Godot.Hooks.GodotSideCost.Time("ReflectionProbeHook.Budget");
+        StartQueuedRebake();
         double now = Time.GetTicksMsec() / 1000.0;
         if (now < _nextBudget)
             return;
         _nextBudget = now + BudgetEverySeconds;
+        _lightStartedThisPass = false;
         foreach (var hook in Live)
             hook.TickLight(now);
 

@@ -138,7 +138,9 @@ internal sealed class ScratchSpaceWorldTemplate : WorldTemplateDefinition
             bool found = false;
             foreach (var canvas in host.GetComponentsInChildren<Canvas>())
             {
-                canvas.MaxViewDistance.Value = PanelViewDistance;
+                // the template setting up its own panel, upkeep of the canvas, or a Social world refuses it
+                using (world.DataModelPermissions is { } gate ? gate.EnterOwnUpkeep(canvas) : default)
+                    canvas.MaxViewDistance.Value = PanelViewDistance;
                 found = true;
             }
 

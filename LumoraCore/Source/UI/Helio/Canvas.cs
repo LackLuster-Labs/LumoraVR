@@ -3378,6 +3378,7 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
     {
         // indexed scan cause GetComponents allocates a LINQ iterator + a copy list PER SLOT PER REBUILD, fucking hell
         var comps = slot.Components;
+        float turn = TurnOnArc(slot, out var pivot);
         for (int ci = 0; ci < comps.Count; ci++)
         {
             if (comps[ci] is not Graphic graphic || !graphic.Enabled.Value)
@@ -3422,8 +3423,34 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
 
             // measure here on main while the rect tree is walkable, the worker only reads what the queue carries and
             // the chunk needs this box to batch surfaces -xlinka
-            rd.QueueGraphic(graphic, effectiveClip, effectiveRiding, stencil, graphic.MeasureBounds());
+            var bounds = graphic.MeasureBounds();
+            if (turn != 0f && bounds.HasValue)
+                bounds = Turned(bounds.Value, turn, pivot);
+            rd.QueueGraphic(graphic, effectiveClip, effectiveRiding, stencil, bounds, turn, pivot);
         }
+    }
+
+    // words and icons straight under an ArcSegment lean with their slots own roll, round the middle of their rect. anywhere
+    // else on a canvas a slots rotation does nothing, people have turned slots in saved panels and they have to stay put - xlinka
+    private static float TurnOnArc(Slot slot, out float2 pivot)
+    {
+        pivot = float2.Zero;
+        var rotation = slot.LocalRotation.Value;
+        if (rotation.z == 0f || slot.Parent?.GetComponent<ArcSegment>() == null || slot.GetComponent<RectTransform>() is not { } rect)
+            return 0f;
+        pivot = rect.ArrangedRect.Center;
+        return 2f * MathF.Atan2(rotation.z, rotation.w);
+    }
+
+    private static Rect Turned(in Rect rect, float turn, in float2 pivot)
+    {
+        float cos = MathF.Cos(turn), sin = MathF.Sin(turn);
+        var middle = rect.Center - pivot;
+        var at = pivot + new float2(middle.x * cos - middle.y * sin, middle.x * sin + middle.y * cos);
+        cos = MathF.Abs(cos) * 0.5f;
+        sin = MathF.Abs(sin) * 0.5f;
+        var half = new float2(rect.width * cos + rect.height * sin, rect.width * sin + rect.height * cos);
+        return Rect.FromMinMax(at - half, at + half);
     }
 
     // geometry stays in the rect so an enclosing clip is a no-op. text excluded, glyphs can overflow the rect -xlinka

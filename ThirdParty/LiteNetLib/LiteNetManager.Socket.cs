@@ -352,15 +352,19 @@ namespace LiteNetLib
                 ThreadStart ts = ReceiveLogic;
                 if (UseNativeSockets)
                     ts = NativeReceiveLogic;
+                // a join keeps 30-40 decode, compile and upload threads busy on every core. pings, acks and the receive
+                // loop mostly sleep and must still get their turn, or the link reads as dead while the game is only busy
+                // - xlinka
                 _receiveThread = new Thread(ts)
                 {
                     Name = $"ReceiveThread({LocalPort})",
-                    IsBackground = true
+                    IsBackground = true,
+                    Priority = ThreadPriority.AboveNormal
                 };
                 _receiveThread.Start();
                 if (_logicThread == null)
                 {
-                    _logicThread = new Thread(UpdateLogic) { Name = "LogicThread", IsBackground = true };
+                    _logicThread = new Thread(UpdateLogic) { Name = "LogicThread", IsBackground = true, Priority = ThreadPriority.AboveNormal };
                     _logicThread.Start();
                 }
             }

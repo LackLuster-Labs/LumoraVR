@@ -97,6 +97,7 @@ internal static class WornWords
     public static string Place(BodyNode node) => (node switch
     {
         BodyNode.Hips => AvatarLocale.Hips,
+        BodyNode.Chest => AvatarLocale.Chest,
         BodyNode.LeftFoot => AvatarLocale.LeftFoot,
         BodyNode.RightFoot => AvatarLocale.RightFoot,
         BodyNode.LeftLowerLeg => AvatarLocale.LeftKnee,

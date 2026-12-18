@@ -189,8 +189,8 @@ public sealed class TextImportPanel : ImportPanel
                 ShowPage(NotTextTitle, NotText.WithArgs(read.Name, read.Kind != FileSniff.Unknown ? FileSniff.Label(read.Kind) : BinaryWords), null,
                     body =>
                     {
-                        GridButton(body, Raw, AsRawFile, primary: true);
-                        GridButton(body, Close, () => Slot.Destroy());
+                        GridButton(body, Raw, AsRawFile, primary: true, icon: "document");
+                        GridButton(body, Close, () => Slot.Destroy(), icon: "close");
                     });
                 return;
             }
@@ -198,8 +198,8 @@ public sealed class TextImportPanel : ImportPanel
             {
                 ShowPage(EmptyTitle, Empty.WithArgs(read.Name), null, body =>
                 {
-                    GridButton(body, Raw, AsRawFile);
-                    GridButton(body, Close, () => Slot.Destroy());
+                    GridButton(body, Raw, AsRawFile, icon: "document");
+                    GridButton(body, Close, () => Slot.Destroy(), icon: "close");
                 });
                 return;
             }
@@ -208,19 +208,19 @@ public sealed class TextImportPanel : ImportPanel
                 var cutSize = FileNames.FormatBytes(read.Bytes?.Length ?? TextDecoding.MaxBytes);
                 ShowPage(LongTitle, Long.WithArgs(read.Name, FileNames.FormatBytes(read.Size), cutSize), read.Preview, body =>
                 {
-                    GridButton(body, First.WithArgs(cutSize), RunImport, primary: true);
+                    GridButton(body, First.WithArgs(cutSize), RunImport, primary: true, icon: "subtitles");
                     if (read.Path.Length > 0)
-                        GridButton(body, Raw, AsRawFile);
-                    GridButton(body, Close, () => Slot.Destroy());
+                        GridButton(body, Raw, AsRawFile, icon: "document");
+                    GridButton(body, Close, () => Slot.Destroy(), icon: "close");
                 });
                 return;
             }
             ShowPage(Question, About.WithArgs(read.Name, FileNames.FormatBytes(read.Size), read.Lines, read.Encoding, Shared), read.Preview, body =>
             {
-                GridButton(body, Sheet, RunImport, primary: true);
+                GridButton(body, Sheet, RunImport, primary: true, icon: "subtitles");
                 if (read.Path.Length > 0)
-                    GridButton(body, Raw, AsRawFile);
-                GridButton(body, Close, () => Slot.Destroy());
+                    GridButton(body, Raw, AsRawFile, icon: "document");
+                GridButton(body, Close, () => Slot.Destroy(), icon: "close");
             });
             return;
         }
@@ -234,9 +234,9 @@ public sealed class TextImportPanel : ImportPanel
         lines.Append('\n').Append(Shared.Resolve());
         ShowPage(Question, LocaleText.Plain(lines.ToString()), null, body =>
         {
-            GridButton(body, Sheet, RunImport, primary: true);
-            GridButton(body, Raw, AsRawFile);
-            GridButton(body, Close, () => Slot.Destroy());
+            GridButton(body, Sheet, RunImport, primary: true, icon: "subtitles");
+            GridButton(body, Raw, AsRawFile, icon: "document");
+            GridButton(body, Close, () => Slot.Destroy(), icon: "close");
         });
     }
 
@@ -313,7 +313,7 @@ public sealed class TextImportPanel : ImportPanel
             body.PopStyle();
             SetupGrid(body);
             // past the claim, anyone can clear a window thats finished
-            ActionButton(body, Close, () => Slot.Destroy());
+            ActionButton(body, Close, () => Slot.Destroy(), icon: "close");
         });
     }
 

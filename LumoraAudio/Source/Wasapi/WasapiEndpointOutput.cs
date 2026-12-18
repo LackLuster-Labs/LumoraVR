@@ -26,6 +26,10 @@ public sealed class WasapiEndpointOutput : IAudioDeviceOutput, IDisposable
     private const int TargetRaise = 512;
     private const int TargetLower = 256;
     private const long LowerAfterMs = 20_000;
+    // the mixer not writing for longer than the ceiling could ever cover is the whole process stopped, a collection
+    // or the machine paging. no fill target rides that out, raising for it left every sound 50 ms later for three
+    // minutes -xlinka
+    private const long FrozenMs = TargetCeiling * 1000L / MixRate;
 
     private readonly object _control = new();
     private readonly object _gate = new();
@@ -41,6 +45,7 @@ public sealed class WasapiEndpointOutput : IAudioDeviceOutput, IDisposable
     private bool _wrote;
     private int _underruns;
     private long _lastDryAt;
+    private long _lastWriteAt;
 
     public string Name { get; }
     public string EndpointId { get; }
@@ -101,6 +106,7 @@ public sealed class WasapiEndpointOutput : IAudioDeviceOutput, IDisposable
             if (result < 0)
                 FailLocked(result);
             _wrote = true;
+            _lastWriteAt = Environment.TickCount64;
         }
     }
 
@@ -126,6 +132,7 @@ public sealed class WasapiEndpointOutput : IAudioDeviceOutput, IDisposable
             if (result < 0)
                 FailLocked(result);
             _wrote = true;
+            _lastWriteAt = Environment.TickCount64;
         }
     }
 
@@ -172,8 +179,11 @@ public sealed class WasapiEndpointOutput : IAudioDeviceOutput, IDisposable
         {
             // device ran dry since the last check, it played silence
             Interlocked.Increment(ref _underruns);
-            _target = Math.Min(TargetCeiling, _target + TargetRaise);
-            _lastDryAt = now;
+            if (now - _lastWriteAt <= FrozenMs)
+            {
+                _target = Math.Min(TargetCeiling, _target + TargetRaise);
+                _lastDryAt = now;
+            }
             _wrote = false;
         }
         else if (now - _lastDryAt >= LowerAfterMs && _target > TargetFloor)

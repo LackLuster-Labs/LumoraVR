@@ -22,6 +22,8 @@ internal static class SlowViewWatch
     private static long _pauseTicks = -1;
     private static long _faults = -1;
     private static long _drawPipelines = -1;
+    private static long _nodes = -1;
+    private static long _objects = -1;
     private static long _lastLine;
     private static int _unsaid;
     private static double _worstUnsaid;
@@ -39,6 +41,13 @@ internal static class SlowViewWatch
         _pauseTicks = pauseTicks;
         if (read)
             _faults = faults;
+        // two counters the engine keeps anyway. a frame that freed a leaver's whole body shows it here, one that ran
+        // something of ours shows it under "ours" - xlinka
+        long nodes = (long)Performance.GetMonitor(Performance.Monitor.ObjectNodeCount);
+        long objects = (long)Performance.GetMonitor(Performance.Monitor.ObjectCount);
+        long nodesWere = _nodes, objectsWere = _objects;
+        _nodes = nodes;
+        _objects = objects;
 
         double own = wallMs - System.Math.Max(0.0, worldMs) - System.Math.Max(0.0, idleMs);
         if (!double.IsFinite(own) || own < System.Math.Max(LongMs, periodMs * LongPeriods))
@@ -72,6 +81,8 @@ internal static class SlowViewWatch
             if (load >= 0)
                 line.Append(CultureInfo.InvariantCulture, $", machine {load}% used");
         }
+        if (nodesWere >= 0)
+            line.Append(CultureInfo.InvariantCulture, $"; {nodes:N0} nodes ({nodes - nodesWere:+#,0;-#,0;0}), {objects:N0} engine objects ({objects - objectsWere:+#,0;-#,0;0})");
         if (Lumora.Core.Engine.PaceVrLoads)
         {
             // Asking the render thread for live counters can stall the next headset frame too.

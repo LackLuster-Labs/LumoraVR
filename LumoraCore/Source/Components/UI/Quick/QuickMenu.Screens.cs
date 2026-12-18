@@ -128,7 +128,7 @@ public sealed partial class QuickMenu
             case SettingsScreen:
                 OpenBig(BigTab.Settings);
                 return;
-            case PeopleScreen:
+            case PeopleScreen or ProfileScreen:
                 ShowGuest(screen, BigTab.Social);
                 return;
             case WorldsScreen or SessionScreen:
@@ -370,7 +370,7 @@ public sealed partial class QuickMenu
         if (HitsPart(Slot, point))
             return true;
         // dialogs and app sheets hang off the dash itself, not off the menu
-        return _dash != null && HitsPart(_dash.Slot, point, Slot, _dash.ScreenHostSlot, _dash.DeskSlot);
+        return _dash != null && HitsPart(_dash.FaceSlot, point, Slot, _dash.ScreenHostSlot, _dash.DeskSlot);
     }
 
     private static bool HitsPart(Slot parent, in float2 point, Slot? notA = null, Slot? notB = null, Slot? notC = null)

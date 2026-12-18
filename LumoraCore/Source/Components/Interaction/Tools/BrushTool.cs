@@ -753,7 +753,7 @@ public sealed class BrushTool : EquippableTool
             {
                 Label = BrushLocale.TipName(tip).Resolve(),
                 Colour = TipColour(tip),
-                Detail = BrushLocale.TipDetail(tip).Resolve(),
+                Hint = BrushLocale.TipDetail(tip).Resolve(),
                 FillColor = tip == current ? ActiveFill : ItemFill,
                 IsToggle = true,
                 IsChoice = true,
@@ -764,7 +764,7 @@ public sealed class BrushTool : EquippableTool
         page.AddItem(new ContextMenuItem
         {
             Label = RingWords.Is(BrushLocale.Tip, BrushLocale.TipName(current)),
-            Detail = BrushLocale.TipDetail(current).Resolve(),
+            Hint = BrushLocale.TipDetail(current).Resolve(),
             IconPath = "edit-widgets",
             Colour = RingColour.Tip,
             FillColor = ActiveFill,
@@ -773,7 +773,7 @@ public sealed class BrushTool : EquippableTool
 
         if (current == BrushTip.Eraser)
         {
-            page.AddItem(DialItem(EraserSize, MinEraser, MaxEraser, DefaultEraser, BrushLocale.Size, RingColour.Size));
+            page.AddItem(DialItem(EraserSize, MinEraser, MaxEraser, DefaultEraser, BrushLocale.Size, RingHints.EraserSize, RingColour.Size, "resize"));
             return;
         }
 
@@ -782,6 +782,7 @@ public sealed class BrushTool : EquippableTool
         colours.AddItem(new ContextMenuItem
         {
             Label = BrushLocale.Picker.Resolve(),
+            Hint = RingHints.Picker.Resolve(),
             IconPath = "compass",
             Colour = RingColour.Picker,
             FillColor = ItemFill,
@@ -806,19 +807,23 @@ public sealed class BrushTool : EquippableTool
         page.AddItem(new ContextMenuItem
         {
             Label = BrushLocale.Colour.Resolve(),
-            Detail = Hex(Color.Value),
+            Hint = RingHints.BrushColour.Resolve(),
+            IconPath = "material",
             FillColor = Rgba(Color.Value),
             Swatch = true,
             SubPage = colours,
         });
 
-        page.AddItem(DialItem(Width, MinWidth, MaxWidth, DefaultWidth, BrushLocale.Width, RingColour.Width));
+        page.AddItem(DialItem(Width, MinWidth, MaxWidth, DefaultWidth, BrushLocale.Width, RingHints.BrushWidth, RingColour.Width, "minus"));
 
         if (current != BrushTip.Fill)
         {
             page.AddItem(new ContextMenuItem
             {
                 Label = SmoothLabel(),
+                Word = BrushLocale.Smooth.WithArgs("").Resolve().Trim(),
+                Hint = RingHints.Smooth.Resolve(),
+                IconPath = "rotate",
                 Colour = RingColour.Smooth,
                 FillColor = ItemFill,
                 ReadValue = () => IsDestroyed ? 0f : Smoothing.Value,
@@ -848,12 +853,16 @@ public sealed class BrushTool : EquippableTool
     };
 
     // dial sizes are log scale, a mm matters at the thin end, not the thick
-    private ContextMenuItem DialItem(Sync<float> field, float min, float max, float initial, Localization.LocaleText text, int colour)
+    private ContextMenuItem DialItem(Sync<float> field, float min, float max, float initial, Localization.LocaleText text, Localization.LocaleText hint, int colour, string icon)
     {
         string Label() => text.WithArgs(Centimetres(field.Value)).Resolve();
         return new ContextMenuItem
         {
             Label = Label(),
+            Word = text.WithArgs("").Resolve().Trim(),
+            Reading = Centimetres(field.Value),
+            Hint = hint.Resolve(),
+            IconPath = icon,
             Colour = colour,
             FillColor = ItemFill,
             ReadValue = () => IsDestroyed ? 0f : ToDial(field.Value, min, max),
@@ -865,6 +874,7 @@ public sealed class BrushTool : EquippableTool
                 if (item.Label == label)
                     return false;
                 item.Label = label;
+                item.Reading = Centimetres(field.Value);
                 return true;
             },
         };

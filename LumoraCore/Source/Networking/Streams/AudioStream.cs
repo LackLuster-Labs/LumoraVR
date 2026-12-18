@@ -39,6 +39,13 @@ public abstract class AudioStream : Stream, IWorldAudioFeed
     private const double CatchUpGain = 0.5;
     private const double MinCatchUpSpeed = 0.02;
     private const double MaxCatchUpSpeed = 0.10;
+    // A STALL'S BACKLOG IS NOT DRIFT
+    // a collection here stops the mixer with the ring, then the packets held up on the way land in one go. at 10% the
+    // 200 ms that leaves took five seconds to play out, the voice behind the mouth the whole time. past this it starts
+    // at once and goes up to a quarter, still whole periods, never a jump -xlinka
+    private const double BurstExcess = 0.08;
+    private const double BurstCatchUpGain = 1.25;
+    private const double MaxBurstCatchUpSpeed = 0.25;
 
     public readonly Sync<int> BufferSize = new();
     [Quantity(typeof(TimeKind))]
@@ -243,7 +250,7 @@ public abstract class AudioStream : Stream, IWorldAudioFeed
         if (_catchingUp)
         {
             if (available - wanted >= PeriodSkip.ShortestSkip(rate))
-                return System.Math.Clamp(excess * CatchUpGain, MinCatchUpSpeed, MaxCatchUpSpeed);
+                return CatchUpRate(excess);
             _catchingUp = false;
             _aboveTargetSamples = 0;
             _skipOwed = 0.0;
@@ -257,13 +264,18 @@ public abstract class AudioStream : Stream, IWorldAudioFeed
         }
 
         _aboveTargetSamples += block;
-        if (_aboveTargetSamples < CatchUpHold * rate)
+        if (_aboveTargetSamples < CatchUpHold * rate && excess < BurstExcess)
             return 0.0;
 
         _catchingUp = true;
         _skipOwed = 0.0;
-        return System.Math.Clamp(excess * CatchUpGain, MinCatchUpSpeed, MaxCatchUpSpeed);
+        return CatchUpRate(excess);
     }
+
+    // under BurstExcess exactly as before, so normal play never hears this
+    private static double CatchUpRate(double excess) => excess >= BurstExcess
+        ? System.Math.Clamp(excess * BurstCatchUpGain, MaxCatchUpSpeed, MaxBurstCatchUpSpeed)
+        : System.Math.Clamp(excess * CatchUpGain, MinCatchUpSpeed, MaxCatchUpSpeed);
 
     private int ReadMore(Span<StereoSample> target, int filled)
     {

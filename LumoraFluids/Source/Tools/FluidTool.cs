@@ -851,7 +851,7 @@ public sealed class FluidTool : EquippableTool
             kinds.AddItem(new ContextMenuItem
             {
                 Label = FluidLocale.KindName(each).Resolve(),
-                Detail = FluidLocale.KindDetail(each).Resolve(),
+                Hint = FluidLocale.KindDetail(each).Resolve(),
                 Colour = KindHue(each),
                 FillColor = each == kind ? ActiveFill : ItemFill,
                 IsToggle = true,
@@ -863,7 +863,7 @@ public sealed class FluidTool : EquippableTool
         page.AddItem(new ContextMenuItem
         {
             Label = RingWords.Is(FluidLocale.Kind, FluidLocale.KindName(kind)),
-            Detail = FluidLocale.KindDetail(kind).Resolve(),
+            Hint = FluidLocale.KindDetail(kind).Resolve(),
             Colour = RingColour.FluidKind,
             FillColor = ActiveFill,
             SubPage = kinds,
@@ -874,6 +874,7 @@ public sealed class FluidTool : EquippableTool
         colours.AddItem(new ContextMenuItem
         {
             Label = FluidLocale.Picker.Resolve(),
+            Hint = RingHints.Picker.Resolve(),
             IconPath = "compass",
             Colour = RingColour.Picker,
             FillColor = ItemFill,
@@ -898,7 +899,8 @@ public sealed class FluidTool : EquippableTool
         page.AddItem(new ContextMenuItem
         {
             Label = FluidLocale.Colour.Resolve(),
-            Detail = Hex(Color.Value),
+            Hint = RingHints.FluidColour.Resolve(),
+            IconPath = "material",
             FillColor = Rgba(Color.Value),
             Swatch = true,
             SubPage = colours,
@@ -912,7 +914,7 @@ public sealed class FluidTool : EquippableTool
             modes.AddItem(new ContextMenuItem
             {
                 Label = FluidLocale.ModeName(each).Resolve(),
-                Detail = FluidLocale.ModeDetail(each).Resolve(),
+                Hint = FluidLocale.ModeDetail(each).Resolve(),
                 Colour = RingColour.Pours[(int)each % RingColour.Pours.Length],
                 FillColor = each == mode ? ActiveFill : ItemFill,
                 IsToggle = true,
@@ -924,22 +926,23 @@ public sealed class FluidTool : EquippableTool
         page.AddItem(new ContextMenuItem
         {
             Label = RingWords.Is(FluidLocale.Mode, FluidLocale.ModeName(mode)),
-            Detail = FluidLocale.ModeDetail(mode).Resolve(),
+            Hint = FluidLocale.ModeDetail(mode).Resolve(),
             Colour = RingColour.FluidMode,
             FillColor = ItemFill,
             SubPage = modes,
         });
 
-        page.AddItem(DialItem(RingColour.FluidFlow, () => FluidLocale.Flow.WithArgs(Litres(Flow.Value)).Resolve(),
+        page.AddItem(DialItem(RingColour.FluidFlow, FluidLocale.Flow, RingHints.FluidFlow, () => Litres(Flow.Value),
             () => ToDial(Flow.Value, MinFlow, MaxFlow), v => Flow.Value = FromDial(v, MinFlow, MaxFlow), ToDial(DefaultFlow, MinFlow, MaxFlow)));
-        page.AddItem(DialItem(RingColour.FluidThick, () => FluidLocale.Thick.WithArgs(Percent(Thickness.Value)).Resolve(),
+        page.AddItem(DialItem(RingColour.FluidThick, FluidLocale.Thick, RingHints.FluidThick, () => Percent(Thickness.Value),
             () => Thickness.Value, v => Thickness.Value = System.Math.Clamp(v, 0f, 1f), 0.5f));
-        page.AddItem(DialItem(RingColour.FluidSticky, () => FluidLocale.Sticky.WithArgs(Percent(Stickiness.Value)).Resolve(),
+        page.AddItem(DialItem(RingColour.FluidSticky, FluidLocale.Sticky, RingHints.FluidSticky, () => Percent(Stickiness.Value),
             () => Stickiness.Value, v => Stickiness.Value = System.Math.Clamp(v, 0f, 1f), 0.5f));
 
         page.AddItem(new ContextMenuItem
         {
             Label = FluidLocale.CleanMine.Resolve(),
+            Hint = RingHints.FluidClean.Resolve(),
             IconPath = "trash",
             Destructive = true,
             FillColor = ClearFill,
@@ -969,11 +972,14 @@ public sealed class FluidTool : EquippableTool
         return any;
     }
 
-    private ContextMenuItem DialItem(int colour, Func<string> label, Func<float> read, Action<float> write, float initial)
+    private ContextMenuItem DialItem(int colour, LocaleText text, LocaleText hint, Func<string> reading, Func<float> read, Action<float> write, float initial)
     {
         return new ContextMenuItem
         {
-            Label = label(),
+            Label = text.WithArgs(reading()).Resolve(),
+            Word = text.WithArgs("").Resolve().Trim(),
+            Reading = reading(),
+            Hint = hint.Resolve(),
             Colour = colour,
             FillColor = ItemFill,
             ReadValue = () => IsDestroyed ? 0f : read(),
@@ -981,10 +987,11 @@ public sealed class FluidTool : EquippableTool
             DefaultValue = initial,
             Refresh = item =>
             {
-                var now = label();
-                if (item.Label == now)
+                var now = reading();
+                if (item.Reading == now)
                     return false;
-                item.Label = now;
+                item.Reading = now;
+                item.Label = text.WithArgs(now).Resolve();
                 return true;
             },
         };

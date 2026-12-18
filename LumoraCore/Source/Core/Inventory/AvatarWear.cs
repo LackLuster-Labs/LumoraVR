@@ -36,7 +36,8 @@ public static class AvatarWear
         public bool Ended => Step is Step.Worn or Step.Standing or Step.Refused;
     }
 
-    private sealed record Saved(string EntryId, string? OwnerId, string TargetId, string Name);
+    // Folder = where the item sits. Own = this account's item itself, not a link to one
+    private sealed record Saved(string EntryId, string? OwnerId, string TargetId, string Name, string Folder, bool Own);
 
     // keyed weakly by the worn slot, so an entry goes with the avatar and nothing leaks between worlds
     private static readonly ConditionalWeakTable<Slot, Saved> From = new();
@@ -91,7 +92,26 @@ public static class AvatarWear
     public static void Note(Slot? worn, in InventoryEntry entry)
     {
         if (worn != null && !worn.IsDestroyed)
-            From.AddOrUpdate(worn, new Saved(entry.Id, entry.TargetOwnerId, entry.TargetId, entry.Name));
+            From.AddOrUpdate(worn, new Saved(entry.Id, entry.TargetOwnerId, entry.TargetId, entry.Name, entry.FolderId,
+                entry.Link == null && (string.IsNullOrEmpty(entry.OwnerId) || entry.OwnerId == InventorySync.Account)));
+    }
+
+    // a save made from the worn avatar, the next one can go over it
+    public static void NoteSaved(Slot? worn, string? itemId, string name, string folder)
+    {
+        if (worn != null && !worn.IsDestroyed && !string.IsNullOrEmpty(itemId))
+            From.AddOrUpdate(worn, new Saved(itemId, null, itemId, name, folder, true));
+    }
+
+    // the item of this account the worn avatar came from, null when there is none to save over
+    public static (string Id, string Name, InventoryPlace Place)? OwnItem(World? world)
+    {
+        if (SavedOf(WornIn(world)) is not { Own: true } saved)
+            return null;
+        // the shelf knows when it was renamed or moved since
+        if (AvatarShelf.Current.Find(saved.EntryId) is { } now)
+            return (saved.EntryId, now.Name, new InventoryPlace(null, now.Entry.FolderId, string.Empty));
+        return (saved.EntryId, saved.Name, new InventoryPlace(null, saved.Folder, string.Empty));
     }
 
     private static bool SameOwner(string? a, string? b)
@@ -334,7 +354,7 @@ public static class AvatarWear
         });
     }
 
-    // only for an avatar that never came out of the inventory, it goes in the top folder
+    // an avatar that never came out of the inventory goes in the top folder, one of your own is saved over
     public static void KeepWorn(World ui, Action<InventoryResult> done)
     {
         var world = FocusedWorld;
@@ -351,7 +371,9 @@ public static class AvatarWear
             Task<InventoryResult> saving;
             try
             {
-                saving = Inventory.SaveItemAsync(avatar, avatar.Name, (string?)null);
+                saving = OwnItem(world) is { } own
+                    ? Inventory.SaveItemAsync(avatar, own.Name, own.Place, null, own.Id)
+                    : Inventory.SaveItemAsync(avatar, avatar.Name, (string?)null);
             }
             catch (Exception)
             {
@@ -361,8 +383,8 @@ public static class AvatarWear
             {
                 var result = t.Status == TaskStatus.RanToCompletion ? t.Result
                     : InventoryResult.Failure(InventoryScreenLocale.Failed.Resolve());
-                if (result.Ok && result.ItemId is { Length: > 0 } id && !avatar.IsDestroyed)
-                    From.AddOrUpdate(avatar, new Saved(id, null, id, avatar.Name));
+                if (result.Ok && OwnItem(world) == null)
+                    NoteSaved(avatar, result.ItemId, avatar.Name, Inventory.Root);
                 ui.RunSynchronously(() => done(result));
             });
         });

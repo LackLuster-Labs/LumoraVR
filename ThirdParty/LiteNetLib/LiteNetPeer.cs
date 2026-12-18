@@ -968,9 +968,16 @@ namespace LiteNetLib
             _sequencedChannel?.SendNextPackets();
         }
 
+        // A STALL HERE IS NOT SILENCE THERE
+        // the whole gap since the last update used to count as the far end going quiet, so when this side stalled
+        // (paging, a frozen process, a starved thread) every link timed out the moment it woke, packets waiting in the
+        // socket unread. only the time this thread was actually running counts now, a few updates' worth per step. a
+        // peer that really went away still times out after the same running time - xlinka
+        private const float MostSilencePerUpdate = 250f;
+
         internal void Update(float deltaTime)
         {
-            Interlocked.Exchange(ref _timeSinceLastPacket, _timeSinceLastPacket + deltaTime);
+            Interlocked.Exchange(ref _timeSinceLastPacket, _timeSinceLastPacket + Math.Min(deltaTime, MostSilencePerUpdate));
             switch (_connectionState)
             {
                 case ConnectionState.Connected:

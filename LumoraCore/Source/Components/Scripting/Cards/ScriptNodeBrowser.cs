@@ -208,11 +208,15 @@ public sealed class ScriptNodeBrowser : Component
         var hostLayout = host.AttachComponent<LayoutElement>();
         hostLayout.FlexibleHeight.Value = 1f;
         hostLayout.MinHeight.Value = 200f;
+        SelectorLook.Plate(host, SelectorLook.Well, SelectorLook.WellRim, SelectorLook.WellRadius);
         var scrollUi = new UIBuilder(host);
         InspectorUI.ApplyTheme(scrollUi, Slot);
-        var scroll = scrollUi.ScrollRect(out var content, null, InspectorUI.PaneColor);
+        var scroll = scrollUi.ScrollRect(out var content, null, color.Transparent);
         scroll.RowsActOnRelease.Value = true;
-        InspectorUI.FillParent(scroll.Slot.GetComponent<RectTransform>()!);
+        var viewport = scroll.Slot.GetComponent<RectTransform>()!;
+        InspectorUI.FillParent(viewport);
+        viewport.OffsetMin.Value = new float2(SelectorLook.WellInset, SelectorLook.WellInset);
+        viewport.OffsetMax.Value = new float2(-SelectorLook.WellInset, -SelectorLook.WellInset);
         var rows = content.Slot.AttachComponent<VerticalLayout>();
         rows.Spacing.Value = 2f;
         rows.StretchWidth.Value = true;
@@ -236,13 +240,10 @@ public sealed class ScriptNodeBrowser : Component
     // active tab gets the accent
     private void Tab(UIBuilder ui, in LocaleText label, GraphKind kind)
     {
-        ui.PushStyle();
-        ui.FlexibleWidth(1f);
-        ui.TextColor(kind == _kind ? InspectorUI.TextColor : InspectorUI.MutedColor);
-        if (kind == _kind)
-            ui.BackgroundColor(InspectorUI.AccentColor);
-        ui.Button(in label, (_, _) => ShowKind(kind));
-        ui.PopStyle();
+        var tab = WindowLook.Pressable(ui, (_, _) => ShowKind(kind), in label, 0f, null,
+            kind == _kind ? InspectorLook.Tone.Accent : InspectorLook.Tone.Sunk);
+        if (kind != _kind)
+            WindowLook.Inked(tab, InspectorLook.Soft);
     }
 
     private static LocaleText BrowserTitle(GraphKind kind, bool tab = false)
@@ -313,9 +314,9 @@ public sealed class ScriptNodeBrowser : Component
         ui.PushStyle();
         ui.MinWidth(28f);
         ui.FlexibleWidth(label.Resolve().Length);
-        ui.TextColor(path == _path ? InspectorUI.TextColor : InspectorUI.AccentColor);
-        var button = ui.Button(in label, (_, _) => ShowFolder(path));
-        if (button.Slot.GetComponentInChildren<Text>() is { } text)
+        var button = WindowLook.Inked(WindowLook.Pressable(ui, (_, _) => ShowFolder(path), in label, -1f, null, InspectorLook.Tone.Sunk),
+            path == _path ? InspectorUI.TextColor : SelectorLook.Folder);
+        if (WindowLook.Words(button) is { } text)
         {
             text.WordWrap.Value = false;
             text.ClipToRect.Value = true;
@@ -329,8 +330,8 @@ public sealed class ScriptNodeBrowser : Component
         foreach (var sub in folder.Folders)
         {
             var path = sub.Path;
-            AddRow(list, sub.Name + " >", InspectorUI.AccentColor, false, () => ShowFolder(path),
-                "Loom.Browser.NodeCount".AsLocale("{0, plural, one {# node} other {# nodes}}", sub.NodeCount).Resolve());
+            AddRow(list, sub.Name, SelectorLook.Folder, false, () => ShowFolder(path),
+                "Loom.Browser.NodeCount".AsLocale("{0, plural, one {# node} other {# nodes}}", sub.NodeCount).Resolve(), folderRow: true);
         }
         foreach (var definition in folder.Nodes)
         {
@@ -359,29 +360,35 @@ public sealed class ScriptNodeBrowser : Component
 
     private bool IsReady(NodeDefinition definition) => _shownReady == definition.Name && _tool?.ReadyKind == _kind;
 
-    private void AddRow(Slot list, string label, color tint, bool lit, Action pressed, string? folder = null, NodeDefinition? help = null)
+    private void AddRow(Slot list, string label, color tint, bool lit, Action pressed, string? folder = null, NodeDefinition? help = null,
+        bool folderRow = false)
     {
-        InspectorUI.FixedRow(list, label, RowHeight, out var ui, Slot);
-        ui.PushStyle();
-        ui.FlexibleWidth(1f);
-        ui.TextColor(tint);
-        if (lit)
-            ui.BackgroundColor(InspectorUI.SelectionColor);
-        var button = ui.Button(label, (_, _) => pressed());
+        var row = InspectorUI.FixedRow(list, folderRow ? label + " >" : label, RowHeight, out var ui, Slot);
+        var button = folderRow
+            ? WindowLook.RowButton(row, ui, (_, _) => pressed(), LocaleText.Plain(label), SelectorLook.Category, InspectorLook.Tone.Plain, WindowLook.ButtonSize)
+            : WindowLook.Pressable(ui, (_, _) => pressed(), LocaleText.Plain(label), 0f, null, InspectorLook.Tone.Quiet);
         button.Tip.Value = ScriptNodeHelp.For(help);
-        var text = button.Slot.GetComponentInChildren<Text>();
+        if (folderRow)
+        {
+            WindowLook.Paint(button, SelectorLook.FolderFill, color.Transparent, tint, SelectorLook.FolderHover, SelectorLook.FolderPushed, tint);
+            InspectorLook.Embolden(WindowLook.Words(button), Slot);
+        }
+        else if (lit)
+            WindowLook.Picked(button, true, tint);
+        else
+            WindowLook.Inked(button, tint);
+        var text = WindowLook.Words(button);
         if (text?.RectTransform is { } rect)
         {
-            InspectorUI.FillParent(rect);
-            rect.OffsetMin.Value = new float2(10f, 0f);
-            rect.OffsetMax.Value = new float2(-10f, 0f);
-            text.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
-            text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
-            text.WordWrap.Value = false;
+            if (!folderRow)
+            {
+                rect.OffsetMin.Value = new float2(10f, 0f);
+                rect.OffsetMax.Value = new float2(-10f, 0f);
+                text.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
+            }
             text.ClipToRect.Value = true;
             text.Ellipsis.Value = true;
         }
-        ui.PopStyle();
 
         if (folder != null)
         {

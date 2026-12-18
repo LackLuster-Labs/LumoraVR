@@ -539,6 +539,18 @@ public sealed class InputBindingMap
     }
 
     // keys and buttons only, a stick at rest still wobbles off zero and would never count as let go
+    // true while that hands controller has one of the actions controls down, for the side a press came from
+    internal bool HandHolds(InputAction action, Chirality side)
+    {
+        foreach (var binding in action.Bindings)
+        {
+            if (binding.Control.Device == InputDeviceKind.VRController && binding.Control.Side == side && ModifiersHeld(binding)
+                && IsDown(binding.Control))
+                return true;
+        }
+        return false;
+    }
+
     private bool IsDown(in ControlRef control)
     {
         if (InputControlCatalog.IsVectorControl(control) || Resolve(control) is not { IsAvailable: true } source)

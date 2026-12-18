@@ -86,6 +86,7 @@ public class AvatarMenu : ContextMenuOffer
             Colour = RingColour.Avatar,
             IconPath = "avatar",
             Label = label,
+            Hint = RingHints.Avatar.Resolve(),
             FillColor = WedgeFill,
             SubPage = menu,
             Group = ContextMenuGroup.Self,

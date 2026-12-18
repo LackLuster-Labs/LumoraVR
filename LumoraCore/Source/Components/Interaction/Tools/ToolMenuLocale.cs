@@ -21,10 +21,10 @@ public static class ToolMenuLocale
     public static readonly LocaleText New = "Tools.Material.New".AsLocale("New Material");
     public static LocaleText ModeDetail(MaterialToolMode mode) => mode switch
     {
-        MaterialToolMode.Area => "Tools.Material.Mode.Area.Detail".AsLocale("everything near the tip"),
-        MaterialToolMode.Object => "Tools.Material.Mode.Object.Detail".AsLocale("everywhere that material is on the object"),
-        MaterialToolMode.Scene => "Tools.Material.Mode.Scene.Detail".AsLocale("everywhere that material is in the world"),
-        _ => "Tools.Material.Mode.Ray.Detail".AsLocale("the surface you point at"),
+        MaterialToolMode.Area => "Tools.Material.Mode.Area.Detail".AsLocale("Everything near the tip"),
+        MaterialToolMode.Object => "Tools.Material.Mode.Object.Detail".AsLocale("Everywhere that material is on the object"),
+        MaterialToolMode.Scene => "Tools.Material.Mode.Scene.Detail".AsLocale("Everywhere that material is in the world"),
+        _ => "Tools.Material.Mode.Ray.Detail".AsLocale("The surface you point at"),
     };
 
     public static LocaleText Shape(ToolShape shape) => shape switch
@@ -36,12 +36,12 @@ public static class ToolMenuLocale
         ToolShape.Hull => "Tools.Shape.Hull".AsLocale("Hull"),
         _ => "CreateNew.Shape.Box".AsLocale("Box"),
     };
-    public static readonly LocaleText HullDetail = "Tools.Shape.Hull.Detail".AsLocale("press points, get a solid");
+    public static readonly LocaleText HullDetail = "Tools.Shape.Hull.Detail".AsLocale("Press points, get a solid");
 
     public static LocaleText HullPoint(float centimetres) => "Tools.Shape.HullPoint".AsLocale("Point {0:0.#} cm", centimetres);
     public static LocaleText HullMerge(float centimetres) => "Tools.Shape.HullMerge".AsLocale("Merge {0:0.#} cm", centimetres);
     public static readonly LocaleText Flat = "Tools.Shape.Flat".AsLocale("Flat");
-    public static readonly LocaleText FlatDetail = "Tools.Shape.Flat.Detail".AsLocale("flat faces, hard edges");
+    public static readonly LocaleText FlatDetail = "Tools.Shape.Flat.Detail".AsLocale("Flat faces, hard edges");
     public static LocaleText SizeMetres(float metres) => "Tools.Shape.Size".AsLocale("Size {0:0.##} m", metres);
 
     public static readonly LocaleText ClearMeasurement = "Tools.Meter.Clear".AsLocale("Clear Measurement");

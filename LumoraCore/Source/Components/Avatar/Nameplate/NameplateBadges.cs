@@ -19,8 +19,10 @@ public readonly struct NameplateBadge : IEquatable<NameplateBadge>
     // file name under Assets/Textures/Icons, no extension. empty on a letter badge
     public readonly string IconName;
 
+    // the badge's colour. no chip square is drawn any more, the icon or letter itself wears it over a soft dark halo
     public readonly color Chip;
 
+    // kept for sources that set it, a bare badge doesnt use a second colour
     public readonly color Ink;
 
     // lower sorts further left, ties break on Key so row order is stable frame to frame
@@ -41,14 +43,11 @@ public readonly struct NameplateBadge : IEquatable<NameplateBadge>
         Order = order;
     }
 
-    // letter chip, the meaning is in the FILL. a dark square with a coloured letter next to a name reads as a dead
-    // pixel
-    // filled with the colour it reads at ten metres. the letter is cut out in dark ink -xlinka
+    // a letter in the badge colour with a dark outline round it, for sources that bring a letter not an icon
     public static NameplateBadge Letter(string key, string glyph, color chip, int order)
         => new NameplateBadge(key, glyph, string.Empty, chip, NameplateBadgeColors.Ink, order);
 
-    // icon chip, state colour fills the chip and artwork is tinted the same dark ink so it reads as a hole in the
-    // colour, not a drawing on a dark square
+    // a bare icon in the badge colour, no chip, a soft dark halo under it so it reads on any room -xlinka
     public static NameplateBadge Icon(string key, string iconName, color chip, int order)
         => new NameplateBadge(key, string.Empty, iconName, chip, NameplateBadgeColors.Ink, order);
 
@@ -204,7 +203,17 @@ public static class NameplateBadgeColors
 
     public static readonly color Bot = new color(0.30f, 0.80f, 0.86f, 1f).ToLinear();
 
-    // keyed on the gates role ids not the on-screen words, see RoleLabels
+    // keyed on the gates role ids not the on-screen words, see RoleLabels. a member wears no badge
+    public static string? IconForRole(string? roleName) => roleName switch
+    {
+        "Host" => "crown",
+        "Admin" => "key",
+        "Moderator" => "shield",
+        "Builder" => "hammer",
+        "Spectator" => "eye",
+        _ => null,
+    };
+
     public static color ForRole(string? roleName) => roleName switch
     {
         "Host" => Host,
@@ -226,7 +235,7 @@ internal sealed class HostBadgeSource : INameplateBadgeSource
         if (!ReferenceEquals(permissions.GetRole(context.User), permissions.HostRole))
             return;
 
-        output.Add(NameplateBadge.Letter("host", "H", NameplateBadgeColors.Host, 0));
+        output.Add(NameplateBadge.Icon("host", "crown", NameplateBadgeColors.Host, 0));
     }
 }
 
@@ -251,8 +260,10 @@ internal sealed class RoleBadgeSource : INameplateBadgeSource
         if (!ReferenceEquals(context.User, world!.LocalUser) && !Networking.Session.SessionModeration.SeesRoles(world, world.LocalUser))
             return;
 
-        output.Add(NameplateBadge.Letter("role", RoleLabels.Badge(role),
-            NameplateBadgeColors.ForRole(role.ActsLike.Name), 1));
+        string? icon = NameplateBadgeColors.IconForRole(role.ActsLike.Name);
+        if (icon == null)
+            return;
+        output.Add(NameplateBadge.Icon("role", icon, NameplateBadgeColors.ForRole(role.ActsLike.Name), 1));
     }
 
     // user-independent, GetDefaultRole(GetAccessClass(user)) returns roughly the assigned role and badges vanish
@@ -321,12 +332,17 @@ internal sealed class SupporterBadgeSource : INameplateBadgeSource
     public void CollectBadges(in NameplateBadgeContext context, List<NameplateBadge> output)
     {
         var user = context.User;
-        if (user == null || user.IsDestroyed || user.IsGuest || !user.IsSupporter.Value || user.IsStaff.Value)
+        if (user == null || user.IsDestroyed)
             return;
+        Add(user.IsGuest, user.IsSupporter.Value, user.IsStaff.Value, user.SupporterColor.Value, output);
+    }
 
-        var tint = user.SupporterColor.Value;
-        output.Add(NameplateBadge.Letter("supporter", "\u2665",
-            tint.a > 0f ? tint : NameplateTheme.SupporterAccent, 4));
+    // the account's own chip, also for a look with no user behind it like the profile preview
+    internal static void Add(bool guest, bool supporter, bool staff, in color tint, List<NameplateBadge> output)
+    {
+        if (guest || !supporter || staff)
+            return;
+        output.Add(NameplateBadge.Icon("supporter", "heart", tint.a > 0f ? tint : NameplateTheme.SupporterAccent, 4));
     }
 }
 
@@ -349,9 +365,15 @@ internal sealed class StaffBadgeSource : INameplateBadgeSource
     public void CollectBadges(in NameplateBadgeContext context, List<NameplateBadge> output)
     {
         var user = context.User;
-        if (IconName.Length == 0 || user == null || user.IsDestroyed || user.IsGuest || !user.IsStaff.Value)
+        if (user == null || user.IsDestroyed)
             return;
+        Add(user.IsGuest, user.IsStaff.Value, output);
+    }
 
+    internal static void Add(bool guest, bool staff, List<NameplateBadge> output)
+    {
+        if (IconName.Length == 0 || guest || !staff)
+            return;
         output.Add(NameplateBadge.Icon("staff", IconName, NameplateBadgeColors.Staff, -1));
     }
 }

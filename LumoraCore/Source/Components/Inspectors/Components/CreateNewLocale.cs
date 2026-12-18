@@ -9,8 +9,8 @@ namespace Lumora.Core.Components;
 public static class CreateNewLocale
 {
     public static readonly LocaleText Title = "CreateNew.Heading".AsLocale("Create");
-    public static readonly LocaleText Back = "CreateNew.Back".AsLocale("< Back");
-    public static LocaleText Open(in LocaleText group) => "CreateNew.Open".AsLocale("{0} >", group);
+    // the attach window's word, the arrow is drawn by the row
+    public static readonly LocaleText Back = "Inspector.Selector.Back".AsLocale("Back");
 
     public static readonly LocaleText GroupText = "CreateNew.Group.Text".AsLocale("Text");
     public static readonly LocaleText GroupUI = "CreateNew.Group.UI".AsLocale("UI");

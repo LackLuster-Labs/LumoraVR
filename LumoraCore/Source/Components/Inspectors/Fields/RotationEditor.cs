@@ -42,9 +42,10 @@ public class RotationEditor : EditorRow
         InspectorUI.Columns(ui, "Angles");
         ui.PushStyle();
         ui.FlexibleWidth(1f);
-        _yaw.Target = InspectorUI.CreateTextInput(ui, "Yaw", TextHorizontalAlignment.Center);
-        _pitch.Target = InspectorUI.CreateTextInput(ui, "Pitch", TextHorizontalAlignment.Center);
-        _roll.Target = InspectorUI.CreateTextInput(ui, "Roll", TextHorizontalAlignment.Center);
+        // lines under the boxes follow the columns like the axis letters above them
+        _yaw.Target = InspectorLook.Input(ui, "Yaw", TextHorizontalAlignment.Center, InspectorLook.Lane(InspectorUI.AxisXColor));
+        _pitch.Target = InspectorLook.Input(ui, "Pitch", TextHorizontalAlignment.Center, InspectorLook.Lane(InspectorUI.AxisYColor));
+        _roll.Target = InspectorLook.Input(ui, "Roll", TextHorizontalAlignment.Center, InspectorLook.Lane(InspectorUI.AxisZColor));
         ui.PopStyle();
         ui.Ascend();
 
@@ -54,7 +55,7 @@ public class RotationEditor : EditorRow
             input.SubmitOnBlur.Value = true;
             input.Tip.Value = FieldMath.Tip;
             // driven reads pink on all three angles like a vector's boxes - xlinka
-            BindStateTint(input.Slot?.GetComponent<Image>()?.Tint, InspectorUI.RowColor);
+            BindStateTint(input.Slot?.GetComponent<LookPlate>()?.Tint, InspectorUI.RowColor);
         }
         _yawText.DriveTarget(_yaw.Target.Text);
         _pitchText.DriveTarget(_pitch.Target.Text);

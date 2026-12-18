@@ -27,6 +27,7 @@ public partial class SettingsApplier : Node
 		if (AndroidDeviceMode.IsPhone)
 			GetTree().Root.SizeChanged += ApplyHandheldResolution;
 		Apply();
+		WorkerLanes.LowerPool();
 		// the log's now-and-then line on where the graphics card's time goes
 		AddChild(new Lumora.Godot.Debug.GpuPassTimes { Name = "GpuPassTimes" });
 	}
@@ -314,6 +315,7 @@ public partial class SettingsApplier : Node
 		_appliedHeadsetInterface = null;
 		_smoothedFrame = 0;
 		_sinceDecision = 0;
+		WorkerLanes.NoteMode(vrActive);
 		ApplyRenderScaleCeiling();
 		ApplyUpscaler();
 		Apply();
@@ -502,6 +504,8 @@ public partial class SettingsApplier : Node
 		using var godotSideCost = global::Lumora.Godot.Hooks.GodotSideCost.Time("SettingsApplier");
 		base._Process(delta);
 		Lumora.Godot.Helpers.ShadowFilter.Tick();
+		MsaaHandover.Tick();
+		WorkerLanes.Reap();
 		if (_appliedHeadsetAntiAliasing != EngineSettings.HeadsetAntiAliasing || _appliedFoveation != EngineSettings.FoveatedRendering
 			|| _appliedHeadsetRenderScale != (GraphicsPolicy.IsAndroid ? EngineSettings.RenderScale : 1f))
 			ApplyHeadsetSettings();

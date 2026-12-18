@@ -28,14 +28,8 @@ public sealed partial class PeopleScreen : WidgetScreen
     public const string KindVoiceMessage = "pplvoice";
     public const string KindActions = "pplactions";
     public const string KindField = "pplfield";
-    public const string KindSegment = "pplseg";
-    public const string KindPicture = "pplpic";
-    public const string KindLanguages = "ppllangs";
-    public const string KindChoice = "pplchoice";
     public const string KindTiles = "ppltiles";
     public const string KindTyping = "ppltyping";
-    public const string KindBioEdit = "pplbioedit";
-    public const string KindPronouns = "pplpronouns";
     public const string KindReportCategory = "rptcategory";
     public const string KindReportPicture = "rptpicture";
     public const string KindReportSend = "rptsend";
@@ -46,9 +40,9 @@ public sealed partial class PeopleScreen : WidgetScreen
 
     private enum PaneView { Empty, Person, Pick, Report }
 
-    private enum PersonTab { Profile, Chat, Edit }
+    private enum PersonTab { Profile, Chat }
 
-    private enum PickPurpose { Picture, Banner, Item, Report }
+    private enum PickPurpose { Item, Report }
 
     private enum LoadState { Idle, Loading, Loaded, Error }
 
@@ -261,11 +255,8 @@ public sealed partial class PeopleScreen : WidgetScreen
     {
         _profiles.Remove(userId);
         if (string.Equals(userId, SelfId, StringComparison.Ordinal))
-        {
-            FollowOwnStatus();
             _headerDirty = true;
-        }
-        if (_pane == PaneView.Person && string.Equals(userId, _personId, StringComparison.Ordinal) && _tab != PersonTab.Edit)
+        if (_pane == PaneView.Person && string.Equals(userId, _personId, StringComparison.Ordinal))
             LoadProfile(userId);
     }
 
@@ -396,12 +387,6 @@ public sealed partial class PeopleScreen : WidgetScreen
         templates.MapKind(KindVoiceMessage, voice);
         templates.MapKind(KindActions, new PeopleActionsTemplate(_fonts, _relay!));
         templates.MapKind(KindField, new PeopleFieldTemplate(_fonts));
-        templates.MapKind(KindSegment, new PeopleSegmentTemplate(_fonts, _relay!));
-        templates.MapKind(KindPicture, new PeoplePictureTemplate(_fonts, _relay!, _pictures!));
-        templates.MapKind(KindLanguages, new PeopleLanguagesTemplate(_fonts, _relay!));
-        templates.MapKind(KindChoice, new PeopleChoiceTemplate(_fonts, _relay!));
-        templates.MapKind(KindBioEdit, new PeopleBioEditTemplate(_fonts));
-        templates.MapKind(KindPronouns, new PeoplePronounsTemplate(_fonts, _relay!));
         templates.MapKind(KindTiles, new PeopleTileRowTemplate(_fonts, _relay!.Register, _pictures!,
             _dashboard?.IconProvider("files"), _dashboard?.IconProvider("back"), name => _dashboard?.IconProvider(name)));
         templates.MapKind(KindReportCategory, new ReportCategoriesTemplate(_fonts, _relay!));

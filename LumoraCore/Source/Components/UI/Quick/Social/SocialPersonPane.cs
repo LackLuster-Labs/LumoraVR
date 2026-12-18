@@ -80,7 +80,7 @@ internal sealed class SocialPersonPane
     private readonly Slot _badgesCard;
     private readonly Text _badgesHead;
     private readonly Slot _badgeRows;
-    private readonly List<SocialTieRow> _badges = new();
+    private readonly List<(Slot Line, SocialBadgeTile Left, SocialBadgeTile Right)> _badges = new();
     private readonly Text _facts;
 
     private string _id = string.Empty;
@@ -201,6 +201,11 @@ internal sealed class SocialPersonPane
         _about.LineSpacing.Value = 1.2f;
         _linkRow = QuickCentre.Strip(_aboutCard, "Links", 8f);
 
+        // right under About so what people show off is the next thing read
+        _badgesCard = Card(right, "Badges", 14f, 8f);
+        _badgesHead = Head(_badgesCard, semibold);
+        _badgeRows = Column(_badgesCard, "Rows", 8f);
+
         _noteCard = Card(right, "Note", 14f, 8f);
         LocaleTextRegistry.Bind(Head(_noteCard, semibold), SocialText.Note);
         var field = QuickCentre.Box(_noteCard, "Field", 0f, 34f);
@@ -215,9 +220,6 @@ internal sealed class SocialPersonPane
         _groupsCard = Card(right, "Groups", 14f, 8f);
         _groupsHead = Head(_groupsCard, semibold);
         _groupRows = Column(_groupsCard, "Rows", 6f);
-        _badgesCard = Card(right, "Badges", 14f, 8f);
-        _badgesHead = Head(_badgesCard, semibold);
-        _badgeRows = Column(_badgesCard, "Rows", 6f);
         if (rich)
         {
             _ageCard = Card(right, "Age", 14f, 8f);
@@ -285,7 +287,7 @@ internal sealed class SocialPersonPane
         Add(Deed.Unblock, "lock", PeopleLocale.Unblock, ActionColour.Of(ActionColour.Unblock), BigAction.Look.Main, () => Press(SocialAct.Unblock));
         Add(Deed.LetIn, "leave", JoinAskLocale.LetIn, ActionColour.Of(ActionColour.Join), BigAction.Look.Main, () => Answer(true));
         Add(Deed.NotNow, "close", JoinAskLocale.NotNow, quiet, BigAction.Look.Plain, () => Answer(false));
-        Add(Deed.Edit, "pencil", PeopleLocale.EditProfile, ActionColour.Of(ActionColour.Profile), BigAction.Look.Plain, () => _page.Borrow(PeopleScreen.Part.Editor));
+        Add(Deed.Edit, "pencil", PeopleLocale.EditProfile, ActionColour.Of(ActionColour.Profile), BigAction.Look.Plain, () => QuickActions.Open<ProfileScreen>(_dash));
         Add(Deed.Write, "chat", SocialText.Write, ActionColour.Of(ActionColour.Messages), BigAction.Look.Plain, () => _page.Frame?.OpenChat(_id));
         Add(Deed.Invite, "plus", SocialText.Invite, ActionColour.Of(ActionColour.Invite), BigAction.Look.Plain, Invite);
         // a main button in the window, in the small menu it sits under More
@@ -697,18 +699,62 @@ internal sealed class SocialPersonPane
             _groups[i].Bind(group.Id, group.Name, role, group.IconHash, () =>
                 QuickActions.Open<GroupsScreen>(_dash, screen => screen.ShowGroup(group.Id)));
         }
-        var badges = known?.Badges;
-        ListingStyle.SetActive(_badgesCard, badges is { Count: > 0 });
-        int count = badges?.Count ?? 0;
-        LocaleTextRegistry.Bind(_badgesHead, PeopleLocale.SectionCount(PeopleLocale.SectionBadges, count));
-        for (int i = 0; i < System.Math.Max(count, _badges.Count); i++)
+        DrawBadges(known);
+    }
+
+    // From Lumora ones first, then the three the person picked. an older service only sends its granted list
+    private static List<ProfileBadgeInfo> BadgesOf(ProfileInfo? known)
+    {
+        var badges = new List<ProfileBadgeInfo>();
+        if (known == null)
+            return badges;
+        if (known.ShownBadges.Count > 0)
         {
-            if (i >= _badges.Count)
-                _badges.Add(new SocialTieRow(_dash, _badgeRows, "Badge" + i));
-            _badges[i].Show(i < count);
-            if (i < count)
-                _badges[i].Bind(badges![i].Key, badges[i].Name, badges[i].Description, badges[i].IconHash, null,
-                    _rich ? PeopleFormat.ParseColor(badges[i].Color, DashTheme.Text) : null);
+            badges.AddRange(known.ShownBadges);
+            return badges;
+        }
+        foreach (var granted in known.Badges)
+        {
+            badges.Add(new ProfileBadgeInfo
+            {
+                Key = ProfileBadgeKinds.AwardPrefix + granted.Key, Name = granted.Name, Description = granted.Description,
+                Color = granted.Color, IconHash = granted.IconHash, Since = granted.GrantedAt,
+            });
+        }
+        return badges;
+    }
+
+    // two to a line in a wide window, one under the other otherwise
+    private void DrawBadges(ProfileInfo? known)
+    {
+        var badges = BadgesOf(known);
+        ListingStyle.SetActive(_badgesCard, badges.Count > 0);
+        LocaleTextRegistry.Bind(_badgesHead, PeopleLocale.SectionCount(PeopleLocale.SectionBadges, badges.Count));
+        int columns = _rich && !_stacked ? 2 : 1;
+        int lines = (badges.Count + columns - 1) / columns;
+        while (_badges.Count < lines)
+        {
+            var line = _badgeRows.AddSlot("Line" + _badges.Count);
+            line.AttachComponent<RectTransform>();
+            var lay = line.AttachComponent<HorizontalLayout>();
+            lay.Spacing.Value = 8f;
+            lay.StretchWidth.Value = true;
+            lay.StretchHeight.Value = false;
+            _badges.Add((line, new SocialBadgeTile(_dash, line, "Left"), new SocialBadgeTile(_dash, line, "Right")));
+        }
+        for (int i = 0; i < _badges.Count; i++)
+        {
+            var (line, left, right) = _badges[i];
+            ListingStyle.SetActive(line, i < lines);
+            if (i >= lines)
+                continue;
+            left.Bind(badges[i * columns]);
+            if (columns == 1)
+                right.Show(false);
+            else if (i * 2 + 1 < badges.Count)
+                right.Bind(badges[i * 2 + 1]);
+            else
+                right.Blank();
         }
     }
 

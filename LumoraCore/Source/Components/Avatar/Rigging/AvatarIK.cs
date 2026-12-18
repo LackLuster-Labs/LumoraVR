@@ -7,6 +7,7 @@ using Lumora.Core;
 using Lumora.Core.Components.Avatar.IK;
 using Lumora.Core.Input;
 using Lumora.Core.Math;
+using Lumora.Core.Persistence;
 using Lumora.Script;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
@@ -14,6 +15,7 @@ namespace Lumora.Core.Components.Avatar;
 
 [ComponentCategory("Users/Avatar")]
 [DefaultUpdateOrder(1000)]
+[SaveTypeVersion(1)]
 public class AvatarIK : Component, IAvatarEquipReceiver
 {
     private readonly FullBodyIKSolver _solver = new();
@@ -60,6 +62,16 @@ public class AvatarIK : Component, IAvatarEquipReceiver
     // set once the switch is made, so a wearer's removal from the menu sticks
     protected readonly Sync<bool> _digiLegsSwitchMade = null!;
 
+    // once true a missing body collider was deleted by a person and is not made again
+    [HideInInspector]
+    protected readonly Sync<bool> _bodyCollidersMade = null!;
+
+    // what the wearer's Arm Reach and Hand Spacing add, sent so everyone sees the same arms. never saved into the avatar
+    [NonPersistent, DontCopy, HideInInspector]
+    protected readonly Sync<float> _wearerArmReach = null!;
+    [NonPersistent, DontCopy, HideInInspector]
+    protected readonly Sync<float> _wearerHandSpacing = null!;
+
     // IK tunables, tweak live in-world, no rebuild
     [Group("Solver")]
     public readonly Sync<float> SpineStiffness = null!;
@@ -75,9 +87,10 @@ public class AvatarIK : Component, IAvatarEquipReceiver
     public readonly Sync<float> ShoulderPitchDown = null!;  // deg it drops down
     [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> ArmLift = null!;            // deg the shoulder rolls up at a fully-overhead reach
+    // the avatar's own arm stretch and spacing, the wearer's settings come on top
     [Group("Arms")]
     public readonly Sync<float> ArmStretch = null!;
-    // the wearer's Hand Spacing, untracked arms hang this far out from the body and tracked elbows swing out half again
+    // untracked arms hang this far out from the body and tracked elbows swing out half again
     [Quantity(typeof(AngleKind), "°", Stored = "deg")]
     public readonly Sync<float> HandSpacing = null!;
     public readonly Sync<float> BendGoalWeight = null!;
@@ -553,7 +566,7 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         ShoulderPitchUp.Value = 75f;
         ShoulderPitchDown.Value = 15f;
         ArmLift.Value = 26f;
-        ArmStretch.Value = 1.08f;
+        ArmStretch.Value = DefaultArmStretch;
         HandSpacing.Value = 0f;
         // 1 = a bend goal is an elbow/knee tracker and decides the swivel
         BendGoalWeight.Value = 1f;
@@ -613,7 +626,9 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         // old saved defaults move on where the avatar is set up, everyone else gets the new values through sync. a
         // host doing it on a guests loading avatar is refused in social and stomps their fields in builder -xlinka
         bool mine = MayWriteAvatar();
-        if (mine)
+        // HandSpacing is younger than every default moved here. a save that has it already got the new ones, so an old
+        // number in it was typed by a person
+        if (mine && !HandSpacing.ValueCameFromData)
             MoveOldDefaults();
 
         if (Skeleton.Target == null && mine)
@@ -838,6 +853,10 @@ public class AvatarIK : Component, IAvatarEquipReceiver
     private float _pelvisDriveWeight;
     private float _feetDriveWeight;
     private float _chestForceWeight;
+    private float _chestDriveWeight;
+    private bool _chestCached;
+    private float3 _chestCachePos;
+    private floatQ _chestCacheRot = floatQ.Identity;
     private bool _pelvisForced;
     private bool _feetForced;
     private bool _pelvisDriven;
@@ -871,7 +890,10 @@ public class AvatarIK : Component, IAvatarEquipReceiver
             && !(_ownSit && (IsProvided(_leftFootNode.Target) || IsProvided(_rightFootNode.Target)));
         bool leftProvided = _feetDriven && !_feetForced && IsProvided(_leftFootNode.Target);
         bool rightProvided = _feetDriven && !_feetForced && IsProvided(_rightFootNode.Target);
-        _chestForceWeight = Ease(_chestForceWeight, ForceChestProxy.Value && ForcedPoint(_chestProxy) != null, step, step);
+        // a chest tracker beats a forced chest the way a hips tracker beats a forced pelvis
+        bool chestDriven = IsBodyNodeDriven(_chestNode.Target) && !(_ownSit && IsProvided(_chestNode.Target));
+        _chestForceWeight = Ease(_chestForceWeight, !chestDriven && ForceChestProxy.Value && ForcedPoint(_chestProxy) != null, step, step);
+        _chestDriveWeight = Ease(_chestDriveWeight, chestDriven, step, step);
         _bodyProvided = _pelvisProvided || (leftProvided && rightProvided);
 
         _pelvisDriveWeight = Ease(_pelvisDriveWeight, _pelvisDriven, step, step);
@@ -887,6 +909,13 @@ public class AvatarIK : Component, IAvatarEquipReceiver
             _pelvisCacheRot = userSlot.GlobalRotationToLocal(AvatarPoseDriver.RotationInOwnFrame(pelvisProxy));
             _pelvisCacheBodyFrame = _pelvisProvided;
             _pelvisCached = true;
+        }
+
+        if (chestDriven && _chestProxy.Target is { IsDestroyed: false } chestProxy)
+        {
+            _chestCachePos = userSlot.GlobalPointToLocal(chestProxy.GlobalPosition);
+            _chestCacheRot = userSlot.GlobalRotationToLocal(AvatarPoseDriver.RotationInOwnFrame(chestProxy));
+            _chestCached = true;
         }
 
         if (_feetDriven && _solver.IsReady
@@ -982,6 +1011,22 @@ public class AvatarIK : Component, IAvatarEquipReceiver
             PositionWeight = _pelvisDriveWeight,
             RotationWeight = _pelvisDriveWeight,
             BodyFrameRotation = _pelvisCacheBodyFrame,
+        };
+    }
+
+    // eased in and out like the hips, a chest tracker dropping out lets the solver take the chest back over half a
+    // second
+    private FullBodyIKSolver.Target ChestTarget(Slot? userSlot)
+    {
+        if (_chestDriveWeight <= 1e-4f || !_chestCached || userSlot == null || userSlot.IsDestroyed)
+            return default;
+        return new FullBodyIKSolver.Target
+        {
+            Valid = true,
+            Position = userSlot.LocalPointToGlobal(_chestCachePos),
+            Rotation = userSlot.LocalRotationToGlobal(_chestCacheRot),
+            PositionWeight = _chestDriveWeight,
+            RotationWeight = _chestDriveWeight,
         };
     }
 
@@ -1155,7 +1200,7 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         if (_lastColliderScale < 0f ||
             System.Math.Abs(scale - _lastColliderScale) / System.Math.Max(scale, 1e-4f) > 0.02f)
         {
-            GenerateBodyColliders();
+            FitBodyColliders(makeMissing: !_bodyCollidersMade.Value);
             _lastColliderScale = scale;
         }
     }
@@ -1460,39 +1505,29 @@ public class AvatarIK : Component, IAvatarEquipReceiver
     }
 
     private const float LegStretchMost = 1.08f;   // Arm Reach is for arms, legs keep the stretch they always had
-    private float _armReachHeld = float.NaN;
 
-    // wearer's setting, written through sync so everyone sees the same arms. only on change or equip, so a hand-tuned
-    // value stands until then
-    private void ApplyArmReach()
+    private const float DefaultArmStretch = 1.08f;
+    private bool _armsFromOldSave;
+
+    public override void Load(DataTreeNode node, LoadControl control)
     {
-        if (UserRoot.Target?.IsLocalUserRoot != true)
-        {
-            _armReachHeld = float.NaN;
-            return;
-        }
-        float wanted = EngineSettings.ArmReach;
-        if (wanted == _armReachHeld)
-            return;
-        _armReachHeld = wanted;
-        ArmStretch.Value = wanted;
+        base.Load(node, control);
+        _armsFromOldSave = control.GetTypeVersion<AvatarIK>() < 1;
     }
 
-    private float _handSpacingHeld = float.NaN;
-
-    // the wearer writes Hand Spacing the same way, every machine solves the arms from the synced value
-    private void ApplyHandSpacing()
+    private void ApplyWearerArms()
     {
         if (UserRoot.Target?.IsLocalUserRoot != true)
+            return;
+        // older saves hold whatever the settings of the last wearer were in these two
+        if (_armsFromOldSave)
         {
-            _handSpacingHeld = float.NaN;
-            return;
+            _armsFromOldSave = false;
+            ArmStretch.Value = DefaultArmStretch;
+            HandSpacing.Value = 0f;
         }
-        float wanted = EngineSettings.HandSpacing;
-        if (wanted == _handSpacingHeld)
-            return;
-        _handSpacingHeld = wanted;
-        HandSpacing.Value = wanted;
+        _wearerArmReach.Value = EngineSettings.ArmReach - DefaultArmStretch;
+        _wearerHandSpacing.Value = EngineSettings.HandSpacing;
     }
 
     // reads final proxy poses and runs the FABRIK solve onto the rig bones. true means the solve was left for the batch
@@ -1513,11 +1548,11 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         _solver.ShoulderPitchUp = MathF.Max(ShoulderPitchUp.Value, 0f) * deg2rad;
         _solver.ShoulderPitchDown = MathF.Max(ShoulderPitchDown.Value, 0f) * deg2rad;
         _solver.ArmLift = ShoulderReach.Value > 0f ? MathF.Max(ArmLift.Value, 0f) * deg2rad : 0f;
-        ApplyArmReach();
-        _solver.ArmMaxStretch = ArmStretch.Value;
-        _solver.MaxStretch = MathF.Min(ArmStretch.Value, LegStretchMost);
-        ApplyHandSpacing();
-        _solver.HandSpread = System.Math.Clamp(HandSpacing.Value, 0f, 90f) * deg2rad;
+        ApplyWearerArms();
+        float armStretch = MathF.Max(ArmStretch.Value + _wearerArmReach.Value, 1f);
+        _solver.ArmMaxStretch = armStretch;
+        _solver.MaxStretch = MathF.Min(armStretch, LegStretchMost);
+        _solver.HandSpread = System.Math.Clamp(HandSpacing.Value + _wearerHandSpacing.Value, 0f, 90f) * deg2rad;
         _solver.BendGoalWeight = BendGoalWeight.Value;
         _solver.TwistRelax = TwistRelax.Value;
         _solver.ChestFollowHands = System.Math.Clamp(ChestFollowHands.Value, 0f, 1f);
@@ -1653,6 +1688,7 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         _solver.ChestGoal = _chestForceWeight > 1e-4f && ForcedPoint(_chestProxy) is { } chestPoint
             ? new FullBodyIKSolver.Target { Valid = true, Position = chestPoint.GlobalPosition, PositionWeight = _chestForceWeight }
             : default;
+        _solver.ChestTarget = ChestTarget(userSlot);
         PushLegMode();
         if (apart && _solver.PrepareApart(head, pelvis, leftHandT, rightHandT, leftFootT, rightFootT))
         {
@@ -2426,131 +2462,55 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         LumoraLogger.Debug($"AvatarIK: Tracking connected for UserRoot '{userRoot.Slot.SlotName.Value}'");
     }
 
-    public void GenerateBodyColliders()
+    // again = the bones were set up anew, deleted ones come back too
+    public void GenerateBodyColliders(bool again = false)
+    {
+        if (Rig.Target == null)
+            return;
+        bool whole = FitBodyColliders(makeMissing: again || !_bodyCollidersMade.Value);
+        if (whole && !_bodyCollidersMade.Value && MayWriteAvatar())
+            _bodyCollidersMade.Value = true;
+    }
+
+    private bool FitBodyColliders(bool makeMissing)
     {
         var rig = Rig.Target;
         if (rig == null)
-            return;
+            return false;
 
-        // head sphere sized from neck-to-head length when there is one
+        // sized from neck to head when there is one
         var head = rig.TryGetBone(BodyNode.Head);
-        if (head != null && RemoveBodyCollider(head))
+        float radius = 0.08f;
+        if (head != null && (rig.TryGetBone(BodyNode.Neck) ?? rig.TryGetBone(BodyNode.Chest)) is { } neck)
         {
-            float r = 0.08f; // world-space radius
-            var neck = rig.TryGetBone(BodyNode.Neck) ?? rig.TryGetBone(BodyNode.Chest);
-            if (neck != null)
-            {
-                var d = head.GlobalPosition - neck.GlobalPosition;
-                float len = (float)System.Math.Sqrt(d.LengthSquared);
-                if (len > 1e-4f) r = System.Math.Clamp(len * 0.5f, 0.04f, 0.1f);
-            }
-            // dims in bone-LOCAL units, world size / bone global scale, laser and physics multiply back up
-            // FBX armature scale, often 50-64x ffs, settles a frame after import and changes on equip, refit watcher
-            // re-runs -xlinka
-            float scale = head.GlobalScale.x; if (scale < 1e-4f) scale = 1f;
-            var s = head.AddSlot("BodyCollider");
-            var headCol = s.AttachComponent<SphereCollider>();
-            // trigger, query-only, grab/laser raycasts hit it but its never solid
-            // as a solid collider a worn avatars bone capsules hit the wearers own character controller and fling the
-            // poor sod around -xlinka
-            headCol.Type.Value = Lumora.Core.Physics.ColliderType.Trigger;
-            headCol.Radius.Value = r / scale;
+            float length = (head.GlobalPosition - neck.GlobalPosition).Length;
+            if (length > 1e-4f)
+                radius = System.Math.Clamp(length * 0.5f, 0.04f, 0.1f);
         }
+        bool whole = BodyColliders.FitSphere(head, radius, makeMissing);
 
-        // limb capsules, ratio = radius / segment length
-        AddLimbCapsule(rig, BodyNode.LeftUpperArm, BodyNode.LeftLowerArm, 0.12f);
-        AddLimbCapsule(rig, BodyNode.LeftLowerArm, BodyNode.LeftHand, 0.10f);
-        AddLimbCapsule(rig, BodyNode.RightUpperArm, BodyNode.RightLowerArm, 0.12f);
-        AddLimbCapsule(rig, BodyNode.RightLowerArm, BodyNode.RightHand, 0.10f);
-        AddLimbCapsule(rig, BodyNode.LeftUpperLeg, BodyNode.LeftLowerLeg, 0.14f);
-        AddLimbCapsule(rig, BodyNode.LeftLowerLeg, BodyNode.LeftFoot, 0.12f);
-        AddLimbCapsule(rig, BodyNode.RightUpperLeg, BodyNode.RightLowerLeg, 0.14f);
-        AddLimbCapsule(rig, BodyNode.RightLowerLeg, BodyNode.RightFoot, 0.12f);
+        void Limb(BodyNode from, BodyNode to, float thickness)
+            => whole &= BodyColliders.FitCapsule(rig.TryGetBone(from), rig.TryGetBone(to), thickness, makeMissing);
+
+        Limb(BodyNode.LeftUpperArm, BodyNode.LeftLowerArm, 0.12f);
+        Limb(BodyNode.LeftLowerArm, BodyNode.LeftHand, 0.10f);
+        Limb(BodyNode.RightUpperArm, BodyNode.RightLowerArm, 0.12f);
+        Limb(BodyNode.RightLowerArm, BodyNode.RightHand, 0.10f);
+        Limb(BodyNode.LeftUpperLeg, BodyNode.LeftLowerLeg, 0.14f);
+        Limb(BodyNode.LeftLowerLeg, BodyNode.LeftFoot, 0.12f);
+        Limb(BodyNode.RightUpperLeg, BodyNode.RightLowerLeg, 0.14f);
+        Limb(BodyNode.RightLowerLeg, BodyNode.RightFoot, 0.12f);
 
         var torsoTop = rig.TryGetBone(BodyNode.Neck) ?? rig.TryGetBone(BodyNode.UpperChest)
             ?? rig.TryGetBone(BodyNode.Chest) ?? rig.TryGetBone(BodyNode.Spine);
-        var hips = rig.TryGetBone(BodyNode.Hips);
-        if (hips != null && torsoTop != null)
-            AddCapsuleBetween(hips, torsoTop, 0.16f);
-
-        LumoraLogger.Debug("AvatarIK: Generated body colliders.");
-    }
-
-    private static void AddLimbCapsule(HumanoidRig rig, BodyNode proximal, BodyNode distal, float radiusRatio)
-    {
-        var p = rig.TryGetBone(proximal);
-        var c = rig.TryGetBone(distal);
-        if (p != null && c != null)
-            AddCapsuleBetween(p, c, radiusRatio);
-    }
-
-    // capsule on a child of the proximal bone, rotated so local Y runs proximal to distal
-    // skips if the proximal bone already has a "BodyCollider" child
-    private static void AddCapsuleBetween(Slot proximal, Slot distal, float radiusRatio)
-    {
-        if (proximal == null || proximal.IsDestroyed || distal == null || distal.IsDestroyed)
-            return;
-        if (!RemoveBodyCollider(proximal))
-            return;
-
-        var pg = proximal.GlobalPosition;
-        var cg = distal.GlobalPosition;
-        var dir = cg - pg;
-        float worldLen = (float)System.Math.Sqrt(dir.LengthSquared);
-        if (worldLen < 1e-4f)
-            return;
-
-        float scale = proximal.GlobalScale.x; if (scale < 1e-4f) scale = 1f;
-        var s = proximal.AddSlot("BodyCollider");
-        s.GlobalPosition = new float3((pg.x + cg.x) * 0.5f, (pg.y + cg.y) * 0.5f, (pg.z + cg.z) * 0.5f);
-        s.GlobalRotation = RotateUpTo(dir.Normalized);
-
-        var cap = s.AttachComponent<CapsuleCollider>();
-        // trigger, query-only, raycast-hittable for grab/laser, never solid or the wearers character body hits it and
-        // gets flung around -xlinka
-        cap.Type.Value = Lumora.Core.Physics.ColliderType.Trigger;
-        cap.Radius.Value = System.Math.Clamp(worldLen * radiusRatio, 0.02f, 0.12f) / scale;
-        cap.Height.Value = worldLen / scale;
-    }
-
-    // destroys "BodyCollider" children so GenerateBodyColliders can re-fit, armature scale settles late and on equip
-    // false when this machine cant remove one, host-fitted colliders stay on a guests equip instead of throwing -xlinka
-    private static bool RemoveBodyCollider(Slot bone)
-    {
-        System.Collections.Generic.List<Slot>? toRemove = null;
-        foreach (var child in bone.Children)
-            if (child.SlotName.Value == "BodyCollider")
-                (toRemove ??= new System.Collections.Generic.List<Slot>()).Add(child);
-        if (toRemove == null)
-            return true;
-
-        bool cleared = true;
-        foreach (var c in toRemove)
-        {
-            if (MayDestroyHere(c))
-                c.Destroy();
-            else
-                cleared = false;
-        }
-        return cleared;
+        whole &= BodyColliders.FitCapsule(rig.TryGetBone(BodyNode.Hips), torsoTop, 0.16f, makeMissing);
+        return whole && head != null;
     }
 
     private static bool MayDestroyHere(Slot slot)
     {
         var world = slot.World;
         return world == null || slot.HostSetsUp || slot.IsMintedHere;
-    }
-
-    // to must be unit length
-    private static floatQ RotateUpTo(float3 to)
-    {
-        float3 from = float3.Up;
-        float d = float3.Dot(from, to);
-        if (d >= 0.99999f) return floatQ.Identity;
-        if (d <= -0.99999f) return floatQ.AxisAngle(float3.Right, MathF.PI); // AxisAngle is RADIANS not degrees ffs
-        float3 axis = float3.Cross(from, to).Normalized;
-        float ang = (float)System.Math.Acos(System.Math.Clamp(d, -1f, 1f));
-        return floatQ.AxisAngleRad(axis, ang);
     }
 
     private void EnsurePoseNodes()

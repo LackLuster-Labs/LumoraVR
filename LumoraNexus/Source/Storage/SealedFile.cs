@@ -188,6 +188,47 @@ public static class SealedFile
         }
     }
 
+    // the first plaintext bytes into `into` and the whole plaintext length, sealed or not
+    // only the first chunk is read and opened, through pooled buffers, for a quick look at what format a file is in
+    public static int ReadStart(string path, Span<byte> into, out long length, byte[]? key = null)
+    {
+        using var file = OpenFile(path, FileOptions.None);
+        var head = new byte[SealedHeader.MaxLength];
+        int got = file.ReadAtLeast(head, SealedHeader.BaseLength, throwOnEndOfStream: false);
+        long fileLength = file.Length;
+        if (got < SealedHeader.BaseLength || !HasMagic(head))
+        {
+            length = fileLength;
+            file.Position = 0;
+            return file.ReadAtLeast(into, into.Length, throwOnEndOfStream: false);
+        }
+        var header = SealedHeader.Parse(head, got, key);
+        length = PlainLength(fileLength, header.Length);
+        long chunks = ChunkCount(fileLength, header);
+        int sealedLength = (int)Math.Min(SealedChunkSize, fileLength - header.Length);
+        int plainLength = sealedLength - TagSize;
+        var buffer = ArrayPool<byte>.Shared.Rent(sealedLength + plainLength);
+        try
+        {
+            file.Position = header.Length;
+            file.ReadExactly(buffer, 0, sealedLength);
+            Span<byte> nonce = stackalloc byte[12];
+            header.Nonce(0, chunks == 1, nonce);
+            var plain = buffer.AsSpan(sealedLength, plainLength);
+            using (var gcm = new AesGcm(header.Key, TagSize))
+                gcm.Decrypt(nonce, buffer.AsSpan(0, plainLength), buffer.AsSpan(plainLength, TagSize), plain, header.Bytes);
+            int take = Math.Min(into.Length, plainLength);
+            plain[..take].CopyTo(into);
+            return take;
+        }
+        finally
+        {
+            // no plaintext left lying in the pool
+            Array.Clear(buffer, 0, sealedLength + plainLength);
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
     // sealed or not, a plain file comes back as is
     public static async Task<byte[]> ReadAnyAsync(string path, byte[]? key = null, CancellationToken ct = default)
     {

@@ -159,6 +159,21 @@ public class AudioOutput : Component
 
     public bool HeardGlobally => LocalGlobal ?? AuthoredGlobal;
 
+    // this machines own spot for the sound instead of the slot, a voice at someones free camera. never synced or saved,
+    // the move there is a jump not a speed so doppler never hears it -xlinka
+    public float3? HeardFrom
+    {
+        get => _heardFrom;
+        set
+        {
+            if (_heardFrom.HasValue != value.HasValue)
+                HasLastPosition = false;
+            _heardFrom = value;
+        }
+    }
+
+    private float3? _heardFrom;
+
     public float ActualVolume
     {
         get
@@ -203,7 +218,7 @@ public class AudioOutput : Component
 
     internal AudioOutputParams BuildParams(float seconds)
     {
-        var position = Slot != null ? Slot.GlobalPosition : float3.Zero;
+        var position = _heardFrom ?? (Slot != null ? Slot.GlobalPosition : float3.Zero);
         var rotation = Slot != null ? Slot.GlobalRotation : floatQ.Identity;
         var velocity = WorldAudioManager.TrackVelocity(ref Velocity, ref StillFor, LastPosition, position, seconds, HasLastPosition);
         LastPosition = position;

@@ -175,8 +175,10 @@ public sealed class CanvasTouchSource : Component
         _lastTip = tip;
         _hasLastTip = true;
 
-        float maxDepth = MathF.Max(MaxDepth.Value, 0.001f);
-        float hover = MathF.Max(HoverDistance.Value, 0f);
+        // the simple menu on a hand is the persons own size, in room metres a small one never gets a finger deep enough
+        float own = world.IsUserspace && UI.QuickStand.LocalInstance is { IsUp: true } ? UI.PanelPlacement.UserspaceScale() : 1f;
+        float maxDepth = MathF.Max(MaxDepth.Value, 0.001f) * own;
+        float hover = MathF.Max(HoverDistance.Value, 0f) * own;
         float3 origin = tip - direction * maxDepth;
         float length = maxDepth + hover;
 
@@ -211,19 +213,19 @@ public sealed class CanvasTouchSource : Component
         if (best == null)
         {
             if (_pressed && _surface != null && !IsGone(_surface)
-                && _surface.TryTouchProject(in origin, in direction, maxDepth + WithdrawReach, out var withdrawHit)
+                && _surface.TryTouchProject(in origin, in direction, maxDepth + WithdrawReach * own, out var withdrawHit)
                 && float3.Dot(direction, withdrawHit.Normal) < 0f)
             {
                 _surface.UpdateTouchPointer(PointerId, in withdrawHit, false, Owner.Target);
                 _pressed = false;
             }
             Release();
-            UpdateArming(tip);
+            UpdateArming(tip, own);
             return;
         }
 
         float depth = maxDepth - bestHit.Distance;
-        float releaseDepth = ReleaseDepth.Value;
+        float releaseDepth = ReleaseDepth.Value * own;
         if (!ReferenceEquals(best, _surface))
         {
             Release();
@@ -234,7 +236,7 @@ public sealed class CanvasTouchSource : Component
                 _armed = false;
         }
 
-        bool pressed = _pressed ? depth > releaseDepth : depth >= PressDepth.Value;
+        bool pressed = _pressed ? depth > releaseDepth : depth >= PressDepth.Value * own;
         if (!_armed)
         {
             if (depth < releaseDepth)
@@ -253,7 +255,7 @@ public sealed class CanvasTouchSource : Component
 
     // nothing under the tip, a disarmed hand re-arms once back in front of the face it was last on
     // sliding off a key sideways stays inside that plane so it stays disarmed
-    private void UpdateArming(in float3 tip)
+    private void UpdateArming(in float3 tip, float own)
     {
         if (_armed)
             return;
@@ -263,7 +265,7 @@ public sealed class CanvasTouchSource : Component
             return;
         }
         float depth = -float3.Dot(tip - _disarmPoint, _disarmNormal);
-        if (depth < ReleaseDepth.Value)
+        if (depth < ReleaseDepth.Value * own)
             _armed = true;
     }
 
@@ -364,7 +366,7 @@ public sealed class CanvasTouchSource : Component
         var root = HandRoot.Target ?? Slot?.Parent ?? Slot;
         if (root == null || root.IsDestroyed)
             return false;
-        if (ReferenceEquals(surfaceSlot, root) || surfaceSlot.IsDescendantOf(root))
+        if (ReferenceEquals(surfaceSlot, root) || surfaceSlot.IsDescendantOf(root) )
             return true;
 
         for (var current = surfaceSlot; current != null; current = current.Parent)

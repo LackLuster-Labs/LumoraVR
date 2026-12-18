@@ -233,6 +233,12 @@ public sealed partial class SessionScreen
             v => config.NetworkTickRate.Value = System.Math.Clamp((int)MathF.Round(v),
                 WorldSettings.MinTickRate, WorldSettings.MaxTickRate),
             v => SessionLocale.Hertz((int)MathF.Round(v)).Resolve());
+        AddToggle(world, "session.strictwrites", SessionLocale.StrictWrites, SessionLocale.StrictWritesHint,
+            () => config.StrictWorldWrites.Value, v => config.StrictWorldWrites.Value = v);
+        AddToggle(world, "session.thirdperson", SessionCameraLocale.ThirdPerson, SessionCameraLocale.ThirdPersonHint,
+            () => config.AllowThirdPersonCamera.Value, v => config.AllowThirdPersonCamera.Value = v);
+        AddToggle(world, "session.freecamera", SessionCameraLocale.FreeCamera, SessionCameraLocale.FreeCameraHint,
+            () => config.AllowFreeCamera.Value, v => config.AllowFreeCamera.Value = v);
         // these are saved with the world and do nothing yet, so theyre tucked away behind a row
         _settingsItems.AddRoot(Later());
         if (_laterOpen)

@@ -242,7 +242,10 @@ public sealed partial class VideoTextureHook : AssetHook, IVideoTextureAssetHook
         source = request.Source;
         bool stored = request.Source.StartsWith("local://", StringComparison.Ordinal);
         bool isOgg = HasOggExtension(request.Source) || string.Equals(request.Mime, "video/ogg", StringComparison.OrdinalIgnoreCase);
-        bool wantsLibVlc = request.ForceEngine == MediaServices.EngineLibVlc || !isOgg || stored;
+        // Theora only opens files on this machine, and an .ogg is nearly always sound with no picture in it
+        bool remote = !stored && request.Source.Contains("://", StringComparison.Ordinal) && !request.Source.StartsWith("file://", StringComparison.OrdinalIgnoreCase);
+        bool soundOnly = HasExtension(request.Source, ".ogg") && request.ForceEngine != MediaServices.EngineNative;
+        bool wantsLibVlc = request.ForceEngine == MediaServices.EngineLibVlc || !isOgg || stored || remote || soundOnly;
 
         if (!wantsLibVlc)
             return new TheoraBackend(host);
@@ -272,15 +275,16 @@ public sealed partial class VideoTextureHook : AssetHook, IVideoTextureAssetHook
         return null;
     }
 
-    private static bool HasOggExtension(string source)
+    private static bool HasOggExtension(string source) => HasExtension(source, ".ogv") || HasExtension(source, ".ogg");
+
+    private static bool HasExtension(string source, string extension)
     {
         if (string.IsNullOrEmpty(source)) return false;
         string path = source;
         int query = path.IndexOfAny(new[] { '?', '#' });
         if (query >= 0)
             path = path.Substring(0, query);
-        return path.EndsWith(".ogv", StringComparison.OrdinalIgnoreCase)
-            || path.EndsWith(".ogg", StringComparison.OrdinalIgnoreCase);
+        return path.EndsWith(extension, StringComparison.OrdinalIgnoreCase);
     }
 
     private Node? EnsureProcessNode()
@@ -654,7 +658,12 @@ void fragment() {
         Ready?.Invoke(info);
     }
 
-    private void OnBackendFailed(string reason) => Failed?.Invoke(reason);
+    private void OnBackendFailed(string reason)
+    {
+        // the first frame timer would write over the real reason later
+        _timedOut = true;
+        Failed?.Invoke(reason);
+    }
 
     private void OnBackendTracksChanged(VideoTrackState state) => TracksChanged?.Invoke(state);
 

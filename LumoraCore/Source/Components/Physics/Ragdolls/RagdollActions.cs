@@ -91,6 +91,7 @@ internal static class RagdollActions
             return new ContextMenuItem
             {
                 Label = (lies ? RagdollLocale.GetUp : RagdollLocale.Fall).Resolve(),
+                Hint = (lies ? RingHints.GetUp : RingHints.GoLimp).Resolve(),
                 IconPath = "pose",
                 Colour = RingColour.Ragdoll,
                 FillColor = Fill,
@@ -111,7 +112,8 @@ internal static class RagdollActions
             Label = RagdollLocale.Make.Resolve(),
             IconPath = "pose",
             Colour = RingColour.Ragdoll,
-            Detail = (why ?? RagdollLocale.MakeDetail).Resolve(),
+            Detail = why?.Resolve(),
+            Hint = RagdollLocale.MakeDetail.Resolve(),
             IsEnabled = why == null,
             FillColor = Fill,
             OnPressed = _ => Make(rig!),

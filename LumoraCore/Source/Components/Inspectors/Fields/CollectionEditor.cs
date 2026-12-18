@@ -117,10 +117,11 @@ public class CollectionEditor : Component, IInspectorActionHandler
 
         ui.PushStyle();
         ui.FlexibleWidth(1f);
-        var label = ui.Text($"{name} (list):", InspectorUI.FontSize, InspectorUI.TextColor);
+        var label = ui.Text($"{name} (list)", InspectorUI.FontSize, InspectorUI.TextColor);
         InspectorUI.FillParent(label.RectTransform!);
-        label.HorizontalAlignment.Value = TextHorizontalAlignment.Center;
+        label.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
         label.VerticalAlignment.Value = TextVerticalAlignment.Middle;
+        InspectorLook.Embolden(label, themeContext);
         ui.PopStyle();
 
         if (member is SyncElement { Parent: SkinnedMeshRenderer renderer }
@@ -475,13 +476,7 @@ public class CollectionEditor : Component, IInspectorActionHandler
     {
         var actions = row.AttachComponent<MemberActionsRelay>();
         actions.TargetMember.Target = element;
-        ui.PushStyle();
-        ui.MinWidth(InspectorUI.ActionsWidth);
-        ui.PreferredWidth(InspectorUI.ActionsWidth);
-        ui.FlexibleWidth(0f);
-        ui.TextColor(InspectorUI.MutedColor);
-        ui.Button("…", actions.OnActionsPressed);
-        ui.PopStyle();
+        EditorRowBuilder.Dots(ui, actions);
     }
 
     private void BuildCompositeRow(Slot body, int index, ISyncMember element, bool fixedControls, string? name)
@@ -530,16 +525,9 @@ public class CollectionEditor : Component, IInspectorActionHandler
 
     private void BuildElementControls(UIBuilder ui, int index)
     {
-        ui.PushStyle();
-        ui.TextColor(InspectorUI.AccentColor);
-        InspectorUI.RelayButton(ui, this, $"up:{index}", "↑", 24f);
-        InspectorUI.RelayButton(ui, this, $"down:{index}", "↓", 24f);
-        ui.PopStyle();
-
-        ui.PushStyle();
-        ui.TextColor(InspectorUI.DangerColor);
-        InspectorUI.RelayButton(ui, this, $"remove:{index}", "X", 26f);
-        ui.PopStyle();
+        InspectorLook.IconButton(ui, this, $"up:{index}", "up", 28f, InspectorLook.Dim);
+        InspectorLook.IconButton(ui, this, $"down:{index}", "arrow-down", 28f, InspectorLook.Dim);
+        InspectorLook.IconButton(ui, this, $"remove:{index}", "trash", 28f, InspectorLook.Danger);
     }
 
     private void BuildValueRow(Slot body, int index, object? value)
@@ -564,7 +552,7 @@ public class CollectionEditor : Component, IInspectorActionHandler
         ui.MinWidth(150f);
         ui.PreferredWidth(190f);
         ui.FlexibleWidth(0f);
-        var label = ui.Text($"{name}:", InspectorUI.FontSize, InspectorUI.MutedColor);
+        var label = ui.Text(name, InspectorUI.FontSize, InspectorUI.LabelColor);
         InspectorUI.FillParent(label.RectTransform!);
         label.HorizontalAlignment.Value = TextHorizontalAlignment.Left;
         label.VerticalAlignment.Value = TextVerticalAlignment.Middle;
@@ -589,10 +577,7 @@ public class CollectionEditor : Component, IInspectorActionHandler
     private void BuildActionRow(Slot body, string rowName, in Lumora.Core.Localization.LocaleText label, string action)
     {
         InspectorUI.FixedRow(body, rowName, InspectorUI.RowHeight, out var ui, Slot);
-        ui.PushStyle();
-        ui.TextColor(InspectorUI.AccentColor);
-        InspectorUI.RelayButton(ui, this, action, label, 0f);
-        ui.PopStyle();
+        InspectorLook.Button(ui, this, action, label, 0f, action == "add" ? "plus" : "chevron-down");
     }
 
     private void BuildNoteRow(Slot body, in Lumora.Core.Localization.LocaleText note)

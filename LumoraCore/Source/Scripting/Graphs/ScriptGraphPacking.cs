@@ -20,11 +20,21 @@ public static class ScriptGraphPacking
     {
         var problems = new List<(ScriptGraphNode?, string)>();
         var graph = new ScriptGraph();
-        var ids = new Dictionary<ScriptGraphNode, string>();
-        var byId = new Dictionary<string, ScriptGraphNode>(StringComparer.Ordinal);
 
         // sorted by id so sibling order or being held doesn't make a different graph
         var nodes = new List<ScriptGraphNode>(board.Nodes);
+        // sized up front, growing every list and map a doubling at a time was a third of a big graph's check - xlinka
+        var ids = new Dictionary<ScriptGraphNode, string>(nodes.Count);
+        var byId = new Dictionary<string, ScriptGraphNode>(nodes.Count, StringComparer.Ordinal);
+        int inputs = 0, exits = 0;
+        foreach (var node in nodes)
+        {
+            inputs += node.Inputs.Count;
+            exits += node.Exits.Count;
+        }
+        graph.Nodes.Capacity = nodes.Count;
+        graph.Data.Capacity = inputs;
+        graph.Flow.Capacity = exits;
         var frame = board.Frame!;
         nodes.Sort(static (x, y) =>
         {
@@ -99,7 +109,7 @@ public static class ScriptGraphPacking
                     continue;
                 try
                 {
-                    graphNode.Values[port] = GraphValue.ParseJson(json);
+                    graphNode.Values[port] = value.ParseJson(json);
                 }
                 catch (GraphFormatException ex)
                 {

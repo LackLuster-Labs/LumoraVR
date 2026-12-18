@@ -43,6 +43,10 @@ public abstract class DynamicAssetProvider<A> : AssetProvider<A>, IProceduralAss
 
     private void RunAssetUpdate()
     {
+        // an update queued before the provider went runs after its members are disposed. it read a list that was gone
+        // and made a fresh asset nothing would ever free - xlinka
+        if (IsDestroyed)
+            return;
         Lumora.Core.Logging.Logger.Debug($"DynamicAssetProvider.RunAssetUpdate: [{GetType().Name}] Starting");
         bool isNew = _asset == null;
         if (isNew)

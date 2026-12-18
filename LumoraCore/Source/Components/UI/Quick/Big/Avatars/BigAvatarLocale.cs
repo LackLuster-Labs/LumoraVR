@@ -98,6 +98,8 @@ internal static class BigAvatarLocale
     public static readonly LocaleText ItsPage = "Big.Avatars.Worn.Page".AsLocale("About this avatar");
     public static readonly LocaleText Keep = "Big.Avatars.Worn.Keep".AsLocale("Save to my avatars");
     public static readonly LocaleText Keeping = "Big.Avatars.Worn.Keeping".AsLocale("Saving it to your avatars...");
+    public static readonly LocaleText SaveChanges = "Big.Avatars.Worn.Save".AsLocale("Save changes");
+    public static readonly LocaleText SavingChanges = "Big.Avatars.Worn.Saving".AsLocale("Saving your changes...");
     public static readonly LocaleText Pick = "Big.Avatars.Worn.Pick".AsLocale("Pick an avatar");
     public static readonly LocaleText TakeOff = "Big.Avatars.Worn.TakeOff".AsLocale("Take it off");
     public static readonly LocaleText Fit = "Big.Avatars.Worn.Fit".AsLocale("Does it fit?");

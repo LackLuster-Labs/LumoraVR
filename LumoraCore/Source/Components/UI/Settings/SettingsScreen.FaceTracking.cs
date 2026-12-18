@@ -14,7 +14,7 @@ public sealed partial class SettingsScreen
     private static readonly LocaleText InstantLabel = "Settings.General.EyeSpeed.Instant".AsLocale("Instant");
 
     private SettingsOpener? _babbleSource, _steamLinkSource, _vrcftSource, _pimaxSource;
-    private ListingItem? _headsetSource, _viveSource;
+    private ListingItem? _headsetSource, _viveSource, _virtualDesktopSource;
 
     private void BuildFaceTracking(string path)
     {
@@ -30,6 +30,9 @@ public sealed partial class SettingsScreen
         // every headset build, on some headsets the tracker only shows up because foveated rendering uses it, ffs -xlinka
         _headsetSource = Toggle(path, "headseteyetracking", "Settings.General.HeadsetEyeTracking".AsLocale("Headset Eye Tracking"),
             () => EngineSettings.HeadsetEyeTracking, v => EngineSettings.HeadsetEyeTracking = v);
+        if (OperatingSystem.IsWindows() && !Engine.IsWine)
+            _virtualDesktopSource = Toggle(path, "virtualdesktopface", "Settings.General.VirtualDesktopFace".AsLocale("Virtual Desktop"),
+                () => EngineSettings.VirtualDesktopFace, v => EngineSettings.VirtualDesktopFace = v);
         if (HasDesktopWindow)
         {
             _babbleSource = SwitchOpens(path, "babbletracking", "Settings.General.BabbleTracking".AsLocale("Babble"), default,
@@ -107,6 +110,7 @@ public sealed partial class SettingsScreen
     private void RefreshFaceSources()
     {
         Say(_headsetSource, FaceSourceKind.Headset);
+        Say(_virtualDesktopSource, FaceSourceKind.VirtualDesktop);
         Say(_babbleSource, FaceSourceKind.Babble);
         Say(_steamLinkSource, FaceSourceKind.SteamLink);
         Say(_vrcftSource, FaceSourceKind.VrcFaceTracking);
@@ -116,6 +120,7 @@ public sealed partial class SettingsScreen
 
     private static LocaleText WhatIs(FaceSourceKind kind) => kind switch
     {
+        FaceSourceKind.VirtualDesktop => "Settings.General.VirtualDesktopFace.Hint".AsLocale("Face and eyes from your headset through Virtual Desktop. In its Streaming tab turn on Forward tracking data to PC"),
         FaceSourceKind.Babble => "Settings.General.BabbleTracking.Hint".AsLocale("From the Babble app, or its runtime on a Steam Frame"),
         FaceSourceKind.SteamLink => "Settings.General.SteamLinkFace.Hint".AsLocale("From Steam Link in VR. Needs OSC port Custom in SteamVR"),
         FaceSourceKind.VrcFaceTracking => "Settings.General.VrcFaceTracking.Hint".AsLocale("Enable this before starting VRCFaceTracking. Restart VRCFaceTracking if no tracking appears"),

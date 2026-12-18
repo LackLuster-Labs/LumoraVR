@@ -21,36 +21,70 @@ public static class BanManager
         public readonly string UserId;
         public readonly string MachineId;
         public readonly string Username;
+        // the account service's pseudonyms of the banned machine for this host, comma separated, empty for none
+        public readonly string Devices;
 
-        public BanEntry(string userId, string machineId, string username)
+        public BanEntry(string userId, string machineId, string username, string devices = "")
         {
             UserId = userId ?? "";
             MachineId = machineId ?? "";
             Username = username ?? "";
+            Devices = devices ?? "";
         }
     }
 
     private static readonly object _lock = new();
     private static readonly HashSet<string> _tempUserIds = new(StringComparer.Ordinal);
     private static readonly HashSet<string> _tempMachineIds = new(StringComparer.Ordinal);
+    private static readonly HashSet<string> _tempDevices = new(StringComparer.Ordinal);
+
+    // the pseudonyms the service handed this host for each joiner's machine. host memory only, never synced, gone
+    // with the user. a ban picks them up so a new account on the same machine stays out - xlinka
+    private static readonly ConditionalWeakTable<User, string[]> _devicesOf = new();
+
+    public static void RememberDevices(User? user, IReadOnlyCollection<string>? devices)
+    {
+        if (user == null)
+            return;
+        var copy = devices == null ? Array.Empty<string>() : new List<string>(devices).ToArray();
+        _devicesOf.AddOrUpdate(user, copy);
+    }
+
+    public static IReadOnlyList<string> DevicesOf(User? user)
+        => user != null && _devicesOf.TryGetValue(user, out var devices) ? devices : Array.Empty<string>();
 
     // TEMP BANS (this process only): until restart, not persisted
 
-    public static void TempBan(string? userId, string? machineId)
+    public static void TempBan(string? userId, string? machineId, IReadOnlyCollection<string>? devices = null)
     {
         lock (_lock)
         {
             if (!string.IsNullOrEmpty(userId)) _tempUserIds.Add(userId);
             if (!string.IsNullOrEmpty(machineId)) _tempMachineIds.Add(machineId);
+            if (devices != null)
+            {
+                foreach (var device in devices)
+                    _tempDevices.Add(device);
+            }
         }
     }
 
-    public static bool IsTempBanned(string? userId, string? machineId)
+    public static bool IsTempBanned(string? userId, string? machineId, IReadOnlyCollection<string>? devices = null)
     {
         lock (_lock)
         {
-            return (!string.IsNullOrEmpty(userId) && _tempUserIds.Contains(userId))
-                || (!string.IsNullOrEmpty(machineId) && _tempMachineIds.Contains(machineId));
+            if ((!string.IsNullOrEmpty(userId) && _tempUserIds.Contains(userId))
+                || (!string.IsNullOrEmpty(machineId) && _tempMachineIds.Contains(machineId)))
+                return true;
+            if (devices != null)
+            {
+                foreach (var device in devices)
+                {
+                    if (_tempDevices.Contains(device))
+                        return true;
+                }
+            }
+            return false;
         }
     }
 
@@ -157,9 +191,10 @@ public static class BanManager
         {
             string? userId = ban.UserId.Length > 0 ? ban.UserId : null;
             string? machineId = ban.MachineId.Length > 0 ? ban.MachineId : null;
-            if ((userId == null && machineId == null) || IsBannedAt(userId, machineId, WorldRoot(to)))
+            var devices = Split(ban.Devices);
+            if ((userId == null && machineId == null && devices.Length == 0) || IsBannedAt(userId, machineId, devices, WorldRoot(to)))
                 continue;
-            AddBanAt(ban.Username, userId, machineId, WorldRoot(to));
+            AddBanAt(ban.Username, userId, machineId, devices, WorldRoot(to));
         }
     }
 
@@ -167,17 +202,17 @@ public static class BanManager
 
     private static string WorldRoot(string worldKey) => WorldBanRoot + "." + Sanitize(worldKey);
 
-    public static void AddBan(string? username, string? userId, string? machineId, World? world)
+    public static void AddBan(string? username, string? userId, string? machineId, World? world, IReadOnlyCollection<string>? devices = null)
     {
         string key = KeyOf(world);
         if (key.Length > 0)
-            AddBanAt(username, userId, machineId, WorldRoot(key));
+            AddBanAt(username, userId, machineId, devices, WorldRoot(key));
     }
 
-    public static void AddGlobalBan(string? username, string? userId, string? machineId)
-        => AddBanAt(username, userId, machineId, GlobalBanRoot);
+    public static void AddGlobalBan(string? username, string? userId, string? machineId, IReadOnlyCollection<string>? devices = null)
+        => AddBanAt(username, userId, machineId, devices, GlobalBanRoot);
 
-    private static void AddBanAt(string? username, string? userId, string? machineId, string root)
+    private static void AddBanAt(string? username, string? userId, string? machineId, IReadOnlyCollection<string>? devices, string root)
     {
         if (!string.IsNullOrEmpty(userId))
             RemoveAt("UserId", userId!, root);
@@ -186,6 +221,7 @@ public static class BanManager
         Settings.WriteValue(entry + "Username", username ?? "");
         if (!string.IsNullOrWhiteSpace(userId)) Settings.WriteValue(entry + "UserId", userId!);
         if (!string.IsNullOrWhiteSpace(machineId)) Settings.WriteValue(entry + "MachineId", machineId!);
+        if (devices != null && devices.Count > 0) Settings.WriteValue(entry + "Devices", string.Join(",", devices));
     }
 
     public static bool RemoveBanByUserId(string userId, World? world)
@@ -203,17 +239,17 @@ public static class BanManager
     }
 
     // world null checks the global list and the session wide temp bans only
-    public static bool IsBanned(string? userId, string? machineId, World? world)
+    public static bool IsBanned(string? userId, string? machineId, World? world, IReadOnlyCollection<string>? devices = null)
     {
-        if (IsTempBanned(userId, machineId)) return true;
-        if (IsBannedAt(userId, machineId, GlobalBanRoot)) return true;
+        if (IsTempBanned(userId, machineId, devices)) return true;
+        if (IsBannedAt(userId, machineId, devices, GlobalBanRoot)) return true;
         if (world == null) return false;
         if (IsHeldOut(world, userId, machineId)) return true;
         string key = KeyOf(world);
-        return key.Length > 0 && IsBannedAt(userId, machineId, WorldRoot(key));
+        return key.Length > 0 && IsBannedAt(userId, machineId, devices, WorldRoot(key));
     }
 
-    private static bool IsBannedAt(string? userId, string? machineId, string root)
+    private static bool IsBannedAt(string? userId, string? machineId, IReadOnlyCollection<string>? devices, string root)
     {
         foreach (var banId in Settings.ListSettings(root))
         {
@@ -222,9 +258,23 @@ public static class BanManager
                 return true;
             if (!string.IsNullOrEmpty(machineId) && Settings.ReadValue<string?>(entry + "MachineId", null) == machineId)
                 return true;
+            if (devices != null && devices.Count > 0 && Settings.ReadValue<string?>(entry + "Devices", null) is { Length: > 0 } stored)
+            {
+                foreach (var device in Split(stored))
+                {
+                    foreach (var seen in devices)
+                    {
+                        if (string.Equals(device, seen, StringComparison.Ordinal))
+                            return true;
+                    }
+                }
+            }
         }
         return false;
     }
+
+    private static string[] Split(string? devices)
+        => string.IsNullOrEmpty(devices) ? Array.Empty<string>() : devices.Split(',', StringSplitOptions.RemoveEmptyEntries);
 
     private static string? FindBanByProperty(string property, string matchValue, string root)
     {
@@ -253,7 +303,8 @@ public static class BanManager
             result.Add(new BanEntry(
                 Settings.ReadValue<string?>(entry + "UserId", null) ?? "",
                 Settings.ReadValue<string?>(entry + "MachineId", null) ?? "",
-                Settings.ReadValue<string?>(entry + "Username", null) ?? ""));
+                Settings.ReadValue<string?>(entry + "Username", null) ?? "",
+                Settings.ReadValue<string?>(entry + "Devices", null) ?? ""));
         }
         return result;
     }

@@ -53,6 +53,7 @@ public static class TrackerBody
         return node switch
         {
             BodyNode.Hips => new float3(0f, 0.53f * tall, -0.04f * tall),
+            BodyNode.Chest => new float3(0f, 0.7f * tall, -0.03f * tall),
             BodyNode.LeftFoot => new float3(0.055f * tall, 0.045f * tall, -0.04f * tall),
             BodyNode.RightFoot => new float3(-0.055f * tall, 0.045f * tall, -0.04f * tall),
             BodyNode.LeftLowerLeg => new float3(0.055f * tall, 0.28f * tall, -0.03f * tall),
