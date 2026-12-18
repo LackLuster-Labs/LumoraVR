@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 jobs:
-  label-component:
+  label-issue:
     runs-on: ubuntu-latest
 
     permissions:
@@ -15,23 +15,28 @@ jobs:
 
     steps:
       # no third party actions on a job anyone can start by opening an issue. the body is read as data inside the
-      # script, never pasted into it, and only the forms own options can become labels - xlinka
-      - name: Set labels based on label selection
+      # script, never pasted into it, and only the forms own options can become labels. Other never does - xlinka
+      - name: Set labels from the bug form
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const allowed = ['Loom', 'Meta', 'UI', 'UX', 'Content', 'hardware', 'Threading', 'Documentation',
-              'Performance', 'Networking', 'Graphics', 'shader node'];
+            const sections = {
+              'Labels': ['Loom', 'Meta', 'UI', 'UX', 'Content', 'hardware', 'Threading', 'Documentation',
+                'Performance', 'Networking', 'Graphics', 'shader node'],
+              'Application Type': ['Main Application', 'Debug Window'],
+            };
             const lines = (context.payload.issue.body || '').split(/\r?\n/);
-            const start = lines.findIndex(line => line.trim() === '### Labels');
-            if (start < 0)
-              return;
             const picked = [];
-            for (let i = start + 1; i < lines.length && !lines[i].startsWith('### '); i++) {
-              for (const part of lines[i].split(',')) {
-                const name = part.trim();
-                if (allowed.includes(name) && !picked.includes(name))
-                  picked.push(name);
+            for (const [title, allowed] of Object.entries(sections)) {
+              const start = lines.findIndex(line => line.trim() === '### ' + title);
+              if (start < 0)
+                continue;
+              for (let i = start + 1; i < lines.length && !lines[i].startsWith('### '); i++) {
+                for (const part of lines[i].split(',')) {
+                  const name = part.trim();
+                  if (allowed.includes(name) && !picked.includes(name))
+                    picked.push(name);
+                }
               }
             }
             if (picked.length === 0)
