@@ -389,9 +389,10 @@ public static class TextureVariantStore
             int storedAt = (int)ms.Position;
             var levels = new byte[levelCount][];
             int w = width, h = height;
+            // every byte of each level gets written below, so a used array from the pool is fine
             for (int level = 0; level < levelCount; level++)
             {
-                levels[level] = new byte[w * h * 4];
+                levels[level] = PixelBuffers.Rent(w * h * 4);
                 w = System.Math.Max(1, w >> 1);
                 h = System.Math.Max(1, h >> 1);
             }

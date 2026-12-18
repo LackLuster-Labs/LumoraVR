@@ -259,10 +259,14 @@ internal static class MeshSurfacePacker
                 UISurfacePacker.WriteUShort(index, i * 2, s.Index[i]);
         }
 
-        byte[] shapes = Array.Empty<byte>();
+        // a body's shapes run to hundreds of MB, past what a thread keeps they go in native memory the surface copies
+        // from and is freed straight after. made fresh on the managed heap each time they were large-heap garbage
+        // that only a full collection clears -xlinka
+        int shapeBytes = s.Shapes > 0 ? checked(vertexBytes * s.Shapes) : 0;
+        using var shapeBlock = shapeBytes > KeptBytes ? new NativeBlock(shapeBytes) : null;
+        Span<byte> shapes = shapeBlock != null ? shapeBlock.Span : shapeBytes > 0 ? Grow(ref scratch.Shapes, shapeBytes).AsSpan(0, shapeBytes) : Span<byte>.Empty;
         if (s.Shapes > 0)
         {
-            shapes = Grow(ref scratch.Shapes, checked(vertexBytes * s.Shapes));
             var deltas = Grow(ref scratch.Deltas, n);
             if (!PackShapes(s, vertex, vertexBytes, shapes, deltas, ref aabb))
                 return null;
@@ -308,13 +312,36 @@ internal static class MeshSurfacePacker
         }
         if (s.Shapes > 0)
         {
-            using var data = Variant.CreateFrom(shapes.AsSpan(0, vertexBytes * s.Shapes));
+            using var data = Variant.CreateFrom(shapes);
             d["blend_shapes"] = data;
         }
         return d;
     }
 
-    private static bool PackShapes(SurfaceArrays s, byte[] vertex, int vertexBytes, byte[] shapes, Vector3[] deltas, ref Aabb aabb)
+    // native memory for one surface's shapes, freed when the surface has its copy
+    private sealed unsafe class NativeBlock : IDisposable
+    {
+        private byte* _pointer;
+        private readonly int _length;
+
+        public NativeBlock(int length)
+        {
+            _length = length;
+            _pointer = (byte*)System.Runtime.InteropServices.NativeMemory.Alloc((nuint)length);
+        }
+
+        public Span<byte> Span => new(_pointer, _length);
+
+        public void Dispose()
+        {
+            if (_pointer == null)
+                return;
+            System.Runtime.InteropServices.NativeMemory.Free(_pointer);
+            _pointer = null;
+        }
+    }
+
+    private static bool PackShapes(SurfaceArrays s, byte[] vertex, int vertexBytes, Span<byte> shapes, Vector3[] deltas, ref Aabb aabb)
     {
         int n = s.Count;
         int directionBytes = vertexBytes - n * 12;
@@ -331,11 +358,11 @@ internal static class MeshSurfacePacker
                     return false;
             }
             int at = shape * vertexBytes;
-            var bounds = PositionsInto(shapes.AsSpan(at, vertexBytes), deltas, n);
+            var bounds = PositionsInto(shapes.Slice(at, vertexBytes), deltas, n);
             if (normal != null || tangent != null)
                 NormalsInto(shapes, at + n * 12, normal ?? s.Normal!, tangent ?? s.Tangent, n);
             else if (directionBytes > 0)
-                Buffer.BlockCopy(vertex, n * 12, shapes, at + n * 12, directionBytes);
+                vertex.AsSpan(n * 12, directionBytes).CopyTo(shapes.Slice(at + n * 12, directionBytes));
             aabb = Merge(aabb, bounds);
         }
         return true;
@@ -365,15 +392,15 @@ internal static class MeshSurfacePacker
     }
 
     // a normal and tangent per vertex after all positions, with no tangents given godot makes a perpendicular one
-    private static void NormalsInto(byte[] into, int start, Vector3[] normals, float[]? tangents, int n)
+    private static void NormalsInto(Span<byte> into, int start, Vector3[] normals, float[]? tangents, int n)
     {
         for (int k = 0; k < n; k++)
         {
             int at = start + k * 8;
             var nv = normals[k];
             UISurfacePacker.Octahedral(nv.X, nv.Y, nv.Z, out float ox, out float oy);
-            UISurfacePacker.WriteUShort(into, at, UISurfacePacker.Unorm16(ox));
-            UISurfacePacker.WriteUShort(into, at + 2, UISurfacePacker.Unorm16(oy));
+            PutUShort(into, at, UISurfacePacker.Unorm16(ox));
+            PutUShort(into, at + 2, UISurfacePacker.Unorm16(oy));
             float tx, ty, tz, tw;
             if (tangents != null)
             {
@@ -394,9 +421,16 @@ internal static class MeshSurfacePacker
             int qx = UISurfacePacker.Unorm16(ex), qy = UISurfacePacker.Unorm16(ey);
             if (qx == 0 && qy == 65535)
                 qx = 65535;
-            UISurfacePacker.WriteUShort(into, at + 4, qx);
-            UISurfacePacker.WriteUShort(into, at + 6, qy);
+            PutUShort(into, at + 4, qx);
+            PutUShort(into, at + 6, qy);
         }
+    }
+
+    // UISurfacePacker.WriteUShort for a span, the shapes may sit in native memory
+    private static void PutUShort(Span<byte> into, int at, int value)
+    {
+        into[at] = (byte)value;
+        into[at + 1] = (byte)(value >> 8);
     }
 
     // Vector3::normalize, a zero vector stays zero

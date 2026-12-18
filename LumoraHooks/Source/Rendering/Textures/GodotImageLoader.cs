@@ -64,7 +64,52 @@ public static class GodotImageLoader
         FillClearPixels(image);
         width = image.GetWidth();
         height = image.GetHeight();
-        return image.GetData();
+        return PixelsOf(image);
+    }
+
+    // GetData hands back a fresh managed copy of the whole picture, a 4k one is 64 MB of large-heap garbage per call
+    // and a heavy avatar made gigabytes of them. this reads the picture's own buffer and copies it into one from
+    // PixelBuffers that goes round again once uploaded. exact size, like GetData. any surprise falls back to GetData
+    // -xlinka
+    public static unsafe byte[] PixelsOf(Image image)
+    {
+        if (!PixelBuffers.Enabled)
+            return image.GetData();
+        long expected = image.GetDataSize();
+        if (expected < 85_000 || expected > int.MaxValue)
+            return image.GetData();
+        try
+        {
+            using var data = image.Call(Image.MethodName.GetData);
+            if (data.VariantType != Variant.Type.PackedByteArray)
+                return image.GetData();
+            var copy = data.CopyNativeVariant();
+            try
+            {
+                var packed = global::Godot.NativeInterop.NativeFuncs.godotsharp_variant_as_packed_byte_array(in copy);
+                try
+                {
+                    int size = packed.Size;
+                    if (size != expected || packed.Buffer == null)
+                        return image.GetData();
+                    var pixels = PixelBuffers.Rent(size);
+                    new ReadOnlySpan<byte>(packed.Buffer, size).CopyTo(pixels);
+                    return pixels;
+                }
+                finally
+                {
+                    packed.Dispose();
+                }
+            }
+            finally
+            {
+                copy.Dispose();
+            }
+        }
+        catch (Exception)
+        {
+            return image.GetData();
+        }
     }
 
     // the rasteriser leaves clear pixels black and filtering/mips bleed it into every edge as a shitty dark rim

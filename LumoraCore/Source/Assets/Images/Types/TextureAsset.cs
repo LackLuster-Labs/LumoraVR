@@ -37,6 +37,10 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
     private ReadbackSource? _readback;
     private TexturePixels? _heldSnapshot;
 
+    // levels this load decoded that nothing outside it holds, they go back to PixelBuffers once the renderer has its
+    // copy. never set for half floats, CappedImageDecoder shares those between loads -xlinka
+    private bool _levelsOwned;
+
     public int Width => _width;
 
     // FrameSheet layout = frame count, frames per row, per-frame duration, average fps for players that run at one
@@ -101,17 +105,22 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
 
     internal bool CanDecodeAgain => _readback != null;
 
+    // a reader holding the levels keeps them out of PixelBuffers for good
     internal TexturePixels? HeldPixels()
     {
-        var levels = _mipLevels;
-        if (levels.Length == 0 || levels[0] == null)
-            return null;
-        var snapshot = _heldSnapshot;
-        if (snapshot != null && ReferenceEquals(snapshot.Levels, levels))
+        lock (_deliveryLock)
+        {
+            var levels = _mipLevels;
+            if (levels.Length == 0 || levels[0] == null)
+                return null;
+            var snapshot = _heldSnapshot;
+            if (snapshot != null && ReferenceEquals(snapshot.Levels, levels))
+                return snapshot;
+            snapshot = new TexturePixels(levels, _width, _height, PixelFormat, Version);
+            _heldSnapshot = snapshot;
+            _levelsOwned = false;
             return snapshot;
-        snapshot = new TexturePixels(levels, _width, _height, PixelFormat, Version);
-        _heldSnapshot = snapshot;
-        return snapshot;
+        }
     }
 
     public bool HasMipmaps => _hasMipmaps;
@@ -411,7 +420,11 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
         // reduced under the cap = the rung of that size, decoded from source
         var original = new TextureVariantId(reduced ? descriptor.MaxSize : 0, descriptor.GenerateMipmaps, descriptor.Compression);
         if (!TryClaimRank(System.Math.Max(width, height)))
+        {
+            if (sheet == null)
+                PixelBuffers.Return(rgba);
             return;
+        }
 
         _sourceToken = TextureGpuCache.NamesItsContent(AssetURL?.OriginalString) ? null : TextureGpuCache.SourceToken(bytes);
         bytes = Array.Empty<byte>();
@@ -420,7 +433,10 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
 
         SetAnimation(sheet);
         var prepared = NextPrepared();
-        SetImageData(rgba, width, height, descriptor.GenerateMipmaps);
+        // a frame sheet's pixels belong to the sheet
+        CheckRgba(rgba, width, height);
+        Assign(new[] { rgba }, width, height, descriptor.GenerateMipmaps, TextureFormatKind.RGBA8, owned: sheet == null,
+            generateMipmaps: descriptor.GenerateMipmaps);
         rgba = null;
         int version = Version;
         _readback = new ReadbackSource(baseUri, null, null, false, width, height, 1, version, descriptor.MaxSize, descriptor.BundledIcon);
@@ -728,7 +744,11 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
         }
 
         if (!TryClaimRank(rank))
+        {
+            foreach (var level in data.Levels)
+                PixelBuffers.Return(level);
             return false;
+        }
 
         Metadata = new TextureMetadata
         {
@@ -746,7 +766,9 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
         LoadedVariant = id;
 
         var prepared = NextPrepared();
-        SetMipData(data.Levels, data.Width, data.Height);
+        if (data.Levels.Length == 0)
+            throw new ArgumentException("At least the base mip level is required");
+        Assign(data.Levels, data.Width, data.Height, data.Levels.Length > 1, TextureFormatKind.RGBA8, owned: true, generateMipmaps: false);
         int version = Version;
         _readback = new ReadbackSource(baseUri, variantUri, id, false, data.Width, data.Height, data.Levels.Length, version, 0);
         blob = null;
@@ -962,18 +984,27 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
         }
     }
 
+    // the renderer has its copy by now, see TextureUploadRequest.Prepared, so levels nothing else holds go round again
     private void ReleaseCpuCopy(int version)
     {
         if (AssetType != AssetType.Static || _readback == null)
             return;
+        byte[][]? giveBack = null;
         lock (_deliveryLock)
         {
             if (Version != version)
                 return;
+            if (_levelsOwned && _heldSnapshot == null)
+                giveBack = _mipLevels;
+            _levelsOwned = false;
             _pixelData = null!;
             _mipLevels = Array.Empty<byte[]>();
             _heldSnapshot = null;
         }
+        if (giveBack == null)
+            return;
+        foreach (var level in giveBack)
+            PixelBuffers.Return(level);
     }
 
     // off the world thread, decode waits a delivery turn so mass reads don't all decode at once
@@ -1039,29 +1070,20 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
         }
     }
 
+    private static void CheckRgba(byte[] pixels, int width, int height)
+    {
+        if (pixels == null)
+            throw new ArgumentNullException(nameof(pixels));
+        int expectedSize = width * height * 4;
+        if (pixels.Length < expectedSize)
+            throw new ArgumentException($"Pixel data too small. Expected at least {expectedSize} bytes, got {pixels.Length}");
+    }
+
     // RGBA8, 4 bytes per pixel
     public void SetImageData(byte[] pixels, int width, int height, bool mipmaps = false)
     {
-        if (pixels == null)
-        {
-            throw new ArgumentNullException(nameof(pixels));
-        }
-
-        int expectedSize = width * height * 4;
-        if (pixels.Length < expectedSize)
-        {
-            throw new ArgumentException($"Pixel data too small. Expected at least {expectedSize} bytes, got {pixels.Length}");
-        }
-
-        _pixelData = pixels;
-        _mipLevels = new[] { pixels };
-        _width = width;
-        _height = height;
-        _hasMipmaps = mipmaps;
-        PixelFormat = TextureFormatKind.RGBA8;
-        Version++;
-
-        Upload(generateMipmaps: mipmaps);
+        CheckRgba(pixels, width, height);
+        Assign(new[] { pixels }, width, height, mipmaps, TextureFormatKind.RGBA8, owned: false, generateMipmaps: mipmaps);
     }
 
     // RGBA half floats, 8 bytes per pixel, rows top-down
@@ -1074,15 +1096,7 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
         if (rgbaHalf.LongLength < expectedSize)
             throw new ArgumentException($"Pixel data too small. Expected at least {expectedSize} bytes, got {rgbaHalf.LongLength}");
 
-        _pixelData = rgbaHalf;
-        _mipLevels = new[] { rgbaHalf };
-        _width = width;
-        _height = height;
-        _hasMipmaps = mipmaps;
-        PixelFormat = TextureFormatKind.RGBA16F;
-        Version++;
-
-        Upload(generateMipmaps: mipmaps);
+        Assign(new[] { rgbaHalf }, width, height, mipmaps, TextureFormatKind.RGBA16F, owned: false, generateMipmaps: mipmaps);
     }
 
     public void SetMipData(byte[][] levels, int width, int height)
@@ -1090,15 +1104,26 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
         if (levels == null || levels.Length == 0)
             throw new ArgumentException("At least the base mip level is required", nameof(levels));
 
-        _mipLevels = levels;
-        _pixelData = levels[0];
-        _width = width;
-        _height = height;
-        _hasMipmaps = levels.Length > 1;
-        PixelFormat = TextureFormatKind.RGBA8;
-        Version++;
+        Assign(levels, width, height, levels.Length > 1, TextureFormatKind.RGBA8, owned: false, generateMipmaps: false);
+    }
 
-        Upload(generateMipmaps: false);
+    // the one place the levels change, under the delivery lock so a release for an older version never takes these
+    private void Assign(byte[][] levels, int width, int height, bool mipmaps, TextureFormatKind format, bool owned, bool generateMipmaps)
+    {
+        lock (_deliveryLock)
+        {
+            _mipLevels = levels;
+            _pixelData = levels[0];
+            _width = width;
+            _height = height;
+            _hasMipmaps = mipmaps;
+            PixelFormat = format;
+            _levelsOwned = owned;
+            _heldSnapshot = null;
+            Version++;
+        }
+
+        Upload(generateMipmaps);
     }
 
     private void Upload(bool generateMipmaps)
@@ -1175,6 +1200,9 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
     public override void Unload()
     {
         SetAnimation(null);
+        // whatever the hook may still be reading goes to the collector, not round again
+        lock (_deliveryLock)
+            _levelsOwned = false;
         _pixelData = null!;
         _mipLevels = Array.Empty<byte[]>();
         _width = 0;

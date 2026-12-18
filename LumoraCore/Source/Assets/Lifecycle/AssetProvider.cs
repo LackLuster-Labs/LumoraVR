@@ -426,17 +426,25 @@ public abstract class AssetProvider<A> : Component, IAssetProvider<A> where A : 
                 return null!;
             }
 
-            var filePath = ResolveResourcePath(resourceRoot, relativePath);
+            // a refresh runs on the world thread and an icon's took 971 ms with the machine paging, every one of these
+            // asked the disk again. what the game folder holds doesnt change while it runs, so each path is asked once
+            // -xlinka
+            string key = resourceRoot + "|" + relativePath;
+            if (!ResolvedResources.TryGetValue(key, out var filePath))
+            {
+                filePath = ResolveResourcePath(resourceRoot, relativePath);
+                // expected in a .pck export, bytes live in the VFS and the asset hook loads it through ResourceLoader
+                // Debug not Warn, its not a problem -xlinka
+                if (filePath != null && !File.Exists(filePath))
+                    LumoraLogger.Debug($"AssetProvider: Resource not on disk at '{filePath}' for {assetURL} (loads from pack)");
+                if (ResolvedResources.Count >= 4096)
+                    ResolvedResources.Clear();
+                ResolvedResources[key] = filePath;
+            }
             if (filePath == null)
             {
                 LumoraLogger.Warn($"AssetProvider: refused a resource address that leaves the game folder: {assetURL}");
                 return null!;
-            }
-            if (!File.Exists(filePath))
-            {
-                // expected in a .pck export, bytes live in the VFS and the asset hook loads it through ResourceLoader
-                // Debug not Warn, its not a problem -xlinka
-                LumoraLogger.Debug($"AssetProvider: Resource not on disk at '{filePath}' for {assetURL} (loads from pack)");
             }
             return new Uri(filePath);
         }
@@ -458,6 +466,9 @@ public abstract class AssetProvider<A> : Component, IAssetProvider<A> where A : 
 
         return assetURL;
     }
+
+    // one per asset type, keyed by root and path, null for a refused path
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string?> ResolvedResources = new(StringComparer.Ordinal);
 
     // null when the path climbs out of the game folder or names a drive or share of its own, a res address comes from
     // world data like any other and must not read the rest of the disk

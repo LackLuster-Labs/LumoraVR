@@ -376,8 +376,16 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
             var direct = TryCpuEncodeLevels(request, out var blocks);
             if (direct != null)
             {
-                if (cachePath != null)
-                    onDisk = TryWriteCache(cachePath, direct.GetWidth(), direct.GetHeight(), direct.GetFormat(), direct.HasMipmaps(), blocks!);
+                try
+                {
+                    if (cachePath != null)
+                        onDisk = TryWriteCache(cachePath, direct.GetWidth(), direct.GetHeight(), direct.GetFormat(), direct.HasMipmaps(), blocks!);
+                }
+                finally
+                {
+                    // the picture holds its own copy and the cache file is written
+                    PixelBuffers.Return(blocks);
+                }
                 return direct;
             }
         }
@@ -491,17 +499,26 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
                 return null;
 
             long started = System.Diagnostics.Stopwatch.GetTimestamp();
-            byte[] source = image.GetData();
-            var destination = new byte[layout[levels]];
-            for (int level = 0; level < levels; level++)
+            byte[] source = Lumora.Godot.Helpers.GodotImageLoader.PixelsOf(image);
+            var destination = PixelBuffers.Rent(checked((int)layout[levels]));
+            Image? encoded;
+            try
             {
-                int levelWidth = System.Math.Max(1, width >> level);
-                int levelHeight = System.Math.Max(1, height >> level);
-                int sourceOffset = level == 0 ? 0 : (int)image.GetMipmapOffset(level);
-                EncodeLevel(target, source, sourceOffset, levelWidth, levelHeight, !request.IsNormalMap, destination, (int)layout[level]);
+                for (int level = 0; level < levels; level++)
+                {
+                    int levelWidth = System.Math.Max(1, width >> level);
+                    int levelHeight = System.Math.Max(1, height >> level);
+                    int sourceOffset = level == 0 ? 0 : (int)image.GetMipmapOffset(level);
+                    EncodeLevel(target, source, sourceOffset, levelWidth, levelHeight, !request.IsNormalMap, destination, (int)layout[level]);
+                }
+                encoded = Image.CreateFromData(width, height, mipmaps, target, destination);
             }
-
-            var encoded = Image.CreateFromData(width, height, mipmaps, target, destination);
+            finally
+            {
+                // both copied into the picture's own memory or no longer wanted
+                PixelBuffers.Return(source);
+                PixelBuffers.Return(destination);
+            }
             if (encoded == null || encoded.IsEmpty() || encoded.GetFormat() != target)
             {
                 encoded?.Dispose();
@@ -568,14 +585,16 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
                 return null;
 
             long started = System.Diagnostics.Stopwatch.GetTimestamp();
-            var destination = new byte[layout[count]];
+            // from PixelBuffers, the caller hands it back once the cache file is written
+            var destination = PixelBuffers.Rent(checked((int)layout[count]));
 
             // made levels take turns in one buffer, each is read once for the next level and its blocks. rented, a
             // fresh one per picture was a third of its pixels again in large garbage - xlinka
+            // exact size from PixelBuffers, the shared pool rounded a 4k one up to 32 MB and let it go on its own clock
             byte[]? made = null;
             int firstBytes = System.Math.Max(1, width >> 1) * System.Math.Max(1, height >> 1) * 4;
             if (mipmaps && !chain && count > 1)
-                made = System.Buffers.ArrayPool<byte>.Shared.Rent(firstBytes + System.Math.Max(1, width >> 2) * System.Math.Max(1, height >> 2) * 4);
+                made = PixelBuffers.Rent(firstBytes + System.Math.Max(1, width >> 2) * System.Math.Max(1, height >> 2) * 4);
 
             byte[] source = levels[0];
             int sourceOffset = 0;
@@ -597,13 +616,13 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
                 }
                 EncodeLevel(target, source, sourceOffset, levelWidth, levelHeight, !request.IsNormalMap, destination, (int)layout[level]);
             }
-            if (made != null)
-                System.Buffers.ArrayPool<byte>.Shared.Return(made);
+            PixelBuffers.Return(made);
 
             var encoded = Image.CreateFromData(width, height, mipmaps, target, destination);
             if (encoded == null || encoded.IsEmpty() || encoded.GetFormat() != target)
             {
                 encoded?.Dispose();
+                PixelBuffers.Return(destination);
                 return null;
             }
             blocks = destination;
@@ -694,16 +713,24 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
             foreach (var level in levels)
                 total += level?.LongLength ?? 0;
 
-            var packed = new byte[total];
-            int offset = 0;
-            foreach (var level in levels)
+            // every byte written, the picture takes its own copy and this one goes round again
+            var packed = PixelBuffers.Rent(checked((int)total));
+            try
             {
-                if (level == null)
-                    continue;
-                Buffer.BlockCopy(level, 0, packed, offset, level.Length);
-                offset += level.Length;
+                int offset = 0;
+                foreach (var level in levels)
+                {
+                    if (level == null)
+                        continue;
+                    Buffer.BlockCopy(level, 0, packed, offset, level.Length);
+                    offset += level.Length;
+                }
+                return Image.CreateFromData(width, height, true, format, packed);
             }
-            return Image.CreateFromData(width, height, true, format, packed);
+            finally
+            {
+                PixelBuffers.Return(packed);
+            }
         }
 
         var image = Image.CreateFromData(width, height, false, format, levels[0]);
@@ -952,8 +979,24 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
             if (width <= 0 || height <= 0 || length <= 0 || length > stream.Length - stream.Position)
                 return false;
 
-            var data = reader.ReadBytes(length);
-            image = Image.CreateFromData(width, height, mipmaps, format, data);
+            // the blocks only live till the picture has its own copy
+            var data = PixelBuffers.Rent(length);
+            try
+            {
+                int got = 0;
+                while (got < length)
+                {
+                    int read = reader.Read(data, got, length - got);
+                    if (read <= 0)
+                        return false;
+                    got += read;
+                }
+                image = Image.CreateFromData(width, height, mipmaps, format, data);
+            }
+            finally
+            {
+                PixelBuffers.Return(data);
+            }
             return image != null;
         }
         catch (Exception ex)
@@ -965,10 +1008,17 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
 
     private static bool TryWriteCache(string path, Image image)
     {
-        var data = image.GetData();
+        var data = Lumora.Godot.Helpers.GodotImageLoader.PixelsOf(image);
         if (data == null || data.Length == 0)
             return false;
-        return TryWriteCache(path, image.GetWidth(), image.GetHeight(), image.GetFormat(), image.HasMipmaps(), data);
+        try
+        {
+            return TryWriteCache(path, image.GetWidth(), image.GetHeight(), image.GetFormat(), image.HasMipmaps(), data);
+        }
+        finally
+        {
+            PixelBuffers.Return(data);
+        }
     }
 
     public static bool WriteBlockCache(string path, int width, int height, TextureFormatKind format, bool mipmaps, byte[] blocks)

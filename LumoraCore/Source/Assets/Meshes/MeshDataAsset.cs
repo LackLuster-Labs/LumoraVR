@@ -63,6 +63,11 @@ public class MeshDataAsset : ImplementableAsset<IMeshAssetHook>
         ".fbx", ".dae", ".blend", ".3ds", ".ase", ".x", ".gltf", ".glb", ".vrm", ".lwo", ".lws", ".ms3d",
     };
 
+    // an avatar's fifty meshes all decoded at once on the pool, beside its pictures, and the frame paid for the cores
+    // as many at a time as pictures get, see TextureAsset.DeliveryTurns -xlinka
+    private static readonly System.Threading.SemaphoreSlim BufferTurns = new(
+        Engine.UseConstrainedResources ? 2 : System.Math.Clamp(Environment.ProcessorCount / 2, 2, 6));
+
     private static bool NeedsSourceParseGate(string ext)
     {
         foreach (var format in SceneFormats)
@@ -90,7 +95,15 @@ public class MeshDataAsset : ImplementableAsset<IMeshAssetHook>
         PhosMesh? mesh;
         if (!NeedsSourceParseGate(ext))
         {
-            mesh = await DecodeOffThread(() => MeshDecoder.Decode(bytes, ext, descriptor.MeshIndex)).ConfigureAwait(false);
+            await BufferTurns.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                mesh = await DecodeOffThread(() => MeshDecoder.Decode(bytes, ext, descriptor.MeshIndex)).ConfigureAwait(false);
+            }
+            finally
+            {
+                BufferTurns.Release();
+            }
         }
         else
         {

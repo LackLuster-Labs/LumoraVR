@@ -120,6 +120,7 @@ public class AssetManager : IDisposable
     public void Update(float deltaTime)
     {
         TexturePixelCache.Tick();
+        PixelBuffers.Tick();
         LateCloudParts.Tick(this);
         AssetUnloads.Pump();
 
