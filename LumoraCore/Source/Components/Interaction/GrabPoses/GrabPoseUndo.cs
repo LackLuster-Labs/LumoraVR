@@ -149,6 +149,31 @@ internal sealed class GrabPoseUndo : IUndoBatch, IUndoTargetQuery, IUndoRetarget
         return step;
     }
 
+    // copies made in one press come and go in one step - xlinka
+    public static GrabPoseUndo AddedMany(GrabPoseEditor editor, LocaleText what, List<GrabPose> poses)
+    {
+        var group = editor.Group is { } open ? KeyOf(open) : null;
+        var list = editor.Listed()!;
+        var made = new List<(PoseKey Key, int At)>();
+        foreach (var pose in poses)
+            made.Add((KeyOf(pose), list.IndexOf(pose)));
+        GrabPoseUndo step = null!;
+        step = new GrabPoseUndo(editor, what, group, made.Count > 0 ? made[0].Key : null, () =>
+        {
+            bool any = false;
+            for (int i = made.Count - 1; i >= 0; i--)
+                any |= Remove(step, made[i].Key);
+            return any;
+        }, () =>
+        {
+            bool any = false;
+            foreach (var (key, at) in made)
+                any |= Insert(step, key, at);
+            return any;
+        });
+        return step;
+    }
+
     public static GrabPoseUndo? Removed(GrabPoseEditor editor, LocaleText what, GrabPose pose)
     {
         var key = KeyOf(pose);

@@ -31,16 +31,21 @@ public sealed partial class GrabPoseEditor
     private const float SectionHeight = 36f;
     private const float Arrow = 12f;
     private const float SlowBlend = 0.4f;
+    private const float IconSize = 15f;
+    private const float SlideStep = 0.01f;
+    private const float TurnStep = 15f;
+    private const float TimeStep = 0.05f;
 
     internal enum Section
     {
         Hands,
         Sliding,
+        Copies,
         Groups,
         Speed,
     }
 
-    private static readonly Section[] Sections = { Section.Hands, Section.Sliding, Section.Groups, Section.Speed };
+    private static readonly Section[] Sections = { Section.Hands, Section.Sliding, Section.Copies, Section.Groups, Section.Speed };
 
     private const string OpenKey = "GrabPose.OpenSections";
 
@@ -50,10 +55,21 @@ public sealed partial class GrabPoseEditor
     private FontProvider? _strong;
     private ImageProvider? _shut;
     private ImageProvider? _opened;
+    private ImageProvider? _playIcon;
     private Slot? _rows;
     private string _built = string.Empty;
-    private readonly List<(SettingsChip Chip, bool Primary, Func<bool>? On, Func<bool>? Can)> _chips = new();
+    private readonly List<(SettingsChip Chip, bool Primary, bool Danger, Image? Icon, Func<bool>? On, Func<bool>? Can)> _chips = new();
     private readonly List<(Text Text, Func<string> Says)> _live = new();
+
+    // the slide and turn arrows over the item, only while the builder has this ticked. not kept, every editor starts with
+    // them off so they never show by themselves - xlinka
+    private bool _showAxes;
+    // the pose "Your own" was pressed for, its two ends marked with the ghost hand
+    private GrabPose? _ownFor;
+    private float3? _oneEnd;
+    private bool _mirrorLeftRight = true, _mirrorUpDown, _mirrorFrontBack;
+    private SlideWay _roundWay = SlideWay.Up;
+    private int _roundCount = 3;
 
     internal PanelShell? Panel => _shell;
 
@@ -72,13 +88,16 @@ public sealed partial class GrabPoseEditor
         _shell = slot.AttachComponent<PanelShell>();
         _shell.Title.Value = GrabPoseLocale.Title.Resolve() + ": " + (_item?.Slot?.Name.Value ?? string.Empty);
         _shell.Size.Value = new float2(PanelWidth, 400f);
-        _shell.DrawOverWorld();
+        // the backing every inspector window has, solid from behind. drawn over the world it showed its rows through
+        // the back - xlinka
+        slot.GetOrAttachComponent<UITheme>().ApplyTo(_shell);
         _shell.CloseRequested += _ => End();
         var fonts = slot.AddSlot("Fonts");
         _regular = Font(fonts, DashTheme.FontRegular);
         _strong = Font(fonts, DashTheme.FontSemibold);
         _shut = Icon(fonts, "forward");
         _opened = Icon(fonts, "chevron-down");
+        _playIcon = Icon(fonts, "media-play");
         _shell.Font.Target = _strong;
         PlacePanel(slot);
         RefreshPanel();
@@ -148,6 +167,7 @@ public sealed partial class GrabPoseEditor
     {
         Section.Hands => GrabPoseLocale.Hands,
         Section.Sliding => GrabPoseLocale.Sliding,
+        Section.Copies => GrabPoseLocale.Copies,
         Section.Groups => GrabPoseLocale.TriggerAndGroups,
         _ => GrabPoseLocale.Speed,
     };
@@ -166,12 +186,15 @@ public sealed partial class GrabPoseEditor
                 break;
             case Section.Sliding:
                 var way = WayOf(pose);
-                says.Add((way switch { SlideWay.Up => GrabPoseLocale.SlideUp, SlideWay.Side => GrabPoseLocale.SlideSide, SlideWay.Deep => GrabPoseLocale.SlideDeep, _ => GrabPoseLocale.No }).Resolve());
-                if (way == SlideWay.None)
+                says.Add((Own(pose) ? GrabPoseLocale.SlideOwn : way switch { SlideWay.Up => GrabPoseLocale.SlideUp, SlideWay.Side => GrabPoseLocale.SlideSide, SlideWay.Deep => GrabPoseLocale.SlideDeep, _ => GrabPoseLocale.No }).Resolve());
+                if (pose.TurnsRound)
+                    says.Add(TurnText());
+                if (!pose.Slides)
                     break;
-                if (pose.TurnMax.Value > pose.TurnMin.Value)
-                    says.Add((pose.TurnMax.Value - pose.TurnMin.Value > 359f ? GrabPoseLocale.TurnFull : GrabPoseLocale.TurnHalf).Resolve());
                 says.Add(NameOf(pose.SlideWhen.Value).Resolve());
+                break;
+            case Section.Copies:
+                says.Add(GrabPoseLocale.PoseCount(Listed()?.Count ?? 0).Resolve());
                 break;
             case Section.Groups:
                 foreach (var group in item.Groups)
@@ -181,8 +204,10 @@ public sealed partial class GrabPoseEditor
                 break;
             default:
                 float time = pose.BlendTime.Value;
-                says.Add(time <= 0f ? GrabPoseLocale.SpeedNow.Resolve() : time == GrabPose.DefaultBlendTime ? GrabPoseLocale.SpeedQuick.Resolve()
-                    : time == SlowBlend ? GrabPoseLocale.SpeedSlow.Resolve() : time.ToString("0.##") + " s");
+                if (time <= 0f || time == GrabPose.DefaultBlendTime || time == SlowBlend)
+                    says.Add((time <= 0f ? GrabPoseLocale.SpeedNow : time == GrabPose.DefaultBlendTime ? GrabPoseLocale.SpeedQuick : GrabPoseLocale.SpeedSlow).Resolve());
+                if (time > 0f)
+                    says.Add(TimeText());
                 break;
         }
         return string.Join("  ·  ", says);
@@ -200,6 +225,13 @@ public sealed partial class GrabPoseEditor
         GrabPoseSlide.LightSqueeze => GrabPoseLocale.WhenLight,
         GrabPoseSlide.WhenGrabbed => GrabPoseLocale.WhenGrabbed,
         _ => GrabPoseLocale.WhenAlways,
+    };
+
+    private static LocaleText NameOfAxis(SlideWay way) => way switch
+    {
+        SlideWay.Side => GrabPoseLocale.AxisSide,
+        SlideWay.Deep => GrabPoseLocale.AxisDeep,
+        _ => GrabPoseLocale.AxisUp,
     };
 
     private string NameOf(GrabPoseGroup group)
@@ -231,7 +263,8 @@ public sealed partial class GrabPoseEditor
             text.Append((int)group.Follows.Value).Append(ReferenceEquals(group, Group) ? '*' : ' ');
         text.Append('/').Append(Listed()?.Count ?? 0).Append(Group == null ? 'h' : 'g');
         if (pose != null)
-            text.Append((int)pose.Hand.Value).Append(pose.PlacesHand.Value ? 'p' : '-').Append(WayOf(pose) == SlideWay.None ? '-' : 's');
+            text.Append((int)pose.Hand.Value).Append(pose.PlacesHand.Value ? 'p' : '-').Append(pose.SlidesAlong ? 's' : '-')
+                .Append(pose.TurnsRound ? 't' : '-').Append(Own(pose) ? 'o' : '-');
         else
             text.Append('e');
         foreach (var section in Sections)
@@ -255,19 +288,24 @@ public sealed partial class GrabPoseEditor
             if (text.Content.Value != now)
                 text.Content.Value = now;
         }
-        foreach (var (chip, primary, on, can) in _chips)
-            Paint(chip, primary, on?.Invoke() == true, can?.Invoke() != false);
+        foreach (var (chip, primary, danger, icon, on, can) in _chips)
+            Paint(chip, icon, primary, danger, on?.Invoke() == true, can?.Invoke() != false);
     }
 
-    private static void Paint(SettingsChip chip, bool primary, bool on, bool can)
+    private static void Paint(SettingsChip chip, Image? icon, bool primary, bool danger, bool on, bool can)
     {
         chip.SetInteractable(can);
+        color ink;
         if (primary)
-            chip.SetPaint(DashTheme.Accent, DashTheme.AccentHover, DashTheme.Outline, DashTheme.OnAccent);
+            chip.SetPaint(DashTheme.Accent, DashTheme.AccentHover, DashTheme.Outline, ink = DashTheme.OnAccent);
+        else if (danger)
+            chip.SetPaint(DashTheme.Negative.WithAlpha(0.14f), DashTheme.Negative.WithAlpha(0.26f), DashTheme.Negative.WithAlpha(0.45f), ink = can ? DashTheme.NegativeHover : DashTheme.TextMuted);
         else if (on)
-            chip.SetPaint(DashTheme.AccentSoft, DashTheme.AccentSoft, DashTheme.Accent, DashTheme.Text, 1.5f);
+            chip.SetPaint(DashTheme.AccentSoft, DashTheme.AccentSoft, DashTheme.Accent, ink = DashTheme.Text, 1.5f);
         else
-            chip.SetPaint(DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.Outline, can ? DashTheme.TextDim : DashTheme.TextMuted);
+            chip.SetPaint(DashTheme.Surface, DashTheme.SurfaceHover, DashTheme.Outline, ink = can ? DashTheme.TextDim : DashTheme.TextMuted);
+        if (icon != null && icon.Tint.Value != ink)
+            icon.Tint.Value = ink;
     }
 
     private void BuildRows()
@@ -281,6 +319,10 @@ public sealed partial class GrabPoseEditor
         float y = 12f;
         _live.Add((Lines("Words", DashTheme.FontBody, DashTheme.Text, WordsHeight, ref y), () => Words));
         y += 8f;
+
+        // what is being worked on comes first, so a step is never edited thinking it is the hold
+        if (_item!.Groups.Count > 0)
+            BuildPicker(ref y);
 
         var pose = Chosen();
         if (pose != null)
@@ -302,14 +344,19 @@ public sealed partial class GrabPoseEditor
             _shell.Size.Value = size;
     }
 
+    private void BuildPicker(ref float y)
+    {
+        var row = Row(GrabPoseLocale.Working, ref y);
+        row.Add(GrabPoseLocale.Hold, BackToHold, () => Group == null, weight: 1.2f);
+        foreach (var group in _item!.Groups)
+            row.Add(NameOf(group), () => Select(group, 0), () => ReferenceEquals(Group, group));
+        row.Add(GrabPoseLocale.AddGroup, () => AddGroup(GrabPoseFollow.Nothing), weight: 1.2f);
+        row.Lay();
+        y += 4f;
+    }
+
     private void BuildPose(GrabPose pose, ref float y)
     {
-        float third = (Width - Between * 2f) / 3f;
-        Button(GrabPoseLocale.Close, CloseFingers, Pad, y, third, primary: true);
-        Button(GrabPoseLocale.Open, OpenHand, Pad + third + Between, y, third);
-        Button(GrabPoseLocale.CopyMine, CopyMine, Pad + (third + Between) * 2f, y, third, on: () => Copying);
-        y += ButtonHeight + 8f;
-
         var shown = Row(GrabPoseLocale.Showing, ref y);
         shown.Add(GrabPoseLocale.Left, () => ShowSide(Chirality.Left), () => _side == Chirality.Left, () => Chosen()?.Fits(Chirality.Left) == true);
         shown.Add(GrabPoseLocale.Right, () => ShowSide(Chirality.Right), () => _side == Chirality.Right, () => Chosen()?.Fits(Chirality.Right) == true);
@@ -321,16 +368,23 @@ public sealed partial class GrabPoseEditor
             moves.Add(NameOf(type), () => ToggleFinger(type), () => Chosen()?.Finger(type).Posed.Value == true);
         moves.Lay();
 
-        if (Group == null)
+        // the presets act on the fingers ticked just above, so they sit under them and say what they are
+        var presets = Row(GrabPoseLocale.Presets, ref y);
+        // a preset that asked lights up till it is pressed again or the ask runs out
+        presets.Add(GrabPoseLocale.Close, CloseFingers, () => Armed(nameof(CloseFingers)));
+        presets.Add(GrabPoseLocale.Open, OpenHand, () => Armed(nameof(OpenHand)));
+        presets.Add(GrabPoseLocale.CopyMine, CopyMine, () => Copying);
+        presets.Lay();
+
+        int count = Listed()?.Count ?? 0;
+        if (Group != null)
+            Numbers(GrabPoseLocale.Step, count, ref y);
+        else if (count > 1)
+            Numbers(GrabPoseLocale.Pose, count, ref y);
+        else
         {
-            int count = Listed()?.Count ?? 0;
-            if (count > 1)
-                Numbers(GrabPoseLocale.Pose, count, ref y);
-            else
-            {
-                Chip(GrabPoseLocale.Another.Resolve(), AddPose, Pad, y, Width);
-                y += RowPitch;
-            }
+            Chip(GrabPoseLocale.Another.Resolve(), AddPose, Pad, y, Width);
+            y += RowPitch;
         }
 
         y += 6f;
@@ -347,6 +401,7 @@ public sealed partial class GrabPoseEditor
             {
                 case Section.Hands: BuildHands(pose, ref y); break;
                 case Section.Sliding: BuildSliding(pose, ref y); break;
+                case Section.Copies: BuildCopies(ref y); break;
                 case Section.Groups: BuildGroups(ref y); break;
                 default: BuildSpeed(ref y); break;
             }
@@ -378,6 +433,14 @@ public sealed partial class GrabPoseEditor
             _peek = null;
     }
 
+    private static bool Cardinal(float3 axis)
+    {
+        float x = MathF.Abs(axis.x), y = MathF.Abs(axis.y), z = MathF.Abs(axis.z), most = MathF.Max(x, MathF.Max(y, z));
+        return most >= 0.999f * MathF.Sqrt(axis.LengthSquared);
+    }
+
+    private bool Own(GrabPose pose) => ReferenceEquals(_ownFor, pose) || pose.SlidesAlong && !Cardinal(pose.SlideAxis.Value);
+
     private void BuildSliding(GrabPose pose, ref float y)
     {
         if (!pose.PlacesHand.Value)
@@ -386,53 +449,175 @@ public sealed partial class GrabPoseEditor
             return;
         }
         var slides = Row(GrabPoseLocale.Slides, ref y);
-        slides.Add(GrabPoseLocale.No, () => SlideAlong(SlideWay.None), () => Is(SlideWay.None), weight: 0.7f);
-        slides.Add(GrabPoseLocale.SlideUp, () => SlideAlong(SlideWay.Up), () => Is(SlideWay.Up));
-        slides.Add(GrabPoseLocale.SlideSide, () => SlideAlong(SlideWay.Side), () => Is(SlideWay.Side));
-        slides.Add(GrabPoseLocale.SlideDeep, () => SlideAlong(SlideWay.Deep), () => Is(SlideWay.Deep));
+        slides.Add(GrabPoseLocale.No, () => { _ownFor = null; SlideAlong(SlideWay.None); }, () => Chosen() is { } p && !Own(p) && Is(SlideWay.None), weight: 0.6f);
+        foreach (var way in new[] { SlideWay.Up, SlideWay.Side, SlideWay.Deep })
+            slides.Add(way switch { SlideWay.Up => GrabPoseLocale.SlideUp, SlideWay.Side => GrabPoseLocale.SlideSide, _ => GrabPoseLocale.SlideDeep },
+                () => { _ownFor = null; SlideAlong(way); }, () => Chosen() is { } p && !Own(p) && Is(way));
+        slides.Add(GrabPoseLocale.SlideOwn, OwnSlide, () => Chosen() is { } p && Own(p), weight: 0.85f);
         slides.Lay();
-        if (WayOf(pose) == SlideWay.None)
+        if (Own(pose))
         {
-            Note(GrabPoseLocale.SlideNote, ref y);
-            return;
+            var ends = Row(GrabPoseLocale.Ends, ref y);
+            ends.Add(GrabPoseLocale.OneEnd, () => MarkEnd(true), () => _oneEnd != null && ReferenceEquals(_ownFor, Chosen()));
+            ends.Add(GrabPoseLocale.OtherEnd, () => MarkEnd(false), can: () => _oneEnd != null && ReferenceEquals(_ownFor, Chosen()));
+            ends.Lay();
         }
+        if (pose.SlidesAlong)
+        {
+            var reach = Row(GrabPoseLocale.Reaches, ref y);
+            reach.Add("−", () => Reach(-SlideStep), weight: 0.45f);
+            reach.Value(ReachText, 1.1f);
+            reach.Add("+", () => Reach(SlideStep), weight: 0.45f);
+            reach.Add(GrabPoseLocale.Whole, () => SlideAlong(WayOf(Chosen()!)), can: () => Chosen() is { } p && !Own(p), weight: 1.2f);
+            reach.Lay();
+        }
+        // turning goes on and off by itself, with or without a slide - xlinka
         var turns = Row(GrabPoseLocale.Turns, ref y);
-        turns.Add(GrabPoseLocale.No, () => TurnRound(0f), () => Chosen()?.TurnMax.Value == 0f, weight: 0.7f);
+        turns.Add(GrabPoseLocale.No, () => TurnRound(0f), () => Chosen()?.TurnsRound == false, weight: 0.6f);
         turns.Add(GrabPoseLocale.TurnHalf, () => TurnRound(90f), () => Chosen()?.TurnMax.Value == 90f);
         turns.Add(GrabPoseLocale.TurnFull, () => TurnRound(180f), () => Chosen()?.TurnMax.Value == 180f);
+        turns.Add("−", () => TurnBy(-TurnStep), can: () => Chosen()?.TurnsRound == true, weight: 0.45f);
+        turns.Value(TurnText, 0.75f);
+        turns.Add("+", () => TurnBy(TurnStep), weight: 0.45f);
         turns.Lay();
-        var when = Row(GrabPoseLocale.When, ref y);
-        foreach (var way in new[] { GrabPoseSlide.Always, GrabPoseSlide.LightSqueeze, GrabPoseSlide.WhenGrabbed })
-            when.Add(NameOf(way), () => SlideIn(way), () => Chosen()?.SlideWhen.Value == way);
-        when.Lay();
+        if (pose.TurnsRound)
+        {
+            var about = Row(GrabPoseLocale.TurnAxis, ref y);
+            about.Add(GrabPoseLocale.SlideLine, () => { if (Chosen() is { SlidesAlong: true } p) SetTurn(p.SlideAxis.Value, p.TurnMin.Value, p.TurnMax.Value); },
+                () => Chosen() is { } p && p.SlidesAlong && TurnsAlongSlide(p), () => Chosen()?.SlidesAlong == true);
+            foreach (var way in new[] { SlideWay.Up, SlideWay.Side, SlideWay.Deep })
+                about.Add(NameOfAxis(way), () => TurnAbout(way), () => Chosen() is { } p && !(p.SlidesAlong && TurnsAlongSlide(p)) && TurnWayOf(p) == way);
+            about.Lay();
+        }
+        if (pose.Slides)
+        {
+            var when = Row(GrabPoseLocale.When, ref y);
+            foreach (var way in new[] { GrabPoseSlide.Always, GrabPoseSlide.LightSqueeze, GrabPoseSlide.WhenGrabbed })
+                when.Add(NameOf(way), () => SlideIn(way), () => Chosen()?.SlideWhen.Value == way);
+            when.Lay();
+        }
+        var axes = Row(GrabPoseLocale.Axes, ref y);
+        axes.Add(GrabPoseLocale.ShowAxes, ToggleAxes, () => _showAxes);
+        axes.Lay();
+        if (!pose.Slides)
+            Note(GrabPoseLocale.SlideNote, ref y);
+    }
+
+    private static bool TurnsAlongSlide(GrabPose pose)
+    {
+        var turn = pose.TurnAxis.Value;
+        if (turn.LengthSquared < 1e-10f)
+            return true;
+        var slide = pose.SlideAxis.Value;
+        return slide.LengthSquared > 1e-10f && MathF.Abs(float3.Dot(turn.Normalized, slide.Normalized)) > 0.999f;
+    }
+
+    private void ToggleAxes() => _showAxes = !_showAxes;
+
+    private void OwnSlide()
+    {
+        _ownFor = Chosen();
+        _oneEnd = null;
+    }
+
+    // move the ghost hand to one end and mark it, then to the other. the line between is the slide, and it reaches
+    // from the first mark to where the hand sits now. both in the items space, as the pose keeps its hand - xlinka
+    private void MarkEnd(bool first)
+    {
+        if (Chosen() is not { } pose || !ReferenceEquals(_ownFor, pose))
+            return;
+        var at = pose.Position.Value;
+        if (first || _oneEnd == null)
+        {
+            _oneEnd = at;
+            Say(GrabPoseLocale.OneEndMarked);
+            return;
+        }
+        var line = at - _oneEnd.Value;
+        if (line.LengthSquared < 1e-6f)
+            return;
+        var along = line.Normalized;
+        float from = float3.Dot(_oneEnd.Value - at, along);
+        _oneEnd = null;
+        SetSlide(along, MathF.Min(from, 0f), MathF.Max(from, 0f));
+        Say(GrabPoseLocale.EndsMarked);
+    }
+
+    private void Reach(float by)
+    {
+        if (Chosen() is not { SlidesAlong: true } pose)
+            return;
+        float mid = (pose.SlideMax.Value + pose.SlideMin.Value) * 0.5f;
+        float half = MathF.Max(SlideStep, (pose.SlideMax.Value - pose.SlideMin.Value) * 0.5f + by);
+        SetSlide(pose.SlideAxis.Value, mid - half, mid + half);
+    }
+
+    private string ReachText()
+    {
+        if (Chosen() is not { SlidesAlong: true } pose)
+            return string.Empty;
+        float min = pose.SlideMin.Value * 100f, max = pose.SlideMax.Value * 100f;
+        return MathF.Abs(min + max) < 0.05f ? "±" + max.ToString("0.#") + " cm" : GrabPoseLocale.ReachBetween(min.ToString("0.#"), max.ToString("0.#")).Resolve();
+    }
+
+    private void TurnBy(float by)
+    {
+        float now = Chosen() is { TurnsRound: true } pose ? pose.TurnMax.Value : 0f;
+        TurnRound(System.Math.Clamp(now + by, 0f, 180f));
+    }
+
+    private string TurnText() => Chosen() is { TurnsRound: true } pose ? "±" + pose.TurnMax.Value.ToString("0") + "°" : "0°";
+
+    private void TimeBy(float by)
+    {
+        if (Chosen() is { } pose)
+            CloseIn(System.Math.Clamp(MathF.Round((pose.BlendTime.Value + by) / TimeStep) * TimeStep, 0f, 2f));
+    }
+
+    private string TimeText() => Chosen() is { } pose ? pose.BlendTime.Value.ToString("0.00") + " s" : string.Empty;
+
+    private void BuildCopies(ref float y)
+    {
+        var mirror = Row(GrabPoseLocale.MirrorAcross, ref y);
+        mirror.Add(GrabPoseLocale.AcrossLeftRight, () => _mirrorLeftRight = !_mirrorLeftRight, () => _mirrorLeftRight);
+        mirror.Add(GrabPoseLocale.AcrossUpDown, () => _mirrorUpDown = !_mirrorUpDown, () => _mirrorUpDown);
+        mirror.Add(GrabPoseLocale.AcrossFrontBack, () => _mirrorFrontBack = !_mirrorFrontBack, () => _mirrorFrontBack);
+        mirror.Add(GrabPoseLocale.CopyGo, () => CopyMirrored(_mirrorLeftRight, _mirrorUpDown, _mirrorFrontBack),
+            can: () => _mirrorLeftRight || _mirrorUpDown || _mirrorFrontBack, weight: 0.7f);
+        mirror.Lay();
+        var round = Row(GrabPoseLocale.TurnedRound, ref y);
+        foreach (var way in new[] { SlideWay.Up, SlideWay.Side, SlideWay.Deep })
+            round.Add(NameOfAxis(way), () => _roundWay = way, () => _roundWay == way);
+        round.Lay();
+        var many = Row(GrabPoseLocale.HowMany, ref y);
+        many.Add("−", () => _roundCount = System.Math.Max(1, _roundCount - 1), weight: 0.45f);
+        many.Value(() => _roundCount + " × " + (360f / (_roundCount + 1)).ToString("0.#") + "°", 1.3f);
+        many.Add("+", () => _roundCount = System.Math.Min(MostCopies, _roundCount + 1), weight: 0.45f);
+        many.Add(GrabPoseLocale.CopyGo, () => CopyOffset(float3.Zero, floatQ.AxisAngle(AxisOf(_roundWay), MathF.PI * 2f / (_roundCount + 1)), _roundCount), weight: 0.7f);
+        many.Lay();
+        Note(GrabPoseLocale.CopiesNote, ref y);
     }
 
     private void BuildGroups(ref float y)
     {
         var groups = _item!.Groups;
-        if (groups.Count == 0)
+        if (Group == null)
         {
             var make = Row(GrabPoseLocale.Make, ref y);
             make.Add(GrabPoseLocale.TriggerFinger, () => AddGroup(GrabPoseFollow.Trigger));
             make.Add(GrabPoseLocale.AddGroup, () => AddGroup(GrabPoseFollow.Nothing));
             make.Lay();
-            Note(GrabPoseLocale.GroupNote, ref y);
+            if (groups.Count == 0)
+                Note(GrabPoseLocale.GroupNote, ref y);
             return;
         }
-        var row = Row(GrabPoseLocale.Working, ref y);
-        row.Add(GrabPoseLocale.Hold, BackToHold, () => Group == null, weight: 1.2f);
-        foreach (var group in groups)
-            row.Add(NameOf(group), () => Select(group, 0), () => ReferenceEquals(Group, group));
-        row.Add(GrabPoseLocale.AddGroup, () => AddGroup(GrabPoseFollow.Nothing), weight: 1.2f);
-        row.Lay();
-        if (Group == null)
-            return;
-        Numbers(GrabPoseLocale.Step, Listed()?.Count ?? 0, ref y);
         var follows = Row(GrabPoseLocale.Follows, ref y);
         follows.Add(GrabPoseLocale.Nothing, () => Follow(GrabPoseFollow.Nothing), () => Group?.Follows.Value == GrabPoseFollow.Nothing);
         follows.Add(GrabPoseLocale.Trigger, () => Follow(GrabPoseFollow.Trigger), () => Group?.Follows.Value == GrabPoseFollow.Trigger);
         follows.Add(GrabPoseLocale.Grip, () => Follow(GrabPoseFollow.Grip), () => Group?.Follows.Value == GrabPoseFollow.Grip);
         follows.Lay();
+        Chip(GrabPoseLocale.DeleteGroup.Resolve(), DeleteGroup, Pad + LabelWidth, y, Width - LabelWidth, danger: true);
+        y += RowPitch;
     }
 
     private void BuildSpeed(ref float y)
@@ -441,6 +626,9 @@ public sealed partial class GrabPoseEditor
         speed.Add(GrabPoseLocale.SpeedNow, () => CloseIn(0f), () => Chosen()?.BlendTime.Value == 0f);
         speed.Add(GrabPoseLocale.SpeedQuick, () => CloseIn(GrabPose.DefaultBlendTime), () => Chosen()?.BlendTime.Value == GrabPose.DefaultBlendTime);
         speed.Add(GrabPoseLocale.SpeedSlow, () => CloseIn(SlowBlend), () => Chosen()?.BlendTime.Value == SlowBlend);
+        speed.Add("−", () => TimeBy(-TimeStep), can: () => Chosen()?.BlendTime.Value > 0f, weight: 0.45f);
+        speed.Value(TimeText, 0.75f);
+        speed.Add("+", () => TimeBy(TimeStep), weight: 0.45f);
         speed.Lay();
     }
 
@@ -454,10 +642,12 @@ public sealed partial class GrabPoseEditor
         }
         row.Add(GrabPoseLocale.New, AddPose);
         if (Group != null)
-            row.Add(GrabPoseLocale.Play, Play, () => _playing, () => Listed()?.Count > 1);
-        row.Add(GrabPoseLocale.Delete, Group != null && count <= 1 ? DeleteGroup : DeletePose);
+            row.Icon(_playIcon!, Play, () => _playing, () => Listed()?.Count > 1);
+        row.Add(GrabPoseLocale.Delete, Group != null && count <= 1 ? DeleteGroup : DeletePose, danger: true);
         row.Lay();
     }
+
+    private bool Armed(string preset) => _asked == preset && Now <= _askedUntil;
 
     private bool Is(SlideWay way) => Chosen() is { } pose && WayOf(pose) == way;
 
@@ -528,17 +718,36 @@ public sealed partial class GrabPoseEditor
         var chip = SettingsChip.Build(slot, _strong, DashTheme.FontBody, DashTheme.RadiusControl);
         chip.Text.Content.Value = label.Resolve();
         chip.Button.Clicked += (_, _) => Press(press);
-        _chips.Add((chip, primary, on, can));
+        _chips.Add((chip, primary, false, null, on, can));
     }
 
-    private SettingsChip Chip(string words, Action press, float x, float y, float width, Func<bool>? on = null, Func<bool>? can = null)
+    private SettingsChip Chip(string words, Action press, float x, float y, float width, Func<bool>? on = null, Func<bool>? can = null,
+        bool danger = false, ImageProvider? glyph = null)
     {
-        var slot = SettingsUI.Child(_rows!, words, new float2(0f, 1f), new float2(0f, 1f), new float2(x, -(y + ChipHeight)), new float2(x + width, -y));
+        var slot = SettingsUI.Child(_rows!, words.Length > 0 ? words : "Icon", new float2(0f, 1f), new float2(0f, 1f), new float2(x, -(y + ChipHeight)), new float2(x + width, -y));
         var chip = SettingsChip.Build(slot, _regular, DashTheme.FontSmall, DashTheme.RadiusControl);
         chip.Text.Content.Value = words;
+        Image? icon = null;
+        if (glyph != null)
+        {
+            icon = SettingsUI.Child(slot, "Glyph", new float2(0.5f, 0.5f), new float2(0.5f, 0.5f),
+                new float2(-IconSize * 0.5f, -IconSize * 0.5f), new float2(IconSize * 0.5f, IconSize * 0.5f)).AttachComponent<Image>();
+            icon.PreserveAspect.Value = true;
+            icon.HitTarget.Value = false;
+            icon.Texture.Target = glyph;
+        }
         chip.Button.Clicked += (_, _) => Press(press);
-        _chips.Add((chip, false, on, can));
+        _chips.Add((chip, false, danger, icon, on, can));
         return chip;
+    }
+
+    private Text ValueText(Func<string> says, float x, float y, float width)
+    {
+        var text = SettingsUI.Label(_rows!, "Value", _strong, DashTheme.FontSmall, DashTheme.Text, TextHorizontalAlignment.Center,
+            new float2(0f, 1f), new float2(0f, 1f), new float2(x, -(y + ChipHeight)), new float2(x + width, -y), shrinkToFit: true);
+        text.Content.Value = says();
+        _live.Add((text, says));
+        return text;
     }
 
     private void Press(Action act)
@@ -561,7 +770,8 @@ public sealed partial class GrabPoseEditor
     {
         private readonly GrabPoseEditor _editor;
         private readonly float _y;
-        private readonly List<(string Words, Action Press, Func<bool>? On, Func<bool>? Can, float Weight, Action<bool>? Pointed)> _cells = new();
+        private readonly List<(string Words, Action? Press, Func<bool>? On, Func<bool>? Can, float Weight, float Fixed, Action<bool>? Pointed,
+            bool Danger, ImageProvider? Glyph, Func<string>? Says)> _cells = new();
 
         public RowMaker(GrabPoseEditor editor, float y)
         {
@@ -569,11 +779,19 @@ public sealed partial class GrabPoseEditor
             _y = y;
         }
 
-        public void Add(LocaleText words, Action press, Func<bool>? on = null, Func<bool>? can = null, float weight = 1f, Action<bool>? pointed = null)
-            => Add(words.Resolve(), press, on, can, weight, pointed);
+        public void Add(LocaleText words, Action press, Func<bool>? on = null, Func<bool>? can = null, float weight = 1f, Action<bool>? pointed = null, bool danger = false)
+            => Add(words.Resolve(), press, on, can, weight, pointed, danger);
 
-        public void Add(string words, Action press, Func<bool>? on = null, Func<bool>? can = null, float weight = 1f, Action<bool>? pointed = null)
-            => _cells.Add((words, press, on, can, weight, pointed));
+        public void Add(string words, Action press, Func<bool>? on = null, Func<bool>? can = null, float weight = 1f, Action<bool>? pointed = null, bool danger = false)
+            => _cells.Add((words, press, on, can, weight, 0f, pointed, danger, null, null));
+
+        // a square chip with a glyph and no words
+        public void Icon(ImageProvider glyph, Action press, Func<bool>? on = null, Func<bool>? can = null)
+            => _cells.Add((string.Empty, press, on, can, 0f, ChipHeight + 4f, null, false, glyph, null));
+
+        // words that change, between a minus and a plus
+        public void Value(Func<string> says, float weight)
+            => _cells.Add((string.Empty, null, null, null, weight, 0f, null, false, null, says));
 
         public void Lay()
         {
@@ -581,15 +799,23 @@ public sealed partial class GrabPoseEditor
             float width = PanelWidth - ShellPad - Pad - left - Between * (_cells.Count - 1);
             float sum = 0f;
             foreach (var cell in _cells)
+            {
                 sum += cell.Weight;
+                width -= cell.Fixed;
+            }
             foreach (var cell in _cells)
             {
-                float own = width * cell.Weight / sum;
-                var chip = _editor.Chip(cell.Words, cell.Press, left, _y, own, cell.On, cell.Can);
-                if (cell.Pointed is { } pointed)
+                float own = cell.Fixed > 0f ? cell.Fixed : width * cell.Weight / sum;
+                if (cell.Says is { } says)
+                    _editor.ValueText(says, left, _y, own);
+                else
                 {
-                    chip.Button.HoverEntered += _ => pointed(true);
-                    chip.Button.HoverExited += _ => pointed(false);
+                    var chip = _editor.Chip(cell.Words, cell.Press!, left, _y, own, cell.On, cell.Can, cell.Danger, cell.Glyph);
+                    if (cell.Pointed is { } pointed)
+                    {
+                        chip.Button.HoverEntered += _ => pointed(true);
+                        chip.Button.HoverExited += _ => pointed(false);
+                    }
                 }
                 left += own + Between;
             }

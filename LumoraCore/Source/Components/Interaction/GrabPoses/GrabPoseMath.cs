@@ -31,31 +31,38 @@ internal static class GrabPoseMath
             => new(from.Position + (to.Position - from.Position) * t, floatQ.Slerp(from.Rotation, to.Rotation, t).Normalized);
     }
 
+    // the slide runs along Axis, the turn goes round TurnAxis through Centre. either can be on without the other - xlinka
     public readonly struct Rail
     {
         public readonly bool Slides;
-        public readonly float3 Axis, Centre;
+        public readonly float3 Axis, Centre, TurnAxis;
         public readonly float Min, Max, TurnMin, TurnMax;
 
         public Rail(GrabPose pose, Chirality side)
         {
             Axis = pose.SlideAxis.Value;
             Centre = pose.SlideCentre.Value;
+            TurnAxis = pose.TurnAxis.Value;
             Min = MathF.Min(pose.SlideMin.Value, pose.SlideMax.Value);
             Max = MathF.Max(pose.SlideMin.Value, pose.SlideMax.Value);
             TurnMin = MathF.Min(pose.TurnMin.Value, pose.TurnMax.Value);
             TurnMax = MathF.Max(pose.TurnMin.Value, pose.TurnMax.Value);
             float length = Axis.Length;
-            Slides = pose.Slides && length > 1e-5f && Sane(Axis) && Sane(Centre)
+            if (!Sane(TurnAxis) || TurnAxis.LengthSquared < 1e-10f)
+                TurnAxis = Axis;
+            float turnLength = TurnAxis.Length;
+            Slides = pose.Slides && length > 1e-5f && turnLength > 1e-5f && Sane(Axis) && Sane(Centre)
                 && float.IsFinite(Min) && float.IsFinite(Max) && float.IsFinite(TurnMin) && float.IsFinite(TurnMax);
             if (!Slides)
                 return;
             Axis /= length;
+            TurnAxis /= turnLength;
             if (side == pose.MadeFor)
                 return;
             // a turn runs the other way in a mirror
             var mirror = pose.MirrorAcross.Value;
             Axis = Mirror(Axis, mirror);
+            TurnAxis = Mirror(TurnAxis, mirror);
             Centre = Mirror(Centre, mirror);
             (TurnMin, TurnMax) = (-TurnMax, -TurnMin);
         }
@@ -82,7 +89,7 @@ internal static class GrabPoseMath
         {
             if (!Slides)
                 return place;
-            var turn = floatQ.AxisAngle(Axis, slide.y * ToRadians);
+            var turn = floatQ.AxisAngle(TurnAxis, slide.y * ToRadians);
             return new Place(Centre + turn * (place.Position - Centre) + Axis * slide.x, (turn * place.Rotation).Normalized);
         }
     }
@@ -379,15 +386,15 @@ internal static class GrabPoseMath
         if (!rail.Slides)
             return float2.Zero;
         float along = float3.Dot(hand.Position - place.Position, rail.Axis);
-        float byTurn = TwistAbout((hand.Rotation * place.Rotation.Inverse).Normalized, rail.Axis);
+        float byTurn = TwistAbout((hand.Rotation * place.Rotation.Inverse).Normalized, rail.TurnAxis);
         Span<float> turns = stackalloc float[4] { byTurn, byTurn, 0f, 0f };
         var from = place.Position - rail.Centre;
-        from -= rail.Axis * float3.Dot(from, rail.Axis);
+        from -= rail.TurnAxis * float3.Dot(from, rail.TurnAxis);
         var to = hand.Position - rail.Centre;
-        to -= rail.Axis * float3.Dot(to, rail.Axis);
+        to -= rail.TurnAxis * float3.Dot(to, rail.TurnAxis);
         if ((from * scale).LengthSquared > 1e-4f && (to * scale).LengthSquared > 1e-4f)
         {
-            float byPlace = MathF.Atan2(float3.Dot(float3.Cross(from, to), rail.Axis), float3.Dot(from, to)) * ToDegrees;
+            float byPlace = MathF.Atan2(float3.Dot(float3.Cross(from, to), rail.TurnAxis), float3.Dot(from, to)) * ToDegrees;
             turns[1] = byPlace;
             turns[2] = byTurn + Wrap(byPlace - byTurn) * 0.5f;
         }

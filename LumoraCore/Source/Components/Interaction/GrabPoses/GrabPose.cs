@@ -66,6 +66,9 @@ public sealed class GrabPose : SyncElement, ISyncMemberCopy
 
     public readonly Sync<GrabPoseSlide> SlideWhen = new();
 
+    // what the hand turns round, through SlideCentre. zero turns round the slide axis, as every pose made before had it
+    public readonly Sync<float3> TurnAxis = new();
+
     public GrabFinger Finger(FingerType finger) => finger switch
     {
         FingerType.Thumb => Thumb,
@@ -85,6 +88,10 @@ public sealed class GrabPose : SyncElement, ISyncMemberCopy
     public Chirality MadeFor => Hand.Value == GrabPoseSide.Left ? Chirality.Left : Chirality.Right;
 
     public bool Slides => SlideMax.Value > SlideMin.Value || TurnMax.Value > TurnMin.Value;
+
+    public bool SlidesAlong => SlideMax.Value > SlideMin.Value;
+
+    public bool TurnsRound => TurnMax.Value > TurnMin.Value;
 
     private IEnumerable<(string Key, SyncElement Member)> Parts()
     {
@@ -108,6 +115,7 @@ public sealed class GrabPose : SyncElement, ISyncMemberCopy
         yield return ("TurnMin", TurnMin);
         yield return ("TurnMax", TurnMax);
         yield return ("SlideWhen", SlideWhen);
+        yield return ("TurnAxis", TurnAxis);
     }
 
     internal IEnumerable<IField> Fields()

@@ -26,8 +26,6 @@ internal sealed class GhostHand
     private readonly Part _spare;
     private readonly Part _palm;
     private readonly Dictionary<FingerType, Handle> _tips = new();
-    private readonly Slot _rod;
-    private readonly CylinderMesh _rodMesh;
 
     private readonly float3[] _world = HandPoseHelper.NewPositions();
     private readonly List<float3> _joints = new();
@@ -64,21 +62,6 @@ internal sealed class GhostHand
         Take(Palm, 7);
         foreach (var type in HandPoseHelper.Fingers)
             _tips[type] = Tip(type);
-
-        _rod = root.AddSlot("Slide");
-        _rodMesh = _rod.AttachComponent<CylinderMesh>();
-        _rodMesh.Segments.Value = 10;
-        _rodMesh.Radius.Value = 0.0025f;
-        var rod = _rod.AttachComponent<MeshRenderer>();
-        rod.Mesh.Target = _rodMesh;
-        rod.ShadowCastMode.Value = ShadowCastMode.Off;
-        var paint = _rod.AttachComponent<UnlitOverlayMaterial>();
-        paint.UseVertexColor.Value = false;
-        paint.BlendMode.Value = BlendMode.Alpha;
-        paint.BaseColor.Value = new colorHDR(1f, 0.8f, 0.35f, 0.9f);
-        paint.HiddenColor.Value = new colorHDR(1f, 0.8f, 0.35f, 0.55f);
-        rod.Material.Target = paint;
-        _rod.ActiveSelf.Value = false;
     }
 
     private Part Skin(string name)
@@ -295,23 +278,6 @@ internal sealed class GhostHand
         _joints.Clear();
         _radii.Clear();
         _bones.Clear();
-    }
-
-    public void Rail(bool shown, float3 from, float3 to, float size)
-    {
-        var span = to - from;
-        float length = span.Length;
-        shown &= length > 1e-4f;
-        if (_rod.ActiveSelf.Value != shown)
-            _rod.ActiveSelf.Value = shown;
-        if (!shown)
-            return;
-        _rod.GlobalPosition = (from + to) * 0.5f;
-        _rod.GlobalRotation = HandPoseHelper.FromToRotation(float3.Up, span);
-        if (MathF.Abs(_rodMesh.Height.Value - length) > 1e-4f)
-            _rodMesh.Height.Value = length;
-        if (_rodMesh.Radius.Value != 0.0025f * size)
-            _rodMesh.Radius.Value = 0.0025f * size;
     }
 
     // a held handle is parented to the hand, destroying the root alone would leave it behind

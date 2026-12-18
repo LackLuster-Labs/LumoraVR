@@ -30,6 +30,7 @@ public sealed partial class GrabPoseEditor : Component
     private int _holdAt;
     private Chirality _side = Chirality.Right;
     private GhostHand? _ghost;
+    private GrabPoseAxes? _axes;
     private readonly GrabPoseMath.Shape _shape = new();
     private bool _playing;
     private double _playFrom;
@@ -112,6 +113,7 @@ public sealed partial class GrabPoseEditor : Component
             _side = first.MadeFor;
         var ghost = Slot.AddSlot("Ghost");
         _ghost = new GhostHand(ghost);
+        _axes = new GrabPoseAxes(Slot.AddSlot("Axes"));
         BuildPanel();
         Show();
     }
@@ -125,6 +127,8 @@ public sealed partial class GrabPoseEditor : Component
             _current = null;
         _ghost?.Destroy();
         _ghost = null;
+        _axes?.Destroy();
+        _axes = null;
         World?.RunSynchronously(() =>
         {
             if (Slot is { IsDestroyed: false } slot)
@@ -137,6 +141,8 @@ public sealed partial class GrabPoseEditor : Component
         _ending = true;
         _ghost?.Destroy();
         _ghost = null;
+        _axes?.Destroy();
+        _axes = null;
         if (ReferenceEquals(_current, this))
             _current = null;
         base.OnDestroy();
@@ -180,6 +186,7 @@ public sealed partial class GrabPoseEditor : Component
         if (pose == null && (Group == null || Hold() == null))
         {
             _ghost.Show(false);
+            _axes?.Show(false);
             return;
         }
         _ghost.Show(true);
@@ -222,27 +229,42 @@ public sealed partial class GrabPoseEditor : Component
             palm = pose.PlacesHand.Value;
         }
         _ghost.Pose(side, Placed(_shape.Place), _shape.Joints, fingers, _playing || peeks ? 0 : handles, palm, Size);
-        ShowRail(peeks ? null : pose, item.Slot);
+        // nothing for the slide or turn is drawn unless the builder ticked it on, the arrows are all of it - xlinka
+        ShowAxes(peeks ? null : pose, item.Slot);
     }
 
-    private void ShowRail(GrabPose? pose, Slot slot)
+    // the slide and turn arrows, only while the builder has them ticked on, round the hand as it is shown - xlinka
+    private void ShowAxes(GrabPose? pose, Slot slot)
     {
-        if (pose == null || Group != null)
+        if (_axes == null)
+            return;
+        var rail = pose != null ? new GrabPoseMath.Rail(pose, _side) : default;
+        if (!_showAxes || pose == null || Group != null || _playing || !rail.Slides)
         {
-            _ghost!.Rail(false, float3.Zero, float3.Zero, 1f);
+            _axes.Show(false);
             return;
         }
-        var rail = new GrabPoseMath.Rail(pose, _side);
-        if (!rail.Slides)
+        var hand = _shape.Place.Position;
+        var at = slot.LocalPointToGlobal(hand);
+        // the items space can be scaled, lengths along a line go across with the line
+        var line = slot.LocalPointToGlobal(hand + rail.Axis) - at;
+        float metre = line.Length;
+        bool slides = rail.Max > rail.Min && metre > 1e-6f;
+        float wholeMin = 0f, wholeMax = 0f;
+        if (slides && Extent(rail.Axis, out var middle, out float reach))
         {
-            _ghost!.Rail(false, float3.Zero, float3.Zero, 1f);
-            return;
+            float there = float3.Dot(middle - hand, rail.Axis);
+            wholeMin = there - reach;
+            wholeMax = there + reach;
         }
-        float middle = float3.Dot(_shape.Place.Position - rail.Centre, rail.Axis);
-        // only turning, still draw a short rail so the axis shows
-        float least = rail.Max > rail.Min ? rail.Min : -0.05f, most = rail.Max > rail.Min ? rail.Max : 0.05f;
-        _ghost!.Rail(true, slot.LocalPointToGlobal(rail.Centre + rail.Axis * (middle + least)),
-            slot.LocalPointToGlobal(rail.Centre + rail.Axis * (middle + most)), Size);
+        var centre = slot.LocalPointToGlobal(rail.Centre);
+        var turn = slot.LocalPointToGlobal(rail.Centre + rail.TurnAxis) - centre;
+        float axisReach = 0.08f;
+        if (rail.TurnMax > rail.TurnMin && Extent(rail.TurnAxis, out _, out float turnReach))
+            axisReach = turnReach * turn.Length + 0.05f * Size;
+        _axes.Show(true);
+        _axes.Draw(at, line, slides ? rail.Min * metre : 0f, slides ? rail.Max * metre : 0f, wholeMin * metre, wholeMax * metre,
+            turn, centre, rail.TurnMin, rail.TurnMax, axisReach, Size);
     }
 
     private GrabPoseMath.Place Placed(in GrabPoseMath.Place local)
@@ -501,12 +523,21 @@ public sealed partial class GrabPoseEditor : Component
         Select(made, 0);
     }
 
+    // the whole group goes in one step, steps and all - xlinka
     public void DeleteGroup()
     {
         if (_ending || Group is not { } group)
             return;
         BackToHold();
         Try(() => Record(GrabPoseUndo.Removed(this, GrabPoseLocale.StepNoGroup, group)));
+    }
+
+    public void DeleteGroup(GrabPoseGroup group)
+    {
+        if (_ending || group is not { IsDestroyed: false } || !ReferenceEquals(group.Slot, _item?.Slot))
+            return;
+        Select(group, 0);
+        DeleteGroup();
     }
 
     public void Follow(GrabPoseFollow follows)
@@ -554,8 +585,39 @@ public sealed partial class GrabPoseEditor : Component
 
     public void ToggleHand() => Change(GrabPoseLocale.StepChange, pose => pose.PlacesHand.Value = !pose.PlacesHand.Value);
 
+    // a preset replaces the fingers posed so far. the first press says so, the second within a few seconds does it, and
+    // undo brings them back either way - xlinka
+    private string? _asked;
+    private double _askedUntil;
+    private const double AskSeconds = 4.0;
+
+    private bool Asks(string preset, LocaleText name)
+    {
+        if (Chosen() is not { } pose || !PosesFingers(pose) || (_asked == preset && Now <= _askedUntil))
+        {
+            _asked = null;
+            return false;
+        }
+        _asked = preset;
+        _askedUntil = Now + AskSeconds;
+        Say(GrabPoseLocale.PresetAsk(name));
+        return true;
+    }
+
+    private static bool PosesFingers(GrabPose pose)
+    {
+        foreach (var type in HandPoseHelper.Fingers)
+        {
+            if (pose.Finger(type).Posed.Value)
+                return true;
+        }
+        return false;
+    }
+
     public void OpenHand()
     {
+        if (Asks(nameof(OpenHand), GrabPoseLocale.Open))
+            return;
         Change(GrabPoseLocale.StepOpen, pose =>
         {
             foreach (var type in HandPoseHelper.Fingers)
@@ -568,12 +630,12 @@ public sealed partial class GrabPoseEditor : Component
                 finger.Spread.Value = type == FingerType.Thumb ? 20f : 0f;
             }
         });
-        Hush();
+        Say(GrabPoseLocale.PresetDone);
     }
 
     public void CloseFingers()
     {
-        if (_ending || Chosen() is not { } pose || _item is not { } item)
+        if (_ending || Chosen() is not { } pose || _item is not { } item || Asks(nameof(CloseFingers), GrabPoseLocale.Close))
             return;
         Show();
         var world = WorldPlace();
@@ -688,40 +750,97 @@ public sealed partial class GrabPoseEditor : Component
         Deep,
     }
 
-    public static SlideWay WayOf(GrabPose pose)
+    // the slide alone, a turn has its own way - xlinka
+    public static SlideWay WayOf(GrabPose pose) => pose.SlidesAlong ? WayOf(pose.SlideAxis.Value) : SlideWay.None;
+
+    public static SlideWay TurnWayOf(GrabPose pose)
     {
-        if (!pose.Slides)
+        if (!pose.TurnsRound)
             return SlideWay.None;
-        var axis = pose.SlideAxis.Value;
+        var axis = pose.TurnAxis.Value;
+        return WayOf(axis.LengthSquared > 1e-10f ? axis : pose.SlideAxis.Value);
+    }
+
+    private static SlideWay WayOf(float3 axis)
+    {
         float x = MathF.Abs(axis.x), y = MathF.Abs(axis.y), z = MathF.Abs(axis.z);
         return y >= x && y >= z ? SlideWay.Up : x >= z ? SlideWay.Side : SlideWay.Deep;
     }
 
+    private static float3 AxisOf(SlideWay way) => way == SlideWay.Up ? float3.Up : way == SlideWay.Side ? float3.Right : float3.Forward;
+
+    // the whole of the item along that way, in its own space
+    private bool Extent(float3 axis, out float3 centre, out float reach)
+    {
+        centre = float3.Zero;
+        reach = 0.1f;
+        if (_item is not { } item || !(SlotBoundsHelper.TryComputeGeometryBounds(item.Slot, item.Slot, out var bounds) || ColliderBounds(item.Slot, out bounds)))
+            return false;
+        centre = bounds.Center;
+        reach = MathF.Abs(float3.Dot(bounds.Size * 0.5f, new float3(MathF.Abs(axis.x), MathF.Abs(axis.y), MathF.Abs(axis.z))));
+        return true;
+    }
+
     public void SlideAlong(SlideWay way)
     {
-        if (_item is not { } item)
+        if (way == SlideWay.None)
+        {
+            Change(GrabPoseLocale.StepChange, pose => pose.SlideMin.Value = pose.SlideMax.Value = 0f);
             return;
+        }
+        var axis = AxisOf(way);
+        Extent(axis, out var centre, out float reach);
         Change(GrabPoseLocale.StepChange, pose =>
         {
-            if (way == SlideWay.None)
-            {
-                pose.SlideMin.Value = pose.SlideMax.Value = 0f;
-                pose.TurnMin.Value = pose.TurnMax.Value = 0f;
-                return;
-            }
-            var axis = way == SlideWay.Up ? float3.Up : way == SlideWay.Side ? float3.Right : float3.Forward;
-            var centre = float3.Zero;
-            float reach = 0.1f;
-            if (SlotBoundsHelper.TryComputeGeometryBounds(item.Slot, item.Slot, out var bounds) || ColliderBounds(item.Slot, out bounds))
-            {
-                centre = bounds.Center;
-                reach = float3.Dot(bounds.Size * 0.5f, axis);
-            }
             float at = float3.Dot(pose.Position.Value - centre, axis);
-            pose.SlideAxis.Value = axis;
-            pose.SlideCentre.Value = centre;
-            pose.SlideMin.Value = MathF.Min(-reach - at, 0f);
-            pose.SlideMax.Value = MathF.Max(reach - at, 0f);
+            Slide(pose, axis, centre, MathF.Min(-reach - at, 0f), MathF.Max(reach - at, 0f));
+        });
+    }
+
+    // any axis in the items space, and how far either way of where the pose sits, metres. min 0 and max 0 stops it
+    public void SetSlide(float3 axis, float min, float max)
+    {
+        if (!GrabPoseMath.Sane(axis) || axis.LengthSquared < 1e-10f || !float.IsFinite(min) || !float.IsFinite(max))
+            return;
+        Change(GrabPoseLocale.StepChange, pose => Slide(pose, axis.Normalized, pose.SlideCentre.Value, MathF.Min(min, max), MathF.Max(min, max)));
+    }
+
+    // a turn that went round the slide axis keeps going round it when the slide moves to another
+    private static void Slide(GrabPose pose, float3 axis, float3 centre, float min, float max)
+    {
+        if (pose.TurnsRound && pose.TurnAxis.Value.LengthSquared < 1e-10f)
+            pose.TurnAxis.Value = pose.SlideAxis.Value;
+        if (pose.TurnsRound && pose.SlideCentre.Value != centre)
+            centre = pose.SlideCentre.Value;
+        pose.SlideAxis.Value = axis;
+        pose.SlideCentre.Value = centre;
+        pose.SlideMin.Value = min;
+        pose.SlideMax.Value = max;
+    }
+
+    public void TurnAbout(SlideWay way)
+    {
+        if (way == SlideWay.None)
+        {
+            TurnRound(0f);
+            return;
+        }
+        SetTurn(AxisOf(way), Chosen() is { TurnsRound: true } pose ? pose.TurnMin.Value : -90f, Chosen()?.TurnsRound == true ? Chosen()!.TurnMax.Value : 90f);
+    }
+
+    // any axis in the items space through the middle of the item, degrees either way. min 0 and max 0 stops it
+    public void SetTurn(float3 axis, float min, float max)
+    {
+        if (!GrabPoseMath.Sane(axis) || axis.LengthSquared < 1e-10f || !float.IsFinite(min) || !float.IsFinite(max))
+            return;
+        bool known = Extent(axis, out var middle, out _);
+        Change(GrabPoseLocale.StepChange, pose =>
+        {
+            if (known && !pose.SlidesAlong)
+                pose.SlideCentre.Value = middle;
+            pose.TurnAxis.Value = axis.Normalized;
+            pose.TurnMin.Value = MathF.Min(min, max);
+            pose.TurnMax.Value = MathF.Max(min, max);
         });
     }
 
@@ -742,13 +861,172 @@ public sealed partial class GrabPoseEditor : Component
         return bounds.Min.x <= bounds.Max.x;
     }
 
-    public void TurnRound(float degrees) => Change(GrabPoseLocale.StepChange, pose =>
+    public void TurnRound(float degrees)
     {
-        pose.TurnMin.Value = -degrees;
-        pose.TurnMax.Value = degrees;
-    });
+        var turn = Chosen() is { } chosen && chosen.TurnAxis.Value.LengthSquared > 1e-10f ? chosen.TurnAxis.Value
+            : Chosen()?.SlidesAlong == true ? Chosen()!.SlideAxis.Value : float3.Up;
+        bool known = Extent(turn, out var middle, out _);
+        Change(GrabPoseLocale.StepChange, pose =>
+        {
+            // turning alone goes round the middle of the item, not the corner its origin may sit at
+            if (degrees > 0f && known && !pose.SlidesAlong && !pose.TurnsRound)
+                pose.SlideCentre.Value = middle;
+            pose.TurnMin.Value = -degrees;
+            pose.TurnMax.Value = degrees;
+        });
+    }
 
     public void SlideIn(GrabPoseSlide when) => Change(GrabPoseLocale.StepChange, pose => pose.SlideWhen.Value = when);
+
+    // COPIES
+    // the chosen pose copied across any of the items three middle planes at once, every mix of them, so a box can be
+    // taken from each of its edges. two planes make a half turn and keep the hand, one or three swap it. a pose for both
+    // hands already has its mirror across its own plane, mixes that land where a hand already is are left out - xlinka
+    public int CopyMirrored(bool leftRight, bool upDown, bool frontBack)
+    {
+        if (Chosen() is not { } source)
+            return 0;
+        var planes = new List<GrabPoseMirror>();
+        if (leftRight) planes.Add(GrabPoseMirror.LeftRight);
+        if (upDown) planes.Add(GrabPoseMirror.UpDown);
+        if (frontBack) planes.Add(GrabPoseMirror.FrontBack);
+        var taken = new List<(GrabPoseSide Side, GrabPoseMath.Place Place)> { (source.Hand.Value, GrabPoseMath.PlaceOf(source, source.MadeFor)) };
+        var mixes = new List<Mirroring>();
+        for (int mask = 1; mask < 1 << planes.Count; mask++)
+        {
+            var mix = new List<GrabPoseMirror>();
+            for (int i = 0; i < planes.Count; i++)
+            {
+                if ((mask & (1 << i)) != 0)
+                    mix.Add(planes[i]);
+            }
+            var made = Mirror(source, mix);
+            if (taken.Exists(t => t.Side == made.Side && GrabPoseMath.Angle(t.Place.Rotation, made.Place.Rotation) < 0.01f
+                && float3.DistanceSquared(t.Place.Position, made.Place.Position) < 1e-10f))
+                continue;
+            taken.Add((made.Side, made.Place));
+            mixes.Add(made);
+        }
+        return MakeCopies(GrabPoseLocale.StepCopies, mixes.Count, (_, copy, n) => mixes[n].Write(copy));
+    }
+
+    private readonly struct Mirroring
+    {
+        public readonly GrabPoseSide Side;
+        public readonly GrabPoseMath.Place Place;
+        private readonly float3 _axis, _centre, _turnAxis;
+        private readonly float _turnMin, _turnMax;
+
+        public Mirroring(GrabPoseSide side, GrabPoseMath.Place place, float3 axis, float3 centre, float3 turnAxis, float turnMin, float turnMax)
+        {
+            Side = side;
+            Place = place;
+            _axis = axis;
+            _centre = centre;
+            _turnAxis = turnAxis;
+            _turnMin = turnMin;
+            _turnMax = turnMax;
+        }
+
+        public void Write(GrabPose copy)
+        {
+            copy.Hand.Value = Side;
+            copy.Position.Value = Place.Position;
+            copy.Rotation.Value = Place.Rotation;
+            copy.SlideAxis.Value = _axis;
+            copy.SlideCentre.Value = _centre;
+            copy.TurnAxis.Value = _turnAxis;
+            copy.TurnMin.Value = _turnMin;
+            copy.TurnMax.Value = _turnMax;
+        }
+    }
+
+    private static Mirroring Mirror(GrabPose source, List<GrabPoseMirror> planes)
+    {
+        // a pose for both hands is kept as the right one. an odd count of planes turns a right hand into a left, so that
+        // one starts from the left version and comes out right again
+        bool swaps = planes.Count % 2 == 1;
+        var from = source.Hand.Value == GrabPoseSide.Both && swaps ? Chirality.Left : source.MadeFor;
+        var place = GrabPoseMath.PlaceOf(source, from);
+        var axis = source.SlideAxis.Value;
+        var centre = source.SlideCentre.Value;
+        var turnAxis = source.TurnAxis.Value;
+        float turnMin = source.TurnMin.Value, turnMax = source.TurnMax.Value;
+        if (from != source.MadeFor)
+        {
+            axis = GrabPoseMath.Mirror(axis, source.MirrorAcross.Value);
+            centre = GrabPoseMath.Mirror(centre, source.MirrorAcross.Value);
+            turnAxis = GrabPoseMath.Mirror(turnAxis, source.MirrorAcross.Value);
+            (turnMin, turnMax) = (-turnMax, -turnMin);
+        }
+        foreach (var plane in planes)
+        {
+            place = GrabPoseMath.Flip(in place, plane);
+            axis = GrabPoseMath.Mirror(axis, plane);
+            centre = GrabPoseMath.Mirror(centre, plane);
+            turnAxis = GrabPoseMath.Mirror(turnAxis, plane);
+            (turnMin, turnMax) = (-turnMax, -turnMin);
+        }
+        var side = source.Hand.Value;
+        if (side != GrabPoseSide.Both && swaps)
+            side = side == GrabPoseSide.Left ? GrabPoseSide.Right : GrabPoseSide.Left;
+        return new Mirroring(side, place, axis, centre, turnAxis, turnMin, turnMax);
+    }
+
+    // the chosen pose again count times, each one the last turned by turn round the items origin then moved by move,
+    // both in the items space. three copies a quarter turn on from each other go round a box with the first - xlinka
+    public int CopyOffset(float3 move, floatQ turn, int count)
+    {
+        if (!GrabPoseMath.Sane(move) || !float.IsFinite(turn.w) || count <= 0)
+            return 0;
+        turn = GrabPoseMath.Unit(turn);
+        return MakeCopies(GrabPoseLocale.StepCopies, System.Math.Min(count, MostCopies), (source, copy, n) =>
+        {
+            var step = floatQ.Identity;
+            var shift = float3.Zero;
+            for (int i = 0; i <= n; i++)
+            {
+                step = (turn * step).Normalized;
+                shift = turn * shift + move;
+            }
+            Moved(source, copy, step, shift);
+        });
+    }
+
+    private const int MostCopies = 64;
+
+    private int MakeCopies(LocaleText what, int count, Action<GrabPose, GrabPose, int> shape)
+    {
+        if (_ending || count <= 0 || Listed() is not { } list || Chosen() is not { } source)
+            return 0;
+        if (_before != null)
+            Commit(GrabPoseLocale.StepMove);
+        var made = new List<GrabPose>();
+        Try(() =>
+        {
+            for (int n = 0; n < count; n++)
+            {
+                var copy = list.Add();
+                Copy(source, copy);
+                shape(source, copy, n);
+                made.Add(copy);
+            }
+        });
+        if (made.Count == 0 || _ending)
+            return 0;
+        Record(GrabPoseUndo.AddedMany(this, what, made));
+        Hush();
+        return made.Count;
+    }
+
+    private static void Moved(GrabPose source, GrabPose copy, floatQ turn, float3 shift)
+    {
+        copy.Position.Value = turn * source.Position.Value + shift;
+        copy.Rotation.Value = (turn * GrabPoseMath.Unit(source.Rotation.Value)).Normalized;
+        copy.SlideAxis.Value = turn * source.SlideAxis.Value;
+        copy.SlideCentre.Value = turn * source.SlideCentre.Value + shift;
+        copy.TurnAxis.Value = turn * source.TurnAxis.Value;
+    }
 
     public void CloseIn(float seconds) => Change(GrabPoseLocale.StepChange, pose => pose.BlendTime.Value = seconds);
 

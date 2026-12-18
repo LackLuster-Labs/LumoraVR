@@ -113,4 +113,33 @@ internal static class GrabPoseLocale
     public static readonly LocaleText StepFollow = "GrabPose.Undo.Follow".AsLocale("Change what a group follows");
     public static readonly LocaleText StepGroup = "GrabPose.Undo.Group".AsLocale("New finger group");
     public static readonly LocaleText StepNoGroup = "GrabPose.Undo.NoGroup".AsLocale("Delete finger group");
+    public static readonly LocaleText StepCopies = "GrabPose.Undo.Copies".AsLocale("Copy hand pose");
+    public static LocaleText PresetAsk(LocaleText preset) => "GrabPose.Preset.Ask".AsLocale("{0} replaces the fingers posed here. Press it again to go ahead, Undo brings them back.", preset.Resolve());
+    public static readonly LocaleText PresetDone = "GrabPose.Preset.Done".AsLocale("Fingers set from the preset. Undo brings back the ones you had.");
+    public static readonly LocaleText DeleteGroup = "GrabPose.DeleteGroup".AsLocale("Delete group");
+
+    public static readonly LocaleText Presets = "GrabPose.Row.Presets".AsLocale("Presets");
+    public static readonly LocaleText SlideOwn = "GrabPose.Slide.Own".AsLocale("Your own");
+    public static readonly LocaleText Ends = "GrabPose.Row.Ends".AsLocale("Its ends");
+    public static readonly LocaleText OneEnd = "GrabPose.Slide.OneEnd".AsLocale("One end here");
+    public static readonly LocaleText OtherEnd = "GrabPose.Slide.OtherEnd".AsLocale("Other end here");
+    public static readonly LocaleText OneEndMarked = "GrabPose.Ends.One".AsLocale("One end marked. Move the hand to the other end and press Other end here.");
+    public static readonly LocaleText EndsMarked = "GrabPose.Ends.Done".AsLocale("The hand slides between the two ends you marked.");
+    public static readonly LocaleText Reaches = "GrabPose.Row.Reaches".AsLocale("Reaches");
+    public static LocaleText ReachBetween(string from, string to) => "GrabPose.Reach.Between".AsLocale("{0} to {1} cm", from, to);
+    public static readonly LocaleText Whole = "GrabPose.Slide.Whole".AsLocale("Whole item");
+    public static readonly LocaleText TurnAxis = "GrabPose.Row.TurnAxis".AsLocale("Turn axis");
+    public static readonly LocaleText SlideLine = "GrabPose.Turn.SlideLine".AsLocale("Slide line");
+    public static readonly LocaleText AxisUp = "GrabPose.Axis.Up".AsLocale("Upright");
+    public static readonly LocaleText AxisSide = "GrabPose.Axis.Side".AsLocale("Sideways");
+    public static readonly LocaleText AxisDeep = "GrabPose.Axis.Deep".AsLocale("Front to back");
+    public static readonly LocaleText Axes = "GrabPose.Row.Axes".AsLocale("In the world");
+    public static readonly LocaleText ShowAxes = "GrabPose.ShowAxes".AsLocale("Show slide and turn");
+    public static readonly LocaleText Copies = "GrabPose.Section.Copies".AsLocale("Copies");
+    public static readonly LocaleText MirrorAcross = "GrabPose.Row.MirrorAcross".AsLocale("Mirror across");
+    public static readonly LocaleText TurnedRound = "GrabPose.Row.TurnedRound".AsLocale("Turned round");
+    public static readonly LocaleText HowMany = "GrabPose.Row.HowMany".AsLocale("How many");
+    public static readonly LocaleText CopyGo = "GrabPose.Copy".AsLocale("Copy");
+    public static LocaleText PoseCount(int count) => "GrabPose.PoseCount".AsLocale("{0} poses", count);
+    public static readonly LocaleText CopiesNote = "GrabPose.Note.Copies".AsLocale("Each press adds the copies as new poses. One Undo takes the whole press back.");
 }
