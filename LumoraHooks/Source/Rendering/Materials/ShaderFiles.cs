@@ -87,6 +87,95 @@ internal static class ShaderFiles
         _adopting = true;
         _listing = Task.Run(List);
         tree.ProcessFrame += Adopt;
+        StartPreload(_listing);
+    }
+
+    // a file's first load read it and its includes on main, up to a second under load the first time a toon or ui file
+    // came up. from the first use on, every shipped file is read once on a low thread of its own, 150 to 220 ms and a
+    // few MB for all of them, so a material finds the file loaded. only the sky files get their renderer code there too:
+    // a sky shader builds every variant the moment it gets its code and a skybox asked for that on main, behind every
+    // compile a join had queued, 10 to 14 s for the atmosphere sky in a harness and 60 ms for all four at startup. a
+    // surface shader's code starts its variant compiles, 2.8 MB a file, so that waits for its first use.
+    // LUMORA_SHADER_PRELOAD=0 leaves each file to its first use - xlinka
+    private static readonly string[] HotFirst =
+    {
+        "res://Shaders/Sky_Cubemap", "res://Shaders/GradientSkybox", "res://Shaders/Sky_", "res://Shaders/Mat_Toon",
+        "res://Shaders/Mat_Xiexe", "res://Shaders/Mat_FlatToon", "res://Shaders/UI_", "res://Shaders/Text_",
+        "res://Shaders/Mat_PBS", "res://Shaders/Mat_Unlit",
+    };
+
+    private static bool _preloadStarted;
+
+    private static void StartPreload(Task listing)
+    {
+        if (_preloadStarted)
+            return;
+        _preloadStarted = true;
+        if (System.Environment.GetEnvironmentVariable("LUMORA_SHADER_PRELOAD") == "0" || DisplayServer.GetName() == "headless")
+            return;
+        new System.Threading.Thread(() => Preload(listing))
+        {
+            IsBackground = true,
+            Priority = System.Threading.ThreadPriority.BelowNormal,
+            Name = "Shader file preload",
+        }.Start();
+    }
+
+    private static void Preload(Task listing)
+    {
+        try
+        {
+            listing.Wait();
+            var shipped = _shipped;
+            if (shipped == null || shipped.Length == 0)
+                return;
+            var order = new List<string>(shipped.Length);
+            var queued = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var prefix in HotFirst)
+            {
+                foreach (var path in shipped)
+                {
+                    if (path.StartsWith(prefix, StringComparison.Ordinal) && queued.Add(path))
+                        order.Add(path);
+                }
+            }
+            foreach (var path in shipped)
+            {
+                if (queued.Add(path))
+                    order.Add(path);
+            }
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            int loaded = 0;
+            int skies = 0;
+            foreach (var path in order)
+            {
+                lock (Gate)
+                {
+                    if (Kept.TryGetValue(path, out var kept) && GodotObject.IsInstanceValid(kept))
+                        continue;
+                }
+                var shader = ResourceLoader.Load<Shader>(path);
+                if (shader == null)
+                    continue;
+                if (shader.GetMode() == Shader.Mode.Sky)
+                {
+                    shader.GetRid();
+                    skies++;
+                }
+                lock (Gate)
+                {
+                    if (!Kept.TryGetValue(path, out var kept) || !GodotObject.IsInstanceValid(kept))
+                        Kept[path] = shader;
+                }
+                loaded++;
+            }
+            LumoraLogger.Log($"ShaderFiles: {loaded} shipped shader files read ahead on a low thread, {skies} sky shaders "
+                + $"built there too, in {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds:0} ms");
+        }
+        catch (Exception ex)
+        {
+            LumoraLogger.Warn($"ShaderFiles: loading shader files ahead stopped, the rest load on first use: {ex.Message}");
+        }
     }
 
     private static void List()

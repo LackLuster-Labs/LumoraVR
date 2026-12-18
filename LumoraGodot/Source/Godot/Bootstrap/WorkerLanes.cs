@@ -41,17 +41,24 @@ internal static class WorkerLanes
 
     public static int PoolThreads => Math.Max(2, System.Environment.ProcessorCount / 2);
 
-    // a machine with no headset runtime at all compiles no stereo variants, they were most of its compile work and it
-    // can never draw two views. one with a runtime keeps them, a switch to the headset mid session would otherwise
-    // compile every loaded shader's stereo variants at once
+    // a start that never draws two views builds no stereo variants, 6 of a toon shader's 14 and 1.6 to 2.6 MB of its
+    // memory. the file is read at the next start, so the choice follows this run: one that never had the headset on
+    // leaves the next start flat, one that did builds them up front. a flat start that goes to the headset builds them
+    // on its first two-view frame, behind StereoHold. it used to be machines with no headset runtime at all only,
+    // LUMORA_STEREO_ON_DEMAND=0 goes back to that - xlinka
     public static void NoteMode(bool vrActive)
     {
         if (vrActive)
             _vrSeen = true;
     }
 
-    private static bool DesktopOnly => !_vrSeen && !Lumora.Core.Engine.IsStandaloneHeadset && OperatingSystem.IsWindows()
-        && string.IsNullOrWhiteSpace(OpenXRRuntimeReport.ActivePath) && OpenXRRuntimeReport.AvailablePaths.Count == 0
+    private static readonly bool OnDemandEverywhere = System.Environment.GetEnvironmentVariable("LUMORA_STEREO_ON_DEMAND") != "0";
+
+    private static bool DesktopOnly => !_vrSeen && !Lumora.Core.Engine.IsStandaloneHeadset && !Lumora.Core.Engine.IsMobilePlatform
+        && !HeadsetDeviceMode.IsHeadset
+        && (OnDemandEverywhere
+            ? OperatingSystem.IsWindows() || OperatingSystem.IsLinux()
+            : OperatingSystem.IsWindows() && string.IsNullOrWhiteSpace(OpenXRRuntimeReport.ActivePath) && OpenXRRuntimeReport.AvailablePaths.Count == 0)
         && (XRModeManager.Instance is not { } manager || !GodotObject.IsInstanceValid(manager) || !manager.IsVRActive);
 
     public static string RenderingLines()
