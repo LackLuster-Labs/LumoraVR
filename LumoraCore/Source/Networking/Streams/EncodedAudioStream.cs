@@ -53,12 +53,15 @@ public abstract class EncodedAudioStream : AudioStream
         public readonly int Index;
         public readonly byte[] Data;
         public readonly int Length;
+        // stopwatch time it was encoded, never before its last sample was captured
+        public readonly long At;
 
-        public EncodedPacket(int index, byte[] data, int length)
+        public EncodedPacket(int index, byte[] data, int length, long at)
         {
             Index = index;
             Data = data;
             Length = length;
+            At = at;
         }
     }
 
@@ -217,7 +220,7 @@ public abstract class EncodedAudioStream : AudioStream
 
                 // queued even on failure, receiver sees the index with no payload and counts one lost frame or
                 // everything after it loses sync
-                _ready.Enqueue(new EncodedPacket(_packetIndex++, buffer, length));
+                _ready.Enqueue(new EncodedPacket(_packetIndex++, buffer, length, System.Diagnostics.Stopwatch.GetTimestamp()));
                 System.Threading.Interlocked.Increment(ref _readyCount);
             }
         }
@@ -296,9 +299,9 @@ public abstract class EncodedAudioStream : AudioStream
             return false;
         }
 
-        // send if a packet is encoded. captured but unencoded audio counts too, only to start a worker, the send
-        // carries whatever is ready by then
-        if (_readyCount > 0)
+        // send if a packet is encoded and a frame has passed it. captured but unencoded audio counts too, only to start
+        // a worker, the send carries whatever is ready by then
+        if (_readyCount > 0 && _ready.TryPeek(out var first) && Passed(first))
             return true;
 
         if (head - _encodePosition >= frameSize)
@@ -310,9 +313,45 @@ public abstract class EncodedAudioStream : AudioStream
         return false;
     }
 
+    // SENT ONLY WHAT A FRAME HAS PASSED
+    // muted means nothing is sent. a mute or push to talk is read in the input pass and acted on by the frame after it,
+    // so audio captured after a frame's input pass waits here if that frame ran late, till the next frame has looked,
+    // then goes or gets flushed. a frame on time sends up to a grace past its pass, so normal play never waits, see
+    // MicTalk.SendGraceTicks
+    // nothing gates a stream till its capture owner first calls GateAt, a stream without one sends as it always did -xlinka
+    private long _gatedAt;
+    private long _gateGrace;
+    private long _gateInput;
+    private int _gateRepeats;
+
+    // world thread, once a frame, the input pass time the capture state was just decided on, 0 when there is no input
+    // pass. one that stopped moving cant change the state any more, gating on it would only silence the voice
+    public void GateAt(long inputAt)
+    {
+        if (inputAt == _gateInput)
+            _gateRepeats++;
+        else
+        {
+            _gateInput = inputAt;
+            _gateRepeats = 0;
+        }
+        System.Threading.Volatile.Write(ref _gateGrace, Lumora.Core.Audio.MicTalk.SendGraceTicks);
+        System.Threading.Volatile.Write(ref _gatedAt, inputAt <= 0 || _gateRepeats >= 3 ? 0 : inputAt);
+    }
+
+    private bool Passed(in EncodedPacket packet)
+    {
+        long at = System.Threading.Volatile.Read(ref _gatedAt);
+        if (at == 0)
+            return true;
+        long grace = System.Threading.Volatile.Read(ref _gateGrace);
+        long until = System.Diagnostics.Stopwatch.GetTimestamp() - at > grace ? at : at + grace;
+        return packet.At <= until;
+    }
+
     // SYNC THREAD. copy only, the packets were built on a pool thread during the rest of the tick
-    // taken first and the count written after, an early send runs off the model lock and a mute flushing the queue
-    // underneath would leave a count the packets after it dont fill -xlinka
+    // taken first and the count written after, so a queue changing underneath never leaves a count the packets after
+    // it dont fill -xlinka
     public override void Encode(BinaryWriter writer)
     {
         if (!_encodePositionValid)
@@ -323,7 +362,8 @@ public abstract class EncodedAudioStream : AudioStream
 
         var taken = _taken;
         int count = 0;
-        while (count < taken.Length && _ready.TryDequeue(out var packet))
+        // one reader, what the peek saw is what the dequeue takes
+        while (count < taken.Length && _ready.TryPeek(out var head) && Passed(head) && _ready.TryDequeue(out var packet))
         {
             System.Threading.Interlocked.Decrement(ref _readyCount);
             taken[count++] = packet;

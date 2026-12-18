@@ -133,6 +133,8 @@ public class UserAudioStream : Component, IWorldAudioFeed
 
     private void ApplyCaptureState(AudioStream stream, User owner)
     {
+        // read before the state, the state seen below is at least this new
+        long inputAt = MicTalk.InputAt;
         bool voice = IsVoiceCapture.Value;
         // a voice message being recorded on the same microphone is for one friend, not the room -xlinka
         bool muted = !Enabled.Value
@@ -171,6 +173,9 @@ public class UserAudioStream : Component, IWorldAudioFeed
         _muted = !_subscribed || !talking;
         if (wasSending && !talking)
             (stream as EncodedAudioStream)?.FlushEncoder();
+        // what was captured up to this input pass may go, anything later waits for the next frame to look again
+        else if (!_muted)
+            (stream as EncodedAudioStream)?.GateAt(inputAt);
     }
 
     // an input wider than stereo hands the picked channels over as an input of its own, one thats stereo already
