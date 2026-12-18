@@ -716,6 +716,9 @@ public sealed class TrackerCalibration : Component
     {
         var avatar = _avatarRoot!;
         var rig = _rig!;
+        // where the worn body stood its ankles, before the T-pose stretches the legs - xlinka
+        _standingLeft = AnkleHeight(rig, BodyNode.LeftFoot);
+        _standingRight = AnkleHeight(rig, BodyNode.RightFoot);
 
         _ikWasEnabled = _ik != null && !_ik.IsDestroyed && _ik.IKEnabled.Value;
         if (_ik != null && !_ik.IsDestroyed)
@@ -798,6 +801,15 @@ public sealed class TrackerCalibration : Component
         float3 neck = PersonNeck(headSlot);
         float3 shift = neck + front * (EyeAheadOfNeck * RootScale()) - TrackerFit.EyePoint(avatar, headBone);
         shift.y = 0f;
+        // up and down too, the eyes where the worn body puts them with the head level over the neck. left on its own
+        // floor a body authored a little off it, or whose legs straighten for the T-pose, stood its hips and ankles
+        // that far from the pucks and every calibration bent the knees by it after - xlinka
+        float lift = neck.y + EyeAboveNeck * RootScale() - TrackerFit.EyePoint(avatar, headBone).y;
+        // but never an ankle under where the worn body stood it. legs the T-pose stretches well past their standing
+        // length, bent and digitigrade ones, keep their feet on the floor and the hips take the rest - xlinka
+        lift = MathF.Max(lift, MathF.Max(Sunk(_standingLeft, AnkleHeight(rig, BodyNode.LeftFoot)), Sunk(_standingRight, AnkleHeight(rig, BodyNode.RightFoot))));
+        if (float.IsFinite(lift) && MathF.Abs(lift) < MostEyeLift * RootScale())
+            shift.y = lift;
         if (shift.LengthSquared > 1e-8f)
             avatar.GlobalPosition = avatar.GlobalPosition + shift;
 
@@ -811,6 +823,15 @@ public sealed class TrackerCalibration : Component
     // guides along, a look down at the guides or round the room turns the head about that neck and moves nothing. a
     // persons neck, not the avatars, sized by the users scale - xlinka
     private const float EyeAboveNeck = 0.18f;
+    // metres, past this the eye point is off rather than the body
+    private const float MostEyeLift = 0.25f;
+    private float _standingLeft = float.NegativeInfinity, _standingRight = float.NegativeInfinity;
+
+    private static float AnkleHeight(HumanoidRig rig, BodyNode node)
+        => rig.TryGetBone(node) is { IsDestroyed: false } bone ? bone.GlobalPosition.y : float.NegativeInfinity;
+
+    private static float Sunk(float standing, float now)
+        => float.IsFinite(standing) && float.IsFinite(now) ? standing - now : float.NegativeInfinity;
     private const float EyeAheadOfNeck = 0.09f;
     private float3 _neckAtLock, _rootAtLock;
     private bool _follows;

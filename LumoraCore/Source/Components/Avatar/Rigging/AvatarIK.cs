@@ -15,7 +15,7 @@ namespace Lumora.Core.Components.Avatar;
 
 [ComponentCategory("Users/Avatar")]
 [DefaultUpdateOrder(1000)]
-[SaveTypeVersion(1)]
+[SaveTypeVersion(2)]
 public class AvatarIK : Component, IAvatarEquipReceiver
 {
     private readonly FullBodyIKSolver _solver = new();
@@ -551,7 +551,7 @@ public class AvatarIK : Component, IAvatarEquipReceiver
     public override void OnInit()
     {
         base.OnInit();
-        HeightCompensation.Value = 0.95f;
+        HeightCompensation.Value = BodyHeight.EyeShare;
         AvatarHeight.Value = 1.7f;
         UserResizeThreshold.Value = 0.2f;
         UseProceduralFeet.Value = true;
@@ -1210,6 +1210,14 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         if (!IsUnderLocalUser || !IsWorn)
             return;
 
+        // the meshes landed after the bind, the floor under the feet is known now so the eyes are measured again - xlinka
+        if (!_heightOnSole && !_suspendSolve && _solver.IsReady && _solver.SolesMeasured && Rig.Target != null)
+        {
+            RecomputeReferenceOffsets();
+            if (!_heightOnSole)
+                _heightOnSole = true;
+        }
+
         var input = Engine.Current?.InputInterface;
         if (input == null)
             return;
@@ -1509,10 +1517,18 @@ public class AvatarIK : Component, IAvatarEquipReceiver
     private const float DefaultArmStretch = 1.08f;
     private bool _armsFromOldSave;
 
+    // the eye share every avatar had before it matched BodyHeight.EyeShare. at 0.95 the eyes went 1.5% over the
+    // height setting, the head came down onto the headset and the knees bent to make up for it - xlinka
+    private const float OldEyeShare = 0.95f;
+
     public override void Load(DataTreeNode node, LoadControl control)
     {
         base.Load(node, control);
-        _armsFromOldSave = control.GetTypeVersion<AvatarIK>() < 1;
+        int version = control.GetTypeVersion<AvatarIK>();
+        _armsFromOldSave = version < 1;
+        // saved before version 2 an untouched default reads 0.95, a share a creator picked themselves stays - xlinka
+        if (version < 2 && HeightCompensation.ValueCameFromData && MathF.Abs(HeightCompensation.Value - OldEyeShare) < 1e-4f)
+            HeightCompensation.Value = BodyHeight.EyeShare;
     }
 
     private void ApplyWearerArms()
@@ -2941,6 +2957,16 @@ public class AvatarIK : Component, IAvatarEquipReceiver
             hasBase = true;
         }
 
+        // once the solver has felt the skin under the feet, the eyes are measured from the floor it stands the
+        // avatar on. from the lowest joint every avatar came out the height of the skin under its toes taller than
+        // its wearer, and the knees bent to bring the eyes down onto the headset - xlinka
+        _heightOnSole = _solver.IsReady && _solver.SolesMeasured;
+        if (_heightOnSole && TrySoleY(rig, out float soleY))
+        {
+            baseY = soleY;
+            hasBase = true;
+        }
+
         if (!hasBase)
         {
             var hips = rig.TryGetBone(BodyNode.Hips);
@@ -2957,6 +2983,33 @@ public class AvatarIK : Component, IAvatarEquipReceiver
         measured = viewY - baseY;
         return measured > 0.01f;
     }
+
+    // the solvers floor at rest, avatar local: its lowest foot joint less the skin it found under the feet - xlinka
+    private bool TrySoleY(HumanoidRig rig, out float y)
+    {
+        y = 0f;
+        Slot? lowest = null;
+        foreach (var node in FloorBones)
+        {
+            var bone = rig.TryGetBone(node);
+            if (bone == null || bone.IsDestroyed)
+                continue;
+            if (lowest == null || bone.GlobalPosition.y < lowest.GlobalPosition.y)
+                lowest = bone;
+        }
+        if (lowest == null)
+            return false;
+        float drop = _solver.SoleDrop;
+        if (!float.IsFinite(drop) || drop < 0f)
+            return false;
+        var sole = lowest.GlobalPosition;
+        sole.y -= drop;
+        y = Slot.GlobalPointToLocal(sole).y;
+        return float.IsFinite(y);
+    }
+
+    // the eyes were last measured from the solvers floor, see TryMeasureFromReferences
+    private bool _heightOnSole;
 
     private bool TryFootReferenceY(Slot? leftFoot, Slot? rightFoot, out float footY)
     {
@@ -3216,7 +3269,8 @@ public class AvatarIK : Component, IAvatarEquipReceiver
 
         // crouch amount = head drop below standing height / half that height
         // small dead zone so an avatar a touch taller than its wearer doesn't read as squatting -xlinka
-        float restHead = _solver.IsReady ? _solver.RestHeadHeight : 0f;
+        // rest head height is over the lowest foot joint, the floor is the skin under it - xlinka
+        float restHead = _solver.IsReady ? _solver.RestHeadHeight + _solver.SoleDrop : 0f;
         if (head.Valid && restHead > 1e-3f)
         {
             float floor = _hasProceduralGroundY ? _proceduralGroundY : body.y;

@@ -474,7 +474,7 @@ public sealed class HandDevice : InputDevice, IEnumerable<HandFinger>
         SetTracking(true);
         RefreshHandSpace();
         if (controllerInHand && !cameraHand)
-            TakeOffControllerFan();
+            RetargetFingersFromFlexion();
         MeasureStrengths();
     }
 
@@ -526,8 +526,6 @@ public sealed class HandDevice : InputDevice, IEnumerable<HandFinger>
         _heldWristKnown = false;
         _heldBlend = 0f;
         ControllerInHand = false;
-        Array.Clear(_fanOffset);
-        Array.Fill(_fanBend, float.MaxValue);
     }
 
     // re-expresses every segment and the palm in poser hand space off the current wrist
@@ -546,79 +544,69 @@ public sealed class HandDevice : InputDevice, IEnumerable<HandFinger>
         PalmHandSpaceRotation = (inverse * PalmLocalRotation * HalfTurnAboutY).Normalized;
     }
 
-    // preserve runtime bend, spread, grip closure and thumb base; remove only each knuckle's open-hand fan offset
-    // learn from the most open pose since pickup, bounded by MaxFanTurn; fingers that never open receive no correction - xlinka
-    private const float MaxFanTurn = 0.21f;
-    // past this the finger is wrapped round the grip, never open. open hands bend 14-53 degrees there, Touch grip 158-163
-    private const float MaxOpenBend = 1.6f;
-    private readonly float[] _fanOffset = new float[HandPoseSynth.FingerCount];
-    private readonly float[] _fanBend = { float.MaxValue, float.MaxValue, float.MaxValue, float.MaxValue, float.MaxValue };
+    // CONTROLLER SKELETONS
+    // a skeleton the runtime builds off a held controller is an animation the buttons drive. read against its wrist
+    // the fingers sit rolled 15-30 degrees off their own hinges, fan toward the little finger and close on a slant, so
+    // a worn avatar's fingers came out twisted and bent sideways in every grip (issue 403). turning the fan back by a
+    // few degrees left the twist and the slant. only how far each joint bends is kept, laid on the open hand's own
+    // fingers with the runtime's knuckles and bone lengths. the thumb stays as the runtime has it - xlinka
+    private const float MostBend = 1.9f;
+    private const float MostLift = -0.35f;
 
-    public float FanOffset(FingerType finger) => _fanOffset[(int)finger];
-
-    private void TakeOffControllerFan()
+    private void RetargetFingersFromFlexion()
     {
-        HandPoseSynth.OpenPose(Side, _scratchPositions, _scratchRotations);
-        floatQ openInverse = (HandPoseSynth.WristRotation(Side) * HalfTurnAboutY).Normalized.Inverse;
-        // closing a joint swings its bone about -X of the wrist frame, either hand
-        float3 closes = WristLocalRotation * float3.Left;
-
+        Span<float3> positions = _scratchPositions;
+        Span<floatQ> rotations = _scratchRotations;
+        HandPoseSynth.OpenPose(Side, positions, rotations);
+        HandPoseSynth.ToHierarchy(positions, rotations);
+        // a knuckle closes from the wrist's forward, the runtime's metacarpals are arched and fanned - xlinka
+        float3 wristForward = WristLocalRotation * float3.Backward;
         foreach (var finger in this)
         {
-            if (finger.Type == FingerType.Thumb)
+            if (finger.Type == FingerType.Thumb || finger.Intermediate is not { } intermediate)
                 continue;
-            int f = (int)finger.Type;
             var proximal = finger.Proximal;
-            var next = proximal.NextSegment;
-            if (next == null)
-                continue;
-
-            float3 source = next.HandSpacePosition - proximal.HandSpacePosition;
-            float reach = MathF.Sqrt(source.x * source.x + source.z * source.z);
-            float bend = FingerFlex(finger, closes);
-            // a knuckle bent past 60 degrees points into the palm and its turn about the back of the hand is just noise
-            if (reach > 0.5f * source.Length && bend < MaxOpenBend && bend < _fanBend[f])
-            {
-                float3 open = openInverse * (_scratchPositions[next.Index] - _scratchPositions[proximal.Index]);
-                float turn = WrapAngle(MathF.Atan2(source.x, source.z) - MathF.Atan2(open.x, open.z));
-                _fanBend[f] = bend;
-                _fanOffset[f] = System.Math.Clamp(turn, -MaxFanTurn, MaxFanTurn);
-            }
-            if (_fanOffset[f] == 0f)
-                continue;
-
-            floatQ back = floatQ.AxisAngleRad(float3.Up, -_fanOffset[f]);
-            float3 knuckle = proximal.HandSpacePosition;
-            for (var segment = proximal; segment != null; segment = segment.NextSegment)
-            {
-                segment.HandSpacePosition = knuckle + back * (segment.HandSpacePosition - knuckle);
-                segment.HandSpaceRotation = (back * segment.HandSpaceRotation).Normalized;
-            }
+            var distal = finger.Distal;
+            float3 first = intermediate.LocalPosition - proximal.LocalPosition;
+            float3 second = distal.LocalPosition - intermediate.LocalPosition;
+            Bend(rotations, proximal, wristForward, first);
+            Bend(rotations, intermediate, first, second);
+            Bend(rotations, distal, second, finger.Tip.LocalPosition - distal.LocalPosition);
         }
-    }
+        HandPoseSynth.ToFlat(positions, rotations);
 
-    // closing of the fingers three joints, each against the bone before it, the knuckle against the hands forward
-    private float FingerFlex(HandFinger finger, float3 closes)
-    {
-        float total = 0f;
-        foreach (var segment in finger)
+        floatQ openInverse = (HandPoseSynth.WristRotation(Side) * HalfTurnAboutY).Normalized.Inverse;
+        foreach (var finger in this)
         {
-            if (segment.SegmentType is FingerSegmentType.Metacarpal or FingerSegmentType.Tip || segment.NextSegment == null)
+            if (finger.Type == FingerType.Thumb || finger.Intermediate == null)
                 continue;
-            float3 before = segment.SegmentType == FingerSegmentType.Proximal
-                ? WristLocalRotation * float3.Backward
-                : segment.LocalPosition - segment.PreviousSegment!.LocalPosition;
-            float3 after = segment.NextSegment.LocalPosition - segment.LocalPosition;
-            total += MathF.Max(0f, MathF.Atan2(float3.Dot(float3.Cross(before, after), closes), float3.Dot(before, after)));
+            finger.Metacarpal.HandSpaceRotation = (openInverse * _scratchRotations[finger.Metacarpal.Index] * HalfTurnAboutY).Normalized;
+            float3 at = finger.Proximal.HandSpacePosition;
+            for (var segment = finger.Proximal; segment != null; segment = segment.NextSegment)
+            {
+                var turn = (openInverse * _scratchRotations[segment.Index] * HalfTurnAboutY).Normalized;
+                var next = segment.NextSegment;
+                float length = next == null ? 0f : float3.Distance(next.LocalPosition, segment.LocalPosition);
+                segment.HandSpacePosition = at;
+                segment.HandSpaceRotation = turn;
+                at += turn * float3.Forward * length;
+            }
         }
-        return total;
     }
 
-    private static float WrapAngle(float angle)
+    // the bend at a joint in the runtime's own bending plane, about the joint's -X from the bone before to this one,
+    // anything sideways dropped. palm-ward is positive like HandPoseSynth.CurlRotation, either hand - xlinka
+    private static void Bend(Span<floatQ> hierarchical, HandSegment segment, float3 before, float3 after)
     {
-        while (angle > MathF.PI) angle -= 2f * MathF.PI;
-        while (angle < -MathF.PI) angle += 2f * MathF.PI;
-        return angle;
+        float3 hinge = segment.LocalRotation * float3.Left;
+        before -= hinge * float3.Dot(before, hinge);
+        after -= hinge * float3.Dot(after, hinge);
+        if (before.LengthSquared < 1e-12f || after.LengthSquared < 1e-12f)
+            return;
+        float angle = MathF.Atan2(float3.Dot(float3.Cross(before, after), hinge), float3.Dot(before, after));
+        if (!float.IsFinite(angle))
+            return;
+        hierarchical[segment.Index] *= HandPoseSynth.CurlRotation(System.Math.Clamp(angle, MostLift, MostBend));
     }
 
     // positions-only feeds. -Z toward the next segment, tip keeps its bones heading

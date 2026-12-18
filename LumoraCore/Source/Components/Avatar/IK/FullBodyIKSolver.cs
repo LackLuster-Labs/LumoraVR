@@ -3670,6 +3670,8 @@ public sealed class FullBodyIKSolver
     }
 
     public float SoleDrop => _soleDropPerScale * RigScale();
+    // the skin under the feet has been looked at, SoleDrop is what it found, 0 for no skin - xlinka
+    public bool SolesMeasured => _solesMeasured;
     private float _soleDropPerScale;
     private bool _solesMeasured;
     private int _soleTries;
@@ -4269,6 +4271,32 @@ public sealed class FullBodyIKSolver
                 out kneePos, out hockPos);
         }
 
+        // the mapped foot is the hock on these legs. the fold dropped a tracked one 7 to 17 cm off its tracker crouched
+        // or sitting, through the floor when sitting. its own shape stands while it leaves the hock within a centimetre
+        // or so, a straight leg standing takes a few mm of slack there and not a bent knee. past that the tracker takes
+        // the hock, the ball goes where the foot points and the thigh and shin take the reach - xlinka
+        float heldReach = shape.Thigh + shape.Shin;
+        float held = !DigiHockTrack || ballIsFoot || heldReach < 1e-6f ? 0f : HockHeld(left);
+        if (held > 1e-4f)
+        {
+            float slack = heldReach * HockSlackShare;
+            float over = System.Math.Clamp((float3.Distance(hockPos, goalPos) - slack) / (heldReach * HockTakeShare - slack), 0f, 1f);
+            float take = held * over * over * (3f - 2f * over);
+            if (take > 1e-4f)
+            {
+                float grow = System.Math.Clamp(float3.Distance(hip, goalPos) / heldReach, 1f, MathF.Max(MaxStretch, 1f));
+                thighLen = Lerp(thighLen, shape.Thigh * grow, take);
+                shinLen = Lerp(shinLen, shape.Shin * grow, take);
+                metaLen = Lerp(metaLen, shape.Metatarsal, take);
+                float3 heldGoal = float3.Lerp(hockPos, goalPos, take);
+                float3 toHeld = heldGoal - hip;
+                float3 heldBend = float3.Cross(normal, toHeld.LengthSquared > 1e-12f ? toHeld.Normalized : axis);
+                FabrikSolver.SolveTwoBoneBend(hip, heldGoal, thighLen, shinLen, heldBend, false, forward,
+                    out kneePos, out hockPos);
+                ballPos = float3.Lerp(ballPos, hockPos + (ball - goalPos), take);
+            }
+        }
+
         // a hard-folded skinned side leg lays its hock on the floor and sinks the heel around it
         // so the hock stops its skin depth off the floor, the metatarsal turns up about the ball and the knee folds
         // the rest -xlinka
@@ -4331,6 +4359,23 @@ public sealed class FullBodyIKSolver
         }
         WriteGlobalRotation(leg.Ball, ballRot);
         SolveToe(leg.Ball, leg.Toe, leg.ToeInBall, target.StepLift);
+    }
+
+    // how far a tracked foot holds its hock, eased so a tracker waking or dropping out slides the hock across - xlinka
+    // off unless LUMORA_DIGI_HOCK_TRACK=1, a look change for digitigrade full body nobody has signed off yet - xlinka
+    private static readonly bool DigiHockTrack = Environment.GetEnvironmentVariable("LUMORA_DIGI_HOCK_TRACK") == "1";
+    private const float HockHoldEase = 0.2f;
+    private const float HockSlackShare = 0.01f;   // of thigh and shin, how far the fold may leave a tracked hock
+    private const float HockTakeShare = 0.03f;    // of thigh and shin, where the tracker has the hock outright
+    private float _lHockHeld, _rHockHeld;
+
+    private float HockHeld(bool left)
+    {
+        float goal = (left ? AnimatedLeftFootTracked : AnimatedRightFootTracked) ? 1f : 0f;
+        float k = 1f - MathF.Exp(-MathF.Max(DeltaTime, 0f) / HockHoldEase);
+        if (left)
+            return _lHockHeld += (goal - _lHockHeld) * k;
+        return _rHockHeld += (goal - _rHockHeld) * k;
     }
 
     private floatQ FootTargetFrame(in Target target, bool left)
