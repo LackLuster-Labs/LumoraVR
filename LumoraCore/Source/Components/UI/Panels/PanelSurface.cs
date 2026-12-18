@@ -224,7 +224,11 @@ public sealed class PanelSurface : Component
         SetEnabled(_renderer, _shown && seen);
         DrawPlates();
         if (!seen)
+        {
             _canvas?.ReleaseAllPointers();
+            if (_plain && !Changing)
+                RefreshDensity();
+        }
     }
 
     // plain only. the canvas takes the size now, quad and picture follow in the frame it is really drawn at that size and the
@@ -256,11 +260,12 @@ public sealed class PanelSurface : Component
         Resized?.Invoke();
     }
 
-    // plain only, texture pixels per canvas unit
+    // plain only, texture pixels per canvas unit. another density is a new empty texture, and on a pc headset the eyes draw
+    // before the capture fills it, so one on show keeps its pixels till it is out of sight - xlinka
     public void SetPixels(float perUnit)
     {
         _pixels = perUnit;
-        if (_plain && !Changing)
+        if (_plain && !Changing && !_seen)
             RefreshDensity();
     }
 

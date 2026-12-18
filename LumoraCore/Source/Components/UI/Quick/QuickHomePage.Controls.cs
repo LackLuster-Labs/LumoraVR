@@ -207,7 +207,8 @@ public sealed partial class QuickHomePage
         var range = SettingsCatalog.MasterVolume;
         var builder = new UIBuilder(sliderHost);
         builder.ForegroundColor(hue);
-        _volume = builder.Slider(EngineSettings.MasterVolume, range.Min, range.Max, null, DashTheme.Field);
+        // a typed level past the end is only shown, the knob stops at the end and nothing is written till it is moved - xlinka
+        _volume = builder.Slider(System.Math.Clamp(EngineSettings.MasterVolume, range.Min, range.Max), range.Min, range.Max, null, DashTheme.Field);
         var rect = SettingsUI.Rect(_volume.Slot);
         rect.AnchorMin.Value = float2.Zero;
         rect.AnchorMax.Value = float2.One;

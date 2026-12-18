@@ -26,9 +26,9 @@ internal static class MenuPose
     // looks at the eyes there. position from the eyes, then the turn of the hand
     private static readonly float3 HandFromEyes = new(-0.12f, -0.465f, -0.34f);
     private static readonly floatQ HandTurn = Turned(-15f * Degree, 18f * Degree);
-    // middle of the bottom edge in the hands frame, clear of a thumb on the stick and of the ring some controllers
-    // have. it stays there at any size
-    private static readonly float3 Foot = new(0.078f, 0.102f, -0.067f);
+    // middle of the bottom edge in the hands frame. that frame is the beams own pose, its origin already sits on the front of
+    // the controller, so this is just clear of the thumb and knuckles as the eyes see them. it stays there at any size - xlinka
+    private static readonly float3 Foot = new(0.078f, 0.035f, -0.045f);
     private const float HandDistance = 0.45f;
 
     private static floatQ Turned(float yaw, float pitch) => floatQ.AxisAngleRad(float3.Up, yaw) * floatQ.AxisAngleRad(float3.Right, pitch);
