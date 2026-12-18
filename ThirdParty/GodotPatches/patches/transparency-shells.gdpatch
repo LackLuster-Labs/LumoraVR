@@ -1,4 +1,5 @@
 about: a closed ball or box marked with instance_set_transparency_shell draws after the see-through things its near side stands in front of, instead of sorting by its middle alone. nothing else in the alpha list moves
+# the release script greps the binary for transparency_shells_overlap_ray, a verbose line the binary keeps
 
 @@ file: servers/rendering/rendering_server.h
 @@ hunk: shell api
@@ -147,7 +148,8 @@ void RendererSceneCull::instance_geometry_set_transparency(RID p_instance, float
 // the alpha list sorts by the middle of things, so a small thing inside a ball of glass drew over the glass from every
 // side its middle was the nearer one. a shell draws after what its near side stands in front of, seen from this
 // camera. only shells move and only later, anything bigger than the shell keeps the old order and so does a shell the
-// camera is inside of - xlinka
+// camera is inside of. two balls, or a ball and something apart from it, go by one ray through the patch of view they
+// both cover, not the ray through the others middle - xlinka
 struct GeometryTransparencyShell {
 	// the share of the way from p_eye to p_point where the shell's near side is, 2 when the line misses it or starts inside
 	static float near_side(int p_shape, const AABB &p_bounds, const Transform3D &p_to_shell, const Vector3 &p_eye, const Vector3 &p_point) {
@@ -194,6 +196,76 @@ struct GeometryTransparencyShell {
 		}
 		const Vector3 size = p_instance->data->aabb.size * p_instance->transform.basis.get_scale_abs();
 		return MAX(size.x, MAX(size.y, size.z));
+	}
+
+	// a ball as wide every way, its middle and radius in the world. false for a squashed one - xlinka
+	static bool round(const RenderGeometryInstanceBase *p_instance, Vector3 &r_centre, float &r_radius) {
+		if (p_instance->transparency_shell != RenderGeometryInstanceBase::TRANSPARENCY_SHELL_BALL) {
+			return false;
+		}
+		const Vector3 half = p_instance->data->aabb.size * 0.5 * p_instance->transform.basis.get_scale_abs();
+		const float most = MAX(half.x, MAX(half.y, half.z));
+		const float least = MIN(half.x, MIN(half.y, half.z));
+		if (!(least > 0.0f) || most - least > most * 0.001f) {
+			return false;
+		}
+		r_centre = p_instance->transform.xform(p_instance->data->aabb.get_center());
+		r_radius = most;
+		return true;
+	}
+
+	// how far along the unit ray p_way from p_eye it enters the ball, negative for a miss
+	static float enter_ball(const Vector3 &p_eye, const Vector3 &p_way, const Vector3 &p_centre, float p_radius) {
+		const Vector3 from = p_eye - p_centre;
+		const float b = from.dot(p_way);
+		const float c = from.length_squared() - p_radius * p_radius;
+		const float inner = b * b - c;
+		if (!(c > 0.0f) || !(inner >= 0.0f)) {
+			return -1.0f;
+		}
+		const float at = -b - Math::sqrt(inner);
+		return at > 0.0f ? at : -1.0f;
+	}
+
+	// 1 the first ball is in front where the two cover each other from p_eye, 0 the second, -1 they dont cover each other
+	// the ray goes through the middle of the patch both cover. two balls apart answer the same down every such ray and one
+	// inside another has the inner one's whole disc as the patch - xlinka
+	static int ball_in_front(const Vector3 &p_eye, const Vector3 &p_a, float p_a_radius, const Vector3 &p_b, float p_b_radius) {
+		const Vector3 to_a = p_a - p_eye;
+		const Vector3 to_b = p_b - p_eye;
+		const float a = to_a.length();
+		const float b = to_b.length();
+		if (!(a > p_a_radius) || !(b > p_b_radius)) {
+			return -1;
+		}
+		const Vector3 way_a = to_a / a;
+		const Vector3 way_b = to_b / b;
+		// far apart in the view, sin of the angle between them past the sum of both sines is past both discs
+		const float sines = p_a_radius / a + p_b_radius / b;
+		if (sines < 1.0f && way_a.dot(way_b) > 0.0f && way_a.cross(way_b).length_squared() > sines * sines) {
+			return -1;
+		}
+		const float a_wide = Math::asin(p_a_radius / a);
+		const float b_wide = Math::asin(p_b_radius / b);
+		const float cosine = CLAMP(way_a.dot(way_b), -1.0f, 1.0f);
+		const float between = Math::acos(cosine);
+		const float from = MAX(-a_wide, between - b_wide);
+		const float to = MIN(a_wide, between + b_wide);
+		if (!(from < to)) {
+			return -1;
+		}
+		const float at = (from + to) * 0.5f;
+		Vector3 way = way_a;
+		const Vector3 side = way_b - way_a * cosine;
+		if (side.length_squared() > 1e-12f) {
+			way = way_a * Math::cos(at) + side.normalized() * Math::sin(at);
+		}
+		const float in_a = enter_ball(p_eye, way, p_a, p_a_radius);
+		const float in_b = enter_ball(p_eye, way, p_b, p_b_radius);
+		if (in_a < 0.0f || in_b < 0.0f) {
+			return -1;
+		}
+		return in_a < in_b ? 1 : 0;
 	}
 
 	struct Place {
@@ -246,6 +318,11 @@ struct GeometryTransparencyShell {
 			const float reach = longest * (shell->transparency_shell == RenderGeometryInstanceBase::TRANSPARENCY_SHELL_BOX ? 0.8661f : 0.5f);
 			// nothing with its middle nearer than this is behind any of the shell
 			const float nearest = shell->depth - reach;
+			Vector3 middle_of_ball;
+			float radius = 0.0f;
+			// a perspective camera outside the ball, an orthogonal one has no point to measure from
+			const bool ball = !p_orthogonal && round(shell, middle_of_ball, radius)
+					&& (p_camera.origin - middle_of_ball).length_squared() > radius * radius;
 
 			for (uint32_t j = i + 1; j < p_count; j++) {
 				const RenderGeometryInstanceBase *other = p_elements[j]->owner;
@@ -261,20 +338,48 @@ struct GeometryTransparencyShell {
 
 				const Vector3 middle = grouped ? other->transparency_sort_origin
 											   : (other->use_aabb_center ? other->transformed_aabb.get_center() : other->transform.origin);
-				// seen through the shell and still nearer than its centre is never further from it than this
-				if ((middle - centre).length_squared() > reach * reach * 2.0f) {
-					continue;
-				}
 				const Vector3 eye = eye_for(middle);
-				const float mine = near_side(shell->transparency_shell, shell->data->aabb, to_shell, eye, middle);
-				float theirs = 1.0f;
-				if (other->transparency_shell != RenderGeometryInstanceBase::TRANSPARENCY_SHELL_NONE && other->transform.basis.determinant() != 0.0f) {
-					theirs = near_side(other->transparency_shell, other->data->aabb, other->transform.affine_inverse(), eye, middle);
-					if (theirs > 1.0f) {
-						continue; // the camera is inside it
+
+				// a ball shell against another ball, or something whose bounding ball is apart from it. one ray through the
+				// others middle missed a small orb just past a big ones rim, it drew over the rim till its middle crossed it
+				// and then under it, snapping as the orb was carried past - xlinka
+				bool settled = false;
+				bool covers = false;
+				if (ball && !grouped) {
+					Vector3 their_centre;
+					float their_radius = 0.0f;
+					if (round(other, their_centre, their_radius)) {
+						if ((eye - their_centre).length_squared() <= their_radius * their_radius) {
+							continue; // the camera is inside it
+						}
+						settled = true;
+						covers = ball_in_front(eye, centre, radius, their_centre, their_radius) == 1;
+					} else {
+						their_centre = other->transformed_aabb.get_center();
+						their_radius = other->transformed_aabb.size.length() * 0.5f;
+						// apart, so whatever is inside its bounding ball is too and the same ray answers for all of it
+						if ((their_centre - centre).length() >= radius + their_radius) {
+							settled = true;
+							covers = ball_in_front(eye, centre, radius, their_centre, their_radius) == 1;
+						}
 					}
 				}
-				if (mine >= theirs) {
+				if (!settled) {
+					// seen through the shell and still nearer than its centre is never further from it than this
+					if ((middle - centre).length_squared() > reach * reach * 2.0f) {
+						continue;
+					}
+					const float mine = near_side(shell->transparency_shell, shell->data->aabb, to_shell, eye, middle);
+					float theirs = 1.0f;
+					if (other->transparency_shell != RenderGeometryInstanceBase::TRANSPARENCY_SHELL_NONE && other->transform.basis.determinant() != 0.0f) {
+						theirs = near_side(other->transparency_shell, other->data->aabb, other->transform.affine_inverse(), eye, middle);
+						if (theirs > 1.0f) {
+							continue; // the camera is inside it
+						}
+					}
+					covers = mine < theirs;
+				}
+				if (!covers) {
 					continue;
 				}
 
@@ -362,4 +467,15 @@ void RenderGeometryInstanceBase::set_lod_bias(float p_lod_bias) {
 	render_list[RENDER_LIST_ALPHA].sort_by_reverse_depth_and_priority();
 	GeometryTransparencyShell::sort(render_list[RENDER_LIST_ALPHA].elements.ptr(), render_list[RENDER_LIST_ALPHA].elements.size(), render_data.cam_transform, render_data.cam_orthogonal,
 			[](const GeometryInstanceSurface *p_surface) { return p_surface->shader == nullptr || p_surface->shader->cull_mode != RSE::CULL_MODE_FRONT; });
+@@ end
+
+@@ file: servers/rendering/renderer_scene_cull.cpp
+@@ hunk: marker
+@@ in: RendererSceneCull::RendererSceneCull() {
+@@ find
+	singleton = this;
+@@ replace
+	singleton = this;
+	// the release script looks for this line in the binary - xlinka
+	print_verbose("transparency_shells_overlap_ray: two balls, or a ball and something apart from it, sort by one ray through the view they both cover");
 @@ end

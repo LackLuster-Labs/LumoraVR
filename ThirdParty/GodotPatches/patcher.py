@@ -72,6 +72,8 @@ PATCH_ORDER = (
     "transparency-shells.gdpatch",
     "compile-ceiling.gdpatch",
     "xr-battery-state.gdpatch",
+    "xr-desktop-idle.gdpatch",
+    "minimised-window-draw.gdpatch",
 )
 
 

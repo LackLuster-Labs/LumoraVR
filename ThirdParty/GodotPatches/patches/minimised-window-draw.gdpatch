@@ -1,0 +1,34 @@
+about: a minimised window's viewport is not drawn or handed to the window while a headset keeps the frame going
+# issue 456. with an XR interface up, Main::iteration draws with present on even when every window is minimised
+# (main.cpp, has_additional_outputs). the root viewport is still attached to the window, so every frame went
+# blit_render_targets_to_screen -> screen_prepare_for_drawing -> no swap chain -> _flush_and_stall_for_all_frames ->
+# swap_chain_resize -> 0x0 surface -> ERR_SKIP. one full GPU stall and one counted rebuild a frame, 423,587 in one
+# player's evening, while the headset was the only thing being looked at
+# a viewport shown on a window that can't draw now counts as not visible for that frame. the eyes are drawn through
+# use_xr and are untouched. the C# side (XRModeManager.RestWhileMinimised) does the same for the root window on
+# engines without this
+# the release script greps the binary for minimised_window_no_draw, a verbose line the binary keeps
+
+@@ file: servers/rendering/renderer_viewport.cpp
+@@ hunk: a minimised window draws nothing
+@@ in: void RendererViewport::draw_viewports(bool p_swap_buffers) {
+@@ find
+		visible = visible && vp->size.x > 1 && vp->size.y > 1 && vp->view_count > 0;
+@@ replace
+		visible = visible && vp->size.x > 1 && vp->size.y > 1 && vp->view_count > 0;
+		// lumora: shown on a window that can't draw, a minimised one, it has no swap chain to take the picture and
+		// asking for one stalled the frame for a rebuild that never happens - xlinka
+		if (visible && !vp->use_xr && vp->viewport_to_screen != DisplayServerEnums::INVALID_WINDOW_ID && !DisplayServer::get_singleton()->window_can_draw(vp->viewport_to_screen)) {
+			visible = false;
+		}
+@@ end
+
+@@ hunk: marker
+@@ in: RendererViewport::RendererViewport() {
+@@ find
+	occlusion_rays_per_thread = GLOBAL_GET("rendering/occlusion_culling/occlusion_rays_per_thread");
+@@ replace
+	occlusion_rays_per_thread = GLOBAL_GET("rendering/occlusion_culling/occlusion_rays_per_thread");
+	// the release script looks for this line in the binary - xlinka
+	print_verbose("minimised_window_no_draw: a viewport on a window that can't draw is left out of the frame");
+@@ end

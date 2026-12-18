@@ -1,0 +1,197 @@
+about: with no viewport drawing to the headset the window stops waiting on it, the session still answers events
+# issue 456. after F8 the session stays up and every frame of the desktop window sat in xrWaitFrame, paced at the
+# headset's rate and held 100 ms to 13 s a frame once the runtime started dying, and end_frame printed "No viewport was
+# marked with use_xr" every frame (2,393 lines in one run). a stock interface runs its frame loop whenever it is
+# initialized, so nothing outside the engine can stop the wait without dropping the session
+# OpenXRInterface.set_frame_loop_idle(true): process() polls events and syncs nothing else, no xrWaitFrame, and the
+# render thread begins and ends only frames that were waited for, so wait, begin and end always pair up. false: the
+# next process() waits again and the frames after it draw as before
+# the runtime gets no frames while idle and shows its own scene in the headset, like for a paused app
+# C# side, XRModeManager.ApplyRenderingMode after XRViewportLayout.ApplySessionState:
+#   if (XRServer.FindInterface("OpenXR") is { } xr && xr.HasMethod("set_frame_loop_idle"))
+#       xr.Call("set_frame_loop_idle", sessionActive && !vrActive);
+# the release script greps the binary for is_frame_loop_idle, the getter's bound name (the game only calls the setter)
+
+@@ file: modules/openxr/openxr_api.h
+@@ hunk: idle flag
+@@ near: 	XrSessionState session_state = XR_SESSION_STATE_UNKNOWN;
+@@ find
+	bool running = false;
+	XrFrameState frame_state = { XR_TYPE_FRAME_STATE, nullptr, 0, 0, false };
+@@ replace
+	bool running = false;
+	// lumora: nothing draws to the headset, no frame is waited for. main thread - xlinka
+	bool frame_loop_idle = false;
+	XrFrameState frame_state = { XR_TYPE_FRAME_STATE, nullptr, 0, 0, false };
+@@ end
+
+@@ hunk: paired frames
+@@ in: 	struct RenderState {
+@@ find
+		bool running = false;
+		bool should_render = false;
+		bool has_xr_viewport = false;
+@@ replace
+		bool running = false;
+		bool should_render = false;
+		bool has_xr_viewport = false;
+		// lumora: a frame the main thread waited for and the render thread has not begun, and one begun and not
+		// ended. begin and end only follow a wait, so an idle frame loop never begins one it didn't wait for - xlinka
+		bool frame_waited = false;
+		bool frame_begun = false;
+@@ end
+
+@@ hunk: idle setter
+@@ near: 	bool is_running();
+@@ find
+	bool is_running();
+@@ replace
+	bool is_running();
+	void set_frame_loop_idle(bool p_idle) { frame_loop_idle = p_idle; }
+	bool is_frame_loop_idle() const { return frame_loop_idle; }
+@@ end
+
+
+@@ file: modules/openxr/openxr_api.cpp
+@@ hunk: no wait while idle
+@@ in: bool OpenXRAPI::process() {
+@@ find
+	if (!running) {
+		return false;
+	}
+
+	// Store the swapchain size for the main thread.
+@@ replace
+	if (!running) {
+		return false;
+	}
+
+	// lumora: the desktop window goes on alone, events still come in above so a stop or exit is seen - xlinka
+	if (frame_loop_idle) {
+		return false;
+	}
+
+	// Store the swapchain size for the main thread.
+@@ end
+
+@@ hunk: a new or ended session starts with nothing waited
+@@ in: void OpenXRAPI::_set_render_session_running_rt(bool p_is_running) {
+@@ find
+	openxr_api->render_state.running = p_is_running;
+@@ replace
+	openxr_api->render_state.running = p_is_running;
+	openxr_api->render_state.frame_waited = false;
+	openxr_api->render_state.frame_begun = false;
+@@ end
+
+@@ hunk: a wait that came back
+@@ in: void OpenXRAPI::_set_render_display_info_rt(XrTime p_predicted_display_time, bool p_should_render) {
+@@ find
+	openxr_api->render_state.predicted_display_time = p_predicted_display_time;
+@@ replace
+	openxr_api->render_state.predicted_display_time = p_predicted_display_time;
+	// lumora: a failed wait hands over 0 and nothing may begin after it - xlinka
+	openxr_api->render_state.frame_waited = p_predicted_display_time != 0;
+@@ end
+
+@@ hunk: begin only what was waited for
+@@ in: void OpenXRAPI::pre_render() {
+@@ find
+	if (!render_state.running) {
+		return;
+	}
+
+	// Process any swapchains that were queued to be freed
+@@ replace
+	if (!render_state.running || !render_state.frame_waited) {
+		return;
+	}
+	render_state.frame_waited = false;
+
+	// Process any swapchains that were queued to be freed
+@@ end
+
+@@ hunk: begun
+@@ in: void OpenXRAPI::pre_render() {
+@@ find
+	render_state.last_begin_frame_error = XR_SUCCESS;
+@@ replace
+	render_state.last_begin_frame_error = XR_SUCCESS;
+	render_state.frame_begun = true;
+@@ end
+
+@@ hunk: no viewport work without a begun frame
+@@ in: bool OpenXRAPI::pre_draw_viewport(RID p_render_target) {
+@@ find
+	if (instance == XR_NULL_HANDLE || session == XR_NULL_HANDLE || !render_state.running || !render_state.view_pose_valid || !render_state.should_render) {
+		return false;
+	}
+
+	Size2i recommended_size = get_recommended_target_size();
+@@ replace
+	if (instance == XR_NULL_HANDLE || session == XR_NULL_HANDLE || !render_state.running || !render_state.frame_begun || !render_state.view_pose_valid || !render_state.should_render) {
+		return false;
+	}
+
+	Size2i recommended_size = get_recommended_target_size();
+@@ end
+
+@@ hunk: end only what was begun
+@@ in: void OpenXRAPI::end_frame() {
+@@ find
+	if (!render_state.running) {
+		return;
+	}
+
+	if (render_state.should_render && render_state.view_pose_valid) {
+@@ replace
+	if (!render_state.running || !render_state.frame_begun) {
+		return;
+	}
+	render_state.frame_begun = false;
+
+	if (render_state.should_render && render_state.view_pose_valid) {
+@@ end
+
+
+@@ file: modules/openxr/openxr_interface.h
+@@ hunk: idle on the interface
+@@ near: 	float get_display_refresh_rate() const;
+@@ find
+	float get_display_refresh_rate() const;
+@@ replace
+	float get_display_refresh_rate() const;
+	// lumora: see OpenXRAPI::frame_loop_idle - xlinka
+	void set_frame_loop_idle(bool p_idle);
+	bool is_frame_loop_idle() const;
+@@ end
+
+
+@@ file: modules/openxr/openxr_interface.cpp
+@@ hunk: idle binding
+@@ near: 	ClassDB::bind_method(D_METHOD("get_display_refresh_rate"), &OpenXRInterface::get_display_refresh_rate);
+@@ find
+	ClassDB::bind_method(D_METHOD("get_display_refresh_rate"), &OpenXRInterface::get_display_refresh_rate);
+@@ replace
+	ClassDB::bind_method(D_METHOD("get_display_refresh_rate"), &OpenXRInterface::get_display_refresh_rate);
+	ClassDB::bind_method(D_METHOD("set_frame_loop_idle", "idle"), &OpenXRInterface::set_frame_loop_idle);
+	ClassDB::bind_method(D_METHOD("is_frame_loop_idle"), &OpenXRInterface::is_frame_loop_idle);
+@@ end
+
+@@ hunk: idle forwarding
+@@ near: void OpenXRInterface::on_state_ready() {
+@@ find
+void OpenXRInterface::on_state_ready() {
+@@ replace
+void OpenXRInterface::set_frame_loop_idle(bool p_idle) {
+	if (openxr_api) {
+		openxr_api->set_frame_loop_idle(p_idle);
+	}
+}
+
+bool OpenXRInterface::is_frame_loop_idle() const {
+	return openxr_api && openxr_api->is_frame_loop_idle();
+}
+
+void OpenXRInterface::on_state_ready() {
+@@ end
