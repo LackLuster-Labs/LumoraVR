@@ -391,7 +391,37 @@ public class Grabber : Component
     private bool IsScaleReferenceCandidate(IGrabbable target)
         => target.Grabber is { } other && !ReferenceEquals(other, this)
            && other.OwningUser != null && ReferenceEquals(other.OwningUser, OwningUser)
-           && other.CanScaleHeldObjects;
+           && (other.CanScaleHeldObjects || (other.CanShareHold && other.BeamLength <= 0f));
+
+    // TWO HANDS ON ONE LOAD
+    // the same persons other hand on what this hand holds carries it too, each hand keeps the hold it took and the load
+    // sits halfway between the two. a load held by its physics is left to the pulls, each hand pulls at its own spot
+    // hands only, a userspace pointer places its own holder - xlinka
+    internal bool CanShareHold
+    {
+        get
+        {
+            CleanupGrabbed();
+            if (_grabbed.Count == 0 || !IsHand)
+                return false;
+            // plain items riding in the holder, a handle or a body on its pulls moves its own way
+            for (int i = 0; i < _grabbed.Count; i++)
+            {
+                if (_grabbed[i] is not Grabbable { HeldWithPhysics.Value: false } item || !ReferenceEquals(item.Slot?.Parent, _holderSlot))
+                    return false;
+            }
+            return true;
+        }
+    }
+
+    private bool? _isHand;
+    private bool IsHand => _isHand ??= Slot?.GetComponentInParents<HandTool>() != null;
+
+    // the grip between the hands as each hand held it when the second took hold, where that grip sits in the holder,
+    // and how far apart the hands were. the load turns and stretches about the middle of the two hands - xlinka
+    private float3 _ownHoldAt, _partnerHoldAt, _gripInHolder;
+    private floatQ _ownHoldTurn = floatQ.Identity, _partnerHoldTurn = floatQ.Identity;
+    private float _baseHandDistance;
 
     private bool BeginScaleReference(Grabber partner)
     {
@@ -405,9 +435,48 @@ public class Grabber : Component
         _baseDistance = HolderDistanceTo(partner);
         if (_baseDistance < MinScaleGrabDistance)
             _baseDistance = MinScaleGrabDistance;
+        var held = partner.HolderSlot;
+        var grip = float3.Lerp(Slot.GlobalPosition, partner.Slot.GlobalPosition, 0.5f);
+        var turn = held.GlobalRotation;
+        _partnerHoldAt = partner.Slot.GlobalPointToLocal(grip);
+        _partnerHoldTurn = partner.Slot.GlobalRotationToLocal(turn);
+        _ownHoldAt = Slot.GlobalPointToLocal(grip);
+        _ownHoldTurn = Slot.GlobalRotationToLocal(turn);
+        _gripInHolder = held.GlobalPointToLocal(grip);
+        _baseHandDistance = MathF.Max(MinScaleGrabDistance, float3.Distance(Slot.GlobalPosition, partner.Slot.GlobalPosition));
         partner.NoteScaleAssist();
         Pulse(TouchHaptics.Medium);
         return true;
+    }
+
+    // touch holds only, on a beam each hand places its own holder - xlinka
+    private bool SharesHold(Grabber partner)
+        => BeamLength <= 0f && partner.BeamLength <= 0f && IsHand && partner.CanShareHold && partner.Slot is { IsRemoved: false };
+
+    private void ShareHold(Grabber partner, Slot holder)
+    {
+        var other = partner.Slot;
+        var fromPartner = other.LocalPointToGlobal(_partnerHoldAt);
+        var fromHere = Slot.LocalPointToGlobal(_ownHoldAt);
+        var partnerTurn = (other.GlobalRotation * _partnerHoldTurn).Normalized;
+        var ownTurn = (Slot.GlobalRotation * _ownHoldTurn).Normalized;
+        var at = float3.Lerp(fromPartner, fromHere, 0.5f);
+        var turn = floatQ.Slerp(partnerTurn, ownTurn, 0.5f).Normalized;
+        var size = holder.GlobalScale;
+        var reach = turn * new float3(_gripInHolder.x * size.x, _gripInHolder.y * size.y, _gripInHolder.z * size.z);
+        at -= reach;
+        if (!float.IsFinite(at.x) || !float.IsFinite(at.y) || !float.IsFinite(at.z) || !float.IsFinite(turn.w))
+            return;
+        holder.GlobalRotation = turn;
+        holder.GlobalPosition = at;
+    }
+
+    // after the hands took this frame's pose, a carry between them would trail a frame behind otherwise - xlinka
+    public override void OnLateUpdate(float delta)
+    {
+        base.OnLateUpdate(delta);
+        if (_scaleReference is { IsDestroyed: false } partner && partner.HolderSlot is { IsRemoved: false } holder && SharesHold(partner))
+            ShareHold(partner, holder);
     }
 
     public void NoteScaleAssist()
@@ -655,14 +724,24 @@ public class Grabber : Component
             return;
 
         var holder = HolderSlot;
-        if (partner.IsDestroyed || holder == null || partner.HolderSlot == null || !partner.CanScaleHeldObjects)
+        bool scales = !partner.IsDestroyed && partner.CanScaleHeldObjects;
+        if (partner.IsDestroyed || holder == null || partner.HolderSlot == null || (!scales && !partner.CanShareHold))
         {
             EndScaleReference();
             return;
         }
 
-        float factor = ClampScaleFactor(HolderDistanceTo(partner) / _baseDistance);
-        partner.HolderSlot.LocalScale.Value = _baseScale * factor;
+        // carried between both hands the holder sits halfway, so the stretch goes by the hands and not the holders
+        bool share = SharesHold(partner);
+        if (scales)
+        {
+            float apart = share ? float3.Distance(Slot.GlobalPosition, partner.Slot.GlobalPosition) / _baseHandDistance
+                : HolderDistanceTo(partner) / _baseDistance;
+            float factor = ClampScaleFactor(apart);
+            partner.HolderSlot.LocalScale.Value = _baseScale * factor;
+        }
+        if (share)
+            ShareHold(partner, partner.HolderSlot);
 
         partner.NoteScaleAssist();
     }

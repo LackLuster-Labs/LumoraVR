@@ -229,7 +229,7 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         // grab cursor only when a grab would work, allowed AND free or stealable. a locked held object reads disabled -xlinka
         bool grabbable = (!IsGrabbed || AllowSnatch.Value || HeldWithPhysics.Value) && CanTake(World?.LocalUser);
         // in the users other hand and resizable, a grip from this beam stretches it
-        bool stretch = IsGrabbed && laser.Slot?.GetComponentInParents<Tool>()?.Grabber is { } hand && hand.IsScaleCandidate(this);
+        bool stretch = IsGrabbed && Scalable.Value && laser.Slot?.GetComponentInParents<Tool>()?.Grabber is { } hand && hand.IsScaleCandidate(this);
         return new InteractionDescription
         {
             Name = Slot?.SlotName.Value,

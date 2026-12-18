@@ -378,7 +378,11 @@ public partial class RigidBodyHook : ComponentHook<LumoraRigidBody>, IRigidBodyH
             }
             // held or worn, it moves with the holder whose motion arrives smoothed, drawing it between arrivals in
             // world space makes it trail the hand
-            SetDrive(Owner.Slot.ActiveUserRoot == null || Owner.InSpace);
+            bool drive = Owner.Slot.ActiveUserRoot == null || Owner.InSpace;
+            bool resumed = drive && !_driving;
+            SetDrive(drive);
+            if (resumed)
+                FollowFromHere();
             EndTouches();
             return;
         }
@@ -1253,6 +1257,18 @@ public partial class RigidBodyHook : ComponentHook<LumoraRigidBody>, IRigidBodyH
         PhysicsServer3D.BodySetState(_body, PhysicsServer3D.BodyState.Transform, new Transform3D(new Basis(rotation), position));
     }
 
+    // drawn here again after someone let go. the slot hook placed it till now, so it starts where the object is and
+    // nothing slides it back to a pose from before the hold - xlinka
+    private void FollowFromHere()
+    {
+        var slot = Owner.Slot;
+        _fromPos = _shownPos = _targetPos = slot.GlobalPosition;
+        _fromRot = _shownRot = _targetRot = slot.GlobalRotation;
+        _sampleTime = double.NegativeInfinity;
+        _pump?.StopFollowing(this);
+        DrawAt(_shownPos, _shownRot);
+    }
+
     private void StopFollowingRemote()
     {
         if (!_remote)
@@ -1289,7 +1305,13 @@ public partial class RigidBodyHook : ComponentHook<LumoraRigidBody>, IRigidBodyH
         FollowPose(pos, rot);
         Rebase(pos, rot);
         if (!_driving)
+        {
+            // the slot hook draws it while someone holds or wears it, the followed pose keeps up anyway so drawing
+            // picks up from here and not from before the hold - xlinka
+            _fromPos = _shownPos = _targetPos = pos;
+            _fromRot = _shownRot = _targetRot = rot;
             return;
+        }
         if (!slot.IsActive)
         {
             DrawAt(pos, rot);
@@ -1312,7 +1334,9 @@ public partial class RigidBodyHook : ComponentHook<LumoraRigidBody>, IRigidBodyH
     // false once arrived and nothing new came for a while
     internal bool PumpFollowing(double now)
     {
-        if (!_body.IsValid || Owner == null || Owner.IsDestroyed || !_remote)
+        // not drawing it, a hold began. carrying on drew the grab moment's pose over the slot hook and a quick enough
+        // let go kept that one for good on a body that doesnt move by itself after - xlinka
+        if (!_body.IsValid || Owner == null || Owner.IsDestroyed || !_remote || !_driving)
             return false;
         if (_extras)
             GoWithSpace();
