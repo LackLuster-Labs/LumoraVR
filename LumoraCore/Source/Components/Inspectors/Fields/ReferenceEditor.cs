@@ -44,6 +44,12 @@ public class ReferenceEditor : EditorRow, IGripReceiver, IGripSource
             text.VerticalAlignment.Value = TextVerticalAlignment.Middle;
             // target labels embed slot names which are user content with style tags, null/invalid render italic
             text.RichText.Value = true;
+            // component on slot names wrap to three lines in a long pane and ran into the row below, the words shrink
+            // to fit the well instead and anything still too long ends in an ellipsis - xlinka
+            text.WordWrap.Value = true;
+            text.AutoSizeVertical.Value = true;
+            text.AutoSizeFloor.Value = 9f;
+            text.Ellipsis.Value = true;
             _targetText.Target = text;
         }
         var backing = targetButton.Slot.GetComponent<Image>();

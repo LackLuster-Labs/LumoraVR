@@ -33,6 +33,8 @@ internal static class InspectorLook
     public static readonly color Card = DashTheme.Surface;
     public static readonly color CardRim = S(0x353344);
     public static readonly color HeaderRim = S(0x363446);
+    public static readonly color SectionFill = S(0x201F2D);
+    public static readonly color SectionRim = S(0x47445F);
     public static readonly color Well = DashTheme.Field;
     public static readonly color SwitchOffRim = S(0x2F2E36);
     public static readonly color SwitchOnRim = S(0x9B8DF8);

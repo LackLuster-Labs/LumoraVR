@@ -149,6 +149,19 @@ public partial class SceneInspectorPanel
             Node = node,
             Expanded = IsExpanded(ExpandedComponents, component.ReferenceID.RawValue),
         };
+        // an open component is one card with room around it, so where it ends and the next starts reads at a glance.
+        // a folded one is only its header, that already is a card - xlinka
+        if (section.Expanded)
+        {
+            var room = node.AttachComponent<LayoutElement>();
+            room.Margin.Value = new float4(0f, SectionGap, 0f, SectionGap);
+            // only here for the margin, under the layout's own sizes or it zeroes the section's height - xlinka
+            room.Precedence.Value = -1;
+            var frame = node.AttachComponent<LookPlate>();
+            frame.Tint.Value = InspectorLook.SectionFill;
+            frame.Rim.Value = InspectorLook.SectionRim;
+            frame.CornerRadius.Value = DashTheme.RadiusCard;
+        }
         BuildComponentSection(node, component, section.Expanded);
         return section;
     }
@@ -158,6 +171,9 @@ public partial class SceneInspectorPanel
 
     private const float HeaderHeight = InspectorUI.RowHeight + 6f;
     private const float BodyIndent = 16f;
+    private const float SectionGap = 5f;
+    // the open rows stay this far off the card's edge - xlinka
+    private const float BodyInset = 7f;
 
     private void BuildComponentSection(Slot container, Component component, bool expanded)
     {
@@ -258,6 +274,8 @@ public partial class SceneInspectorPanel
         layout.Spacing.Value = SectionSpacing;
         layout.PaddingLeft.Value = BodyIndent;
         layout.PaddingTop.Value = 2f;
+        layout.PaddingRight.Value = BodyInset;
+        layout.PaddingBottom.Value = BodyInset;
         layout.StretchWidth.Value = true;
         layout.StretchHeight.Value = false;
         var rule = body.AttachComponent<EdgeRule>();

@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using Lumora.Core.Assets;
 using Lumora.Core.Components.Assets;
 using Lumora.Core.Components.Import;
+using Lumora.Core.Components.Meshes;
 using Lumora.Core.Components.UI;
 using Lumora.Core.Math;
 
@@ -28,10 +29,25 @@ internal sealed class LaserTooltip
     private const int Band = UserspaceRenderBands.Cursor + 1;
 
     private static readonly color TextColor = new(0.96f, 0.98f, 1f, 1f);
+    // a tool's readout sits on node cards full of words of their own, so it gets a dark plate behind it - xlinka
+    private static readonly color BackingColor = DashTheme.Backdrop.WithAlpha(0.94f);
+    // a hairline round the plate so it still reads as its own thing on a dark card - xlinka
+    private static readonly color BackingRim = new(1f, 1f, 1f, 0.14f);
+    private const float RimEm = 0.05f;
+    // plate edge round the words in ems - xlinka
+    private const float PadX = 0.45f;
+    private const float PadY = 0.3f;
+    private const float Round = 0.35f;
 
     private Slot? _slot;
     private TextRenderer? _text;
     private MeshRenderer? _renderer;
+    private Slot? _backSlot;
+    private RoundedQuadMesh? _backMesh;
+    private RoundedQuadRingMesh? _rimMesh;
+    private MeshRenderer? _backRenderer;
+    private MeshRenderer? _rimRenderer;
+    private bool _backed;
     private bool _shown;
 
     private IInteractionTarget? _target;
@@ -83,6 +99,8 @@ internal sealed class LaserTooltip
         float size = about != null ? ReadoutEm : Em;
         if (_text.Size.Value != size)
             _text.Size.Value = size;
+        _backed = about != null;
+        Back(size);
         Show();
     }
 
@@ -164,6 +182,67 @@ internal sealed class LaserTooltip
         return true;
     }
 
+    // sized off what the text drew last, one frame behind a new line which nobody sees at a tenth of a second rest - xlinka
+    private void Back(float em)
+    {
+        if (_slot == null || _text == null)
+            return;
+        if (!_backed)
+        {
+            if (_backSlot != null && !_backSlot.IsDestroyed && _backSlot.ActiveSelf.Value)
+                _backSlot.ActiveSelf.Value = false;
+            return;
+        }
+        if (_backSlot == null || _backSlot.IsDestroyed)
+        {
+            _backSlot = _slot.AddLocalSlot("Backing");
+            _backSlot.Persistent.Value = false;
+            _backMesh = _backSlot.AttachComponent<RoundedQuadMesh>();
+            var look = _backSlot.AttachComponent<UIUnlitMaterial>();
+            look.BaseColor.Value = new colorHDR(BackingColor.r, BackingColor.g, BackingColor.b, BackingColor.a);
+            look.BlendMode.Value = BlendMode.Alpha;
+            look.DepthTest.Value = ZTest.Always;
+            look.DepthWrite.Value = ZWrite.Off;
+            look.Culling.Value = Culling.None;
+            look.RenderQueue.Value = RenderQueue;
+            _backRenderer = _backSlot.AttachComponent<MeshRenderer>();
+            _backRenderer.Mesh.Target = _backMesh;
+            _backRenderer.Materials.Add(look);
+            _backRenderer.SortingOrder.Value = Band - RenderQueue - 1;
+            var rimSlot = _backSlot.AddLocalSlot("Rim");
+            _rimMesh = rimSlot.AttachComponent<RoundedQuadRingMesh>();
+            var line = rimSlot.AttachComponent<UIUnlitMaterial>();
+            line.BaseColor.Value = new colorHDR(BackingRim.r, BackingRim.g, BackingRim.b, BackingRim.a);
+            line.BlendMode.Value = BlendMode.Alpha;
+            line.DepthTest.Value = ZTest.Always;
+            line.DepthWrite.Value = ZWrite.Off;
+            line.Culling.Value = Culling.None;
+            line.RenderQueue.Value = RenderQueue;
+            _rimRenderer = rimSlot.AttachComponent<MeshRenderer>();
+            _rimRenderer.Mesh.Target = _rimMesh;
+            _rimRenderer.Materials.Add(line);
+            _rimRenderer.SortingOrder.Value = Band - RenderQueue - 1;
+        }
+        var drawn = _text.RenderedSize;
+        var plate = new float2(drawn.x + em * PadX * 2f, drawn.y + em * PadY * 2f);
+        if (_backMesh!.Size.Value != plate)
+            _backMesh.Size.Value = plate;
+        if (_backMesh.CornerRadius.Value != em * Round)
+            _backMesh.CornerRadius.Value = em * Round;
+        if (_rimMesh!.Size.Value != plate)
+            _rimMesh.Size.Value = plate;
+        if (_rimMesh.CornerRadius.Value != em * Round)
+            _rimMesh.CornerRadius.Value = em * Round;
+        if (_rimMesh.RimWidth.Value != em * RimEm)
+            _rimMesh.RimWidth.Value = em * RimEm;
+        // left aligned and middle, so the words run right from the slot and sit on its middle - xlinka
+        var middle = new float3(drawn.x * 0.5f, 0f, 0.0005f);
+        if (_backSlot.LocalPosition.Value != middle)
+            _backSlot.LocalPosition.Value = middle;
+        if (!_backSlot.ActiveSelf.Value)
+            _backSlot.ActiveSelf.Value = true;
+    }
+
     // text renderer builds its renderer slot on start, keep looking it up until it exists
     private void ApplyBand(bool lift)
     {
@@ -179,5 +258,14 @@ internal sealed class LaserTooltip
             _renderer.SetOverlayOrder(Band, depthTest: false);
         else
             _renderer.ClearOverlayOrder();
+        foreach (var back in new[] { _backRenderer, _rimRenderer })
+        {
+            if (back == null || back.IsDestroyed)
+                continue;
+            if (lift)
+                back.SetOverlayOrder(Band - 1, depthTest: false);
+            else
+                back.ClearOverlayOrder();
+        }
     }
 }
