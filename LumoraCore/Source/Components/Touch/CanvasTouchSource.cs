@@ -386,7 +386,9 @@ public sealed class CanvasTouchSource : Component
         if (Owner.Target != null && !Owner.Target.IsDestroyed)
             return;
         var user = Slot?.ActiveUserRoot?.ActiveUser;
-        if (user != null)
+        // only the wearer binds it. every viewer wrote the same user into someone elses body each frame, refused on
+        // a sealed one -xlinka
+        if (user != null && ReferenceEquals(user, World?.LocalUser) && Owner.IsWriteAllowedQuietly())
             Owner.Target = user;
     }
 }
