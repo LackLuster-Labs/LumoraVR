@@ -993,6 +993,9 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
             _applied[property] = v;
     }
 
+    // a renderer drawing a copy of this material with extra slot passes behind it keeps the copy in step through this
+    internal event Action<string, object>? StagedApplied;
+
     public void ApplyStagedNow(string property)
     {
         if (!_pendingProperties.TryGetValue(property, out var value))
@@ -1011,6 +1014,7 @@ public partial class MaterialAssetHook : AssetHook, IMaterialAssetHook
         ApplyProperty(property, value);
         if (same)
             _applied[property] = value;
+        StagedApplied?.Invoke(property, value);
     }
 
     public void SetFloat3(string property, float3 value)

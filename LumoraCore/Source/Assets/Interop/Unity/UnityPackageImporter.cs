@@ -32,6 +32,8 @@ public sealed class UnityImportResult
     public string? FailureReason;
     public Slot? Root;
     public int SurfacesMatched, SurfacesUnmatched;
+    // material slots past a renderer's last surface, each drawn as another pass over it
+    public int ExtraPasses;
     public int TexturesImported;
     public int CubemapsImported;
     public bool VisemesMapped;
@@ -79,6 +81,12 @@ public static class UnityPackageImporter
                 case ".fbx": case ".obj": case ".dae": case ".blend": report.Models++; break;
                 case ".png": case ".jpg": case ".jpeg": case ".tga": case ".psd": case ".tif": case ".tiff": case ".exr": case ".bmp":
                 case ".gif": case ".dds": case ".hdr": case ".webp": report.Textures++; break;
+                // a build tool's bake keeps its materials, clips and controllers inside asset files
+                case ".asset":
+                    report.Materials += archive.ObjectCount(asset, 21);
+                    report.AnimationClips += archive.ObjectCount(asset, 74);
+                    report.AnimatorControllers += archive.ObjectCount(asset, 91) + archive.ObjectCount(asset, 221);
+                    break;
             }
         }
         return report;
@@ -163,7 +171,7 @@ public static class UnityPackageImporter
         UnityAnimationClip? ClipFor(string guid)
         {
             if (!clips.TryGetValue(guid, out var clip))
-                clips[guid] = clip = UnityAnimationClip.Parse(archive.ReadText(archive.Find(guid)));
+                clips[guid] = clip = UnityAnimationClip.Parse(archive.ObjectText(guid));
             return clip;
         }
 
@@ -193,6 +201,7 @@ public static class UnityPackageImporter
             Center = false,
             HumanBones = asAvatar && meta.HumanBones.Count > 0 ? meta.HumanoidMap() : null,
             MaterialOverride = matcher.Resolve,
+            ExtraMaterials = matcher.Extras,
             BeforeRig = done => UnityAvatarBuilder.PoseNodes(candidate, done.RootSlot!, done.NodeRoot, meta),
             AfterBuild = done =>
             {
@@ -228,6 +237,7 @@ public static class UnityPackageImporter
             result.FailureReason = ex.Message;
             Logger.Warn($"UnityPackage: '{candidate.Name}' failed: {ex}");
         }
+        NoteBinaryAssets(archive, result.Notes);
         if (result.Root == null && result.FailureReason == null)
             result.FailureReason = "The model did not import.";
         result.Succeeded = result.FailureReason == null;
@@ -235,6 +245,16 @@ public static class UnityPackageImporter
             + $"{result.SurfacesMatched} surfaces given their Unity materials, {result.SurfacesUnmatched} left with the model's own; "
             + string.Join(", ", result.MaterialsByFamily.Select(f => $"{f.Value} {f.Key}")));
         return result;
+    }
+
+    internal static void NoteBinaryAssets(UnityPackageArchive archive, List<string> notes)
+    {
+        foreach (var path in archive.BinaryAssets)
+        {
+            var note = UnityImportLocale.BinaryAsset(path).Resolve();
+            if (!notes.Contains(note))
+                notes.Add(note);
+        }
     }
 
     // no model file makes the root, so this is the slot everything hangs from, grabbable whole like any import
@@ -290,6 +310,7 @@ public static class UnityPackageImporter
                 UseFileUnits = partMeta.UseFileScale,
                 Scale = partMeta.GlobalScale,
                 MaterialOverride = partMatcher.Resolve,
+                ExtraMaterials = partMatcher.Extras,
                 AfterBuild = done =>
                 {
                     foreach (var bone in done.AmbiguousBones)
@@ -400,8 +421,7 @@ public static class UnityPackageImporter
         var guessed = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var guid in wanted)
         {
-            var asset = archive.Find(guid);
-            var data = UnityMaterialData.Parse(archive.ReadText(asset));
+            var data = UnityMaterialData.Parse(archive.ObjectText(guid));
             if (data == null)
                 continue;
             var shader = UnityMaterialBuilder.ShaderName(data, archive, shaderNames);
@@ -449,12 +469,12 @@ public static class UnityPackageImporter
             var asset = archive.Find(guid);
             if (asset?.File == null)
                 continue;
-            if (!ReadableImages.Contains(asset.Extension))
+            if (!ReadableImages.Contains(asset.Extension) && !UnityPackageArchive.IsSavedAsset(asset))
             {
-                result.Notes.Add($"{Path.GetFileName(asset.Path)}: {asset.Extension} textures cannot be read yet, left off.");
+                result.Notes.Add(UnityImportLocale.TextureType(Path.GetFileName(asset.Path), asset.Extension).Resolve());
                 continue;
             }
-            if (await UnityCubemapSource.ImportAsync(archive, asset, localDB, result.Notes).ConfigureAwait(false) is { } cube)
+            if (await UnityCubemapSource.ImportAsync(archive, asset, localDB, result.Notes, guid).ConfigureAwait(false) is { } cube)
             {
                 plan.Cubemaps[guid] = cube;
                 result.CubemapsImported++;
@@ -473,10 +493,15 @@ public static class UnityPackageImporter
                     plan.Textures[guid] = new UnityTextureRef(ramp, false, true, TextureWrapMode.Clamp, TextureWrapMode.Clamp, false);
             return;
         }
+        if (UnityPackageArchive.IsSavedAsset(asset))
+        {
+            await ImportSavedTextureAsync(archive, guid, asset, normalUse, plan, localDB, result).ConfigureAwait(false);
+            return;
+        }
         if (!ReadableImages.Contains(asset.Extension))
         {
             lock (plan)
-                result.Notes.Add($"{Path.GetFileName(asset.Path)}: {asset.Extension} textures cannot be read yet, left off.");
+                result.Notes.Add(UnityImportLocale.TextureType(Path.GetFileName(asset.Path), asset.Extension).Resolve());
             return;
         }
         var settings = TextureSettings(asset.Meta);
@@ -504,6 +529,44 @@ public static class UnityPackageImporter
         {
             plan.Textures[guid] = new UnityTextureRef(uri, settings.Normal || normalUse, settings.Linear, settings.WrapU, settings.WrapV, settings.Mipmaps,
                 Path.GetFileName(asset.Path));
+            result.TexturesImported++;
+        }
+    }
+
+    // a texture saved inside an asset file, atlases and bakes, decoded and filed as a picture. nothing leaves this machine
+    private static async Task ImportSavedTextureAsync(UnityPackageArchive archive, string key, UnityPackageAsset asset, bool normalUse, MaterialPlan plan,
+        LocalDB? localDB, UnityImportResult result)
+    {
+        string file = Path.GetFileName(asset.Path);
+        var (pixels, unsupported) = await Task.Run(() =>
+        {
+            // a sprite saved on its own stands for the part of the texture it points at
+            var doc = archive.ObjectDocument(key, 0);
+            string? format = null;
+            UnityTexturePixels? decoded = null;
+            if (doc is { ClassId: UnityTexturePixels.TextureClass })
+                decoded = UnityTexturePixels.Decode(doc.Body, out format);
+            else if (doc is { ClassId: UnityTexturePixels.SpriteClass })
+                decoded = UnityTexturePixels.DecodeSprite(archive, doc.Body, out format);
+            return (decoded, format);
+        }).ConfigureAwait(false);
+        Uri? uri = null;
+        if (pixels != null)
+        {
+            if (normalUse)
+                pixels.RebuildNormalBlue();
+            var (bytes, extension) = await Task.Run(pixels.Encode).ConfigureAwait(false);
+            uri = await UnityTexturePixels.SaveAsync(archive, key, bytes, extension, localDB).ConfigureAwait(false);
+        }
+        lock (plan)
+        {
+            if (uri == null || pixels == null)
+            {
+                result.Notes.Add((unsupported != null ? UnityImportLocale.TextureFormat(file, unsupported) : UnityImportLocale.TextureUnreadable(file)).Resolve());
+                return;
+            }
+            plan.Textures[key] = new UnityTextureRef(uri, normalUse, pixels.Linear, Wrap(pixels.WrapU), Wrap(pixels.WrapV), pixels.Mipmaps,
+                pixels.Name.Length > 0 ? pixels.Name : file);
             result.TexturesImported++;
         }
     }
@@ -637,6 +700,41 @@ public static class UnityPackageImporter
             _built[guid] = material;
             _result.MaterialsByFamily[entry.Family] = _result.MaterialsByFamily.GetValueOrDefault(entry.Family) + 1;
             return material;
+        }
+
+        // the slots the same renderer keeps past its last surface, in order
+        public IReadOnlyList<MaterialProvider> Extras(ModelMaterialRequest request)
+        {
+            var extras = new List<MaterialProvider>();
+            var nodeRoot = NodeRootOf(request.Model, request.Node);
+            var paths = UnityPaths(nodeRoot, request.Node).ToList();
+            string name = request.Node.SlotName.Value ?? "";
+            IEnumerable<string?>? slots = null;
+            if (_materialsById.Count > 0)
+            {
+                // the renderers own table, a slot override can leave the surface slots out of it
+                foreach (var id in RendererIds(paths, name))
+                {
+                    if (_materialsById.TryGetValue(id, out var placed))
+                    {
+                        slots = placed.Where(p => p.Key >= request.Index).Select(p => (string?)p.Value);
+                        break;
+                    }
+                }
+            }
+            if (slots == null && _materialsByName.TryGetValue(name, out var list))
+                slots = list.Skip(request.Index);
+            if (slots == null)
+                return extras;
+            foreach (var guid in slots)
+            {
+                if (guid != null && Material(request.Model, guid) is { } material)
+                    extras.Add(material);
+            }
+            _result.ExtraPasses += extras.Count;
+            if (extras.Count > 0)
+                Logger.Debug($"UnityPackage: '{name}' keeps {extras.Count} material slots past its last surface, drawn as passes over it");
+            return extras;
         }
 
         public void ApplyStates(Slot? nodeRoot)

@@ -45,7 +45,7 @@ public abstract partial class MeshRendererHookBase<T, U> : ITextureStreamShape
                 _streamSurfaces.Add((material, index));
         }
         // the extra passes over the last surface sample pictures on that surface too
-        if (_passChain != null && _passFirst >= 0 && _passSubmesh >= 0)
+        if ((_extraPasses.Active || _extraOverlay != null) && _passFirst >= 0 && _passSubmesh >= 0)
         {
             for (int index = _passFirst; index < Owner.Materials.Count; index++)
             {

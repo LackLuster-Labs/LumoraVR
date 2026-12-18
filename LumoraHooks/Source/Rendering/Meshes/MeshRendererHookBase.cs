@@ -688,11 +688,21 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
         _appliedMaterials.Clear();
         if (Lumora.Godot.Helpers.PipelineHold.On)
             Hold.BeginPass(meshInstance);
+        _extraOverlay = null;
+        bool extraWorn = false;
         for (int i = 0; i < count; i++)
         {
+            bool loadingBefore = _surfaceStillLoading;
+            _surfaceStillLoading = false;
             var material = GetSurfaceMaterial(i);
-            if (i == count - 1 && !overlay && material != null)
-                material = WithExtraPasses(i, material);
+            bool standIn = _surfaceStillLoading;
+            _surfaceStillLoading |= loadingBefore;
+            // only the real material carries the extra slot passes, a stand-in or the loading skin draws alone
+            if (i == count - 1 && !overlay && material != null && !standIn)
+            {
+                extraWorn = true;
+                material = WithExtraPasses(i, count, material);
+            }
             if (overlay && material != null)
             {
                 if (!_overlayClones.TryGetValue(material, out var clone))
@@ -710,6 +720,10 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
         // only sources this apply touched survive so swapping materials cant grow the cache forever
         (_overlayClones, _overlayClonesUsed) = (_overlayClonesUsed, _overlayClones);
         _overlayClonesUsed.Clear();
+        if (!extraWorn)
+            DropExtraPasses();
+        if (!ReferenceEquals(meshInstance.MaterialOverlay, _extraOverlay))
+            meshInstance.MaterialOverlay = _extraOverlay;
 
         // re-queue while any surface is on the placeholder, ApplyChanges is queue-driven and a finished texture
         // download dirties nothing so the checker would sit there all session. stop once nothings left on it -xlinka
@@ -867,82 +881,48 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
 
     private readonly LoadingSkinWatch _loadingSkin = new();
 
-    // materials past the last submesh draw again over the last surface, one pass each in order, the way the package
-    // means them. the chain is this renderers own copy so the shared materials are never written, and a shared
-    // material is a new object whenever its content changes, so a different base or pass rebuilds it - xlinka
-    private Material? _passBase;
-    private Material? _passChain;
+    // slots past the last submesh draw it again through the chain a skinned mesh wears, see ExtraPassChain - xlinka
+    private readonly ExtraPassChain _extraPasses = new();
+    private Material? _extraOverlay;
     private int _passFirst = -1;
     private int _passSubmesh = -1;
-    private readonly System.Collections.Generic.List<Material> _passSources = new();
-    private readonly System.Collections.Generic.List<Material> _passWanted = new();
 
-    private Material WithExtraPasses(int surface, Material material)
+    private Material WithExtraPasses(int surface, int count, Material material)
     {
-        _passWanted.Clear();
-        int first = -1;
         // a generated mesh numbers materials by surface already, only a mesh asset knows its submeshes
-        if (_surfaceSource != null && !Owner.LocalAway && !ReferenceEquals(material, LoadingPlaceholderMaterial.Get()))
+        if (_surfaceSource == null || Owner.LocalAway || ReferenceEquals(material, LoadingPlaceholderMaterial.Get()))
         {
-            first = System.Math.Max(_surfaceSource.SubmeshTotal, _surfaceSource.SubmeshForSurface(surface) + 1);
-            for (int index = first; index < Owner.Materials.Count; index++)
-            {
-                var element = Owner.Materials.GetElement(index);
-                if (SharedOf(element.Asset) is Material pass)
-                    _passWanted.Add(pass);
-                else if (element.Target != null)
-                    _surfaceStillLoading = true;
-            }
-        }
-        if (_passWanted.Count == 0)
-        {
-            _passBase = _passChain = null;
-            _passFirst = _passSubmesh = -1;
-            _passSources.Clear();
+            DropExtraPasses();
             return material;
         }
-        if (_passChain != null && ReferenceEquals(_passBase, material) && SamePasses())
-            return _passChain;
-        var (head, tail) = CopyChain(material);
-        foreach (var pass in _passWanted)
+        int index = _surfaceSource.SubmeshForSurface(surface);
+        int first = System.Math.Max(_surfaceSource.SubmeshTotal, index + 1);
+        int passes = _extraPasses.Collect(Owner.Materials, first);
+        if (_extraPasses.Pending)
+            _surfaceStillLoading = true;
+        if (passes == 0)
         {
-            var (start, end) = CopyChain(pass);
-            tail.NextPass = start;
-            tail = end;
+            DropExtraPasses();
+            return material;
         }
-        _passBase = material;
-        _passChain = head;
         _passFirst = first;
-        _passSubmesh = _surfaceSource!.SubmeshForSurface(surface);
-        _passSources.Clear();
-        _passSources.AddRange(_passWanted);
-        return head;
+        _passSubmesh = index;
+        if (passes == 1 && count == 1)
+        {
+            _extraPasses.Drop();
+            _extraOverlay = _extraPasses.Lone;
+            return material;
+        }
+        // a surface with its own property block keeps its own values, live pushes into the shared base would undo them
+        var block = GetPropertyBlockAsset(index);
+        return _extraPasses.Wear(material, block != null && block.IsValid ? null : GetMaterialAsset(index));
     }
 
-    private bool SamePasses()
+    private void DropExtraPasses()
     {
-        if (_passSources.Count != _passWanted.Count)
-            return false;
-        for (int i = 0; i < _passWanted.Count; i++)
-        {
-            if (!ReferenceEquals(_passSources[i], _passWanted[i]))
-                return false;
-        }
-        return true;
-    }
-
-    // a material and every pass already hung off it, copied, so another pass can go on the end
-    private static (Material Head, Material Tail) CopyChain(Material source)
-    {
-        var head = CloneMaterial(source);
-        var tail = head;
-        for (int guard = 0; guard < 32 && tail.NextPass is { } next; guard++)
-        {
-            var copy = CloneMaterial(next);
-            tail.NextPass = copy;
-            tail = copy;
-        }
-        return (head, tail);
+        _extraPasses.Drop();
+        _extraOverlay = null;
+        _passFirst = _passSubmesh = -1;
     }
 
     // null for procedural meshes, generators already number materials by surface and mapping would shift every one
@@ -1289,6 +1269,7 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
         }
         _perSurfaceInstances.Clear();
         _appliedMaterials.Clear();
+        DropExtraPasses();
         _meshHeld = false;
         _rangeApplied = false;
         _hasPlaced = false;

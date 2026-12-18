@@ -75,6 +75,10 @@ public class ModelImportSettings
     // called once per surface on the world thread. null = importer builds its own -xlinka
     public Func<ModelMaterialRequest, MaterialProvider?>? MaterialOverride { get; set; }
 
+    // materials a node keeps past its last surface, the request index is the first slot past it. the last renderer
+    // of the node gets them and draws that surface again with each, world thread - xlinka
+    public Func<ModelMaterialRequest, IReadOnlyList<MaterialProvider>>? ExtraMaterials { get; set; }
+
     // world thread, once the nodes exist, before skeleton, rig and markers read them
     public Action<ModelImportResult>? BeforeRig { get; set; }
 
@@ -540,12 +544,14 @@ public static partial class ModelImporter
                     }
 
                     int nodeSurface = 0;
+                    Slot? lastMeshSlot = null;
                     foreach (var (u, mi) in entries)
                     {
                         var unit = units[u];
                         Slot meshSlot = entries.Count == 1
                             ? capturedSlot
                             : capturedSlot.AddSlot($"Mesh{(mi >= 0 ? mi : unit.Parts[0])}");
+                        lastMeshSlot = meshSlot;
                         if (mi >= 0)
                         {
                             bool baked = partUris.TryGetValue(mi, out var partUri);
@@ -575,6 +581,13 @@ public static partial class ModelImporter
                         }
                         renderers++;
                     }
+
+                    // only when every part made a surface, else the slot numbers past the end would not be the extras
+                    int nodeParts = 0;
+                    foreach (int u in unitIndices)
+                        nodeParts += units[u].Parts.Length;
+                    if (settings.ExtraMaterials != null && lastMeshSlot != null && nodeSurface == nodeParts)
+                        AddExtraMaterials(lastMeshSlot, settings.ExtraMaterials(new ModelMaterialRequest("", modelSlot, capturedSlot, lastMeshSlot, nodeSurface)));
                 });
                 meshNodeDone++;
                 progress?.Report(new ImportProgress(ImportStage.Meshes,
@@ -1430,6 +1443,27 @@ public static partial class ModelImporter
             var collider = meshSlot.AttachComponent<MeshCollider>();
             collider.Mesh.Target = provider;
             collider.CharacterSolid.Value = settings.SolidToPeople;
+        }
+    }
+
+    // the renderer keeps a material per surface first so the extras land past them, its hook chains them as passes
+    private static void AddExtraMaterials(Slot meshSlot, IReadOnlyList<MaterialProvider>? extras)
+    {
+        if (extras == null || extras.Count == 0)
+            return;
+        if (meshSlot.GetComponent<SkinnedMeshRenderer>() is { } skinned)
+        {
+            if (skinned.Materials.Count == 0)
+                skinned.Materials.Add(skinned.Material.Target!);
+            foreach (var extra in extras)
+                skinned.Materials.Add(extra);
+        }
+        else if (meshSlot.GetComponent<MeshRenderer>() is { } plain)
+        {
+            if (plain.Materials.Count == 0)
+                plain.Materials.Add(plain.Material.Target!);
+            foreach (var extra in extras)
+                plain.Materials.Add(extra);
         }
     }
 

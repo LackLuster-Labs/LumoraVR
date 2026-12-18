@@ -301,17 +301,19 @@ internal static class UnityAddedMeshes
     }
 
     // one material per surface in order, null where the material isn't in the package
-    // extra materials draw as more passes over the last surface, that surface's own material is the look
+    // slots past the last surface stay on, the renderer draws that surface again with each as more passes
     private static List<MaterialProvider?> SurfaceMaterials(UnityMeshRef mesh, Func<string, MaterialProvider?> materialFor, UnityImportResult? result)
     {
         var materials = new List<MaterialProvider?>();
-        for (int i = 0; i < mesh.Materials.Count && i < System.Math.Max(1, mesh.Surfaces); i++)
+        int surfaces = System.Math.Max(1, mesh.Surfaces);
+        for (int i = 0; i < mesh.Materials.Count; i++)
             materials.Add(mesh.Materials[i] is { } guid ? materialFor(guid) : null);
         if (result != null)
         {
-            int matched = materials.Count(m => m != null);
+            int matched = materials.Take(surfaces).Count(m => m != null);
             result.SurfacesMatched += matched;
-            result.SurfacesUnmatched += System.Math.Max(1, mesh.Surfaces) - matched;
+            result.SurfacesUnmatched += surfaces - matched;
+            result.ExtraPasses += materials.Skip(surfaces).Count(m => m != null);
         }
         return materials;
     }

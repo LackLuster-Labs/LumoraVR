@@ -60,6 +60,11 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
     // surface -> submesh for _arrayMesh. an empty submesh makes no surface so the numbering diverges from there,
     // materials go by submesh. null = one to one
     private int[]? _surfaceSubmeshes;
+    // submeshes in the mesh asset, slots past them redraw the last one as extra passes
+    private int _submeshTotal;
+    private readonly ExtraPassChain _extraPasses = new();
+    private bool _extraWorn;
+    private Material? _extraOverlay;
 
     // RenderingServer refuses surface 257 and up, MAX_MESH_SURFACES, one engine error per rejected surface
     private const int MaxGodotMeshSurfaces = 256;
@@ -591,8 +596,14 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
         bool allApplied = true;
         if (PipelineHold.On)
             Hold.BeginPass(_meshInstance, _twin != null && _twin.Alive ? _twin.Instance : null);
+        _extraWorn = false;
+        _extraOverlay = null;
         for (int surface = 0; surface < surfaces; surface++)
-            allApplied &= ApplySurfaceMaterial(surface);
+            allApplied &= ApplySurfaceMaterial(surface, surface == surfaces - 1);
+        // only the real material carries extra slot passes, every stand-in and skin draws alone
+        if (!_extraWorn)
+            _extraPasses.Drop();
+        SetOverlay(_extraOverlay);
 
         _realMaterialApplied = allApplied;
         if (allApplied)
@@ -601,7 +612,7 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
     }
 
     // true once the surface has its final material and needs no more retries
-    private bool ApplySurfaceMaterial(int surface)
+    private bool ApplySurfaceMaterial(int surface, bool last = false)
     {
         int index = SubmeshOf(surface);
         // its wearer has this world behind another, see MeshRendererHookBase.GetSurfaceMaterial
@@ -643,18 +654,36 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
         var materialAsset = provider?.Asset;
         if (!loading && materialAsset != null && DrawnOf(materialAsset) is Material godotMaterial)
         {
+            bool passesReady = true;
             if (_appliedSimple && provider is PoiyomiMaterial toon)
                 godotMaterial = AvatarFallbackMaterial.For(toon);
-            else if (PipelineHold.On && provider is PoiyomiMaterial heavy
-                && Hold.Wear(PlugMaterials.Underlying(Owner, surface, _meshInstance!.GetSurfaceOverrideMaterial(surface)), AvatarFallbackMaterial.WhileShaderArrives(heavy) ?? LoadingPlaceholderMaterial.Get(), godotMaterial) is { } held)
+            else
             {
-                SetSurfaceMaterial(surface, held);
-                _loadingSkin.Clear(index);
-                return false;
+                // the chain goes on before the hold so the hold warms and compares what is actually drawn
+                if (last && !_appliedSimple)
+                {
+                    _extraWorn = true;
+                    int passes = _extraPasses.Collect(Owner.Materials, System.Math.Max(_submeshTotal, index + 1));
+                    if (passes == 1 && surface == 0)
+                    {
+                        _extraPasses.Drop();
+                        _extraOverlay = _extraPasses.Lone;
+                    }
+                    else
+                        godotMaterial = _extraPasses.Wear(godotMaterial, materialAsset);
+                    passesReady = !_extraPasses.Pending;
+                }
+                if (PipelineHold.On && provider is PoiyomiMaterial heavy
+                    && Hold.Wear(PlugMaterials.Underlying(Owner, surface, _meshInstance!.GetSurfaceOverrideMaterial(surface)), AvatarFallbackMaterial.WhileShaderArrives(heavy) ?? LoadingPlaceholderMaterial.Get(), godotMaterial) is { } held)
+                {
+                    SetSurfaceMaterial(surface, held);
+                    _loadingSkin.Clear(index);
+                    return false;
+                }
             }
             SetSurfaceMaterial(surface, godotMaterial);
             _loadingSkin.Clear(index);
-            return true;
+            return passesReady;
         }
 
         _loadingSkin.Note(index, provider, Owner.Slot?.SlotName.Value);
@@ -699,6 +728,18 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
             _twin.Instance.SetSurfaceOverrideMaterial(surface, material);
         if (!ReferenceEquals(_twin.Shadow.GetSurfaceOverrideMaterial(surface), material))
             _twin.Shadow.SetSurfaceOverrideMaterial(surface, material);
+    }
+
+    private void SetOverlay(Material? overlay)
+    {
+        if (!ReferenceEquals(_meshInstance!.MaterialOverlay, overlay))
+            _meshInstance.MaterialOverlay = overlay;
+        if (_twin == null || !_twin.Alive || !ReferenceEquals(_twinMesh, _arrayMesh))
+            return;
+        if (!ReferenceEquals(_twin.Instance.MaterialOverlay, overlay))
+            _twin.Instance.MaterialOverlay = overlay;
+        if (!ReferenceEquals(_twin.Shadow.MaterialOverlay, overlay))
+            _twin.Shadow.MaterialOverlay = overlay;
     }
 
     private readonly LoadingSkinWatch _loadingSkin = new();
@@ -1080,6 +1121,7 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
         _meshLease = null;
         _arrayMesh = new ArrayMesh();
         _surfaceSubmeshes = null;
+        _submeshTotal = 0;
 
         var arrays = new global::Godot.Collections.Array();
         arrays.Resize((int)Mesh.ArrayType.Max);
@@ -1935,6 +1977,7 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
         _meshLease = lease;
         TellGpuMesh((object?)lease?.Entry ?? built, mesh.VertexCount, shapeCount);
         _surfaceSubmeshes = surfaceSubmeshes;
+        _submeshTotal = mesh.Submeshes.Count;
         _appliedBake = bake;
         _appliedInfluences = influences;
         _shapeMap = bake?.Kept;
@@ -2553,6 +2596,7 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
     public override void Destroy(bool destroyingWorld)
     {
         TextureStreaming.Unwear(this);
+        _extraPasses.Drop();
         if (!destroyingWorld)
             DestroyEyeViewTwin(logIt: false);
         _drawnBy.Remove(_meshInstanceId);
