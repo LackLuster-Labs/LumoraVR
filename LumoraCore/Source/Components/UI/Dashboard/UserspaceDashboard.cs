@@ -91,6 +91,14 @@ public class UserspaceDashboard : UIComponent
     private const float FollowActivationAngle = 140f;
     private const float FollowDeactivationDistance = 0.1f;
     private const float FollowDeactivationAngle = 10f;
+    // degrees up from level the panel leans about the eyes, see EngineSettings.DashTilt. the anchors stay level - xlinka
+    private float _lean;
+    private float _leanTarget;
+    private bool _leanFollow;
+    private const float LeanStart = 20f;
+    private const float LeanSettle = 3f;
+    private const float LeanDown = 40f;
+    private const float LeanUp = 80f;
     private float3 _anchorPosition;
     private floatQ _anchorRotation = floatQ.Identity;
     private float3 _anchorTargetPosition;
@@ -320,19 +328,56 @@ public class UserspaceDashboard : UIComponent
         _lastFreeform = freeform;
     }
 
-    // head position + yaw about the user's own up. head pitch/roll never reach the panel, so a user on a wall or
-    // upside down still sees it upright
-    private static bool TryGetFocusedViewAnchor(out float3 position, out floatQ yaw)
+    // head position + yaw about the user's own up. head roll never reaches the panel, pitch only through the lean the
+    // tilt setting asks for, so a user on a wall or upside down still sees it upright - xlinka
+    private static bool TryGetFocusedViewAnchor(out float3 position, out floatQ yaw) => TryGetFocusedViewAnchor(out position, out yaw, out _);
+
+    private static bool TryGetFocusedViewAnchor(out float3 position, out floatQ yaw, out float lean)
     {
         if (!TryGetFocusedViewPose(out position, out var headRotation))
         {
             yaw = floatQ.Identity;
+            lean = 0f;
             return false;
         }
 
-        yaw = PanelPlacement.YawOf(headRotation);
+        yaw = YawFor(headRotation);
+        lean = LeanFor(headRotation);
         return true;
     }
+
+    // looking straight up or down the look has nothing left on the floor to turn by, the top of the head still does.
+    // only once it can lean, upright keeps the old yaw exactly - xlinka
+    private static floatQ YawFor(in floatQ headRotation)
+    {
+        if (EngineSettings.DashTilt == EngineSettings.DashLean.Upright)
+            return PanelPlacement.YawOf(headRotation);
+        var person = PanelPlacement.PersonFrame();
+        var look = person.Inverse * (headRotation * float3.Backward);
+        var up = person.Inverse * (headRotation * float3.Up);
+        var flat = new float3(look.x - MathF.Sign(look.y) * up.x, 0f, look.z - MathF.Sign(look.y) * up.z);
+        return flat.LengthSquared > 1e-6f
+            ? (person * floatQ.AxisAngleRad(float3.Up, MathF.Atan2(-flat.x, -flat.z))).Normalized
+            : person;
+    }
+
+    private static float LeanFor(in floatQ headRotation)
+    {
+        switch (EngineSettings.DashTilt)
+        {
+            case EngineSettings.DashLean.FollowHead:
+                var look = PanelPlacement.PersonFrame().Inverse * (headRotation * float3.Backward);
+                float up = MathF.Asin(System.Math.Clamp(look.y / MathF.Max(look.Length, 1e-6f), -1f, 1f)) * (180f / MathF.PI);
+                return System.Math.Clamp(up, -LeanDown, LeanUp);
+            case EngineSettings.DashLean.ByHand:
+                return EngineSettings.DashPitch;
+            default:
+                return 0f;
+        }
+    }
+
+    // positive leans the view direction up, about the anchor's own right - xlinka
+    private static floatQ Leaning(float degrees) => floatQ.AxisAngleRad(float3.Right, degrees * (MathF.PI / 180f));
 
     private static float AngleBetweenDegrees(floatQ a, floatQ b)
     {
@@ -342,7 +387,7 @@ public class UserspaceDashboard : UIComponent
 
     private void FollowFocusedViewLazily(float delta)
     {
-        if (!TryGetFocusedViewAnchor(out var headPosition, out var headYaw))
+        if (!TryGetFocusedViewAnchor(out var headPosition, out var headYaw, out float lean))
         {
             PositionInFrontOfFocusedView();
             return;
@@ -352,9 +397,19 @@ public class UserspaceDashboard : UIComponent
         {
             _anchorPosition = _anchorTargetPosition = headPosition;
             _anchorRotation = _anchorTargetRotation = headYaw;
+            _lean = _leanTarget = lean;
             _anchorValid = true;
             _followActivated = false;
         }
+
+        // the lean has its own lazy follow, a glance up shouldnt drag the menu after it but lying back should
+        // leaning back moves the head too, so a new lean takes the place along with it - xlinka
+        if (MathF.Abs(lean - _leanTarget) >= LeanStart)
+            _leanFollow = _followActivated = true;
+        if (MathF.Abs(lean - _lean) <= LeanSettle)
+            _leanFollow = false;
+        if (_leanFollow || _followActivated)
+            _leanTarget = lean;
 
         // in the users own metres, divided by userspace scale, so step length matches at any avatar size
         float distance = (headPosition - _anchorPosition).Length / PanelPlacement.UserspaceScale();
@@ -373,6 +428,7 @@ public class UserspaceDashboard : UIComponent
         float rt = MathF.Min(1f, delta * FollowRotationSpeed);
         _anchorPosition = float3.Lerp(_anchorPosition, _anchorTargetPosition, pt);
         _anchorRotation = floatQ.Slerp(_anchorRotation, _anchorTargetRotation, rt);
+        _lean += (_leanTarget - _lean) * rt;
 
         if (_settle < 1f && _grabHandle is not { IsGrabbed: true })
             _settle = MathF.Min(1f, _settle + delta / SettleSeconds);
@@ -398,8 +454,9 @@ public class UserspaceDashboard : UIComponent
             turn = floatQ.Slerp(_settleTurn, turn, t);
             size = _settleSize + (size - _settleSize) * t;
         }
-        Slot.GlobalPosition = anchorPosition + anchorRotation * (offset * scale);
-        Slot.GlobalRotation = anchorRotation * turn;
+        var leaned = anchorRotation * Leaning(_lean);
+        Slot.GlobalPosition = anchorPosition + leaned * (offset * scale);
+        Slot.GlobalRotation = leaned * turn;
         var local = float3.One * (size * scale);
         if (Slot.LocalScale.Value != local)
             Slot.LocalScale.Value = local;
@@ -421,6 +478,18 @@ public class UserspaceDashboard : UIComponent
         if (Freeform.Value || !_anchorValid)
             return;
         var inverse = _anchorRotation.Inverse;
+        // by hand keeps the lean it was let go at, the rest keep theirs and only take the place - xlinka
+        if (EngineSettings.DashTilt == EngineSettings.DashLean.ByHand)
+        {
+            var facing = inverse * (Slot.GlobalRotation * float3.Backward);
+            float held = MathF.Asin(System.Math.Clamp(facing.y / MathF.Max(facing.Length, 1e-6f), -1f, 1f)) * (180f / MathF.PI);
+            if (float.IsFinite(held))
+            {
+                Keep(held, EngineSettings.DashPitch, v => EngineSettings.DashPitch = v);
+                _lean = _leanTarget = EngineSettings.DashPitch;
+            }
+        }
+        inverse = (_anchorRotation * Leaning(_lean)).Inverse;
         var offset = inverse * (Slot.GlobalPosition - _anchorPosition) * (1f / scale);
         if (!float.IsFinite(offset.x) || !float.IsFinite(offset.y) || !float.IsFinite(offset.z))
             return;
@@ -444,10 +513,12 @@ public class UserspaceDashboard : UIComponent
     private void ResetFollowAnchor()
     {
         _settle = 1f;
-        if (TryGetFocusedViewAnchor(out var headPosition, out var headYaw))
+        if (TryGetFocusedViewAnchor(out var headPosition, out var headYaw, out float lean))
         {
             _anchorPosition = _anchorTargetPosition = headPosition;
             _anchorRotation = _anchorTargetRotation = headYaw;
+            _lean = _leanTarget = lean;
+            _leanFollow = false;
             _anchorValid = true;
             _followActivated = false;
             PlaceRelativeToAnchor(_anchorPosition, _anchorRotation);
@@ -981,6 +1052,13 @@ public class UserspaceDashboard : UIComponent
 
     public ScrollRect? ScrollUnderVrPointer(InteractionBeam laser, int pointerId)
         => _canvasSlot?.GetComponent<Canvas>()?.ScrollUnder(VrSource(laser), pointerId);
+
+    // the stick belongs to the dash while a beam is on something of it that scrolls, same as the simple menu's
+    // QuickStand.ScrollsUnder, or scrolling a list walks you off too - xlinka
+    internal bool ScrollsUnder(InteractionBeam beam)
+        => beam.CurrentPointerTarget is DashSurfacePortal portal && ReferenceEquals(portal.Slot, _surfaceSlot)
+            && ScrollUnderVrPointer(beam, beam.PointerId) is { IsDestroyed: false } scroll
+            && (scroll.ScrollRange.y > 1f || scroll.ScrollRange.x > 1f);
 
     private static UIInteractionSource VrSource(InteractionBeam laser)
     {

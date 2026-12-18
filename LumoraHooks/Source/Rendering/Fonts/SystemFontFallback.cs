@@ -63,6 +63,49 @@ internal sealed class SystemFontFallback : IFontFallbackSource, IAssetRequester
 
     public bool SupportsFile(string path) => Usable(path);
 
+    private volatile InstalledFonts.Listing? _installed;
+    private int _listing;
+
+    // the lists the settings offer, read once on a worker the first time theyre asked for. empty until then, the settings
+    // row fills in when they land - xlinka
+    public IReadOnlyList<string> InstalledFamilies(bool cjk)
+    {
+        if (_installed is { } listed)
+            return cjk ? listed.Cjk : listed.All;
+        if (Interlocked.Exchange(ref _listing, 1) == 0)
+            Task.Run(ListInstalled);
+        return Array.Empty<string>();
+    }
+
+    public string? FileOf(string family)
+        => _installed is { } listed && listed.Files.TryGetValue(family, out var file) ? file : null;
+
+    private static void ListInstalledInto(List<(string Family, string Path)> found)
+    {
+        lock (LookupGate)
+        {
+            foreach (var family in OS.GetSystemFonts())
+            {
+                if (Machine.PathOf(family) is { } path)
+                    found.Add((family, path));
+            }
+        }
+    }
+
+    private void ListInstalled()
+    {
+        var found = new List<(string Family, string Path)>();
+        try
+        {
+            ListInstalledInto(found);
+        }
+        catch (Exception ex)
+        {
+            Lumora.Core.Logging.Logger.Warn($"SystemFontFallback: could not list the installed fonts ({ex.Message})");
+        }
+        _installed = InstalledFonts.Sort(found);
+    }
+
     public FontAsset? CachedFontFor(int codepoint) =>
         ReferenceEquals(_selection, FontFallback.Selected) && _answers.TryGetValue(codepoint, out var face)
             && face is { Ready: true } ? face.Asset : null;

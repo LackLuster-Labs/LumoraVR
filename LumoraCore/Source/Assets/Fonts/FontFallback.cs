@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 
 namespace Lumora.Core.Assets;
@@ -18,6 +19,13 @@ public interface IFontFallbackSource
 
     // bumps when a font that was loading becomes drawable
     int Generation { get; }
+
+    // font families on this machine, with cjk only the ones that draw Chinese, Japanese or Korean. empty where the
+    // system cant list them - xlinka
+    IReadOnlyList<string> InstalledFamilies(bool cjk) => Array.Empty<string>();
+
+    // the file a listed family loads from, null when there isnt one of its own - xlinka
+    string? FileOf(string family) => null;
 }
 
 public static class FontFallback

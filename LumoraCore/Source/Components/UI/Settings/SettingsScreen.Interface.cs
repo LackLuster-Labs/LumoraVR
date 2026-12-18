@@ -16,6 +16,103 @@ namespace Lumora.Core.Components.UI;
 
 public sealed partial class SettingsScreen
 {
+    // installed families to pick from, a file of your own through the picker, and the path row for machines with no picker - xlinka
+    private void AddFontChoice(string path, bool cjk)
+    {
+        if (DesktopFileDialogs == null)
+        {
+            AddFontPath(path, cjk);
+            return;
+        }
+        var label = cjk ? "Settings.Interface.FallbackFontCjk".AsLocale("Fallback font (CJK)")
+                        : "Settings.Interface.FallbackFont".AsLocale("Fallback font");
+        var hint = cjk ? "Settings.Interface.FallbackFontCjk.Hint".AsLocale("Tried first for Chinese, Japanese and Korean. Automatic picks one by itself")
+                       : "Settings.Interface.FallbackFont.Hint".AsLocale("For every other missing character. Automatic uses the fonts of your system");
+        var drop = new ListingDropdown(cjk ? "fallbackfontcjk" : "fallbackfont", label)
+        {
+            DetailText = hint,
+            Options = Array.Empty<string>(),
+            Read = () => 0,
+            Write = _ => { },
+        };
+        int seen = -1, shown = -1;
+        Refill();
+        _entries.Add(path, drop);
+
+        // the choice can change from the path row, a backup or another machine's settings, so the list follows the
+        // selection's revision. the installed list fills in off the main thread, so it follows that too - xlinka
+        void Refill()
+        {
+            seen = FontFallback.Selected.Revision;
+            var families = Installed();
+            shown = families.Count;
+            string current = cjk ? FontFallback.Selected.Cjk : FontFallback.Selected.General;
+            var names = new List<string> { "Settings.Interface.FontAuto".AsLocale("Automatic").Resolve() };
+            var files = new List<string> { string.Empty };
+            var details = new List<string> { string.Empty };
+            foreach (var family in families)
+            {
+                string file = FontFallback.Source?.FileOf(family) ?? string.Empty;
+                names.Add(family);
+                files.Add(file);
+                details.Add(file.Length > 0 ? System.IO.Path.GetFileName(file) : string.Empty);
+            }
+            int at = current.Length == 0 ? 0 : files.FindIndex(f => f.Length > 0 && SameFile(f, current));
+            if (current.Length > 0 && at < 0)
+            {
+                names.Add(System.IO.Path.GetFileName(current));
+                files.Add(current);
+                details.Add(FolderOf(current));
+                at = names.Count - 1;
+            }
+            names.Add("Settings.Interface.FontChooseFile".AsLocale("Choose a file…").Resolve());
+            details.Add("Settings.Interface.FontChooseFile.Hint".AsLocale("A TTF, OTF, TTC or OTC file of your own").Resolve());
+            drop.Options = names;
+            drop.OptionDetails = details;
+            drop.Read = () =>
+            {
+                if (FontFallback.Selected.Revision == seen && Installed().Count == shown)
+                    return at;
+                Refill();
+                return drop.Read();
+            };
+            drop.Write = index =>
+            {
+                if (index == names.Count - 1)
+                {
+                    DesktopFileDialogs?.PickOpen(label.Resolve(), FolderOf(current), "*.ttf,*.otf,*.ttc,*.otc;Fonts", OnThisWorld(file => Take(file)));
+                    return;
+                }
+                if (index >= 0 && index < files.Count)
+                    Take(files[index]);
+            };
+        }
+
+        IReadOnlyList<string> Installed() => FontFallback.Source?.InstalledFamilies(cjk) ?? Array.Empty<string>();
+
+        void Take(string file)
+        {
+            drop.DetailText = FontFallback.TrySetPath(cjk, file) ? hint :
+                "Settings.Interface.FontInvalid".AsLocale("Choose a readable local TTF, OTF, TTC or OTC font with outlines.");
+            Refill();
+            _entryView?.RefreshValues();
+            MarkDirty();
+        }
+    }
+
+    private static bool SameFile(string a, string b)
+    {
+        try
+        {
+            return string.Equals(System.IO.Path.GetFullPath(a), System.IO.Path.GetFullPath(b),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     private void AddFontPath(string path, bool cjk)
     {
         var label = cjk ? "Settings.Interface.FallbackFontCjk".AsLocale("Fallback font (CJK)")
@@ -97,6 +194,18 @@ public sealed partial class SettingsScreen
             () => UserspaceDashboard.LocalInstance?.Freeform.Value ?? false,
             v => UserspaceDashboard.LocalInstance?.SetFreeform(v),
             "Settings.Interface.Freeform.Hint".AsLocale("In VR the menu stays where you put it instead of coming with you"));
+        _entries.Add(path, new ListingChoice("dashtilt", "Settings.Interface.DashTilt".AsLocale("Tilt"))
+        {
+            Options = new[]
+            {
+                "Settings.Interface.DashTilt.Upright".AsLocale("Upright").Resolve(),
+                "Settings.Interface.DashTilt.FollowHead".AsLocale("Follow head").Resolve(),
+                "Settings.Interface.DashTilt.ByHand".AsLocale("By hand").Resolve(),
+            },
+            Read = () => (int)EngineSettings.DashTilt,
+            Write = index => EngineSettings.DashTilt = (EngineSettings.DashLean)index,
+            DetailText = "Settings.Interface.DashTilt.Hint".AsLocale("In VR, whether the menu leans back to face you when you look up or lie down. By hand keeps the lean you grip it to"),
+        });
         Toggle(path, "editwidgets", "Settings.Interface.EditWidgets".AsLocale("Edit Widgets"),
             () => WidgetPanel.EditMode, v => WidgetPanel.EditMode = v,
             "Settings.Interface.EditWidgets.Hint".AsLocale("Grab widgets to move them"));
@@ -106,8 +215,8 @@ public sealed partial class SettingsScreen
         Opens(path, "fonts", "Settings.Interface.Section.Fonts".AsLocale("Fonts"),
             "Settings.Interface.Fonts.Hint".AsLocale("For characters that Lumora's own font doesn't have"), DescribeFonts, inside =>
             {
-                AddFontPath(inside, cjk: true);
-                AddFontPath(inside, cjk: false);
+                AddFontChoice(inside, cjk: true);
+                AddFontChoice(inside, cjk: false);
             });
 
         Header(path, "Hotbar", "Settings.Interface.Section.Hotbar".AsLocale("Hotbar"));
