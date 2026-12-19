@@ -688,23 +688,26 @@ internal sealed class UnityWorldScripts
         if (asset == null)
             return PackageScriptValue.To(null);
         string? kind = null;
-        if (asset.Extension.Equals(".mat", StringComparison.OrdinalIgnoreCase) && IsSky(asset))
+        // an object inside an asset file goes by its class, a file of its own by its extension
+        int saved = UnityPackageArchive.IsSavedAsset(asset) ? _archive.ClassOf(guid) : 0;
+        bool material = asset.Extension.Equals(".mat", StringComparison.OrdinalIgnoreCase) || saved == 21;
+        if (material && IsSky(guid))
         {
             // a sky material is made a sky of ours, for a script that puts it up
             kind = "sky";
             WantedSkies.Add(guid);
         }
-        else if (asset.Extension.Equals(".mat", StringComparison.OrdinalIgnoreCase))
+        else if (material)
         {
             kind = "material";
             WantedMaterials.Add(guid);
         }
-        else if (UnityPackageImporter.ReadableImages.Contains(asset.Extension))
+        else if (UnityPackageImporter.ReadableImages.Contains(asset.Extension) || saved is UnityTexturePixels.TextureClass or UnityTexturePixels.SpriteClass)
         {
             kind = "texture";
             WantedTextures.Add(guid);
         }
-        else if (UnityCandidateFinder.IsModelFile(asset) || asset.Extension.Equals(".asset", StringComparison.OrdinalIgnoreCase) && fileId != 0
+        else if (UnityCandidateFinder.IsModelFile(asset) || saved == 43 || asset.Extension.Equals(".asset", StringComparison.OrdinalIgnoreCase) && fileId != 0
             && found.Class.Field(key.Split('[')[0])?.Type?.Last == "Mesh")
         {
             kind = "mesh";
@@ -723,20 +726,20 @@ internal sealed class UnityWorldScripts
 
     private readonly Dictionary<string, bool> _skyMaterials = new(StringComparer.OrdinalIgnoreCase);
 
-    private bool IsSky(UnityPackageAsset material)
+    private bool IsSky(string key)
     {
-        if (_skyMaterials.TryGetValue(material.Guid, out bool known))
+        if (_skyMaterials.TryGetValue(key, out bool known))
             return known;
         bool sky = false;
         try
         {
-            sky = UnityMaterialData.Parse(_archive.ReadText(material)) is { } mat && UnityWorldSky.IsSkyMaterial(mat);
+            sky = UnityMaterialData.Parse(_archive.ObjectText(key)) is { } mat && UnityWorldSky.IsSkyMaterial(mat);
         }
         catch (Exception ex) when (ex is FormatException or InvalidOperationException or ArgumentException)
         {
             sky = false;
         }
-        _skyMaterials[material.Guid] = sky;
+        _skyMaterials[key] = sky;
         return sky;
     }
 

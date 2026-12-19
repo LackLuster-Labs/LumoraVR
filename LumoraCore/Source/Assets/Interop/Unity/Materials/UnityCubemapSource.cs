@@ -27,23 +27,25 @@ internal static class UnityCubemapSource
     // the importer settings a made picture carries onto every cubemap that shows it, by address
     private static readonly ConcurrentDictionary<string, bool> _noMips = new(StringComparer.Ordinal);
 
-    public static async Task<Uri?> ImportAsync(UnityPackageArchive archive, UnityPackageAsset asset, LocalDB? localDB, List<string> notes)
+    // key = the texture's own key when it sits inside an asset file with others
+    public static async Task<Uri?> ImportAsync(UnityPackageArchive archive, UnityPackageAsset asset, LocalDB? localDB, List<string> notes, string? key = null)
     {
+        key ??= asset.Guid;
         var done = _done.GetValue(archive, _ => new Dictionary<string, Uri?>(StringComparer.OrdinalIgnoreCase));
         lock (done)
-            if (done.TryGetValue(asset.Guid, out var known))
+            if (done.TryGetValue(key, out var known))
                 return known;
         Uri? uri = null;
         try
         {
-            uri = await Convert(asset, localDB, notes).ConfigureAwait(false);
+            uri = await Convert(archive, asset, key, localDB, notes).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             notes.Add($"{Path.GetFileName(asset.Path)}: the cubemap could not be made ({ex.Message}).");
         }
         lock (done)
-            done[asset.Guid] = uri;
+            done[key] = uri;
         return uri;
     }
 
@@ -54,14 +56,31 @@ internal static class UnityCubemapSource
             cubemap.GenerateMipmaps.Value = false;
     }
 
-    private static async Task<Uri?> Convert(UnityPackageAsset asset, LocalDB? localDB, List<string> notes)
+    private static async Task<Uri?> Convert(UnityPackageArchive archive, UnityPackageAsset asset, string key, LocalDB? localDB, List<string> notes)
     {
         if (asset.File == null)
             return null;
-        var bytes = await File.ReadAllBytesAsync(asset.File).ConfigureAwait(false);
-        bool hdr = TextureMetadata.DetectHdr(bytes);
+        bool hdr;
         byte[]? pixels;
         int w, h;
+        if (UnityPackageArchive.IsSavedAsset(asset))
+        {
+            string? unsupported = null;
+            var saved = archive.ObjectDocument(key, UnityTexturePixels.TextureClass) is { ClassId: UnityTexturePixels.TextureClass } doc
+                ? UnityTexturePixels.Decode(doc.Body, out unsupported)
+                : null;
+            if (saved == null)
+            {
+                notes.Add((unsupported != null
+                    ? Lumora.Core.Components.Import.UnityImportLocale.TextureFormat(Path.GetFileName(asset.Path), unsupported)
+                    : Lumora.Core.Components.Import.UnityImportLocale.TextureUnreadable(Path.GetFileName(asset.Path))).Resolve());
+                return null;
+            }
+            return await Project(saved.Pixels, saved.Width, saved.Height, saved.Hdr, Settings(asset.Meta) with { Mipmaps = saved.Mipmaps }, key, localDB)
+                .ConfigureAwait(false);
+        }
+        var bytes = await File.ReadAllBytesAsync(asset.File).ConfigureAwait(false);
+        hdr = TextureMetadata.DetectHdr(bytes);
         if (hdr)
         {
             try
@@ -83,8 +102,12 @@ internal static class UnityCubemapSource
             notes.Add($"{Path.GetFileName(asset.Path)}: the cubemap's picture could not be read.");
             return null;
         }
+        return await Project(pixels, w, h, hdr, Settings(asset.Meta), key, localDB).ConfigureAwait(false);
+    }
 
-        var settings = Settings(asset.Meta);
+    // RGBA8 or RGBA half pixels, top row first, onto one panorama
+    private static async Task<Uri?> Project(byte[] pixels, int w, int h, bool hdr, ImportSettings settings, string key, LocalDB? localDB)
+    {
         var layout = LayoutOf(settings.Mode, w, h);
         int width = layout switch
         {
@@ -135,7 +158,7 @@ internal static class UnityCubemapSource
         }
         else
         {
-            string path = Path.Combine(PathResolver.TempPath, "cubemap-" + asset.Guid + extension);
+            string path = Path.Combine(PathResolver.TempPath, "cubemap-" + key.Replace(':', '_') + extension);
             await File.WriteAllBytesAsync(path, file).ConfigureAwait(false);
             uri = new Uri(path);
         }

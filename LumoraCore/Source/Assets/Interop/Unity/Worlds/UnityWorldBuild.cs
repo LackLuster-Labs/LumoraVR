@@ -356,10 +356,23 @@ internal sealed class UnityWorldBuild
             return;
         var draw = slot.AttachComponent<MeshRenderer>();
         draw.Mesh.Target = source;
-        var materials = renderer.Materials.Select(Material).ToList();
+        // a slot per surface, then only the slots past them that hold a material, each a pass over the last, never grey - xlinka
+        int surfaces = renderer.Surfaces >= 0 ? renderer.Surfaces : renderer.Materials.Count;
+        var materials = new List<MaterialProvider?>();
+        for (int i = 0; i < renderer.Materials.Count; i++)
+        {
+            var guid = renderer.Materials[i];
+            if (i < surfaces)
+                materials.Add(Material(guid));
+            else if (guid != null && _plan.Materials.ContainsKey(guid) && Material(guid) is { } pass)
+            {
+                materials.Add(pass);
+                _stats.ExtraPasses++;
+            }
+        }
         if (materials.Count == 0)
             materials.Add(Fallback());
-        if (renderer.Materials.Count == 0 || renderer.Materials.Any(m => m == null || !_plan.Materials.ContainsKey(m)))
+        if (renderer.Materials.Count == 0 || renderer.Materials.Take(surfaces).Any(m => m == null || !_plan.Materials.ContainsKey(m)))
             _withoutMaterial.Add(node.Name);
         if (materials.Count == 1)
         {

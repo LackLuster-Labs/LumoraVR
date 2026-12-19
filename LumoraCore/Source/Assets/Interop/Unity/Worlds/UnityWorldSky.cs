@@ -38,9 +38,9 @@ internal sealed class UnityWorldSky
                 }
             }
         }
-        if (chosen == null || archive.Find(chosen) is not { File: not null } material)
+        if (chosen == null || archive.Find(chosen) is not { File: not null })
             return null;
-        return await FromMaterialAsync(archive, material, localDB, notes).ConfigureAwait(false);
+        return await FromMaterialAsync(archive, chosen, localDB, notes).ConfigureAwait(false);
     }
 
     // both imported fog density curves map to the same supported curve - xlinka
@@ -124,10 +124,10 @@ internal sealed class UnityWorldSky
         => mat.Shader.FileId == SixSided && mat.Shader.Guid == Builtin || mat.Texture("_FrontTex") != null
             || mat.Shader.Guid == Builtin && mat.Texture("_Tex") != null;
 
-    // the sky a material file draws, the scene's own or one a script swaps in
-    public static async Task<UnityWorldSky?> FromMaterialAsync(UnityPackageArchive archive, UnityPackageAsset material, LocalDB localDB, List<string> notes)
+    // the sky a material draws, the scene's own or one a script swaps in, from its own file or from inside an asset file
+    public static async Task<UnityWorldSky?> FromMaterialAsync(UnityPackageArchive archive, string key, LocalDB localDB, List<string> notes)
     {
-        var mat = UnityMaterialData.Parse(archive.ReadText(material));
+        var mat = UnityMaterialData.Parse(archive.ObjectText(key));
         if (mat == null)
             return null;
         var sky = new UnityWorldSky
@@ -141,7 +141,7 @@ internal sealed class UnityWorldSky
             if (mat.Shader.FileId == SixSided && mat.Shader.Guid == Builtin)
                 sky.Panorama = await SixSidedAsync(archive, mat, localDB, notes).ConfigureAwait(false);
             else if (mat.Texture("_MainTex", "_Tex") is { Guid: { } picture } && archive.Find(picture) is { } image)
-                sky.Panorama = await UnityCubemapSource.ImportAsync(archive, image, localDB, notes).ConfigureAwait(false);
+                sky.Panorama = await UnityCubemapSource.ImportAsync(archive, image, localDB, notes, picture).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -231,8 +231,10 @@ internal sealed class UnityWorldSky
 
     private static Face? LoadFace(UnityPackageArchive archive, UnityTextureSlot? slot)
     {
-        if (slot?.Guid is not { } guid || archive.Find(guid)?.File is not { } path)
+        if (slot?.Guid is not { } guid || archive.Find(guid) is not { File: { } path } asset)
             return null;
+        if (UnityPackageArchive.IsSavedAsset(asset))
+            return SavedFace(archive, guid);
         var bytes = File.ReadAllBytes(path);
         if (TextureMetadata.DetectHdr(bytes))
         {
@@ -265,6 +267,31 @@ internal sealed class UnityWorldSky
             trimmed[i * 3 + 2] = rgba[i * 4 + 2];
         }
         return new Face { Rgb = trimmed, Width = w, Height = h };
+    }
+
+    // a face kept as a texture inside an asset file
+    private static Face? SavedFace(UnityPackageArchive archive, string key)
+    {
+        if (archive.ObjectDocument(key, UnityTexturePixels.TextureClass) is not { ClassId: UnityTexturePixels.TextureClass } doc
+            || UnityTexturePixels.Decode(doc.Body, out _) is not { } saved)
+            return null;
+        int count = saved.Width * saved.Height;
+        if (saved.Hdr)
+        {
+            var light = new float[count * 3];
+            for (int i = 0; i < count; i++)
+                for (int c = 0; c < 3; c++)
+                    light[i * 3 + c] = (float)System.Buffers.Binary.BinaryPrimitives.ReadHalfLittleEndian(saved.Pixels.AsSpan(i * 8 + c * 2, 2));
+            return new Face { Light = light, Width = saved.Width, Height = saved.Height };
+        }
+        var rgb = new byte[count * 3];
+        for (int i = 0; i < count; i++)
+        {
+            rgb[i * 3] = saved.Pixels[i * 4];
+            rgb[i * 3 + 1] = saved.Pixels[i * 4 + 1];
+            rgb[i * 3 + 2] = saved.Pixels[i * 4 + 2];
+        }
+        return new Face { Rgb = rgb, Width = saved.Width, Height = saved.Height };
     }
 
     private static async Task<Uri?> SixSidedAsync(UnityPackageArchive archive, UnityMaterialData mat, LocalDB localDB, List<string> notes)

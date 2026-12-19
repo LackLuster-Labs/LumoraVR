@@ -74,6 +74,8 @@ public sealed class UnityModelPart
     public UnityPackageAsset Model = null!;
     public UnitySceneObject Root = null!;
     public readonly Dictionary<long, SortedDictionary<int, string>> MaterialsById = new();
+    // the slot count a placement sets on a renderer, slots past it are gone whatever they held
+    public readonly Dictionary<long, int> MaterialCountById = new();
     public readonly Dictionary<long, bool> ActiveById = new();
     public readonly Dictionary<long, bool> EnabledById = new();
     public readonly Dictionary<long, Dictionary<string, float>> TransformOverrides = new();
@@ -155,6 +157,11 @@ public sealed class UnityModelPart
         {
             if (float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float scale))
                 LightmapScaleById[target] = scale;
+        }
+        else if (path == "m_Materials.Array.size")
+        {
+            if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int count) && count >= 0)
+                MaterialCountById[target] = count;
         }
         else if (Index(path, "m_Materials.Array.data[") is int slot)
         {

@@ -207,7 +207,7 @@ internal sealed class UnityTerrainData
         var layer = new UnityTerrainLayer();
         if (asset?.File == null)
             return layer;
-        var docs = UnityYaml.Parse(archive.ReadText(asset) ?? "");
+        var docs = UnityYaml.Parse(archive.ObjectText(asset, 0) ?? "");
         foreach (var doc in docs)
         {
             if (doc.ClassId != LayerClass)

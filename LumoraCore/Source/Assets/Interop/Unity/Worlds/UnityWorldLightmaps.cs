@@ -86,12 +86,37 @@ internal sealed class UnityWorldLightmaps
             if (string.IsNullOrEmpty(guid)) return (null, false);
             var asset = scene.Archive.Find(guid);
             if (asset?.File == null) { scene.Notes.Add($"Missing lightmap texture {guid}"); return (null, false); }
+            if (UnityPackageArchive.IsSavedAsset(asset))
+                return await StoreSaved(guid, asset).ConfigureAwait(false);
             try
             {
                 string uri = await db.ImportLocalAssetAsync(asset.File, LocalDB.ImportLocation.Copy).ConfigureAwait(false);
                 return (new Uri(uri), asset.Extension is ".exr" or ".hdr");
             }
             catch (Exception e) { scene.Notes.Add($"{asset.Path}: lightmap import failed ({e.Message})"); return (null, false); }
+        }
+        // a lightmap a tool saved as a texture inside an asset file, decoded and filed as a picture of its own - xlinka
+        async Task<(Uri? Uri, bool Hdr)> StoreSaved(string guid, UnityPackageAsset asset)
+        {
+            string file = Path.GetFileName(asset.Path);
+            var (saved, unsupported) = await Task.Run(() =>
+            {
+                string? format = null;
+                var pixels = scene.Archive.ObjectDocument(guid, UnityTexturePixels.TextureClass) is { ClassId: UnityTexturePixels.TextureClass } doc
+                    ? UnityTexturePixels.Decode(doc.Body, out format)
+                    : null;
+                return (pixels, format);
+            }, cancel).ConfigureAwait(false);
+            if (saved == null)
+            {
+                scene.Notes.Add((unsupported != null
+                    ? Lumora.Core.Components.Import.UnityImportLocale.TextureFormat(file, unsupported)
+                    : Lumora.Core.Components.Import.UnityImportLocale.TextureUnreadable(file)).Resolve());
+                return (null, false);
+            }
+            var (bytes, extension) = await Task.Run(saved.Encode, cancel).ConfigureAwait(false);
+            var local = await db.SaveAssetAsync(bytes, extension).ConfigureAwait(false);
+            return string.IsNullOrEmpty(local) ? (null, false) : (new Uri(local), saved.Hdr);
         }
         foreach (var map in lightmaps.Items)
         {

@@ -21,6 +21,8 @@ public sealed class UnityWorldStats
     public int Objects, Slots, Renderers, Terrains, TerrainChunks, TerrainVertices, Lights, Colliders, Probes, Pickups, Sounds, Animators, Mirrors;
     public int ModelsParsed, Materials, SharedMaterials, Textures;
     public int ProbeLit;
+    // material slots past a renderer's last surface, each drawn as another pass over it
+    public int ExtraPasses;
     public double ReadSeconds, ModelSeconds, MaterialSeconds, MeshSeconds, TerrainSeconds, BuildSeconds, TotalSeconds;
     public double WorstBuildSliceMs;
     public int BuildSlices;
@@ -105,8 +107,8 @@ public static class UnityWorldImporter
             var scriptSkies = new Dictionary<string, UnityWorldSky>(StringComparer.OrdinalIgnoreCase);
             foreach (var guid in scripts.WantedSkies)
             {
-                if (archive.Find(guid) is { File: not null } skyMaterial
-                    && await UnityWorldSky.FromMaterialAsync(archive, skyMaterial, localDB, result.Notes).ConfigureAwait(false) is { } scriptSky)
+                if (archive.Find(guid) is { File: not null }
+                    && await UnityWorldSky.FromMaterialAsync(archive, guid, localDB, result.Notes).ConfigureAwait(false) is { } scriptSky)
                     scriptSkies[guid] = scriptSky;
             }
             stats.MaterialSeconds = watch.Elapsed.TotalSeconds;
@@ -187,6 +189,7 @@ public static class UnityWorldImporter
                 result.MaterialsByFamily[family] = count;
             result.Root = builder.Root;
             await TextureSourceResizer.ResizeImportedAsync(builder.Root, maxTextureSize, result.Notes.Add).ConfigureAwait(false);
+            UnityPackageImporter.NoteBinaryAssets(archive, result.Notes);
             result.Succeeded = true;
         }
         catch (OperationCanceledException)

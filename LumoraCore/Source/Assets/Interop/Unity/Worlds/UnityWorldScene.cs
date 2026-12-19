@@ -21,6 +21,8 @@ internal sealed class UnityWorldRenderer
     // metres per mesh vertex unit, from the project's import scale
     public float Unit = 1f;
     public readonly List<string?> Materials = new();
+    // the mesh's surfaces when read, slots past them are passes over the last. -1 = not known
+    public int Surfaces = -1;
     public bool Enabled = true;
     public bool CastShadows = true;
     public long FileId;
@@ -517,9 +519,11 @@ internal sealed class UnityWorldScene
             made.Piece = found.Mesh;
             made.Unit = model.Unit;
             made.OwnUv2 = !model.Meta.GenerateLightmapUv && OwnUvUsable(found.Mesh.Mesh);
+            made.Surfaces = found.Mesh.Mesh.Submeshes.Count;
             return made;
         }
         made.Added = new UnityMeshRef { MeshGuid = mesh.Guid, MeshFileId = mesh.FileId, Enabled = made.Enabled };
+        made.Surfaces = 1;
         if (mesh.Guid == BuiltinMeshes)
         {
             if (mesh.FileId == 10209)
@@ -545,6 +549,8 @@ internal sealed class UnityWorldScene
             if (made.Loaded == null)
                 return null;
         }
+        if (made.Loaded != null)
+            made.Surfaces = made.Loaded.Submeshes.Count;
         made.OwnUv2 = made.Loaded != null && OwnUvUsable(made.Loaded);
         return made;
     }
@@ -645,6 +651,13 @@ internal sealed class UnityWorldScene
             if (guid != null)
                 Materials.Add(guid);
         }
+        renderer.Surfaces = mesh.MaterialNames.Length;
+        // slots the placement keeps past the last surface draw it again, one pass each, the way an avatar's do
+        foreach (var guid in ExtraSlots(piece, mesh.MaterialNames.Length, part, model))
+        {
+            renderer.Materials.Add(guid);
+            Materials.Add(guid);
+        }
         foreach (var path in model.Paths(piece))
             foreach (bool withRoot in new[] { true, false })
                 foreach (var type in new[] { "MeshRenderer", "SkinnedMeshRenderer" })
@@ -658,6 +671,31 @@ internal sealed class UnityWorldScene
                         renderer.LightmapScale = scale;
                 }
         node.Renderer = renderer;
+    }
+
+    // the renderer's own slot table, looked up like a surface's, every set slot from the first past the surfaces in order
+    private static IEnumerable<string> ExtraSlots(ModelImporter.PieceNode piece, int surfaces, UnityModelPart part, UnityWorldModel model)
+    {
+        if (part.MaterialsById.Count == 0)
+            return Array.Empty<string>();
+        var ids = new List<long>();
+        foreach (var path in model.Paths(piece))
+            foreach (bool withRoot in new[] { true, false })
+                foreach (var type in new[] { "MeshRenderer", "SkinnedMeshRenderer" })
+                    ids.Add(UnityModelMeta.ObjectId(type, path, withRoot));
+        foreach (var (id, named) in model.Meta.NamedIds)
+            if ((named.ClassId == 23 || named.ClassId == 137) && named.Name == piece.Name)
+                ids.Add(id);
+        foreach (var type in new[] { "MeshRenderer", "SkinnedMeshRenderer" })
+            ids.Add(UnityModelMeta.NamedObjectId(type, piece.Name));
+        foreach (long id in ids)
+        {
+            if (!part.MaterialsById.TryGetValue(id, out var slots))
+                continue;
+            int count = part.MaterialCountById.TryGetValue(id, out int set) ? set : int.MaxValue;
+            return slots.Where(s => s.Key >= surfaces && s.Key < count).Select(s => s.Value).ToList();
+        }
+        return Array.Empty<string>();
     }
 
     private string? MaterialOfSurface(ModelImporter.PieceNode piece, int surface, string name, UnityModelPart part, UnityWorldModel model)

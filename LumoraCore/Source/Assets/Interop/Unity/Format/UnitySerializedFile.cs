@@ -17,16 +17,22 @@ internal sealed class UnityBlob : UnityNode
     public readonly int Offset;
     public readonly int Count;
     public readonly int ElementSize;
+    // read as the text form writes whole number lists, one hex run of the stored bytes
+    private readonly bool _hex;
+    private string? _text;
 
-    public UnityBlob(byte[] data, int offset, int count, int elementSize)
+    public UnityBlob(byte[] data, int offset, int count, int elementSize, bool hex = false)
     {
         Data = data;
         Offset = offset;
         Count = count;
         ElementSize = elementSize;
+        _hex = hex;
     }
 
     public ReadOnlySpan<byte> Bytes => Data.AsSpan(Offset, Count * ElementSize);
+
+    public override string? Text => _hex ? _text ??= Convert.ToHexStringLower(Bytes) : null;
 }
 
 // untrusted file, every length checked against bytes left, depth-limited walk, list counts bounded by bytes left -xlinka
@@ -53,6 +59,8 @@ internal sealed class UnitySerializedFile
     public readonly List<Entry> Objects = new();
     // lowercase GUIDs, a reference's file index 1 is the first entry
     public readonly List<string> Externals = new();
+    // the pointer type each external carries, 2 a saved asset file and 3 a file an importer reads, as the text form writes it
+    public readonly List<int> ExternalTypes = new();
 
     private UnitySerializedFile(byte[] data) => _data = data;
 
@@ -76,6 +84,33 @@ internal sealed class UnitySerializedFile
             return file.ReadHeader() ? file : null;
         }
         catch (Exception ex) when (ex is IndexOutOfRangeException or ArgumentOutOfRangeException or ArgumentException or InvalidDataException or OverflowException)
+        {
+            return null;
+        }
+    }
+
+    // the type and object tables without the object data, enough to index a big file
+    public static UnitySerializedFile? ReadTable(string path)
+    {
+        var info = new FileInfo(path);
+        if (!info.Exists || info.Length < 48 || info.Length > MaxBytes)
+            return null;
+        try
+        {
+            using var stream = File.OpenRead(path);
+            Span<byte> head = stackalloc byte[48];
+            stream.ReadExactly(head);
+            uint version = BinaryPrimitives.ReadUInt32BigEndian(head[8..]);
+            long dataOffset = version >= 22 ? BinaryPrimitives.ReadInt64BigEndian(head[32..]) : BinaryPrimitives.ReadUInt32BigEndian(head[12..]);
+            if (version < 19 || version > 30 || dataOffset < 48 || dataOffset > info.Length || dataOffset > 256 * 1024 * 1024)
+                return null;
+            var bytes = new byte[dataOffset];
+            stream.Position = 0;
+            stream.ReadExactly(bytes);
+            var file = new UnitySerializedFile(bytes);
+            return file.ReadHeader() ? file : null;
+        }
+        catch (Exception ex) when (ex is IOException or IndexOutOfRangeException or ArgumentOutOfRangeException or ArgumentException or InvalidDataException or OverflowException)
         {
             return null;
         }
@@ -158,9 +193,10 @@ internal sealed class UnitySerializedFile
         {
             c.Text();
             var guid = c.Span(16);
-            c.I32();
+            int type = c.I32();
             c.Text();
             Externals.Add(GuidText(guid));
+            ExternalTypes.Add(type);
         }
         return true;
     }
@@ -275,10 +311,22 @@ internal sealed class UnitySerializedFile
             return null;
         var type = _types[entry.TypeIndex];
         var c = new Cursor(_data, (int)entry.Start, _little) { End = (int)(entry.Start + entry.Size) };
-        return ReadNode(ref c, type, 0, 0) as UnityMap;
+        return ReadNode(ref c, type, 0, 0, false) as UnityMap;
     }
 
-    private UnityNode ReadNode(ref Cursor c, TypeEntry type, int index, int depth)
+    // one object shaped as the text parser reads it, so every text reader takes it unchanged - xlinka
+    public UnityDocument? ReadDocument(in Entry entry)
+    {
+        if (entry.Start < 0 || entry.Start + entry.Size > _data.Length)
+            return null;
+        var type = _types[entry.TypeIndex];
+        var c = new Cursor(_data, (int)entry.Start, _little) { End = (int)(entry.Start + entry.Size) };
+        if (ReadNode(ref c, type, 0, 0, true) is not UnityMap body)
+            return null;
+        return new UnityDocument { ClassId = entry.ClassId, FileId = entry.PathId, TypeName = type.Nodes[0].Type, Body = body };
+    }
+
+    private UnityNode ReadNode(ref Cursor c, TypeEntry type, int index, int depth, bool text)
     {
         if (depth > MaxDepth)
             throw new InvalidDataException("A field layout is deeper than any real one.");
@@ -288,11 +336,11 @@ internal sealed class UnitySerializedFile
         UnityNode result;
         if (node.IsArray)
         {
-            result = ReadArray(ref c, type, index, depth);
+            result = ReadArray(ref c, type, index, depth, text);
         }
         else if (leaf)
         {
-            result = new UnityScalar(ReadLeaf(ref c, node));
+            result = text ? UnityScalar.Of(ReadLeaf(ref c, node)) : new UnityScalar(ReadLeaf(ref c, node));
         }
         else if (node.Type == "string")
         {
@@ -307,11 +355,22 @@ internal sealed class UnitySerializedFile
             var map = new UnityMap();
             for (int child = firstChild; child < type.Next[index]; child = type.Next[child])
             {
-                // a wrapper whose only child is "Array" reads as that array
-                map.Entries.Add(new KeyValuePair<string, UnityNode>(type.Nodes[child].Name, ReadNode(ref c, type, child, depth + 1)));
+                var value = ReadNode(ref c, type, child, depth + 1, text);
+                if (text && type.Nodes[child].Type == "TypelessData" && value is UnityBlob raw)
+                {
+                    map.Entries.Add(new KeyValuePair<string, UnityNode>(type.Nodes[child].Name, UnityScalar.Of(raw.Count.ToString(CultureInfo.InvariantCulture))));
+                    map.Entries.Add(new KeyValuePair<string, UnityNode>("_typelessdata", raw));
+                    continue;
+                }
+                map.Entries.Add(new KeyValuePair<string, UnityNode>(type.Nodes[child].Name, value));
             }
+            // a wrapper whose only child is "Array" reads as that array
             if (map.Entries.Count == 1 && map.Entries[0].Key == "Array")
-                result = map.Entries[0].Value;
+                result = text ? Container(node, type, firstChild, map.Entries[0].Value) : map.Entries[0].Value;
+            else if (text && node.Type.StartsWith("PPtr<", StringComparison.Ordinal))
+                result = Pointer(map);
+            else if (text && node.Type == "GUID")
+                result = GuidOf(map);
             else
                 result = map;
         }
@@ -320,7 +379,7 @@ internal sealed class UnitySerializedFile
         return result;
     }
 
-    private UnityNode ReadArray(ref Cursor c, TypeEntry type, int index, int depth)
+    private UnityNode ReadArray(ref Cursor c, TypeEntry type, int index, int depth, bool text)
     {
         int size = index + 1;
         if (size >= type.Next[index])
@@ -337,9 +396,9 @@ internal sealed class UnitySerializedFile
         if (width > 0 && (long)count * width > c.End - c.Position)
             throw new InvalidDataException("A list claims more items than the file holds.");
         UnityNode result;
-        if (width > 0)
+        if (width > 0 && !(text && elementNode.Type is "float" or "double"))
         {
-            var blob = new UnityBlob(_data, c.Position, count, width);
+            var blob = new UnityBlob(_data, c.Position, count, width, text);
             c.Skip(count * width);
             result = blob;
         }
@@ -347,12 +406,76 @@ internal sealed class UnitySerializedFile
         {
             var seq = new UnitySeq();
             for (int i = 0; i < count; i++)
-                seq.Items.Add(ReadNode(ref c, type, element, depth + 1));
+                seq.Items.Add(ReadNode(ref c, type, element, depth + 1, text));
             result = seq;
         }
         if (elementNode.Align)
             c.Align(4);
         return result;
+    }
+
+    // keyed by name as the text form writes it, string to string as one mapping, else "- key: value" items
+    private static UnityNode Container(in LayoutNode node, TypeEntry type, int arrayIndex, UnityNode items)
+    {
+        if (items is not UnitySeq seq || seq.Items.Count == 0 && node.Type != "map")
+            return items;
+        int element = type.Next[arrayIndex + 1];
+        if (element >= type.Next[arrayIndex] || type.Nodes[element].Type != "pair")
+            return items;
+        int first = element + 1;
+        if (first >= type.Next[element])
+            return items;
+        int second = type.Next[first];
+        bool named = type.Nodes[first].Type == "string" || type.Nodes[first].Type == "FastPropertyName";
+        if (!named)
+            return seq.Items.Count == 0 ? new UnityMap() : items;
+        bool flat = node.Type == "map" && second < type.Next[element] && type.Nodes[second].Type == "string";
+        var map = flat ? new UnityMap() : null;
+        var list = flat ? null : new UnitySeq();
+        foreach (var item in seq.Items)
+        {
+            string? key = item["first"] is UnityScalar plainKey ? plainKey.Value : item["first"]?["name"]?.Text;
+            if (key == null || item["second"] is not { } value)
+                continue;
+            var entry = new KeyValuePair<string, UnityNode>(key, value);
+            if (map != null)
+                map.Entries.Add(entry);
+            else
+            {
+                var one = new UnityMap();
+                one.Entries.Add(entry);
+                list!.Items.Add(one);
+            }
+        }
+        return (UnityNode?)map ?? list!;
+    }
+
+    private UnityNode Pointer(UnityMap stored)
+    {
+        int file = stored["m_FileID"]?.Int() ?? 0;
+        long path = stored["m_PathID"]?.Long() ?? 0;
+        var map = new UnityMap();
+        map.Entries.Add(new KeyValuePair<string, UnityNode>("fileID", UnityScalar.Of(path.ToString(CultureInfo.InvariantCulture))));
+        if (file > 0 && ExternalGuid(file) is { } guid)
+        {
+            map.Entries.Add(new KeyValuePair<string, UnityNode>("guid", new UnityScalar(guid)));
+            map.Entries.Add(new KeyValuePair<string, UnityNode>("type", UnityScalar.Of(ExternalTypes[file - 1].ToString(CultureInfo.InvariantCulture))));
+        }
+        return map;
+    }
+
+    // four stored words, each word's hex digits lowest first like GuidText
+    private static UnityNode GuidOf(UnityMap stored)
+    {
+        const string hex = "0123456789abcdef";
+        var sb = new StringBuilder(32);
+        foreach (var (_, value) in stored.Entries)
+        {
+            uint word = (uint)(value.Long() & 0xffffffff);
+            for (int i = 0; i < 8; i++)
+                sb.Append(hex[(int)((word >> (i * 4)) & 15)]);
+        }
+        return new UnityScalar(sb.ToString());
     }
 
     private static int PlainWidth(string type) => type switch
