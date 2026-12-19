@@ -44,6 +44,10 @@ void fragment() {
 	if (use_outline_texture) {
 		ALBEDO *= texture(outline_texture, UV * outline_texture_scale + outline_texture_offset).rgb;
 	}
+#ifdef TRANSPARENT_PASS
+	// a hull reading the stencil has to be in the alpha pass to get tested, still drawn solid - xlinka
+	ALPHA = 1.0;
+#endif
 #ifdef OUTLINE_LIT
 	// the visible shell faces away from the viewer, light it by its real facing, not the flipped back-face normal
 	NORMAL = normalize(shell_normal);

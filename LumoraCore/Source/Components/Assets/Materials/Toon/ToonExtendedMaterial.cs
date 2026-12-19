@@ -193,9 +193,50 @@ public class ToonExtendedMaterial : MaterialProvider, ICommonMaterial
     [OldName("OffsetUnits")]
     public readonly Sync<float> DepthOffsetUnits;
 
+    // Always with Keep is no stencil, godot has one value for test and write so the masks fold in
+    [Group("Stencil")]
+    public readonly Sync<byte> StencilReference;
+
+    [Group("Stencil")]
+    public readonly Sync<byte> StencilReadMask;
+
+    [Group("Stencil")]
+    public readonly Sync<byte> StencilWriteMask;
+
+    [Group("Stencil")]
+    public readonly Sync<StencilComparison> StencilCompare;
+
+    [Group("Stencil")]
+    public readonly Sync<StencilOperation> StencilPass;
+
+    [Group("Stencil")]
+    public readonly Sync<StencilOperation> StencilDepthFail;
+
+    // the outline hull tests and writes on its own
+    [Group("Outline Stencil")]
+    public readonly Sync<byte> OutlineStencilReference;
+
+    [Group("Outline Stencil")]
+    public readonly Sync<byte> OutlineStencilReadMask;
+
+    [Group("Outline Stencil")]
+    public readonly Sync<byte> OutlineStencilWriteMask;
+
+    [Group("Outline Stencil")]
+    public readonly Sync<StencilComparison> OutlineStencilCompare;
+
+    [Group("Outline Stencil")]
+    public readonly Sync<StencilOperation> OutlineStencilPass;
+
+    [Group("Outline Stencil")]
+    public readonly Sync<StencilOperation> OutlineStencilDepthFail;
+
+    // a solid stencil writer with no queue of its own goes in the opaque band, ahead of the readers and the fake shadow
+    private const int StencilWriterQueue = 2000;
+
     // last update used generated source not a shipped file, surface or outline pass
     private bool _generatedVariant;
-    private bool _litOutline;
+    private string? _outlineSource;
 
     protected override MaterialType MaterialType => MaterialType.ToonExtended;
 
@@ -314,6 +355,19 @@ public class ToonExtendedMaterial : MaterialProvider, ICommonMaterial
         MatcapMaskTilingOffset = new Sync<float2>(this, float2.Zero);
         MatcapMaskUV = new Sync<TextureUVChannel>(this, TextureUVChannel.UV1);
         SlidersScaleMap = new Sync<bool>(this, false);
+
+        StencilReference = new Sync<byte>(this, 0);
+        StencilReadMask = new Sync<byte>(this, byte.MaxValue);
+        StencilWriteMask = new Sync<byte>(this, byte.MaxValue);
+        StencilCompare = new Sync<StencilComparison>(this, StencilComparison.Always);
+        StencilPass = new Sync<StencilOperation>(this, StencilOperation.Keep);
+        StencilDepthFail = new Sync<StencilOperation>(this, StencilOperation.Keep);
+        OutlineStencilReference = new Sync<byte>(this, 0);
+        OutlineStencilReadMask = new Sync<byte>(this, byte.MaxValue);
+        OutlineStencilWriteMask = new Sync<byte>(this, byte.MaxValue);
+        OutlineStencilCompare = new Sync<StencilComparison>(this, StencilComparison.Always);
+        OutlineStencilPass = new Sync<StencilOperation>(this, StencilOperation.Keep);
+        OutlineStencilDepthFail = new Sync<StencilOperation>(this, StencilOperation.Keep);
     }
 
     protected override void UpdateMaterial(MaterialAsset asset)
@@ -326,7 +380,10 @@ public class ToonExtendedMaterial : MaterialProvider, ICommonMaterial
         // the same body
         // after the culling swap so the swap cant undo it
         bool depthOffset = DepthOffsetSlope.Value != 0f || DepthOffsetUnits.Value != 0f;
-        _generatedVariant = MaterialVariantSource.Apply(asset, SurfaceSource(Culling.Value, DepthWrite.Value, depthOffset),
+        string stencil = RenderModeText.Stencil(StencilCompare.Value, StencilPass.Value, StencilDepthFail.Value,
+            StencilReference.Value, StencilWriteMask.Value, StencilReadMask.Value);
+        _generatedVariant = MaterialVariantSource.Apply(asset,
+            SurfaceSource(Culling.Value, DepthWrite.Value, depthOffset, stencil, RenderModeText.StencilReads(StencilCompare.Value)),
             SurfaceFile(Culling.Value), _generatedVariant);
 
         // PascalCase here, the hook snake-cases it onto the shader uniform
@@ -439,17 +496,19 @@ public class ToonExtendedMaterial : MaterialProvider, ICommonMaterial
         asset.SetBool("UseOutlineTexture", outlineTexture != null);
         asset.SetFloat2("OutlineTextureScale", Tiling.Value);
         asset.SetFloat2("OutlineTextureOffset", TilingOffset.Value);
-        // Lit swaps the hull to a shaded source over the same body, Emissive swaps back to unshaded
-        // None keeps whichever it has and draws no hull
-        if (OutlineStyle.Value == ToonOutlineStyle.Lit)
+        // Lit swaps the hull to a shaded source over the same body, Emissive swaps back to unshaded, a hull stencil writes
+        // its own copy of either. None keeps whichever it has and draws no hull
+        if (OutlineStyle.Value != ToonOutlineStyle.None)
         {
-            asset.SetNextPassShaderSource(LitOutlineSource);
-            _litOutline = true;
-        }
-        else if (_litOutline && OutlineStyle.Value == ToonOutlineStyle.Emissive)
-        {
-            asset.SetNextPassShaderSource(EmissiveOutlineSource);
-            _litOutline = false;
+            string hullStencil = RenderModeText.Stencil(OutlineStencilCompare.Value, OutlineStencilPass.Value,
+                OutlineStencilDepthFail.Value, OutlineStencilReference.Value, OutlineStencilWriteMask.Value, OutlineStencilReadMask.Value);
+            var hull = OutlineSource(OutlineStyle.Value == ToonOutlineStyle.Lit, hullStencil,
+                RenderModeText.StencilReads(OutlineStencilCompare.Value));
+            if (hull != null)
+                asset.SetNextPassShaderSource(hull);
+            else if (_outlineSource != null)
+                asset.SetNextPassShaderSource(EmissiveOutlineSource);
+            _outlineSource = hull;
         }
         // 0.1 HERE IS NOT 0.1 THERE. extrudes in MODEL SPACE METRES, the flat toon's is a screen-space factor
         // ceiling is a drawn outline's millimetre or two, over it logs once with the authored number -xlinka
@@ -469,7 +528,8 @@ public class ToonExtendedMaterial : MaterialProvider, ICommonMaterial
 
         asset.SetInt("AlphaMode", (int)AlphaMode.Value);
         asset.SetFloat("AlphaClip", AlphaCutoff.Value);
-        asset.SetFloat("RenderQueue", RenderQueue.Value);
+        bool writesOnly = stencil.Length > 0 && !RenderModeText.StencilReads(StencilCompare.Value) && AlphaMode.Value != Assets.AlphaMode.Blend;
+        asset.SetFloat("RenderQueue", RenderQueue.Value < 0 && writesOnly ? StencilWriterQueue : RenderQueue.Value);
     }
 
     private const string OutlineCore = "#include \"res://Shaders/XiexeOutline_Core.gdshaderinc\"\n";
@@ -485,16 +545,18 @@ public class ToonExtendedMaterial : MaterialProvider, ICommonMaterial
         _ => "res://Shaders/Mat_Xiexe.gdshader"
     };
 
-    // null when a shipped file covers it, depth pre-pass, no bias
-    private static string? SurfaceSource(Culling culling, ZWrite zWrite, bool depthOffset)
+    // null when a shipped file covers it, depth pre-pass, no bias, no stencil
+    // a stencil reader drops the pre-pass, it ignores the stencil and would leave depth where the test failed - xlinka
+    internal static string? SurfaceSource(Culling culling, ZWrite zWrite, bool depthOffset, string stencil = "", bool reads = false)
     {
-        if (zWrite == Assets.ZWrite.Auto && !depthOffset)
+        if (zWrite == Assets.ZWrite.Auto && !depthOffset && stencil.Length == 0)
             return null;
+        bool readerDepth = reads && stencil.Length > 0 && zWrite == Assets.ZWrite.Auto;
         string depth = zWrite switch
         {
             Assets.ZWrite.On => "depth_draw_always",
             Assets.ZWrite.Off => "depth_draw_never",
-            _ => "depth_prepass_alpha",
+            _ => readerDepth ? "depth_draw_always" : "depth_prepass_alpha",
         };
         string cull = culling switch
         {
@@ -502,9 +564,23 @@ public class ToonExtendedMaterial : MaterialProvider, ICommonMaterial
             Assets.Culling.None => "cull_disabled",
             _ => "cull_back",
         };
+        // TRANSPARENT_PASS tells the hook this already draws in the alpha pass, no lifted copy past queue 2500
         return "shader_type spatial;\nrender_mode blend_mix, " + depth + ", " + cull + ";\n"
-            + (zWrite == Assets.ZWrite.Auto ? string.Empty : "#define EXPLICIT_DEPTH_WRITE\n")
+            + stencil
+            + (zWrite == Assets.ZWrite.Auto && !readerDepth ? string.Empty : "#define EXPLICIT_DEPTH_WRITE\n")
             + (depthOffset ? "#define DEPTH_OFFSET\n" : string.Empty)
+            + (stencil.Length > 0 ? "#define TRANSPARENT_PASS\n" : string.Empty)
             + "#include \"res://Shaders/Xiexe_Core.gdshaderinc\"\n";
+    }
+
+    // null when the shipped hull covers it, a reading hull moves to the alpha pass and writes its own depth
+    internal static string? OutlineSource(bool lit, string stencil, bool reads)
+    {
+        if (stencil.Length == 0)
+            return lit ? LitOutlineSource : null;
+        return "shader_type spatial;\nrender_mode " + (lit ? string.Empty : "unshaded, ") + "cull_front"
+            + (reads ? ", depth_draw_always" : string.Empty) + ";\n" + stencil
+            + (lit ? "#define OUTLINE_LIT\n" : string.Empty)
+            + (reads ? "#define TRANSPARENT_PASS\n" : string.Empty) + OutlineCore;
     }
 }

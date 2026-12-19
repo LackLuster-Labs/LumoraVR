@@ -55,7 +55,7 @@ public static class UnityMaterialBuilder
         var guid = mat.Shader.Guid;
         if (guid == BuiltinExtra || guid == BuiltinDefault)
         {
-            // the particle shaders are a run of their own, the older ten first and the two standard ones after
+            // the particle shaders are a separate run, the older ten first and the two standard ones after
             return mat.Shader.FileId switch
             {
                 46 => "Standard",
@@ -119,6 +119,7 @@ public static class UnityMaterialBuilder
         if (name.StartsWith("unlit/") || name.Contains("/unlit") || name.StartsWith("particles/") || name.Contains("/particles/")) return UnityShaderFamily.Unlit;
 
         if (mat.HasProperty("shader_master_label") || mat.HasProperty("_ShadingEnabled") || mat.HasProperty("_LightingMode")) return UnityShaderFamily.Poiyomi;
+        if (string.IsNullOrEmpty(shaderName) && PoiyomiFakeShadowBuilder.LooksLike(mat)) return UnityShaderFamily.Poiyomi;
         if (mat.HasProperty("_lilToonVersion")) return UnityShaderFamily.LilToon;
         if (mat.HasProperty("_ShadowBoost") && mat.HasProperty("_MinBrightness") && mat.HasProperty("_Ramp")) return UnityShaderFamily.ToonStandard;
         if (mat.HasProperty("_utsVersion") || mat.HasProperty("_1st_ShadeColor") && mat.HasProperty("_Outline_Width")) return UnityShaderFamily.UnityChanToon;
@@ -430,6 +431,10 @@ public static class UnityMaterialBuilder
 
         if (mat.OwnShader is { Converted: true, Source: not null } own)
             return PackageShaderMaterial.Build(slot, mat, own, Texture);
+        if (PoiyomiFakeShadowBuilder.Is(mat, shaderName))
+            return PoiyomiFakeShadowBuilder.Build(slot, mat, Texture);
+        if (family == UnityShaderFamily.LilToon && LilToonFakeShadowBuilder.Is(mat, shaderName))
+            return LilToonFakeShadowBuilder.Build(slot, mat, Texture);
         if (family == UnityShaderFamily.Poiyomi)
             return PoiyomiMaterialBuilder.Build(slot, mat, Texture, Cubemap, shaderName);
 
@@ -477,6 +482,16 @@ public static class UnityMaterialBuilder
             };
             toon.AlphaCutoff.Value = cutoff;
             toon.Culling.Value = cull;
+
+            // a writer keeps its queue, a reader in the opaque band keeps the default slot so it draws after every writer - xlinka
+            if (UnityToonStencil.Surface(mat, family, shaderName) is { } stencil)
+            {
+                UnityToonStencil.Apply(toon, stencil);
+                if (!stencil.Reads || mat.RenderQueue > 2500)
+                    toon.RenderQueue.Value = mat.RenderQueue;
+            }
+            if (UnityToonStencil.Outline(mat, family, shaderName) is { } hull)
+                UnityToonStencil.ApplyOutline(toon, hull);
 
             if (Ramp(mat, family) is { Guid: not null } ramp)
                 toon.ShadowRamp.Target = Texture(ramp, clamp: true)!;
@@ -553,7 +568,7 @@ public static class UnityMaterialBuilder
                     ?? new color(1f, 1f, 1f, 1f);
                 toon.RimColor.Value = new colorHDR(rc.r, rc.g, rc.b, 1f);
                 // thin rims need a high range
-                // Poiyomi width is inverted and its strength can exceed the supported maximum of 4 - xlinka
+                // Poiyomi width is inverted and its strength can go past our maximum of 4 - xlinka
                 switch (family)
                 {
                     case UnityShaderFamily.Poiyomi:
