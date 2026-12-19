@@ -3,17 +3,6 @@ description: Suggest a feature.
 type: Feature
 
 body:
-  - type: dropdown
-    id: application-type
-    attributes:
-      label: Application Type
-      description: Where would this feature belong?
-      options:
-        - "Main Application"
-        - "Debug Window"
-        - "Other"
-    validations:
-      required: true
   - type: textarea
     id: problem
     attributes:
