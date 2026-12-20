@@ -53,6 +53,9 @@ internal sealed class PortalSession : IDisposable
     public IReadOnlyList<Stream> Streams { get; private set; } = Array.Empty<Stream>();
     public bool IsOpen { get; private set; }
 
+    // the portal said it can share single windows, so picking again is worth offering
+    public bool CanShareWindows { get; private set; }
+
     // compositor or user ended the session, raised on the bus reader thread
     public event Action? Closed;
 
@@ -149,10 +152,12 @@ internal sealed class PortalSession : IDisposable
                 return Fail(selected, "choose input devices", out problem);
         }
 
+        uint windows = PropertyOf(ScreenCast, "AvailableSourceTypes") & SourceWindow;
+        CanShareWindows = windows != 0;
         var sources = new List<(string, DBusVariant)>
         {
             //include windows too whenever xdg-desktop-portal is able to share them --v
-            ("types", new DBusVariant("u", SourceMonitor | (PropertyOf(ScreenCast, "AvailableSourceTypes") & SourceWindow))),
+            ("types", new DBusVariant("u", SourceMonitor | windows)),
             ("multiple", new DBusVariant("b", true)),
         };
         // the portal refuses a cursor mode it doesnt list, without one the cursor is left out
