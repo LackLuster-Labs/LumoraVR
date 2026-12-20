@@ -52,17 +52,6 @@ body:
     validations:
       required: true
   - type: dropdown
-    id: application-type
-    attributes:
-      label: Application Type
-      description: Where did it happen?
-      options:
-        - "Main Application"
-        - "Debug Window"
-        - "Other"
-    validations:
-      required: true
-  - type: dropdown
     id: platforms
     attributes:
       label: Platforms
