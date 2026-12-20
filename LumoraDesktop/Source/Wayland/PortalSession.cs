@@ -29,7 +29,7 @@ internal sealed class PortalSession : IDisposable
     private const string MotionMember = "NotifyPointerMotionAbsolute";
 
     // Serial = PipeWire object serial the portal names the stream by, 0 when it only gives a node
-    public sealed record Stream(uint Node, ulong Serial, DesktopDisplay Display);
+    public sealed record Stream(uint Node, ulong Serial, DesktopDisplay Display, bool IsWindow);
 
     private readonly DBusConnection _bus;
     private readonly string _requestPrefix;
@@ -175,7 +175,7 @@ internal sealed class PortalSession : IDisposable
         bool sharedWindow = false;
         foreach (var stream in Streams)
         {
-            if (stream.Display.Name.StartsWith("Window"))
+            if (stream.IsWindow)
                 sharedWindow = true;
         }
         if (sharedWindow)
@@ -388,7 +388,7 @@ internal sealed class PortalSession : IDisposable
             beside = System.Math.Max(beside, x + w);
             ulong serial = properties.TryGetValue("pipewire-serial", out var s) && s is ulong value ? value : 0;
             string name = window ? "Window " + ++windows : "Monitor " + ++monitors;
-            streams.Add(new Stream(node, serial, new DesktopDisplay(0, index, name, x, y, w, h, index == 0)));
+            streams.Add(new Stream(node, serial, new DesktopDisplay(0, index, name, x, y, w, h, index == 0), window));
             index++;
         }
         return streams;
