@@ -65,17 +65,6 @@ body:
         - "shader node"
     validations:
       required: false
-  - type: dropdown
-    id: application-type
-    attributes:
-      label: Application Type
-      description: Where does it belong?
-      options:
-        - "Main Application"
-        - "Debug Window"
-        - "Other"
-    validations:
-      required: true
   - type: textarea
     id: additional-context
     attributes:
