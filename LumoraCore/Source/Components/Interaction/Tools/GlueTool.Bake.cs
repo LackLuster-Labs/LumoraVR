@@ -31,6 +31,7 @@ public sealed partial class GlueTool
         public floatQ Rotation;
         public bool AlwaysGrabbable;
         public bool ResealForOwner;
+        public (string Maker, string Name)? Marked;
         public Slot? Card;
     }
 
@@ -84,6 +85,11 @@ public sealed partial class GlueTool
         string? account = ItemSeals.AccountOf(world.LocalUser);
         foreach (var seal in covering)
             job.ResealForOwner |= seal.IsOwnedBy(account);
+        foreach (var mark in OwnParts.Components<PackageMark>(root))
+        {
+            if (!string.IsNullOrEmpty(mark.Maker.Value))
+                job.Marked = (mark.Maker.Value, mark.MakerName.Value ?? string.Empty);
+        }
 
         var worldToBaked = (parent.LocalToWorld * float4x4.TRS(job.Position, job.Rotation, float3.One)).Inverse;
         var pieces = new List<MeshBake.Piece>();
@@ -231,6 +237,8 @@ public sealed partial class GlueTool
         if (!replaced)
             return;
 
+        if (job.Marked is { } made)
+            baked.AttachComponent<PackageMark>().Write(made.Maker, made.Name);
         if (job.ResealForOwner && !ItemSeals.IsCovered(baked))
             ItemSeals.Protect(baked);
         if (job.Card is { IsDestroyed: false } card)

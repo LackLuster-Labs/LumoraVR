@@ -12,6 +12,7 @@ using Lumora.Core.Components.UI;
 using Lumora.Core.Files;
 using Lumora.Core.Localization;
 using Lumora.Core.Math;
+using static Lumora.Core.Components.Files.FilePanelKit;
 
 namespace Lumora.Core.Components.Files;
 
@@ -20,8 +21,6 @@ namespace Lumora.Core.Components.Files;
 public sealed class FileSavePanel : Component
 {
     private const string SlotName = "Save File";
-    private const float Pad = 18f;
-    private const float FieldHeight = 40f;
     private const long QuietMs = 8000;
 
     private static readonly float2 Size = new(600f, 560f);
@@ -46,10 +45,6 @@ public sealed class FileSavePanel : Component
     private static readonly LocaleText FolderSilent = "Files.SavePanel.FolderSilent".AsLocale("That folder didn't answer. It may be on a drive that's offline.");
     private static readonly LocaleText Disguised = "Files.SavePanel.Disguised".AsLocale("Named like something else, but it holds a {0}");
     private static readonly LocaleText Runs = "Files.SavePanel.Runs".AsLocale("Files of this kind can run programs");
-    private static readonly LocaleText ChipStandard = "Files.SavePanel.Lumora".AsLocale("Documents/Lumora");
-    private static readonly LocaleText ChipDocuments = "Files.SavePanel.Documents".AsLocale("Documents");
-    private static readonly LocaleText ChipDesktop = "Files.SavePanel.Desktop".AsLocale("Desktop");
-    private static readonly LocaleText ChipDownloads = "Files.SavePanel.Downloads".AsLocale("Downloads");
     private static readonly LocaleText CancelledLine = "Files.SavePanel.Cancelled".AsLocale("Stopped. Nothing was saved.");
 
     private CarriedFile? _file;
@@ -152,12 +147,11 @@ public sealed class FileSavePanel : Component
         y += FieldHeight + 6f;
 
         var chips = Box(content, "Chips", Pad, y, width, 30f);
-        float chipX = 0f;
-        Chip(chips, regular, ChipStandard, 150f, ref chipX, StoredFiles.StandardFolder);
-        Chip(chips, regular, ChipDocuments, 110f, ref chipX, Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
-        Chip(chips, regular, ChipDesktop, 96f, ref chipX, Environment.GetFolderPath(Environment.SpecialFolder.Desktop));
-        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        Chip(chips, regular, ChipDownloads, 110f, ref chipX, string.IsNullOrEmpty(home) ? string.Empty : Path.Combine(home, "Downloads"));
+        FolderChips(chips, regular, chosen =>
+        {
+            if (!_busy && _folderInput is { IsDestroyed: false })
+                _folderInput.Text.Value = chosen;
+        });
         y += 40f;
 
         _status = Label(content, "Status", regular, DashTheme.FontSmall, DashTheme.TextDim, Pad, y, width, 40f);
@@ -191,70 +185,6 @@ public sealed class FileSavePanel : Component
         _doneRow = BottomRow(content, "Done", width);
         Bottom(_doneRow, strong, Close, 0f, width, primary: false, () => Slot.Destroy());
         SetActive(_doneRow, false);
-    }
-
-    private static Slot BottomRow(Slot parent, string name, float width)
-    {
-        return SettingsUI.Child(parent, name, float2.Zero, float2.Zero,
-            new float2(Pad, Pad - 6f), new float2(Pad + width, Pad - 6f + 44f));
-    }
-
-    // replacing throws the old file away, so it gets the red of the destroy buttons
-    private void Bottom(Slot row, IAssetProvider<FontSet>? font, LocaleText label, float x, float width, bool primary, Action onClick, bool danger = false)
-    {
-        var slot = SettingsUI.Child(row, label.Fallback ?? "Button", float2.Zero, new float2(0f, 1f), new float2(x, 0f), new float2(x + width, 0f));
-        var fill = primary ? DashTheme.Accent : danger ? DashTheme.Negative.WithAlpha(0.14f) : DashTheme.Surface;
-        var plate = SettingsUI.Panel(slot, fill, danger ? DashTheme.Negative.WithAlpha(0.45f) : DashTheme.Outline, DashTheme.RadiusControl);
-        var button = slot.AttachComponent<Button>();
-        button.Clicked += (_, _) => onClick();
-        var driver = button.AddStateTint(plate.Color, fill, TintBlend.Replace);
-        driver.HoverColor.Value = primary ? DashTheme.AccentHover : danger ? DashTheme.Negative.WithAlpha(0.24f) : DashTheme.SurfaceHover;
-        driver.PushedColor.Value = primary ? DashTheme.AccentPressed : danger ? DashTheme.Negative.WithAlpha(0.32f) : DashTheme.SurfacePressed;
-        var ink = primary ? DashTheme.OnAccent : danger ? DashTheme.NegativeHover : DashTheme.Text;
-        var text = SettingsUI.FillLabel(slot, "Label", font, DashTheme.FontSmall, ink, TextHorizontalAlignment.Center, shrinkToFit: true);
-        text.Content.Value = label.Resolve();
-    }
-
-    private void Chip(Slot row, IAssetProvider<FontSet>? font, LocaleText label, float width, ref float x, string folder)
-    {
-        if (string.IsNullOrEmpty(folder))
-            return;
-        var slot = SettingsUI.Child(row, label.Fallback ?? "Chip", new float2(0f, 0f), new float2(0f, 1f), new float2(x, 0f), new float2(x + width, 0f));
-        var plate = SettingsUI.Panel(slot, DashTheme.Surface, DashTheme.Outline, DashTheme.RadiusChip);
-        var button = slot.AttachComponent<Button>();
-        button.Clicked += (_, _) =>
-        {
-            if (!_busy && _folderInput is { IsDestroyed: false })
-                _folderInput.Text.Value = folder;
-        };
-        var driver = button.AddStateTint(plate.Color, DashTheme.Surface, TintBlend.Replace);
-        driver.HoverColor.Value = DashTheme.SurfaceHover;
-        driver.PushedColor.Value = DashTheme.SurfacePressed;
-        var text = SettingsUI.FillLabel(slot, "Label", font, DashTheme.FontLabel, DashTheme.TextDim, TextHorizontalAlignment.Center, shrinkToFit: true);
-        text.Content.Value = label.Resolve();
-        x += width + 6f;
-    }
-
-    private static FontProvider Font(Slot slot, Uri url)
-    {
-        var font = slot.AttachComponent<FontProvider>();
-        font.URL.Value = url;
-        font.FallbackURLs.Add(DashTheme.FontRegular);
-        return font;
-    }
-
-    private static Slot Box(Slot parent, string name, float x, float top, float width, float height)
-        => SettingsUI.Child(parent, name, new float2(0f, 1f), new float2(0f, 1f),
-            new float2(x, -(top + height)), new float2(x + width, -top));
-
-    private static Text Label(Slot parent, string name, IAssetProvider<FontSet>? font, float size, in color tint, float x, float top, float width, float height)
-        => SettingsUI.Label(parent, name, font, size, tint, TextHorizontalAlignment.Left, new float2(0f, 1f), new float2(0f, 1f),
-            new float2(x, -(top + height)), new float2(x + width, -top));
-
-    private static void SetActive(Slot? slot, bool active)
-    {
-        if (slot != null && !slot.IsDestroyed && slot.ActiveSelf.Value != active)
-            slot.ActiveSelf.Value = active;
     }
 
     private void ShowRow(Slot? row)
@@ -367,23 +297,6 @@ public sealed class FileSavePanel : Component
             _lastTarget = outcome.Message;
             Finish(Saved.WithArgs(outcome.Message).Resolve(), DashTheme.Positive, _doneRow);
         });
-    }
-
-    private static async Task<string> FreeName(string folder, string name)
-    {
-        var free = await BlockingCall.Run(PathInput.RootOf(folder), FileSources.AnswerTimeout, () =>
-        {
-            string stem = Path.GetFileNameWithoutExtension(name);
-            string ext = Path.GetExtension(name);
-            for (int i = 2; i < 10000; i++)
-            {
-                string candidate = Path.Combine(folder, $"{stem} ({i}){ext}");
-                if (!File.Exists(candidate))
-                    return candidate;
-            }
-            return Path.Combine(folder, $"{stem} ({Guid.NewGuid():N}){ext}");
-        });
-        return free.Value ?? Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(name)} ({Guid.NewGuid():N}){Path.GetExtension(name)}");
     }
 
     private void Report(StoredFiles.SaveProgress progress)

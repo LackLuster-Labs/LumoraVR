@@ -14,12 +14,36 @@ public static class SealTree
     private static readonly string SealType = typeof(AvatarProtection).FullName!;
     // type name in saves from before the rename
     private const string OldSealType = "Lumora.Core.Components.ItemSeal";
+    private static readonly string MarkerType = typeof(ItemProtection).FullName!;
+    private static readonly string MarkType = typeof(PackageMark).FullName!;
 
     public static HashSet<string> OwnersIn(DataTreeNode? tree)
     {
         var owners = new HashSet<string>(StringComparer.Ordinal);
         Walk(tree, owners);
         return owners;
+    }
+
+    // every protection, copy marker and package mark out of a saved tree. only for a tree that is all the exporters
+    // own, PackageRights has the say on that
+    internal static int TakeOff(DataTreeNode? node)
+    {
+        int taken = 0;
+        switch (node)
+        {
+            case DataTreeDictionary dictionary:
+                foreach (var child in dictionary.Children.Values)
+                    taken += TakeOff(child);
+                break;
+            case DataTreeList list:
+                taken = list.Children.RemoveAll(static child => child is DataTreeDictionary entry && entry.ContainsKey("Data")
+                    && entry.TryGetNode("Type") is DataTreeValue { Value: string type }
+                    && (type == SealType || type == OldSealType || type == MarkerType || type == MarkType));
+                foreach (var child in list.Children)
+                    taken += TakeOff(child);
+                break;
+        }
+        return taken;
     }
 
     private static void Walk(DataTreeNode? node, HashSet<string> owners)

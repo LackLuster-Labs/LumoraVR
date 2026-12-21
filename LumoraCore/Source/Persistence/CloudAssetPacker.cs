@@ -553,6 +553,56 @@ public static class CloudAssetPacker
             db.Keep(uri);
     }
 
+    // points the parts localOf knows at this machine's own copies, an opened package's files live nowhere else
+    internal static void Rehome(DataTreeDictionary root, Func<string, string?> localOf)
+    {
+        Rewrite(root, uri => IsCloudAddress(uri) && localOf(PartOf(HashOf(uri))!) is { } local ? new Uri(local) : null);
+        var entries = new List<(DataTreeDictionary Entry, string? Node)>();
+        CollectNodeValues(root, null, entries);
+        foreach (var (entry, _) in entries)
+        {
+            if (entry.TryGetNode("Json") is not DataTreeValue { IsUrl: false, Value: string } json)
+                continue;
+            try
+            {
+                var value = GraphValue.ParseJson(json.Extract<string>());
+                if (value.Kind == GraphValueKind.String && IsCloudAddress(value.String) && localOf(PartOf(HashOf(value.String!))!) is { } local)
+                    entry.Children["Json"] = new DataTreeValue(GraphValue.Of(local).ToJson());
+            }
+            catch (GraphFormatException)
+            {
+            }
+        }
+    }
+
+    // same for a stored script. null = nothing in it moved
+    internal static async Task<byte[]?> RehomeScriptAsync(byte[] script, Func<string, Task<string?>> localOf)
+    {
+        ScriptGraph graph;
+        try
+        {
+            graph = ScriptGraph.Parse(script);
+        }
+        catch (GraphFormatException)
+        {
+            return null;
+        }
+        bool moved = false;
+        foreach (var node in graph.Nodes)
+        {
+            foreach (var port in new List<string>(node.Values.Keys))
+            {
+                var value = node.Values[port];
+                if (value.Kind != GraphValueKind.String || !IsCloudAddress(value.String)
+                    || await localOf(PartOf(HashOf(value.String!))!).ConfigureAwait(false) is not { } local)
+                    continue;
+                node.Values[port] = GraphValue.Of(local);
+                moved = true;
+            }
+        }
+        return moved ? graph.ToUtf8Json() : null;
+    }
+
     // TREE WALKS
 
     // fetch local files the tree names that this machine lacks from the session first. a raw file stays on its

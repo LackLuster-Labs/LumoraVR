@@ -450,6 +450,12 @@ public static partial class ImportDispatcher
         foreach (var file in files)
         {
             var offset = GridOffset(ref index, rowSize);
+            if (string.Equals(System.IO.Path.GetExtension(file), Packages.PackageExport.Extension, StringComparison.OrdinalIgnoreCase))
+            {
+                var at = position + rotation * offset;
+                world.StartTask(() => OpenPackageAsync(file, world, at, rotation));
+                continue;
+            }
             if (string.Equals(System.IO.Path.GetExtension(file), ".unitypackage", StringComparison.OrdinalIgnoreCase))
             {
                 // nothing to do silently, which model to bring in and as what is the users call

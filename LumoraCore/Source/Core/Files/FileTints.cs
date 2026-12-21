@@ -18,7 +18,7 @@ public static class FileTints
                 => new color(0.85f, 0.55f, 0.95f, 1f),
             ".mp4" or ".mov" or ".avi" or ".webm" or ".mkv" or ".m4v" or ".wmv"
                 => new color(0.95f, 0.45f, 0.55f, 1f),
-            ".obj" or ".fbx" or ".glb" or ".gltf" or ".dae" or ".blend" or ".stl" or ".unitypackage"
+            ".obj" or ".fbx" or ".glb" or ".gltf" or ".dae" or ".blend" or ".stl" or ".unitypackage" or ".lumpackage"
                 => new color(0.95f, 0.62f, 0.25f, 1f),
             ".cs" or ".py" or ".js" or ".ts" or ".cpp" or ".c" or ".h" or ".hpp" or ".java" or ".go" or ".rs" or ".rb" or ".lua" or ".swift" or ".kt"
                 => new color(0.45f, 0.65f, 0.95f, 1f),

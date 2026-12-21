@@ -35,6 +35,7 @@ public static class RingColour
     public const int WorldChat = Cyan;
     public const int Scaling = Orchid;
     public const int ResetScale = Sky;
+    public const int ScaleLock = Gold;
     public const int Avatar = Purple;
     public const int Calibrate = Periwinkle;
     public const int CleanOff = Pink;
@@ -54,6 +55,7 @@ public static class RingColour
     public const int Duplicate = Orange;
     public const int Keep = Gold;
     public const int EquipAvatar = Green;
+    public const int MakePackage = Periwinkle;
     public const int Ragdoll = Blue;
     public const int PictureSave = Purple;
     public const int PictureCopy = Blue;
@@ -64,6 +66,7 @@ public static class RingColour
     public const int WorldPublish = Cyan;
     public const int WorldJoin = Blue;
     public const int WorldPortal = Pink;
+    public const int WorldCopyUrl = Yellow;
 
     public const int CreateNew = Green;
     public const int UnequipTool = Pink;

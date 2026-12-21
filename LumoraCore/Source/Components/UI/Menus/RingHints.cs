@@ -11,12 +11,15 @@ public static class RingHints
 {
     public static readonly LocaleText Scaling = "ContextMenu.Hint.Scaling".AsLocale("Lets you change your own size");
     public static readonly LocaleText ResetScale = "ContextMenu.Hint.ResetScale".AsLocale("Back to your normal size");
+    public static readonly LocaleText ResetScaleLocked = "ContextMenu.Hint.ResetScaleLocked".AsLocale("Back to your normal size and unlocks it");
+    public static readonly LocaleText ScaleLock = "ContextMenu.Hint.ScaleLock".AsLocale("Stops your size changing by accident");
     public static readonly LocaleText Calibrate = "ContextMenu.Hint.Calibrate".AsLocale("Lines your trackers up with your body");
     public static readonly LocaleText ForgetCalibration = "ContextMenu.Hint.ForgetCalibration".AsLocale("Forgets how your trackers sit");
     public static readonly LocaleText Avatar = "ContextMenu.Hint.Avatar".AsLocale("Switches and sliders of your avatar");
     public static readonly LocaleText WearAvatar = "ContextMenu.Hint.WearAvatar".AsLocale("Wear this avatar yourself");
     public static readonly LocaleText Destroy = "ContextMenu.Hint.Destroy".AsLocale("Takes it out of this world");
     public static readonly LocaleText Duplicate = "ContextMenu.Hint.Duplicate".AsLocale("Makes a second one just like it");
+    public static readonly LocaleText MakePackage = "ContextMenu.Hint.Package".AsLocale("A file you can share or sell");
     public static readonly LocaleText GoLimp = "ContextMenu.Hint.GoLimp".AsLocale("Falls over and lies there");
     public static readonly LocaleText GetUp = "ContextMenu.Hint.GetUp".AsLocale("Stands up on its own again");
     public static readonly LocaleText EquipTool = "ContextMenu.Hint.EquipTool".AsLocale("Takes it in your hand to use");
@@ -26,6 +29,7 @@ public static class RingHints
     public static readonly LocaleText WorldHostAs = "ContextMenu.Hint.WorldHostAs".AsLocale("Choose its name and rules first");
     public static readonly LocaleText WorldPublish = "ContextMenu.Hint.WorldPublish".AsLocale("Shows it to everyone in Worlds");
     public static readonly LocaleText WorldManage = "ContextMenu.Hint.WorldManage".AsLocale("Change what others see of it");
+    public static readonly LocaleText WorldCopyUrl = "ContextMenu.Hint.WorldCopyUrl".AsLocale("For a server's config.json");
     public static readonly LocaleText WorldPortal = "ContextMenu.Hint.WorldPortal".AsLocale("A doorway others can walk through");
     public static readonly LocaleText KeepCard = "ContextMenu.Hint.KeepCard".AsLocale("Keeps a copy for you");
     public static readonly LocaleText Translate = "ContextMenu.Hint.Translate".AsLocale("Pull an arrow to move it");

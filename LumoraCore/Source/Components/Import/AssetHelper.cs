@@ -74,6 +74,7 @@ public static class AssetHelper
         { ".resonitepackage", AssetKind.Package },
 
         { ".unitypackage", AssetKind.Package },
+        { Packages.PackageExport.Extension, AssetKind.Package },
 
         { ".gdshader", AssetKind.Shader }, { ".lumshader", AssetKind.Shader }, { ".glsl", AssetKind.Shader },
         { ".hlsl", AssetKind.Shader }, { ".shader", AssetKind.Shader },

@@ -73,6 +73,21 @@ public class GrabbedObjectContextActions : ContextMenuOffer
             OnPressed = canSave || saveRefused ? _ => SaveGrabbedToInventory(grabber) : null,
         });
 
+        // whether it may leave is judged on the press, walking a whole avatar on every open is wasted on most of them
+        if (OnlySavedSlot(grabber) is { } packed)
+        {
+            page.AddItem(new ContextMenuItem
+            {
+                Group = ContextMenuGroup.Held,
+                Colour = RingColour.MakePackage,
+                IconPath = "package",
+                Label = InteractionLocale.MakePackage.Resolve(),
+                Hint = RingHints.MakePackage.Resolve(),
+                FillColor = new[] { 0.14f, 0.18f, 0.32f, 0.92f },
+                OnPressed = _ => Files.PackagePanel.Open(packed),
+            });
+        }
+
         if (World != null)
             HeldPictureActions.AddItems(page, grabber, World);
 
@@ -233,6 +248,12 @@ public class GrabbedObjectContextActions : ContextMenuOffer
 
     // true if anything in the hand can be saved, else a short reason
     // a mixed hand stays enabled and the handler skips what it can't take
+    private static Slot? OnlySavedSlot(Grabber grabber)
+    {
+        var saved = CollectSavedSlots(grabber, out _);
+        return saved.Count == 1 && !IsGraphNode(saved[0]) && !GrabSaveBlock.BlocksInventorySave(saved[0]) ? saved[0] : null;
+    }
+
     private bool AnySaveableGrabbed(Grabber grabber, out string? refusal, out Slot? refusedSlot)
     {
         refusal = null;

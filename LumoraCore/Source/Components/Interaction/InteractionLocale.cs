@@ -10,6 +10,7 @@ public static class InteractionLocale
     public static readonly LocaleText Destroy = "Menu.Held.Destroy".AsLocale("Destroy");
     public static readonly LocaleText Duplicate = "Menu.Held.Duplicate".AsLocale("Duplicate");
     public static readonly LocaleText SaveToInventory = "Menu.Held.Save".AsLocale("Save to Inventory");
+    public static readonly LocaleText MakePackage = "Menu.Held.Package".AsLocale("Make a package");
     public static readonly LocaleText SaveBlocked = "Menu.Held.SaveBlocked".AsLocale("Save Blocked");
     public static readonly LocaleText Protected = "Menu.Held.Protected".AsLocale("Protected");
     public static readonly LocaleText NotSaveable = "Menu.Held.NotSaveable".AsLocale("Not Saveable");
