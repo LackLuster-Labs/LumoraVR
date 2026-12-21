@@ -25,7 +25,8 @@ public sealed record AccountCard(
     string ProfileStamp = "",
     string NameplateEffect = "",
     string PictureHash = "",
-    bool PictureMoves = false)
+    bool PictureMoves = false,
+    string Titles = "")
 {
     public const int MaxNameLength = 32;
 
@@ -61,7 +62,8 @@ public sealed record AccountCard(
             StampOf(info),
             NameplateEffects.IsKnown(info.NameplateEffect?.Trim()) ? info.NameplateEffect!.Trim() : NameplateEffects.None,
             Components.UI.PeopleFormat.IsHash(info.AvatarHash) ? info.AvatarHash! : string.Empty,
-            info.AnimatedPictures);
+            info.AnimatedPictures,
+            StaffTitles.Join(info.Titles, info.IsQa));
     }
 
     // short hash of what others see of the account outside the name, picture, banner, shown badges. hosts copy it

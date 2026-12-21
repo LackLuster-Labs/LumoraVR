@@ -145,6 +145,7 @@ public sealed class NameplateManager : UserRootPart
             _user.SupporterColor.Changed += _userChanged;
             _user.SupporterStyle.Changed += _userChanged;
             _user.IsStaff.Changed += _userChanged;
+            _user.Titles.Changed += _userChanged;
             _user.AccountKind.Changed += _userChanged;
             _user.GroupId.Changed += _userChanged;
             _user.GroupTag.Changed += _userChanged;
@@ -416,6 +417,7 @@ public sealed class NameplateManager : UserRootPart
             Accent = AccentNow(),
             IsGuest = guest,
             IsStaff = !guest && user!.IsStaff.Value,
+            Titles = !guest ? user!.Titles.Value ?? string.Empty : string.Empty,
             IsSupporter = !guest && user!.IsSupporter.Value,
             SupporterColor = !guest ? user!.SupporterColor.Value : default,
             SupporterStyle = !guest ? user!.SupporterStyle.Value ?? string.Empty : string.Empty,
@@ -484,6 +486,7 @@ public sealed class NameplateManager : UserRootPart
             _user.SupporterColor.Changed -= _userChanged;
             _user.SupporterStyle.Changed -= _userChanged;
             _user.IsStaff.Changed -= _userChanged;
+            _user.Titles.Changed -= _userChanged;
             _user.AccountKind.Changed -= _userChanged;
             _user.GroupId.Changed -= _userChanged;
             _user.GroupTag.Changed -= _userChanged;

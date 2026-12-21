@@ -455,6 +455,8 @@ internal sealed class SocialPersonPane
                 tags.Add((PeopleLocale.ChipStaff.Resolve(), DashTheme.Accent));
             if (known.IsModerator)
                 tags.Add((PeopleLocale.ChipModerator.Resolve(), DashTheme.Positive));
+            foreach (var title in Nexus.Cloud.Cdn.StaffTitles.Split(Nexus.Cloud.Cdn.StaffTitles.Join(known.Titles, known.IsQa)))
+                tags.Add((Avatar.StaffTitleLook.Name(title).Resolve(), Avatar.StaffTitleLook.Of(title).Rim));
             if (known.AgeVerified)
                 tags.Add((PeopleLocale.ChipAdult.Resolve(), DashTheme.Warning));
             if (!string.IsNullOrEmpty(known.SupporterTier))

@@ -122,6 +122,9 @@ public static class ProfileBadgeKinds
 
     public const string StaffKey = "lumora:staff";
     public const string ModeratorKey = "lumora:moderator";
+    public const string QaKey = "lumora:qa";
+    // lumora:title:<StaffTitles id>
+    public const string TitlePrefix = "lumora:title:";
     public const string TierPrefix = "tier:";
     public const string AwardPrefix = "award:";
 

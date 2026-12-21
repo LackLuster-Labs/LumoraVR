@@ -256,6 +256,7 @@ public class AvatarEquipManager : UserRootPart
         user.IsSupporter.Changed += _nameChanged;
         user.SupporterColor.Changed += _nameChanged;
         user.IsStaff.Changed += _nameChanged;
+        user.Titles.Changed += _nameChanged;
         PushDisplayName();
     }
 
@@ -276,7 +277,9 @@ public class AvatarEquipManager : UserRootPart
             BadgeColor.Value = ink;
 
         color rim = UngrantedRim;
-        if (!user.IsGuest && user.IsStaff.Value)
+        if (!user.IsGuest && Nexus.Cloud.Cdn.StaffTitles.First(user.Titles.Value) is { } title)
+            rim = StaffTitleLook.Of(title).Rim;
+        else if (!user.IsGuest && user.IsStaff.Value)
             rim = NameplateTheme.StaffRim;
         else if (!user.IsGuest && user.IsSupporter.Value)
             rim = user.SupporterColor.Value.a > 0f ? user.SupporterColor.Value : NameplateTheme.SupporterAccent;
@@ -296,6 +299,7 @@ public class AvatarEquipManager : UserRootPart
             _nameSource.IsSupporter.Changed -= _nameChanged;
             _nameSource.SupporterColor.Changed -= _nameChanged;
             _nameSource.IsStaff.Changed -= _nameChanged;
+            _nameSource.Titles.Changed -= _nameChanged;
         }
         _nameSource = null!;
         _nameChanged = null!;
@@ -1030,10 +1034,13 @@ public class AvatarEquipManager : UserRootPart
             // a taurs hands are human ones so they get one
             if ((quadrupedIk == null || quadrupedIk.WearsHands) && rig != null)
             {
-                if (rig.HasLeftFingerBones)
-                    EnsureHandPoser(rig, Chirality.Left);
-                if (rig.HasRightFingerBones)
-                    EnsureHandPoser(rig, Chirality.Right);
+                foreach (var side in new[] { Chirality.Left, Chirality.Right })
+                {
+                    if (rig.HandPoserReady(side, out var why))
+                        EnsureHandPoser(rig, side);
+                    else
+                        Logger.Log($"AvatarEquipManager: no hand poser on the {side.ToString().ToLowerInvariant()} hand of '{avatarSlot.SlotName.Value}': {why}");
+                }
             }
 
             // coarse body colliders for grab/point on every equip path, not just import. idempotent, skips bones that have one

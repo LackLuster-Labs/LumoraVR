@@ -18,6 +18,8 @@ internal static class ProfileBadgeLook
     {
         ProfileBadgeKinds.StaffKey => DashTheme.Accent,
         ProfileBadgeKinds.ModeratorKey => DashTheme.Positive,
+        ProfileBadgeKinds.QaKey => Avatar.StaffTitleLook.Of("qa").Rim,
+        _ when TitleOf(badge) is { } title => Avatar.StaffTitleLook.Of(title).Rim,
         _ => PeopleFormat.ParseColor(badge.Color, DashTheme.Warning),
     };
 
@@ -25,8 +27,16 @@ internal static class ProfileBadgeLook
     {
         ProfileBadgeKinds.StaffKey => PeopleLocale.ChipStaff.Resolve(),
         ProfileBadgeKinds.ModeratorKey => PeopleLocale.ChipModerator.Resolve(),
+        ProfileBadgeKinds.QaKey => Avatar.StaffTitleLook.Name("qa").Resolve(),
+        _ when TitleOf(badge) is { } title => Avatar.StaffTitleLook.Name(title).Resolve(),
         _ => badge.Name,
     };
+
+    private static string? TitleOf(ProfileBadgeInfo badge)
+        => badge.Key.StartsWith(ProfileBadgeKinds.TitlePrefix, StringComparison.Ordinal)
+           && Nexus.Cloud.Cdn.StaffTitles.IsKnown(badge.Key.Substring(ProfileBadgeKinds.TitlePrefix.Length))
+            ? badge.Key.Substring(ProfileBadgeKinds.TitlePrefix.Length)
+            : null;
 
     // own = the editor, which says why it can't be switched off. anyone else's profile just says where it came from
     public static string Line(ProfileBadgeInfo badge, bool own = false)

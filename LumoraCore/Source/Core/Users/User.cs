@@ -261,6 +261,7 @@ public class User : ContainerWorker<UserComponent>, ISyncObject, IDisposable, IP
         SetIfChanged(SupporterStyle, card?.SupporterStyle ?? string.Empty);
         if (IsStaff.Value != (card?.IsStaff ?? false))
             IsStaff.Value = card?.IsStaff ?? false;
+        SetIfChanged(Titles, card?.Titles ?? string.Empty);
         SetIfChanged(AccountKind, card?.AccountKind ?? string.Empty);
         SetIfChanged(ProfileStamp, card?.ProfileStamp ?? string.Empty);
         SetIfChanged(NameplateEffect, card?.NameplateEffect ?? string.Empty);
@@ -521,6 +522,10 @@ public class User : ContainerWorker<UserComponent>, ISyncObject, IDisposable, IP
     public readonly Sync<string> PictureHash = new();
     public readonly Sync<bool> PictureMoves = new();
 
+    // StaffTitles ids joined, written by the host off the proved card like IsStaff. tags and nothing else. appended
+    // last -xlinka
+    public readonly Sync<string> Titles = new();
+
     public bool IsBot => Nexus.Cloud.Cdn.AccountKinds.IsBot(AccountKind.Value);
 
     // host and self = root registered here. others on a guest = root the reference names, if it claims this user
@@ -585,6 +590,7 @@ public class User : ContainerWorker<UserComponent>, ISyncObject, IDisposable, IP
             SupporterColor.MarkHostOnly();
             SupporterStyle.MarkHostOnly();
             IsStaff.MarkHostOnly();
+            Titles.MarkHostOnly();
             AccountKind.MarkHostOnly();
             ProfileStamp.MarkHostOnly();
             NameplateEffect.MarkHostOnly();

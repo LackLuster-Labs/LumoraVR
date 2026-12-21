@@ -176,7 +176,8 @@ public sealed partial class ProfileScreen
         bool supporter = saved.Tags.Contains("supporter");
         string? picture = PeopleFormat.IsHash(_draft.Avatar) ? _draft.Avatar : null;
         var look = NameplateLook.ForAccount(saved.Username, saved.Id, AccountCard.ParseHex(hex), guest: false, saved.IsStaff,
-            supporter, AccountCard.ParseHex(saved.SupporterColor), saved.SupporterStyle, _draft.Effect, picture, saved.AnimatedPictures);
+            supporter, AccountCard.ParseHex(saved.SupporterColor), saved.SupporterStyle, _draft.Effect, picture, saved.AnimatedPictures,
+            Nexus.Cloud.Cdn.StaffTitles.Join(saved.Titles, saved.IsQa));
         if (saved.RepresentedGroup is { } group && !string.IsNullOrWhiteSpace(group.Id))
             look = look.WithGroup(group.Id, group.Tag, group.IconHash, group.BannerHash, AccountCard.ParseHex(group.Color), false);
         return look;

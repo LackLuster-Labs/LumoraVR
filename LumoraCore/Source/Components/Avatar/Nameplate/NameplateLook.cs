@@ -3,6 +3,7 @@
 
 using System;
 using Lumora.Core.Math;
+using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.Avatar;
 
@@ -18,6 +19,8 @@ public readonly record struct NameplateLook
 
     public bool IsGuest { get; init; }
     public bool IsStaff { get; init; }
+    // StaffTitles ids joined, empty for none
+    public string Titles { get; init; }
     public bool IsSupporter { get; init; }
     public color SupporterColor { get; init; }
     public string SupporterStyle { get; init; }
@@ -48,11 +51,13 @@ public readonly record struct NameplateLook
     public static color InkFor(bool guest, in color nameColor)
         => guest ? NameplateTheme.GuestInk : nameColor.a > 0f ? nameColor : color.White;
 
-    // staff cyan, else the tier colour, else the house accent
-    public static color AccentFor(bool guest, bool staff, bool supporter, in color supporterColor)
+    // the first titles colour, else staff cyan, else the tier colour, else the house accent
+    public static color AccentFor(bool guest, bool staff, bool supporter, in color supporterColor, string? titles = null)
     {
         if (guest)
             return NameplateTheme.Accent;
+        if (StaffTitles.First(titles) is { } title)
+            return StaffTitleLook.Of(title).Rim;
         if (staff)
             return NameplateTheme.StaffRim;
         if (supporter)
@@ -62,7 +67,8 @@ public readonly record struct NameplateLook
 
     // a look for an account as the room would draw it, for previews
     public static NameplateLook ForAccount(string name, string? accountId, in color nameColor, bool guest, bool staff,
-        bool supporter, in color supporterColor, string? supporterStyle, string? effect, string? pictureHash, bool pictureMoves)
+        bool supporter, in color supporterColor, string? supporterStyle, string? effect, string? pictureHash, bool pictureMoves,
+        string? titles = null)
     {
         return new NameplateLook
         {
@@ -71,9 +77,10 @@ public readonly record struct NameplateLook
             OwnColour = guest ? default : nameColor,
             NameInk = InkFor(guest, nameColor),
             NameOutline = NameplateTheme.NameOutline,
-            Accent = AccentFor(guest, staff, supporter, supporterColor),
+            Accent = AccentFor(guest, staff, supporter, supporterColor, titles),
             IsGuest = guest,
             IsStaff = !guest && staff,
+            Titles = guest ? string.Empty : titles ?? string.Empty,
             IsSupporter = !guest && supporter,
             SupporterColor = supporter ? supporterColor : default,
             SupporterStyle = supporter ? supporterStyle ?? string.Empty : string.Empty,
@@ -99,7 +106,7 @@ public readonly record struct NameplateLook
         };
 
     internal bool SameFrame(in NameplateLook other)
-        => IsGuest == other.IsGuest && IsStaff == other.IsStaff && IsSupporter == other.IsSupporter
+        => IsGuest == other.IsGuest && IsStaff == other.IsStaff && string.Equals(Titles ?? string.Empty, other.Titles ?? string.Empty, StringComparison.Ordinal) && IsSupporter == other.IsSupporter
            && SupporterColor.Equals(other.SupporterColor)
            && string.Equals(SupporterStyle, other.SupporterStyle, StringComparison.Ordinal);
 

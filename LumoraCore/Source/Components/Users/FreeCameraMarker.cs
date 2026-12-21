@@ -86,7 +86,7 @@ internal sealed class FreeCameraMarker
     private static NameplateLook LookOf(User user)
         => NameplateLook.ForAccount(user.UserName.Value ?? string.Empty, user.AccountId.Value, user.NameColor.Value,
             user.IsGuest, user.IsStaff.Value, user.IsSupporter.Value, user.SupporterColor.Value, user.SupporterStyle.Value,
-            string.Empty, user.PictureHash.Value, user.PictureMoves.Value);
+            string.Empty, user.PictureHash.Value, user.PictureMoves.Value, user.Titles.Value);
 
     private Slot Build(Slot userRoot, World world)
     {

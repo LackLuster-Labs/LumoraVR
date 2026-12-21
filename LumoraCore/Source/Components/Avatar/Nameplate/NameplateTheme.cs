@@ -81,14 +81,52 @@ public sealed class NameplateTheme : Component
     private CustomShaderMaterial? _staffAccent;
     private CustomShaderMaterial? _staffPanel;
     private CustomShaderMaterial? _flowRim;
+    private readonly Dictionary<string, TitledSet> _titled = new();
     private CustomShaderMaterial? _flowAccent;
 
     // staff and tiers the accounts service marks animated get a moving ring and accent bar
     public CustomShaderMaterial? StaffRimMaterial => Shared(ref _staffRim, "Staff Rim", StaffRimShader);
     public CustomShaderMaterial? StaffAccentMaterial => Shared(ref _staffAccent, "Staff Accent", StaffAccentShader);
     public CustomShaderMaterial? StaffPanelMaterial => Shared(ref _staffPanel, "Staff Panel", StaffPanelShader);
+    public readonly record struct TitledSet(CustomShaderMaterial? Rim, CustomShaderMaterial? Panel, CustomShaderMaterial? Accent);
+
+    // the staff shaders in a titles colours, one set per pair of titles a room shows, nothing new to compile
+    public TitledSet Titled(string first, string? second)
+    {
+        string key = second == null ? first : first + "+" + second;
+        if (_titled.TryGetValue(key, out var made) && made.Rim is { IsDestroyed: false })
+            return made;
+        var paint = StaffTitleLook.Of(first);
+        var deep = second != null ? StaffTitleLook.Of(second).Hue : paint.Deep;
+        CustomShaderMaterial? rim = null, panel = null, accent = null;
+        Tinted(ref rim, "Rim " + key, StaffRimShader, ("tail_color", paint.Tail), ("deep_color", deep));
+        Tinted(ref panel, "Panel " + key, StaffPanelShader, ("top_color", paint.Top), ("bottom_color", paint.Bottom),
+            ("edge_color", paint.Tail), ("sheen_color", paint.Tail));
+        Tinted(ref accent, "Accent " + key, StaffAccentShader, ("glint_color", paint.Sheen));
+        return _titled[key] = new TitledSet(rim, panel, accent);
+    }
+
     public CustomShaderMaterial? FlowRimMaterial => Shared(ref _flowRim, "Flow Rim", FlowRimShader);
     public CustomShaderMaterial? FlowAccentMaterial => Shared(ref _flowAccent, "Flow Accent", FlowAccentShader);
+
+    // set before the shader arrives, the parse keeps a value already under the uniforms name
+    private CustomShaderMaterial? Tinted(ref CustomShaderMaterial? material, string name, string shader, params (string Name, float4 Value)[] colours)
+    {
+        if (material != null && !material.IsDestroyed)
+            return material;
+        var made = Shared(ref material, name, shader);
+        if (made == null)
+            return null;
+        foreach (var (uniform, value) in colours)
+        {
+            var param = made.Parameters.Add();
+            param.Name.Value = uniform;
+            param.Type.Value = ShaderUniformType.Vec4;
+            param.IsColor.Value = true;
+            param.Value.Value = value;
+        }
+        return made;
+    }
 
     private CustomShaderMaterial? Shared(ref CustomShaderMaterial? material, string name, string shader)
     {

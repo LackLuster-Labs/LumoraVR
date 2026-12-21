@@ -9,6 +9,7 @@ using Lumora.Core.Components.Assets;
 using Lumora.Core.Components.UI;
 using Lumora.Core.Localization;
 using Lumora.Core.Math;
+using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.Avatar;
 
@@ -75,6 +76,9 @@ internal sealed class NameplateBody
     private const float StaffTabHeightRatio = 0.56f;
     private const float StaffTabTextRatio = 0.66f;
     private const float StaffTabPadRatio = 1.2f;
+    private const float TagGapRatio = 0.22f;
+    // extra plate height under the name for the tags, in tag heights
+    private const float TagLiftRatio = 0.6f;
 
     private const float AccentHeight = 0.004f;
     private const float AccentWidthRatio = 0.26f;
@@ -159,10 +163,10 @@ internal sealed class NameplateBody
     private readonly Slot _accentSlot;
     private readonly Meshes.RoundedQuadMesh _accentMesh;
     private readonly MeshRenderer _accentRenderer;
+    // the tags under a staff or titled plate, STAFF first for paid staff, then each title. built as the look asks
     private readonly Slot _staffTab;
-    private readonly Meshes.RoundedQuadMesh _staffTabMesh;
-    private readonly MeshRenderer _staffTabRenderer;
-    private readonly TextRenderer _staffTabWord;
+    private readonly List<TabPart> _tabParts = new();
+    private sealed record TabPart(Slot Slot, Meshes.RoundedQuadMesh Mesh, MeshRenderer Renderer, TextRenderer Word);
     private readonly TextRenderer _label;
     private readonly Slot _badgeRow;
 
@@ -269,20 +273,6 @@ internal sealed class NameplateBody
         tab.LocalPosition.Value = new float3(0f, 0f, ChipDepth);
         tab.ActiveSelf.Value = false;
         _staffTab = tab;
-        _staffTabMesh = tab.AttachComponent<Meshes.RoundedQuadMesh>();
-        _staffTabMesh.Color = NameplateTheme.StaffTabFill;
-        _staffTabRenderer = AttachRenderer(tab, _staffTabMesh, theme.PlateMaterial);
-        _staffTabRenderer.SortingOrder.Value = 1;
-        var word = tab.AddSlot("Word");
-        word.LocalPosition.Value = new float3(0f, 0f, IconDepth - ChipDepth);
-        _staffTabWord = word.AttachComponent<TextRenderer>();
-        if (theme.Font != null)
-            _staffTabWord.Font.Target = theme.Font;
-        _staffTabWord.HorizontalAlign.Value = TextHorizontalAlignment.Center;
-        _staffTabWord.VerticalAlign.Value = TextVerticalAlignment.Middle;
-        _staffTabWord.Color.Value = NameplateTheme.StaffTabInk;
-        _staffTabWord.OutlineThickness.Value = 0f;
-        _staffTabWord.Text.Value = "Nameplate.Staff".AsLocale("STAFF").Resolve();
 
         var label = plate.AddSlot(LabelSlotName);
         _label = label.AttachComponent<TextRenderer>();
@@ -435,6 +425,8 @@ internal sealed class NameplateBody
     {
         var frame = FrameOf(_look);
         bool moving = frame is PlateFrame.Staff or PlateFrame.Animated;
+        string? first = StaffTitles.First(_look.Titles);
+        var titled = first != null && !_theme.IsDestroyed ? _theme.Titled(first, StaffTitles.Second(_look.Titles)) : default;
 
         if (!_label.IsDestroyed)
         {
@@ -443,7 +435,12 @@ internal sealed class NameplateBody
                 _label.Shimmer.Value = shimmer;
             if (moving)
             {
-                var glint = frame == PlateFrame.Staff ? NameplateTheme.StaffGlint : TierGlint(_look);
+                var glint = frame switch
+                {
+                    PlateFrame.Staff when first != null => StaffTitleLook.Of(first).Glint,
+                    PlateFrame.Staff => NameplateTheme.StaffGlint,
+                    _ => TierGlint(_look),
+                };
                 if (!_label.ShimmerColor.Value.Equals(glint))
                     _label.ShimmerColor.Value = glint;
             }
@@ -453,6 +450,7 @@ internal sealed class NameplateBody
         {
             IAssetProvider<MaterialAsset>? rimMaterial = frame switch
             {
+                PlateFrame.Staff when first != null => titled.Rim,
                 PlateFrame.Staff => _theme.StaffRimMaterial,
                 PlateFrame.Animated => _theme.FlowRimMaterial,
                 _ => _theme.PlateMaterial,
@@ -462,12 +460,17 @@ internal sealed class NameplateBody
             SetMaterial(_pictureRimRenderer, rimMaterial);
             SetMaterial(_accentRenderer, frame switch
             {
+                PlateFrame.Staff when first != null => titled.Accent,
                 PlateFrame.Staff => _theme.StaffAccentMaterial,
                 PlateFrame.Animated => _theme.FlowAccentMaterial,
                 _ => _theme.PlateMaterial,
             });
-            SetMaterial(_panelRenderer, frame == PlateFrame.Staff ? _theme.StaffPanelMaterial : _theme.PlateMaterial);
-            SetMaterial(_staffTabRenderer, _theme.StaffAccentMaterial);
+            SetMaterial(_panelRenderer, frame switch
+            {
+                PlateFrame.Staff when first != null => titled.Panel,
+                PlateFrame.Staff => _theme.StaffPanelMaterial,
+                _ => _theme.PlateMaterial,
+            });
         }
 
         float width = RimWidthOf(frame);
@@ -483,8 +486,10 @@ internal sealed class NameplateBody
         if (!_pictureBase.IsDestroyed && _pictureBase.Ring.Value != merged)
             _pictureBase.Ring.Value = merged;
 
-        // staff plate, the tab replaces the bar
+        // staff and titled plates, the tags replace the bar
         bool staff = frame == PlateFrame.Staff;
+        if (staff)
+            DressTags();
         if (!_staffTab.IsDestroyed && _staffTab.ActiveSelf.Value != staff)
         {
             _staffTab.ActiveSelf.Value = staff;
@@ -510,7 +515,7 @@ internal sealed class NameplateBody
     {
         if (look.IsGuest)
             return PlateFrame.Plain;
-        if (look.IsStaff)
+        if (look.IsStaff || !string.IsNullOrEmpty(look.Titles))
             return PlateFrame.Staff;
         if (!look.IsSupporter)
             return PlateFrame.Plain;
@@ -558,6 +563,7 @@ internal sealed class NameplateBody
             _panelMesh.Color = _hovered ? NameplateTheme.PlateHoverFill : NameplateTheme.PlateFill;
         var ring = _frame switch
         {
+            PlateFrame.Staff when StaffTitles.First(_look.Titles) is { } title => StaffTitleLook.Of(title).Rim,
             PlateFrame.Staff => NameplateTheme.StaffRim,
             PlateFrame.Animated or PlateFrame.Tier => TierColor(_look),
             _ => _hovered ? NameplateTheme.PlateHoverEdge : NameplateTheme.PlateEdge,
@@ -1351,25 +1357,30 @@ internal sealed class NameplateBody
         if (size.x <= 0f || size.y <= 0f)
             return;
 
-        float panelHeight = size.y + PanelPadY;
+        // tags under a staff or titled plate get their own room under the name and widen the plate, none ever hangs
+        // past an end. the name keeps the room above it and moves up by half the extra
+        float tags = TagRowSpan();
+        float lift = tags > 0f ? MathF.Max(0.001f, _textSize) * StaffTabHeightRatio * TagLiftRatio : 0f;
+        float panelHeight = size.y + PanelPadY + lift;
         float diameter = panelHeight * PictureRatio;
         float left = LeftRoom(diameter);
         float right = RightRoom;
         // CHIPS ABOVE, NAME INSIDE. the row is its own line on the plates top edge and the plate wraps the WIDER of
         // the two not the pair
         // a long name never shoves the chips sideways and a long chip row never stretches the name padding -xlinka
-        float panelWidth = MathF.Max(size.x + left + right, BadgeRowSpan() + PanelPadX);
+        float panelWidth = MathF.Max(MathF.Max(size.x, tags) + left + right, BadgeRowSpan() + PanelPadX);
 
         // the card has its own guard, its width waits on TAG shaping which lands on a different frame than the names
         // an unmoved name is no reason to leave the card unplaced. staff tab waits on its word the same way
         LayoutGroupCard(panelWidth, panelHeight);
         // the name sits in what the picture leaves, the bar or the staff tab under it
         float nameX = (left - right) * 0.5f;
-        LayoutStaffTab(panelHeight, nameX);
+        LayoutStaffTab(panelHeight, nameX, size.x);
 
-        if ((size - _laidOutFor).LengthSquared < 1e-8f)
+        var laid = new float2(size.x + tags * 1000f, size.y);
+        if ((laid - _laidOutFor).LengthSquared < 1e-8f)
             return;
-        _laidOutFor = size;
+        _laidOutFor = laid;
 
         var panelSize = new float2(panelWidth, panelHeight);
         float radius = panelHeight * PanelRadiusRatio;
@@ -1397,7 +1408,7 @@ internal sealed class NameplateBody
         SpreadBadgeRow(panelHeight);
         var labelSlot = _label.Slot;
         if (labelSlot != null && !labelSlot.IsDestroyed)
-            labelSlot.LocalPosition.Value = new float3(nameX, 0f, 0f);
+            labelSlot.LocalPosition.Value = new float3(nameX, lift * 0.5f, 0f);
 
         LayoutPicture(panelWidth, diameter);
         LayoutEffect(panelWidth, panelHeight, diameter * 0.5f + diameter * PictureGapRatio + RimWidthOf(_frame));
@@ -1471,32 +1482,135 @@ internal sealed class NameplateBody
     }
 
     // the tab replaces the bar so it hangs where the bar sits, under the name, centred on the plates bottom edge as today
-    private void LayoutStaffTab(float panelHeight, float nameX)
+    // one tag per entry, built the first time a plate needs that many and only ever switched off after
+    private void DressTags()
+    {
+        if (_staffTab.IsDestroyed)
+            return;
+        var wanted = new List<(string Word, color Fill, color Ink, IAssetProvider<MaterialAsset>? Material)>(StaffTitles.Most + 1);
+        if (_look.IsStaff)
+            wanted.Add((StaffWord.Resolve(), NameplateTheme.StaffTabFill, NameplateTheme.StaffTabInk, _theme.StaffAccentMaterial));
+        foreach (var title in StaffTitles.Split(_look.Titles))
+        {
+            var paint = StaffTitleLook.Of(title);
+            wanted.Add((StaffTitleLook.Tag(title), paint.Fill, paint.Ink, _theme.Titled(title, null).Accent));
+        }
+        while (_tabParts.Count < wanted.Count)
+            _tabParts.Add(MakeTag(_tabParts.Count));
+        for (int i = 0; i < _tabParts.Count; i++)
+        {
+            var part = _tabParts[i];
+            bool used = i < wanted.Count;
+            if (part.Slot.ActiveSelf.Value != used)
+                part.Slot.ActiveSelf.Value = used;
+            if (!used)
+                continue;
+            var (word, fill, ink, material) = wanted[i];
+            part.Mesh.Color = fill;
+            SetMaterial(part.Renderer, material);
+            if (!part.Word.Color.Value.Equals(ink))
+                part.Word.Color.Value = ink;
+            if (part.Word.Text.Value != word)
+                part.Word.Text.Value = word;
+        }
+        _tabLaidOutFor = new float2(-1f, -1f);
+    }
+
+    private TabPart MakeTag(int index)
+    {
+        var slot = _staffTab.AddSlot("Tag" + index);
+        var mesh = slot.AttachComponent<Meshes.RoundedQuadMesh>();
+        var renderer = AttachRenderer(slot, mesh, _theme.PlateMaterial);
+        renderer.SortingOrder.Value = 1;
+        var wordSlot = slot.AddSlot("Word");
+        wordSlot.LocalPosition.Value = new float3(0f, 0f, IconDepth - ChipDepth);
+        var word = wordSlot.AttachComponent<TextRenderer>();
+        if (_theme.Font != null)
+            word.Font.Target = _theme.Font;
+        word.HorizontalAlign.Value = TextHorizontalAlignment.Center;
+        word.VerticalAlign.Value = TextVerticalAlignment.Middle;
+        word.OutlineThickness.Value = 0f;
+        return new TabPart(slot, mesh, renderer, word);
+    }
+
+    private static readonly LocaleText StaffWord = "Nameplate.Staff".AsLocale("STAFF");
+
+    // the row across, 0 with none or while a word is still shaping. Layout widens the plate to it so no tag hangs
+    // past an end, a reshape moves the number and lays the plate out again
+    private float TagRowSpan()
+    {
+        if (_staffTab.IsDestroyed || !_staffTab.ActiveSelf.Value)
+            return 0f;
+        float height = MathF.Max(0.001f, _textSize) * StaffTabHeightRatio;
+        float wordSize = height * StaffTabTextRatio;
+        float total = 0f;
+        int shown = 0;
+        foreach (var part in _tabParts)
+        {
+            if (!part.Slot.ActiveSelf.Value || part.Word.IsDestroyed)
+                continue;
+            if (part.Word.Size.Value != wordSize)
+                part.Word.Size.Value = wordSize;
+            float shaped = part.Word.RenderedSize.x;
+            if (shaped <= 0f)
+                return 0f;
+            total += shaped + height * StaffTabPadRatio;
+            shown++;
+        }
+        return shown == 0 ? 0f : total + height * TagGapRatio * (shown - 1);
+    }
+
+    // side by side, a small gap between, centred under the name like the one tag was. the plate is already as wide
+    // as the row
+    private void LayoutStaffTab(float panelHeight, float nameX, float nameWidth)
     {
         var tab = _staffTab;
-        var word = _staffTabWord;
-        if (tab.IsDestroyed || !tab.ActiveSelf.Value || word.IsDestroyed || _staffTabMesh.IsDestroyed)
+        if (tab.IsDestroyed || !tab.ActiveSelf.Value)
             return;
 
         float height = MathF.Max(0.001f, _textSize) * StaffTabHeightRatio;
         float wordSize = height * StaffTabTextRatio;
-        if (word.Size.Value != wordSize)
+        float gap = height * TagGapRatio;
+        float total = 0f;
+        int shown = 0;
+        bool resized = false;
+        foreach (var part in _tabParts)
         {
-            word.Size.Value = wordSize;
-            return;   // reshapes, next update lays it out
+            if (!part.Slot.ActiveSelf.Value || part.Word.IsDestroyed)
+                continue;
+            if (part.Word.Size.Value != wordSize)
+            {
+                part.Word.Size.Value = wordSize;
+                resized = true;
+                continue;
+            }
+            float shaped = part.Word.RenderedSize.x;
+            if (shaped <= 0f)
+                return;
+            total += shaped + height * StaffTabPadRatio;
+            shown++;
         }
-        var shaped = word.RenderedSize;
-        if (shaped.x <= 0f)
-            return;
+        if (resized || shown == 0)
+            return;   // reshapes, next update lays it out
+        total += gap * (shown - 1);
 
-        var signature = new float2(shaped.x + nameX * 1000f, panelHeight);
+        var signature = new float2(total + nameX * 1000f + nameWidth * 1e6f, panelHeight);
         if ((signature - _tabLaidOutFor).LengthSquared < 1e-8f)
             return;
         _tabLaidOutFor = signature;
 
-        _staffTabMesh.Size.Value = new float2(shaped.x + height * StaffTabPadRatio, height);
-        _staffTabMesh.CornerRadius.Value = height * 0.5f;
         tab.LocalPosition.Value = new float3(nameX, -panelHeight * 0.5f, ChipDepth);
+        float x = -total * 0.5f;
+        foreach (var part in _tabParts)
+        {
+            if (!part.Slot.ActiveSelf.Value)
+                continue;
+            float width = part.Word.RenderedSize.x + height * StaffTabPadRatio;
+            part.Mesh.Size.Value = new float2(width, height);
+            part.Mesh.CornerRadius.Value = height * 0.5f;
+            part.Slot.LocalPosition.Value = new float3(x + width * 0.5f, 0f, 0f);
+            x += width + gap;
+        }
     }
 
     // row centred over the plate, one RowGap off the plates top edge, steps over the group card when there is one

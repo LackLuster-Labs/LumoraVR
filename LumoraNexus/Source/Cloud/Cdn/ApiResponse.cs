@@ -327,6 +327,10 @@ public record PublicUserInfo
     // tier name tag style as the tier file names it ("Animated"), null for a still one
     [JsonPropertyName("supporterStyle")] public string? SupporterStyle { get; init; }
     [JsonPropertyName("isStaff")] public bool IsStaff { get; init; }
+    // the older single tester flag, folded into Titles on the card
+    [JsonPropertyName("isQa")] public bool IsQa { get; init; }
+    // StaffTitles ids, tags on the plate and profile, no power anywhere
+    [JsonPropertyName("titles")] public List<string> Titles { get; init; } = new();
     // AccountKinds value. empty from an older service
     [JsonPropertyName("accountKind")] public string AccountKind { get; init; } = AccountKinds.User;
     [JsonPropertyName("isAccountBanned")] public bool IsAccountBanned { get; init; }
@@ -412,6 +416,9 @@ public record PatreonInfo
     public string? TierColor { get; init; }
     [JsonPropertyName("totalSupportMonths")]
     public int TotalSupportMonths { get; init; }
+    // the pledge in cents, what the service weighs a tier by - xlinka
+    [JsonPropertyName("lastTierCents")]
+    public int LastTierCents { get; init; }
 }
 
 public record TwoFactorSetup
