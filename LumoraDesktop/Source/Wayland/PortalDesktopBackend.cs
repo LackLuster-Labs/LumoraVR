@@ -61,6 +61,28 @@ internal sealed class PortalDesktopBackend : IDesktopBackend
             _refused = false;
     }
 
+    // only once the portal has answered and said it can share windows
+    public bool CanChooseSource => _session is { IsOpen: true, CanShareWindows: true };
+
+    public void ChooseSource()
+    {
+        PortalSession? old;
+        lock (_gate)
+        {
+            if (_asking)
+                return;
+            old = _session;
+            _session = null;
+            _refused = false;
+            if (old != null)
+                old.Closed -= OnClosed;
+            // without the saved token the portal shows its picker again
+            EngineSettings.DesktopPortalToken = string.Empty;
+            Ask();
+        }
+        old?.Dispose();
+    }
+
     public DesktopCapture CreateCapture(DesktopDisplay display) => new PortalDesktopCapture(display, this);
 
     internal PortalSession.Stream? StreamOf(PortalSession session, DesktopDisplay display)

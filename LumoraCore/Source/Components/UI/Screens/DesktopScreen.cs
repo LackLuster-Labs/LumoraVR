@@ -199,6 +199,7 @@ public sealed partial class DesktopScreen : WidgetScreen, IDashboardKeyInput
     private void RefreshDisplays()
     {
         _nextDisplayRefresh = (World?.Time.TotalTime ?? 0.0) + DisplayRefreshSeconds;
+        RefreshChoose();
         var displays = DesktopPlatform.Backend?.Displays() ?? Array.Empty<DesktopDisplay>();
         bool changed = displays.Count != _displays.Count;
         for (int i = 0; !changed && i < displays.Count; i++)
@@ -221,6 +222,23 @@ public sealed partial class DesktopScreen : WidgetScreen, IDashboardKeyInput
     }
 
     private bool _displaysListed;
+
+    private void RefreshChoose()
+    {
+        bool show = DesktopPlatform.Backend?.CanChooseSource == true;
+        if (_chooseButton == null || show == _chooseShown)
+            return;
+        _chooseShown = show;
+        _chooseButton.Slot.Parent!.ActiveSelf.Value = show;
+        _laid = float2.Zero;
+    }
+
+    private void ChooseSource()
+    {
+        DesktopPlatform.Backend?.ChooseSource();
+        RefreshChoose();
+        RefreshDisplays();
+    }
 
     private void PickDisplay(int index)
     {

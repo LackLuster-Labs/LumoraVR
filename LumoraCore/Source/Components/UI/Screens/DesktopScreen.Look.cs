@@ -54,6 +54,8 @@ public sealed partial class DesktopScreen
     private Text? _lightLabel;
     private SettingsSegments? _qualityStrip;
     private QuickButton? _shareButton;
+    private QuickButton? _chooseButton;
+    private bool _chooseShown;
     private QuickButton[] _keyButtons = Array.Empty<QuickButton>();
     private Text? _shareStatus;
     private bool? _shareShown;
@@ -83,6 +85,9 @@ public sealed partial class DesktopScreen
         var displays = _watch.AddSlot("Displays");
         _displayRect = displays.AttachComponent<RectTransform>();
         _displayStrip = new SettingsSegments(displays, fonts);
+        // only shown when the desktop can be asked again what to share (wayland with a portal that does windows)
+        _chooseButton = QuickButton.InRow(dash, Cells(_watch, "Choose"), "Choose", "desktop", "Desktop.Strip.Choose".AsLocale("Select window or screen"), QuickButton.Look.Plain, ChooseSource, hue: Hue);
+        _chooseButton.Slot.Parent!.ActiveSelf.Value = false;
         _follow = QuickButton.InRow(dash, Cells(_watch, "Follow"), "Follow", "location", "Desktop.Strip.Follow".AsLocale("Follow cursor"), QuickButton.Look.Plain, ToggleFollow, hue: Hue);
         _keyboardButton = QuickButton.InRow(dash, Cells(_watch, "Keyboard"), "Keyboard", "keyboard", "Desktop.Strip.Keyboard".AsLocale("Keyboard"), QuickButton.Look.Plain, ToggleKeyboard, hue: Hue);
 
@@ -213,7 +218,10 @@ public sealed partial class DesktopScreen
         float displays = System.Math.Max(1, _displays.Count) * DisplayCell + 6f;
         SettingsUI.SetAnchors(_displayRect, float2.Zero, new float2(0f, 1f));
         SettingsUI.SetOffsets(_displayRect, new float2(at, 0f), new float2(at + displays, 0f));
-        at = Put(_keyboardButton, Put(_follow, at + displays + ToolGap));
+        at += displays + ToolGap;
+        if (_chooseButton != null && _chooseShown)
+            at = Put(_chooseButton, at);
+        at = Put(_keyboardButton, Put(_follow, at));
         float watch = at - ToolGap;
         float keys = 0f;
         foreach (var button in _keyButtons)

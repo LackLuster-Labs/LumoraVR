@@ -22,4 +22,12 @@ public interface IDesktopBackend
     void Retry()
     {
     }
+
+    // true when the desktop can ask the user again what to share, like a window or another screen
+    bool CanChooseSource => false;
+
+    // forget the current share and ask the desktop again
+    void ChooseSource()
+    {
+    }
 }
