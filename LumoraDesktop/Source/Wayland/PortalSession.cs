@@ -19,7 +19,7 @@ internal sealed class PortalSession : IDisposable
     private const string RemoteDesktop = "org.freedesktop.portal.RemoteDesktop";
     private const string ScreenCast = "org.freedesktop.portal.ScreenCast";
     private const uint DeviceKeyboard = 1, DevicePointer = 2;
-    private const uint SourceMonitor = 1;
+    private const uint SourceMonitor = 1, SourceWindow = 2;
     private const uint CursorEmbedded = 2;
     private const uint PersistUntilRevoked = 2;
     private const uint AnswerSuccess = 0, AnswerCancelled = 1, AnswerOther = 2;
@@ -29,7 +29,7 @@ internal sealed class PortalSession : IDisposable
     private const string MotionMember = "NotifyPointerMotionAbsolute";
 
     // Serial = PipeWire object serial the portal names the stream by, 0 when it only gives a node
-    public sealed record Stream(uint Node, ulong Serial, DesktopDisplay Display);
+    public sealed record Stream(uint Node, ulong Serial, DesktopDisplay Display, bool IsWindow);
 
     private readonly DBusConnection _bus;
     private readonly string _requestPrefix;
@@ -82,7 +82,12 @@ internal sealed class PortalSession : IDisposable
                 LumoraLogger.Warn($"PortalSession: {ex}");
             }
             session.Dispose();
-            if (answer == AnswerCancelled)
+            // if remote control was denied still try a normal screen share (this one lets you pick windows)
+            // note: on kde the remote control prompt has "allow without asking next time" ticked by default,
+            // once allowed it never asks again and you cant get to the window picker. to undo it:
+            //   flatpak permissions remote-desktop                  (find the entry for lumora)
+            //   flatpak permission-remove remote-desktop <id>
+            if (answer == AnswerCancelled && !remote)
                 return null;
         }
         return null;
@@ -146,7 +151,8 @@ internal sealed class PortalSession : IDisposable
 
         var sources = new List<(string, DBusVariant)>
         {
-            ("types", new DBusVariant("u", SourceMonitor)),
+            //include windows too whenever xdg-desktop-portal is able to share them --v
+            ("types", new DBusVariant("u", SourceMonitor | (PropertyOf(ScreenCast, "AvailableSourceTypes") & SourceWindow))),
             ("multiple", new DBusVariant("b", true)),
         };
         // the portal refuses a cursor mode it doesnt list, without one the cursor is left out
@@ -156,20 +162,29 @@ internal sealed class PortalSession : IDisposable
             sources.AddRange(keep);
         var chosen = Request(ScreenCast, "SelectSources", "oa{sv}", RequestWait, new DBusObjectPath(_session), Options(sources.ToArray()));
         if (chosen.Code != AnswerSuccess)
-            return Fail(chosen, "choose monitors", out problem);
+            return Fail(chosen, "choose which to share", out problem);
 
         var started = Request(iface, "Start", "osa{sv}", ApprovalWait, new DBusObjectPath(_session), "", Options());
         if (started.Code != AnswerSuccess)
             return Fail(started, "share the screen", out problem);
-        if (started.Results.TryGetValue("restore_token", out var token) && token is string text && text.Length > 0)
-            saveToken(text);
         uint granted = remote && started.Results.TryGetValue("devices", out var bits) && bits is uint value ? value : 0;
         CanPoint = (granted & DevicePointer) != 0;
         CanType = (granted & DeviceKeyboard) != 0;
         Streams = ReadStreams(started.Results);
+        // dont remember window shares so you get the picker again next time
+        bool sharedWindow = false;
+        foreach (var stream in Streams)
+        {
+            if (stream.IsWindow)
+                sharedWindow = true;
+        }
+        if (sharedWindow)
+            saveToken("");
+        else if (started.Results.TryGetValue("restore_token", out var token) && token is string text && text.Length > 0)
+            saveToken(text);
         if (Streams.Count == 0)
         {
-            problem = "No monitor was shared.";
+            problem = "Nothing was shared.";
             return AnswerOther;
         }
         return AnswerSuccess;
@@ -358,19 +373,22 @@ internal sealed class PortalSession : IDisposable
         var streams = new List<Stream>();
         if (!results.TryGetValue("streams", out var raw) || raw is not List<object> list)
             return streams;
-        int index = 0, beside = 0;
+        int index = 0, beside = 0, monitors = 0, windows = 0;
         foreach (var item in list)
         {
             if (item is not object[] entry || entry.Length < 2 || entry[0] is not uint node || entry[1] is not Dictionary<object, object> properties)
                 continue;
+            bool window = properties.TryGetValue("source_type", out var t) && t is uint type && type == SourceWindow;
             var (w, h) = Pair(properties, "size");
-            if (w <= 0 || h <= 0)
+            // kde doesnt send a size for windows, the real size comes with the video later
+            if (!window && (w <= 0 || h <= 0))
                 continue;
             bool placed = properties.ContainsKey("position");
             var (x, y) = placed ? Pair(properties, "position") : (beside, 0);
             beside = System.Math.Max(beside, x + w);
             ulong serial = properties.TryGetValue("pipewire-serial", out var s) && s is ulong value ? value : 0;
-            streams.Add(new Stream(node, serial, new DesktopDisplay(0, index, "Monitor " + (index + 1), x, y, w, h, index == 0)));
+            string name = window ? "Window " + ++windows : "Monitor " + ++monitors;
+            streams.Add(new Stream(node, serial, new DesktopDisplay(0, index, name, x, y, w, h, index == 0), window));
             index++;
         }
         return streams;
