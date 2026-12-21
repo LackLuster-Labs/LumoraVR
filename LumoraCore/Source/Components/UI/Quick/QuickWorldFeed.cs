@@ -392,9 +392,10 @@ internal sealed partial class QuickWorldFeed
         return list;
     }
 
+    // sessions you're in stay on the list like the rest, the You're in line over it is extra - xlinka
     private List<QuickWorldEntry> OpenNow()
     {
-        var found = Group(WorldDirectory.Sessions(new SessionFilter { Sort = SessionSort.Busiest }));
+        var found = Group(WorldDirectory.Sessions(new SessionFilter { IncludeOpenHere = true, Sort = SessionSort.Busiest }));
         var byKey = new Dictionary<string, QuickWorldEntry>(StringComparer.Ordinal);
         foreach (var entry in found)
             byKey[entry.Key] = entry;
@@ -425,7 +426,7 @@ internal sealed partial class QuickWorldFeed
         var list = new List<QuickWorldEntry>();
         if (_text.Length == 0)
             return list;
-        list.AddRange(Group(WorldDirectory.Sessions(new SessionFilter { Text = _text, Sort = SessionSort.Busiest })));
+        list.AddRange(Group(WorldDirectory.Sessions(new SessionFilter { Text = _text, IncludeOpenHere = true, Sort = SessionSort.Busiest })));
         if (_found == null)
             return list;
         var seen = new HashSet<string>(StringComparer.Ordinal);

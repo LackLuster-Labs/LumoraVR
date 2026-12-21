@@ -212,9 +212,37 @@ public sealed partial class BigWorldsPage
                     return world.LoadStateDescription.Resolve();
                 bool focused = ReferenceEquals(world, Engine.Current?.WorldManager?.FocusedWorld);
                 return (world.IsAuthority ? focused ? HereHosting : Hosting : focused ? HereGuest : Guest).Resolve();
+            case QuickWorldFeed.List.Open or QuickWorldFeed.List.Found when HereOf(entry) is { } here:
+                bool front = QuickWorldJoin.InFront(here);
+                return (here.IsMine ? front ? HereHosting : Hosting : front ? HereGuest : Guest).Resolve();
             default:
                 return entry.IsSave ? QuickWorldWords.MineLine(entry) : QuickWorldWords.CreatorLine(entry);
         }
+    }
+
+    // a live card with a session you're in says so and lights up like its Open here card, the one in front first - xlinka
+    private static LiveSession? HereOf(QuickWorldEntry entry)
+    {
+        LiveSession? here = null;
+        foreach (var session in entry.Sessions)
+        {
+            if (!session.IsOpenHere)
+                continue;
+            if (QuickWorldJoin.InFront(session))
+                return session;
+            here ??= session;
+        }
+        return here;
+    }
+
+    private static string? FrontKey(IReadOnlyList<QuickWorldEntry> entries)
+    {
+        foreach (var entry in entries)
+        {
+            if (HereOf(entry) is { } here && QuickWorldJoin.InFront(here))
+                return entry.Key;
+        }
+        return null;
     }
 
     private WorldCardAct? ActOf(QuickWorldEntry entry)
@@ -257,7 +285,8 @@ public sealed partial class BigWorldsPage
         moved |= Show(_listsHost!, list == QuickWorldFeed.List.Saved && lists.Count > 0);
         moved |= Show(_pastHost!, list == QuickWorldFeed.List.Been && WorldDirectory.Recents.Count > 0);
         moved |= Show(_stripHost!, list != QuickWorldFeed.List.Here && feed.Entries(QuickWorldFeed.List.Here).Count > 0);
-        _grid!.PickedKey = list == QuickWorldFeed.List.Here && Engine.Current?.WorldManager?.FocusedWorld is { } focused ? Worlds?.KeyOf(focused) : null;
+        _grid!.PickedKey = list == QuickWorldFeed.List.Here ? Engine.Current?.WorldManager?.FocusedWorld is { } focused ? Worlds?.KeyOf(focused) : null
+            : list is QuickWorldFeed.List.Open or QuickWorldFeed.List.Found ? FrontKey(feed.Entries(list)) : null;
         if (moved)
             Lay();
     }
