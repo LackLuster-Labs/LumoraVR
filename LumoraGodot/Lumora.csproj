@@ -99,6 +99,8 @@
   <ItemGroup>
     <ProjectReference Include="..\LumoraCore\LumoraCore.csproj" />
     <ProjectReference Include="..\LumoraDesktop\LumoraDesktop.csproj" />
+    <!-- only loaded with server mode on, a normal game never touches it - xlinka -->
+    <ProjectReference Include="..\LumoraServer\LumoraServer.csproj" />
     <ProjectReference Include="..\LumoraHooks\LumoraHooks.csproj" />
     <ProjectReference Include="..\LumoraFluidsHooks\LumoraFluidsHooks.csproj" />
   </ItemGroup>

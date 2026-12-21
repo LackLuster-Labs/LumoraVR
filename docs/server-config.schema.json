@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lumoravr.com/schemas/server-config.json",
+  "title": "Lumora server config.json",
+  "description": "What a Lumora server hosts and how. Comments and trailing commas are allowed. The host key never goes in here: put it in the file server.keyFile names, or in LUMORA_HOST_KEY.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["worlds"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "server": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Shown on the console. The listing uses the name the host key was made with." },
+        "keyFile": { "type": "string", "description": "Path to a file holding the host key, relative to this file. LUMORA_HOST_KEY wins when both are set. With no key the server hosts nothing and exits with code 3." },
+        "tickRate": { "type": "integer", "minimum": 10, "maximum": 240, "default": 60, "description": "World updates a second." },
+        "dataFolder": { "type": "string", "default": "data", "description": "The server's own data: settings, bans, local saves, logs. Relative to this file. LUMORA_DATA_DIR wins when set." },
+        "cacheFolder": { "type": "string", "description": "Downloaded content. Defaults to Cache inside the data folder." },
+        "logFolder": { "type": "string", "description": "Where log files go when writeLogFiles is on. Defaults to logs inside the data folder." },
+        "writeLogFiles": { "type": "boolean", "default": false, "description": "Off when whatever runs the server already keeps its output." },
+        "console": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": { "enum": ["auto", "plain", "prompt"], "default": "auto", "description": "auto: prompt on a terminal, plain when anything is redirected or a service manager runs it." },
+            "level": { "$ref": "#/$defs/level", "default": "info" },
+            "colour": { "type": "boolean", "default": true, "description": "Only on a terminal, never with NO_COLOR set." },
+            "levels": {
+              "type": "object",
+              "description": "Per category levels.",
+              "propertyNames": { "$ref": "#/$defs/category" },
+              "additionalProperties": { "$ref": "#/$defs/level" }
+            }
+          }
+        },
+        "preferredRelay": { "type": "string", "pattern": "^(auto|[A-Za-z0-9_-]{1,64})$", "default": "auto", "description": "An official node id from the relay list, or auto. Never an address." },
+        "webHosts": {
+          "type": "array",
+          "maxItems": 256,
+          "description": "Hosts this server's worlds may reach on the web, like example.com or *.example.com. Nothing else is allowed and nobody is asked.",
+          "items": { "type": "string", "pattern": "^(\\*\\.)?[a-z0-9-]+(\\.[a-z0-9-]+)*$" }
+        },
+        "steam": { "type": "boolean", "default": false, "description": "Sign into Steam. Off, a server never signs in as whoever runs Steam on the machine." }
+      }
+    },
+    "features": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Off only takes away from what each world's mode allows, on never adds.",
+      "properties": {
+        "voice": { "type": "boolean", "default": true },
+        "scripts": { "type": "boolean", "default": true, "description": "People's own scripts. The world's own always run." },
+        "webAccess": { "type": "boolean", "default": true },
+        "fileImport": { "type": "boolean", "default": true, "description": "No world switch exists for imports yet, false doesn't stop anyone." },
+        "avatarChange": { "type": "boolean", "default": true },
+        "spawnItems": { "type": "boolean", "default": true }
+      }
+    },
+    "roles": { "$ref": "#/$defs/people", "description": "Roles in every world, by account id. A world's own roles win." },
+    "bans": { "$ref": "#/$defs/accounts", "description": "Banned from every world, by account id." },
+    "worlds": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "description": "Numbered from 1 in this order, commands go by that number.",
+      "items": { "$ref": "#/$defs/world" }
+    }
+  },
+  "$defs": {
+    "level": { "enum": ["debug", "info", "warn", "error"] },
+    "category": { "enum": ["server", "world", "net", "save", "key", "cmd", "assets", "script", "engine", "game"] },
+    "accountId": { "type": "string", "pattern": "^U-[A-Za-z0-9_-]{1,126}$" },
+    "accounts": { "type": "array", "maxItems": 1024, "items": { "$ref": "#/$defs/accountId" } },
+    "role": {
+      "type": "string",
+      "description": "Host can't be given. The world's mode decides which of these it offers, Social and Event offer Moderator, User and Spectator.",
+      "pattern": "^([Aa]dmin|[Cc]o-?[Hh]ost|[Bb]uilder|[Mm]oderator|[Uu]ser|[Ss]pectator)$"
+    },
+    "people": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/accountId" },
+      "additionalProperties": { "$ref": "#/$defs/role" }
+    },
+    "world": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["world"],
+      "properties": {
+        "enabled": { "type": "boolean", "default": true },
+        "world": {
+          "type": "string",
+          "pattern": "^(preset:(Grid|Scratch|Shaders)|published:[A-Za-z0-9_-]+|item:[UG]-[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+|(item:\\s*)?lumora-inventory:[UG]-[A-Za-z0-9-]+/item/[A-Za-z0-9-]+|file:.+)$",
+          "description": "preset:Grid, published:<world id>, item:<owner>/<folder id>/<item id> where the owner is an account (U-...) or a group (G-...), the inventory share link lumora-inventory:<owner>/item/<item id>, or file:<path to a saved world>."
+        },
+        "name": { "type": "string", "maxLength": 64 },
+        "description": { "type": "string", "maxLength": 512 },
+        "tags": { "type": "array", "maxItems": 16, "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 _+.-]{0,31}$" } },
+        "access": { "enum": ["Public", "Registered", "Friends", "FriendsOfFriends", "Group", "GroupOpen", "Private", "LAN"], "default": "Private", "description": "Every access needs the host key, LAN too. Group: only the group's members can join, whatever the group's own default. GroupOpen: anyone can join the group's session. Both are tagged with the group in the lists, use the group named in group (or the world's own group when it comes from a group's inventory), and need the key's owner to be Builder or above in it." },
+        "group": { "type": ["string", "null"], "description": "The group id (G-...) for Group or GroupOpen access. Left out, a world from a group's inventory hosts for that group. The group's bans apply either way." },
+        "maxUsers": { "type": "integer", "minimum": 1, "maximum": 253, "default": 16, "description": "People who can join, the server itself never counts." },
+        "hidden": { "type": "boolean", "default": false, "description": "Out of the session list, invites and links still work." },
+        "mode": { "enum": ["Builder", "Social", "Event"], "description": "Left out, a saved world keeps its own and a preset is Builder." },
+        "mature": { "type": "boolean", "default": false, "description": "Only ever turns 18+ on." },
+        "defaultRole": { "$ref": "#/$defs/role", "description": "Arrival role for everyone signed in, within what the mode offers." },
+        "roles": { "$ref": "#/$defs/people" },
+        "awayKickMinutes": { "type": "number", "minimum": 0, "maximum": 1440, "default": 0, "description": "Kick anyone whose world has been in the background this long. 0 is off." },
+        "awayKickExempt": { "type": "array", "items": { "$ref": "#/$defs/role" } },
+        "autosaveMinutes": { "type": "number", "minimum": 0, "maximum": 1440, "default": 0, "description": "0 is off. An autosave of an unchanged world writes nothing." },
+        "saveOnStop": { "type": "boolean", "default": true },
+        "saveTo": {
+          "enum": ["source", "local", "none"],
+          "default": "source",
+          "description": "source: back over the inventory item or file it came from. local: a file in the data folder, opened instead of the configured world next start. A preset or a published world has no source to save to."
+        },
+        "restart": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "whenEmptyMinutes": { "type": "number", "minimum": 0, "default": 0, "description": "Restart once it has been empty this long after someone was in. 0 is off." },
+            "everyHours": { "type": "number", "minimum": 0, "default": 0, "description": "Restart this often, saving first. 0 is off." },
+            "onCrash": { "enum": ["restart", "exit", "keepClosed"], "default": "restart", "description": "restart (gives up after 3 crashes in 10 minutes), exit the process with code 4, or keep it closed." }
+          }
+        },
+        "invite": { "$ref": "#/$defs/accounts", "description": "Invited when it starts. Not sent yet: invites go out as friend messages, which a host token can't send." },
+        "port": { "type": "integer", "minimum": 1024, "maximum": 65535, "description": "Fixed UDP port, else a free one from the hosting range." }
+      }
+    }
+  }
+}

@@ -236,12 +236,32 @@ public partial class LumoraEngineRunner : Node
 
 	private double _hostDiscordMs;
 
+	// the server build, or --dev-server from the editor. every switch below that reads this only acts in server mode,
+	// a normal game runs exactly as before - xlinka
+	private bool _serverMode;
+
 	public override void _Ready()
 	{
 		if (DiscordManager.ExitAfterHandoff)
 			return;
 		_errorsToEditor = OS.HasFeature("editor");
-		LumoraLogger.LogToGameEngine += LogCallback;
+		// the data folder setup already said why and quit, nothing here may start on a folder that isn't pinned - xlinka
+		if (ServerBoot.WindowlessGame)
+			return;
+		_serverMode = ServerBoot.Active;
+		if (_serverMode)
+		{
+			if (!IsHeadless())
+				Console.Error.WriteLine("server mode from the editor needs --headless too, a server has no window");
+			if (!IsHeadless() || !ServerBoot.ConfigOk())
+			{
+				GetTree().Quit(ServerBoot.ConfigFailed);
+				return;
+			}
+			ServerBoot.Prepare(code => Callable.From(() => GetTree().Quit(code)).CallDeferred());
+		}
+		else
+			LumoraLogger.LogToGameEngine += LogCallback;
 		// XR allocates its first eye buffers before hook registration. Apply the device limits there too. - xlinka
 		GodotHookRegistry.IdentifyDevice();
 		// --local-services = services on this machine, accounts on :5000, assets on :5001, not the live ones -xlinka
@@ -279,7 +299,7 @@ public partial class LumoraEngineRunner : Node
 		SteamDeckBridge.Initialize();
 #endif
 
-		if (HasCommandLineFlag(DebugConsoleFlag))
+		if (!_serverMode && HasCommandLineFlag(DebugConsoleFlag))
 		{
 			if (!TryAcquireDebugConsoleLock())
 			{
@@ -319,9 +339,16 @@ public partial class LumoraEngineRunner : Node
 			LaunchDebugConsoleProcess();
 		}
 
+		// the server times every component type, the live view's heaviest list reads it - xlinka
+		if (_serverMode)
+			Lumora.Core.UpdateManager.ProfilingEnabled = true;
+
 		_mainThreadStages = new MainThreadStages(GetTree());
-		LumoraLogger.StartupCheckpoint("LumoraEngineRunner: Creating loading screen.");
-		InitializeLoadingScreen();
+		if (!_serverMode)
+		{
+			LumoraLogger.StartupCheckpoint("LumoraEngineRunner: Creating loading screen.");
+			InitializeLoadingScreen();
+		}
 		LumoraLogger.StartupCheckpoint("LumoraEngineRunner: Scheduling initialization.");
 
 		CallDeferred(MethodName.StartInitialization);
@@ -590,6 +617,12 @@ public partial class LumoraEngineRunner : Node
 		{
 			LumoraLogger.Error($"LumoraEngineRunner: Initialization failed at phase {_currentPhase}: {ex.Message}");
 			LumoraLogger.Error($"Stack trace: {ex.StackTrace}");
+			// a server that never came up exits, a supervisor sees the code instead of a process doing nothing - xlinka
+			if (_serverMode)
+			{
+				GetTree().Quit(1);
+				return;
+			}
 			_loadingScreen?.ShowError(LoadingScreen.PhaseMessages.Failed);
 			DisplayServer.ScreenSetKeepOn(false);
 		}
@@ -612,16 +645,21 @@ public partial class LumoraEngineRunner : Node
 		// on Linux the window keeps its vsync through loading. off here and back on when settings apply was two swap
 		// chain rebuilds right at the end of loading, where Linux players froze in the overlay's present (issue 314).
 		// a headset session turns it off itself when it starts - xlinka
-		global::Godot.Engine.MaxFps = 0;
-		if (!AndroidDeviceMode.IsHeadset && OS.GetName() != "Linux")
+		// a headless window can't wait on a display, uncapped it spins at 100 to 140 frames a second for nothing - xlinka
+		global::Godot.Engine.MaxFps = _serverMode ? ServerBoot.TickRate() : 0;
+		// physics steps with the world, one step a tick whatever the tick rate - xlinka
+		if (_serverMode)
+			global::Godot.Engine.PhysicsTicksPerSecond = ServerBoot.TickRate();
+		if (!_serverMode && !AndroidDeviceMode.IsHeadset && OS.GetName() != "Linux")
 			DisplayServer.WindowSetVsyncMode(DisplayServer.VSyncMode.Disabled);
 
-		DisplayServer.ScreenSetKeepOn(true);
+		if (!_serverMode)
+			DisplayServer.ScreenSetKeepOn(true);
 
 		var args = GetAllCommandLineArgs().ToArray();
 		LumoraLogger.Log($"Command-line args: {string.Join(" ", args)}");
 		LogLaunchDiagnostics();
-		_xrLaunchMode = ResolveXrLaunchMode();
+		_xrLaunchMode = _serverMode ? XrLaunchMode.Desktop : ResolveXrLaunchMode();
 		LumoraLogger.Log($"XR launch mode: {_xrLaunchMode}");
 		Lumora.Godot.Hooks.TextureStreaming.Configure(!LaunchArgs.HasFlag("--no-texture-streaming"));
 
@@ -717,6 +755,12 @@ public partial class LumoraEngineRunner : Node
 	{
 		LumoraLogger.StartupCheckpoint("[Phase 2/6] XR Detection");
 		_loadingScreen?.UpdatePhase(1);
+		if (_serverMode)
+		{
+			LumoraLogger.Log("XR Device: off (server)");
+			GetViewport().UseXR = false;
+			return;
+		}
 		_ = Task.Run(OpenXRActionMapCheck.Run);
 
 		if (_xrLaunchMode == XrLaunchMode.Desktop)
@@ -1151,6 +1195,10 @@ public partial class LumoraEngineRunner : Node
 			xrCamera.CullMask = Lumora.Godot.Helpers.RenderHelper.WithHidingBits(xrCamera.CullMask & ~hiddenAndOverlay);
 		_xrEyeCamera = xrCamera;
 
+		// nobody looks through a server, no view, no overlays - xlinka
+		if (_serverMode)
+			return;
+
 		_headOutput = new HeadOutput();
 		AddChild(_headOutput);
 		_headOutput.Initialize(_mainCamera);
@@ -1201,10 +1249,11 @@ public partial class LumoraEngineRunner : Node
 			// engine init loads the local home and asset DB
 			Lumora.Core.Persistence.LocalEncryption.Sealer = new PlatformSecretSealer();
 
+			// a server has no home of its own, it only hosts what its config names - xlinka
 			_engine = new Lumora.Core.Engine
 			{
-				AutoHostLocalHome = this.AutoHostLocalHome,
-				AutoConnectLocalHome = this.AutoConnectLocalHome
+				AutoHostLocalHome = this.AutoHostLocalHome && !_serverMode,
+				AutoConnectLocalHome = this.AutoConnectLocalHome && !_serverMode
 			};
 			// in an EXPORT GlobalizePath("res://") returns empty, cheers godot, so use the exe folder
 			// bytes still load from the .pck in the asset hooks, root only has to be a consistent prefix -xlinka
@@ -1242,12 +1291,14 @@ public partial class LumoraEngineRunner : Node
 			}
 
 			// desktop capture and input live in their own assembly, handed in before anything asks for a monitor
-			Lumora.Core.Desktop.DesktopPlatform.Use(Lumora.Core.Desktop.DesktopBackends.Pick);
+			if (!_serverMode)
+				Lumora.Core.Desktop.DesktopPlatform.Use(Lumora.Core.Desktop.DesktopBackends.Pick);
 
 			// the machine ids only the engine can read, taken here on the main thread before the engine starts reading the rest
 			Lumora.Core.Security.DeviceTraits.Use(DeviceHostValues.Read());
 #if GODOT_PC
-			SteamAccountTicket.Attach();
+			if (!_serverMode || ShouldUseSteam())
+				SteamAccountTicket.Attach();
 #endif
 
 			// BEFORE InitializeAsync cos it auto-hosts the local home and that listener shits itself with no manager
@@ -1292,14 +1343,18 @@ public partial class LumoraEngineRunner : Node
 
 		// a service page isn't a stream URL and only the platform layer can run the process that resolves one, so core gets
 		// a resolver handed in -xlinka
-		Lumora.Core.Media.MediaServices.VideoServiceResolver = new Lumora.Source.Godot.Services.VideoServiceResolver();
+		if (!_serverMode)
+			Lumora.Core.Media.MediaServices.VideoServiceResolver = new Lumora.Source.Godot.Services.VideoServiceResolver();
 
 		Lumora.Core.Components.UI.HeightStep.NobodyToAsk = IsHeadless();
 
 		var audioOutput = IsHeadless() ? null : new GodotAudioDeviceOutput();
-		_engine.AudioSystem.Initialize(audioOutput);
+		// a server mixes for nobody, no mixer thread and no video decoder warming up - xlinka
+		if (!_serverMode)
+			_engine.AudioSystem.Initialize(audioOutput);
 #if GODOT_PC
-		Lumora.Godot.Hooks.Video.LibVlcRuntime.WarmUp();
+		if (!_serverMode)
+			Lumora.Godot.Hooks.Video.LibVlcRuntime.WarmUp();
 #endif
 
 		if (!IsHeadless())
@@ -1340,6 +1395,13 @@ public partial class LumoraEngineRunner : Node
 			return FileAccess.GetFileAsBytes(resPath);
 		};
 
+		if (_serverMode)
+		{
+			RegisterServerServices();
+			await Task.Delay(50);
+			return;
+		}
+
 		RegisterInputDrivers();
 
 		_xrModeManager = new XRModeManager();
@@ -1371,6 +1433,17 @@ public partial class LumoraEngineRunner : Node
 				: _mainCamera;
 
 		await Task.Delay(150); // Artificial delay to show phase message
+	}
+
+	// a server reads no keyboard, mouse, pad, headset or tracker, has no clipboard, file dialog or view. it keeps the
+	// local asset store, a saved world's local:// assets resolve through it - xlinka
+	private void RegisterServerServices()
+	{
+		_localDB = new LocalDB();
+		_ = _localDB.InitializeAsync();
+		if (_engine != null)
+			_engine.LocalDB = _localDB;
+		LumoraLogger.Log("Input drivers: none (server)");
 	}
 
 	// XRModeManager creates the desktop scene overlay DesktopInput in desktop mode, VR mode has no extra scene node
@@ -1768,6 +1841,13 @@ public partial class LumoraEngineRunner : Node
 		LumoraLogger.StartupCheckpoint("[Phase 6/6] Userspace Setup");
 		_loadingScreen?.UpdatePhase(5);
 
+		if (_serverMode)
+		{
+			Userspace.SetupMinimal(_engine);
+			await Task.Delay(50);
+			return;
+		}
+
 		try
 		{
 			var userspace = Userspace.SetupUserspace(_engine);
@@ -1809,6 +1889,16 @@ public partial class LumoraEngineRunner : Node
 		}
 
 		_engineInitialized = true;
+
+		// no view to picture, no presence, no inspector, the server takes over the frame from here - xlinka
+		if (_serverMode)
+		{
+			Lumora.Core.Engine.PlatformWorkPendingProvider = static () => MainThreadWork.Pending;
+			Lumora.Core.Engine.RendererQueueFlush = static () => RendererQueueProbe.Flush("a world's hooks");
+			Lumora.Core.Engine.SetDisplayRefreshRate(ServerBoot.TickRate());
+			ServerBoot.Begin(_engine);
+			return;
+		}
 
 		_sessionThumbnails = new Lumora.Source.Godot.Services.SessionThumbnailService { Name = "SessionThumbnails" };
 		AddChild(_sessionThumbnails);
@@ -1998,8 +2088,11 @@ public partial class LumoraEngineRunner : Node
 			_hostEngineMs = engineBefore + _chainedTicks * _hostMspt;
 			_hostNetworkMs += networkBefore;
 		}
-		Lumora.Source.Godot.Rendering.CameraSanity.Check(GetViewport(), _xrViewport);
-		Lumora.Source.Godot.Rendering.PipelineMsaa.Follow(_xrViewport != null && GodotObject.IsInstanceValid(_xrViewport) && _xrViewport.UseXR ? _xrViewport : GetViewport());
+		if (!_serverMode)
+		{
+			Lumora.Source.Godot.Rendering.CameraSanity.Check(GetViewport(), _xrViewport);
+			Lumora.Source.Godot.Rendering.PipelineMsaa.Follow(_xrViewport != null && GodotObject.IsInstanceValid(_xrViewport) && _xrViewport.UseXR ? _xrViewport : GetViewport());
+		}
 		// includes the telemetry send so the profiler counts its own cost, plus the platform polls before the network pump
 		_hostTailMs = hostPreMs + (System.Diagnostics.Stopwatch.GetTimestamp() - _tailTs - _chainedTicks) * _hostMspt;
 
@@ -2026,6 +2119,23 @@ public partial class LumoraEngineRunner : Node
 			SteamManager.RunCallbacks();
 		}
 #endif
+
+		// typed commands, timers and restarts land here, before the network pump, so this frame's world update runs
+		// what they queued - xlinka
+		if (_serverMode)
+		{
+			Lumora.Core.Logging.MainThreadWatch.SetStage("server commands and timers");
+			ServerBoot.Frame(_hostEngineMs);
+			long serverTs = System.Diagnostics.Stopwatch.GetTimestamp();
+			Lumora.Core.Logging.MainThreadWatch.SetStage("network callbacks");
+			NetworkManagerRegistry.UpdateAll();
+			_hostNetworkMs = (System.Diagnostics.Stopwatch.GetTimestamp() - serverTs) * _hostMspt;
+			long serverEngineTs = System.Diagnostics.Stopwatch.GetTimestamp();
+			Lumora.Core.Logging.MainThreadWatch.SetStage("world update");
+			worldFinished = RunWorldFrame(deadline);
+			_hostEngineMs = (System.Diagnostics.Stopwatch.GetTimestamp() - serverEngineTs) * _hostMspt;
+			return (serverTs - frameStart) * _hostMspt;
+		}
 
 		// invite callbacks pump every frame, changed session details publish once a second
 		long _discordTs = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -3234,6 +3344,8 @@ public partial class LumoraEngineRunner : Node
 		// the log file still gets it -xlinka
 		LumoraLogger.FlushToGameEngine();
 		LumoraLogger.LogToGameEngine -= LogCallback;
+		if (_serverMode)
+			ServerBoot.Shutdown();
 		LumoraLogger.Shutdown();
 
 		base._ExitTree();
@@ -3246,6 +3358,10 @@ public partial class LumoraEngineRunner : Node
 	private static bool ResolveUseSteam()
 	{
 		if (OS.HasFeature("android"))
+			return false;
+		// a server only signs into Steam when its config asks, it would sign in as whoever runs Steam on that
+		// machine - xlinka
+		if (ServerBoot.Active && !ServerBoot.WantsSteam())
 			return false;
 		return !LaunchArgs.HasFlag("--no-steam");
 	}

@@ -590,5 +590,6 @@ openxr/extensions/eye_gaze_interaction=true
 openxr/extensions/pico_body_tracking=true
 shaders/enabled=true
 openxr/enabled.android_phone=false
+openxr/enabled.dedicated_server=false
 shaders/enabled.android_phone=false
 openxr/action_map="res://openxr_action_map.tres"

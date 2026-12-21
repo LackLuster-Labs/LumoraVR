@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <LangVersion>13</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>Lumora.Server</RootNamespace>
+    <AssemblyName>LumoraServer</AssemblyName>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <Description>The headless host: config, worlds, commands, console and stats.</Description>
+    <Company>Lumora Project</Company>
+    <Product>LumoraServer</Product>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+
+  <!-- no Godot types in here, the game hands it the frame, and a later host without Godot can reuse it - xlinka -->
+  <ItemGroup>
+    <ProjectReference Include="..\LumoraCore\LumoraCore.csproj" />
+  </ItemGroup>
+</Project>

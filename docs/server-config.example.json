@@ -1,0 +1,111 @@
+// example Lumora server config. copy this file to config.json next to the launcher and change what you need.
+// comments and trailing commas are fine. people are always account ids (U-...), never display names.
+// worlds: paste the text from a world's "Copy world URL" button into "world".
+{
+  "$schema": "./server-config.schema.json",
+
+  "server": {
+    // shown in the session list, with your name beside it
+    "name": "My Lumora Server",
+
+    // your key from Settings > Servers goes in this file, never in config.json itself.
+    // or leave keyFile out and set the LUMORA_HOST_KEY environment variable instead
+    "keyFile": "host.key",
+
+    // updates a second, 10 to 240. physics follows it
+    "tickRate": 60,
+
+    // where saves, caches and logs go, relative to this file
+    "dataFolder": "data",
+
+    // a service manager usually keeps the console output already, turn this on to also write log files
+    "writeLogFiles": false,
+
+    "console": {
+      // auto picks the live prompt on a terminal and plain lines everywhere else
+      "mode": "auto",
+      "level": "info",
+      // quieter or louder per category, "all" sets everything
+      "levels": { "net": "warn" }
+    },
+
+    // an official relay node id, or auto for the closest
+    "preferredRelay": "auto",
+
+    // the only web hosts worlds on this server may reach, empty means none
+    "webHosts": []
+  },
+
+  // these only ever take away from what a world's mode allows
+  "features": {
+    "voice": true,
+    "scripts": true,
+    "webAccess": false,
+    "avatarChange": true,
+    "spawnItems": true
+  },
+
+  // roles on every world while this server hosts it. Admin, Builder, Moderator, User or Spectator, never Host.
+  // they apply while the server runs and are never saved into the world
+  "roles": {
+    "U-00000000-0000-0000-0000-000000000000": "Admin"
+  },
+
+  // kept out of every world on this server
+  "bans": [],
+
+  // numbered from 1 in this order, commands use the number
+  "worlds": [
+    {
+      // works out of the box: a fresh grid anyone signed in can join, saved to a file in the data folder
+      "enabled": true,
+      "world": "preset:Grid",
+      "name": "Open Grid",
+      "access": "Registered",
+      "maxUsers": 16,
+      "saveTo": "local",
+      "autosaveMinutes": 15
+    },
+    {
+      // a world from your inventory: paste its Copy world URL, it looks like item:U-.../F-.../I-...
+      "enabled": false,
+      "world": "item:U-00000000-0000-0000-0000-000000000000/F-root/I-00000000",
+      "name": "Hangout",
+      "description": "Chill spot, open all day",
+      "tags": ["social", "chill"],
+      "access": "Public",
+      "maxUsers": 24,
+      "defaultRole": "User",
+      "roles": { "U-00000000-0000-0000-0000-000000000001": "Builder" },
+      "awayKickMinutes": 30,
+      "awayKickExempt": ["Admin", "Moderator"],
+      "autosaveMinutes": 15,
+      "saveOnStop": true,
+      // source saves back over the inventory item it came from
+      "saveTo": "source",
+      "restart": { "everyHours": 24, "onCrash": "restart" }
+    },
+    {
+      // a published world, anyone's: published worlds can't be saved back, so nothing is saved
+      "enabled": false,
+      "world": "published:00000000-0000-0000-0000-000000000000",
+      "name": "Market Night",
+      "access": "Registered",
+      "maxUsers": 32,
+      "saveTo": "none",
+      "restart": { "whenEmptyMinutes": 60, "onCrash": "restart" }
+    },
+    {
+      // a group's world, hosted for the group. "Group" lets only the group's members in, "GroupOpen" lets anyone
+      // join the group's session, both show the group's tag. you need Builder or above in the group, and the
+      // group's own rules decide whether you may open the world and save over it
+      "enabled": false,
+      "world": "item:G-00000000-0000-0000-0000-000000000000/F-root/I-00000000",
+      "name": "Group Hub",
+      "access": "Group",
+      "maxUsers": 40,
+      "saveTo": "source",
+      "autosaveMinutes": 30
+    }
+  ]
+}

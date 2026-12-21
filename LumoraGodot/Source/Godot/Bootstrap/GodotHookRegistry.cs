@@ -22,13 +22,35 @@ public static class GodotHookRegistry
         Lumora.Core.Engine.IsSteamFrameStandalone = HeadsetDeviceMode.IsSteamFrame;
     }
 
+    // a server has no eyes: slots, colliders, bodies and joints only. nothing that draws, uploads a picture or a mesh
+    // or builds a material gets a hook there, the data model and every asset address stay as they are - xlinka
+    private static readonly System.Type[] ServerHooks =
+    {
+        typeof(Lumora.Godot.Hooks.SlotHook),
+        typeof(Lumora.Godot.Hooks.PhysicsColliderHook),
+        typeof(Lumora.Godot.Hooks.RigidBodyHook),
+        typeof(Lumora.Godot.Hooks.CharacterControllerHook),
+        typeof(Lumora.Godot.Hooks.PhysicsJointHook),
+        typeof(Lumora.Godot.Hooks.RagdollHook),
+        typeof(Lumora.Godot.Hooks.RespawnPlaneHook),
+    };
+
+    public static bool ServerKeeps(System.Type hook) => System.Array.IndexOf(ServerHooks, hook) >= 0;
+
     public static void RegisterAll()
     {
         IdentifyDevice();
         var hookAssembly = typeof(Lumora.Godot.Hooks.SlotHook).Assembly;
+        bool server = Lumora.Core.Engine.IsDedicatedServer;
+        System.Func<System.Type, bool>? keep = server ? ServerKeeps : null;
 
-        int componentHooks = World.HookTypes.RegisterFromAssembly(hookAssembly);
-        int assetHooks = AssetHookRegistry.RegisterFromAssembly(hookAssembly);
+        int componentHooks = World.HookTypes.RegisterFromAssembly(hookAssembly, keep);
+        int assetHooks = AssetHookRegistry.RegisterFromAssembly(hookAssembly, keep);
+        if (server)
+        {
+            LumoraLogger.Log($"GodotHookRegistry: server, {componentHooks} hooks for slots and physics, nothing that draws");
+            return;
+        }
 
         if (HeadsetDeviceMode.IsSteamFrame)
             LumoraLogger.Log($"Device: Steam Frame standalone (Linux), renderer='{(global::Godot.RenderingServer.GetCurrentRenderingMethod())}'");

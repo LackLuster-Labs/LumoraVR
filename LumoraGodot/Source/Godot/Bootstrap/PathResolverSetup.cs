@@ -21,7 +21,33 @@ public partial class PathResolverSetup : Node
         var custom = System.Environment.GetEnvironmentVariable("LUMORA_DATA_DIR");
         bool own = !string.IsNullOrWhiteSpace(custom);
         string root = own ? custom!.Trim() : OS.GetUserDataDir();
-        if (!Lumora.Source.Godot.Bootstrap.DiscordManager.PrepareLaunch(root))
+        // an exported game started without a window stops here, before it touches a folder. hosting is the server build's
+        // job - xlinka
+        if (Lumora.Source.Godot.Bootstrap.ServerBoot.WindowlessGame)
+        {
+            LumoraLogger.WriteFile = false;
+            System.Console.Error.WriteLine(Lumora.Source.Godot.Bootstrap.ServerBoot.WindowlessLine);
+            GetTree().Quit(Lumora.Source.Godot.Bootstrap.ServerBoot.WindowlessExit);
+            return;
+        }
+        // a server keeps its own data folder from its config and never folds a player's folders into it - xlinka
+        bool server = Lumora.Source.Godot.Bootstrap.ServerBoot.Active;
+        if (server)
+        {
+            Lumora.Source.Godot.Bootstrap.ServerBoot.UseConsole();
+            Lumora.Core.Engine.IsDedicatedServer = true;
+            if (!Lumora.Source.Godot.Bootstrap.ServerBoot.ConfigOk())
+            {
+                LumoraLogger.WriteFile = false;
+                GetTree().Quit(Lumora.Source.Godot.Bootstrap.ServerBoot.ConfigFailed);
+                return;
+            }
+            Lumora.Source.Godot.Bootstrap.ServerBoot.EarlySettings();
+            if (!own)
+                root = Lumora.Source.Godot.Bootstrap.ServerBoot.DataFolder()!;
+            own = true;
+        }
+        else if (!Lumora.Source.Godot.Bootstrap.DiscordManager.PrepareLaunch(root))
         {
             GetTree().Quit();
             return;
@@ -88,9 +114,10 @@ public partial class PathResolverSetup : Node
         }
     }
 
+    // the server assembly only loads in server mode, a game never has it in memory - xlinka
     private static bool IsPlatformAssembly(string name)
         => name.StartsWith("System", StringComparison.Ordinal) || name.StartsWith("Microsoft", StringComparison.Ordinal)
-            || name.StartsWith("Godot", StringComparison.Ordinal) || name is "netstandard" or "mscorlib";
+            || name.StartsWith("Godot", StringComparison.Ordinal) || name is "netstandard" or "mscorlib" or "LumoraServer";
 
     // fold order, a folder nested inside another candidate goes first or its parents pass carries it as one entry
     private static IEnumerable<string> LegacyRoots(string root)
