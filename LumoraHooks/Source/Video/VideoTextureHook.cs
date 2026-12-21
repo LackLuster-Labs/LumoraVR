@@ -194,7 +194,8 @@ public sealed partial class VideoTextureHook : AssetHook, IVideoTextureAssetHook
             request = _unloaded ? null : _pendingRequest;
             _pendingRequest = null;
         }
-        if (request == null) return;
+        // a server never starts a decoder, libVLC included - xlinka
+        if (request == null || Lumora.Core.Engine.IsDedicatedServer) return;
 
         var previous = _backend;
         _backend = null;

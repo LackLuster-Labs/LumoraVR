@@ -42,6 +42,9 @@ public class UserSpawnPoint : Component, IWorldEventReceiver
     public override void OnUserJoined(User user)
     {
         if (user == null) return;
+        // a server's own user stays bodyless, only the people joining it get one - xlinka
+        if (Engine.IsDedicatedServer && user.IsHost)
+            return;
 
         // authority builds the avatar scaffold for EVERY user and replicates it, clients only receive it -xlinka
         if (World.IsAuthority)

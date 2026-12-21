@@ -81,8 +81,13 @@ public sealed class WebAccess
     private static string KeyOf(string host)
         => (host.Contains('@') ? AccountSettings.WebAccessThisMachine : AccountSettings.WebAccessSites) + host;
 
+    // a server has nobody to ask and must never write the owner's site list, its operator's list answers - xlinka
+    public static Func<string, bool>? ServerAnswer { get; set; }
+
     private static bool? Decision(string host)
     {
+        if (Engine.IsDedicatedServer)
+            return ServerAnswer?.Invoke(host) ?? false;
         if (IsSessionKey(host))
         {
             lock (SessionKept)

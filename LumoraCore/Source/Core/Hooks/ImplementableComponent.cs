@@ -39,7 +39,8 @@ public abstract class ImplementableComponent<C> : Component, IImplementable<C> w
 
         if (hookType == null)
         {
-            Logging.Logger.Warn($"ImplementableComponent.InstantiateHook: No hook registered for {componentType.FullName}!");
+            if (!World.HookTypes.LeftOut(componentType))
+                Logging.Logger.Warn($"ImplementableComponent.InstantiateHook: No hook registered for {componentType.FullName}!");
             return null!;
         }
 
@@ -84,7 +85,7 @@ public abstract class ImplementableComponent<C> : Component, IImplementable<C> w
                 // flush state written before startup into the hook
                 World?.UpdateManager?.RegisterHookUpdate(this);
             }
-            else
+            else if (World == null || !World.HookTypes.LeftOut(GetType()))
             {
                 Logging.Logger.Warn($"ImplementableComponent.OnStart: Hook is NULL for {GetType().Name}!");
             }

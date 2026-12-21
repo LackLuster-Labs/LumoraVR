@@ -244,6 +244,13 @@ public class Engine : IDisposable
 
     public static bool IsDedicatedServer { get; set; } = false;
 
+    // a server's content cache can sit outside its data folder, null = the data folder's own - xlinka
+    public static string? CacheFolder { get; set; }
+
+    // the server's own identity, what its user in every hosted world is while its host token holds. null off a
+    // server - xlinka
+    public AccountCard? ServerAccount { get; set; }
+
     public static string Platform => Environment.OSVersion.Platform.ToString();
 
     // the platform must identify Android because OSVersion reports Unix for both Android and Linux - xlinka
@@ -479,25 +486,35 @@ public class Engine : IDisposable
                 // hashed machine identifiers ride along with sign-in once the account service runs device checks
                 CDNClient.DeviceEvidenceProvider = Security.DeviceTraits.EvidenceAsync;
                 Security.DeviceService.Attach(CDNClient);
-                Security.DeviceAttestation.Attach(CDNClient);
+                // a rented server's chip says nothing about its owner, it never gets tied to the account - xlinka
+                if (!IsDedicatedServer)
+                    Security.DeviceAttestation.Attach(CDNClient);
                 Security.Integrity.IntegrityGuard.Attach(this);
-                AccountSettings.Attach(CDNClient);
-                CloudVariables.Attach(CDNClient);
-                Favourites.Attach(CDNClient);
-                FavouriteAvatar.Attach();
-                FavouriteHome.Attach();
-                FavouriteTrees.Attach(FavouriteKind.Inspector);
-                FavouriteKeyboard.Attach();
+                // a server signs in as its own identity for its owner, so nothing that follows a person comes along:
+                // settings, cloud values, favourites, shares, presence, friends. only the owner's worlds - xlinka
+                if (!IsDedicatedServer)
+                {
+                    AccountSettings.Attach(CDNClient);
+                    CloudVariables.Attach(CDNClient);
+                    Favourites.Attach(CDNClient);
+                    FavouriteAvatar.Attach();
+                    FavouriteHome.Attach();
+                    FavouriteTrees.Attach(FavouriteKind.Inspector);
+                    FavouriteKeyboard.Attach();
+                }
                 InventorySync.Attach(CDNClient);
-                ShareInbox.Start();
-                AccountEmail.Attach(CDNClient);
-                OnlinePresence.Attach(CDNClient);
-                // friends, requests, blocks and chats come in with the account through the client. presence goes out
-                // to friends from the focused world -xlinka
-                var platform = OnlinePresence.PlatformName(CurrentPlatform);
-                Social = new Lumora.Core.Social.SocialService(new Lumora.Core.Social.CloudSocialBackend(CDNClient), RunOnUpdate,
-                    () => Lumora.Core.Social.PresenceReporter.Build(WorldManager?.FocusedWorld, platform));
-                var cachePath = Lumora.Core.Persistence.PathResolver.Resolve("Cache");
+                if (!IsDedicatedServer)
+                {
+                    ShareInbox.Start();
+                    AccountEmail.Attach(CDNClient);
+                    OnlinePresence.Attach(CDNClient);
+                    // friends, requests, blocks and chats come in with the account through the client. presence goes out
+                    // to friends from the focused world -xlinka
+                    var platform = OnlinePresence.PlatformName(CurrentPlatform);
+                    Social = new Lumora.Core.Social.SocialService(new Lumora.Core.Social.CloudSocialBackend(CDNClient), RunOnUpdate,
+                        () => Lumora.Core.Social.PresenceReporter.Build(WorldManager?.FocusedWorld, platform));
+                }
+                var cachePath = CacheFolder ?? Lumora.Core.Persistence.PathResolver.Resolve("Cache");
                 ContentCache = new ContentCache(CDNClient, cachePath);
                 AssetCacheBudget.Start();
                 CacheSealing.Start();
@@ -516,7 +533,8 @@ public class Engine : IDisposable
                 WorldManager = new WorldManager();
                 await WorldManager.InitializeAsync(this);
                 WorldLoadingService = new WorldLoadingService(this);
-                WorldBrowsing.WorldVisits.Attach(this);
+                if (!IsDedicatedServer)
+                    WorldBrowsing.WorldVisits.Attach(this);
             }, cancellationToken);
 
             if (CDNClient != null)
@@ -539,7 +557,8 @@ public class Engine : IDisposable
             }
 
             // recording/streaming mark over the local user's name, watched off the frame
-            Photos.CaptureWatch.Start(RunOnUpdate);
+            if (!IsDedicatedServer)
+                Photos.CaptureWatch.Start(RunOnUpdate);
 
             LumoraLogger.Log("Post-initialization setup...");
             ProcessStartupArguments();
@@ -691,6 +710,15 @@ public class Engine : IDisposable
             return;
         int ticket = System.Threading.Interlocked.Increment(ref _accountRefresh);
 
+        // the server is itself in every world it hosts, never its owner, so no account lookup - xlinka
+        if (IsDedicatedServer)
+        {
+            LocalAccount = client.IsAuthenticated ? ServerAccount : null;
+            LumoraLogger.Log($"Engine: local identity is now '{LocalUserName}'{(LocalAccount != null ? " (server)" : " (no host token)")}");
+            ApplyLocalAccountToWorlds();
+            return;
+        }
+
         _ = Task.Run(async () =>
         {
             AccountCard? card = null;
@@ -792,7 +820,7 @@ public class Engine : IDisposable
                 return;
             if (card.IsSupporter == known.IsSupporter && card.SupporterTier == known.SupporterTier
                 && card.SupporterColor.Equals(known.SupporterColor) && card.SupporterStyle == known.SupporterStyle
-                && card.NameColor.Equals(known.NameColor) && card.IsStaff == known.IsStaff && card.ProfileStamp == known.ProfileStamp
+                && card.NameColor.Equals(known.NameColor) && card.IsStaff == known.IsStaff && card.Titles == known.Titles && card.ProfileStamp == known.ProfileStamp
                 && card.NameplateEffect == known.NameplateEffect && card.PictureHash == known.PictureHash && card.PictureMoves == known.PictureMoves)
                 return;
 

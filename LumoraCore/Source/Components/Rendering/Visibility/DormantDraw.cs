@@ -59,6 +59,17 @@ public sealed class DormantDraw
         if (_owner is not { } owner)
             return;
         AssetLoadOrder.Track(owner);
+        // a server has no eyes: every renderer is out of sight from the start and never wakes, no timers, no lines -
+        // xlinka
+        if (Engine.IsDedicatedServer)
+        {
+            if (!Dormant && owner.World is { IsUserspace: false })
+            {
+                Dormant = true;
+                Apply(true);
+            }
+            return;
+        }
         if (!On || _slot != null || owner.World is not { IsUserspace: false } world || owner.Slot is not { } slot)
             return;
         _sleepers = All.GetValue(world, static w => new Sleepers(w));

@@ -252,14 +252,34 @@ namespace Lumora.Core.Logging
             }
         }
 
+        // straight to the file, for lines a server already showed on its own console - xlinka
+        public static void FileOnly(LogLevel level, string message)
+        {
+            if (!WriteFile)
+                return;
+            _logQueue.Enqueue($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [{level}] {message.ReplaceLineEndings("\n    ")}");
+            _logEvent.Set();
+        }
+
         public static void StartupCheckpoint(string message)
         {
             Log(message);
             FlushLogQueue(waitForWriter: true);
         }
 
+        // off = no lumora_*.log at all, for a service whose output is kept by whatever runs it
+        public static bool WriteFile { get; set; } = true;
+
+        // null = the data folder's logs, set before the first line is written or it lands in the default
+        public static string? LogFolder { get; set; }
+
         private static void FlushLogQueue(bool waitForWriter = false)
         {
+            if (!WriteFile)
+            {
+                while (_logQueue.TryDequeue(out _)) { }
+                return;
+            }
             if (!waitForWriter && _logQueue.IsEmpty) return;
             string? file;
             lock (_fileLock)
@@ -325,6 +345,8 @@ namespace Lumora.Core.Logging
 
         private static IEnumerable<string> CandidateDirectories()
         {
+            if (!string.IsNullOrWhiteSpace(LogFolder))
+                yield return LogFolder!;
             yield return Persistence.PathResolver.LogsPath;
             yield return Path.Combine(Path.GetTempPath(), Persistence.PathResolver.FolderName, "logs");
         }
@@ -348,6 +370,15 @@ namespace Lumora.Core.Logging
         public static void Shutdown()
         {
             _cancellationTokenSource.Cancel();
+            SweepRepeats();
+            Emit(LogLevel.LOG, DateTime.Now, PreviousRun.CleanExitLine);
+            FlushLogQueue(waitForWriter: true);
+        }
+
+        // the clean shutdown mark, written now and on disk before this returns. for a stop the process may not outlive,
+        // the shutdown that follows still writes its own - xlinka
+        public static void MarkCleanExit()
+        {
             SweepRepeats();
             Emit(LogLevel.LOG, DateTime.Now, PreviousRun.CleanExitLine);
             FlushLogQueue(waitForWriter: true);

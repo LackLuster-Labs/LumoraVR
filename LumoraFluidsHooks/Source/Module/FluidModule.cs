@@ -31,7 +31,11 @@ public static class FluidModule
         try
         {
             LocaleManager.Changed += ReportOnce;
-            HookCount = World.HookTypes.RegisterFromAssembly(typeof(FluidModule).Assembly);
+            // fluid hooks draw, a server keeps the components and the data only and notes the hooks as left out -
+            // xlinka
+            HookCount = Lumora.Core.Engine.IsDedicatedServer
+                ? World.HookTypes.RegisterFromAssembly(typeof(FluidModule).Assembly, _ => false)
+                : World.HookTypes.RegisterFromAssembly(typeof(FluidModule).Assembly);
             FluidModuleData.Register();
             FluidGpu.Current = FluidGpuDevice.Instance;
         }

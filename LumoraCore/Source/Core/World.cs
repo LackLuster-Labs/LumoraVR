@@ -1061,6 +1061,7 @@ public class World : IPermissionWorldFacts
 		_dataModelPermissions.AddRule(new WorldRootProtectionRule(this));
 		_dataModelPermissions.AddRule(new UserPartProtectionRule());
 		_dataModelPermissions.AddRule(new AvatarEditProtectionRule(this));
+		_dataModelPermissions.AddRule(new PackageMarkRule());
 		_dataModelPermissions.AddRule(new SimulatedBodyRule(this));
 		Audio = new Audio.WorldAudioManager(this);
 
@@ -2010,7 +2011,8 @@ public class World : IPermissionWorldFacts
 		hostUser.IsSilenced.Value = false;
 
 		var inputInterface = Engine.Current?.InputInterface;
-		hostUser.HeadDevice.Value = inputInterface?.CurrentHeadOutputDevice ?? HeadOutputDevice.Screen;
+		hostUser.HeadDevice.Value = Engine.IsDedicatedServer ? HeadOutputDevice.Server
+			: inputInterface?.CurrentHeadOutputDevice ?? HeadOutputDevice.Screen;
 		hostUser.VRActive.Value = inputInterface?.IsVRActive ?? false;
 
 		hostUser.UserPlatform.Value = GetCurrentPlatform();
@@ -3102,7 +3104,7 @@ public class World : IPermissionWorldFacts
 		bool wearing = vr && (input?.IsHeadsetFocused ?? false);
 		if (user.PresentInHeadset.Value != wearing)
 			user.PresentInHeadset.Value = wearing;
-		var device = input?.CurrentHeadOutputDevice ?? HeadOutputDevice.Screen;
+		var device = Engine.IsDedicatedServer ? HeadOutputDevice.Server : input?.CurrentHeadOutputDevice ?? HeadOutputDevice.Screen;
 		if (user.HeadDevice.Value != device)
 			user.HeadDevice.Value = device;
 		// a focus move sets this as it happens. a world joined or opened behind another never had one and kept the
@@ -3176,7 +3178,8 @@ public class World : IPermissionWorldFacts
 
 			if (localUser != null)
 				UpdateLocalUserState(localUser);
-			if (localUser != null && !IsUserspace && _state == WorldState.Running)
+			// a server's own user has no body on purpose, nothing goes and fetches it one - xlinka
+			if (localUser != null && !IsUserspace && _state == WorldState.Running && !Engine.IsDedicatedServer)
 				_bodyWatch.Update(this, localUser);
 			if (localUser != null && !IsUserspace && _state == WorldState.Running && Time.UpdateIndex % 36 == 0)
 				Networking.Session.SessionEditConsent.Upkeep(this);
@@ -3294,7 +3297,8 @@ public class World : IPermissionWorldFacts
 				_session?.Sync?.SignalRefreshFinished();
 
 			// missing-root respawn watchdog, heals a bodyless local user. -xlinka
-			TickMissingRootWatchdog();
+			if (!Engine.IsDedicatedServer)
+				TickMissingRootWatchdog();
 		}
 		finally
 		{

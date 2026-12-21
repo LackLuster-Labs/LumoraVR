@@ -23,7 +23,9 @@ public class WorldManagerHook : IWorldManagerHook
     {
         Owner = owner;
         Instance = this;
-        MeshSurfacePacker.Install();
+        // a server uploads no meshes to pack - xlinka
+        if (!Lumora.Core.Engine.IsDedicatedServer)
+            MeshSurfacePacker.Install();
 
         Root = new Node3D();
         Root.Name = "WorldManager";

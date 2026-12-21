@@ -669,6 +669,14 @@ public sealed class VideoProvider : DynamicAssetProvider<VideoTexture>, IPlayabl
             return;
         }
 
+        // a server shows nobody a picture: no link lookup, no decoder. the player's play state still syncs to everyone - xlinka
+        if (Engine.IsDedicatedServer)
+        {
+            CancelResolve();
+            _serviceKey = null;
+            return;
+        }
+
         // an uploaded copy names its file by cloud address, if we hold it it plays from the store, otherwise it streams
         // from the content address
         var given = url;

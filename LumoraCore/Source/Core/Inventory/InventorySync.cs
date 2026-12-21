@@ -994,6 +994,11 @@ public static class InventorySync
         }
         if (answer.Error == AccountEmail.NotVerifiedCode)
             return answer;
+        // a server never moves a group's world into its owner's own inventory, the save fails and says why - xlinka
+        if (answer.Status == HttpStatusCode.Forbidden && !string.IsNullOrEmpty(row.Owner) && Engine.IsDedicatedServer)
+            return answer.Error == "no-save-right"
+                ? new ApiResponse { Status = answer.Status, Error = answer.Error, Message = "the group doesn't let this account save worlds there (no-save-right)" }
+                : answer;
         if (answer.Status == HttpStatusCode.Forbidden && !string.IsNullOrEmpty(row.Owner))
         {
             LumoraLogger.Warn($"Inventory: \"{row.Name}\" can no longer go where it was saved, so it goes in at the top of your inventory.");

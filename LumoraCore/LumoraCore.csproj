@@ -40,6 +40,7 @@
   <!-- the desktop capture backends sit in their own assembly and share the DBus wire with the media sessions -->
   <ItemGroup>
     <InternalsVisibleTo Include="LumoraDesktop" />
+    <InternalsVisibleTo Include="LumoraServer" />
   </ItemGroup>
 
   <!-- every Locale/<code>.json gets embedded, a new language needs no other change -->

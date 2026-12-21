@@ -11,6 +11,10 @@ public class HookTypeRegistry
 {
     private Dictionary<Type, Type> _componentToHook = new Dictionary<Type, Type>();
 
+    // components whose hook was left out on purpose, a server's drawing ones. no hook there is the plan, not a fault
+    // -xlinka
+    private readonly HashSet<Type> _leftOut = new();
+
     public void Register<TComponent, THook>()
         where TComponent : IImplementable
         where THook : IHook
@@ -55,14 +59,26 @@ public class HookTypeRegistry
         return GetHookType(componentType) != null;
     }
 
+    // exact type first, then up the base types, like GetHookType - xlinka
+    public bool LeftOut(Type componentType)
+    {
+        for (var type = componentType; type != null && type != typeof(object); type = type.BaseType)
+        {
+            if (_leftOut.Contains(type))
+                return true;
+        }
+        return false;
+    }
+
     public void Clear()
     {
         _componentToHook.Clear();
+        _leftOut.Clear();
     }
 
     // scans for [ImplementableHook(...)] classes and registers each declared target. returns the count so boot can
-    // sanity-check it -xlinka
-    public int RegisterFromAssembly(Assembly assembly)
+    // sanity-check it. keep leaves hook classes out, a server has no use for the ones that draw -xlinka
+    public int RegisterFromAssembly(Assembly assembly, Func<Type, bool>? keep = null)
     {
         if (assembly == null) return 0;
 
@@ -71,6 +87,7 @@ public class HookTypeRegistry
         {
             if (type.IsAbstract || !typeof(IHook).IsAssignableFrom(type))
                 continue;
+            bool kept = keep == null || keep(type);
 
             var attrs = type.GetCustomAttributes(typeof(ImplementableHookAttribute), inherit: false);
             foreach (ImplementableHookAttribute attr in attrs)
@@ -79,6 +96,11 @@ public class HookTypeRegistry
                 {
                     if (target == null) continue;
                     if (!typeof(IImplementable).IsAssignableFrom(target)) continue;
+                    if (!kept)
+                    {
+                        _leftOut.Add(target);
+                        continue;
+                    }
                     Register(target, type);
                     registered++;
                 }

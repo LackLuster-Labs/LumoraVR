@@ -1003,6 +1003,10 @@ public static class TextureVariantStore
     public static void EnsureGeneratedInBackground(LocalDB? db, string? baseLocalUri, bool isNormalMap = false, bool mipmaps = true,
         CancellationToken ct = default)
     {
+        // smaller rungs are for drawing, a server draws nothing and a joiner reads the original when a rung is missing
+        // - xlinka
+        if (Lumora.Core.Engine.IsDedicatedServer)
+            return;
         if (db == null || string.IsNullOrEmpty(baseLocalUri) || !IsOwnedLocally(db, baseLocalUri) || ct.IsCancellationRequested)
             return;
 

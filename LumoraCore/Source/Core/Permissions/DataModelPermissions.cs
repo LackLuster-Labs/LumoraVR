@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using Lumora.Core.Networking.Sync;
 using Lumora.Warden;
 using LumoraLogger = Lumora.Core.Logging.Logger;
 
@@ -271,20 +272,11 @@ public sealed class DataModelPermissionController
             return;
         }
 
-        foreach (var entry in config.Assignments)
-        {
-            if (entry == null || entry.IsDestroyed || string.IsNullOrWhiteSpace(entry.Role.Value))
-                continue;
+        AddAssignments(config.Assignments);
+        // a server's rows go after the world's own so they win while it hosts, and never reach a save - xlinka
+        AddAssignments(config.ServerAssignments);
 
-            _policy.Assignments.Add(new PermissionAssignment
-            {
-                MachineKey = entry.MachineId.Value,
-                AccountKey = entry.AccountId.Value,
-                RoleName = entry.Role.Value
-            });
-        }
-
-        foreach (var entry in config.RoleCaps)
+        foreach (var entry in ServerCapsAfter(config))
         {
             if (entry == null || entry.IsDestroyed || string.IsNullOrWhiteSpace(entry.Role.Value))
                 continue;
@@ -319,7 +311,7 @@ public sealed class DataModelPermissionController
             });
         }
 
-        _policy.DefaultJoinerRole = config.DefaultJoinerRole.Value;
+        _policy.DefaultJoinerRole = config.ServerArrivalRole.Value.Length > 0 ? config.ServerArrivalRole.Value : config.DefaultJoinerRole.Value;
 
         // policy first, an arrival row naming a host made role only resolves once the gate knows the role
         _engine.ApplyPolicy(_policy);
@@ -332,10 +324,36 @@ public sealed class DataModelPermissionController
     private void PushDefaultRoles(WorldPermissionConfig? config)
     {
         var mode = _engine.Mode;
+        string? server = config?.ServerArrivalRole.Value is { Length: > 0 } arrival ? arrival : null;
         PushDefaultRole(mode, DataModelAccessClass.Anonymous, config?.AnonymousRole.Value);
-        PushDefaultRole(mode, DataModelAccessClass.Visitor, config?.VisitorRole.Value);
-        PushDefaultRole(mode, DataModelAccessClass.Contact, config?.ContactRole.Value);
-        PushDefaultRole(mode, DataModelAccessClass.Group, config?.GroupRole.Value);
+        PushDefaultRole(mode, DataModelAccessClass.Visitor, server ?? config?.VisitorRole.Value);
+        PushDefaultRole(mode, DataModelAccessClass.Contact, server ?? config?.ContactRole.Value);
+        PushDefaultRole(mode, DataModelAccessClass.Group, server ?? config?.GroupRole.Value);
+    }
+
+    private void AddAssignments(SyncList<PermissionRoleAssignment> rows)
+    {
+        foreach (var entry in rows)
+        {
+            if (entry == null || entry.IsDestroyed || string.IsNullOrWhiteSpace(entry.Role.Value))
+                continue;
+
+            _policy.Assignments.Add(new PermissionAssignment
+            {
+                MachineKey = entry.MachineId.Value,
+                AccountKey = entry.AccountId.Value,
+                RoleName = entry.Role.Value
+            });
+        }
+    }
+
+    // a role's rows apply in turn, so a server's Deny after the world's own takes - xlinka
+    private static IEnumerable<PermissionRoleCapEntry> ServerCapsAfter(WorldPermissionConfig config)
+    {
+        foreach (var entry in config.RoleCaps)
+            yield return entry;
+        foreach (var entry in config.ServerCaps)
+            yield return entry;
     }
 
     private void PushDefaultRole(WorldMode mode, DataModelAccessClass accessClass, string? roleName)

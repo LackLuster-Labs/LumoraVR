@@ -36,11 +36,24 @@ public sealed class WorldPermissionConfig : Component
     [Group("Roles")]
     public readonly SyncList<PermissionRoleDefinition> RoleList;
 
+    // what a server's own config lays over the world while it hosts it. everyone sees it so every screen agrees with
+    // the host, and it never goes into a save, the world keeps what it had. after the rows above on the wire - xlinka
+    [Group("Server")]
+    [NonPersistent]
+    public readonly SyncList<PermissionRoleAssignment> ServerAssignments;
+    [NonPersistent]
+    public readonly SyncList<PermissionRoleCapEntry> ServerCaps;
+    [NonPersistent]
+    public readonly Sync<string> ServerArrivalRole;
+
     public WorldPermissionConfig()
     {
         Assignments = new SyncList<PermissionRoleAssignment>();
         RoleCaps = new SyncList<PermissionRoleCapEntry>();
         RoleList = new SyncList<PermissionRoleDefinition>();
+        ServerAssignments = new SyncList<PermissionRoleAssignment>();
+        ServerCaps = new SyncList<PermissionRoleCapEntry>();
+        ServerArrivalRole = new Sync<string>(this, string.Empty);
         DefaultJoinerRole = new Sync<string>(this, string.Empty);
         AnonymousRole = new Sync<string>(this, string.Empty);
         VisitorRole = new Sync<string>(this, string.Empty);
@@ -57,6 +70,7 @@ public sealed class WorldPermissionConfig : Component
         VisitorRole.Value = string.Empty;
         ContactRole.Value = string.Empty;
         GroupRole.Value = string.Empty;
+        ServerArrivalRole.Value = string.Empty;
     }
 
     public override void OnAwake()
@@ -90,6 +104,10 @@ public sealed class WorldPermissionConfig : Component
         RoleCaps.ElementsRemoved += (_, _, _) => Republish();
         RoleList.ElementsAdded += (list, index, count) => TrackRoles(list, index, count);
         RoleList.ElementsRemoved += (_, _, _) => Republish();
+        ServerAssignments.ElementsAdded += (list, index, count) => TrackAssignments(list, index, count);
+        ServerAssignments.ElementsRemoved += (_, _, _) => Republish();
+        ServerCaps.ElementsAdded += (list, index, count) => TrackCaps(list, index, count);
+        ServerCaps.ElementsRemoved += (_, _, _) => Republish();
     }
 
     private void TrackRoles(SyncElementList<PermissionRoleDefinition> list, int index, int count)

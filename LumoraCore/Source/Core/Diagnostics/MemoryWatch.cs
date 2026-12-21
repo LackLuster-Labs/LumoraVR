@@ -89,6 +89,13 @@ public static class MemoryWatch
             long inUse = info.HeapSizeBytes - info.FragmentedBytes;
             long video = Volatile.Read(ref _videoBytes);
             long outside = total - info.TotalCommittedBytes - video;
+            // a server has no card and compiles nothing, the line keeps to memory - xlinka
+            if (Engine.IsDedicatedServer)
+            {
+                Logging.Logger.Log($"MemoryWatch: {total >> 20} MB private (was {was}, peak {peak >> 20}), {working >> 20} MB in RAM; managed {inUse >> 20} MB in use, "
+                    + $"{info.TotalCommittedBytes >> 20} MB committed; {outside >> 20} MB elsewhere" + NativeMemorySplit.Describe(info.TotalCommittedBytes, video));
+                return;
+            }
             Logging.Logger.Log($"MemoryWatch: {total >> 20} MB private (was {was}, peak {peak >> 20}), {working >> 20} MB in RAM; managed {inUse >> 20} MB in use, "
                 + $"{info.TotalCommittedBytes >> 20} MB committed; device {video >> 20} MB; {outside >> 20} MB elsewhere"
                 + NativeMemorySplit.Describe(info.TotalCommittedBytes, video)

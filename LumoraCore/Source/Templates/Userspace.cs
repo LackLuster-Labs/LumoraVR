@@ -62,6 +62,16 @@ namespace Lumora.Core.Templates
             return world;
         }
 
+        // a server has nobody in front of it: an empty private space, only there because opening worlds runs through
+        // one. no dash, keyboard, chat or pointer rig - xlinka
+        public static World SetupMinimal(Engine engine)
+        {
+            var world = World.CreateUserspace(engine, _ => { });
+            engine.WorldManager.UserspaceWorld = world;
+            Logger.Log("Userspace: minimal userspace for a server");
+            return world;
+        }
+
         // built-in keyboard, parked hidden. also the fallback when a favourite keyboard goes away
         public static Slot SpawnKeyboard(Slot userspaceRoot)
         {

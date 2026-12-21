@@ -277,7 +277,8 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
                 return;
             }
 
-            bool previews = chain.Count > 1 && !cached;
+            // a server only loads a picture something reads, straight to the exact one - xlinka
+            bool previews = chain.Count > 1 && !cached && !Lumora.Core.Engine.IsDedicatedServer;
 
             // peer-owned or cloud with no local original = one gather at a time, small rung first, both at once share
             // a pipe
@@ -415,7 +416,7 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
         }
 
         // nothing on screen yet, push a small copy first so something shows while the full one is filtered and compressed
-        var preview = _deliveredRank < 0 && sheet == null ? SubmitPreview(rgba, width, height, metadata) : null;
+        var preview = _deliveredRank < 0 && sheet == null && !Lumora.Core.Engine.IsDedicatedServer ? SubmitPreview(rgba, width, height, metadata) : null;
 
         // reduced under the cap = the rung of that size, decoded from source
         var original = new TextureVariantId(reduced ? descriptor.MaxSize : 0, descriptor.GenerateMipmaps, descriptor.Compression);

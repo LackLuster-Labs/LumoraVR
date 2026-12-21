@@ -49,6 +49,12 @@ public static class TextureStreaming
     public static void Configure(bool on)
     {
         On = on;
+        // a server holds no pictures on a card, nothing to say - xlinka
+        if (Lumora.Core.Engine.IsDedicatedServer)
+        {
+            On = false;
+            return;
+        }
         LumoraLogger.Log(on
             ? "TextureStreaming: on, pictures 2048 and up keep on the card only the levels their nearest view can show, a picture no shader samples keeps its last levels (--no-texture-streaming turns it off)"
             : "TextureStreaming: off (--no-texture-streaming), every picture keeps its whole chain on the card");

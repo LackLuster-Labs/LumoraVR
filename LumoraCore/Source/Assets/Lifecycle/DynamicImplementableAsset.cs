@@ -52,14 +52,14 @@ public static class AssetHookRegistry
     public static void Clear() => _assetToHook.Clear();
 
     // same as HookTypeRegistry.RegisterFromAssembly, asset side -xlinka
-    public static int RegisterFromAssembly(Assembly assembly)
+    public static int RegisterFromAssembly(Assembly assembly, Func<Type, bool>? keep = null)
     {
         if (assembly == null) return 0;
 
         int registered = 0;
         foreach (var type in assembly.GetTypes())
         {
-            if (type.IsAbstract || !typeof(IAssetHook).IsAssignableFrom(type))
+            if (type.IsAbstract || !typeof(IAssetHook).IsAssignableFrom(type) || (keep != null && !keep(type)))
                 continue;
 
             var attrs = type.GetCustomAttributes(typeof(ImplementableHookAttribute), inherit: false);

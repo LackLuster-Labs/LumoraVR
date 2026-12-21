@@ -148,6 +148,15 @@ public static class PixelBuffers
             Logger.Log(line);
     }
 
+    public static PixelBufferStats Stats
+    {
+        get
+        {
+            lock (Gate)
+                return new PixelBufferStats(_keptBytes, _reused, _reusedBytes, _made, _madeBytes, _returned);
+        }
+    }
+
     private static string DescribeLocked() =>
         $"{_reused} large picture buffers used again ({_reusedBytes >> 20} MB not made again), {_made} made ({_madeBytes >> 20} MB), "
         + $"{_returned} handed back, {_keptBytes >> 20} MB waiting";
