@@ -102,7 +102,7 @@ internal static class SocialPlaces
         if (said != null)
             place.Line = said;
         else if (session != null)
-            place.Line = SocialText.Pair(SocialText.PeopleOf(session.People, session.Capacity).Resolve(), AccessOf(session.Access)).Resolve();
+            place.Line = SocialText.Pair(SocialText.PeopleOf(session.People, session.Capacity).Resolve(), AccessOf(session.Access, session.MembersOnly)).Resolve();
         else
             place.Line = best is FriendDoor.Ask or FriendDoor.Asked ? SocialText.Shut.Resolve()
                 : best == FriendDoor.Join ? PeopleFormat.StatusLabel(place.Way!.Presence?.Mode) : FriendJoinAccess.Reason(place.Way!.Presence).Resolve();
@@ -119,7 +119,7 @@ internal static class SocialPlaces
         _ => 6,
     };
 
-    private static string AccessOf(SessionVisibility access) => (access switch
+    private static string AccessOf(SessionVisibility access, bool membersOnly) => (membersOnly ? AccessLabels.MembersOnly : access switch
     {
         SessionVisibility.Public => SocialText.OpenToAll,
         SessionVisibility.Contacts => SocialText.FriendsOnly,

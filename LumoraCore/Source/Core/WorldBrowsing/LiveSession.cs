@@ -44,6 +44,8 @@ public sealed class LiveSession
     public string Mode { get; }
     public string GroupId { get; }
     public string GroupTag { get; }
+    // a group session only members (or friends of members) may join, see GroupSessionTags.IsMembersOnly - xlinka
+    public bool MembersOnly { get; }
     public string Language { get; }
     public string Category { get; }
     public IReadOnlyList<string> Moods { get; }
@@ -71,6 +73,7 @@ public sealed class LiveSession
         GroupSessionTags.TryRead(entry.Tags, out var groupId, out var groupTag);
         GroupId = groupId;
         GroupTag = groupTag;
+        MembersOnly = GroupSessionTags.IsMembersOnly(entry.Tags);
         SessionListingTags.Read(entry.Tags, out var language, out var category, out var moods);
         Language = language;
         Category = category;

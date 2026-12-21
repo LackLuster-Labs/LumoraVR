@@ -59,7 +59,8 @@ public class WorldManager : IDisposable
     // throttle only once another world holds focus, worlds start as Background, throttling the boot window starves
     // the rig and Root spawn. userspace never throttled. a world settling into focus runs full rate -xlinka
     private bool IsThrottledBackgroundWorld(World world)
-        => world.Focus == World.WorldFocus.Background
+        => !Engine.IsDedicatedServer
+           && world.Focus == World.WorldFocus.Background
            && _focusedWorld != null && !_focusedWorld.IsDestroyed
            && !ReferenceEquals(world, _focusedWorld)
            && !ReferenceEquals(world, _userspaceWorld)
@@ -340,6 +341,7 @@ public class WorldManager : IDisposable
                 : World.WorldAccessLevel.GroupPublic;
         }
         GroupSessionTags.Stamp(w.Session?.Metadata?.Tags, group.GroupId, group.GroupTag);
+        GroupSessionTags.StampAccess(w.Session?.Metadata?.Tags, group.GroupId, config.AccessLevel.Value);
 
         var root = w.RootSlot;
         if (root != null && root.GetComponent<Components.GroupHostRoster>() == null)
@@ -349,12 +351,12 @@ public class WorldManager : IDisposable
     private static string LocalHostName => Engine.Current?.LocalUserName ?? Environment.MachineName;
 
     public World HostNewWorld(string templateName, string worldName, World.WorldAccessLevel access, int maxUsers,
-        WorldMode mode = WorldMode.Builder, GroupHosting? group = null, bool focus = true, bool mature = false)
+        WorldMode mode = WorldMode.Builder, GroupHosting? group = null, bool focus = true, bool mature = false, ushort? port = null)
     {
-        ushort port = SimpleIpHelpers.HostingPortUdp();
+        ushort chosenPort = port ?? SimpleIpHelpers.HostingPortUdp();
         access = SettingsCatalog.DefaultJoinLevel.Clamp(access);
         var announced = group != null ? SessionVisibility.Public : WorldSettings.ToVisibility(access);
-        var world = StartTemplateSession(worldName, port, LocalHostName, templateName, announced, System.Math.Max(1, maxUsers), mode, group, access, mature);
+        var world = StartTemplateSession(worldName, chosenPort, LocalHostName, templateName, announced, System.Math.Max(1, maxUsers), mode, group, access, mature);
         if (world != null && focus)
             SwitchToWorld(world);
         return world!;
@@ -387,14 +389,14 @@ public class WorldManager : IDisposable
     }
 
     public World OpenSavedWorld(string path, string worldName = null!, bool fromCloudRecord = false,
-        World.WorldAccessLevel? access = null, Action<World>? loaded = null, bool focus = true)
+        World.WorldAccessLevel? access = null, Action<World>? loaded = null, bool focus = true, ushort? fixedPort = null)
     {
         if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path))
             return null!;
 
         var name = string.IsNullOrEmpty(worldName) ? System.IO.Path.GetFileNameWithoutExtension(path) : worldName;
         var level = SettingsCatalog.DefaultJoinLevel.Clamp(access ?? EngineSettings.DefaultJoinLevel);
-        ushort port = SimpleIpHelpers.HostingPortUdp();
+        ushort port = fixedPort ?? SimpleIpHelpers.HostingPortUdp();
         // read + decompress + parse on a task, integrate on the world thread once it lands
         var world = StartSessionDeferred(name, port, LocalHostName, "", SessionVisibility.Private,
             16,

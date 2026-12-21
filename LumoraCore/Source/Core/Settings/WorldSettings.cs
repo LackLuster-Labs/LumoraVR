@@ -210,7 +210,14 @@ public sealed class WorldSettings : Component
             var visibility = ToVisibility(AccessLevel.Value, HostGroupId.Value.Length > 0);
             using (WorldConfigEdit.Enter())
                 IsPublic.Value = visibility == SessionVisibility.Public;
-            World.Session?.SetVisibility(visibility);
+            // a group tier change keeps the listing Public, the access tag is what moves, so it goes out now - xlinka
+            var session = World.Session;
+            string? before = session?.Metadata?.Tags?.Find(t => t.StartsWith("groupaccess:", System.StringComparison.OrdinalIgnoreCase));
+            session?.UpdateMetadata(metadata => GroupSessionTags.StampAccess(metadata.Tags, HostGroupId.Value, AccessLevel.Value));
+            string? after = session?.Metadata?.Tags?.Find(t => t.StartsWith("groupaccess:", System.StringComparison.OrdinalIgnoreCase));
+            session?.SetVisibility(visibility);
+            if (!string.Equals(before, after, System.StringComparison.Ordinal))
+                session?.RefreshListing();
         };
 
         ApplyHiddenFromLists();

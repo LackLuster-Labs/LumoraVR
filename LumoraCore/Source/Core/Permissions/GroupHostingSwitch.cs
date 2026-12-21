@@ -27,7 +27,13 @@ public static class GroupHostingSwitch
                 ? group!.MembersOnly ? World.WorldAccessLevel.GroupMembers : World.WorldAccessLevel.GroupPublic
                 : SettingsCatalog.DefaultJoinLevel.Clamp(fallback);
         }
-        world.Session?.UpdateMetadata(metadata => GroupSessionTags.Stamp(metadata.Tags, id, group?.GroupTag ?? string.Empty));
+        var level = config.AccessLevel.Value;
+        world.Session?.UpdateMetadata(metadata =>
+        {
+            GroupSessionTags.Stamp(metadata.Tags, id, group?.GroupTag ?? string.Empty);
+            GroupSessionTags.StampAccess(metadata.Tags, id, level);
+        });
+        world.Session?.RefreshListing();
 
         var root = world.RootSlot;
         var roster = root?.GetComponent<Components.GroupHostRoster>();

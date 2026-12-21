@@ -374,7 +374,7 @@ public sealed class DebugScreen : DashboardScreen
         bool changed = _session.Set(0, world?.WorldName?.Value ?? "-");
         changed |= _session.Set(1, meta?.SessionId ?? "-");
         changed |= _session.Set(2, (world?.IsAuthority == true ? Word("Host", "Host") : Word("Guest", "Guest")).Resolve());
-        changed |= _session.Set(3, meta == null ? "-" : Access(meta.Visibility).Resolve());
+        changed |= _session.Set(3, meta == null ? "-" : (GroupSessionTags.IsMembersOnly(meta.Tags) ? AccessLabels.MembersOnly : Access(meta.Visibility)).Resolve());
         changed |= _session.Set(4, world?.GetAllUsers()?.Count ?? 0);
         changed |= _session.Set(5, sync == null ? "-" : sync.SyncRate + " Hz");
         changed |= _queues.Set(4, transferer.UploadJobCount);

@@ -190,7 +190,7 @@ internal sealed class WorldSessionLine
         var words = new List<string>(6);
         if (session.Mature)
             words.Add(Mature.Resolve());
-        words.Add(AccessWord(session.Access));
+        words.Add(AccessWord(session.Access, session.MembersOnly));
         if (session.Language.Length > 0)
             words.Add(WorldBrowsingWords.Language(session.Language));
         if (session.Category.Length > 0)
@@ -212,7 +212,8 @@ internal sealed class WorldSessionLine
         return string.Join(", ", parts);
     }
 
-    internal static string AccessWord(SessionVisibility access) => (access switch
+    // a members only group session lists as Public, its access tag says who it really takes - xlinka
+    internal static string AccessWord(SessionVisibility access, bool membersOnly = false) => (membersOnly ? AccessLabels.MembersOnly : access switch
     {
         SessionVisibility.Private => AccessPrivate,
         SessionVisibility.LAN => AccessLan,

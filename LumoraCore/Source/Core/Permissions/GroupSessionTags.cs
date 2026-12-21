@@ -13,6 +13,45 @@ public static class GroupSessionTags
 {
     private const string IdPrefix = "group:";
     private const string TagPrefix = "grouptag:";
+    private const string AccessPrefix = "groupaccess:";
+
+    // who a group session lets in, every group tier lists as Public so this is how the service tells them apart -
+    // xlinka
+    public const string AccessMembers = "groupaccess:members";
+    public const string AccessPlus = "groupaccess:plus";
+    public const string AccessOpen = "groupaccess:open";
+
+    public static string? AccessTag(World.WorldAccessLevel level) => level switch
+    {
+        World.WorldAccessLevel.GroupMembers => AccessMembers,
+        World.WorldAccessLevel.GroupPlus => AccessPlus,
+        World.WorldAccessLevel.GroupPublic => AccessOpen,
+        _ => null,
+    };
+
+    // the access tag follows the level, a session on no group or off the group tiers carries none - xlinka
+    public static void StampAccess(List<string>? tags, string? groupId, World.WorldAccessLevel level)
+    {
+        if (tags == null)
+            return;
+        tags.RemoveAll(t => t != null && t.StartsWith(AccessPrefix, StringComparison.OrdinalIgnoreCase));
+        if (string.IsNullOrWhiteSpace(groupId) || AccessTag(level) is not { } tag)
+            return;
+        tags.Add(tag);
+    }
+
+    // members only or members plus friends of members, anything else (open or untagged) reads as open - xlinka
+    public static bool IsMembersOnly(IEnumerable<string>? tags)
+    {
+        if (tags == null)
+            return false;
+        foreach (var tag in tags)
+        {
+            if (string.Equals(tag, AccessMembers, StringComparison.OrdinalIgnoreCase) || string.Equals(tag, AccessPlus, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
 
     public static string IdTag(string groupId) => IdPrefix + groupId;
 
@@ -27,7 +66,8 @@ public static class GroupSessionTags
 
         tags.RemoveAll(t => t != null
             && (t.StartsWith(IdPrefix, StringComparison.OrdinalIgnoreCase)
-                || t.StartsWith(TagPrefix, StringComparison.OrdinalIgnoreCase)));
+                || t.StartsWith(TagPrefix, StringComparison.OrdinalIgnoreCase)
+                || t.StartsWith(AccessPrefix, StringComparison.OrdinalIgnoreCase)));
 
         if (string.IsNullOrWhiteSpace(groupId))
             return;
