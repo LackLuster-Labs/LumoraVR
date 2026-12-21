@@ -612,7 +612,7 @@ public sealed partial class QuickWorldPage : QuickPage
             (!signedIn ? QuickWorldLocale.SaveSignedOut : saved ? QuickWorldLocale.SavedTip : QuickWorldLocale.SaveTip).Resolve());
         Show(_pin!.Slot, Pinnable(entry));
         _pin.Set(QuickPins.Has(QuickPins.Kind.World, entry.Key) ? QuickWorldLocale.PinOff : QuickWorldLocale.PinOn);
-        Show(_more!.Slot, entry.Published);
+        Show(_more!.Slot, entry.Published || UrlOf(entry) != null);
         Show(_actions!, Pinnable(entry));
     }
 }

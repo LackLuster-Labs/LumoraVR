@@ -384,6 +384,8 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
             case InventoryEntryKind.World:
                 if (!entry.IsLink && _access.CanChange())
                     AddBarButton(tools, WorldsPublishLabel, TabFill, () => PublishWorld(entry));
+                if (Lumora.Core.ServerWorldUrl.For(entry) is { } url)
+                    AddBarButton(tools, Lumora.Core.ServerWorldUrl.Label, TabFill, () => CopyWorldUrl(url));
                 AddBarButton(tools, InventoryScreenLocale.Orb, TabFill, () => SpawnWorldOrb(entry));
                 AddBarButton(tools, InventoryScreenLocale.Open, AccentColor, () => OpenWorld(entry));
                 break;

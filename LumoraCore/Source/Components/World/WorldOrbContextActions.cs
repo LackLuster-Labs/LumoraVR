@@ -26,6 +26,7 @@ public sealed class WorldOrbContextActions : ContextMenuOffer
     private static readonly float[] PortalFill = { 0.20f, 0.12f, 0.32f, 0.92f };
     private static readonly float[] BlockedFill = { 0.22f, 0.16f, 0.16f, 0.92f };
     private static readonly float[] PublishFill = { 0.14f, 0.26f, 0.20f, 0.92f };
+    private static readonly float[] CopyFill = { 0.12f, 0.25f, 0.23f, 0.92f };
 
     private static readonly LocaleText JoinLabel = "Worlds.Published.Join".AsLocale("Join");
     private static readonly LocaleText HostLabel = "Worlds.Orb.Menu.Host".AsLocale("Host");
@@ -75,7 +76,29 @@ public sealed class WorldOrbContextActions : ContextMenuOffer
                 OnPressed = _ => orb.OpenHostAs(),
             });
             AddPublish(page, orb);
+            AddCopyUrl(page, orb);
         }
+    }
+
+    private static void AddCopyUrl(ContextMenuPage page, WorldOrb orb)
+    {
+        if (ServerWorldUrl.For(orb) is not { } url)
+            return;
+        page.AddItem(new ContextMenuItem
+        {
+            Group = ContextMenuGroup.Held,
+            Colour = RingColour.WorldCopyUrl,
+            IconPath = "copy",
+            Label = ServerWorldUrl.Label.Resolve(),
+            Hint = RingHints.WorldCopyUrl.Resolve(),
+            FillColor = CopyFill,
+            OnPressed = _ =>
+            {
+                bool copied = ServerWorldUrl.Copy(url);
+                ToolNotice.Say(orb.World, orb.DisplayName.Value, (copied ? ServerWorldUrl.Copied : ServerWorldUrl.Failed).Resolve(),
+                    copied ? DashTheme.Positive : DashTheme.Warning);
+            },
+        });
     }
 
     // saved world always hosts. a published one joins wherever its users are, so the label shows that and tracks the

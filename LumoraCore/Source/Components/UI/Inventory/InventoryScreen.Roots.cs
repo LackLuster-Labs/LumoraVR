@@ -542,4 +542,10 @@ public sealed partial class InventoryScreen
         clipboard.SetText(text);
         SetStatus(InventoryScreenLocale.LinkCopied.Resolve(), DashTheme.TextDim);
     }
+
+    private void CopyWorldUrl(string url)
+    {
+        bool copied = Lumora.Core.ServerWorldUrl.Copy(url);
+        SetStatus((copied ? Lumora.Core.ServerWorldUrl.Copied : Lumora.Core.ServerWorldUrl.Failed).Resolve(), copied ? DashTheme.TextDim : DashTheme.Warning);
+    }
 }

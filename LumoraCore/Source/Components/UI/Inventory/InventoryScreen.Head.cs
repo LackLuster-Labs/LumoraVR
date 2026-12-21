@@ -201,6 +201,7 @@ public sealed partial class InventoryScreen
         ["Inventory.Merge.Button"] = "check",
         ["Dialog.Cancel"] = "close",
         ["Worlds.Published.Publish"] = "broadcast",
+        ["Worlds.CopyUrl"] = "copy",
     };
 
     private static string? IconOf(string? key)

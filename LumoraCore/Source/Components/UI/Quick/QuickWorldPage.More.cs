@@ -9,6 +9,7 @@ using Helio.UI.Listing;
 using Lumora.Core.Components.UI.Worlds;
 using Lumora.Core.Localization;
 using Lumora.Core.Math;
+using Lumora.Core.WorldBrowsing;
 
 namespace Lumora.Core.Components.UI;
 
@@ -24,6 +25,9 @@ public sealed partial class QuickWorldPage
     private Text? _tagHead;
     private readonly List<(Slot Slot, BigAction Button, string Tag)> _tags = new();
     private BigAction? _report;
+    private BigAction? _serverCopy;
+    private DateTime _copiedUntil;
+    private bool _copyFailed;
     private Slot? _formHost;
     private WorldReportForm? _form;
     private int _factCount;
@@ -75,6 +79,8 @@ public sealed partial class QuickWorldPage
         _tagHead.HitTarget.Value = false;
         LocaleTextRegistry.Bind(_tagHead, QuickWorldLocale.FactTags);
         _facts.ActiveSelf.Value = false;
+        _serverCopy = new BigAction(dash, Part(body, "CopyUrl"), "copy", ServerWorldUrl.Label, ActionColour.Of(ActionColour.CopyWorldUrl), BigAction.Look.Plain, PressCopyUrl, centred: true);
+        _serverCopy.Slot.ActiveSelf.Value = false;
         _report = new BigAction(dash, Part(body, "Report"), "alert", WorldReportForm.Report, ActionColour.Of(ActionColour.Report), BigAction.Look.Plain, PressReport, centred: true);
         _report.Slot.ActiveSelf.Value = false;
         _formHost = Part(body, "FormHost");
@@ -129,11 +135,43 @@ public sealed partial class QuickWorldPage
         Poll();
     }
 
+    private void PressCopyUrl()
+    {
+        if (_entry is not { } entry || UrlOf(entry) is not { } url)
+            return;
+        bool copied = ServerWorldUrl.Copy(url);
+        if (Rich)
+        {
+            Worlds?.Say((copied ? ServerWorldUrl.Copied : ServerWorldUrl.Failed).Resolve(), warn: !copied);
+            return;
+        }
+        _copyFailed = !copied;
+        _copiedUntil = DateTime.UtcNow.AddSeconds(2);
+        Poll();
+        World?.RunInSeconds(2.1f, Poll);
+    }
+
+    // a world open here goes by what it was opened from, a published one by its id, your own save by its place - xlinka
+    internal static string? UrlOf(QuickWorldEntry entry)
+    {
+        if (entry.Open is { IsDestroyed: false } open)
+            return ServerWorldUrl.For(open);
+        if (entry.Published)
+            return WorldDirectory.RefusalOf(entry.WorldId!) == null ? ServerWorldUrl.Published(entry.WorldId!) : null;
+        if (entry.IsSave && InventorySync.Account is { Length: > 0 } me)
+            return ServerWorldUrl.Item(me, entry.ItemFolder ?? Inventory.Root, entry.ItemId!);
+        return null;
+    }
+
     private void PollMore(QuickWorldEntry entry)
     {
         bool reporting = _moreOpen && _form?.IsOpen == true;
-        Show(_facts!, _moreOpen && !reporting);
-        Show(_report!.Slot, _moreOpen && !reporting);
+        Show(_facts!, _moreOpen && !reporting && entry.Published);
+        Show(_report!.Slot, _moreOpen && !reporting && entry.Published);
+        Show(_serverCopy!.Slot, _moreOpen && !reporting && UrlOf(entry) != null);
+        bool flipped = DateTime.UtcNow < _copiedUntil;
+        _serverCopy.Set(!flipped ? ServerWorldUrl.Label : _copyFailed ? ServerWorldUrl.FailedShort : ServerWorldUrl.CopiedShort,
+            !flipped ? "copy" : _copyFailed ? "alert" : "check");
         Show(_formHost!, reporting);
         _more!.Set(_moreOpen ? QuickLocale.Back : QuickWorldLocale.More, _moreOpen ? "back" : "more");
         if (!_moreOpen)
@@ -203,6 +241,8 @@ public sealed partial class QuickWorldPage
             return y;
         if (_formHost!.ActiveSelf.Value)
             return Place(_formHost, x, y, width, _formTall);
+        if (!_facts!.ActiveSelf.Value)
+            return _serverCopy!.Slot.ActiveSelf.Value ? Place(_serverCopy.Slot, x, y, width, BigAction.Height) : y;
         float inner = CardPad + 28f + _factCount * FactHeight;
         if (_tags.Count > 0)
         {
@@ -225,6 +265,11 @@ public sealed partial class QuickWorldPage
             inner += TagHeight;
         }
         y = Place(_facts!, x, y, width, inner + CardPad);
-        return Place(_report!.Slot, x, y, width, BigAction.Height);
+        if (!_serverCopy!.Slot.ActiveSelf.Value)
+            return Place(_report!.Slot, x, y, width, BigAction.Height);
+        // side by side, two centred ones stacked start their icons at different x - xlinka
+        float half = (width - 8f) * 0.5f;
+        Place(_serverCopy.Slot, x, y, half, BigAction.Height);
+        return Place(_report!.Slot, x + half + 8f, y, half, BigAction.Height);
     }
 }

@@ -31,6 +31,7 @@ public static class ActionColour
     public const int Focus = 0;
     public const int Publish = 9;
     public const int Portal = 5;
+    public const int CopyWorldUrl = 2;
 
     // dock, top to bottom
     public const int Workspace = 2;

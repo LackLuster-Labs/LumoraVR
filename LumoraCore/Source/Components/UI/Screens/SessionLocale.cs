@@ -127,6 +127,8 @@ public static class SessionLocale
     public static readonly LocaleText SaveFailed = "Session.Settings.SaveFailed".AsLocale("Save failed");
     public static readonly LocaleText Publish = "Session.Settings.Publish".AsLocale("Publish this world");
     public static readonly LocaleText PublishButton = "Session.Settings.Publish.Button".AsLocale("Publish");
+    public static readonly LocaleText WorldUrl = "Session.Settings.WorldUrl".AsLocale("Host on a server");
+    public static LocaleText WorldUrlHint(string url) => "Session.Settings.WorldUrl.Hint".AsLocale("Put it in a server's config.json as a world: {0}", url);
     public static readonly LocaleText Uploading = "Session.Settings.Uploading".AsLocale("Uploading…");
     public static readonly LocaleText SignInFirst = "Session.Settings.SignInFirst".AsLocale("Sign in first");
     public static readonly LocaleText On = "Session.Settings.On".AsLocale("On");

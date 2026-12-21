@@ -332,6 +332,18 @@ public sealed partial class SessionScreen
             };
             AddSaving(publish);
         }
+        if (Lumora.Core.ServerWorldUrl.For(world) is { } url)
+        {
+            ListingAction? copyUrl = null;
+            copyUrl = new ListingAction("save.worldurl", SessionLocale.WorldUrl)
+            {
+                DetailText = SessionLocale.WorldUrlHint(url),
+                ButtonLabel = Lumora.Core.ServerWorldUrl.Label,
+                Invoke = () => ShowActionResult(copyUrl!, Lumora.Core.ServerWorldUrl.Label,
+                    Lumora.Core.ServerWorldUrl.Copy(url) ? Lumora.Core.ServerWorldUrl.CopiedShort : Lumora.Core.ServerWorldUrl.FailedShort),
+            };
+            AddSaving(copyUrl);
+        }
         AddSaving(Slider(world, "save.autosave", SessionLocale.Autosave, SessionLocale.NotActive, 0f, 600f, 30f,
             () => config.AutoSaveInterval.Value, v => config.AutoSaveInterval.Value = v,
             v => v <= 0f ? SessionLocale.Off.Resolve() : Duration(v)));

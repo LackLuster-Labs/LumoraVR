@@ -75,6 +75,7 @@ public sealed partial class QuickWorldPage
     private BigAction? _portal;
     private BigAction? _manage;
     private BigAction? _publish;
+    private BigAction? _copyUrl;
     private BigAction? _close;
     private BigAction? _tell;
     private Slot? _keepHost;
@@ -106,6 +107,7 @@ public sealed partial class QuickWorldPage
         "portal" => _portal,
         "manage" => _manage,
         "publish" => _publish,
+        "copyurl" => _copyUrl,
         "close" => _close,
         "report" => _tell,
         _ => null,
@@ -135,6 +137,7 @@ public sealed partial class QuickWorldPage
         _portal = Do(dash, "Portal", "leave", PortalLabel, ActionColour.Of(ActionColour.Portal), () => _portalPress?.Invoke());
         _manage = Do(dash, "Manage", "settings", ManageLabel, ActionColour.Of(ActionColour.Publish), () => Worlds?.Manage(_entry!));
         _publish = Do(dash, "Publish", "broadcast", PublishLabel, ActionColour.Of(ActionColour.Publish), PressPublish);
+        _copyUrl = Do(dash, "CopyUrl", "copy", ServerWorldUrl.Label, ActionColour.Of(ActionColour.CopyWorldUrl), PressCopyUrl);
         _close = Do(dash, "Close", "close", CloseLabel, ActionColour.Destroy, PressClose, BigAction.Look.Danger);
         _tell = Do(dash, "Report", "alert", WorldReportForm.Report, ActionColour.Of(ActionColour.Report), PressReport);
         _linkHint = Wrapped(Words(body, "LinkHint", Regular(dash), 12.5f, DashTheme.Warning));
@@ -564,6 +567,7 @@ public sealed partial class QuickWorldPage
         _keep.SetAvailable(signedIn, (signedIn ? QuickWorldLocale.SaveTip : QuickWorldLocale.SaveSignedOut).Resolve());
         Show(_manage!.Slot, info is { CanEdit: true });
         Show(_publish!.Slot, entry.IsSave || entry.Open is { } open && Worlds?.CanPublish(open) == true);
+        Show(_copyUrl!.Slot, UrlOf(entry) != null);
         Show(_close!.Slot, entry.Open is { } shut && Worlds?.CanClose(shut) == true);
         Show(_tell!.Slot, info != null && !info.OwnerSide && WorldDirectory.RefusalOf(entry.WorldId!) == null);
         bool links = !entry.IsSave;
