@@ -417,8 +417,18 @@ public sealed class UnityAnimatorProgram
         }
         writer.Write(Defaults.Count);
         foreach (var (name, value) in Defaults) { writer.Write(name); writer.Write(value); }
+        long textsAt = stream.Position;
         writer.Write(_texts.Count);
         foreach (var (guid, text) in _texts) { writer.Write(guid); writer.Write(text); }
+        // over the cap the clips keep only the key fields the clip reader takes, each value as written - xlinka
+        if (stream.Length > MaxBytes)
+        {
+            writer.Flush();
+            stream.SetLength(textsAt);
+            stream.Position = textsAt;
+            writer.Write(_texts.Count);
+            foreach (var (guid, text) in _texts) { writer.Write(guid); writer.Write(PackKeys(text)); }
+        }
         if (stream.Length > MaxBytes) throw new InvalidDataException("Animator asset exceeds 48 MB.");
         // exact bytes in a bounded compressed envelope, so peers don't download the expanded text -xlinka
         var packed = new byte[8 + (int)stream.Length];
@@ -432,6 +442,18 @@ public sealed class UnityAnimatorProgram
         }
         return stream.ToArray();
     }
+
+    private static readonly System.Text.RegularExpressions.Regex ClipKey = new(
+        @"^(?<i>[ ]*)- serializedVersion: 3\r?\n[ ]*time: (?<t>[^{\r\n][^\r\n]*)\r?\n[ ]*value: (?<v>[^{\r\n][^\r\n]*)\r?\n"
+        + @"[ ]*inSlope: (?<a>[^{\r\n][^\r\n]*)\r?\n[ ]*outSlope: (?<b>[^{\r\n][^\r\n]*)\r?\n[ ]*tangentMode: [^\r\n]*\r?\n"
+        + @"[ ]*weightedMode: [^\r\n]*\r?\n[ ]*inWeight: [^\r\n]*\r?\n[ ]*outWeight: [^\r\n]*(?<n>\r?\n)",
+        System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    // a clip's single value keys on one line each, time value and slopes as written, the rest the reader never takes - xlinka
+    internal static string PackKeys(string text)
+        => text.Contains("--- !u!74 ", StringComparison.Ordinal)
+            ? ClipKey.Replace(text, "${i}- {time: ${t}, value: ${v}, inSlope: ${a}, outSlope: ${b}}${n}")
+            : text;
 
     public static UnityAnimatorProgram FromBytes(byte[] bytes)
     {

@@ -972,19 +972,19 @@ void fragment()
 
 #if defined(POI_RIM_0) && defined(POI_RIM_0_LILTOON)
 #if defined(PROP_RIMCOLORTEX)
-		vec4 rimColorTex = poiTexPan(_RimColorTex, poiUV(poiMesh.uv[int(_RimColorTexUV)], _RimColorTex_ST), _RimColorTexPan);
+		vec4 rimColorTex = poiTexPan(_RimColorTex, poiRimColorTexUV(poiMesh, _RimColorTexUV, _RimColorTex_ST, _RimUseMainTexUV), _RimColorTexPan);
 #else
 		vec4 rimColorTex = vec4(1.0);
 #endif
-		ApplyLiltoonRimLighting(poiFragData, poiMesh, poiCam, poiLight, poiMods, _RimColor, _RimIndirColor, rimColorTex, _RimMainStrength, _RimNormalStrength, _RimDirRange, _RimIndirRange, _RimFresnelPower, _RimBackfaceMask, _RimDirStrength, _RimBorder, _RimBlur, _RimIndirBorder, _RimIndirBlur, _RimShadowMask, _RimEnableLighting, _RimVRParallaxStrength, _RimGlobalMask, _RimGlobalMaskBlendType, _RimHueShiftEnabled, _RimHueShift, _RimHueShiftColorSpace, _RimHueSelectOrShift, _RimHueShiftSpeed, _RimBlendMode, _RimMaskOnlyMask, _RimLightColorThemeIndex);
+		ApplyLiltoonRimLighting(poiFragData, poiMesh, poiCam, poiLight, poiMods, poiRimSeeThrough(_RimColor, poiFragData.alpha, _RimApplyTransparency), poiRimSeeThrough(_RimIndirColor, poiFragData.alpha, _RimApplyTransparency), rimColorTex, _RimMainStrength, _RimNormalStrength, _RimDirRange, _RimIndirRange, _RimFresnelPower, _RimBackfaceMask, _RimDirStrength, _RimBorder, _RimBlur, _RimIndirBorder, _RimIndirBlur, _RimShadowMask, _RimEnableLighting, _RimVRParallaxStrength, _RimGlobalMask, _RimGlobalMaskBlendType, _RimHueShiftEnabled, _RimHueShift, _RimHueShiftColorSpace, _RimHueSelectOrShift, _RimHueShiftSpeed, _RimBlendMode, _RimMaskOnlyMask, _RimLightColorThemeIndex);
 #endif
 #if defined(POI_RIM_1) && defined(POI_RIM_1_LILTOON)
 #if defined(PROP_RIM2COLORTEX)
-		vec4 rim2ColorTex = poiTexPan(_Rim2ColorTex, poiUV(poiMesh.uv[int(_Rim2ColorTexUV)], _Rim2ColorTex_ST), _Rim2ColorTexPan);
+		vec4 rim2ColorTex = poiTexPan(_Rim2ColorTex, poiRimColorTexUV(poiMesh, _Rim2ColorTexUV, _Rim2ColorTex_ST, _Rim2UseMainTexUV), _Rim2ColorTexPan);
 #else
 		vec4 rim2ColorTex = vec4(1.0);
 #endif
-		ApplyLiltoonRimLighting(poiFragData, poiMesh, poiCam, poiLight, poiMods, _Rim2Color, _Rim2IndirColor, rim2ColorTex, _Rim2MainStrength, _Rim2NormalStrength, _Rim2DirRange, _Rim2IndirRange, _Rim2FresnelPower, _Rim2BackfaceMask, _Rim2DirStrength, _Rim2Border, _Rim2Blur, _Rim2IndirBorder, _Rim2IndirBlur, _Rim2ShadowMask, _Rim2EnableLighting, _Rim2VRParallaxStrength, _Rim2GlobalMask, _Rim2GlobalMaskBlendType, _Rim2HueShiftEnabled, _Rim2HueShift, _Rim2HueShiftColorSpace, _Rim2HueSelectOrShift, _Rim2HueShiftSpeed, _Rim2BlendMode, _Rim2MaskOnlyMask, _Rim2LightColorThemeIndex);
+		ApplyLiltoonRimLighting(poiFragData, poiMesh, poiCam, poiLight, poiMods, poiRimSeeThrough(_Rim2Color, poiFragData.alpha, _Rim2ApplyTransparency), poiRimSeeThrough(_Rim2IndirColor, poiFragData.alpha, _Rim2ApplyTransparency), rim2ColorTex, _Rim2MainStrength, _Rim2NormalStrength, _Rim2DirRange, _Rim2IndirRange, _Rim2FresnelPower, _Rim2BackfaceMask, _Rim2DirStrength, _Rim2Border, _Rim2Blur, _Rim2IndirBorder, _Rim2IndirBlur, _Rim2ShadowMask, _Rim2EnableLighting, _Rim2VRParallaxStrength, _Rim2GlobalMask, _Rim2GlobalMaskBlendType, _Rim2HueShiftEnabled, _Rim2HueShift, _Rim2HueShiftColorSpace, _Rim2HueSelectOrShift, _Rim2HueShiftSpeed, _Rim2BlendMode, _Rim2MaskOnlyMask, _Rim2LightColorThemeIndex);
 #endif
 
 		poiFragData.finalColor += poiLight.finalLightAdd;

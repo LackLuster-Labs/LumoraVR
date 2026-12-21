@@ -30,7 +30,7 @@ public static partial class UnityAvatarBuilder
             ApplyPoseOverrides(candidate, nodes, unit);
         if (asAvatar)
             ApplyAvatar(candidate, model, nodes, meta, result, unit);
-        if (asAvatar) ApplyFace(candidate, model, nodes, assembly, result);
+        if (asAvatar) ApplyFace(candidate, model, nodes, assembly, result, vrc);
         var features = new FeatureBuilder(candidate, model, nodes, unit, result, materialFor, clipFor, localDB);
         features.Arrange(meta, asAvatar, vrc);
         features.Constraints();
@@ -75,10 +75,13 @@ public static partial class UnityAvatarBuilder
     private static void ApplyPoseOverrides(UnityImportCandidate candidate, NodeIndex nodes, float unit)
         => ApplyPoseOverrides(candidate.TransformOverrides, nodes.ById, unit);
 
-    private static void ApplyPoseOverrides(Dictionary<long, Dictionary<string, float>> overrides, Func<long, Slot?> byId, float unit)
+    // turnedRoot carries the files axis turn the project keeps on the top nodes, so those poses read against the model root - xlinka
+    private static void ApplyPoseOverrides(Dictionary<long, Dictionary<string, float>> overrides, Func<long, Slot?> byId, float unit,
+        Slot? turnedRoot = null)
     {
         if (overrides.Count == 0)
             return;
+        var top = turnedRoot?.Parent != null && !IsIdentity(turnedRoot.LocalRotation.Value) ? turnedRoot : null;
         var root = new HashSet<long>
         {
             UnityModelMeta.ObjectId("Transform", "", true), UnityModelMeta.ObjectId("Transform", "", false),
@@ -99,6 +102,8 @@ public static partial class UnityAvatarBuilder
             var frame = slot.Parent;
             while (frame.Parent != null && (frame.SlotName.Value ?? "").Contains("$AssimpFbx$", StringComparison.Ordinal))
                 frame = frame.Parent;
+            if (top != null && ReferenceEquals(frame, top))
+                frame = top.Parent!;
             bool direct = ReferenceEquals(frame, slot.Parent);
             var localPosition = direct ? slot.LocalPosition.Value : frame.GlobalPointToLocal(slot.GlobalPosition);
             var localRotation = direct ? slot.LocalRotation.Value : frame.GlobalRotationToLocal(slot.GlobalRotation);
@@ -667,6 +672,10 @@ public static partial class UnityAvatarBuilder
             foreach (var (id, named) in meta.NamedIds)
                 if (byName.TryGetValue(named.Name, out var slot) && slot != null)
                     byId.TryAdd(id, slot);
+            // a file mesh is named for its node, so a renamed object finds the node by the mesh it draws - xlinka
+            foreach (var (name, slot) in byName)
+                if (slot != null && name.Length > 0)
+                    byId.TryAdd(UnityModelMeta.NamedObjectId("Mesh", name), slot);
 
             if (nodeRoot == null)
                 return null;

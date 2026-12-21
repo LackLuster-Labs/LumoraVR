@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using Lumora.Core.Components;
 using Lumora.Core.Components.Avatar;
 using Lumora.Core.Logging;
@@ -23,14 +24,15 @@ public static partial class UnityAvatarBuilder
     private const string NoLidsNote = "The descriptor gives the eyes no lids, so the avatar does not blink.";
     private const string NoBlinkShapeNote = "The descriptor names no blink shape, so the avatar does not blink.";
 
-    private static void ApplyFace(UnityImportCandidate candidate, Slot model, NodeIndex nodes, Assembly? assembly, UnityImportResult result)
+    private static void ApplyFace(UnityImportCandidate candidate, Slot model, NodeIndex nodes, Assembly? assembly, UnityImportResult result,
+        UnityVrcPlan? vrc = null)
     {
         var descriptor = candidate.Descriptor;
         if (descriptor == null)
             return;
         try
         {
-            ApplyMouth(candidate, descriptor, model, nodes, result);
+            ApplyMouth(candidate, descriptor, model, nodes, assembly, result, vrc);
         }
         catch (Exception ex)
         {
@@ -48,12 +50,32 @@ public static partial class UnityAvatarBuilder
 
     // ---- mouth ----
 
-    private static void ApplyMouth(UnityImportCandidate candidate, UnityDocument descriptor, Slot model, NodeIndex nodes, UnityImportResult result)
+    private static void ApplyMouth(UnityImportCandidate candidate, UnityDocument descriptor, Slot model, NodeIndex nodes, Assembly? assembly,
+        UnityImportResult result, UnityVrcPlan? vrc)
     {
         var mode = (LipSyncMode)Number(descriptor["lipSync"]);
         var voice = model.GetComponent<LipSyncAnalyzer>() ?? model.AttachComponent<LipSyncAnalyzer>();
         var visemes = model.GetComponent<VisemeWeightDriver>() ?? model.AttachComponent<VisemeWeightDriver>();
         visemes.Source.Target = voice;
+        var named = (descriptor["VisemeBlendShapes"] ?? descriptor["visemeBlendshapes"]) as UnitySeq;
+        if ((mode == LipSyncMode.Visemes || mode > LipSyncMode.VisemeValue) && !result.VisemesMapped && named is { Items.Count: > 0 }
+            && !AnimatorReadsVoice(vrc))
+        {
+            // the shapes named with the mesh left empty go on the one mesh carrying every one of them - xlinka
+            var shapes = named.Items.ConvertAll(item => item.Text ?? "");
+            if (((descriptor["VisemeSkinnedMesh"] ?? descriptor["bodyMesh"])?.Ref.FileId ?? 0) == 0
+                && VisemeMeshByShapes(candidate, nodes, assembly, shapes) is { } found)
+            {
+                visemes.ShapeMesh.Target = found;
+                visemes.ShapeNames.Clear();
+                foreach (var shape in shapes)
+                    visemes.ShapeNames.Add(shape);
+                result.VisemesMapped = true;
+                result.Notes.Add(Lumora.Core.Components.Import.UnityImportLocale.VisemesFoundByShapes(found.Slot.SlotName.Value ?? "").Resolve());
+            }
+            else
+                result.Notes.Add(Lumora.Core.Components.Import.UnityImportLocale.VisemesWithoutMesh.Resolve());
+        }
         if (mode is LipSyncMode.Default or LipSyncMode.Visemes)
             return;
         // a mode newer than the ones read here keeps the viseme shapes the descriptor names. a body saved with one
@@ -104,6 +126,64 @@ public static partial class UnityAvatarBuilder
         {
             result.Notes.Add("Lip sync moves no shapes itself; the avatar's animator reads the viseme value.");
         }
+    }
+
+    // an animator that reads the voice or viseme value moves the mouth itself - xlinka
+    private static bool AnimatorReadsVoice(UnityVrcPlan? vrc)
+    {
+        if (vrc?.Program is not { } program)
+            return false;
+        var read = program.Controller.ReferencedParameters();
+        var graph = program.Graph;
+        void Add(int parameter)
+        {
+            if (parameter >= 0 && parameter < graph.ParameterNames.Count)
+                read.Add(graph.ParameterNames[parameter]);
+        }
+        foreach (var tree in graph.Trees)
+        {
+            Add(tree.Parameter);
+            if (tree.Type is 1 or 2 or 3)
+                Add(tree.ParameterY);
+            if (tree.Type == 4)
+                foreach (var direct in tree.Direct)
+                    Add(direct);
+        }
+        return read.Contains("Viseme") || read.Contains("Voice");
+    }
+
+    // every distinct shape the descriptor names, blanks left out, has to be on the mesh, and only one mesh may qualify - xlinka
+    private static SkinnedMeshRenderer? VisemeMeshByShapes(UnityImportCandidate candidate, NodeIndex nodes, Assembly? assembly, List<string> named)
+    {
+        var need = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var shape in named)
+            if (!string.IsNullOrWhiteSpace(shape) && shape != "-none-")
+                need.Add(shape);
+        if (need.Count == 0)
+            return null;
+        var found = new HashSet<SkinnedMeshRenderer>();
+        void Consider(Slot? slot, IEnumerable<string> shapes)
+        {
+            if (slot?.GetComponent<SkinnedMeshRenderer>() is not { } renderer)
+                return;
+            var have = new HashSet<string>(shapes, StringComparer.Ordinal);
+            if (need.IsSubsetOf(have))
+                found.Add(renderer);
+        }
+        foreach (var mesh in candidate.Meshes)
+            if (mesh.ShapeNames != null)
+                Consider(nodes.Resolve(mesh.Node), mesh.ShapeNames);
+        if (assembly != null)
+            foreach (var (_, file, _, names) in assembly.Models)
+            {
+                if (file.File == null || names.Count == 0)
+                    continue;
+                var shapes = UnityFbxShapes.Read(file.File);
+                foreach (var (slot, nodeName) in names)
+                    if (shapes.TryGetValue(nodeName, out var list))
+                        Consider(slot, list.ConvertAll(s => s.Name).Concat(list.ConvertAll(s => s.ShapeName)));
+            }
+        return found.Count == 1 ? found.First() : null;
     }
 
     // ---- eyes ----

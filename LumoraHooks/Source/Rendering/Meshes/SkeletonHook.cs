@@ -41,6 +41,13 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
     private Quaternion[] _pushedRotation = System.Array.Empty<Quaternion>();
     private Vector3[] _pushedScale = System.Array.Empty<Vector3>();
     private bool[] _pushedValid = System.Array.Empty<bool>();
+    // bones whose pushed pose is not finite, a NaN scale hiding the vertices on them. while any is held each skin here
+    // keeps its cull box off those bones, PosesPushed tells the skins after each pass and once more when the last clears - xlinka
+    private bool[] _nonFinite = System.Array.Empty<bool>();
+    private int _nonFiniteCount;
+    private bool _nonFiniteChanged;
+    internal int NonFiniteBones => _nonFiniteCount;
+    internal event System.Action? PosesPushed;
 
     // GLIDING TO A POSE
     // index by skeleton bone like the pushed pose -xlinka
@@ -103,6 +110,11 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
             Glide();
         }
         Owner.PoseGliding = _gliding.Count > 0;
+        if (_nonFiniteCount > 0 || _nonFiniteChanged)
+        {
+            _nonFiniteChanged = false;
+            PosesPushed?.Invoke();
+        }
 
         bool enabled = Owner.Enabled;
         if (_shown != enabled)
@@ -183,6 +195,9 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
         _pushedRotation = new Quaternion[Owner.BoneCount];
         _pushedScale = new Vector3[Owner.BoneCount];
         _pushedValid = new bool[Owner.BoneCount];
+        _nonFinite = new bool[Owner.BoneCount];
+        _nonFiniteChanged |= _nonFiniteCount > 0;
+        _nonFiniteCount = 0;
         _glideFromPosition = new Vector3[Owner.BoneCount];
         _glideFromRotation = new Quaternion[Owner.BoneCount];
         _glideFromScale = new Vector3[Owner.BoneCount];
@@ -614,6 +629,8 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
         _gliding.Remove(bone);
     }
 
+    private static bool Finite(in Vector3 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
+
     // only push the parts that changed, each ones a native call and a rotating bone keeps its length and scale
     // forty moving avatars cost three calls a bone a frame otherwise -xlinka
     private bool Push(int boneIndex, in Vector3 position, in Quaternion rotation, in Vector3 scale, int twins)
@@ -634,6 +651,14 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
             _pushedRotation[boneIndex] = rotation;
             _pushedScale[boneIndex] = scale;
             _pushedValid[boneIndex] = true;
+            bool bad = !Finite(position) || !Finite(scale)
+                || !(float.IsFinite(rotation.X) && float.IsFinite(rotation.Y) && float.IsFinite(rotation.Z) && float.IsFinite(rotation.W));
+            if (_nonFinite[boneIndex] != bad)
+            {
+                _nonFinite[boneIndex] = bad;
+                _nonFiniteCount += bad ? 1 : -1;
+                _nonFiniteChanged = true;
+            }
         }
 
         // zero scale is legal, a menu switch hiding a bone. SetBonePose turns the basis into a quaternion and a zero

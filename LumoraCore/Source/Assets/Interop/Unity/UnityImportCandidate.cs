@@ -98,6 +98,9 @@ public sealed class UnityImportCandidate
     public bool OwnObjects;
     // humanoid table from the animator's avatar asset, when there are no model settings to hold one
     public UnityModelMeta? AvatarTable;
+    // unpacked body, the paths its objects keep and the file meshes they draw, a file renderer with neither was deleted - xlinka
+    public HashSet<string>? UnpackedPaths;
+    public HashSet<long>? UnpackedMeshes;
 
     // Instance = renderer id inside the model -> material slot -> material GUID
     public readonly Dictionary<long, SortedDictionary<int, string>> MaterialsById = new();

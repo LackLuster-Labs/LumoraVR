@@ -951,7 +951,7 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
                 continue;
             output.Rest = binding.Rest.Value;
             if (binding.Target.Field is { } field)
-                Put(field, output.Channel, output.Rest);
+                Put(field, output.Channel, Outgoing(binding, output.Channel, output.Rest));
         }
     }
 
@@ -985,7 +985,7 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
             binding.Target.Changed -= OnTargetGranted;
             binding.Target.Changed += OnTargetGranted;
             binding.Target.Idle ??= IsIdle;
-            if (output.Channel is not (ImportedAnimatorChannel.BlendShape or ImportedAnimatorChannel.Material))
+            if (output.Channel is not (ImportedAnimatorChannel.BlendShape or ImportedAnimatorChannel.Material or ImportedAnimatorChannel.ChainSetting))
                 binding.Target.TakesEdit ??= value => TakeEdit(binding, value);
             switch (output.Channel)
             {
@@ -1129,15 +1129,22 @@ public sealed class ImportedAvatarAnimator : Component, ICustomInspectorUI, IIns
         if (binding.Target.Field is not { } field)
             return;
         output.Applied = value;
-        Put(field, output.Channel, value);
+        Put(field, output.Channel, Outgoing(binding, output.Channel, value));
     }
+
+    // a chain setting plays in the package's units and lands in the chain's - xlinka
+    private float4 Outgoing(ImportedAnimatorBinding binding, ImportedAnimatorChannel channel, in float4 value)
+        => channel == ImportedAnimatorChannel.ChainSetting
+            ? new float4(UnityAvatarBuilder.ChainSettingValue(binding.Property.Value ?? "", value.x, MathF.Max(1e-6f, MathF.Abs(UnitScale.Value))), 0f, 0f, 0f)
+            : value;
 
     private static void Put(IField field, ImportedAnimatorChannel channel, in float4 value)
     {
         switch (channel)
         {
             case ImportedAnimatorChannel.Boolean: Write(field, value.x > 0.5f); break;
-            case ImportedAnimatorChannel.Number: Write(field, value.x); break;
+            case ImportedAnimatorChannel.Number:
+            case ImportedAnimatorChannel.ChainSetting: Write(field, value.x); break;
             case ImportedAnimatorChannel.Position:
             case ImportedAnimatorChannel.Scale: Write(field, new float3(value.x, value.y, value.z)); break;
             case ImportedAnimatorChannel.Rotation: Write(field, new floatQ(value.x, value.y, value.z, value.w).Normalized); break;

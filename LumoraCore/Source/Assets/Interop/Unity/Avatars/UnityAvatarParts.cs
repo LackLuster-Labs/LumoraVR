@@ -31,7 +31,7 @@ public static partial class UnityAvatarBuilder
         if (unit < 1e-6f)
             unit = 1f;
         var nodes = new NodeIndex(nodeRoot, meta, 1f / unit, candidate.NodesByPath);
-        ApplyPoseOverrides(candidate.TransformOverrides, nodes.ById, unit);
+        ApplyPoseOverrides(candidate.TransformOverrides, nodes.ById, unit, meta.BakeAxisConversion ? null : nodeRoot);
     }
 
     // world thread. indexes the main model once it's in
@@ -83,7 +83,7 @@ public static partial class UnityAvatarBuilder
         }
         model.ActiveSelf.Value = root.Active;
         assembly.Nodes.AddPart(part, model, nodeRoot, unit);
-        ApplyPoseOverrides(part.TransformOverrides, id => assembly.Nodes.PartById(part, id), unit);
+        ApplyPoseOverrides(part.TransformOverrides, id => assembly.Nodes.PartById(part, id), unit, part.Meta.BakeAxisConversion ? null : nodeRoot);
         assembly.Models.Add((part, part.Model, part.Meta, Names(nodeRoot)));
         Rename(part.NamesById, id => assembly.Nodes.PartById(part, id));
     }

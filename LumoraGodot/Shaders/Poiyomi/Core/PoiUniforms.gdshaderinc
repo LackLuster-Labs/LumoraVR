@@ -3969,3 +3969,19 @@ uniform float _UzumoreMaskUV = 0.0;
 uniform float _UzumoreMaskChannel = 3.0;
 uniform vec4 _UzumoreMask_ST = vec4(1.0, 1.0, 0.0, 0.0);
 
+// values the later toon version added, at these defaults older materials draw as they did - xlinka
+uniform float _MainHueShiftMaskChannel = 1.0;
+uniform float _MainBrightnessMaskChannel = 2.0;
+uniform float _MainSaturationMaskChannel = 3.0;
+uniform float _MainGammaMaskChannel = 4.0;
+uniform float _MainChromatizeMaskChannel = 1.0;
+uniform float _RimApplyTransparency = 0.0;
+uniform float _Rim2ApplyTransparency = 0.0;
+uniform float _RimUseMainTexUV = 0.0;
+uniform float _Rim2UseMainTexUV = 0.0;
+uniform float _EmissionApplyTransparency = 0.0;
+uniform float _EmissionApplyTransparency1 = 0.0;
+uniform float _EmissionApplyTransparency2 = 0.0;
+uniform float _EmissionApplyTransparency3 = 0.0;
+uniform float _BackfaceForceShadow = 0.0;
+

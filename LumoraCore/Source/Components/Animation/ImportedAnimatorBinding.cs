@@ -10,7 +10,8 @@ using Lumora.Core.Persistence;
 
 namespace Lumora.Core.Components;
 
-public enum ImportedAnimatorChannel { Number, Boolean, Position, Rotation, Scale, BlendShape, Color, Vector, Material }
+// ChainSetting = a bone chain setting held in the package's own units, turned into the chain's on the way out - xlinka
+public enum ImportedAnimatorChannel { Number, Boolean, Position, Rotation, Scale, BlendShape, Color, Vector, Material, ChainSetting }
 
 // source key and destination saved separately so a reloaded clip can't bind a different object when tracks or child slots reorder
 public sealed class ImportedAnimatorBinding : SyncElement

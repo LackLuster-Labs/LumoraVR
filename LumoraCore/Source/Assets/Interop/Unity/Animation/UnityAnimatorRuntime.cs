@@ -922,7 +922,7 @@ public sealed class UnityAnimatorRuntime
             if (_written[b] != _frame)
                 continue;
             int p = Graph.Bindings[b].Parameter;
-            Values[p] = _q[b].x + Graph.ParameterDefaults[p] * (1f - _a[b]) + (_extraStamp[b] == _frame ? _extra[b].x : 0f);
+            Values[p] = _q[b].x + Graph.ParameterDefaults[p] * RestShare(b) + (_extraStamp[b] == _frame ? _extra[b].x : 0f);
             Animated.Add(p);
         }
         foreach (int b in _touched)
@@ -960,6 +960,9 @@ public sealed class UnityAnimatorRuntime
         var cover = state.WriteDefaults ? layer.Set : Graph.SetOf(motion);
         foreach (int b in cover)
         {
+            // a state with no motion lets the layers under it show, only what none of them set this frame falls to rest - xlinka
+            if (motion < 0 && _written[b] == _frame)
+                continue;
             int at = mirror && Graph.Bindings[b].Mirror >= 0 && !state.WriteDefaults ? Graph.Bindings[b].Mirror : b;
             Touch(at);
             _bc[at] += weight;
@@ -1162,10 +1165,13 @@ public sealed class UnityAnimatorRuntime
     // a layer that adds nothing on top wrote the property this frame, if only its default
     public bool Composed(int binding) => _written[binding] == _frame;
 
+    // rest fills only what the motions leave short of full, a direct tree's clips past full just add up - xlinka
+    private float RestShare(int binding) => MathF.Max(0f, 1f - _a[binding]);
+
     // number or vector value blended over rest
     public float4 Value(int binding, float4 rest)
     {
-        var v = _q[binding] + rest * (1f - _a[binding]);
+        var v = _q[binding] + rest * RestShare(binding);
         return _extraStamp[binding] == _frame ? v + _extra[binding] : v;
     }
 
@@ -1175,7 +1181,7 @@ public sealed class UnityAnimatorRuntime
         var r = new float4(rest.x, rest.y, rest.z, rest.w);
         if (Dot(q, r) < 0f)
             r = -r;
-        var result = Normal(q + r * (1f - _a[binding]));
+        var result = Normal(q + r * RestShare(binding));
         if (_extraStamp[binding] == _frame)
             result = new floatQ(_extra[binding].x, _extra[binding].y, _extra[binding].z, _extra[binding].w) * result;
         return result;

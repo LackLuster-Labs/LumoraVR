@@ -4130,6 +4130,21 @@ public static class PoiyomiProperties
         V4("_FurMask_ST", 1f, 1f, 0f, 0f);
         V4("_FurVectorTex_ST", 1f, 1f, 0f, 0f);
         V4("_FurNoiseMask_ST", 1f, 1f, 0f, 0f);
+        // values the later toon version added, at these defaults older materials draw as they did - xlinka
+        F("_MainHueShiftMaskChannel", 1f);
+        F("_MainBrightnessMaskChannel", 2f);
+        F("_MainSaturationMaskChannel", 3f);
+        F("_MainGammaMaskChannel", 4f);
+        F("_MainChromatizeMaskChannel", 1f);
+        F("_RimApplyTransparency", 0f);
+        F("_Rim2ApplyTransparency", 0f);
+        F("_RimUseMainTexUV", 0f);
+        F("_Rim2UseMainTexUV", 0f);
+        F("_EmissionApplyTransparency", 0f);
+        F("_EmissionApplyTransparency1", 0f);
+        F("_EmissionApplyTransparency2", 0f);
+        F("_EmissionApplyTransparency3", 0f);
+        F("_BackfaceForceShadow", 0f);
         return t;
     }
 }

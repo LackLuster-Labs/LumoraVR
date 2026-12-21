@@ -133,12 +133,22 @@ public static class UnityImportLocale
         => "Import.Unity.SkinBindingAmbiguous".AsLocale("{0}: more than one object matches bone {1}. Its skin binding could not be verified.", mesh, bone);
     public static LocaleText BinaryAsset(string path)
         => "Import.Unity.BinaryAsset".AsLocale("{0} is saved in binary form without the layout of its fields, so the materials, animations and menus inside it were left out. Exporting the project with text asset serialisation brings them across.", path);
+    public static LocaleText ParameterTwice(string name, string first, string other)
+        => "Import.Unity.ParameterTwice".AsLocale("The avatar's parameter list names {0} twice with different starting values, {1} then {2}. The first one is used.", name, first, other);
     public static LocaleText TextureFormat(string file, string format)
         => "Import.Unity.TextureFormat".AsLocale("{0}: its pixels are stored as {1}, which cannot be read yet, so the texture was left off.", file, format);
     public static LocaleText TextureType(string file, string extension)
         => "Import.Unity.TextureType".AsLocale("{0}: {1} textures cannot be read yet, so it was left off.", file, extension);
     public static LocaleText TextureUnreadable(string file)
         => "Import.Unity.TextureUnreadable".AsLocale("{0}: the texture saved inside it could not be read, so it was left off.", file);
+    public static LocaleText NoHandPoser(bool left, int fingers, string hand)
+        => "Import.Unity.NoHandPoser".AsLocale(
+            "{0, select, left {Left hand} other {Right hand}}: {1, plural, =0 {no fingers} one {only one finger} other {only # fingers}} it can bend found under {2}, two are needed, so its fingers will not follow yours.",
+            left ? "left" : "right", fingers, hand);
+    public static readonly LocaleText VisemesWithoutMesh = "Import.Unity.VisemesWithoutMesh".AsLocale(
+        "The descriptor's lip sync shapes are on no mesh this import could tie them to, so the mouth does not move as the wearer talks.");
+    public static LocaleText VisemesFoundByShapes(string mesh) => "Import.Unity.VisemesFoundByShapes".AsLocale(
+        "The descriptor names lip sync shapes but no mesh, so they move the mouth on {0}, the one mesh carrying them all.", mesh);
     public static LocaleText Switches(int count)
         => "Import.Unity.Switches".AsLocale("{0, plural, one {# switch in the avatar's menu} other {# switches in the avatar's menu}}", count);
     public static LocaleText Dials(int count)

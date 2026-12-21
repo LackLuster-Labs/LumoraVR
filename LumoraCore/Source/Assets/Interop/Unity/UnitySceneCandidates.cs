@@ -136,7 +136,8 @@ public static class UnitySceneCandidates
 
     // the unpacked body as the main model, rooted at the avatar root. each object below writes its own pose, state,
     // materials and shape weights, keyed by the models ids for its path like a placements overrides
-    private static UnityModelPart UnpackedPart(UnitySceneObject root, UnityPackageAsset model)
+    private static UnityModelPart UnpackedPart(UnitySceneObject root, UnityPackageAsset model, Dictionary<UnitySceneObject, long> renamed,
+        Dictionary<UnitySceneObject, long> owners)
     {
         var part = new UnityModelPart { Model = model, Root = root };
         foreach (var obj in OwnObjects(root))
@@ -144,16 +145,28 @@ public static class UnitySceneCandidates
             var path = PathBelow(obj, root);
             if (path == null)
                 continue;
+            long mesh = renamed.GetValueOrDefault(obj);
+            long drawn = mesh != 0 ? mesh : owners.GetValueOrDefault(obj);
             if (!obj.Active)
+            {
                 foreach (bool withRoot in new[] { true, false })
                     part.ActiveById[UnityModelMeta.GameObjectId(path, withRoot)] = false;
-            part.TransformOverrides[UnityModelMeta.ObjectId("Transform", path, withRootLevel: true)] = new Dictionary<string, float>(StringComparer.Ordinal)
+                if (mesh != 0)
+                    part.EnabledById[mesh] = false;
+            }
+            var pose = new Dictionary<string, float>(StringComparer.Ordinal)
             {
                 ["m_LocalPosition.x"] = obj.Position.x, ["m_LocalPosition.y"] = obj.Position.y, ["m_LocalPosition.z"] = obj.Position.z,
                 ["m_LocalRotation.x"] = obj.Rotation.x, ["m_LocalRotation.y"] = obj.Rotation.y,
                 ["m_LocalRotation.z"] = obj.Rotation.z, ["m_LocalRotation.w"] = obj.Rotation.w,
                 ["m_LocalScale.x"] = obj.Scale.x, ["m_LocalScale.y"] = obj.Scale.y, ["m_LocalScale.z"] = obj.Scale.z,
             };
+            part.TransformOverrides[UnityModelMeta.ObjectId("Transform", path, withRootLevel: true)] = pose;
+            if (mesh != 0)
+            {
+                part.TransformOverrides[mesh] = pose;
+                part.NamesById[mesh] = obj.Name;
+            }
             foreach (var d in obj.Components)
             {
                 if (d.Stripped || (d.ClassId != SkinnedRendererClass && d.ClassId != MeshRendererClass))
@@ -172,9 +185,11 @@ public static class UnitySceneCandidates
                         weights[i] = saved.Items[i].Float();
                 }
                 bool enabled = (d["m_Enabled"]?.Int(1) ?? 1) != 0;
-                foreach (bool withRoot in new[] { true, false })
+                var ids = new List<long> { UnityModelMeta.ObjectId(type, path, true), UnityModelMeta.ObjectId(type, path, false) };
+                if (drawn != 0)
+                    ids.Add(drawn);
+                foreach (long id in ids)
                 {
-                    long id = UnityModelMeta.ObjectId(type, path, withRoot);
                     if (slots.Count > 0)
                         part.MaterialsById[id] = slots;
                     if (!enabled)
@@ -185,6 +200,35 @@ public static class UnitySceneCandidates
             }
         }
         return part;
+    }
+
+    // the body file's mesh each unpacked object draws, by that mesh's id in the file - xlinka
+    private static IEnumerable<(UnitySceneObject Obj, long Mesh)> Drawers(UnitySceneObject root, UnityPackageAsset model)
+    {
+        foreach (var obj in OwnObjects(root))
+            foreach (var d in obj.Components)
+                if (!d.Stripped && (d.ClassId == SkinnedRendererClass || d.ClassId == MeshFilterClass) && d["m_Mesh"]?.Ref is { FileId: not 0 } mesh
+                    && string.Equals(mesh.Guid, model.Guid, StringComparison.OrdinalIgnoreCase))
+                    yield return (obj, mesh.FileId);
+    }
+
+    // a file mesh drawn under another name is its node renamed, one keeping the name owns it and is found by it even when moved - xlinka
+    private static Dictionary<UnitySceneObject, long> RenamedDrawers(UnitySceneObject root, UnityPackageAsset model,
+        out Dictionary<UnitySceneObject, long> owners)
+    {
+        var meta = UnityModelMeta.Parse(model.Meta);
+        var renamed = new Dictionary<UnitySceneObject, long>();
+        owners = new Dictionary<UnitySceneObject, long>();
+        foreach (var group in Drawers(root, model).GroupBy(d => d.Mesh))
+        {
+            var owner = group.FirstOrDefault(d => UnityModelMeta.NamedObjectId("Mesh", d.Obj.Name) == group.Key
+                || meta.NamedIds.TryGetValue(group.Key, out var named) && named.Name == d.Obj.Name).Obj;
+            if (owner != null)
+                owners.TryAdd(owner, group.Key);
+            else
+                renamed.TryAdd(group.First().Obj, group.Key);
+        }
+        return renamed;
     }
 
     // names from below the root down to the object, the path the model file gives the same node
@@ -279,10 +323,15 @@ public static class UnitySceneCandidates
         }
         var main = MainPart(graph, root);
         bool unpacked = false;
+        Dictionary<UnitySceneObject, long>? renamed = null;
         if (UnpackedModel(graph, root, main) is { } body)
         {
-            main = UnpackedPart(root, body);
+            renamed = RenamedDrawers(root, body, out var owners);
+            main = UnpackedPart(root, body, renamed, owners);
             unpacked = true;
+            candidate.UnpackedPaths = OwnObjects(root).Where(o => !renamed.ContainsKey(o)).Select(o => PathBelow(o, root))
+                .OfType<string>().ToHashSet(StringComparer.Ordinal);
+            candidate.UnpackedMeshes = Drawers(root, body).Select(d => d.Mesh).ToHashSet();
         }
         if (main == null && !candidate.OwnObjects)
             return;
@@ -325,7 +374,7 @@ public static class UnitySceneCandidates
                 stack.Push(obj.Children[i]);
         }
         foreach (var obj in under)
-            obj.Node = NodeFor(obj, root, main, unpacked);
+            obj.Node = NodeFor(obj, root, main, unpacked, renamed);
         foreach (var obj in under)
         {
             if (obj.Part != null || ReferenceEquals(obj, root) || obj.Node == null)
@@ -367,7 +416,9 @@ public static class UnitySceneCandidates
     }
 
     // an unpacked bodys objects carry their path below the root, so each finds the models own node of that path
-    private static UnityNodeRef? NodeFor(UnitySceneObject obj, UnitySceneObject root, UnityModelPart? main, bool unpacked = false)
+    // a renamed one finds the node of the file mesh it draws - xlinka
+    private static UnityNodeRef? NodeFor(UnitySceneObject obj, UnitySceneObject root, UnityModelPart? main, bool unpacked = false,
+        Dictionary<UnitySceneObject, long>? renamed = null)
     {
         if (obj.Node != null)
             return obj.Node;
@@ -378,16 +429,17 @@ public static class UnitySceneCandidates
                 ? new UnityNodeRef { ModelId = UnityModelPart.RootTransform, Part = part, Name = obj.Name, Active = obj.Active, Position = obj.Position, Rotation = obj.Rotation, Scale = obj.Scale }
                 : new UnityNodeRef { ModelId = obj.ModelId, ModelIdAlt = obj.ModelIdAlt, Part = part, Name = obj.Name };
             if (obj.IsPartRoot && part != null && obj.Parent != null)
-                obj.Node.Parent = NodeFor(obj.Parent, root, main, unpacked);
+                obj.Node.Parent = NodeFor(obj.Parent, root, main, unpacked, renamed);
             return obj.Node;
         }
         if (ReferenceEquals(obj, root))
             return obj.Node = new UnityNodeRef { IsImportRoot = true, Name = obj.Name };
-        var parent = obj.Parent != null ? NodeFor(obj.Parent, root, main, unpacked) : null;
+        var parent = obj.Parent != null ? NodeFor(obj.Parent, root, main, unpacked, renamed) : null;
         if (parent == null)
             return null;
         return obj.Node = new UnityNodeRef
         {
+            ModelId = renamed?.GetValueOrDefault(obj) ?? 0,
             Path = unpacked ? PathBelow(obj, root) : null,
             Parent = parent,
             Name = obj.Name,

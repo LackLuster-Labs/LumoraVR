@@ -410,6 +410,12 @@ void poiApplyAlphaMask(inout PoiFragData poiFragData, in PoiMesh poiMesh)
 	}
 }
 
+// one channel of the colour adjust texture picked by a mask channel setting, 0 = no mask - xlinka
+float poiAdjustChannel(vec4 adjust, float channel)
+{
+	return channel < 0.5 ? 1.0 : adjust[clamp(int(channel) - 1, 0, 3)];
+}
+
 void applyMainColor(inout PoiFragData poiFragData, inout PoiMesh poiMesh, inout PoiCam poiCam, inout PoiMods poiMods, inout vec4 mainTexture)
 {
 	poiFragData.baseColor = mainTexture.rgb;
@@ -441,6 +447,9 @@ void applyMainColor(inout PoiFragData poiFragData, inout PoiMesh poiMesh, inout 
 #else
 	vec4 hueShiftAlpha = vec4(1.0);
 #endif
+	vec4 adjustTex = hueShiftAlpha;
+	hueShiftAlpha = vec4(poiAdjustChannel(adjustTex, _MainHueShiftMaskChannel), poiAdjustChannel(adjustTex, _MainBrightnessMaskChannel),
+		poiAdjustChannel(adjustTex, _MainSaturationMaskChannel), poiAdjustChannel(adjustTex, _MainGammaMaskChannel));
 
 	if (_MainHueGlobalMask > 0.0)
 	{
@@ -499,7 +508,8 @@ void applyMainColor(inout PoiFragData poiFragData, inout PoiMesh poiMesh, inout 
 	if (_MainChromatize != 0.0)
 	{
 		vec3 chromaLinear = poiFragData.baseColor;
-		chromaLinear = PoiApplyChromatize(chromaLinear, _MainChromatize * hueShiftAlpha.r);
+		float chromaMask = _MainChromatizeMaskChannel == _MainHueShiftMaskChannel ? hueShiftAlpha.r : poiAdjustChannel(adjustTex, _MainChromatizeMaskChannel);
+		chromaLinear = PoiApplyChromatize(chromaLinear, _MainChromatize * chromaMask);
 		poiFragData.baseColor = clamp(chromaLinear, 0.0, 1.0);
 	}
 	if (_MainTintColor.a > 0.0)

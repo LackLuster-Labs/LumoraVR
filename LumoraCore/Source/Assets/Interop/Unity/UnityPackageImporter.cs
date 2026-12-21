@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Lumora.Core.Components;
 using Lumora.Core.Components.Import;
+using Lumora.Core.Input;
 using Lumora.Core.Logging;
 using Lumora.Core.Math;
 using Lumora.Core.Persistence;
@@ -123,6 +124,11 @@ public static class UnityPackageImporter
                 vrc = await Task.Run(() => UnityVrcPlan.Build(archive, candidate.Descriptor, contactParameters, UnityFullController.Merges(archive, candidate))).ConfigureAwait(false);
                 if (vrc != null)
                     candidate.SwappedMaterials.UnionWith(vrc.MaterialGuids);
+                if (candidate.Descriptor["expressionParameters"]?.Ref.Guid is { Length: > 0 } listGuid
+                    && UnityExpressionParameters.Parse(archive.ObjectText(listGuid)) is { } listed)
+                    foreach (var (name, kept, other) in listed.Repeats)
+                        result.Notes.Add(UnityImportLocale.ParameterTwice(name, kept.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture),
+                            other.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)).Resolve());
             }
             catch (Exception ex)
             {
@@ -177,7 +183,7 @@ public static class UnityPackageImporter
 
         var built = new Dictionary<string, MaterialProvider>(StringComparer.OrdinalIgnoreCase);
         var matcher = new SurfaceMatcher(candidate.MaterialsById, candidate.MaterialsByName, candidate.ActiveById, candidate.EnabledById,
-            candidate.ActiveByName, meta, plan, result, built);
+            candidate.ActiveByName, meta, plan, result, built) { KeptPaths = candidate.UnpackedPaths, KeptMeshes = candidate.UnpackedMeshes };
         Slot? nodeRoot = null;
         var settings = new ModelImportSettings
         {
@@ -229,6 +235,8 @@ public static class UnityPackageImporter
             if (result.Root is { IsDestroyed: false } root && result.FailureReason == null)
             {
                 await AssembleAsync(candidate, root, nodeRoot, meta, plan, built, matcher, result, asAvatar, vrc, ClipFor, localDB, animatorUri, addedMeshes).ConfigureAwait(false);
+                if (asAvatar)
+                    await OnWorld(target.World, () => NoteHandPosers(root, result.Notes)).ConfigureAwait(false);
                 await TextureSourceResizer.ResizeImportedAsync(root, maxTextureSize, result.Notes.Add).ConfigureAwait(false);
             }
         }
@@ -245,6 +253,22 @@ public static class UnityPackageImporter
             + $"{result.SurfacesMatched} surfaces given their Unity materials, {result.SurfacesUnmatched} left with the model's own; "
             + string.Join(", ", result.MaterialsByFamily.Select(f => $"{f.Value} {f.Key}")));
         return result;
+    }
+
+    // first in the list, the panel shows only the first few notes - xlinka
+    internal static void NoteHandPosers(Slot root, List<string> notes)
+    {
+        var rig = OwnParts.Component<Lumora.Core.Components.Avatar.HumanoidRig>(root);
+        if (rig == null || !rig.IsHumanoid || Lumora.Core.Components.Avatar.QuadrupedIK.ActiveOn(root) is { WearsHands: false })
+            return;
+        int at = 0;
+        foreach (var side in new[] { Chirality.Left, Chirality.Right })
+        {
+            var hand = rig.TryGetBone(side.HandNode());
+            if (hand == null || hand.IsDestroyed || rig.HasMinimalHand(side))
+                continue;
+            notes.Insert(at++, UnityImportLocale.NoHandPoser(side == Chirality.Left, rig.PosableFingerCount(side), hand.SlotName.Value ?? "").Resolve());
+        }
     }
 
     internal static void NoteBinaryAssets(UnityPackageArchive archive, List<string> notes)
@@ -621,6 +645,9 @@ public static class UnityPackageImporter
         // shared by every model in one import, so a material the body and an outfit both use is built once
         private readonly Dictionary<string, MaterialProvider> _built;
         private Slot? _holder;
+        // an unpacked body's kept paths and drawn file meshes, a file renderer matching neither stays off - xlinka
+        public HashSet<string>? KeptPaths;
+        public HashSet<long>? KeptMeshes;
 
         public SurfaceMatcher(Dictionary<long, SortedDictionary<int, string>> materialsById, Dictionary<string, List<string?>> materialsByName,
             Dictionary<long, bool> activeById, Dictionary<long, bool> enabledById, Dictionary<string, bool> activeByName,
@@ -739,7 +766,7 @@ public static class UnityPackageImporter
 
         public void ApplyStates(Slot? nodeRoot)
         {
-            if (nodeRoot == null || _activeById.Count == 0 && _enabledById.Count == 0 && _activeByName.Count == 0)
+            if (nodeRoot == null || _activeById.Count == 0 && _enabledById.Count == 0 && _activeByName.Count == 0 && KeptPaths == null)
                 return;
             var stack = new Stack<Slot>();
             stack.Push(nodeRoot);
@@ -769,6 +796,9 @@ public static class UnityPackageImporter
                     if (_enabledById.TryGetValue(id, out bool enabled) && !enabled)
                         off = true;
                 }
+                if (!off && KeptPaths != null && KeptMeshes != null && (slot.GetComponent<SkinnedMeshRenderer>() != null || slot.GetComponent<MeshRenderer>() != null)
+                    && !Kept(nodeRoot, slot))
+                    off = true;
                 if (off && slot.ActiveSelf.Value)
                     slot.ActiveSelf.Value = false;
             }
@@ -786,6 +816,28 @@ public static class UnityPackageImporter
             }
             foreach (var (id, named) in _meta.NamedIds)
                 if ((named.ClassId == 137 || named.ClassId == 23) && named.Name == name)
+                    yield return id;
+            foreach (var id in MeshIds(name))
+                yield return id;
+        }
+
+        // a node's split parts sit on MeshN slots under it, the node decides for them - xlinka
+        private bool Kept(Slot nodeRoot, Slot slot)
+        {
+            var node = slot;
+            string name = slot.SlotName.Value ?? "";
+            if (name.Length > 4 && name.StartsWith("Mesh", StringComparison.Ordinal) && name.AsSpan(4).IndexOfAnyExceptInRange('0', '9') < 0
+                && slot.Parent is { } parent && !ReferenceEquals(parent, nodeRoot))
+                node = parent;
+            return UnityPaths(nodeRoot, node).Any(KeptPaths!.Contains) || MeshIds(node.SlotName.Value ?? "").Any(KeptMeshes!.Contains);
+        }
+
+        // the file mesh a node draws is named for the node - xlinka
+        private IEnumerable<long> MeshIds(string name)
+        {
+            yield return UnityModelMeta.NamedObjectId("Mesh", name);
+            foreach (var (id, named) in _meta.NamedIds)
+                if (named.ClassId == 43 && named.Name == name)
                     yield return id;
         }
 

@@ -117,6 +117,8 @@ public sealed class UnityExpressionParameters
     public sealed record Parameter(string Name, ValueType Type, float Default, bool Saved, bool Synced = true);
 
     public readonly Dictionary<string, Parameter> ByName = new(StringComparer.Ordinal);
+    // a name listed again with another starting value, the first entry is the one kept - xlinka
+    public readonly List<(string Name, float Kept, float Other)> Repeats = new();
 
     public static UnityExpressionParameters? Parse(string? text)
     {
@@ -131,8 +133,15 @@ public sealed class UnityExpressionParameters
             var name = p["name"]?.Text;
             if (string.IsNullOrEmpty(name))
                 continue;
-            result.ByName[name] = new Parameter(name, (ValueType)(p["valueType"]?.Int() ?? 0), p["defaultValue"]?.Float() ?? 0f,
+            var parameter = new Parameter(name, (ValueType)(p["valueType"]?.Int() ?? 0), p["defaultValue"]?.Float() ?? 0f,
                 (p["saved"]?.Int(1) ?? 1) != 0, (p["networkSynced"]?.Int(1) ?? 1) != 0);
+            if (result.ByName.TryGetValue(name, out var kept))
+            {
+                if (kept.Default != parameter.Default)
+                    result.Repeats.Add((name, kept.Default, parameter.Default));
+                continue;
+            }
+            result.ByName[name] = parameter;
         }
         return result;
     }

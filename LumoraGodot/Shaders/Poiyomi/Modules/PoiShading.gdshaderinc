@@ -508,6 +508,9 @@ void PoiCalculateShading(inout PoiLight poiLight, inout PoiFragData poiFragData,
 	lightMap.x *= mix(1.0, poiLight.attenShadows, _ShadowReceive);
 	lightMap.y *= mix(1.0, poiLight.attenShadows, _Shadow2ndReceive);
 	lightMap.z *= mix(1.0, poiLight.attenShadows, _Shadow3rdReceive);
+	// back faces pushed into shadow by the set share - xlinka
+	if (poiMesh.isFrontFace == 0.0)
+		lightMap *= 1.0 - _BackfaceForceShadow;
 
 	vec4 shadowBorderMask = vec4(1.0);
 

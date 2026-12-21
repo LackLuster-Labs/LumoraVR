@@ -117,7 +117,7 @@ internal sealed class UnityAssetIndex
     }
 
     // fileId 0 reads the main objects, id = class number times 100000. null = the whole file, one object or no main one - xlinka
-    private List<int>? Roots(long fileId, HashSet<int> kept)
+    private List<int>? Roots(long fileId, HashSet<int> kept, bool orphans)
     {
         var roots = new List<int>();
         if (fileId != 0 && ById.TryGetValue(fileId, out int named))
@@ -131,19 +131,20 @@ internal sealed class UnityAssetIndex
         // the file's only controller, or trees with no controller, keep every animator part in it, orphans too as before
         int controllers = Count(91);
         kept.UnionWith(roots);
-        if (roots.Exists(r => Objects[r].ClassId == 91) && controllers == 1 || controllers == 0 && roots.TrueForAll(r => Objects[r].ClassId == 206))
+        if (orphans && (roots.Exists(r => Objects[r].ClassId == 91) && controllers == 1 || controllers == 0 && roots.TrueForAll(r => Objects[r].ClassId == 206)))
             for (int i = 0; i < Objects.Count; i++)
                 if (Objects[i].ClassId is 1107 or 1102 or 1101 or 1109 or 206 && kept.Add(i))
                     roots.Add(i);
         return roots;
     }
 
-    public string? Read(string path, string guid, long fileId)
+    // orphans false keeps a lone controller to what it points at, a bake's file holds other controllers' parts too - xlinka
+    public string? Read(string path, string guid, long fileId, bool orphans = true)
     {
         if (Binary)
-            return Readable ? ReadBinary(path, guid, fileId) : null;
+            return Readable ? ReadBinary(path, guid, fileId, orphans) : null;
         var kept = new HashSet<int>();
-        if (Roots(fileId, kept) is not { } roots)
+        if (Roots(fileId, kept, orphans) is not { } roots)
             return new FileInfo(path).Length <= MaxObjectBytes ? File.ReadAllText(path, Encoding.UTF8) : null;
 
         using var stream = File.OpenRead(path);
@@ -190,14 +191,14 @@ internal sealed class UnityAssetIndex
     }
 
     // the same objects and pointer rewrites as the text path, each binary object turned into its text form first - xlinka
-    private string? ReadBinary(string path, string guid, long fileId)
+    private string? ReadBinary(string path, string guid, long fileId, bool orphans)
     {
         if (Serialized(path) is not { } file)
             return null;
         try
         {
             var kept = new HashSet<int>();
-            var roots = Roots(fileId, kept);
+            var roots = Roots(fileId, kept, orphans);
             if (roots == null)
             {
                 roots = Enumerable.Range(0, Objects.Count).ToList();
@@ -336,7 +337,7 @@ internal sealed class UnityAssetIndex
     }
 
     // an animator's machines, states, transitions, trees and state scripts go with it, a clip or material is its own - xlinka
-    private static bool Owns(int from, int to) => from switch
+    internal static bool Owns(int from, int to) => from switch
     {
         91 or 1107 or 1102 or 1101 or 1109 => to is 1107 or 1102 or 1101 or 1109 or 206 || to == 114 && from is 1107 or 1102,
         206 => to == 206,

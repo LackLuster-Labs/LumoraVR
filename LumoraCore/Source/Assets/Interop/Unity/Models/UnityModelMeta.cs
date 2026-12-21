@@ -22,6 +22,8 @@ public sealed class UnityModelMeta
     public bool GenerateLightmapUv;
     // use the file's saved shape weights as the renderers' starting weights
     public bool ShapeDefaults;
+    // the axis turn baked into the whole hierarchy, off leaves it on the file's top nodes - xlinka
+    public bool BakeAxisConversion;
     // humanoid rigs, "Right Middle Distal" -> the models bone for it
     public readonly Dictionary<string, string> HumanBones = new(StringComparer.Ordinal);
     // the humanoids set-up pose, its T-pose, local rotation per transform name, raw from the file
@@ -189,6 +191,7 @@ public sealed class UnityModelMeta
             meta.GlobalScale = meshes["globalScale"]?.Float(1f) ?? 1f;
             meta.UseFileScale = (meshes["useFileScale"]?.Int(1) ?? 1) != 0;
             meta.GenerateLightmapUv = (meshes["generateSecondaryUV"]?.Int() ?? 0) != 0;
+            meta.BakeAxisConversion = (meshes["bakeAxisConversion"]?.Int() ?? 0) != 0;
         }
         return meta;
     }

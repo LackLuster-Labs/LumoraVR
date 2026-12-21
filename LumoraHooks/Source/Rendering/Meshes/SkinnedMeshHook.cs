@@ -1454,12 +1454,13 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
     {
         if (!MeshInstanceAlive || _arrayMesh == null)
             return;
+        WatchNonFinite();
         bool fixedBox = !Owner.UpdateWhenOffscreen.Value;
         if (ReferenceEquals(_cullBoxMesh, _arrayMesh) && _cullBoxFixed == fixedBox)
             return;
         _cullBoxMesh = _arrayMesh;
         _cullBoxFixed = fixedBox;
-        var box = fixedBox ? _arrayMesh.GetAabb() : default;
+        var box = fixedBox ? _arrayMesh.GetAabb() : FollowBox();
         if (_meshInstance.CustomAabb != box)
             _meshInstance.CustomAabb = box;
         if (_twin != null && _twin.Alive)
@@ -2596,6 +2597,11 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
     public override void Destroy(bool destroyingWorld)
     {
         TextureStreaming.Unwear(this);
+        if (_posedFrom != null)
+        {
+            _posedFrom.PosesPushed -= OnSkeletonPosed;
+            _posedFrom = null;
+        }
         _extraPasses.Drop();
         if (!destroyingWorld)
             DestroyEyeViewTwin(logIt: false);

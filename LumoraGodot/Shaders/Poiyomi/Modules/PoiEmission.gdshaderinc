@@ -185,7 +185,7 @@ void poiEmissionInputs(in PoiFragData poiFragData, in PoiMesh poiMesh, in PoiLig
 		emissionMask0 = maskBlend(emissionMask0, poiMods.globalMask[int(_EmissionMask0GlobalMask) - 1], _EmissionMask0GlobalMaskBlendType);
 	}
 
-	emissionStrength0 *= emissionMask0;
+	emissionStrength0 *= emissionMask0 * mix(1.0, poiFragData.alpha, _EmissionApplyTransparency * step(0.5, _AlphaPremultiply));
 }
 
 vec3 poiEmissionLighting(vec3 emissionColor0, float emissionStrength0, in PoiLight poiLight)
@@ -292,7 +292,7 @@ void poiEmissionInputs__1(in PoiFragData poiFragData, in PoiMesh poiMesh, in Poi
 		emissionMask0__1 = maskBlend(emissionMask0__1, poiMods.globalMask[int(_EmissionMask1GlobalMask) - 1], _EmissionMask1GlobalMaskBlendType);
 	}
 
-	emissionStrength0__1 *= emissionMask0__1;
+	emissionStrength0__1 *= emissionMask0__1 * mix(1.0, poiFragData.alpha, _EmissionApplyTransparency1 * step(0.5, _AlphaPremultiply));
 }
 
 vec3 poiEmissionLighting__1(vec3 emissionColor0__1, float emissionStrength0__1, in PoiLight poiLight)
@@ -399,7 +399,7 @@ void poiEmissionInputs__2(in PoiFragData poiFragData, in PoiMesh poiMesh, in Poi
 		emissionMask0__2 = maskBlend(emissionMask0__2, poiMods.globalMask[int(_EmissionMask2GlobalMask) - 1], _EmissionMask2GlobalMaskBlendType);
 	}
 
-	emissionStrength0__2 *= emissionMask0__2;
+	emissionStrength0__2 *= emissionMask0__2 * mix(1.0, poiFragData.alpha, _EmissionApplyTransparency2 * step(0.5, _AlphaPremultiply));
 }
 
 vec3 poiEmissionLighting__2(vec3 emissionColor0__2, float emissionStrength0__2, in PoiLight poiLight)
@@ -506,7 +506,7 @@ void poiEmissionInputs__3(in PoiFragData poiFragData, in PoiMesh poiMesh, in Poi
 		emissionMask0__3 = maskBlend(emissionMask0__3, poiMods.globalMask[int(_EmissionMask3GlobalMask) - 1], _EmissionMask3GlobalMaskBlendType);
 	}
 
-	emissionStrength0__3 *= emissionMask0__3;
+	emissionStrength0__3 *= emissionMask0__3 * mix(1.0, poiFragData.alpha, _EmissionApplyTransparency3 * step(0.5, _AlphaPremultiply));
 }
 
 vec3 poiEmissionLighting__3(vec3 emissionColor0__3, float emissionStrength0__3, in PoiLight poiLight)

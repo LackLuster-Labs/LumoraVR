@@ -198,6 +198,17 @@ public sealed class UnityPackageArchive : IDisposable
         }
         try
         {
+            string key = asset.Guid + ":" + fileId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            bool whole;
+            lock (_selfContained)
+                whole = _selfContained.Contains(key);
+            if (!whole && IsSavedAsset(asset) && IsControllerRoot(index, fileId) && index.Read(asset.File, asset.Guid, fileId, orphans: false) is { } own)
+            {
+                if (WithPartsInOtherFiles(own, asset.Guid) is { } joined)
+                    return joined;
+                lock (_selfContained)
+                    _selfContained.Add(key);
+            }
             var text = index.Read(asset.File, asset.Guid, fileId);
             if (text == null && index.Binary)
                 NoteBinary(asset);
@@ -207,6 +218,88 @@ public sealed class UnityPackageArchive : IDisposable
         {
             Logger.Warn($"UnityPackage: could not read {asset.Path}: {ex.Message}");
             return null;
+        }
+    }
+
+    private static bool IsControllerRoot(UnityAssetIndex index, long fileId)
+        => fileId != 0 ? index.ById.TryGetValue(fileId, out int at) && index.Objects[at].ClassId == 91
+            : index.Objects.Exists(o => o.ClassId == 91 && o.FileId == 91 * 100000L);
+
+    private const int MaxJoinedParts = 200_000;
+
+    // controllers that own nothing in another file, read the old way from then on - xlinka
+    private readonly HashSet<string> _selfContained = new(StringComparer.OrdinalIgnoreCase);
+
+    // a bake spreads one controller's machines, states and transitions over several files, they join so it reads whole - xlinka
+    private string? WithPartsInOtherFiles(string text, string guid)
+    {
+        var docs = UnityYaml.Parse(text);
+        var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ids = new Dictionary<long, string>();
+        foreach (var doc in docs)
+        {
+            present.Add(guid + ":" + doc.FileId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            ids.TryAdd(doc.FileId, guid);
+        }
+        var queue = new Queue<(UnityDocument Doc, string Guid)>(docs.Select(d => (d, guid)));
+        var joined = new StringBuilder();
+        int count = 0;
+        while (queue.TryDequeue(out var item) && count < MaxJoinedParts)
+        {
+            if (item.Doc.ClassId is not (91 or 1107 or 1102 or 1101 or 1109))
+                continue;
+            foreach (var (fileGuid, fileId) in Pointers(item.Doc.Body, item.Guid, 0))
+            {
+                string key = fileGuid + ":" + fileId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if (present.Contains(key))
+                    continue;
+                int kind = ClassOf(key);
+                // trees in other files already come in as motions - xlinka
+                if (kind is 0 or 206 || !UnityAssetIndex.Owns(item.Doc.ClassId, kind)
+                    || Find(fileGuid) is not { File: not null } other || Index(other) is not { CanRead: true } otherIndex
+                    || otherIndex.Read(other.File, other.Guid, fileId, orphans: false) is not { } part)
+                    continue;
+                foreach (var doc in UnityYaml.Parse(part))
+                {
+                    string at = fileGuid + ":" + doc.FileId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    // one object per number in the text, a clash between files would wire one in place of the other - xlinka
+                    if (!present.Add(at) || !ids.TryAdd(doc.FileId, fileGuid))
+                        continue;
+                    joined.Append(UnityYamlWriter.Write(doc, _ => null));
+                    queue.Enqueue((doc, fileGuid));
+                    count++;
+                }
+            }
+        }
+        if (count == 0)
+            return null;
+        Logger.Debug($"UnityPackage: {count} animator parts joined from other asset files");
+        return (text.EndsWith('\n') ? text : text + "\n") + joined;
+    }
+
+    // every object pointer in a parsed object, no file named means the object's own - xlinka
+    private static IEnumerable<(string Guid, long FileId)> Pointers(UnityNode node, string own, int depth)
+    {
+        if (depth > 64)
+            yield break;
+        if (node is UnityMap map)
+        {
+            if (UnityYamlWriter.IsRef(map))
+            {
+                long id = map["fileID"]?.Long() ?? 0;
+                if (id != 0)
+                    yield return (map["guid"]?.Text is { Length: > 0 } g ? g : own, id);
+                yield break;
+            }
+            foreach (var entry in map.Entries)
+                foreach (var found in Pointers(entry.Value, own, depth + 1))
+                    yield return found;
+        }
+        else if (node is UnitySeq seq)
+        {
+            foreach (var item in seq.Items)
+                foreach (var found in Pointers(item, own, depth + 1))
+                    yield return found;
         }
     }
 

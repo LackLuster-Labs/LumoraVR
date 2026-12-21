@@ -359,6 +359,21 @@ public static partial class UnityAvatarBuilder
                             bound += Bind(key, ImportedAnimatorChannel.Number, rigField) ? 1 : 0;
                             break;
                         }
+                        // a skin's cull box held to its rest while the animation says so, as a clip hiding vertices does - xlinka
+                        if (key.ClassId == 137 && key.Attribute == "m_UpdateWhenOffscreen" && slot.GetComponent<SkinnedMeshRenderer>() is { } skin)
+                        {
+                            bound += Bind(key, ImportedAnimatorChannel.Boolean, skin.UpdateWhenOffscreen) ? 1 : 0;
+                            break;
+                        }
+                        if (key.ClassId == 114 && ChainSetting(slot, key.Attribute) is { } setting)
+                        {
+                            if (Bind(key, ImportedAnimatorChannel.ChainSetting, setting.Field))
+                            {
+                                animator.Bindings[^1].Rest.Value = new float4(setting.Saved, 0f, 0f, 0f);
+                                bound++;
+                            }
+                            break;
+                        }
                         Skip(key.ClassId == 114 ? "changes to script settings" : "changes to " + key.Attribute);
                         break;
                 }
@@ -412,6 +427,31 @@ public static partial class UnityAvatarBuilder
                 entry.Target.DriveTarget(field);
                 return true;
             }
+        }
+
+        // the chain field an animated setting lands on and the setting's saved value, the object's first chain - xlinka
+        private (Sync<float> Field, float Saved)? ChainSetting(Slot slot, string attribute)
+        {
+            if (!_result.Scripts.TryGetValue(slot, out var built))
+                return null;
+            SpringChain? chain = null;
+            foreach (var component in built)
+                if (component is SpringChain { IsDestroyed: false } found)
+                {
+                    chain = found;
+                    break;
+                }
+            if (chain == null)
+                return null;
+            foreach (var part in _candidate.Chains)
+            {
+                if (!ReferenceEquals(_nodes.Resolve(part.Node), slot))
+                    continue;
+                if (ChainSettingField(chain, part, attribute) is not { } field || part.Doc[attribute]?.Text is not { Length: > 0 })
+                    return null;
+                return (field, part.Doc[attribute]!.Float());
+            }
+            return null;
         }
 
         // material slot from a swap curve attribute, "m_Materials.Array.data[2]" is the third
