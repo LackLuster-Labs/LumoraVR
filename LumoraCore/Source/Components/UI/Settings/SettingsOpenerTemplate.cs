@@ -99,6 +99,7 @@ internal sealed class SettingsOpenerTemplate : SettingsRowTemplate
             if (item is not SettingsOpener opener)
                 return;
             ListingStyle.SetText(Now, NowOf(item));
+            ListingStyle.SetTextColor(Now, opener.NowInk?.Invoke() ?? BigPaint.RowWord);
             if (opener.Read != null && _switch == null)
                 AddSwitch();
             if (_switchHost != null)

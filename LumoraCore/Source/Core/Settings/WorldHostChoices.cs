@@ -10,6 +10,9 @@ namespace Lumora.Core;
 // Mature can enable but never clear a saved age restriction - xlinka
 public sealed record WorldHostChoices(string? SessionName, World.WorldAccessLevel? Access, int? MaxUsers, WorldMode? Mode, bool Mature = false)
 {
+    // null = a free port from the hosting range
+    public ushort? Port { get; init; }
+
     // runs inside the load, before the world runs. a published world's mode lock is written after this, the session
     // name at session start from the name it was opened under
     public void Apply(World world, string ownName)
@@ -68,7 +71,8 @@ public sealed record WorldHostTarget(string Name, WorldMode Mode)
         var opened = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         userspace.RunSynchronously(() =>
         {
-            var world = manager.OpenSavedWorld(FilePath, choices.SessionName ?? Name, access: choices.Access, loaded: w => choices.Apply(w, Name));
+            var world = manager.OpenSavedWorld(FilePath, choices.SessionName ?? Name, access: choices.Access, loaded: w => choices.Apply(w, Name),
+                fixedPort: choices.Port);
             opened.TrySetResult(world == null ? PublishedWorldWords.Failed.Resolve() : null);
         });
         return opened.Task;

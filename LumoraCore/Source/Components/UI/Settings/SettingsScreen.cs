@@ -105,6 +105,7 @@ public sealed partial class SettingsScreen : DashboardScreen
         }
         _fold?.Detach();
         _pageSource?.Detach();
+        ForgetHostSecrets();
         base.OnDestroy();
     }
 
@@ -118,6 +119,7 @@ public sealed partial class SettingsScreen : DashboardScreen
         BuildNetworkChoices();
         RefreshHotbarChoices(force: true);
         CloudLocaleChanged();
+        ServersLocaleChanged();
         _sidebarView?.RefreshValues();
         // row heights were measured with the old language's words
         _rowFit.MarkStale();
@@ -150,6 +152,7 @@ public sealed partial class SettingsScreen : DashboardScreen
                 () => HeightMeasure.CanOffer(Engine.Current?.InputInterface), MeasureHeight),
         });
         mapper.Map<SettingsOpener>(new SettingsOpenerTemplate(_fonts, ToggleOpener, Icon) { Fit = _rowFit });
+        mapper.Map<SettingsPerson>(new SettingsPersonTemplate(_fonts, _dashboard) { Fit = _rowFit });
         mapper.MapKind(SettingsPageSource.KindCards, new SettingsPageCardsTemplate(_fonts, _rowFit, OpenPage, Icon));
         mapper.MapKind(SettingsPageSource.KindSwitches, new SettingsSwitchesTemplate(_fonts) { Fit = _rowFit });
         mapper.MapKind(SettingsPageSource.KindFields, new SettingsFieldsTemplate(_fonts) { Fit = _rowFit });
@@ -179,6 +182,7 @@ public sealed partial class SettingsScreen : DashboardScreen
         AddCategory(ControlsPath, "gamepad", ControlsTitle);
         AddCategory("interface", "workspace", "Settings.Category.Interface".AsLocale("Interface"));
         AddCategory(CloudPath, "package", "Settings.Category.CloudVariables".AsLocale("Cloud Variables"));
+        AddCategory(ServersPath, "drive-network", "Settings.Category.Servers".AsLocale("Servers"));
         AddCategory(NetworkPath, "broadcast", "Settings.Category.Network".AsLocale("Network"));
         AddCategory(BackupPath, "save", "Settings.Category.Backup".AsLocale("Backup"));
     }
@@ -196,6 +200,7 @@ public sealed partial class SettingsScreen : DashboardScreen
         BuildControls();
         BuildInterface();
         BuildCloudVariables();
+        BuildServers();
         BuildNetwork();
         BuildBackup();
         FinishPages();
@@ -263,6 +268,8 @@ public sealed partial class SettingsScreen : DashboardScreen
         BuildWebAccessRows();
         if (_activeCategory.StartsWith(CloudPath, StringComparison.Ordinal))
             LoadCloudVariables(force: false);
+        if (_activeCategory == ServersPath)
+            LoadHostKeys(force: false);
         RefreshHotbarChoices();
         RefreshGraphicsPreset();
         RefreshBodyTracking(force: true);
@@ -311,6 +318,7 @@ public sealed partial class SettingsScreen : DashboardScreen
         if (_activeCategory == NetworkPath)
             RefreshNodeChoice(delta: RefreshInterval);
         CloudTick();
+        ServersTick();
         FollowPages();
         _entryView?.RefreshValues();
     }

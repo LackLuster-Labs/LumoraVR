@@ -170,6 +170,8 @@ public sealed partial class SettingsScreen
             MeasureNodes(force: false);
         if (path == CloudPath)
             LoadCloudVariables(force: false);
+        if (path == ServersPath)
+            LoadHostKeys(force: false);
     }
 
     private void LeavePage()

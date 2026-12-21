@@ -70,6 +70,12 @@ public static class Settings
     public static void WriteValue(string key, string value)
     {
         if (string.IsNullOrEmpty(key)) return;
+        // a server never writes what follows a person, it would land on its owner's own client - xlinka
+        if (Engine.IsDedicatedServer && AccountSettings.Follows(key))
+        {
+            Logging.Logger.LogOnce("server-account-key:" + key, $"Settings: a server doesn't write '{key}', it follows a person's account");
+            return;
+        }
         value ??= "";
         bool changed;
         lock (_lock)
@@ -144,6 +150,8 @@ public static class Settings
 
     public static void DeleteValue(string key)
     {
+        if (Engine.IsDedicatedServer && AccountSettings.Follows(key))
+            return;
         bool removed;
         lock (_lock)
         {
