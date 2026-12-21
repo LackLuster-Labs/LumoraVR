@@ -187,7 +187,11 @@ public class HumanoidRig : Component, ILiveInspectorBody, IInspectorActionHandle
         return false;
     }
 
-    public bool HasMinimalHand(Chirality chirality)
+    // two fingers the poser can bend, thumb optional - xlinka
+    public bool HasMinimalHand(Chirality chirality) => PosableFingerCount(chirality) >= 2;
+
+    // short of a thumb and two fingers the hand gets read again from names and shape - xlinka
+    public bool HasCompleteHand(Chirality chirality)
     {
         if (FingerSegmentCount(FingerType.Thumb, chirality, excludeMetacarpal: false) < 2)
             return false;
@@ -202,6 +206,22 @@ public class HumanoidRig : Component, ILiveInspectorBody, IInspectorActionHandle
 
         return fingerCount >= 2;
     }
+
+    // a knuckle and a joint past it, what the poser binds - xlinka
+    public int PosableFingerCount(Chirality chirality)
+    {
+        int count = 0;
+        for (var finger = FingerType.Index; finger <= FingerType.Pinky; finger++)
+        {
+            if (HasJoint(finger, FingerSegmentType.Proximal, chirality)
+                && (HasJoint(finger, FingerSegmentType.Intermediate, chirality) || HasJoint(finger, FingerSegmentType.Distal, chirality)))
+                count++;
+        }
+        return count;
+    }
+
+    private bool HasJoint(FingerType finger, FingerSegmentType segment, Chirality chirality)
+        => TryGetBone(finger.ComposeFinger(segment, chirality)) is { IsDestroyed: false };
 
     public int FingerSegmentCount(FingerType finger, Chirality chirality, bool excludeMetacarpal)
     {
@@ -241,7 +261,8 @@ public class HumanoidRig : Component, ILiveInspectorBody, IInspectorActionHandle
             && boneName.IndexOf("<NOIK>", System.StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
-    public void PopulateFromSkeleton(SkeletonBuilder skeleton)
+    // live reads the bones' slot names as they are now, BoneNames keeps the import's names for the mesh bindings - xlinka
+    public void PopulateFromSkeleton(SkeletonBuilder skeleton, bool live = false)
     {
         if (skeleton == null || !skeleton.IsBuilt.Value)
         {
@@ -253,9 +274,10 @@ public class HumanoidRig : Component, ILiveInspectorBody, IInspectorActionHandle
         for (int i = 0; i < skeleton.BoneCount; i++)
         {
             var boneSlot = skeleton.BoneSlots[i];
-            if (boneSlot == null || IsExcludedFromIK(skeleton.BoneNames[i]))
+            var name = live && boneSlot?.SlotName.Value is { Length: > 0 } now ? now : skeleton.BoneNames[i];
+            if (boneSlot == null || IsExcludedFromIK(name))
                 continue;
-            bones.Add((boneSlot, skeleton.BoneNames[i]));
+            bones.Add((boneSlot, name));
         }
         PopulateFromBones(bones, "skeleton");
     }
@@ -1153,7 +1175,7 @@ public class HumanoidRig : Component, ILiveInspectorBody, IInspectorActionHandle
         if (t.Contains("head"))
             return BodyNode.Head;
 
-        var chirality = DetectChirality(names);
+        var chirality = DetectChirality(names) ?? WrittenSide(name);
 
         // eyes need a side, skip brows/lids/blink shapes
         bool eyeish = t.Contains("eye") || names.Contains("eye");
@@ -1183,7 +1205,7 @@ public class HumanoidRig : Component, ILiveInspectorBody, IInspectorActionHandle
         // palm sits between wrist and fingers, check before the broad hand/wrist match
         if (t.Contains("palm"))
             return right ? BodyNode.RightPalm : BodyNode.LeftPalm;
-        if (t.Contains("hand") || t.Contains("wrist"))
+        if (t.Contains("hand") || t.Contains("wrist") || t.Contains("手首"))
             return right ? BodyNode.RightHand : BodyNode.LeftHand;
         if (t.Contains("thigh") || t.Contains("upleg") || t.Contains("uleg") || t.Contains("upperleg")
             || (t.Contains("hip") && !t.Contains("hips")))
@@ -1249,6 +1271,16 @@ public class HumanoidRig : Component, ILiveInspectorBody, IInspectorActionHandle
         return null;
     }
 
+    // japanese rigs write the side as 左 and 右 - xlinka
+    private static Chirality? WrittenSide(string name)
+    {
+        bool left = name.Contains('左');
+        bool right = name.Contains('右');
+        if (left ^ right)
+            return left ? Chirality.Left : Chirality.Right;
+        return null;
+    }
+
     // a finger word has to stand alone or be glued only to side, hand, finger and segment words (lefthandring1,
     // ringfinger), inside a longer word it's something else (earring, spring, string)
     private static FingerType? DetectFingerType(List<string> names)
@@ -1258,6 +1290,14 @@ public class HumanoidRig : Component, ILiveInspectorBody, IInspectorActionHandle
         if (HasWord(names, "middle")) return FingerType.Middle;
         if (HasWord(names, "ring")) return FingerType.Ring;
         if (HasWord(names, "pinky") || HasWord(names, "pinkie") || HasWord(names, "little")) return FingerType.Pinky;
+        foreach (var segment in names)
+        {
+            if (segment.Contains("親指")) return FingerType.Thumb;
+            if (segment.Contains("人指") || segment.Contains("人差")) return FingerType.Index;
+            if (segment.Contains("中指")) return FingerType.Middle;
+            if (segment.Contains("薬指")) return FingerType.Ring;
+            if (segment.Contains("小指")) return FingerType.Pinky;
+        }
         return null;
     }
 
@@ -1291,9 +1331,12 @@ public class HumanoidRig : Component, ILiveInspectorBody, IInspectorActionHandle
         if (t.Contains("proximal")) return FingerSegmentType.Proximal;
         if (t.Contains("intermediate")) return FingerSegmentType.Intermediate;
         if (t.Contains("distal")) return FingerSegmentType.Distal;
-        if (t.Contains("tip") || names.Contains("end")) return FingerSegmentType.Tip;
+        if (t.Contains("tip") || names.Contains("end") || t.Contains('先')) return FingerSegmentType.Tip;
 
         int num = LastNumber(t);
+        // 親指 counts from ０, its metacarpal, the other fingers from １ - xlinka
+        if (finger == FingerType.Thumb && t.Contains("親指"))
+            num++;
         if (finger == FingerType.Thumb)
             return num switch
             {
@@ -1313,7 +1356,7 @@ public class HumanoidRig : Component, ILiveInspectorBody, IInspectorActionHandle
         };
     }
 
-    // last digit run anywhere ("Thumb1", "Thumb1_L", "thumb_01"), 0 when none
+    // last digit run anywhere ("Thumb1", "Thumb1_L", "thumb_01", "親指１"), 0 when none
     private static int LastNumber(string t)
     {
         int end = -1;
@@ -1322,7 +1365,10 @@ public class HumanoidRig : Component, ILiveInspectorBody, IInspectorActionHandle
         if (end < 0) return 0;
         int start = end;
         while (start - 1 >= 0 && char.IsDigit(t[start - 1])) start--;
-        return int.TryParse(t.Substring(start, end - start + 1), out var n) ? n : 0;
+        var digits = new System.Text.StringBuilder(end - start + 1);
+        for (int i = start; i <= end; i++)
+            digits.Append((char)('0' + (int)char.GetNumericValue(t[i])));
+        return int.TryParse(digits.ToString(), out var n) ? n : 0;
     }
 
     // ----- GEOMETRIC SIDE VALIDATION --------------------------------------------------------------------
@@ -1898,55 +1944,338 @@ public class HumanoidRig : Component, ILiveInspectorBody, IInspectorActionHandle
 
     // ----- GEOMETRIC FINGER DETECTION -------------------------------------------------------------------
 
-    // names during populate are the primary path, this re-detects by geometry any hand whose fingers the names
-    // couldnt resolve
+    // names during populate come first, a hand left short or out of order gets its own finger names then its shape - xlinka
     public void DetectHandRigs()
     {
-        var left = TryGetBone(BodyNode.LeftHand);
-        var right = TryGetBone(BodyNode.RightHand);
-        if (left != null && !HasLeftFingerBones)
-            DetectHandRig(left, Chirality.Left);
-        if (right != null && !HasRightFingerBones)
-            DetectHandRig(right, Chirality.Right);
+        foreach (var side in HandSides)
+        {
+            var hand = TryGetBone(side.HandNode());
+            if (hand != null && !hand.IsDestroyed && (!HasCompleteHand(side) || !FingersInOrder(side)))
+                ReadHand(hand, side);
+        }
     }
 
+    private static readonly Chirality[] HandSides = { Chirality.Left, Chirality.Right };
+
+    private void ReadHand(Slot hand, Chirality side)
+    {
+        KeyFingersByName(hand, side);
+        if (!HasCompleteHand(side) || !FingersInOrder(side))
+            DetectHandRig(hand, side);
+    }
+
+    // equip asks, a hand short of fingers is read again so bones renamed or moved in game since import count - xlinka
+    public bool HandPoserReady(Chirality side, out string? why)
+    {
+        why = null;
+        var hand = TryGetBone(side.HandNode());
+        if (hand == null || hand.IsDestroyed)
+        {
+            why = "no hand bone";
+            return false;
+        }
+        if (!HasMinimalHand(side) || !FingersInOrder(side))
+            ReadHand(hand, side);
+        if (HasMinimalHand(side))
+            return true;
+        why = $"'{hand.SlotName.Value}' has {PosableFingerCount(side)} finger(s) with a knuckle and a joint past it, 2 needed "
+            + $"(joints: thumb {FingerSegmentCount(FingerType.Thumb, side, false)}, index {FingerSegmentCount(FingerType.Index, side, false)}, "
+            + $"middle {FingerSegmentCount(FingerType.Middle, side, false)}, ring {FingerSegmentCount(FingerType.Ring, side, false)}, "
+            + $"little {FingerSegmentCount(FingerType.Pinky, side, false)})";
+        return false;
+    }
+
+    // each finger's joints run outward from the hand, an inverted thumb or a joint keyed off the line fails this - xlinka
+    public bool FingersInOrder(Chirality side)
+    {
+        for (var finger = FingerType.Thumb; finger <= FingerType.Pinky; finger++)
+        {
+            Slot? previous = null;
+            for (var type = FingerSegmentType.Metacarpal; type <= FingerSegmentType.Tip; type++)
+            {
+                if (!finger.IsValidFinger(type) || TryGetBone(finger.ComposeFinger(type, side)) is not { IsDestroyed: false } bone)
+                    continue;
+                if (previous != null && !bone.IsDescendantOf(previous))
+                    return false;
+                previous = bone;
+            }
+        }
+        return true;
+    }
+
+    // fingers with two or more joints, thumb included - xlinka
+    private (int rank, int fingers) HandScore(Chirality side)
+    {
+        int fingers = FingerSegmentCount(FingerType.Thumb, side, excludeMetacarpal: false) >= 2 ? 1 : 0;
+        fingers += PosableFingerCount(side);
+        return (HasCompleteHand(side) ? 2 : HasMinimalHand(side) ? 1 : 0, fingers);
+    }
+
+    private List<(BodyNode node, Slot bone)> TakeFingers(Chirality side)
+    {
+        var kept = new List<(BodyNode node, Slot bone)>();
+        var start = BodyNode.LeftThumb_Metacarpal.GetSide(side);
+        var end = BodyNode.LeftPinky_Tip.GetSide(side);
+        for (var n = start; n <= end; n++)
+        {
+            if (TryGetBone(n) is { } bone)
+                kept.Add((n, bone));
+            Bones.Remove(n);
+        }
+        return kept;
+    }
+
+    private void PutFingersBack(Chirality side, List<(BodyNode node, Slot bone)> kept)
+    {
+        TakeFingers(side);
+        foreach (var (node, bone) in kept)
+            SetBone(node, bone);
+    }
+
+    // finger names under the hand, sideless ones take its side, numbers that don't count cleanly go by place outward - xlinka
+    private int KeyFingersByName(Slot hand, Chirality side)
+    {
+        var named = new Dictionary<FingerType, List<(Slot slot, FingerSegmentType segment, int depth, int order)>>();
+        int order = 0;
+        foreach (var slot in OwnParts.Descendants(hand))
+        {
+            if (slot == null || slot.IsDestroyed)
+                continue;
+            var keyedAs = GetBoneType(slot);
+            if (keyedAs != BodyNode.NONE && !(keyedAs.IsFinger() && keyedAs.GetChirality() == side))
+                continue;
+            var node = FingerOnHand(slot.SlotName.Value, side);
+            if (node == BodyNode.NONE)
+                continue;
+            if (!named.TryGetValue(node.GetFingerType(), out var list))
+                named[node.GetFingerType()] = list = new();
+            list.Add((slot, node.GetFingerSegmentType(), DepthBelow(hand, slot), order++));
+        }
+
+        int keyed = 0;
+        foreach (var (finger, bones) in named)
+        {
+            bones.Sort((a, b) => a.depth != b.depth ? a.depth.CompareTo(b.depth) : a.order.CompareTo(b.order));
+            // the line down to its deepest named bone, a gem or nail hung off the side stays out - xlinka
+            var deepest = bones[0];
+            foreach (var b in bones)
+                if (b.depth > deepest.depth) deepest = b;
+            var line = bones.FindAll(b => ReferenceEquals(b.slot, deepest.slot) || deepest.slot.IsDescendantOf(b.slot));
+
+            bool clean = true;
+            for (int i = 1; i < line.Count; i++)
+                clean &= line[i].segment > line[i - 1].segment;
+
+            // keys off the line or at other joints than the names say came from a table, left alone - xlinka
+            bool mixed = false;
+            for (var type = FingerSegmentType.Metacarpal; type <= FingerSegmentType.Tip && !mixed; type++)
+            {
+                if (!finger.IsValidFinger(type) || TryGetBone(finger.ComposeFinger(type, side)) is not { } bone)
+                    continue;
+                int at = line.FindIndex(b => ReferenceEquals(b.slot, bone));
+                mixed = at < 0 || clean && line[at].segment != type;
+            }
+            if (mixed)
+                continue;
+
+            var segments = new FingerSegmentType[line.Count];
+            if (clean)
+            {
+                for (int i = 0; i < line.Count; i++)
+                    segments[i] = line[i].segment;
+            }
+            else
+            {
+                var layout = finger == FingerType.Thumb
+                    ? new[] { FingerSegmentType.Metacarpal, FingerSegmentType.Proximal, FingerSegmentType.Distal, FingerSegmentType.Tip }
+                    : new[] { FingerSegmentType.Metacarpal, FingerSegmentType.Proximal, FingerSegmentType.Intermediate, FingerSegmentType.Distal, FingerSegmentType.Tip };
+                int offset = finger != FingerType.Thumb && line[0].segment != FingerSegmentType.Metacarpal && line.Count < layout.Length ? 1 : 0;
+                for (int i = 0; i < line.Count; i++)
+                    segments[i] = i + offset < layout.Length ? layout[i + offset] : (FingerSegmentType)(-1);
+                for (var type = FingerSegmentType.Metacarpal; type <= FingerSegmentType.Tip; type++)
+                    if (finger.IsValidFinger(type)) Bones.Remove(finger.ComposeFinger(type, side));
+            }
+            for (int i = 0; i < line.Count; i++)
+            {
+                if (segments[i] < 0)
+                    continue;
+                var node = finger.ComposeFinger(segments[i], side);
+                if (Bones.ContainsKey(node))
+                    continue;
+                SetBone(node, line[i].slot);
+                keyed++;
+            }
+        }
+        return keyed;
+    }
+
+    private static BodyNode FingerOnHand(string? name, Chirality side)
+    {
+        if (string.IsNullOrEmpty(name) || IsExcludedFromIK(name))
+            return BodyNode.NONE;
+        var node = ClassifyBoneName(name, out _);
+        if (node != BodyNode.NONE)
+            return node.IsFinger() && node.GetChirality() == side ? node : BodyNode.NONE;
+        var names = SplitName(name);
+        if (names.Contains("twist") || DetectChirality(names) != null || WrittenSide(name) != null)
+            return BodyNode.NONE;
+        var finger = DetectFingerType(names);
+        if (!finger.HasValue)
+            return BodyNode.NONE;
+        return finger.Value.ComposeFinger(DetectFingerSegment(name.ToLowerInvariant(), names, finger.Value), side);
+    }
+
+    // shape only. never leaves the side with fewer fingers than it had, a failed or poorer read puts the keys back - xlinka
     public bool DetectHandRig(Slot hand, Chirality chirality)
     {
-        var start = BodyNode.LeftThumb_Metacarpal.GetSide(chirality);
-        var end = BodyNode.LeftPinky_Tip.GetSide(chirality);
-        for (var n = start; n <= end; n++)
-            Bones.Remove(n);
+        var before = HandScore(chirality);
+        var kept = TakeFingers(chirality);
 
-        var roots = FindFingerRoots(hand);
-        if (roots == null || roots.Count < 3)
-            return false;
+        var fingers = FindFingers(hand, chirality);
+        if (fingers != null)
+        {
+            foreach (var f in fingers)
+            {
+                if (f.Type == FingerType.Thumb)
+                    f.Assign(this, chirality);
+            }
+            foreach (var f in fingers)
+            {
+                if (f.Type is { } type && type != FingerType.Thumb)
+                    f.Assign(this, chirality);
+            }
+            var after = HandScore(chirality);
+            if (after.fingers > 0 && after.rank >= before.rank && after.fingers >= before.fingers)
+                return true;
+        }
 
-        var fingers = new List<FingerCandidate>();
-        foreach (var root in roots)
-            fingers.Add(new FingerCandidate(hand, root));
+        PutFingersBack(chirality, kept);
+        return false;
+    }
 
-        // thumb = name hit first, else the shortest chain
+    // cos 70 degrees off the forearm, a thumb sits near 45 and a bracelet round the wrist near 90 - xlinka
+    private const float FingerMinAlong = 0.34f;
+
+    // under this share of the median chain is a stub, a gem or a nail - xlinka
+    private const float FingerMinSpan = 0.3f;
+
+    // past this share of the forearm a chain is a prop in the hand - xlinka
+    private const float FingerMaxReach = 1.5f;
+
+    // short of five chains the shortest is a thumb past this turn off the rest, or half it and leaning out most - xlinka
+    private const float ThumbMinTurnDegrees = 20f;
+
+    // off the hand, or off a palm bone below it with the thumb maybe still on the hand - xlinka
+    private List<FingerCandidate>? FindFingers(Slot hand, Chirality side)
+    {
+        var skinned = SkinnedBones();
+        var arm = TryGetBone(BodyNode.LeftLowerArm.GetSide(side)) ?? hand.Parent;
+        var along = arm != null && !arm.IsDestroyed ? hand.GlobalPosition - arm.GlobalPosition : float3.Zero;
+
+        var best = FingersUnder(hand, hand, skinned, along);
+        if (best.Count < 3)
+        {
+            foreach (var wrapper in hand.Children)
+            {
+                if (!IsBoneLike(wrapper, skinned) || GetBoneType(wrapper) is not (BodyNode.NONE or BodyNode.LeftPalm or BodyNode.RightPalm))
+                    continue;
+                var inner = FingersUnder(hand, wrapper, skinned, along);
+                foreach (var c in best)
+                {
+                    if (!ReferenceEquals(c.Root, wrapper))
+                        inner.Add(c);
+                }
+                if (inner.Count > best.Count)
+                    best = inner;
+            }
+        }
+        if (best.Count < 2)
+            return null;
+        TypeFingers(best);
+        return best;
+    }
+
+    private List<FingerCandidate> FingersUnder(Slot hand, Slot at, HashSet<Slot> skinned, float3 along)
+    {
+        var found = new List<FingerCandidate>();
+        foreach (var child in at.Children)
+        {
+            if (!IsBoneLike(child, skinned))
+                continue;
+            var keyed = GetBoneType(child);
+            if (keyed != BodyNode.NONE && !keyed.IsFinger())
+                continue;
+            var candidate = new FingerCandidate(hand, child, skinned);
+            if (candidate.Segments.Count >= 2)
+                found.Add(candidate);
+        }
+        if (found.Count == 0)
+            return found;
+
+        var spans = new List<float>();
+        foreach (var c in found)
+            spans.Add(c.Span);
+        spans.Sort();
+        float median = spans[spans.Count / 2];
+        float forearm = along.Length;
+        var forward = forearm > 1e-6f ? along / forearm : float3.Zero;
+
+        var kept = new List<FingerCandidate>();
+        foreach (var c in found)
+        {
+            if (c.Span < median * FingerMinSpan)
+                continue;
+            if (forearm > 1e-6f)
+            {
+                var reach = c.Segments[^1].GlobalPosition - hand.GlobalPosition;
+                if (reach.Length > forearm * FingerMaxReach || reach.LengthSquared < 1e-12f)
+                    continue;
+                c.Along = float3.Dot(reach.Normalized, forward);
+                if (c.Along < FingerMinAlong)
+                    continue;
+            }
+            kept.Add(c);
+        }
+        return kept;
+    }
+
+    private void TypeFingers(List<FingerCandidate> fingers)
+    {
         FingerCandidate? thumb = null;
+        bool allNamed = true;
         foreach (var f in fingers)
-            if (f.NamedType == FingerType.Thumb) { thumb = f; break; }
-        if (thumb == null)
+        {
+            if (f.NamedType == FingerType.Thumb && thumb == null)
+                thumb = f;
+            allNamed &= f.NamedType.HasValue;
+        }
+        // thumb = name hit first, else the shortest chain
+        if (thumb == null && !allNamed && fingers.Count >= 3)
         {
             float min = float.MaxValue;
             foreach (var f in fingers)
                 if (f.Length < min) { min = f.Length; thumb = f; }
+            if (thumb != null && fingers.Count < 5 && !TurnsLikeThumb(thumb, fingers))
+                thumb = null;
         }
-        if (thumb == null)
-            return false;
-        thumb.Type = FingerType.Thumb;
 
-        // rest sorted by distance from the thumb root, nearest = index, farthest = pinky
         var others = new List<FingerCandidate>();
         foreach (var f in fingers)
             if (f != thumb) others.Add(f);
-        var thumbRoot = thumb.Root.GlobalPosition;
-        others.Sort((a, b) =>
-            float3.Distance(a.Root.GlobalPosition, thumbRoot)
-                .CompareTo(float3.Distance(b.Root.GlobalPosition, thumbRoot)));
+        if (thumb != null)
+        {
+            thumb.Type = FingerType.Thumb;
+            // rest sorted by distance from the thumb root, nearest = index, farthest = pinky
+            var thumbRoot = thumb.Root.GlobalPosition;
+            others.Sort((a, b) =>
+                float3.Distance(a.Root.GlobalPosition, thumbRoot)
+                    .CompareTo(float3.Distance(b.Root.GlobalPosition, thumbRoot)));
+        }
+        else if ((WorldForwardAxis ?? GuessForwardAxis()) is { } front)
+        {
+            // no thumb, the index is the root furthest to the body's front - xlinka
+            others.Sort((a, b) => float3.Dot(b.Root.GlobalPosition, front).CompareTo(float3.Dot(a.Root.GlobalPosition, front)));
+        }
 
         var order = new[] { FingerType.Index, FingerType.Middle, FingerType.Ring, FingerType.Pinky };
         for (int i = 0; i < others.Count && i < order.Length; i++)
@@ -1963,56 +2292,99 @@ public class HumanoidRig : Component, ILiveInspectorBody, IInspectorActionHandle
             foreach (var f in others)
                 f.Type = f.NamedType!.Value;
         }
-
-        thumb.Assign(this, chirality);
-        foreach (var f in others)
-            f.Assign(this, chirality);
-        return true;
     }
 
-    // fan root = a node whose children are single-child chains of depth >= 2 (real fingers, not stub helpers)
-    // recurses past a palm/wrapper node, null when no plausible fan
-    private static List<Slot>? FindFingerRoots(Slot hand)
+    private static bool TurnsLikeThumb(FingerCandidate thumb, List<FingerCandidate> fingers)
     {
-        if (hand.Children.Count >= 3)
-        {
-            var candidates = new List<Slot>();
-            foreach (var child in hand.Children)
-                if (IsChainOfDepth(child, 2))
-                    candidates.Add(child);
-            if (candidates.Count >= 3)
-                return candidates;
-        }
-
-        foreach (var child in hand.Children)
-        {
-            var found = FindFingerRoots(child);
-            if (found != null)
-                return found;
-        }
-        return null;
+        float turn = TurnFromOthers(thumb, fingers);
+        if (turn >= ThumbMinTurnDegrees)
+            return true;
+        if (turn < ThumbMinTurnDegrees * 0.5f)
+            return false;
+        float along = float.MaxValue;
+        foreach (var f in fingers)
+            if (f != thumb) along = System.MathF.Min(along, f.Along);
+        return thumb.Along < along - 0.05f;
     }
 
-    // single-child chain at least depth long, tells a finger from a leaf or branching helper
-    private static bool IsChainOfDepth(Slot root, int depth)
+    private static float TurnFromOthers(FingerCandidate thumb, List<FingerCandidate> fingers)
     {
-        var node = root;
-        for (int i = 0; i < depth; i++)
-        {
-            var next = NextChainSegment(node);
-            if (next == null)
-                return false;
-            node = next;
-        }
-        return true;
+        var mean = float3.Zero;
+        foreach (var f in fingers)
+            if (f != thumb) mean += f.Direction;
+        if (mean.LengthSquared < 1e-12f || thumb.Direction.LengthSquared < 1e-12f)
+            return 180f;
+        float cos = System.Math.Clamp(float3.Dot(mean.Normalized, thumb.Direction), -1f, 1f);
+        return System.MathF.Acos(cos) * (180f / System.MathF.PI);
     }
 
-    // null when the slot has no child or branches
-    private static Slot? NextChainSegment(Slot slot)
+    private HashSet<Slot> SkinnedBones()
     {
-        if (slot.Children.Count == 1)
-            return slot.Children[0];
-        return null;
+        var bones = new HashSet<Slot>();
+        if (Slot == null || Slot.IsDestroyed)
+            return bones;
+        foreach (var skeleton in OwnParts.Components<SkeletonBuilder>(Slot))
+        {
+            foreach (var bone in skeleton.BoneSlots)
+                if (bone is { IsDestroyed: false }) bones.Add(bone);
+        }
+        return bones;
+    }
+
+    // skeleton bones only, colliders and attachments under a finger never make a chain, no skeleton takes bare slots - xlinka
+    private static bool IsBoneLike(Slot? slot, HashSet<Slot> skinned)
+        => slot is { IsDestroyed: false } && !IsExcludedFromIK(slot.SlotName.Value)
+           && (skinned.Count > 0 ? skinned.Contains(slot) : slot.Components.Count == 0);
+
+    // longest chain below, straightest on a tie, two bare ends stop it, past three joints a leaf must run on straight - xlinka
+    private static Slot? Continuation(Slot node, Slot from, HashSet<Slot> skinned, int joints)
+    {
+        var incoming = node.GlobalPosition - from.GlobalPosition;
+        Slot? best = null;
+        int bestDepth = -1;
+        float bestAlign = float.MinValue;
+        int tied = 0;
+        foreach (var child in node.Children)
+        {
+            if (!IsBoneLike(child, skinned))
+                continue;
+            int depth = ChainDepth(child, skinned, 0);
+            var step = child.GlobalPosition - node.GlobalPosition;
+            float align = incoming.LengthSquared > 1e-12f && step.LengthSquared > 1e-12f
+                ? float3.Dot(incoming.Normalized, step.Normalized) : 0f;
+            if (depth == 0 && joints >= 3 && align < 0.96f)
+                continue;
+            if (depth > bestDepth)
+            {
+                best = child;
+                bestDepth = depth;
+                bestAlign = align;
+                tied = 1;
+            }
+            else if (depth == bestDepth)
+            {
+                tied++;
+                if (align > bestAlign)
+                {
+                    best = child;
+                    bestAlign = align;
+                }
+            }
+        }
+        return bestDepth == 0 && tied > 1 ? null : best;
+    }
+
+    private static int ChainDepth(Slot slot, HashSet<Slot> skinned, int level)
+    {
+        if (level >= 8)
+            return 0;
+        int deepest = 0;
+        foreach (var child in slot.Children)
+        {
+            if (IsBoneLike(child, skinned))
+                deepest = System.Math.Max(deepest, 1 + ChainDepth(child, skinned, level + 1));
+        }
+        return deepest;
     }
 
     private sealed class FingerCandidate
@@ -2021,9 +2393,12 @@ public class HumanoidRig : Component, ILiveInspectorBody, IInspectorActionHandle
         public readonly List<Slot> Segments = new();
         public readonly FingerType? NamedType;
         public float Length;
-        public FingerType Type;
+        public float Span;
+        public float Along = 1f;
+        public float3 Direction;
+        public FingerType? Type;
 
-        public FingerCandidate(Slot hand, Slot root)
+        public FingerCandidate(Slot hand, Slot root, HashSet<Slot> skinned)
         {
             Root = root;
             NamedType = DetectFingerType(SplitName(root.Name.Value ?? string.Empty));
@@ -2033,14 +2408,22 @@ public class HumanoidRig : Component, ILiveInspectorBody, IInspectorActionHandle
             int guard = 0;
             while (node != null && guard++ < 8)
             {
+                var from = prev;
                 float step = float3.Distance(prev.GlobalPosition, node.GlobalPosition);
                 if (step > 1e-5f)
                 {
+                    if (Segments.Count > 0)
+                        Span += step;
                     Segments.Add(node);
                     Length += step;
                     prev = node;
                 }
-                node = NextChainSegment(node);
+                node = Continuation(node, from, skinned, Segments.Count);
+            }
+            if (Segments.Count >= 2)
+            {
+                var line = Segments[^1].GlobalPosition - Segments[0].GlobalPosition;
+                Direction = line.LengthSquared > 1e-12f ? line.Normalized : float3.Zero;
             }
         }
 
@@ -2048,12 +2431,14 @@ public class HumanoidRig : Component, ILiveInspectorBody, IInspectorActionHandle
         // finger metacarpals are rare, 3 bones = proximal/intermediate/distal, 4th = tip, metacarpal at 5 or by name -xlinka
         public void Assign(HumanoidRig rig, Chirality chirality)
         {
-            FingerSegmentType[] layout = Type == FingerType.Thumb
+            if (Type is not { } type)
+                return;
+            FingerSegmentType[] layout = type == FingerType.Thumb
                 ? new[] { FingerSegmentType.Metacarpal, FingerSegmentType.Proximal, FingerSegmentType.Distal, FingerSegmentType.Tip }
                 : new[] { FingerSegmentType.Metacarpal, FingerSegmentType.Proximal, FingerSegmentType.Intermediate, FingerSegmentType.Distal, FingerSegmentType.Tip };
 
             int offset = 0;
-            if (Type != FingerType.Thumb && Segments.Count > 0)
+            if (type != FingerType.Thumb && Segments.Count > 0)
             {
                 string first = Segments[0].Name.Value?.ToLowerInvariant() ?? string.Empty;
                 bool namedMetacarpal = first.Contains("metacarpal") || first.Contains("meta");
@@ -2063,7 +2448,7 @@ public class HumanoidRig : Component, ILiveInspectorBody, IInspectorActionHandle
 
             for (int i = 0; i < Segments.Count && i + offset < layout.Length; i++)
             {
-                var node = Type.ComposeFinger(layout[i + offset], chirality);
+                var node = type.ComposeFinger(layout[i + offset], chirality);
                 if (!rig.Bones.ContainsKey(node))
                     rig.SetBone(node, Segments[i]);
             }
@@ -2072,18 +2457,31 @@ public class HumanoidRig : Component, ILiveInspectorBody, IInspectorActionHandle
 
     // REPAIR, from the inspector
 
-    // shape only, bone names ignored
+    // each hand's current names, then its shape, a side never ends with fewer fingers than it had - xlinka
     [SyncMethod]
     public void RedetectHands()
     {
-        var left = TryGetBone(BodyNode.LeftHand);
-        var right = TryGetBone(BodyNode.RightHand);
-        bool l = left != null && DetectHandRig(left, Chirality.Left);
-        bool r = right != null && DetectHandRig(right, Chirality.Right);
+        bool l = RereadHand(Chirality.Left);
+        bool r = RereadHand(Chirality.Right);
         LumoraLogger.Log($"HumanoidRig: hands read again on '{Slot?.SlotName.Value}': left {(l ? "found" : "not found")}, right {(r ? "found" : "not found")}");
     }
 
-    // falls back to the model's slots when the skinned bones make no body
+    private bool RereadHand(Chirality side)
+    {
+        var hand = TryGetBone(side.HandNode());
+        if (hand == null || hand.IsDestroyed)
+            return false;
+        var before = HandScore(side);
+        var kept = TakeFingers(side);
+        ReadHand(hand, side);
+        var after = HandScore(side);
+        if (after.fingers > 0 && after.rank >= before.rank && after.fingers >= before.fingers)
+            return true;
+        PutFingersBack(side, kept);
+        return false;
+    }
+
+    // the bones' names as they are now, falls back to the model's slots when the skinned bones make no body
     [SyncMethod]
     public void RerunClassifier()
     {
@@ -2091,7 +2489,7 @@ public class HumanoidRig : Component, ILiveInspectorBody, IInspectorActionHandle
         if (skeleton == null || !skeleton.IsBuilt.Value)
             return;
         Bones.Clear();
-        PopulateFromSkeleton(skeleton);
+        PopulateFromSkeleton(skeleton, live: true);
         if (IsHumanoid || Slot == null)
             return;
         Bones.Clear();
@@ -2099,7 +2497,7 @@ public class HumanoidRig : Component, ILiveInspectorBody, IInspectorActionHandle
         if (IsHumanoid)
             return;
         Bones.Clear();
-        PopulateFromSkeleton(skeleton);
+        PopulateFromSkeleton(skeleton, live: true);
     }
 
     [SyncMethod]
