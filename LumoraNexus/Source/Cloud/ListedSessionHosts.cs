@@ -22,7 +22,8 @@ public static class ListedSessionHosts
         var now = DateTime.UtcNow;
         lock (Gate)
         {
-            if (!host.StartsWith("U-", StringComparison.Ordinal) || host.Length > 128)
+            // a server lists under its own S- identity from its host token, it's as provable as an account - xlinka
+            if (!(host.StartsWith("U-", StringComparison.Ordinal) || host.StartsWith("S-", StringComparison.Ordinal)) || host.Length > 128)
             {
                 Rows.Remove(listing.SessionId);
                 return;

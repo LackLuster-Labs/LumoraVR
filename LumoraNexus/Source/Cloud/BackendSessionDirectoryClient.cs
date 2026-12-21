@@ -18,6 +18,48 @@ namespace Lumora.Nexus.Cloud;
 
 public sealed class BackendSessionDirectoryClient : IDisposable
 {
+    // the token the listing rides on was refused. a server swaps its host key again on this, it lost its lease or
+    // the token ran out - xlinka
+    public static event Action? Unauthorized;
+
+    // a server's owner may no longer host (not_supporter, unverified or sanctioned), the listing is refused until that
+    // changes. the server closes its worlds and asks again now and then - xlinka
+    public static event Action<string>? HostRefused;
+
+    private static readonly string[] HostRefusals = { "not_supporter", "unverified", "sanctioned" };
+
+    // true when a 403 is the owner losing the right to host, not the session id belonging to someone else
+    private static async Task<bool> RaiseHostRefusedAsync(HttpResponseMessage response)
+    {
+        if (response.StatusCode != HttpStatusCode.Forbidden || HostRefused == null)
+            return false;
+        string body;
+        try
+        {
+            body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+        if (body.Length == 0 || body.Length > 4096 || body.TrimStart()[0] != '{')
+            return false;
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            if (document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("reason", out var reason)
+                && reason.ValueKind == JsonValueKind.String && Array.IndexOf(HostRefusals, reason.GetString()) >= 0)
+            {
+                HostRefused?.Invoke(reason.GetString()!);
+                return true;
+            }
+        }
+        catch (JsonException)
+        {
+        }
+        return false;
+    }
+
     // backend expires an entry at 3x this, change SessionDirectoryService.SessionTimeout to match, dont forget
     public static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(20);
 
@@ -245,7 +287,15 @@ public sealed class BackendSessionDirectoryClient : IDisposable
             }
 
             _registered = false;
+            if (response.StatusCode == HttpStatusCode.Unauthorized)
+                Unauthorized?.Invoke();
 
+            if (await RaiseHostRefusedAsync(response).ConfigureAwait(false))
+            {
+                _rejected = true;
+                LumoraLogger.Warn($"BackendSessionDirectoryClient: the directory won't list this server, its owner may not host right now");
+                return;
+            }
             if (response.StatusCode == HttpStatusCode.Forbidden)
             {
                 _rejected = true;
@@ -301,6 +351,10 @@ public sealed class BackendSessionDirectoryClient : IDisposable
             using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
 
             if (response.IsSuccessStatusCode)
+                return;
+            if (response.StatusCode == HttpStatusCode.Unauthorized)
+                Unauthorized?.Invoke();
+            if (await RaiseHostRefusedAsync(response).ConfigureAwait(false))
                 return;
 
             if (response.StatusCode == HttpStatusCode.NotFound)
@@ -428,7 +482,7 @@ public sealed class BackendSessionDirectoryClient : IDisposable
                 _registered = false;
                 return;
             }
-            if (!response.IsSuccessStatusCode)
+            if (!response.IsSuccessStatusCode && !await RaiseHostRefusedAsync(response).ConfigureAwait(false))
                 LumoraLogger.Warn($"BackendSessionDirectoryClient: Listing update failed ({(int)response.StatusCode})");
         }
         catch (OperationCanceledException)

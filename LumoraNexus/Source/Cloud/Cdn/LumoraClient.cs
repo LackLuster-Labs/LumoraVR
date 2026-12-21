@@ -30,6 +30,7 @@ public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
     // public half goes to the backend so a host can fetch it and verify us. cleared on sign out -xlinka
     private RSA? _accountKey;
     private string? _accountUserId;
+    private string? _hostIdentityId;
     private string? _accountSessionId;
     // build identity the account key was published with, so a host's fetch gets refused for another build's session
     private string? _publishedBuild;
@@ -51,9 +52,12 @@ public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
     // JWT jti once signed in, else null
     public string? AccountSessionId => _accountSessionId;
     public string? AccountUserId => _accountUserId;
+    // who the join key is published under and what a host offers joiners: the account, or a server's own id when a host
+    // key signed in - xlinka
+    public string? JoinIdentityId => _hostIdentityId ?? _accountUserId;
     // DER SubjectPublicKeyInfo, else null
     public byte[]? AccountPublicKey => _accountKey?.ExportSubjectPublicKeyInfo();
-    public bool HasAccountIdentity => _accountKey != null && !string.IsNullOrEmpty(_accountUserId) && !string.IsNullOrEmpty(_accountSessionId);
+    public bool HasAccountIdentity => _accountKey != null && !string.IsNullOrEmpty(JoinIdentityId) && !string.IsNullOrEmpty(_accountSessionId);
 
     // build identity reported with the account key, null until known. set by the engine
     public Func<string?>? BuildProvider { get; set; }
@@ -224,6 +228,7 @@ public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
         _accountKey?.Dispose();
         _accountKey = null;
         _accountUserId = null;
+        _hostIdentityId = null;
         _accountSessionId = null;
         _publishedBuild = null;
         _api.DefaultRequestHeaders.Authorization = null;
@@ -298,7 +303,7 @@ public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
     public async Task RepublishBuildAsync()
     {
         var key = _accountKey;
-        string? userId = _accountUserId, sessionId = _accountSessionId;
+        string? userId = JoinIdentityId, sessionId = _accountSessionId;
         var build = BuildProvider?.Invoke();
         if (key == null || string.IsNullOrEmpty(userId) || string.IsNullOrEmpty(sessionId) || string.IsNullOrEmpty(build)
             || string.Equals(build, _publishedBuild, StringComparison.Ordinal))

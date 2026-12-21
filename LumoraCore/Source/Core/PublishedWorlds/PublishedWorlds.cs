@@ -64,7 +64,7 @@ public static class PublishedWorlds
             {
                 choices?.Apply(w, ownName);
                 Settle(w, info);
-            }, focus: focus);
+            }, focus: focus, fixedPort: choices?.Port);
             world?.SetPublishedWorld(info.Id, hosting.Data!.Ticket, info.Mature);
             opened.TrySetResult(new Opened(world, world == null ? "open-failed" : null, null));
         });

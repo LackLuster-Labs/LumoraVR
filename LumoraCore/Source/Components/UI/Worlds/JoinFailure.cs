@@ -143,7 +143,8 @@ internal sealed class JoinFailure
             || text.StartsWith("This world is for members of", StringComparison.Ordinal)
             || text == "You can't join this world"
             || text == "This world is not accepting joins"
-            || text.StartsWith("The host's friends list hasn't loaded yet", StringComparison.Ordinal))
+            || text.StartsWith("The host's friends list hasn't loaded yet", StringComparison.Ordinal)
+            || text == JoinProof.ServerUnproven || text == JoinProof.ServerUnprovenText.Resolve())
             return JoinProblem.NoAccess;
 
         if (text == "Failed to connect to server" || text == "Connection timeout" || text == "Join challenge timed out"

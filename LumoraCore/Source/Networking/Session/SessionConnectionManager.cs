@@ -495,8 +495,10 @@ public partial class SessionConnectionManager : IDisposable
             return "This world is not accepting joins";
 
         var maxUsers = GetEffectiveMaxUsers();
-        if (World.UserCount >= maxUsers)
-            return $"Session is full ({World.UserCount}/{maxUsers})";
+        // a server's own user takes no place, max users is the people who can join it - xlinka
+        int present = Engine.IsDedicatedServer ? System.Math.Max(0, World.UserCount - 1) : World.UserCount;
+        if (present >= maxUsers)
+            return $"Session is full ({present}/{maxUsers})";
 
         if (!World.RefIDAllocator.CanAllocateMoreUsers)
             return "Session has no remaining user allocation slots";
@@ -734,7 +736,7 @@ public partial class SessionConnectionManager : IDisposable
                         Lumora.Core.Security.MachineIdentity.BuildJoinPayload(hostVerificationToken, JoinContextHostAccount, binding)) ?? Array.Empty<byte>();
                     if (accountSignature.Length > 0)
                     {
-                        accountUserId = cdn.AccountUserId ?? "";
+                        accountUserId = cdn.JoinIdentityId ?? "";
                         accountSessionId = cdn.AccountSessionId ?? "";
                     }
                 }
@@ -812,10 +814,13 @@ public partial class SessionConnectionManager : IDisposable
 
         var listed = Lumora.Nexus.Cloud.ListedSessionHosts.HostOf(Session?.SessionId);
         string offered = challenge.HostAccountUserId ?? "";
+        // a server never joins on its machine alone: the service has to vouch for its key right now, on a LAN or a typed
+        // address too. that read is refused once its owner may no longer host - xlinka
+        bool server = JoinProof.IsServerIdentity(offered) || JoinProof.IsServerIdentity(listed);
         if (listed != null && !string.Equals(listed, offered, StringComparison.Ordinal))
         {
             LumoraLogger.Error($"[lnl] HandleJoinChallenge: the directory lists {listed} as host but the link offered '{offered}' - aborting join");
-            RefuseHost(link);
+            RefuseHost(link, server);
             return;
         }
         if (offered.Length == 0)
@@ -823,12 +828,13 @@ public partial class SessionConnectionManager : IDisposable
             SendJoinAuthenticate(link!, challenge.Nonce, binding);
             return;
         }
-        _ = CheckHostAccountAsync(link!, challenge, token!, binding, required: listed != null);
+        _ = CheckHostAccountAsync(link!, challenge, token!, binding, required: listed != null || server, server);
     }
 
     // account the host named has to have signed our token too. a listed host has to prove it, an unlisted one that
     // cant be looked up right now joins on its machine proof alone, a signature that fails is a refusal either way
-    private async Task CheckHostAccountAsync(IConnection link, LegacyJoinChallengeData challenge, byte[] token, byte[]? binding, bool required)
+    private async Task CheckHostAccountAsync(IConnection link, LegacyJoinChallengeData challenge, byte[] token, byte[]? binding, bool required,
+        bool server = false)
     {
         try
         {
@@ -846,8 +852,8 @@ public partial class SessionConnectionManager : IDisposable
             {
                 if (required)
                 {
-                    LumoraLogger.Error($"[lnl] HandleJoinChallenge: no published key for the listed host {challenge.HostAccountUserId}{(refusal != null ? " (" + refusal + ")" : string.Empty)} - aborting join");
-                    RefuseHost(link);
+                    LumoraLogger.Error($"[lnl] HandleJoinChallenge: no published key for the {(server ? "server" : "listed host")} {challenge.HostAccountUserId}{(refusal != null ? " (" + refusal + ")" : string.Empty)} - aborting join");
+                    RefuseHost(link, server);
                     return;
                 }
                 LumoraLogger.Warn($"[lnl] HandleJoinChallenge: host account {challenge.HostAccountUserId} could not be looked up, joining on its machine proof");
@@ -858,7 +864,7 @@ public partial class SessionConnectionManager : IDisposable
                     Lumora.Core.Security.MachineIdentity.BuildJoinPayload(token, JoinContextHostAccount, binding), challenge.HostAccountSignature))
             {
                 LumoraLogger.Error($"[lnl] HandleJoinChallenge: host account {challenge.HostAccountUserId} did not sign this link - aborting join");
-                RefuseHost(link);
+                RefuseHost(link, server);
                 return;
             }
             SendJoinAuthenticate(link, challenge.Nonce, binding);
@@ -866,16 +872,16 @@ public partial class SessionConnectionManager : IDisposable
         catch (Exception ex)
         {
             LumoraLogger.Error($"[lnl] HandleJoinChallenge: checking the host account threw ({ex.GetBaseException().Message}) - aborting join");
-            RefuseHost(link);
+            RefuseHost(link, server);
         }
     }
 
     private static readonly TimeSpan HostKeyWait = TimeSpan.FromSeconds(4);
     private static readonly TimeSpan HostKeyWaitListed = TimeSpan.FromSeconds(15);
 
-    private void RefuseHost(IConnection? link)
+    private void RefuseHost(IConnection? link, bool server = false)
     {
-        World?.InitializationFailed(JoinProof.HostUnproven);
+        World?.InitializationFailed(server ? JoinProof.ServerUnproven : JoinProof.HostUnproven);
         link?.Close();
     }
 
@@ -1143,11 +1149,13 @@ public partial class SessionConnectionManager : IDisposable
         var config = World?.Configuration;
         if (config == null)
             return null;
-        var social = Engine.Current?.Social;
+        // a server's lists are its owner's, read with its host key. the owner counts as the host - xlinka
+        var server = HostContacts.Server;
+        var social = server == null ? Engine.Current?.Social : null;
         bool haveAccount = !string.IsNullOrEmpty(verifiedAccountId);
 
         // same wording as any closed door so a refusal never gives away a block
-        if (haveAccount && social != null && social.IsBlocked(verifiedAccountId))
+        if (haveAccount && (server != null ? server.IsBlocked(verifiedAccountId) : social != null && social.IsBlocked(verifiedAccountId)))
             return "You can't join this world";
 
         var level = config.AccessLevel.Value;
@@ -1157,6 +1165,17 @@ public partial class SessionConnectionManager : IDisposable
             return "This world is for the host's friends. Sign in to join";
         if (SessionInvites.Admits(World, verifiedAccountId))
             return null;
+        if (server != null)
+        {
+            if (HostContacts.IsServerOwner(verifiedAccountId))
+                return null;
+            if (!server.IsReady)
+                return HostContacts.NotLoaded;
+            if (server.IsFriend(verifiedAccountId))
+                return null;
+            server.RefusedUnknown(verifiedAccountId);
+            return "This world is for the host's friends";
+        }
         if (social == null || !social.IsReady)
             return "The host's friends list hasn't loaded yet. Try again in a moment";
         if (verifiedAccountId == social.SelfId || social.IsFriend(verifiedAccountId))
@@ -1185,7 +1204,7 @@ public partial class SessionConnectionManager : IDisposable
         if (string.IsNullOrEmpty(verifiedAccountId))
             return home ? LocalRefusal : PrivateRefusal;
         string host = world.LocalUser?.AccountId?.Value ?? string.Empty;
-        if (verifiedAccountId == host || verifiedAccountId == Engine.Current?.Social?.SelfId)
+        if (verifiedAccountId == host || verifiedAccountId == Engine.Current?.Social?.SelfId || HostContacts.IsServerOwner(verifiedAccountId))
             return null;
         if (home)
             return LocalRefusal;

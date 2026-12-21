@@ -101,7 +101,10 @@ public class Session : IDisposable
         session.Metadata.StartTime = DateTime.UtcNow;
         session.Metadata.LastUpdate = DateTime.UtcNow;
         session.Metadata.HostUsername ??= Environment.UserName;
-        session.Metadata.ActiveUsers = 1;
+        // a server's own user is nobody, it never counts as someone in the session - xlinka
+        session.Metadata.ActiveUsers = Engine.IsDedicatedServer ? 0 : 1;
+        if (Engine.IsDedicatedServer)
+            session.Metadata.IsHeadless = true;
         session.Metadata.VersionHash = Lumora.Core.Security.Integrity.BuildIdentity.Hash;
 
         LumoraLogger.Debug($"[lnl] Creating new session '{metadata!.Name}' on port {port}");
@@ -466,21 +469,26 @@ public class Session : IDisposable
 
     private string[] GetUserList()
     {
+        bool server = Engine.IsDedicatedServer;
         if (World == null)
-            return new[] { Metadata?.HostUsername ?? "Host" };
+            return server ? Array.Empty<string>() : new[] { Metadata?.HostUsername ?? "Host" };
 
         var users = World.GetAllUsers();
         if (users == null || users.Count == 0)
-            return new[] { Metadata?.HostUsername ?? "Host" };
+            return server ? Array.Empty<string>() : new[] { Metadata?.HostUsername ?? "Host" };
 
         var usernames = new List<string>();
         foreach (var user in users)
         {
+            if (server && user.IsHost)
+                continue;
             var name = user.UserName?.Value;
             if (!string.IsNullOrEmpty(name))
                 usernames.Add(name);
         }
 
+        if (server)
+            return usernames.ToArray();
         return usernames.Count > 0 ? usernames.ToArray() : new[] { Metadata?.HostUsername ?? "Host" };
     }
 
@@ -491,8 +499,11 @@ public class Session : IDisposable
             return Array.Empty<string>();
 
         var ids = new List<string>();
+        bool server = Engine.IsDedicatedServer;
         foreach (var user in world.GetAllUsers())
         {
+            if (server && user != null && user.IsHost)
+                continue;
             var id = user?.AccountId?.Value;
             if (!string.IsNullOrEmpty(id) && !ids.Contains(id))
                 ids.Add(id);
@@ -562,6 +573,8 @@ public class Session : IDisposable
     {
         if (Metadata == null)
             return;
+        if (Engine.IsDedicatedServer && World?.IsAuthority == true)
+            count = System.Math.Max(0, count - 1);
 
         Metadata.ActiveUsers = count;
         Metadata.LastUpdate = DateTime.UtcNow;
@@ -635,6 +648,16 @@ public class Session : IDisposable
             StartLANAnnouncer();
         else
             StopLANAnnouncer();
+        _directoryClient?.PushListing();
+    }
+
+    // metadata the directory reads changed without a visibility change, like a group session's access tag - xlinka
+    public void RefreshListing()
+    {
+        if (Metadata == null || IsDisposed)
+            return;
+        Metadata.LastUpdate = DateTime.UtcNow;
+        _lanAnnouncer?.UpdateMetadata(Metadata);
         _directoryClient?.PushListing();
     }
 

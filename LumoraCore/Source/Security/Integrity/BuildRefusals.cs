@@ -28,6 +28,7 @@ public static class BuildRefusals
         AgeJoinGate.Refusal => AgeJoinGate.RefusedText.Resolve(),
         AgeJoinGate.GuestRefusal => AgeJoinGate.GuestRefusedText.Resolve(),
         Networking.Session.JoinProof.HostUnproven => Networking.Session.JoinProof.HostUnprovenText.Resolve(),
+        Networking.Session.JoinProof.ServerUnproven => Networking.Session.JoinProof.ServerUnprovenText.Resolve(),
         Networking.Session.SessionModeration.KickedRefusal => Networking.Session.SessionModeration.KickedRefusalText.Resolve(),
         Networking.Session.SessionModeration.BannedRefusal => Networking.Session.SessionModeration.BannedRefusalText.Resolve(),
         Networking.Session.GuestDoor.Refusal => Networking.Session.GuestDoor.RefusalText.Resolve(),
