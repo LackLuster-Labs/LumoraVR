@@ -13,6 +13,9 @@ public static class UsersLocale
     public static readonly LocaleText ScalingOn = "Menu.Self.Scaling.On".AsLocale("Scaling Enabled");
     public static readonly LocaleText ScalingOff = "Menu.Self.Scaling.Off".AsLocale("Scaling Disabled");
     public static readonly LocaleText ScalingHint = "Menu.Self.Scaling.Hint".AsLocale("On, grip both");
+    public static readonly LocaleText ScaleLock = "Menu.Self.ScaleLock".AsLocale("Lock Scale");
+    public static readonly LocaleText ScaleLocked = "Menu.Self.ScaleLock.On".AsLocale("Scale Locked");
+    public static readonly LocaleText ScaleUnlocked = "Menu.Self.ScaleLock.Off".AsLocale("Scale Unlocked");
     public static readonly LocaleText Calibrate = "Menu.Self.Calibrate".AsLocale("Calibrate Body");
     public static readonly LocaleText CancelCalibration = "Menu.Self.Calibrate.Cancel".AsLocale("Cancel Calibration");
     public static readonly LocaleText ResetCalibration = "Menu.Self.Calibrate.Reset".AsLocale("Reset Calibration");

@@ -122,12 +122,12 @@ public class SelfScaleGesture : Component
             _menu = ContextMenuSystem.Of(rootSlot);
     }
 
-    // both hands empty and the user's own, no ring up, scaling allowed. an equipped tool only counts while the grip
-    // it came in on stays down. the active locomotion module can block scaling, climbing does -xlinka
+    // both hands empty and the user's own, no ring up, scaling allowed and not locked. an equipped tool only counts
+    // while the grip it came in on stays down. the active locomotion module can block scaling, climbing does -xlinka
     private bool Free(UserRoot root, [NotNullWhen(true)] out LocomotionController? locomotion)
     {
         locomotion = root.GetRegisteredComponent<LocomotionController>() ?? root.Slot?.GetComponent<LocomotionController>();
-        if (locomotion == null || locomotion.IsDestroyed || !locomotion.ScalingEnabled.Value)
+        if (locomotion == null || locomotion.IsDestroyed || !locomotion.SelfScaleAllowed)
             return false;
         if (_left == null || _left.IsDestroyed || _right == null || _right.IsDestroyed)
             return false;

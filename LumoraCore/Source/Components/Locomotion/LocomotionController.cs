@@ -29,6 +29,13 @@ public class LocomotionController : Component
     // user allows being scaled (grab-scale, world zoom). the context menu shows it as a toggle at default scale
     public readonly Sync<bool> ScalingEnabled = new();
 
+    // keeps the size they picked from their own grips, resize bind and undo. a world, host or script still resizes
+    // them, its against accidents not a permission - xlinka
+    public readonly Sync<bool> ScaleLocked = new();
+
+    // their own resize input goes through only with scaling on and no lock
+    public bool SelfScaleAllowed => ScalingEnabled.Value && !ScaleLocked.Value;
+
     // owner's active module, picked only on the owner's machine and written here for the others -xlinka
     [NonPersistent]
     public readonly SyncRef<LocomotionModule> CurrentModule = new();
@@ -271,7 +278,7 @@ public class LocomotionController : Component
             return;
         if (_inputInterface.IsDashboardOpen)
             return;
-        if (!ScalingEnabled.Value)
+        if (!SelfScaleAllowed)
             return;
         // free cam zooms on the same ctrl + wheel, don't scale the body too
         if (_inputState?.FreeCamActive == true)

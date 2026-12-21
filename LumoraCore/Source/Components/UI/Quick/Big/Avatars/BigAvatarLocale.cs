@@ -108,6 +108,7 @@ internal static class BigAvatarLocale
     public static readonly LocaleText HeightSet = "Big.Avatars.Worn.Height.Set".AsLocale("Set height");
     public static readonly LocaleText SizeNormal = "Big.Avatars.Worn.Size".AsLocale("You are your normal size");
     public static LocaleText SizeTimes(string times) => "Big.Avatars.Worn.Size.Times".AsLocale("You are {0} times your normal size", times);
+    public static LocaleText SizeLocked(string times) => "Big.Avatars.Worn.Size.Locked".AsLocale("You are {0} times your normal size, locked", times);
     public static readonly LocaleText SizeLine = "Big.Avatars.Worn.Size.Line".AsLocale("Made yourself bigger or smaller? This puts it back.");
     public static readonly LocaleText SizeReset = "Big.Avatars.Worn.Size.Reset".AsLocale("Normal size");
     public static readonly LocaleText Controls = "Big.Avatars.Worn.Controls".AsLocale("Its controls");

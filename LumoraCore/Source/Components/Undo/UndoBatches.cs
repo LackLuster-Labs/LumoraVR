@@ -680,9 +680,10 @@ public sealed class UserScaleUndoBatch : IUndoBatch
 
     public bool Redo() => Apply(_after);
 
+    // a locked size isnt undone, false drops the step and the undo goes on to the one before it - xlinka
     private bool Apply(float scale)
     {
-        if (_userRoot == null || _userRoot.IsDestroyed)
+        if (_userRoot == null || _userRoot.IsDestroyed || UserScaleContextActions.IsLocked(_userRoot))
             return false;
         var feet = _userRoot.FeetPosition;
         _userRoot.GlobalScale = scale;

@@ -206,7 +206,9 @@ internal sealed class BigAvatarWorn
         string height = BigAvatarLocale.Height(BodyHeight.Describe(EngineSettings.UserHeight)).Resolve();
         ListingStyle.SetText(_heightWords, height);
         float normal = root != null ? AvatarScale.DefaultFor(root) : 1f;
-        ListingStyle.SetText(_sizeWords, scaled ? BigAvatarLocale.SizeTimes((root!.GlobalScale / MathF.Max(normal, 1e-6f)).ToString("0.##")).Resolve() : BigAvatarLocale.SizeNormal.Resolve());
+        string times = scaled ? (root!.GlobalScale / MathF.Max(normal, 1e-6f)).ToString("0.##") : string.Empty;
+        ListingStyle.SetText(_sizeWords, !scaled ? BigAvatarLocale.SizeNormal.Resolve()
+            : UserScaleContextActions.IsLocked(root) ? BigAvatarLocale.SizeLocked(times).Resolve() : BigAvatarLocale.SizeTimes(times).Resolve());
         _sizeReset.SetAvailable(scaled);
         bool free = !_busy && !_page.Coming;
         _first.SetAvailable(free && (_worn == null || _avatar != null || InventorySync.SignedIn));
