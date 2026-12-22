@@ -456,10 +456,84 @@ public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumera
 
     public override MessageValidity Validate(BinaryMessageBatch syncMessage, BinaryReader reader, List<ValidationGroup.Rule> rules)
     {
-        var validity = JudgeRecord(syncMessage, reader);
+        var validity = JudgeRecord(syncMessage, reader, out var refused);
+        if (validity == MessageValidity.Valid && refused != null && !TakeAllowedRemovals(syncMessage, reader, refused))
+            validity = MessageValidity.Conflict;
         if (validity != MessageValidity.Valid)
             NoteKeptRemovals(syncMessage, reader);
         return validity;
+    }
+
+    // HOST. removals refused only in part, the record goes on with the rest and the refused ones stay and go back whole
+    // to the machine that sent them. refusing the lot would bring back a delete the host had no problem with, on the
+    // senders machine and for good - xlinka
+    private bool TakeAllowedRemovals(BinaryMessageBatch syncMessage, BinaryReader reader, List<TKey> refused)
+    {
+        if (syncMessage is not DeltaBatch batch || !reader.BaseStream.CanSeek)
+            return false;
+        long start = reader.BaseStream.Position;
+        try
+        {
+            uint addCount = (uint)reader.Read7BitEncoded();
+            for (int i = 0; i < addCount; i++)
+            {
+                _ = reader.ReadBoolean();
+                DecodeKey(reader);
+                SkipElement(reader);
+            }
+            long removalsAt = reader.BaseStream.Position;
+            uint removeCount = (uint)reader.Read7BitEncoded();
+            var asked = new List<TKey>((int)System.Math.Min(removeCount, 4096u));
+            for (int i = 0; i < removeCount; i++)
+                asked.Add(DecodeKey(reader));
+
+            var kept = new HashSet<TKey>(refused);
+            KeepAboveKept(asked, kept);
+            var taken = new List<TKey>(asked.Count);
+            foreach (var key in asked)
+            {
+                if (!kept.Contains(key))
+                    taken.Add(key);
+            }
+            if (taken.Count == 0)
+                return false;
+            foreach (var key in kept)
+            {
+                if (key is not RefID)
+                    return false;
+            }
+
+            using var rewritten = new MemoryStream();
+            using (var writer = new BinaryWriter(rewritten, System.Text.Encoding.UTF8, leaveOpen: true))
+            {
+                reader.BaseStream.Position = start;
+                writer.Write(reader.ReadBytes((int)(removalsAt - start)));
+                writer.Write7BitEncoded((ulong)taken.Count);
+                foreach (var key in taken)
+                    EncodeKey(writer, key);
+            }
+            if (!batch.ReplaceDataRecord(start, ReferenceID, rewritten.GetBuffer().AsSpan(0, (int)rewritten.Length)))
+                return false;
+            foreach (var key in kept)
+            {
+                if (key is RefID id && _elements.ContainsKey(key))
+                    batch.NoteKept(this, id);
+            }
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            reader.BaseStream.Position = start;
+        }
+    }
+
+    // the record's other removals that have to stay with the kept ones, see ReplicatedSlotCollection
+    protected virtual void KeepAboveKept(List<TKey> asked, HashSet<TKey> kept)
+    {
     }
 
     // HOST. a refused record takes none of its removals here, and the sender already made them on its own machine. each
@@ -496,8 +570,10 @@ public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumera
         }
     }
 
-    private MessageValidity JudgeRecord(BinaryMessageBatch syncMessage, BinaryReader reader)
+    // refused is the removals refused when the record is otherwise fine, null when none were
+    private MessageValidity JudgeRecord(BinaryMessageBatch syncMessage, BinaryReader reader, out List<TKey>? refused)
     {
+        refused = null;
         if (World?.IsAuthority != true)
         {
             return MessageValidity.Valid;
@@ -542,7 +618,7 @@ public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumera
                         key: key,
                         throwOnError: false))
                 {
-                    return MessageValidity.Conflict;
+                    (refused ??= new List<TKey>()).Add(key);
                 }
             }
 

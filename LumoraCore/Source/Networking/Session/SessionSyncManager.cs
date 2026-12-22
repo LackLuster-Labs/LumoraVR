@@ -2694,18 +2694,36 @@ public partial class SessionSyncManager : IDisposable
             {
                 LinkSequence = relaySequence
             };
-            if (conflicting.Count > 0)
+            var corrected = WithKeptCollections(batch, conflicting);
+            if (corrected.Count > 0)
             {
-                TotalCorrections += conflicting.Count;
-                foreach (var id in conflicting)
+                TotalCorrections += corrected.Count;
+                foreach (var id in corrected)
                 {
                     World.SyncController.EncodeFull(id, confirmation);
                 }
             }
             confirmation.Targets.Add(batch.Sender);
             EnqueueForTransmission(confirmation);
-            ReturnKept(batch, conflicting);
+            ReturnKept(batch, corrected);
         }
+    }
+
+    // a collection that went through with some removals kept back is no conflict, its record went out, but the sender
+    // still needs its state in the confirmation where a key it sent later cant be put back - xlinka
+    private static List<RefID> WithKeptCollections(DeltaBatch batch, List<RefID> conflicting)
+    {
+        if (batch.Kept is not { Count: > 0 } kept)
+            return conflicting;
+        List<RefID>? corrected = null;
+        foreach (var (collection, _) in kept)
+        {
+            var id = collection.ReferenceID;
+            if (collection.IsDisposed || conflicting.Contains(id) || corrected?.Contains(id) == true)
+                continue;
+            (corrected ??= new List<RefID>(conflicting)).Add(id);
+        }
+        return corrected ?? conflicting;
     }
 
     // HOST. a removal refused here that its sender already made on its own machine. the confirmation above only puts the
