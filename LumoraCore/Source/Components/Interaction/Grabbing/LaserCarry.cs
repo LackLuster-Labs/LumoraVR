@@ -263,21 +263,21 @@ public static class LaserCarry
 
         from = from.Normalized;
         to = to.Normalized;
-        float dot = System.Math.Clamp(float3.Dot(from, to), -1f, 1f);
-        if (dot > 0.9999f)
+        float dot = float3.Dot(from, to);
+        float3 rotationAxis = float3.Cross(from, to);
+        float sine = rotationAxis.Length;
+        // atan2 and a tiny cutoff, acos near 1 loses the last fraction of a degree and a straightened load stays that crooked
+        if (sine <= 1e-6f && dot > 0f)
             return floatQ.Identity;
 
-        if (dot < -0.9999f)
+        if (sine <= 1e-6f)
         {
             float3 fallback = MathF.Abs(float3.Dot(from, float3.Up)) > 0.9f ? float3.Right : float3.Up;
             float3 axis = float3.Cross(from, fallback);
             return axis.Length <= 0.0001f ? floatQ.Identity : floatQ.AxisAngle(axis.Normalized, MathF.PI);
         }
 
-        float3 rotationAxis = float3.Cross(from, to);
-        return rotationAxis.Length <= 0.0001f
-            ? floatQ.Identity
-            : floatQ.AxisAngle(rotationAxis.Normalized, MathF.Acos(dot));
+        return floatQ.AxisAngle(rotationAxis / sine, MathF.Atan2(sine, dot));
     }
 
     private static float3 Unit(float3 vector, float3 fallback)

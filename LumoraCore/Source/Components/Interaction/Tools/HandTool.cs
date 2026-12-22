@@ -2897,6 +2897,10 @@ public sealed class HandTool : Tool
 
     private void AlignHeldObjects(InteractionBeam laser)
     {
+        // the holder rode the hand since the late pass levelled it, straighten against that and the load keeps this
+        // frames wrist wobble forever. level it first -xlinka
+        if (_grabber?.HolderSlot is { IsRemoved: false } holder)
+            UpdateHolderRotation(laser, holder);
         float3 rootUp = FindUserRootSlot()?.Up ?? float3.Up;
         bool vr = Engine.Current?.InputInterface?.IsVRActive == true;
         foreach (var slot in GetGrabbedSlots())

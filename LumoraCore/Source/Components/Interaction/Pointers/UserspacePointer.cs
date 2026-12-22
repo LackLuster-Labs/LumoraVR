@@ -604,6 +604,8 @@ public sealed class UserspacePointer : Component
     {
         if (_grabber == null || !TryUserFrame(out var head, out var headRotation, out var rootUp))
             return;
+        // holder rode the hand since the late pass, put it where the late pass will or the straighten keeps the wobble
+        PlaceHolder(!_freePanelCarry && CarriesPanel());
         bool vr = Engine.Current?.InputInterface?.IsVRActive == true;
         foreach (var item in _grabber.GrabbedObjects)
         {
