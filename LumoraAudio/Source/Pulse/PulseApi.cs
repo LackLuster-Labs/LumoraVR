@@ -59,6 +59,13 @@ internal sealed unsafe class PulseApi
     // only names the outputs in the device list, so a lib without it still records
     public delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, IntPtr> ContextGetSinkInfoList;
 
+    // playing into a sink, only the stream device uses these. a lib without them still records
+    public delegate* unmanaged[Cdecl]<IntPtr, byte*, PaBufferAttr*, int, IntPtr, IntPtr, int> StreamConnectPlayback;
+    public delegate* unmanaged[Cdecl]<IntPtr, nuint> StreamWritableSize;
+    public delegate* unmanaged[Cdecl]<IntPtr, void*, nuint, IntPtr, long, int, int> StreamWrite;
+
+    public bool HasPlayback => StreamConnectPlayback != null && StreamWritableSize != null && StreamWrite != null;
+
     // the machines libpulse, looked up once and only on linux. android reads as linux under some RIDs because of
     // course it does, and has none
     public static PulseApi? System
@@ -138,6 +145,14 @@ internal sealed unsafe class PulseApi
             StreamSetMonitorStream = (delegate* unmanaged[Cdecl]<IntPtr, uint, int>)monitor;
         if (NativeLibrary.TryGetExport(lib, "pa_context_get_sink_info_list", out IntPtr sinks))
             ContextGetSinkInfoList = (delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, IntPtr>)sinks;
+        if (NativeLibrary.TryGetExport(lib, "pa_stream_connect_playback", out IntPtr connectPlayback)
+            && NativeLibrary.TryGetExport(lib, "pa_stream_writable_size", out IntPtr writable)
+            && NativeLibrary.TryGetExport(lib, "pa_stream_write", out IntPtr write))
+        {
+            StreamConnectPlayback = (delegate* unmanaged[Cdecl]<IntPtr, byte*, PaBufferAttr*, int, IntPtr, IntPtr, int>)connectPlayback;
+            StreamWritableSize = (delegate* unmanaged[Cdecl]<IntPtr, nuint>)writable;
+            StreamWrite = (delegate* unmanaged[Cdecl]<IntPtr, void*, nuint, IntPtr, long, int, int>)write;
+        }
 
         return ok;
     }

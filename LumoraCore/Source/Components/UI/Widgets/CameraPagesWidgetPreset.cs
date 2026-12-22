@@ -684,7 +684,7 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
         var sound = SettingsUI.Child(page, "Sound", float2.Zero, new float2(1f, 0f), float2.Zero, new float2(0f, SoundHeight));
         Caption(sound, "Caption", CameraWidgetLocale.StreamSound, 0f);
         var device = Row(sound, "Device", 22f, LineHeight, 0f, 0f);
-        _soundChip = FreeChip(device, CameraWidgetLocale.None, PickSoundDevice, () => OperatingSystem.IsWindows());
+        _soundChip = FreeChip(device, CameraWidgetLocale.None, PickSoundDevice, () => Lumora.Audio.StreamOutputs.Supported);
 
         SetActive(_online, false);
     }
@@ -703,7 +703,7 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
         if (!_outputsRead)
         {
             _outputsRead = true;
-            _outputs = WasapiEndpoints.EnumerateOutputs();
+            _outputs = ReadOutputs();
         }
         if (_soundChip != null)
             ListingStyle.SetText(_soundChip.Text, SoundName(EngineSettings.StreamOutputDevice));
@@ -882,9 +882,18 @@ public sealed class CameraPagesWidgetPreset : DirectorWidgetPreset
         return CameraWidgetLocale.DeviceGone.Resolve();
     }
 
+    // linux lists them with sound server round trips, so a press here takes the last list and asks again for the next
+    private static IReadOnlyList<AudioOutputEndpoint> ReadOutputs()
+    {
+        if (OperatingSystem.IsWindows())
+            return Lumora.Audio.StreamOutputs.Enumerate();
+        Lumora.Audio.StreamOutputs.RefreshInBackground();
+        return Lumora.Audio.StreamOutputs.Known;
+    }
+
     private void PickSoundDevice()
     {
-        _outputs = WasapiEndpoints.EnumerateOutputs();
+        _outputs = ReadOutputs();
         var outputs = _outputs;
         string current = EngineSettings.StreamOutputDevice;
         int selected = 0;

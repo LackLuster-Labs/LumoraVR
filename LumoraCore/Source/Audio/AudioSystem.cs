@@ -513,7 +513,7 @@ public sealed class AudioSystem : IDisposable
             return;
         _streamDeviceId = wanted;
         var previous = _streamDevice;
-        _streamDevice = wanted.Length > 0 && OperatingSystem.IsWindows() ? new Lumora.Audio.Wasapi.WasapiEndpointOutput(wanted) : null;
+        _streamDevice = StreamOutputs.Open(wanted);
         Simulator.StreamOutput.Device = _streamDevice;
         (previous as IDisposable)?.Dispose();
     }

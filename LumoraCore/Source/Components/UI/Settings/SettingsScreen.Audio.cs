@@ -333,7 +333,7 @@ public sealed partial class SettingsScreen
         IReadOnlyList<Lumora.Audio.Wasapi.AudioOutputEndpoint>? outputs = null;
         if (HasStreamDevices)
         {
-            try { outputs = Lumora.Audio.Wasapi.WasapiEndpoints.EnumerateOutputs(); }
+            try { outputs = Lumora.Audio.StreamOutputs.Enumerate(); }
             catch (Exception) { outputs = null; }
         }
         World?.RunSynchronously(() =>
@@ -362,14 +362,23 @@ public sealed partial class SettingsScreen
             System.Threading.Tasks.Task.Run(ListAudioDevices);
     }
 
-    private static bool HasStreamDevices => HasDesktopWindow && OperatingSystem.IsWindows();
+    private static bool HasStreamDevices => HasDesktopWindow && Lumora.Audio.StreamOutputs.Supported;
+
+    private bool _streamOutputsAsked;
 
     private void BuildStreamDeviceChoices(IReadOnlyList<Lumora.Audio.Wasapi.AudioOutputEndpoint>? listed = null)
     {
         if (!HasStreamDevices)
             return;
 
-        var outputs = listed ?? Lumora.Audio.Wasapi.WasapiEndpoints.EnumerateOutputs();
+        // linux lists them with sound server round trips, so the page shows the last list and asks again off this
+        // thread, the answer rebuilds it
+        var outputs = listed ?? (OperatingSystem.IsWindows() ? Lumora.Audio.StreamOutputs.Enumerate() : Lumora.Audio.StreamOutputs.Known);
+        if (listed == null && !OperatingSystem.IsWindows() && !_streamOutputsAsked)
+        {
+            _streamOutputsAsked = true;
+            System.Threading.Tasks.Task.Run(ListAudioDevices);
+        }
         var ids = new List<string> { string.Empty };
         var names = new List<string> { "Settings.Audio.StreamNone".AsLocale("No Stream Device").Resolve() };
         foreach (var output in outputs)

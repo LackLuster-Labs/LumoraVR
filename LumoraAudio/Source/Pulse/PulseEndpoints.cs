@@ -15,6 +15,7 @@ public static class PulseEndpoints
 
     internal const string ApplicationName = "LumoraVR";
     internal const string StreamName = "Stream audio";
+    internal const string StreamOutName = "Stream sound";
 
     // warnings and the server line go here, the audio lib has no logger of its own
     public static Action<string>? Warn { get; set; }
@@ -167,5 +168,42 @@ public static class PulseEndpoints
         {
             return null;
         }
+    }
+
+    // every sink a copy of the sound can be played into, by sink name with the servers description to show. empty
+    // without a server or a lib that can play. blocks for a few round trips so keep it off anything drawing
+    public static IReadOnlyList<Wasapi.AudioOutputEndpoint> EnumerateOutputs()
+    {
+        if (!OperatingSystem.IsLinux() || OperatingSystem.IsAndroid() || PulseApi.System is not { HasPlayback: true } api)
+            return Array.Empty<Wasapi.AudioOutputEndpoint>();
+        try
+        {
+            using var connection = PulseConnection.Open(api, ApplicationName, 1500, null, out _);
+            var sinks = connection?.ListSinks(1000, null);
+            if (connection == null || sinks == null)
+                return Array.Empty<Wasapi.AudioOutputEndpoint>();
+            string? fallback = connection.ServerInfo(1000, null)?.DefaultSinkName;
+            var found = new List<Wasapi.AudioOutputEndpoint>(sinks.Count);
+            foreach (var (name, description) in sinks)
+            {
+                if (!string.IsNullOrEmpty(name))
+                    found.Add(new Wasapi.AudioOutputEndpoint(name, string.IsNullOrWhiteSpace(description) ? name : description.Trim(),
+                        string.Equals(name, fallback, StringComparison.Ordinal)));
+            }
+            return found;
+        }
+        catch (Exception ex)
+        {
+            Report("could not list the outputs: " + ex.Message);
+            return Array.Empty<Wasapi.AudioOutputEndpoint>();
+        }
+    }
+
+    // a copy of the sound into one sink, null where nothing can play
+    public static IAudioDeviceOutput? OpenOutput(string sink, string? name = null)
+    {
+        if (string.IsNullOrEmpty(sink) || !OperatingSystem.IsLinux() || OperatingSystem.IsAndroid() || PulseApi.System is not { HasPlayback: true } api)
+            return null;
+        return new PulsePlaybackOutput(api, sink, name ?? sink);
     }
 }

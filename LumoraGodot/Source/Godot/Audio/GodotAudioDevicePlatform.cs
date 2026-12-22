@@ -155,10 +155,11 @@ public sealed class GodotAudioDevicePlatform : IAudioDevicePlatform
 
     // the linux sound server lists devices by node name, alsa_output.pci-0000_0c_00.4.analog-stereo and the like,
     // which reads as raw ALSA even on pipewire. the servers own description goes in the lists instead and the name
-    // stays the id. two alike, a pair of the same headset, keep the node name on so theyre told apart -xlinka
+    // stays the id. two alike, a pair of the same headset, keep the node name on so theyre told apart. the PipeWire
+    // driver lists the same node names -xlinka
     private static IReadOnlyDictionary<string, string> Labels(string[] inputs, string[] outputs)
     {
-        if (!OperatingSystem.IsLinux() || OperatingSystem.IsAndroid() || DriverName() != "PulseAudio")
+        if (!OperatingSystem.IsLinux() || OperatingSystem.IsAndroid() || DriverName() is not ("PulseAudio" or "PipeWire"))
             return NoLabels;
         var known = Lumora.Audio.Pulse.PulseEndpoints.DeviceLabels();
         if (known.Count == 0)

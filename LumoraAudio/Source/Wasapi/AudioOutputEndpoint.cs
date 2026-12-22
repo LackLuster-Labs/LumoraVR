@@ -3,5 +3,6 @@
 
 namespace Lumora.Audio.Wasapi;
 
-// Id is what WasapiEndpointOutput opens, Name is shown in the picker, IsDefault = the Windows default output
+// Id is what StreamOutputs.Open takes, a Windows endpoint id or a linux sink name. Name is shown in the picker,
+// IsDefault = the system's default output
 public readonly record struct AudioOutputEndpoint(string Id, string Name, bool IsDefault);
