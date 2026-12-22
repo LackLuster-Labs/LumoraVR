@@ -48,6 +48,8 @@ public sealed class CoreWorldHandle : IWorldHandle
     public Dictionary<User, DateTime> Joined { get; } = new();
     // the group's short tag from the read before opening, empty when it said nothing - xlinka
     public string? GroupTag { get; set; }
+    // the one group the key owner's right to host for was checked for, a reload can name another - xlinka
+    public string? CheckedGroup { get; set; }
     // the folder an inventory world was found in, a share link leaves it out of the config - xlinka
     public string? ItemFolder { get; set; }
 

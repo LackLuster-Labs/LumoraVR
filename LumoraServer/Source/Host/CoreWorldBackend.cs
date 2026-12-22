@@ -119,31 +119,41 @@ public sealed class CoreWorldBackend : IWorldBackend
             }
         }
 
-        // a server only hosts for a group its owner may host for, Builder and up like in the game. the account service
-        // says so by letting it read the members - xlinka
         if (WorldAccess.IsGroup(entry.Access) && entry.Group is { } groupId)
         {
             var inner = open;
             open = async e =>
             {
-                var client = _engine.CDNClient;
-                if (client == null)
-                    return (null, "no account client to read the group with");
-                var members = await client.GetGroupMembers(groupId).ConfigureAwait(false);
-                if (members.Failed)
+                var (refusal, final, tag) = await MayHostFor(groupId).ConfigureAwait(false);
+                if (refusal != null)
                 {
-                    if (members.Status == System.Net.HttpStatusCode.Forbidden)
-                        handle.CantRetry = true;
-                    return (null, members.Status == System.Net.HttpStatusCode.Forbidden
-                        ? $"the key's owner has to be Builder or above in group {groupId} for a server to host for it"
-                        : $"couldn't read group {groupId} ({(int)members.Status})");
+                    handle.CantRetry = final;
+                    return (null, refusal);
                 }
-                handle.GroupTag = await GroupTagOf(client, groupId).ConfigureAwait(false);
+                handle.GroupTag = tag;
+                handle.CheckedGroup = groupId;
                 return await inner(e).ConfigureAwait(false);
             };
         }
         handle.Begin(open, from);
         return handle;
+    }
+
+    // a server only hosts for a group its owner may host for, Builder and up like in the game. the account service
+    // says so by letting it read the members. Final when asking again can't change the answer - xlinka
+    internal async Task<(string? Refusal, bool Final, string Tag)> MayHostFor(string groupId)
+    {
+        var client = _engine.CDNClient;
+        if (client == null)
+            return ("no account client to read the group with", false, string.Empty);
+        var members = await client.GetGroupMembers(groupId).ConfigureAwait(false);
+        if (members.Failed)
+        {
+            return members.Status == System.Net.HttpStatusCode.Forbidden
+                ? ($"the key's owner has to be Builder or above in group {groupId} for a server to host for it", true, string.Empty)
+                : ($"couldn't read group {groupId} ({(int)members.Status})", false, string.Empty);
+        }
+        return (null, false, await GroupTagOf(client, groupId).ConfigureAwait(false));
     }
 
     // the group's short tag for the session lists. who may join comes from the config's access, never the group's own

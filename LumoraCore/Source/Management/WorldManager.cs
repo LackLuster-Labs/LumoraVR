@@ -407,6 +407,8 @@ public class WorldManager : IDisposable
                     Security.ItemSeals.DropForeignOnLoad(w.RootSlot);
                 if (string.IsNullOrEmpty(w.Configuration?.HostGroupId.Value))
                     SeedAccessLevel(w, level);
+                else
+                    SavedGroupHosting.Resume(w, level);
                 if (ok)
                     loaded?.Invoke(w);
                 // a world saved 18+ is 18+ from before it runs

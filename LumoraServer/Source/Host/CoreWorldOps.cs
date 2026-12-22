@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
 using Lumora.Core;
 using Lumora.Core.Components.Chat;
 using Lumora.Core.Networking.Session;
@@ -236,8 +237,31 @@ public sealed class CoreWorldOps : IWorldOps
                     reply($"{Ansi.Render(Title(slot), false)} isn't hosted for a group, give it group in the config first", true);
                     return;
                 }
-                WorldAccess.Take(world, access, group, handle.GroupTag);
-                reply($"{Ansi.Render(Title(slot), false)}: access {access} for group {group}", false);
+                if (string.Equals(group, handle.CheckedGroup, StringComparison.Ordinal))
+                {
+                    WorldAccess.Take(world, access, group, handle.GroupTag);
+                    reply($"{Ansi.Render(Title(slot), false)}: access {access} for group {group}", false);
+                    return;
+                }
+                // a group the open never checked, one a reload named, gets the open's check before anything moves
+                _ = Task.Run(async () =>
+                {
+                    var (refusal, _, tag) = await _backend.MayHostFor(group).ConfigureAwait(false);
+                    if (refusal != null)
+                    {
+                        reply($"{Ansi.Render(Title(slot), false)}: not moved onto group {group}, {refusal}", true);
+                        return;
+                    }
+                    world.RunSynchronously(() =>
+                    {
+                        if (world.IsDestroyed)
+                            return;
+                        handle.CheckedGroup = group;
+                        handle.GroupTag = tag;
+                        WorldAccess.Take(world, access, group, tag);
+                        reply($"{Ansi.Render(Title(slot), false)}: access {access} for group {group}", false);
+                    });
+                });
                 return;
             }
             WorldAccess.Take(world, access, null, null);
