@@ -127,35 +127,12 @@ internal static partial class PackageNodeTable
     {
         if (ListType(s, out var item) is not { } list)
             return;
-        bool reverse = s.Wired("Reverse");
-        string loop, element, index, body, done;
-        if (!reverse)
-        {
-            loop = s.Add("ForEachItem", item);
-            Waits(s, loop);
-            s.In("Collection", loop, "list");
-            (element, index, body, done) = ("item", "index", "body", "completed");
-        }
-        else
-        {
-            // Reverse on, walk by index from count down and read each item at its index
-            string count = s.Add("ListCount", item);
-            s.In("Collection", count, "list");
-            loop = s.Add("For");
-            Waits(s, loop);
-            s.Wire(count, "result", loop, "count");
-            s.In("Reverse", loop, "reverse");
-            string at = s.Add("ListGetAt", item);
-            s.In("Collection", at, "list");
-            s.Wire(loop, "index", at, "index");
-            (body, done, index) = ("body", "completed", "index");
-            element = "item";
-            KeepTurn(s, loop, at, element, loop, index, body, item);
-            Close(s, loop, done);
-            return;
-        }
-        KeepTurn(s, loop, loop, element, loop, index, body, item);
-        Close(s, loop, done);
+        string loop = s.Add("ForEachItem", item);
+        Waits(s, loop);
+        s.In("Collection", loop, "list");
+        s.In("Reverse", loop, "reverse");
+        KeepTurn(s, loop, item);
+        Close(s, loop);
     }
 
     // the package's waiting For Each is ours with its turns waiting
@@ -166,18 +143,18 @@ internal static partial class PackageNodeTable
     }
 
     // item and index are kept per turn so a body that waits still reads its own afterwards
-    private static void KeepTurn(PackageNodeScope s, string loop, string itemNode, string itemPort, string indexNode, string indexPort, string body, string item)
+    private static void KeepTurn(PackageNodeScope s, string loop, string item)
     {
         string from = loop;
-        string exit = body;
-        foreach (var (theirs, node, port, type) in new[] { ("Element", itemNode, itemPort, item), ("Index", indexNode, indexPort, "int") })
+        string exit = "body";
+        foreach (var (theirs, port, type) in new[] { ("Element", "item", item), ("Index", "index", "int") })
         {
             if (!s.IsRead(theirs))
                 continue;
             string kept = s.Add("StoredValue", type);
             string keep = s.Add("WriteValue", type);
             s.Set(keep, "var", kept);
-            s.Wire(node, port, keep, "value");
+            s.Wire(loop, port, keep, "value");
             s.Flow(from, exit, keep);
             (from, exit) = (keep, ActionNode.NextExit);
             s.Out(theirs, kept, "value");
@@ -185,11 +162,9 @@ internal static partial class PackageNodeTable
         s.Exit("LoopIteration", from, exit);
     }
 
-    private static void Close(PackageNodeScope s, string loop, string done)
+    private static void Close(PackageNodeScope s, string loop)
     {
-        s.Exit("LoopEnd", loop, done);
-        if (s.Node.Class.StartsWith("Async", StringComparison.Ordinal))
-            s.Problem("its turns waited on each other; here they run back to back");
+        s.Exit("LoopEnd", loop, "completed");
         if (!s.Wired("LoopStart"))
         {
             s.Op("", loop);

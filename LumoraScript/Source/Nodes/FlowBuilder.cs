@@ -167,6 +167,14 @@ public sealed class FlowBuilder
         FlowExit completed)
         => SetShape(new FlowShape(FlowShapeKind.ListEach, list.Index, new[] { body.Index, completed.Index }, index.Index, item.Index));
 
+    // same, last item first when reverse is true, index still the item's place. reverse is read once with the count
+    public void ListEach<TItem>(FlowInput<ScriptList<TItem>> list, FlowInput<bool> reverse, FlowExit body, FlowOutput<TItem> item,
+        FlowOutput<int> index, FlowExit completed)
+        => SetShape(new FlowShape(FlowShapeKind.ListEach, list.Index, new[] { body.Index, completed.Index }, index.Index, item.Index)
+        {
+            Reverse = reverse.Index,
+        });
+
     // ends this chain here and runs then as its own call seconds later. event data and the outputs of actions and flow
     // nodes made before the wait cross it, each flow its own. reads are made again after it
     public void Delay(FlowInput<float> seconds, FlowExit then)
@@ -183,6 +191,14 @@ public sealed class FlowBuilder
     public void Each<TItem, TOf>(EachSource source, FlowInput<TOf> of, FlowExit body, FlowOutput<TItem> item, FlowOutput<int> index,
         FlowExit completed)
         => SetShape(new FlowShape(FlowShapeKind.Each, of.Index, new[] { body.Index, completed.Index }, index.Index, item.Index, source));
+
+    // same, last item first when reverse is true, index still the item's place. reverse is read once with the count
+    public void Each<TItem, TOf>(EachSource source, FlowInput<TOf> of, FlowInput<bool> reverse, FlowExit body, FlowOutput<TItem> item,
+        FlowOutput<int> index, FlowExit completed)
+        => SetShape(new FlowShape(FlowShapeKind.Each, of.Index, new[] { body.Index, completed.Index }, index.Index, item.Index, source)
+        {
+            Reverse = reverse.Index,
+        });
 
     // host searches once on entry with the query inputs' floats in order, the loop walks the result
     public void Query<TItem, TA, TB>(EachSource source, FlowInput<TA> a, FlowInput<TB> b, FlowExit body, FlowOutput<TItem> item,

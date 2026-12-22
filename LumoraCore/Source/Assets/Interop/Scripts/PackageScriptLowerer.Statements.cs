@@ -601,7 +601,7 @@ public sealed partial class PackageScriptLowerer
         if (source.Type.Kind == PackageScriptTypeKind.Api && source.Type.Loom == "slot" && source.Type.Name.EndsWith("Transform", StringComparison.Ordinal))
         {
             // a transform walks its children
-            var children = new LoomNodeStatement { Call = Node("ForEachChild", "slot,bool", ("slot", source.Expr)), Alias = alias };
+            var children = new LoomNodeStatement { Call = Node("ForEachChild", "slot,bool,bool", ("slot", source.Expr)), Alias = alias };
             children.Exits.Add(new LoomExitBlock { Exit = "body", Block = new LoomBlock() });
             c.Emit(children);
             EachBody(children.Exits[0].Block, name, Port(new LoomNameExpression { Name = alias }, "child"), source.Type, body, c);

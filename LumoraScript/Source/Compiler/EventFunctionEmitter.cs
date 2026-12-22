@@ -1323,53 +1323,53 @@ internal sealed class EventFunctionEmitter
             default:
             {
                 var count = Materialize(node, shape.Input);
-                Location? reverse = Reversing(node) ? Materialize(node, shape.Reverse) : null;
                 _f.Mark(node.Tag);
                 Load(count);
                 _f.LocalSet(limit);
-                if (reverse is { } flag)
-                {
-                    Load(flag);
-                    _f.LocalSet(LoopLocals(node).First);
-                }
                 break;
             }
+        }
+        if (Reversing(node))
+        {
+            var flag = Materialize(node, shape.Reverse);
+            _f.Mark(node.Tag);
+            Load(flag);
+            _f.LocalSet(LoopLocals(node).First);
         }
         _f.I32Const(0).LocalSet(counter);
     }
 
-    // one counted loop turn, counter already under the limit, index and item from the counter then advance it
+    // one counted loop turn, counter already under the limit, index from the counter then advance it. a For Each
+    // reads its item at index, so a reversed one walks from the far end
     private void Turn(ResolvedNode node)
     {
         var shape = node.Overload.Shape!;
         var (counter, limit) = RepeatLocals(node);
         var index = Persistent(node, shape.Output);
-        switch (shape.Kind)
+        if (shape.Kind == FlowShapeKind.Range)
         {
-            case FlowShapeKind.Range:
-            {
-                var (first, stride, _) = LoopLocals(node);
-                _f.LocalGet(first).LocalGet(counter).LocalGet(stride).Op(WasmOp.I32Mul).Op(WasmOp.I32Add).LocalSet(index[0]);
-                break;
-            }
-            case FlowShapeKind.Repeat when Reversing(node):
-                _f.LocalGet(limit).I32Const(1).Op(WasmOp.I32Sub).LocalGet(counter).Op(WasmOp.I32Sub);
-                _f.LocalGet(counter).LocalGet(LoopLocals(node).First).Select().LocalSet(index[0]);
-                break;
-            default:
-                _f.LocalGet(counter).LocalSet(index[0]);
-                break;
+            var (first, stride, _) = LoopLocals(node);
+            _f.LocalGet(first).LocalGet(counter).LocalGet(stride).Op(WasmOp.I32Mul).Op(WasmOp.I32Add).LocalSet(index[0]);
+        }
+        else if (Reversing(node))
+        {
+            _f.LocalGet(limit).I32Const(1).Op(WasmOp.I32Sub).LocalGet(counter).Op(WasmOp.I32Sub);
+            _f.LocalGet(counter).LocalGet(LoopLocals(node).First).Select().LocalSet(index[0]);
+        }
+        else
+        {
+            _f.LocalGet(counter).LocalSet(index[0]);
         }
         if (shape.Kind == FlowShapeKind.Each)
         {
             var item = Persistent(node, shape.Item);
-            _f.I32Const((int)shape.Source).LocalGet(Scratch(node, WasmValueType.I32)).LocalGet(counter).Call(_imports.EachItem)
+            _f.I32Const((int)shape.Source).LocalGet(Scratch(node, WasmValueType.I32)).LocalGet(index[0]).Call(_imports.EachItem)
                 .LocalSet(item[0]);
         }
         else if (shape.Kind == FlowShapeKind.ListEach)
         {
             var item = Persistent(node, shape.Item);
-            _f.LocalGet(Scratch(node, WasmValueType.I32)).LocalGet(counter);
+            _f.LocalGet(Scratch(node, WasmValueType.I32)).LocalGet(index[0]);
             PassUnwired(node.Helpers[1], null);
             _f.Call(node.HelperImports[1]);
             for (int lane = item.Length - 1; lane >= 0; lane--)
@@ -1378,17 +1378,17 @@ internal sealed class EventFunctionEmitter
         _f.LocalGet(counter).I32Const(1).Op(WasmOp.I32Add).LocalSet(counter);
     }
 
-    // a For only counts down when reverse can be on, wired or set true
+    // a loop only walks backwards when reverse can be on, wired or set true
     private static bool Reversing(ResolvedNode node)
     {
         var shape = node.Overload.Shape!;
-        if (shape.Kind != FlowShapeKind.Repeat || shape.Reverse < 0)
+        if (shape.Reverse < 0)
             return false;
         var source = node.Inputs[shape.Reverse];
         return source != null && (source.Constant == null || source.Constant.Value is true);
     }
 
-    // range loop start, step and 64-bit turn count. a reversible For keeps its flag in First
+    // range loop start, step and 64-bit turn count. a reversible loop keeps its flag in First
     private (int First, int Stride, int Wide) LoopLocals(ResolvedNode node)
     {
         if (!_loopLocals.TryGetValue(node, out var locals))
