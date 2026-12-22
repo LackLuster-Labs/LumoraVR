@@ -56,6 +56,9 @@ internal sealed unsafe class PulseApi
 
     public bool HasMonitorStreams => StreamSetMonitorStream != null;
 
+    // only names the outputs in the device list, so a lib without it still records
+    public delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, IntPtr> ContextGetSinkInfoList;
+
     // the machines libpulse, looked up once and only on linux. android reads as linux under some RIDs because of
     // course it does, and has none
     public static PulseApi? System
@@ -133,6 +136,8 @@ internal sealed unsafe class PulseApi
 
         if (NativeLibrary.TryGetExport(lib, "pa_stream_set_monitor_stream", out IntPtr monitor))
             StreamSetMonitorStream = (delegate* unmanaged[Cdecl]<IntPtr, uint, int>)monitor;
+        if (NativeLibrary.TryGetExport(lib, "pa_context_get_sink_info_list", out IntPtr sinks))
+            ContextGetSinkInfoList = (delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, IntPtr>)sinks;
 
         return ok;
     }

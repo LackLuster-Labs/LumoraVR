@@ -148,6 +148,25 @@ internal sealed unsafe class PulseConnection : IDisposable
         }
     }
 
+    // every output by name and description. null on a lib without the call or a server that never finished
+    public List<(string Name, string Description)>? ListSinks(int timeoutMs, Func<bool>? stopped)
+    {
+        if (_api.ContextGetSinkInfoList == null)
+            return null;
+        var gather = new Gather<(string Name, string Description)>(_api);
+        var handle = GCHandle.Alloc(gather);
+        try
+        {
+            delegate* unmanaged[Cdecl]<IntPtr, PaSinkInfo*, int, IntPtr, void> callback = &OnSink;
+            IntPtr operation = _api.ContextGetSinkInfoList(_context, (IntPtr)callback, GCHandle.ToIntPtr(handle));
+            return Complete(operation, timeoutMs, stopped) && gather.Ended ? gather.Items : null;
+        }
+        finally
+        {
+            handle.Free();
+        }
+    }
+
     public List<PulseSinkInputRecord>? ListSinkInputs(int timeoutMs, Func<bool>? stopped)
     {
         var gather = new Gather<PulseSinkInputRecord>(_api);
@@ -229,6 +248,25 @@ internal sealed unsafe class PulseConnection : IDisposable
                 MonitorOfSinkName = Text(info->MonitorOfSinkName),
                 DeviceClass = Property(gather.Api, info->Proplist, "device.class"),
             });
+        }
+        catch
+        {
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnSink(IntPtr context, PaSinkInfo* info, int eol, IntPtr userdata)
+    {
+        try
+        {
+            if (GCHandle.FromIntPtr(userdata).Target is not Gather<(string Name, string Description)> gather)
+                return;
+            if (eol != 0 || info == null)
+            {
+                gather.Ended = eol > 0;
+                return;
+            }
+            gather.Items.Add((Text(info->Name) ?? string.Empty, Text(info->Description) ?? string.Empty));
         }
         catch
         {

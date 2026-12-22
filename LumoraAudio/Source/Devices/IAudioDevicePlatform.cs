@@ -25,4 +25,8 @@ public interface IAudioDevicePlatform
 
     void ApplyInput(string? deviceName);
     void ApplyOutput(string? deviceName);
+
+    // what a person reads for a device in the lists, the name itself where the platform has nothing better. the name
+    // stays what gets saved and applied
+    string DeviceLabel(string device) => device;
 }

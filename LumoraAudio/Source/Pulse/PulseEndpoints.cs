@@ -100,6 +100,52 @@ public static class PulseEndpoints
         }
     }
 
+    private static readonly IReadOnlyDictionary<string, string> NoLabels = new Dictionary<string, string>();
+
+    // the servers own description of every output and input, keyed by the device name the lists carry. empty when
+    // theres no server. blocks for a few round trips so keep it off anything drawing
+    public static IReadOnlyDictionary<string, string> DeviceLabels()
+    {
+        if (!OperatingSystem.IsLinux() || OperatingSystem.IsAndroid())
+            return NoLabels;
+        var api = PulseApi.System;
+        return api != null ? DeviceLabels(api) : NoLabels;
+    }
+
+    internal static IReadOnlyDictionary<string, string> DeviceLabels(PulseApi api)
+    {
+        var labels = new Dictionary<string, string>(StringComparer.Ordinal);
+        try
+        {
+            using var connection = PulseConnection.Open(api, ApplicationName, 1500, null, out _);
+            if (connection == null)
+                return labels;
+            var sinks = connection.ListSinks(1000, null);
+            if (sinks != null)
+            {
+                foreach (var (name, description) in sinks)
+                    Label(labels, name, description);
+            }
+            var sources = connection.ListSources(1000, null);
+            if (sources != null)
+            {
+                foreach (var source in sources)
+                    Label(labels, source.Name, source.Description);
+            }
+        }
+        catch (Exception ex)
+        {
+            Report("could not read the device descriptions: " + ex.Message);
+        }
+        return labels;
+    }
+
+    private static void Label(Dictionary<string, string> labels, string name, string description)
+    {
+        if (!string.IsNullOrEmpty(name) && !string.IsNullOrWhiteSpace(description))
+            labels[name] = description.Trim();
+    }
+
     // the server's default sink, which is where our own output goes on "Default"
     // blocks for a round trip so never call it from the main thread. null when unknown
     public static string? DefaultSinkName()

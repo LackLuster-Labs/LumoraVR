@@ -61,6 +61,15 @@ internal struct PaSourceInfo
     public IntPtr Proplist;
 }
 
+// leading three only, the rest of pa_sink_info is never read
+[StructLayout(LayoutKind.Sequential)]
+internal struct PaSinkInfo
+{
+    public IntPtr Name;
+    public uint Index;
+    public IntPtr Description;
+}
+
 [StructLayout(LayoutKind.Sequential)]
 internal struct PaSinkInputInfo
 {

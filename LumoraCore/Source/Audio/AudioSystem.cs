@@ -92,6 +92,8 @@ public sealed class AudioSystem : IDisposable
 
     public string CurrentOutputDeviceName => DevicePlatform?.CurrentOutputDevice ?? string.Empty;
 
+    public string DeviceLabel(string device) => DevicePlatform?.DeviceLabel(device) ?? device;
+
     // empty = system default. platform drops an unknown name, so an unplugged device falls back to system default
     public void ApplyDeviceSelection()
     {

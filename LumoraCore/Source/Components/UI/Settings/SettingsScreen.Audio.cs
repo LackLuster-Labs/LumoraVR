@@ -182,11 +182,13 @@ public sealed partial class SettingsScreen
     {
         for (int i = 0; i < devices.Count; i++)
         {
-            if (Lumora.Core.Audio.AudioInputTypes.IsLoopback(Lumora.Core.Audio.AudioInputTypes.Classify(devices[i])))
+            if (Lumora.Core.Audio.AudioInputTypes.IsLoopback(Lumora.Core.Audio.AudioInputTypes.Classify(DeviceLabel(devices[i]))))
                 return true;
         }
         return false;
     }
+
+    private static string DeviceLabel(string device) => Engine.Current?.AudioSystem?.DeviceLabel(device) ?? device;
 
     private static IReadOnlyList<string> AudioDevices(bool input)
     {
@@ -229,9 +231,10 @@ public sealed partial class SettingsScreen
         {
             ordered.Sort((a, b) =>
             {
-                int byType = Lumora.Core.Audio.AudioInputTypes.CaptureOrder(Lumora.Core.Audio.AudioInputTypes.Classify(a))
-                    .CompareTo(Lumora.Core.Audio.AudioInputTypes.CaptureOrder(Lumora.Core.Audio.AudioInputTypes.Classify(b)));
-                return byType != 0 ? byType : string.Compare(a, b, StringComparison.OrdinalIgnoreCase);
+                string labelA = DeviceLabel(a), labelB = DeviceLabel(b);
+                int byType = Lumora.Core.Audio.AudioInputTypes.CaptureOrder(Lumora.Core.Audio.AudioInputTypes.Classify(labelA))
+                    .CompareTo(Lumora.Core.Audio.AudioInputTypes.CaptureOrder(Lumora.Core.Audio.AudioInputTypes.Classify(labelB)));
+                return byType != 0 ? byType : string.Compare(labelA, labelB, StringComparison.OrdinalIgnoreCase);
             });
         }
 
@@ -244,9 +247,10 @@ public sealed partial class SettingsScreen
         };
         foreach (string name in ordered)
         {
+            string label = DeviceLabel(name);
             ids.Add(name);
-            names.Add(name);
-            details.Add(input ? Lumora.Core.Audio.AudioInputTypes.Describe(Lumora.Core.Audio.AudioInputTypes.Classify(name)) : string.Empty);
+            names.Add(label);
+            details.Add(input ? Lumora.Core.Audio.AudioInputTypes.Describe(Lumora.Core.Audio.AudioInputTypes.Classify(label)) : string.Empty);
         }
         string saved = SavedDevice(input);
         if (saved.Length > 0 && IndexIn(ids, saved) < 0)

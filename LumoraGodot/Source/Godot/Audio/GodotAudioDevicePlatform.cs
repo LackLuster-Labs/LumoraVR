@@ -25,6 +25,9 @@ public sealed class GodotAudioDevicePlatform : IAudioDevicePlatform
     private volatile string[] _outputDevices = Array.Empty<string>();
     private volatile string _currentInput = SystemDefault;
     private volatile string _currentOutput = SystemDefault;
+    private volatile IReadOnlyDictionary<string, string> _labels = NoLabels;
+
+    private static readonly IReadOnlyDictionary<string, string> NoLabels = new Dictionary<string, string>();
 
     public GodotAudioDevicePlatform(GodotAudioDeviceInput? input, GodotAudioDeviceOutput? output)
     {
@@ -41,6 +44,9 @@ public sealed class GodotAudioDevicePlatform : IAudioDevicePlatform
     public string CurrentInputDevice => Shown(_currentInput);
 
     public string CurrentOutputDevice => Shown(_currentOutput);
+
+    public string DeviceLabel(string device)
+        => device != null && _labels.TryGetValue(device, out var label) ? label : device ?? string.Empty;
 
     public void Refresh() => GodotAudioLane.Lane.Post(RefreshOnLane);
 
@@ -71,12 +77,15 @@ public sealed class GodotAudioDevicePlatform : IAudioDevicePlatform
         bool defaultMoved = !first && (defaultOutput != null ? !string.Equals(defaultOutput, _defaultOutput, StringComparison.Ordinal) : outputsChanged);
         _listed = true;
         _defaultOutput = defaultOutput;
+        if (inputsChanged || outputsChanged)
+            _labels = Labels(inputs, outputs);
         _inputDevices = inputs;
         _outputDevices = outputs;
         _currentInput = Read(() => AudioServer.InputDevice);
         _currentOutput = Read(() => AudioServer.OutputDevice);
         if (inputsChanged || outputsChanged)
-            LumoraLogger.Log($"Audio devices: {_inputDevices.Length} input, {_outputDevices.Length} output");
+            LumoraLogger.Log($"Audio devices: {_inputDevices.Length} input, {_outputDevices.Length} output"
+                + (first ? $", {DriverName()} driver" : string.Empty));
         if (first)
             return;
 
@@ -128,6 +137,50 @@ public sealed class GodotAudioDevicePlatform : IAudioDevicePlatform
         catch
         {
             return null;
+        }
+    }
+
+    private static string DriverName()
+    {
+        try
+        {
+            string name = AudioServer.GetDriverName();
+            return string.IsNullOrEmpty(name) ? "no" : name;
+        }
+        catch
+        {
+            return "unknown";
+        }
+    }
+
+    // the linux sound server lists devices by node name, alsa_output.pci-0000_0c_00.4.analog-stereo and the like,
+    // which reads as raw ALSA even on pipewire. the servers own description goes in the lists instead and the name
+    // stays the id. two alike, a pair of the same headset, keep the node name on so theyre told apart -xlinka
+    private static IReadOnlyDictionary<string, string> Labels(string[] inputs, string[] outputs)
+    {
+        if (!OperatingSystem.IsLinux() || OperatingSystem.IsAndroid() || DriverName() != "PulseAudio")
+            return NoLabels;
+        var known = Lumora.Audio.Pulse.PulseEndpoints.DeviceLabels();
+        if (known.Count == 0)
+            return NoLabels;
+        var labels = new Dictionary<string, string>(StringComparer.Ordinal);
+        Add(inputs);
+        Add(outputs);
+        return labels;
+
+        void Add(string[] devices)
+        {
+            var uses = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (string device in devices)
+            {
+                if (known.TryGetValue(device, out var label))
+                    uses[label] = uses.GetValueOrDefault(label) + 1;
+            }
+            foreach (string device in devices)
+            {
+                if (known.TryGetValue(device, out var label))
+                    labels[device] = uses[label] > 1 ? $"{label} ({device})" : label;
+            }
         }
     }
 
