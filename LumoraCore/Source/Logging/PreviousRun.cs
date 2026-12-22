@@ -41,6 +41,7 @@ internal static class PreviousRun
             string last = tail.Split('\n', StringSplitOptions.RemoveEmptyEntries).LastOrDefault()?.Trim() ?? "(empty)";
             Logger.Warn($"The last run ({name}) did not shut down: it crashed, hung and was closed, or lost power. Its last line: {last}");
 
+            ReportEngineCrash(directory);
             if (OperatingSystem.IsWindows())
                 ReportWindowsRecords(previous);
         }
@@ -50,10 +51,43 @@ internal static class PreviousRun
         }
     }
 
-    private static string ReadTail(string path)
+    private const string EngineLog = "godot.log";
+    private const string CrashLine = "Program crashed";
+    private const string BacktraceEnd = "-- END OF C++ BACKTRACE --";
+    private const int EngineTailBytes = 16384;
+
+    // the engine's crash handler writes the signal and a backtrace into its own log beside ours, and ours just stops.
+    // the engine copies the last run's log aside as it starts, so the newest copy is that run's and an older one is an
+    // older run's. a copy with no crash in it means a hang that got closed or killed, which nobody can tell from
+    // our log alone - xlinka
+    private static void ReportEngineCrash(string directory)
+    {
+        var copy = Directory.GetFiles(directory, "godot*.log")
+            .Where(f => !string.Equals(Path.GetFileName(f), EngineLog, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(f => Path.GetFileName(f), StringComparer.Ordinal)
+            .LastOrDefault();
+        if (copy == null || DateTime.UtcNow - File.GetLastWriteTimeUtc(copy) > RecordSlack)
+            return;
+
+        string tail = ReadTail(copy, EngineTailBytes);
+        int at = tail.IndexOf(CrashLine, StringComparison.Ordinal);
+        if (at < 0)
+        {
+            Logger.Log($"The engine log of that run ({Path.GetFileName(copy)}) has no crash in it: it hung and was closed, was killed, or lost power.");
+            return;
+        }
+        int end = tail.IndexOf(BacktraceEnd, at, StringComparison.Ordinal);
+        string text = string.Join(" | ", tail.Substring(at, (end < 0 ? tail.Length : end) - at)
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        if (text.Length > MaxReportChars)
+            text = text.Substring(0, MaxReportChars) + "...";
+        Logger.Warn($"The engine log of that run ({Path.GetFileName(copy)}) has its crash: {text}");
+    }
+
+    private static string ReadTail(string path, int bytes = TailBytes)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        stream.Seek(System.Math.Max(0, stream.Length - TailBytes), SeekOrigin.Begin);
+        stream.Seek(System.Math.Max(0, stream.Length - bytes), SeekOrigin.Begin);
         using var reader = new StreamReader(stream, Encoding.UTF8);
         return reader.ReadToEnd();
     }
