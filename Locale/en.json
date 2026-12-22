@@ -982,6 +982,8 @@
     "Worlds.HostFor": "Host for",
     "Worlds.HostFor.Nobody": "Nobody",
     "Worlds.HostFor.DefaultName": "{0} world",
+    "Worlds.SavedGroup.Off.Title": "Not hosted for its group",
+    "Worlds.SavedGroup.Off.Text": "You can't host for the group this world was saved for, so it opens as an ordinary session.",
     "Worlds.Filter.Groups": "Groups",
     "Worlds.Groups.SignedOut": "Sign in to see your groups' worlds",
     "Worlds.Groups.Empty": "None of your groups is hosting a world right now.",

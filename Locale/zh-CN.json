@@ -982,6 +982,8 @@
     "Worlds.HostFor": "所属群组",
     "Worlds.HostFor.Nobody": "无",
     "Worlds.HostFor.DefaultName": "{0} 的世界",
+    "Worlds.SavedGroup.Off.Title": "未作为群组房间打开",
+    "Worlds.SavedGroup.Off.Text": "你无法为保存此世界时所属的群组托管，所以它会作为普通房间打开。",
     "Worlds.Filter.Groups": "群组",
     "Worlds.Groups.SignedOut": "登录后可查看你的群组的世界",
     "Worlds.Groups.Empty": "你的群组目前都没有开房间。",

@@ -982,6 +982,8 @@
     "Worlds.HostFor": "호스트 그룹",
     "Worlds.HostFor.Nobody": "없음",
     "Worlds.HostFor.DefaultName": "{0} 월드",
+    "Worlds.SavedGroup.Off.Title": "그룹 세션으로 열리지 않음",
+    "Worlds.SavedGroup.Off.Text": "이 월드가 저장된 그룹으로는 호스팅할 수 없어서 일반 세션으로 열려요.",
     "Worlds.Filter.Groups": "그룹",
     "Worlds.Groups.SignedOut": "그룹 월드를 보려면 로그인하세요",
     "Worlds.Groups.Empty": "지금 월드를 호스트하고 있는 그룹이 없어요.",
