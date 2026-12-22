@@ -219,6 +219,8 @@ public sealed class ScriptGraphView
                     _movedUnseen = true;
                 bool switched = card.FollowMotion(moved || node.CardHeld, now);
                 backingChanged |= switched;
+                if ((switched || _moving.Count > 0) && card.FollowsCard != _moving.ContainsKey(node))
+                    Follow(node, card.FollowsCard);
                 if (card.Batch is { } batched && (switched || batched.Place != place))
                     _batches.Moved(batched, place);
             }
@@ -277,6 +279,7 @@ public sealed class ScriptGraphView
             foreach (var node in _gone)
             {
                 UngroupGrab(node);
+                Follow(node, false);
                 if (!node.IsDestroyed)
                     node.Slot.OnPrepareDestroy -= LiftOnDestroy;
                 _batches.Remove(_cards[node]);
@@ -461,6 +464,8 @@ public sealed class ScriptGraphView
                 NotesOf(node, now), RunsStale ? StaleNote.Resolve() : null, old, _offers.Of(node, now).Function);
             if (node.CardHeld && !built.FollowsCard)
                 built.FollowMotion(true, _space.World?.Time.TotalTime ?? 0.0);
+            if (built.FollowsCard != _moving.ContainsKey(node))
+                Follow(node, built.FollowsCard);
             if (_space.Kind != GraphKind.Shader)
                 built.Inputs = InputsOf(node, fault, now);
             Group(built);
@@ -579,6 +584,9 @@ public sealed class ScriptGraphView
                 _world?.GroupInteractionTarget(grab, false);
         }
         _grouped.Clear();
+        foreach (var (_, slot) in _moving)
+            slot.WorldTransformChanged -= _onMoved;
+        _moving.Clear();
         _unplaced.Clear();
         _unplacedSet.Clear();
         _batches.Dispose();
@@ -1072,6 +1080,47 @@ public sealed class ScriptGraphView
             _wireParts.Add(mesh);
         }
         _wireParts[index].SetWires(wires);
+    }
+
+    // cards on the move and the slot each is heard on, see Moved
+    private readonly Dictionary<ScriptGraphNode, Slot> _moving = new();
+    private Action<Slot>? _onMoved;
+    private int _movingLaid;
+
+    private void Follow(ScriptGraphNode node, bool on)
+    {
+        if (!on)
+        {
+            if (_moving.Remove(node, out var was))
+                was.WorldTransformChanged -= _onMoved;
+            return;
+        }
+        if (node.IsDestroyed || node.Slot is not { IsDestroyed: false } slot || _moving.ContainsKey(node))
+            return;
+        _moving[node] = slot;
+        slot.WorldTransformChanged += _onMoved ??= Moved;
+    }
+
+    // the laser carry and late drags move a card after Update laid its wires, laid again here before the hooks or they
+    // trail the card by a frame. the first card heard does every moved one, the rest find nothing new -xlinka
+    private void Moved(Slot _)
+    {
+        if (_wireSlot is not { IsDestroyed: false } || _space.Frame is not { IsDestroyed: false })
+            return;
+        var place = new HashCode();
+        foreach (var (node, slot) in _moving)
+        {
+            if (node.IsDestroyed || slot.IsDestroyed)
+                continue;
+            place.Add(slot.GlobalPosition);
+            place.Add(slot.GlobalRotation);
+            place.Add(slot.GlobalScale);
+        }
+        int stamp = place.ToHashCode();
+        if (stamp == _movingLaid)
+            return;
+        _movingLaid = stamp;
+        UpdateWires();
     }
 
     // ray-query only intersected card cells with a full-card fallback while cell positions are stale - xlinka
