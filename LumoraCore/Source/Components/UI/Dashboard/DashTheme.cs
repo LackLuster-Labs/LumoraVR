@@ -89,6 +89,33 @@ public static class DashTheme
     public static readonly color ModeSocial = S(0.298f, 0.800f, 0.549f, 1f);
     public static readonly color ModeEvent = S(0.800f, 0.451f, 0.950f, 1f);
 
+
+
+    // The colors used for voice modes
+    public static readonly color VoiceMute = Negative;
+    public static readonly color VoiceWhisper = S(0.620f, 0.420f, 0.910f) * 1.05f; // Purple
+    public static readonly color VoiceNormal = Positive;
+    public static readonly color VoiceShout = Warning;
+    public static readonly color VoiceBroadcast = IconTeal;
+
+    // The icons used for voice modes
+    public static readonly string VoiceMuteIcon = "mute";
+    public static readonly string VoiceWhisperIcon = "whisper";
+    public static readonly string VoiceNormalIcon = "mic";
+    public static readonly string VoiceShoutIcon = "shout";
+    public static readonly string VoiceBroadcastIcon = "broadcast";
+
+    // A convenient array of voice mode colors that directly maps to VoiceMode enum
+    public static readonly color[] VoiceColors = [
+        VoiceMute, VoiceWhisper, VoiceNormal, VoiceShout, VoiceBroadcast
+    ];
+    // A convenient array of voice mode icons that directly maps to VoiceMode enum
+    public static readonly string[] VoiceIcons = [
+        VoiceMuteIcon, VoiceWhisperIcon, VoiceNormalIcon, VoiceShoutIcon, VoiceBroadcastIcon
+    ];
+
+
+
     // glyph ink at rest, an action colour pulled toward the text colour so a dark blue or red glyph still reads on
     // glass. the colours themselves live in ActionColour
     public static color GlyphInk(in color hue) => color.Lerp(hue, Text, 0.22f);
