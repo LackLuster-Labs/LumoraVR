@@ -1068,8 +1068,17 @@ public sealed class QuadrupedIKSolver
         {
             pelvisTarget = chassis.PelvisPosition + LocomotionOffset;
             chestTarget = chassis.ChestPosition + LocomotionOffset;
-            pelvisTarget = LimitCrouchHeight(pelvisTarget, false, paws);
-            chestTarget = LimitCrouchHeight(chestTarget, true, paws);
+            float3 crouchedChest = chestTarget;
+            pelvisTarget = LimitCrouchHeight(pelvisTarget, false, paws, chestTarget);
+            chestTarget = LimitCrouchHeight(crouchedChest, true, paws, pelvisTarget);
+            // forelegs folded all the way hold the chest up. the rear comes up by as much or the back tips up at the
+            // front, the forelegs fold less on a tipped back and the chest has to go higher still
+            float held = chestTarget.y - crouchedChest.y;
+            if (held > 1e-4f && pelvisTarget.y < chassis.PelvisPosition.y + LocomotionOffset.y + held)
+            {
+                pelvisTarget.y = chassis.PelvisPosition.y + LocomotionOffset.y + held;
+                chestTarget = LimitCrouchHeight(crouchedChest, true, paws, pelvisTarget);
+            }
 
             // move the common body ancestor so separate head and spine branches stay together
             bool pelvisIsRoot = _spineRootIndex == 0;
@@ -1093,9 +1102,11 @@ public sealed class QuadrupedIKSolver
 
     // unequal segment lengths leave a min reach even at full flex. keep the body above it from planted supports so a
     // paw lift doesnt lift or tilt the body
-    private float3 LimitCrouchHeight(float3 anchor, bool front, LimbTarget[] paws)
+    private float3 LimitCrouchHeight(float3 anchor, bool front, LimbTarget[] paws, float3 otherEnd)
     {
         var bodyBone = front ? _spine[^1] : _spine[0];
+        // bones are still at rest in here
+        float3 restBack = _spine[^1].GlobalPosition - _spine[0].GlobalPosition;
         for (int i = 0; i < QuadLimb.Count; i++)
         {
             ref var limb = ref _limbs[i];
@@ -1106,23 +1117,34 @@ public sealed class QuadrupedIKSolver
             EnsureFoldPlan(ref limb);
             float3 direction = limb.ChainRestRootToEnd.Normalized;
             float planned = BuildLimbPose(ref limb, float3.Zero, direction, limb.RestPlaneNormal, 1f, true);
-            float3 offset = limb.Bones[limb.ChainStart].GlobalPosition - bodyBone.GlobalPosition;
+            float3 restOffset = limb.Bones[limb.ChainStart].GlobalPosition - bodyBone.GlobalPosition;
+            float3 offset = restOffset;
             float3 support = target.HasSupportPosition ? target.SupportPosition : target.Position;
-            float3 horizontal = anchor + offset - support;
-            horizontal.y = 0f;
-            // a swing passes under the root, so a paw planted far back cant let the body down further than the leg
-            // folds when it comes through
-            float3 swing = anchor + offset - target.Position;
-            swing.y = 0f;
-            if (swing.LengthSquared < horizontal.LengthSquared)
-                horizontal = swing;
-            horizontal *= 1f - System.Math.Clamp(target.StepLift, 0f, 1f);
-            // the shortest span leans with where the paw is, three goes settle the height it needs
-            float height = MathF.Sqrt(MathF.Max(planned * planned - horizontal.LengthSquared, 0f));
-            for (int k = 0; k < 3; k++)
+            float lifted = 1f - System.Math.Clamp(target.StepLift, 0f, 1f);
+            floatQ tilt = floatQ.Identity;
+            float height = 0f;
+            // the shortest span leans with where the paw is and with the back, the hinges tilt with it. a chest held over
+            // a sunk pelvis folds the forelegs less than a level back does, read level a crouched deer put its front
+            // hooves 2 cm into the floor. a few goes settle the height and the tilt that gives -xlinka
+            for (int k = 0; k < 4; k++)
             {
-                float minimum = MathF.Max(planned, MinSpanToward(ref limb, horizontal * -1f - float3.Up * height));
+                float3 horizontal = anchor + offset - support;
+                horizontal.y = 0f;
+                // a swing passes under the root, so a paw planted far back cant let the body down further than the leg
+                // folds when it comes through
+                float3 swing = anchor + offset - target.Position;
+                swing.y = 0f;
+                if (swing.LengthSquared < horizontal.LengthSquared)
+                    horizontal = swing;
+                horizontal *= lifted;
+                if (k == 0)
+                    height = MathF.Sqrt(MathF.Max(planned * planned - horizontal.LengthSquared, 0f));
+                float minimum = MathF.Max(planned, MinSpanToward(ref limb, tilt.Inverse * (horizontal * -1f - float3.Up * height)));
                 height = MathF.Sqrt(MathF.Max(minimum * minimum - horizontal.LengthSquared, 0f));
+                float3 at = anchor;
+                at.y = MathF.Max(anchor.y, support.y + height - offset.y);
+                tilt = FabrikSolver.FromToRotation(restBack, front ? at - otherEnd : otherEnd - at);
+                offset = tilt * restOffset;
             }
             anchor.y = MathF.Max(anchor.y, support.y + height - offset.y);
         }
