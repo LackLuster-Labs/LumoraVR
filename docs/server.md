@@ -92,6 +92,10 @@ isn't Builder or above, or the group's open rule keeps the world shut for the ow
 the console says why. Saving back over a group's world needs the SaveItems right there; without it the save fails and
 says so, and nothing is moved into the owner's own inventory.
 
+The config's `access` wins over what a saved world was saved with. A world saved while hosted for a group moves onto
+the config's group, or off its group for any other access, and the console says so. A world saved 18+ stays 18+, and a
+world keeps its own description unless the config gives one.
+
 `saveTo`: `source` saves back over the inventory item or file the world came from; `local` saves to a file in the data
 folder and opens that file on the next start; `none` never saves. A preset or a published world has no source to save
 back to.

@@ -197,7 +197,7 @@ public sealed class CoreWorldBackend : IWorldBackend
         core.Config = config;
         world.RunSynchronously(() =>
         {
-            core.ApplySettings(world, entry, config, first: false);
+            core.ApplySettings(world, entry, config);
             ApplyBans(world, config);
         });
     }

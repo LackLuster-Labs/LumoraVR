@@ -1,6 +1,8 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using Lumora.Nexus.Cloud;
+
 namespace Lumora.Core;
 
 // a running session moving onto a group or off one. the door reads the id and the level, the lists read the group
@@ -28,12 +30,22 @@ public static class GroupHostingSwitch
                 : SettingsCatalog.DefaultJoinLevel.Clamp(fallback);
         }
         var level = config.AccessLevel.Value;
-        world.Session?.UpdateMetadata(metadata =>
+        // the level's change handler only fires on a change, a saved group world reopened on its own group and tier
+        // would sit Private and never list, so the visibility follows the level here every time
+        var visibility = WorldSettings.ToVisibility(level, id.Length > 0);
+        using (world.EnterConfigEdit())
+            config.IsPublic.Value = visibility == SessionVisibility.Public;
+        var session = world.Session;
+        session?.UpdateMetadata(metadata =>
         {
             GroupSessionTags.Stamp(metadata.Tags, id, group?.GroupTag ?? string.Empty);
             GroupSessionTags.StampAccess(metadata.Tags, id, level);
         });
-        world.Session?.RefreshListing();
+        // a visibility change pushes or registers the listing itself, tags in
+        bool moved = session?.Metadata is { } listed && listed.Visibility != visibility;
+        session?.SetVisibility(visibility);
+        if (!moved)
+            session?.RefreshListing();
 
         var root = world.RootSlot;
         var roster = root?.GetComponent<Components.GroupHostRoster>();

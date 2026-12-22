@@ -214,8 +214,7 @@ public sealed class CoreWorldOps : IWorldOps
         });
     }
 
-    // Group and GroupOpen move the session onto its group the way the game does, anything else takes it off one first
-    // - xlinka
+    // a group access keeps the group the world is on, else the config's - xlinka
     public void Access(HostedWorld slot, AccessChoice access, Action<string, bool> reply)
     {
         if (!Live(slot, reply, out var handle, out var world))
@@ -228,23 +227,20 @@ public sealed class CoreWorldOps : IWorldOps
                 reply($"{slot.Number} {slot.Name} has no settings to change", true);
                 return;
             }
-            string current = settings.HostGroupId.Value ?? string.Empty;
             if (WorldAccess.IsGroup(access))
             {
+                string current = settings.HostGroupId.Value ?? string.Empty;
                 string group = current.Length > 0 ? current : slot.Entry.Group ?? string.Empty;
                 if (group.Length == 0)
                 {
                     reply($"{Ansi.Render(Title(slot), false)} isn't hosted for a group, give it group in the config first", true);
                     return;
                 }
-                GroupHostingSwitch.Apply(world, WorldAccess.Hosting(access, group, handle.GroupTag), World.WorldAccessLevel.Private);
+                WorldAccess.Take(world, access, group, handle.GroupTag);
                 reply($"{Ansi.Render(Title(slot), false)}: access {access} for group {group}", false);
                 return;
             }
-            if (current.Length > 0)
-                GroupHostingSwitch.Apply(world, null, World.WorldAccessLevel.Private);
-            using (world.EnterConfigEdit())
-                settings.AccessLevel.Value = WorldAccess.Level(access);
+            WorldAccess.Take(world, access, null, null);
             reply($"{Ansi.Render(Title(slot), false)}: access {access}", false);
         });
     }

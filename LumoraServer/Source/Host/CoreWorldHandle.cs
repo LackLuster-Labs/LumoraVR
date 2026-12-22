@@ -172,30 +172,46 @@ public sealed class CoreWorldHandle : IWorldHandle
             return;
         _settled = true;
         var entry = Entry;
+        string? tag = GroupTag;
         world.RunSynchronously(() =>
         {
-            ApplySettings(world, entry, Config, first: true);
+            ApplySettings(world, entry, Config);
             _backend.ApplyBans(world, Config);
+            TakeAccess(world, entry, tag);
         });
-        if (WorldAccess.IsGroup(entry.Access) && entry.Group is { } groupId)
-        {
-            var hosting = WorldAccess.Hosting(entry.Access, groupId, GroupTag);
-            world.RunSynchronously(() => GroupHostingSwitch.Apply(world, hosting, World.WorldAccessLevel.Private));
-        }
         _backend.ListingPicture(this);
         if (entry.Invite.Count > 0)
             _backend.Invite(this, entry.Invite, null);
     }
 
+    // the config is the owner's word, its access goes over whatever the save came with. world thread - xlinka
+    private void TakeAccess(World world, WorldEntry entry, string? tag)
+    {
+        var settings = world.Configuration;
+        if (settings == null || world.IsDestroyed)
+            return;
+        string title = Ansi.Strong(Ansi.OneLine(entry.DisplayName));
+        string saved = settings.HostGroupId.Value ?? string.Empty;
+        string group = WorldAccess.IsGroup(entry.Access) ? entry.Group ?? string.Empty : string.Empty;
+        if (saved.Length > 0 && !string.Equals(saved, group, StringComparison.Ordinal))
+            _backend.Log(ServerLogLevel.Info, LogCategories.World, group.Length > 0
+                ? $"{title}: saved hosted for group {saved}, the config hosts it for {group}"
+                : $"{title}: saved hosted for group {saved}, the config's access {entry.Access} takes it off the group");
+        if (settings.Mature.Value && !entry.Mature)
+            _backend.Log(ServerLogLevel.Info, LogCategories.World, $"{title}: saved 18+, it stays 18+ whatever the config says");
+        WorldAccess.Take(world, entry.Access, entry.Group, tag);
+    }
+
     // world thread - xlinka
-    internal void ApplySettings(World world, WorldEntry entry, ServerConfig config, bool first)
+    internal void ApplySettings(World world, WorldEntry entry, ServerConfig config)
     {
         var settings = world.Configuration;
         if (settings == null || world.IsDestroyed)
             return;
         using (world.EnterConfigEdit())
         {
-            if (first || entry.Description.Length > 0)
+            // none in the config keeps the world's own, a save back over the item or file would carry the blank
+            if (entry.Description.Length > 0)
                 settings.Description.Value = entry.Description;
             if (settings.HideFromSessionLists.Value != entry.Hidden)
                 settings.HideFromSessionLists.Value = entry.Hidden;

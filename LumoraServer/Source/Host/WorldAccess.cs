@@ -26,6 +26,26 @@ public static class WorldAccess
     public static GroupHosting Hosting(AccessChoice access, string groupId, string? tag)
         => new(groupId, tag ?? string.Empty, MembersOnly: access != AccessChoice.GroupOpen);
 
+    // exactly this access whatever the open or the save gave it, Group and GroupOpen move the session onto the group
+    // the way the game does and anything else takes it off one first. world thread - xlinka
+    public static void Take(World world, AccessChoice access, string? groupId, string? tag)
+    {
+        var settings = world.Configuration;
+        if (settings == null || world.IsDestroyed)
+            return;
+        if (IsGroup(access))
+        {
+            if (!string.IsNullOrEmpty(groupId))
+                GroupHostingSwitch.Apply(world, Hosting(access, groupId, tag), World.WorldAccessLevel.Private);
+            return;
+        }
+        if (!string.IsNullOrEmpty(settings.HostGroupId.Value))
+            GroupHostingSwitch.Apply(world, null, World.WorldAccessLevel.Private);
+        // straight onto the field, the open's join level clamp has no Registered and turns it Private
+        using (world.EnterConfigEdit())
+            settings.AccessLevel.Value = Level(access);
+    }
+
     public static string Word(World.WorldAccessLevel level) => level switch
     {
         World.WorldAccessLevel.Anyone => "Public",
