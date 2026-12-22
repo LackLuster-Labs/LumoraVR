@@ -1839,10 +1839,11 @@ public sealed class FullBodyIKSolver
             return;
 
         float3 chestPos = Gp(chest);
+        float3 axis = TrunkAxis(chestPos);
 
         float yawSum = 0f, totalW = 0f;
-        AccumulateHandYaw(in leftHand, chestPos, _lUpper, ref yawSum, ref totalW);
-        AccumulateHandYaw(in rightHand, chestPos, _rUpper, ref yawSum, ref totalW);
+        AccumulateHandYaw(in leftHand, chestPos, axis, _lUpper, ref yawSum, ref totalW);
+        AccumulateHandYaw(in rightHand, chestPos, axis, _rUpper, ref yawSum, ref totalW);
         if (totalW < 1e-4f)
             return;
 
@@ -1850,8 +1851,17 @@ public sealed class FullBodyIKSolver
         if (MathF.Abs(yaw) < 1e-4f)
             return;
 
-        WriteGlobalRotation(chest, floatQ.AxisAngleRad(float3.Up, yaw) * Gr(chest));
+        WriteGlobalRotation(chest, floatQ.AxisAngleRad(axis, yaw) * Gr(chest));
         WriteHeadFacing(_spine[_spine.Count - 1], headTarget.Rotation);
+    }
+
+    // a chest turn about the line up to the head bone leaves the head where the spine put it. turn it about world up and
+    // the head swings off the view sideways whenever the body isnt upright, 10 cm lying on your back moving your arms
+    // -xlinka
+    private float3 TrunkAxis(float3 chestPos)
+    {
+        float3 up = Gp(_spine[^1]) - chestPos;
+        return up.LengthSquared > 1e-8f ? up.Normalized : SolveUp;
     }
 
     private void ApplyBreathing(in Target headTarget)
@@ -1867,12 +1877,37 @@ public sealed class FullBodyIKSolver
         if (MathF.Abs(angle) < 1e-5f)
             return;
 
+        var head = _spine[^1];
+        float3 headPos = Gp(head);
         WriteGlobalRotation(chest, floatQ.AxisAngleRad(_curBodyRight, angle) * Gr(chest));
         // head is under the chest and just inherited the pitch, put it back on the view
-        WriteHeadFacing(_spine[_spine.Count - 1], headTarget.Rotation);
+        KeepHeadAt(headPos, chest);
+        WriteHeadFacing(head, headTarget.Rotation);
     }
 
-    private void AccumulateHandYaw(in Target hand, float3 chestPos, Slot? upper, ref float yawSum, ref float totalW)
+    // a pitch at the chest carries the head off the view by the whole chest to head length, 2 cm every breath on a big
+    // avatar. the bone under the head swings it back. what that cant reach is the span the bend took off the trunk,
+    // a few mm, and the hips give that up like they do for a crouch -xlinka
+    private void KeepHeadAt(float3 headPos, Slot turned)
+    {
+        int n = _spine.Count;
+        if (n < 2)
+            return;
+        if (n >= 3 && !ReferenceEquals(_spine[n - 2], turned))
+        {
+            var neck = _spine[n - 2];
+            float3 pivot = Gp(neck);
+            float3 from = Gp(_spine[n - 1]) - pivot, to = headPos - pivot;
+            if (from.LengthSquared > 1e-10f && to.LengthSquared > 1e-10f)
+                WriteGlobalRotation(neck, (FabrikSolver.FromToRotation(from, to) * Gr(neck)).Normalized);
+        }
+        float3 left = headPos - Gp(_spine[n - 1]);
+        if (left.LengthSquared > 1e-10f)
+            WriteGlobalPosition(_spine[0], Gp(_spine[0]) + left);
+    }
+
+    // the hands angle round the trunk axis, measured square to it so a body lying down reads the same as one standing
+    private void AccumulateHandYaw(in Target hand, float3 chestPos, float3 axis, Slot? upper, ref float yawSum, ref float totalW)
     {
         float w = hand.Valid ? System.Math.Clamp(hand.PositionWeight, 0f, 1f) : 0f;
         if (w < 1e-4f || upper == null || upper.IsDestroyed)
@@ -1880,8 +1915,8 @@ public sealed class FullBodyIKSolver
 
         float3 toHand = hand.Position - chestPos;
         float3 neutral = Gp(upper) - chestPos;
-        toHand.y = 0f;
-        neutral.y = 0f;
+        toHand -= axis * float3.Dot(toHand, axis);
+        neutral -= axis * float3.Dot(neutral, axis);
         if (neutral.LengthSquared < 1e-6f)
             return;
 
@@ -1889,7 +1924,7 @@ public sealed class FullBodyIKSolver
         // bone
         // fade the yaw out through both
         float near = SmoothStep(ChestYawNearStart, ChestYawNearFull, toHand.Length / neutral.Length);
-        float yaw = near > 0f ? WrapPi(MathF.Atan2(toHand.x, toHand.z) - MathF.Atan2(neutral.x, neutral.z)) : 0f;
+        float yaw = near > 0f ? MathF.Atan2(float3.Dot(axis, float3.Cross(neutral, toHand)), float3.Dot(neutral, toHand)) : 0f;
         yaw *= near * (1f - SmoothStep(MathF.PI - ShoulderYawWrapBand, MathF.PI, MathF.Abs(yaw)));
         yawSum += yaw * w;
         totalW += w;
@@ -2100,16 +2135,17 @@ public sealed class FullBodyIKSolver
         FabrikSolver.ReconcilePinnedEnds(_spineJoints, _spineLengths, hipsPos, headPos);
 
         // pelvis turns the hips before the bones above are aimed. turn it last and the upper body swings off the head
-        // target -xlinka
+        // target. a turned or rolled pelvis has moved the bone above it, so that one aims from where it really is -xlinka
+        bool rolled = pelvisTurn < 1f && MathF.Abs(PelvisRoll) > 1e-5f;
         for (int i = 0; i < n - 1; i++)
         {
             var bone = _spine[i];
             MaybeWritePosition(bone, _spineJoints[i]);
-            float3 start = i > 0 && pelvisTurn > 0f ? Gp(bone) : _spineJoints[i];
+            float3 start = i > 0 && (pelvisTurn > 0f || rolled) ? Gp(bone) : _spineJoints[i];
             ApplySpineSwing(bone, _spineJoints[AimJoint(i)] - start, i == 0 ? hipsForward : SolveForward);
             if (i == 0 && pelvisTurn > 0f)
                 WriteGlobalRotation(bone, floatQ.Slerp(Gr(bone), PelvisBoneRotation(in pelvisTarget), pelvisTurn).Normalized);
-            if (i == 0 && pelvisTurn < 1f && MathF.Abs(PelvisRoll) > 1e-5f)
+            if (i == 0 && rolled)
                 WriteGlobalRotation(bone, (floatQ.AxisAngleRad(_curBodyForward, PelvisRoll * (1f - pelvisTurn)) * Gr(bone)).Normalized);
         }
 
@@ -2118,7 +2154,7 @@ public sealed class FullBodyIKSolver
         // a chest tracker says where the shoulders point, the strides wind-up would only fight it
         float windUp = ChestYaw * (1f - pelvisTurn) * (1f - _chestHeld);
         if (MathF.Abs(windUp) > 1e-5f && ChestBone() is { } chestBone)
-            WriteGlobalRotation(chestBone, (floatQ.AxisAngleRad(SolveUp, windUp) * Gr(chestBone)).Normalized);
+            WriteGlobalRotation(chestBone, (floatQ.AxisAngleRad(TrunkAxis(Gp(chestBone)), windUp) * Gr(chestBone)).Normalized);
 
         // view yaw, pitch and roll over the head bones authored offset from the body facing
         var head = _spine[n - 1];
@@ -2267,12 +2303,13 @@ public sealed class FullBodyIKSolver
             TwistSpineBone(_neck, System.Math.Clamp(left * HeadTurnNeckShare, -HeadTurnNeckMost, HeadTurnNeckMost));
     }
 
+    // about the line to the head bone, not to the next bone, so the head stays on the view
     private void TwistSpineBone(Slot bone, float angle)
     {
         int i = _spine.IndexOf(bone);
         if (i < 0 || i >= _spine.Count - 1 || MathF.Abs(angle) < 1e-5f)
             return;
-        float3 axis = Gp(_spine[i + 1]) - Gp(bone);
+        float3 axis = Gp(_spine[^1]) - Gp(bone);
         if (axis.LengthSquared < 1e-10f)
             return;
         WriteGlobalRotation(bone, (floatQ.AxisAngleRad(axis.Normalized, angle) * Gr(bone)).Normalized);
