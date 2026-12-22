@@ -10,9 +10,12 @@ public static class VehicleHardware
 {
     private static readonly string[] WheelWords =
     {
-        "wheel", "racing", "driving force", "momo", "g25", "g27", "g29", "g920", "g923", "fanatec", "simucube", "moza",
-        "simagic", "csl dd", "t150", "t248", "t300", "t500", "tmx", "t818", "ts-xw", "ts-pc", "t-gt",
+        "wheel", "racing", "driving force", "momo", "g25", "g27", "g29", "g920", "g923", "csl dd", "t150", "t248", "t300",
+        "t500", "tmx", "t818", "ts-xw", "ts-pc", "t-gt",
     };
+
+    // the brand alone only means a wheel when nothing else in the name says stick, moza sells flight bases too - xlinka
+    private static readonly string[] WheelBrands = { "fanatec", "simucube", "moza", "simagic" };
 
     private static readonly string[] RudderWords =
     {
@@ -25,6 +28,7 @@ public static class VehicleHardware
     {
         "joystick", "hotas", "flight", "stick", "gladiator", "gunfighter", "t.16000", "t16000", "extreme 3d", "x52", "x-52",
         "x55", "x-55", "x56", "x-56", "constellation", "alpha grip", "fighterstick", "sidewinder", "yoke", "ursa minor",
+        "moza ab",
     };
 
     private static readonly string[] PadWords = { "gamepad", "controller", "arcade", "pad" };
@@ -42,7 +46,7 @@ public static class VehicleHardware
             return VehicleDeviceKind.Stick;
         if (Says(called, ThrottleWords) && !called.Contains("joystick", StringComparison.OrdinalIgnoreCase))
             return VehicleDeviceKind.Throttle;
-        if (Says(called, WheelWords))
+        if (Says(called, WheelWords) || Says(called, WheelBrands) && !Says(called, StickWords))
             return VehicleDeviceKind.Wheel;
         if (Says(called, PadWords))
             return VehicleDeviceKind.Other;
