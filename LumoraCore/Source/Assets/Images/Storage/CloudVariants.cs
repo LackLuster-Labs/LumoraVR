@@ -23,6 +23,7 @@ public static class CloudVariants
 {
     private static readonly Dictionary<string, Task<IReadOnlyDictionary<string, VariantInfo>?>> _listed = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, Task> _running = new(StringComparer.Ordinal);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task> _filing = new(StringComparer.Ordinal);
 
     public const string NotThere = "not there";
     private static readonly IReadOnlyDictionary<string, VariantInfo> Nothing = new Dictionary<string, VariantInfo>();
@@ -183,9 +184,21 @@ public static class CloudVariants
             bytes ??= await FetchCheckedAsync(from, hash, Short(hash)).ConfigureAwait(false);
             // filed beside the decode, hashing and sealing a big picture first only made the decode wait for it
             if (bytes != null && db != null)
-                _ = db.SaveAssetAsync(bytes, ExtensionOf(bytes), received: true);
+            {
+                var filing = db.SaveAssetAsync(bytes, ExtensionOf(bytes), received: true);
+                _filing[hash] = filing;
+                _ = filing.ContinueWith(_ => _filing.TryRemove(hash, out Task? _), TaskScheduler.Default);
+            }
             return bytes;
         });
+    }
+
+    // done once the original fetched for this hash is filed in the database, at once when nothing is filing it
+    public static Task FiledAsync(string hash)
+    {
+        if (!_filing.TryGetValue(hash, out var filing))
+            return Task.CompletedTask;
+        return filing.ContinueWith(_ => { }, TaskScheduler.Default);
     }
 
     public static async Task<bool> PrefetchAsync(LocalDB db, string hash, ICloudVariantSource source)

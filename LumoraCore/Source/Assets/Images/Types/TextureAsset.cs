@@ -339,22 +339,55 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
             prefetch = null;
             if (!Gathered(bytes))
                 return;
+            bytes = await HoldOrLeaveOnDisk(bytes!, db, baseUri).ConfigureAwait(false);
         }
+        long held = bytes?.LongLength ?? 0;
 
         // the closure lives until upload, the decoder only needs the file till it's made the pixels
-        await InTurn(async release =>
+        try
         {
-            if (bytes == null)
+            await InTurn(async release =>
             {
-                using (AskFor(sourceMeta, final: true))
-                    bytes = await GatherSource(db, baseUri).ConfigureAwait(false);
-                if (!Gathered(bytes))
-                    return;
-            }
-            var delivery = DeliverSourceAsync(bytes!, descriptor, sourceMeta, baseUri, release);
-            bytes = Array.Empty<byte>();
-            await delivery.ConfigureAwait(false);
-        }).ConfigureAwait(false);
+                System.Threading.Interlocked.Add(ref _heldWaiting, -held);
+                held = 0;
+                if (bytes == null)
+                {
+                    using (AskFor(sourceMeta, final: true))
+                        bytes = await GatherSource(db, baseUri).ConfigureAwait(false);
+                    if (!Gathered(bytes))
+                        return;
+                }
+                var delivery = DeliverSourceAsync(bytes!, descriptor, sourceMeta, baseUri, release);
+                bytes = Array.Empty<byte>();
+                await delivery.ConfigureAwait(false);
+            }).ConfigureAwait(false);
+        }
+        finally
+        {
+            System.Threading.Interlocked.Add(ref _heldWaiting, -held);
+        }
+    }
+
+    // A DOWNLOADED ORIGINAL WAITS ON DISK
+    // a joiner's downloads land at once and every one held its whole file till a decode turn was free, the files of a
+    // big world piled up in memory behind the six turns. up to this many bytes wait in memory, past it a download whose
+    // copy is filed waits on disk and the turn reads it back like any picture already here -xlinka
+    private static long _heldWaiting;
+    private static long HeldWaitingCap => Lumora.Core.Engine.UseConstrainedResources ? 64L << 20 : 256L << 20;
+
+    private async Task<byte[]?> HoldOrLeaveOnDisk(byte[] bytes, LocalDB? db, string? baseUri)
+    {
+        long size = bytes.LongLength;
+        if (db != null && baseUri != null && DeliveryTurns.CurrentCount == 0
+            && System.Threading.Interlocked.Read(ref _heldWaiting) + size > HeldWaitingCap)
+        {
+            if (_cloudHash != null)
+                await CloudVariants.FiledAsync(_cloudHash).ConfigureAwait(false);
+            if (db.Exists(baseUri))
+                return null;
+        }
+        System.Threading.Interlocked.Add(ref _heldWaiting, size);
+        return bytes;
     }
 
     private bool Gathered(byte[]? bytes)
