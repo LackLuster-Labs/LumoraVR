@@ -19,7 +19,8 @@ public static class CustomShaderCache
     private const int Builders = 1;
     private const int WornOnlyBuilders = 1;
 
-    // small shaders get extra loading workers, toon-sized sources retain the stricter concurrency cap - xlinka
+    // small shaders get extra loading workers while a world builds or a surface still waits on its shader, toon-sized
+    // sources retain the stricter concurrency cap - xlinka
     private const int LoadBuilders = 3;
     private const int SmallSourceChars = 64 * 1024;
 
@@ -49,7 +50,7 @@ public static class CustomShaderCache
     private static Landing? _activeLanding;
     private static bool _inPump;
     private const double LandBudgetMs = 2.0;
-    private static readonly ManualResetEventSlim _worldBuilding = new(false);
+    private static readonly ManualResetEventSlim _boosted = new(false);
     private static int _pending;
 
     private sealed class Landing(string source, Shader? shader, long landAt)
@@ -289,14 +290,14 @@ public static class CustomShaderCache
             new Thread(() => Build(_loadLanes, true)) { IsBackground = true, Name = $"Shader load build {i + 1}" }.Start();
     }
 
-    private static void Build(BlockingCollection<string>[] lanes, bool whileWorldBuilds)
+    private static void Build(BlockingCollection<string>[] lanes, bool whileBoosted)
     {
         while (true)
         {
             string key;
-            if (whileWorldBuilds)
+            if (whileBoosted)
             {
-                _worldBuilding.Wait();
+                _boosted.Wait();
                 if (BlockingCollection<string>.TryTakeFromAny(lanes, out key, 200) < 0)
                     continue;
             }
@@ -438,6 +439,13 @@ public static class CustomShaderCache
         return manager?.PendingFocusWorld is { IsDestroyed: false } pending && !ReferenceEquals(pending, manager.FocusedWorld);
     }
 
+    // a surface on its loading look is waiting for exactly these builds. the load builders stopped at the reveal and two
+    // builders carried the rest, a heavy world's last surfaces came off the look 44 to 50 s in. they keep going now till
+    // the last waiting shader lands, 30 to 34 s. not with a headset on, where the frame comes first, and not while a
+    // world loads, where they held its start back a second - xlinka
+    private static bool SkinUp()
+        => Pending > 0 && !ViewLatch.On && Lumora.Core.Engine.Current?.WorldManager is { } manager && !manager.AnyWorldLoading();
+
     private static void Pump()
     {
         if (_inPump)
@@ -459,12 +467,13 @@ public static class CustomShaderCache
         long started = Stopwatch.GetTimestamp();
         long until = started + (long)(LandBudgetMs * Stopwatch.Frequency / 1000.0);
         bool building = CanBoostShaderBuilds();
-        if (building != _worldBuilding.IsSet)
+        bool boost = building || SkinUp();
+        if (boost != _boosted.IsSet)
         {
-            if (building)
-                _worldBuilding.Set();
+            if (boost)
+                _boosted.Set();
             else
-                _worldBuilding.Reset();
+                _boosted.Reset();
         }
 
         while (Stopwatch.GetTimestamp() < until && _built.TryDequeue(out var done))
@@ -520,7 +529,7 @@ public static class CustomShaderCache
         {
             tree.ProcessFrame -= Pump;
             _pumping = false;
-            _worldBuilding.Reset();
+            _boosted.Reset();
         }
     }
 }
