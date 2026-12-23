@@ -3299,6 +3299,7 @@ public partial class LumoraEngineRunner : Node
 		Lumora.Core.Engine.PaceVrLoads = false;
 		Lumora.Godot.Hooks.GpuTextureVariants.Shutdown();
 		Lumora.Godot.Hooks.ComputePhysics.Shutdown();
+		Lumora.Godot.Hooks.QuitGate.Shutdown();
 		Lumora.Godot.Hooks.CustomShaderCache.Shutdown();
 		RendererQueueProbe.Shutdown();
 		Lumora.Godot.Debug.RenderQueueWatch.Shutdown();
