@@ -21,7 +21,8 @@ internal sealed class ShaderLoopGuard
     private static readonly Regex Counted = new(
         @"^\s*(?:u?int\s+)?(\w+)\s*=\s*(-?\d+)u?\s*;\s*\1\s*(<=?)\s*(-?\d+)u?\s*;",
         RegexOptions.Compiled);
-    private readonly MatchCollection _tokens;
+    private readonly List<string> _tokens = new();
+    private readonly List<int> _starts = new();
     private readonly Dictionary<int, int> _close = new();
     private readonly SortedDictionary<int, StringBuilder> _insert = new();
     private readonly List<LoopAt> _loops = new();
@@ -46,7 +47,15 @@ internal sealed class ShaderLoopGuard
         public bool IsStage => Name is "vertex" or "fragment" or "light";
     }
 
-    private ShaderLoopGuard(string code) => _tokens = Token.Matches(code);
+    // At reads every token many times and Match.Value cuts a new string on each read, so each token is cut once here -xlinka
+    private ShaderLoopGuard(string code)
+    {
+        foreach (var m in Token.EnumerateMatches(code))
+        {
+            _tokens.Add(code.Substring(m.Index, m.Length));
+            _starts.Add(m.Index);
+        }
+    }
 
     public static string Prepare(string code, Result result)
     {
@@ -58,7 +67,7 @@ internal sealed class ShaderLoopGuard
         return new ShaderLoopGuard(code).Rewrite(code, result);
     }
 
-    private string At(int i) => i >= 0 && i < _tokens.Count ? _tokens[i].Value : "";
+    private string At(int i) => i >= 0 && i < _tokens.Count ? _tokens[i] : "";
     private int After(int i) => _close.TryGetValue(i, out int close) ? close + 1 : -1;
 
     private bool PairDelimiters()
@@ -108,7 +117,7 @@ internal sealed class ShaderLoopGuard
 
     private void Insert(int token, string text)
     {
-        int pos = token == _tokens.Count ? _tokens[token - 1].Index + _tokens[token - 1].Length : _tokens[token].Index;
+        int pos = token == _tokens.Count ? _starts[token - 1] + _tokens[token - 1].Length : _starts[token];
         if (!_insert.TryGetValue(pos, out var part))
             _insert.Add(pos, part = new StringBuilder());
         part.Append(text);
@@ -141,7 +150,7 @@ internal sealed class ShaderLoopGuard
                 parents.Pop();
             long product = parents.Count == 0 ? 1 : parents.Peek().Product;
             double turns = MaxLoopBound;
-            var count = At(i) == "for" ? Counted.Match(code[(_tokens[i + 1].Index + 1).._tokens[body - 1].Index]) : null;
+            var count = At(i) == "for" ? Counted.Match(code[(_starts[i + 1] + 1).._starts[body - 1]]) : null;
             if (count?.Success == true)
             {
                 if (!int.TryParse(count.Groups[2].Value, out int first) || !int.TryParse(count.Groups[4].Value, out int last))

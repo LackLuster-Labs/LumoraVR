@@ -267,11 +267,12 @@ public static class PoiyomiSourceTrim
         return result;
     }
 
+    // Matches builds and keeps a Match object for every token, tens of MB on one toon source -xlinka
     private static List<string> Tokens(string text)
     {
         var list = new List<string>();
-        foreach (Match m in Token.Matches(text))
-            list.Add(m.Value);
+        foreach (var m in Token.EnumerateMatches(text))
+            list.Add(text.Substring(m.Index, m.Length));
         return list;
     }
 
