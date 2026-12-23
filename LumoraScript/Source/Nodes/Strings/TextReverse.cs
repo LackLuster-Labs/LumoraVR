@@ -1,11 +1,12 @@
-﻿using System.Collections.Generic;
-using System.Globalization;
-using System.Linq;
-using System.Text;
+﻿// Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
+// Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+
+using System.Globalization; // For StringInfo
+using System.Text; // For StringBuilder
 
 namespace Lumora.Script;
 
-[Node("Strings/Reverse", Description = "Reverse the text",
+[Node("Strings/Reverse", Description = "Reverses the text while keeping complex Unicode symbols like emojis intact.",
     Keywords = "text, string, reverse")]
 public sealed class TextReverse : ValueNode
 {
@@ -38,8 +39,8 @@ public sealed class TextReverse : ValueNode
     public static string Run(string? text)
     {
 
-        // Reversing an empty string won't do anything, so we can just skip it
-        if (text == null) return string.Empty;
+        // Reversing null would crash and an empty string won't do anything
+        if (string.IsNullOrEmpty(text)) return string.Empty;
 
         return ReverseTextGraphemeAware(text);
     }
