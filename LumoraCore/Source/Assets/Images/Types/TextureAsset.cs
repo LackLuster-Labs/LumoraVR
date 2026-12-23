@@ -332,6 +332,7 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
         // a file already on this machine is read once a turn is free. read up front, every picture waiting for a turn
         // held its whole file, half a gigabyte of them at a big world's load peak. a transfer still starts at once -xlinka
         byte[]? bytes = null;
+        bool downloaded = prefetch == null && db != null && baseUri != null && !db.Exists(baseUri);
         if (prefetch != null || db == null || baseUri == null || !db.Exists(baseUri))
         {
             using (AskFor(sourceMeta, final: true))
@@ -360,7 +361,7 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
                 var delivery = DeliverSourceAsync(bytes!, descriptor, sourceMeta, baseUri, release);
                 bytes = Array.Empty<byte>();
                 await delivery.ConfigureAwait(false);
-            }).ConfigureAwait(false);
+            }, downloaded ? this : null).ConfigureAwait(false);
         }
         finally
         {
@@ -378,7 +379,7 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
     private async Task<byte[]?> HoldOrLeaveOnDisk(byte[] bytes, LocalDB? db, string? baseUri)
     {
         long size = bytes.LongLength;
-        if (db != null && baseUri != null && DeliveryTurns.CurrentCount == 0
+        if (db != null && baseUri != null && DeliveryTurns.Free == 0
             && System.Threading.Interlocked.Read(ref _heldWaiting) + size > HeldWaitingCap)
         {
             if (_cloudHash != null)
@@ -782,7 +783,7 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
             var delivery = DeliverVariantAsync(db, baseUri, id, sourceMeta, descriptor, blob, variantUri, local, rank, final, release);
             blob = null;
             return delivery;
-        }).ConfigureAwait(false);
+        }, local ? null : this).ConfigureAwait(false);
     }
 
     private async Task<bool> DeliverVariantAsync(LocalDB db, string baseUri, TextureVariantId id, TextureMetadata sourceMeta,
@@ -1020,25 +1021,26 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
     // DECODED PICTURES IN FLIGHT
     // turn held from decode till the renderer has its copy. gather takes none so a slow transfer never holds one
     // unbounded, decodes outrun uploads and a big world holds gigabytes decoded -xlinka
-    private static System.Threading.SemaphoreSlim? _deliveryTurns;
+    private static DeliveryGate? _deliveryTurns;
     private static readonly System.Threading.SemaphoreSlim VrDeliveryTurns = new(2, 2);
 
-    private static System.Threading.SemaphoreSlim DeliveryTurns => System.Threading.LazyInitializer.EnsureInitialized(ref _deliveryTurns,
-        () => new System.Threading.SemaphoreSlim(Lumora.Core.Engine.UseConstrainedResources ? 2 : System.Math.Clamp(Environment.ProcessorCount / 2, 2, 6)));
+    private static DeliveryGate DeliveryTurns => System.Threading.LazyInitializer.EnsureInitialized(ref _deliveryTurns,
+        () => new DeliveryGate(Lumora.Core.Engine.UseConstrainedResources ? 2 : System.Math.Clamp(Environment.ProcessorCount / 2, 2, 6)));
 
     // the wait for the main thread GPU upload holds no turn, a delivery gives it back through release first
     // held through it six textures stuck behind an imports mesh builds blocked every other decode for bloody minutes -xlinka
-    private static Task InTurn(Func<Action, Task> delivery) =>
+    // ranked = a picture that came over the wire, it waits in line nearest first, see DeliveryGate. null keeps the line
+    private static Task InTurn(Func<Action, Task> delivery, Lumora.Nexus.Cloud.Cdn.IContentRank? ranked = null) =>
         InTurn<bool>(async release =>
         {
             await delivery(release).ConfigureAwait(false);
             return true;
-        });
+        }, ranked);
 
-    private static async Task<T> InTurn<T>(Func<Action, Task<T>> delivery)
+    private static async Task<T> InTurn<T>(Func<Action, Task<T>> delivery, Lumora.Nexus.Cloud.Cdn.IContentRank? ranked = null)
     {
         var turns = DeliveryTurns;
-        await turns.WaitAsync().ConfigureAwait(false);
+        await turns.EnterAsync(ranked).ConfigureAwait(false);
         // Check after the wait so queued downloads also slow down when a VR join starts.
         bool paced = Lumora.Core.Engine.PaceVrLoads;
         if (paced)
@@ -1059,6 +1061,84 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
         finally
         {
             Release();
+        }
+    }
+
+    // DOWNLOADED PICTURES DECODE NEAREST FIRST
+    // a joiner's downloads all land in the first seconds and took the decode turns in the order they arrived, the
+    // thing in front of you behind a picture across the map. a downloaded picture's place in the line goes to the
+    // nearest downloaded one waiting, by the rank the renderers publish, read again at every turn so walking up moves a
+    // picture forward. a picture already on disk keeps its place, so local loads go exactly as before, and nothing is
+    // skipped, a far one gets its turn once the nearer ones are served -xlinka
+    private sealed class DeliveryGate
+    {
+        private readonly object _lock = new();
+        private readonly System.Collections.Generic.LinkedList<Waiter> _line = new();
+        private int _free;
+
+        public DeliveryGate(int turns) => _free = turns;
+
+        public int Free
+        {
+            get
+            {
+                lock (_lock)
+                    return _free;
+            }
+        }
+
+        private sealed class Waiter(Lumora.Nexus.Cloud.Cdn.IContentRank? rank)
+        {
+            public readonly Lumora.Nexus.Cloud.Cdn.IContentRank? Rank = rank;
+            public readonly TaskCompletionSource<bool> Granted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        public Task EnterAsync(Lumora.Nexus.Cloud.Cdn.IContentRank? rank)
+        {
+            lock (_lock)
+            {
+                if (_free > 0 && _line.Count == 0)
+                {
+                    _free--;
+                    return Task.CompletedTask;
+                }
+                var waiter = new Waiter(rank);
+                _line.AddLast(waiter);
+                return waiter.Granted.Task;
+            }
+        }
+
+        public void Release()
+        {
+            Waiter granted;
+            lock (_lock)
+            {
+                var head = _line.First;
+                if (head == null)
+                {
+                    _free++;
+                    return;
+                }
+                if (head.Value.Rank != null)
+                {
+                    var pick = head;
+                    double best = head.Value.Rank.Rank;
+                    for (var node = head.Next; node != null; node = node.Next)
+                    {
+                        if (node.Value.Rank is { } rank && rank.Rank < best)
+                        {
+                            best = rank.Rank;
+                            pick = node;
+                        }
+                    }
+                    // the nearest takes the head's place, the head takes the nearest's, local ones never move
+                    if (pick != head)
+                        (head.Value, pick.Value) = (pick.Value, head.Value);
+                }
+                granted = head.Value;
+                _line.RemoveFirst();
+            }
+            granted.Granted.TrySetResult(true);
         }
     }
 
