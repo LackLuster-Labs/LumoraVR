@@ -368,7 +368,7 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
 
     // OFF-THREAD IMAGE PREPARATION
 
-    // onDisk = the compressed copy of exactly this picture is in the cache now, read from there or written there.
+    // onDisk = the renderer's copy of exactly this picture is in the cache now, read from there or written there.
     // null once the game is quitting, see NewImage
     private static Image? PrepareImage(TextureUploadRequest request, out bool onDisk)
     {
@@ -430,9 +430,20 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
             if (compressed && cachePath != null)
                 onDisk = TryWriteCache(cachePath, image);
         }
+        else if (cachePath != null && !request.IsHdr && (long)width * height >= UncompressedCacheFrom
+                 && image.GetDataSize() <= UncompressedCacheMax)
+        {
+            onDisk = TryWriteCache(cachePath, image);
+        }
 
         return image;
     }
+
+    // a picture kept uncompressed went back to its source on every visit, a heavy world's 7680x4320 decoded for 4 s each
+    // time. it goes in the cache as the renderer gets it, whole chain, read back instead of decoded. under a megapixel a
+    // decode is a few ms, not worth a file -xlinka
+    private const long UncompressedCacheFrom = 1L << 20;
+    private const long UncompressedCacheMax = 1L << 30;
 
     // CPU encoders stay available in exports, BC1/BC3 or ETC2 RGB/RGBA8 picked from device support and family
     // preference. HDR skips these LDR encoders
@@ -913,9 +924,7 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
 
     private static string GetCachePath(TextureUploadRequest request)
     {
-        if (!request.AllowBlockCompression
-            || string.IsNullOrEmpty(request.CacheKey)
-            || string.IsNullOrEmpty(request.CacheDirectory))
+        if (string.IsNullOrEmpty(request.CacheKey) || string.IsNullOrEmpty(request.CacheDirectory))
             return null!;
         // name shared with the engine side, it probes this path to see if a rung is already compressed
         // a private copy of the naming here would make every probe miss silently, fragile -xlinka

@@ -693,9 +693,10 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
         return uri;
     }
 
+    // a picture kept uncompressed has its renderer copy cached too, past a megapixel
     private bool SkipPreviewRungs(LocalDB db, string baseUri, TextureVariantId target, TextureMetadata sourceMeta, TextureVariantDescriptor descriptor)
     {
-        if (descriptor.Compression != TextureCompressionKind.Block)
+        if (descriptor.Compression is not (TextureCompressionKind.Block or TextureCompressionKind.None))
             return false;
 
         var (width, height) = target.ResolveSize(sourceMeta.Width, sourceMeta.Height);
@@ -842,7 +843,7 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
         return hook.WaitForUploadAsync();
     }
 
-    // target rung from the renderer's compressed copy, no decode
+    // target rung from the renderer's cached copy, compressed or kept whole, no decode
     // false with nothing changed if that copy is missing or unreadable, the caller then delivers pixels as usual
     private async Task<bool> TryDeliverCachedAsync(LocalDB db, string baseUri, TextureVariantId target, string? targetUri,
         TextureMetadata sourceMeta, TextureVariantDescriptor descriptor, Action release)
@@ -873,7 +874,7 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
             Width = width,
             Height = height,
             GenerateMipmaps = descriptor.GenerateMipmaps,
-            AllowBlockCompression = true,
+            AllowBlockCompression = descriptor.Compression == TextureCompressionKind.Block,
             HasAlpha = metadata.HasAlpha,
             IsNormalMap = normalMap,
             SRgb = metadata.SRgb,
