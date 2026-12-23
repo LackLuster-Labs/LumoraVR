@@ -31,7 +31,7 @@ public class CubemapAssetHook : AssetHook, ICubemapAssetHook
         var tcs = NewUploadTcs();
         Task.Run(async () =>
         {
-            global::Godot.Collections.Array<Image> images = null!;
+            global::Godot.Collections.Array<Image>? images = null;
             // a world of probe cubes arrives at once, two at a time below the frame's threads keeps the faces of all of
             // them out of memory together and the cores free for the frame - xlinka
             await Builds.WaitAsync().ConfigureAwait(false);
@@ -91,26 +91,47 @@ public class CubemapAssetHook : AssetHook, ICubemapAssetHook
     // alpha stay half floats, the toon cube blend reads alpha and the packed format drops it -xlinka
     private static readonly System.Threading.SemaphoreSlim Builds = new(2, 2);
 
-    private static global::Godot.Collections.Array<Image> BuildImages(byte[][] faces, int size, bool mipmaps, bool hdr)
+    // null once the game is quitting. a quit while a world loaded its probe cubes could leave a face being made after
+    // the engine had let go of the script side, so every engine step here goes through QuitGate and the half float
+    // conversion stays outside it - xlinka
+    private static global::Godot.Collections.Array<Image>? BuildImages(byte[][] faces, int size, bool mipmaps, bool hdr)
     {
         var images = new global::Godot.Collections.Array<Image>();
         for (int i = 0; i < 6; i++)
         {
             var data = hdr ? faces[i] : Linear(faces[i], size);
-            var image = Image.CreateFromData(size, size, false, Image.Format.Rgbah, data);
-            if (mipmaps)
-                image.GenerateMipmaps();
-            images.Add(image);
+            if (!QuitGate.TryEnter())
+                return null;
+            try
+            {
+                var image = Image.CreateFromData(size, size, false, Image.Format.Rgbah, data);
+                if (mipmaps)
+                    image.GenerateMipmaps();
+                images.Add(image);
+            }
+            finally
+            {
+                QuitGate.Leave();
+            }
         }
         if (!hdr && HasAlpha(faces, size))
             return images;
 
-        var packed = PackEach(images, ToRgb9e5);
-        if (packed == null)
-            return images;
-        foreach (var image in images)
-            image.Dispose();
-        return packed;
+        if (!QuitGate.TryEnter())
+            return null;
+        try
+        {
+            var packed = PackEach(images, ToRgb9e5);
+            if (packed == null)
+                return images;
+            foreach (var image in images)
+                image.Dispose();
+            return packed;
+        }
+        finally
+        {
+            QuitGate.Leave();
+        }
     }
 
     private static bool ToRgb9e5(Image copy)

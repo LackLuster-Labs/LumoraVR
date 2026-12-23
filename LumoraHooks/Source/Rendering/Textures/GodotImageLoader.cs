@@ -54,6 +54,22 @@ public static class GodotImageLoader
     {
         width = height = 0;
         if (!IsSvg(encoded)) return null;
+        // a loading thread draws icons here, never once the game is quitting, see QuitGate -xlinka
+        if (!Lumora.Godot.Hooks.QuitGate.TryEnter())
+            return null;
+        try
+        {
+            return DrawIcon(encoded, out width, out height);
+        }
+        finally
+        {
+            Lumora.Godot.Hooks.QuitGate.Leave();
+        }
+    }
+
+    private static byte[]? DrawIcon(byte[] encoded, out int width, out int height)
+    {
+        width = height = 0;
         using var image = new Image();
         if (image.LoadSvgFromBuffer(encoded) != Error.Ok) return null;
         int edge = System.Math.Max(image.GetWidth(), image.GetHeight());
