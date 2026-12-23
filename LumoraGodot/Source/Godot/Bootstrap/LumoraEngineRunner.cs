@@ -173,7 +173,23 @@ public partial class LumoraEngineRunner : Node
 		height = 0;
 		if (encoded == null || encoded.Length == 0)
 			return null;
+		// loading threads decode here, never once the game is quitting, see QuitGate -xlinka
+		if (!Lumora.Godot.Hooks.QuitGate.TryEnter())
+			return null;
+		try
+		{
+			return DecodeInGate(encoded, out width, out height);
+		}
+		finally
+		{
+			Lumora.Godot.Hooks.QuitGate.Leave();
+		}
+	}
 
+	private static byte[]? DecodeInGate(byte[] encoded, out int width, out int height)
+	{
+		width = 0;
+		height = 0;
 		using var image = new Image();
 		var error = Lumora.Godot.Helpers.GodotImageLoader.Load(image, encoded);
 		if (error != Error.Ok)

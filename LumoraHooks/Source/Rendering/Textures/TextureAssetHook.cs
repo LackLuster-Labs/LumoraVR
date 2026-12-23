@@ -93,7 +93,7 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
         System.Threading.Interlocked.Increment(ref _uploadsQueued);
         System.Threading.Tasks.Task.Run(async () =>
         {
-            Image image = null!;
+            Image? image = null;
             bool onDisk = false;
             try
             {
@@ -255,6 +255,20 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
 
     private static (Rid Built, ImageTexture? Holder) MakeOffMain(Image image, bool holder)
     {
+        if (!QuitGate.TryEnter())
+            return (default, null);
+        try
+        {
+            return MakeOffMainInGate(image, holder);
+        }
+        finally
+        {
+            QuitGate.Leave();
+        }
+    }
+
+    private static (Rid Built, ImageTexture? Holder) MakeOffMainInGate(Image image, bool holder)
+    {
         Rid built;
         try
         {
@@ -354,8 +368,9 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
 
     // OFF-THREAD IMAGE PREPARATION
 
-    // onDisk = the compressed copy of exactly this picture is in the cache now, read from there or written there
-    private static Image PrepareImage(TextureUploadRequest request, out bool onDisk)
+    // onDisk = the compressed copy of exactly this picture is in the cache now, read from there or written there.
+    // null once the game is quitting, see NewImage
+    private static Image? PrepareImage(TextureUploadRequest request, out bool onDisk)
     {
         onDisk = false;
         var levels = request.MipLevels;
@@ -370,6 +385,10 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
             onDisk = true;
             return cached;
         }
+
+        // a big picture's encode runs for seconds and nothing made now would be shown
+        if (QuitGate.Quitting)
+            return null;
 
         if (request.AllowBlockCompression && !UsePlatformEncoder && CpuEncoderFits(request))
         {
@@ -390,13 +409,15 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
             }
         }
 
-        Image image = BuildSourceImage(levels, width, height, request.GenerateMipmaps,
+        var image = BuildSourceImage(levels, width, height, request.GenerateMipmaps,
             request.IsHdr ? Image.Format.Rgbah : Image.Format.Rgba8);
+        if (image == null)
+            return null;
 
         if (request.AllowBlockCompression)
         {
             bool compressed = UsePlatformEncoder && TryCompress(image, request);
-            if (!compressed && CpuEncoderFits(request))
+            if (!compressed && CpuEncoderFits(request) && !QuitGate.Quitting)
             {
                 var encoded = TryCpuEncode(image, request);
                 if (encoded != null)
@@ -510,7 +531,7 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
                     int sourceOffset = level == 0 ? 0 : (int)image.GetMipmapOffset(level);
                     EncodeLevel(target, source, sourceOffset, levelWidth, levelHeight, !request.IsNormalMap, destination, (int)layout[level]);
                 }
-                encoded = Image.CreateFromData(width, height, mipmaps, target, destination);
+                encoded = NewImage(width, height, mipmaps, target, destination);
             }
             finally
             {
@@ -575,7 +596,7 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
             // the ready copies a save sends up come out of this same call, change it and BlockChainEncoder.Version moves
             BlockChainEncoder.EncodeChain(levels, width, height, mipmaps, MapFormat(target), !request.IsNormalMap, layout, destination);
 
-            var encoded = Image.CreateFromData(width, height, mipmaps, target, destination);
+            var encoded = NewImage(width, height, mipmaps, target, destination);
             if (encoded == null || encoded.IsEmpty() || encoded.GetFormat() != target)
             {
                 encoded?.Dispose();
@@ -614,7 +635,21 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
         var key = (width, height, mipmaps, target);
         if (_blockLayouts.TryGetValue(key, out var known))
             return known;
+        if (!QuitGate.TryEnter())
+            return null;
+        try
+        {
+            return MeasureLayout(key, width, height, mipmaps, target, blockBytes);
+        }
+        finally
+        {
+            QuitGate.Leave();
+        }
+    }
 
+    private static long[]? MeasureLayout((int, int, bool, Image.Format) key, int width, int height, bool mipmaps,
+        Image.Format target, int blockBytes)
+    {
         using var probe = Image.CreateEmpty(width, height, mipmaps, target);
         if (probe == null || probe.IsEmpty() || probe.GetFormat() != target)
             return null;
@@ -635,7 +670,7 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
         return layout;
     }
 
-    private static Image BuildSourceImage(byte[][] levels, int width, int height, bool generateMipmaps, Image.Format format)
+    private static Image? BuildSourceImage(byte[][] levels, int width, int height, bool generateMipmaps, Image.Format format)
     {
         // a supplied chain is only usable as is when it runs to 1x1, the layout the renderer expects in one buffer
         // a partial chain isnt an error, send the base level and let the renderer fill the rest
@@ -658,7 +693,7 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
                     Buffer.BlockCopy(level, 0, packed, offset, level.Length);
                     offset += level.Length;
                 }
-                return Image.CreateFromData(width, height, true, format, packed);
+                return NewImage(width, height, true, format, packed);
             }
             finally
             {
@@ -666,10 +701,28 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
             }
         }
 
-        var image = Image.CreateFromData(width, height, false, format, levels[0]);
-        if (generateMipmaps || levels.Length > 1)
+        var image = NewImage(width, height, false, format, levels[0]);
+        if (image != null && (generateMipmaps || levels.Length > 1))
             image.GenerateMipmaps();
         return image;
+    }
+
+    // a loading thread makes its pictures here. a quit while a world loaded killed the game on its way out: an encode
+    // finished after the engine had let go of the script side and its picture came back to nothing. the encode itself
+    // stays outside the gate so a quit never waits seconds for one, only the making goes through it and comes back
+    // null once the game is quitting - xlinka
+    private static Image? NewImage(int width, int height, bool mipmaps, Image.Format format, byte[] data)
+    {
+        if (!QuitGate.TryEnter())
+            return null;
+        try
+        {
+            return Image.CreateFromData(width, height, mipmaps, format, data);
+        }
+        finally
+        {
+            QuitGate.Leave();
+        }
     }
 
     // ask RenderingServer.HasOsFeature once on main before uploads, OS or CPU architecture says nothing about which
@@ -925,7 +978,7 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
                         return false;
                     got += read;
                 }
-                image = Image.CreateFromData(width, height, mipmaps, format, data);
+                image = NewImage(width, height, mipmaps, format, data)!;
             }
             finally
             {

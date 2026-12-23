@@ -234,7 +234,7 @@ public partial class TextureAssetHook
             var data = GC.AllocateUninitializedArray<byte>((int)count);
             stream.ReadExactly(data, 0, data.Length);
             int width = source.Width >> level, height = source.Height >> level;
-            var image = Image.CreateFromData(width, height, true, source.Format, data);
+            var image = NewImage(width, height, true, source.Format, data);
             if (image == null || image.IsEmpty() || image.GetFormat() != source.Format || image.GetWidth() != width
                 || image.GetHeight() != height || image.GetDataSize() != count)
             {
