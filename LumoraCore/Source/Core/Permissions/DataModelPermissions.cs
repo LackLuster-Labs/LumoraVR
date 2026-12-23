@@ -426,9 +426,13 @@ public sealed class DataModelPermissionController
         var user = group?.Slot?.ActiveUserRoot?.ActiveUser;
         if (group == null || user == null || user.IsDestroyed)
             return true;
-        return _engine.AllowsDomain(user, DataModelPermissionDomain.Script)
-            || !group.AllMadeBy(b => RefIDConstants.IsValidUserByte(b) && user.HoldsByte(b));
+        return _engine.AllowsDomain(user, DataModelPermissionDomain.Script) || !AllMadeInBytesOf(group, user);
     }
+
+    // its own method so the lambda's closure is only built when this last test runs. inside AllowsScriptsFor the
+    // compiler built it on entry, for every script group's check every frame, the early returns too -xlinka
+    private static bool AllMadeInBytesOf(Scripting.ScriptNodeGroup group, User user)
+        => group.AllMadeBy(b => RefIDConstants.IsValidUserByte(b) && user.HoldsByte(b));
 
     // grabbing what isnt theirs. own things, made in their byte, always come along
     public bool AllowsGrabOf(User? user, Slot? slot)
