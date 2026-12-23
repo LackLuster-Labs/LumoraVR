@@ -70,11 +70,10 @@ public static class MemoryWatch
     {
         try
         {
-            long working;
-            long total;
-            long peak;
-            using (var process = System.Diagnostics.Process.GetCurrentProcess())
+            // the Process class asks Windows for every process and thread on the machine to fill these three -xlinka
+            if (!OwnProcessMemory.TryRead(out long working, out long total, out _, out long peak))
             {
+                using var process = System.Diagnostics.Process.GetCurrentProcess();
                 total = process.PrivateMemorySize64;
                 working = process.WorkingSet64;
                 peak = process.PeakPagedMemorySize64;

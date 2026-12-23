@@ -39,8 +39,12 @@ public static class OwnProcessMemory
     [DllImport("kernel32.dll")] private static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
 
     public static bool TryRead(out long workingSet, out long privateBytes, out long pageFaults)
+        => TryRead(out workingSet, out privateBytes, out pageFaults, out _);
+
+    // peakPrivate is the counter Process.PeakPagedMemorySize64 reads
+    public static bool TryRead(out long workingSet, out long privateBytes, out long pageFaults, out long peakPrivate)
     {
-        workingSet = privateBytes = pageFaults = 0;
+        workingSet = privateBytes = pageFaults = peakPrivate = 0;
         if (!OperatingSystem.IsWindows())
             return false;
         try
@@ -50,6 +54,7 @@ public static class OwnProcessMemory
             workingSet = (long)counters.WorkingSetSize;
             privateBytes = (long)counters.PrivateUsage;
             pageFaults = counters.PageFaultCount;
+            peakPrivate = (long)counters.PeakPagefileUsage;
             return true;
         }
         catch (Exception)
