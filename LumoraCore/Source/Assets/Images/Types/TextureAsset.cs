@@ -320,32 +320,49 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
         }
 
         TraceLoad("gathering source");
-        byte[] bytes;
-        using (AskFor(sourceMeta, final: true))
-            bytes = await (prefetch ?? GatherSource(db, baseUri)).ConfigureAwait(false);
-        prefetch = null;
-        if (Logger.EnableDebug)
-            TraceLoad($"gathered {(bytes?.Length ?? -1)} bytes");
-        if (bytes == null || bytes.Length == 0)
+        // a file already on this machine is read once a turn is free. read up front, every picture waiting for a turn
+        // held its whole file, half a gigabyte of them at a big world's load peak. a transfer still starts at once -xlinka
+        byte[]? bytes = null;
+        if (prefetch != null || db == null || baseUri == null || !db.Exists(baseUri))
         {
-            // a delivered preview is usable. failing the asset would pull it off screen for nothing, so stay on that rung
-            if (_deliveredRank >= 0)
-            {
-                Logger.Warn($"TextureAsset: no source data for {AssetURL}; staying on the {_deliveredRank}px rung");
-                AskAgainAfterBlip();
+            using (AskFor(sourceMeta, final: true))
+                bytes = await (prefetch ?? GatherSource(db, baseUri)).ConfigureAwait(false);
+            prefetch = null;
+            if (!Gathered(bytes))
                 return;
-            }
-            FailLoad($"No image data gathered for {AssetURL}");
-            return;
         }
 
         // the closure lives until upload, the decoder only needs the file till it's made the pixels
-        await InTurn(release =>
+        await InTurn(async release =>
         {
-            var delivery = DeliverSourceAsync(bytes, descriptor, sourceMeta, baseUri, release);
+            if (bytes == null)
+            {
+                using (AskFor(sourceMeta, final: true))
+                    bytes = await GatherSource(db, baseUri).ConfigureAwait(false);
+                if (!Gathered(bytes))
+                    return;
+            }
+            var delivery = DeliverSourceAsync(bytes!, descriptor, sourceMeta, baseUri, release);
             bytes = Array.Empty<byte>();
-            return delivery;
+            await delivery.ConfigureAwait(false);
         }).ConfigureAwait(false);
+    }
+
+    private bool Gathered(byte[]? bytes)
+    {
+        if (Logger.EnableDebug)
+            TraceLoad($"gathered {(bytes?.Length ?? -1)} bytes");
+        if (bytes != null && bytes.Length > 0)
+            return true;
+        // a delivered preview is usable. failing the asset would pull it off screen for nothing, so stay on that rung
+        if (_deliveredRank >= 0)
+        {
+            Logger.Warn($"TextureAsset: no source data for {AssetURL}; staying on the {_deliveredRank}px rung");
+            AskAgainAfterBlip();
+            return false;
+        }
+        FailLoad($"No image data gathered for {AssetURL}");
+        return false;
     }
 
     private async Task DeliverSourceAsync(byte[] bytes, TextureVariantDescriptor descriptor, TextureMetadata? sourceMeta, string? baseUri,
