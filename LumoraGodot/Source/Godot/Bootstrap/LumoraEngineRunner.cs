@@ -248,6 +248,7 @@ public partial class LumoraEngineRunner : Node
 		// the data folder setup already said why and quit, nothing here may start on a folder that isn't pinned - xlinka
 		if (ServerBoot.WindowlessGame)
 			return;
+		PowerThrottling.OptOut();
 		_serverMode = ServerBoot.Active;
 		if (_serverMode)
 		{
