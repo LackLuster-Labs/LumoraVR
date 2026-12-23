@@ -34,10 +34,16 @@ public sealed class LightmapReceiver : Component
     // OriginalMesh set means an earlier bake swapped in its unwrap, so the drawn mesh isnt the own uv2 one - xlinka
     public bool BakesOnOwnUV2 => UseMeshUV2.Value && OriginalMesh.Target == null;
 
+    // the renderer hook asks on every pass, and every renderer passes each frame while a world loads. through
+    // GetComponents that was two objects a call, 155 MB of garbage in one load of a 1143 renderer world -xlinka
     public static LightmapReceiver? For(MeshRenderer renderer)
     {
-        foreach (var receiver in renderer.Slot.GetComponents<LightmapReceiver>())
-            if (!receiver.IsDestroyed && receiver.TargetRenderer == renderer) return receiver;
+        var components = renderer.Slot.Components;
+        for (int i = 0; i < components.Count; i++)
+        {
+            if (components[i] is LightmapReceiver receiver && !receiver.IsDestroyed && receiver.TargetRenderer == renderer)
+                return receiver;
+        }
         return null;
     }
 
