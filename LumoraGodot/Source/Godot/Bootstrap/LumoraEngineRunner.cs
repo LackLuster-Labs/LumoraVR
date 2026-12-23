@@ -2047,6 +2047,13 @@ public partial class LumoraEngineRunner : Node
 			ReportXrPacing(pacing);
 		_worldAdvance += advance;
 		Lumora.Godot.Hooks.ViewLatch.On = _xrViewport != null && GodotObject.IsInstanceValid(_xrViewport) && _xrViewport.UseXR;
+		// the compaction the GC pacer holds back only runs in a frame nobody sees, see GcPacer.ViewFrame. a headset with
+		// no OpenXR interface to ask counts as showing -xlinka
+		bool headsetOn = Lumora.Godot.Hooks.ViewLatch.On;
+		bool headsetShowing = headsetOn && (_openXRInterface == null
+			|| _openXRInterface.GetSessionState() is OpenXRInterface.SessionState.Visible or OpenXRInterface.SessionState.Focused);
+		Lumora.Core.GcPacer.ViewFrame(headsetOn, headsetShowing, DisplayServer.WindowIsFocused(),
+			DisplayServer.WindowGetMode() == DisplayServer.WindowMode.Minimized);
 		// Interpolate completed world frames together when view-first, decoupled or threaded. A world frame completed within one display frame lands immediately. - xlinka
 		Lumora.Godot.Hooks.ViewBlend.On = _decoupler.ViewFirst || _decoupler.Decoupled || _worldThreaded;
 		// the uploads drained at the top of this frame, before the world's turn - xlinka

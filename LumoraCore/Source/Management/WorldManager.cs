@@ -141,6 +141,21 @@ public class WorldManager : IDisposable
         return false;
     }
 
+    // a world this machine hosts with someone else in it, a stall here stalls them too
+    public bool HostsOthers()
+    {
+        lock (_worldsLock)
+        {
+            for (int i = 0; i < _worlds.Count; i++)
+            {
+                var world = _worlds[i];
+                if (!world.IsDestroyed && world.IsAuthority && world.UserCount > 1)
+                    return true;
+            }
+        }
+        return false;
+    }
+
     public IReadOnlyList<World> Worlds
     {
         get

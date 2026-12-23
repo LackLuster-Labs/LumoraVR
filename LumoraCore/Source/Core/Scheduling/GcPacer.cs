@@ -200,6 +200,39 @@ public static class GcPacer
         Volatile.Write(ref _giveBack, (int)GiveBack.Stepping);
     }
 
+    // ONE COMPACTION NOBODY SEES
+    // a heavy load leaves the large object heap holding a gigabyte or more around a few long-lived arrays made during it,
+    // and background passes can't move them. a compacting collection hands it all back but stops the game for a quarter
+    // second (0.23-0.33 s on a heavy world, private 0.8-1.6 GB lower after it), so once the give-back ends with that much
+    // still unused it waits for a moment nobody can see: the window unfocused or minimised, or with a headset on, the
+    // headset not showing the game. the desktop window doesn't count while a headset is on. a host with people in its
+    // world waits too, the stop would freeze the world for them -xlinka
+    private static int _compactOutOfView;
+
+    public static bool InView(bool headsetOn, bool headsetShowing, bool windowFocused, bool windowMinimised)
+        => headsetOn ? headsetShowing : windowFocused && !windowMinimised;
+
+    // main thread, every display frame, with what the player can see right now
+    public static void ViewFrame(bool headsetOn, bool headsetShowing, bool windowFocused, bool windowMinimised)
+    {
+        if (Volatile.Read(ref _compactOutOfView) == 0 || InView(headsetOn, headsetShowing, windowFocused, windowMinimised))
+            return;
+        var manager = Engine.Current?.WorldManager;
+        if (Assets.Asset.LoadingCount > 0 || (manager != null && (manager.AnyWorldLoading() || manager.HostsOthers()))
+            || (GiveBack)Volatile.Read(ref _giveBack) != GiveBack.None)
+            return;
+        Volatile.Write(ref _compactOutOfView, 0);
+        var info = GC.GetGCMemoryInfo();
+        long inUse = info.HeapSizeBytes - info.FragmentedBytes;
+        if (info.TotalCommittedBytes - inUse < GiveBackWorth)
+            return;
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+        long ms = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000 / System.Diagnostics.Stopwatch.Frequency;
+        var after = GC.GetGCMemoryInfo();
+        Logging.Logger.Log($"GcPacer: compacted out of view in {ms} ms (headset {(headsetOn ? headsetShowing ? "showing" : "not showing" : "off")}, window {(windowMinimised ? "minimised" : windowFocused ? "focused" : "unfocused")}): committed {info.TotalCommittedBytes >> 20} MB -> {after.TotalCommittedBytes >> 20} MB, {inUse >> 20} MB in use");
+    }
+
     private static void StepGiveBack(long now)
     {
         if (now < _nextStepAt)
@@ -219,6 +252,8 @@ public static class GcPacer
         {
             Volatile.Write(ref _giveBack, (int)GiveBack.None);
             Logging.Logger.Log($"GcPacer: gave memory back in {GiveBackSteps - _stepsLeft} background passes: committed {_stepsFrom >> 20} MB -> {info.TotalCommittedBytes >> 20} MB, {(info.HeapSizeBytes - info.FragmentedBytes) >> 20} MB in use");
+            if (spare >= GiveBackWorth)
+                Volatile.Write(ref _compactOutOfView, 1);
             return;
         }
         _stepsLeft--;
