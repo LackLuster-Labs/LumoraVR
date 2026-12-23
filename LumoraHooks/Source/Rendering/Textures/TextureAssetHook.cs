@@ -436,34 +436,33 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
         => !request.IsHdr && (CpuBcFamily || Device.Etc2);
 
     private static Image.Format CpuFormat(TextureUploadRequest request, int width, int height)
+        => ImageFormatOf(BlockChainEncoder.FormatFor(!CpuBcFamily, Device.Bptc, request.HasAlpha, width, height));
+
+    private static Image.Format ImageFormatOf(TextureFormatKind format) => format switch
     {
-        if (!CpuBcFamily)
-            return request.HasAlpha ? Image.Format.Etc2Rgba8 : Image.Format.Etc2Rgb8;
-        if (request.HasAlpha)
-            return Image.Format.Dxt5;
-        // BC3 adds alpha to the same colour block as BC1. Spend the extra bytes on colour
-        // precision where supported, without doubling the cost of large avatar textures.
-        return Device.Bptc && (long)width * height <= 1024 * 1024 ? Image.Format.BptcRgba : Image.Format.Dxt1;
+        TextureFormatKind.BC1_RGB => Image.Format.Dxt1,
+        TextureFormatKind.BC3_RGBA => Image.Format.Dxt5,
+        TextureFormatKind.BC7_RGBA => Image.Format.BptcRgba,
+        TextureFormatKind.ETC2_RGB8 => Image.Format.Etc2Rgb8,
+        TextureFormatKind.ETC2_RGBA8 => Image.Format.Etc2Rgba8,
+        _ => throw new System.ArgumentOutOfRangeException(nameof(format)),
+    };
+
+    // the rule a ready copy has to match to stand in for this machine's own encode. a device whose own choice no family
+    // covers, or a run that skips the CPU encoder or the disk cache, never takes one
+    public static BlockFamily ReadyCopyFamily()
+    {
+        if (ForceCpuEncoder || UsePlatformEncoder)
+            return BlockFamily.None;
+        var device = Device;
+        if (CpuBcFamily)
+            return device.Bptc ? BlockFamily.Bc : BlockFamily.None;
+        return device.Etc2 ? BlockFamily.Etc2 : BlockFamily.None;
     }
 
     private static void EncodeLevel(Image.Format target, byte[] source, int offset, int width, int height,
         bool perceptual, byte[] destination, int start)
-    {
-        if (target is Image.Format.Etc2Rgb8 or Image.Format.Etc2Rgba8)
-        {
-            var etc = target == Image.Format.Etc2Rgba8 ? Etc2Compressor.Format.Etc2Rgba : Etc2Compressor.Format.Etc2Rgb;
-            Etc2Compressor.EncodeLevel(source, offset, width, height, etc, destination, start);
-            return;
-        }
-        var format = target switch
-        {
-            Image.Format.BptcRgba => BlockCompressor.Format.Bc7Opaque,
-            Image.Format.Dxt5 => BlockCompressor.Format.Bc3,
-            Image.Format.Dxt1 => BlockCompressor.Format.Bc1,
-            _ => throw new System.ArgumentOutOfRangeException(nameof(target))
-        };
-        BlockCompressor.EncodeLevel(source, offset, width, height, format, perceptual, destination, start);
-    }
+        => BlockChainEncoder.EncodeLevel(MapFormat(target), source, offset, width, height, perceptual, destination, start);
 
     private static Image? TryCpuEncode(Image image, TextureUploadRequest request)
     {
@@ -559,64 +558,22 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
             var levels = request.MipLevels;
             int width = request.Width;
             int height = request.Height;
-            if (request.IsHdr || width < 4 || height < 4 || (width & 3) != 0 || (height & 3) != 0)
+            if (request.IsHdr || !BlockChainEncoder.CanEncode(levels, width, height, request.GenerateMipmaps, out bool mipmaps))
                 return null;
-            if (levels[0] == null || levels[0].LongLength < (long)width * height * 4)
-                return null;
-
-            int full = FullMipCount(width, height);
-            bool chain = levels.Length > 1 && levels.Length == full;
-            bool mipmaps = chain || request.GenerateMipmaps || levels.Length > 1;
-            if (chain)
-            {
-                for (int level = 0; level < full; level++)
-                {
-                    if (levels[level] == null || levels[level].LongLength < (long)System.Math.Max(1, width >> level) * System.Math.Max(1, height >> level) * 4)
-                        return null;
-                }
-            }
 
             var target = CpuFormat(request, width, height);
             var layout = BlockLayout(width, height, mipmaps, target, MapFormat(target).BlockBytes());
             if (layout == null)
                 return null;
             int count = layout.Length - 1;
-            if (count > (mipmaps ? full : 1))
+            if (count > (mipmaps ? FullMipCount(width, height) : 1))
                 return null;
 
             long started = System.Diagnostics.Stopwatch.GetTimestamp();
             // from PixelBuffers, the caller hands it back once the cache file is written
             var destination = PixelBuffers.Rent(checked((int)layout[count]));
-
-            // made levels take turns in one buffer, each is read once for the next level and its blocks. rented, a
-            // fresh one per picture was a third of its pixels again in large garbage - xlinka
-            // exact size from PixelBuffers, the shared pool rounded a 4k one up to 32 MB and let it go on its own clock
-            byte[]? made = null;
-            int firstBytes = System.Math.Max(1, width >> 1) * System.Math.Max(1, height >> 1) * 4;
-            if (mipmaps && !chain && count > 1)
-                made = PixelBuffers.Rent(firstBytes + System.Math.Max(1, width >> 2) * System.Math.Max(1, height >> 2) * 4);
-
-            byte[] source = levels[0];
-            int sourceOffset = 0;
-            for (int level = 0; level < count; level++)
-            {
-                int levelWidth = System.Math.Max(1, width >> level);
-                int levelHeight = System.Math.Max(1, height >> level);
-                if (level > 0 && chain)
-                {
-                    source = levels[level];
-                    sourceOffset = 0;
-                }
-                else if (level > 0)
-                {
-                    int into = (level & 1) == 1 ? 0 : firstBytes;
-                    HalveRgba(source, sourceOffset, System.Math.Max(1, width >> (level - 1)), System.Math.Max(1, height >> (level - 1)), made!, into);
-                    source = made!;
-                    sourceOffset = into;
-                }
-                EncodeLevel(target, source, sourceOffset, levelWidth, levelHeight, !request.IsNormalMap, destination, (int)layout[level]);
-            }
-            PixelBuffers.Return(made);
+            // the ready copies a save sends up come out of this same call, change it and BlockChainEncoder.Version moves
+            BlockChainEncoder.EncodeChain(levels, width, height, mipmaps, MapFormat(target), !request.IsNormalMap, layout, destination);
 
             var encoded = Image.CreateFromData(width, height, mipmaps, target, destination);
             if (encoded == null || encoded.IsEmpty() || encoded.GetFormat() != target)
@@ -649,30 +606,6 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
             LumoraLogger.Warn($"TextureAssetHook: CPU block encode from the pixels failed, trying the picture path: {ex.Message}");
             blocks = null;
             return null;
-        }
-    }
-
-    // Image.generate_mipmaps for RGBA8 byte for byte, each texel the rounded mean of a 2x2 box, an odd last row or
-    // column left out and a one-texel edge read twice
-    private static void HalveRgba(byte[] source, int sourceOffset, int width, int height, byte[] destination, int destinationOffset)
-    {
-        int halfWidth = System.Math.Max(width >> 1, 1);
-        int halfHeight = System.Math.Max(height >> 1, 1);
-        int right = width == 1 ? 0 : 4;
-        int down = height == 1 ? 0 : width * 4;
-        for (int y = 0; y < halfHeight; y++)
-        {
-            int up = sourceOffset + y * 2 * down;
-            int below = up + down;
-            int at = destinationOffset + y * halfWidth * 4;
-            for (int x = 0; x < halfWidth; x++)
-            {
-                for (int c = 0; c < 4; c++)
-                    destination[at + c] = (byte)((source[up + c] + source[up + right + c] + source[below + c] + source[below + right + c] + 2) >> 2);
-                at += 4;
-                up += right * 2;
-                below += right * 2;
-            }
         }
     }
 
@@ -805,6 +738,7 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
 
     // part of the GPU cache key. bump when the choice below changes for the same inputs or a blob baked under the old
     // policy comes back under the new one, fragile -xlinka
+    // the CPU rule lives in BlockChainEncoder.FormatFor, a change there bumps this and BlockChainEncoder.Version together
     private const int FormatPolicyVersion = 4;
 
     public static string CompressionTag() => $"p{FormatPolicyVersion}-{Device}";
@@ -1021,25 +955,22 @@ public partial class TextureAssetHook : AssetHook, ITextureAssetHook, IGodotText
         }
     }
 
+    // a chain made elsewhere into this machine's cache, only in a format this device would upload itself
     public static bool WriteBlockCache(string path, int width, int height, TextureFormatKind format, bool mipmaps, byte[] blocks)
     {
-        if (ForceCpuEncoder || !CpuBcFamily || blocks == null || width < 4 || height < 4 || (width & 3) != 0 || (height & 3) != 0)
+        if (ForceCpuEncoder || blocks == null || width < 4 || height < 4 || (width & 3) != 0 || (height & 3) != 0)
             return false;
-        Image.Format target;
-        int blockBytes;
-        switch (format)
+        bool fits = format switch
         {
-            case TextureFormatKind.BC1_RGB:
-                target = Image.Format.Dxt1;
-                blockBytes = 8;
-                break;
-            case TextureFormatKind.BC3_RGBA:
-                target = Image.Format.Dxt5;
-                blockBytes = 16;
-                break;
-            default:
-                return false;
-        }
+            TextureFormatKind.BC1_RGB or TextureFormatKind.BC3_RGBA => CpuBcFamily,
+            TextureFormatKind.BC7_RGBA => CpuBcFamily && Device.Bptc,
+            TextureFormatKind.ETC2_RGB8 or TextureFormatKind.ETC2_RGBA8 => !CpuBcFamily && Device.Etc2,
+            _ => false,
+        };
+        if (!fits)
+            return false;
+        var target = ImageFormatOf(format);
+        int blockBytes = format.BlockBytes();
         var layout = BlockLayout(width, height, mipmaps, target, blockBytes);
         if (layout == null || layout[layout.Length - 1] != blocks.LongLength)
             return false;

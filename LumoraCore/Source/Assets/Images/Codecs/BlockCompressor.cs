@@ -32,8 +32,9 @@ public static class BlockCompressor
 
     // perceptual weights colour error toward green like the eye does, leave it off for data like normal maps where
     // every channel counts the same
+    // serial = every row on the calling thread, same bytes, for background work that mustn't take pool threads
     public static void EncodeLevel(byte[] source, int sourceOffset, int width, int height, Format format, bool perceptual,
-        byte[] destination, int destinationOffset)
+        byte[] destination, int destinationOffset, bool serial = false)
     {
         if (width <= 0 || height <= 0)
             throw new ArgumentOutOfRangeException(nameof(width));
@@ -43,7 +44,7 @@ public static class BlockCompressor
             throw new ArgumentException("Destination is smaller than the level.", nameof(destination));
 
         int rows = BlocksAcross(height);
-        if (rows < ParallelRows || Environment.ProcessorCount == 1)
+        if (serial || rows < ParallelRows || Environment.ProcessorCount == 1)
         {
             for (int row = 0; row < rows; row++)
                 EncodeRow(source, sourceOffset, width, height, row, format, perceptual, destination, destinationOffset);

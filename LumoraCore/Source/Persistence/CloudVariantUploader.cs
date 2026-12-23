@@ -31,8 +31,9 @@ public static class CloudVariantUploader
     // retain registered variants; register missing current encodings, upload only on 404, then register again
     // process the sidecar alone first; 403 means this account cannot publish variants and stops the upload
     // upload remaining rungs together and retain successes when another rung fails - xlinka
+    // refusedInto collects a base whose variants this account may not register, the ready copies skip it
     public static async Task<IReadOnlyList<CloudAssetEntry>> UploadAsync(LocalDB db, string localUri, string baseHash, ICloudUploadSink sink,
-        CancellationToken ct)
+        CancellationToken ct, ICollection<string>? refusedInto = null)
     {
         var sent = new List<CloudAssetEntry>();
         if (db == null || sink == null || string.IsNullOrEmpty(localUri) || string.IsNullOrEmpty(baseHash))
@@ -58,6 +59,11 @@ public static class CloudVariantUploader
         if (refused)
         {
             Logging.Logger.Debug($"CloudVariantUploader: {Short(baseHash)} was first uploaded by another account, so this machine sends none of its variants");
+            if (refusedInto != null)
+            {
+                lock (refusedInto)
+                    refusedInto.Add(baseHash);
+            }
             return sent;
         }
         if (sidecar != null)
@@ -90,7 +96,24 @@ public static class CloudVariantUploader
             var bytes = uri == null ? null : await db.ReadAssetBytesAsync(uri).ConfigureAwait(false);
             if (bytes == null || bytes.Length == 0)
                 return (Missed(variantId, baseHash, "it is not on this machine"), false);
+            return await SendBytesAsync(bytes, uri!, baseHash, variantId, extension, sink, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return (Missed(variantId, baseHash, ex.Message), false);
+        }
+    }
 
+    // same steps for a part made in memory, localUri empty when it has no file here
+    internal static async Task<(CloudAssetEntry? Entry, bool Refused)> SendBytesAsync(byte[] bytes, string localUri, string baseHash,
+        string variantId, string extension, ICloudUploadSink sink, CancellationToken ct)
+    {
+        try
+        {
             var result = ContentHash.FromBytes(bytes);
             ct.ThrowIfCancellationRequested();
             var (registered, status, registerError) = await sink.RegisterVariantAsync(baseHash, variantId, result, bytes.LongLength, ct)
@@ -119,7 +142,7 @@ public static class CloudVariantUploader
                 Extension = extension,
                 Type = "variant",
                 SizeBytes = bytes.LongLength,
-                LocalUri = uri!,
+                LocalUri = localUri,
             }, false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

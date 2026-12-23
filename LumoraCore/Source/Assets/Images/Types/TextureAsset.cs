@@ -269,8 +269,9 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
 
             // exact rung already compressed on this machine goes straight from that copy to the GPU, decoding first
             // is wasted work
-            // a rung needs its own file here so its pixels can be read later
-            if (cached && (target.IsOriginal || (targetUri != null && db.Exists(targetUri)))
+            // a rung needs its own file here so its pixels can be read later. with ready copies on, a registered cloud
+            // rung does too, a readback fetches it, and a rung target's copy only ever lands where its rung is registered
+            if (cached && (target.IsOriginal || (targetUri != null && (db.Exists(targetUri) || (_cloudHash != null && GpuRungs.Reading))))
                 && await InTurn(release => TryDeliverCachedAsync(db, baseUri, target, targetUri, sourceMeta, descriptor, release)).ConfigureAwait(false))
             {
                 TraceLoad("exit: delivered from the GPU cache");
@@ -302,6 +303,14 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
                 // generation is deduped, calling this a lot is free
                 if (!delivered && !remote)
                     TextureVariantStore.EnsureGeneratedInBackground(db, baseUri, descriptor.IsNormalMap, descriptor.GenerateMipmaps, LadderToken);
+            }
+
+            // an original already on this machine is a disk read, never worth a download, and it may be prefetching
+            if (!cached && cloudOnly && prefetch == null
+                && await TryDeliverReadyCopyAsync(db, baseUri, target, targetUri, sourceMeta, descriptor).ConfigureAwait(false))
+            {
+                TraceLoad("exit: delivered the ready GPU copy");
+                return;
             }
 
             if (Logger.EnableDebug)
@@ -483,7 +492,7 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
 
     // no edge comes out above cap, see CappedImageDecoder. animated sources become a FrameSheet under the same cap
     // fewer pixels per frame never fewer frames. a single-frame file decodes as a still, Sheet null
-    private static (byte[]? Pixels, int Width, int Height, FrameSheet? Sheet, bool Reduced) DecodePicture(byte[] bytes, int cap, bool icon)
+    internal static (byte[]? Pixels, int Width, int Height, FrameSheet? Sheet, bool Reduced) DecodePicture(byte[] bytes, int cap, bool icon)
     {
         if (icon && (cap <= 0 || cap >= 128) && TextureVariantStore.IconDecoder is { } decodeIcon
             && decodeIcon(bytes, out int width, out int height) is { } rgba
@@ -904,6 +913,74 @@ public class TextureAsset : ImplementableAsset<ITextureAssetHook>
         release();
         await landed.ConfigureAwait(false);
         return true;
+    }
+
+    // READY GPU COPY
+    // a saved picture can have its whole chain in blocks already for this machine's format family, made by the machine
+    // that saved it with the encoder and rule this upload uses. fetched, checked, filed in the gpu cache under this load's
+    // own key and delivered like any cache hit, so streaming and the rest never know. anything off and the load carries
+    // on as if there was none -xlinka
+    private async Task<bool> TryDeliverReadyCopyAsync(LocalDB db, string baseUri, TextureVariantId target, string? targetUri,
+        TextureMetadata sourceMeta, TextureVariantDescriptor descriptor)
+    {
+        try
+        {
+            return await DeliverReadyCopyAsync(db, baseUri, target, targetUri, sourceMeta, descriptor).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn($"TextureAsset: the ready GPU copy of {AssetURL} failed ({ex.Message}); loading it the usual way");
+            return false;
+        }
+    }
+
+    private async Task<bool> DeliverReadyCopyAsync(LocalDB db, string baseUri, TextureVariantId target, string? targetUri,
+        TextureMetadata sourceMeta, TextureVariantDescriptor descriptor)
+    {
+        var hash = _cloudHash;
+        var writer = TextureGpuCache.BlockWriter;
+        var family = TextureGpuCache.Family;
+        // a rung target's readback reads its registered rung, no rung address = no copy
+        if (hash == null || writer == null || family == BlockFamily.None || Hook == null || !GpuRungs.Reading
+            || Lumora.Core.Engine.IsDedicatedServer || descriptor.Compression != TextureCompressionKind.Block || !descriptor.GenerateMipmaps
+            || (!target.IsOriginal && targetUri == null))
+            return false;
+
+        bool normalMap = descriptor.IsNormalMap || sourceMeta.IsNormalMap;
+        var expect = GpuRungs.Expect(hash, family, target, sourceMeta.Width, sourceMeta.Height, sourceMeta.HasAlpha, normalMap);
+        if (expect == null || TextureLoadChain.Rank(target, System.Math.Max(sourceMeta.Width, sourceMeta.Height)) <= _deliveredRank)
+            return false;
+        var listed = await CloudVariants.ListAsync(hash).ConfigureAwait(false);
+        if (!listed.TryGetValue(expect.Id, out var info) || !GpuRungs.WorthFetching(family, info.Size, sourceMeta.SourceBytes))
+            return false;
+
+        byte[]? blob;
+        using (AskFor(sourceMeta, final: true))
+            blob = await CloudVariants.FetchPartAsync(hash, expect.Id, maxBytes: GpuRungFile.HeaderBytes + GpuRungFile.MaxPlainBytes).ConfigureAwait(false);
+        if (blob == null)
+            return false;
+
+        return await InTurn(async release =>
+        {
+            var blocks = await DecodeOffThread(() => GpuRungFile.Read(blob, expect)).ConfigureAwait(false);
+            blob = null;
+            if (blocks == null)
+                return false;
+            // the same key TryDeliverCachedAsync reads with
+            var key = TextureGpuCache.BuildKey(CacheIdentity(AssetURL?.OriginalString ?? baseUri), target, expect.Width, expect.Height,
+                expect.Levels, TextureGpuCache.Intent(expect.HasAlpha, normalMap, false));
+            var path = TextureGpuCache.GetPath(db, key);
+            bool filed;
+            try
+            {
+                filed = path != null && writer(path, expect.Width, expect.Height, expect.Format, true, blocks);
+            }
+            finally
+            {
+                PixelBuffers.Return(blocks);
+            }
+            return filed && await TryDeliverCachedAsync(db, baseUri, target, targetUri, sourceMeta, descriptor, release).ConfigureAwait(false);
+        }).ConfigureAwait(false);
     }
 
     // DECODED PICTURES IN FLIGHT

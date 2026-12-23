@@ -58,6 +58,7 @@ public static class GodotHookRegistry
         var formats = Lumora.Godot.Hooks.TextureAssetHook.QueryDeviceFormats();
         Lumora.Core.Assets.TextureGpuCache.CompressionTag = Lumora.Godot.Hooks.TextureAssetHook.CompressionTag();
         Lumora.Core.Assets.TextureGpuCache.BlockWriter = Lumora.Godot.Hooks.TextureAssetHook.WriteBlockCache;
+        Lumora.Core.Assets.TextureGpuCache.Family = Lumora.Godot.Hooks.TextureAssetHook.ReadyCopyFamily();
         Lumora.Godot.Hooks.MeshLodCache.RegisterSealing();
         Lumora.Godot.Hooks.TextureAssetHook.RegisterCacheFormat();
         Lumora.Godot.Hooks.MeshLodCache.RegisterFormat();

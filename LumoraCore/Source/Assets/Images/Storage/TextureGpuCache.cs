@@ -29,6 +29,9 @@ public static class TextureGpuCache
 
     public static BlockChainWriter? BlockWriter { get; set; }
 
+    // the format rule this machine's own upload follows, set with the tag. None = it never takes a ready copy
+    public static BlockFamily Family { get; set; } = BlockFamily.None;
+
     // an address ending in the contents hash names the same pixels for ever
     // any other like a shipped file, disk path or web can change under its name so those keys also carry a byte token
     public static bool NamesItsContent(string? uri)

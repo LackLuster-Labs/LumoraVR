@@ -141,15 +141,19 @@ public static class CloudVariants
 
     // registered rung's bytes, null if not registered or not downloaded whole
     // not filed here, the load files it once decoded, same as a rung from a peer
-    public static async Task<byte[]?> FetchVariantAsync(string hash, TextureVariantId id, ICloudVariantSource? source = null)
+    public static Task<byte[]?> FetchVariantAsync(string hash, TextureVariantId id, ICloudVariantSource? source = null) =>
+        FetchPartAsync(hash, id.Storage.Identifier, source);
+
+    // any registered part by its id, same rules. one listed past maxBytes isn't fetched at all
+    public static async Task<byte[]?> FetchPartAsync(string hash, string partId, ICloudVariantSource? source = null, long maxBytes = long.MaxValue)
     {
         var listed = await ListAsync(hash, source).ConfigureAwait(false);
-        if (!listed.TryGetValue(id.Storage.Identifier, out var info))
+        if (!listed.TryGetValue(partId, out var info) || info.Size > maxBytes)
             return null;
         var from = source ?? EngineService;
         using var ask = ContentAsk.Use(ContentAsk.Current.Urgency, null, info.Size);
         return await OnceAsync("blob:" + info.ResultHash,
-            () => FetchCheckedAsync(from, info.ResultHash, $"{id.Storage.Identifier} of {Short(hash)}")).ConfigureAwait(false);
+            () => FetchCheckedAsync(from, info.ResultHash, $"{partId} of {Short(hash)}")).ConfigureAwait(false);
     }
 
     public static bool IsMissing(string hash) => Engine.Current?.ContentCache?.IsMissing(hash) ?? false;

@@ -38,7 +38,9 @@ public static class Etc2Compressor
         { -3, -5, -7, -9, 2, 4, 6, 8 },
     };
 
-    public static void EncodeLevel(byte[] source, int sourceOffset, int width, int height, Format format, byte[] destination, int destinationOffset)
+    // serial = every row on the calling thread, same bytes, for background work that mustn't take pool threads
+    public static void EncodeLevel(byte[] source, int sourceOffset, int width, int height, Format format, byte[] destination, int destinationOffset,
+        bool serial = false)
     {
         if (width <= 0 || height <= 0)
             throw new ArgumentOutOfRangeException(nameof(width));
@@ -48,7 +50,7 @@ public static class Etc2Compressor
             throw new ArgumentException("Destination is smaller than the level.", nameof(destination));
 
         int rows = BlocksAcross(height);
-        if (rows < ParallelRows || Environment.ProcessorCount == 1)
+        if (serial || rows < ParallelRows || Environment.ProcessorCount == 1)
         {
             for (int row = 0; row < rows; row++)
                 EncodeRow(source, sourceOffset, width, height, row, format, destination, destinationOffset);
