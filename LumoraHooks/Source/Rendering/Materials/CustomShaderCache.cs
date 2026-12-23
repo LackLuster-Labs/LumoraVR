@@ -12,7 +12,7 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 namespace Lumora.Godot.Hooks;
 
 // first RID access can compile on the calling thread, build off main and retain shaders while materials use them - xlinka
-internal static class CustomShaderCache
+public static class CustomShaderCache
 {
     private const int Capacity = 384;
     // cap shader warmups or physics spends longer waiting behind all the pipeline work in godots shared pool - xlinka
@@ -69,6 +69,24 @@ internal static class CustomShaderCache
 
     // leaves out card node previews, a world behind two hundred of those held the user out for every single one -xlinka
     public static int Pending => Volatile.Read(ref _pending);
+
+    // a builder that took a shader after the game began shutting down made a new Shader with the engine already gone
+    // and the process died on its way out, every quit while a load still had shaders queued. a builder finishes the one
+    // it is on and starts no other; the wait for that one is short so quitting never hangs on a slow compile -xlinka
+    private static volatile bool _stopping;
+    private static int _inEngine;
+    private const int ShutdownWaitMs = 300;
+
+    // the runner calls this as the game shuts down, before the engine goes
+    public static void Shutdown()
+    {
+        _stopping = true;
+        // the flag has to land before the count is read, or a builder past its increment can miss it and still go in
+        Interlocked.MemoryBarrier();
+        long until = Stopwatch.GetTimestamp() + ShutdownWaitMs * Stopwatch.Frequency / 1000;
+        while (Volatile.Read(ref _inEngine) > 0 && Stopwatch.GetTimestamp() < until)
+            Thread.Sleep(1);
+    }
 
     // every shader holds the graphics driver's copy of each pipeline built for it, most of a megabyte each, for as long as
     // the shader lives. one no material has held for five minutes, a closed world's, goes back to the retire queue, a
@@ -278,35 +296,51 @@ internal static class CustomShaderCache
             }
             if (key == null)
                 continue;
-            if (_fileShaders.TryRemove(key, out var file))
-            {
-                BuildFile(key, file);
-                continue;
-            }
-            if (!_queued.TryRemove(key, out _))
-                continue;
-            bool late = _late.ContainsKey(key);
-            Shader? shader = null;
-            long landAt = 0;
+            // counted before the check so a shutdown that has just set the flag waits for this one
+            Interlocked.Increment(ref _inEngine);
             try
             {
-                shader = ToonSourceFiles.Make(key);
-                shader.GetRid();
-                if (late)
-                    HeadStart();
-                long warmed = Stopwatch.GetTimestamp();
-                Warm(shader);
-                landAt = LandAfter(warmed);
-                if (late)
-                    NoteLateWarm(Stopwatch.GetElapsedTime(warmed).TotalMilliseconds);
+                if (_stopping)
+                    return;
+                BuildOne(key);
             }
-            catch (Exception ex)
+            finally
             {
-                LumoraLogger.Warn($"CustomShaderCache: building a shader failed: {ex.Message}");
-                shader = null;
+                Interlocked.Decrement(ref _inEngine);
             }
-            _built.Enqueue((key, shader, landAt));
         }
+    }
+
+    private static void BuildOne(string key)
+    {
+        if (_fileShaders.TryRemove(key, out var file))
+        {
+            BuildFile(key, file);
+            return;
+        }
+        if (!_queued.TryRemove(key, out _))
+            return;
+        bool late = _late.ContainsKey(key);
+        Shader? shader = null;
+        long landAt = 0;
+        try
+        {
+            shader = ToonSourceFiles.Make(key);
+            shader.GetRid();
+            if (late)
+                HeadStart();
+            long warmed = Stopwatch.GetTimestamp();
+            Warm(shader);
+            landAt = LandAfter(warmed);
+            if (late)
+                NoteLateWarm(Stopwatch.GetElapsedTime(warmed).TotalMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            LumoraLogger.Warn($"CustomShaderCache: building a shader failed: {ex.Message}");
+            shader = null;
+        }
+        _built.Enqueue((key, shader, landAt));
     }
 
     private const double HeadStartMaxMs = 250.0;
