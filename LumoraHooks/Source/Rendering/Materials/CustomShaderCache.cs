@@ -70,12 +70,13 @@ public static class CustomShaderCache
     // leaves out card node previews, a world behind two hundred of those held the user out for every single one -xlinka
     public static int Pending => Volatile.Read(ref _pending);
 
-    // a builder that took a shader after the game began shutting down made a new Shader with the engine already gone
-    // and the process died on its way out, every quit while a load still had shaders queued. a builder finishes the one
-    // it is on and starts no other; the wait for that one is short so quitting never hangs on a slow compile -xlinka
+    // a builder still inside the engine when it goes takes the process down on its way out. once quitting a builder
+    // finishes the step it is on and starts no other, and the quit waits for that step. one warm takes about 1.5 s and
+    // past 7 s while a big world loads, it needs nothing from the main thread, and the wait ends the moment the
+    // builders are out -xlinka
     private static volatile bool _stopping;
     private static int _inEngine;
-    private const int ShutdownWaitMs = 300;
+    private const int ShutdownWaitMs = 10000;
 
     // the runner calls this as the game shuts down, before the engine goes
     public static void Shutdown()
@@ -84,8 +85,15 @@ public static class CustomShaderCache
         // the flag has to land before the count is read, or a builder past its increment can miss it and still go in
         Interlocked.MemoryBarrier();
         long until = Stopwatch.GetTimestamp() + ShutdownWaitMs * Stopwatch.Frequency / 1000;
-        while (Volatile.Read(ref _inEngine) > 0 && Stopwatch.GetTimestamp() < until)
+        while (Volatile.Read(ref _inEngine) > 0)
+        {
+            if (Stopwatch.GetTimestamp() >= until)
+            {
+                LumoraLogger.Warn($"CustomShaderCache: {Volatile.Read(ref _inEngine)} shader build(s) still in the engine after {ShutdownWaitMs / 1000} s of quitting, it goes anyway");
+                break;
+            }
             Thread.Sleep(1);
+        }
     }
 
     // every shader holds the graphics driver's copy of each pipeline built for it, most of a megabyte each, for as long as
@@ -201,6 +209,8 @@ public static class CustomShaderCache
         try
         {
             shader.GetRid();
+            if (_stopping)
+                return;
             long warmed = Stopwatch.GetTimestamp();
             Warm(shader);
             landAt = LandAfter(warmed);
@@ -325,10 +335,16 @@ public static class CustomShaderCache
         long landAt = 0;
         try
         {
+            // a quit waits for the step a builder is in, not the rest of its build, so it looks again before each step
+            // that calls into the engine -xlinka
             shader = ToonSourceFiles.Make(key);
+            if (_stopping)
+                return;
             shader.GetRid();
             if (late)
                 HeadStart();
+            if (_stopping)
+                return;
             long warmed = Stopwatch.GetTimestamp();
             Warm(shader);
             landAt = LandAfter(warmed);
