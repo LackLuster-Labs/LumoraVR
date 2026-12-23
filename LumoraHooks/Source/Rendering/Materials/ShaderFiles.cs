@@ -105,6 +105,7 @@ internal static class ShaderFiles
     };
 
     private static bool _preloadStarted;
+    private static volatile bool _preloading;
 
     private static void StartPreload(Task listing)
     {
@@ -113,6 +114,7 @@ internal static class ShaderFiles
         _preloadStarted = true;
         if (System.Environment.GetEnvironmentVariable("LUMORA_SHADER_PRELOAD") == "0" || DisplayServer.GetName() == "headless")
             return;
+        _preloading = true;
         new System.Threading.Thread(() => Preload(listing))
         {
             IsBackground = true,
@@ -176,6 +178,10 @@ internal static class ShaderFiles
         {
             LumoraLogger.Warn($"ShaderFiles: loading shader files ahead stopped, the rest load on first use: {ex.Message}");
         }
+        finally
+        {
+            _preloading = false;
+        }
     }
 
     private static void List()
@@ -212,7 +218,9 @@ internal static class ShaderFiles
     private static void Adopt()
     {
         using var godotSideCost = global::Lumora.Godot.Hooks.GodotSideCost.Time("ShaderFiles");
-        if (_listing is { IsCompleted: false })
+        // the read-ahead thread keeps every file it loads. adopting beside it had main fetch a shader from the cache
+        // while that thread was still wrapping the same one, and the game died at start in GetCachedRef -xlinka
+        if (_listing is { IsCompleted: false } || _preloading)
             return;
         var shipped = _shipped;
         if (shipped == null || shipped.Length == 0)
