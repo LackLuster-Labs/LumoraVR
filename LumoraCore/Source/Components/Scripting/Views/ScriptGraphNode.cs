@@ -160,16 +160,27 @@ public sealed class ScriptGraphNode : Component, IInspectorNamed, ILiveInspector
         NodeId.Value = FreshId();
     }
 
+    // one shared handler per kind, each list hands itself in and its node is its parent. six fresh closures for every
+    // node came to ~1.1 MB on an arriving avatar's 2000 nodes -xlinka
+    private static readonly SyncListElementsEvent<ScriptGraphValue> ValuesAdded =
+        static (list, index, count) => ((ScriptGraphNode)list.Parent!).WatchValues(index, count);
+    private static readonly SyncListElementsEvent<ScriptGraphWire> WiresAdded =
+        static (list, index, count) => ((ScriptGraphNode)list.Parent!).WatchWires((SyncList<ScriptGraphWire>)list, index, count);
+    private static readonly SyncListElementsEvent<ScriptGraphValue> ValuesRemoved =
+        static (list, _, _) => ((ScriptGraphNode)list.Parent!).JoinsChanged();
+    private static readonly SyncListElementsEvent<ScriptGraphWire> WiresRemoved =
+        static (list, _, _) => ((ScriptGraphNode)list.Parent!).JoinsChanged();
+
     public override void OnAwake()
     {
         base.OnAwake();
         TouchedByOthers = InAFlow;
-        Values.ElementsAdded += (list, index, count) => WatchValues(index, count);
-        Inputs.ElementsAdded += (list, index, count) => WatchWires(Inputs, index, count);
-        Exits.ElementsAdded += (list, index, count) => WatchWires(Exits, index, count);
-        Values.ElementsRemoved += (_, _, _) => JoinsChanged();
-        Inputs.ElementsRemoved += (_, _, _) => JoinsChanged();
-        Exits.ElementsRemoved += (_, _, _) => JoinsChanged();
+        Values.ElementsAdded += ValuesAdded;
+        Inputs.ElementsAdded += WiresAdded;
+        Exits.ElementsAdded += WiresAdded;
+        Values.ElementsRemoved += ValuesRemoved;
+        Inputs.ElementsRemoved += WiresRemoved;
+        Exits.ElementsRemoved += WiresRemoved;
         WatchValues(0, Values.Count);
         WatchWires(Inputs, 0, Inputs.Count);
         WatchWires(Exits, 0, Exits.Count);
