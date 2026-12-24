@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
 using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core;
@@ -47,7 +48,9 @@ internal static class WorkerInitializer
                 continue;
             try
             {
-                GetInitInfo(type);
+                var info = GetInitInfo(type);
+                if (RuntimeFeature.IsDynamicCodeCompiled && info.SyncMemberFields.Length > 0)
+                    CompileMemberFill(type, info);
                 count++;
             }
             catch (Exception)
@@ -56,6 +59,16 @@ internal static class WorkerInitializer
             }
         }
         return count;
+    }
+
+    // the member fill is generated code, compiled on its first call. a heavy avatar brings a hundred or more types this
+    // machine never made and the sync thread compiled every one inside the one-go apply, half a second the world sat
+    // waiting. one call here on an empty object, field reads only, does that compile on the warm-up thread -xlinka
+    private static void CompileMemberFill(Type type, WorkerInitInfo info)
+    {
+        var empty = (Worker)RuntimeHelpers.GetUninitializedObject(type);
+        GC.SuppressFinalize(empty);
+        info.FillSyncMembers(empty, new ISyncMember?[info.SyncMemberFields.Length]);
     }
 
     internal static WorkerInitInfo GetInitInfo(IWorker worker)
