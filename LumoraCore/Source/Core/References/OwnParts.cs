@@ -44,20 +44,28 @@ public static class OwnParts
         return null;
     }
 
+    // each slot's own components are walked right here. a nested iterator per slot made ~175 MB of garbage a run from the
+    // face drivers and badge walks over a whole body -xlinka
     public static IEnumerable<T> Components<T>(Slot? start, bool includeSelf = true) where T : Component
     {
         if (start == null)
             yield break;
         if (includeSelf)
-            foreach (var c in Own<T>(start))
-                yield return c;
+        {
+            var own = start.Components;
+            for (int i = 0; i < own.Count; i++)
+                if (own[i] is T match)
+                    yield return match;
+        }
         var pending = new Stack<Slot>();
         Push(pending, start, start);
         while (pending.Count > 0)
         {
             var slot = pending.Pop();
-            foreach (var c in Own<T>(slot))
-                yield return c;
+            var components = slot.Components;
+            for (int i = 0; i < components.Count; i++)
+                if (components[i] is T match)
+                    yield return match;
             Push(pending, slot, start);
         }
     }
@@ -97,14 +105,6 @@ public static class OwnParts
             yield return slot;
             Push(pending, slot, start);
         }
-    }
-
-    private static IEnumerable<T> Own<T>(Slot slot) where T : Component
-    {
-        var components = slot.Components;
-        for (int i = 0; i < components.Count; i++)
-            if (components[i] is T match)
-                yield return match;
     }
 
     private static void Add<T>(Slot slot, List<T> results) where T : Component
