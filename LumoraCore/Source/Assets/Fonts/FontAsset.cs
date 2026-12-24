@@ -16,6 +16,9 @@ public class FontAsset : ImplementableAsset<IFontAssetHook>
     // bumps whenever the atlas gains a glyph, text shaping caches against it -xlinka
     public int CacheGeneration => Hook?.CacheGeneration ?? 0;
 
+    // a text whose glyphs all come from this font only has to look again when this moves -xlinka
+    public int AtlasEpoch => Hook?.AtlasEpoch ?? 0;
+
     // shipped fonts and fonts the user points at on disk load from the file
     // fonts in the asset database are sealed there, so read the bytes through the db and hand them over in memory
     protected override async Task LoadSelf()

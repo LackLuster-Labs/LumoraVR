@@ -116,6 +116,12 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
     private float _builtSize;
     private bool _builtLookups;
 
+    // the first font every glyph of the last build came from and its atlas epoch then, null when any glyph came from
+    // elsewhere or was missing. a font gaining glyphs can't change such a text, FontMoved lets it be -xlinka
+    private FontAsset? _ownFont;
+    private TextureAsset? _ownAtlas;
+    private int _ownEpoch;
+
     // TextFontWatch's, which font this text follows and where it sits in that list
     private IAssetProvider<FontSet>? _watchedProvider;
     internal TextFontWatch.Group? FontWatchGroup;
@@ -309,6 +315,13 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
             RegenerateMesh();
             return;
         }
+        // every glyph from the first font and none of them moved, so asking again would get the same lookups
+        if (primary != null && ReferenceEquals(primary, _builtPrimary) && ReferenceEquals(primary, _ownFont)
+            && primary.AtlasEpoch == _ownEpoch && ReferenceEquals(primary.AtlasTexture, _ownAtlas))
+        {
+            _builtGeneration = font.CacheGeneration;
+            return;
+        }
         TextShaper.RequestGlyphs(font, _builtShaped, _builtSize);
         if (ReferenceEquals(primary, _builtPrimary) && _shaper.LookupsStillHold())
         {
@@ -328,6 +341,19 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         _builtShaped = shaped;
         _builtSize = _size;
         _builtLookups = lookups;
+        _ownFont = null;
+        _ownAtlas = null;
+        if (lookups && font != null && _builtPrimary is { } first)
+        {
+            // the epoch read either side of the check, a move in between and it doesn't count
+            int epoch = first.AtlasEpoch;
+            if (_shaper.AllOwnedBy(font, first) && first.AtlasEpoch == epoch)
+            {
+                _ownFont = first;
+                _ownAtlas = first.AtlasTexture;
+                _ownEpoch = epoch;
+            }
+        }
     }
 
     private void EnsureLocalRenderer()

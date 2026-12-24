@@ -49,6 +49,7 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
     private int _penY;
     private int _rowHeight;
     private int _cacheGeneration;
+    private int _atlasEpoch;
     // where this fonts glyphs are kept across hooks and sessions in FontGlyphCache, null till a font loads
     private string? _glyphKey;
 
@@ -68,6 +69,7 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
     public TextureAsset? AtlasTexture => _atlasTexture;
     public int PixelRange => _msdfPixelRange;
     public int CacheGeneration => _cacheGeneration;
+    public int AtlasEpoch => _atlasEpoch;
 
     // whether the font has the codepoint at all, without drawing it
     internal bool HasGlyph(int codepoint)
@@ -232,6 +234,7 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
 
     private void ConfigureMsdf()
     {
+        _atlasEpoch++;
         _msdfDetermined = false;
         _isMsdf = false;
         if (_font == null)
@@ -528,7 +531,15 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
             height / (float)_atlasSize
         );
 
-        _glyphs[codepoint] = new GlyphEntry(metrics, uv, Missing: false);
+        Store(codepoint, new GlyphEntry(metrics, uv, Missing: false));
+    }
+
+    // a glyph the atlas already drew coming back different moves the epoch, a new one doesn't -xlinka
+    private void Store(int codepoint, GlyphEntry entry)
+    {
+        if (_glyphs.TryGetValue(codepoint, out var was) && !was.Missing)
+            _atlasEpoch++;
+        _glyphs[codepoint] = entry;
         _cacheGeneration++;
     }
 
@@ -602,6 +613,7 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
         _atlasTexture = null;
         _atlasPixels = null;
         _glyphs.Clear();
+        _atlasEpoch++;
     }
 
     private int GetGlyphIndex(int codepoint, int pixelSize)
@@ -626,18 +638,16 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
             advance = _rasterSize * 0.5f;
         }
 
-        _glyphs[codepoint] = new GlyphEntry(
+        Store(codepoint, new GlyphEntry(
             new GlyphMetrics { Advance = advance, Offset = float2.Zero, Size = float2.Zero },
             MathRect.Zero,
             Missing: false
-        );
-        _cacheGeneration++;
+        ));
     }
 
     private void StoreMissingGlyph(int codepoint)
     {
-        _glyphs[codepoint] = new GlyphEntry(default, MathRect.Zero, Missing: true);
-        _cacheGeneration++;
+        Store(codepoint, new GlyphEntry(default, MathRect.Zero, Missing: true));
     }
 
     private void EnsureAtlas()
@@ -660,6 +670,7 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
         _penY = Padding;
         _rowHeight = 0;
         _cacheGeneration++;
+        _atlasEpoch++;
         UploadAtlas();
     }
 
@@ -713,6 +724,7 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
             _glyphs[codepoint] = entry with { UVRect = new MathRect(uv.x * scale, uv.y * scale, uv.width * scale, uv.height * scale) };
         }
         _cacheGeneration++;
+        _atlasEpoch++;
         ScheduleUpload();
         Lumora.Core.Logging.Logger.Debug($"FontAssetHook: atlas for '{_fontPath}' grew to {size} ({_glyphs.Count} glyphs)");
     }

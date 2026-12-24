@@ -310,6 +310,26 @@ public sealed class TextShaper
         return true;
     }
 
+    // every lookup of the last shape came from the set's first font, which holds the glyph itself with the same uv and
+    // metrics right now: no machine font, no stand-in '?', nothing missing. while that font's AtlasEpoch holds, nothing
+    // another font gains can change what these lookups get -xlinka
+    public bool AllOwnedBy(FontSet set, FontAsset first)
+    {
+        if (!KeepLookups || !_valid)
+            return false;
+        for (int i = 0; i < _lookups.Count; i++)
+        {
+            var kept = _lookups[i];
+            if (!kept.Found || !ReferenceEquals(kept.Set, set) || !ReferenceEquals(kept.Font, first)
+                || !ReferenceEquals(first.AtlasTexture, kept.Atlas))
+                return false;
+            if (!first.TryGetGlyph(kept.Codepoint, kept.Size, out var metrics, out var uv) || !uv.Equals(kept.UV)
+                || metrics.Advance != kept.Metrics.Advance || metrics.Offset != kept.Metrics.Offset || metrics.Size != kept.Metrics.Size)
+                return false;
+        }
+        return true;
+    }
+
     // missing glyphs can change this layout when a font grows
     // otherwise one cached glyph per font catches the bloody atlas moving - xlinka
     private bool _missed;

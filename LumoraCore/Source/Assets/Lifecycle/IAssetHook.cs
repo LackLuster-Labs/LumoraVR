@@ -259,6 +259,10 @@ public interface IFontAssetHook : IAssetHook
     // bumped on every glyph added to the atlas. atlas never repacks so a shaped run stays valid till this changes and
     // text shaping caches on it -xlinka
     int CacheGeneration { get; }
+
+    // bumped only when a glyph already in the atlas can come back different: the atlas grew and every uv moved, the
+    // font reloaded or reset, or a stored glyph was replaced. a glyph added on its own leaves it alone -xlinka
+    int AtlasEpoch { get; }
 }
 
 public interface IMaterialPropertyBlockAssetHook : IAssetHook

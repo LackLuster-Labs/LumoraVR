@@ -20,11 +20,18 @@ internal sealed class TextFontWatch
         public int Generation = -1;
         public readonly List<TextRenderer> Texts = new();
         public TextFontWatch Owner = null!;
+
+        // the walk after a move: a copy of Texts, where it got to and how many still to see. each font's atlas epoch
+        // from the last move, one of them moving makes the walk urgent -xlinka
+        public readonly List<TextRenderer> Due = new();
+        public int DueAt;
+        public int DueLeft;
+        public bool Urgent;
+        public readonly List<(FontAsset Font, int Epoch)> Epochs = new();
     }
 
     private readonly Dictionary<IAssetProvider<FontSet>, Group> _groups = new(ReferenceEqualityComparer.Instance);
     private readonly List<Group> _order = new();
-    private readonly List<TextRenderer> _due = new();
     private readonly List<Group> _polling = new();
 
     private static TextFontWatch AttachTo(World world)
@@ -41,6 +48,7 @@ internal sealed class TextFontWatch
         {
             group = new Group { Provider = provider, Owner = watch, Font = Current(provider) };
             group.Generation = group.Font?.CacheGeneration ?? -1;
+            NoteEpochs(group);
             watch._groups[provider] = group;
             watch._order.Add(group);
         }
@@ -80,6 +88,13 @@ internal sealed class TextFontWatch
     private static FontSet? Current(IAssetProvider<FontSet> provider)
         => provider is IWorldElement { IsDestroyed: true } ? null : provider.Asset;
 
+    // a move used to put every text of the font through in one frame. an avatar's two dozen labels picking up a
+    // machine font rebuilt together for 1.3 s on a host, about 12 ms a new glyph. texts the move can't touch now let it
+    // be in one check and the rest share a few ms a frame, carrying on next frame. a font already in the set moving
+    // glyphs it drew (the atlas grew, a reload) still finishes in the frame, a text left on the old uvs would draw the
+    // wrong glyphs -xlinka
+    private const double WalkBudgetMs = 2.0;
+
     private void Poll()
     {
         _polling.Clear();
@@ -91,16 +106,31 @@ internal sealed class TextFontWatch
             int generation = font?.CacheGeneration ?? -1;
             if (ReferenceEquals(font, group.Font) && generation == group.Generation)
                 continue;
+            group.Urgent |= !ReferenceEquals(font, group.Font) || DrawnGlyphsMoved(group, font);
             group.Font = font;
             group.Generation = generation;
+            NoteEpochs(group);
 
-            // a text can rewatch or go while it rebuilds, so walk a copy
-            _due.Clear();
-            _due.AddRange(group.Texts);
-            for (int i = 0; i < _due.Count; i++)
+            // a text can rewatch or go while it rebuilds, so walk a copy. a walk still going carries on from where it
+            // got to, every text gets one more look
+            group.Due.Clear();
+            group.Due.AddRange(group.Texts);
+            group.DueLeft = group.Due.Count;
+        }
+
+        long budgetEnd = System.Diagnostics.Stopwatch.GetTimestamp() + (long)(WalkBudgetMs * System.Diagnostics.Stopwatch.Frequency / 1000.0);
+        for (int g = 0; g < _polling.Count; g++)
+        {
+            var group = _polling[g];
+            while (group.DueLeft > 0)
             {
-                var text = _due[i];
-                if (text.IsDestroyed)
+                if (!group.Urgent && System.Diagnostics.Stopwatch.GetTimestamp() >= budgetEnd)
+                    break;
+                if (group.DueAt >= group.Due.Count)
+                    group.DueAt = 0;
+                var text = group.Due[group.DueAt++];
+                group.DueLeft--;
+                if (text.IsDestroyed || !ReferenceEquals(text.FontWatchGroup, group))
                     continue;
                 try
                 {
@@ -111,8 +141,53 @@ internal sealed class TextFontWatch
                     Logging.Logger.Error($"TextFontWatch: '{text.Slot?.SlotName?.Value}' failed to follow its font: {ex.Message}");
                 }
             }
-            _due.Clear();
+            if (group.DueLeft == 0)
+            {
+                group.Due.Clear();
+                group.DueAt = 0;
+                group.Urgent = false;
+            }
         }
         _polling.Clear();
+    }
+
+    // a font that was in the set at the last move with a different atlas epoch now. one that just joined doesn't count,
+    // nothing was drawn from it yet
+    private static bool DrawnGlyphsMoved(Group group, FontSet? font)
+    {
+        if (font == null)
+            return false;
+        var fonts = font.Fonts;
+        for (int i = 0; i < fonts.Count; i++)
+            if (EpochMoved(group, fonts[i]))
+                return true;
+        var fallbacks = font.Fallbacks;
+        for (int i = 0; i < fallbacks.Count; i++)
+            if (EpochMoved(group, fallbacks[i]))
+                return true;
+        return false;
+    }
+
+    private static bool EpochMoved(Group group, FontAsset font)
+    {
+        var epochs = group.Epochs;
+        for (int i = 0; i < epochs.Count; i++)
+            if (ReferenceEquals(epochs[i].Font, font))
+                return epochs[i].Epoch != font.AtlasEpoch;
+        return false;
+    }
+
+    private static void NoteEpochs(Group group)
+    {
+        group.Epochs.Clear();
+        var font = group.Font;
+        if (font == null)
+            return;
+        var fonts = font.Fonts;
+        for (int i = 0; i < fonts.Count; i++)
+            group.Epochs.Add((fonts[i], fonts[i].AtlasEpoch));
+        var fallbacks = font.Fallbacks;
+        for (int i = 0; i < fallbacks.Count; i++)
+            group.Epochs.Add((fallbacks[i], fallbacks[i].AtlasEpoch));
     }
 }
