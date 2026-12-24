@@ -24,6 +24,11 @@ internal sealed class StrandSurface : IDisposable
     private readonly StrandBatch<PackedStrandSink> _packedBatch = new();
     private readonly StrandBatch<ArraySink> _arrayBatch = new();
     private readonly global::Godot.Collections.Array _arrays = new();
+    // the binding stands a fresh container in for each one a surface upload leaves out and holds none of them during
+    // the native call, a collection then can free one under the engine. ours, kept alive past it like MeshLodCache
+    // -xlinka
+    private readonly global::Godot.Collections.Array<global::Godot.Collections.Array> _noShapes = new();
+    private readonly global::Godot.Collections.Dictionary _noLods = new();
 
     private ArrayMesh _mesh = null!;
     private MeshInstance3D _instance = null!;
@@ -256,7 +261,9 @@ internal sealed class StrandSurface : IDisposable
         _arrays[(int)Mesh.ArrayType.Index] = indices;
         _arrays[(int)Mesh.ArrayType.Normal] = default;
         _arrays[(int)Mesh.ArrayType.Tangent] = default;
-        _mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, _arrays);
+        _mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, _arrays, _noShapes, _noLods);
+        System.GC.KeepAlive(_noShapes);
+        System.GC.KeepAlive(_noLods);
         _mesh.SurfaceSetMaterial(0, SurfaceMaterial);
         ReleaseArrays();
         _hadGeometry = true;
@@ -327,7 +334,10 @@ internal sealed class StrandSurface : IDisposable
             _arrays[(int)Mesh.ArrayType.Normal] = default;
             _arrays[(int)Mesh.ArrayType.Tangent] = default;
         }
-        _mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, _arrays);
+        _mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, _arrays, _noShapes, _noLods);
+        System.GC.KeepAlive(_arrays);
+        System.GC.KeepAlive(_noShapes);
+        System.GC.KeepAlive(_noLods);
         _mesh.SurfaceSetMaterial(0, SurfaceMaterial);
         _hadGeometry = true;
 

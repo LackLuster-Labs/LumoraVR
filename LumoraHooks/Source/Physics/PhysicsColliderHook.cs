@@ -637,7 +637,14 @@ namespace Lumora.Godot.Hooks
             arrays.Resize((int)Mesh.ArrayType.Max);
             arrays[(int)Mesh.ArrayType.Vertex] = vertices.ToArray();
             arrays[(int)Mesh.ArrayType.Index] = indices.ToArray();
-            mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Lines, arrays);
+            // the binding stands a fresh container in for each one left out and holds none of them during the native
+            // call, a collection then can free one under the engine. ours, kept alive past it like MeshLodCache -xlinka
+            var noShapes = new global::Godot.Collections.Array<global::Godot.Collections.Array>();
+            var noLods = new global::Godot.Collections.Dictionary();
+            mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Lines, arrays, noShapes, noLods);
+            System.GC.KeepAlive(arrays);
+            System.GC.KeepAlive(noShapes);
+            System.GC.KeepAlive(noLods);
             return mesh;
         }
 

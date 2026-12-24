@@ -1311,6 +1311,10 @@ public sealed partial class BakedLightingHook : NodeBackedComponentHook<BakedLig
             int[] widest = { 0, 1, 2 };
             Array.Sort(widest, (x, y) => span[y].CompareTo(span[x]));
             int a = widest[0], b = widest[1];
+            // the binding stands a fresh container in for each one left out and holds none of them during the native
+            // call, a collection then can free one under the engine. ours, kept alive past it like MeshLodCache -xlinka
+            var noShapes = new global::Godot.Collections.Array<global::Godot.Collections.Array>();
+            var noLods = new global::Godot.Collections.Dictionary();
             for (int s = 0; s < shape.Surfaces.Length; s++)
             {
                 if (shape.Surfaces[s][(int)Mesh.ArrayType.Normal].VariantType == Variant.Type.Nil)
@@ -1329,9 +1333,12 @@ public sealed partial class BakedLightingHook : NodeBackedComponentHook<BakedLig
                 flat[(int)Mesh.ArrayType.TexUV] = shape.Surfaces[s][(int)Mesh.ArrayType.TexUV];
                 flat[(int)Mesh.ArrayType.TexUV2] = uv2;
                 flat[(int)Mesh.ArrayType.Index] = shape.Surfaces[s][(int)Mesh.ArrayType.Index];
-                mesh.AddSurfaceFromArrays(shape.Primitives[s], flat);
+                mesh.AddSurfaceFromArrays(shape.Primitives[s], flat, noShapes, noLods);
+                System.GC.KeepAlive(flat);
                 mesh.SurfaceSetMaterial(s, shape.Materials[s]!);
             }
+            System.GC.KeepAlive(noShapes);
+            System.GC.KeepAlive(noLods);
             mesh.LightmapSizeHint = new Vector2I(BakedLighting.ProbeOnlySide, BakedLighting.ProbeOnlySide);
             shape.Unwrapped = mesh;
         }
@@ -1372,6 +1379,9 @@ public sealed partial class BakedLightingHook : NodeBackedComponentHook<BakedLig
         var extra = new float[]?[shape.Surfaces.Length];
         try
         {
+            // our own containers for the ones left out, same as in the probe-only path above -xlinka
+            var noShapes = new global::Godot.Collections.Array<global::Godot.Collections.Array>();
+            var noLods = new global::Godot.Collections.Dictionary();
             for (int s = 0; s < shape.Surfaces.Length; s++)
             {
                 if (!WithoutCustom(shape.Surfaces[s], out var bare, out extra[s]))
@@ -1379,9 +1389,12 @@ public sealed partial class BakedLightingHook : NodeBackedComponentHook<BakedLig
                     mesh.Dispose();
                     return;
                 }
-                mesh.AddSurfaceFromArrays(shape.Primitives[s], bare);
+                mesh.AddSurfaceFromArrays(shape.Primitives[s], bare, noShapes, noLods);
+                System.GC.KeepAlive(bare);
                 mesh.SurfaceSetMaterial(s, shape.Materials[s]!);
             }
+            System.GC.KeepAlive(noShapes);
+            System.GC.KeepAlive(noLods);
             if (mesh.LightmapUnwrap(new Transform3D(Basis.FromScale(shape.Scale), Vector3.Zero), texel) != Error.Ok)
             {
                 mesh.Dispose();

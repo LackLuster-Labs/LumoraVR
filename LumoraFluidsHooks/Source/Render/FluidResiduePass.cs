@@ -124,7 +124,14 @@ public sealed class FluidResiduePass : IDisposable
         arrays[(int)RenderingServer.ArrayType.Normal] = positions;
         arrays[(int)RenderingServer.ArrayType.Index] = indices.ToArray();
         var mesh = RenderingServer.MeshCreate();
-        RenderingServer.MeshAddSurfaceFromArrays(mesh, RenderingServer.PrimitiveType.Triangles, arrays);
+        // the binding stands a fresh container in for each one left out and holds none of them during the native call,
+        // a collection then can free one under the engine. ours, kept alive past it like MeshLodCache -xlinka
+        var noShapes = new global::Godot.Collections.Array();
+        var noLods = new global::Godot.Collections.Dictionary();
+        RenderingServer.MeshAddSurfaceFromArrays(mesh, RenderingServer.PrimitiveType.Triangles, arrays, noShapes, noLods);
+        System.GC.KeepAlive(arrays);
+        System.GC.KeepAlive(noShapes);
+        System.GC.KeepAlive(noLods);
         return mesh;
     }
 

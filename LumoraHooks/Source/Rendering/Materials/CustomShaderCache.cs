@@ -396,7 +396,14 @@ public static class CustomShaderCache
             arrays[(int)Mesh.ArrayType.TexUV] = new[] { new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0f, 1f) };
             arrays[(int)Mesh.ArrayType.Index] = new[] { 0, 1, 2 };
             var mesh = new ArrayMesh();
-            mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+            // the binding stands a fresh container in for each one left out and holds none of them during the native
+            // call, a collection then can free one under the engine. ours, kept alive past it like MeshLodCache -xlinka
+            var noShapes = new global::Godot.Collections.Array<global::Godot.Collections.Array>();
+            var noLods = new global::Godot.Collections.Dictionary();
+            mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays, noShapes, noLods);
+            System.GC.KeepAlive(arrays);
+            System.GC.KeepAlive(noShapes);
+            System.GC.KeepAlive(noLods);
             var surfaces = mesh.Get("_surfaces").AsGodotArray();
             if (surfaces.Count > 0)
                 _warmSurface = surfaces[0].AsGodotDictionary();

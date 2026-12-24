@@ -32,6 +32,11 @@ internal sealed class ParticlePointDraw : IParticleDraw
     private readonly ShaderMaterial _material = new();
     private readonly ParticlePointPacker _packer = new();
     private readonly global::Godot.Collections.Array _arrays = new();
+    // the binding stands a fresh container in for each one a surface upload leaves out and holds none of them during
+    // the native call, a collection then can free one under the engine. ours, kept alive past it like MeshLodCache
+    // -xlinka
+    private readonly global::Godot.Collections.Array<global::Godot.Collections.Array> _noShapes = new();
+    private readonly global::Godot.Collections.Dictionary _noLods = new();
 
     private PointVertexLayout _layout = PointVertexLayout.Packed;
     private bool _inPlace;
@@ -187,7 +192,9 @@ internal sealed class ParticlePointDraw : IParticleDraw
         _arrays[(int)Mesh.ArrayType.Color] = new Color[capacity];
         _arrays[(int)Mesh.ArrayType.TexUV] = new Vector2[capacity];
         _arrays[(int)Mesh.ArrayType.TexUV2] = new Vector2[capacity];
-        _mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Points, _arrays);
+        _mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Points, _arrays, _noShapes, _noLods);
+        System.GC.KeepAlive(_noShapes);
+        System.GC.KeepAlive(_noLods);
         for (int i = 0; i < (int)Mesh.ArrayType.Max; i++)
             _arrays[i] = default;
 
@@ -251,7 +258,10 @@ internal sealed class ParticlePointDraw : IParticleDraw
         _arrays[(int)Mesh.ArrayType.Color] = _colors;
         _arrays[(int)Mesh.ArrayType.TexUV] = _uvs;
         _arrays[(int)Mesh.ArrayType.TexUV2] = _uvs2;
-        _mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Points, _arrays);
+        _mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Points, _arrays, _noShapes, _noLods);
+        System.GC.KeepAlive(_arrays);
+        System.GC.KeepAlive(_noShapes);
+        System.GC.KeepAlive(_noLods);
     }
 
     // own bounds or godot walks every point on every bloody upload to make some. grown a quarter, kept till the
