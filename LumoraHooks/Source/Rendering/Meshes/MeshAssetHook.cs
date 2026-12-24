@@ -77,6 +77,9 @@ public class MeshAssetHook : AssetHook, IMeshAssetHook
         public List<int> SurfaceSubmeshes = new();
         // surfaces from a points submesh via PointQuadSurface, these carry a custom channel
         public HashSet<int> PointSurfaces = new();
+        // surfaces with an index outside the mesh still draw as before but get no LOD levels, the generator reads
+        // through every index unchecked -xlinka
+        public HashSet<int>? NoLods;
         public MeshLodSet? Lods;
     }
 
@@ -178,7 +181,7 @@ public class MeshAssetHook : AssetHook, IMeshAssetHook
             key ??= MeshLodCache.BuildKey(mesh);
             upload.Lods = main && !string.IsNullOrEmpty(directory) && MeshLodCache.TryLoad(directory!, key, upload.Surfaces.Count, out var hit)
                 ? hit
-                : MeshLodCache.Bake(directory, key, upload.Surfaces, label);
+                : MeshLodCache.Bake(directory, key, upload.Surfaces, label, upload.NoLods);
         }, urgent: true, cancel.Token).ContinueWith(done =>
         {
             // a bake that threw still shows the mesh, just no LOD levels. workers log it
@@ -403,6 +406,8 @@ public class MeshAssetHook : AssetHook, IMeshAssetHook
             {
                 if (points)
                     upload.PointSurfaces.Add(upload.Surfaces.Count);
+                else if (subset.Outside)
+                    (upload.NoLods ??= new()).Add(upload.Surfaces.Count);
                 upload.Surfaces.Add(arrays);
                 upload.SurfaceSubmeshes.Add(index);
             }

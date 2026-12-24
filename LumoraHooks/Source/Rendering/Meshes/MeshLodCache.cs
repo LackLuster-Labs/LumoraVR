@@ -236,13 +236,14 @@ public static class MeshLodCache
         string? directory,
         string key,
         IReadOnlyList<global::Godot.Collections.Array> surfaces,
-        string sourceLabel)
+        string sourceLabel,
+        IReadOnlySet<int>? skip = null)
     {
         if (surfaces == null || surfaces.Count == 0)
             return null;
 
         var start = DateTime.UtcNow;
-        var generated = Generate(surfaces);
+        var generated = Generate(surfaces, skip);
         double bakeMs = (DateTime.UtcNow - start).TotalMilliseconds;
 
         if (generated == null)
@@ -259,7 +260,8 @@ public static class MeshLodCache
     // GENERATION
 
     // importer mesh is only the simplifiers front door, no render server calls, safe on the load thread
-    public static MeshLodSet? Generate(IReadOnlyList<global::Godot.Collections.Array> surfaces)
+    // a surface in skip never reaches it and keeps no levels -xlinka
+    public static MeshLodSet? Generate(IReadOnlyList<global::Godot.Collections.Array> surfaces, IReadOnlySet<int>? skip = null)
     {
         if (surfaces == null || surfaces.Count == 0)
             return null;
@@ -267,15 +269,23 @@ public static class MeshLodCache
         try
         {
             using var importer = new ImporterMesh();
+            var baked = new List<int>(surfaces.Count);
             for (int i = 0; i < surfaces.Count; i++)
+            {
+                if (skip != null && skip.Contains(i))
+                    continue;
                 importer.AddSurface(Mesh.PrimitiveType.Triangles, surfaces[i], null, null, null, $"s{i}");
+                baked.Add(i);
+            }
+            if (baked.Count == 0)
+                return null;
 
             importer.GenerateLods(NormalMergeAngle, NormalSplitAngle, new global::Godot.Collections.Array());
 
             var set = new MeshLodSet { Surfaces = new MeshSurfaceLods[surfaces.Count] };
-            for (int i = 0; i < surfaces.Count; i++)
+            for (int at = 0; at < baked.Count; at++)
             {
-                int levels = importer.GetSurfaceLodCount(i);
+                int levels = importer.GetSurfaceLodCount(at);
                 var lods = new MeshSurfaceLods
                 {
                     Sizes = new float[levels],
@@ -283,10 +293,10 @@ public static class MeshLodCache
                 };
                 for (int level = 0; level < levels; level++)
                 {
-                    lods.Sizes[level] = importer.GetSurfaceLodSize(i, level);
-                    lods.Indices[level] = importer.GetSurfaceLodIndices(i, level);
+                    lods.Sizes[level] = importer.GetSurfaceLodSize(at, level);
+                    lods.Indices[level] = importer.GetSurfaceLodIndices(at, level);
                 }
-                set.Surfaces[i] = lods;
+                set.Surfaces[baked[at]] = lods;
             }
             return set;
         }

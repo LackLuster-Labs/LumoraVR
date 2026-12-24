@@ -26,6 +26,9 @@ internal sealed class SurfaceSubset
     public Span<int> Vertices => _vertices.AsSpan(0, _used);
     public Span<int> Indices => _indices.AsSpan(0, _count);
 
+    // the last Take met an index outside the mesh -xlinka
+    public bool Outside { get; private set; }
+
     public void Reset(int vertexCount)
     {
         _vertexCount = vertexCount;
@@ -40,6 +43,7 @@ internal sealed class SurfaceSubset
     // false when the whole buffer serves as is, every vertex used or an index outside the mesh which the surface refuses
     public bool Take(int[]? indices, int count)
     {
+        Outside = false;
         if (indices == null || count <= 0 || count > indices.Length)
             return false;
 
@@ -56,7 +60,10 @@ internal sealed class SurfaceSubset
         {
             int v = indices[i];
             if ((uint)v >= (uint)_vertexCount)
+            {
+                Outside = true;
                 return false;
+            }
             if (_seen[v] == _pass)
                 continue;
             _seen[v] = _pass;
