@@ -269,18 +269,26 @@ public static class MeshLodCache
         try
         {
             using var importer = new ImporterMesh();
+            // the binding swaps a null for a fresh container and holds none during the native call, a collection
+            // then can free one under the engine. ours, kept alive past the calls like AddSurfaces -xlinka
+            var noShapes = new global::Godot.Collections.Array<global::Godot.Collections.Array>();
+            var noLods = new global::Godot.Collections.Dictionary();
+            var noBones = new global::Godot.Collections.Array();
             var baked = new List<int>(surfaces.Count);
             for (int i = 0; i < surfaces.Count; i++)
             {
                 if (skip != null && skip.Contains(i))
                     continue;
-                importer.AddSurface(Mesh.PrimitiveType.Triangles, surfaces[i], null, null, null, $"s{i}");
+                importer.AddSurface(Mesh.PrimitiveType.Triangles, surfaces[i], noShapes, noLods, null, $"s{i}");
                 baked.Add(i);
             }
             if (baked.Count == 0)
                 return null;
 
-            importer.GenerateLods(NormalMergeAngle, NormalSplitAngle, new global::Godot.Collections.Array());
+            importer.GenerateLods(NormalMergeAngle, NormalSplitAngle, noBones);
+            System.GC.KeepAlive(noShapes);
+            System.GC.KeepAlive(noLods);
+            System.GC.KeepAlive(noBones);
 
             var set = new MeshLodSet { Surfaces = new MeshSurfaceLods[surfaces.Count] };
             for (int at = 0; at < baked.Count; at++)
