@@ -3113,10 +3113,15 @@ public partial class SessionSyncManager : IDisposable
         return copy;
     }
 
+    // a batch this heavy is usually a body or a world coming in, its new members get held loading in one go
+    private const int HeldReserveFrom = 4096;
+
     private int ApplyDataRecords(BinaryMessageBatch batch)
     {
         int remaining = batch.DataRecordCount;
         int passes = 0;
+        if (remaining >= HeldReserveFrom)
+            World.SyncController.ReserveHeldLoading(remaining);
 
         while (remaining > 0)
         {

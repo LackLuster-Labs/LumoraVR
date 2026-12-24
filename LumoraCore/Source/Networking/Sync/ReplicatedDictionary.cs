@@ -290,9 +290,24 @@ public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumera
         }
     }
 
+    // a record adding many at once (a body's slots, a slot's components) grows the table once instead of doubling up to
+    // it. the count is the sender's, so never past what the rest of the batch could hold at bytesEach an entry, and never
+    // past MostReservedAtOnce, a forged count would keep that room for good. past it the table grows as it always did -xlinka
+    private const int MostReservedAtOnce = 4096;
+
+    private void MakeRoomFor(uint adding, BinaryReader reader, int bytesEach)
+    {
+        var stream = reader.BaseStream;
+        if (adding < 2 || !stream.CanSeek)
+            return;
+        long fits = System.Math.Min((stream.Length - stream.Position) / bytesEach, MostReservedAtOnce);
+        _elements.EnsureCapacity(_elements.Count + (int)System.Math.Min(adding, fits));
+    }
+
     protected override void InternalDecodeFull(BinaryReader reader, BinaryMessageBatch inboundMessage)
     {
         uint count = (uint)reader.Read7BitEncoded();
+        MakeRoomFor(count, reader, 1);
 
         Lumora.Core.Logging.Logger.Debug($"ReplicatedDictionary<{typeof(TKey).Name},{typeof(TValue).Name}>.DecodeFull: count={count}");
 
@@ -408,6 +423,8 @@ public abstract class ReplicatedDictionary<TKey, TValue> : SyncElement, IEnumera
     protected override void InternalDecodeDelta(BinaryReader reader, BinaryMessageBatch inboundMessage)
     {
         uint addCount = (uint)reader.Read7BitEncoded();
+        // each add is at least its new-flag byte and one key byte
+        MakeRoomFor(addCount, reader, 2);
         for (int i = 0; i < addCount; i++)
         {
             bool isNewlyCreated = reader.ReadBoolean();

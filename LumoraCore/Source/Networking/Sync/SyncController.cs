@@ -366,6 +366,18 @@ public class SyncController
 			_heldLoading.Add(element);
 	}
 
+	// a batch that makes a whole body holds tens of thousands of members, room for them in one go instead of doubling up
+	// to it. new members come with about a record each, so the batch's record count sizes it -xlinka
+	internal void ReserveHeldLoading(int more)
+	{
+		lock (_heldLoadingLock)
+		{
+			int wanted = _heldLoading.Count + more;
+			if (wanted > _heldLoading.Capacity)
+				_heldLoading.Capacity = wanted;
+		}
+	}
+
 	internal void ReleaseHeldLoading(Func<RefID, bool> isPending)
 	{
 		lock (_heldLoadingLock)
