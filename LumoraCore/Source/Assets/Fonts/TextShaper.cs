@@ -253,7 +253,10 @@ public sealed class TextShaper
     }
 
     // call before Shape when the content may hold new glyphs
-    public static void RequestGlyphs(FontSet font, string content, float size, IReadOnlyList<(int Index, FontSet? Font)>? fontMarks = null)
+    // background: new glyphs are drawn on the glyph thread and land a frame or more later, for text that rebuilds when
+    // its font moves. measuring callers keep it off, they read widths straight back
+    public static void RequestGlyphs(FontSet font, string content, float size, IReadOnlyList<(int Index, FontSet? Font)>? fontMarks = null,
+        bool background = false)
     {
         if (font == null || string.IsNullOrEmpty(content))
             return;
@@ -264,7 +267,7 @@ public sealed class TextShaper
             int cp = CodepointAt(content, i);
             if (cp > 0xFFFF) i++;
             if (cp == '\r' || cp == '\n' || cp == '\t' || cp == SpriteGlyph) continue;
-            ResolveFont(fontMarks, i, font).RequestGlyph(cp, size);
+            ResolveFont(fontMarks, i, font).RequestGlyph(cp, size, background);
         }
     }
 

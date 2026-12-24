@@ -66,6 +66,11 @@ public class FontAsset : ImplementableAsset<IFontAssetHook>
 
     public virtual void RequestGlyph(int codepoint, float size) => Hook?.RequestGlyph(codepoint, size);
 
+    // drawn off the game's threads, see IFontAssetHook.RequestGlyphInBackground
+    public virtual void RequestGlyphInBackground(int codepoint, float size) => Hook?.RequestGlyphInBackground(codepoint, size);
+
+    public bool GlyphPending(int codepoint) => Hook?.GlyphPending(codepoint) ?? false;
+
     public virtual float GetLineHeight(float size) => Hook?.GetLineHeight(size) ?? size;
     public virtual float GetAscent(float size) => Hook?.GetAscent(size) ?? size * 0.8f;
     public virtual float GetDescent(float size) => Hook?.GetDescent(size) ?? size * 0.2f;

@@ -247,6 +247,13 @@ public interface IFontAssetHook : IAssetHook
     // adds the codepoint to the atlas at this size, async-friendly -xlinka
     void RequestGlyph(int codepoint, float size);
 
+    // the same with the drawing done on the glyph thread, the glyph lands a frame or more later and reads as pending
+    // till then. for text that rebuilds itself when its font moves -xlinka
+    void RequestGlyphInBackground(int codepoint, float size);
+
+    // asked for in the background and not landed yet
+    bool GlyphPending(int codepoint);
+
     float GetLineHeight(float size);
     float GetAscent(float size);
     float GetDescent(float size);

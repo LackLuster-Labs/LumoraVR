@@ -322,7 +322,7 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
             _builtGeneration = font.CacheGeneration;
             return;
         }
-        TextShaper.RequestGlyphs(font, _builtShaped, _builtSize);
+        TextShaper.RequestGlyphs(font, _builtShaped, _builtSize, background: true);
         if (ReferenceEquals(primary, _builtPrimary) && _shaper.LookupsStillHold())
         {
             _builtGeneration = font.CacheGeneration;
@@ -456,7 +456,9 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         if (anyBold)
             mesh.SetHasUV(1, true);
 
-        TextShaper.RequestGlyphs(font, shaped, _size);
+        // new glyphs draw on the glyph thread, an avatar's labels drew theirs here at 12-130 ms each and froze the frame
+        // for up to a second. a pending one is a gap till it lands and the font watch rebuilds this text -xlinka
+        TextShaper.RequestGlyphs(font, shaped, _size, background: true);
         _shaper.KeepLookups = true;
         _shaper.Shape(font, shaped, _size, wrap: false, maxWidth: 0f, sizeArg, nobrArg);
         NoteBuilt(font, shaped, lookups: true);

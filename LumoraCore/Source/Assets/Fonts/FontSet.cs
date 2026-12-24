@@ -69,7 +69,8 @@ public sealed class FontSet : DynamicAsset
         Volatile.Write(ref _fonts, next);
     }
 
-    public void RequestGlyph(int codepoint, float size)
+    // background: the set's own fonts draw it on the glyph thread, see FontAsset.RequestGlyphInBackground
+    public void RequestGlyph(int codepoint, float size, bool background = false)
     {
         // per-glyph hot path so no alloc, no enumerator, nothing
         // if the set got swapped mid walk walk the new one so the glyph is resident in whatever generation gets drawn -xlinka
@@ -77,7 +78,12 @@ public sealed class FontSet : DynamicAsset
         while (true)
         {
             for (int i = 0; i < fonts.Length; i++)
-                fonts[i].RequestGlyph(codepoint, size);
+            {
+                if (background)
+                    fonts[i].RequestGlyphInBackground(codepoint, size);
+                else
+                    fonts[i].RequestGlyph(codepoint, size);
+            }
 
             var current = Volatile.Read(ref _fonts);
             if (ReferenceEquals(current, fonts))
@@ -92,8 +98,9 @@ public sealed class FontSet : DynamicAsset
     {
         if ((fonts.Length == 0 && !_useFallbackOnly) || FontFallback.Source is not { } source || FontFallback.IsInvisible(codepoint))
             return;
+        // one of them still drawing it counts as having it, its answer decides once it lands
         for (int i = 0; i < fonts.Length; i++)
-            if (fonts[i].TryGetGlyph(codepoint, size, out _, out _))
+            if (fonts[i].TryGetGlyph(codepoint, size, out _, out _) || fonts[i].GlyphPending(codepoint))
                 return;
         int generation = source.Generation;
         var font = source.FontFor(codepoint);
@@ -127,6 +134,15 @@ public sealed class FontSet : DynamicAsset
                 {
                     font = candidate;
                     return true;
+                }
+                // still drawing on the glyph thread: a gap for now, never a later font's letter or a '?' that turns into
+                // this one a frame later
+                if (candidate.GlyphPending(codepoint))
+                {
+                    metrics = default;
+                    uvRect = default;
+                    font = null;
+                    return false;
                 }
             }
 
