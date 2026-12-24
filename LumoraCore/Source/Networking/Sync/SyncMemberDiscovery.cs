@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Reflection;
 using Lumora.Core;
@@ -11,16 +12,33 @@ namespace Lumora.Core.Networking.Sync;
 
 public static class SyncMemberDiscovery
 {
+    // a type's sync member fields and readable sync member properties, as reflection lists them and in that order, read
+    // once per type. a heavy avatar's script graphs made thousands of wires and values and every one fetched, copied
+    // and filtered both lists again, 20 ms and more of the arrival the world waits on -xlinka
+    private sealed class TypeMembers
+    {
+        public readonly FieldInfo[] Fields;
+        public readonly PropertyInfo[] Properties;
+
+        public TypeMembers(Type type)
+        {
+            Fields = Array.FindAll(type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance),
+                static field => typeof(ISyncMember).IsAssignableFrom(field.FieldType));
+            Properties = Array.FindAll(type.GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance),
+                static prop => typeof(ISyncMember).IsAssignableFrom(prop.PropertyType) && prop.CanRead);
+        }
+    }
+
+    private static readonly ConcurrentDictionary<Type, TypeMembers> Members = new();
+
+    private static TypeMembers MembersOf(Type type) => Members.GetOrAdd(type, static t => new TypeMembers(t));
+
     public static List<ISyncMember> DiscoverSyncMembers(ISyncObject target)
     {
         var syncMembers = new List<ISyncMember>();
         Type type = target.GetType();
 
-        FieldInfo[] fields = type.GetFields(
-            BindingFlags.Public |
-            BindingFlags.NonPublic |
-            BindingFlags.Instance
-        );
+        FieldInfo[] fields = MembersOf(type).Fields;
 
         int memberIndex = 0;
         foreach (var field in fields)
@@ -62,11 +80,7 @@ public static class SyncMemberDiscovery
         Type type = target.GetType();
         int memberIndex = 0;
 
-        FieldInfo[] fields = type.GetFields(
-            BindingFlags.Public |
-            BindingFlags.NonPublic |
-            BindingFlags.Instance
-        );
+        FieldInfo[] fields = MembersOf(type).Fields;
 
         foreach (var field in fields)
         {
@@ -104,11 +118,7 @@ public static class SyncMemberDiscovery
             }
         }
 
-        PropertyInfo[] properties = type.GetProperties(
-            BindingFlags.Public |
-            BindingFlags.NonPublic |
-            BindingFlags.Instance
-        );
+        PropertyInfo[] properties = MembersOf(type).Properties;
 
         foreach (var prop in properties)
         {
