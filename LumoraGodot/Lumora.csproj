@@ -112,6 +112,19 @@
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="System.GC.HighMemoryPercent" Value="95" />
   </ItemGroup>
+  <!-- young collections never run in the background, so an arriving avatar's new objects were copied by one thread
+       with every thread stopped, 65-150 ms a time. four heaps share that copy for about half the stop and ~150 MB more.
+       a fixed count and a 20 MB young budget a heap, the adaptive mode and the default 200 MB budget held 350-750 MB
+       more. desktop only, DOTNET_gcServer=0 turns it back off - xlinka -->
+  <PropertyGroup Condition="'$(GodotTargetPlatform)' != 'android' And '$(GodotTargetPlatform)' != 'ios'">
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(GodotTargetPlatform)' != 'android' And '$(GodotTargetPlatform)' != 'ios'">
+    <RuntimeHostConfigurationOption Include="System.GC.HeapCount" Value="4" />
+    <RuntimeHostConfigurationOption Include="System.GC.DynamicAdaptationMode" Value="0" />
+    <RuntimeHostConfigurationOption Include="System.GC.NoAffinitize" Value="true" />
+    <RuntimeHostConfigurationOption Include="System.GC.Gen0MaxBudget" Value="20971520" />
+  </ItemGroup>
   <!-- ReadyToRun cuts the first-use compilation stalls - xlinka -->
   <PropertyGroup Condition="'$(RuntimeIdentifier)' != '' And ($(RuntimeIdentifier.StartsWith('win-')) Or $(RuntimeIdentifier.StartsWith('linux-'))) And !$(RuntimeIdentifier.Contains('bionic'))">
     <PublishReadyToRun>true</PublishReadyToRun>
