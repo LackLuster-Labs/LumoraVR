@@ -237,6 +237,23 @@ internal sealed class LNLOutbox
     // call at least once a frame so unreliable data waiting on budget goes out when budget returns
     public void Pump() => Pump(null);
 
+    // the frame's own pump. a send on another thread holds the wire while LNL cuts a big message into packets, 35-112 ms
+    // on a host passing an arriving avatar on, and the frame sat waiting the whole time for a pump that thread had just
+    // run. skipped while the wire is held, the same queues drain in the same order on the next pump - xlinka
+    public void PumpFromFrame()
+    {
+        if (!Monitor.TryEnter(_wire))
+            return;
+        try
+        {
+            Pump(null);
+        }
+        finally
+        {
+            Monitor.Exit(_wire);
+        }
+    }
+
     private void Pump(Held? incoming)
     {
         if (_peer.ConnectionState != ConnectionState.Connected)

@@ -390,7 +390,7 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
     public void Poll()
     {
         _client?.PollEvents();
-        _outbox?.Pump();
+        _outbox?.PumpFromFrame();
     }
 
     public bool IsClosed

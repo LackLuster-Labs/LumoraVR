@@ -186,7 +186,7 @@ public class LNLPeer : IConnection
     // shares the listener's NetManager, the listener polls it and pumps every peer's outbox
     public void Poll() { }
 
-    internal void PumpOutbox() => _outbox.Pump();
+    internal void PumpOutbox() => _outbox.PumpFromFrame();
 
     internal void InformOfNewData(byte[] data, int length)
     {
