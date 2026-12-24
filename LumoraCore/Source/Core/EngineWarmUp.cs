@@ -37,6 +37,7 @@ public static class EngineWarmUp
             _ = ScriptEnvironment.Registry;
             _ = ShaderGraphLanguage.Instance.Registry;
             int types = WorkerInitializer.WarmUp(typeof(Worker).Assembly);
+            Physics.ShapeBuildQueue.Prestart();
             if (RuntimeFeature.IsDynamicCodeCompiled)
                 PrepareOneShot();
             LumoraLogger.Log($"Warm-up: node registries and {types} worker types ready in {Stopwatch.GetElapsedTime(start).TotalMilliseconds:0} ms");

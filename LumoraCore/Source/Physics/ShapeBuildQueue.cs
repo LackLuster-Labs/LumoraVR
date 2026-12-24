@@ -111,6 +111,10 @@ public static class ShapeBuildQueue
         }
     }
 
+    // start-up warm-up thread. a thread start waits until the new thread runs, and a low-priority one on a machine busy
+    // with an avatar arriving held the frame up to 750 ms at that avatar's first mesh collider -xlinka
+    public static void Prestart() => EnsureWorkers();
+
     private static void EnsureWorkers()
     {
         if (Volatile.Read(ref _started))
