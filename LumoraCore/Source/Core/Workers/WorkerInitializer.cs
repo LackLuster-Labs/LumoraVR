@@ -84,6 +84,18 @@ internal static class WorkerInitializer
     private const BindingFlags Declared = BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static
         | BindingFlags.Public | BindingFlags.NonPublic;
 
+    // the generic component methods an arriving avatar's apply ran first, read off the trace
+    private static readonly HashSet<string> ArrivalPath = new(StringComparer.Ordinal)
+    {
+        "OnAwake", "Initialize", "WatchAncestors", "UnwatchAncestors", "OnAncestorMoved", "MarkScopeDirty",
+        "OnTargetReferenceChanged", "RewatchTarget", "Unwatch", "OnTargetValueChanged",
+    };
+
+    // closed generic types and value-type arguments compiled here already, by the warm-up or an arrival, any thread
+    private static readonly ConcurrentDictionary<Type, byte> PreparedLevels = new();
+    private static readonly ConcurrentDictionary<Type, byte> PreparedArguments = new();
+    private static MethodInfo[]? _coderPath;
+
     // the closed sync member types the warmed worker fields use, compiled here. an arriving avatar compiled every one
     // on the sync thread inside the one-go apply. value-type arguments only, shared code for references is precompiled
     // already. returns how many methods it compiled -xlinka
@@ -91,66 +103,92 @@ internal static class WorkerInitializer
     {
         if (!RuntimeFeature.IsDynamicCodeCompiled)
             return 0;
-        var levels = new HashSet<Type>();
-        var arguments = new HashSet<Type>();
         int prepared = 0;
         foreach (var info in Cache.Values)
         {
             foreach (var field in info.SyncMemberFields)
+                prepared += PrepareLevels(field.FieldType, MemberPath);
+        }
+        return prepared;
+    }
+
+    // a worker type a queued batch names that this machine never made, readied on the sync thread before its apply
+    // takes the data-model lock. nothing is made in a world, only its init info, its member fill and the generic
+    // methods the apply runs first get compiled, the work the apply did itself while the world waited. false for a type
+    // already made here -xlinka
+    internal static bool WarmArriving(Type type)
+    {
+        if (Cache.ContainsKey(type))
+            return false;
+        var info = GetInitInfo(type);
+        if (!RuntimeFeature.IsDynamicCodeCompiled)
+            return true;
+        if (info.SyncMemberFields.Length > 0)
+            CompileMemberFill(type, info);
+        PrepareLevels(type, ArrivalPath);
+        foreach (var field in info.SyncMemberFields)
+            PrepareLevels(field.FieldType, MemberPath);
+        return true;
+    }
+
+    // each closed generic level of the type with a value-type argument, once: its constructors and the named methods.
+    // each new value-type argument, once: the coder methods made for it and its equality comparer
+    private static int PrepareLevels(Type type, HashSet<string> names)
+    {
+        int prepared = 0;
+        for (var level = type; level != null && level != typeof(object); level = level.BaseType)
+        {
+            if (!level.IsConstructedGenericType || level.ContainsGenericParameters)
+                continue;
+            bool valueArgument = false;
+            foreach (var argument in level.GenericTypeArguments)
             {
-                for (var level = field.FieldType; level != null && level != typeof(object); level = level.BaseType)
-                {
-                    if (!level.IsConstructedGenericType || level.ContainsGenericParameters || !levels.Add(level))
-                        continue;
-                    bool valueArgument = false;
-                    foreach (var argument in level.GenericTypeArguments)
-                    {
-                        if (argument.IsValueType)
-                        {
-                            valueArgument = true;
-                            arguments.Add(argument);
-                        }
-                    }
-                    if (!valueArgument)
-                        continue;
-                    foreach (var constructor in level.GetConstructors(Declared))
-                        prepared += Prepare(constructor.MethodHandle);
-                    foreach (var method in level.GetMethods(Declared))
-                    {
-                        if (!method.IsAbstract && !method.ContainsGenericParameters && MemberPath.Contains(method.Name))
-                            prepared += Prepare(method.MethodHandle);
-                    }
-                }
+                if (!argument.IsValueType)
+                    continue;
+                valueArgument = true;
+                if (PreparedArguments.TryAdd(argument, 0))
+                    prepared += PrepareArgument(argument);
+            }
+            if (!valueArgument || !PreparedLevels.TryAdd(level, 0))
+                continue;
+            foreach (var constructor in level.GetConstructors(Declared))
+                prepared += Prepare(constructor.MethodHandle);
+            foreach (var method in level.GetMethods(Declared))
+            {
+                if (!method.IsAbstract && !method.ContainsGenericParameters && names.Contains(method.Name))
+                    prepared += Prepare(method.MethodHandle);
             }
         }
+        return prepared;
+    }
 
-        var coder = typeof(SyncCoder).GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+    private static int PrepareArgument(Type argument)
+    {
+        int prepared = 0;
+        var coder = _coderPath ??= typeof(SyncCoder).GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
             .Where(m => m.IsGenericMethodDefinition && m.GetGenericArguments().Length == 1 && CoderPath.Contains(m.Name))
             .ToArray();
-        foreach (var argument in arguments)
+        foreach (var method in coder)
         {
-            foreach (var method in coder)
-            {
-                try
-                {
-                    prepared += Prepare(method.MakeGenericMethod(argument).MethodHandle);
-                }
-                catch (ArgumentException)
-                {
-                    // a constraint the argument doesn't meet, never called with it
-                }
-            }
             try
             {
-                // the comparer a written value is checked against, made once here
-                var comparer = typeof(EqualityComparer<>).MakeGenericType(argument).GetProperty("Default")!.GetValue(null);
-                if (comparer?.GetType().GetMethod("Equals", new[] { argument, argument }) is { } equals)
-                    prepared += Prepare(equals.MethodHandle);
+                prepared += Prepare(method.MakeGenericMethod(argument).MethodHandle);
             }
-            catch (Exception)
+            catch (ArgumentException)
             {
-                // left to its first use
+                // a constraint the argument doesn't meet, never called with it
             }
+        }
+        try
+        {
+            // the comparer a written value is checked against, made once here
+            var comparer = typeof(EqualityComparer<>).MakeGenericType(argument).GetProperty("Default")!.GetValue(null);
+            if (comparer?.GetType().GetMethod("Equals", new[] { argument, argument }) is { } equals)
+                prepared += Prepare(equals.MethodHandle);
+        }
+        catch (Exception)
+        {
+            // left to its first use
         }
         return prepared;
     }

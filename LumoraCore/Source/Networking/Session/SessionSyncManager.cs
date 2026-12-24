@@ -621,6 +621,34 @@ public partial class SessionSyncManager : IDisposable
 
     // SYNC THREAD
 
+    // a heavy avatar lands as one batch applied in one go under the data-model lock, and every component type in it
+    // this machine never made got its first-use compile in there while the world waited, a quarter second and more.
+    // each queued batch is read once here before the lock: the types it names get readied and nothing else, no record
+    // decoded, nothing made in the world, the apply below runs as it always has -xlinka
+    private readonly HashSet<Type> _arrivingTypes = new();
+
+    private void WarmQueuedTypes()
+    {
+        foreach (var message in _messagesToProcess)
+        {
+            if (message is not BinaryMessageBatch batch || batch is not (DeltaBatch or FullBatch) || batch.TypesWarmed)
+                continue;
+            batch.TypesWarmed = true;
+            _arrivingTypes.Clear();
+            try
+            {
+                BatchTypeNames.Collect(batch.Payload, _arrivingTypes);
+                foreach (var type in _arrivingTypes)
+                    WorkerInitializer.WarmArriving(type);
+            }
+            catch (Exception ex)
+            {
+                // the apply readies whatever is left, as it always did
+                LumoraLogger.Debug($"[Sync] readying a batch's component types stopped early: {ex.Message}");
+            }
+        }
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void SyncLoop()
     {
@@ -645,6 +673,8 @@ public partial class SessionSyncManager : IDisposable
                 }
 
                 if (_isDisposed) break;
+
+                WarmQueuedTypes();
 
                 if (!TakeDataModelLock())
                     break;

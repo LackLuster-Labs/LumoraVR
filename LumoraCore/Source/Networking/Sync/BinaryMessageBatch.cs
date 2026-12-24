@@ -38,6 +38,14 @@ public abstract class BinaryMessageBatch : SyncMessage
 
     public int PayloadByteSize => _stream != null ? (int)_stream.Length : 0;
 
+    // the records' bytes as they came, read only, for the sync thread before an apply
+    internal ReadOnlySpan<byte> Payload => _stream != null && _stream.TryGetBuffer(out var bytes)
+        ? bytes.AsSpan(0, (int)_stream.Length)
+        : ReadOnlySpan<byte>.Empty;
+
+    // the sync thread readied the component types this batch names, see BatchTypeNames
+    internal bool TypesWarmed;
+
     public override int CompressionThreshold => 150;
 
     public BinaryMessageBatch(ulong stateVersion, ulong syncTick, IConnection sender = null!)
