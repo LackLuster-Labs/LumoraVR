@@ -10,11 +10,29 @@ namespace Lumora.Godot.Hooks;
 // rasterize in request order off main because one complex glyph can take several milliseconds - xlinka
 internal static class FallbackRasterizer
 {
-    private static readonly BlockingCollection<(FontAssetHook Hook, int Codepoint)> Jobs = new();
+    private static readonly ConcurrentQueue<(FontAssetHook Hook, int Codepoint)> Jobs = new();
+    // a bundled font's common glyphs kept for later, drawn only while no glyph something waits on is queued
+    private static readonly ConcurrentQueue<(FontAssetHook.KeptWarm Warm, int Codepoint)> Warms = new();
+    // one count per glyph in either line
+    private static readonly SemaphoreSlim Queued = new(0);
     private static Thread? _thread;
     private static readonly object Gate = new();
 
     public static void Queue(FontAssetHook hook, int codepoint)
+    {
+        Start();
+        Jobs.Enqueue((hook, codepoint));
+        Queued.Release();
+    }
+
+    public static void Warm(FontAssetHook.KeptWarm warm, int codepoint)
+    {
+        Start();
+        Warms.Enqueue((warm, codepoint));
+        Queued.Release();
+    }
+
+    private static void Start()
     {
         if (_thread == null)
         {
@@ -27,16 +45,26 @@ internal static class FallbackRasterizer
                 }
             }
         }
-        Jobs.Add((hook, codepoint));
     }
 
     private static void Run()
     {
-        foreach (var (hook, codepoint) in Jobs.GetConsumingEnumerable())
+        while (true)
         {
+            Queued.Wait();
+            int codepoint = 0;
             try
             {
-                hook.RenderQueued(codepoint);
+                if (Jobs.TryDequeue(out var job))
+                {
+                    codepoint = job.Codepoint;
+                    job.Hook.RenderQueued(codepoint);
+                }
+                else if (Warms.TryDequeue(out var warm))
+                {
+                    codepoint = warm.Codepoint;
+                    warm.Warm.Draw(codepoint);
+                }
             }
             catch (Exception ex)
             {

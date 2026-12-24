@@ -152,6 +152,7 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
                 RequireDistanceField();
                 ConfigureMsdf();
                 _glyphKey = FontGlyphCache.KeyFor(resPath!, _rasterSize, _msdfPixelRange, _msdfIntended);
+                WarmKeptGlyphs(resPath!);
                 return;
             }
             GD.PrintErr($"FontAssetHook: ResourceLoader.Load returned null for '{resPath}'");
@@ -268,15 +269,89 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
     // resource -xlinka
     private void RequireDistanceField()
     {
-        if (_font == null || (_font.MultichannelSignedDistanceField && _font.MsdfPixelRange >= DistanceRange))
+        if (_font == null || HasDistanceField(_font))
             return;
         if (_font.Duplicate() is not FontFile copy)
             return;
-        copy.MultichannelSignedDistanceField = true;
-        copy.MsdfPixelRange = DistanceRange;
-        copy.MsdfSize = DistanceEm;
+        ForceDistanceField(copy);
         _font = copy;
         _ownsFont = true;
+    }
+
+    private static bool HasDistanceField(FontFile font) => font.MultichannelSignedDistanceField && font.MsdfPixelRange >= DistanceRange;
+
+    private static void ForceDistanceField(FontFile font)
+    {
+        font.MultichannelSignedDistanceField = true;
+        font.MsdfPixelRange = DistanceRange;
+        font.MsdfSize = DistanceEm;
+    }
+
+    // A BUNDLED FONT'S COMMON GLYPHS ARE KEPT BEFORE A PANEL NEEDS THEM
+    // a fresh install or a new build keeps none, and the first panel to measure its text drew every letter on the main
+    // thread, about 70 ms the frame the first-run question opens. the glyph thread draws them while it has nothing
+    // else, on its own load of the font so the main thread never waits on the shared one, and keeps each exactly as a
+    // landed glyph is kept. once per font -xlinka
+    private const int FirstCommon = 0x20;
+    private const int LastCommon = 0x7E;
+    private static readonly HashSet<string> Warming = new();
+
+    private void WarmKeptGlyphs(string path)
+    {
+        if (_glyphKey is not { } key)
+            return;
+        lock (Warming)
+        {
+            if (!Warming.Add(key))
+                return;
+        }
+        var warm = new KeptWarm(path, key, _rasterSize);
+        for (int codepoint = FirstCommon; codepoint <= LastCommon; codepoint++)
+            FallbackRasterizer.Warm(warm, codepoint);
+    }
+
+    internal sealed class KeptWarm
+    {
+        private readonly string _path;
+        private readonly string _key;
+        private readonly int _rasterSize;
+        private int _left = LastCommon - FirstCommon + 1;
+        private FontFile? _font;
+        private bool _loaded;
+
+        internal KeptWarm(string path, string key, int rasterSize)
+        {
+            _path = path;
+            _key = key;
+            _rasterSize = rasterSize;
+        }
+
+        // glyph thread only. the font is loaded the first time a glyph isn't kept yet and let go after the last
+        internal void Draw(int codepoint)
+        {
+            try
+            {
+                if (FontGlyphCache.TryGet(_key, codepoint, out _))
+                    return;
+                if (!_loaded)
+                {
+                    _loaded = true;
+                    _font = ResourceLoader.Load<FontFile>(_path, cacheMode: ResourceLoader.CacheMode.Ignore);
+                    if (_font != null && !HasDistanceField(_font))
+                        ForceDistanceField(_font);
+                }
+                if (_font != null && KeptFrom(DrawRaw(_font, _rasterSize, codepoint), _font, _rasterSize) is { } glyph)
+                    FontGlyphCache.Put(_key, codepoint, glyph);
+            }
+            finally
+            {
+                if (--_left == 0)
+                {
+                    _font?.Dispose();
+                    _font = null;
+                }
+            }
+        }
     }
 
     private void ConfigureMsdf()
@@ -484,22 +559,29 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
     // glyph thread, RequestGlyph's font server calls for one queued glyph
     private Raw DrawRaw(int codepoint)
     {
-        var raw = new Raw { Codepoint = codepoint, Gen = _loadGen };
-        var font = _font;
-        int glyphIndex = font == null ? 0 : font.GetGlyphIndex(_rasterSize, codepoint, 0);
+        int gen = _loadGen;
+        var raw = DrawRaw(_font, _rasterSize, codepoint);
+        raw.Gen = gen;
+        return raw;
+    }
+
+    private static Raw DrawRaw(FontFile? font, int rasterSize, int codepoint)
+    {
+        var raw = new Raw { Codepoint = codepoint };
+        int glyphIndex = font == null ? 0 : font.GetGlyphIndex(rasterSize, codepoint, 0);
         if (font == null || glyphIndex == 0)
         {
             raw.Kind = codepoint != '?' || font == null ? RawKind.Missing : RawKind.BlankChar;
             if (font != null)
-                raw.CharAdvance = font.GetCharSize(codepoint, _rasterSize).X;
+                raw.CharAdvance = font.GetCharSize(codepoint, rasterSize).X;
             return raw;
         }
-        var sizeKey = new Vector2I(_rasterSize, 0);
+        var sizeKey = new Vector2I(rasterSize, 0);
         font.RenderGlyph(0, sizeKey, glyphIndex);
         raw.Offset = font.GetGlyphOffset(0, sizeKey, glyphIndex);
-        raw.Advance = font.GetGlyphAdvance(0, _rasterSize, glyphIndex).X;
+        raw.Advance = font.GetGlyphAdvance(0, rasterSize, glyphIndex).X;
         if (raw.Advance <= 0f)
-            raw.CharAdvance = font.GetCharSize(codepoint, _rasterSize).X;
+            raw.CharAdvance = font.GetCharSize(codepoint, rasterSize).X;
         var sourceRect = font.GetGlyphUVRect(0, sizeKey, glyphIndex);
         int textureIndex = font.GetGlyphTextureIdx(0, sizeKey, glyphIndex);
         raw.Width = Math.Max(0, (int)Math.Ceiling(sourceRect.Size.X));
@@ -523,6 +605,41 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
 
     // a blank's advance as StoreBlankGlyph would work it out, read on the glyph thread so landing never calls the font
     private static float BlankAdvance(Raw raw) => raw.Advance > 0f ? raw.Advance : raw.CharAdvance;
+
+    // the glyph LandRaws keeps for a raw, null where it keeps none. a blank's advance worked out as StoreBlankGlyph does
+    private static FontGlyphCache.Glyph? KeptFrom(Raw raw, FontFile font, int rasterSize)
+    {
+        switch (raw.Kind)
+        {
+            case RawKind.Missing:
+                return new FontGlyphCache.Glyph { Kind = FontGlyphCache.Missing };
+            case RawKind.BlankChar:
+            case RawKind.Blank:
+                float advance = BlankAdvance(raw);
+                if (advance <= 0f)
+                    advance = font.GetCharSize(raw.Codepoint, rasterSize).X;
+                if (advance <= 0f)
+                    advance = rasterSize * 0.5f;
+                return new FontGlyphCache.Glyph { Kind = FontGlyphCache.Blank, Advance = advance };
+            case RawKind.Drawn when raw.RegionRead:
+                return new FontGlyphCache.Glyph
+                {
+                    Kind = FontGlyphCache.Drawn,
+                    Advance = raw.Advance,
+                    OffsetX = raw.Offset.X,
+                    OffsetY = raw.Offset.Y,
+                    Width = raw.Width,
+                    Height = raw.Height,
+                    RegionX = raw.RegionX,
+                    RegionY = raw.RegionY,
+                    RegionWidth = raw.RegionWidth,
+                    RegionHeight = raw.RegionHeight,
+                    Pixels = raw.Rgba,
+                };
+            default:
+                return null;
+        }
+    }
 
     // main thread, RequestGlyph's atlas steps for each landed glyph in its order
     private void LandRaws(int most)
