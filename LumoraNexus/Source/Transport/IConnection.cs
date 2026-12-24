@@ -58,6 +58,10 @@ public interface IConnection : IDisposable
 
     event Action<byte[], int> DataReceived;
 
+    // DataReceived lends its array, a pooled one longer than the message. the receiver keeps nothing of it and gives
+    // it back to ArrayPool<byte>.Shared once the message is read
+    bool LendsReceived => false;
+
     void Connect(Action<string> statusCallback);
 
     void Close();

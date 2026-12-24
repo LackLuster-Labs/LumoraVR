@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using System.Buffers;
 using System.Net;
 using LiteNetLib;
 using LumoraLogger = Lumora.Nexus.Diagnostics.NexusLog;
@@ -188,12 +189,15 @@ public class LNLPeer : IConnection
 
     internal void PumpOutbox() => _outbox.PumpFromFrame();
 
+    // data is the listener's copy of the packet, lent from ArrayPool<byte>.Shared. a message opens inside it and goes
+    // on to the receiver with it, anything else goes straight back
     internal void InformOfNewData(byte[] data, int length)
     {
         ReceivedBytes += (ulong)length;
         bool wasEstablished = _crypto.IsEstablished;
-        if (!_crypto.TryHandleIncoming(data, length, out var plaintext, out var response))
+        if (!_crypto.TryHandleIncoming(data, length, inPlace: true, out var plaintext, out int plaintextLength, out var response))
         {
+            ArrayPool<byte>.Shared.Return(data);
             FailReason = "LNL crypto handshake failed";
             LumoraLogger.Warn($"[lnl] Closing {Identifier}: {FailReason}");
             Close();
@@ -209,9 +213,13 @@ public class LNLPeer : IConnection
             CryptoEstablished?.Invoke(this);
         }
 
-        if (plaintext != null)
-            DataReceived?.Invoke(plaintext, plaintext.Length);
+        if (plaintext != null && DataReceived is { } receiver)
+            receiver(plaintext, plaintextLength);
+        else
+            ArrayPool<byte>.Shared.Return(data);
     }
+
+    public bool LendsReceived => true;
 
     internal void InformClosed()
     {

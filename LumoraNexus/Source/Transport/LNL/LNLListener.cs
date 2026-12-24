@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Net;
 using LiteNetLib;
@@ -223,10 +224,14 @@ public class LNLListener : IListener, INetEventListener, INatPunchListener
         if (deliveryMethod is DeliveryMethod.ReliableOrdered or DeliveryMethod.ReliableUnordered)
             _server.TriggerUpdate();
 
+        // A PACKET OFF THE WIRE IS ONE POOLED ARRAY
+        // it was a fresh copy plus a fresh plain text array, two 32 KB arrays for every file piece, about 600 MB a run
+        // on a host taking an avatar. the copy is pooled, opened in place, and the session hands it back once the
+        // message is read -xlinka
         if (_peers.TryGetValue(peer, out var lnlPeer))
         {
             int length = reader.AvailableBytes;
-            byte[] data = new byte[length];
+            byte[] data = ArrayPool<byte>.Shared.Rent(length);
             reader.GetBytes(data, length);
 
             lnlPeer.InformOfNewData(data, length);

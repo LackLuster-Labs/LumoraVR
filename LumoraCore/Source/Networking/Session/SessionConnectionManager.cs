@@ -1365,6 +1365,7 @@ public partial class SessionConnectionManager : IDisposable
             Length = length,
             Sender = connection,
             Arrived = System.Diagnostics.Stopwatch.GetTimestamp(),
+            Lent = connection.LendsReceived,
         };
 
         if (!_earlyTaken)
@@ -1375,12 +1376,18 @@ public partial class SessionConnectionManager : IDisposable
                 {
                     if (_early.Count < MaxEarlyMessages)
                         _early.Enqueue(raw);
+                    else
+                        raw.Release();
                     return;
                 }
             }
         }
 
-        Session?.Sync?.QueueRawIncoming(raw);
+        // the decode thread releases what it takes
+        if (Session?.Sync is { } sync)
+            sync.QueueRawIncoming(raw);
+        else
+            raw.Release();
     }
 
     // sync manager calls this on start, replays everything held then passes the rest through as it arrives

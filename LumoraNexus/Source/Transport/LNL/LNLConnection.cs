@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using System.Buffers;
 using System.Diagnostics;
 using System.Net;
 using System.Threading.Tasks;
@@ -531,8 +532,9 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
             return;
         }
 
+        // pooled and opened in place, the session hands it back once the message is read, see LNLListener
         int length = reader.AvailableBytes;
-        byte[] data = new byte[length];
+        byte[] data = ArrayPool<byte>.Shared.Rent(length);
         reader.GetBytes(data, length);
 
         // ack right away, not at the next tick. a reliable window only moves on acks
@@ -541,8 +543,9 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
 
         ReceivedBytes += (ulong)length;
         bool wasEstablished = _crypto.IsEstablished;
-        if (!_crypto.TryHandleIncoming(data, length, out var plaintext, out var response))
+        if (!_crypto.TryHandleIncoming(data, length, inPlace: true, out var plaintext, out int plaintextLength, out var response))
         {
+            ArrayPool<byte>.Shared.Return(data);
             FailReason = "LNL crypto handshake failed";
             LumoraLogger.Warn($"[lnl] Closing {Identifier}: {FailReason}");
             Close();
@@ -560,11 +563,15 @@ public class LNLConnection : IConnection, INetEventListener, INatPunchListener
             Connected?.Invoke(this);
         }
 
-        if (plaintext != null)
-            DataReceived?.Invoke(plaintext, plaintext.Length);
+        if (plaintext != null && DataReceived is { } receiver)
+            receiver(plaintext, plaintextLength);
+        else
+            ArrayPool<byte>.Shared.Return(data);
 
         reader.Recycle();
     }
+
+    public bool LendsReceived => true;
 
     public void OnNetworkReceiveUnconnected(IPEndPoint remoteEndPoint, NetPacketReader reader, UnconnectedMessageType messageType)
     {

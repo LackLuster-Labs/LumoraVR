@@ -76,8 +76,14 @@ internal sealed class LNLCryptoSession : IDisposable
     }
 
     public bool TryHandleIncoming(byte[] data, int length, out byte[]? plaintext, out byte[]? response)
+        => TryHandleIncoming(data, length, inPlace: false, out plaintext, out _, out response);
+
+    // inPlace: data is the caller's own copy of the packet. an encrypted frame is opened where it lies and moved to the
+    // front, so plaintext is data itself and plaintextLength says how much of it is the message -xlinka
+    public bool TryHandleIncoming(byte[] data, int length, bool inPlace, out byte[]? plaintext, out int plaintextLength, out byte[]? response)
     {
         plaintext = null;
+        plaintextLength = 0;
         response = null;
 
         if (data == null || length < Magic.Length + 2 || !HasMagic(data, length))
@@ -92,7 +98,7 @@ internal sealed class LNLCryptoSession : IDisposable
         {
             ClientHello => TryHandleClientHello(data, length, out response),
             ServerHello => TryHandleServerHello(data, length),
-            EncryptedFrame => TryDecrypt(data, length, out plaintext),
+            EncryptedFrame => TryDecrypt(data, length, inPlace, out plaintext, out plaintextLength),
             _ => false,
         };
     }
@@ -227,9 +233,10 @@ internal sealed class LNLCryptoSession : IDisposable
         }
     }
 
-    private bool TryDecrypt(byte[] data, int length, out byte[]? plaintext)
+    private bool TryDecrypt(byte[] data, int length, bool inPlace, out byte[]? plaintext, out int plaintextLength)
     {
         plaintext = null;
+        plaintextLength = 0;
         if (!IsEstablished || _receiveKey == null || _receiveNonceBase == null)
             return false;
         if (length < EncryptedHeaderLen + TagLen)
@@ -242,7 +249,9 @@ internal sealed class LNLCryptoSession : IDisposable
         ulong sequence = BinaryPrimitives.ReadUInt64BigEndian(data.AsSpan(6, 8));
         Span<byte> nonce = stackalloc byte[NonceLen];
         BuildNonce(_receiveNonceBase, sequence, nonce);
-        var plain = new byte[cipherLen];
+        // in place the cipher text and plain text are the very same bytes, which the cipher allows, a partial overlap
+        // it doesn't
+        var plain = inPlace ? data : new byte[cipherLen];
 
         try
         {
@@ -250,7 +259,7 @@ internal sealed class LNLCryptoSession : IDisposable
                 nonce,
                 data.AsSpan(EncryptedHeaderLen, cipherLen),
                 data.AsSpan(EncryptedHeaderLen + cipherLen, TagLen),
-                plain,
+                inPlace ? plain.AsSpan(EncryptedHeaderLen, cipherLen) : plain,
                 data.AsSpan(0, EncryptedHeaderLen));
         }
         catch (CryptographicException)
@@ -258,7 +267,10 @@ internal sealed class LNLCryptoSession : IDisposable
             return false;
         }
 
+        if (inPlace)
+            Buffer.BlockCopy(data, EncryptedHeaderLen, data, 0, cipherLen);
         plaintext = plain;
+        plaintextLength = cipherLen;
         return true;
     }
 

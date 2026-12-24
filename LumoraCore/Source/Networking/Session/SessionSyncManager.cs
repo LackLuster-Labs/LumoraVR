@@ -506,6 +506,11 @@ public partial class SessionSyncManager : IDisposable
                 {
                     LumoraLogger.Error($"[Sync] DecodeLoop: Exception decoding message: {ex.Message}");
                 }
+                finally
+                {
+                    // every decoder copies what it keeps, so a lent array goes back as soon as its message is read
+                    rawMessage.Release();
+                }
             }
         }
 
