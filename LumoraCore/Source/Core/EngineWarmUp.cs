@@ -40,7 +40,10 @@ public static class EngineWarmUp
             Physics.ShapeBuildQueue.Prestart();
             if (RuntimeFeature.IsDynamicCodeCompiled)
                 PrepareOneShot();
-            LumoraLogger.Log($"Warm-up: node registries and {types} worker types ready in {Stopwatch.GetElapsedTime(start).TotalMilliseconds:0} ms");
+            // last, so nothing in it can stop the collider workers or the one-shot sounds. a standalone or a phone has no
+            // ahead-of-time code to start from and what it costs there is unmeasured, so those stay as they were -xlinka
+            int members = Engine.UseConstrainedResources ? 0 : WorkerInitializer.PrepareSyncMembers();
+            LumoraLogger.Log($"Warm-up: node registries, {types} worker types and {members} sync member methods ready in {Stopwatch.GetElapsedTime(start).TotalMilliseconds:0} ms");
         }
         catch (Exception ex)
         {

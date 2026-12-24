@@ -71,6 +71,103 @@ internal static class WorkerInitializer
         info.FillSyncMembers(empty, new ISyncMember?[info.SyncMemberFields.Length]);
     }
 
+    // what an arriving avatar's fields compile on first use, the methods a value decodes and lands through
+    private static readonly HashSet<string> MemberPath = new(StringComparer.Ordinal)
+    {
+        "InternalDecodeDelta", "InternalDecodeFull", "InternalSetValue", "OnLinkStateChanged", "SyncElementChanged",
+        "ValueChanged", "add_Changed", "set_Value", "SetupValueSetHook", "get_HookSetup", "add_OnChanged", "set_Holds",
+        "EnsureCapacity", "add_ArrayChanged", "get_IsDriving", "set_LocalValueOnly",
+    };
+
+    private static readonly HashSet<string> CoderPath = new(StringComparer.Ordinal) { "Decode", "GetDefault", "Equals", "TryDecodeDirect" };
+
+    private const BindingFlags Declared = BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static
+        | BindingFlags.Public | BindingFlags.NonPublic;
+
+    // the closed sync member types the warmed worker fields use, compiled here. an arriving avatar compiled every one
+    // on the sync thread inside the one-go apply. value-type arguments only, shared code for references is precompiled
+    // already. returns how many methods it compiled -xlinka
+    internal static int PrepareSyncMembers()
+    {
+        if (!RuntimeFeature.IsDynamicCodeCompiled)
+            return 0;
+        var levels = new HashSet<Type>();
+        var arguments = new HashSet<Type>();
+        int prepared = 0;
+        foreach (var info in Cache.Values)
+        {
+            foreach (var field in info.SyncMemberFields)
+            {
+                for (var level = field.FieldType; level != null && level != typeof(object); level = level.BaseType)
+                {
+                    if (!level.IsConstructedGenericType || level.ContainsGenericParameters || !levels.Add(level))
+                        continue;
+                    bool valueArgument = false;
+                    foreach (var argument in level.GenericTypeArguments)
+                    {
+                        if (argument.IsValueType)
+                        {
+                            valueArgument = true;
+                            arguments.Add(argument);
+                        }
+                    }
+                    if (!valueArgument)
+                        continue;
+                    foreach (var constructor in level.GetConstructors(Declared))
+                        prepared += Prepare(constructor.MethodHandle);
+                    foreach (var method in level.GetMethods(Declared))
+                    {
+                        if (!method.IsAbstract && !method.ContainsGenericParameters && MemberPath.Contains(method.Name))
+                            prepared += Prepare(method.MethodHandle);
+                    }
+                }
+            }
+        }
+
+        var coder = typeof(SyncCoder).GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+            .Where(m => m.IsGenericMethodDefinition && m.GetGenericArguments().Length == 1 && CoderPath.Contains(m.Name))
+            .ToArray();
+        foreach (var argument in arguments)
+        {
+            foreach (var method in coder)
+            {
+                try
+                {
+                    prepared += Prepare(method.MakeGenericMethod(argument).MethodHandle);
+                }
+                catch (ArgumentException)
+                {
+                    // a constraint the argument doesn't meet, never called with it
+                }
+            }
+            try
+            {
+                // the comparer a written value is checked against, made once here
+                var comparer = typeof(EqualityComparer<>).MakeGenericType(argument).GetProperty("Default")!.GetValue(null);
+                if (comparer?.GetType().GetMethod("Equals", new[] { argument, argument }) is { } equals)
+                    prepared += Prepare(equals.MethodHandle);
+            }
+            catch (Exception)
+            {
+                // left to its first use
+            }
+        }
+        return prepared;
+    }
+
+    private static int Prepare(RuntimeMethodHandle method)
+    {
+        try
+        {
+            RuntimeHelpers.PrepareMethod(method);
+            return 1;
+        }
+        catch (Exception)
+        {
+            return 0;
+        }
+    }
+
     internal static WorkerInitInfo GetInitInfo(IWorker worker)
     {
         if (worker == null)
