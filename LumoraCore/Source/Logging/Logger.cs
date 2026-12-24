@@ -186,7 +186,8 @@ namespace Lumora.Core.Logging
         }
 
         // console prints on the loggers thread, a print flushes stdout every line in a debug build
-        // warn and error print on the callers thread after the queue, order holds, the line before a crash isnt stuck -xlinka
+        // warn and error print on the callers thread after the queue, order holds, the line before a crash isnt stuck.
+        // with the logger thread mid batch they join its queue instead -xlinka
         private static readonly ConcurrentQueue<(LogLevel Level, string Message)> _engineQueue = new();
         private static readonly object _engineLock = new();
 
@@ -200,13 +201,27 @@ namespace Lumora.Core.Logging
 
             if (level == LogLevel.WARN || level == LogLevel.ERROR)
             {
-                lock (_engineLock)
+                // the logger thread holds the lock while it prints its batch and a warning from the world thread sat
+                // that out, 0.4 s inside a script node when a refused write warned as an avatar arrived. busy = this
+                // line joins the queue it is draining and prints straight after the ones before it -xlinka
+                if (Monitor.TryEnter(_engineLock))
                 {
-                    DrainEngineQueue();
-                    if (LogToGameEngine is { } engine)
-                        engine(level, message);
-                    else
-                        Console.WriteLine(logEntry);
+                    try
+                    {
+                        DrainEngineQueue();
+                        if (LogToGameEngine is { } engine)
+                            engine(level, message);
+                        else
+                            Console.WriteLine(logEntry);
+                    }
+                    finally
+                    {
+                        Monitor.Exit(_engineLock);
+                    }
+                }
+                else
+                {
+                    _engineQueue.Enqueue((level, message));
                 }
             }
             else
