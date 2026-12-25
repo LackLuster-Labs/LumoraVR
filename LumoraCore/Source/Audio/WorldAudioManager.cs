@@ -49,6 +49,9 @@ public sealed class WorldAudioManager : IDisposable
     private bool _lastMicrophoneSetting;
     private bool _hasMicrophoneSetting;
 
+    // the dash range pick this world last took, null till its first focus
+    private VoiceMode? _pickSeen;
+
     private AudioSpace? _space;
     private bool _disposed;
 
@@ -231,7 +234,10 @@ public sealed class WorldAudioManager : IDisposable
 
             bool isLocal = ReferenceEquals(user, localUser);
             if (isLocal)
+            {
                 ApplyLocalMicrophoneSetting(user);
+                ApplyPickedVoiceMode(user);
+            }
 
             // only the speaker or host writes this mode, host caps go through system scope so the social freeze cant reject
             // policy - xlinka
@@ -279,6 +285,24 @@ public sealed class WorldAudioManager : IDisposable
 
         if (setting && !user.IsMuted.Value)
             user.IsMuted.Value = true;
+    }
+
+    // the dash lives in userspace so its range buttons only set the userspace user, the one in the session would talk at
+    // full range forever. the focused world copies a new pick, or one it missed in the background, and only on a change
+    // so a stage mic or script that moved the mode here keeps it -xlinka
+    private void ApplyPickedVoiceMode(User user)
+    {
+        if (_world.IsUserspace || _world.Focus != World.WorldFocus.Focused)
+            return;
+        var dash = Engine.Current?.WorldManager?.UserspaceWorld?.LocalUser;
+        if (dash == null || dash.IsDisposed)
+            return;
+        var picked = dash.VoiceMode;
+        if (_pickSeen == picked)
+            return;
+        _pickSeen = picked;
+        if (user.VoiceMode != picked)
+            user.VoiceMode = picked;
     }
 
     private VoiceMode MaxAllowedFor(User user)
