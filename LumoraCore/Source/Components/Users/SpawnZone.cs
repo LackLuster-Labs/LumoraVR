@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using Lumora.Core;
 using Lumora.Core.Math;
 using Lumora.Script;
@@ -26,6 +27,49 @@ public class SpawnZone : Component
 
     // negative = unlimited
     public readonly Sync<int> Capacity;
+
+    // EVERY SPAWN ZONE A WORLD'S SLOTS HOLD, KEPT AS THEY TAKE AND DROP THEM
+    // a join looked for one by walking the whole world from the root, 28 ms in a 40 avatar world to find none. with none
+    // held there's no walk, with one under the root that one is what the walk finds, two or more walk as before.
+    // LUMORA_SPAWN_ZONE_SET=0 always walks -xlinka
+    private static readonly ConditionalWeakTable<World, HashSet<SpawnZone>> Held = new();
+    private static readonly bool UseHeld = System.Environment.GetEnvironmentVariable("LUMORA_SPAWN_ZONE_SET") != "0";
+
+    internal static void Note(World? world, SpawnZone zone, bool added)
+    {
+        if (world == null)
+            return;
+        var held = Held.GetValue(world, static _ => new HashSet<SpawnZone>());
+        if (added)
+            held.Add(zone);
+        else
+            held.Remove(zone);
+    }
+
+    // the same zone root.GetComponentInChildren<SpawnZone>() gives: the walk reaches the one held zone exactly when
+    // every slot above it sits in its parent's child lists up to root
+    public static SpawnZone? FirstUnder(Slot root)
+    {
+        var world = root.World;
+        if (world == null || !UseHeld)
+            return root.GetComponentInChildren<SpawnZone>();
+        if (!Held.TryGetValue(world, out var held) || held.Count == 0)
+            return null;
+        if (held.Count > 1)
+            return root.GetComponentInChildren<SpawnZone>();
+        foreach (var only in held)
+        {
+            for (var at = only.Slot; at != null; at = at.Parent)
+            {
+                if (ReferenceEquals(at, root))
+                    return only;
+                var up = at.Parent;
+                if (up == null || !(up.Children.Contains(at) || up.LocalChildren.Contains(at)))
+                    return null;
+            }
+        }
+        return null;
+    }
 
     public SpawnZone()
     {

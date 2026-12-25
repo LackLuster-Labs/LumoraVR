@@ -37,7 +37,7 @@ internal static class FallRespawn
         if (root == null)
             return float3.Zero;
         var spawn = root.GetComponentInChildren<UserSpawnPoint>();
-        var area = spawn?.Slot.GetComponent<SpawnZone>() ?? root.GetComponentInChildren<SpawnZone>();
+        var area = spawn?.Slot.GetComponent<SpawnZone>() ?? SpawnZone.FirstUnder(root);
         if (area != null && area.CanSpawnUser())
             return area.PickSpawnPoint();
         if (spawn?.Slot != null)

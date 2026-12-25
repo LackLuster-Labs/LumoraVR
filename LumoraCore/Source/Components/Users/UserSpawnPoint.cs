@@ -79,7 +79,7 @@ public class UserSpawnPoint : Component, IWorldEventReceiver
 
             // a SpawnZone here or anywhere in the world picks a point away from other users. without one
             // users stack on this slot
-            var area = Slot.GetComponent<SpawnZone>() ?? World.RootSlot.GetComponentInChildren<SpawnZone>();
+            var area = Slot.GetComponent<SpawnZone>() ?? SpawnZone.FirstUnder(World.RootSlot);
             if (area != null && area.CanSpawnUser())
             {
                 userSlot.LocalPosition.Value = World.RootSlot.GlobalPointToLocal(area.PickSpawnPoint());

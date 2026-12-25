@@ -1604,6 +1604,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         }
 
         World?.RegisterComponent(component);
+        if (component is SpawnZone zone)
+            SpawnZone.Note(World, zone, added: true);
         OnComponentAdded?.Invoke(this, component);
         RaiseSubtreeStructureChanged();
         OnChanged();
@@ -1616,6 +1618,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
         _components.Remove(component);
         World?.UnregisterComponent(component);
+        if (component is SpawnZone zone)
+            SpawnZone.Note(World, zone, added: false);
         OnComponentRemoved?.Invoke(this, component);
         RaiseSubtreeStructureChanged();
         OnChanged();
