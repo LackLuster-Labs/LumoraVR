@@ -183,6 +183,10 @@ public static class UnityImportLocale
         => "Import.Unity.PostFilmic".AsLocale("Drawn with the Filmic tone curve in place of the package's own: {0}", names);
     public static LocaleText PostFalloff(string names)
         => "Import.Unity.PostFalloff".AsLocale("These zones fade in a straight line where the package faded them on a curve: {0}", names);
+    public static LocaleText PostUnreadEffects(string settings)
+        => "Import.Unity.PostUnreadEffects".AsLocale("Post processing settings that do not come in: {0}", settings);
+    public static LocaleText PostBloomApproximate(string names)
+        => "Import.Unity.PostBloomApproximate".AsLocale("Bloom strength and spread come in close but not exact: {0}", names);
     public static LocaleText PostShapesBoxed(string names)
         => "Import.Unity.PostShapesBoxed".AsLocale("Zones made of several colliders come in as one box round them: {0}", names);
     public static LocaleText PostApproximate(string names)

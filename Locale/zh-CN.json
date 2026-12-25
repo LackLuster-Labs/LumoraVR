@@ -1466,6 +1466,8 @@
     "Import.Unity.PostFalloff": "这些区域按直线渐隐，包中原本按曲线渐隐：{0}",
     "Import.Unity.PostShapesBoxed": "由多个碰撞体组成的区域以包围它们的一个盒子导入：{0}",
     "Import.Unity.PostApproximate": "全范围调色以近似方式导入，并不完全一致：{0}",
+    "Import.Unity.PostUnreadEffects": "未导入的后期处理设置：{0}",
+    "Import.Unity.PostBloomApproximate": "泛光的强度和扩散以近似方式导入，并不完全一致：{0}",
     "Import.Unity.MaterialsSet": "{0, plural, one {项目中设置了 # 个材质} other {项目中设置了 # 个材质}}",
     "Import.Unity.Model": "模型",
     "Import.Unity.ModelFile": "模型文件 {0}",

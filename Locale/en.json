@@ -1466,6 +1466,8 @@
     "Import.Unity.PostFalloff": "These zones fade in a straight line where the package faded them on a curve: {0}",
     "Import.Unity.PostShapesBoxed": "Zones made of several colliders come in as one box round them: {0}",
     "Import.Unity.PostApproximate": "Full range colour grading comes in close but not exact: {0}",
+    "Import.Unity.PostUnreadEffects": "Post processing settings that do not come in: {0}",
+    "Import.Unity.PostBloomApproximate": "Bloom strength and spread come in close but not exact: {0}",
     "Import.Unity.MaterialsSet": "{0, plural, one {# material set in the project} other {# materials set in the project}}",
     "Import.Unity.Model": "Model",
     "Import.Unity.ModelFile": "Model file {0}",

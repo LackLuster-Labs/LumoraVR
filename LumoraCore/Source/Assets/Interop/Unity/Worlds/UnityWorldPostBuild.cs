@@ -45,11 +45,11 @@ internal static class UnityWorldPostBuild
 
     // world thread, from the build as it meets the volume's component. a fault here leaves the world without that
     // volume, never without the rest of the build
-    public static void Attach(UnityPostImport import, UnityDocument doc, Slot slot, Func<Slot> tables)
+    public static void Attach(UnityPostImport import, UnityDocument doc, Slot slot, Func<Slot> tables, Func<string, ImageProvider?> picture)
     {
         try
         {
-            Build(import, doc, slot, tables);
+            Build(import, doc, slot, tables, picture);
         }
         catch (Exception ex)
         {
@@ -57,7 +57,7 @@ internal static class UnityWorldPostBuild
         }
     }
 
-    private static void Build(UnityPostImport import, UnityDocument doc, Slot slot, Func<Slot> tables)
+    private static void Build(UnityPostImport import, UnityDocument doc, Slot slot, Func<Slot> tables, Func<string, ImageProvider?> picture)
     {
         var volume = import.Volumes.FirstOrDefault(v => ReferenceEquals(v.Doc, doc));
         if (volume is not { Carry: true })
@@ -70,6 +70,7 @@ internal static class UnityWorldPostBuild
             post.Tonemap.Value = CurveOf(world);
             post.Priority.Value = Whole(volume.Priority);
             Grade(slot, world.ExposureEV != 0f ? world.ExposureEV : null, world.TableUri, world.CellCentred, import, tables);
+            Light(slot, volume.Bloom, null, volume.Occlusion, null, picture);
             return;
         }
         if (volume.Look is not { } look)
@@ -108,6 +109,50 @@ internal static class UnityWorldPostBuild
         zone.Weight.Value = volume.Weight;
         zone.Priority.Value = Whole(volume.Priority);
         Grade(host, exposure, table, look.CellCentred, import, tables);
+        Light(host, volume.Bloom, import.GlobalBloom, volume.Occlusion, import.GlobalOcclusion, picture);
+    }
+
+    // the world's bloom and occlusion whole, a zone's only where they differ from the world's and off where the zone
+    // turns them off
+    private static void Light(Slot slot, UnityPostBloom? bloom, UnityPostBloom? under, UnityPostOcclusion? occlusion, UnityPostOcclusion? underOcclusion,
+        Func<string, ImageProvider?> picture)
+    {
+        if (bloom != null && !bloom.SameAs(under))
+        {
+            var glow = slot.AttachComponent<BloomEffect>();
+            if (under == null || bloom.Intensity != under.Intensity)
+                glow.Intensity.Value = bloom.Intensity;
+            if (under == null || bloom.Threshold != under.Threshold)
+                glow.Threshold.Value = bloom.Threshold;
+            if (under == null || bloom.Softness != under.Softness)
+                glow.Softness.Value = bloom.Softness;
+            if (under == null || bloom.Spread != under.Spread)
+                glow.Spread.Value = bloom.Spread;
+            if (under == null || bloom.Clamp != under.Clamp)
+                glow.Clamp.Value = bloom.Clamp;
+            if (under == null || bloom.Tint != under.Tint)
+                glow.Tint.Value = new colorHDR(bloom.Tint.x, bloom.Tint.y, bloom.Tint.z, 1f);
+            if (under == null || bloom.DirtIntensity != under.DirtIntensity)
+                glow.DirtIntensity.Value = bloom.DirtIntensity;
+            if (bloom.Dirt != null && bloom.Dirt != under?.Dirt && picture(bloom.Dirt) is { } dirt)
+                glow.Dirt.Target = dirt;
+            // both formats lay the glow on top
+            if (under == null)
+                glow.Blend.Value = BloomBlend.Additive;
+        }
+        else if (bloom == null && under != null)
+            slot.AttachComponent<BloomEffect>().Intensity.Value = 0f;
+
+        if (occlusion != null && !occlusion.SameAs(underOcclusion))
+        {
+            var shade = slot.AttachComponent<AmbientOcclusionEffect>();
+            if (underOcclusion == null || occlusion.Intensity != underOcclusion.Intensity)
+                shade.Intensity.Value = occlusion.Intensity;
+            if (occlusion.Radius is { } radius && radius != underOcclusion?.Radius)
+                shade.Radius.Value = radius;
+        }
+        else if (occlusion == null && underOcclusion != null)
+            slot.AttachComponent<AmbientOcclusionEffect>().Intensity.Value = 0f;
     }
 
     private static void Grade(Slot slot, float? exposure, Uri? table, bool cellCentred, UnityPostImport import, Func<Slot> tables)
@@ -156,6 +201,9 @@ internal static class UnityWorldPostBuild
 
     private static int Whole(float priority) => (int)System.Math.Clamp(MathF.Round(priority), -1_000_000f, 1_000_000f);
 
+    // effects that come in beside the grade
+    private static readonly HashSet<string> Comes = new(StringComparer.Ordinal) { "Bloom", "AmbientOcclusion" };
+
     // what the import report says about the volumes, the ones left out and what the carried ones lose
     public static IEnumerable<string> Notes(UnityPostImport import)
     {
@@ -176,7 +224,7 @@ internal static class UnityWorldPostBuild
 
         var applying = import.Volumes.Where(v => v.Enabled && v.SeenByCamera).ToList();
         var waiting = applying.SelectMany(v => v.Effects)
-            .Where(e => e.Active && !UnityPostGrade.IsGrading(e.Name) && e.Overridden.Any(p => p.Name != "enabled"))
+            .Where(e => e.Active && !UnityPostGrade.IsGrading(e.Name) && !Comes.Contains(e.Name) && e.Overridden.Any(p => p.Name != "enabled"))
             .Select(e => e.Name).Distinct().ToList();
         if (waiting.Count > 0)
             yield return UnityImportLocale.PostWaiting(string.Join(", ", waiting)).Resolve();
@@ -186,6 +234,14 @@ internal static class UnityWorldPostBuild
         var unread = looks.SelectMany(l => l.Unread).Distinct().ToList();
         if (unread.Count > 0)
             yield return UnityImportLocale.PostUnread(string.Join(", ", unread)).Resolve();
+
+        var dropped = carried.SelectMany(v => (v.Bloom?.Unread ?? new List<string>()).Concat(v.Occlusion?.Unread ?? new List<string>())).Distinct().ToList();
+        if (dropped.Count > 0)
+            yield return UnityImportLocale.PostUnreadEffects(string.Join(", ", dropped)).Resolve();
+
+        var glowing = carried.Where(v => v.Bloom != null && (v.Global || UnityWorldPost.BloomDiffers(v, import))).ToList();
+        if (glowing.Count > 0)
+            yield return UnityImportLocale.PostBloomApproximate(Names(glowing)).Resolve();
 
         var filmic = carried.Where(v => v.Global && import.GlobalLook is { FullRange: true, Curve: UnityPostCurve.Neutral or UnityPostCurve.Custom }).ToList();
         if (filmic.Count > 0)

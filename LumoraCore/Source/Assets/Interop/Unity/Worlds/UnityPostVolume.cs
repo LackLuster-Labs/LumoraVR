@@ -28,6 +28,8 @@ internal sealed class UnityPostVolume
     public readonly List<UnityPostShape> Shapes = new();
     public readonly List<UnityPostEffect> Effects = new();
     public UnityPostLook? Look;
+    public UnityPostBloom? Bloom;
+    public UnityPostOcclusion? Occlusion;
     public bool Carry;
     public UnityPostLeftOut LeftOut;
     public Slot? Slot;

@@ -88,6 +88,7 @@ public static class UnityWorldImporter
 
             watch.Restart();
             var extraTextures = new List<(string, bool)>();
+            extraTextures.AddRange(UnityWorldPost.Pictures(post).Select(guid => (guid, false)));
             foreach (var terrain in terrains)
                 extraTextures.AddRange(terrain.TexturesWanted());
             extraTextures.AddRange(scripts.WantedTextures.Select(guid => (guid, false)));

@@ -1466,6 +1466,8 @@
     "Import.Unity.PostFalloff": "패키지에서는 곡선으로 흐려지던 이 영역들이 직선으로 흐려져요: {0}",
     "Import.Unity.PostShapesBoxed": "여러 콜라이더로 이루어진 영역은 이를 감싸는 상자 하나로 가져와요: {0}",
     "Import.Unity.PostApproximate": "전체 범위 색 보정은 비슷하게 가져오지만 똑같지는 않아요: {0}",
+    "Import.Unity.PostUnreadEffects": "가져오지 않는 후처리 설정: {0}",
+    "Import.Unity.PostBloomApproximate": "블룸의 세기와 퍼짐은 비슷하게 가져오지만 똑같지는 않아요: {0}",
     "Import.Unity.MaterialsSet": "{0, plural, one {프로젝트에서 설정된 머티리얼 #개} other {프로젝트에서 설정된 머티리얼 #개}}",
     "Import.Unity.Model": "모델",
     "Import.Unity.ModelFile": "모델 파일 {0}",

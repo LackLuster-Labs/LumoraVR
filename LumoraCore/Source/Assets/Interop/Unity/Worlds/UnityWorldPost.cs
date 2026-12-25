@@ -267,6 +267,8 @@ internal static class UnityWorldPost
         UnityPostTable? Table(string key) => ReadTable(archive, import, key);
 
         import.GlobalLook = UnityPostGrade.Bake(UnityPostGrade.Settle(Layers(globals, null)), Table);
+        import.GlobalBloom = UnityPostBloom.Settle(Layers(globals, null));
+        import.GlobalOcclusion = UnityPostOcclusion.Settle(Layers(globals, null));
         foreach (var volume in import.Volumes)
         {
             if (!volume.Enabled || !volume.SeenByCamera)
@@ -274,10 +276,14 @@ internal static class UnityWorldPost
             if (volume.Global)
             {
                 volume.Look = import.GlobalLook;
+                volume.Bloom = import.GlobalBloom;
+                volume.Occlusion = import.GlobalOcclusion;
                 continue;
             }
-            var stack = globals.Where(g => g.Priority <= volume.Priority).Append(volume).Concat(globals.Where(g => g.Priority > volume.Priority));
+            var stack = globals.Where(g => g.Priority <= volume.Priority).Append(volume).Concat(globals.Where(g => g.Priority > volume.Priority)).ToList();
             volume.Look = UnityPostGrade.Bake(UnityPostGrade.Settle(Layers(stack, volume)), Table);
+            volume.Bloom = UnityPostBloom.Settle(Layers(stack, volume));
+            volume.Occlusion = UnityPostOcclusion.Settle(Layers(stack, volume));
         }
         Decide(import, globals);
     }
@@ -287,7 +293,7 @@ internal static class UnityWorldPost
     private static void Decide(UnityPostImport import, List<UnityPostVolume> globals)
     {
         var world = import.GlobalLook;
-        bool worldCarries = world != null && HasAnything(world);
+        bool worldCarries = world != null && HasAnything(world) || import.GlobalBloom != null || import.GlobalOcclusion != null;
         var host = worldCarries ? globals.LastOrDefault(v => v.Effects.Count > 0) ?? globals.LastOrDefault() : null;
         foreach (var volume in import.Volumes)
         {
@@ -295,7 +301,8 @@ internal static class UnityWorldPost
                 : !volume.SeenByCamera ? UnityPostLeftOut.Unseen
                 : volume.Global ? volume == host ? UnityPostLeftOut.None : worldCarries ? UnityPostLeftOut.Merged : UnityPostLeftOut.Nothing
                 : !volume.Shapes.Any(s => s.Kind != UnityPostShapeKind.Mesh) ? UnityPostLeftOut.MeshShape
-                : volume.Look != null && Differs(volume.Look, world) ? UnityPostLeftOut.None
+                : volume.Look != null && Differs(volume.Look, world) || BloomDiffers(volume, import) || OcclusionDiffers(volume, import)
+                    ? UnityPostLeftOut.None
                 : UnityPostLeftOut.Nothing;
             volume.Carry = volume.LeftOut == UnityPostLeftOut.None;
             if (volume.Carry)
@@ -304,6 +311,17 @@ internal static class UnityWorldPost
     }
 
     public static bool Carries(UnityDocument d) => Carried.TryGetValue(d, out _);
+
+    // a zone turning bloom or occlusion off where the world has it differs too
+    public static bool BloomDiffers(UnityPostVolume volume, UnityPostImport import)
+        => volume.Bloom == null ? import.GlobalBloom != null : !volume.Bloom.SameAs(import.GlobalBloom);
+
+    public static bool OcclusionDiffers(UnityPostVolume volume, UnityPostImport import)
+        => volume.Occlusion == null ? import.GlobalOcclusion != null : !volume.Occlusion.SameAs(import.GlobalOcclusion);
+
+    // pictures the profiles name that the build has to have loaded, bloom dirt
+    public static IEnumerable<string> Pictures(UnityPostImport import)
+        => import.Volumes.Where(v => v.Carry).Select(v => v.Bloom?.Dirt).Where(d => !string.IsNullOrEmpty(d)).Select(d => d!).Distinct();
 
     private static bool HasAnything(UnityPostLook look) => look.Table != null || look.ExposureEV != 0f || look.FullRange && look.Curve != UnityPostCurve.None;
 

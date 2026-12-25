@@ -15,6 +15,8 @@ internal sealed class UnityPostImport
     public readonly List<UnityPostVolume> Volumes = new();
     public readonly Dictionary<string, UnityPostTable> Tables = new(StringComparer.OrdinalIgnoreCase);
     public UnityPostLook? GlobalLook;
+    public UnityPostBloom? GlobalBloom;
+    public UnityPostOcclusion? GlobalOcclusion;
 
     // one stored table per address, shared by everything that grades with it
     public readonly Dictionary<Uri, StoredVolumeTexture> Stored = new();

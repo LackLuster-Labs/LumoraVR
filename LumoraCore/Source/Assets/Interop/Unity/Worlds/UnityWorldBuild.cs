@@ -278,7 +278,7 @@ internal sealed class UnityWorldBuild
                 else if (UnityWorldPost.IsVolume(d))
                 {
                     if (Post != null)
-                        UnityWorldPostBuild.Attach(Post, d, slot, PostTables);
+                        UnityWorldPostBuild.Attach(Post, d, slot, PostTables, Texture);
                 }
                 else if (UnityWorldUiControls.Add(node, d, slot, _stats, OptionPicture))
                 {

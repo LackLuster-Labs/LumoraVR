@@ -1451,6 +1451,8 @@
     "Import.Unity.PostFalloff": "Diese Zonen blenden geradlinig aus, wo das Paket sie in einer Kurve ausblendete: {0}",
     "Import.Unity.PostShapesBoxed": "Zonen aus mehreren Collidern kommen als eine Box um sie herum an: {0}",
     "Import.Unity.PostApproximate": "Farbabstimmung im vollen Bereich kommt nah, aber nicht exakt an: {0}",
+    "Import.Unity.PostUnreadEffects": "Einstellungen der Nachbearbeitung, die nicht übernommen werden: {0}",
+    "Import.Unity.PostBloomApproximate": "Stärke und Ausbreitung des Bloom kommen nah, aber nicht exakt an: {0}",
     "Import.Unity.MaterialsSet": "{0, plural, one {# Material im Projekt gesetzt} other {# Materialien im Projekt gesetzt}}",
     "Import.Unity.Model": "Modell",
     "Import.Unity.ModelFile": "Modelldatei {0}",
