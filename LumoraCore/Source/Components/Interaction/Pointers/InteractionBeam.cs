@@ -2340,6 +2340,7 @@ public sealed class InteractionBeam : Component
     // the dash drawn flat over the window covers every panel, otherwise a camera panel nearer than its pointer plane
     // takes the clicks through it
     // drawn in the view the dash sorts under the panels, so a panel there takes the beam even from behind it - xlinka
+    // the desktop notices draw over even the flat dash, so a notice keeps its hit
     private void KeepDrawnOnTop()
     {
         int dash = -1;
@@ -2357,8 +2358,11 @@ public sealed class InteractionBeam : Component
         var top = _hitBuffer[dash];
         if (top.Target is DashSurfacePortal { DrawnOverView: true })
         {
-            _hitBuffer.Clear();
-            _hitBuffer.Add(top);
+            for (int i = _hitBuffer.Count - 1; i >= 0; i--)
+            {
+                if (i != dash && _hitBuffer[i].Target is not DesktopNoticePortal)
+                    _hitBuffer.RemoveAt(i);
+            }
         }
         else if (panel)
         {
