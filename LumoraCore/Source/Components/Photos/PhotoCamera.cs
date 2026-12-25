@@ -837,13 +837,15 @@ public class PhotoCamera : Component
         Paint(lensSlot, lens, new colorHDR(0.03f, 0.03f, 0.035f, 1f), 0.9f);
 
         var screenSlot = _bodyParts.AddLocalSlot("Screen");
+        // a quad reads from +Z, the side the renderer calls its back, so no half turn and Front culling, or the back of
+        // the camera shows the lens's view mirrored -xlinka
         screenSlot.LocalPosition.Value = new float3(0f, 0f, BodyDepth * 0.5f + 0.0008f);
-        screenSlot.LocalRotation.Value = floatQ.AxisAngle(float3.Up, MathF.PI);
         var screen = screenSlot.AttachComponent<QuadMesh>();
         screen.Size.Value = new float2(BodyWidth * 0.86f, BodyWidth * 0.86f / Aspect);
         var screenRenderer = screenSlot.AttachComponent<MeshRenderer>();
         screenRenderer.Mesh.Target = screen;
         _screenMaterial = screenSlot.AttachComponent<UnlitMaterial>();
+        _screenMaterial.Culling.Value = Culling.Front;
         _screenMaterial.BaseColor.Value = _feedTexture != null ? colorHDR.White : new colorHDR(0.02f, 0.02f, 0.025f, 1f);
         if (_feedTexture != null)
             _screenMaterial.BaseTexture.Target = _feedTexture;
