@@ -833,6 +833,7 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
                 standard.Transparency = BaseMaterial3D.TransparencyEnum.Alpha;
             standard.DepthDrawMode = BaseMaterial3D.DepthDrawModeEnum.Always;
             standard.NoDepthTest = !depthTest;
+            standard.DisableFog = true;
         }
         else if (duplicate is ShaderMaterial shaderMaterial && shaderMaterial.Shader is { } shader)
         {

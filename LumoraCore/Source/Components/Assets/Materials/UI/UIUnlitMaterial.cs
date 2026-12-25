@@ -188,8 +188,9 @@ public class UIUnlitMaterial : MaterialProvider, ICommonMaterial
             _ => "blend_mix, ",
         });
         sb.Append(writes ? "depth_draw_always" : "depth_draw_never");
+        // over everything means over the fog too, same as UI_UnlitOverlay
         if (overlay)
-            sb.Append(", depth_test_disabled");
+            sb.Append(", depth_test_disabled, fog_disabled");
         sb.Append(", ").Append(overlay ? "cull_disabled" : culling switch
         {
             Assets.Culling.Back => "cull_front",

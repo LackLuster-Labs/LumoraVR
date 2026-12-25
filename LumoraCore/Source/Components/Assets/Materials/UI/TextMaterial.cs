@@ -193,8 +193,9 @@ public class TextMaterial : MaterialProvider, ICommonMaterial
 
         var sb = new StringBuilder("shader_type spatial;\nrender_mode unshaded, blend_mix, ", 200);
         sb.Append(depth ? "depth_draw_always, " : "depth_draw_never, ");
+        // over everything means over the fog too, same as UI_TextOverlay
         if (overAll)
-            sb.Append("depth_test_disabled, ");
+            sb.Append("depth_test_disabled, fog_disabled, ");
         sb.Append(culling switch
         {
             Assets.Culling.Back => "cull_front",

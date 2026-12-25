@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode unshaded, blend_mix, depth_test_disabled, depth_draw_never, cull_disabled, shadows_disabled;
+render_mode unshaded, blend_mix, depth_test_disabled, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 // the simple menu on a panel of its own, as captured. its back is one solid colour, a hand turns it round and mirrored
 // text looks broken - xlinka
 uniform sampler2D dash_tex : source_color, filter_linear, repeat_disable;

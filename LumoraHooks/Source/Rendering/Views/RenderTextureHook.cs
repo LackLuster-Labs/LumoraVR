@@ -271,6 +271,15 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
         env.SsilEnabled = false;
         env.SsrEnabled = false;
         env.SdfgiEnabled = false;
+        // the copy is only here for its light. the world's grade, the viewer's bloom and the fog belong to the room, a
+        // dash or panel picture that keeps them gets graded twice on its way into the eye - xlinka
+        env.TonemapMode = global::Godot.Environment.ToneMapper.Linear;
+        env.TonemapExposure = 1f;
+        env.TonemapWhite = 1f;
+        env.AdjustmentEnabled = false;
+        env.GlowEnabled = false;
+        env.FogEnabled = false;
+        env.VolumetricFogEnabled = false;
         if (!ReferenceEquals(_camera.Environment, env))
             _camera.Environment = env;
     }

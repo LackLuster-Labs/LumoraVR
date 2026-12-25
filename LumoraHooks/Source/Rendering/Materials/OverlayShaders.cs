@@ -20,7 +20,7 @@ internal static class OverlayShaders
     private static readonly Regex ShaderType = new(@"shader_type\s+spatial\s*;", RegexOptions.Compiled);
     private static readonly Regex Include = new(@"^[ \t]*#include", RegexOptions.Compiled | RegexOptions.Multiline);
 
-    // null when source already draws over the dash or while the build compiles, ready fires on a later frame
+    // null when source already draws over the dash with no fog or while the build compiles, ready fires on a later frame
     public static Shader? For(Shader source, bool depthTest, Action<Shader> ready)
     {
         var key = (source, depthTest);
@@ -54,22 +54,23 @@ internal static class OverlayShaders
         {
             return null;
         }
-        return Build(code, depthTest);
+        return Build(code, depthTest, overlay: true);
     }
 
     // same copy from source text with depth test kept, moves an opaque material into the transparent pass when its
     // render queue needs it
     // null when the code already draws there
-    public static string? Lift(string code) => Build(code, true);
+    public static string? Lift(string code) => Build(code, true, overlay: false);
 
-    private static string? Build(string code, bool depthTest)
+    // an overlay draws over the room so the room's fog stays off it, a lift is still world content and keeps it
+    private static string? Build(string code, bool depthTest, bool overlay)
     {
         if (string.IsNullOrEmpty(code) || !ShaderType.IsMatch(code))
             return null;
         var original = code;
 
         bool transparent = WritesAlpha.IsMatch(code) || code.Contains("#define TRANSPARENT_PASS");
-        if (transparent && depthTest)
+        if (transparent && depthTest && !overlay)
             return null;
 
         if (!transparent)
@@ -86,6 +87,8 @@ internal static class OverlayShaders
             flags.Add("depth_prepass_alpha");
         if (!depthTest)
             flags.Add("depth_test_disabled");
+        if (overlay)
+            flags.Add("fog_disabled");
         var mode = RenderMode.Match(code);
         if (mode.Success)
         {
@@ -104,8 +107,8 @@ internal static class OverlayShaders
             code = code.Insert(type.Index + type.Length, $"\nrender_mode {string.Join(", ", flags)};");
         }
 
-        // a shader that already blends and ignores depth like the laser family draws over the dash as is, a copy
-        // would only recompile the same text
+        // a shader that already blends, ignores depth and skips fog draws over the dash as is, a copy would only
+        // recompile the same text
         return code == original ? null : code;
     }
 

@@ -1,6 +1,6 @@
 shader_type spatial;
 // keep uniforms in lockstep with UI_Text.gdshader or values quietly stop applying after a swap, ffs - xlinka
-render_mode unshaded, blend_mix, depth_draw_never, depth_test_disabled, cull_front;
+render_mode unshaded, blend_mix, depth_draw_never, depth_test_disabled, cull_front, fog_disabled;
 
 uniform vec4 albedo_color : source_color = vec4(1.0);
 // MIP 0 only, see UI_Text.gdshader. mips pre-average the distance field into blur -xlinka
