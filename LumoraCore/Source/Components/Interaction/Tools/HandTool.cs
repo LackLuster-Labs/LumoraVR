@@ -3122,6 +3122,9 @@ public sealed class HandTool : Tool
         if (active)
             _desktopSuppressedOn = OwnInputState();
         _desktopSuppressedOn?.SetDesktopInputSuppressed(this, active);
+        // the free camera and panel focus point with a free cursor, it stays on the load while the mouse turns it or
+        // the load rides off with the cursor
+        Engine.Current?.InputInterface?.SetCursorPinned(this, active);
         if (!active)
             _desktopSuppressedOn = null;
     }

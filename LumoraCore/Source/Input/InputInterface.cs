@@ -175,6 +175,34 @@ public class InputInterface : IDisposable
         }
     }
 
+    private readonly HashSet<object> _cursorPinOwners = new();
+
+    // a free cursor held on its spot while the mouse turns something, the motion still comes through and the pointer
+    // stays where it was
+    public bool CursorPinned
+    {
+        get
+        {
+            lock (_cursorPinOwners)
+            {
+                if (_cursorPinOwners.Count == 0)
+                    return false;
+            }
+            return CursorFree;
+        }
+    }
+
+    public void SetCursorPinned(object owner, bool pinned)
+    {
+        lock (_cursorPinOwners)
+        {
+            if (pinned)
+                _cursorPinOwners.Add(owner);
+            else
+                _cursorPinOwners.Remove(owner);
+        }
+    }
+
     private readonly bool[] _userspaceLaserActive = new bool[3];
     private readonly bool[] _userspaceLaserHasTarget = new bool[3];
     private readonly float[] _userspaceLaserHitDistance = { float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity };

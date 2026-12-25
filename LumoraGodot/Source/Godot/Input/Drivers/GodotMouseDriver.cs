@@ -128,11 +128,15 @@ public class GodotMouseDriver : IMouseDriver, IInputDriver
         // something points with the cursor like an open context menu or a pointing camera, so it stays where put and
         // clicks go to the view like on the dash. the pointer's own reticle follows it, so the system arrow only shows
         // when the reticle is off, two cursors on one spot otherwise - xlinka
+        // a pinned cursor is locked so it never wanders off or stops at the screen edge, the pointer keeps the spot it
+        // was pinned on
         else if (cursorFree)
         {
-            desiredMouseMode = Lumora.Core.EngineSettings.ReticleStyle == Lumora.Core.EngineSettings.ReticleShape.Off
-                ? global::Godot.Input.MouseModeEnum.Visible
-                : global::Godot.Input.MouseModeEnum.Hidden;
+            desiredMouseMode = Lumora.Core.Engine.Current?.InputInterface?.CursorPinned == true
+                ? global::Godot.Input.MouseModeEnum.Captured
+                : Lumora.Core.EngineSettings.ReticleStyle == Lumora.Core.EngineSettings.ReticleShape.Off
+                    ? global::Godot.Input.MouseModeEnum.Visible
+                    : global::Godot.Input.MouseModeEnum.Hidden;
             _waitForClick = false;
         }
         else if (captureWanted)

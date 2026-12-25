@@ -143,11 +143,12 @@ public partial class DesktopInput : Node3D
         if ((!DashboardToggle.IsDashboardVisible && TouchControls.Instance?.PointerActive != true && !input.CursorFree)
             || input.IsVRActive || camera == null || viewport == null)
         {
+            _pinnedAt = null;
             input.SetDesktopCursorRay(false, default, default);
             return;
         }
 
-        var mousePos = TouchControls.Instance is { PointerActive: true } touch ? touch.PointerPosition : PointerPosition(viewport, input);
+        var mousePos = TouchControls.Instance is { PointerActive: true } touch ? touch.PointerPosition : PinnedOr(viewport, input);
         var origin = camera.ProjectRayOrigin(mousePos);
         var direction = camera.ProjectRayNormal(mousePos);
         input.SetDesktopCursorRay(
@@ -175,6 +176,24 @@ public partial class DesktopInput : Node3D
     }
 
     // pad dash cursor while a pad steers it, mouse otherwise
+    // where the cursor was pinned, the locked mouse sits mid window meanwhile. it goes back there once the lock lets
+    // go, which is a frame after the pin does
+    private Vector2? _pinnedAt;
+
+    private Vector2 PinnedOr(Viewport viewport, Lumora.Core.Input.InputInterface input)
+    {
+        if (input.CursorPinned)
+            return _pinnedAt ??= PointerPosition(viewport, input);
+        if (_pinnedAt is not { } pinned)
+            return PointerPosition(viewport, input);
+        if (global::Godot.Input.MouseMode == global::Godot.Input.MouseModeEnum.Captured)
+            return pinned;
+        _pinnedAt = null;
+        if (DisplayServer.WindowIsFocused())
+            viewport.WarpMouse(pinned);
+        return pinned;
+    }
+
     private static Vector2 PointerPosition(Viewport viewport, Lumora.Core.Input.InputInterface input)
     {
         var pad = input.PadCursor;
