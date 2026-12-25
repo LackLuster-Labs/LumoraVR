@@ -24,6 +24,8 @@ public static partial class ImportDispatcher
 
     private const float FontTextSize = 0.08f;
     private const float VolumeEdge = 0.3f;
+    // the biggest grade table people make, 65 a side. its strip is about 1 MB raw
+    private const int MostRawTableSide = 65;
 
     private static bool IsOneOf(string path, string[] extensions)
     {
@@ -233,6 +235,10 @@ public static partial class ImportDispatcher
             sheet.WrapModeU.Value = TextureWrapMode.Clamp;
             sheet.WrapModeV.Value = TextureWrapMode.Clamp;
             sheet.GenerateMipmaps.Value = false;
+            // a grade table is read texel by texel, block compression stretches a 33 strip to whole 4x4 blocks and shifts
+            // the colours of the rest. big stacked volumes keep it for the memory -xlinka
+            if (texels.Width <= MostRawTableSide)
+                sheet.AllowCompression.Value = false;
             var box = slot.AttachComponent<BoxMesh>();
             box.Size.Value = new float3(VolumeEdge, VolumeEdge, VolumeEdge);
             var material = slot.AttachComponent<VolumeTextureMaterial>();
