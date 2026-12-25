@@ -720,6 +720,7 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
     private void SetSurfaceMaterial(int surface, Material? material)
     {
         material = PlugMaterials.Filter(Owner, _meshInstance, surface, material);
+        material = PeopleScreenFilters.Filter(Owner, material);
         if (!ReferenceEquals(_meshInstance!.GetSurfaceOverrideMaterial(surface), material))
             _meshInstance.SetSurfaceOverrideMaterial(surface, material);
         if (_twin == null || !_twin.Alive || !ReferenceEquals(_twinMesh, _arrayMesh))

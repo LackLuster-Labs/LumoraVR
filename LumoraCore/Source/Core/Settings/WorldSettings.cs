@@ -79,6 +79,11 @@ public sealed class WorldSettings : Component
     public readonly Sync<bool> AllowThirdPersonCamera = new();
     public readonly Sync<bool> AllowFreeCamera = new();
 
+    // post effects people bring along on avatars and items, a PostProcessing, zone, screen effect or a screen filter
+    // box someone wears. off, only what the world itself holds draws, see WorldEffectRules
+    [Group("Effects")]
+    public readonly Sync<bool> AllowPeoplesEffects = new();
+
     // the shared Worker.Load writes the members directly, so the load runs inside the edit scope or its own lock
     // refuses it -xlinka
     public override void Load(Persistence.DataTreeNode node, Persistence.LoadControl control)
@@ -119,6 +124,7 @@ public sealed class WorldSettings : Component
         StrictWorldWrites.Value = true;
         AllowThirdPersonCamera.Value = true;
         AllowFreeCamera.Value = true;
+        AllowPeoplesEffects.Value = true;
     }
 
     public override void OnAwake()
@@ -199,6 +205,7 @@ public sealed class WorldSettings : Component
         };
         ApplyStrictWrites();
         StrictWorldWrites.OnChanged += _ => ApplyStrictWrites();
+        AllowPeoplesEffects.OnChanged += _ => ApplyPeoplesEffects();
 
         // access level is live host state, a runtime change re-advertises the session and starts/stops the LAN beacon
         // gated to host and a Running world so the StartSession create-time seed cant fire before the session exists
@@ -233,6 +240,13 @@ public sealed class WorldSettings : Component
         MaxUsers.OnChanged += _ => ApplyMaxUsers();
         ApplySessionId();
         SessionId.OnChanged += _ => ApplySessionId();
+    }
+
+    // every peer, each one draws or skips people's effects itself
+    private void ApplyPeoplesEffects()
+    {
+        WorldEffectRules.Flipped();
+        Components.PostProcessing.Refresh(World);
     }
 
     private void ApplyStrictWrites()

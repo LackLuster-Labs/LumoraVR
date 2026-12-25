@@ -7,8 +7,8 @@ using Helio.UI;
 namespace Lumora.Core.Components;
 
 // a world's own grade over everything its visitors see, the curve, exposure and colour. the defaults change nothing,
-// one per world draws (highest Priority, ties to the lower RefID) and a viewer can turn world post processing off in
-// their graphics settings - xlinka
+// one per world draws (highest Priority, ties to the lower RefID, someone's own only while the world allows people's
+// effects), zones go on top of it and a viewer can turn world post processing off in the graphics settings - xlinka
 [ComponentCategory("Rendering/Post Processing")]
 public class PostProcessing : ImplementableComponent, ICustomInspectorUI
 {
@@ -120,6 +120,21 @@ public class PostProcessing : ImplementableComponent, ICustomInspectorUI
         }
     }
 
+    // its own values whole, then the effect components beside it
+    public void Contribute(PostLookLayer layer)
+    {
+        layer.Tonemap = Tonemap.Value;
+        layer.Exposure = Exposure.Value;
+        layer.WhitePoint = WhitePoint.Value;
+        layer.Brightness = Brightness.Value;
+        layer.Contrast = Contrast.Value;
+        layer.Saturation = Saturation.Value;
+        PostLookResolver.CollectEffects(Slot, layer);
+    }
+
+    // the world's switch for people's own effects moved
+    public static void Refresh(World? world) => Resolve(world);
+
     public static PostProcessing? ActiveIn(World? world)
     {
         foreach (var candidate in Snapshot(world))
@@ -143,7 +158,8 @@ public class PostProcessing : ImplementableComponent, ICustomInspectorUI
         PostProcessing? winner = null;
         foreach (var candidate in all)
         {
-            if (candidate.IsDestroyed || !candidate.Enabled || candidate.Slot == null || !candidate.Slot.IsActive)
+            if (candidate.IsDestroyed || !candidate.Enabled || candidate.Slot == null || !candidate.Slot.IsActive
+                || !WorldEffectRules.Draws(candidate))
                 continue;
             if (winner == null || candidate.Priority.Value > winner.Priority.Value
                 || (candidate.Priority.Value == winner.Priority.Value && candidate.ReferenceID < winner.ReferenceID))

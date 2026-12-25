@@ -711,6 +711,7 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
                 material = clone;
             }
             material = PlugMaterials.Filter(Owner, meshInstance, i, material)!;
+            material = PeopleScreenFilters.Filter(Owner, material)!;
             // re-setting the same material re-files the instance and re-renders every point and spot light shadow on
             // it, bloody hell -xlinka
             if (!ReferenceEquals(meshInstance.GetSurfaceOverrideMaterial(i), material))

@@ -39,6 +39,11 @@ public sealed partial class PostProcessingEffectHook : ComponentHook<PostProcess
     private MaterialAsset? _asset;
     private bool _wanted;
     private int _order;
+    // a zone on the same slot keeps it to where the zone reaches
+    private PostProcessingZoneHook? _zone;
+    private bool _personal;
+    private bool _allowed = true;
+    private int _rulesSeen = -1;
 
     public static IHook<PostProcessingEffect> Constructor() => new PostProcessingEffectHook();
 
@@ -73,6 +78,9 @@ public sealed partial class PostProcessingEffectHook : ComponentHook<PostProcess
         _asset = Owner.Material.Asset;
         _order = Owner.Order.Value;
         _wanted = Owner.Enabled && Owner.Slot?.IsActive == true && _asset != null;
+        _zone = Owner.Slot?.GetComponent<PostProcessingZone>()?.Hook as PostProcessingZoneHook;
+        _personal = WorldEffectRules.IsPersonal(Owner);
+        _rulesSeen = -1;
         // a material edit lands here through its reference
         _stale = true;
     }
@@ -86,14 +94,21 @@ public sealed partial class PostProcessingEffectHook : ComponentHook<PostProcess
         _shader = null;
         _asset = null;
         _wanted = false;
+        _zone = null;
         base.Destroy(destroyingWorld);
     }
 
     private void Frame(EffectQuad quad)
     {
+        int rules = WorldEffectRules.Version;
+        if (rules != _rulesSeen)
+        {
+            _rulesSeen = rules;
+            _allowed = !_personal || WorldEffectRules.AllowsPeoples(_world);
+        }
         var camera = Helpers.RenderHelper.ViewerCamera?.Invoke();
-        var material = _wanted && SkyEnvironment.WorldPostAllowed && camera != null && GodotObject.IsInstanceValid(camera)
-            && Lumora.Core.Engine.Current?.FocusManager?.FocusedWorld == _world
+        var material = _wanted && _allowed && SkyEnvironment.WorldPostAllowed && camera != null && GodotObject.IsInstanceValid(camera)
+            && Lumora.Core.Engine.Current?.FocusManager?.FocusedWorld == _world && InReach(camera)
             ? Current() : null;
         if (material == null || camera == null)
         {
@@ -117,6 +132,14 @@ public sealed partial class PostProcessingEffectHook : ComponentHook<PostProcess
             quad.MaterialOverride = material;
         if (!quad.Visible)
             quad.Visible = true;
+    }
+
+    private bool InReach(Camera3D camera)
+    {
+        if (_zone == null)
+            return true;
+        var at = camera.GlobalPosition;
+        return _zone.InfluenceAt(new Lumora.Core.Math.float3(at.X, at.Y, at.Z)) > 0f;
     }
 
     // null until the material draws something real, a shader still building would show as a blank screen

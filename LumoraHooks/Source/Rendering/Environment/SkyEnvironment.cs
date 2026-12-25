@@ -45,6 +45,14 @@ public static class SkyEnvironment
     // false while the viewer has world post processing off, effects read it every frame
     public static bool WorldPostAllowed => !CurrentPost.WorldPostOff;
 
+    // bumped whenever the environment the eyes draw with changes, a camera holding its own copy takes a new one
+    public static int Version { get; private set; }
+
+    // the environment drawing the focused world, null before the node exists
+    public static global::Godot.Environment? EyeEnvironment
+        => _node != null && GodotObject.IsInstanceValid(_node) && _node.Environment is { } environment
+            && GodotObject.IsInstanceValid(environment) ? environment : null;
+
     // last ApplyPostSettings write so an environment built later, sky claim or camera, starts from the same stack and
     // not the scene files
     public static PostSettings CurrentPost { get; private set; } = new()
@@ -144,6 +152,7 @@ public static class SkyEnvironment
 
         if (worldPostFlipped)
             Resolve();
+        Version++;
     }
 
     // cameras and planar views with post on take the viewer's stack and the focused world's grade, a photo looks like
@@ -153,6 +162,21 @@ public static class SkyEnvironment
         WritePost(environment, CurrentPost);
         if (_activeGrade is { } grade)
             WriteGrade(environment, in grade);
+    }
+
+    // a camera's own grade, its world's look where it stands, see WorldLook.GradeAt. null draws plain
+    public static void WritePost(global::Godot.Environment environment, WorldGrade? grade)
+    {
+        WritePost(environment, CurrentPost);
+        WriteGradeOrLinear(environment, grade);
+    }
+
+    public static void WriteGradeOrLinear(global::Godot.Environment environment, WorldGrade? grade)
+    {
+        if (grade is { } own)
+            WriteGrade(environment, in own);
+        else
+            WriteLinear(environment);
     }
 
     private static void WritePost(global::Godot.Environment environment, in PostSettings settings)
@@ -324,6 +348,7 @@ public static class SkyEnvironment
             _node.Environment = target;
         ApplyAmbient(target, focused);
         ApplyGrade(target, focused);
+        Version++;
     }
 
     // re-claiming with the same owner replaces its grade
@@ -343,7 +368,7 @@ public static class SkyEnvironment
             existing.World = world;
             existing.Grade = grade;
         }
-        Resolve();
+        Regrade();
     }
 
     public static void GradeReleased(object owner)
@@ -353,7 +378,16 @@ public static class SkyEnvironment
             if (_gradeClaims.RemoveAll(claim => ReferenceEquals(claim.Owner, owner)) == 0)
                 return;
         }
-        Resolve();
+        Regrade();
+    }
+
+    // a grade moving changes nothing else the eyes draw with, so no full resolve and no Version bump. a zone being
+    // walked through regrades every frame and every camera would copy the eye environment again each time - xlinka
+    private static void Regrade()
+    {
+        if (_node == null || !GodotObject.IsInstanceValid(_node))
+            return;
+        ApplyGrade(_node.Environment, _focus?.FocusedWorld);
     }
 
     // the focused world's grade on the environment that draws it, the one graded before goes back to plain linear

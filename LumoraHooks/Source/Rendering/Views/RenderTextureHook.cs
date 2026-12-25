@@ -28,6 +28,11 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
     private global::Godot.Environment? _cameraEnvironment;
     private global::Godot.Environment? _uiEnvironment;
 
+    private static readonly StringName EyeCopy = "lumora_eye_copy";
+    // the eye environment and world look the lens environments were built from, see TickFilming
+    private int _skySeen = -1;
+    private int _lookSeen = -1;
+
     private static readonly List<SubViewport> _liveViewports = new();
     private static readonly object _liveViewportLock = new();
 
@@ -298,7 +303,7 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
     private void ApplyCameraOverride(Lumora.Core.Assets.RenderCameraParameters p)
     {
         ReleaseUiEnvironment();
-        _cameraMask = ApplyLens(_camera, _viewport, p, ref _cameraEnvironment, layered: false);
+        _cameraMask = ApplyLens(_camera, _viewport, p, ref _cameraEnvironment, layered: false, _filmingCamera?.World);
         ApplyFilmedAlone();
 
         _onWindow = OnWindow;
@@ -316,7 +321,7 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
     // not an eye so never the eyes-only twin, unless it films as the wearer and sees what the eyes do, the twin
     // instead of the real head and no own name plate. returns the mask before the hiding groups
     private uint ApplyLens(Camera3D lens, SubViewport view, in Lumora.Core.Assets.RenderCameraParameters p,
-        ref global::Godot.Environment? environment, bool layered)
+        ref global::Godot.Environment? environment, bool layered, World? world)
     {
         lens.Projection = p.Perspective ? Camera3D.ProjectionType.Perspective : Camera3D.ProjectionType.Orthogonal;
         lens.Fov = float.IsFinite(p.FieldOfView) ? Mathf.Clamp(p.FieldOfView, 1f, 179f) : 75f;
@@ -342,12 +347,44 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
         // laid over another cameras picture keeping means see-through
         view.RenderTargetClearMode = keeps && !layered ? SubViewport.ClearMode.Never : SubViewport.ClearMode.Always;
         view.TransparentBg = keeps ? layered || _clearColor.A < 1f : !wantsSky && p.BackgroundColor.a < 1f;
-        lens.Environment = BuildCameraEnvironment(p, ref environment, layered);
+        lens.Environment = BuildCameraEnvironment(p, ref environment, layered, world);
         return mask;
     }
 
     private static bool Keeps(Lumora.Core.Components.ClearMode clear)
         => clear is Lumora.Core.Components.ClearMode.DepthOnly or Lumora.Core.Components.ClearMode.Nothing;
+
+    // a sky swap or the viewer's stack moves every lens, a world's look only the ones with post on
+    private void RefreshEnvironments()
+    {
+        int sky = SkyEnvironment.Version, look = WorldLook.Version;
+        bool skyMoved = sky != _skySeen;
+        bool lookMoved = look != _lookSeen;
+        _skySeen = sky;
+        _lookSeen = look;
+        if (!skyMoved && !(lookMoved && FilmsPost()))
+            return;
+        if (_cameraOverride is { } own && _camera != null && GodotObject.IsInstanceValid(_camera))
+            _camera.Environment = BuildCameraEnvironment(own, ref _cameraEnvironment, false, _filmingCamera?.World);
+        foreach (var part in _parts)
+        {
+            if (ReferenceEquals(part, _base) || part.Lens == null || !GodotObject.IsInstanceValid(part.Lens))
+                continue;
+            part.Lens.Environment = BuildCameraEnvironment(part.P, ref part.Environment, true, part.Owner.World);
+        }
+    }
+
+    private bool FilmsPost()
+    {
+        if (_cameraOverride is { PostProcessing: true })
+            return true;
+        foreach (var part in _parts)
+        {
+            if (part.P.PostProcessing)
+                return true;
+        }
+        return false;
+    }
 
     private bool _onWindow;
 
@@ -410,18 +447,28 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
             _camera.CullMask = Helpers.CameraHiding.ViewMask(_cameraMask, _ownHidingSeen);
     }
 
-    // null inherits the worlds environment, for Clear = Skybox with post-processing on, sky and tonemapper live there
-    // everything else gets its own. a sky-clearing one borrows the worlds Sky resource or clears to nothing -xlinka
+    // post on films the camera's own world as it looks where the camera stands, its PostProcessing and zones there, so a
+    // photo looks like the place it was taken. a sky camera with post and reflections copies the eye's environment for
+    // its sky, light and the viewer's stack, the others each build one and borrow the world's Sky resource -xlinka
     private global::Godot.Environment? BuildCameraEnvironment(in Lumora.Core.Assets.RenderCameraParameters p,
-        ref global::Godot.Environment? held, bool layered)
+        ref global::Godot.Environment? held, bool layered, World? world)
     {
         bool wantsSky = p.Clear == Lumora.Core.Components.ClearMode.Skybox;
-        if (wantsSky && p.PostProcessing && !p.StudioLight && p.ScreenSpaceReflections)
+        var grade = p.PostProcessing ? WorldLook.GradeAt(world, new Vector3(p.Position.x, p.Position.y, p.Position.z)) : null;
+        if (wantsSky && p.PostProcessing && !p.StudioLight && p.ScreenSpaceReflections && SkyEnvironment.EyeEnvironment is { } eye)
         {
-            held = null;
-            return null;
+            var copy = held ??= new global::Godot.Environment();
+            copy.CopyFromResource(eye);
+            copy.SetMeta(EyeCopy, true);
+            // indirect light only knows the camera's own picture, same as every other camera
+            copy.SsilEnabled = false;
+            SkyEnvironment.WriteGradeOrLinear(copy, grade);
+            return copy;
         }
 
+        // a copy carries the eye's fog, glow levels and the rest, the build below only sets its own share
+        if (held != null && held.HasMeta(EyeCopy))
+            held = null;
         var env = held ??= new global::Godot.Environment();
         env.Sky = null;
         env.AmbientLightSource = global::Godot.Environment.AmbientSource.Bg;
@@ -454,7 +501,7 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
         // linear read of the scene
         if (p.PostProcessing)
         {
-            SkyEnvironment.WritePost(env);
+            SkyEnvironment.WritePost(env, grade);
             if (!p.ScreenSpaceReflections)
                 env.SsrEnabled = false;
         }
@@ -638,7 +685,7 @@ void sky() {
                 part.Lens.Current = true;
                 part.HidingSeen = -1;
             }
-            part.Mask = ApplyLens(part.Lens!, part.View, part.P, ref part.Environment, layered: true);
+            part.Mask = ApplyLens(part.Lens!, part.View, part.P, ref part.Environment, layered: true, part.Owner.World);
             part.View.Msaa3D = part.P.Msaa ? Viewport.Msaa.Msaa2X : Viewport.Msaa.Disabled;
             HidePart(part);
             PlacePart(part, parked);
@@ -934,6 +981,7 @@ void sky() {
                 hook.ApplyFilmedAlone();
             if (hook._occlusionSeen != Helpers.OcclusionGate.Version)
                 hook.ApplyOcclusion();
+            hook.RefreshEnvironments();
             foreach (var part in hook._parts)
             {
                 if (ReferenceEquals(part, hook._base) || part.View == null)
