@@ -709,7 +709,7 @@ public class Text : Graphic, ILayoutElement
             if (keep < end)
                 cut = line.Glyphs[keep].SourceIndex;
             else if (end > 0)
-                cut = line.Glyphs[end - 1].SourceIndex + (line.Glyphs[end - 1].Codepoint > 0xFFFF ? 2 : 1);
+                cut = line.Glyphs[end - 1].SourceIndex + line.Glyphs[end - 1].SourceLength;
             else
                 cut = line.Glyphs.Count > 0 ? line.Glyphs[0].SourceIndex : 0;
             cut = System.Math.Clamp(cut, 0, current.Length);
@@ -1575,7 +1575,7 @@ public class Text : Graphic, ILayoutElement
         {
             var glyph = line.Glyphs[i];
             NearerStop(glyph.SourceIndex, glyph.X, x, ref best, ref bestGap);
-            end = System.Math.Max(end, glyph.SourceIndex + (glyph.Codepoint > 0xFFFF ? 2 : 1));
+            end = System.Math.Max(end, glyph.SourceIndex + glyph.SourceLength);
         }
         for (int i = 0; i < line.Spaces.Count; i++)
         {

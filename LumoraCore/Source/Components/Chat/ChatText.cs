@@ -269,8 +269,8 @@ public static class ChatText
                 continue;
             }
             int from = line.Glyphs[0].SourceIndex;
-            int last = line.Glyphs[line.Glyphs.Count - 1].SourceIndex;
-            int to = last + (char.IsHighSurrogate(text[last]) && last + 1 < text.Length ? 2 : 1);
+            var last = line.Glyphs[line.Glyphs.Count - 1];
+            int to = System.Math.Min(text.Length, last.SourceIndex + last.SourceLength);
             rows.Add(text.Substring(from, to - from).Trim());
             widths.Add(line.Width);
         }

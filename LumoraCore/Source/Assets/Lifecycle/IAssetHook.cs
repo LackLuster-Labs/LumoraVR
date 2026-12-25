@@ -270,6 +270,20 @@ public interface IFontAssetHook : IAssetHook
     // bumped only when a glyph already in the atlas can come back different: the atlas grew and every uv moved, the
     // font reloaded or reset, or a stored glyph was replaced. a glyph added on its own leaves it alone -xlinka
     int AtlasEpoch { get; }
+
+    // the one glyph the font shapes a run of codepoints into, an emoji cluster. key goes to TryGetGlyph and
+    // RequestGlyph like a codepoint, -1 - glyph id. false while it's being worked out or when the font doesn't make one
+    // glyph of it, ClusterPending tells those apart
+    bool TryGetCluster(string cluster, out int key)
+    {
+        key = 0;
+        return false;
+    }
+
+    bool ClusterPending(string cluster) => false;
+
+    // works the cluster out in the background, it lands a frame or more later
+    void RequestCluster(string cluster) { }
 }
 
 public interface IMaterialPropertyBlockAssetHook : IAssetHook

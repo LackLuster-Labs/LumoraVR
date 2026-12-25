@@ -71,6 +71,19 @@ public class FontAsset : ImplementableAsset<IFontAssetHook>
 
     public bool GlyphPending(int codepoint) => Hook?.GlyphPending(codepoint) ?? false;
 
+    // see IFontAssetHook.TryGetCluster, the key then goes to TryGetGlyph and RequestGlyph like a codepoint
+    public bool TryGetCluster(string cluster, out int key)
+    {
+        if (Hook != null)
+            return Hook.TryGetCluster(cluster, out key);
+        key = 0;
+        return false;
+    }
+
+    public bool ClusterPending(string cluster) => Hook?.ClusterPending(cluster) ?? false;
+
+    public void RequestCluster(string cluster) => Hook?.RequestCluster(cluster);
+
     public virtual float GetLineHeight(float size) => Hook?.GetLineHeight(size) ?? size;
     public virtual float GetAscent(float size) => Hook?.GetAscent(size) ?? size * 0.8f;
     public virtual float GetDescent(float size) => Hook?.GetDescent(size) ?? size * 0.2f;

@@ -26,10 +26,22 @@ public sealed class TextShaper
         // mirrored inside its own span
         // so DrawX only differs from X there
         public readonly float DrawX;
+        // set only for a joined emoji, every other glyph works its length out from its codepoint
+        private readonly int _clusterLength;
+
+        // chars of the shaped string this glyph stands for from SourceIndex, 2 for a surrogate pair and the whole run
+        // for a joined emoji, whose Codepoint is the run's first
+        public int SourceLength => _clusterLength != 0 ? _clusterLength : Codepoint > 0xFFFF ? 2 : 1;
 
         public PositionedGlyph(FontAsset font, int codepoint, in GlyphMetrics metrics, in Rect uv, float x, int sourceIndex)
             : this(font, codepoint, metrics, uv, x, sourceIndex, x)
         {
+        }
+
+        public PositionedGlyph(FontAsset font, int codepoint, in GlyphMetrics metrics, in Rect uv, float x, int sourceIndex, int clusterLength)
+            : this(font, codepoint, metrics, uv, x, sourceIndex, x)
+        {
+            _clusterLength = clusterLength;
         }
 
         private PositionedGlyph(FontAsset font, int codepoint, in GlyphMetrics metrics, in Rect uv, float x, int sourceIndex, float drawX)
@@ -41,10 +53,18 @@ public sealed class TextShaper
             X = x;
             SourceIndex = sourceIndex;
             DrawX = drawX;
+            _clusterLength = 0;
         }
 
-        public PositionedGlyph WithX(float x) => new(Font, Codepoint, Metrics, UV, x, SourceIndex);
-        public PositionedGlyph WithDrawX(float drawX) => new(Font, Codepoint, Metrics, UV, X, SourceIndex, drawX);
+        private PositionedGlyph(in PositionedGlyph from, float x, float drawX)
+        {
+            this = from;
+            X = x;
+            DrawX = drawX;
+        }
+
+        public PositionedGlyph WithX(float x) => new(this, x, x);
+        public PositionedGlyph WithDrawX(float drawX) => new(this, X, drawX);
     }
 
     // a space or tab, no glyph of its own. kept so a caret after one moves past it instead of waiting for the next
@@ -134,6 +154,13 @@ public sealed class TextShaper
         public TextureAsset? Atlas;
         public GlyphMetrics Metrics;
         public Rect UV;
+        // a joined emoji looked up whole, Codepoint is then its first
+        public string? Cluster;
+
+        public readonly bool Find(out GlyphMetrics metrics, out Rect uv, out FontAsset? font)
+            => Cluster != null
+                ? Set.TryGetCluster(Cluster, Codepoint, Size, out metrics, out uv, out font, out _)
+                : Set.TryGetGlyph(Codepoint, Size, out metrics, out uv, out font);
     }
 
     private readonly List<Lookup> _lookups = new();
@@ -262,12 +289,39 @@ public sealed class TextShaper
             return;
 
         content = ArabicForms.Shape(HangulSyllables.Compose(content));
+        if (EmojiClusters.MayHold(content))
+        {
+            RequestWithClusters(font, content, size, fontMarks, background);
+            return;
+        }
         for (int i = 0; i < content.Length; i++)
         {
             int cp = CodepointAt(content, i);
             if (cp > 0xFFFF) i++;
             if (cp == '\r' || cp == '\n' || cp == '\t' || cp == SpriteGlyph) continue;
             ResolveFont(fontMarks, i, font).RequestGlyph(cp, size, background);
+        }
+    }
+
+    // the same asks plus each emoji cluster whole. its codepoints still get asked for one by one, they draw it until the
+    // joined glyph lands or when the font has none
+    private static void RequestWithClusters(FontSet font, string content, float size, IReadOnlyList<(int Index, FontSet? Font)>? fontMarks,
+        bool background)
+    {
+        int clusterEnd = 0;
+        for (int i = 0; i < content.Length; i++)
+        {
+            int start = i;
+            int cp = CodepointAt(content, i);
+            if (cp > 0xFFFF) i++;
+            if (cp == '\r' || cp == '\n' || cp == '\t' || cp == SpriteGlyph) continue;
+            var set = ResolveFont(fontMarks, i, font);
+            set.RequestGlyph(cp, size, background);
+            if (start >= clusterEnd && EmojiClusters.LengthAt(content, start) is int length and > 0)
+            {
+                set.RequestCluster(content.Substring(start, length), cp, size, background);
+                clusterEnd = start + length;
+            }
         }
     }
 
@@ -301,7 +355,7 @@ public sealed class TextShaper
         for (int i = 0; i < _lookups.Count; i++)
         {
             var kept = _lookups[i];
-            bool found = kept.Set.TryGetGlyph(kept.Codepoint, kept.Size, out var metrics, out var uv, out var glyphFont);
+            bool found = kept.Find(out var metrics, out var uv, out var glyphFont);
             if (found != kept.Found || !ReferenceEquals(glyphFont, kept.Font))
                 return false;
             if (!found)
@@ -323,7 +377,7 @@ public sealed class TextShaper
         for (int i = 0; i < _lookups.Count; i++)
         {
             var kept = _lookups[i];
-            if (!kept.Found || !ReferenceEquals(kept.Set, set) || !ReferenceEquals(kept.Font, first)
+            if (!kept.Found || kept.Cluster != null || !ReferenceEquals(kept.Set, set) || !ReferenceEquals(kept.Font, first)
                 || !ReferenceEquals(first.AtlasTexture, kept.Atlas))
                 return false;
             if (!first.TryGetGlyph(kept.Codepoint, kept.Size, out var metrics, out var uv) || !uv.Equals(kept.UV)
@@ -346,7 +400,7 @@ public sealed class TextShaper
         for (int i = 0; i < _probes.Count; i++)
         {
             var probe = _probes[i];
-            if (!probe.Set.TryGetGlyph(probe.Codepoint, probe.Size, out var metrics, out var uv, out var font)
+            if (!probe.Find(out var metrics, out var uv, out var font)
                 || !ReferenceEquals(font, probe.Font) || !ReferenceEquals(font?.AtlasTexture, probe.Atlas) || !uv.Equals(probe.UV)
                 || metrics.Advance != probe.Metrics.Advance || metrics.Size != probe.Metrics.Size)
                 return false;
@@ -354,14 +408,41 @@ public sealed class TextShaper
         return true;
     }
 
-    private void Probe(FontSet set, int codepoint, float size, FontAsset? font, in GlyphMetrics metrics, in Rect uv)
+    private void Probe(FontSet set, int codepoint, float size, FontAsset? font, in GlyphMetrics metrics, in Rect uv, string? cluster = null)
     {
         for (int i = 0; i < _probes.Count; i++)
         {
             if (ReferenceEquals(_probes[i].Font, font))
                 return;
         }
-        _probes.Add(new Lookup { Set = set, Codepoint = codepoint, Size = size, Found = true, Font = font, Atlas = font?.AtlasTexture, Metrics = metrics, UV = uv });
+        _probes.Add(new Lookup { Set = set, Codepoint = codepoint, Size = size, Found = true, Font = font, Atlas = font?.AtlasTexture, Metrics = metrics, UV = uv,
+            Cluster = cluster });
+    }
+
+    // a cluster the font can't join is no miss, the codepoints draw it. one still being worked out is
+    private bool LookUpCluster(FontSet set, string cluster, int first, float size, out GlyphMetrics metrics, out Rect uv, out FontAsset? glyphFont)
+    {
+        bool found = set.TryGetCluster(cluster, first, size, out metrics, out uv, out glyphFont, out bool pending);
+        if (found)
+            Probe(set, first, size, glyphFont, metrics, uv, cluster);
+        else if (pending)
+            _missed = true;
+        if (KeepLookups)
+        {
+            _lookups.Add(new Lookup
+            {
+                Set = set,
+                Codepoint = first,
+                Size = size,
+                Found = found,
+                Font = glyphFont,
+                Atlas = found ? glyphFont?.AtlasTexture : null,
+                Metrics = metrics,
+                UV = uv,
+                Cluster = cluster,
+            });
+        }
+        return found && glyphFont != null;
     }
 
     private bool LookUp(FontSet set, int codepoint, float size, out GlyphMetrics metrics, out Rect uv, out FontAsset? glyphFont)
@@ -405,6 +486,8 @@ public sealed class TextShaper
         int prevWordCodepoint = 0;
         FontAsset? prevWordFont = null;
         int lastInWord = 0;
+        bool clusters = EmojiClusters.MayHold(content);
+        int clusterEnd = 0;
 
         for (int i = 0; i < content.Length; i++)
         {
@@ -482,12 +565,48 @@ public sealed class TextShaper
                 }
             }
 
+            if (clusters && start >= clusterEnd)
+            {
+                int taken = AppendCluster(font, word, content, start, ref prevWordCodepoint, ref prevWordFont);
+                if (taken > 0)
+                {
+                    i = start + taken - 1;
+                    lastInWord = cp;
+                    continue;
+                }
+                // one that didn't join goes codepoint by codepoint to its end, no smaller cluster out of its tail
+                clusterEnd = start - taken;
+            }
+
             AppendCodepoint(font, word, cp, start, ref prevWordCodepoint, ref prevWordFont);
             lastInWord = cp;
         }
 
         FlushWord(ref line, ref word, ref pendingWhitespace, maxWidth);
         _lines.Add(line);
+    }
+
+    // a joined emoji as one glyph standing for its whole run, the rest of the run draws nothing. 0 when no cluster
+    // starts here, minus its length when its font doesn't join it, then the codepoints go one by one as ever
+    private int AppendCluster(FontSet font, Line target, string content, int start, ref int prevCodepoint, ref FontAsset? prevFont)
+    {
+        int length = EmojiClusters.LengthAt(content, start);
+        if (length == 0)
+            return 0;
+        float scale = 1f;
+        if (_sizeScales != null && (uint)start < (uint)_sizeScales.Count)
+            scale = _sizeScales[start];
+        float gsize = _size * scale;
+        int first = CodepointAt(content, start);
+        if (!LookUpCluster(ResolveFont(start, font), content.Substring(start, length), first, gsize, out var metrics, out var uv, out var glyphFont))
+            return -length;
+        if (scale > target.MaxSizeScale)
+            target.MaxSizeScale = scale;
+        target.Glyphs.Add(new PositionedGlyph(glyphFont!, first, metrics, uv, target.Width, start, length));
+        target.Width += metrics.Advance;
+        prevCodepoint = 0;
+        prevFont = null;
+        return length;
     }
 
     private float AdvanceOf(FontSet font, int codepoint, int sourceIndex)

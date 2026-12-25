@@ -11,9 +11,11 @@ namespace Lumora.Godot.Hooks;
 internal static class FallbackRasterizer
 {
     private static readonly ConcurrentQueue<(FontAssetHook Hook, int Codepoint)> Jobs = new();
+    // emoji clusters to shape, after the glyphs something waits on and before any warming
+    private static readonly ConcurrentQueue<(FontAssetHook Hook, string Cluster)> Clusters = new();
     // a bundled font's common glyphs kept for later, drawn only while no glyph something waits on is queued
     private static readonly ConcurrentQueue<(FontAssetHook.KeptWarm Warm, int Codepoint)> Warms = new();
-    // one count per glyph in either line
+    // one count per glyph or cluster in any of the lines
     private static readonly SemaphoreSlim Queued = new(0);
     private static Thread? _thread;
     private static readonly object Gate = new();
@@ -22,6 +24,13 @@ internal static class FallbackRasterizer
     {
         Start();
         Jobs.Enqueue((hook, codepoint));
+        Queued.Release();
+    }
+
+    public static void QueueCluster(FontAssetHook hook, string cluster)
+    {
+        Start();
+        Clusters.Enqueue((hook, cluster));
         Queued.Release();
     }
 
@@ -59,6 +68,10 @@ internal static class FallbackRasterizer
                 {
                     codepoint = job.Codepoint;
                     job.Hook.RenderQueued(codepoint);
+                }
+                else if (Clusters.TryDequeue(out var cluster))
+                {
+                    cluster.Hook.ShapeQueued(cluster.Cluster);
                 }
                 else if (Warms.TryDequeue(out var warm))
                 {

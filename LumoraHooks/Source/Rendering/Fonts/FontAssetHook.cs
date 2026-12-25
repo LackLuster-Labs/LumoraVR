@@ -131,6 +131,7 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
         _ownsFont = false;
         _glyphKey = null;
         _glyphs.Clear();
+        ForgetClusters();
         ResetAtlas();
         _machineFont = SystemFontFallback.IsFace(path);
         _coverage = null;
@@ -218,6 +219,7 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
         _ownsFont = false;
         _glyphKey = null;
         _glyphs.Clear();
+        ForgetClusters();
         ResetAtlas();
 
         if (data == null || data.Length == 0)
@@ -568,12 +570,12 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
     private static Raw DrawRaw(FontFile? font, int rasterSize, int codepoint)
     {
         var raw = new Raw { Codepoint = codepoint };
-        int glyphIndex = font == null ? 0 : font.GetGlyphIndex(rasterSize, codepoint, 0);
+        int glyphIndex = font == null ? 0 : GlyphOf(font, rasterSize, codepoint);
         if (font == null || glyphIndex == 0)
         {
             raw.Kind = codepoint != '?' || font == null ? RawKind.Missing : RawKind.BlankChar;
             if (font != null)
-                raw.CharAdvance = font.GetCharSize(codepoint, rasterSize).X;
+                raw.CharAdvance = CharWidth(font, codepoint, rasterSize);
             return raw;
         }
         var sizeKey = new Vector2I(rasterSize, 0);
@@ -581,7 +583,7 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
         raw.Offset = font.GetGlyphOffset(0, sizeKey, glyphIndex);
         raw.Advance = font.GetGlyphAdvance(0, rasterSize, glyphIndex).X;
         if (raw.Advance <= 0f)
-            raw.CharAdvance = font.GetCharSize(codepoint, rasterSize).X;
+            raw.CharAdvance = CharWidth(font, codepoint, rasterSize);
         var sourceRect = font.GetGlyphUVRect(0, sizeKey, glyphIndex);
         int textureIndex = font.GetGlyphTextureIdx(0, sizeKey, glyphIndex);
         raw.Width = Math.Max(0, (int)Math.Ceiling(sourceRect.Size.X));
@@ -617,7 +619,7 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
             case RawKind.Blank:
                 float advance = BlankAdvance(raw);
                 if (advance <= 0f)
-                    advance = font.GetCharSize(raw.Codepoint, rasterSize).X;
+                    advance = CharWidth(font, raw.Codepoint, rasterSize);
                 if (advance <= 0f)
                     advance = rasterSize * 0.5f;
                 return new FontGlyphCache.Glyph { Kind = FontGlyphCache.Blank, Advance = advance };
@@ -644,6 +646,7 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
     // main thread, RequestGlyph's atlas steps for each landed glyph in its order
     private void LandRaws(int most)
     {
+        LandClusters();
         for (int i = 0; i < most && _raws.TryDequeue(out var raw); i++)
         {
             int codepoint = raw.Codepoint;
@@ -769,7 +772,7 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
     private FontGlyphCache.Glyph DrawOffThread(int codepoint)
     {
         var font = _font;
-        int glyphIndex = font == null ? 0 : font.GetGlyphIndex(_rasterSize, codepoint, 0);
+        int glyphIndex = font == null ? 0 : GlyphOf(font, _rasterSize, codepoint);
         if (font == null || glyphIndex == 0)
             return new FontGlyphCache.Glyph { Kind = FontGlyphCache.Missing };
 
@@ -778,7 +781,7 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
         var offset = font.GetGlyphOffset(0, sizeKey, glyphIndex);
         float advance = font.GetGlyphAdvance(0, _rasterSize, glyphIndex).X;
         if (advance <= 0f)
-            advance = font.GetCharSize(codepoint, _rasterSize).X;
+            advance = CharWidth(font, codepoint, _rasterSize);
         if (advance <= 0f)
             advance = _rasterSize * 0.5f;
         var sourceRect = font.GetGlyphUVRect(0, sizeKey, glyphIndex);
@@ -810,6 +813,7 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
     // main thread once a frame, whatever the fallback thread finished goes into the atlas
     internal void ApplyDrawn(int most)
     {
+        LandClusters();
         for (int i = 0; i < most && _drawn.TryDequeue(out var drawing); i++)
         {
             _queued.TryRemove(drawing.Codepoint, out _);
@@ -941,6 +945,7 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
         }
         _queued.Clear();
         _kerning.Clear();
+        ForgetClusters();
         _ownsFont = false;
         _atlasTexture?.Unload();
         _atlasTexture = null;
@@ -956,14 +961,19 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
             return 0;
         }
 
-        return _font.GetGlyphIndex(pixelSize, codepoint, 0);
+        return GlyphOf(_font, pixelSize, codepoint);
     }
+
+    // a cluster key carries the glyph id as -1 - id, see TryGetCluster
+    private static int GlyphOf(FontFile font, int pixelSize, int key) => key < 0 ? -1 - key : font.GetGlyphIndex(pixelSize, key, 0);
+
+    private static float CharWidth(FontFile font, int key, int pixelSize) => key < 0 ? 0f : font.GetCharSize(key, pixelSize).X;
 
     private void StoreBlankGlyph(int codepoint, float advance = 0f)
     {
         if (_font != null && advance <= 0f)
         {
-            advance = _font.GetCharSize(codepoint, _rasterSize).X;
+            advance = CharWidth(_font, codepoint, _rasterSize);
         }
 
         if (advance <= 0f)
@@ -1154,4 +1164,102 @@ public sealed class FontAssetHook : AssetHook, IFontAssetHook
     }
 
     private readonly record struct GlyphEntry(GlyphMetrics Metrics, MathRect UVRect, bool Missing);
+
+    // EMOJI CLUSTERS
+    // shaped by the font server on the glyph thread like a machine font's glyphs, the answer lands on the main thread.
+    // 0 = this font doesn't make one glyph of it. the glyph itself then goes through the usual glyph steps under its
+    // key, -1 - glyph id -xlinka
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _clusters = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _shaping = new();
+    private readonly System.Collections.Concurrent.ConcurrentQueue<(string Cluster, int Glyph, int Gen)> _shaped = new();
+
+    public bool TryGetCluster(string cluster, out int key)
+    {
+        if (_clusters.TryGetValue(cluster, out int glyph) && glyph > 0)
+        {
+            key = -1 - glyph;
+            return true;
+        }
+        key = 0;
+        return false;
+    }
+
+    public bool ClusterPending(string cluster) => _shaping.ContainsKey(cluster);
+
+    public void RequestCluster(string cluster)
+    {
+        if (_font == null || _clusters.ContainsKey(cluster) || !_shaping.TryAdd(cluster, 0))
+            return;
+        FallbackRasterizer.QueueCluster(this, cluster);
+    }
+
+    // glyph thread
+    internal void ShapeQueued(string cluster)
+    {
+        int gen = _loadGen;
+        int glyph;
+        try
+        {
+            lock (_drawGate)
+                glyph = ShapeCluster(_font, _rasterSize, cluster);
+        }
+        catch (Exception)
+        {
+            glyph = 0;
+        }
+        _shaped.Enqueue((cluster, glyph, gen));
+        if (!_machineFont)
+            NoteLanding();
+    }
+
+    // one glyph only when the whole cluster shapes into a single glyph of this font with width. joiners and
+    // variation selectors come out zero wide and don't count, a missing glyph or a second one with width fails it
+    private static int ShapeCluster(FontFile? font, int size, string cluster)
+    {
+        if (font == null)
+            return 0;
+        var server = TextServerManager.GetPrimaryInterface();
+        if (server == null || !server.HasFeature(TextServer.Feature.Shaping))
+            return 0;
+        var shaped = server.CreateShapedText();
+        try
+        {
+            if (!server.ShapedTextAddString(shaped, cluster, font.GetRids(), size) || !server.ShapedTextShape(shaped))
+                return 0;
+            int found = 0;
+            foreach (var entry in server.ShapedTextGetGlyphs(shaped))
+            {
+                if (entry["advance"].AsSingle() <= 0f)
+                    continue;
+                int index = entry["index"].AsInt32();
+                if (index == 0 || found != 0)
+                    return 0;
+                found = index;
+            }
+            return found;
+        }
+        finally
+        {
+            server.FreeRid(shaped);
+        }
+    }
+
+    // main thread, a landed answer bumps the generation so the texts waiting on it look again
+    private void LandClusters()
+    {
+        while (_shaped.TryDequeue(out var done))
+        {
+            _shaping.TryRemove(done.Cluster, out _);
+            if (done.Gen != _loadGen || _font == null)
+                continue;
+            _clusters[done.Cluster] = done.Glyph;
+            _cacheGeneration++;
+        }
+    }
+
+    private void ForgetClusters()
+    {
+        _clusters.Clear();
+        _shaping.Clear();
+    }
 }
