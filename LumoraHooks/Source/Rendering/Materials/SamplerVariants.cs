@@ -21,6 +21,8 @@ internal static class SamplerVariants
         public string Flat = string.Empty;
         // declared filter_ and repeat_ hints per sampler, null where none
         public readonly Dictionary<string, (string? Filter, string? Repeat)> Declared = new(StringComparer.Ordinal);
+        // samplers sharing a function argument, see SamplerCalls. null = unread, any sampler passed anywhere stays put
+        public Lazy<List<string[]>?> Shared = null!;
     }
 
     private static readonly ConditionalWeakTable<Shader, Parsed> ParsedShaders = new();
@@ -133,22 +135,17 @@ internal static class SamplerVariants
     public static bool TryDeclared(Shader shader, string uniform, out (string? Filter, string? Repeat) declared)
         => Parse(shader).Declared.TryGetValue(uniform, out declared);
 
-    // a sampler passed into one of the shaders own functions keeps its hints, godot flat out refuses one function
-    // called with samplers that sample differently, ffs
-    // its own lookups still wrap through the sampler as declared
+    // godot flat out refuses one function argument called with samplers that sample differently, ffs. samplers sharing
+    // one keep the hints they were declared with unless they all land on the same ones, the lookups inside still wrap
+    // as declared
+    // a shader that cant be read pins every sampler handed to anything call shaped
     private static readonly Regex Passed = new(@"\b(\w+)\s*\(\s*(\w+)\s*[,)]", RegexOptions.Compiled);
 
     public static string Build(Shader shader, IReadOnlyDictionary<string, Wanted> wanted)
     {
         var parsed = Parse(shader);
-        HashSet<string>? pinned = null;
-        foreach (Match match in Passed.Matches(parsed.Flat))
-        {
-            string function = match.Groups[1].Value;
-            if (wanted.ContainsKey(match.Groups[2].Value) && !function.StartsWith("texture", StringComparison.Ordinal)
-                && !function.StartsWith("texel", StringComparison.Ordinal))
-                (pinned ??= new HashSet<string>(StringComparer.Ordinal)).Add(match.Groups[2].Value);
-        }
+        var shared = parsed.Shared.Value;
+        var pinned = shared != null ? Clashing(parsed, shared, wanted) : PassedAnywhere(parsed, wanted);
         bool remaps = false;
         foreach (var (_, want) in wanted)
             remaps |= want.Remaps;
@@ -193,13 +190,59 @@ internal static class SamplerVariants
         });
     }
 
+    // a renderer buffer in the group never takes hints, so nothing beside it may change either
+    private static HashSet<string>? Clashing(Parsed parsed, List<string[]> shared, IReadOnlyDictionary<string, Wanted> wanted)
+    {
+        HashSet<string>? pinned = null;
+        foreach (var group in shared)
+        {
+            (string? Filter, string? Repeat)? first = null;
+            bool clash = false;
+            foreach (var name in group)
+            {
+                if (!parsed.Declared.TryGetValue(name, out var hints))
+                {
+                    clash = true;
+                    break;
+                }
+                if (wanted.TryGetValue(name, out var want))
+                    hints = (want.Filter ?? hints.Filter, want.Repeat ?? hints.Repeat);
+                clash |= first != null && first.Value != hints;
+                first = hints;
+            }
+            if (!clash)
+                continue;
+            foreach (var name in group)
+            {
+                if (wanted.ContainsKey(name))
+                    (pinned ??= new HashSet<string>(StringComparer.Ordinal)).Add(name);
+            }
+        }
+        return pinned;
+    }
+
+    private static HashSet<string>? PassedAnywhere(Parsed parsed, IReadOnlyDictionary<string, Wanted> wanted)
+    {
+        HashSet<string>? pinned = null;
+        foreach (Match match in Passed.Matches(parsed.Flat))
+        {
+            string function = match.Groups[1].Value;
+            if (wanted.ContainsKey(match.Groups[2].Value) && !function.StartsWith("texture", StringComparison.Ordinal)
+                && !function.StartsWith("texel", StringComparison.Ordinal))
+                (pinned ??= new HashSet<string>(StringComparer.Ordinal)).Add(match.Groups[2].Value);
+        }
+        return pinned;
+    }
+
     private static Parsed Parse(Shader shader)
     {
         if (ParsedShaders.TryGetValue(shader, out var known))
             return known;
         var parsed = new Parsed { Flat = Flatten(shader.Code ?? string.Empty, 0) };
+        var samplers = new List<string>();
         foreach (Match match in Sampler.Matches(parsed.Flat))
         {
+            samplers.Add(match.Groups[1].Value);
             string? filter = null, repeat = null;
             bool bound = true;
             if (match.Groups[2].Success)
@@ -220,6 +263,8 @@ internal static class SamplerVariants
             if (bound)
                 parsed.Declared.TryAdd(match.Groups[1].Value, (filter, repeat));
         }
+        string flat = parsed.Flat;
+        parsed.Shared = new Lazy<List<string[]>?>(() => SamplerCalls.Shared(flat, samplers));
         ParsedShaders.AddOrUpdate(shader, parsed);
         return parsed;
     }

@@ -15,6 +15,10 @@ public class MaterialPropertyBlockAssetHook : AssetHook, IMaterialPropertyBlockA
 {
     private readonly Dictionary<string, object> _properties = new();
     private readonly Dictionary<ulong, (Material Material, MaterialType Type, int Version)> _materialVariants = new();
+    // a block's own picture brings its filter and wrap with it, the material underneath was built for its own picture
+    private readonly Dictionary<string, (TextureFilter Filter, (TextureWrapMode U, TextureWrapMode V)? Wrap)> _samplerAsks = new(StringComparer.Ordinal);
+    // a block written every frame clones every frame, so the built shader text for the same shader and asks is kept
+    private (Shader? Shader, string? Key, string? Source) _samplerSource;
 
     public bool IsValid => true;
 
@@ -71,12 +75,18 @@ public class MaterialPropertyBlockAssetHook : AssetHook, IMaterialPropertyBlockA
             _properties[property] = null!;
         }
 
+        if (texture != null && (texture.Filter != TextureFilter.Slot || texture.SlotWrap != null))
+            _samplerAsks[property] = (texture.Filter, texture.SlotWrap);
+        else
+            _samplerAsks.Remove(property);
+
         ClearVariants();
     }
 
     public void Clear()
     {
         _properties.Clear();
+        _samplerAsks.Clear();
         ClearVariants();
     }
 
@@ -104,6 +114,8 @@ public class MaterialPropertyBlockAssetHook : AssetHook, IMaterialPropertyBlockA
             var variant = MaterialPropertyApplicator.CloneWithBlock(material, materialType, _properties);
             if (variant == material)
                 return material;
+            if (variant is ShaderMaterial clone && _samplerAsks.Count > 0)
+                WearSamplers(clone, materialType);
             cached.Material?.Dispose();
             cached = (variant, materialType, materialVersion);
             _materialVariants[key] = cached;
@@ -112,9 +124,48 @@ public class MaterialPropertyBlockAssetHook : AssetHook, IMaterialPropertyBlockA
         return cached.Material;
     }
 
+    // the clone wears the material's shader until the copy with this block's sampler hints compiles
+    private void WearSamplers(ShaderMaterial clone, MaterialType materialType)
+    {
+        var shader = clone.Shader;
+        if (shader == null)
+            return;
+        Dictionary<string, SamplerVariants.Wanted>? wanted = null;
+        foreach (var (property, ask) in _samplerAsks)
+        {
+            string mapped = property == "Texture" && materialType == MaterialType.Poiyomi ? "_MainTex" : property;
+            string uniform = MaterialPropertyApplicator.UniformName(materialType, mapped);
+            if (!SamplerVariants.TryDeclared(shader, uniform, out var declared))
+                continue;
+            var want = SamplerVariants.Ask(ask.Filter, ask.Wrap, declared.Filter, declared.Repeat);
+            // a sampler with no repeat hint repeats
+            if ((want.Filter == null || want.Filter == declared.Filter) && (want.Repeat == null || want.Repeat == (declared.Repeat ?? "repeat_enable"))
+                && !want.Remaps)
+                continue;
+            (wanted ??= new Dictionary<string, SamplerVariants.Wanted>(StringComparer.Ordinal))[uniform] = want;
+        }
+        if (wanted == null)
+            return;
+        var parts = new List<string>(wanted.Count);
+        foreach (var (uniform, want) in wanted)
+            parts.Add(uniform + ":" + want.Filter + ":" + want.Repeat + ":" + want.U + ":" + want.V);
+        parts.Sort(StringComparer.Ordinal);
+        string key = string.Join(";", parts);
+        if (!ReferenceEquals(_samplerSource.Shader, shader) || _samplerSource.Key != key)
+            _samplerSource = (shader, key, SamplerVariants.Build(shader, wanted));
+        var built = CustomShaderCache.Get(_samplerSource.Source!, ready =>
+        {
+            if (GodotObject.IsInstanceValid(clone) && ReferenceEquals(clone.Shader, shader))
+                clone.Shader = ready;
+        });
+        if (built != null)
+            clone.Shader = built;
+    }
+
     public override void Unload()
     {
         Clear();
+        _samplerSource = default;
     }
 
     private void ClearVariants()

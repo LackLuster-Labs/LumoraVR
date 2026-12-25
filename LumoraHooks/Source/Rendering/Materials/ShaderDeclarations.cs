@@ -65,7 +65,7 @@ internal static class ShaderDeclarations
 
     // comments out the way the compiler takes them out, a quote opens and closes a string and comment marks inside
     // one stay, newlines kept, a backslash at a lines end joins the next. null for a block comment left open or closed twice
-    private static string[]? Lines(string code)
+    internal static string[]? Lines(string code)
     {
         var text = new StringBuilder(code.Length);
         int open = 0;
