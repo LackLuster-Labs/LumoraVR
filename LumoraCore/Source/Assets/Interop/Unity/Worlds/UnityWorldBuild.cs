@@ -47,6 +47,8 @@ internal sealed class UnityWorldBuild
     private UnityWorldNode? _spawn;
     public UnityWorldLightmaps? Lightmaps;
     public bool AuthorBakeFlags;
+    public UnityPostImport? Post;
+    private Slot? _postTables;
     private Dictionary<int, BakedLighting> _lightmaps = new();
     private float _spawnRadius;
     private readonly bool _ownWorld;
@@ -272,6 +274,11 @@ internal sealed class UnityWorldBuild
                 else if (UnityWorldObjects.IsMirror(d))
                 {
                     UnityWorldMirrors.Add(node, d, slot, _stats);
+                }
+                else if (UnityWorldPost.IsVolume(d))
+                {
+                    if (Post != null)
+                        UnityWorldPostBuild.Attach(Post, d, slot, PostTables);
                 }
                 else if (UnityWorldUiControls.Add(node, d, slot, _stats, OptionPicture))
                 {
@@ -557,6 +564,8 @@ internal sealed class UnityWorldBuild
         _clipProviders[guid] = provider;
         return provider;
     }
+
+    private Slot PostTables() => _postTables ??= _assets.AddSlot("Post Tables");
 
     // a picture a script puts on a material, one provider per file
     private ImageProvider? Texture(string guid)

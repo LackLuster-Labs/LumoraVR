@@ -167,6 +167,26 @@ public static class UnityImportLocale
         => "Import.Unity.MirrorsShared".AsLocale("These switch their mirror for everyone, as they hold more than the mirror: {0}", names);
     public static LocaleText LiveControllers(int count)
         => "Import.Unity.LiveControllers".AsLocale("{0, plural, one {# live animator controller} other {# live animator controllers}}", count);
+    public static LocaleText PostUnseen(string names)
+        => "Import.Unity.PostUnseen".AsLocale("Post processing the world's camera does not take is left out: {0}", names);
+    public static LocaleText PostOff(string names)
+        => "Import.Unity.PostOff".AsLocale("Post processing switched off in the package is left out: {0}", names);
+    public static LocaleText PostNothing(string names)
+        => "Import.Unity.PostNothing".AsLocale("Post processing with nothing that comes in yet is left out: {0}", names);
+    public static LocaleText PostMeshShape(string names)
+        => "Import.Unity.PostMeshShape".AsLocale("Post processing zones shaped by a mesh are left out: {0}", names);
+    public static LocaleText PostWaiting(string effects)
+        => "Import.Unity.PostWaiting".AsLocale("Post processing effects that do not come in yet: {0}", effects);
+    public static LocaleText PostUnread(string settings)
+        => "Import.Unity.PostUnread".AsLocale("Colour grading settings that do not come in: {0}", settings);
+    public static LocaleText PostFilmic(string names)
+        => "Import.Unity.PostFilmic".AsLocale("Drawn with the Filmic tone curve in place of the package's own: {0}", names);
+    public static LocaleText PostFalloff(string names)
+        => "Import.Unity.PostFalloff".AsLocale("These zones fade in a straight line where the package faded them on a curve: {0}", names);
+    public static LocaleText PostShapesBoxed(string names)
+        => "Import.Unity.PostShapesBoxed".AsLocale("Zones made of several colliders come in as one box round them: {0}", names);
+    public static LocaleText PostApproximate(string names)
+        => "Import.Unity.PostApproximate".AsLocale("Full range colour grading comes in close but not exact: {0}", names);
     public static readonly LocaleText Another = "Import.Unity.Another".AsLocale("Another");
 
     public static LocaleText Family(int count, in LocaleText family) => "Import.Unity.Family".AsLocale("{0} {1}", count, family);

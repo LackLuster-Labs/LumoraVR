@@ -62,12 +62,13 @@ internal static class UnityWorldObjects
     {
         LightClass or BoxColliderClass or SphereColliderClass or CapsuleColliderClass or MeshColliderClass or ReflectionProbeClass or TerrainClass
             or AudioSourceClass or AnimatorClass or ParticleClass or UnityWorldScriptedParts.TrailRendererClass => true,
-        MonoBehaviourClass => IsDescriptor(d) || IsPickup(d) || IsMirror(d),
+        MonoBehaviourClass => IsDescriptor(d) || IsPickup(d) || IsMirror(d) || UnityWorldPost.Carries(d),
         _ => false,
     };
 
     public static bool Kept(UnityDocument d) => Carries(d) || d.ClassId is TerrainColliderClass or AnimatorClass or RigidbodyClass or AnimationClass
-        or AudioLowPassClass || d.ClassId == MonoBehaviourClass && UnityAvatarBuilder.IsSpatialAudio(d) || UnityWorldUi.IsUi(d) || UnityWorldScriptedParts.Kept(d);
+        or AudioLowPassClass || d.ClassId == MonoBehaviourClass && UnityAvatarBuilder.IsSpatialAudio(d) || UnityWorldUi.IsUi(d) || UnityWorldScriptedParts.Kept(d)
+        || UnityWorldPost.IsVolume(d);
 
     public static void MarkMoved(IEnumerable<UnityWorldNode> nodes)
     {
