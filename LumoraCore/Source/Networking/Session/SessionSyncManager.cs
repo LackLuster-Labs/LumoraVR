@@ -144,12 +144,23 @@ public partial class SessionSyncManager : IDisposable
 
     // snapshot elements in RefID order and stream later deltas only after each elements slice
     // slow joiners split off without blocking other receivers - xlinka
+    // A JOIN SEND WALKS THE WORLD A SLICE AT A TIME
+    // the first slice used to copy every replicated id and element into two arrays, 4.2 million in a 40 avatar world,
+    // a third of a second under the world lock and 68 MB of large-object memory. now the tag only takes the page keys
+    // and every slice walks on through the map as it was at the tag, see RefIdMap.View. same elements, same order, same
+    // live values. LUMORA_CHUNKED_JOIN=0 takes the whole snapshot at the tag as before -xlinka
+    private static readonly bool ChunkedJoin = Environment.GetEnvironmentVariable("LUMORA_CHUNKED_JOIN") != "0";
+
     private sealed class FullStateSend
     {
         public readonly List<User> Users;
         public ulong[] Keys = Array.Empty<ulong>();
         public SyncElement[] Elements = Array.Empty<SyncElement>();
         public int Next;
+        // the walk in place of Keys and Elements, Next then counts what it has passed
+        public RefIdMap<SyncElement>.Cursor? Walk;
+        public int Expected;
+        public bool FirstOut;
         public ulong Tag;
         public bool Started;
         public bool Done;
@@ -169,14 +180,28 @@ public partial class SessionSyncManager : IDisposable
             Tag = Tag,
             Started = Started,
             TypesHeld = TypesHeld,
+            Walk = Walk?.Fork(),
+            Expected = Expected,
+            FirstOut = FirstOut,
         };
 
         // already sent or never in the send, so a change to it reaches the joiner as a delta
         public bool Holds(RefID id)
         {
+            if (Walk != null)
+                return !Walk.Ahead(id, SyncController.Replicated);
             int at = Array.BinarySearch(Keys, (ulong)id);
             return at < 0 || at < Next;
         }
+
+        public void Finish()
+        {
+            Done = true;
+            Walk?.Close();
+            Walk = null;
+        }
+
+        public string Place => Walk != null ? $"{Next}/{Expected}" : $"{Next}/{Elements.Length}";
     }
 
     private readonly Queue<FullStateSend> _queuedSends = new();
@@ -193,6 +218,13 @@ public partial class SessionSyncManager : IDisposable
     // a cycles encode for every send together, shared by the ones whose link has room
     private const double SliceBudgetMs = 4.0;
     private const double MinSliceBudgetMs = 0.5;
+    // a slice's record list past 2048 entries or its stream past 64 KB is a large-object allocation, and one made while
+    // the collector works in the background waits for it with the world locked: 230-750 ms at record 2049 of a slice in
+    // a 40 avatar world, most joins. a walked slice is cut before either and the budget carries on in a fresh one, all
+    // of them queued once the budget is spent -xlinka
+    private const int SliceRecordCap = 2048;
+    private const int SlicePayloadCap = 60 * 1024;
+    private readonly List<FullBatch> _cutSlices = new();
     // a link full this many cycles in a row splits off, a shorter wait is a blip and the send waits as one
     private const int SplitAfterCycles = 8;
 
@@ -1495,8 +1527,8 @@ public partial class SessionSyncManager : IDisposable
             var send = _sends[i];
             if (!CollectSendTargets(send))
             {
-                LumoraLogger.Log($"[Sync] Join slices: nobody left to send to, dropped at {send.Next}/{send.Elements.Length}");
-                send.Done = true;
+                LumoraLogger.Log($"[Sync] Join slices: nobody left to send to, dropped at {send.Place}");
+                send.Finish();
                 continue;
             }
             // link still holds the last slices so next slice goes later with current state. queued slices only go
@@ -1551,7 +1583,7 @@ public partial class SessionSyncManager : IDisposable
         foreach (var user in full)
             send.Users.Remove(user);
         _sends.Add(send.SplitOff(full));
-        LumoraLogger.Debug($"[Sync] Join slices: {full.Count} joiner(s) on a full link go on at their own pace from {send.Next}/{send.Elements.Length}");
+        LumoraLogger.Debug($"[Sync] Join slices: {full.Count} joiner(s) on a full link go on at their own pace from {send.Place}");
         return true;
     }
 
@@ -1562,18 +1594,31 @@ public partial class SessionSyncManager : IDisposable
 
         if (!send.Started)
         {
-            (send.Keys, send.Elements) = World.SyncController.SnapshotReplicated();
+            if (ChunkedJoin)
+            {
+                send.Walk = World.SyncController.WalkReplicated();
+                // every element held at the tag, locals too, the joiner only shows progress with it
+                send.Expected = send.Walk.Expected;
+            }
+            else
+            {
+                (send.Keys, send.Elements) = World.SyncController.SnapshotReplicated();
+                send.Expected = send.Elements.Length;
+            }
             // tag not a consumed number. the slices supersede every delta so far, the joiners cursor starts here
             // and its first live delta is the next number
             send.Tag = _outSequence;
             send.Started = true;
-            LumoraLogger.Debug($"[Sync] Join slices: {send.Elements.Length} records for {_sendTargets.Count} joiner(s) from sequence {send.Tag}");
+            LumoraLogger.Debug($"[Sync] Join slices: {send.Expected} records for {_sendTargets.Count} joiner(s) from sequence {send.Tag}");
         }
 
-        var slice = new FullBatch(World.StateVersion, World.SyncTick) { ExpectedRecords = send.Elements.Length };
+        var slice = new FullBatch(World.StateVersion, World.SyncTick) { ExpectedRecords = send.Expected };
         // only the first slice moves the joiner's cursor, the rest are partial
-        if (send.Next == 0)
+        if (!send.FirstOut)
+        {
             slice.LinkSequence = send.Tag;
+            send.FirstOut = true;
+        }
 
         var elements = send.Elements;
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -1585,19 +1630,51 @@ public partial class SessionSyncManager : IDisposable
         var typeTable = workers?.TypeTable;
         if (workers != null)
             workers.NameIndexesFrom = send.TypesHeld;
+        // a cycle that threw mid encode leaves its cut slices here, they never go to the next send's joiners -xlinka
+        _cutSlices.Clear();
+        bool walked = false;
         try
         {
-            while (send.Next < elements.Length)
+            if (send.Walk is { } walk)
             {
-                var element = elements[send.Next++];
-                if (!element.IsDisposed)
+                int stepped = 0;
+                while (true)
                 {
-                    World.SyncController.EncodeFullRecord(element, slice);
-                    if (ReferenceEquals(element, typeTable))
-                        workers!.NameIndexesFrom = send.TypesHeld = workers.TypeCount;
+                    if (!walk.Next(SyncController.Replicated, out _, out var element))
+                    {
+                        walked = true;
+                        break;
+                    }
+                    send.Next++;
+                    if (!element.IsDisposed)
+                    {
+                        World.SyncController.EncodeFullRecord(element, slice);
+                        if (ReferenceEquals(element, typeTable))
+                            workers!.NameIndexesFrom = send.TypesHeld = workers.TypeCount;
+                    }
+                    if ((++stepped & 15) == 0 && System.Diagnostics.Stopwatch.GetTimestamp() - started >= budget)
+                        break;
+                    if (slice.DataRecordCount >= SliceRecordCap || slice.PayloadByteSize >= SlicePayloadCap)
+                    {
+                        _cutSlices.Add(slice);
+                        slice = new FullBatch(World.StateVersion, World.SyncTick) { ExpectedRecords = send.Expected };
+                    }
                 }
-                if ((send.Next & 15) == 0 && System.Diagnostics.Stopwatch.GetTimestamp() - started >= budget)
-                    break;
+            }
+            else
+            {
+                while (send.Next < elements.Length)
+                {
+                    var element = elements[send.Next++];
+                    if (!element.IsDisposed)
+                    {
+                        World.SyncController.EncodeFullRecord(element, slice);
+                        if (ReferenceEquals(element, typeTable))
+                            workers!.NameIndexesFrom = send.TypesHeld = workers.TypeCount;
+                    }
+                    if ((send.Next & 15) == 0 && System.Diagnostics.Stopwatch.GetTimestamp() - started >= budget)
+                        break;
+                }
             }
         }
         finally
@@ -1606,10 +1683,16 @@ public partial class SessionSyncManager : IDisposable
                 workers.NameIndexesFrom = int.MaxValue;
         }
 
+        foreach (var cut in _cutSlices)
+        {
+            cut.Targets.AddRange(_sendTargets);
+            EnqueueForTransmission(cut);
+        }
+        _cutSlices.Clear();
         slice.Targets.AddRange(_sendTargets);
         EnqueueForTransmission(slice);
 
-        if (send.Next < elements.Length)
+        if (send.Walk != null ? !walked : send.Next < elements.Length)
             return;
 
         // all slices sent. JoinStartDelta follows then the gate opens, live traffic only ever trails full state
@@ -1622,9 +1705,9 @@ public partial class SessionSyncManager : IDisposable
                 user.StartTransmittingStreamData();
             }
         }
-        LumoraLogger.Debug($"[Sync] Join slices: all {elements.Length} records sent, JoinStartDelta to {startDeltaMessage.Targets.Count} joiner(s)");
+        LumoraLogger.Debug($"[Sync] Join slices: all {send.Next} records sent, JoinStartDelta to {startDeltaMessage.Targets.Count} joiner(s)");
         EnqueueForTransmission(startDeltaMessage);
-        send.Done = true;
+        send.Finish();
     }
 
     // every numbered message live peers got also goes to joiners under the same number, minus records for elements a

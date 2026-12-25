@@ -166,9 +166,9 @@ public class ReferenceController : IDisposable
             return 0;
 
         List<RefID> toRemove = null!;
-        foreach (var pair in _objects)
+        foreach (var pair in _objects.OfUser(userByte))
         {
-            if (pair.Key.GetUserByte() == userByte && ObjectBoundary.SlotOf(pair.Value) is not { IsDestroyed: false })
+            if (ObjectBoundary.SlotOf(pair.Value) is not { IsDestroyed: false })
                 (toRemove ??= new List<RefID>()).Add(pair.Key);
         }
 

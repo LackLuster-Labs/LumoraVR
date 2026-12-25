@@ -199,7 +199,13 @@ public class SyncController
 	// RefID order like a full batch goes out, owners ahead of what each owns. read off the paged map in that order, the
 	// sync thread sorting every replicated id held the world lock for the joiner's first slice - xlinka
 	internal (ulong[] Keys, SyncElement[] Elements) SnapshotReplicated()
-		=> syncElements.InIdOrder(static element => !element.IsLocalElement);
+		=> syncElements.InIdOrder(Replicated);
+
+	internal static readonly Predicate<SyncElement> Replicated = static element => !element.IsLocalElement;
+
+	// the same set and order as SnapshotReplicated, walked a slice at a time, see RefIdMap.View. only the page keys are
+	// taken now -xlinka
+	internal RefIdMap<SyncElement>.Cursor WalkReplicated() => syncElements.OpenView().Start();
 
 	public void EncodeFull(RefID id, BinaryMessageBatch syncMessage)
 	{
