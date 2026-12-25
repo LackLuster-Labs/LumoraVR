@@ -77,10 +77,11 @@ internal sealed class QuickFace : IQuickWaiting
     public void Bind(FriendInfo friend)
         => Bind(friend.UserId, friend.Username, friend.AvatarHash, friend.AnimatedPictures, friend.Presence?.Mode ?? StatusModes.Offline);
 
-    // key picks the colour, the account id where there is one. mode null = no dot
-    public void Bind(string? key, string name, string? hash, bool moving, string? mode)
+    // key picks the colour, the account id where there is one. hue = a colour the thing picked itself (a groups #RRGGBB),
+    // wins over the friends name colour. mode null = no dot
+    public void Bind(string? key, string name, string? hash, bool moving, string? mode, string? hue = null)
     {
-        var own = PeopleFormat.ParseColor(string.IsNullOrEmpty(key) ? null : Engine.Current?.Social?.FindFriend(key!)?.NameColor, color.Transparent);
+        var own = PeopleFormat.ParseColor(hue ?? (string.IsNullOrEmpty(key) ? null : Engine.Current?.Social?.FindFriend(key!)?.NameColor), color.Transparent);
         SetTint(_disc, own.a > 0f ? BigPaint.Mix(DashTheme.Panel, own, Calm) : ColourOf(string.IsNullOrEmpty(key) ? name : key!));
         ListingStyle.SetText(_letter, PeopleFormat.Initials(name));
         if (_dot != null && _dotRim != null)

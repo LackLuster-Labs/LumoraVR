@@ -44,10 +44,10 @@ internal sealed class SocialTieRow
     public void Show(bool shown) => ListingStyle.SetActive(Slot, shown);
 
     // press null = read only
-    public void Bind(string key, string name, string line, string? picture, Action? press, color? ink = null)
+    public void Bind(string key, string name, string line, string? picture, Action? press, color? ink = null, string? hue = null)
     {
         _press = press;
-        _face.Bind(key, name, picture, false, null);
+        _face.Bind(key, name, picture, false, null, hue);
         ListingStyle.SetText(_name, name);
         ListingStyle.SetTextColor(_name, ink ?? DashTheme.Text);
         ListingStyle.SetText(_line, line);

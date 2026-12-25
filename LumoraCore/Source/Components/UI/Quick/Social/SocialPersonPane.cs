@@ -699,7 +699,7 @@ internal sealed class SocialPersonPane
             if (_rich && group.Represented)
                 role = role.Length > 0 ? SocialText.Pair(role, PeopleLocale.Represented.Resolve()).Resolve() : PeopleLocale.Represented.Resolve();
             _groups[i].Bind(group.Id, group.Name, role, group.IconHash, () =>
-                QuickActions.Open<GroupsScreen>(_dash, screen => screen.ShowGroup(group.Id)));
+                QuickActions.Open<GroupsScreen>(_dash, screen => screen.ShowGroup(group.Id)), hue: group.Color);
         }
         DrawBadges(known);
     }
