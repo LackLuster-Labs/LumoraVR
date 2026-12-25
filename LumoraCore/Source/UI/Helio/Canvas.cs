@@ -733,8 +733,10 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
             return false;
         }
 
+        // from behind only the surface stops the beam, so a grip there takes the panel and never a row on it
         var candidate = default(HitCandidate);
-        ScanHitSlot(Slot, in context, ref candidate, null, float2.Zero);
+        if (FacesRay(rayDirection))
+            ScanHitSlot(Slot, in context, ref candidate, null, float2.Zero);
         if (candidate.Interactable == null && !IsSurfaceAt(Slot, in context.LocalPoint, null, float2.Zero))
         {
             return false;
@@ -742,6 +744,19 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
 
         hit = new LaserPointerHit(context.Distance, context.WorldPoint);
         return true;
+    }
+
+    // a pointer works the side the controls are drawn on, the side the ray comes in from decides. that's the camera's
+    // ray on a screen in third person or the free camera, not where the body stands. a canvas culled None draws both
+    // sides so both work, Front culling draws only the back. picking tools that select from either side dont ask -xlinka
+    public bool FacesRay(in float3 rayDirection)
+    {
+        var culling = Culling.Value;
+        if (culling == Lumora.Core.Assets.Culling.None || Slot == null)
+            return true;
+        float z = Slot.GlobalDirectionToLocal(rayDirection).z;
+        bool reading = FaceBackward.Value ? z > 0f : z < 0f;
+        return culling == Lumora.Core.Assets.Culling.Front ? !reading : reading;
     }
 
     // a slot under this canvas that carries a canvas of its own, a panel standing up off another one, is that canvas's
@@ -1028,7 +1043,8 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
         User? actor = null)
     {
         hit = default;
-        if (IgnoresPointers || !AcceptsPointerFrom(actor) || !TryRayToCanvasPoint(rayOrigin, rayDirection, out var context, source, pointerId, actor))
+        if (IgnoresPointers || !AcceptsPointerFrom(actor) || !FacesRay(rayDirection)
+            || !TryRayToCanvasPoint(rayOrigin, rayDirection, out var context, source, pointerId, actor))
         {
             return false;
         }
@@ -1068,9 +1084,10 @@ public class Canvas : Component, ILaserPointerTarget, ILaserPreferredTarget, ILa
 
         // skip the scan NOT the context, a pointer that presses inside and drags off the panel keeps driving its
         // pressed element below, so fall through with hovered = null and dont clear the pointer - xlinka
+        // from behind nothing hovers or takes a new press, a drag started on the face carries on
         var candidate = default(HitCandidate);
         _areaScratch.Clear();
-        if (PointCouldHit(context.LocalPoint))
+        if (PointCouldHit(context.LocalPoint) && FacesRay(rayDirection))
         {
             _areaScan = _areaScratch;
             try

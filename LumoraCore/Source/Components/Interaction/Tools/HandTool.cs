@@ -2192,7 +2192,9 @@ public sealed class HandTool : Tool
     // interactable hit test cant see labels or plain containers so resolve the exact row under the pointer -xlinka
     private IGrabbable? TryPullProxyFromUI(InteractionBeam laser)
     {
-        if (_grabber == null || laser.CurrentTarget is not Helio.UI.Canvas canvas || canvas.Slot == null)
+        // from a panel's back the grip takes the panel, never a card off a row on it
+        if (_grabber == null || laser.CurrentTarget is not Helio.UI.Canvas canvas || canvas.Slot == null
+            || !canvas.FacesRay(laser.CastDirection))
         {
             return null;
         }
@@ -2261,7 +2263,7 @@ public sealed class HandTool : Tool
                 canvas = null;
             }
         }
-        if (canvas?.Slot == null)
+        if (canvas?.Slot == null || !canvas.FacesRay(laser.CastDirection))
         {
             return false;
         }
