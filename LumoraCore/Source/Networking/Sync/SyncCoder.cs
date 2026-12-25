@@ -70,6 +70,7 @@ public static class SyncCoder
         [typeof(BodyNode?)] = (w, v) => EncodeNullableBodyNode(w, (BodyNode?)v),
         [typeof(float?)] = (w, v) => EncodeNullableFloat(w, (float?)v),
         [typeof(int?)] = (w, v) => EncodeNullableInt(w, (int?)v),
+        [typeof(Components.BloomBlend?)] = (w, v) => EncodeNullableBloomBlend(w, (Components.BloomBlend?)v),
         [typeof(object)] = (w, v) => EncodeObject(w, v),
     };
 
@@ -128,6 +129,7 @@ public static class SyncCoder
         [typeof(BodyNode?)] = r => DecodeNullableBodyNode(r)!,
         [typeof(float?)] = r => DecodeNullableFloat(r)!,
         [typeof(int?)] = r => DecodeNullableInt(r)!,
+        [typeof(Components.BloomBlend?)] = r => DecodeNullableBloomBlend(r)!,
         [typeof(object)] = r => DecodeObject(r),
     };
 
@@ -163,6 +165,7 @@ public static class SyncCoder
         [typeof(BodyNode?)] = null!,
         [typeof(float?)] = null!,
         [typeof(colorHDR?)] = null!,
+        [typeof(Components.BloomBlend?)] = null!,
         [typeof(object)] = null!,
     };
 
@@ -511,6 +514,17 @@ public static class SyncCoder
             writer.Write((int)value.GetValueOrDefault());
         }
     }
+
+    // a BloomEffect's Blend, a nullable enum with no coder would go out as an empty marker
+    private static void EncodeNullableBloomBlend(BinaryWriter writer, Components.BloomBlend? value)
+    {
+        writer.Write(value.HasValue);
+        if (value.HasValue)
+            writer.Write((int)value.GetValueOrDefault());
+    }
+
+    private static Components.BloomBlend? DecodeNullableBloomBlend(BinaryReader reader)
+        => reader.ReadBoolean() ? (Components.BloomBlend)reader.ReadInt32() : null;
 
     private static BodyNode? DecodeNullableBodyNode(BinaryReader reader)
     {

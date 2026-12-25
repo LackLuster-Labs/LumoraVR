@@ -1,6 +1,7 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using Lumora.Core.Assets;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Components;
@@ -34,11 +35,34 @@ public sealed class PostLookLayer
     public float3? MixBlue;
     public PostLookTable? Table;
 
+    public float? BloomIntensity;
+    public float? BloomThreshold;
+    public float? BloomSoftness;
+    public float? BloomSpread;
+    public float? BloomClamp;
+    public float3? BloomTint;
+    public TextureAsset? BloomDirt;
+    public float? BloomDirtIntensity;
+    public BloomBlend? BloomBlend;
+
+    // 1 while an AutoExposure is on the anchor
+    public float? AutoExposure;
+    public float? ExposureMinEV;
+    public float? ExposureMaxEV;
+    public float? ExposureSpeed;
+    public float? ExposureCompensation;
+
+    public float? OcclusionIntensity;
+    public float? OcclusionRadius;
+
     public bool IsEmpty => Tonemap == null && Exposure == null && WhitePoint == null && Brightness == null
         && Contrast == null && Saturation == null && ExposureEV == null && AdjustContrast == null && AdjustSaturation == null
         && HueShift == null && ColorFilter == null && Temperature == null && Tint == null && Lift == null && LiftOffset == null
         && Gamma == null && GammaOffset == null && Gain == null && GainOffset == null && MixRed == null && MixGreen == null
-        && MixBlue == null && Table == null;
+        && MixBlue == null && Table == null && BloomIntensity == null && BloomThreshold == null && BloomSoftness == null
+        && BloomSpread == null && BloomClamp == null && BloomTint == null && BloomDirt == null && BloomDirtIntensity == null
+        && BloomBlend == null && AutoExposure == null && ExposureMinEV == null && ExposureMaxEV == null && ExposureSpeed == null
+        && ExposureCompensation == null && OcclusionIntensity == null && OcclusionRadius == null;
 
     public void Clear()
     {
@@ -65,5 +89,21 @@ public sealed class PostLookLayer
         MixGreen = null;
         MixBlue = null;
         Table = null;
+        BloomIntensity = null;
+        BloomThreshold = null;
+        BloomSoftness = null;
+        BloomSpread = null;
+        BloomClamp = null;
+        BloomTint = null;
+        BloomDirt = null;
+        BloomDirtIntensity = null;
+        BloomBlend = null;
+        AutoExposure = null;
+        ExposureMinEV = null;
+        ExposureMaxEV = null;
+        ExposureSpeed = null;
+        ExposureCompensation = null;
+        OcclusionIntensity = null;
+        OcclusionRadius = null;
     }
 }

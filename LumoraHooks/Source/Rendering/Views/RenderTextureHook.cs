@@ -32,8 +32,9 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
     // the eye environment and world look the lens environments were built from, see TickFilming
     private int _skySeen = -1;
     private int _lookSeen = -1;
-    // the base lens's colour table, each part holds its own
+    // the base lens's colour table and auto exposure, each part holds its own
     private readonly PostLutSlot _lut = new();
+    private CameraAttributesPractical? _attributes;
 
     private static readonly List<SubViewport> _liveViewports = new();
     private static readonly object _liveViewportLock = new();
@@ -289,6 +290,7 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
         env.VolumetricFogEnabled = false;
         if (!ReferenceEquals(_camera.Environment, env))
             _camera.Environment = env;
+        SkyEnvironment.WriteExposure(_camera, ref _attributes, null);
     }
 
     private void ReleaseUiEnvironment()
@@ -305,7 +307,8 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
     private void ApplyCameraOverride(Lumora.Core.Assets.RenderCameraParameters p)
     {
         ReleaseUiEnvironment();
-        _cameraMask = ApplyLens(_camera, _viewport, p, ref _cameraEnvironment, layered: false, _filmingCamera?.World, _lut);
+        _cameraMask = ApplyLens(_camera, _viewport, p, ref _cameraEnvironment, ref _attributes, layered: false,
+            _filmingCamera?.World, _lut);
         ApplyFilmedAlone();
 
         _onWindow = OnWindow;
@@ -323,7 +326,8 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
     // not an eye so never the eyes-only twin, unless it films as the wearer and sees what the eyes do, the twin
     // instead of the real head and no own name plate. returns the mask before the hiding groups
     private uint ApplyLens(Camera3D lens, SubViewport view, in Lumora.Core.Assets.RenderCameraParameters p,
-        ref global::Godot.Environment? environment, bool layered, World? world, PostLutSlot lut)
+        ref global::Godot.Environment? environment, ref CameraAttributesPractical? attributes, bool layered, World? world,
+        PostLutSlot lut)
     {
         lens.Projection = p.Perspective ? Camera3D.ProjectionType.Perspective : Camera3D.ProjectionType.Orthogonal;
         lens.Fov = float.IsFinite(p.FieldOfView) ? Mathf.Clamp(p.FieldOfView, 1f, 179f) : 75f;
@@ -349,7 +353,7 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
         // laid over another cameras picture keeping means see-through
         view.RenderTargetClearMode = keeps && !layered ? SubViewport.ClearMode.Never : SubViewport.ClearMode.Always;
         view.TransparentBg = keeps ? layered || _clearColor.A < 1f : !wantsSky && p.BackgroundColor.a < 1f;
-        lens.Environment = BuildCameraEnvironment(p, ref environment, layered, world, lut);
+        lens.Environment = BuildCameraEnvironment(p, ref environment, layered, world, lut, lens, ref attributes);
         return mask;
     }
 
@@ -367,12 +371,14 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
         if (!skyMoved && !(lookMoved && FilmsPost()))
             return;
         if (_cameraOverride is { } own && _camera != null && GodotObject.IsInstanceValid(_camera))
-            _camera.Environment = BuildCameraEnvironment(own, ref _cameraEnvironment, false, _filmingCamera?.World, _lut);
+            _camera.Environment = BuildCameraEnvironment(own, ref _cameraEnvironment, false, _filmingCamera?.World, _lut,
+                _camera, ref _attributes);
         foreach (var part in _parts)
         {
             if (ReferenceEquals(part, _base) || part.Lens == null || !GodotObject.IsInstanceValid(part.Lens))
                 continue;
-            part.Lens.Environment = BuildCameraEnvironment(part.P, ref part.Environment, true, part.Owner.World, part.Lut);
+            part.Lens.Environment = BuildCameraEnvironment(part.P, ref part.Environment, true, part.Owner.World, part.Lut,
+                part.Lens, ref part.Attributes);
         }
     }
 
@@ -453,10 +459,13 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
     // photo looks like the place it was taken. a sky camera with post and reflections copies the eye's environment for
     // its sky, light and the viewer's stack, the others each build one and borrow the world's Sky resource -xlinka
     private global::Godot.Environment? BuildCameraEnvironment(in Lumora.Core.Assets.RenderCameraParameters p,
-        ref global::Godot.Environment? held, bool layered, World? world, PostLutSlot lut)
+        ref global::Godot.Environment? held, bool layered, World? world, PostLutSlot lut, Camera3D lens,
+        ref CameraAttributesPractical? attributes)
     {
         bool wantsSky = p.Clear == Lumora.Core.Components.ClearMode.Skybox;
         var grade = p.PostProcessing ? WorldLook.GradeAt(world, new Vector3(p.Position.x, p.Position.y, p.Position.z), lut) : null;
+        // a studio-lit picture is lit for itself, the place's exposure has nothing to adjust to
+        SkyEnvironment.WriteExposure(lens, ref attributes, p.StudioLight ? null : grade);
         if (wantsSky && p.PostProcessing && !p.StudioLight && p.ScreenSpaceReflections && SkyEnvironment.EyeEnvironment is { } eye)
         {
             var copy = held ??= new global::Godot.Environment();
@@ -590,6 +599,7 @@ void sky() {
         public TextureRect? Picture;
         public global::Godot.Environment? Environment;
         public readonly PostLutSlot Lut = new();
+        public CameraAttributesPractical? Attributes;
         public uint Mask;
         public int HidingSeen = -1;
         public int OwnHidingSeen = -1;
@@ -688,7 +698,8 @@ void sky() {
                 part.Lens.Current = true;
                 part.HidingSeen = -1;
             }
-            part.Mask = ApplyLens(part.Lens!, part.View, part.P, ref part.Environment, layered: true, part.Owner.World, part.Lut);
+            part.Mask = ApplyLens(part.Lens!, part.View, part.P, ref part.Environment, ref part.Attributes, layered: true,
+                part.Owner.World, part.Lut);
             part.View.Msaa3D = part.P.Msaa ? Viewport.Msaa.Msaa2X : Viewport.Msaa.Disabled;
             HidePart(part);
             PlacePart(part, parked);

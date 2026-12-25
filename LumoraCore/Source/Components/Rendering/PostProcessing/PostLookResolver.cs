@@ -108,6 +108,42 @@ public static class PostLookResolver
             look.MixBlue = Lerp(look.MixBlue, mixBlue, weight);
         if (layer.Table is { } table)
             TakeOverTables(look, table, weight);
+
+        if (layer.BloomIntensity is { } bloom)
+            look.BloomIntensity = Lerp(look.BloomIntensity, bloom, weight);
+        if (layer.BloomThreshold is { } threshold)
+            look.BloomThreshold = Lerp(look.BloomThreshold, threshold, weight);
+        if (layer.BloomSoftness is { } softness)
+            look.BloomSoftness = Lerp(look.BloomSoftness, softness, weight);
+        if (layer.BloomSpread is { } spread)
+            look.BloomLevels = PostBloomLevels.Lerp(look.BloomLevels, PostBloomLevels.FromSpread(spread), weight);
+        if (layer.BloomClamp is { } clamp)
+            look.BloomClamp = Lerp(look.BloomClamp, clamp, weight);
+        if (layer.BloomTint is { } bloomTint)
+            look.BloomTint = Lerp(look.BloomTint, bloomTint, weight);
+        // nothing to cross from, it comes in with its intensity. over another picture it switches at half
+        if (layer.BloomDirt is { } dirt && (look.BloomDirt == null || weight >= 0.5f))
+            look.BloomDirt = dirt;
+        if (layer.BloomDirtIntensity is { } dirtIntensity)
+            look.BloomDirtIntensity = Lerp(look.BloomDirtIntensity, dirtIntensity, weight);
+        if (layer.BloomBlend is { } blend && weight >= 0.5f)
+            look.BloomBlend = blend;
+
+        if (layer.AutoExposure is { } adapt)
+            look.AutoExposure = Lerp(look.AutoExposure, adapt, weight);
+        if (layer.ExposureMinEV is { } minEV)
+            look.ExposureMinEV = Lerp(look.ExposureMinEV, minEV, weight);
+        if (layer.ExposureMaxEV is { } maxEV)
+            look.ExposureMaxEV = Lerp(look.ExposureMaxEV, maxEV, weight);
+        if (layer.ExposureSpeed is { } speed)
+            look.ExposureSpeed = Lerp(look.ExposureSpeed, speed, weight);
+        if (layer.ExposureCompensation is { } compensation)
+            look.ExposureCompensation = Lerp(look.ExposureCompensation, compensation, weight);
+
+        if (layer.OcclusionIntensity is { } occlusion)
+            look.OcclusionIntensity = Lerp(look.OcclusionIntensity, occlusion, weight);
+        if (layer.OcclusionRadius is { } radius)
+            look.OcclusionRadius = Lerp(look.OcclusionRadius, radius, weight);
     }
 
     // a layer's table takes over from the ones under it by its weight, so a zone with its own table replaces the

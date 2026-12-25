@@ -26,6 +26,8 @@ internal static partial class WorldLook
         public readonly PostLook Applied = new();
         public readonly PostLutSlot Lut = new();
         public Texture3D? AppliedLut;
+        // a dirt picture that loads after its look was applied changes nothing in the look itself
+        public Texture2D? AppliedMap;
     }
 
     private static readonly Dictionary<World, State> _worlds = new();
@@ -90,7 +92,7 @@ internal static partial class WorldLook
     {
         if (world == null || !SkyEnvironment.WorldPostAllowed || !_worlds.TryGetValue(world, out var state))
             return null;
-        return Resolve(state, point, _look) ? GradeOf(_look, lut.For(_look)) : null;
+        return Resolve(state, point, _look) ? GradeOf(_look, lut.For(_look), PostGlowMap.Of(_look)) : null;
     }
 
     private static State? StateOf(World world, bool create)
@@ -111,14 +113,17 @@ internal static partial class WorldLook
         if (Resolve(state, ViewPoint(), _look))
         {
             var lut = state.Lut.For(_look);
-            if (!state.Claimed || !state.Applied.SameAs(_look) || !ReferenceEquals(state.AppliedLut, lut))
+            var map = PostGlowMap.Of(_look);
+            if (!state.Claimed || !state.Applied.SameAs(_look) || !ReferenceEquals(state.AppliedLut, lut)
+                || !ReferenceEquals(state.AppliedMap, map.Picture))
             {
                 var node = anyNodeInTree ?? _ticker;
                 if (node == null || !GodotObject.IsInstanceValid(node))
                     return;
-                SkyEnvironment.GradeClaimed(state.ClaimKey, world, GradeOf(_look, lut), node);
+                SkyEnvironment.GradeClaimed(state.ClaimKey, world, GradeOf(_look, lut, map), node);
                 state.Applied.CopyFrom(_look);
                 state.AppliedLut = lut;
+                state.AppliedMap = map.Picture;
                 state.Claimed = true;
             }
         }
@@ -158,7 +163,7 @@ internal static partial class WorldLook
         return camera != null && GodotObject.IsInstanceValid(camera) && camera.IsInsideTree() ? camera.GlobalPosition : Vector3.Zero;
     }
 
-    private static SkyEnvironment.WorldGrade GradeOf(PostLook look, Texture3D? lut) => new()
+    private static SkyEnvironment.WorldGrade GradeOf(PostLook look, Texture3D? lut, PostGlowMap.Map map) => new()
     {
         Tonemap = look.Tonemap switch
         {
@@ -174,6 +179,28 @@ internal static partial class WorldLook
         Contrast = look.Contrast,
         Saturation = look.Saturation,
         Lut = lut,
+        BloomIntensity = look.BloomIntensity,
+        BloomThreshold = look.BloomThreshold,
+        BloomSoftness = look.BloomSoftness,
+        BloomClamp = look.BloomClamp,
+        BloomLevels = look.BloomLevels,
+        BloomBlend = look.BloomBlend switch
+        {
+            BloomBlend.Additive => global::Godot.Environment.GlowBlendModeEnum.Additive,
+            BloomBlend.SoftLight => global::Godot.Environment.GlowBlendModeEnum.Softlight,
+            _ => global::Godot.Environment.GlowBlendModeEnum.Screen,
+        },
+        BloomMap = map.Picture,
+        BloomMapStrength = map.Strength,
+        BloomGain = map.Gain,
+        OcclusionScale = look.OcclusionIntensity,
+        OcclusionRadius = look.OcclusionRadius,
+        AutoExposure = look.AutoExposure > 0f,
+        // the renderer reads sensitivity, light / 0.00125 at its ISO 100
+        ExposureMinSensitivity = look.AdaptMinLight * 800f,
+        ExposureMaxSensitivity = look.AdaptMaxLight * 800f,
+        ExposureSpeed = look.ExposureSpeed,
+        ExposureScale = look.AdaptTarget,
     };
 
     private static void EnsureTicker(Node? anyNodeInTree)
@@ -221,9 +248,29 @@ internal static partial class WorldLook
             Version++;
         }
 
+        // a lens dirt picture reaches the renderer after its asset says it loaded, or swaps for a sharper one later
+        _landed.Clear();
+        foreach (var (world, state) in _worlds)
+        {
+            if (state.Claimed && state.Applied.BloomDirt != null
+                && !ReferenceEquals(PostGlowMap.Of(state.Applied).Picture, state.AppliedMap))
+                _landed.Add(world);
+        }
+        if (_landed.Count > 0)
+        {
+            foreach (var world in _landed)
+            {
+                if (_worlds.TryGetValue(world, out var waiting))
+                    Refresh(world, waiting, null);
+            }
+            Version++;
+        }
+
         var focused = Lumora.Core.Engine.Current?.FocusManager?.FocusedWorld;
         if (focused != null && _worlds.TryGetValue(focused, out var current) && current.Zones.Count > 0)
             Refresh(focused, current, null);
+
+        SkyEnvironment.TendEye();
     }
 
     private sealed partial class Ticker : Node
