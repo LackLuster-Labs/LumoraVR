@@ -75,6 +75,31 @@ public sealed class PostLook
     public float OcclusionIntensity;
     public float OcclusionRadius;
 
+    // screen effects drawn over the eye's view, never cameras
+    public float VignetteIntensity;
+    public float VignetteSmoothness;
+    public float VignetteRoundness;
+    public bool VignetteRounded;
+    public float2 VignetteCenter;
+    public float3 VignetteColor;
+    public TextureAsset? VignetteMask;
+    // how far the Mask's shade has faded in, a zone crossing from the plain shape to a mask goes through both
+    public float VignetteMasked;
+    public float VignetteOpacity;
+    public float GrainIntensity;
+    public float GrainSize;
+    public bool GrainColored;
+    public float Aberration;
+
+    // how much of a DepthOfField applies, 0 is none. a zone fades the blur in with it
+    public float DepthOfField;
+    public float FocusDistance;
+    public float FocusRange;
+    public float FocusFalloff;
+    public float BlurAmount;
+    public bool NearBlur;
+    public bool FarBlur;
+
     public PostLook() => Reset();
 
     public void Reset()
@@ -119,6 +144,26 @@ public sealed class PostLook
         ExposureCompensation = 0f;
         OcclusionIntensity = 1f;
         OcclusionRadius = 1f;
+        VignetteIntensity = 0f;
+        VignetteSmoothness = 0.4f;
+        VignetteRoundness = 1f;
+        VignetteRounded = false;
+        VignetteCenter = new float2(0.5f, 0.5f);
+        VignetteColor = float3.Zero;
+        VignetteMask = null;
+        VignetteMasked = 0f;
+        VignetteOpacity = 1f;
+        GrainIntensity = 0f;
+        GrainSize = 1f;
+        GrainColored = false;
+        Aberration = 0f;
+        DepthOfField = 0f;
+        FocusDistance = 10f;
+        FocusRange = 0f;
+        FocusFalloff = 5f;
+        BlurAmount = 0.1f;
+        NearBlur = false;
+        FarBlur = true;
     }
 
     public void CopyFrom(PostLook other)
@@ -152,6 +197,26 @@ public sealed class PostLook
         ExposureCompensation = other.ExposureCompensation;
         OcclusionIntensity = other.OcclusionIntensity;
         OcclusionRadius = other.OcclusionRadius;
+        VignetteIntensity = other.VignetteIntensity;
+        VignetteSmoothness = other.VignetteSmoothness;
+        VignetteRoundness = other.VignetteRoundness;
+        VignetteRounded = other.VignetteRounded;
+        VignetteCenter = other.VignetteCenter;
+        VignetteColor = other.VignetteColor;
+        VignetteMask = other.VignetteMask;
+        VignetteMasked = other.VignetteMasked;
+        VignetteOpacity = other.VignetteOpacity;
+        GrainIntensity = other.GrainIntensity;
+        GrainSize = other.GrainSize;
+        GrainColored = other.GrainColored;
+        Aberration = other.Aberration;
+        DepthOfField = other.DepthOfField;
+        FocusDistance = other.FocusDistance;
+        FocusRange = other.FocusRange;
+        FocusFalloff = other.FocusFalloff;
+        BlurAmount = other.BlurAmount;
+        NearBlur = other.NearBlur;
+        FarBlur = other.FarBlur;
     }
 
     public void CopyGrading(PostLook other)
@@ -187,7 +252,27 @@ public sealed class PostLook
             && BloomDirtIntensity == other.BloomDirtIntensity && BloomBlend == other.BloomBlend
             && AutoExposure == other.AutoExposure && ExposureMinEV == other.ExposureMinEV && ExposureMaxEV == other.ExposureMaxEV
             && ExposureSpeed == other.ExposureSpeed && ExposureCompensation == other.ExposureCompensation
-            && OcclusionIntensity == other.OcclusionIntensity && OcclusionRadius == other.OcclusionRadius;
+            && OcclusionIntensity == other.OcclusionIntensity && OcclusionRadius == other.OcclusionRadius
+            && VignetteIntensity == other.VignetteIntensity && VignetteSmoothness == other.VignetteSmoothness
+            && VignetteRoundness == other.VignetteRoundness && VignetteRounded == other.VignetteRounded
+            && VignetteCenter == other.VignetteCenter && VignetteColor == other.VignetteColor
+            && ReferenceEquals(VignetteMask, other.VignetteMask) && VignetteMasked == other.VignetteMasked
+            && VignetteOpacity == other.VignetteOpacity && GrainIntensity == other.GrainIntensity && GrainSize == other.GrainSize
+            && GrainColored == other.GrainColored && Aberration == other.Aberration && DepthOfField == other.DepthOfField
+            && FocusDistance == other.FocusDistance && FocusRange == other.FocusRange && FocusFalloff == other.FocusFalloff
+            && BlurAmount == other.BlurAmount && NearBlur == other.NearBlur && FarBlur == other.FarBlur;
+
+    // the blur the renderer gets, fading with DepthOfField. far blur starts past the sharp part and is full Falloff
+    // later, near blur the same way towards the eye, never reaching behind it
+    public bool BlursDepth => DepthBlur > 0f && (NearBlur || FarBlur);
+
+    public float DepthBlur => BlurAmount * DepthOfField;
+
+    public float FarBlurStart => FocusDistance + FocusRange * 0.5f;
+
+    public float NearBlurStart => MathF.Max(0f, FocusDistance - FocusRange * 0.5f);
+
+    public float NearBlurRamp => MathF.Min(FocusFalloff, NearBlurStart);
 
     // the light an AutoExposure range ends at, see AutoExposure. at AutoExposure 0 both ends sit on the key
     public float AdaptMinLight => AdaptLight(ExposureMinEV);
@@ -284,6 +369,23 @@ public sealed class PostLook
         ExposureCompensation = Finite(ExposureCompensation, 0f, -8f, 8f);
         OcclusionIntensity = Finite(OcclusionIntensity, 1f, 0f, 4f);
         OcclusionRadius = Finite(OcclusionRadius, 1f, 0.05f, 8f);
+        VignetteIntensity = Finite(VignetteIntensity, 0f, 0f, 1f);
+        VignetteSmoothness = Finite(VignetteSmoothness, 0.4f, 0f, 1f);
+        VignetteRoundness = Finite(VignetteRoundness, 1f, 0f, 1f);
+        VignetteCenter = float.IsFinite(VignetteCenter.x) && float.IsFinite(VignetteCenter.y)
+            ? new float2(System.Math.Clamp(VignetteCenter.x, -1f, 2f), System.Math.Clamp(VignetteCenter.y, -1f, 2f))
+            : new float2(0.5f, 0.5f);
+        VignetteColor = Finite(VignetteColor, float3.Zero, 0f, 16f);
+        VignetteMasked = Finite(VignetteMasked, 0f, 0f, 1f);
+        VignetteOpacity = Finite(VignetteOpacity, 1f, 0f, 1f);
+        GrainIntensity = Finite(GrainIntensity, 0f, 0f, 1f);
+        GrainSize = Finite(GrainSize, 1f, 1f, 8f);
+        Aberration = Finite(Aberration, 0f, 0f, 1f);
+        DepthOfField = Finite(DepthOfField, 0f, 0f, 1f);
+        FocusDistance = Finite(FocusDistance, 10f, 0.01f, 10000f);
+        FocusRange = Finite(FocusRange, 0f, 0f, 10000f);
+        FocusFalloff = Finite(FocusFalloff, 5f, 0f, 10000f);
+        BlurAmount = Finite(BlurAmount, 0.1f, 0f, 1f);
     }
 
     private static float Finite(float value, float fallback, float min, float max)

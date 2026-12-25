@@ -26,8 +26,9 @@ internal static partial class WorldLook
         public readonly PostLook Applied = new();
         public readonly PostLutSlot Lut = new();
         public Texture3D? AppliedLut;
-        // a dirt picture that loads after its look was applied changes nothing in the look itself
+        // a dirt or mask picture that loads after its look was applied changes nothing in the look itself
         public Texture2D? AppliedMap;
+        public Texture2D? AppliedMask;
     }
 
     private static readonly Dictionary<World, State> _worlds = new();
@@ -92,7 +93,7 @@ internal static partial class WorldLook
     {
         if (world == null || !SkyEnvironment.WorldPostAllowed || !_worlds.TryGetValue(world, out var state))
             return null;
-        return Resolve(state, point, _look) ? GradeOf(_look, lut.For(_look), PostGlowMap.Of(_look)) : null;
+        return Resolve(state, point, _look) ? GradeOf(_look, lut.For(_look), PostGlowMap.Of(_look), MaskOf(_look)) : null;
     }
 
     private static State? StateOf(World world, bool create)
@@ -114,16 +115,18 @@ internal static partial class WorldLook
         {
             var lut = state.Lut.For(_look);
             var map = PostGlowMap.Of(_look);
+            var mask = MaskOf(_look);
             if (!state.Claimed || !state.Applied.SameAs(_look) || !ReferenceEquals(state.AppliedLut, lut)
-                || !ReferenceEquals(state.AppliedMap, map.Picture))
+                || !ReferenceEquals(state.AppliedMap, map.Picture) || !ReferenceEquals(state.AppliedMask, mask))
             {
                 var node = anyNodeInTree ?? _ticker;
                 if (node == null || !GodotObject.IsInstanceValid(node))
                     return;
-                SkyEnvironment.GradeClaimed(state.ClaimKey, world, GradeOf(_look, lut, map), node);
+                SkyEnvironment.GradeClaimed(state.ClaimKey, world, GradeOf(_look, lut, map, mask), node);
                 state.Applied.CopyFrom(_look);
                 state.AppliedLut = lut;
                 state.AppliedMap = map.Picture;
+                state.AppliedMask = mask;
                 state.Claimed = true;
             }
         }
@@ -163,7 +166,12 @@ internal static partial class WorldLook
         return camera != null && GodotObject.IsInstanceValid(camera) && camera.IsInsideTree() ? camera.GlobalPosition : Vector3.Zero;
     }
 
-    private static SkyEnvironment.WorldGrade GradeOf(PostLook look, Texture3D? lut, PostGlowMap.Map map) => new()
+    // a Vignette's mask picture once the renderer has it
+    private static Texture2D? MaskOf(PostLook look)
+        => look.VignetteMask?.Hook is IGodotTexture { IsValid: true } hook && hook.GodotTexture2D is { } picture
+            && GodotObject.IsInstanceValid(picture) ? picture : null;
+
+    private static SkyEnvironment.WorldGrade GradeOf(PostLook look, Texture3D? lut, PostGlowMap.Map map, Texture2D? mask) => new()
     {
         Tonemap = look.Tonemap switch
         {
@@ -201,6 +209,27 @@ internal static partial class WorldLook
         ExposureMaxSensitivity = look.AdaptMaxLight * 800f,
         ExposureSpeed = look.ExposureSpeed,
         ExposureScale = look.AdaptTarget,
+        DepthOfField = look.BlursDepth,
+        NearBlur = look.NearBlur,
+        FarBlur = look.FarBlur,
+        FarBlurStart = look.FarBlurStart,
+        FarBlurRamp = look.FocusFalloff,
+        NearBlurStart = look.NearBlurStart,
+        NearBlurRamp = look.NearBlurRamp,
+        BlurAmount = look.DepthBlur,
+        VignetteReach = look.VignetteIntensity,
+        VignetteSoftness = look.VignetteSmoothness,
+        VignetteRoundness = look.VignetteRoundness,
+        VignetteRounded = look.VignetteRounded,
+        VignetteCenter = new Vector2(look.VignetteCenter.x, look.VignetteCenter.y),
+        VignetteColor = new Vector3(look.VignetteColor.x, look.VignetteColor.y, look.VignetteColor.z),
+        VignetteMask = mask,
+        VignetteMasked = look.VignetteMasked,
+        VignetteOpacity = look.VignetteOpacity,
+        GrainAmount = look.GrainIntensity,
+        GrainSize = look.GrainSize,
+        GrainColored = look.GrainColored,
+        Aberration = look.Aberration,
     };
 
     private static void EnsureTicker(Node? anyNodeInTree)
@@ -248,12 +277,14 @@ internal static partial class WorldLook
             Version++;
         }
 
-        // a lens dirt picture reaches the renderer after its asset says it loaded, or swaps for a sharper one later
+        // a lens dirt or vignette mask picture reaches the renderer after its asset says it loaded, or swaps for a
+        // sharper one later
         _landed.Clear();
         foreach (var (world, state) in _worlds)
         {
-            if (state.Claimed && state.Applied.BloomDirt != null
-                && !ReferenceEquals(PostGlowMap.Of(state.Applied).Picture, state.AppliedMap))
+            if (state.Claimed && ((state.Applied.BloomDirt != null
+                    && !ReferenceEquals(PostGlowMap.Of(state.Applied).Picture, state.AppliedMap))
+                || (state.Applied.VignetteMask != null && !ReferenceEquals(MaskOf(state.Applied), state.AppliedMask))))
                 _landed.Add(world);
         }
         if (_landed.Count > 0)

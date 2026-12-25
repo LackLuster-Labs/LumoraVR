@@ -55,6 +55,32 @@ public static class SkyEnvironment
         public float ExposureMaxSensitivity;
         public float ExposureSpeed;
         public float ExposureScale;
+
+        // on the desktop eye and on cameras, never in a headset, see WriteAttributes. metres
+        public bool DepthOfField;
+        public bool NearBlur;
+        public bool FarBlur;
+        public float FarBlurStart;
+        public float FarBlurRamp;
+        public float NearBlurStart;
+        public float NearBlurRamp;
+        public float BlurAmount;
+
+        // drawn over the eye's view by ScreenEffectQuads, never on cameras
+        public float VignetteReach;
+        public float VignetteSoftness;
+        public float VignetteRoundness;
+        public bool VignetteRounded;
+        public Vector2 VignetteCenter;
+        public Vector3 VignetteColor;
+        public Texture2D? VignetteMask;
+        // how far the Mask's shade has faded in over the shape, and how much of it shows
+        public float VignetteMasked;
+        public float VignetteOpacity;
+        public float GrainAmount;
+        public float GrainSize;
+        public bool GrainColored;
+        public float Aberration;
     }
 
     private sealed class GradeClaim
@@ -357,57 +383,103 @@ public static class SkyEnvironment
     private static global::Godot.CameraAttributesPractical? _eyeAttributes;
     private static Camera3D? _attributedEye;
 
-    // the focused world's AutoExposure on the camera the eyes draw from, never World3D, and never over attributes
-    // something else put on it. once a frame from WorldLook's ticker, the eye moves between the desktop and headset
-    // cameras without telling anyone
+    // the focused world's AutoExposure and DepthOfField on the camera the eyes draw from, never World3D, and never over
+    // attributes something else put on it, then its screen effects over the view. once a frame from WorldLook's ticker,
+    // the eye moves between the desktop and headset cameras without telling anyone
     public static void TendEye()
     {
+        var viewer = Helpers.RenderHelper.ViewerCamera?.Invoke();
+        if (viewer != null && (!GodotObject.IsInstanceValid(viewer) || !viewer.IsInsideTree()))
+            viewer = null;
+        // in a headset the eyes focus for themselves, a fixed focus there is uncomfortable
+        bool blurs = viewer != null && !OnHeadset(viewer);
         Camera3D? eye = null;
-        if (_activeGrade is { AutoExposure: true } && GraphicsPolicy.AllowsScreenEffects)
-        {
-            eye = Helpers.RenderHelper.ViewerCamera?.Invoke();
-            if (eye != null && (!GodotObject.IsInstanceValid(eye)
-                || (eye.Attributes != null && !ReferenceEquals(eye.Attributes, _eyeAttributes))))
-                eye = null;
-        }
+        if (viewer != null && GraphicsPolicy.AllowsScreenEffects
+            && (_activeGrade is { AutoExposure: true } || (blurs && _activeGrade is { DepthOfField: true }))
+            && (viewer.Attributes == null || ReferenceEquals(viewer.Attributes, _eyeAttributes)))
+            eye = viewer;
         if (_attributedEye != null && !ReferenceEquals(_attributedEye, eye))
         {
             if (GodotObject.IsInstanceValid(_attributedEye) && ReferenceEquals(_attributedEye.Attributes, _eyeAttributes))
                 _attributedEye.Attributes = null;
             _attributedEye = null;
         }
-        if (eye == null)
-            return;
-        WriteExposure(eye, ref _eyeAttributes, _activeGrade);
-        _attributedEye = eye;
+        if (eye != null)
+        {
+            WriteAttributes(eye, ref _eyeAttributes, _activeGrade, blurs);
+            _attributedEye = eye;
+        }
+        ScreenEffectQuads.Tend(_activeGrade, viewer);
     }
 
-    // a camera's AutoExposure from its grade, a grade without one takes it off. held is that camera's own attributes
-    public static void WriteExposure(Camera3D lens, ref global::Godot.CameraAttributesPractical? held, WorldGrade? grade)
+    private static bool OnHeadset(Camera3D camera) => camera is XRCamera3D && camera.GetViewport() is { UseXR: true };
+
+    // a camera's AutoExposure and, where it may blur, DepthOfField from its grade. a grade with neither takes the
+    // attributes off. held is that camera's own
+    public static void WriteAttributes(Camera3D lens, ref global::Godot.CameraAttributesPractical? held, WorldGrade? grade,
+        bool depthOfField)
     {
-        if (grade is not { AutoExposure: true } own || !GraphicsPolicy.AllowsScreenEffects)
+        bool screenEffects = GraphicsPolicy.AllowsScreenEffects;
+        bool adapts = screenEffects && grade is { AutoExposure: true };
+        bool blurs = screenEffects && depthOfField && grade is { DepthOfField: true };
+        if (!adapts && !blurs)
         {
             if (held != null && ReferenceEquals(lens.Attributes, held))
                 lens.Attributes = null;
             return;
         }
+        var own = grade.GetValueOrDefault();
         var attributes = held ??= new global::Godot.CameraAttributesPractical();
         if (lens.Attributes != null && !ReferenceEquals(lens.Attributes, attributes))
             return;
-        if (attributes.AutoExposureMinSensitivity != own.ExposureMinSensitivity)
-            attributes.AutoExposureMinSensitivity = own.ExposureMinSensitivity;
-        if (attributes.AutoExposureMaxSensitivity != own.ExposureMaxSensitivity)
-            attributes.AutoExposureMaxSensitivity = own.ExposureMaxSensitivity;
-        if (attributes.AutoExposureSpeed != own.ExposureSpeed)
-            attributes.AutoExposureSpeed = own.ExposureSpeed;
-        if (attributes.AutoExposureScale != own.ExposureScale)
-            attributes.AutoExposureScale = own.ExposureScale;
-        if (ReferenceEquals(lens.Attributes, attributes))
-            return;
-        // off and on again so the renderer measures this view afresh, not easing from wherever it was left
-        attributes.AutoExposureEnabled = false;
-        attributes.AutoExposureEnabled = true;
-        lens.Attributes = attributes;
+        bool fresh = !ReferenceEquals(lens.Attributes, attributes);
+
+        if (adapts)
+        {
+            if (attributes.AutoExposureMinSensitivity != own.ExposureMinSensitivity)
+                attributes.AutoExposureMinSensitivity = own.ExposureMinSensitivity;
+            if (attributes.AutoExposureMaxSensitivity != own.ExposureMaxSensitivity)
+                attributes.AutoExposureMaxSensitivity = own.ExposureMaxSensitivity;
+            if (attributes.AutoExposureSpeed != own.ExposureSpeed)
+                attributes.AutoExposureSpeed = own.ExposureSpeed;
+            if (attributes.AutoExposureScale != own.ExposureScale)
+                attributes.AutoExposureScale = own.ExposureScale;
+            // off and on again so the renderer measures this view afresh, not easing from wherever it was left
+            if (fresh && attributes.AutoExposureEnabled)
+                attributes.AutoExposureEnabled = false;
+            if (!attributes.AutoExposureEnabled)
+                attributes.AutoExposureEnabled = true;
+        }
+        else if (attributes.AutoExposureEnabled)
+        {
+            attributes.AutoExposureEnabled = false;
+        }
+
+        bool far = blurs && own.FarBlur;
+        bool near = blurs && own.NearBlur;
+        if (attributes.DofBlurFarEnabled != far)
+            attributes.DofBlurFarEnabled = far;
+        if (attributes.DofBlurNearEnabled != near)
+            attributes.DofBlurNearEnabled = near;
+        if (blurs)
+        {
+            // a ramp of 0 or less is the renderer's physical blur, a hard edge is the shortest ramp instead
+            float farRamp = System.Math.Max(own.FarBlurRamp, 0.001f);
+            float nearRamp = System.Math.Max(own.NearBlurRamp, 0.001f);
+            if (attributes.DofBlurFarDistance != own.FarBlurStart)
+                attributes.DofBlurFarDistance = own.FarBlurStart;
+            if (attributes.DofBlurFarTransition != farRamp)
+                attributes.DofBlurFarTransition = farRamp;
+            if (attributes.DofBlurNearDistance != own.NearBlurStart)
+                attributes.DofBlurNearDistance = own.NearBlurStart;
+            if (attributes.DofBlurNearTransition != nearRamp)
+                attributes.DofBlurNearTransition = nearRamp;
+            if (attributes.DofBlurAmount != own.BlurAmount)
+                attributes.DofBlurAmount = own.BlurAmount;
+        }
+
+        if (fresh)
+            lens.Attributes = attributes;
     }
 
     public static string DescribeRendering(Node anyNodeInTree)

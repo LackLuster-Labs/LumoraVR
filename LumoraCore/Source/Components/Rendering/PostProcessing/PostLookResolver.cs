@@ -144,6 +144,51 @@ public static class PostLookResolver
             look.OcclusionIntensity = Lerp(look.OcclusionIntensity, occlusion, weight);
         if (layer.OcclusionRadius is { } radius)
             look.OcclusionRadius = Lerp(look.OcclusionRadius, radius, weight);
+
+        if (layer.VignetteIntensity is { } vignette)
+            look.VignetteIntensity = Lerp(look.VignetteIntensity, vignette, weight);
+        if (layer.VignetteSmoothness is { } vignetteSmoothness)
+            look.VignetteSmoothness = Lerp(look.VignetteSmoothness, vignetteSmoothness, weight);
+        if (layer.VignetteRoundness is { } roundness)
+            look.VignetteRoundness = Lerp(look.VignetteRoundness, roundness, weight);
+        if (layer.VignetteRounded is { } rounded && weight >= 0.5f)
+            look.VignetteRounded = rounded;
+        if (layer.VignetteCenter is { } center)
+            look.VignetteCenter = weight >= 1f ? center : look.VignetteCenter + (center - look.VignetteCenter) * weight;
+        if (layer.VignetteColor is { } vignetteColor)
+            look.VignetteColor = Lerp(look.VignetteColor, vignetteColor, weight);
+        // like the lens dirt, over no mask it comes in with its fade, over another one it switches at half
+        if (layer.VignetteMask is { } mask && (look.VignetteMask == null || weight >= 0.5f))
+            look.VignetteMask = mask;
+        if (layer.VignetteMasked is { } masked)
+            look.VignetteMasked = Lerp(look.VignetteMasked, masked, weight);
+        if (layer.VignetteOpacity is { } opacity)
+            look.VignetteOpacity = Lerp(look.VignetteOpacity, opacity, weight);
+
+        if (layer.GrainIntensity is { } grain)
+            look.GrainIntensity = Lerp(look.GrainIntensity, grain, weight);
+        if (layer.GrainSize is { } grainSize)
+            look.GrainSize = Lerp(look.GrainSize, grainSize, weight);
+        if (layer.GrainColored is { } colored && weight >= 0.5f)
+            look.GrainColored = colored;
+
+        if (layer.Aberration is { } aberration)
+            look.Aberration = Lerp(look.Aberration, aberration, weight);
+
+        if (layer.DepthOfField is { } depth)
+            look.DepthOfField = Lerp(look.DepthOfField, depth, weight);
+        if (layer.FocusDistance is { } focus)
+            look.FocusDistance = Lerp(look.FocusDistance, focus, weight);
+        if (layer.FocusRange is { } focusRange)
+            look.FocusRange = Lerp(look.FocusRange, focusRange, weight);
+        if (layer.FocusFalloff is { } falloff)
+            look.FocusFalloff = Lerp(look.FocusFalloff, falloff, weight);
+        if (layer.BlurAmount is { } blur)
+            look.BlurAmount = Lerp(look.BlurAmount, blur, weight);
+        if (layer.NearBlur is { } near && weight >= 0.5f)
+            look.NearBlur = near;
+        if (layer.FarBlur is { } far && weight >= 0.5f)
+            look.FarBlur = far;
     }
 
     // a layer's table takes over from the ones under it by its weight, so a zone with its own table replaces the

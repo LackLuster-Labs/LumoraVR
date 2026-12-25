@@ -290,7 +290,7 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
         env.VolumetricFogEnabled = false;
         if (!ReferenceEquals(_camera.Environment, env))
             _camera.Environment = env;
-        SkyEnvironment.WriteExposure(_camera, ref _attributes, null);
+        SkyEnvironment.WriteAttributes(_camera, ref _attributes, null, false);
     }
 
     private void ReleaseUiEnvironment()
@@ -464,8 +464,9 @@ public class RenderTextureHook : AssetHook, IRenderTextureAssetHook, IStereoGodo
     {
         bool wantsSky = p.Clear == Lumora.Core.Components.ClearMode.Skybox;
         var grade = p.PostProcessing ? WorldLook.GradeAt(world, new Vector3(p.Position.x, p.Position.y, p.Position.z), lut) : null;
-        // a studio-lit picture is lit for itself, the place's exposure has nothing to adjust to
-        SkyEnvironment.WriteExposure(lens, ref attributes, p.StudioLight ? null : grade);
+        // a studio-lit picture is lit for itself, the place's exposure and focus have nothing to do with it. a camera
+        // blurs by depth wherever it is, a headset only stops the eye's own
+        SkyEnvironment.WriteAttributes(lens, ref attributes, p.StudioLight ? null : grade, true);
         if (wantsSky && p.PostProcessing && !p.StudioLight && p.ScreenSpaceReflections && SkyEnvironment.EyeEnvironment is { } eye)
         {
             var copy = held ??= new global::Godot.Environment();

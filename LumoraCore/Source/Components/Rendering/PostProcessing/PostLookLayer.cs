@@ -55,6 +55,32 @@ public sealed class PostLookLayer
     public float? OcclusionIntensity;
     public float? OcclusionRadius;
 
+    public float? VignetteIntensity;
+    public float? VignetteSmoothness;
+    public float? VignetteRoundness;
+    public bool? VignetteRounded;
+    public float2? VignetteCenter;
+    public float3? VignetteColor;
+    public TextureAsset? VignetteMask;
+    // 1 while a Vignette with a Mask is on the anchor
+    public float? VignetteMasked;
+    public float? VignetteOpacity;
+
+    public float? GrainIntensity;
+    public float? GrainSize;
+    public bool? GrainColored;
+
+    public float? Aberration;
+
+    // 1 while a DepthOfField is on the anchor
+    public float? DepthOfField;
+    public float? FocusDistance;
+    public float? FocusRange;
+    public float? FocusFalloff;
+    public float? BlurAmount;
+    public bool? NearBlur;
+    public bool? FarBlur;
+
     public bool IsEmpty => Tonemap == null && Exposure == null && WhitePoint == null && Brightness == null
         && Contrast == null && Saturation == null && ExposureEV == null && AdjustContrast == null && AdjustSaturation == null
         && HueShift == null && ColorFilter == null && Temperature == null && Tint == null && Lift == null && LiftOffset == null
@@ -62,7 +88,12 @@ public sealed class PostLookLayer
         && MixBlue == null && Table == null && BloomIntensity == null && BloomThreshold == null && BloomSoftness == null
         && BloomSpread == null && BloomClamp == null && BloomTint == null && BloomDirt == null && BloomDirtIntensity == null
         && BloomBlend == null && AutoExposure == null && ExposureMinEV == null && ExposureMaxEV == null && ExposureSpeed == null
-        && ExposureCompensation == null && OcclusionIntensity == null && OcclusionRadius == null;
+        && ExposureCompensation == null && OcclusionIntensity == null && OcclusionRadius == null && VignetteIntensity == null
+        && VignetteSmoothness == null && VignetteRoundness == null && VignetteRounded == null && VignetteCenter == null
+        && VignetteColor == null && VignetteMask == null && VignetteMasked == null && VignetteOpacity == null
+        && GrainIntensity == null && GrainSize == null && GrainColored == null && Aberration == null && DepthOfField == null
+        && FocusDistance == null && FocusRange == null && FocusFalloff == null && BlurAmount == null && NearBlur == null
+        && FarBlur == null;
 
     public void Clear()
     {
@@ -105,5 +136,25 @@ public sealed class PostLookLayer
         ExposureCompensation = null;
         OcclusionIntensity = null;
         OcclusionRadius = null;
+        VignetteIntensity = null;
+        VignetteSmoothness = null;
+        VignetteRoundness = null;
+        VignetteRounded = null;
+        VignetteCenter = null;
+        VignetteColor = null;
+        VignetteMask = null;
+        VignetteMasked = null;
+        VignetteOpacity = null;
+        GrainIntensity = null;
+        GrainSize = null;
+        GrainColored = null;
+        Aberration = null;
+        DepthOfField = null;
+        FocusDistance = null;
+        FocusRange = null;
+        FocusFalloff = null;
+        BlurAmount = null;
+        NearBlur = null;
+        FarBlur = null;
     }
 }
