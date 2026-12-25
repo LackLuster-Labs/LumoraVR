@@ -48,12 +48,26 @@ public class StreamedTransform : Component
         return _rootScale;
     }
 
-    // on watchers an owner write holds until a sample newer than it arrives, any other write holds till the owner resends
-    // the owner echoes accepted outside writes with its own timestamp - xlinka
+    // on watchers any other write holds till the owner resends, the owner echoes accepted outside writes with its own
+    // timestamp - xlinka
     private bool _driving;
     private bool _echoPosition;
     private bool _echoRotation;
     private bool _echoScale;
+
+    // AN OWNER'S OWN WRITE IS ONE MORE SAMPLE
+    // held until a newer sample, an owner moving itself by field every frame (a script driving its own body) cleared the
+    // samples on every delta, so watchers saw it hop between the write shown at once and the stream played late, 14% of
+    // frames stuck and 7% doubled. it goes in with the stream's samples at the owner's time and plays on the same clock,
+    // a teleport written that way still steps where the stream would. LUMORA_WRITE_SAMPLES=0 holds them like any write
+    // -xlinka
+    private static readonly bool OwnerWritesPlay = System.Environment.GetEnvironmentVariable("LUMORA_WRITE_SAMPLES") != "0";
+    // a write landing between the update and the late update shows its moment a frame early, the late update puts the
+    // played value back
+    private bool _playedOver;
+    // the owner time a new parent came in at. every kept sample is a place under the old parent, a seat taken or left
+    // has to clear them and hold, played on they'd glide the body across from the old space for the whole lag
+    private double _reparentedAt = double.NaN;
 
     public override void OnAwake()
     {
@@ -61,6 +75,7 @@ public class StreamedTransform : Component
         Slot.LocalPosition.OnValueChange += PositionWritten;
         Slot.LocalRotation.OnValueChange += RotationWritten;
         Slot.LocalScale.OnValueChange += ScaleWritten;
+        Slot.OnParentChanged += Reparented;
     }
 
     public override void OnDestroy()
@@ -70,8 +85,25 @@ public class StreamedTransform : Component
             slot.LocalPosition.OnValueChange -= PositionWritten;
             slot.LocalRotation.OnValueChange -= RotationWritten;
             slot.LocalScale.OnValueChange -= ScaleWritten;
+            slot.OnParentChanged -= Reparented;
         }
         base.OnDestroy();
+    }
+
+    private void Reparented(Slot slot, Slot from, Slot to)
+    {
+        if (!OwnerWritesPlay || _driving || User is not { IsLocal: false } user)
+            return;
+        byte author = RefIDConstants.RESERVED_BYTE;
+        double time = 0;
+        bool fromWire = World?.Session?.Sync is { } sync && sync.ApplyingWrite(out author, out time);
+        if (!fromWire && !slot.ParentSlotRef.IsSyncDirty)
+            return;
+        double ownerTime = fromWire && author == user.ReferenceID.GetUserByte() && time > 0 ? time : double.NaN;
+        _reparentedAt = ownerTime;
+        PositionStream?.Target?.HoldWritten(Slot.LocalPosition.Value, ownerTime);
+        RotationStream?.Target?.HoldWritten(Slot.LocalRotation.Value, ownerTime);
+        RootScale(user)?.HoldWritten(Slot.LocalScale.Value, ownerTime);
     }
 
     private void PositionWritten(IField<float3> field)
@@ -104,6 +136,12 @@ public class StreamedTransform : Component
         byte ownerByte = owner.ReferenceID.GetUserByte();
         if (stream.IsLocal)
             return fromWire && author != ownerByte;
+        if (fromWire && OwnerWritesPlay && author == ownerByte && time > 0 && time != _reparentedAt
+            && stream.KeepWritten(value, time))
+        {
+            _playedOver = true;
+            return false;
+        }
         if (fromWire)
             stream.HoldWritten(value, author == ownerByte && time > 0 ? time : double.NaN);
         else if (dirty)
@@ -125,8 +163,19 @@ public class StreamedTransform : Component
         }
         else
         {
+            _playedOver = false;
             ApplyRemoteStreams();
         }
+    }
+
+    public override void OnLateUpdate(float delta)
+    {
+        base.OnLateUpdate(delta);
+        if (!_playedOver)
+            return;
+        _playedOver = false;
+        if (User is { IsLocal: false })
+            ApplyRemoteStreams();
     }
 
     private void UpdateLocalStreams()

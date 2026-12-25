@@ -87,6 +87,50 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
         _ringCount = 0;
     }
 
+    // stream and field stamp the same sync cycle with the same world time, give or take the tick rounding
+    private const double SameMoment = 1e-5;
+
+    // SYNC THREAD. the owner's own write of the field this stream carries, one more sample at the owner's time on it.
+    // false leaves it to HoldWritten. a write older than what's kept is old news, the stream already moved past it. at
+    // the same moment the field wins, it's the frame's last word and the stream sample was taken mid-frame
+    internal bool KeepWritten(T value, double ownerTime)
+    {
+        if (IsLocal || !(SmoothsArrivals || IsInterpolated))
+            return false;
+        if (_held)
+        {
+            // the owner answering someone else's write, nothing from before that write plays into what follows
+            _held = false;
+            _ringCount = 0;
+        }
+        _receivedFirstData = true;
+        if (_ringCount > 0)
+        {
+            int newest = (_ringHead + _ringCount - 1) & RingMask;
+            double kept = _ringTimes![newest];
+            if (ownerTime < kept - SameMoment)
+                return true;
+            if (ownerTime <= kept + SameMoment)
+            {
+                _ringValues![newest] = value;
+                if (_ringCount > 1)
+                {
+                    int before = (newest - 1) & RingMask;
+                    _ringCut![newest] = Jumps(_ringValues[before], value, kept - _ringTimes[before]);
+                    if (_ringCut[newest] && Owner != null)
+                        (_playout ??= StreamPlayout.For(Owner)).Cut(kept);
+                }
+                else
+                {
+                    _value = value;
+                }
+                return true;
+            }
+        }
+        KeepSample(value, ownerTime);
+        return true;
+    }
+
     // SYNC THREAD. false when the sample is from before the write and gets dropped
     private bool PastHold(DateTime time)
     {
