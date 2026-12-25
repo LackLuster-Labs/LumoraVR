@@ -331,6 +331,11 @@ public class InputInterface : IDisposable
 
     public void ReportWindowFocus(bool focused) => IsWindowFocused = focused;
 
+    // false once the desktop cursor is off the game window, a locked cursor always counts as on it
+    public bool IsCursorInWindow { get; private set; } = true;
+
+    public void ReportCursorInWindow(bool inside) => IsCursorInWindow = inside;
+
     public HeadOutputDevice CurrentHeadOutputDevice
     {
         get

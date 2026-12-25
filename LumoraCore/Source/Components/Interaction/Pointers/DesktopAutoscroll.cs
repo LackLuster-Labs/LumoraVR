@@ -148,8 +148,10 @@ public static class DesktopAutoscroll
             }
         }
 
+        // a button let go off the window never comes back, so leaving it or losing focus ends it there
         if (_laser is not { IsDestroyed: false } || _scroll is not { IsDestroyed: false } scroll || !scroll.CanInteract
-            || _surface is not { IsDestroyed: false } || input.IsDashboardOpen != _dashWasOpen || TextInput.Focused != null)
+            || _surface is not { IsDestroyed: false } || input.IsDashboardOpen != _dashWasOpen || TextInput.Focused != null
+            || !input.IsWindowFocused || !input.IsCursorInWindow)
             End(input);
     }
 
