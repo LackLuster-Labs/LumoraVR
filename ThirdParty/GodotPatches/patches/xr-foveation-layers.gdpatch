@@ -1,0 +1,152 @@
+about: one shading rate map for every eye where the card reads one layer for all views
+# a shading rate attachment without layered support (layeredShadingRateAttachments false, the open AMD driver
+# says false) is read from one layer by every view, so the second eye drew with the first eye's foveation map
+# and its sharp patch sat to the side of its gaze. those cards get the sharpest of all the eyes' maps in every
+# layer. a driver that never fills the flag counts as one layer. RenderingDevice::vrs_has_per_view_layers() is
+# unbound, nothing changes for scripts
+# the release script greps the binary for vrs_per_view_layers, a verbose line the binary keeps
+
+@@ file: servers/rendering/rendering_device_driver.h
+@@ hunk: layered caps
+@@ in: struct FragmentShadingRateCapabilities {
+@@ find
+		bool attachment_supported = false;
+	};
+@@ replace
+		bool attachment_supported = false;
+		// lumora: one attachment layer per view, false = every view reads the same layer -xlinka
+		bool layered_attachment_supported = false;
+	};
+@@ end
+
+@@ file: drivers/vulkan/rendering_device_driver_vulkan.cpp
+@@ hunk: read layered caps
+@@ near: fsr_capabilities.max_fragment_size.y = fsr_properties.maxFragmentSize.height; // generally the same as width
+@@ find
+				fsr_capabilities.max_fragment_size.y = fsr_properties.maxFragmentSize.height; // generally the same as width
+@@ replace
+				fsr_capabilities.max_fragment_size.y = fsr_properties.maxFragmentSize.height; // generally the same as width
+				fsr_capabilities.layered_attachment_supported = fsr_properties.layeredShadingRateAttachments;
+@@ end
+
+@@ file: servers/rendering/rendering_device.h
+@@ hunk: per view layers declaration
+@@ near: Size2i vrs_get_texel_size() const;
+@@ find
+	Size2i vrs_get_texel_size() const;
+@@ replace
+	Size2i vrs_get_texel_size() const;
+	bool vrs_has_per_view_layers() const;
+@@ end
+
+@@ file: servers/rendering/rendering_device.cpp
+@@ hunk: per view layers
+@@ in: Size2i RenderingDevice::vrs_get_texel_size() const {
+@@ find
+	return vrs_texel_size;
+}
+@@ replace
+	return vrs_texel_size;
+}
+
+// lumora: density maps and rate maps keep a layer per view, a shading rate attachment only where the card says so
+// -xlinka
+bool RenderingDevice::vrs_has_per_view_layers() const {
+	if (vrs_method != VRS_METHOD_FRAGMENT_SHADING_RATE) {
+		return true;
+	}
+	return driver->get_fragment_shading_rate_capabilities().layered_attachment_supported;
+}
+@@ end
+
+@@ file: servers/xr/xr_vrs.cpp
+@@ hunk: fold the eyes
+@@ in: RID XRVRS::make_vrs_texture(const Size2 &p_target_size, const Vector<Vector2> &p_eye_foci) {
+@@ find
+		for (int i = 0; i < eye_foci.size() && i < RendererSceneRender::MAX_RENDER_VIEWS; i++) {
+			PackedByteArray data;
+			data.resize(vrs_sizei.x * vrs_sizei.y * 2);
+			uint8_t *data_ptr = data.ptrw();
+
+			Vector2i view_center;
+			view_center.x = int(vrs_size.x * (eye_foci[i].x + 1.0) * region_ratio.x * 0.5) + region_offset.x;
+			view_center.y = int(vrs_size.y * (-eye_foci[i].y + 1.0) * region_ratio.y * 0.5) + region_offset.y;
+
+			int d = 0;
+			for (int y = 0; y < vrs_sizei.y; y++) {
+				for (int x = 0; x < vrs_sizei.x; x++) {
+					// Generate a density map that represents the distance to the view focus point. While this leaves the opportunities
+					// offered by the density map being different in each direction currently unused, it was found to give better tile
+					// distribution on hardware that supports the feature natively. This area is open to improvements in the future.
+					Vector2 offset = Vector2(x - view_center.x, y - view_center.y) / region_ratio;
+					real_t density = MAX(offset.length() - min_radius, 0.0) / outer_radius;
+					data_ptr[d++] = CLAMP(255.0 * density, 0, 255);
+					data_ptr[d++] = CLAMP(255.0 * density, 0, 255);
+				}
+			}
+			images.push_back(Image::create_from_data(vrs_sizei.x, vrs_sizei.y, false, Image::FORMAT_RG8, data));
+		}
+@@ replace
+		Vector2i view_centers[RendererSceneRender::MAX_RENDER_VIEWS];
+		int view_count = 0;
+		for (int i = 0; i < eye_foci.size() && i < RendererSceneRender::MAX_RENDER_VIEWS; i++) {
+			view_centers[i].x = int(vrs_size.x * (eye_foci[i].x + 1.0) * region_ratio.x * 0.5) + region_offset.x;
+			view_centers[i].y = int(vrs_size.y * (-eye_foci[i].y + 1.0) * region_ratio.y * 0.5) + region_offset.y;
+			view_count++;
+		}
+
+		// lumora: a card that reads one attachment layer for every view drew the second eye with the first eye's map,
+		// its sharp patch sat off to the side of where that eye looked. those get every eye's sharp patch in every
+		// layer -xlinka
+		const bool fold_views = view_count > 1 && !rd->vrs_has_per_view_layers();
+
+		for (int i = 0; i < view_count; i++) {
+			if (fold_views && i > 0) {
+				Ref<Image> folded = images[0];
+				images.push_back(folded);
+				continue;
+			}
+
+			PackedByteArray data;
+			data.resize(vrs_sizei.x * vrs_sizei.y * 2);
+			uint8_t *data_ptr = data.ptrw();
+
+			const int first_view = fold_views ? 0 : i;
+			const int end_view = fold_views ? view_count : i + 1;
+
+			int d = 0;
+			for (int y = 0; y < vrs_sizei.y; y++) {
+				for (int x = 0; x < vrs_sizei.x; x++) {
+					// Generate a density map that represents the distance to the view focus point. While this leaves the opportunities
+					// offered by the density map being different in each direction currently unused, it was found to give better tile
+					// distribution on hardware that supports the feature natively. This area is open to improvements in the future.
+					// lumora: 1 and up all write 255 -xlinka
+					real_t density = 1.0;
+					for (int v = first_view; v < end_view; v++) {
+						Vector2 offset = Vector2(x - view_centers[v].x, y - view_centers[v].y) / region_ratio;
+						density = MIN(density, MAX(offset.length() - min_radius, 0.0) / outer_radius);
+					}
+					data_ptr[d++] = CLAMP(255.0 * density, 0, 255);
+					data_ptr[d++] = CLAMP(255.0 * density, 0, 255);
+				}
+			}
+			images.push_back(Image::create_from_data(vrs_sizei.x, vrs_sizei.y, false, Image::FORMAT_RG8, data));
+		}
+@@ end
+
+@@ file: servers/rendering/rendering_device.cpp
+@@ hunk: marker
+@@ in: void RenderingDevice::_vrs_detect_method() {
+@@ find
+		default:
+			break;
+	}
+}
+@@ replace
+		default:
+			break;
+	}
+	// the release script looks for this line in the binary - xlinka
+	print_verbose(String("vrs_per_view_layers: ") + (vrs_has_per_view_layers() ? "every view reads its own layer" : "one layer for every view, each layer gets the sharpest of the eyes' maps"));
+}
+@@ end

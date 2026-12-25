@@ -1,0 +1,141 @@
+about: a single view whose window sits off its axis, a mirror's or a cropped capture, gets its sun cascades placed over that window and never bigger than before, eyes and centred views keep the rebuilt symmetric cascades as they were
+# the cascades rebuild each split from get_fov and get_aspect, a frustum centred on the view axis. a mirror's capture looks
+# through the glass from the reflected eye, its window is off that axis, and close to the glass at an angle part of the
+# window sits outside the rebuilt frustum. receivers there pick their cascade by depth and read another cascade's square,
+# wrong sun shadow on the side of the reflection seen at a slant (5% of what a mirror shows at 0.4 m turned 45 degrees,
+# 12% at 1 cm in the model)
+# now: when the window sticks out of the rebuilt frustum, the rebuilt frustum's width is placed over the window, nearest
+# the axis, and narrowed until the split's sphere is no bigger than the rebuilt one's. shadow sharpness never drops and
+# the casters stay about the same, a window inside the rebuilt frustum and every multiview or centred projection take
+# the old code untouched
+# multiview (headset eyes) is passed in so the eyes stay byte for byte as they were even when the combined eye frustum
+# is a little off centre
+# the release script greps the binary for window_cascades_off_axis, a verbose line the binary keeps
+
+@@ file: servers/rendering/renderer_scene_cull.h
+@@ hunk: multiview flag on the cascade setup
+@@ near: void _unpair_instance(Instance *p_instance);
+@@ find
+	void _light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect);
+@@ replace
+	void _light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, bool p_cam_multiview = false);
+@@ end
+
+@@ file: servers/rendering/renderer_scene_cull.cpp
+@@ hunk: window cascade helpers
+@@ near: geom->geometry_instance->set_lightmap_capture(p_instance->lightmap_sh.ptr());
+@@ find
+void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect) {
+@@ replace
+// lumora: an interval of slopes p_half each side, placed inside [p_lo, p_hi] as near the view axis as it goes, the whole
+// window when it is narrower - xlinka
+static void _window_cascade_keep(real_t p_lo, real_t p_hi, real_t p_half, real_t &r_lo, real_t &r_hi) {
+	if (p_hi - p_lo <= p_half * 2.0) {
+		r_lo = p_lo;
+		r_hi = p_hi;
+		return;
+	}
+	const real_t centre = CLAMP((real_t)0.0, p_lo + p_half, p_hi - p_half);
+	r_lo = centre - p_half;
+	r_hi = centre + p_half;
+}
+
+// lumora: the cascade sphere a split's frustum gets, the same centre and radius the setup below works out - xlinka
+static real_t _window_cascade_radius(const Projection &p_split) {
+	Vector3 ends[8];
+	if (!p_split.get_endpoints(Transform3D(), ends)) {
+		return (real_t)Math::INF;
+	}
+	Vector3 centre;
+	for (int i = 0; i < 8; i++) {
+		centre += ends[i];
+	}
+	centre /= 8.0;
+	real_t radius = 0;
+	for (int i = 0; i < 8; i++) {
+		radius = MAX(radius, centre.distance_to(ends[i]));
+	}
+	return radius;
+}
+
+// lumora: the split for a view whose window is off its axis. the rebuilt symmetric split is kept when the window fits in
+// it, else its width goes over the window and narrows till its sphere is no bigger than the rebuilt one's, so the
+// cascade stays as sharp and holds as many casters - xlinka
+static Projection _window_cascade(const Projection &p_view, const Projection &p_rebuilt, real_t p_fov, real_t p_aspect, real_t p_begin, real_t p_end) {
+	const real_t half_x = Math::tan(Math::deg_to_rad(p_fov * 0.5));
+	const real_t half_y = half_x / p_aspect;
+	const real_t left = (p_view.columns[2][0] - 1.0) / p_view.columns[0][0];
+	const real_t right = (p_view.columns[2][0] + 1.0) / p_view.columns[0][0];
+	const real_t bottom = (p_view.columns[2][1] - 1.0) / p_view.columns[1][1];
+	const real_t top = (p_view.columns[2][1] + 1.0) / p_view.columns[1][1];
+	if (!(half_x > 0.0) || !(half_y > 0.0) || !Math::is_finite(half_x) || !Math::is_finite(half_y) || !Math::is_finite(left) || !Math::is_finite(right) || !Math::is_finite(bottom) || !Math::is_finite(top)) {
+		return p_rebuilt;
+	}
+	if (left >= -half_x && right <= half_x && bottom >= -half_y && top <= half_y) {
+		return p_rebuilt;
+	}
+	const real_t cap = _window_cascade_radius(p_rebuilt);
+	Projection kept = p_rebuilt;
+	real_t fits = 0.0;
+	real_t too_wide = 1.0;
+	for (int step = 0; step < 10; step++) {
+		const real_t width = step == 0 ? (real_t)1.0 : (fits + too_wide) * 0.5;
+		real_t l, r, b, t;
+		_window_cascade_keep(left, right, half_x * width, l, r);
+		_window_cascade_keep(bottom, top, half_y * width, b, t);
+		if (!(r > l) || !(t > b)) {
+			too_wide = width;
+			continue;
+		}
+		Projection placed;
+		placed.set_frustum(l * p_begin, r * p_begin, b * p_begin, t * p_begin, p_begin, p_end);
+		if (_window_cascade_radius(placed) <= cap) {
+			kept = placed;
+			if (step == 0) {
+				break;
+			}
+			fits = width;
+		} else {
+			too_wide = width;
+		}
+	}
+	return kept;
+}
+
+void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, bool p_cam_multiview) {
+@@ end
+
+@@ hunk: off-axis window split
+@@ near: // setup a camera matrix for that range!
+@@ find
+			real_t fov = p_cam_projection.get_fov(); //this is actually yfov, because set aspect tries to keep it
+			camera_matrix.set_perspective(fov, aspect, split_begin, split_end, true);
+		}
+@@ replace
+			real_t fov = p_cam_projection.get_fov(); //this is actually yfov, because set aspect tries to keep it
+			camera_matrix.set_perspective(fov, aspect, split_begin, split_end, true);
+			// lumora: a single view with its window off its axis, a mirror or a cropped capture, gets the split over that
+			// window, eyes and centred views keep the line above - xlinka
+			if (!p_cam_multiview && (p_cam_projection.columns[2][0] != 0 || p_cam_projection.columns[2][1] != 0)) {
+				camera_matrix = _window_cascade(p_cam_projection, camera_matrix, fov, aspect, split_begin, split_end);
+			}
+		}
+@@ end
+
+@@ hunk: pass the view count
+@@ near: RSG::light_storage->set_directional_shadow_count(lights_with_shadow.size());
+@@ find
+			_light_instance_setup_directional_shadow(i, lights_with_shadow[i], p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect);
+@@ replace
+			_light_instance_setup_directional_shadow(i, lights_with_shadow[i], p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect, p_camera_data->view_count > 1);
+@@ end
+
+@@ hunk: marker
+@@ in: RendererSceneCull::RendererSceneCull() {
+@@ find
+	dummy_occlusion_culling = memnew(RendererSceneOcclusionCull);
+@@ replace
+	dummy_occlusion_culling = memnew(RendererSceneOcclusionCull);
+	// the release script looks for this line in the binary - xlinka
+	print_verbose("window_cascades_off_axis: a single view with its window off its axis gets its sun cascades over that window, never bigger");
+@@ end

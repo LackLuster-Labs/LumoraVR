@@ -74,6 +74,9 @@ PATCH_ORDER = (
     "xr-battery-state.gdpatch",
     "xr-desktop-idle.gdpatch",
     "minimised-window-draw.gdpatch",
+    "xr-foveation-layers.gdpatch",
+    "vrs-depth-prepass.gdpatch",
+    "window-cascades.gdpatch",
 )
 
 
