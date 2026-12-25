@@ -58,7 +58,7 @@ internal static class TransparencySortGroups
         return transform.Origin - face * (FirstDistance / length);
     }
 
-    internal static bool Apply(MeshInstance3D? mesh, Slot? root, long localOrder, bool first = false)
+    internal static bool Apply(MeshInstance3D? mesh, Slot? root, long localOrder, bool first = false, float slack = 0f)
     {
         if (mesh == null || !GodotObject.IsInstanceValid(mesh))
             return false;
@@ -82,13 +82,19 @@ internal static class TransparencySortGroups
                 return false;
             binding = Bindings.GetOrCreateValue(mesh);
         }
-        if (binding.State != wanted)
+        if (binding.State != wanted && !WithinSlack(binding.State, wanted, slack))
         {
             Write(mesh.GetInstance(), wanted);
             binding.State = wanted;
         }
         return wanted.Group != 0;
     }
+
+    // same group and order, only the root moved, and not past the slack from the spot the renderer already has. the
+    // distance is measured from that sent spot so slow drift still gets sent once it adds up
+    private static bool WithinSlack(in State sent, in State wanted, float slack)
+        => slack > 0f && wanted.Group != 0 && sent.Group == wanted.Group && sent.Order == wanted.Order
+            && sent.Origin.DistanceSquaredTo(wanted.Origin) <= slack * slack;
 
     // see-through things sort by the middle, so an orb inside an orb draws over it from every side its middle is nearer,
     // absolute pain. the renderer draws a closed ball or box after what its near side stands in front of from that

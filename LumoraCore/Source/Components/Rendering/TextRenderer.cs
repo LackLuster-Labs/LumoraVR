@@ -140,6 +140,30 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
             _rendererSlot.ActiveSelf.Value = _hiddenBy == null || _hiddenBy.Count == 0;
     }
 
+    private Slot? _sortRoot;
+    private int _sortOrder;
+    private float _sortSlack;
+
+    // local, never synced. the generated renderer joins the sort group of root at this order, see
+    // MeshRenderer.TransparencySortRoot and TransparencySortSlack
+    public void SetTransparencySort(Slot? root, int order, float slack = 0f)
+    {
+        _sortRoot = root;
+        _sortOrder = order;
+        _sortSlack = slack;
+        ApplyTransparencySort();
+    }
+
+    private void ApplyTransparencySort()
+    {
+        if (_renderer == null || _renderer.IsDestroyed)
+            return;
+        if (_renderer.SortingOrder.Value != _sortOrder)
+            _renderer.SortingOrder.Value = _sortOrder;
+        _renderer.TransparencySortSlack = _sortSlack;
+        _renderer.TransparencySortRoot = _sortRoot;
+    }
+
     // a material binds one atlas so one submesh + material each. pool grows to the high-water mark, reused each regen
     // submesh i = _materialPool[i] = Materials[i]. _material stays pool[0] -xlinka
     private readonly List<TextMaterial> _materialPool = new();
@@ -377,6 +401,7 @@ public class TextRenderer : ProceduralMesh, IPrimaryColorSource
         // every glyph, shite either way -xlinka
         _renderer.ShadowCastMode.Value = ShadowCastMode.Off;
         ApplyViewDistance();
+        ApplyTransparencySort();
     }
 
     private void ApplyViewDistance()

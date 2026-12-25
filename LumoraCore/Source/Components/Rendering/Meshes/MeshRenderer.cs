@@ -43,6 +43,10 @@ public class MeshRenderer : ImplementableComponent
         }
     }
 
+    // metres the group root may move from the spot last sent to the renderer before this renderer sends it again,
+    // 0 = every move. for groups that move every frame and sit well apart, like nameplates
+    public float TransparencySortSlack { get; set; }
+
     // the group draws before every see-through thing of the same priority, see Canvas.SortsFirst
     private bool _transparencySortFirst;
     public bool TransparencySortFirst

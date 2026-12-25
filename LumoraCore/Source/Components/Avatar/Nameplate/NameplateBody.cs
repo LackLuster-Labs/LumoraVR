@@ -135,6 +135,21 @@ internal sealed class NameplateBody
         ActionColour.Of(ActionColour.Camera),
     };
 
+    // back to front inside one plate. every part sorts in the plate's own group so two plates never interleave, the
+    // nearer draws whole over the farther. one shared depth for the group, so these orders are the only stacking
+    // inside it -xlinka
+    private const int EffectLayer = 0;
+    private const int PanelLayer = 1;
+    private const int StripChipLayer = 2;
+    private const int StripMarkLayer = 3;
+    private const int OnPanelLayer = 4;
+    private const int InkLayer = 5;
+    private const int PictureLayer = 6;
+    private const int FaceLayer = 7;
+    // plates move every frame, every part sending the plate's spot on each move is ~10 render calls a plate a frame.
+    // plates stand 0.3 m and more apart so a spot up to 5 cm stale on both can't swap two of them -xlinka
+    private const float SortSlack = 0.05f;
+
     // THE EFFECT. a quad behind the whole plate, a little over its top and well under it, wide enough for the picture.
     // drawn first so the glass, picture and name always sit over it -xlinka
     private const float EffectDepth = PanelDepth - 0.002f;
@@ -249,14 +264,14 @@ internal sealed class NameplateBody
         _rimMesh.Size.Value = new float2(0.4f, startHeight);
         _rimMesh.CornerRadius.Value = startHeight * PanelRadiusRatio;
         _rimMesh.RimWidth.Value = RimWidth;
-        _rimRenderer = AttachRenderer(rim, _rimMesh, theme.PlateMaterial);
+        _rimRenderer = AttachRenderer(rim, _rimMesh, theme.PlateMaterial, PanelLayer);
 
         var panel = plate.AddSlot(PanelSlotName);
         panel.LocalPosition.Value = new float3(0f, 0f, PanelDepth);
         _panelMesh = panel.AttachComponent<Meshes.RoundedQuadMesh>();
         _panelMesh.Size.Value = new float2(0.4f, startHeight);
         _panelMesh.CornerRadius.Value = startHeight * PanelRadiusRatio;
-        _panelRenderer = AttachRenderer(panel, _panelMesh, theme.PlateMaterial);
+        _panelRenderer = AttachRenderer(panel, _panelMesh, theme.PlateMaterial, PanelLayer);
 
         var accent = plate.AddSlot(AccentSlotName);
         accent.LocalPosition.Value = new float3(0f, 0f, ChipDepth);
@@ -265,9 +280,8 @@ internal sealed class NameplateBody
         _accentMesh.Size.Value = new float2(AccentHeight * 4f, AccentHeight);
         _accentMesh.CornerRadius.Value = AccentHeight * 0.5f;
         _accentMesh.Color = NameplateTheme.Accent;
-        _accentRenderer = AttachRenderer(accent, _accentMesh, theme.PlateMaterial);
         // bar and tab sit on the glass, both see-through, so draw after it or from some angles the glass dims both
-        _accentRenderer.SortingOrder.Value = 1;
+        _accentRenderer = AttachRenderer(accent, _accentMesh, theme.PlateMaterial, OnPanelLayer);
 
         var tab = plate.AddSlot(StaffTabSlotName);
         tab.LocalPosition.Value = new float3(0f, 0f, ChipDepth);
@@ -283,6 +297,7 @@ internal sealed class NameplateBody
         _label.VerticalAlign.Value = TextVerticalAlignment.Middle;
         // shader caps the shift at ~1.4 texels of a pixel-range-4 atlas, past that the ring swallows the glyph quad -xlinka
         _label.OutlineThickness.Value = 0.6f;
+        _label.SetTransparencySort(_plate, InkLayer, SortSlack);
 
         _badgeRow = plate.AddSlot(BadgeRowSlotName);
         ComposeGroupCard(plate);
@@ -601,7 +616,7 @@ internal sealed class NameplateBody
         }
     }
 
-    private static MeshRenderer AttachRenderer(Slot slot, Meshes.ProceduralMesh mesh, IAssetProvider<MaterialAsset>? material)
+    private MeshRenderer AttachRenderer(Slot slot, Meshes.ProceduralMesh mesh, IAssetProvider<MaterialAsset>? material, int layer)
     {
         var renderer = slot.AttachComponent<MeshRenderer>();
         renderer.Mesh.Target = mesh;
@@ -609,6 +624,9 @@ internal sealed class NameplateBody
             renderer.Material.Target = material;
         // no shadows, a floating label shouldnt darken the floor and shadow passes are what nameplates cost in a full room
         renderer.ShadowCastMode.Value = ShadowCastMode.Off;
+        renderer.SortingOrder.Value = layer;
+        renderer.TransparencySortSlack = SortSlack;
+        renderer.TransparencySortRoot = _plate;
         return renderer;
     }
 
@@ -656,7 +674,7 @@ internal sealed class NameplateBody
             iconMesh.Size.Value = new float2(quad, quad);
             iconMesh.CornerRadius.Value = 0f;
             iconMesh.Color = badge.Chip;
-            AttachRenderer(iconSlot, iconMesh, material);
+            AttachRenderer(iconSlot, iconMesh, material, OnPanelLayer);
             return;
         }
 
@@ -679,6 +697,7 @@ internal sealed class NameplateBody
         glyph.HorizontalAlign.Value = TextHorizontalAlignment.Center;
         glyph.VerticalAlign.Value = TextVerticalAlignment.Middle;
         glyph.MaxViewDistance.Value = _viewDistance;
+        glyph.SetTransparencySort(_plate, InkLayer, SortSlack);
     }
 
     private static bool SameBadges(List<NameplateBadge> a, List<NameplateBadge> b)
@@ -703,7 +722,7 @@ internal sealed class NameplateBody
         _groupCardMesh = card.AttachComponent<NameplateStripMesh>();
         _groupCardMesh.Size.Value = new float2(GroupCardHeight * 3f, GroupCardHeight);
         _groupCardMesh.Fade.Value = StripFade;
-        _groupCardRenderer = AttachRenderer(card, _groupCardMesh, _theme.PlateMaterial);
+        _groupCardRenderer = AttachRenderer(card, _groupCardMesh, _theme.PlateMaterial, PanelLayer);
         card.ActiveSelf.Value = false;
         _groupCard = card;
 
@@ -719,7 +738,7 @@ internal sealed class NameplateBody
         var chip = card.AddSlot("Chip");
         chip.LocalPosition.Value = new float3(0f, 0f, StripChipDepth);
         _groupChipMesh = chip.AttachComponent<Meshes.RoundedQuadMesh>();
-        AttachRenderer(chip, _groupChipMesh, _theme.PlateMaterial);
+        AttachRenderer(chip, _groupChipMesh, _theme.PlateMaterial, StripChipLayer);
         _groupChipMesh.Color = BannerChipFill;
         chip.ActiveSelf.Value = false;
         _groupChipSlot = chip;
@@ -738,7 +757,7 @@ internal sealed class NameplateBody
         material.BlendMode.Value = BlendMode.Alpha;
         material.Culling.Value = Culling.None;
         _groupIconMaterial = material;
-        AttachRenderer(icon, _groupIconMesh, material);
+        AttachRenderer(icon, _groupIconMesh, material, StripMarkLayer);
         icon.ActiveSelf.Value = false;
         _groupIconSlot = icon;
 
@@ -749,6 +768,7 @@ internal sealed class NameplateBody
         _groupTag.Size.Value = _textSize * GroupTagScale;
         _groupTag.HorizontalAlign.Value = TextHorizontalAlignment.Center;
         _groupTag.VerticalAlign.Value = TextVerticalAlignment.Middle;
+        _groupTag.SetTransparencySort(_plate, InkLayer, SortSlack);
         tagSlot.ActiveSelf.Value = false;
 
         var dot = card.AddSlot("Dot");
@@ -756,7 +776,7 @@ internal sealed class NameplateBody
         _groupDotMesh = dot.AttachComponent<Meshes.RoundedQuadMesh>();
         _groupDotMesh.Size.Value = new float2(GroupDotSize, GroupDotSize);
         _groupDotMesh.CornerRadius.Value = GroupDotSize * 0.5f;
-        AttachRenderer(dot, _groupDotMesh, _theme.PlateMaterial);
+        AttachRenderer(dot, _groupDotMesh, _theme.PlateMaterial, StripMarkLayer);
         dot.ActiveSelf.Value = false;
         _groupDotSlot = dot;
     }
@@ -1121,15 +1141,14 @@ internal sealed class NameplateBody
         var circle = picture.AddSlot("Base");
         _pictureBase = circle.AttachComponent<NameplateDiscMesh>();
         _pictureBase.GapColor.Value = PictureGapInk;
-        AttachRenderer(circle, _pictureBase, _theme.PlateMaterial).SortingOrder.Value = 2;
+        AttachRenderer(circle, _pictureBase, _theme.PlateMaterial, PictureLayer);
 
         // the ring alone, only for the rings that move, staff and the animated tiers, their shader runs round it
         var rim = picture.AddSlot("Rim");
         _pictureRim = rim.AttachComponent<Meshes.RoundedQuadRingMesh>();
         _pictureRim.CornerSegments.Value = PictureSegments;
         _pictureRim.RimWidth.Value = RimWidth;
-        _pictureRimRenderer = AttachRenderer(rim, _pictureRim, _theme.PlateMaterial);
-        _pictureRimRenderer.SortingOrder.Value = 2;
+        _pictureRimRenderer = AttachRenderer(rim, _pictureRim, _theme.PlateMaterial, PictureLayer);
         rim.ActiveSelf.Value = false;
 
         var initial = picture.AddSlot("Initial");
@@ -1142,6 +1161,7 @@ internal sealed class NameplateBody
         _initial.VerticalAlign.Value = TextVerticalAlignment.Middle;
         _initial.Color.Value = NameplateTheme.NameInk;
         _initial.OutlineThickness.Value = 0f;
+        _initial.SetTransparencySort(_plate, FaceLayer, SortSlack);
 
         // own material per plate, the picture and its fit are this persons. the texture itself is shared, every plate
         // and the supporter dome asking for the same picture at the same cap get one decode
@@ -1156,7 +1176,7 @@ internal sealed class NameplateBody
         _faceMaterial.Culling.Value = Culling.None;
         SetVec4(_faceMaterial, FitUniform, new float4(1f, 1f, 0f, 0f));
         SetVec4(_faceMaterial, SheetUniform, new float4(1f, 1f, 1f, 0f));
-        AttachRenderer(face, _faceMesh, _faceMaterial).SortingOrder.Value = 3;
+        AttachRenderer(face, _faceMesh, _faceMaterial, FaceLayer);
         face.ActiveSelf.Value = false;
         _faceSlot = face;
     }
@@ -1434,7 +1454,7 @@ internal sealed class NameplateBody
             _effectMaterial.ShaderPath.Value = NameplateTheme.SnowShader;
             _effectMaterial.BlendMode.Value = BlendMode.Alpha;
             _effectMaterial.Culling.Value = Culling.None;
-            AttachRenderer(slot, _effectMesh, _effectMaterial).SortingOrder.Value = -1;
+            AttachRenderer(slot, _effectMesh, _effectMaterial, EffectLayer);
             _effect = slot;
             ApplyViewDistance();
         }
@@ -1520,8 +1540,7 @@ internal sealed class NameplateBody
     {
         var slot = _staffTab.AddSlot("Tag" + index);
         var mesh = slot.AttachComponent<Meshes.RoundedQuadMesh>();
-        var renderer = AttachRenderer(slot, mesh, _theme.PlateMaterial);
-        renderer.SortingOrder.Value = 1;
+        var renderer = AttachRenderer(slot, mesh, _theme.PlateMaterial, OnPanelLayer);
         var wordSlot = slot.AddSlot("Word");
         wordSlot.LocalPosition.Value = new float3(0f, 0f, IconDepth - ChipDepth);
         var word = wordSlot.AttachComponent<TextRenderer>();
@@ -1530,6 +1549,7 @@ internal sealed class NameplateBody
         word.HorizontalAlign.Value = TextHorizontalAlignment.Center;
         word.VerticalAlign.Value = TextVerticalAlignment.Middle;
         word.OutlineThickness.Value = 0f;
+        word.SetTransparencySort(_plate, InkLayer, SortSlack);
         return new TabPart(slot, mesh, renderer, word);
     }
 

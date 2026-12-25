@@ -20,7 +20,8 @@ public abstract partial class MeshRendererHookBase<T, U>
             || root != null && !ReferenceEquals(root.World, Owner.World))
             root = null;
         WatchTransparencySortRoot(root);
-        _hasTransparencySortGroup = TransparencySortGroups.Apply(meshInstance, root, Owner.SortingOrder.Value, Owner.TransparencySortFirst);
+        _hasTransparencySortGroup = TransparencySortGroups.Apply(meshInstance, root, Owner.SortingOrder.Value, Owner.TransparencySortFirst,
+            Owner.TransparencySortSlack);
     }
 
     private void WatchTransparencySortRoot(Slot? root)
