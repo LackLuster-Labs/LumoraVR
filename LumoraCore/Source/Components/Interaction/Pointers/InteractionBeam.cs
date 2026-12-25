@@ -1395,7 +1395,7 @@ public sealed class InteractionBeam : Component
         }
     }
 
-    // placed after the cursor, at its scale, square to the view, lifted over the dash with it while the dash is up
+    // placed after the cursor, at its scale, square to the view, lifted with it over the dash and overlay ui
     private void UpdateTooltip(IInteractionTarget? target, string? text, object? about, bool holdingOnBeam, float delta)
     {
         var input = Engine.Current?.InputInterface;
@@ -1411,8 +1411,7 @@ public sealed class InteractionBeam : Component
         floatQ view = input != null && !isVr && input.DesktopCameraPoseValid
             ? input.DesktopCameraRotation
             : FindHeadSlot()?.GlobalRotation ?? floatQ.Identity;
-        bool lift = isVr && input != null && (input.IsDashboardOpen || VrKeyboard.LocalShown);
-        _tooltip.Place(_pointSlot.GlobalPosition, view, _cursorSlot.LocalScale.Value.x, lift);
+        _tooltip.Place(_pointSlot.GlobalPosition, view, _cursorSlot.LocalScale.Value.x, LiftsOverUi(input, isVr));
     }
 
     // world targets only, panels tick per control and touch controls pulse on hover
@@ -1726,9 +1725,15 @@ public sealed class InteractionBeam : Component
         }
     }
 
+    // ui drawn past the depth buffer (radial menu, popped out panels) sorts over the plain beam band and covers the very
+    // beam pointing at it, so a beam resting on one goes up over it like over the dash -xlinka
+    private bool LiftsOverUi(InputInterface? input, bool isVr)
+        => isVr && input != null && (input.IsDashboardOpen || VrKeyboard.LocalShown
+            || _currentTarget is Helio.UI.Canvas { IsDestroyed: false, DrawsOverlay: true } or DashSurfacePortal or PanelSurfacePortal);
+
     private void ApplyRenderBand(InputInterface? input, bool isVr)
     {
-        bool lift = isVr && input != null && (input.IsDashboardOpen || VrKeyboard.LocalShown);
+        bool lift = LiftsOverUi(input, isVr);
         if (lift)
         {
             _beamRenderer?.SetOverlayOrder(UserspaceRenderBands.Beam, depthTest: false);
