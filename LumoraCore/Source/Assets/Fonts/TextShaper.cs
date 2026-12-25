@@ -227,7 +227,7 @@ public sealed class TextShaper
         _nobr = nobr;
         _fontMarks = fontMarks;
         _spriteAspects = spriteAspects;
-        BuildLines(font, ArabicForms.Shape(content), maxWidth);
+        BuildLines(font, ArabicForms.Shape(HangulSyllables.Compose(content)), maxWidth);
         for (int i = 0; i < _lines.Count; i++)
             BidiOrder.Apply(_lines[i]);
 
@@ -261,7 +261,7 @@ public sealed class TextShaper
         if (font == null || string.IsNullOrEmpty(content))
             return;
 
-        content = ArabicForms.Shape(content);
+        content = ArabicForms.Shape(HangulSyllables.Compose(content));
         for (int i = 0; i < content.Length; i++)
         {
             int cp = CodepointAt(content, i);
