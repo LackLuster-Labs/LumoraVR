@@ -41,7 +41,13 @@ public static partial class PackageObjectImporter
 
     private static void RememberVolumeTwin(Component component, string packageType, Dictionary<string, Uri> assetUrls)
     {
-        if (packageType != "StaticTexture3D" || component is not ImageProvider strip || strip.URL.Value is not { } url)
+        if (packageType != "StaticTexture3D" || component is not ImageProvider strip)
+            return;
+        // lookups read texels by position and compression stretches the strip to whole 4x4 blocks (1089x33 to 1092x36)
+        // so the slices stop lining up. mips just smear neighbouring slices together
+        strip.AllowCompression.Value = false;
+        strip.GenerateMipmaps.Value = false;
+        if (strip.URL.Value is not { } url)
             return;
         foreach (var (key, value) in assetUrls)
         {
