@@ -18,6 +18,8 @@ public class WrapLayout : LayoutController
     public readonly Sync<float> PaddingBottom;
     // vertical placement of a child inside its row height
     public readonly Sync<LayoutAlignment> RowAlignment;
+    // where each row sits across the width, a full row lands the same whatever this says
+    public readonly Sync<MainAxisAlignment> RowJustify;
 
     private float _spacing;
     private float _lineSpacing;
@@ -26,6 +28,7 @@ public class WrapLayout : LayoutController
     private float _padT;
     private float _padB;
     private LayoutAlignment _rowAlign;
+    private MainAxisAlignment _justify;
 
     private readonly List<float> _w = new();
     private readonly List<float> _h = new();
@@ -44,6 +47,7 @@ public class WrapLayout : LayoutController
         PaddingTop = new Sync<float>(this, 0f);
         PaddingBottom = new Sync<float>(this, 0f);
         RowAlignment = new Sync<LayoutAlignment>(this, LayoutAlignment.Center);
+        RowJustify = new Sync<MainAxisAlignment>(this, MainAxisAlignment.Start);
     }
 
     protected override void MarkRectDirty(RectTransform rect)
@@ -61,6 +65,7 @@ public class WrapLayout : LayoutController
         _padT = PaddingTop.Value;
         _padB = PaddingBottom.Value;
         _rowAlign = RowAlignment.Value;
+        _justify = RowJustify.Value;
     }
 
     public override void ArrangeChildren(IReadOnlyList<RectTransform> children)
@@ -98,12 +103,23 @@ public class WrapLayout : LayoutController
 
             if (placed == 0) { i = j; continue; } // only ignored remained
 
+            float extra = innerW - rowW;
+            if (extra < 0f) extra = 0f;
             float penX = xStart;
+            float gap = _spacing;
+            switch (_justify)
+            {
+                case MainAxisAlignment.Center: penX += extra * 0.5f; break;
+                case MainAxisAlignment.End: penX += extra; break;
+                case MainAxisAlignment.SpaceBetween when placed > 1: gap += extra / (placed - 1); break;
+                case MainAxisAlignment.SpaceAround: penX += extra / placed * 0.5f; gap += extra / placed; break;
+                case MainAxisAlignment.SpaceEvenly: penX += extra / (placed + 1); gap += extra / (placed + 1); break;
+            }
             bool first = true;
             for (int k = i; k < j; k++)
             {
                 if (LayoutSizing.IsIgnored(children[k])) continue;
-                if (!first) penX += _spacing;
+                if (!first) penX += gap;
                 float yBottom = rowTop - _h[k] - (rowH - _h[k]) * alignT;
                 children[k].SetArrangedRect(new Rect(penX, yBottom, _w[k], _h[k]));
                 penX += _w[k];

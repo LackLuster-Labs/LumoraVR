@@ -169,7 +169,7 @@ internal sealed class SocialPersonPane
         _face = new QuickFace(dash, faceBox, picture, behind: BigPaint.Card);
         _name = QuickCentre.Word(card, "Name", bold, 19f, DashTheme.Text).Shrinks();
         _pronouns = QuickCentre.Word(card, "Pronouns", regular, DashTheme.FontSmall, DashTheme.TextDim).Shrinks();
-        _tagRow = Centred(card, "Tags", 6f);
+        _tagRow = Wrapping(card, "Tags", 6f);
         _modeRow = Centred(card, "Mode", 7f);
         _dot = SettingsUI.Panel(QuickCentre.Box(_modeRow, "Dot", 9f, 9f), DashTheme.TextMuted, color.Transparent, 4.5f);
         _mode = QuickCentre.Word(_modeRow, "Word", semibold, DashTheme.FontSmall, DashTheme.Text);
@@ -263,6 +263,18 @@ internal sealed class SocialPersonPane
     }
 
     private static Slot Centred(Slot parent, string name, float spacing = 0f) => QuickCentre.Strip(parent, name, spacing, MainAxisAlignment.Center);
+
+    // a plain row squeezes every chip till the words are dots once there are a few, wrapping keeps each one whole
+    private static Slot Wrapping(Slot parent, string name, float spacing)
+    {
+        var slot = parent.AddSlot(name);
+        slot.AttachComponent<RectTransform>();
+        var wrap = slot.AttachComponent<WrapLayout>();
+        wrap.Spacing.Value = spacing;
+        wrap.LineSpacing.Value = spacing;
+        wrap.RowJustify.Value = MainAxisAlignment.Center;
+        return slot;
+    }
 
     private static Text Head(Slot card, IAssetProvider<FontSet>? font)
         => QuickCentre.Word(card, "Head", font, DashTheme.FontSmall, DashTheme.TextDim, TextHorizontalAlignment.Left).Shrinks();
