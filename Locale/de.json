@@ -4542,6 +4542,8 @@
     "Menu.Self.FluidStick.Off": "Aus",
     "Menu.Self.Calibrate": "Körper kalibrieren",
     "Menu.Self.Calibrate.Cancel": "Kalibrierung abbrechen",
+    "Menu.Self.Calibration": "Kalibrierung",
+    "Menu.Self.Calibration.Detail": "Tracker kalibrieren oder zurücksetzen",
     "Menu.Self.Locomotion": "Fortbewegung",
     "Menu.Self.Locomotion.Detail": "Gehen, Fliegen, Blinzelsprung, Noclip",
     "Menu.Self.Locomotion.Walk.Detail": "Zu Fuß",

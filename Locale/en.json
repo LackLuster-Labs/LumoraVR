@@ -4557,6 +4557,8 @@
     "Menu.Self.FluidStick.Off": "Off",
     "Menu.Self.Calibrate": "Calibrate Body",
     "Menu.Self.Calibrate.Cancel": "Cancel Calibration",
+    "Menu.Self.Calibration": "Calibration",
+    "Menu.Self.Calibration.Detail": "Calibrate or reset your trackers",
     "Menu.Self.Locomotion": "Locomotion",
     "Menu.Self.Locomotion.Detail": "Walk, fly, blink or noclip",
     "Menu.Self.Locomotion.Walk.Detail": "On your feet",

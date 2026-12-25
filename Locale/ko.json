@@ -4557,6 +4557,8 @@
     "Menu.Self.FluidStick.Off": "끔",
     "Menu.Self.Calibrate": "몸 보정",
     "Menu.Self.Calibrate.Cancel": "보정 취소",
+    "Menu.Self.Calibration": "보정",
+    "Menu.Self.Calibration.Detail": "트래커를 보정하거나 초기화하기",
     "Menu.Self.Locomotion": "이동 방식",
     "Menu.Self.Locomotion.Detail": "걷기, 비행, 순간이동, 노클립",
     "Menu.Self.Locomotion.Walk.Detail": "걸어서 이동",

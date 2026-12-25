@@ -4557,6 +4557,8 @@
     "Menu.Self.FluidStick.Off": "关",
     "Menu.Self.Calibrate": "校准身体",
     "Menu.Self.Calibrate.Cancel": "取消校准",
+    "Menu.Self.Calibration": "校准",
+    "Menu.Self.Calibration.Detail": "校准或重置追踪器",
     "Menu.Self.Locomotion": "移动方式",
     "Menu.Self.Locomotion.Detail": "行走、飞行、瞬移或穿墙",
     "Menu.Self.Locomotion.Walk.Detail": "用脚走",
