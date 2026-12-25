@@ -963,11 +963,16 @@ public class PhotoCamera : Component
         var me = World?.LocalUser;
         var grabber = Slot.GetComponent<Grabbable>()?.Grabber;
         var side = Chirality.None;
+        HandTool? holding = null;
         if (grabber != null && grabber.Slot?.ActiveUserRoot?.ActiveUser is { } holder && ReferenceEquals(holder, me) && MayOperate(me)
             && !Placed)
-            side = grabber.Slot.GetComponentInParents<HandTool>()?.Side.Value ?? Chirality.None;
-        // being turned the hand goes back to the tool, its press straightens the camera
-        if (LaserCarry.TurnsHeld(input, side))
+        {
+            holding = grabber.Slot.GetComponentInParents<HandTool>();
+            side = holding?.Side.Value ?? Chirality.None;
+        }
+        // carried on the beam and being turned the hand goes back to the tool, its press straightens the camera. in the
+        // hand the stick click is the timer on some controllers and the shutter stays the cameras
+        if (holding is { IsHoldingObjectsWithLaser: true } && LaserCarry.TurnsHeld(input, side))
             side = Chirality.None;
         if (input != null && side != _claimed)
         {

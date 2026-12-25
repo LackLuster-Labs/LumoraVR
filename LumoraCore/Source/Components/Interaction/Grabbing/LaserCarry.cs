@@ -129,10 +129,15 @@ public static class LaserCarry
         return true;
     }
 
-    // manipulate held on a screen. the press is about how the load sits then, it straightens and never fires what the
-    // load is, or a camera snaps and a card spawns instead of coming upright -xlinka
+    // manipulate held on a screen, the scale modifier (stick click) in a headset. the press is about how the load sits
+    // then, it straightens and never fires what the load is, or a camera snaps and a card spawns instead of coming
+    // upright -xlinka
     public static bool TurnsHeld(InputInterface? input, Chirality side)
-        => input is { IsVRActive: false } && side != Chirality.None && input.Actions?.Interaction(side).HoldFreeze.Held == true;
+    {
+        if (input == null || side == Chirality.None || input.Actions?.Interaction(side) is not { } hand)
+            return false;
+        return input.IsVRActive ? hand.HoldModifier.Held : hand.HoldFreeze.Held;
+    }
 
     // a closing hand runs the index past half on every grab so a headset aligns on the pulls click, a pinch has no click -xlinka
     public static bool AlignWaitsForClick(InputInterface? input, Chirality side)

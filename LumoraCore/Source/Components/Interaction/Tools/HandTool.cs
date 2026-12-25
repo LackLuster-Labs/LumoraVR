@@ -1648,8 +1648,9 @@ public sealed class HandTool : Tool
             && LaserCarry.TurnsHeld(Engine.Current?.InputInterface, Side.Value))
         {
             _pressTakenByHeld = false;
-            _alignOnClick = false;
-            ProcessAlignPress(laser);
+            _alignOnClick = LaserCarry.AlignWaitsForClick(Engine.Current?.InputInterface, Side.Value);
+            if (!_alignOnClick)
+                ProcessAlignPress(laser);
             laser.ResetLaserTimeout();
             _prevPrimaryHeld = _primaryHeld;
             return;
