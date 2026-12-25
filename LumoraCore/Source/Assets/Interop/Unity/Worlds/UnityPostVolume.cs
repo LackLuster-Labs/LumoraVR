@@ -30,6 +30,7 @@ internal sealed class UnityPostVolume
     public UnityPostLook? Look;
     public UnityPostBloom? Bloom;
     public UnityPostOcclusion? Occlusion;
+    public UnityPostScreen? Screen;
     public bool Carry;
     public UnityPostLeftOut LeftOut;
     public Slot? Slot;

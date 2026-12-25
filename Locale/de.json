@@ -1453,6 +1453,8 @@
     "Import.Unity.PostApproximate": "Farbabstimmung im vollen Bereich kommt nah, aber nicht exakt an: {0}",
     "Import.Unity.PostUnreadEffects": "Einstellungen der Nachbearbeitung, die nicht übernommen werden: {0}",
     "Import.Unity.PostBloomApproximate": "Stärke und Ausbreitung des Bloom kommen nah, aber nicht exakt an: {0}",
+    "Import.Unity.PostScreenApproximate": "Vignette und Tiefenschärfe kommen nah, aber nicht exakt an: {0}",
+    "Import.Unity.PostDepthDesktop": "Tiefenschärfe zeigt sich am Desktop und in Kameras, nie in einem Headset: {0}",
     "Import.Unity.MaterialsSet": "{0, plural, one {# Material im Projekt gesetzt} other {# Materialien im Projekt gesetzt}}",
     "Import.Unity.Model": "Modell",
     "Import.Unity.ModelFile": "Modelldatei {0}",

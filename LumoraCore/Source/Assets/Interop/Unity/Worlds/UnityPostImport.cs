@@ -17,7 +17,13 @@ internal sealed class UnityPostImport
     public UnityPostLook? GlobalLook;
     public UnityPostBloom? GlobalBloom;
     public UnityPostOcclusion? GlobalOcclusion;
+    public UnityPostScreen? GlobalScreen;
 
     // one stored table per address, shared by everything that grades with it
     public readonly Dictionary<Uri, StoredVolumeTexture> Stored = new();
+
+    // vignette masks by picture key: made from the package's picture, then where they were stored, then the provider
+    public readonly Dictionary<string, byte[]> Masks = new(StringComparer.OrdinalIgnoreCase);
+    public readonly Dictionary<string, Uri> MaskUris = new(StringComparer.OrdinalIgnoreCase);
+    public readonly Dictionary<string, ImageProvider> MaskPictures = new(StringComparer.OrdinalIgnoreCase);
 }

@@ -19,7 +19,7 @@ namespace Lumora.Core.Assets.Interop.Unity;
 // matches the package -xlinka
 internal static class UnityWorldPostBuild
 {
-    // tables go to the store before the build, the build only points at them
+    // tables and vignette masks go to the store before the build, the build only points at them
     public static async Task StoreAsync(UnityPostImport import, LocalDB? db)
     {
         if (db == null)
@@ -39,6 +39,19 @@ internal static class UnityWorldPostBuild
             catch (Exception ex)
             {
                 Logger.Warn($"UnityWorld: a post processing table could not be stored, '{volume.Node.Name}' grades without it: {ex.Message}");
+            }
+        }
+        foreach (var (key, picture) in import.Masks)
+        {
+            try
+            {
+                var address = await db.SaveAssetAsync(picture, ".png").ConfigureAwait(false);
+                if (!string.IsNullOrEmpty(address))
+                    import.MaskUris[key] = new Uri(address);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"UnityWorld: a vignette mask could not be stored, its vignette comes in plain: {ex.Message}");
             }
         }
     }
@@ -71,6 +84,7 @@ internal static class UnityWorldPostBuild
             post.Priority.Value = Whole(volume.Priority);
             Grade(slot, world.ExposureEV != 0f ? world.ExposureEV : null, world.TableUri, world.CellCentred, import, tables);
             Light(slot, volume.Bloom, null, volume.Occlusion, null, picture);
+            Screen(slot, volume.Screen, null, import, tables);
             return;
         }
         if (volume.Look is not { } look)
@@ -110,6 +124,98 @@ internal static class UnityWorldPostBuild
         zone.Priority.Value = Whole(volume.Priority);
         Grade(host, exposure, table, look.CellCentred, import, tables);
         Light(host, volume.Bloom, import.GlobalBloom, volume.Occlusion, import.GlobalOcclusion, picture);
+        Screen(host, volume.Screen, import.GlobalScreen, import, tables);
+    }
+
+    // vignette, grain, fringes and depth of field, the world's whole and a zone's where they differ from the world's
+    private static void Screen(Slot slot, UnityPostScreen? screen, UnityPostScreen? under, UnityPostImport import, Func<Slot> holder)
+    {
+        if (UnityWorldPost.VignetteDiffers(screen, under))
+        {
+            var vignette = slot.AttachComponent<Vignette>();
+            if (screen is not { Vignette: true })
+            {
+                vignette.Intensity.Value = 0f;
+                vignette.Opacity.Value = 0f;
+            }
+            else
+            {
+                var was = under is { Vignette: true } ? under : null;
+                if (was == null || screen.VignetteIntensity != was.VignetteIntensity)
+                    vignette.Intensity.Value = screen.VignetteIntensity;
+                if (was == null || screen.VignetteSmoothness != was.VignetteSmoothness)
+                    vignette.Smoothness.Value = screen.VignetteSmoothness;
+                if (was == null || screen.VignetteRoundness != was.VignetteRoundness)
+                    vignette.Roundness.Value = screen.VignetteRoundness;
+                if (was == null || screen.VignetteRounded != was.VignetteRounded)
+                    vignette.Rounded.Value = screen.VignetteRounded;
+                if (was == null || screen.VignetteCenter != was.VignetteCenter)
+                    vignette.Center.Value = screen.VignetteCenter;
+                if (was == null || screen.VignetteColor != was.VignetteColor)
+                    vignette.Color.Value = new colorHDR(screen.VignetteColor.x, screen.VignetteColor.y, screen.VignetteColor.z, 1f);
+                if (was == null || screen.VignetteOpacity != was.VignetteOpacity)
+                    vignette.Opacity.Value = screen.VignetteOpacity;
+                if (screen.VignetteMask is { } key && key != was?.VignetteMask && Mask(key, import, holder) is { } mask)
+                    vignette.Mask.Target = mask;
+            }
+        }
+
+        if (UnityWorldPost.GrainDiffers(screen, under))
+        {
+            var grain = slot.AttachComponent<FilmGrain>();
+            if (screen is not { Grain: true })
+                grain.Intensity.Value = 0f;
+            else
+            {
+                var was = under is { Grain: true } ? under : null;
+                if (was == null || screen.GrainIntensity != was.GrainIntensity)
+                    grain.Intensity.Value = screen.GrainIntensity;
+                if (was == null || screen.GrainSize != was.GrainSize)
+                    grain.Size.Value = screen.GrainSize;
+                if (was == null || screen.GrainColored != was.GrainColored)
+                    grain.Colored.Value = screen.GrainColored;
+            }
+        }
+
+        if (UnityWorldPost.FringeDiffers(screen, under))
+            slot.AttachComponent<ChromaticAberration>().Intensity.Value = screen is { Fringe: true } ? screen.FringeIntensity : 0f;
+
+        if (UnityWorldPost.DepthDiffers(screen, under))
+        {
+            var depth = slot.AttachComponent<DepthOfField>();
+            if (screen is not { Depth: true })
+                depth.Amount.Value = 0f;
+            else
+            {
+                var was = under is { Depth: true } ? under : null;
+                if (was == null || screen.FocusDistance != was.FocusDistance)
+                    depth.FocusDistance.Value = screen.FocusDistance;
+                if (was == null || screen.FocusRange != was.FocusRange)
+                    depth.FocusRange.Value = screen.FocusRange;
+                if (was == null || screen.Falloff != was.Falloff)
+                    depth.Falloff.Value = screen.Falloff;
+                if (was == null || screen.Amount != was.Amount)
+                    depth.Amount.Value = screen.Amount;
+                if (was == null || screen.NearBlur != was.NearBlur)
+                    depth.NearBlur.Value = screen.NearBlur;
+                if (was == null || screen.FarBlur != was.FarBlur)
+                    depth.FarBlur.Value = screen.FarBlur;
+            }
+        }
+    }
+
+    private static ImageProvider? Mask(string key, UnityPostImport import, Func<Slot> holder)
+    {
+        if (import.MaskPictures.TryGetValue(key, out var known))
+            return known;
+        if (!import.MaskUris.TryGetValue(key, out var uri))
+            return null;
+        var picture = holder().AttachComponent<ImageProvider>();
+        picture.URL.Value = uri;
+        picture.WrapModeU.Value = TextureWrapMode.Clamp;
+        picture.WrapModeV.Value = TextureWrapMode.Clamp;
+        import.MaskPictures[key] = picture;
+        return picture;
     }
 
     // the world's bloom and occlusion whole, a zone's only where they differ from the world's and off where the zone
@@ -202,7 +308,10 @@ internal static class UnityWorldPostBuild
     private static int Whole(float priority) => (int)System.Math.Clamp(MathF.Round(priority), -1_000_000f, 1_000_000f);
 
     // effects that come in beside the grade
-    private static readonly HashSet<string> Comes = new(StringComparer.Ordinal) { "Bloom", "AmbientOcclusion" };
+    private static readonly HashSet<string> Comes = new(StringComparer.Ordinal)
+    {
+        "Bloom", "AmbientOcclusion", "Vignette", "DepthOfField", "Grain", "FilmGrain", "ChromaticAberration",
+    };
 
     // what the import report says about the volumes, the ones left out and what the carried ones lose
     public static IEnumerable<string> Notes(UnityPostImport import)
@@ -235,13 +344,23 @@ internal static class UnityWorldPostBuild
         if (unread.Count > 0)
             yield return UnityImportLocale.PostUnread(string.Join(", ", unread)).Resolve();
 
-        var dropped = carried.SelectMany(v => (v.Bloom?.Unread ?? new List<string>()).Concat(v.Occlusion?.Unread ?? new List<string>())).Distinct().ToList();
+        var dropped = carried.SelectMany(v => (v.Bloom?.Unread ?? new List<string>()).Concat(v.Occlusion?.Unread ?? new List<string>())
+            .Concat(v.Screen?.Unread ?? new List<string>())).Distinct().ToList();
         if (dropped.Count > 0)
             yield return UnityImportLocale.PostUnreadEffects(string.Join(", ", dropped)).Resolve();
 
         var glowing = carried.Where(v => v.Bloom != null && (v.Global || UnityWorldPost.BloomDiffers(v, import))).ToList();
         if (glowing.Count > 0)
             yield return UnityImportLocale.PostBloomApproximate(Names(glowing)).Resolve();
+
+        var shaped = carried.Where(v => v.Screen is { } s && (s.Vignette || s.Depth)
+            && (v.Global || UnityWorldPost.VignetteDiffers(s, import.GlobalScreen) || UnityWorldPost.DepthDiffers(s, import.GlobalScreen))).ToList();
+        if (shaped.Count > 0)
+            yield return UnityImportLocale.PostScreenApproximate(Names(shaped)).Resolve();
+
+        var focused = carried.Where(v => v.Screen is { Depth: true } && (v.Global || UnityWorldPost.DepthDiffers(v.Screen, import.GlobalScreen))).ToList();
+        if (focused.Count > 0)
+            yield return UnityImportLocale.PostDepthDesktop(Names(focused)).Resolve();
 
         var filmic = carried.Where(v => v.Global && import.GlobalLook is { FullRange: true, Curve: UnityPostCurve.Neutral or UnityPostCurve.Custom }).ToList();
         if (filmic.Count > 0)

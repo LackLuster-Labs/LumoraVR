@@ -1468,6 +1468,8 @@
     "Import.Unity.PostApproximate": "전체 범위 색 보정은 비슷하게 가져오지만 똑같지는 않아요: {0}",
     "Import.Unity.PostUnreadEffects": "가져오지 않는 후처리 설정: {0}",
     "Import.Unity.PostBloomApproximate": "블룸의 세기와 퍼짐은 비슷하게 가져오지만 똑같지는 않아요: {0}",
+    "Import.Unity.PostScreenApproximate": "비네트와 피사계 심도는 비슷하게 가져오지만 똑같지는 않아요: {0}",
+    "Import.Unity.PostDepthDesktop": "피사계 심도는 데스크톱과 카메라에서만 보이고 헤드셋에서는 보이지 않아요: {0}",
     "Import.Unity.MaterialsSet": "{0, plural, one {프로젝트에서 설정된 머티리얼 #개} other {프로젝트에서 설정된 머티리얼 #개}}",
     "Import.Unity.Model": "모델",
     "Import.Unity.ModelFile": "모델 파일 {0}",

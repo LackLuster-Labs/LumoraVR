@@ -1468,6 +1468,8 @@
     "Import.Unity.PostApproximate": "全范围调色以近似方式导入，并不完全一致：{0}",
     "Import.Unity.PostUnreadEffects": "未导入的后期处理设置：{0}",
     "Import.Unity.PostBloomApproximate": "泛光的强度和扩散以近似方式导入，并不完全一致：{0}",
+    "Import.Unity.PostScreenApproximate": "暗角和景深以近似方式导入，并不完全一致：{0}",
+    "Import.Unity.PostDepthDesktop": "景深只在桌面和摄像机中显示，不会在头显中显示：{0}",
     "Import.Unity.MaterialsSet": "{0, plural, one {项目中设置了 # 个材质} other {项目中设置了 # 个材质}}",
     "Import.Unity.Model": "模型",
     "Import.Unity.ModelFile": "模型文件 {0}",

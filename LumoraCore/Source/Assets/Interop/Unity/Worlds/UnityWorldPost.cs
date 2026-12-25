@@ -269,6 +269,7 @@ internal static class UnityWorldPost
         import.GlobalLook = UnityPostGrade.Bake(UnityPostGrade.Settle(Layers(globals, null)), Table);
         import.GlobalBloom = UnityPostBloom.Settle(Layers(globals, null));
         import.GlobalOcclusion = UnityPostOcclusion.Settle(Layers(globals, null));
+        import.GlobalScreen = UnityPostScreen.Settle(Layers(globals, null));
         foreach (var volume in import.Volumes)
         {
             if (!volume.Enabled || !volume.SeenByCamera)
@@ -278,14 +279,17 @@ internal static class UnityWorldPost
                 volume.Look = import.GlobalLook;
                 volume.Bloom = import.GlobalBloom;
                 volume.Occlusion = import.GlobalOcclusion;
+                volume.Screen = import.GlobalScreen;
                 continue;
             }
             var stack = globals.Where(g => g.Priority <= volume.Priority).Append(volume).Concat(globals.Where(g => g.Priority > volume.Priority)).ToList();
             volume.Look = UnityPostGrade.Bake(UnityPostGrade.Settle(Layers(stack, volume)), Table);
             volume.Bloom = UnityPostBloom.Settle(Layers(stack, volume));
             volume.Occlusion = UnityPostOcclusion.Settle(Layers(stack, volume));
+            volume.Screen = UnityPostScreen.Settle(Layers(stack, volume));
         }
         Decide(import, globals);
+        ReadMasks(archive, import);
     }
 
     // the global volumes the camera sees become one world look on the highest priority one that has a profile, the
@@ -293,7 +297,8 @@ internal static class UnityWorldPost
     private static void Decide(UnityPostImport import, List<UnityPostVolume> globals)
     {
         var world = import.GlobalLook;
-        bool worldCarries = world != null && HasAnything(world) || import.GlobalBloom != null || import.GlobalOcclusion != null;
+        bool worldCarries = world != null && HasAnything(world) || import.GlobalBloom != null || import.GlobalOcclusion != null
+            || import.GlobalScreen is { } screen && (screen.Vignette || screen.Grain || screen.Fringe || screen.Depth);
         var host = worldCarries ? globals.LastOrDefault(v => v.Effects.Count > 0) ?? globals.LastOrDefault() : null;
         foreach (var volume in import.Volumes)
         {
@@ -302,6 +307,7 @@ internal static class UnityWorldPost
                 : volume.Global ? volume == host ? UnityPostLeftOut.None : worldCarries ? UnityPostLeftOut.Merged : UnityPostLeftOut.Nothing
                 : !volume.Shapes.Any(s => s.Kind != UnityPostShapeKind.Mesh) ? UnityPostLeftOut.MeshShape
                 : volume.Look != null && Differs(volume.Look, world) || BloomDiffers(volume, import) || OcclusionDiffers(volume, import)
+                  || ScreenDiffers(volume.Screen, import.GlobalScreen)
                     ? UnityPostLeftOut.None
                 : UnityPostLeftOut.Nothing;
             volume.Carry = volume.LeftOut == UnityPostLeftOut.None;
@@ -318,6 +324,76 @@ internal static class UnityWorldPost
 
     public static bool OcclusionDiffers(UnityPostVolume volume, UnityPostImport import)
         => volume.Occlusion == null ? import.GlobalOcclusion != null : !volume.Occlusion.SameAs(import.GlobalOcclusion);
+
+    public static bool ScreenDiffers(UnityPostScreen? screen, UnityPostScreen? world)
+        => VignetteDiffers(screen, world) || GrainDiffers(screen, world) || FringeDiffers(screen, world) || DepthDiffers(screen, world);
+
+    public static bool VignetteDiffers(UnityPostScreen? a, UnityPostScreen? b)
+    {
+        bool on = a?.Vignette == true, under = b?.Vignette == true;
+        if (on != under)
+            return true;
+        return on && (a!.VignetteIntensity != b!.VignetteIntensity || a.VignetteSmoothness != b.VignetteSmoothness
+            || a.VignetteRoundness != b.VignetteRoundness || a.VignetteRounded != b.VignetteRounded || a.VignetteCenter != b.VignetteCenter
+            || a.VignetteColor != b.VignetteColor || a.VignetteMask != b.VignetteMask || a.VignetteOpacity != b.VignetteOpacity);
+    }
+
+    public static bool GrainDiffers(UnityPostScreen? a, UnityPostScreen? b)
+    {
+        bool on = a?.Grain == true, under = b?.Grain == true;
+        return on != under || on && (a!.GrainIntensity != b!.GrainIntensity || a.GrainSize != b.GrainSize || a.GrainColored != b.GrainColored);
+    }
+
+    public static bool FringeDiffers(UnityPostScreen? a, UnityPostScreen? b)
+    {
+        bool on = a?.Fringe == true, under = b?.Fringe == true;
+        return on != under || on && a!.FringeIntensity != b!.FringeIntensity;
+    }
+
+    public static bool DepthDiffers(UnityPostScreen? a, UnityPostScreen? b)
+    {
+        bool on = a?.Depth == true, under = b?.Depth == true;
+        return on != under || on && (a!.FocusDistance != b!.FocusDistance || a.FocusRange != b.FocusRange || a.Falloff != b.Falloff
+            || a.Amount != b.Amount || a.NearBlur != b.NearBlur || a.FarBlur != b.FarBlur);
+    }
+
+    // a vignette mask as the package reads it: its alpha, which a single channel picture can take from the mean of its
+    // colours, and a red-only one has none of. written white with that alpha, so red times alpha gives the alpha back
+    private static void ReadMasks(UnityPackageArchive archive, UnityPostImport import)
+    {
+        foreach (var key in import.Volumes.Where(v => v.Carry).Select(v => v.Screen?.VignetteMask).Where(k => k != null).Select(k => k!).Distinct())
+        {
+            var asset = archive.Find(key);
+            if (asset?.File == null || !System.IO.File.Exists(asset.File))
+                continue;
+            try
+            {
+                var rgba = TextureVariantStore.DecodeRgba(System.IO.File.ReadAllBytes(asset.File), out int width, out int height);
+                if (rgba == null)
+                    continue;
+                var meta = asset.Meta ?? "";
+                int alphaFrom = MetaInt(meta, "alphaUsage", 1);
+                bool redOnly = MetaInt(meta, "textureType", 0) == 10 && MetaInt(meta, "singleChannelComponent", 0) == 1;
+                for (int i = 0; i < rgba.Length; i += 4)
+                {
+                    int alpha = redOnly || alphaFrom == 0 ? 255 : alphaFrom == 2 ? (rgba[i] + rgba[i + 1] + rgba[i + 2]) / 3 : rgba[i + 3];
+                    rgba[i] = rgba[i + 1] = rgba[i + 2] = 255;
+                    rgba[i + 3] = (byte)alpha;
+                }
+                import.Masks[key] = Photos.PhotoEncoder.Png(rgba, width, height);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"UnityWorld: vignette mask {asset.Path} did not read: {ex.Message}");
+            }
+        }
+    }
+
+    private static int MetaInt(string meta, string key, int fallback)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(meta, @"^\s*" + key + @": (-?\d+)", System.Text.RegularExpressions.RegexOptions.Multiline);
+        return match.Success && int.TryParse(match.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) ? value : fallback;
+    }
 
     // pictures the profiles name that the build has to have loaded, bloom dirt
     public static IEnumerable<string> Pictures(UnityPostImport import)

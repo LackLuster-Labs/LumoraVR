@@ -565,7 +565,7 @@ internal sealed class UnityWorldBuild
         return provider;
     }
 
-    private Slot PostTables() => _postTables ??= _assets.AddSlot("Post Tables");
+    private Slot PostTables() => _postTables ??= _assets.AddSlot("Post Assets");
 
     // a picture a script puts on a material, one provider per file
     private ImageProvider? Texture(string guid)

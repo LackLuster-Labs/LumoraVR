@@ -1468,6 +1468,8 @@
     "Import.Unity.PostApproximate": "Full range colour grading comes in close but not exact: {0}",
     "Import.Unity.PostUnreadEffects": "Post processing settings that do not come in: {0}",
     "Import.Unity.PostBloomApproximate": "Bloom strength and spread come in close but not exact: {0}",
+    "Import.Unity.PostScreenApproximate": "Vignette and depth of field come in close but not exact: {0}",
+    "Import.Unity.PostDepthDesktop": "Depth of field shows on desktop and on cameras, never in a headset: {0}",
     "Import.Unity.MaterialsSet": "{0, plural, one {# material set in the project} other {# materials set in the project}}",
     "Import.Unity.Model": "Model",
     "Import.Unity.ModelFile": "Model file {0}",

@@ -187,6 +187,10 @@ public static class UnityImportLocale
         => "Import.Unity.PostUnreadEffects".AsLocale("Post processing settings that do not come in: {0}", settings);
     public static LocaleText PostBloomApproximate(string names)
         => "Import.Unity.PostBloomApproximate".AsLocale("Bloom strength and spread come in close but not exact: {0}", names);
+    public static LocaleText PostScreenApproximate(string names)
+        => "Import.Unity.PostScreenApproximate".AsLocale("Vignette and depth of field come in close but not exact: {0}", names);
+    public static LocaleText PostDepthDesktop(string names)
+        => "Import.Unity.PostDepthDesktop".AsLocale("Depth of field shows on desktop and on cameras, never in a headset: {0}", names);
     public static LocaleText PostShapesBoxed(string names)
         => "Import.Unity.PostShapesBoxed".AsLocale("Zones made of several colliders come in as one box round them: {0}", names);
     public static LocaleText PostApproximate(string names)
