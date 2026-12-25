@@ -29,6 +29,8 @@ public static class SkyEnvironment
         public float Brightness;
         public float Contrast;
         public float Saturation;
+        // the grade after the curve, null when there is none
+        public Texture3D? Lut;
     }
 
     private sealed class GradeClaim
@@ -231,6 +233,7 @@ public static class SkyEnvironment
         environment.TonemapExposure = 1f;
         environment.TonemapWhite = 1f;
         environment.AdjustmentEnabled = false;
+        environment.AdjustmentColorCorrection = null;
     }
 
     // the adjustment pass costs every pixel of both eyes, so it only runs when it changes something - xlinka
@@ -239,7 +242,8 @@ public static class SkyEnvironment
         environment.TonemapMode = grade.Tonemap;
         environment.TonemapExposure = grade.Exposure;
         environment.TonemapWhite = grade.White;
-        bool adjust = grade.Brightness != 1f || grade.Contrast != 1f || grade.Saturation != 1f;
+        // the table rides the same pass, the renderer only reads it with the adjustments on
+        bool adjust = grade.Brightness != 1f || grade.Contrast != 1f || grade.Saturation != 1f || grade.Lut != null;
         environment.AdjustmentEnabled = adjust;
         if (adjust)
         {
@@ -247,6 +251,8 @@ public static class SkyEnvironment
             environment.AdjustmentContrast = grade.Contrast;
             environment.AdjustmentSaturation = grade.Saturation;
         }
+        if (!ReferenceEquals(environment.AdjustmentColorCorrection, grade.Lut))
+            environment.AdjustmentColorCorrection = grade.Lut;
     }
 
     public static string DescribeRendering(Node anyNodeInTree)

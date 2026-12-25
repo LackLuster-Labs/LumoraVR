@@ -65,6 +65,7 @@ public static class SyncCoder
         [typeof(float4x4)] = (w, v) => EncodeMatrix(w, (float4x4)v),
         [typeof(float3x3)] = (w, v) => EncodeMatrix3(w, (float3x3)v),
         [typeof(float3?)] = (w, v) => EncodeNullableFloat3(w, (float3?)v),
+        [typeof(colorHDR?)] = (w, v) => EncodeNullableColorHDR(w, (colorHDR?)v),
         [typeof(BodyNode)] = (w, v) => w.Write((int)(BodyNode)v),
         [typeof(BodyNode?)] = (w, v) => EncodeNullableBodyNode(w, (BodyNode?)v),
         [typeof(float?)] = (w, v) => EncodeNullableFloat(w, (float?)v),
@@ -122,6 +123,7 @@ public static class SyncCoder
         [typeof(float4x4)] = r => DecodeMatrix(r),
         [typeof(float3x3)] = r => DecodeMatrix3(r),
         [typeof(float3?)] = r => DecodeNullableFloat3(r)!,
+        [typeof(colorHDR?)] = r => DecodeNullableColorHDR(r)!,
         [typeof(BodyNode)] = r => (BodyNode)r.ReadInt32(),
         [typeof(BodyNode?)] = r => DecodeNullableBodyNode(r)!,
         [typeof(float?)] = r => DecodeNullableFloat(r)!,
@@ -160,6 +162,7 @@ public static class SyncCoder
         [typeof(BodyNode)] = BodyNode.NONE,
         [typeof(BodyNode?)] = null!,
         [typeof(float?)] = null!,
+        [typeof(colorHDR?)] = null!,
         [typeof(object)] = null!,
     };
 
@@ -470,6 +473,26 @@ public static class SyncCoder
             writer.Write(v.y);
             writer.Write(v.z);
         }
+    }
+
+    // the post effect colours, a filter or lift left unset carries no colour at all
+    private static void EncodeNullableColorHDR(BinaryWriter writer, colorHDR? value)
+    {
+        writer.Write(value.HasValue);
+        if (value is { } c)
+        {
+            writer.Write(c.r);
+            writer.Write(c.g);
+            writer.Write(c.b);
+            writer.Write(c.a);
+        }
+    }
+
+    private static colorHDR? DecodeNullableColorHDR(BinaryReader reader)
+    {
+        if (!reader.ReadBoolean())
+            return null;
+        return new colorHDR(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
     }
 
     private static float3? DecodeNullableFloat3(BinaryReader reader)

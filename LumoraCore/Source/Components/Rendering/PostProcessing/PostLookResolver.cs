@@ -73,10 +73,93 @@ public static class PostLookResolver
             look.Contrast = Lerp(look.Contrast, contrast, weight);
         if (layer.Saturation is { } saturation)
             look.Saturation = Lerp(look.Saturation, saturation, weight);
+
+        if (layer.ExposureEV is { } ev)
+            look.ExposureEV = Lerp(look.ExposureEV, ev, weight);
+        if (layer.AdjustContrast is { } adjustContrast)
+            look.AdjustContrast = Lerp(look.AdjustContrast, adjustContrast, weight);
+        if (layer.AdjustSaturation is { } adjustSaturation)
+            look.AdjustSaturation = Lerp(look.AdjustSaturation, adjustSaturation, weight);
+        if (layer.HueShift is { } hue)
+            look.HueShift = Lerp(look.HueShift, hue, weight);
+        if (layer.ColorFilter is { } filter)
+            look.ColorFilter = Lerp(look.ColorFilter, filter, weight);
+        if (layer.Temperature is { } temperature)
+            look.Temperature = Lerp(look.Temperature, temperature, weight);
+        if (layer.Tint is { } tint)
+            look.Tint = Lerp(look.Tint, tint, weight);
+        if (layer.Lift is { } lift)
+            look.Lift = Lerp(look.Lift, lift, weight);
+        if (layer.LiftOffset is { } liftOffset)
+            look.LiftOffset = Lerp(look.LiftOffset, liftOffset, weight);
+        if (layer.Gamma is { } gamma)
+            look.Gamma = Lerp(look.Gamma, gamma, weight);
+        if (layer.GammaOffset is { } gammaOffset)
+            look.GammaOffset = Lerp(look.GammaOffset, gammaOffset, weight);
+        if (layer.Gain is { } gain)
+            look.Gain = Lerp(look.Gain, gain, weight);
+        if (layer.GainOffset is { } gainOffset)
+            look.GainOffset = Lerp(look.GainOffset, gainOffset, weight);
+        if (layer.MixRed is { } mixRed)
+            look.MixRed = Lerp(look.MixRed, mixRed, weight);
+        if (layer.MixGreen is { } mixGreen)
+            look.MixGreen = Lerp(look.MixGreen, mixGreen, weight);
+        if (layer.MixBlue is { } mixBlue)
+            look.MixBlue = Lerp(look.MixBlue, mixBlue, weight);
+        if (layer.Table is { } table)
+            TakeOverTables(look, table, weight);
+    }
+
+    // a layer's table takes over from the ones under it by its weight, so a zone with its own table replaces the
+    // world's inside it and the two cross over through the blend
+    private static void TakeOverTables(PostLook look, in PostLookTable table, float weight)
+    {
+        int kept = 0;
+        for (int i = 0; i < look.TableCount; i++)
+        {
+            float contribution = look.Tables[i].Contribution * (1f - weight);
+            if (contribution > 0f)
+                look.Tables[kept++] = look.Tables[i].WithContribution(contribution);
+        }
+        for (int i = kept; i < look.TableCount; i++)
+            look.Tables[i] = default;
+        look.TableCount = kept;
+        float own = table.Contribution * weight;
+        if (!(own > 0f) || table.Texels == null)
+            return;
+        // full, the faintest one under it goes
+        if (look.TableCount == PostLook.MaxTables)
+        {
+            int faintest = 0;
+            for (int i = 1; i < look.TableCount; i++)
+            {
+                if (look.Tables[i].Contribution < look.Tables[faintest].Contribution)
+                    faintest = i;
+            }
+            for (int i = faintest; i < look.TableCount - 1; i++)
+                look.Tables[i] = look.Tables[i + 1];
+            look.TableCount--;
+        }
+        look.Tables[look.TableCount++] = table.WithContribution(own);
     }
 
     // exact at 1, a + (b - a) * 1 can miss b in the last bit and a saved world has to come out as it always did
     private static float Lerp(float a, float b, float t) => t >= 1f ? b : a + (b - a) * t;
+
+    private static float3 Lerp(float3 a, float3 b, float t) => t >= 1f ? b : a + (b - a) * t;
+
+    // an effect beside an anchor changed, the anchor takes its layer again
+    public static void TouchAnchors(Slot? slot)
+    {
+        if (slot == null || slot.IsDestroyed)
+            return;
+        var components = slot.Components;
+        for (int i = 0; i < components.Count; i++)
+        {
+            if (components[i] is (PostProcessing or PostProcessingZone) and { IsDestroyed: false } anchor)
+                anchor.MarkChangeDirty();
+        }
+    }
 
     // 1 inside, down to 0 at BlendDistance outside, times Weight. place, turn and scale are the zone slot's in world
     // space

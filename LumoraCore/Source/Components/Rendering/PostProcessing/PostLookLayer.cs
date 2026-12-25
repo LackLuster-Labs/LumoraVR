@@ -1,6 +1,8 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using Lumora.Core.Math;
+
 namespace Lumora.Core.Components;
 
 // what one PostProcessing or zone sets on the look, null leaves the value under it alone. filled when its components
@@ -14,8 +16,29 @@ public sealed class PostLookLayer
     public float? Contrast;
     public float? Saturation;
 
+    public float? ExposureEV;
+    public float? AdjustContrast;
+    public float? AdjustSaturation;
+    public float? HueShift;
+    public float3? ColorFilter;
+    public float? Temperature;
+    public float? Tint;
+    public float3? Lift;
+    public float? LiftOffset;
+    public float3? Gamma;
+    public float? GammaOffset;
+    public float3? Gain;
+    public float? GainOffset;
+    public float3? MixRed;
+    public float3? MixGreen;
+    public float3? MixBlue;
+    public PostLookTable? Table;
+
     public bool IsEmpty => Tonemap == null && Exposure == null && WhitePoint == null && Brightness == null
-        && Contrast == null && Saturation == null;
+        && Contrast == null && Saturation == null && ExposureEV == null && AdjustContrast == null && AdjustSaturation == null
+        && HueShift == null && ColorFilter == null && Temperature == null && Tint == null && Lift == null && LiftOffset == null
+        && Gamma == null && GammaOffset == null && Gain == null && GainOffset == null && MixRed == null && MixGreen == null
+        && MixBlue == null && Table == null;
 
     public void Clear()
     {
@@ -25,5 +48,22 @@ public sealed class PostLookLayer
         Brightness = null;
         Contrast = null;
         Saturation = null;
+        ExposureEV = null;
+        AdjustContrast = null;
+        AdjustSaturation = null;
+        HueShift = null;
+        ColorFilter = null;
+        Temperature = null;
+        Tint = null;
+        Lift = null;
+        LiftOffset = null;
+        Gamma = null;
+        GammaOffset = null;
+        Gain = null;
+        GainOffset = null;
+        MixRed = null;
+        MixGreen = null;
+        MixBlue = null;
+        Table = null;
     }
 }

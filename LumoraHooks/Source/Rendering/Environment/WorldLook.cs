@@ -1,6 +1,7 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
+using System;
 using System.Collections.Generic;
 using Godot;
 using Lumora.Core;
@@ -23,11 +24,14 @@ internal static partial class WorldLook
         public readonly object ClaimKey = new();
         public bool Claimed;
         public readonly PostLook Applied = new();
+        public readonly PostLutSlot Lut = new();
+        public Texture3D? AppliedLut;
     }
 
     private static readonly Dictionary<World, State> _worlds = new();
     private static readonly List<PostLookResolver.Zone> _reach = new();
     private static readonly PostLook _look = new();
+    private static readonly List<World> _landed = new();
     private static Ticker? _ticker;
     private static int _rulesSeen = -1;
 
@@ -80,12 +84,13 @@ internal static partial class WorldLook
         Refresh(world, state, anyNodeInTree);
     }
 
-    // null when nothing in that world grades the spot or the viewer has world post off, the camera then draws plain
-    public static SkyEnvironment.WorldGrade? GradeAt(World? world, Vector3 point)
+    // null when nothing in that world grades the spot or the viewer has world post off, the camera then draws plain.
+    // the camera's own slot holds its colour table
+    public static SkyEnvironment.WorldGrade? GradeAt(World? world, Vector3 point, PostLutSlot lut)
     {
         if (world == null || !SkyEnvironment.WorldPostAllowed || !_worlds.TryGetValue(world, out var state))
             return null;
-        return Resolve(state, point, _look) ? GradeOf(_look) : null;
+        return Resolve(state, point, _look) ? GradeOf(_look, lut.For(_look)) : null;
     }
 
     private static State? StateOf(World world, bool create)
@@ -105,13 +110,15 @@ internal static partial class WorldLook
     {
         if (Resolve(state, ViewPoint(), _look))
         {
-            if (!state.Claimed || !state.Applied.SameAs(_look))
+            var lut = state.Lut.For(_look);
+            if (!state.Claimed || !state.Applied.SameAs(_look) || !ReferenceEquals(state.AppliedLut, lut))
             {
                 var node = anyNodeInTree ?? _ticker;
                 if (node == null || !GodotObject.IsInstanceValid(node))
                     return;
-                SkyEnvironment.GradeClaimed(state.ClaimKey, world, GradeOf(_look), node);
+                SkyEnvironment.GradeClaimed(state.ClaimKey, world, GradeOf(_look, lut), node);
                 state.Applied.CopyFrom(_look);
+                state.AppliedLut = lut;
                 state.Claimed = true;
             }
         }
@@ -134,7 +141,8 @@ internal static partial class WorldLook
         {
             if (zone.Layer.IsEmpty)
                 continue;
-            float influence = zone.InfluenceAt(at);
+            // in 64ths, a grade crossing a zone edge bakes a colour table per step rather than per frame
+            float influence = MathF.Round(zone.InfluenceAt(at) * 64f) / 64f;
             if (influence > 0f)
                 _reach.Add(new PostLookResolver.Zone { Layer = zone.Layer, Influence = influence, Priority = zone.Priority, Order = zone.Order });
         }
@@ -150,7 +158,7 @@ internal static partial class WorldLook
         return camera != null && GodotObject.IsInstanceValid(camera) && camera.IsInsideTree() ? camera.GlobalPosition : Vector3.Zero;
     }
 
-    private static SkyEnvironment.WorldGrade GradeOf(PostLook look) => new()
+    private static SkyEnvironment.WorldGrade GradeOf(PostLook look, Texture3D? lut) => new()
     {
         Tonemap = look.Tonemap switch
         {
@@ -160,11 +168,12 @@ internal static partial class WorldLook
             TonemapCurve.AgX => global::Godot.Environment.ToneMapper.Agx,
             _ => global::Godot.Environment.ToneMapper.Linear,
         },
-        Exposure = look.Exposure,
+        Exposure = look.ExposureEV == 0f ? look.Exposure : System.Math.Clamp(look.Exposure * MathF.Pow(2f, look.ExposureEV), 0f, 64f),
         White = look.WhitePoint,
         Brightness = look.Brightness,
         Contrast = look.Contrast,
         Saturation = look.Saturation,
+        Lut = lut,
     };
 
     private static void EnsureTicker(Node? anyNodeInTree)
@@ -195,6 +204,19 @@ internal static partial class WorldLook
             {
                 foreach (var zone in state.Zones)
                     zone.Recheck();
+            }
+            Version++;
+        }
+
+        // a colour table landed, whoever waited on it takes it
+        if (PostLutCache.Pump())
+        {
+            _landed.Clear();
+            _landed.AddRange(_worlds.Keys);
+            foreach (var world in _landed)
+            {
+                if (_worlds.TryGetValue(world, out var waiting))
+                    Refresh(world, waiting, null);
             }
             Version++;
         }
