@@ -207,8 +207,8 @@ public sealed partial class QuickHomePage
         var range = SettingsCatalog.MasterVolume;
         var builder = new UIBuilder(sliderHost);
         builder.ForegroundColor(hue);
-        // a typed level past the end is only shown, the knob stops at the end and nothing is written till it is moved - xlinka
-        _volume = builder.Slider(System.Math.Clamp(EngineSettings.MasterVolume, range.Min, range.Max), range.Min, range.Max, null, DashTheme.Field);
+        // the bar runs to the typed top, 200%, so grabbing the knob keeps a level set past 100% in settings
+        _volume = builder.Slider(range.Clamp(EngineSettings.MasterVolume), range.Min, range.Top, null, DashTheme.Field);
         var rect = SettingsUI.Rect(_volume.Slot);
         rect.AnchorMin.Value = float2.Zero;
         rect.AnchorMax.Value = float2.One;
@@ -239,7 +239,7 @@ public sealed partial class QuickHomePage
         if (_volume != null && !_volume.Pushed.Value)
         {
             var range = SettingsCatalog.MasterVolume;
-            ListingStyle.SetSlider(_volume, range.Min, range.Max, EngineSettings.MasterVolume);
+            ListingStyle.SetSlider(_volume, range.Min, range.Top, range.Clamp(EngineSettings.MasterVolume));
         }
         ShowVolume();
         _pushToTalk?.SetValue(EngineSettings.MicMode == MicMode.PushToTalk, true);
