@@ -10,6 +10,9 @@ namespace Lumora.Core.Components;
 [ComponentCategory("Physics")]
 public class ColliderOccupancy : Component
 {
+    // the part of each person that has to be inside. Root is the play space, walking round the room leaves it behind
+    public readonly Sync<UserRoot.UserNode> Point;
+
     public readonly SyncRefList<User> UsersInside;
 
     // outputs a copy or a drive can read, each machine works them out itself and writes them locally like a driven
@@ -28,6 +31,7 @@ public class ColliderOccupancy : Component
 
     public ColliderOccupancy()
     {
+        Point = new Sync<UserRoot.UserNode>(this, UserRoot.UserNode.Feet);
         UsersInside = new SyncRefList<User>(this);
         LocalUserInside = new Sync<bool>(this, false);
         AnyoneInside = new Sync<bool>(this, false);
@@ -98,14 +102,17 @@ public class ColliderOccupancy : Component
     }
 
     // point in bounds per enabled collider in its local space, a rough stand-in for capsule vs shape
-    // the user root gets lifted a little so standing on a floor level volume still counts
+    // a floor point gets lifted a little so standing on a floor level volume still counts
     private bool TestUserInside(User user)
     {
-        var rootSlot = user.Root?.Slot;
-        if (rootSlot == null)
+        var root = user.Root;
+        if (root == null || root.IsDestroyed || root.Slot == null)
             return false;
 
-        float3 point = rootSlot.GlobalPosition + new float3(0f, 0.1f, 0f);
+        var node = Point.Value is > UserRoot.UserNode.None and <= UserRoot.UserNode.View ? Point.Value : UserRoot.UserNode.Feet;
+        float3 point = root.GetGlobalPosition(node);
+        if (node is UserRoot.UserNode.Feet or UserRoot.UserNode.GroundProjectedHead or UserRoot.UserNode.Root)
+            point += new float3(0f, 0.1f, 0f);
 
         var components = Slot.Components;
         for (int i = 0; i < components.Count; i++)
