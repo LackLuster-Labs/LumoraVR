@@ -279,7 +279,7 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
         if (_ringCount == 1)
             _value = value;
         if (Owner != null)
-            (_playout ??= StreamPlayout.For(Owner)).Note(time, arrived, gap);
+            (_playout ??= StreamPlayout.For(Owner)).Note(time, arrived, gap, GroupIndex);
     }
 
     // WORLD THREAD

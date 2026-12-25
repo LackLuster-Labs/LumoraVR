@@ -297,7 +297,7 @@ public class ArrayValueStream<T> : ImplicitStream
         _ringTimes[slot] = time;
         _ringCount++;
         if (Owner != null)
-            (_playout ??= StreamPlayout.For(Owner)).Note(time, arrived, gap);
+            (_playout ??= StreamPlayout.For(Owner)).Note(time, arrived, gap, GroupIndex);
         return true;
     }
 

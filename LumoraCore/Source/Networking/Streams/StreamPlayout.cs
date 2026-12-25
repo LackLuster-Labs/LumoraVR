@@ -66,9 +66,130 @@ internal sealed class StreamPlayout
 
     public static bool JumpedOn(User user, ulong frame) => All.TryGetValue(user, out var playout) && playout._jumped == frame;
 
+    // THE LAG AND THE GAP ARE JUDGED APART
+    // as one need, a face group thinned to a third of a second read as a late arrival while the clock sat on the body's
+    // gap, and as the clock's floor once it got within SpikeAbove of it. one join hitch tipped it over and the face held
+    // the whole body 300 ms back for the rest of the session. only the lag is judged for hitches, the clock covers the
+    // fastest group's gap and any group's within SpikeAbove of it. a group far slower than the body is thinned because
+    // nobody's watching it, it holds its last sample till its next. LUMORA_PLAYOUT_SETTLE=0 judges them as one -xlinka
+    private static readonly bool Settle = System.Environment.GetEnvironmentVariable("LUMORA_PLAYOUT_SETTLE") != "0";
+
+    private double _lag = double.NaN;
+    private double _cover;
+    private const int MostGroups = 8;
+    private readonly ushort[] _groupKey = new ushort[MostGroups];
+    // the gap each group needed, faded like the lag, 0 till its second sample
+    private readonly double[] _groupGap = new double[MostGroups];
+    // the shortest gap each group keeps to, let up at the lag's pace. a lost body sample doubles one gap, and judging on
+    // that pulled the face group into the cover every few seconds on a lossy link
+    private readonly double[] _groupLeast = new double[MostGroups];
+    private readonly double[] _groupAt = new double[MostGroups];
+    private int _groups;
+    // a group quiet this long, or three of its gaps, has stopped and leaves the cover to the rest
+    private const double GroupGone = 1.0;
+
     // SYNC THREAD, every sample a stream keeps. lag = arrival minus the sender's time on it, gap = sender seconds since
     // that stream's previous one, the time the next has to arrive in
-    public void Note(double time, double arrived, double gap)
+    public void Note(double time, double arrived, double gap, ushort group)
+    {
+        if (!Settle)
+        {
+            NoteTogether(time, arrived, gap);
+            return;
+        }
+        double lag = arrived - time;
+        double since = double.IsNaN(_lag) ? 0.0 : System.Math.Max(0.0, arrived - _notedAt);
+        if (double.IsNaN(_lag) || System.Math.Abs(lag - _lag) > 1.0)
+        {
+            _lag = lag;
+            _cover = 0.0;
+            _groups = 0;
+            _spikeSince = double.NaN;
+            _newest = time;
+            _play = double.NaN;
+        }
+        else
+        {
+            double faded = _lag - LagFade * since;
+            double kept = lag;
+            if (lag - faded > SpikeAbove)
+            {
+                if (double.IsNaN(_spikeSince))
+                    _spikeSince = arrived;
+                if (arrived - _spikeSince < SpikeLasts)
+                    kept = faded;
+            }
+            else
+            {
+                _spikeSince = double.NaN;
+            }
+            _lag = System.Math.Max(kept, faded);
+            if (time > _newest)
+                _newest = time;
+        }
+        _notedAt = arrived;
+        // a group dropping out of the cover lets go at the lag's pace, the clock never lurches forward
+        _cover = System.Math.Max(Cover(group, System.Math.Max(gap, 0.0), arrived), _cover - LagFade * since);
+        _need = System.Math.Min(_lag + _cover, lag + MostLag);
+    }
+
+    private double Cover(ushort group, double gap, double arrived)
+    {
+        int at = -1;
+        for (int i = 0; i < _groups; i++)
+        {
+            if (_groupKey[i] == group)
+            {
+                at = i;
+                break;
+            }
+        }
+        if (at < 0)
+        {
+            at = _groups < MostGroups ? _groups++ : Quietest();
+            _groupKey[at] = group;
+            _groupGap[at] = gap;
+            _groupLeast[at] = gap;
+        }
+        else
+        {
+            double quiet = LagFade * System.Math.Max(0.0, arrived - _groupAt[at]);
+            _groupGap[at] = System.Math.Max(gap, _groupGap[at] - quiet);
+            if (gap > 0.0)
+                _groupLeast[at] = _groupLeast[at] > 0.0 ? System.Math.Min(gap, _groupLeast[at] + quiet) : gap;
+        }
+        _groupAt[at] = arrived;
+
+        double fastest = double.MaxValue;
+        for (int i = 0; i < _groups; i++)
+        {
+            if (Counts(i, arrived) && _groupLeast[i] < fastest)
+                fastest = _groupLeast[i];
+        }
+        double cover = 0.0;
+        for (int i = 0; i < _groups; i++)
+        {
+            if (Counts(i, arrived) && _groupLeast[i] <= fastest + SpikeAbove && _groupGap[i] > cover)
+                cover = _groupGap[i];
+        }
+        return cover;
+    }
+
+    private bool Counts(int i, double arrived)
+        => _groupGap[i] > 0.0 && arrived - _groupAt[i] <= System.Math.Max(GroupGone, 3.0 * _groupGap[i]);
+
+    private int Quietest()
+    {
+        int quietest = 0;
+        for (int i = 1; i < _groups; i++)
+        {
+            if (_groupAt[i] < _groupAt[quietest])
+                quietest = i;
+        }
+        return quietest;
+    }
+
+    private void NoteTogether(double time, double arrived, double gap)
     {
         double lag = arrived - time;
         double need = lag + System.Math.Max(gap, 0.0);
