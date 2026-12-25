@@ -35,4 +35,15 @@ public static class GraphicsPolicy
     // a phone already renders below panel resolution so its adaptive floor goes off that same base - xlinka
     public static float DynamicResolutionFloor(float floor, float panelScale)
         => IsAndroid && Engine.IsHandheld ? floor * panelScale : floor;
+
+    // the frame rate adaptive resolution aims for, the lowest cap really holding frames back. vsync that waits for
+    // the display holds them at its refresh, a limit above that is never reached and aiming at it only throws pixels
+    // away -xlinka
+    public static double DynamicResolutionTargetFps(int frameCap, double refreshHz, bool vsyncHolds)
+    {
+        double target = frameCap > 0 ? frameCap : refreshHz;
+        if (vsyncHolds && refreshHz > 0.0 && refreshHz < target)
+            target = refreshHz;
+        return System.Math.Max(target, 30.0);
+    }
 }

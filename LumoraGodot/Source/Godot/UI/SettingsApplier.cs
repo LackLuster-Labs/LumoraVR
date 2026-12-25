@@ -553,9 +553,10 @@ public partial class SettingsApplier : Node
 			return;
 		_sinceDecision = 0.0;
 
-		double targetFps = EngineSettings.MaxFps > 0 ? EngineSettings.MaxFps : ScreenRefreshRate();
-		if (targetFps < 30.0)
-			targetFps = 30.0;
+		// the window's own mode, a mailbox Godot couldnt get falls back to fifo. mailbox draws on past the refresh
+		var vsync = DisplayServer.WindowGetVsyncMode();
+		bool vsyncHolds = vsync is DisplayServer.VSyncMode.Enabled or DisplayServer.VSyncMode.Adaptive;
+		double targetFps = GraphicsPolicy.DynamicResolutionTargetFps(global::Godot.Engine.MaxFps, ScreenRefreshRate(), vsyncHolds);
 		double target = 1.0 / targetFps;
 
 		float ceiling = RenderScaleCeiling;
