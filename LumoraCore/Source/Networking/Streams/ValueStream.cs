@@ -131,6 +131,48 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
         return true;
     }
 
+    // SYNC THREAD. a new parent from the owner: every kept sample is a place in the old one, the stream starts over from
+    // the written value at the owner's time. one older than that is dropped as late. false leaves it to HoldWritten
+    internal bool RestartAt(T value, double ownerTime)
+    {
+        if (IsLocal || !(SmoothsArrivals || IsInterpolated))
+            return false;
+        _held = false;
+        _ringCount = 0;
+        _receivedFirstData = true;
+        KeepSample(value, ownerTime);
+        return true;
+    }
+
+    // a body that was being shown at this owner time on another path, riding a seat's delta, carries on from there
+    // instead of freezing till the late clock gets to it, and drops back onto the clock as slowly as the clock itself
+    // ever slows. WORLD THREAD reads it, set under the lock from the sync thread
+    private const double AheadLetGo = 0.25;
+    private double _aheadFrom = double.NaN;
+    private double _ahead;
+    private double _aheadAt;
+
+    internal void PlayFrom(double ownerTime) => _aheadFrom = ownerTime;
+
+    private double Ahead(double play)
+    {
+        if (!double.IsNaN(_aheadFrom))
+        {
+            _ahead = System.Math.Max(0.0, _aheadFrom - play);
+            _aheadAt = Now;
+            _aheadFrom = double.NaN;
+        }
+        if (_ahead <= 0.0)
+            return play;
+        double left = _ahead - (Now - _aheadAt) * AheadLetGo;
+        if (left <= 0.0)
+        {
+            _ahead = 0.0;
+            return play;
+        }
+        return play + left;
+    }
+
     // SYNC THREAD. false when the sample is from before the write and gets dropped
     private bool PastHold(DateTime time)
     {
@@ -337,7 +379,7 @@ public class ValueStream<T> : ImplicitStream, IValue<T>
             _value = values[newest];
             return;
         }
-        double play = (_playout ??= StreamPlayout.For(Owner)).Play(Now, World?.Time.UpdateIndex ?? 0);
+        double play = Ahead((_playout ??= StreamPlayout.For(Owner)).Play(Now, World?.Time.UpdateIndex ?? 0));
         if (play >= times[newest])
         {
             _value = values[newest];

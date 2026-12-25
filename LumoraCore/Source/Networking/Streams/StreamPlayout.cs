@@ -80,9 +80,13 @@ internal sealed class StreamPlayout
     private readonly ushort[] _groupKey = new ushort[MostGroups];
     // the gap each group needed, faded like the lag, 0 till its second sample
     private readonly double[] _groupGap = new double[MostGroups];
-    // the shortest gap each group keeps to, let up at the lag's pace. a lost body sample doubles one gap, and judging on
-    // that pulled the face group into the cover every few seconds on a lossy link
+    // the group's last gap, and the shorter of its last two. a lost body sample doubles one gap, judged on that the face
+    // group got pulled into the cover every few seconds on a lossy link. a group whose rate really dropped has two long
+    // gaps in a row
+    private readonly double[] _groupLast = new double[MostGroups];
     private readonly double[] _groupLeast = new double[MostGroups];
+    // sender time of the group's last block, a block's other streams note the same gap again
+    private readonly double[] _groupTime = new double[MostGroups];
     private readonly double[] _groupAt = new double[MostGroups];
     private int _groups;
     // a group quiet this long, or three of its gaps, has stopped and leaves the cover to the rest
@@ -123,17 +127,18 @@ internal sealed class StreamPlayout
             {
                 _spikeSince = double.NaN;
             }
-            _lag = System.Math.Max(kept, faded);
+            // capped like the need is, a long join hitch kept above it held the clock on the cap for 12 s
+            _lag = System.Math.Min(System.Math.Max(kept, faded), lag + MostLag);
             if (time > _newest)
                 _newest = time;
         }
         _notedAt = arrived;
         // a group dropping out of the cover lets go at the lag's pace, the clock never lurches forward
-        _cover = System.Math.Max(Cover(group, System.Math.Max(gap, 0.0), arrived), _cover - LagFade * since);
+        _cover = System.Math.Max(Cover(group, time, System.Math.Max(gap, 0.0), arrived), _cover - LagFade * since);
         _need = System.Math.Min(_lag + _cover, lag + MostLag);
     }
 
-    private double Cover(ushort group, double gap, double arrived)
+    private double Cover(ushort group, double time, double gap, double arrived)
     {
         int at = -1;
         for (int i = 0; i < _groups; i++)
@@ -149,27 +154,38 @@ internal sealed class StreamPlayout
             at = _groups < MostGroups ? _groups++ : Quietest();
             _groupKey[at] = group;
             _groupGap[at] = gap;
+            _groupLast[at] = gap;
             _groupLeast[at] = gap;
+            _groupTime[at] = time;
         }
-        else
+        else if (time != _groupTime[at])
         {
-            double quiet = LagFade * System.Math.Max(0.0, arrived - _groupAt[at]);
-            _groupGap[at] = System.Math.Max(gap, _groupGap[at] - quiet);
+            _groupGap[at] = System.Math.Max(gap, _groupGap[at] - LagFade * System.Math.Max(0.0, arrived - _groupAt[at]));
             if (gap > 0.0)
-                _groupLeast[at] = _groupLeast[at] > 0.0 ? System.Math.Min(gap, _groupLeast[at] + quiet) : gap;
+            {
+                _groupLeast[at] = _groupLast[at] > 0.0 ? System.Math.Min(gap, _groupLast[at]) : gap;
+                _groupLast[at] = gap;
+            }
+            _groupTime[at] = time;
         }
         _groupAt[at] = arrived;
 
-        double fastest = double.MaxValue;
+        // the group going fastest right now is always covered, a slower one only while its last gap stays within
+        // SpikeAbove of the fastest's shorter one. a face group thinned to a third of a second drops out on its first
+        // long gap, not seconds later, and a lost body sample doesn't pull it back in
+        int fastest = -1;
         for (int i = 0; i < _groups; i++)
         {
-            if (Counts(i, arrived) && _groupLeast[i] < fastest)
-                fastest = _groupLeast[i];
+            if (Counts(i, arrived) && (fastest < 0 || _groupLast[i] < _groupLast[fastest]))
+                fastest = i;
         }
-        double cover = 0.0;
+        if (fastest < 0)
+            return 0.0;
+        double cover = _groupGap[fastest];
+        double near = _groupLeast[fastest] + SpikeAbove;
         for (int i = 0; i < _groups; i++)
         {
-            if (Counts(i, arrived) && _groupLeast[i] <= fastest + SpikeAbove && _groupGap[i] > cover)
+            if (Counts(i, arrived) && _groupLast[i] <= near && _groupGap[i] > cover)
                 cover = _groupGap[i];
         }
         return cover;

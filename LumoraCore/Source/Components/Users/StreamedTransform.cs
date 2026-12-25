@@ -69,6 +69,25 @@ public class StreamedTransform : Component
     // has to clear them and hold, played on they'd glide the body across from the old space for the whole lag
     private double _reparentedAt = double.NaN;
 
+    // SEAT HANDOVERS DON'T JUMP OR STOP
+    // a seated body rides the seat's delta as it lands, a walking one plays its stream about 100 ms later. sitting on a
+    // moving seat jumped the body 15 cm forward and standing froze it 12 frames while the late clock caught up. the
+    // streams start over at the owner's time of the new parent and play on from there, easing back onto the clock, and
+    // what's left of the jump is carried and let go over CarrySeconds. a move past CarryMost still lands at once, like a
+    // far seat or a stand-up spot. a body thinned to a few samples a second, far off or out of view, still crawls for a
+    // tenth of a second on standing, nothing newer than the stand has come in yet. LUMORA_SEAT_HANDOVER=0 holds like
+    // before -xlinka
+    private static readonly bool SeatHandover = System.Environment.GetEnvironmentVariable("LUMORA_SEAT_HANDOVER") != "0";
+    private const float CarryMost = 0.5f;
+    private const double CarrySeconds = 0.4;
+    // world place shown last frame, what a handover starts its carry from
+    private float3 _shownAt;
+    private bool _shown;
+    private bool _carryPending;
+    private float3 _carryFrom;
+    private float3 _carry;
+    private double _carryAt;
+
     public override void OnAwake()
     {
         base.OnAwake();
@@ -100,10 +119,42 @@ public class StreamedTransform : Component
         if (!fromWire && !slot.ParentSlotRef.IsSyncDirty)
             return;
         double ownerTime = fromWire && author == user.ReferenceID.GetUserByte() && time > 0 ? time : double.NaN;
+        if (SeatHandover && !double.IsNaN(ownerTime) && Handover(user, ownerTime))
+            return;
         _reparentedAt = ownerTime;
         PositionStream?.Target?.HoldWritten(Slot.LocalPosition.Value, ownerTime);
         RotationStream?.Target?.HoldWritten(Slot.LocalRotation.Value, ownerTime);
         RootScale(user)?.HoldWritten(Slot.LocalScale.Value, ownerTime);
+    }
+
+    // SYNC THREAD. a place, turn or size written in the same batch lands as the same moment and replaces what the
+    // stream started over with, whichever of them the batch applies first
+    private bool Handover(User user, double ownerTime)
+    {
+        var position = PositionStream?.Target;
+        var rotation = RotationStream?.Target;
+        if (position == null || !position.RestartAt(Slot.LocalPosition.Value, ownerTime))
+            return false;
+        position.PlayFrom(ownerTime);
+        if (rotation != null)
+        {
+            if (rotation.RestartAt(Slot.LocalRotation.Value, ownerTime))
+                rotation.PlayFrom(ownerTime);
+            else
+                rotation.HoldWritten(Slot.LocalRotation.Value, ownerTime);
+        }
+        if (RootScale(user) is { } scale)
+        {
+            if (scale.RestartAt(Slot.LocalScale.Value, ownerTime))
+                scale.PlayFrom(ownerTime);
+            else
+                scale.HoldWritten(Slot.LocalScale.Value, ownerTime);
+        }
+        _reparentedAt = double.NaN;
+        _carryPending = _shown;
+        _carryFrom = _shownAt;
+        _playedOver = true;
+        return true;
     }
 
     private void PositionWritten(IField<float3> field)
@@ -221,11 +272,42 @@ public class StreamedTransform : Component
         try
         {
             ApplyRemoteStreamValues();
+            if (SeatHandover)
+                CarryOver();
         }
         finally
         {
             _driving = false;
         }
+    }
+
+    private void CarryOver()
+    {
+        double now = World?.TotalTime ?? 0.0;
+        if (_carryPending)
+        {
+            _carryPending = false;
+            var off = _carryFrom - Slot.GlobalPosition;
+            float length = off.Length;
+            _carry = length > 1e-4f && length <= CarryMost ? off : float3.Zero;
+            _carryAt = now;
+        }
+        if (_carry.LengthSquared > 0f)
+        {
+            double left = 1.0 - (now - _carryAt) / CarrySeconds;
+            if (left > 0.0)
+            {
+                // the same write the stream just made, the observer's own gate would refuse it
+                using var bypass = World?.DataModelPermissions?.EnterSystemBypass();
+                Slot.SetGlobalPositionSilently(Slot.GlobalPosition + _carry * (float)left);
+            }
+            else
+            {
+                _carry = float3.Zero;
+            }
+        }
+        _shownAt = Slot.GlobalPosition;
+        _shown = true;
     }
 
     // metres a second at a size of one, scaled with the body. a root sample further from the one before than this,
