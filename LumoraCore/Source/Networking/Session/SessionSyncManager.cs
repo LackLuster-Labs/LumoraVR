@@ -1597,7 +1597,7 @@ public partial class SessionSyncManager : IDisposable
             if (ChunkedJoin)
             {
                 send.Walk = World.SyncController.WalkReplicated();
-                // every element held at the tag, locals too, the joiner only shows progress with it
+                // the replicated count at the tag, what the snapshot's length was
                 send.Expected = send.Walk.Expected;
             }
             else

@@ -212,8 +212,9 @@ public sealed class RefIdMap<T> : IEnumerable<KeyValuePair<RefID, T>> where T : 
         internal int Version;
         internal bool Gone;
 
-        // everything registered at the tag, kept or not
-        public int Count { get; }
+        // everything registered at the tag outside the local user byte. an element is local exactly when its id is, so
+        // for the sync map this is the replicated count InIdOrder would give, read off the page counts -xlinka
+        public int NotLocal { get; }
 
         internal View(RefIdMap<T> map)
         {
@@ -221,7 +222,13 @@ public sealed class RefIdMap<T> : IEnumerable<KeyValuePair<RefID, T>> where T : 
             PageKeys = new ulong[map._pages.Count];
             map._pages.Keys.CopyTo(PageKeys, 0);
             System.Array.Sort(PageKeys);
-            Count = map.Count;
+            int local = 0;
+            foreach (var (key, page) in map._pages)
+            {
+                if ((byte)(key & RefID.USER_MASK) == RefIDConstants.LOCAL_BYTE)
+                    local += page.Count;
+            }
+            NotLocal = map.Count - local;
         }
 
         public Cursor Start()
@@ -296,7 +303,7 @@ public sealed class RefIdMap<T> : IEnumerable<KeyValuePair<RefID, T>> where T : 
 
         internal Cursor Copy() => new(_view) { _from = _from, _to = _to, _slot = _slot, _page = _page };
 
-        public int Expected => _view.Count;
+        public int Expected => _view.NotLocal;
 
         public bool Done => _view.Gone || _from >= _view.PageKeys.Length;
 
