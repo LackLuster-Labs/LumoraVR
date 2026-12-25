@@ -1923,7 +1923,7 @@ public sealed class InteractionBeam : Component
             if (input?.IsVRActive == true)
             {
                 axis = new float2(StickNotches(axis.x, delta), StickNotches(axis.y, delta));
-                axis += ReadTouchpadAxis(input, axisTarget, pointerId);
+                axis += ReadTouchpadAxis(input, axisTarget, pointerId, delta);
             }
             else
                 _touchpadScroll.Reset();
@@ -3001,7 +3001,7 @@ public sealed class InteractionBeam : Component
             ?? float2.Zero;
     }
 
-    private float2 ReadTouchpadAxis(InputInterface input, ILaserAxisTarget target, int pointerId)
+    private float2 ReadTouchpadAxis(InputInterface input, ILaserAxisTarget target, int pointerId, float delta)
     {
         var side = ControllerSide.Value;
         var hand = input.Actions?.Interaction(side);
@@ -3028,7 +3028,7 @@ public sealed class InteractionBeam : Component
         var profile = side == Chirality.Left ? driver?.LeftInteractionProfile : driver?.RightInteractionProfile;
         var position = controller.TouchpadPosition;
         return _touchpadScroll.Read(controller, scroll is { IsDestroyed: false, CanInteract: true } ? scroll : null,
-            profile, controller.TouchpadTouched, new float2(position.X, position.Y));
+            profile, controller.TouchpadTouched, new float2(position.X, position.Y), delta);
     }
 
     internal static float StickNotches(float value, float delta)

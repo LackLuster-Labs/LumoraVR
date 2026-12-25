@@ -15,8 +15,9 @@ internal sealed class TouchpadScroll
     private object? _target;
     private string? _profile;
     private float2 _position;
+    private float2 _downAt;
 
-    internal float2 Read(object? controller, object? target, string? profile, bool touching, float2 position)
+    internal float2 Read(object? controller, object? target, string? profile, bool touching, float2 position, float delta)
     {
         if (!touching || controller == null || target == null
             || !float.IsFinite(position.x) || !float.IsFinite(position.y)
@@ -33,12 +34,20 @@ internal sealed class TouchpadScroll
             _target = target;
             _profile = profile;
             _position = position;
+            _downAt = position;
             return float2.Zero;
         }
 
         // keep small movements until they add up, or slow swipes disappear at high frame rates - xlinka
-        return new float2(Motion(position.x, ref _position.x), Motion(position.y, ref _position.y)) * NotchesPerUnit;
+        var swipe = new float2(Motion(position.x, ref _position.x), Motion(position.y, ref _position.y)) * NotchesPerUnit;
+        // a thumb held away from where it came down keeps scrolling like the stick pushed that far, half the pad is all
+        // the way. a thumb just resting where it landed never scrolls - xlinka
+        var held = position - _downAt;
+        return swipe + new float2(Held(held.x, delta), Held(held.y, delta));
     }
+
+    private static float Held(float offset, float delta)
+        => InteractionBeam.StickNotches(System.Math.Clamp(offset, -1f, 1f), delta);
 
     private static float Motion(float position, ref float previous)
     {
@@ -55,5 +64,6 @@ internal sealed class TouchpadScroll
         _target = null;
         _profile = null;
         _position = float2.Zero;
+        _downAt = float2.Zero;
     }
 }
