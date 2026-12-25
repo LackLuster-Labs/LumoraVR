@@ -587,8 +587,21 @@ public sealed class InputBindingMap
             return;
         if (on)
             _claimers.Add(action);
-        else
-            _claimers.Remove(action);
+        else if (_claimers.Remove(action))
+            LetGoOfClaimed(action);
+    }
+
+    // a control still down when the claim ends keeps away from every press till it comes up, or letting go of the free
+    // camera's look with ctrl and D still held duplicates whatever the hand is carrying
+    private void LetGoOfClaimed(InputAction action)
+    {
+        var bindings = action.Bindings;
+        for (int b = 0; b < bindings.Count; b++)
+        {
+            var physical = PhysicalControl(bindings[b].Control);
+            if (IsDown(physical))
+                Take(_waitForUp, physical, int.MaxValue);
+        }
     }
 
     public void HoldControl(InputActionSet owner, in ControlRef control)

@@ -142,6 +142,7 @@ public partial class DesktopCameraController : Node
     private Vector2? _cursorRestore;
     private Vector2? _cursorWarp;
 
+    private InputBindingMap? _flyKeysClaimedOn;
 
     public void Initialize(Lumora.Core.Engine engine, Lumora.Source.Godot.Bootstrap.HeadOutput headOutput)
     {
@@ -167,6 +168,7 @@ public partial class DesktopCameraController : Node
         ActiveMode = CameraMode.FirstPerson;
         ActiveFocus = FocusKind.None;
         SetCursorFree(false);
+        ClaimFlyKeys(null);
         var input = Lumora.Core.Engine.Current?.InputInterface;
         if (input != null)
         {
@@ -282,6 +284,7 @@ public partial class DesktopCameraController : Node
         bool pointsWithCursor = _panel != null || _mode == CameraMode.FreeCam;
         SetCursorFree(pointsWithCursor && !drag && !orbit && !padHint && input?.IsVRActive != true,
             heldLock: pointsWithCursor && (drag || orbit));
+        ClaimFlyKeys(_mode == CameraMode.FreeCam && _panel == null && (drag || orbit) && input?.IsVRActive != true ? input?.Actions : null);
 
         if (input != null)
         {
@@ -505,6 +508,25 @@ public partial class DesktopCameraController : Node
         {
             _cursorWarp = at;
             _cursorRestore = null;
+        }
+    }
+
+    // looking holds ctrl or alt down and a chord owns its key while it does, so the fly keys are the cameras for the
+    // look or ctrl + D duplicates what the hand carries instead of strafing right
+    private void ClaimFlyKeys(InputBindingMap? map)
+    {
+        if (ReferenceEquals(map, _flyKeysClaimedOn))
+            return;
+        if (_flyKeysClaimedOn != null)
+        {
+            _flyKeysClaimedOn.Claim(_flyKeysClaimedOn.Camera.FlyMove, false);
+            _flyKeysClaimedOn.Claim(_flyKeysClaimedOn.Camera.FlyVertical, false);
+        }
+        _flyKeysClaimedOn = map;
+        if (map != null)
+        {
+            map.Claim(map.Camera.FlyMove, true);
+            map.Claim(map.Camera.FlyVertical, true);
         }
     }
 
