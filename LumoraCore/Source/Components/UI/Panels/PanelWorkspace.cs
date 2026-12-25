@@ -1,5 +1,6 @@
 // Copyright (c) 2026 LUMORAVR LTD. All rights reserved.
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
+using System;
 using System.Collections.Generic;
 using Lumora.Core.Math;
 
@@ -28,6 +29,36 @@ public sealed class PanelWorkspace : Component
 
     public override void OnStart() { base.OnStart(); Keep(); }
     public override void OnChanges() { base.OnChanges(); Keep(); }
+
+    private LocomotionController? _locomotion;
+
+    public override void OnLateUpdate(float delta)
+    {
+        base.OnLateUpdate(delta);
+        UndoScreenLook();
+    }
+
+    // a screen turns the whole root with the mouse look, a panel pinned there would swing round with every look and
+    // sit on the crosshair. only that turn is undone, the way head turns in a headset leave it alone. seats,
+    // teleports, respawns and turn keys still carry it round. late so this frame's look is already in the root -xlinka
+    private void UndoScreenLook()
+    {
+        var user = PinnedUser.Target;
+        var root = user?.Root;
+        if (user == null || !ReferenceEquals(user, World?.LocalUser) || root?.Slot is not { IsDestroyed: false } space
+            || !ReferenceEquals(Slot.Parent, space) || Engine.Current?.InputInterface?.IsVRActive != false)
+            return;
+        if (_locomotion is not { IsDestroyed: false } || !ReferenceEquals(_locomotion.Slot, space))
+            _locomotion = space.GetComponent<LocomotionController>();
+        var look = _locomotion;
+        if (look == null || look.LookTurnUpdate != World!.Time.UpdateIndex || MathF.Abs(look.LookTurn) < 1e-6f)
+            return;
+        // the root turned about the head, so undoing it about the head puts the panel back where it was
+        var back = floatQ.AxisAngle(look.LookTurnUp, -look.LookTurn);
+        float3 pivot = root.HeadPosition;
+        Slot.GlobalPosition = pivot + back * (Slot.GlobalPosition - pivot);
+        Slot.GlobalRotation = (back * Slot.GlobalRotation).Normalized;
+    }
 
     // authority redoes work left by remote changes, even on held or pinned panels, other peers writes get refused
     // the presser still applies its own control at once -xlinka

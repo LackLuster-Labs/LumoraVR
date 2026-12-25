@@ -702,6 +702,25 @@ public class LocomotionController : Component
         return _rootStreamDriver != null && !_rootStreamDriver.IsDestroyed;
     }
 
+    // the root turn the screen look made this world update, radians about LookTurnUp, pivoting on the head. a panel
+    // pinned to the user undoes only this, seats, teleports, respawns and turn keys still carry it round
+    public float LookTurn { get; private set; }
+    public float3 LookTurnUp { get; private set; } = float3.Up;
+    public ulong LookTurnUpdate { get; private set; }
+
+    // first person only, outside turns are already in the root by now so the rest of _yaw is the look. third person
+    // turns the body to the way it walks, that's no look
+    private void NoteLookTurn(floatQ before)
+    {
+        if (_viewMode != DesktopViewMode.FirstPerson || World == null)
+            return;
+        float turn = _yaw - Heading(StandBack * before);
+        turn -= 2f * MathF.PI * MathF.Round(turn / (2f * MathF.PI));
+        LookTurn = turn;
+        LookTurnUp = Stand * float3.Up;
+        LookTurnUpdate = World.Time.UpdateIndex;
+    }
+
     private void SetRootRotation(floatQ rotation)
     {
         if (RootIsStreamed())
@@ -752,7 +771,10 @@ public class LocomotionController : Component
         float bodyDot = floatQ.Dot(newBodyRot, currentBodyRot);
         // a held turn leaves the root where it is, the head below still takes the look -xlinka
         if (1.0f - (bodyDot < 0 ? -bodyDot : bodyDot) > ROT_THRESHOLD && _inputState?.TurnHeld != true)
+        {
+            NoteLookTurn(currentBodyRot);
             SetRootRotationAroundHead(newBodyRot);
+        }
         NoteRootTurn();
 
         // after the root turn so the head lands in the root's new frame
