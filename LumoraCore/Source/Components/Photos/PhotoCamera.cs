@@ -964,6 +964,9 @@ public class PhotoCamera : Component
         if (grabber != null && grabber.Slot?.ActiveUserRoot?.ActiveUser is { } holder && ReferenceEquals(holder, me) && MayOperate(me)
             && !Placed)
             side = grabber.Slot.GetComponentInParents<HandTool>()?.Side.Value ?? Chirality.None;
+        // being turned the hand goes back to the tool, its press straightens the camera
+        if (LaserCarry.TurnsHeld(input, side))
+            side = Chirality.None;
         if (input != null && side != _claimed)
         {
             if (_claimed != Chirality.None)

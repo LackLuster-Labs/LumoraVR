@@ -1644,6 +1644,17 @@ public sealed class HandTool : Tool
             return;
         }
 
+        if (_primaryHeld && !_prevPrimaryHeld && IsHoldingObjectsWithLaser
+            && LaserCarry.TurnsHeld(Engine.Current?.InputInterface, Side.Value))
+        {
+            _pressTakenByHeld = false;
+            _alignOnClick = false;
+            ProcessAlignPress(laser);
+            laser.ResetLaserTimeout();
+            _prevPrimaryHeld = _primaryHeld;
+            return;
+        }
+
         if (_primaryHeld && !_prevPrimaryHeld && heldSlot != null)
         {
             _primaryHeldOff = true;
