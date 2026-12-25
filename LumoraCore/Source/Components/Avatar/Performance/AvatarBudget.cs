@@ -28,6 +28,12 @@ public sealed class AvatarBudget
     private const double RefreshEvery = 0.25;
     private const double MeasureEvery = 2.0;
 
+    // A REMEASURE IS SPREAD OVER THE REFRESHES
+    // every figure due was walked in the same refresh, 5-6 ms an avatar, so with 40 avatars a 20-40 ms frame about 15
+    // times a minute. a first figure still lands at once, remeasures go in turn nearest first, a few a refresh,
+    // each still about every two seconds. LUMORA_BUDGET_SPREAD=0 walks every due one at once -xlinka
+    private static readonly bool SpreadMeasures = System.Environment.GetEnvironmentVariable("LUMORA_BUDGET_SPREAD") != "0";
+
     // hard caps a viewer sets, 0 is none
     public static long LightBudgetBytes()
     {
@@ -170,6 +176,7 @@ public sealed class AvatarBudget
         _refreshedAt = now;
         var head = _world.LocalUser?.Root?.HeadSlot;
         var eye = head != null && !head.IsDestroyed ? head.GlobalPosition : Math.float3.Zero;
+        int remeasures = SpreadMeasures ? (int)System.Math.Ceiling(_list.Count * RefreshEvery / MeasureEvery) + 1 : int.MaxValue;
 
         foreach (var member in _list)
         {
@@ -183,6 +190,8 @@ public sealed class AvatarBudget
                 _pending = true;
             }
             if (now - member.FigureAt < MeasureEvery || member.Applied == Detail.Parked)
+                continue;
+            if (!double.IsNegativeInfinity(member.FigureAt) && remeasures-- <= 0)
                 continue;
             member.FigureAt = now;
             var avatar = AvatarOf(member.Root);
