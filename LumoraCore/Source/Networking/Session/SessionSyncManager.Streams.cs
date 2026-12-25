@@ -135,15 +135,38 @@ public partial class SessionSyncManager
             hooks.DataModelLock(Thread.CurrentThread);
             return true;
         }
-        while (!_isDisposed)
+        // the turn is a host's, a guest with audio ahead polls as it did -xlinka
+        if (!HookManager.SyncTurn || !World.IsAuthority)
         {
-            if (hooks.TryDataModelLock(Thread.CurrentThread))
-                return true;
-            RunAhead(stopOnRefresh: false);
-            _streamArrived.WaitOne(1);
+            while (!_isDisposed)
+            {
+                if (hooks.TryDataModelLock(Thread.CurrentThread))
+                    return true;
+                RunAhead(stopOnRefresh: false);
+                _streamArrived.WaitOne(1);
+            }
+            return false;
         }
-        return false;
+        var wakes = _lockOrStream ??= new WaitHandle[] { _streamArrived, hooks.LetGo };
+        hooks.SyncWaiting = true;
+        try
+        {
+            while (!_isDisposed)
+            {
+                if (hooks.TryDataModelLock(Thread.CurrentThread))
+                    return true;
+                RunAhead(stopOnRefresh: false);
+                WaitHandle.WaitAny(wakes, 1);
+            }
+            return false;
+        }
+        finally
+        {
+            hooks.SyncWaiting = false;
+        }
     }
+
+    private WaitHandle[]? _lockOrStream;
 
     private bool WaitForRefresh()
     {

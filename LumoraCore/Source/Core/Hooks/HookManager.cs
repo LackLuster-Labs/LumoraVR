@@ -24,6 +24,23 @@ public class HookManager : IDisposable
     // re-entrant take count, only touched while holding
     private int _depth;
 
+    // THE HOST'S SYNC THREAD GETS ITS TURN BETWEEN WORLD FRAMES
+    // it polled for the model lock, and world frames with no gap between them, a host with no time left to draw, let go
+    // only for a moment. in a 40 avatar world it got the lock 5-10 times a second, waiting 80% of the time, and a joiner
+    // took three minutes where 35 s does. a waiting sync thread now says so, the world wakes it as it lets go and holds
+    // its next take up to 2 ms for it. LUMORA_SYNC_TURN=0 polls as before -xlinka
+    internal static readonly bool SyncTurn = Environment.GetEnvironmentVariable("LUMORA_SYNC_TURN") != "0";
+    private static readonly long TurnHoldTicks = System.Diagnostics.Stopwatch.Frequency / 500;
+    private readonly AutoResetEvent _letGo = new(false);
+    private volatile bool _syncWaiting;
+
+    internal WaitHandle LetGo => _letGo;
+
+    internal bool SyncWaiting
+    {
+        set => _syncWaiting = value;
+    }
+
     public World Owner { get; private set; }
     public LockOwner Lock => _lock;
 
@@ -90,6 +107,8 @@ public class HookManager : IDisposable
     // deadlock city -xlinka
     private void Take(Thread ownerThread, LockOwner kind)
     {
+        if (_syncWaiting && kind == LockOwner.Implementer && !Monitor.IsEntered(_lockObj))
+            HoldForSync();
         Monitor.Enter(_lockObj);
         Entered(ownerThread, kind);
     }
@@ -114,6 +133,17 @@ public class HookManager : IDisposable
             _lockingThread = null;
         }
         Monitor.Exit(_lockObj);
+        if (_syncWaiting && !Monitor.IsEntered(_lockObj))
+            _letGo.Set();
+    }
+
+    // the world's take waits a moment while the sync thread it just woke gets in
+    private void HoldForSync()
+    {
+        long until = System.Diagnostics.Stopwatch.GetTimestamp() + TurnHoldTicks;
+        var spin = new SpinWait();
+        while (_syncWaiting && System.Diagnostics.Stopwatch.GetTimestamp() < until)
+            spin.SpinOnce(-1);
     }
 
     public void Dispose()
