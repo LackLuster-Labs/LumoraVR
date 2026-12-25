@@ -723,8 +723,10 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
         _overlayClonesUsed.Clear();
         if (!extraWorn)
             DropExtraPasses();
-        if (!ReferenceEquals(meshInstance.MaterialOverlay, _extraOverlay))
-            meshInstance.MaterialOverlay = _extraOverlay;
+        // an item's pass takes the overlay slot while one covers this renderer, see ItemPasses
+        var overlayPass = ItemPasses.Overlay(Owner, _extraOverlay);
+        if (!ReferenceEquals(meshInstance.MaterialOverlay, overlayPass))
+            meshInstance.MaterialOverlay = overlayPass;
 
         // re-queue while any surface is on the placeholder, ApplyChanges is queue-driven and a finished texture
         // download dirties nothing so the checker would sit there all session. stop once nothings left on it -xlinka
@@ -909,7 +911,8 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
         }
         _passFirst = first;
         _passSubmesh = index;
-        if (passes == 1 && count == 1)
+        // while an item covers this renderer its pass has the overlay slot, the lone pass rides the copied chain
+        if (passes == 1 && count == 1 && !ItemPasses.Covers(Owner))
         {
             _extraPasses.Drop();
             _extraOverlay = _extraPasses.Lone;
@@ -1389,6 +1392,7 @@ public abstract partial class MeshRendererHookBase<T, U> : ComponentHook<T>, ILo
 
     public override void Destroy(bool destroyingWorld)
     {
+        ItemPasses.Forget(Owner);
         BatchedBy?.RendererChanged();
         BatchedBy = null;
         WatchMeshSource(null);

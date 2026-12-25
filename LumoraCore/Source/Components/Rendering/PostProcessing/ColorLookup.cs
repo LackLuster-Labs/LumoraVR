@@ -32,7 +32,7 @@ public class ColorLookup : PostLookEffect
 
     public override void Contribute(PostLookLayer layer)
     {
-        if (Table.Asset?.Texels is { } texels)
-            layer.Table = new PostLookTable(texels, LookupInSRGB.Value, CellCentred.Value, Contribution.Value);
+        if (Table.Asset is { Texels: { } texels } table)
+            layer.Table = new PostLookTable(texels, LookupInSRGB.Value, CellCentred.Value, Contribution.Value, table);
     }
 }

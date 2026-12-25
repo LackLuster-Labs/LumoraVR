@@ -19,6 +19,9 @@ public static class RenderingLocale
     public static readonly LocaleText PostOffInSettings = "Inspector.PostProcessing.OffInSettings".AsLocale("not for you, World Post Processing is off in your graphics settings");
     public static readonly LocaleText PostDraws = "Inspector.PostProcessing.Draws".AsLocale("Draws");
     public static readonly LocaleText PostNoMaterial = "Inspector.PostProcessing.NoMaterial".AsLocale("no, it has no material");
+    public static readonly LocaleText ItemNothingPerItem = "Inspector.ItemPostProcessing.NothingPerItem".AsLocale("no, nothing on this slot works on an item");
+    public static readonly LocaleText ItemPeoplesOff = "Inspector.ItemPostProcessing.PeoplesOff".AsLocale("no, this world has people's own effects turned off");
+    public static readonly LocaleText ItemNotPerItem = "Inspector.ItemPostProcessing.NotPerItem".AsLocale("Not per item");
 
     public static readonly LocaleText SkyActive = "Inspector.Skybox.Active".AsLocale("Active sky");
     public static readonly LocaleText SkyOutranked = "Inspector.Skybox.Outranked".AsLocale("no, another Skybox outranks it");

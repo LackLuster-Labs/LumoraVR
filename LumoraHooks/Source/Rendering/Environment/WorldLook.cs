@@ -37,6 +37,7 @@ internal static partial class WorldLook
     private static readonly List<World> _landed = new();
     private static Ticker? _ticker;
     private static int _rulesSeen = -1;
+    private static bool _postSeen = true;
 
     // bumped when a world's PostProcessing or zones change, not when the eyes move, see RenderTextureHook
     public static int Version { get; private set; }
@@ -232,6 +233,12 @@ internal static partial class WorldLook
         Aberration = look.Aberration,
     };
 
+    // things that follow the world switch without a PostProcessing in the world, screen filter boxes and items, start
+    // the tick themselves
+    public static void Wake(Node? anyNodeInTree)
+        => EnsureTicker(anyNodeInTree is { } node && GodotObject.IsInstanceValid(node) && node.IsInsideTree()
+            ? node : (global::Godot.Engine.GetMainLoop() as SceneTree)?.Root);
+
     private static void EnsureTicker(Node? anyNodeInTree)
     {
         if (_ticker != null && GodotObject.IsInstanceValid(_ticker))
@@ -256,6 +263,7 @@ internal static partial class WorldLook
         {
             _rulesSeen = rules;
             PeopleScreenFilters.Flipped();
+            ItemPasses.Flipped();
             foreach (var state in _worlds.Values)
             {
                 foreach (var zone in state.Zones)
@@ -263,6 +271,14 @@ internal static partial class WorldLook
             }
             Version++;
         }
+
+        bool post = SkyEnvironment.WorldPostAllowed;
+        if (post != _postSeen)
+        {
+            _postSeen = post;
+            ItemPasses.Flipped();
+        }
+        ItemPasses.Tick();
 
         // a colour table landed, whoever waited on it takes it
         if (PostLutCache.Pump())

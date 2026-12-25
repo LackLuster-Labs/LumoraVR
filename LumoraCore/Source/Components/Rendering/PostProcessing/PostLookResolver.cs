@@ -237,7 +237,7 @@ public static class PostLookResolver
         var components = slot.Components;
         for (int i = 0; i < components.Count; i++)
         {
-            if (components[i] is (PostProcessing or PostProcessingZone) and { IsDestroyed: false } anchor)
+            if (components[i] is (PostProcessing or PostProcessingZone or ItemPostProcessing) and { IsDestroyed: false } anchor)
                 anchor.MarkChangeDirty();
         }
     }

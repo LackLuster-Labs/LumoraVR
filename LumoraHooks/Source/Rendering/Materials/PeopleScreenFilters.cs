@@ -33,6 +33,8 @@ void vertex() {
         if (material == null || !WorldEffectRules.IsPersonal(renderer) || !IsFilter(material))
             return material;
         _wearers.AddOrUpdate(renderer, _worn);
+        // with no PostProcessing in the world nothing else starts the tick that hears the switch
+        WorldLook.Wake(null);
         return WorldEffectRules.AllowsPeoples(renderer.World) ? material : Nothing;
     }
 
