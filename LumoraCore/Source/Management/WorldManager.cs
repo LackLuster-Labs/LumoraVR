@@ -951,6 +951,9 @@ public class WorldManager : IDisposable
         }
     }
 
+    // userspace always first. the dash, its rig and panels read the session world a frame back, but the local home is
+    // made before userspace so it would update ahead, the rig's tracked nodes then read the home's tracking space after
+    // this frame's walk or turn with the rig still where it was and the dash beam leaves a frame off the hand -xlinka
     private void CollectRunningWorlds(List<World> output)
     {
         output.Clear();
@@ -961,7 +964,10 @@ public class WorldManager : IDisposable
                 var world = _worlds[i];
                 if (world.State == World.WorldState.Running && !world.IsDestroyed)
                 {
-                    output.Add(world);
+                    if (ReferenceEquals(world, _userspaceWorld))
+                        output.Insert(0, world);
+                    else
+                        output.Add(world);
                 }
             }
         }
