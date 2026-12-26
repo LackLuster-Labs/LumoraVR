@@ -12,11 +12,11 @@ using Lumora.Core.Phos;
 namespace Lumora.Core.Assets.Interop;
 
 // header is plain, only the body is compressed, codec byte at the end of the header
-// layout is version-gated, v4 to v7 seen, one wrong conditional shifts every later field and it all decodes to shit -xlinka
+// layout is version-gated, v4 to v8 seen, one wrong conditional shifts every later field and it all decodes to shit -xlinka
 public static class PackageMeshReader
 {
     private const string Tag = "MeshX";
-    private const int MaxSupportedVersion = 7;
+    private const int MaxSupportedVersion = 8;
 
     private enum BodyEncoding
     {
@@ -202,7 +202,7 @@ public static class PackageMeshReader
         }
 
         for (int i = 0; i < blendShapeCount; i++)
-            ReadBlendShape(mesh, vertexCount, ref r);
+            ReadBlendShape(mesh, vertexCount, version, ref r);
 
         KeepPointData(mesh);
         return mesh;
@@ -291,9 +291,13 @@ public static class PackageMeshReader
             (indices[i + 1], indices[i + 2]) = (indices[i + 2], indices[i + 1]);
     }
 
-    private static void ReadBlendShape(PhosMesh mesh, int vertexCount, ref Reader r)
+    private static void ReadBlendShape(PhosMesh mesh, int vertexCount, int version, ref Reader r)
     {
         string name = r.String();
+        // v8 tags each shape, 0 every vertex stored, 1 only the runs of vertices it moves -xlinka
+        ulong layout = version >= 8 ? r.VarInt() : 0;
+        if (layout > 1)
+            throw new InvalidDataException($"Blend shape '{name}' uses layout {layout}, which this importer does not read.");
         uint flags = (uint)r.VarInt();
         bool hasNormals = ReadFlag(ref flags);
         bool hasTangents = ReadFlag(ref flags);
@@ -306,6 +310,11 @@ public static class PackageMeshReader
             // per-frame weight is read and dropped, our blend shapes are single-frame with the weight on the renderer
             // still has to come off the stream here
             r.Single();
+            if (layout == 1)
+            {
+                ReadSparseFrame(frame, vertexCount, hasNormals, hasTangents, ref r);
+                continue;
+            }
             frame.positions = new float3[vertexCount];
             for (int i = 0; i < vertexCount; i++)
                 frame.positions[i] = PackageHandedness.Point(r.Float3());
@@ -324,6 +333,76 @@ public static class PackageMeshReader
             }
         }
         mesh.BlendShapes.Add(shape);
+    }
+
+    // sparse frame: the stored deltas packed together, then runs of (data start, first vertex, length) laying them
+    // back over the mesh. short zero gaps ride along inside a run. same handedness flip as the dense path -xlinka
+    private static void ReadSparseFrame(PhosBlendShapeFrame frame, int vertexCount, bool hasNormals, bool hasTangents,
+        ref Reader r)
+    {
+        int stored = (int)r.VarInt();
+        if (stored < 0 || stored > vertexCount)
+            throw new InvalidDataException($"Sparse blend shape frame stores {stored} deltas for {vertexCount} vertices.");
+
+        var positions = new float3[stored];
+        for (int i = 0; i < stored; i++)
+            positions[i] = PackageHandedness.Point(r.Float3());
+        float3[]? normals = null;
+        if (hasNormals)
+        {
+            normals = new float3[stored];
+            for (int i = 0; i < stored; i++)
+                normals[i] = PackageHandedness.Point(r.Float3());
+        }
+        float3[]? tangents = null;
+        if (hasTangents)
+        {
+            tangents = new float3[stored];
+            for (int i = 0; i < stored; i++)
+                tangents[i] = PackageHandedness.Point(r.Float3());
+        }
+
+        int runs = (int)r.VarInt();
+        var vertices = new List<int>(stored);
+        var sources = new List<int>(stored);
+        for (int run = 0; run < runs; run++)
+        {
+            long dataStart = (long)r.VarInt();
+            long firstVertex = (long)r.VarInt();
+            long length = (long)r.VarInt();
+            if (dataStart + length > stored || firstVertex + length > vertexCount)
+                throw new InvalidDataException("Sparse blend shape run points past its data or the mesh.");
+            for (int k = 0; k < length; k++)
+            {
+                vertices.Add((int)(firstVertex + k));
+                sources.Add((int)(dataStart + k));
+            }
+        }
+
+        var order = vertices.ToArray();
+        var from = sources.ToArray();
+        for (int i = 1; i < order.Length; i++)
+        {
+            if (order[i] <= order[i - 1])
+            {
+                Array.Sort(order, from);
+                break;
+            }
+        }
+
+        var p = new float3[order.Length];
+        var n = normals != null ? new float3[order.Length] : null;
+        var t = tangents != null ? new float3[order.Length] : null;
+        for (int i = 0; i < order.Length; i++)
+        {
+            p[i] = positions[from[i]];
+            if (n != null)
+                n[i] = normals![from[i]];
+            if (t != null)
+                t[i] = tangents![from[i]];
+        }
+        if (!frame.SetFromSparse(vertexCount, order, p, n, t))
+            throw new InvalidDataException("Sparse blend shape runs overlap or fall outside the mesh.");
     }
 
     // bodies over 1 MiB split into chunks so always loop, first-only decode passes on small meshes and dies on big
