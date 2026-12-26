@@ -76,7 +76,7 @@ public class GrabbedObjectContextActions : ContextMenuOffer
         // whether it may leave is judged on the press, walking a whole avatar on every open is wasted on most of them
         if (OnlySavedSlot(grabber) is { } packed)
         {
-            var package = new ContextMenuItem
+            page.AddItem(new ContextMenuItem
             {
                 Group = ContextMenuGroup.Held,
                 Colour = RingColour.MakePackage,
@@ -85,38 +85,7 @@ public class GrabbedObjectContextActions : ContextMenuOffer
                 Hint = RingHints.MakePackage.Resolve(),
                 FillColor = new[] { 0.14f, 0.18f, 0.32f, 0.92f },
                 OnPressed = _ => Files.PackagePanel.Open(packed),
-            };
-            var publish = new ContextMenuItem
-            {
-                Group = ContextMenuGroup.Held,
-                Colour = RingColour.MarketPublish,
-                IconPath = "market",
-                Label = UI.Market.MarketWords.PublishToMarket.Resolve(),
-                Hint = UI.Market.MarketWords.PublishHint.Resolve(),
-                FillColor = new[] { 0.10f, 0.24f, 0.28f, 0.92f },
-                OnPressed = _ => MarketScreen.InDash(market => market.OpenPublishForSlot(packed)),
-            };
-            // wearing it already fills an avatar's ring, so the two ways out share one slice there and it stays one page
-            if (packed.GetComponent<AvatarForm>() != null)
-            {
-                var share = new ContextMenuPage(InteractionLocale.Share.Resolve());
-                share.AddItem(package).AddItem(publish);
-                page.AddItem(new ContextMenuItem
-                {
-                    Group = ContextMenuGroup.Held,
-                    Colour = RingColour.Share,
-                    IconPath = "pop-out",
-                    Label = InteractionLocale.Share.Resolve(),
-                    Hint = RingHints.Share.Resolve(),
-                    FillColor = new[] { 0.14f, 0.18f, 0.32f, 0.92f },
-                    SubPage = share,
-                });
-            }
-            else
-            {
-                page.AddItem(package);
-                page.AddItem(publish);
-            }
+            });
         }
 
         if (World != null)

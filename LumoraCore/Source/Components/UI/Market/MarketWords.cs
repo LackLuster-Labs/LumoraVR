@@ -17,7 +17,6 @@ internal static class MarketWords
     public static readonly LocaleText TagHint = "Market.Publish.Tags.Hint".AsLocale("Enter puts it with the others, a press on a tag takes it off again");
     public static readonly LocaleText Free = "Market.Publish.Price.Free".AsLocale("Free");
     public static readonly LocaleText PublishToMarket = "Market.Publish.Row".AsLocale("Publish to Market");
-    public static readonly LocaleText PublishHint = "Market.Publish.Row.Hint".AsLocale("Put it on your store for people to get");
 
     private static readonly LocaleText Unreachable = "Market.Publish.Problem.Unreachable".AsLocale("The Market can't be reached right now. Nothing changed. Try again in a moment.");
     private static readonly LocaleText NotVerified = "Market.Publish.Problem.NotVerified".AsLocale("This needs a verified email address.");

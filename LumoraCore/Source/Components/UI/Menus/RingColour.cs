@@ -56,8 +56,6 @@ public static class RingColour
     public const int Keep = Gold;
     public const int EquipAvatar = Green;
     public const int MakePackage = Periwinkle;
-    public const int MarketPublish = Sky;
-    public const int Share = Periwinkle;
     public const int Ragdoll = Blue;
     public const int PictureSave = Purple;
     public const int PictureCopy = Blue;
