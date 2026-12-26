@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System.Collections.Generic;
+using System.Diagnostics;
 using Helio.UI;
 using Helio.UI.Listing;
 using Lumora.Core;
@@ -63,6 +64,9 @@ public sealed class DashDock : UIComponent
     private int _builtCount = -1;
     private int _seenRevision = -1;
 
+    // A stopwatch used exclusively for measuring the elapsed time between presses for detecting double-click
+    private readonly Stopwatch _pressStopwatch = Stopwatch.StartNew();
+    
     public Rect Bounds => _layout?.Bounds ?? Rect.Zero;
     public float Height => Bounds.height;
     public float Top => Bounds.y;
@@ -291,7 +295,15 @@ public sealed class DashDock : UIComponent
         if (entry.Window == null)
         {
             _workspace.MinimizeAll();
-            CopyVersion(entry);
+
+            // If the last press was less than 500ms ago
+            if (_pressStopwatch.ElapsedMilliseconds < 500)
+            {
+                CopyVersion(entry);
+            }
+
+            // Reset the stopwatch on every click, so we can determine the time between clicks next time
+            _pressStopwatch.Restart();
         }
         else
             _workspace.Toggle(entry.Window);
