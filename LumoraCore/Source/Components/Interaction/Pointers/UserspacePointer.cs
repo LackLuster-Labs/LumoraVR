@@ -218,6 +218,9 @@ public sealed class UserspacePointer : Component
             && portal.TryTouchProject(_laser.RayOrigin, _laser.RayDirection, float.PositiveInfinity, out var onDash))
             _holdDistance = MathF.Max(AtTheirSize(MinHoldDistance), onDash.Distance);
         PlaceHolder(!_freePanelCarry && CarriesPanel());
+        // right after the holder lands, late updates run in the order things were made, not by update order
+        if (!_freeRotation)
+            UserspaceDashboard.LocalInstance?.LeanWhileCarried(_grabber, delta);
     }
 
     private void PlaceHolder(bool facesDash)
