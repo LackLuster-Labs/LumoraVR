@@ -62,7 +62,8 @@ public sealed class DashTopBar : UIComponent
     private static LocaleText StatusTip(string word) => "Dash.Status.Tip".AsLocale("Your status: {0}", word);
 
     private static readonly VoiceMode[] Modes = { VoiceMode.Whisper, VoiceMode.Normal, VoiceMode.Shout, VoiceMode.Broadcast };
-    private static readonly string[] ModeIcons = { "whisper", "mic", "shout", "broadcast" };
+
+
     private static readonly LocaleText[] ModeNames =
     {
         "Dash.Voice.Whisper".AsLocale("Whisper"),
@@ -70,6 +71,7 @@ public sealed class DashTopBar : UIComponent
         "Dash.Voice.Shout".AsLocale("Shout"),
         "Dash.Voice.Broadcast".AsLocale("Broadcast"),
     };
+
 
     private sealed class BarButton
     {
@@ -122,6 +124,10 @@ public sealed class DashTopBar : UIComponent
     private Slot? _micMeter;
     private RectTransform? _micLevel;
     private RectTransform? _micPeak;
+    private RoundedPanel? _micTrackPanel;
+    private RoundedPanel? _micFillPanel;
+    private RoundedPanel? _micPeakPanel;
+
     private BarButton? _more;
     private BarButton? _leave;
     private Slot? _accountPopover;
@@ -288,15 +294,15 @@ public sealed class DashTopBar : UIComponent
         _micMeter = SettingsUI.Child(Slot, "MicMeter", new float2(0f, 0.5f), new float2(0f, 0.5f),
             float2.Zero, new float2(MeterWidth, MeterHeight));
         _micMeter.AttachComponent<DrawBatchRoot>();
-        SettingsUI.Panel(_micMeter, DashTheme.MeterTrack, DashTheme.Outline, MeterHeight * 0.5f);
+        _micTrackPanel = SettingsUI.Panel(_micMeter, DashTheme.MeterTrack, DashTheme.Outline, MeterHeight * 0.5f);
         var inner = SettingsUI.Child(_micMeter, "Inner", float2.Zero, float2.One,
             new float2(MeterPad, MeterPad), new float2(-MeterPad, -MeterPad));
         var fill = SettingsUI.Child(inner, "Fill", float2.Zero, new float2(0f, 1f), float2.Zero, float2.Zero);
         _micLevel = SettingsUI.Rect(fill);
-        SettingsUI.Panel(fill, DashTheme.Positive, color.Transparent, (MeterHeight - 2f * MeterPad) * 0.5f);
+        _micFillPanel = SettingsUI.Panel(fill, DashTheme.Positive, color.Transparent, (MeterHeight - 2f * MeterPad) * 0.5f);
         var peak = SettingsUI.Child(inner, "Peak", float2.Zero, new float2(0f, 1f), float2.Zero, new float2(PeakWidth, 0f));
         _micPeak = SettingsUI.Rect(peak);
-        SettingsUI.Panel(peak, DashTheme.MeterPeak, color.Transparent, PeakWidth * 0.5f);
+        _micPeakPanel = SettingsUI.Panel(peak, DashTheme.MeterPeak, color.Transparent, PeakWidth * 0.5f);
     }
 
     // BUILD
@@ -471,7 +477,9 @@ public sealed class DashTopBar : UIComponent
         var popover = NewPopover(dash, shell, "VoicePopover");
         var strip = SettingsUI.Child(popover, "Voice", float2.Zero, float2.One, new float2(PopoverPad, PopoverPad), new float2(-PopoverPad, -PopoverPad));
         _voice = strip.AttachComponent<VoiceWidgetPreset>();
-        _voice.Quiet = true;
+        
+        _voice.Quiet = false; // false enables colored buttons. For some reason this was true before...
+        
         _voice.ShowMeter = false;
         _voice.MinSize.Value = new float2(VoiceWidgetPreset.ControlsWidth, 32f);
         _voice.PreferredSize.Value = new float2(VoiceWidgetPreset.ControlsWidth, VoiceStripHeight);
@@ -1038,12 +1046,20 @@ public sealed class DashTopBar : UIComponent
         // live is on air, green washed in behind a green mic and the only green on the bar. muted is red with the slashed
         // glyph and nothing lit -xlinka
         _micLive = !muted;
-        _mic.Tone = muted ? ActionColour.Destroy : ActionColour.Of(ActionColour.MicLive);
-        string icon = "mute";
+
+
+        // Try to grab the actual voice mode, instead of just using the 'muted' flag
+        var mode = user!.ActiveVoiceMode;
+
+        // Load colors from DashTheme, not from local variables
+        _mic.Tone = DashTheme.VoiceColors[(int)mode];
+
+
+        string icon = DashTheme.VoiceMuteIcon;
         if (!muted)
         {
             int index = Array.IndexOf(Modes, user!.ActiveVoiceMode);
-            icon = ModeIcons[index < 0 ? 1 : index];
+            icon = DashTheme.VoiceIcons[(index < 0 ? 1 : index) + 1];
         }
         if (icon != _micIconShown)
         {
@@ -1060,7 +1076,16 @@ public sealed class DashTopBar : UIComponent
     private void Meter(float step)
     {
         var user = World?.LocalUser;
-        bool muted = EngineSettings.MicrophoneMuted || user == null || user.ActiveVoiceMode == VoiceMode.Mute;
+
+        var mode = user?.ActiveVoiceMode ?? VoiceMode.Mute;
+        bool muted = EngineSettings.MicrophoneMuted || mode == VoiceMode.Mute;
+
+        var color = DashTheme.VoiceColors[(int)mode];
+        if (_micTrackPanel != null) _micTrackPanel.Color.Value = color * 0.4f;
+        if (_micFillPanel != null) _micFillPanel.Color.Value = color;
+        if (_micPeakPanel != null) _micPeakPanel.Color.Value = color * 2.0f;
+
+
         SetMetering(Slot.IsActive && !muted);
         // push to talk let go keeps the device but sends nothing, so the bar reads nothing
         bool silent = muted || !MicTalk.Sending;
@@ -1070,17 +1095,32 @@ public sealed class DashTopBar : UIComponent
         _peak = silent ? 0f : MathF.Max(_level, _peak - 0.6f * step);
         if (silent)
             _level = 0f;
-        if (_micLevel != null && !_micLevel.IsDestroyed && MathF.Abs(_level - _shownLevel) > 0.01f)
+
+        if (_micLevel != null)
         {
-            _shownLevel = _level;
-            _micLevel.AnchorMax.Value = new float2(_level, 1f);
+            _micLevel.Slot.ActiveSelf.Value = !muted; // Hide when muted
+
+            if (!_micLevel.IsDestroyed && MathF.Abs(_level - _shownLevel) > 0.01f)
+            {
+
+                _shownLevel = _level;
+                _micLevel.AnchorMax.Value = new float2(_level, 1f);
+            }
         }
-        if (_micPeak != null && !_micPeak.IsDestroyed && MathF.Abs(_peak - _shownPeak) > 0.01f)
+
+        if (_micPeak != null)
         {
-            _shownPeak = _peak;
-            _micPeak.AnchorMin.Value = new float2(_peak, 0f);
-            _micPeak.AnchorMax.Value = new float2(_peak, 1f);
-            SettingsUI.SetOffsets(_micPeak, new float2(-PeakWidth * _peak, 0f), new float2(PeakWidth * (1f - _peak), 0f));
+            _micPeak.Slot.ActiveSelf.Value = !muted; // Hide when muted
+
+            if (!_micPeak.IsDestroyed && MathF.Abs(_peak - _shownPeak) > 0.01f)
+            {
+
+                _shownPeak = _peak;
+                _micPeak.AnchorMin.Value = new float2(_peak, 0f);
+                _micPeak.AnchorMax.Value = new float2(_peak, 1f);
+                SettingsUI.SetOffsets(_micPeak, new float2(-PeakWidth * _peak, 0f),
+                    new float2(PeakWidth * (1f - _peak), 0f));
+            }
         }
     }
 
