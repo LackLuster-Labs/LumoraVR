@@ -44,7 +44,7 @@ public class AboveUserHead : Component
     private ulong _topMeasuredAt = ulong.MaxValue;
     private const ulong TopEvery = 6;
 
-    // follow the head across and down in user-root units, never above standing height
+    // follow the head across and down in user-root units, up past standing only once the head stays there
     // cache crown height until visible head geometry changes - xlinka
     private Slot? _standingAvatar;
     private Avatar.AvatarIK? _standingIk;
@@ -66,6 +66,11 @@ public class AboveUserHead : Component
     private float _placedHeight;
     // a new avatar or crown eases in over about a quarter second instead of jumping
     private const float HeightEase = 8f;
+    // lowest head height in this span and the one before, so the low covers the last half second to a second
+    private float _low = float.PositiveInfinity;
+    private float _lastLow = float.PositiveInfinity;
+    private double _lowSince = double.NegativeInfinity;
+    private const double LowSpanSeconds = 0.5;
 
     public override void OnInit()
     {
@@ -261,6 +266,11 @@ public class AboveUserHead : Component
             _heldHead = headUp;
         if (standing <= 0f)
             standing = _heldHead;
+        // a raised floor or a playspace move keeps the head over standing with the body hanging off it, capped at
+        // standing the plate sits on the chest. the low of the last second follows it, tiptoes and looking up dont last -xlinka
+        // a quarter of standing over the low is no body move, a mover dragging up gets followed straight away
+        float low = RecentLow(headUp, now);
+        float settled = MathF.Max(standing, headUp - low > standing * 0.25f ? headUp : low);
 
         bool picture = view.Level == Avatar.AvatarViewLod.Level.StandIn;
         if (_crownSeen >= CrownReadings && !picture && now >= _nextPartsCheck)
@@ -281,9 +291,10 @@ public class AboveUserHead : Component
         {
             _topMeasuredAt = frame;
             float headBone = root.GlobalPointToLocal(head.GlobalPosition).y;
-            if ((root.GlobalRotation * float3.Up).y > 0.9f && MathF.Abs(headUp - standing) <= standing * 0.2f && headBone > standing * 0.25f)
+            if ((root.GlobalRotation * float3.Up).y > 0.9f && MathF.Abs(headUp - settled) <= standing * 0.2f && headBone > standing * 0.25f)
             {
-                float crown = (HeadTop(head, avatar, out bool found) - root.GlobalPosition.y) / scale - standing;
+                // over the head as tracked, the plate sits on that. off standing a lifted head counts twice
+                float crown = (HeadTop(head, avatar, out bool found) - root.GlobalPosition.y) / scale - headUp;
                 // readings of one look only, meshes landing one by one start them over until the last is in
                 int shown = ShownHash();
                 if (shown != _readShown)
@@ -304,8 +315,8 @@ public class AboveUserHead : Component
         }
 
         // a crouch, a seat or lying down takes the plate down with the head and keeps its gap over it, capped at
-        // standing so a nod or tiptoes moves nothing -xlinka
-        float headBase = float.IsFinite(headUp) ? MathF.Min(standing, headUp) : standing;
+        // the settled height so a nod or tiptoes moves nothing -xlinka
+        float headBase = float.IsFinite(headUp) ? MathF.Min(settled, headUp) : standing;
         float height = headBase + MathF.Max(VerticalOffset.Value, _crown + 0.12f);
         if (!float.IsFinite(height))
             return;
@@ -322,6 +333,22 @@ public class AboveUserHead : Component
             using var bypass = World?.DataModelPermissions?.EnterSystemBypass();
             Slot.LocalPosition.SetValueSilently(local, change: true);
         }
+    }
+
+    // lowest head height over the last half second to a second. updates skipped past a whole span start it over
+    private float RecentLow(float headUp, double now)
+    {
+        if (!float.IsFinite(headUp))
+            return MathF.Min(_low, _lastLow);
+        double age = now - _lowSince;
+        if (age >= LowSpanSeconds || age < 0)
+        {
+            _lastLow = age < LowSpanSeconds * 2 && age >= 0 ? _low : float.PositiveInfinity;
+            _low = float.PositiveInfinity;
+            _lowSince = now;
+        }
+        _low = MathF.Min(_low, headUp);
+        return MathF.Min(_low, _lastLow);
     }
 
     // eyes over the feet in the root's units, from the height the worn avatar measured itself at. 0 with none
