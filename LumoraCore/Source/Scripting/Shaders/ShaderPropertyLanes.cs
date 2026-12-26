@@ -5,6 +5,7 @@ using System;
 using Lumora.Core.Assets;
 using Lumora.Core.Components.Assets;
 using Lumora.Core.Math;
+using Lumora.Script;
 
 namespace Lumora.Core.Scripting;
 
@@ -19,7 +20,18 @@ internal static class ShaderPropertyLanes
     public static bool IsColor(Type type) => type == typeof(color) || type == typeof(colorHDR);
 
     // exact type match only, same as a field is only its own type. an array has no single value to be
-    public static bool Fits(Type type, ShaderUniformParam param) => param.ArraySize.Value <= 0 && param.Type.Value switch
+    public static bool Fits(Type type, ShaderUniformParam param) => param.ArraySize.Value <= 0 && Matches(type, param);
+
+    // an array takes a list of what one of its entries would be on its own, each entry its own float4
+    public static bool FitsEntries(Type entry, ShaderUniformParam param) => param.ArraySize.Value > 0 && Matches(entry, param);
+
+    // the entry type of a list an array takes, null for anything else
+    public static Type? EntryOf(Type type)
+        => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ScriptList<>) && IsLaneType(type.GetGenericArguments()[0])
+            ? type.GetGenericArguments()[0]
+            : null;
+
+    private static bool Matches(Type type, ShaderUniformParam param) => param.Type.Value switch
     {
         ShaderUniformType.Float => type == typeof(float),
         ShaderUniformType.Vec2 => type == typeof(float2),

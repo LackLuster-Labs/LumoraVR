@@ -77,11 +77,13 @@ internal static class ScriptDriveLinks
                 }
                 // a reference link is typed by the refs target type not by what feeds the node, a mesh fits a
                 // renderers Mesh which takes any component
-                // a shader property gets its own link through its float4
+                // a shader property gets its own link through its float4, an array one link per entry
                 var type = isReference
                     ? typeof(ScriptReferenceDrive<>).MakeGenericType((target as ISyncRef)?.TargetType ?? entry.ValueType.ClrType)
                     : target is IFieldView
-                        ? typeof(ScriptShaderPropertyDrive<>).MakeGenericType(entry.ValueType.ClrType)
+                        ? ShaderPropertyLanes.EntryOf(entry.ValueType.ClrType) is { } arrayEntry
+                            ? typeof(ScriptShaderArrayDrive<>).MakeGenericType(arrayEntry)
+                            : typeof(ScriptShaderPropertyDrive<>).MakeGenericType(entry.ValueType.ClrType)
                         : typeof(ScriptFieldDrive<>).MakeGenericType(entry.ValueType.ClrType);
                 IScriptDrive? drive = null;
                 foreach (var candidate in existing)
@@ -157,12 +159,20 @@ internal static class ScriptDriveLinks
         foreach (var value in node.Values)
         {
             var target = value.Reference.Target;
-            if (target != null && (ReferenceEquals(target, held) || (held as Networking.Sync.SyncElement)?.Parent is Components.Assets.ShaderUniformParam param
-                && ReferenceEquals(target, param)))
+            if (target != null && (ReferenceEquals(target, held) || ParamOf(held) is { } param && ReferenceEquals(target, param)))
                 return value.Reference;
         }
         return null;
     }
+
+    // the property a held value lives in, its float4 or one entry of its array
+    private static Components.Assets.ShaderUniformParam? ParamOf(IWorldElement held)
+        => (held as Networking.Sync.SyncElement)?.Parent switch
+        {
+            Components.Assets.ShaderUniformParam param => param,
+            Networking.Sync.SyncElement { Parent: Components.Assets.ShaderUniformParam param } => param,
+            _ => null,
+        };
 
     public static List<IScriptDrive> Owned(ScriptNodeGroup group)
     {

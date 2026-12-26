@@ -74,7 +74,10 @@ internal static class ShaderPropertyFields
         {
             if (!views.TryGetValue(type, out var view))
             {
-                view = (IField)Activator.CreateInstance(typeof(ShaderPropertyField<>).MakeGenericType(type), param)!;
+                var made = ShaderPropertyLanes.EntryOf(type) is { } entry
+                    ? typeof(ShaderArrayField<>).MakeGenericType(entry)
+                    : typeof(ShaderPropertyField<>).MakeGenericType(type);
+                view = (IField)Activator.CreateInstance(made, param)!;
                 views[type] = view;
             }
             return view;
@@ -91,6 +94,8 @@ internal static class ShaderPropertyFields
         if (!wanted.IsGenericType || wanted.GetGenericTypeDefinition() != typeof(IField<>))
             return null;
         var type = wanted.GetGenericArguments()[0];
+        if (ShaderPropertyLanes.EntryOf(type) is { } entry)
+            return ShaderPropertyLanes.FitsEntries(entry, param) ? For(param, type) : null;
         return ShaderPropertyLanes.IsLaneType(type) && ShaderPropertyLanes.Fits(type, param) ? For(param, type) : null;
     }
 
