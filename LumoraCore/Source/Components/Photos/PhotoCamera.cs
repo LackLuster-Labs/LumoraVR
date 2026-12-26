@@ -120,6 +120,7 @@ public class PhotoCamera : Component
     private int _leftOutSignature = -1;
 
     private Chirality _claimed = Chirality.None;
+    private bool _shutterOnClick;
     private bool _busy;
     private double _countdownEnds = -1;
     private PhotoShape _countdownShape;
@@ -984,13 +985,27 @@ public class PhotoCamera : Component
         }
         // the trigger is dead on the hand the simple menu rides
         if (input == null || side == Chirality.None || input.MenuHand == side)
+        {
+            _shutterOnClick = false;
             return;
+        }
         var hand = input.Actions?.Interaction(side);
         if (hand == null)
             return;
         var shape = CameraDirector.Local?.HandShape ?? PhotoShape.Flat;
-        if (hand.Primary.Pressed)
+        // on the beam in a headset the shutter waits for the trigger's click like any carried load, a stick click by
+        // then hands the hand back and that click straightens the camera instead
+        if (hand.Primary.Pressed && holding is { IsHoldingObjectsWithLaser: true } && LaserCarry.AlignWaitsForClick(input, side))
+            _shutterOnClick = true;
+        else if (hand.Primary.Pressed)
             Capture(shape, CameraDirector.Local?.SpawnPhotosInWorld ?? true);
+        else if (_shutterOnClick && !hand.Primary.Held)
+            _shutterOnClick = false;
+        else if (_shutterOnClick && hand.Primary.DeepHeld)
+        {
+            _shutterOnClick = false;
+            Capture(shape, CameraDirector.Local?.SpawnPhotosInWorld ?? true);
+        }
         else if (hand.Secondary.Pressed)
             StartCountdown(shape, EngineSettings.PhotoTimerSeconds);
     }

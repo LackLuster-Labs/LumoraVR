@@ -125,7 +125,7 @@ public sealed class HandTool : Tool
     private bool _desktopInputSuppressed;
     private bool _scrollWheelCaptured;
     private bool _carryStickHeld;
-    private bool _alignOnClick;
+    private bool _carryOnClick;
     private readonly LaserCarry.Straightener _straightener = new();
     // release on the input state the hold was raised on, a world switch mid-hold strands it otherwise
     private UserInputState? _desktopSuppressedOn;
@@ -1644,12 +1644,17 @@ public sealed class HandTool : Tool
             return;
         }
 
+        // headset beam carry: what the press does to the load waits for the trigger's click and reads the stick there,
+        // so stick and trigger go in either order. a half pull that never clicks does nothing to the load -xlinka
+        bool carryOnClick = _primaryHeld && !_prevPrimaryHeld && IsHoldingObjectsWithLaser
+            && LaserCarry.AlignWaitsForClick(Engine.Current?.InputInterface, Side.Value);
+
         if (_primaryHeld && !_prevPrimaryHeld && IsHoldingObjectsWithLaser
             && LaserCarry.TurnsHeld(Engine.Current?.InputInterface, Side.Value))
         {
             _pressTakenByHeld = false;
-            _alignOnClick = LaserCarry.AlignWaitsForClick(Engine.Current?.InputInterface, Side.Value);
-            if (!_alignOnClick)
+            _carryOnClick = carryOnClick;
+            if (!_carryOnClick)
                 ProcessAlignPress(laser);
             laser.ResetLaserTimeout();
             _prevPrimaryHeld = _primaryHeld;
@@ -1658,11 +1663,9 @@ public sealed class HandTool : Tool
 
         if (_primaryHeld && !_prevPrimaryHeld && heldSlot != null)
         {
-            _primaryHeldOff = true;
-            _pressTakenByHeld = true;
-            _alignOnClick = false;
-            if (!TryDropProxyOnUI(laser, pastLoad: true) && !_cardTurnedDown)
-                HeldSlotInspector.Open(this, heldSlot);
+            _carryOnClick = carryOnClick;
+            if (!_carryOnClick)
+                PressHeldCard(laser, heldSlot);
             laser.ResetLaserTimeout();
             _prevPrimaryHeld = _primaryHeld;
             return;
@@ -1678,15 +1681,9 @@ public sealed class HandTool : Tool
             }
             else if (IsHoldingObjectsWithLaser)
             {
-                // try the receiver before the held action so activation cannot consume an unassigned card
-                // keep refused cards held instead of replacing the panel showing the refusal - xlinka
-                if (!TryDropProxyOnUI(laser, pastLoad: true) && !_cardTurnedDown && !TryActivateHeldObject())
-                {
-                    if (LaserCarry.AlignWaitsForClick(Engine.Current?.InputInterface, Side.Value))
-                        _alignOnClick = true;
-                    else
-                        ProcessAlignPress(laser);
-                }
+                _carryOnClick = carryOnClick;
+                if (!_carryOnClick)
+                    PressCarry(laser);
             }
             // in the hand, what it holds takes the pull before whatever the beam is on, a panel under the beam already
             // had it -xlinka
@@ -1733,17 +1730,40 @@ public sealed class HandTool : Tool
             _activePrimaryToolItem = null;
         }
 
-        if (_alignOnClick && (!_primaryHeld || !IsHoldingObjectsWithLaser))
+        if (_carryOnClick && (!_primaryHeld || !IsHoldingObjectsWithLaser))
         {
-            _alignOnClick = false;
+            _carryOnClick = false;
         }
-        else if (_alignOnClick && ReadPrimaryDeepHeld(laser))
+        else if (_carryOnClick && ReadPrimaryDeepHeld(laser))
         {
-            _alignOnClick = false;
-            ProcessAlignPress(laser);
+            _carryOnClick = false;
+            if (LaserCarry.TurnsHeld(Engine.Current?.InputInterface, Side.Value))
+                ProcessAlignPress(laser);
+            else if (heldSlot != null)
+                PressHeldCard(laser, heldSlot);
+            else
+                PressCarry(laser);
         }
 
         _prevPrimaryHeld = _primaryHeld;
+    }
+
+    // a field's card under the dev tool drops on the field it's over or opens what it points at, the rest of this
+    // pull is spent
+    private void PressHeldCard(InteractionBeam laser, ReferenceGrip heldSlot)
+    {
+        _primaryHeldOff = true;
+        _pressTakenByHeld = true;
+        if (!TryDropProxyOnUI(laser, pastLoad: true) && !_cardTurnedDown)
+            HeldSlotInspector.Open(this, heldSlot);
+    }
+
+    // try the receiver before the held action so activation cannot consume an unassigned card
+    // keep refused cards held instead of replacing the panel showing the refusal - xlinka
+    private void PressCarry(InteractionBeam laser)
+    {
+        if (!TryDropProxyOnUI(laser, pastLoad: true) && !_cardTurnedDown && !TryActivateHeldObject())
+            ProcessAlignPress(laser);
     }
 
     // armed = next world press samples and stops, no tool, held object or canvas under the pointer (see uiPress)
@@ -2990,7 +3010,7 @@ public sealed class HandTool : Tool
         _desktopCarryPaused = false;
         _resumeDesktopGrip = false;
         _carryResumeBlend = 1f;
-        _alignOnClick = false;
+        _carryOnClick = false;
         _straightener.Clear();
         _laserGrabDistance = 0f;
         _menuPushActive = false;
