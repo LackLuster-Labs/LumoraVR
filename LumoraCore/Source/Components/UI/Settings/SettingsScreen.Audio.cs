@@ -69,6 +69,16 @@ public sealed partial class SettingsScreen
         Toggle(path, "micmute", "Settings.Audio.MicrophoneMuted".AsLocale("Mute Microphone"),
             () => EngineSettings.MicrophoneMuted, v => EngineSettings.MicrophoneMuted = v,
             "Settings.Audio.MicrophoneMuted.Hint".AsLocale("Nothing is captured or sent while this is on"));
+        var start = ListingChoice.FromEnum<Lumora.Core.Audio.MicStart>("micstart", "Settings.Audio.MicStart".AsLocale("Microphone at Start"),
+            () => EngineSettings.MicStart, v => EngineSettings.MicStart = v);
+        start.Options = new[]
+        {
+            "Settings.Audio.MicStart.Remember".AsLocale("Remember Last").Resolve(),
+            "Settings.Audio.MicStart.Muted".AsLocale("Muted").Resolve(),
+            "Settings.Audio.MicStart.Talking".AsLocale("Talking").Resolve(),
+        };
+        start.DetailText = "Settings.Audio.MicStart.Hint".AsLocale("Each time the game opens. Remember Last keeps the mute as you left it");
+        _entries.Add(path, start);
         var micMode = ListingChoice.FromEnum<Lumora.Core.Audio.MicMode>("micmode", "Settings.Audio.MicMode".AsLocale("Microphone Mode"),
             () => EngineSettings.MicMode, v => EngineSettings.MicMode = v);
         micMode.Options = new[]

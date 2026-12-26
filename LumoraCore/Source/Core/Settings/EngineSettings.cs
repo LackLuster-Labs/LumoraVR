@@ -788,6 +788,15 @@ public static class EngineSettings
     }
 
     // this machine only like mute, the talk control it waits on is bound per machine
+    // put on the mute once a launch like a press of its key, so a reload for the account after reads the same
+    private static Audio.MicStart _micStart = Audio.MicStart.Remember;
+    private static bool _micStartDone;
+    public static Audio.MicStart MicStart
+    {
+        get => _micStart;
+        set => SetEnum(ref _micStart, value);
+    }
+
     private static Audio.MicMode _micMode = Audio.MicMode.Open;
     public static Audio.MicMode MicMode
     {
@@ -2041,6 +2050,7 @@ public static class EngineSettings
     private const string KeyDesktopPortalToken = "Engine.Desktop.PortalToken";
     private const string KeyMicrophoneMuted = "Engine.Audio.MicrophoneMuted";
     private const string KeyMicMode = "Engine.Audio.MicMode";
+    private const string KeyMicStart = "Engine.Audio.MicStart";
     private const string KeyVoiceNormalization = "Engine.Audio.VoiceNormalization";
     private const string KeyNoiseSuppression = "Engine.Audio.NoiseSuppression";
     private const string KeyNoiseGateThreshold = "Engine.Audio.NoiseGateThreshold";
@@ -2258,7 +2268,7 @@ public static class EngineSettings
         KeyBabbleTracking, KeySteamLinkFace, KeyVrcFaceTracking, KeyPimaxEyes, KeySRanipalTracking, KeyHeadsetEyeTracking, KeyVirtualDesktopFace, KeyEyeSpeed, KeyBlinkSpeed,
         KeySlimeVrTrackingEnabled, KeyPicoMotionTrackingEnabled,
         KeySoundEffectVolume, KeyMultimediaVolume, KeyVoiceVolume, KeyVoiceDirectionality, KeyVoiceFalloff, KeyVoiceHearingRange, KeyUIVolume, KeyWhisperAttenuationVolume,
-        KeySoundEffectMuted, KeyMultimediaMuted, KeyVoiceMuted, KeyUIMuted,
+        KeySoundEffectMuted, KeyMultimediaMuted, KeyVoiceMuted, KeyUIMuted, KeyMicStart,
         KeyDefaultStreamBitrateKbps,
         KeyVideoMaxHeight, KeyCreateCloudVariablesOnImport,
         KeyDesktopFollowCursor, KeyDesktopBrightness, KeyScreenShareQuality,
@@ -2460,6 +2470,8 @@ public static class EngineSettings
             _microphoneMuted = Settings.ReadValue(KeyMicrophoneMuted, _microphoneMuted);
             _micMode = ReadEnum(KeyMicMode, _micMode);
             if (!Enum.IsDefined(_micMode)) _micMode = Audio.MicMode.Open;
+            _micStart = ReadEnum(KeyMicStart, _micStart);
+            if (!Enum.IsDefined(_micStart)) _micStart = Audio.MicStart.Remember;
             _voiceNormalization = Settings.ReadValue(KeyVoiceNormalization, _voiceNormalization);
             _noiseSuppression = Settings.ReadValue(KeyNoiseSuppression, _noiseSuppression);
             _noiseGateThreshold = SettingsCatalog.NoiseGateThreshold.Clamp(Settings.ReadValue(KeyNoiseGateThreshold, _noiseGateThreshold));
@@ -2629,6 +2641,12 @@ public static class EngineSettings
 
         RememberStored();
         _dirty = false;
+        if (!_micStartDone)
+        {
+            _micStartDone = true;
+            if (_micStart != Audio.MicStart.Remember)
+                MicrophoneMuted = _micStart == Audio.MicStart.Muted;
+        }
     }
 
     // only diffs from the store are written, an unchanged key stays absent so its default can still move
@@ -2779,6 +2797,7 @@ public static class EngineSettings
         yield return (KeyScreenShareQuality, _screenShareQuality.ToString());
         yield return (KeyMicrophoneMuted, Text(_microphoneMuted));
         yield return (KeyMicMode, _micMode.ToString());
+        yield return (KeyMicStart, _micStart.ToString());
         yield return (KeyVoiceNormalization, Text(_voiceNormalization));
         yield return (KeyNoiseSuppression, Text(_noiseSuppression));
         yield return (KeyNoiseGateThreshold, Text(_noiseGateThreshold));
