@@ -28,6 +28,8 @@ internal sealed class BigGoButton
     private readonly RectTransform _fill;
     private readonly BigAction _cancel;
     private readonly color _hue;
+    private readonly Dashboard _dash;
+    private string _icon;
     private bool _hovered;
     private bool _available = true;
     private bool _cancels;
@@ -43,6 +45,8 @@ internal sealed class BigGoButton
     {
         Slot = host;
         _hue = hue;
+        _dash = dash;
+        _icon = icon;
         host.AttachComponent<DrawBatchRoot>();
         _plate = SettingsUI.Panel(host, color.Transparent, color.Transparent, DashTheme.RadiusCard);
         var glyph = SettingsUI.Child(host, "Glyph", new float2(0f, 0.5f), new float2(0f, 0.5f), new float2(Left, -Icon * 0.5f), new float2(Left + Icon, Icon * 0.5f));
@@ -74,6 +78,14 @@ internal sealed class BigGoButton
         _cancel = new BigAction(dash, cancelSlot, string.Empty, QuickWorldLocale.Cancel, DashTheme.TextDim, BigAction.Look.Plain, cancel, centred: true);
         cancelSlot.ActiveSelf.Value = false;
         Paint();
+    }
+
+    public void SetIcon(string icon)
+    {
+        if (_icon == icon)
+            return;
+        _icon = icon;
+        _glyph.Texture.Target = _dash.IconProvider(icon);
     }
 
     // progress below 0 hides the bar

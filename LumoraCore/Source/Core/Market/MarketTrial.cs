@@ -18,7 +18,8 @@ namespace Lumora.Core;
 // before. saving, packaging and changing it are refused by its seal, see ItemSeals.Licensed -xlinka
 public static class MarketTrial
 {
-    public sealed record Worn(string Listing, string Name, DateTime EndsAt);
+    // Picture = the listing's picture hash, for the avatar lists
+    public sealed record Worn(string Listing, string Name, DateTime EndsAt, string? Picture = null);
 
     private sealed record Tracked(Slot Slot, AvatarEquipManager Manager, Worn Info, InventoryEntry? Previous);
 
@@ -36,9 +37,51 @@ public static class MarketTrial
     private const string EntryPrefix = "market-trial:";
 
     private static readonly ConditionalWeakTable<World, Watch> Watches = new();
+    // trials put on from this machine that still run, worn or not. the licence list has no names, so one from another
+    // machine only turns up here once it went on again
+    private static readonly Dictionary<string, Worn> Running = new(StringComparer.Ordinal);
 
     // world thread. Expired false = taken off or swapped for another avatar
     public static event Action<World, Worn, bool>? Ended;
+
+    // any thread, soonest to run out first
+    public static IReadOnlyList<Worn> Live()
+    {
+        var until = DateTime.UtcNow.AddSeconds(EndEarly);
+        var live = new List<Worn>();
+        lock (Running)
+        {
+            foreach (var trial in Running.Values)
+            {
+                if (trial.EndsAt > until)
+                    live.Add(trial);
+            }
+        }
+        live.Sort((a, b) => a.EndsAt.CompareTo(b.EndsAt));
+        return live;
+    }
+
+    // off before it runs out, the same swap back as the end. any thread, false when no trial was worn there
+    public static bool TakeOff(World? world)
+    {
+        if (world == null || world.IsDestroyed || WornIn(world) == null)
+            return false;
+        world.RunSynchronously(() =>
+        {
+            if (world.IsDestroyed || !Watches.TryGetValue(world, out var watch))
+                return;
+            for (int i = watch.Trials.Count - 1; i >= 0; i--)
+            {
+                var trial = watch.Trials[i];
+                if (!IsWorn(trial))
+                    continue;
+                watch.Trials.RemoveAt(i);
+                SwapBack(world, trial, expired: false);
+                return;
+            }
+        });
+        return true;
+    }
 
     // the trial worn in world right now, null for none
     public static Worn? WornIn(World? world)
@@ -67,7 +110,7 @@ public static class MarketTrial
 
     // the one trial this account gets of the listing, put on in the focused world. ui = the world of the screen asking,
     // every report comes on its update
-    public static void Start(World ui, string listingId, string name, Action<AvatarWear.Report> tell)
+    public static void Start(World ui, string listingId, string name, Action<AvatarWear.Report> tell, string? picture = null)
     {
         void Tell(AvatarWear.Step step, LocaleText words) => ui.RunSynchronously(() => tell(new AvatarWear.Report(step, words)));
         tell(new AvatarWear.Report(AvatarWear.Step.Fetching, InventoryScreenLocale.Fetching(name)));
@@ -90,12 +133,12 @@ public static class MarketTrial
             {
                 Listing = listingId, Kind = MarketLicenceKinds.Trial, Version = trial.Version, GotAt = DateTime.UtcNow, EndsAt = trial.EndsAt,
             });
-            await PutOnAsync(ui, listingId, name, trial.ItemHash, trial.EndsAt, tell).ConfigureAwait(false);
+            await PutOnAsync(ui, listingId, name, trial.ItemHash, trial.EndsAt, picture, tell).ConfigureAwait(false);
         });
     }
 
     // a trial still running, put on again
-    public static void WearAgain(World ui, string listingId, string name, Action<AvatarWear.Report> tell)
+    public static void WearAgain(World ui, string listingId, string name, Action<AvatarWear.Report> tell, string? picture = null)
     {
         void Tell(AvatarWear.Step step, LocaleText words) => ui.RunSynchronously(() => tell(new AvatarWear.Report(step, words)));
         DateTime? endsAt = null;
@@ -124,11 +167,12 @@ public static class MarketTrial
                 Tell(AvatarWear.Step.Refused, MarketCoreLocale.Refusal(record));
                 return;
             }
-            await PutOnAsync(ui, listingId, name, item.ItemHash, endsAt.Value, tell).ConfigureAwait(false);
+            await PutOnAsync(ui, listingId, name, item.ItemHash, endsAt.Value, picture, tell).ConfigureAwait(false);
         });
     }
 
-    private static async Task PutOnAsync(World ui, string listingId, string name, string itemHash, DateTime endsAt, Action<AvatarWear.Report> tell)
+    private static async Task PutOnAsync(World ui, string listingId, string name, string itemHash, DateTime endsAt, string? picture,
+        Action<AvatarWear.Report> tell)
     {
         void Tell(AvatarWear.Step step, LocaleText words) => ui.RunSynchronously(() => tell(new AvatarWear.Report(step, words)));
         // fetched by its hash like any saved item, under an id no inventory row ever has
@@ -187,7 +231,7 @@ public static class MarketTrial
                     Tell(AvatarWear.Step.Refused, InventoryScreenLocale.WouldNotGoOn(name));
                     return;
                 }
-                Track(world, new Tracked(worn, manager, new Worn(listingId, name, endsAt), previous));
+                Track(world, new Tracked(worn, manager, new Worn(listingId, name, endsAt, picture), previous));
                 LumoraLogger.Log($"Market: trying on {listingId} until {endsAt:u}");
                 Tell(AvatarWear.Step.Worn, InventoryScreenLocale.Wearing(name));
             });
@@ -207,6 +251,8 @@ public static class MarketTrial
             return made;
         });
         watch.Trials.Add(trial);
+        lock (Running)
+            Running[trial.Info.Listing] = trial.Info;
     }
 
     private static bool IsWorn(Tracked trial)
@@ -242,20 +288,27 @@ public static class MarketTrial
             if (!runOut)
                 continue;
             watch.Trials.RemoveAt(i);
-            try
-            {
-                trial.Manager.EquipDefaultAvatar();
-            }
-            catch (Exception ex)
-            {
-                LumoraLogger.Warn($"Market: the trial of {trial.Info.Listing} wouldn't come off: {ex.Message}");
-            }
-            Drop(world, trial.Slot);
-            Finish(world, trial, expired: true);
-            // the old avatar goes back on where it can, a background world keeps the plain look
-            if (trial.Previous is { } previous && ReferenceEquals(AvatarWear.FocusedWorld, world))
-                AvatarWear.Start(world, previous, _ => { });
+            SwapBack(world, trial, expired: true);
         }
+    }
+
+    // run out or taken off, the trial goes and the wearer goes back to what they had on. world thread, already off the
+    // watch list
+    private static void SwapBack(World world, Tracked trial, bool expired)
+    {
+        try
+        {
+            trial.Manager.EquipDefaultAvatar();
+        }
+        catch (Exception ex)
+        {
+            LumoraLogger.Warn($"Market: the trial of {trial.Info.Listing} wouldn't come off: {ex.Message}");
+        }
+        Drop(world, trial.Slot);
+        Finish(world, trial, expired);
+        // the old avatar goes back on where it can, a background world keeps the plain look
+        if (trial.Previous is { } previous && ReferenceEquals(AvatarWear.FocusedWorld, world))
+            AvatarWear.Start(world, previous, _ => { });
     }
 
     // a run out trial is no longer this account's to delete through the gate, its own wearer's machine still clears it
@@ -277,6 +330,11 @@ public static class MarketTrial
     private static void Finish(World world, Tracked trial, bool expired)
     {
         LumoraLogger.Log($"Market: trial of {trial.Info.Listing} {(expired ? "ran out" : "came off")}");
+        if (expired)
+        {
+            lock (Running)
+                Running.Remove(trial.Info.Listing);
+        }
         try
         {
             Ended?.Invoke(world, trial.Info, expired);

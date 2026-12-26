@@ -54,6 +54,7 @@ public sealed partial class BigAvatarsPage : QuickPage
     private BigAvatarGridTemplate _cards = null!;
     private BigEmpty _message = null!;
     private BigAvatarNotice _notice = null!;
+    private Market.MarketTrialStrip _trial = null!;
     private BigAvatarDetail? _detail;
     private BigAvatarShare? _share;
     private BigAvatarWorn? _wornView;
@@ -131,6 +132,7 @@ public sealed partial class BigAvatarsPage : QuickPage
         _message = new BigEmpty(dash, _body, Hue);
 
         _notice = new BigAvatarNotice(dash, _inner);
+        _trial = new Market.MarketTrialStrip(dash, _inner);
         Layout();
     }
 
@@ -173,7 +175,10 @@ public sealed partial class BigAvatarsPage : QuickPage
         var title = Shown;
         title.Layout(RoomWide);
         SettingsUI.SetOffsets(SettingsUI.Rect(title.Slot), new float2(0f, -title.Height), float2.Zero);
-        SettingsUI.SetOffsets(SettingsUI.Rect(_body), float2.Zero, new float2(0f, -(title.Height + HeadGap)));
+        // a trial being worn says so under the title on every list, so it can't be missed
+        float trial = _trial.Shown ? Market.MarketTrialStrip.Height + HeadGap : 0f;
+        _trial.Place(title.Height + HeadGap, RoomWide);
+        SettingsUI.SetOffsets(SettingsUI.Rect(_body), float2.Zero, new float2(0f, -(title.Height + HeadGap + trial)));
         if (_cards.Fit(RoomWide))
             _cutKey = string.Empty;
         _detail?.Layout(RoomWide, RoomHigh);
@@ -304,6 +309,8 @@ public sealed partial class BigAvatarsPage : QuickPage
     public override void OnCommonUpdate()
     {
         base.OnCommonUpdate();
+        if (Built && _trial.Step())
+            Arrange();
         if (!Built || !_looking)
             return;
         float seconds = World?.Time.WallDelta ?? 0f;
@@ -432,6 +439,16 @@ public sealed partial class BigAvatarsPage : QuickPage
         bool finding = find.Length > 0;
         var shown = new List<AvatarShelf.Avatar>();
         int held = 0;
+        // a running trial is no inventory item, it leads the list of your own until it runs out
+        if (_list == List.All)
+        {
+            foreach (var trial in MarketTrial.Live())
+            {
+                held++;
+                if (!finding || trial.Name.Contains(find, StringComparison.CurrentCultureIgnoreCase))
+                    shown.Add(TrialRow(trial));
+            }
+        }
         foreach (var avatar in reading.All)
         {
             if (!InList(avatar))
@@ -512,6 +529,7 @@ public sealed partial class BigAvatarsPage : QuickPage
     {
         AvatarShelf.Origin.Library => BigAvatarLocale.From(BigAvatarLocale.Lumora.Resolve()).Resolve(),
         AvatarShelf.Origin.Shared when avatar.By.Length > 0 => BigAvatarLocale.From(avatar.By).Resolve(),
+        AvatarShelf.Origin.Trial when avatar.Ends is { } ends => Market.MarketTrialStrip.CardLine(ends),
         _ => SavedWords(avatar.Entry.ModifiedUtc).Resolve(),
     };
 
@@ -539,7 +557,7 @@ public sealed partial class BigAvatarsPage : QuickPage
         }
         ComingId = avatar.Id;
         _comingWorld = AvatarWear.FocusedWorld;
-        AvatarWear.Start(ui, avatar.Entry, report =>
+        Action<AvatarWear.Report> tell = report =>
         {
             if (IsDestroyed || ComingId != avatar.Id)
                 return;
@@ -553,9 +571,18 @@ public sealed partial class BigAvatarsPage : QuickPage
             _notice.Say(report.Words, BigAvatarNotice.Tone.Busy, report.Fraction);
             if (_view == View.Avatar)
                 _detail?.Step();
-        });
+        };
+        if (avatar.From == AvatarShelf.Origin.Trial)
+            MarketTrial.WearAgain(ui, avatar.Id, avatar.Name, tell, avatar.Entry.ThumbnailHash);
+        else
+            AvatarWear.Start(ui, avatar.Entry, tell);
         Refresh();
     }
+
+    // listed by the listing's id, it never had an inventory row
+    private static AvatarShelf.Avatar TrialRow(MarketTrial.Worn trial)
+        => new(new InventoryEntry(trial.Listing, trial.Name, InventoryEntryKind.Item, DateTime.UtcNow, 0, 0, Lumora.Core.Inventory.AvatarKind,
+            string.Empty, trial.Picture, Lumora.Core.Inventory.Root, null), AvatarShelf.Origin.Trial, Ends: trial.EndsAt);
 
     private void Ended(AvatarWear.Report report)
     {

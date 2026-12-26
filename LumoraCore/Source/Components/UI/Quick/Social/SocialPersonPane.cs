@@ -54,6 +54,7 @@ internal sealed class SocialPersonPane
     private readonly List<(Slot Slot, RoundedPanel Plate, Text Word)> _tags = new();
     private readonly Text _notice;
     private readonly Dictionary<Deed, BigAction> _deeds = new();
+    private Lumora.Nexus.Cloud.Cdn.MarketStore? _store;
 
     private readonly Slot _whereCard;
     private readonly Text _whereHead;
@@ -110,6 +111,7 @@ internal sealed class SocialPersonPane
         Edit,
         Write,
         Invite,
+        Store,
         Pin,
         More,
         KeepTop,
@@ -302,6 +304,7 @@ internal sealed class SocialPersonPane
         Add(Deed.Edit, "pencil", PeopleLocale.EditProfile, ActionColour.Of(ActionColour.Profile), BigAction.Look.Plain, () => QuickActions.Open<ProfileScreen>(_dash));
         Add(Deed.Write, "chat", SocialText.Write, ActionColour.Of(ActionColour.Messages), BigAction.Look.Plain, () => _page.Frame?.OpenChat(_id));
         Add(Deed.Invite, "plus", SocialText.Invite, ActionColour.Of(ActionColour.Invite), BigAction.Look.Plain, Invite);
+        Add(Deed.Store, "market", Market.MarketStoreLookup.StoreWord, ActionColour.Of(ActionColour.Market), BigAction.Look.Plain, OpenStore);
         // a main button in the window, in the small menu it sits under More
         if (_rich)
             AddTop();
@@ -335,6 +338,7 @@ internal sealed class SocialPersonPane
                 _note.Unfocus();
             _id = accountId;
             _profile = null;
+            _store = null;
             _failed = false;
             _more = false;
             _sentTo = string.Empty;
@@ -349,6 +353,36 @@ internal sealed class SocialPersonPane
         var social = Engine.Current?.Social;
         if (social != null && _id.Length > 0)
             Read(social, _id);
+        if (_id.Length > 0)
+            ReadStore(_id);
+    }
+
+    private async void ReadStore(string id)
+    {
+        var store = await Market.MarketStoreLookup.OfAsync(id);
+        _page.World?.RunInUpdates(0, () =>
+        {
+            if (_page.IsDestroyed || id != _id || ReferenceEquals(store, _store))
+                return;
+            _store = store;
+            _page.Redraw();
+        });
+    }
+
+    // your own goes to My store, anyone else's to the store page
+    private void OpenStore()
+    {
+        var store = _store;
+        if (store == null)
+            return;
+        bool self = store.OwnerId == Engine.Current?.Social?.SelfId;
+        MarketScreen.InDash(market =>
+        {
+            if (self)
+                market.OpenMine();
+            else
+                market.OpenStore(store.Id);
+        });
     }
 
     private async void Read(ISocialService social, string id)
@@ -533,6 +567,7 @@ internal sealed class SocialPersonPane
         Offer(Deed.Edit, self);
         Offer(Deed.Write, friend != null);
         Offer(Deed.Invite, friend != null);
+        Offer(Deed.Store, _store != null);
         if (friend != null)
             DrawInvite();
         bool pinned = QuickPins.Has(QuickPins.Kind.Friend, _id);

@@ -26,6 +26,8 @@ public sealed record MarketPublishDraft
     public string? PictureHash { get; init; }
     // "I made this or have the right to share it"
     public bool Rights { get; init; }
+    // the turntable the page already filmed, null = filmed while publishing
+    public MarketSpinSheet? Spin { get; init; }
 
     public bool Locked => !string.Equals(Lock, MarketLock.Open, StringComparison.Ordinal);
 }

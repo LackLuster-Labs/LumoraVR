@@ -202,6 +202,7 @@ public sealed partial class InventoryScreen
         ["Dialog.Cancel"] = "close",
         ["Worlds.Published.Publish"] = "broadcast",
         ["Worlds.CopyUrl"] = "copy",
+        ["Market.Publish.Row"] = "market",
     };
 
     private static string? IconOf(string? key)

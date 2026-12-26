@@ -10,7 +10,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI.Worlds;
 
-// a form in the worlds window. only rows in view are built, and the foot always stays in sight
+// a form in the worlds or market window. only rows in view are built, and the foot always stays in sight
 internal abstract class WorldSheet
 {
     public const float Side = 20f;
@@ -20,7 +20,7 @@ internal abstract class WorldSheet
     private const float LeastWords = 220f;
 
     public readonly Slot Root;
-    protected readonly WorldsScreen Screen;
+    protected readonly ISheetHost Screen;
     protected readonly Dashboard Dash;
     protected readonly SettingsFonts Fonts;
     protected readonly SettingsRowFit Fit = new();
@@ -41,7 +41,7 @@ internal abstract class WorldSheet
     public IReadOnlyList<BigAction> Buttons => _buttons;
     public string StatusText => _status.Content.Value ?? string.Empty;
 
-    protected WorldSheet(WorldsScreen screen, Dashboard dash, Slot host, string name)
+    protected WorldSheet(ISheetHost screen, Dashboard dash, Slot host, string name)
     {
         Screen = screen;
         Dash = dash;

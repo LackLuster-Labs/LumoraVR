@@ -122,6 +122,9 @@ public sealed partial class QuickMenu
             case InventoryScreen:
                 OpenBig(BigTab.Inventory);
                 return;
+            case MarketScreen:
+                OpenBig(BigTab.Market);
+                return;
             case GroupsScreen:
                 OpenBig(BigTab.Groups);
                 return;

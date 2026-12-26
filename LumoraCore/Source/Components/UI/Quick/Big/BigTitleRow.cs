@@ -102,9 +102,9 @@ internal sealed class BigTitleRow
     public System.Collections.Generic.IReadOnlyList<BigTool> Tools => _tools;
 
     // goes left of the search box, the last one added sits right next to it
-    public BigTool AddTool(string icon, in LocaleText word, in color hue, Action press)
+    public BigTool AddTool(string icon, in LocaleText word, in color hue, Action press, color? ink = null)
     {
-        var tool = new BigTool(_dash, Slot, icon, word, hue, press);
+        var tool = new BigTool(_dash, Slot, icon, word, hue, press, ink);
         _tools.Add(tool);
         _laidWidth = -1f;
         return tool;

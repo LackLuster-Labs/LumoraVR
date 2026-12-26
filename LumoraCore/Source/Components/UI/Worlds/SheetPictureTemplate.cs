@@ -71,7 +71,7 @@ internal sealed class SheetPictureTemplate : ListingRowTemplate
             if (item is not SheetPicture sheet)
                 return;
             var world = sheet.Read();
-            Picture.Bind(world, world.Name, "worlds");
+            Picture.Bind(world, world.Name, world.Icon);
             ListingStyle.SetText(Name, world.Name);
             ListingStyle.SetText(Line, item.Detail);
             while (_tools.Count < sheet.Buttons.Count)

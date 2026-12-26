@@ -379,6 +379,8 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
             case InventoryEntryKind.Item:
                 if (entry.IsAvatar)
                     AddBarButton(tools, InventoryScreenLocale.Equip, TabFill, () => EquipItem(entry));
+                if (!entry.IsLink && string.IsNullOrEmpty(entry.OwnerId) && string.IsNullOrEmpty(entry.MarketListing))
+                    AddBarButton(tools, MarketPublishLabel, TabFill, () => PublishToMarket(entry));
                 AddBarButton(tools, InventoryScreenLocale.Spawn, AccentColor, () => SpawnItem(entry));
                 break;
             case InventoryEntryKind.World:
@@ -1213,80 +1215,16 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
 
     private World? FocusedWorld => Lumora.Core.Engine.Current?.WorldManager?.FocusedWorld;
 
-    private bool CanSpawnHere(World world, out LocaleText refusal)
-    {
-        refusal = default;
-        if (!world.AllowsItemSpawning
-            || world.DataModelPermissions?.AllowsDomain(world.LocalUser, DataModelPermissionDomain.Spawn) == false)
-        {
-            refusal = InventoryScreenLocale.NoSpawning;
-            return false;
-        }
-        return true;
-    }
-
-    private float3 SpawnPosition(World world)
-    {
-        var userRoot = world.LocalUser?.Root;
-        return userRoot?.HeadSlot != null
-            ? userRoot.HeadPosition + userRoot.HeadRotation * (float3.Backward * 1.0f)
-            : new float3(0f, 1f, 0f);
-    }
-
     // fetch on a task, load on the world thread once the file is here
     // the readout appears in the world on press and moves in front of the item once it exists, counting meshes in -xlinka
     private void SpawnItem(InventoryEntry entry) => FetchWithReadout(entry, SpawnLocale.Spawning, (world, path, readout) =>
-    {
-        if (!CanSpawnHere(world, out var refusal))
-        {
-            Refuse(refusal, readout);
-            return;
-        }
-        LoadFetched(world, path, entry.Name, readout, spawned => spawned.GlobalPosition = SpawnPosition(world), spawned =>
-        {
-            InspectorUndo.Record(world, SlotExistenceUndoBatch.Created(world, new[] { spawned }, UndoLocale.SpawnItem));
-            // noted so putting it on by hand later still counts as this entry
-            if (entry.IsAvatar)
-                AvatarWear.Note(OwnParts.Component<Lumora.Core.Components.Avatar.AvatarForm>(spawned)?.Slot ?? spawned, entry);
-            ModelImportIndicator.Follow(readout, spawned, SpawnLocale.InFront, SpawnLocale.Spawned);
-            TellLater(InventoryScreenLocale.InFront(entry.Name).Resolve(), DashTheme.TextDim);
-        });
-    });
-
-    // the item goes in on its own worlds update. this screen updates in another world and the targets sync thread
-    // can hold its lock right then, a write from here got refused mid spawn -xlinka
-    // done runs on the target world, anything it tells this screen goes through TellLater
-    private void LoadFetched(World world, string path, string name, object? readout, Action<Slot>? placed, Action<Slot> done)
-    {
-        Await(Task.Run(() => Inventory.ReadItem(path)), tree =>
-        {
-            if (tree == null || world.IsDestroyed)
-            {
-                Refuse(InventoryScreenLocale.CouldNotLoad(name), readout);
-                return;
-            }
-            world.RunSynchronously(() =>
-            {
-                var spawned = !world.IsDestroyed
-                    ? Inventory.LoadItemStaged(world, tree, name, placed, loaded =>
-                    {
-                        if (loaded == null)
-                            RefuseLater(InventoryScreenLocale.CouldNotLoad(name), readout);
-                        else
-                            done(loaded);
-                    })
-                    : null;
-                if (spawned == null)
-                    RefuseLater(InventoryScreenLocale.CouldNotLoad(name), readout);
-            });
-        }, why => ModelImportIndicator.Fail(LocaleText.Plain(why), readout));
-    }
+        Lumora.Core.InventorySpawn.Place(world, path, entry, readout,
+            _ => TellLater(InventoryScreenLocale.InFront(entry.Name).Resolve(), DashTheme.TextDim),
+            why => TellLater(why.Resolve(), DashTheme.Warning)));
 
     private void TellLater(string text, color tint) => OnUi(() => SetStatus(text, tint));
 
-    private void RefuseLater(LocaleText why, object? readout) => OnUi(() => Refuse(why, readout));
-
-    // packed on its own worlds update for the same reason as LoadFetched, the copy is read there and its saving
+    // packed on its own worlds update for the same reason a spawn loads there, the copy is read there and its saving
     // reactions run there -xlinka
     private static Task<InventoryResult> SaveInWorld(World world, Func<Task<InventoryResult>> save)
     {

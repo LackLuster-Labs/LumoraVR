@@ -74,7 +74,7 @@ internal static class QuickLayout
 
     public static bool Follows(string key) => key == MenuKey || key == HomeKey;
 
-    public static readonly string[] FirstGo = { "worlds", "avatars", "social", "inventory" };
+    public static readonly string[] FirstGo = { "worlds", "avatars", "social", "inventory", "market" };
 
     // seated mode needs a headset, desktop gets invite in that spot
     public static string[] FirstDo => new[] { "home", "respawn", "safety", SeatedMode.InHeadset ? "seated" : "invite" };

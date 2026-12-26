@@ -39,6 +39,7 @@ public static class ActionColour
     public const int Groups = 11;
     public const int Friends = 4;
     public const int Inventory = 0;
+    public const int Market = 3;
     public const int Session = 9;
     public const int Desktop = 5;
     public const int Files = 1;

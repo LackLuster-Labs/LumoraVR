@@ -21,6 +21,7 @@ internal sealed class BigTool
     private readonly Image _glyph;
     private readonly Text _word;
     private readonly color _hue;
+    private readonly color? _ink;
     private bool _lit;
     private bool _hovered;
     private bool _tight;
@@ -29,9 +30,11 @@ internal sealed class BigTool
     public bool Lit => _lit;
     public bool Tight => _tight;
 
-    public BigTool(Dashboard dash, Slot parent, string icon, in LocaleText word, in color hue, Action press)
+    // ink keeps the glyph in a colour of its own at rest, for a tool that shows a value
+    public BigTool(Dashboard dash, Slot parent, string icon, in LocaleText word, in color hue, Action press, color? ink = null)
     {
         _hue = hue;
+        _ink = ink;
         Slot = SettingsUI.Child(parent, "Tool", new float2(1f, 1f), new float2(1f, 1f), float2.Zero, float2.Zero);
         Slot.AttachComponent<DrawBatchRoot>();
         _plate = SettingsUI.Panel(Slot, DashTheme.Surface, BigPaint.CardRim, DashTheme.RadiusControl);
@@ -55,6 +58,12 @@ internal sealed class BigTool
     {
         LocaleTextRegistry.Bind(_word, word);
         LocaleTextRegistry.Bind(_button.Tip, word);
+    }
+
+    public void SetTip(string tip)
+    {
+        if (_button.Tip.Value != tip)
+            _button.Tip.Value = tip;
     }
 
     public void Light(bool lit)
@@ -83,6 +92,6 @@ internal sealed class BigTool
             return;
         SettingsUI.SetPaint(_plate, _lit ? BigPaint.On(_hue, _hovered) : _hovered ? DashTheme.SurfaceHover : DashTheme.Surface,
             _lit ? BigPaint.OnRim(_hue) : BigPaint.CardRim);
-        SettingsUI.SetTint(_glyph, _lit ? _hue : BigPaint.RowWord);
+        SettingsUI.SetTint(_glyph, _lit ? _hue : _ink ?? BigPaint.RowWord);
     }
 }

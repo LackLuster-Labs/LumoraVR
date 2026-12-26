@@ -67,6 +67,8 @@ internal static class MenuEntries
             (menu, _) => menu.OpenBig(QuickMenu.BigTab.Social)) { Count = QuickMenu.SocialBadge },
         new MenuEntry("inventory", "inventory", ActionColour.Inventory, Go, QuickLocale.Inventory, QuickEditLocale.InventoryHint,
             (menu, _) => menu.OpenBig(QuickMenu.BigTab.Inventory)),
+        new MenuEntry("market", "market", ActionColour.Market, Go, MarketLocale.Title, MarketLocale.Hint,
+            (menu, _) => menu.OpenBig(QuickMenu.BigTab.Market)),
         new MenuEntry("groups", "groups", ActionColour.Groups, Go, QuickLocale.Groups, QuickEditLocale.GroupsHint,
             (menu, _) => menu.OpenBig(QuickMenu.BigTab.Groups)),
         new MenuEntry("messages", "chat", ActionColour.Messages, Go, QuickLocale.Messages, QuickEditLocale.MessagesHint,

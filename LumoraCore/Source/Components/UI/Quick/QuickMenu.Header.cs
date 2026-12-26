@@ -43,6 +43,8 @@ public sealed partial class QuickMenu
     private Slot? _placeSlot;
     private QuickButton? _alertsButton;
     private QuickButton? _smallButton;
+    private QuickButton? _smallCoins;
+    private QuickButton? _bigCoins;
     private Slot? _statusPopover;
     private readonly List<(string Mode, RoundedPanel Plate, Text Name, Slot Check)> _statusRows = new();
     private string? _statusShown;
@@ -64,6 +66,7 @@ public sealed partial class QuickMenu
     {
         var row = QuickCentre.Row(head, "Row", 10f, MainAxisAlignment.Start, 8f, 14f);
         var made = _smallHead = BuildProfile(dash, row);
+        _smallCoins = CoinChip(dash, row);
         var time = QuickCentre.Box(row, "Time", 54f, 40f);
         time.AttachComponent<DrawBatchRoot>();
         var lines = QuickCentre.Column(time, "Lines", 2f);
@@ -106,11 +109,20 @@ public sealed partial class QuickMenu
         timeSize.StretchWidth.Value = false;
         timeSize.StretchHeight.Value = false;
         made.Clock = QuickCentre.Word(time, "Clock", Semibold, DashTheme.FontBody, DashTheme.Text);
+        _bigCoins = CoinChip(dash, row);
         _alertsButton = QuickButton.InRow(dash, row, "Alerts", "bell", LocaleText.Plain("0"), QuickButton.Look.Plain,
             () => SetAlertsOpen(!AlertsOpen), 15f, ActionColour.Of(ActionColour.Alerts));
         _alertsButton.SetTip(QuickLocale.TabAlerts.Resolve());
         _smallButton = QuickButton.InRow(dash, row, "SmallMenu", "minimize", QuickLocale.ToSmall, QuickButton.Look.Plain, OpenSmall, 14f);
         CloseButton(dash, row);
+    }
+
+    private QuickButton CoinChip(Dashboard dash, Slot row)
+    {
+        var chip = QuickButton.InRow(dash, row, "Coins", "coin", LocaleText.Plain(MarketCoins.Shown), QuickButton.Look.Plain,
+            () => MarketCoins.Open(_dash), 15f, MarketLook.Coin);
+        chip.SetShown(false);
+        return chip;
     }
 
     private static void CloseButton(Dashboard dash, Slot row)
@@ -285,6 +297,20 @@ public sealed partial class QuickMenu
             }
         }
         RefreshStatus();
+        RefreshCoins(_smallCoins);
+        RefreshCoins(_bigCoins);
+    }
+
+    private static void RefreshCoins(QuickButton? chip)
+    {
+        if (chip == null)
+            return;
+        bool offered = MarketCoins.Offered;
+        chip.SetShown(offered);
+        if (!offered)
+            return;
+        chip.SetText(MarketCoins.Shown);
+        chip.SetTip(MarketCoins.Tip);
     }
 
     private static string Short(string name) => name.Length <= 30 ? name : string.Concat(name.AsSpan(0, 29).TrimEnd(), "…");

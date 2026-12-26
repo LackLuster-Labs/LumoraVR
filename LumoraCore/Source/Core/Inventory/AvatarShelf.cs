@@ -17,6 +17,8 @@ public static class AvatarShelf
         Mine,
         Shared,
         Library,
+        // a market trial, worn straight from the listing, never an inventory item
+        Trial,
     }
 
     public enum Progress
@@ -27,8 +29,9 @@ public static class AvatarShelf
         Unreachable,
     }
 
-    // By = who shares it, empty for an own one. Folder = the name of the folder it lies in, empty at the top
-    public readonly record struct Avatar(InventoryEntry Entry, Origin From, string By = "", string Folder = "")
+    // By = who shares it, empty for an own one. Folder = the name of the folder it lies in, empty at the top. Ends = when
+    // a trial runs out, null for anything else
+    public readonly record struct Avatar(InventoryEntry Entry, Origin From, string By = "", string Folder = "", DateTime? Ends = null)
     {
         public string Id => Entry.Id;
         public string Name => Entry.Name;

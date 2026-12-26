@@ -19,6 +19,8 @@ public sealed partial class QuickHomePage : QuickPage
     private const float HeadingGap = 7f;
     private const float SectionGap = 12f;
     private const float LeastText = 11.5f;
+    // narrowest a go to tile gets when one more joins the row
+    private const float LeastGoTile = 80f;
 
     private sealed class Tile
     {
@@ -53,6 +55,8 @@ public sealed partial class QuickHomePage : QuickPage
     private float _cellWidth;
     private float _cellHeight = QuickTile.Height;
     private int _across = 4;
+    private int _goAcross = 4;
+    private float _goWidth;
     private float _height;
 
     public override LocaleText Title => Editing ? QuickEditLocale.Title : QuickLocale.TitleHome;
@@ -366,7 +370,12 @@ public sealed partial class QuickHomePage : QuickPage
         float width = _laidWidth = PageWidth;
         _across = width >= 400f ? 4 : width >= 290f ? 3 : 2;
         _cellWidth = (width - Gap * (_across - 1)) / _across;
-        int rows = Rows(_shown[0].Count) + Rows(_shown[1].Count);
+        // one go to tile past a full row squeezes in rather than sitting on a row of its own. not while editing, the
+        // drop spots and the add tile go by the plain grid
+        int go = _shown[(int)QuickLayout.Group.Go].Count;
+        _goAcross = !Editing && go == _across + 1 && (width - Gap * _across) / go >= LeastGoTile ? go : _across;
+        _goWidth = (width - Gap * (_goAcross - 1)) / _goAcross;
+        int rows = Rows(go, _goAcross) + Rows(_shown[(int)QuickLayout.Group.Do].Count, _across);
         // 2 units off each tile so three rows and the card under them still fit the page
         _cellHeight = !Editing && rows == 3 ? QuickTile.Height - 2f : QuickTile.Height;
         float top = 0f;
@@ -394,7 +403,7 @@ public sealed partial class QuickHomePage : QuickPage
             _moving = true;
     }
 
-    private int Rows(int cells) => (cells + _across - 1) / _across;
+    private static int Rows(int cells, int across) => (cells + across - 1) / across;
 
     private float LaySection(QuickLayout.Group group, float top, bool instant)
     {
@@ -414,6 +423,9 @@ public sealed partial class QuickHomePage : QuickPage
         LayPutLast(group, top);
         top += HeadingHeight + HeadingGap;
         _tilesTop[i] = top;
+        bool go = group == QuickLayout.Group.Go;
+        int across = go ? _goAcross : _across;
+        float wide = go ? _goWidth : _cellWidth;
         int cell = 0;
         foreach (var id in ids)
         {
@@ -423,24 +435,26 @@ public sealed partial class QuickHomePage : QuickPage
             // skips the cell the held tile would land in
             if (_hand != null && _overGroup == group && cell == _overIndex)
                 cell++;
-            Aim(tile, cell++, top);
+            Aim(tile, cell++, top, across, wide);
         }
         if (_hand != null && _overGroup == group && cell <= _overIndex)
             cell++;
         cell = LayEditingCells(group, cell, top, instant);
-        int rows = Rows(cell);
+        int rows = Rows(cell, across);
         top += rows > 0 ? rows * (_cellHeight + Gap) - Gap : 0f;
         _sectionEnd[i] = top;
         return top;
     }
 
-    private float2 CellAt(int cell, float top)
-        => new(cell % _across * (_cellWidth + Gap), top + cell / _across * (_cellHeight + Gap));
+    private float2 CellAt(int cell, float top) => CellAt(cell, top, _across, _cellWidth);
 
-    private void Aim(Tile tile, int cell, float top)
+    private float2 CellAt(int cell, float top, int across, float wide)
+        => new(cell % across * (wide + Gap), top + cell / across * (_cellHeight + Gap));
+
+    private void Aim(Tile tile, int cell, float top, int across, float wide)
     {
-        tile.Goal = CellAt(cell, top);
-        tile.Size = new float2(_cellWidth, _cellHeight);
+        tile.Goal = CellAt(cell, top, across, wide);
+        tile.Size = new float2(wide, _cellHeight);
         if (tile.Placed)
             return;
         tile.Placed = true;

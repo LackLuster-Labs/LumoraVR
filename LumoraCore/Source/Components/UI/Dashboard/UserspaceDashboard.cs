@@ -1302,6 +1302,7 @@ public class UserspaceDashboard : UIComponent
         dash.AddScreen<ProfileScreen>(PeopleLocale.EditProfile.Resolve(), ActionColour.Of(ActionColour.Profile), showInNav: false, icon: "pencil");
         dash.AddScreen<InventoryScreen>("Dash.Screen.Inventory".AsLocale("Inventory").Resolve(), ActionColour.Of(ActionColour.Inventory),
             icon: "inventory");
+        dash.AddScreen<MarketScreen>(MarketLocale.Title.Resolve(), ActionColour.Of(ActionColour.Market), icon: "market");
         dash.AddScreen<SessionScreen>("Dash.Screen.Session".AsLocale("Session").Resolve(), ActionColour.Of(ActionColour.Session), icon: "session");
         // only where the desktop can be reached, so not under Wine and not without a display server -xlinka
         if (Lumora.Core.Desktop.DesktopPlatform.IsSupported)

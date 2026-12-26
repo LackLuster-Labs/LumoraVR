@@ -20,6 +20,7 @@ public static class RingHints
     public static readonly LocaleText Destroy = "ContextMenu.Hint.Destroy".AsLocale("Takes it out of this world");
     public static readonly LocaleText Duplicate = "ContextMenu.Hint.Duplicate".AsLocale("Makes a second one just like it");
     public static readonly LocaleText MakePackage = "ContextMenu.Hint.Package".AsLocale("A file you can share or sell");
+    public static readonly LocaleText Share = "ContextMenu.Hint.Share".AsLocale("Make a package or put it on the Market");
     public static readonly LocaleText GoLimp = "ContextMenu.Hint.GoLimp".AsLocale("Falls over and lies there");
     public static readonly LocaleText GetUp = "ContextMenu.Hint.GetUp".AsLocale("Stands up on its own again");
     public static readonly LocaleText EquipTool = "ContextMenu.Hint.EquipTool".AsLocale("Takes it in your hand to use");

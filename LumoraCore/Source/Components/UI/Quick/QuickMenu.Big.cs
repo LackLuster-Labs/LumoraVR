@@ -27,6 +27,7 @@ public sealed partial class QuickMenu
         Social,
         Avatars,
         Inventory,
+        Market,
         Groups,
         Settings,
     }
@@ -41,7 +42,7 @@ public sealed partial class QuickMenu
         Blocked,
     }
 
-    private const int BigCount = 7;
+    private const int BigCount = 8;
 
     private Slot? _big;
     private RectTransform? _bigRect;
@@ -210,6 +211,7 @@ public sealed partial class QuickMenu
         _bigTabs.Add("friends", ActionColour.Of(ActionColour.Friends), QuickLocale.TabSocial);
         _bigTabs.Add("avatar", ActionColour.Of(ActionColour.Avatar), QuickLocale.Avatars);
         _bigTabs.Add("inventory", ActionColour.Of(ActionColour.Inventory), QuickLocale.Inventory);
+        _bigTabs.Add("market", ActionColour.Of(ActionColour.Market), MarketLocale.Title);
         _bigTabs.Add("groups", ActionColour.Of(ActionColour.Groups), QuickLocale.Groups);
         _bigTabs.Add("settings", ActionColour.Of(ActionColour.Settings), QuickLocale.TabSettings);
 
@@ -226,6 +228,7 @@ public sealed partial class QuickMenu
         AddBigPage<BigSocialPage>(BigTab.Social);
         AddBigPage<BigAvatarsPage>(BigTab.Avatars);
         AddBigPage<BigScreenPage>(BigTab.Inventory).Holds = typeof(InventoryScreen);
+        AddBigPage<BigScreenPage>(BigTab.Market).Holds = typeof(MarketScreen);
         AddBigPage<BigScreenPage>(BigTab.Groups).Holds = typeof(GroupsScreen);
         AddBigPage<BigScreenPage>(BigTab.Settings).Holds = typeof(SettingsScreen);
         _big.ActiveSelf.Value = false;

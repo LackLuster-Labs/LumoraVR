@@ -125,8 +125,12 @@ public static class MarketPublish
             grant = made;
         }
 
-        say(MarketPublishStep.Turning, MarketCoreLocale.Turning, null);
-        var spin = await MarketSpinCapture.CaptureAsync(slot).ConfigureAwait(false);
+        var spin = draft.Spin;
+        if (spin == null)
+        {
+            say(MarketPublishStep.Turning, MarketCoreLocale.Turning, null);
+            spin = await MarketSpinCapture.CaptureAsync(slot).ConfigureAwait(false);
+        }
         var card = await Photos.ItemThumbnail.CaptureAsync(slot).ConfigureAwait(false);
 
         say(MarketPublishStep.Saving, MarketCoreLocale.Saving, null);

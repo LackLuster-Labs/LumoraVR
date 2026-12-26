@@ -32,6 +32,7 @@ internal sealed class BigAvatarCard
     private readonly Slot _pillCheck;
     private readonly Text _pillWord;
     private readonly Slot _star;
+    private readonly Slot _trial;
     private readonly color _hue;
     private BigAvatarPictures.Picture? _picture;
     private string? _heldHash;
@@ -71,6 +72,13 @@ internal sealed class BigAvatarCard
         star.Tint.Value = DashTheme.Warning;
         _star.ActiveSelf.Value = false;
 
+        // a trial wears its word where an own avatar would wear its star, top left so the two never meet
+        _trial = SettingsUI.Child(host, "Trial", new float2(0f, 1f), new float2(0f, 1f),
+            new float2(Inset + PillInset, -(Inset + PillInset + Star)), new float2(Inset + PillInset + 52f, -(Inset + PillInset)));
+        SettingsUI.Panel(_trial, BigPaint.Mix(DashTheme.Field, Market.MarketSheet.Hue, 0.35f), Market.MarketSheet.Hue, Star * 0.5f);
+        SettingsUI.FillLabel(_trial, "Word", semibold, DashTheme.FontLabel, DashTheme.Text).HitTarget.Value = false;
+        _trial.ActiveSelf.Value = false;
+
         _name = SettingsUI.Label(host, "Name", bold, 14f, DashTheme.Text, TextHorizontalAlignment.Left,
             float2.Zero, new float2(1f, 0f), new float2(Inset + 6f, 22f), new float2(-(Inset + 4f), 41f));
         _name.HitTarget.Value = false;
@@ -80,9 +88,10 @@ internal sealed class BigAvatarCard
 
         Button = host.AttachComponent<RoundedButton>();
         Button.CornerRadius.Value = DashTheme.RadiusCard;
+        // a trial has nothing but Wear, so its picture opens no page of things to do with it
         Button.Clicked += (_, _) =>
         {
-            if (Avatar is { } avatar)
+            if (Avatar is { } avatar && avatar.From != AvatarShelf.Origin.Trial)
                 _page.OpenAvatar(avatar.Id);
         };
         Button.HoverEntered += _ => { _hovered = true; Paint(); };
@@ -129,13 +138,17 @@ internal sealed class BigAvatarCard
     {
         if (Avatar is not { } avatar)
             return;
-        _worn = AvatarWear.IsWorn(avatar.Entry);
+        bool trial = avatar.From == AvatarShelf.Origin.Trial;
+        _worn = trial ? MarketTrial.WornIn(AvatarWear.FocusedWorld)?.Listing == avatar.Id : AvatarWear.IsWorn(avatar.Entry);
+        ListingStyle.SetActive(_trial, trial);
+        if (trial)
+            ListingStyle.SetText(_trial.GetComponentInChildren<Text>()!, Market.MarketTrialStrip.Badge.Resolve());
         bool coming = _page.ComingId == avatar.Id;
         ListingStyle.SetText(_pillWord, (coming ? BigAvatarLocale.Working : _worn ? BigAvatarLocale.Wearing : BigAvatarLocale.Wear).Resolve());
         ListingStyle.SetActive(_pillCheck, _worn && !coming);
         ListingStyle.SetInteractable(_pillButton, !_page.Coming);
         ListingStyle.SetText(_line, _page.LineFor(avatar));
-        ListingStyle.SetActive(_star, Favourites.IsFavourite(FavouriteKind.Avatar, avatar.Entry));
+        ListingStyle.SetActive(_star, !trial && Favourites.IsFavourite(FavouriteKind.Avatar, avatar.Entry));
         _art.Refresh();
         Paint();
     }

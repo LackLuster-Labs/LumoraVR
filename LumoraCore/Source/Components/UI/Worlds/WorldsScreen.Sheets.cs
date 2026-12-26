@@ -14,7 +14,7 @@ namespace Lumora.Core.Components.UI;
 
 // sheets stand beside the rows in the window and by themselves in the simple menu, each is built the first time
 // its asked for - xlinka
-public sealed partial class WorldsScreen
+public sealed partial class WorldsScreen : ISheetHost
 {
     private const float SheetPad = 16f;
 
@@ -173,6 +173,8 @@ public sealed partial class WorldsScreen
     }
 
     internal void Redraw() => MarkDirty();
+
+    void ISheetHost.Redraw() => MarkDirty();
 
     public override void SwapLines(Dictionary<string, string> keys)
     {
