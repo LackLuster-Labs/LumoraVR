@@ -1186,7 +1186,7 @@ public sealed class InputBindingMap
     }
 
     // the stick's bindings on Move, Turn and Fly are replaced by the role's, other bindings on the three stay
-    // a TurnOnly stick's forward/back is the fly axis, like the stock right stick
+    // a TurnOnly stick's forward/back is the fly axis like the stock right stick, unless EngineSettings.StickFlies is off
     public void SetStickRole(Chirality side, StickRole role)
     {
         if (role == StickRole.Custom || (side != Chirality.Left && side != Chirality.Right))
@@ -1200,7 +1200,7 @@ public sealed class InputBindingMap
             _ => null,
         };
         InputBinding? turn = role is StickRole.WalkAndTurn or StickRole.TurnOnly ? new InputBinding(stick, BindingAxis.X) : null;
-        InputBinding? fly = role == StickRole.TurnOnly ? new InputBinding(stick, BindingAxis.Y) : null;
+        InputBinding? fly = role == StickRole.TurnOnly && EngineSettings.StickFlies ? new InputBinding(stick, BindingAxis.Y) : null;
 
         bool moved = Rebind(Locomotion.Move, stick, move);
         bool turned = Rebind(Locomotion.Turn, stick, turn);
@@ -1217,6 +1217,37 @@ public sealed class InputBindingMap
             Locomotion.Turn.IsOverridden |= !stock;
         if (flew)
             Locomotion.Fly.IsOverridden |= !stock;
+        BindingsChanged?.Invoke(null);
+    }
+
+    // whether a Turn Only stick's forward and back feed Fly. a stick in any other role has no fly to take or give
+    public bool StickFlies()
+    {
+        bool any = false;
+        foreach (var side in new[] { Chirality.Left, Chirality.Right })
+        {
+            if (ReadStickRole(side) != StickRole.TurnOnly)
+                continue;
+            if ((PartsOf(Locomotion.Fly, ControlRef.VR(side, InputControlCatalog.VRStick)) & StickParts.Forward) != 0)
+                return true;
+            any = true;
+        }
+        return !any && EngineSettings.StickFlies;
+    }
+
+    public void SetStickFlies(bool on)
+    {
+        bool changed = false;
+        foreach (var side in new[] { Chirality.Left, Chirality.Right })
+        {
+            if (ReadStickRole(side) != StickRole.TurnOnly)
+                continue;
+            var stick = ControlRef.VR(side, InputControlCatalog.VRStick);
+            changed |= Rebind(Locomotion.Fly, stick, on ? new InputBinding(stick, BindingAxis.Y) : null);
+        }
+        if (!changed)
+            return;
+        Locomotion.Fly.IsOverridden |= !on;
         BindingsChanged?.Invoke(null);
     }
 

@@ -1344,6 +1344,14 @@ public static class EngineSettings
         set => SetValue(ref _stillWithBothHandsBusy, value);
     }
 
+    // machine-local like the bindings it writes, see InputBindingMap.SetStickFlies
+    private static bool _stickFlies = true;
+    public static bool StickFlies
+    {
+        get => _stickFlies;
+        set => SetValue(ref _stickFlies, value);
+    }
+
     private static MovementDirection _movementDirection = MovementDirection.Head;
     public static MovementDirection MovementDirection
     {
@@ -2138,6 +2146,7 @@ public static class EngineSettings
     private const string KeyFreeHandTankControls = "Engine.Comfort.FreeHandTankControls";
     private const string KeyStillWithBothHandsBusy = "Engine.Comfort.StillWithBothHandsBusy";
     private const string KeyMovementDirection = "Engine.Comfort.MovementDirection";
+    private const string KeyStickFlies = "Engine.Comfort.StickFlies";
     private const string KeyHandGrabMode = "Engine.Input.HandGrabMode";
     private const string KeyPhysicsGrab = "Engine.Input.PhysicsGrab";
     private const string KeyHandPosesOnItems = "Engine.Input.HandPosesOnItems";
@@ -2590,6 +2599,7 @@ public static class EngineSettings
             _freeHandTankControls = Settings.ReadValue(KeyFreeHandTankControls, _freeHandTankControls);
             _stillWithBothHandsBusy = Settings.ReadValue(KeyStillWithBothHandsBusy, _stillWithBothHandsBusy);
             _movementDirection = ReadEnum(KeyMovementDirection, _movementDirection);
+            _stickFlies = Settings.ReadValue(KeyStickFlies, _stickFlies);
             _handGrabMode = ReadEnum(KeyHandGrabMode, _handGrabMode);
             if (!Enum.IsDefined(_handGrabMode)) _handGrabMode = HandGrabMode.Palm;
             _physicsGrab = Settings.ReadValue(KeyPhysicsGrab, _physicsGrab);
@@ -2878,6 +2888,7 @@ public static class EngineSettings
         yield return (KeyFreeHandTankControls, Text(_freeHandTankControls));
         yield return (KeyStillWithBothHandsBusy, Text(_stillWithBothHandsBusy));
         yield return (KeyMovementDirection, _movementDirection.ToString());
+        yield return (KeyStickFlies, Text(_stickFlies));
         yield return (KeyHandGrabMode, _handGrabMode.ToString());
         yield return (KeyPhysicsGrab, Text(_physicsGrab));
         yield return (KeyHandPosesOnItems, Text(_handPosesOnItems));

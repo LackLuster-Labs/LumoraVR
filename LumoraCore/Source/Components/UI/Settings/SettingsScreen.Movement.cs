@@ -52,7 +52,18 @@ public sealed partial class SettingsScreen
         StickRow(path, "leftstick", "Settings.Movement.LeftStick".AsLocale("Left Stick"), Input.Chirality.Left,
             "Settings.Movement.LeftStick.Hint".AsLocale("Walk with either stick or both. Walk and Turn turns when the stick goes sideways"));
         StickRow(path, "rightstick", "Settings.Movement.RightStick".AsLocale("Right Stick"), Input.Chirality.Right,
-            "Settings.Movement.RightStick.Hint".AsLocale("Turn Only flies up and down in noclip with forward and back"));
+            "Settings.Movement.RightStick.Hint".AsLocale("Turn Only flies up and down with forward and back unless you turn that off below"));
+        _entries.Add(path, new ListingToggle("stickflies", "Settings.Movement.StickFlies".AsLocale("Fly Up and Down with the Stick"))
+        {
+            Read = () => Engine.Current?.InputInterface?.Actions?.StickFlies() ?? EngineSettings.StickFlies,
+            Write = on =>
+            {
+                EngineSettings.StickFlies = on;
+                Engine.Current?.InputInterface?.Actions?.SetStickFlies(on);
+                PersistBindings();
+            },
+            DetailText = "Settings.Movement.StickFlies.Hint".AsLocale("Forward and back on a Turn Only stick climb and sink. Off, you fly where you look"),
+        });
         Opens(path, "handsbusy", "Settings.Movement.HandsBusy".AsLocale("Sticks While You Hold Something"),
             "Settings.Movement.HandsBusy.Hint".AsLocale("What the sticks do in VR while a hand holds something with its laser or uses a tool with Secondary"), null, inside =>
             {
