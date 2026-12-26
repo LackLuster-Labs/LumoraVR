@@ -57,6 +57,10 @@ public sealed partial class SettingsScreen
             () => EngineSettings.ImperialUnits, v => EngineSettings.ImperialUnits = v,
             "Settings.Interface.ImperialUnits.Hint".AsLocale("Feet and inches instead of metres"));
 
+        // the page cards before the feedback rows, so the way to the team ends the page
+        Cards(path, MoreLabel);
+        BuildFeedbackRows(path);
+
         BuildVideoPage();
 
         BuildFavouriteRows();
