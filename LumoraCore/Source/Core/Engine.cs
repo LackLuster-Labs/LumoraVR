@@ -507,6 +507,7 @@ public class Engine : IDisposable
                 {
                     ShareInbox.Start();
                     AccountEmail.Attach(CDNClient);
+                    Wallet.Attach(CDNClient);
                     OnlinePresence.Attach(CDNClient);
                     // friends, requests, blocks and chats come in with the account through the client. presence goes out
                     // to friends from the focused world -xlinka
