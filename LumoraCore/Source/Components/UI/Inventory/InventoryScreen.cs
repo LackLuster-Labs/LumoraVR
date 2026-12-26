@@ -1563,7 +1563,8 @@ public sealed partial class InventoryScreen : WidgetScreen, IDashboardKeyInput
             SetStatus(InventoryScreenLocale.AvatarRefused(reason ?? InventoryScreenLocale.NotAllowed.Resolve()).Resolve(), DashTheme.Warning);
             return;
         }
-        if (Lumora.Core.AvatarWear.OwnItem(world) is not { } own)
+        // a Market copy stays as it came, a save of it always goes in as a new item
+        if (Lumora.Core.AvatarWear.OwnItem(world) is not { Market: false } own)
         {
             SaveAvatarNew(world, avatar);
             return;

@@ -270,6 +270,22 @@ public static class MarketLicences
             _ = RefreshMineAsync(force: true);
     }
 
+    // the free get: an own licence and the current version copied into the inventory folder Market. a repeat fetches
+    // the newer version
+    public static async Task<ApiResponse<MarketGot>> GetAsync(string listingId)
+    {
+        var client = Client;
+        if (client == null || !client.IsAuthenticated)
+            return ApiResponse<MarketGot>.Fail(HttpStatusCode.Unauthorized, "Not signed in");
+        var answer = await client.GetMarketItem(listingId).ConfigureAwait(false);
+        if (answer is { Success: true, Data: { } got })
+        {
+            Noted(new MarketLicenceInfo { Listing = listingId, Kind = MarketLicenceKinds.Own, Version = got.Version, GotAt = DateTime.UtcNow });
+            InventorySync.Touch();
+        }
+        return answer;
+    }
+
     // OTHER ACCOUNTS
 
     // under Gate

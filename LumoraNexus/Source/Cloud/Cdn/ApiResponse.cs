@@ -460,6 +460,9 @@ public record InventoryItemInfo
     [JsonPropertyName("missingParts")] public List<string>? MissingParts { get; init; }
     // the caller's role in the group does not let them open or spawn it, FileHash comes empty
     [JsonPropertyName("locked")] public bool Locked { get; init; }
+    // a Market-folder copy, the listing and version it came from. the service keeps it as it came
+    [JsonPropertyName("marketListing")] public string? MarketListing { get; init; }
+    [JsonPropertyName("marketVersion")] public int? MarketVersion { get; init; }
 }
 
 public record InventoryDeleteMark

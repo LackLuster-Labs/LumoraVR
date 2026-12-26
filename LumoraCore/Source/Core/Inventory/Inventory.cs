@@ -64,6 +64,8 @@ public readonly struct InventoryEntry
     public long Version { get; init; }
     // a group's item or world this account's role there may not spawn or open, sent without its file
     public bool Locked { get; init; }
+    // a Market-folder copy names its listing. the service keeps it as it came, a changed one saves as a new item
+    public string? MarketListing { get; init; }
 
     public bool IsBroken => MissingParts is { Count: > 0 };
     public bool IsFolder => Kind == InventoryEntryKind.Folder;
@@ -202,6 +204,7 @@ public static partial class Inventory
                 MissingParts = missing,
                 Version = item.Version,
                 Locked = item.Locked,
+                MarketListing = item.MarketListing,
             });
             // the accounts own item, whatever parts this machine still has get re-uploaded
             if (missing != null && string.IsNullOrEmpty(ownerId) && item.Link == null)
@@ -246,6 +249,7 @@ public static partial class Inventory
             MissingParts = MissingOf(item.MissingParts),
             Version = item.Version,
             Locked = item.Locked,
+            MarketListing = item.MarketListing,
         };
     }
 

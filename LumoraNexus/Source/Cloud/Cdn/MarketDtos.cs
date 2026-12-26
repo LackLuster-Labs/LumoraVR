@@ -60,6 +60,17 @@ public static class MarketErrors
     public const string RightsNeeded = "rights_needed";
     public const string BadItem = "bad_item";
     public const string MatureLocked = "mature_locked";
+    public const string NotFound = "not_found";
+    // that reserved id is a listing already
+    public const string Published = "published";
+    public const string Owned = "owned";
+    public const string TakenDown = "taken_down";
+    public const string StoreSuspended = "store_suspended";
+    public const string TooMany = "too_many";
+    public const string Quota = "quota";
+    public const string NotUploaded = "not_uploaded";
+    // an inventory save over a Market-folder copy, the copy stays as it came
+    public const string MarketCopy = "market-copy";
 }
 
 public static class MarketLimits
@@ -116,8 +127,10 @@ public record MarketDetail : MarketCard
     [JsonPropertyName("visibility")] public string Visibility { get; init; } = MarketVisibility.Listed;
     [JsonPropertyName("state")] public string State { get; init; } = "active";
     [JsonPropertyName("canEdit")] public bool CanEdit { get; init; }
-    // staff hid it. only its owner and staff ever get a hidden one
+    // staff hid it or a takedown holds it. only its owner and staff ever get a hidden one
     [JsonPropertyName("hidden")] public bool Hidden { get; init; }
+    // "takedown" for a takedown
+    [JsonPropertyName("hiddenReason")] public string? HiddenReason { get; init; }
     // version of the asking account's copy, null when it has none
     [JsonPropertyName("haveVersion")] public int? HaveVersion { get; init; }
 
@@ -143,6 +156,8 @@ public record MarketSearch
     public string Sort { get; init; } = MarketSorts.New;
     public int Page { get; init; } = 1;
     public string? Mature { get; init; }
+    // the Featured shelf
+    public bool? Featured { get; init; }
 }
 
 public record MarketStore
@@ -158,6 +173,8 @@ public record MarketStore
     // how many listings it shows
     [JsonPropertyName("listed")] public int Listed { get; init; }
     [JsonPropertyName("canEdit")] public bool CanEdit { get; init; }
+    // only ever true to its owner and staff, anyone else gets no store
+    [JsonPropertyName("suspended")] public bool Suspended { get; init; }
 }
 
 public record MarketStoreDraft
@@ -207,17 +224,17 @@ public record MarketVersionDraft
     public int? SpinFrames { get; init; }
 }
 
-// only set fields are sent. protection changes go through a new version, never here
+// only set fields are sent. protection, picture and spin go through a new version, never here
 public record MarketListingEdit
 {
     public string? Name { get; init; }
+    public string? Visibility { get; init; }
     public string? Description { get; init; }
     public IReadOnlyList<string>? Tags { get; init; }
     public bool? Mature { get; init; }
     public int? Price { get; init; }
     // 0 clears the trial
     public int? TrialDays { get; init; }
-    public string? PictureHash { get; init; }
 }
 
 // get and buy both answer with the copy put in the inventory folder Market
@@ -233,6 +250,7 @@ public record MarketTrialGrant
     [JsonPropertyName("kind")] public string Kind { get; init; } = MarketLicenceKinds.Trial;
     [JsonPropertyName("endsAt")] public DateTime EndsAt { get; init; }
     [JsonPropertyName("itemHash")] public string ItemHash { get; init; } = "";
+    [JsonPropertyName("version")] public int Version { get; init; }
 }
 
 public record MarketItemRecord

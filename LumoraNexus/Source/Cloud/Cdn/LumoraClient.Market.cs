@@ -35,6 +35,8 @@ public sealed partial class LumoraClient
             Add("tags", string.Join(',', tags.Where(tag => !string.IsNullOrWhiteSpace(tag))));
         Add("store", search.Store);
         Add("mature", search.Mature);
+        if (search.Featured != null)
+            query.Add($"featured={(search.Featured.Value ? "true" : "false")}");
         return MarketCall<MarketPage>(HttpMethod.Get, $"{MarketRoot}/search?{string.Join('&', query)}");
     }
 
@@ -78,12 +80,12 @@ public sealed partial class LumoraClient
                 body[key] = value;
         }
         Set("name", edit.Name);
+        Set("visibility", edit.Visibility);
         Set("description", edit.Description);
         Set("tags", edit.Tags?.ToList());
         Set("mature", edit.Mature);
         Set("price", edit.Price);
         Set("trialDays", edit.TrialDays);
-        Set("pictureHash", edit.PictureHash);
         return MarketCall<MarketDetail>(HttpMethod.Patch, ListingRoute(listingId), body);
     }
 
@@ -133,6 +135,10 @@ public sealed partial class LumoraClient
             query += $"&kind={Uri.EscapeDataString(kind)}";
         return MarketCall<MarketPage>(HttpMethod.Get, $"{MarketRoot}/stores/{Uri.EscapeDataString(storeId)}/listings?{query}");
     }
+
+    // 404 no_store when the account has none, or its store is suspended
+    public Task<ApiResponse<MarketStore>> GetMarketStoreOf(string accountId)
+        => MarketCall<MarketStore>(HttpMethod.Get, $"{MarketRoot}/stores/of/{Uri.EscapeDataString(accountId)}");
 
     // 404 no_store when this account has none yet
     public Task<ApiResponse<MarketStore>> GetMyMarketStore()
