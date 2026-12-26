@@ -99,11 +99,21 @@ public partial class DashboardToggle : Node
 					if (dash.FeedKey(key.Keycode == Key.V ? DashboardKey.Paste : DashboardKey.Copy))
 						GetViewport()?.SetInputAsHandled();
 				}
+				else if (!key.Echo && key.Keycode == Key.A && dash.FeedKey(DashboardKey.SelectAll))
+					GetViewport()?.SetInputAsHandled();
 				return;
 			}
 			if (key.Keycode == Key.Backspace)
 			{
-				if (dash.FeedSearchBackspace())
+				bool word = key.CtrlPressed && !key.AltPressed;
+				if (word ? dash.FeedKey(DashboardKey.DeleteWord) : dash.FeedSearchBackspace())
+					GetViewport()?.SetInputAsHandled();
+				return;
+			}
+			// ctrl + tab is the next world, ctrl + shift + tab the one before
+			if (key.Keycode == Key.Tab && !key.CtrlPressed && !key.AltPressed && !key.MetaPressed)
+			{
+				if (dash.FeedKey(key.ShiftPressed ? DashboardKey.TabBack : DashboardKey.Tab))
 					GetViewport()?.SetInputAsHandled();
 				return;
 			}

@@ -469,16 +469,18 @@ public sealed partial class DesktopScreen : WidgetScreen, IDashboardKeyInput
 
     public bool ConsumeEscape() => ConsumeKey(DesktopKey.Escape);
 
-    public bool ConsumeKey(DashboardKey key) => ConsumeKey(key switch
+    // a key with no desktop twin stays unconsumed, ctrl + backspace falls back to a backspace that way
+    public bool ConsumeKey(DashboardKey key) => key switch
     {
-        DashboardKey.Tab => DesktopKey.Tab,
-        DashboardKey.Left => DesktopKey.Left,
-        DashboardKey.Right => DesktopKey.Right,
-        DashboardKey.Up => DesktopKey.Up,
-        DashboardKey.Down => DesktopKey.Down,
-        DashboardKey.Copy => DesktopKey.Copy,
-        _ => DesktopKey.Paste,
-    });
+        DashboardKey.Tab => ConsumeKey(DesktopKey.Tab),
+        DashboardKey.Left => ConsumeKey(DesktopKey.Left),
+        DashboardKey.Right => ConsumeKey(DesktopKey.Right),
+        DashboardKey.Up => ConsumeKey(DesktopKey.Up),
+        DashboardKey.Down => ConsumeKey(DesktopKey.Down),
+        DashboardKey.Copy => ConsumeKey(DesktopKey.Copy),
+        DashboardKey.Paste => ConsumeKey(DesktopKey.Paste),
+        _ => false,
+    };
 
     private bool ConsumeKey(DesktopKey key)
     {

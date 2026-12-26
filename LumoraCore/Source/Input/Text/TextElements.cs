@@ -31,6 +31,17 @@ internal static class TextElements
 
     public static string RemoveLast(string text) => text[..Previous(text, text.Length)];
 
+    // ctrl + backspace at the end, same word rule as the text fields: letters, digits and underscores
+    public static string RemoveLastWord(string text)
+    {
+        int i = text.Length;
+        while (i > 0 && !IsWordChar(text[i - 1])) i--;
+        while (i > 0 && IsWordChar(text[i - 1])) i--;
+        return text[..Floor(text, i)];
+    }
+
+    private static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c == '_';
+
     // a name's first shown character, a whole emoji or accented letter, never half a surrogate pair. that half
     // took down the canvas drawing it - xlinka
     public static string First(string text)

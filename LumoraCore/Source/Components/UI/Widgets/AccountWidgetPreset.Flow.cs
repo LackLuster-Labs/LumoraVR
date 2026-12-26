@@ -336,6 +336,7 @@ public sealed partial class AccountWidgetPreset
         ForgetTyped();
         _setup = null;
         _focus = Focus.None;
+        _selectedAll = Focus.None;
         SetActive(_flowBackdrop, false);
         SetActive(_flowPanel, false);
         _flowContent?.Destroy();
@@ -392,6 +393,7 @@ public sealed partial class AccountWidgetPreset
             FlowPage.TwoFactorSetup => Focus.Totp,
             _ => Focus.None,
         };
+        _selectedAll = Focus.None;
         UpdateFlowFields();
         Repaint();
     }
@@ -474,6 +476,7 @@ public sealed partial class AccountWidgetPreset
             focus == Focus.Totp ? MonoFont : null);
         field.Text.WordWrap.Value = false;
         field.Text.KeepCaretVisible.Value = true;
+        field.Text.SelectionColor.Value = DashTheme.Accent.WithAlpha(0.35f);
         field.Button.Clicked += (_, _) => SetFocus(focus);
         var hintText = Label(page, focus + "Hint", hint.Resolve(), 12f, DashTheme.TextMuted, TextHorizontalAlignment.Left,
             new float2(0f, 1f), new float2(1f, 1f), new float2(DialogPad + left, -(top + FieldHeight + 20f)),
@@ -550,6 +553,7 @@ public sealed partial class AccountWidgetPreset
     {
         if (_focus == Focus.None || char.IsControl(c) || _flowBusy)
             return true;
+        string? kept = TakeSelection();
         switch (_focus)
         {
             case Focus.NewName when _newName.Length < NameMax:
@@ -574,6 +578,7 @@ public sealed partial class AccountWidgetPreset
                 _replaceCode += c;
                 break;
         }
+        KeepIfRefused(kept);
         _flowErrors.Remove(_focus);
         UpdateFlowFields();
         Repaint();
@@ -584,29 +589,32 @@ public sealed partial class AccountWidgetPreset
     {
         if (_flowBusy)
             return true;
-        switch (_focus)
+        if (TakeSelection() == null)
         {
-            case Focus.NewName:
-                _newName = Chop(_newName);
-                break;
-            case Focus.NewEmail:
-                _newEmail = Chop(_newEmail);
-                break;
-            case Focus.NewPassword:
-                _newPassword = Chop(_newPassword);
-                break;
-            case Focus.NewConfirm:
-                _newConfirm = Chop(_newConfirm);
-                break;
-            case Focus.Totp:
-                _totp = Chop(_totp);
-                break;
-            case Focus.CurrentPassword:
-                _currentPassword = Chop(_currentPassword);
-                break;
-            case Focus.ReplaceCode:
-                _replaceCode = Chop(_replaceCode);
-                break;
+            switch (_focus)
+            {
+                case Focus.NewName:
+                    _newName = Chop(_newName);
+                    break;
+                case Focus.NewEmail:
+                    _newEmail = Chop(_newEmail);
+                    break;
+                case Focus.NewPassword:
+                    _newPassword = Chop(_newPassword);
+                    break;
+                case Focus.NewConfirm:
+                    _newConfirm = Chop(_newConfirm);
+                    break;
+                case Focus.Totp:
+                    _totp = Chop(_totp);
+                    break;
+                case Focus.CurrentPassword:
+                    _currentPassword = Chop(_currentPassword);
+                    break;
+                case Focus.ReplaceCode:
+                    _replaceCode = Chop(_replaceCode);
+                    break;
+            }
         }
         UpdateFlowFields();
         Repaint();

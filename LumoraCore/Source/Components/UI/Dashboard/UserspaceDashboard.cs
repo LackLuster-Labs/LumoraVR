@@ -929,6 +929,8 @@ public class UserspaceDashboard : UIComponent
     {
         if (KeyScreen is IDashboardKeyInput k && k.ConsumeKey(key))
             return true;
+        if (key == DashboardKey.DeleteWord)
+            return FeedSearchBackspace();
         if (key == DashboardKey.Copy && KeyScreen is IDashboardKeyInput { HasFieldFocus: true, CopyText: { } copied })
         {
             Engine.Current?.InputInterface?.ClipboardText?.SetText(copied);

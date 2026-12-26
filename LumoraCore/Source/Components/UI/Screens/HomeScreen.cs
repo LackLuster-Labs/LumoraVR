@@ -515,6 +515,8 @@ public sealed class HomeScreen : WidgetScreen, IDashboardKeyInput
 
     public bool ConsumeEscape() => Account?.ConsumeEscape() ?? false;
 
+    public bool ConsumeKey(DashboardKey key) => Account?.ConsumeKey(key) ?? false;
+
     // modal and backdrop belong to the canvas root so hiding Home must close them explicitly - xlinka
     protected override void OnHide()
     {

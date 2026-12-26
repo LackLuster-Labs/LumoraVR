@@ -110,6 +110,9 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
     private bool _busy;
     private bool _dialogOpen;
     private Focus _focus = Focus.None;
+    // ctrl + a, the whole of this field goes on the next key. only counts while it is still the focused one
+    private Focus _selectedAll = Focus.None;
+    private string _noField = string.Empty;
 
     private Slot? _signedOutRoot;
     private Slot? _signedInRoot;
@@ -585,6 +588,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
             new float2(10f, 0f), new float2(-10f, 0f));
         field.Text.WordWrap.Value = false;
         field.Text.KeepCaretVisible.Value = true;
+        field.Text.SelectionColor.Value = DashTheme.Accent.WithAlpha(0.35f);
         return field;
     }
 
@@ -611,6 +615,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
         _password = string.Empty;
         _code = string.Empty;
         _focus = Focus.None;
+        _selectedAll = Focus.None;
         UpdateFields();
         Repaint();
     }
@@ -704,6 +709,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
     private void SetFocus(Focus focus)
     {
         _focus = focus;
+        _selectedAll = Focus.None;
         UpdateFields();
         Repaint();
     }
@@ -733,6 +739,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
             ListingStyle.SetTextColor(field.Text, DashTheme.Text);
         }
         field.Text.CaretPosition.Value = focused ? value.Length : -1;
+        field.Text.SelectionStart.Value = focused && _selectedAll == which && value.Length > 0 ? 0 : -1;
     }
 
     private void UpdateRemember()
@@ -810,6 +817,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
             return false;
         if (_focus == Focus.None || char.IsControl(c))
             return true;
+        string? kept = TakeSelection();
         switch (_focus)
         {
             case Focus.Username when _username.Length < UsernameMax:
@@ -822,6 +830,7 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
                 _code += c;
                 break;
         }
+        KeepIfRefused(kept);
         UpdateFields();
         Repaint();
         return true;
@@ -833,22 +842,133 @@ public sealed partial class AccountWidgetPreset : HomeWidgetPreset
             return FlowBackspace();
         if (!_dialogOpen)
             return false;
-        switch (_focus)
+        if (TakeSelection() == null)
         {
-            case Focus.Username:
-                _username = Chop(_username);
-                break;
-            case Focus.Password:
-                _password = Chop(_password);
-                break;
-            case Focus.Code:
-                _code = Chop(_code);
-                break;
+            switch (_focus)
+            {
+                case Focus.Username:
+                    _username = Chop(_username);
+                    break;
+                case Focus.Password:
+                    _password = Chop(_password);
+                    break;
+                case Focus.Code:
+                    _code = Chop(_code);
+                    break;
+            }
         }
         UpdateFields();
         Repaint();
         return true;
     }
+
+    public bool ConsumeKey(DashboardKey key)
+    {
+        if (!_dialogOpen && !_flowOpen)
+            return false;
+        return key switch
+        {
+            DashboardKey.Tab => StepFocus(back: false),
+            DashboardKey.TabBack => StepFocus(back: true),
+            DashboardKey.DeleteWord => DeleteWord(),
+            DashboardKey.SelectAll => SelectAll(),
+            _ => false,
+        };
+    }
+
+    private bool StepFocus(bool back)
+    {
+        var order = new List<Focus>(4);
+        if (_flowOpen)
+        {
+            order.AddRange(_flowFields.Keys);
+            order.Sort();
+        }
+        else
+        {
+            order.Add(Focus.Username);
+            order.Add(Focus.Password);
+            if (_needsCode)
+                order.Add(Focus.Code);
+        }
+        if (order.Count == 0)
+            return false;
+        int at = order.IndexOf(_focus);
+        int next = at < 0 ? (back ? order.Count - 1 : 0) : (at + (back ? order.Count - 1 : 1)) % order.Count;
+        SetFocus(order[next]);
+        return true;
+    }
+
+    private bool DeleteWord()
+    {
+        if (_flowOpen && _flowBusy)
+            return true;
+        if (_focus == Focus.None)
+            return false;
+        if (TakeSelection() == null)
+        {
+            ref string value = ref FocusedValue();
+            value = Hidden(_focus) ? string.Empty : Lumora.Core.Input.TextElements.RemoveLastWord(value);
+        }
+        UpdateFields();
+        Repaint();
+        return true;
+    }
+
+    private bool SelectAll()
+    {
+        if (_focus == Focus.None)
+            return false;
+        _selectedAll = _focus;
+        UpdateFields();
+        Repaint();
+        return true;
+    }
+
+    // the field's text after ctrl + a is gone, the old text comes back if the key typed nothing
+    private string? TakeSelection()
+    {
+        if (_focus == Focus.None || _selectedAll != _focus)
+            return null;
+        _selectedAll = Focus.None;
+        ref string value = ref FocusedValue();
+        string kept = value;
+        value = string.Empty;
+        return kept;
+    }
+
+    private void KeepIfRefused(string? kept)
+    {
+        ref string value = ref FocusedValue();
+        if (kept == null || value.Length > 0)
+            return;
+        value = kept;
+        _selectedAll = _focus;
+    }
+
+    // None hands back a scratch string so a write there goes nowhere
+    private ref string FocusedValue()
+    {
+        switch (_focus)
+        {
+            case Focus.Username: return ref _username;
+            case Focus.Password: return ref _password;
+            case Focus.Code: return ref _code;
+            case Focus.NewName: return ref _newName;
+            case Focus.NewEmail: return ref _newEmail;
+            case Focus.NewPassword: return ref _newPassword;
+            case Focus.NewConfirm: return ref _newConfirm;
+            case Focus.Totp: return ref _totp;
+            case Focus.CurrentPassword: return ref _currentPassword;
+            case Focus.ReplaceCode: return ref _replaceCode;
+            default:
+                _noField = string.Empty;
+                return ref _noField;
+        }
+    }
+
+    // bullets on screen, so the whole field is one word and ctrl + backspace never shows where the gaps were
+    private static bool Hidden(Focus focus) => focus is Focus.Password or Focus.NewPassword or Focus.NewConfirm or Focus.CurrentPassword;
 
     public bool ConsumeEnter()
     {

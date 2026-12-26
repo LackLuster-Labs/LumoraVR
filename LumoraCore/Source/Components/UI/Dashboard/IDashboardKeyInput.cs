@@ -37,4 +37,8 @@ public enum DashboardKey
     Down,
     Copy,
     Paste,
+    TabBack,
+    // ctrl + backspace, a screen that doesnt take it gets a plain backspace
+    DeleteWord,
+    SelectAll,
 }
