@@ -57,7 +57,7 @@ uniform int z_write = 0;
 uniform int z_test = 4;
 
 #ifdef BACKING_PUSH
-// view-space push away from the camera in metres so the panel's own coplanar UI wins the depth test
+// metres back along the eye ray so the panel's own coplanar UI wins the depth test
 uniform float depth_bias = 0.004;
 #endif
 
@@ -81,9 +81,15 @@ void vertex() {
 	mask_uv = UV * mask_scale + mask_offset;
 	UV = UV * uv_scale + uv_offset;
 #ifdef BACKING_PUSH
-	// view space looks down -Z, subtracting pushes the vertex away from the camera
+	// along the eye ray not view z. a panel off to the side lies along z and a z push slides the backing level with its
+	// own text or in front of it, whole panel blank. ortho rays all run down -z -xlinka
 	VERTEX = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	VERTEX.z -= depth_bias;
+	if (PROJECTION_MATRIX[3][3] < 0.5) {
+		float reach = length(VERTEX);
+		VERTEX *= (reach + depth_bias) / max(reach, 1e-6);
+	} else {
+		VERTEX.z -= depth_bias;
+	}
 	POSITION = PROJECTION_MATRIX * vec4(VERTEX, 1.0);
 #endif
 }
