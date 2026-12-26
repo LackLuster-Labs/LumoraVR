@@ -7,7 +7,7 @@ namespace Lumora.Core.Assets;
 
 // specular workflow, SpecularColor RGB = reflectance, alpha = smoothness
 // SpecularTexture carries the same pair and replaces the colour when set
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/PBS")]
 public class LitSliceSpecularMaterial : LitSliceBase
 {
     public readonly Sync<colorHDR> SpecularColor;

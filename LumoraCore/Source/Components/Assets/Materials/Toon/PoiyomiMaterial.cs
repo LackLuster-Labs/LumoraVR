@@ -14,7 +14,7 @@ using Lumora.Core.Networking.Sync;
 namespace Lumora.Core.Assets;
 
 // properties keep Poiyomi's names so imported materials and drives on "material._EmissionStrength" need no mapping -xlinka
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Toon")]
 public class PoiyomiMaterial : MaterialProvider, ICommonMaterial, ICustomInspectorUI
 {
     private sealed class PropertyObserver

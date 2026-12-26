@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 namespace Lumora.Core.Assets;
 
 // RoughnessTexture reads green, MetallicTexture blue, glTF packing, one packed texture covers both slots - xlinka
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/PBS")]
 public class LitTriplanarMaterial : MaterialProvider, ICommonMaterial
 {
     [Group("Projection")]

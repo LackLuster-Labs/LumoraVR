@@ -7,7 +7,7 @@ namespace Lumora.Core.Assets;
 
 // MirrorSampling flips screen projected mirror captures horizontally, glass aligned UV captures and portals need no flip
 // PlanarView keeps both sampling flags in step
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Effects")]
 public class MirrorMaterial : MaterialProvider
 {
     [OldName("ReflectionTexture")]

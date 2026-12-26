@@ -5,7 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Assets;
 
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Volume")]
 public class BoxFogMaterial : MaterialProvider
 {
     public readonly Sync<colorHDR> BaseColor;

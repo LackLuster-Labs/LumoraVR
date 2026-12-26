@@ -502,6 +502,7 @@ internal static class InspectorLook
             "Assets" => sub switch
             {
                 "Materials" or "Material Overrides" => "material",
+                _ when sub.StartsWith("Materials/", StringComparison.Ordinal) => "material",
                 "Textures" or "Cubemaps" or "Volume Textures" or "Video" => "image",
                 "Files" => "files",
                 _ => "package",

@@ -9,7 +9,7 @@ namespace Lumora.Core.Assets;
 // barycentrics travel in vertex COLOR, Godot 4 has no fucking geometry shader or barycentric builtin, no other free
 // slot
 // "Bake Wireframe Barycentrics" unwelds first, a shared vertex cant hold three corners. unbaked draws no wires -xlinka
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Unlit")]
 public class UnlitWireframeMaterial : MaterialProvider, ICommonMaterial
 {
     [Group("Wires")]

@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 namespace Lumora.Core.Assets;
 
 // SpecularColor RGB = reflectance, alpha = smoothness, both sides
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/PBS")]
 public class LitFrontBackSpecularMaterial : LitFrontBackBase
 {
     [Group("Surface")]

@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 namespace Lumora.Core.Assets;
 
 // samples by view space normal, scene lights do nothing to it
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Unlit")]
 public class UnlitMatcapMaterial : MaterialProvider, ICommonMaterial
 {
     // without it, the surface is flat tint

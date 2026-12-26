@@ -4,7 +4,7 @@
 namespace Lumora.Core.Assets;
 
 // metallic workflow, MetallicTexture red = metallic, alpha = smoothness
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/PBS")]
 public class LitSliceMaterial : LitSliceBase
 {
     [Range(0f, 1f, "0.00", soft: true)]

@@ -9,7 +9,7 @@ namespace Lumora.Core.Assets;
 
 // same glyphs as UITextMaterial but depth tested and written, letters hide world UI drawn later and nearer
 // geometry hides them
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/UI")]
 public class TextMaterial : MaterialProvider, ICommonMaterial
 {
     [OldName("Texture")]

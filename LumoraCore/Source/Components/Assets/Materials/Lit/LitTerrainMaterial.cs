@@ -7,7 +7,7 @@ namespace Lumora.Core.Assets;
 
 // LayerTiling = scale in xy, offset in zw, on the first UV
 // smoothness = layer albedo alpha times Smoothness - xlinka
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/PBS")]
 public class LitTerrainMaterial : MaterialProvider, ICommonMaterial
 {
     [Group("Paint")]

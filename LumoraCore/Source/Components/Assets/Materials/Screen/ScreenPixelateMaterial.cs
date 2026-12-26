@@ -8,7 +8,7 @@ namespace Lumora.Core.Assets;
 // draws before the transparent band and writes depth when opaque with DepthWrite Auto, or transparent surfaces behind it
 // draw unpixelated over it
 // Resolution counts the whole screen not the surface -xlinka
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Screen Filters")]
 public class ScreenPixelateMaterial : MaterialProvider
 {
     public readonly Sync<float2> Resolution;

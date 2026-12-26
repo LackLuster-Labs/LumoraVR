@@ -11,7 +11,7 @@ using Lumora.Script;
 namespace Lumora.Core.Assets;
 
 // Poiyomi Fake Shadow, the mesh again in one colour pushed away from the sun where the stencil test passes - xlinka
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Toon")]
 public class PoiyomiFakeShadowMaterial : MaterialProvider, ICommonMaterial
 {
     // AlphaTest+55, the package shaders own queue

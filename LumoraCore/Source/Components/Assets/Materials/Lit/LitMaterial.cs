@@ -5,7 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Assets;
 
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/PBS")]
 public class LitMaterial : MaterialProvider, ICommonMaterial
 {
     [OldName("TextureScale")]

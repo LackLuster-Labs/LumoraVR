@@ -8,7 +8,7 @@ namespace Lumora.Core.Assets;
 
 // Front and Behind are occlusion not face orientation, the shader compares view distance to opaque pass depth
 // surfaces that never wrote depth like other overlays or sky count as not occluding -xlinka
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Unlit")]
 public class UnlitFresnelOverlayMaterial : MaterialProvider, ICommonMaterial
 {
     // 1 is linear, higher pins the effect to the silhouette

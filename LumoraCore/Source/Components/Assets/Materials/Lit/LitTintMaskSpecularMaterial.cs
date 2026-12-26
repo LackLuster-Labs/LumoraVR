@@ -7,7 +7,7 @@ namespace Lumora.Core.Assets;
 
 // mask channels pick one of four tint and emission slots
 // Specular RGB = reflectance, alpha = smoothness, a map replaces the colour
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/PBS")]
 public class LitTintMaskSpecularMaterial : MaterialProvider, ICommonMaterial
 {
     [OldName("AlbedoColor0")]

@@ -5,7 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Assets;
 
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Screen Filters")]
 public class ScreenThresholdMaterial : MaterialProvider
 {
     [Range(0f, 1f, "0.00")]

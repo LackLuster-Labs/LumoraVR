@@ -7,7 +7,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Assets;
 
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Effects")]
 public sealed class AvatarArrivalMaterial : MaterialProvider
 {
     public readonly Sync<colorHDR> CoreColor;

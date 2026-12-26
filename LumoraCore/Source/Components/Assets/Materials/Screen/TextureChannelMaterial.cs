@@ -4,7 +4,7 @@
 namespace Lumora.Core.Assets;
 
 // Channel 0 = R, 1 = G, 2 = B, 3 = A, anything else shows the full texture
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Unlit")]
 public class TextureChannelMaterial : MaterialProvider
 {
     [OldName("Texture")]

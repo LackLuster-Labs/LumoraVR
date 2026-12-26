@@ -7,7 +7,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Assets;
 
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Sky")]
 public class SkyAtmosphereMaterial : MaterialProvider, ISkyboxMaterial
 {
     [Group("Atmosphere")]

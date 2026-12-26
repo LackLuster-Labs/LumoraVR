@@ -9,7 +9,7 @@ namespace Lumora.Core.Assets;
 
 // ClipNear and ClipFar cut on the 0..1 depth. FieldOfView in degrees. only the meshs UVs are used
 // renderer culls by the flat grids bounds, annoyingly, so size the grid near what it projects into -xlinka
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Unlit")]
 public class UnlitDepthImageMaterial : MaterialProvider
 {
     public readonly AssetRef<TextureAsset> ColorTexture;

@@ -9,7 +9,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Assets;
 
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Toon")]
 public class ToonExtendedMaterial : MaterialProvider, ICommonMaterial
 {
     [OldName("AlbedoColor")]

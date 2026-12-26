@@ -5,7 +5,7 @@ namespace Lumora.Core.Assets;
 
 // maps pack metallic in red and smoothness in alpha, LitTriplanarMaterial reads the glTF packing as multipliers
 // instead - xlinka
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/PBS")]
 public class LitTriplanarSurfaceMaterial : LitSurfaceBase
 {
     [Group("Projection")]

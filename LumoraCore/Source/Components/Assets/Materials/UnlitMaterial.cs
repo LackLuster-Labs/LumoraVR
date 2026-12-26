@@ -9,7 +9,7 @@ using LumoraLogger = Lumora.Core.Logging.Logger;
 namespace Lumora.Core.Assets;
 
 // v1 = Culling is honoured, older saves drew every unlit surface double sided, see TypeMigrations
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Unlit")]
 [SaveTypeVersion(1)]
 public class UnlitMaterial : MaterialProvider, ICommonMaterial
 {

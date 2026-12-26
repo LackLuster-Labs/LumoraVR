@@ -7,7 +7,7 @@ namespace Lumora.Core.Assets;
 
 // table is a 2D strip, N slices of N by N like 256 by 16 or 1024 by 32, red across, green down, blue picks the slice
 // LookupInSRGB looks up gamma encoded, off and the table is linear in linear out -xlinka
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Screen Filters")]
 public class ScreenLUTMaterial : MaterialProvider
 {
     [OldName("LUT")]

@@ -8,7 +8,7 @@ namespace Lumora.Core.Assets;
 
 // always blended, reading depth means drawing after the opaque world
 // writes no depth or it reads itself back as the thing it intersects -xlinka
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/PBS")]
 public class LitIntersectGlowMaterial : LitSurfaceBase
 {
     [Group("Intersect")]

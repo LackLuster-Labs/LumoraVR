@@ -6,7 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Assets;
 
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Effects")]
 public sealed class LocalHomeRisingMaterial : MaterialProvider
 {
     public readonly Sync<colorHDR> TintA;

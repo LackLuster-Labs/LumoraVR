@@ -7,7 +7,7 @@ namespace Lumora.Core.Assets;
 
 // PackedHeightTexture = height per layer in RGBA, normals two layers to a texture in xy and zw
 // MetallicTexture01 = layer 0 in RG, layer 1 in BA, PackedGlowTexture takes over from the four GlowTextures - xlinka
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/PBS")]
 public class LitSplatMaterial : MaterialProvider, ICommonMaterial
 {
     [Group("Splat")]

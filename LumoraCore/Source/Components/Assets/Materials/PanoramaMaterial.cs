@@ -7,7 +7,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Assets;
 
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Sky")]
 public class PanoramaMaterial : MaterialProvider, ISkyboxMaterial
 {
     [Group("Picture")]

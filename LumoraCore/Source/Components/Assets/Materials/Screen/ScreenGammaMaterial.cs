@@ -5,7 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Assets;
 
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Screen Filters")]
 public class ScreenGammaMaterial : MaterialProvider
 {
     [Range(0.1f, 10f, "0.00")]

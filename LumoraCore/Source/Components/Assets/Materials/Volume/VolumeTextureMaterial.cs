@@ -6,7 +6,7 @@ using Lumora.Core.Networking.Sync;
 
 namespace Lumora.Core.Assets;
 
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Volume")]
 public class VolumeTextureMaterial : MaterialProvider
 {
     public const int MaxPlanes = 4;

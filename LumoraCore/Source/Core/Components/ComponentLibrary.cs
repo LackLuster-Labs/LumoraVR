@@ -101,8 +101,9 @@ public static class ComponentLibrary
 
     private static void SortTypes(CategoryNode node)
     {
-        // sort by display name, closed generics share one Type.Name so sorting on that keeps reflection order
-        node.Types.Sort((a, b) => string.CompareOrdinal(DisplayName(a), DisplayName(b)));
+        // by the name the row shows, so a label like PBSMetallic sorts where people look for it and not under its
+        // class name. closed generics share one Type.Name so sorting on that keeps reflection order
+        node.Types.Sort((a, b) => string.CompareOrdinal(Components.ComponentLabels.Of(a), Components.ComponentLabels.Of(b)));
         foreach (var child in node.Subcategories.Values)
             SortTypes(child);
     }

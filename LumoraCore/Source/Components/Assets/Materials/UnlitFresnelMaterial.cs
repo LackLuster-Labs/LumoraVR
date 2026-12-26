@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 namespace Lumora.Core.Assets;
 
 // facing and edge are about the normal not distance. head on is FacingColor, silhouette is EdgeColor -xlinka
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Unlit")]
 public class UnlitFresnelMaterial : MaterialProvider
 {
     [OldName("Exponent")]

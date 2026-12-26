@@ -7,7 +7,7 @@ using Lumora.Script;
 namespace Lumora.Core.Assets;
 
 // BlendMode and Culling are compile-time render modes in res://Shaders/GridSpaceGround.gdshader.
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Effects")]
 public class GridSpaceGroundMaterial : MaterialProvider
 {
     public readonly Sync<colorHDR> BaseNearColor;

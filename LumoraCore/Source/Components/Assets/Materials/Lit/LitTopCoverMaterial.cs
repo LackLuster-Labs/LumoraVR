@@ -7,7 +7,7 @@ namespace Lumora.Core.Assets;
 
 // CoverFrom is where cover starts and CoverTo full cover, measured by world normal height
 // CoverTiling counts repeats across the mesh UVs
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/PBS")]
 public class LitTopCoverMaterial : MaterialProvider, ICommonMaterial
 {
     [Group("Surface")]

@@ -7,7 +7,7 @@ namespace Lumora.Core.Assets;
 
 // UseVertexAlpha swaps shaders cos a godot shader writing ALPHA anywhere is transparent for the whole fucking
 // material -xlinka
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/PBS")]
 public class LitVertexColorMaterial : MaterialProvider, ICommonMaterial
 {
     [Group("Base")]

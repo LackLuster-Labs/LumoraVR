@@ -5,7 +5,7 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Assets;
 
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Screen Filters")]
 public class ScreenPosterizeMaterial : MaterialProvider
 {
     [Range(0f, 50f, "0.00")]

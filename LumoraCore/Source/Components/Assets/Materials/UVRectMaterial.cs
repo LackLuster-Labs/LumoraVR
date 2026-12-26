@@ -6,7 +6,7 @@ using Lumora.Core.Math;
 namespace Lumora.Core.Assets;
 
 // InnerRect and ClipRect are UV space with V going down
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Unlit")]
 public class UVRectMaterial : MaterialProvider
 {
     [OldName("Rect")]

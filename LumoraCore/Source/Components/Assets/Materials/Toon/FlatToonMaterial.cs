@@ -6,7 +6,7 @@ using Lumora.Script;
 
 namespace Lumora.Core.Assets;
 
-[ComponentCategory("Assets/Materials")]
+[ComponentCategory("Assets/Materials/Toon")]
 public class FlatToonMaterial : MaterialProvider, ICommonMaterial
 {
     [Group("Base")]
