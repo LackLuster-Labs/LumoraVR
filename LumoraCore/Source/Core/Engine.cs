@@ -503,6 +503,8 @@ public class Engine : IDisposable
                     FavouriteKeyboard.Attach();
                 }
                 InventorySync.Attach(CDNClient);
+                // a server hosting decides who may wear a market item too
+                MarketLicences.Attach(CDNClient);
                 if (!IsDedicatedServer)
                 {
                     ShareInbox.Start();

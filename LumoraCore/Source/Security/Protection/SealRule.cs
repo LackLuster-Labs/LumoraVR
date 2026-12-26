@@ -15,4 +15,7 @@ public enum SealRule
     Export = 4,
     Inspect = 8,
     All = Equip | SaveCopy | Export | Inspect,
+    // market seals. the item id is a listing's and holders of its licence get some of the four, see ItemSeals.Licensed
+    Licensed = 16,
+    AddParts = 32,
 }

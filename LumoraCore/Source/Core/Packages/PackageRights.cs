@@ -63,6 +63,9 @@ public static class PackageRights
                 continue;
             if (MarkRefuses(home, me, account!, out var no) || SomeoneElses(home, me, out no))
                 return Refuse(no!, out reason);
+            // a market item a holder spawned is in their bytes, its parts are still the creator's
+            if (ItemSeals.LicensedOver(home, account) is { } held)
+                return Refuse(ProtectionLocale.By(ItemSeals.NameOf(world, held.Owner)).Resolve(), out reason);
         }
         return verdict;
     }

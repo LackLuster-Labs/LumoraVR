@@ -43,6 +43,10 @@ public sealed partial class LumoraClient
 
     // PUBLISHING, the store owner's
 
+    // every listing of this account's store whatever its visibility, hidden ones too, removed ones left out
+    public Task<ApiResponse<List<MarketDetail>>> GetMyMarketListings()
+        => MarketCall<List<MarketDetail>>(HttpMethod.Get, $"{MarketRoot}/listings/mine");
+
     public Task<ApiResponse<MarketReservation>> ReserveMarketListing()
         => MarketCall<MarketReservation>(HttpMethod.Post, $"{MarketRoot}/listings/reserve");
 

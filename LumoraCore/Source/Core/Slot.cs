@@ -529,6 +529,10 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             return;
         }
 
+        // a holder's own part going into a market item that takes added parts is marked theirs before any gate looks
+        if (newParent != null && !IsInInitPhase && World is { } marking && Security.ItemSeals.CountIn(marking) > 0)
+            Security.ItemSeals.MarkAdding(this, newParent, Security.ItemSeals.ActingAccount(marking));
+
         // no parenting onto another users body without consent. the write targets this slots parent so the gate cant
         // see the body unless checked here. your own body can still sit in another users seat -xlinka
         if (newParent != null && !IsInInitPhase && World?.DataModelPermissions is { } gate && !gate.AllowsPlacingUnder(this, newParent))

@@ -19,7 +19,7 @@ namespace Lumora.Core.Security;
 
 // checks the acting account, host included, and a seal covers ancestors and descendants
 // both walks stop at user roots so a body seal never reaches held items - xlinka
-public static class ItemSeals
+public static partial class ItemSeals
 {
     private sealed class Registry
     {
@@ -113,7 +113,9 @@ public static class ItemSeals
 
     public static bool Covers(AvatarProtection seal, Slot slot) => Covers(seal, slot, below: true);
 
-    private static bool Covers(AvatarProtection seal, Slot slot, bool below)
+    // a seal that takes added parts stops where one starts. unmarked = a slot that doesn't count as a start, for
+    // asking whether a mark may go on it
+    private static bool Covers(AvatarProtection seal, Slot slot, bool below, Slot? unmarked = null)
     {
         var at = seal.Slot;
         if (seal.IsDestroyed || !seal.IsSigned || at == null || at.IsDestroyed || slot == null)
@@ -130,12 +132,16 @@ public static class ItemSeals
         // a user root below the seal is a user sitting on the object, never part of it -xlinka
         if (IsUserRootSlot(slot))
             return false;
+        bool parts = seal.AddsParts;
+        bool added = parts && !ReferenceEquals(slot, unmarked) && IsPartRoot(slot, seal);
         for (var up = slot.Parent; up != null; up = up.Parent)
         {
             if (IsUserRootSlot(up))
                 return false;
             if (ReferenceEquals(up, at))
-                return true;
+                return !added;
+            if (parts && !added && !ReferenceEquals(up, unmarked) && IsPartRoot(up, seal))
+                added = true;
         }
         return false;
     }
@@ -160,24 +166,27 @@ public static class ItemSeals
 
     public static AvatarProtection? SealOf(Slot? slot)
     {
+        bool added = false;
         for (var at = slot; at != null && !at.IsRootSlot; at = at.Parent)
         {
             if (IsUserRootSlot(at))
                 return null;
-            if (at.GetComponent<AvatarProtection>() is { IsDestroyed: false, IsSigned: true } seal && !IsIntruder(seal))
+            if (at.GetComponent<AvatarProtection>() is { IsDestroyed: false, IsSigned: true } seal && !(added && seal.AddsParts) && !IsIntruder(seal))
                 return seal;
+            added |= IsPartRoot(at, null);
         }
         return null;
     }
 
     // slot to remove when a seals object has to go, its avatar or else the seals slot
+    // a part somebody added to a market item goes on its own, the item it sits in stays
     public static Slot ProtectedRootOf(Slot sealSlot)
     {
         for (var at = sealSlot; at != null && !at.IsRootSlot; at = at.Parent)
         {
             if (IsUserRootSlot(at))
                 break;
-            if (at.GetComponent<AvatarForm>() != null)
+            if (at.GetComponent<AvatarForm>() != null || IsMarkedPart(at) || (at.Parent is { } up && AddedInto(at, up)))
                 return at;
         }
         return sealSlot;
@@ -241,6 +250,8 @@ public static class ItemSeals
                     break;
                 if (!broken && string.Equals(earlier.Owner, seal.Owner, StringComparison.Ordinal))
                     continue;
+                if (InAddedPart(earlier, seal) || InAddedPart(seal, earlier))
+                    continue;
                 if (Covers(earlier, at, below: true) && !IsIntruder(earlier, seals, memo))
                 {
                     intruder = true;
@@ -300,13 +311,16 @@ public static class ItemSeals
         if (placed == null || newParent == null || world == null || CountIn(world) == 0 || IsUserRootSlot(placed))
             return null;
         // short walk first, most moves land somewhere nothing protects and a big avatars tree is bloody long
+        // a seal that takes added parts stops where one starts, so a market accessory with its own seal goes in fine
         List<AvatarProtection>? overs = null;
+        bool added = IsPartRoot(placed, null);
         for (var at = newParent; at != null && !at.IsRootSlot; at = at.Parent)
         {
             if (IsUserRootSlot(at))
                 break;
-            if (at.GetComponent<AvatarProtection>() is { IsDestroyed: false, IsSigned: true } over)
+            if (at.GetComponent<AvatarProtection>() is { IsDestroyed: false, IsSigned: true } over && !(added && over.AddsParts))
                 (overs ??= new List<AvatarProtection>()).Add(over);
+            added |= IsPartRoot(at, null);
         }
         if (overs == null)
             return null;
@@ -338,6 +352,8 @@ public static class ItemSeals
     // a protection copied or moved onto to, by its owner only, onto the owners own thing with nothing else on it
     public static bool RefusesProtectionCopy(Component? component, Slot? to, string? account)
     {
+        if (component is MarketPart)
+            return to?.World == null || RefusesPartMark(to, account);
         if (component is not AvatarProtection seal)
             return false;
         if (to?.World is not { } world || !seal.IsSigned || !seal.IsOwnedBy(account))
@@ -376,6 +392,14 @@ public static class ItemSeals
         => Judge(slot, account, rule, below: false, out reason, out blocking);
 
     internal static SealVerdict JudgeEdit(Slot? slot, Lumora.Warden.IPermissionActor actor, User? inputUser, bool below, out string? reason)
+        => JudgeEdit(slot, actor, inputUser, below, null, out reason);
+
+    // placed = a slot going under parent, a market item only takes one from outside as an added part
+    internal static SealVerdict JudgePlacing(Slot? placed, Slot? parent, Lumora.Warden.IPermissionActor actor, User? inputUser, out string? reason)
+        => JudgeEdit(parent, actor, inputUser, below: false, placed, out reason);
+
+    private static SealVerdict JudgeEdit(Slot? slot, Lumora.Warden.IPermissionActor actor, User? inputUser, bool below, Slot? placing,
+        out string? reason)
     {
         reason = null;
         if (slot == null || slot.IsDestroyed)
@@ -386,16 +410,17 @@ public static class ItemSeals
             account = AccountOf(local);
         if (!below && !NeedsEditJudgement(slot, account, home))
             return SealVerdict.Allowed;
-        return Judge(slot, account, SealRule.Inspect, below, out reason, out _, home);
+        return Judge(slot, account, SealRule.Inspect, below, out reason, out _, home, editing: true, placing);
     }
 
     private static bool NeedsEditJudgement(Slot slot, string? account, Slot? scriptHome)
     {
+        bool added = false;
         for (var at = slot; at != null; at = at.Parent)
         {
             if (!ReferenceEquals(at, slot) && IsUserRootSlot(at))
                 break;
-            if (at.GetComponent<AvatarProtection>() is { IsSigned: true, IsDestroyed: false } seal)
+            if (at.GetComponent<AvatarProtection>() is { IsSigned: true, IsDestroyed: false } seal && !(added && seal.AddsParts))
             {
                 if (seal.State == SealState.Broken)
                     return true;
@@ -405,12 +430,14 @@ public static class ItemSeals
             }
             if (IsUserRootSlot(at))
                 break;
+            added |= IsPartRoot(at, null);
         }
         return false;
     }
 
+    // editing = the mutation gate, not looking inside
     private static SealVerdict Judge(Slot? slot, string? account, SealRule rule, bool below, out string? reason, out AvatarProtection? blocking,
-        Slot? scriptHome = null)
+        Slot? scriptHome = null, bool editing = false, Slot? placing = null)
     {
         reason = null;
         blocking = null;
@@ -445,13 +472,27 @@ public static class ItemSeals
                 continue;
             if (!seal.IsOwnedBy(account))
             {
-                if (rule == SealRule.Inspect && scriptHome != null && Covers(seal, scriptHome, below: false))
+                var let = seal.IsLicensed ? Lets(seal, slot, account, rule, below, editing, placing) : Let.No;
+                if (let == Let.Wait)
+                {
+                    if (verdict == SealVerdict.Allowed)
+                    {
+                        verdict = SealVerdict.Pending;
+                        reason = ProtectionLocale.CheckingReason.Resolve();
+                        blocking = seal;
+                    }
                     continue;
-                if (rule == SealRule.Inspect && OwnerSaidYes(slot.World, seal.Owner, account))
-                    continue;
-                reason = ProtectionLocale.By(NameOf(slot.World, seal.Owner)).Resolve();
-                blocking = seal;
-                return SealVerdict.Refused;
+                }
+                if (let == Let.No)
+                {
+                    if (rule == SealRule.Inspect && scriptHome != null && Covers(seal, scriptHome, below: false))
+                        continue;
+                    if (rule == SealRule.Inspect && OwnerSaidYes(slot.World, seal.Owner, account))
+                        continue;
+                    reason = ProtectionLocale.By(NameOf(slot.World, seal.Owner)).Resolve();
+                    blocking = seal;
+                    return SealVerdict.Refused;
+                }
             }
             if (seal.State != SealState.Verified && verdict == SealVerdict.Allowed)
             {
@@ -542,6 +583,8 @@ public static class ItemSeals
             if (ReferenceEquals(seal.Slot, placed) || !Covers(seal, placed, below: false) || Covers(seal, newParent, below: false))
                 continue;
             if ((seal.State != SealState.Broken && seal.IsOwnedBy(account)) || IsIntruder(seal, seals, memo ??= new()))
+                continue;
+            if (HolderTakesSealed(seal, placed, account))
                 continue;
             blocking = seal;
             return true;
@@ -1068,7 +1111,7 @@ public static class ItemSeals
     // LOADING AND SAVING
 
     // for anything not from a cloud record like a local file or clipboard, every sealed object not owned by this
-    // account gets removed
+    // account gets removed, bar a market item it holds
     // a published worlds sealed props still open since they come from its record, a sealed object copied out some
     // other way doesnt. returns how many were removed
     public static int DropForeign(Slot? root, string? account)
@@ -1079,7 +1122,8 @@ public static class ItemSeals
         foreach (var seal in In(root.World))
         {
             var at = seal.Slot;
-            if (seal.IsDestroyed || !seal.IsSigned || at == null || at.IsDestroyed || !IsWithin(at, root) || seal.IsOwnedBy(account))
+            if (seal.IsDestroyed || !seal.IsSigned || at == null || at.IsDestroyed || !IsWithin(at, root) || seal.IsOwnedBy(account)
+                || HolderKeeps(seal, account))
                 continue;
             var target = ProtectedRootOf(at);
             doomed.Add(IsWithin(target, root) ? target : at);
@@ -1127,7 +1171,7 @@ public static class ItemSeals
             var at = seal.Slot;
             if (seal.IsDestroyed || !seal.IsSigned || at == null || at.IsDestroyed || intruders.Contains(seal))
                 continue;
-            if (seal.State != SealState.Broken && seal.IsOwnedBy(account))
+            if (seal.State != SealState.Broken && (seal.IsOwnedBy(account) || HolderKeeps(seal, account)))
                 continue;
             roots.Add(ProtectedRootOf(at));
         }

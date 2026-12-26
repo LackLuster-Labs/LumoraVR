@@ -116,6 +116,8 @@ public record MarketDetail : MarketCard
     [JsonPropertyName("visibility")] public string Visibility { get; init; } = MarketVisibility.Listed;
     [JsonPropertyName("state")] public string State { get; init; } = "active";
     [JsonPropertyName("canEdit")] public bool CanEdit { get; init; }
+    // staff hid it. only its owner and staff ever get a hidden one
+    [JsonPropertyName("hidden")] public bool Hidden { get; init; }
     // version of the asking account's copy, null when it has none
     [JsonPropertyName("haveVersion")] public int? HaveVersion { get; init; }
 

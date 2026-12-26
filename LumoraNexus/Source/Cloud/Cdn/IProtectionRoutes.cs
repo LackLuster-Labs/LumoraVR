@@ -11,7 +11,7 @@ public interface IProtectionRoutes
     // public, no sign in. 404 for an unknown account
     Task<ApiResponse<ProtectionKeySet>> GetProtectionKeys(string userId, CancellationToken ct = default);
 
-    // signed in. itemId is 32 lowercase hex, rules 1..15
+    // signed in. itemId is 32 lowercase hex, rules 1..63
     Task<ApiResponse<SealGrant>> RequestSeal(string itemId, int rules, CancellationToken ct = default);
 
     // for the name shown on a refusal

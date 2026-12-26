@@ -64,7 +64,7 @@ public static class SealSignature
 
     public static bool IsKeyId(string? value) => IsLowerHex(value, 16);
 
-    public static bool IsRules(int rules) => rules >= 1 && rules <= ProtectionRules.All;
+    public static bool IsRules(int rules) => rules >= 1 && rules <= ProtectionRules.Widest;
 
     private static bool IsLowerHex(string? value, int length)
     {

@@ -14,6 +14,11 @@ public static class ProtectionRules
     public const int Export = 4;
     public const int Inspect = 8;
     public const int All = Equip | SaveCopy | Export | Inspect;
+    // market seals, the item id is a listing's. holders of its licence wear it and own holders save it
+    public const int Licensed = 16;
+    // own holders put their own parts in it
+    public const int AddParts = 32;
+    public const int Widest = All | Licensed | AddParts;
 }
 
 // GET /api/users/{id}/protection-keys. retired keys stay listed so their old seals still verify

@@ -44,6 +44,13 @@ public sealed class AvatarProtection : Component, ICustomInspectorUI, IInspector
 
     public SealRule Covers => (SealRule)(Rules.Value & (int)SealRule.All);
 
+    // a market seal, its item id is a listing's
+    public bool IsLicensed => (Rules.Value & (int)SealRule.Licensed) != 0;
+
+    public bool AddsParts => IsLicensed && (Rules.Value & (int)SealRule.AddParts) != 0;
+
+    public string? Listing => IsLicensed ? MarketLicences.ListingOf(ItemId.Value) : null;
+
     public bool IsOwnedBy(string? account) => !string.IsNullOrEmpty(account) && string.Equals(account, OwnerId.Value, StringComparison.Ordinal);
 
     public bool IsVerifiedOwner(User? user) => State == SealState.Verified && IsOwnedBy(ItemSeals.AccountOf(user));

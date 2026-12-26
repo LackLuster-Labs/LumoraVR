@@ -123,7 +123,16 @@ public sealed class SealKeeper
             if (seal.State != SealState.Verified)
                 continue;
             var wearer = slot.ActiveUserRoot?.ActiveUser;
-            if (wearer == null || seal.IsOwnedBy(wearer.AccountId.Value) || !Settled(wearer))
+            if (wearer == null)
+            {
+                if (seal.IsLicensed && slot.ActiveUserRoot == null)
+                    TakeOutStanding(seal, slot);
+                continue;
+            }
+            if (seal.IsOwnedBy(wearer.AccountId.Value) || !Settled(wearer))
+                continue;
+            // a holder of the listing wears it like its owner. an unanswered check takes nobody's avatar off
+            if (seal.IsLicensed && MarketLicences.HoldOf(seal.Listing, wearer.AccountId.Value) != MarketHold.None)
                 continue;
             // A rejected grip can leave a standing avatar below the user's hand, inside the rig.
             if ((seal.Covers & SealRule.Equip) != 0 && DetachFromHand(slot))
@@ -131,6 +140,21 @@ public sealed class SealKeeper
             if (OwnParts.Above<AvatarEquipManager>(slot) != null)
                 Remove(ItemSeals.ProtectedRootOf(slot), KindWorn, seal.Owner);
         }
+    }
+
+    // a market item stands in the world only for whoever brought it with an own licence. a trial never gets spawned
+    // out and a shared copy of somebody else's stays theirs
+    private void TakeOutStanding(AvatarProtection seal, Slot slot)
+    {
+        byte b = slot.ReferenceID.GetUserByte();
+        if (!RefIDConstants.IsValidUserByte(b) || _world.UserHoldingByte(b) is not { IsDestroyed: false } bringer)
+            return;
+        var account = bringer.AccountId.Value;
+        if (seal.IsOwnedBy(account) || !Settled(bringer))
+            return;
+        if (MarketLicences.HoldOf(seal.Listing, account) is MarketHold.Own or MarketHold.Unknown)
+            return;
+        Remove(ItemSeals.ProtectedRootOf(slot), KindWorn, seal.Owner);
     }
 
     private static bool DetachFromHand(Slot slot)
