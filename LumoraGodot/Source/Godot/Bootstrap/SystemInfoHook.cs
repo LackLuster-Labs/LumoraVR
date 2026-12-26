@@ -30,6 +30,7 @@ public partial class SystemInfoHook : Node
     public override void _Ready()
     {
         GatherSystemInfo();
+        Lumora.Core.Feedback.FeedbackFacts.GraphicsReader = ReadGraphics;
 
         _lastFrameTime = Time.GetTicksUsec() / 1000000.0;
 
@@ -38,6 +39,13 @@ public partial class SystemInfoHook : Node
         LumoraLogger.Log($"  CPU: {CPUName}");
         LumoraLogger.Log($"  OS: {OSName}");
         LumoraLogger.Log($"  Memory: {TotalMemoryMB} MB");
+    }
+
+    // the driver lookup can fall back to a slow system query, so only when a ticket asks for it
+    private static (string Gpu, string Driver) ReadGraphics()
+    {
+        var driver = OS.GetVideoAdapterDriverInfo();
+        return (RenderingServer.GetVideoAdapterName(), driver is { Length: > 0 } ? string.Join(" ", driver).Trim() : string.Empty);
     }
 
     private void GatherSystemInfo()
