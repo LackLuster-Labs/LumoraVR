@@ -22,6 +22,15 @@ internal static class PreviousRun
     private const int MaxReportChars = 3000;
     private static readonly TimeSpan RecordSlack = TimeSpan.FromMinutes(5);
 
+    private static volatile string? _uncleanLog;
+    private static volatile bool _checked;
+
+    // the last run's log when it never wrote its clean shutdown line, null when it did or there was none
+    public static string? UncleanLog => _uncleanLog;
+
+    // false till the first log line of this run picked the file, the check runs straight after
+    public static bool Checked => _checked;
+
     public static void Report(string directory, string currentLog)
     {
         try
@@ -37,6 +46,9 @@ internal static class PreviousRun
             if (tail.Contains(CleanExitLine, StringComparison.Ordinal))
                 return;
 
+            // before the record digging below, that can take a while
+            _uncleanLog = previous;
+            _checked = true;
             string name = Path.GetFileName(previous);
             string last = tail.Split('\n', StringSplitOptions.RemoveEmptyEntries).LastOrDefault()?.Trim() ?? "(empty)";
             Logger.Warn($"The last run ({name}) did not shut down: it crashed, hung and was closed, or lost power. Its last line: {last}");
@@ -48,6 +60,10 @@ internal static class PreviousRun
         catch (Exception ex)
         {
             Logger.Debug($"PreviousRun: could not read the last run: {ex.Message}");
+        }
+        finally
+        {
+            _checked = true;
         }
     }
 
