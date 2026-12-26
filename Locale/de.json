@@ -311,7 +311,7 @@
     "Settings.Interface.DashTilt.Upright": "Aufrecht",
     "Settings.Interface.DashTilt.FollowHead": "Kopf folgen",
     "Settings.Interface.DashTilt.ByHand": "Von Hand",
-    "Settings.Interface.DashTilt.Hint": "In VR, ob sich das Menü zu dir neigt, wenn du nach oben schaust oder dich hinlegst. Von Hand behält die Neigung, in die du es greifst",
+    "Settings.Interface.DashTilt.Hint": "In VR, ob sich das Menü zu dir neigt, wenn du hochschaust oder liegst. Von Hand neigt es sich beim Tragen und bleibt so",
     "Settings.Interface.EditWidgets": "Widgets bearbeiten",
     "Settings.Interface.EditWidgets.Hint": "Widgets greifen, um sie zu verschieben",
     "Settings.Interface.GizmoControls": "Gizmo-Steuerung",

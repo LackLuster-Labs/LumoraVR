@@ -311,7 +311,7 @@
     "Settings.Interface.DashTilt.Upright": "保持竖直",
     "Settings.Interface.DashTilt.FollowHead": "跟随头部",
     "Settings.Interface.DashTilt.ByHand": "手动",
-    "Settings.Interface.DashTilt.Hint": "在 VR 中，抬头或躺下时菜单是否向后倾斜以正对你。手动会保持你抓住它摆出的倾斜",
+    "Settings.Interface.DashTilt.Hint": "在 VR 中，抬头或躺下时菜单是否倾斜以正对你。手动会在你拿着它移动时倾斜，并保持该角度",
     "Settings.Interface.EditWidgets": "编辑小组件",
     "Settings.Interface.EditWidgets.Hint": "抓取小组件即可移动",
     "Settings.Interface.GizmoControls": "控制柄操作方式",

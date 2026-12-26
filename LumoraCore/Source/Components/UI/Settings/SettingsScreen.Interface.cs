@@ -204,7 +204,7 @@ public sealed partial class SettingsScreen
             },
             Read = () => (int)EngineSettings.DashTilt,
             Write = index => EngineSettings.DashTilt = (EngineSettings.DashLean)index,
-            DetailText = "Settings.Interface.DashTilt.Hint".AsLocale("In VR, whether the menu leans back to face you when you look up or lie down. By hand keeps the lean you grip it to"),
+            DetailText = "Settings.Interface.DashTilt.Hint".AsLocale("In VR, whether the menu tilts to face you as you look up or lie down. By hand tilts as you carry it, then keeps it"),
         });
         Toggle(path, "editwidgets", "Settings.Interface.EditWidgets".AsLocale("Edit Widgets"),
             () => WidgetPanel.EditMode, v => WidgetPanel.EditMode = v,

@@ -311,7 +311,7 @@
     "Settings.Interface.DashTilt.Upright": "Upright",
     "Settings.Interface.DashTilt.FollowHead": "Follow head",
     "Settings.Interface.DashTilt.ByHand": "By hand",
-    "Settings.Interface.DashTilt.Hint": "In VR, whether the menu leans back to face you when you look up or lie down. By hand keeps the lean you grip it to",
+    "Settings.Interface.DashTilt.Hint": "In VR, whether the menu tilts to face you as you look up or lie down. By hand tilts as you carry it, then keeps it",
     "Settings.Interface.EditWidgets": "Edit Widgets",
     "Settings.Interface.EditWidgets.Hint": "Grab widgets to move them",
     "Settings.Interface.GizmoControls": "Gizmo controls",

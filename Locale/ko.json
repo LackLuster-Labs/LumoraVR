@@ -311,7 +311,7 @@
     "Settings.Interface.DashTilt.Upright": "똑바로",
     "Settings.Interface.DashTilt.FollowHead": "머리 따라가기",
     "Settings.Interface.DashTilt.ByHand": "손으로",
-    "Settings.Interface.DashTilt.Hint": "VR에서 위를 보거나 누우면 메뉴가 나를 향해 뒤로 기울어질지 정해요. 손으로는 잡아서 기울인 그대로 둬요",
+    "Settings.Interface.DashTilt.Hint": "VR에서 위를 보거나 누우면 메뉴가 나를 향해 기울어질지 정해요. 손으로는 옮기는 동안 기울고 그 기울기를 유지해요",
     "Settings.Interface.EditWidgets": "위젯 편집",
     "Settings.Interface.EditWidgets.Hint": "위젯을 잡아서 옮기세요",
     "Settings.Interface.GizmoControls": "기즈모 조작",
