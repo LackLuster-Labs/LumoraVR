@@ -13,6 +13,10 @@ public sealed class VariadicAttribute : Attribute
 
     public int MaxInputs { get; }
 
+    // for a negated op like Nand that cant just repeat its pair: every input but the last folds through this node's
+    // inline pair first, then the node's own pair takes that and the last, so Nand of a, b, c is Nand(a & b, c)
+    public Type? FoldsThrough { get; init; }
+
     public VariadicAttribute(int maxInputs = Limit)
     {
         MaxInputs = Math.Clamp(maxInputs, 2, Limit);

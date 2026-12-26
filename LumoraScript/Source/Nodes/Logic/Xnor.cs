@@ -5,7 +5,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-[Node("Logic/Xnor", Description = "Inverts the XOR result. For booleans, the result is true when both inputs match.",
+[Variadic(FoldsThrough = typeof(Xor))]
+[Node("Logic/Xnor", Description = "Inverts the XOR result. For booleans, the result is true when both inputs match; with more inputs, when an even number of them are true. Integer inputs use bitwise XNOR.",
     Keywords = "not xor, equivalent, both or neither, same")]
 public sealed class Xnor : ValueNode
 {

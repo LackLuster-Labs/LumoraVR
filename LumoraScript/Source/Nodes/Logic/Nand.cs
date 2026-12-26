@@ -6,7 +6,8 @@ using Lumora.Core.Math;
 namespace Lumora.Script;
 
 // unwired inputs read true, all bits set, like And so Nand of one wired input is its Not -xlinka
-[Node("Logic/Nand", Description = "Inverts the AND result. For booleans, the result is false only when both inputs are true.",
+[Variadic(FoldsThrough = typeof(And))]
+[Node("Logic/Nand", Description = "Inverts the AND result. For booleans, the result is false only when all inputs are true. Integer inputs use bitwise NAND.",
     Keywords = "not and")]
 public sealed class Nand : ValueNode
 {

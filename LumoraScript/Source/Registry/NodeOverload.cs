@@ -33,6 +33,9 @@ public sealed class NodeOverload
 
     public NodeOverload? Folds { get; }
 
+    // the other node's inline pair every input but the last folds through first, see VariadicAttribute.FoldsThrough
+    public NodeOverload? FoldsThrough { get; }
+
     // an old card's look at this node under a [FormerName] with Ports or Values: its own port names, the inputs it
     // never had fixed. same method, same import, same "sig", so anything stepping its form steps the real one -xlinka
     public NodeOverload? ViewOf { get; }
@@ -71,7 +74,7 @@ public sealed class NodeOverload
     // host fuel per node import call, the linker's default
     public const int HostFuel = 10;
 
-    private NodeOverload(NodeOverload binary, IReadOnlyList<NodePort> inputs)
+    private NodeOverload(NodeOverload binary, IReadOnlyList<NodePort> inputs, NodeOverload? through)
     {
         Definition = binary.Definition;
         TypeArguments = binary.TypeArguments;
@@ -84,6 +87,7 @@ public sealed class NodeOverload
         TakesContext = binary.TakesContext;
         InlineOpcode = binary.InlineOpcode;
         Folds = binary;
+        FoldsThrough = through;
         Signature = string.Join(",", Inputs.Select(i => i.Type.Name));
         ImportName = binary.ImportName;
         ImportType = binary.ImportType;
@@ -109,6 +113,7 @@ public sealed class NodeOverload
         Shape = real.Shape;
         PayloadType = real.PayloadType;
         Folds = real.Folds;
+        FoldsThrough = real.FoldsThrough;
         Fires = fires;
         Becomes = real.Becomes;
         BecomesTrue = real.BecomesTrue;
@@ -129,7 +134,7 @@ public sealed class NodeOverload
     public NodeOverload Real => ViewOf ?? this;
 
     // extra inputs keep lettering on from the pair, a, b, then c, d, e
-    internal static NodeOverload Fold(NodeOverload binary, int count)
+    internal static NodeOverload Fold(NodeOverload binary, int count, NodeOverload? through = null)
     {
         var inputs = new List<NodePort>(binary.Inputs);
         var first = binary.Inputs[0];
@@ -139,7 +144,7 @@ public sealed class NodeOverload
             var name = lettered ? ((char)('a' + i)).ToString() : $"{binary.Inputs[1].Name}{i}";
             inputs.Add(new NodePort(name, first.Type, first.Default, first.HasDefault, first.IsSetting));
         }
-        return new NodeOverload(binary, inputs);
+        return new NodeOverload(binary, inputs, through);
     }
 
     internal NodeOverload(NodeDefinition definition, IReadOnlyList<ScriptType> typeArguments, IReadOnlyList<NodePort> inputs,

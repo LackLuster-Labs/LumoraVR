@@ -2698,6 +2698,25 @@ internal sealed class EventFunctionEmitter
         {
             body(new WasmBodyWriter(_f, (input, lane) => LoadLane(inputs[input], lane), outputs));
         }
+        else if (node.Overload.FoldsThrough is { InlineOpcode: byte through })
+        {
+            // lane by lane the folded lanes land on the stack in order, which is the pair's whole first input
+            int lanes = node.Overload.Inputs[0].Type.LaneCount;
+            for (int lane = 0; lane < lanes; lane++)
+            {
+                LoadLane(inputs[0], lane);
+                for (int i = 1; i < inputs.Length - 1; i++)
+                {
+                    LoadLane(inputs[i], lane);
+                    _f.Op(through);
+                }
+            }
+            Load(inputs[^1]);
+            PassUnwired(node.Overload.Folds!, null);
+            _f.Call(node.ImportIndex);
+            for (int lane = outputs[0].Length - 1; lane >= 0; lane--)
+                _f.LocalSet(outputs[0][lane]);
+        }
         else if (folds)
         {
             // pair's result stays on the stack as the next call's first input

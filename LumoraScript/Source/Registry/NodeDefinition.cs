@@ -68,6 +68,9 @@ public sealed class NodeDefinition
     // max inputs a variadic node's two-input overloads stretch to, 0 for non-variadic
     public int MaxInputs { get; }
 
+    // see VariadicAttribute.FoldsThrough, null for a node whose pair just repeats
+    public Type? FoldsThrough { get; }
+
     // first input picks which of the others gets worked out, see PicksAttribute
     // MaxPicks is how many it can pick from when it grows, 0 when it doesnt
     public bool Picks { get; }
@@ -145,7 +148,10 @@ public sealed class NodeDefinition
         if (kind == NodeKind.Action && clrType.GetCustomAttributes(typeof(WaitsForAttribute), false) is [WaitsForAttribute waits, ..])
             WaitsFor = waits.Setting;
         if (kind == NodeKind.Value && clrType.GetCustomAttributes(typeof(VariadicAttribute), false) is [VariadicAttribute variadic, ..])
+        {
             MaxInputs = variadic.MaxInputs;
+            FoldsThrough = variadic.FoldsThrough;
+        }
         if (clrType.GetCustomAttributes(typeof(PicksAttribute), false) is [PicksAttribute picks, ..])
         {
             if (kind != NodeKind.Value)

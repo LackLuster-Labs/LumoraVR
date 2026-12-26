@@ -694,7 +694,7 @@ public sealed class NodeRegistry
     }
 
     // three or more inputs of one type on a variadic node fold its two-input overload for that type
-    private static bool TryFold(NodeDefinition definition, string canonical, out NodeOverload overload, out string error)
+    private bool TryFold(NodeDefinition definition, string canonical, out NodeOverload overload, out string error)
     {
         overload = null!;
         error = string.Empty;
@@ -716,7 +716,18 @@ public sealed class NodeRegistry
         var binary = definition.Overloads.FirstOrDefault(o => o.Signature == pair);
         if (binary == null || binary.Outputs.Count != 1 || binary.Outputs[0].Type != binary.Inputs[0].Type)
             return false;
-        var folded = NodeOverload.Fold(binary, names.Length);
+        NodeOverload? through = null;
+        if (definition.FoldsThrough is { } via)
+        {
+            // the emitter folds the through pair inline and makes one call to this node's pair, nothing else
+            through = _definitions.FirstOrDefault(d => d.ClrType == via)?.Overloads.FirstOrDefault(o => o.Signature == pair);
+            if (through is not { InlineOpcode: not null } || through.Outputs[0].Type != binary.Inputs[0].Type || !binary.IsHostCall)
+            {
+                error = $"{definition.Name} folds through {via.Name}, which has no inlined ({pair}) for it";
+                return false;
+            }
+        }
+        var folded = NodeOverload.Fold(binary, names.Length, through);
         lock (definition.Lock)
         {
             if (!definition.Closed.TryGetValue(canonical, out overload!))

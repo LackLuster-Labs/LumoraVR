@@ -5,7 +5,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Script;
 
-[Node("Logic/Nor", Description = "Inverts the OR result. For booleans, the result is true only when both inputs are false.",
+[Variadic(FoldsThrough = typeof(Or))]
+[Node("Logic/Nor", Description = "Inverts the OR result. For booleans, the result is true only when all inputs are false. Integer inputs use bitwise NOR.",
     Keywords = "not or, neither")]
 public sealed class Nor : ValueNode
 {
