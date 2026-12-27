@@ -101,7 +101,9 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
         for (int i = 0; i < Modes.Length; i++)
         {
             var mode = Modes[i];
-            _modeButtons[i] = IconButton(ui, DashTheme.VoiceIcons[i + 1], glyph, () => SetMode(mode));
+            var icon = DashTheme.GetVoiceModeIcon(mode);
+            
+            _modeButtons[i] = IconButton(ui, icon, glyph, () => SetMode(mode));
         }
         ui.PopStyle();
 
@@ -185,9 +187,12 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
             var button = _modeButtons[i];
             if (button == null || button.IsDestroyed)
                 continue;
+            
             bool allowed = Modes[i] <= max;
             bool picked = !muted && active == Modes[i];
-            Paint(button, picked && !waiting, allowed, Quiet ? DashTheme.Accent : DashTheme.VoiceColors[i + 1], standby: picked && waiting);
+            var color = DashTheme.GetVoiceModeColor(Modes[i]);
+            
+            Paint(button, picked && !waiting, allowed, Quiet ? DashTheme.Accent : color, standby: picked && waiting);
             ListingStyle.SetInteractable(button, allowed && !WidgetPanel.EditMode);
         }
 
@@ -312,16 +317,15 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
 
     private static void Paint(Button button, bool on, bool allowed, in color lit, bool standby = false)
     {
-
-        // I don't understand how Shade() is supposed to work, so a direct multiply will have to do
-        color normal = !allowed ? DashTheme.Field : on ? lit : lit * 0.25f;
-        color hover = !allowed ? DashTheme.Field : on ? lit * 1.05f : lit * 0.30f;
-        color pressed = !allowed ? DashTheme.Field : on ? lit * 0.95f : lit * 0.20f;
+        color normal = !allowed ? DashTheme.Field : on ? lit : lit.WithValue(0.25f);
+        color hover = !allowed ? DashTheme.Field : on ? lit.WithValue(1.05f) : lit.WithValue(0.30f);
+        color pressed = !allowed ? DashTheme.Field : on ? lit.WithValue(0.95f) : lit.WithValue(0.20f);
 
         foreach (var driver in button.StateTints)
         {
             if (driver == null || driver.IsDestroyed)
                 continue;
+            
             driver.RestColor.SetValueSilently(normal);
             driver.HoverColor.SetValueSilently(hover);
             driver.PushedColor.SetValueSilently(pressed);
@@ -332,16 +336,9 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
 
         if (glyph != null && !glyph.IsDestroyed)
         {
-
-            // glyph.Tint.Value = !allowed ? DashTheme.TextMuted : on ? WidgetScreen.OnFill(normal) : standby ? lit : color.White;
             glyph.Tint.Value = !allowed ? DashTheme.TextMuted : (on ? color.Black : (standby ? lit : color.White));
         }
     }
-
-    // same step as the accent ramp on whatever hue the button is lit with, so every range reacts to hover the same
-    // linear values, the ramp was measured there
-    private static color Shade(in color value, float amount)
-        => new color(Clamp01(value.r + amount), Clamp01(value.g + amount), Clamp01(value.b + amount), value.a);
 
     private static float Clamp01(float value) => value < 0f ? 0f : (value > 1f ? 1f : value);
 }

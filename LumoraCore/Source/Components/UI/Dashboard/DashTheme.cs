@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using Lumora.Core.Audio;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
@@ -105,14 +106,27 @@ public static class DashTheme
     public static readonly string VoiceShoutIcon = "shout";
     public static readonly string VoiceBroadcastIcon = "broadcast";
 
-    // A convenient array of voice mode colors that directly maps to VoiceMode enum
-    public static readonly color[] VoiceColors = [
-        VoiceMute, VoiceWhisper, VoiceNormal, VoiceShout, VoiceBroadcast
-    ];
-    // A convenient array of voice mode icons that directly maps to VoiceMode enum
-    public static readonly string[] VoiceIcons = [
-        VoiceMuteIcon, VoiceWhisperIcon, VoiceNormalIcon, VoiceShoutIcon, VoiceBroadcastIcon
-    ];
+    public static color GetVoiceModeColor(VoiceMode mode, color? fallback = null) {
+        switch (mode) {
+            case VoiceMode.Mute: return VoiceMute;
+            case VoiceMode.Whisper: return VoiceWhisper;
+            case VoiceMode.Normal: return VoiceNormal;
+            case VoiceMode.Shout: return VoiceShout;
+            case VoiceMode.Broadcast: return VoiceBroadcast;
+            default: return fallback ?? color.White;
+        }
+    }
+    
+    public static string GetVoiceModeIcon(VoiceMode mode, string? fallback = null) {
+        switch (mode) {
+            case VoiceMode.Mute: return VoiceMuteIcon;
+            case VoiceMode.Whisper: return VoiceWhisperIcon;
+            case VoiceMode.Normal: return VoiceNormalIcon;
+            case VoiceMode.Shout: return VoiceShoutIcon;
+            case VoiceMode.Broadcast: return VoiceBroadcastIcon;
+            default: return fallback ?? string.Empty;
+        }
+    }
 
 
 

@@ -1041,25 +1041,25 @@ public sealed class DashTopBar : UIComponent
     {
         if (_mic == null || _dash == null)
             return;
+        
         var user = World?.LocalUser;
+        
         bool muted = EngineSettings.MicrophoneMuted || user == null || user.ActiveVoiceMode == VoiceMode.Mute;
-        // live is on air, green washed in behind a green mic and the only green on the bar. muted is red with the slashed
-        // glyph and nothing lit -xlinka
         _micLive = !muted;
 
 
-        // Try to grab the actual voice mode, instead of just using the 'muted' flag
-        var mode = user!.ActiveVoiceMode;
+        // Try to grab the actual voice mode and fall back to a guess if null
+        var mode = user?.ActiveVoiceMode ?? (muted ? VoiceMode.Mute : VoiceMode.Normal);
 
         // Load colors from DashTheme, not from local variables
-        _mic.Tone = DashTheme.VoiceColors[(int)mode];
+        _mic.Tone = DashTheme.GetVoiceModeColor(mode);
 
 
         string icon = DashTheme.VoiceMuteIcon;
         if (!muted)
         {
-            int index = Array.IndexOf(Modes, user!.ActiveVoiceMode);
-            icon = DashTheme.VoiceIcons[(index < 0 ? 1 : index) + 1];
+            int index = Array.IndexOf(Modes, mode);
+            icon = DashTheme.GetVoiceModeIcon((VoiceMode)(index < 0 ? 1 : index));
         }
         if (icon != _micIconShown)
         {
@@ -1080,10 +1080,10 @@ public sealed class DashTopBar : UIComponent
         var mode = user?.ActiveVoiceMode ?? VoiceMode.Mute;
         bool muted = EngineSettings.MicrophoneMuted || mode == VoiceMode.Mute;
 
-        var color = DashTheme.VoiceColors[(int)mode];
-        if (_micTrackPanel != null) _micTrackPanel.Color.Value = color * 0.4f;
+        var color = DashTheme.GetVoiceModeColor(mode);
+        if (_micTrackPanel != null) _micTrackPanel.Color.Value = color.WithValue(0.4f);
         if (_micFillPanel != null) _micFillPanel.Color.Value = color;
-        if (_micPeakPanel != null) _micPeakPanel.Color.Value = color * 2.0f;
+        if (_micPeakPanel != null) _micPeakPanel.Color.Value = color.WithValue(2.0f);
 
 
         SetMetering(Slot.IsActive && !muted);
@@ -1096,25 +1096,23 @@ public sealed class DashTopBar : UIComponent
         if (silent)
             _level = 0f;
 
-        if (_micLevel != null)
+        if (_micLevel != null && !_micLevel.IsDestroyed)
         {
             _micLevel.Slot.ActiveSelf.Value = !muted; // Hide when muted
 
-            if (!_micLevel.IsDestroyed && MathF.Abs(_level - _shownLevel) > 0.01f)
+            if (MathF.Abs(_level - _shownLevel) > 0.01f)
             {
-
                 _shownLevel = _level;
                 _micLevel.AnchorMax.Value = new float2(_level, 1f);
             }
         }
 
-        if (_micPeak != null)
+        if (_micPeak != null && !_micPeak.IsDestroyed)
         {
             _micPeak.Slot.ActiveSelf.Value = !muted; // Hide when muted
 
-            if (!_micPeak.IsDestroyed && MathF.Abs(_peak - _shownPeak) > 0.01f)
+            if (MathF.Abs(_peak - _shownPeak) > 0.01f)
             {
-
                 _shownPeak = _peak;
                 _micPeak.AnchorMin.Value = new float2(_peak, 0f);
                 _micPeak.AnchorMax.Value = new float2(_peak, 1f);
