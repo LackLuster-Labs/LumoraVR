@@ -31,6 +31,7 @@ public partial class SystemInfoHook : Node
     {
         GatherSystemInfo();
         Lumora.Core.Feedback.FeedbackFacts.GraphicsReader = ReadGraphics;
+        Lumora.Core.Feedback.FeedbackFacts.ProcessorName = CPUName;
 
         _lastFrameTime = Time.GetTicksUsec() / 1000000.0;
 

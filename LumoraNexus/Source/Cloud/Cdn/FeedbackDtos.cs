@@ -81,14 +81,17 @@ public static class FeedbackFactKeys
     public const string Os = "os";
     public const string Build = "build";
     public const string Platform = "platform";
+    // x64 or arm64, what the game runs as
+    public const string Arch = "arch";
     public const string Wine = "wine";
     public const string Mode = "mode";
     public const string Headset = "headset";
+    public const string Cpu = "cpu";
     public const string Gpu = "gpu";
     public const string Driver = "driver";
     public const string Language = "language";
 
-    public static readonly IReadOnlyList<string> All = new[] { Version, Os, Build, Platform, Wine, Mode, Headset, Gpu, Driver, Language };
+    public static readonly IReadOnlyList<string> All = new[] { Version, Os, Build, Platform, Arch, Wine, Mode, Headset, Cpu, Gpu, Driver, Language };
 }
 
 // the forms answer carries the live numbers, these stand in till it has been read

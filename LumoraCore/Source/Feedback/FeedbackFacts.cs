@@ -26,6 +26,9 @@ public static class FeedbackFacts
     // lookup can fall back to a slow system query
     public static Func<(string Gpu, string Driver)>? GraphicsReader { get; set; }
 
+    // the processor's own name from the renderer side, read once at startup
+    public static string? ProcessorName { get; set; }
+
     // what the version field gets, the same words the dash shows
     public static string VersionField => BuildInfo.Version == DevVersion ? "Lumora development build" : $"Lumora v{BuildInfo.Version}";
 
@@ -50,6 +53,7 @@ public static class FeedbackFacts
         Put(FeedbackFactKeys.Os, os);
         Put(FeedbackFactKeys.Build, build);
         Put(FeedbackFactKeys.Platform, Platform);
+        Put(FeedbackFactKeys.Arch, Arch());
         Put(FeedbackFactKeys.Wine, WinePlatform.IsWine ? WinePlatform.Describe() : "no");
 
         var input = Engine.Current?.InputInterface;
@@ -58,6 +62,7 @@ public static class FeedbackFacts
         if (vr)
             Put(FeedbackFactKeys.Headset, Headset(input!.ActiveVRDriver));
 
+        Put(FeedbackFactKeys.Cpu, ProcessorName);
         var (gpu, driver) = Graphics();
         Put(FeedbackFactKeys.Gpu, gpu);
         Put(FeedbackFactKeys.Driver, driver);
@@ -85,6 +90,24 @@ public static class FeedbackFacts
         }
         return null;
     }
+
+    // what the game runs as, and the machine under it when that differs. an x64 build on an arm64 box goes through
+    // an emulator, which breaks in ways nothing else does
+    private static string Arch()
+    {
+        string process = ArchName(RuntimeInformation.ProcessArchitecture);
+        string machine = ArchName(RuntimeInformation.OSArchitecture);
+        return process == machine ? process : $"{process} on {machine}";
+    }
+
+    private static string ArchName(Architecture arch) => arch switch
+    {
+        Architecture.X64 => "x64",
+        Architecture.X86 => "x86",
+        Architecture.Arm64 => "arm64",
+        Architecture.Arm => "arm",
+        _ => arch.ToString().ToLowerInvariant(),
+    };
 
     private static (string Gpu, string Driver) Graphics()
     {
