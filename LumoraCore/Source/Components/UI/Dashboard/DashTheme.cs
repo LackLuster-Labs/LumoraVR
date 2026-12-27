@@ -93,11 +93,11 @@ public static class DashTheme
 
 
     // The colors used for voice modes
-    public static readonly color VoiceMute = Negative;
-    public static readonly color VoiceWhisper = S(0.620f, 0.420f, 0.910f) * 1.05f; // Purple
-    public static readonly color VoiceNormal = Positive;
-    public static readonly color VoiceShout = Warning;
-    public static readonly color VoiceBroadcast = IconTeal;
+    public static readonly color VoiceMute = S(0.9490f, 0.4274f, 0.4274f); // Red
+    public static readonly color VoiceWhisper = S(0.6431f, 0.4275f, 0.9490f); // Purple
+    public static readonly color VoiceNormal = S(0.4275f, 0.9490f, 0.4353f); // Green
+    public static readonly color VoiceShout = S(0.9490f, 0.7922f, 0.4275f); // Yellow-Gold
+    public static readonly color VoiceBroadcast = S(0.4275f, 0.8706f, 0.9490f); // Cyan-Teal
 
     // The icons used for voice modes
     public static readonly string VoiceMuteIcon = "mute";
