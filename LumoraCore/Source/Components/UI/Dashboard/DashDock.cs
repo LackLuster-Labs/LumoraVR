@@ -5,7 +5,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using Helio.UI;
 using Helio.UI.Listing;
-using Lumora.Core;
 using Lumora.Core.Localization;
 using Lumora.Core.Math;
 
@@ -29,6 +28,9 @@ public sealed class DashDock : UIComponent
     private static readonly color PlateRest = DashTheme.GlassCard;
     private static readonly color PlateHover = color.Lerp(DashTheme.SurfaceHover, DashTheme.Accent, 0.12f).WithAlpha(DashTheme.GlassCardHover.a);
     private static readonly color Hairline = new(1f, 1f, 1f, 0.1f);
+
+    // The maximum amount of time that can pass between a double press
+    private const float DoublePressSeconds = 0.45f;
 
     private sealed class Entry
     {
@@ -64,9 +66,11 @@ public sealed class DashDock : UIComponent
     private int _builtCount = -1;
     private int _seenRevision = -1;
 
-    // A stopwatch used exclusively for measuring the elapsed time between presses for detecting double-click
+    // A stopwatch used exclusively for measuring the elapsed time between presses for detecting double presses
     private readonly Stopwatch _pressStopwatch = Stopwatch.StartNew();
-    
+    // The entry that was pressed last. Used for filtering double presses when pressing on something else in-between
+    private Entry _lastPressEntry = null!;
+
     public Rect Bounds => _layout?.Bounds ?? Rect.Zero;
     public float Height => Bounds.height;
     public float Top => Bounds.y;
@@ -292,21 +296,23 @@ public sealed class DashDock : UIComponent
     {
         if (_workspace == null)
             return;
+
         if (entry.Window == null)
         {
             _workspace.MinimizeAll();
 
-            // If the last press was less than 500ms ago
-            if (_pressStopwatch.ElapsedMilliseconds < 500)
+            // If the last press was less than the limit, and on the same entry
+            if (_pressStopwatch.ElapsedMilliseconds < (DoublePressSeconds * 1000) && _lastPressEntry == entry)
             {
                 CopyVersion(entry);
             }
-
-            // Reset the stopwatch on every click, so we can determine the time between clicks next time
-            _pressStopwatch.Restart();
         }
         else
             _workspace.Toggle(entry.Window);
+
+        // Restart on every press and remember what was pressed
+        _pressStopwatch.Restart();
+        _lastPressEntry = entry;
     }
 
     private void CopyVersion(Entry entry)
