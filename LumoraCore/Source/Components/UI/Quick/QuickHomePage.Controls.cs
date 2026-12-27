@@ -251,17 +251,17 @@ public sealed partial class QuickHomePage
     {
         if (_micPlate == null || _micGlyph == null || _micState == null || Dash == null)
             return;
-        
+
         bool live = MicLive(World);
         var mode = World?.LocalUser?.ActiveVoiceMode ?? (live ? VoiceMode.Normal : VoiceMode.Mute);
-        
+
         var hue = DashTheme.GetVoiceModeColor(mode);
         SettingsUI.SetPaint(_micPlate, BigPaint.On(hue), BigPaint.OnRim(hue));
-        
+
         var icon = Dash.IconProvider(DashTheme.GetVoiceModeIcon(mode));
         if (!ReferenceEquals(_micGlyph.Texture.Target, icon))
             _micGlyph.Texture.Target = icon;
-        
+
         SettingsUI.SetTint(_micGlyph, hue);
         var state = !live ? QuickLocale.MicMuted : EngineSettings.MicMode == MicMode.PushToTalk ? QuickLocale.MicHold : QuickLocale.MicOn;
         ListingStyle.SetText(_micState, state.Resolve());

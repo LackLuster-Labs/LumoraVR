@@ -102,7 +102,7 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
         {
             var mode = Modes[i];
             var icon = DashTheme.GetVoiceModeIcon(mode);
-            
+
             _modeButtons[i] = IconButton(ui, icon, glyph, () => SetMode(mode));
         }
         ui.PopStyle();
@@ -187,11 +187,11 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
             var button = _modeButtons[i];
             if (button == null || button.IsDestroyed)
                 continue;
-            
+
             bool allowed = Modes[i] <= max;
             bool picked = !muted && active == Modes[i];
             var color = DashTheme.GetVoiceModeColor(Modes[i]);
-            
+
             Paint(button, picked && !waiting, allowed, Quiet ? DashTheme.Accent : color, standby: picked && waiting);
             ListingStyle.SetInteractable(button, allowed && !WidgetPanel.EditMode);
         }
@@ -326,7 +326,7 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
         {
             if (driver == null || driver.IsDestroyed)
                 continue;
-            
+
             driver.RestColor.SetValueSilently(normal);
             driver.HoverColor.SetValueSilently(hover);
             driver.PushedColor.SetValueSilently(pressed);

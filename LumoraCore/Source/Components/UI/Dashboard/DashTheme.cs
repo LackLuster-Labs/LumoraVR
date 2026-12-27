@@ -106,8 +106,10 @@ public static class DashTheme
     public static readonly string VoiceShoutIcon = "shout";
     public static readonly string VoiceBroadcastIcon = "broadcast";
 
-    public static color GetVoiceModeColor(VoiceMode mode, color? fallback = null) {
-        switch (mode) {
+    public static color GetVoiceModeColor(VoiceMode mode, color? fallback = null)
+    {
+        switch (mode)
+        {
             case VoiceMode.Mute: return VoiceMute;
             case VoiceMode.Whisper: return VoiceWhisper;
             case VoiceMode.Normal: return VoiceNormal;
@@ -116,9 +118,11 @@ public static class DashTheme
             default: return fallback ?? color.White;
         }
     }
-    
-    public static string GetVoiceModeIcon(VoiceMode mode, string? fallback = null) {
-        switch (mode) {
+
+    public static string GetVoiceModeIcon(VoiceMode mode, string? fallback = null)
+    {
+        switch (mode)
+        {
             case VoiceMode.Mute: return VoiceMuteIcon;
             case VoiceMode.Whisper: return VoiceWhisperIcon;
             case VoiceMode.Normal: return VoiceNormalIcon;

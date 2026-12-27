@@ -283,14 +283,15 @@ internal sealed class VoiceBadgeSource : INameplateBadgeSource
         var user = context.User;
         if (user == null || user.IsDestroyed)
             return;
-        
+
         var mode = user.ActiveVoiceMode;
 
         // Behavior inherited from previous implementation
-        if (user.IsMuted.Value || user.IsSilenced.Value) {
+        if (user.IsMuted.Value || user.IsSilenced.Value)
+        {
             mode = VoiceMode.Mute;
         }
-        
+
         var color = DashTheme.GetVoiceModeColor(mode);
         var icon = DashTheme.GetVoiceModeIcon(mode);
         output.Add(NameplateBadge.Icon("voice", icon, color, 2));

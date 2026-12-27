@@ -477,9 +477,9 @@ public sealed class DashTopBar : UIComponent
         var popover = NewPopover(dash, shell, "VoicePopover");
         var strip = SettingsUI.Child(popover, "Voice", float2.Zero, float2.One, new float2(PopoverPad, PopoverPad), new float2(-PopoverPad, -PopoverPad));
         _voice = strip.AttachComponent<VoiceWidgetPreset>();
-        
+
         _voice.Quiet = false; // false enables colored buttons. For some reason this was true before...
-        
+
         _voice.ShowMeter = false;
         _voice.MinSize.Value = new float2(VoiceWidgetPreset.ControlsWidth, 32f);
         _voice.PreferredSize.Value = new float2(VoiceWidgetPreset.ControlsWidth, VoiceStripHeight);
@@ -1041,9 +1041,9 @@ public sealed class DashTopBar : UIComponent
     {
         if (_mic == null || _dash == null)
             return;
-        
+
         var user = World?.LocalUser;
-        
+
         bool muted = EngineSettings.MicrophoneMuted || user == null || user.ActiveVoiceMode == VoiceMode.Mute;
         _micLive = !muted;
 
