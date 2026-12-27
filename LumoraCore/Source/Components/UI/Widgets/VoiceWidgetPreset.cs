@@ -317,9 +317,10 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
 
     private static void Paint(Button button, bool on, bool allowed, in color lit, bool standby = false)
     {
-        color normal = !allowed ? DashTheme.Field : on ? lit : lit.WithValue(0.25f);
-        color hover = !allowed ? DashTheme.Field : on ? lit.WithValue(1.05f) : lit.WithValue(0.30f);
-        color pressed = !allowed ? DashTheme.Field : on ? lit.WithValue(0.95f) : lit.WithValue(0.20f);
+        // Low transparency looks better than simply making it darker, since it mixes with the background
+        color normal = !allowed ? DashTheme.Field : on ? lit : lit.WithAlpha(0.1f).WithValue(0.5f);
+        color hover = !allowed ? DashTheme.Field : normal.WithValue(1.2f);
+        color pressed = !allowed ? DashTheme.Field : normal.WithValue(0.80f);
 
         foreach (var driver in button.StateTints)
         {
@@ -336,7 +337,7 @@ public sealed class VoiceWidgetPreset : HomeWidgetPreset
 
         if (glyph != null && !glyph.IsDestroyed)
         {
-            glyph.Tint.Value = !allowed ? DashTheme.TextMuted : (on ? color.Black : (standby ? lit : color.White));
+            glyph.Tint.Value = !allowed ? DashTheme.TextMuted : (on ? color.Black : lit);
         }
     }
 
