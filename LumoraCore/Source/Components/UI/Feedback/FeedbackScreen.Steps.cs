@@ -12,7 +12,7 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI.Feedback;
 
-public sealed partial class FeedbackPanel
+public sealed partial class FeedbackScreen
 {
     private const float AreaTall = 72f;
     private const float AreaOptionalTall = 56f;
@@ -61,12 +61,12 @@ public sealed partial class FeedbackPanel
             if (_step == Step.Sending)
                 SendingFoot();
             else
-                Foot(FeedbackLocale.SendAdmins, SendPressed, FeedbackLocale.Cancel, () => Slot.Destroy(), firstLive: !Limited);
+                Foot(FeedbackLocale.SendAdmins, SendPressed, FeedbackLocale.Cancel, CloseWindow, firstLive: !Limited);
             return;
         }
         Closing(string.Empty, DashTheme.TextDim);
         EndBody();
-        Foot(FeedbackLocale.Next, NextPressed, FeedbackLocale.Cancel, () => Slot.Destroy());
+        Foot(FeedbackLocale.Next, NextPressed, FeedbackLocale.Cancel, CloseWindow);
     }
 
     // STEP TWO: the template's picks as chips, what the game fills in, then what goes with it
@@ -164,16 +164,20 @@ public sealed partial class FeedbackPanel
         _y += 30f;
     }
 
-    // pictures, logs and the credit tick, the same on every kind that offers them
+    // pictures, logs and the name it goes out under, the same on every kind that offers them
     private void Extras()
     {
         Pictures();
         if (OffersLogs && (_sessionLog != null || _previousLog != null))
             Logs();
-        if (OffersCredit)
+        if (Credited)
         {
             var card = Card("Credit", 58f);
-            TickRow(card, 3f, FeedbackLocale.Credit(Who()).Resolve(), FeedbackLocale.CreditHint.Resolve(), () => _draft.Credit, () => _draft.Credit = !_draft.Credit);
+            var name = FilePanelKit.Label(card, "Label", _strong, DashTheme.FontBody, DashTheme.Text, 14f, 9f, Inner - 28f, 22f);
+            name.Content.Value = FeedbackLocale.Credit(Who()).Resolve();
+            name.Ellipsis.Value = true;
+            FilePanelKit.Label(card, "Hint", _regular, DashTheme.FontSmall, DashTheme.TextDim, 14f, 32f, Inner - 28f, 20f).Content.Value =
+                FeedbackLocale.CreditHint.Resolve();
         }
         _y += 4f;
     }
@@ -186,17 +190,20 @@ public sealed partial class FeedbackPanel
         float x = Pad;
         foreach (var picture in items)
         {
+            x = Along(x, ThumbWide);
             Thumb(picture, x);
             x += ThumbWide + 8f;
         }
         for (int i = 0; i < pending && count + i < most; i++)
         {
+            x = Along(x, ThumbWide);
             Thumb(null, x);
             x += ThumbWide + 8f;
         }
         count += pending;
         if (count < most)
         {
+            x = Along(x, AddWide);
             var add = FilePanelKit.Box(_rows!, "Add", x, _y, AddWide, ThumbTall);
             SettingsUI.Panel(add, DashTheme.Surface, DashTheme.Outline, DashTheme.RadiusControl);
             bool canTake = Engine.Current?.WorldManager?.FocusedWorld is { IsUserspace: false, IsDestroyed: false };
@@ -211,6 +218,15 @@ public sealed partial class FeedbackPanel
             }
         }
         _y += ThumbTall + 14f;
+    }
+
+    // where the next tile goes, under the row when a narrow window has no room left beside it
+    private float Along(float x, float wide)
+    {
+        if (x <= Pad || x + wide <= Pad + Inner)
+            return x;
+        _y += ThumbTall + 8f;
+        return Pad;
     }
 
     // null = one still being taken or fetched
@@ -321,7 +337,7 @@ public sealed partial class FeedbackPanel
         said.Add(_remaining > 0 ? FeedbackLocale.MoreLeft(_remaining, WindowMinutes).Resolve() : FeedbackLocale.NoneLeft(NextAt()).Resolve());
         Note(string.Join(" ", said), DashTheme.TextDim, 4f);
         EndBody();
-        Foot(FeedbackLocale.Done, () => Slot.Destroy());
+        Foot(FeedbackLocale.Done, CloseWindow);
     }
 
     // waits greyed out till the bot has posted it, the poll after a send fills it in
@@ -359,7 +375,6 @@ public sealed partial class FeedbackPanel
             Go(_before);
             return;
         }
-        _shell!.SetTitle(FeedbackLocale.LogTitle);
         string heading = (ReferenceEquals(log, _previousLog) ? FeedbackLocale.PreviousLog : FeedbackLocale.SessionLog).Resolve();
         Head("document", DashTheme.IconBlue, heading, $"{log.Name}  ·  {Size(log.Bytes)}  ·  {FeedbackLocale.Blanked(log.Log.Blanked).Resolve()}");
         float top = Pad + HeadTall;
@@ -373,11 +388,7 @@ public sealed partial class FeedbackPanel
         LogBox(log.Log.Text);
         Note(FeedbackLocale.LogNote.Resolve(), DashTheme.TextDim, 4f);
         EndBody();
-        Foot(FeedbackLocale.Back, () =>
-        {
-            _shell!.SetTitle(FeedbackLocale.Title);
-            Go(_before);
-        });
+        Foot(FeedbackLocale.Back, () => Go(_before));
     }
 
     // starts at the top, a log longer than the box scrolls and opens on its newest lines
@@ -446,8 +457,8 @@ public sealed partial class FeedbackPanel
         Note(words, _step == Step.Reading ? DashTheme.TextDim : DashTheme.Text, 4f);
         EndBody();
         if (_step == Step.Unread)
-            Foot(FeedbackLocale.TryAgain, Retry, FeedbackLocale.Close, () => Slot.Destroy());
+            Foot(FeedbackLocale.TryAgain, Retry, FeedbackLocale.Close, CloseWindow);
         else
-            Foot(FeedbackLocale.Close, () => Slot.Destroy());
+            Foot(FeedbackLocale.Close, CloseWindow);
     }
 }

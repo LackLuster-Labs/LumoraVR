@@ -14,15 +14,15 @@ public enum FeedbackProblemKind
     TitleTooLong,
     Required,
     TooLong,
-    // a pick the form doesn't offer, like a label staff hid since the panel opened
+    // a pick the form doesn't offer, like a label staff hid since the form opened
     NotAnOption,
 }
 
 // FieldId null = the title
 public sealed record FeedbackProblem(FeedbackProblemKind Kind, string? FieldId);
 
-// what's typed into the panel, kept per kind so switching kinds loses nothing. memory only, never written anywhere,
-// gone with the panel. the same checks the service makes, so a refusal there is rare -xlinka
+// what's typed into the feedback form, kept per kind so switching kinds loses nothing. memory only, never written
+// anywhere, gone when its window closes. the same checks the service makes, so a refusal there is rare -xlinka
 public sealed class FeedbackDraft
 {
     private sealed class KindDraft
@@ -44,9 +44,6 @@ public sealed class FeedbackDraft
     public string Kind { get; set; }
 
     public FeedbackPictures Pictures { get; } = new();
-
-    // the account name in the credits field
-    public bool Credit { get; set; }
 
     public bool SendSessionLog { get; set; } = true;
 
@@ -181,7 +178,7 @@ public sealed class FeedbackDraft
             Texts = texts,
             Picks = picks,
             Facts = facts,
-            Credit = Credit,
+            Credit = FeedbackKinds.IsPublic(form.Id) && form.Fields.Any(field => field.Fill == FeedbackFills.Credits),
             Logs = files,
             Pictures = Pictures.Files(),
         };

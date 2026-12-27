@@ -29,7 +29,7 @@ public enum FeedbackPictureResult
 public sealed record FeedbackPicture(ReportImage Image, bool Taken, string? PreviewAddress, string? PhotoHash);
 
 // up to four pictures for a ticket. both kinds are written out again small by ReportPicture so no file metadata leaves.
-// any thread, Revision moves on every change for the panel to notice -xlinka
+// any thread, Revision moves on every change for the form to notice -xlinka
 public sealed class FeedbackPictures
 {
     private readonly object _gate = new();

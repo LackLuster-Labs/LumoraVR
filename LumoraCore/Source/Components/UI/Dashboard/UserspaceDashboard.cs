@@ -12,6 +12,7 @@ using Lumora.Core.Components.Import;
 using Lumora.Core.Components.Interaction;
 using Lumora.Core.Components.Meshes;
 using Lumora.Core.Components.Touch;
+using Lumora.Core.Components.UI.Feedback;
 using Lumora.Core.Input;
 using Lumora.Core.Localization;
 using Lumora.Core.Math;
@@ -1315,6 +1316,8 @@ public class UserspaceDashboard : UIComponent
         // opened from the workspace Debug card, not the dock
         dash.AddScreen<DebugScreen>("Dash.Screen.Debug".AsLocale("Debug").Resolve(), ActionColour.Of(ActionColour.Debug),
             showInNav: false, icon: "debug");
+        // opened from the feedback rows in settings and the prompt after an unclean close, not the dock
+        dash.AddScreen<FeedbackScreen>(FeedbackLocale.Section.Resolve(), ActionColour.Of(ActionColour.Bug), showInNav: false, icon: "chat");
         dash.AddScreen<ExitScreen>("Dash.Screen.Exit".AsLocale("Exit").Resolve(), ActionColour.Destroy, icon: "exit", dockGroup: 2);
 
         // app windows and detached panels are per-run, start on Home with all apps closed even with an old saved

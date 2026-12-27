@@ -18,24 +18,20 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI.Feedback;
 
-// bugs, ideas and security problems to the team from in game. userspace and this machine only, what's typed lives in
-// the draft till the panel closes and is never written anywhere. the form comes from the service, so a template change
-// shows up without a game update
+// bugs, ideas and security problems to the team from in game, a window on the dash. this machine only, what's typed
+// lives in the draft till the window closes and is never written anywhere. the form comes from the service, so a
+// template change shows up without a game update
 [ComponentCategory("Hidden")]
 [UserspaceOnly]
-public sealed partial class FeedbackPanel : Component, IKeepsTextFocus
+public sealed partial class FeedbackScreen : DashboardScreen
 {
-    private const string SlotName = "Feedback Panel";
-    private const float PanelScale = 0.0009f;
-    private const float Width = 640f;
-    private const float MostHeight = 820f;
+    // past this the form sits in a centred column, a full width form on a filled dash reads like a spreadsheet
+    private const float MostWide = 760f;
     private const float Pad = FilePanelKit.Pad;
-    private const float Inner = Width - 16f - Pad * 2f;
-    // shell title bar plus its padding above and below the content
-    private const float ShellChrome = 68f;
     private const float HeadTall = 72f;
     private const float StripTall = 50f;
     private const float FootTall = 70f;
+    private const double SettleSeconds = 0.1;
 
     private enum Step
     {
@@ -52,18 +48,18 @@ public sealed partial class FeedbackPanel : Component, IKeepsTextFocus
         Pick,
     }
 
-    // a log as read for this panel, with the words the panel shows for it. what the view shows is what goes
+    // a log as read for this form, with the words the form shows for it. what the view shows is what goes
     private sealed record LogView(FeedbackLog Log, string Name, long Bytes);
 
-    private static FeedbackPanel? _current;
-
-    private PanelShell? _shell;
     private Slot? _content;
+    private Slot? _page;
     private Slot? _view;
     private IAssetProvider<FontSet>? _regular, _strong, _mono;
     private readonly SettingsRowFit _fit = new();
     private FeedbackDraft _draft = new();
     private FeedbackForms? _forms;
+    private bool _begun;
+    private bool _closing;
     private Step _step = Step.Reading;
     private Step _before = Step.Extras;
     private LogView? _sessionLog, _previousLog;
@@ -84,33 +80,45 @@ public sealed partial class FeedbackPanel : Component, IKeepsTextFocus
     // taken pictures shown from the local store, by the picture they belong to
     private readonly Dictionary<FeedbackPicture, ImageProvider> _previews = new();
 
-    public static FeedbackPanel? Current => _current is { IsDestroyed: false } panel ? panel : null;
+    // the size the view was built for, the column the form sits in and how far in from the left that starts
+    private float2 _size;
+    private float2 _seen;
+    private double _seenAt;
+    private double _shownAt;
+    private float _wide;
+    private float _left;
+
+    private float Inner => _wide - Pad * 2f;
 
     // kind is one of FeedbackKinds. afterCrash ticks the last session's log, for the prompt after an unclean close
     public static void Open(string kind = FeedbackKinds.Bug, bool afterCrash = false)
     {
-        var root = Templates.Userspace.LocalRoot;
-        if (root == null || root.IsDestroyed)
+        var userspace = Engine.Current?.WorldManager?.UserspaceWorld;
+        if (userspace == null || userspace.IsDestroyed)
             return;
-        root.World.RunInUpdates(1, () =>
+        userspace.RunSynchronously(() =>
         {
-            if (root.IsDestroyed)
+            var local = UserspaceDashboard.LocalInstance;
+            var dash = local?.Dashboard;
+            var screen = QuickActions.Screen<FeedbackScreen>(dash);
+            if (local == null || local.IsDestroyed || dash == null || screen == null || screen.IsDestroyed)
                 return;
-            var panel = Current ?? root.AddSlot(SlotName).AttachComponent<FeedbackPanel>();
-            _current = panel;
-            panel.Begin(FeedbackKinds.IsKind(kind) ? kind : FeedbackKinds.Bug, afterCrash);
-            panel.PlaceInFront();
+            if (!local.IsOpen.Value)
+                local.Open();
+            screen.Begin(FeedbackKinds.IsKind(kind) ? kind : FeedbackKinds.Bug, afterCrash);
+            dash.SwitchTo(screen);
         });
     }
 
     private void Begin(string kind, bool afterCrash)
     {
-        bool fresh = _shell == null;
+        if (ContentSlot == null)
+            return;
+        _closing = false;
+        bool fresh = !_begun;
+        _begun = true;
         if (fresh)
-        {
-            Build();
             _draft = new FeedbackDraft(kind);
-        }
         Collect();
         _draft.Kind = kind;
         if (afterCrash)
@@ -126,44 +134,43 @@ public sealed partial class FeedbackPanel : Component, IKeepsTextFocus
         }
     }
 
-    private void Build()
+    protected override void OnContentReady(Slot contentSlot)
     {
-        Slot.Persistent.Value = false;
-        var dash = UserspaceDashboard.LocalInstance;
-        var fonts = Slot.AddSlot("Fonts");
-        _regular = dash?.Font.Target ?? FilePanelKit.Font(fonts, DashTheme.FontRegular);
-        _strong = dash?.FontSemibold.Target ?? FilePanelKit.Font(fonts, DashTheme.FontSemibold);
-        _mono = dash?.FontMono.Target ?? FilePanelKit.Font(fonts, DashTheme.FontMono);
-        _shell = Slot.AttachComponent<PanelShell>();
-        _shell.Size.Value = new float2(Width, 480f);
-        _shell.Font.Target = _strong;
-        _shell.SetTitle(FeedbackLocale.Title);
-        _shell.DrawOverWorld();
-        _content = _shell.ContentSlot;
-        if (_content?.GetComponentInParents<Canvas>() is { } canvas)
-        {
-            canvas.TopOverlay = true;
-            canvas.SortingOrder.Value = UserspaceRenderBands.PanelSortingOrder;
-        }
-        // measured once here so the first real change seen later is the fonts arriving
-        _fit.Update(Inner);
+        var dash = Dashboard.Of(Slot);
+        _regular = dash?.Font.Target;
+        _strong = dash?.FontSemibold.Target ?? _regular;
+        _mono = dash?.FontMono.Target ?? _regular;
+        _content = contentSlot;
     }
 
-    private void PlaceInFront()
+    protected override void OnShow()
     {
-        if (!PanelPlacement.TryHeadFrame(out var eyes, out var yaw))
-            return;
-        float scale = PanelPlacement.UserspaceScale();
-        Slot.GlobalPosition = eyes + yaw * new float3(0f, -0.06f, -0.8f) * scale;
-        Slot.GlobalRotation = yaw;
-        Slot.GlobalScale = float3.One * (PanelScale * scale);
+        base.OnShow();
+        _shownAt = World.Time.TotalTime;
+        if (!_begun)
+            Begin(FeedbackKinds.Bug, afterCrash: false);
+        _relayout = true;
     }
+
+    // the dash closing, minimising or the simple menu putting it away keeps the draft, only closing the window drops it.
+    // a guest in the simple menu was lent from a window that can read closed the whole time, so there only cancel counts
+    protected override void OnHide()
+    {
+        base.OnHide();
+        if (_closing || !InMenu && Dashboard.Of(Slot)?.WindowOf(this) is { State: DashWindow.WindowState.Closed })
+            Drop();
+    }
+
+    public override void SwapLines(Dictionary<string, string> keys) => _relayout = true;
 
     public override void OnUpdate(float delta)
     {
         base.OnUpdate(delta);
+        if (_content == null || !Slot.IsActive)
+            return;
         _scrollbar?.Refresh();
         _logScrollbar?.Refresh();
+        Watch();
         // chips and notes were laid out with guessed widths till the fonts came in. a fallback font turning up while
         // someone types in another script moves them too, and building the view then would yank the field mid word,
         // so it waits till nobody's typing. pictures landing wait the same way
@@ -176,14 +183,83 @@ public sealed partial class FeedbackPanel : Component, IKeepsTextFocus
             if (_step is Step.Write or Step.Extras)
                 _relayout = true;
         }
-        if (_relayout && _shell != null && !Typing)
+        if (_relayout && !Typing)
         {
             _relayout = false;
             Show();
         }
     }
 
+    // a rect that was never laid out reads 100 by 100. the view is built from scratch, so a window being dragged to a
+    // new size waits till it holds still, a window just shown or moved into the menu goes at once
+    private void Watch()
+    {
+        if (RectTransform?.ArrangedRect is not { width: > 101f } rect)
+            return;
+        double now = World.Time.TotalTime;
+        if (rect.width != _seen.x || rect.height != _seen.y)
+        {
+            _seen = new float2(rect.width, rect.height);
+            _seenAt = now;
+        }
+        if (_seen.x == _size.x && _seen.y == _size.y)
+            return;
+        if (_size.x > 0f && now - _seenAt < SettleSeconds && now - _shownAt > SettleSeconds * 3.0)
+            return;
+        _size = _seen;
+        _wide = MathF.Min(_size.x, MostWide);
+        _left = MathF.Floor((_size.x - _wide) * 0.5f);
+        _relayout = true;
+    }
+
     private bool Typing => _inputs.Any(field => !field.Input.IsDestroyed && field.Input.IsFocused);
+
+    // cancel, done and close shut the window and the draft goes with it. in the simple menu it's a guest, so that closes
+    private void CloseWindow()
+    {
+        var dash = Dashboard.Of(Slot);
+        if (dash == null)
+            return;
+        _closing = true;
+        if (InMenu && dash.Quick is { } menu)
+        {
+            menu.CloseGuest();
+            return;
+        }
+        if (dash.WindowOf(this) is { } window)
+            dash.Workspace?.Close(window);
+    }
+
+    // everything typed, picked, read and sent goes, the next open starts on a fresh form
+    private void Drop()
+    {
+        _closing = false;
+        _begun = false;
+        _stop?.Cancel();
+        _stop?.Dispose();
+        _stop = null;
+        _ticket++;
+        _draft.Pictures.Clear();
+        DropPreviews();
+        _draft = new FeedbackDraft();
+        _forms = null;
+        _sessionLog = _previousLog = null;
+        _receipt = null;
+        _ticketState = null;
+        _facts = null;
+        _notice = string.Empty;
+        _refusal = string.Empty;
+        _step = Step.Reading;
+        if (_page is { IsDestroyed: false } page)
+            page.Destroy();
+        _page = _view = _rows = null;
+        _inputs.Clear();
+        _chips.Clear();
+        _ticks.Clear();
+        _progressText = null;
+        _scrollbar = null;
+        _logScrollbar = null;
+    }
 
     public override void OnDestroy()
     {
@@ -194,8 +270,6 @@ public sealed partial class FeedbackPanel : Component, IKeepsTextFocus
         _draft.Pictures.Clear();
         DropPreviews();
         _sessionLog = _previousLog = null;
-        if (ReferenceEquals(_current, this))
-            _current = null;
         base.OnDestroy();
     }
 
@@ -325,7 +399,7 @@ public sealed partial class FeedbackPanel : Component, IKeepsTextFocus
 
     private bool OffersLogs => IsSecurity || FieldWith(FeedbackFills.Logs) != null;
 
-    private bool OffersCredit => FieldWith(FeedbackFills.Credits) != null;
+    private bool Credited => FeedbackKinds.IsPublic(_draft.Kind) && FieldWith(FeedbackFills.Credits) != null;
 
     private bool Queued => _forms?.Posting == FeedbackPosting.Queued;
 
@@ -427,8 +501,6 @@ public sealed partial class FeedbackPanel : Component, IKeepsTextFocus
             logs.Add(_sessionLog.Log);
         if (OffersLogs && _previousLog != null)
             logs.Add(_previousLog.Log);
-        if (!OffersCredit)
-            _draft.Credit = false;
         var submission = _draft.Build(form, FeedbackFacts.Gather(), logs);
         _stop?.Cancel();
         _stop?.Dispose();

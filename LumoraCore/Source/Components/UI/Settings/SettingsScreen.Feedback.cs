@@ -20,16 +20,11 @@ public sealed partial class SettingsScreen
         FeedbackRow(path, FeedbackKinds.Security, FeedbackLocale.HeadSecurity, FeedbackLocale.RowSecurity);
     }
 
-    // the panel stands in front of you and a beam on the dash never reaches it, so the dash goes
     private void FeedbackRow(string path, string kind, LocaleText label, LocaleText hint)
         => _entries.Add(path, new ListingAction("feedback." + kind, label)
         {
             DetailText = hint,
             ButtonLabel = FeedbackLocale.OpenButton,
-            Invoke = () =>
-            {
-                FeedbackPanel.Open(kind);
-                UserspaceDashboard.LocalInstance?.Close();
-            },
+            Invoke = () => FeedbackScreen.Open(kind),
         });
 }

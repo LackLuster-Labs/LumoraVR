@@ -8,8 +8,8 @@ using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI.Feedback;
 
-// from my photos, the inventory picker the people report uses, opened inside the panel. it starts in the photos folder
-public sealed partial class FeedbackPanel
+// from my photos, the inventory picker the people report uses, opened inside the form. it starts in the photos folder
+public sealed partial class FeedbackScreen
 {
     private const int PickColumns = 4;
     private const float TileTall = 104f;

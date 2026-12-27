@@ -80,8 +80,8 @@ public sealed class FeedbackCrashPrompt : Component
         _question = null;
         if (result.Index == ReportIndex)
         {
-            FeedbackPanel.Open(FeedbackKinds.Bug, afterCrash: true);
-            _closeDash = true;
+            FeedbackScreen.Open(FeedbackKinds.Bug, afterCrash: true);
+            return;
         }
         CloseDash();
     }

@@ -11,9 +11,9 @@ using Lumora.Nexus.Cloud.Cdn;
 
 namespace Lumora.Core.Components.UI.Feedback;
 
-// every change of step, kind or picture builds the view again from the draft. positions count down from the top left
-// of the content, the body scrolls once it outgrows the tallest the panel gets
-public sealed partial class FeedbackPanel
+// every change of step, kind, picture or size builds the view again from the draft. positions count down from the top
+// left of the column, the body spans the window so it scrolls from anywhere and its bar sits on the window's edge
+public sealed partial class FeedbackScreen
 {
     private sealed record Chip(string Field, string Value, Button Button, StateTint Tint, Text Words);
 
@@ -31,9 +31,18 @@ public sealed partial class FeedbackPanel
     {
         if (_content == null || IsDestroyed)
             return;
+        // text under an inactive slot never gets laid out, so a hidden or not yet sized window builds when it shows
+        if (!Slot.IsActive || _size.x <= 0f)
+        {
+            _relayout = true;
+            return;
+        }
         Collect();
-        _view?.Destroy();
-        _view = SettingsUI.Fill(_content, "View");
+        if (_page is { IsDestroyed: false } old)
+            old.Destroy();
+        _page = SettingsUI.Fill(_content, "View");
+        _view = SettingsUI.Child(_page, "Column", new float2(0.5f, 0f), new float2(0.5f, 1f), new float2(-_wide * 0.5f, 0f),
+            new float2(_wide * 0.5f, 0f));
         _inputs.Clear();
         _chips.Clear();
         _ticks.Clear();
@@ -148,25 +157,24 @@ public sealed partial class FeedbackPanel
     {
         _bodyTop = top;
         _y = 0f;
-        var body = FilePanelKit.Box(_view!, "Body", 0f, top, Width - 16f, 10f);
+        var body = FilePanelKit.Box(_page!, "Body", 0f, top, _size.x, 10f);
         var viewport = SettingsUI.Fill(body, "Viewport");
         viewport.AttachComponent<Mask>().ShowShape.Value = false;
-        _rows = SettingsUI.Child(viewport, "Rows", new float2(0f, 1f), float2.One, new float2(0f, -10f), float2.Zero);
+        _rows = SettingsUI.Child(viewport, "Rows", new float2(0f, 1f), float2.One, new float2(_left, -10f), new float2(-_left, 0f));
     }
 
-    // sizes the body and the shell round what was laid out, a scroll bar only when it couldn't all fit
+    // sizes the body to what was laid out, up to the foot. a scroll bar only when it couldn't all fit
     private void EndBody()
     {
         if (_rows == null)
             return;
         float tall = MathF.Ceiling(_y);
-        float most = MostHeight - ShellChrome - _bodyTop - FootTall;
+        float most = MathF.Max(0f, _size.y - _bodyTop - FootTall);
         float shown = MathF.Min(tall, most);
         var viewport = _rows.Parent!;
         var body = viewport.Parent!;
-        SettingsUI.Place(body, 0f, _bodyTop, Width - 16f, shown);
-        SettingsUI.SetOffsets(SettingsUI.Rect(_rows), new float2(0f, -tall), float2.Zero);
-        _shell!.Size.Value = new float2(Width, ShellChrome + _bodyTop + shown + FootTall);
+        SettingsUI.Place(body, 0f, _bodyTop, _size.x, shown);
+        SettingsUI.SetOffsets(SettingsUI.Rect(_rows), new float2(_left, -tall), new float2(-_left, 0f));
         if (tall <= shown + 0.5f)
             return;
         var scroll = viewport.AttachComponent<ScrollRect>();

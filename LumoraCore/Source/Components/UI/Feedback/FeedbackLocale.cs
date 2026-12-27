@@ -8,7 +8,6 @@ namespace Lumora.Core.Components.UI.Feedback;
 
 public static class FeedbackLocale
 {
-    public static readonly LocaleText Title = "Feedback.Title".AsLocale("Send to the Lumora team");
     public static readonly LocaleText Section = "Feedback.Section".AsLocale("Feedback");
     public static readonly LocaleText OpenButton = "Feedback.Row.Open".AsLocale("Open");
 
@@ -61,7 +60,7 @@ public static class FeedbackLocale
     public static LocaleText LogHint(string size) => "Feedback.Log.Hint".AsLocale("{0}. Names, folders and addresses are blanked out first.", size);
     public static readonly LocaleText PreviousHint = "Feedback.Log.PreviousHint".AsLocale("It didn't close cleanly, so it may show a crash.");
     public static readonly LocaleText SeeLogs = "Feedback.Log.See".AsLocale("See what's in them");
-    public static LocaleText Credit(string name) => "Feedback.Credit".AsLocale("Credit me as {0}", name);
+    public static LocaleText Credit(string name) => "Feedback.Credit".AsLocale("Sent as {0}", name);
     public static readonly LocaleText CreditHint = "Feedback.Credit.Hint".AsLocale("Your name goes in the issue and the release notes.");
 
     public static readonly LocaleText Public = "Feedback.Public".AsLocale("Text and pictures go in a public issue on GitHub that anyone can read. Logs only go to the Lumora team.");
@@ -99,7 +98,6 @@ public static class FeedbackLocale
     public static LocaleText NoneLeft(string at) => "Feedback.Sent.NoneLeft".AsLocale("The next one can go at {0}.", at);
     public static readonly LocaleText AdminWrites = "Feedback.Sent.AdminWrites".AsLocale("An admin may write back to the email on your account.");
 
-    public static readonly LocaleText LogTitle = "Feedback.Log.Title".AsLocale("What the log sends");
     public static readonly LocaleText SessionTab = "Feedback.Log.SessionTab".AsLocale("This session");
     public static readonly LocaleText PreviousTab = "Feedback.Log.PreviousTab".AsLocale("Last session");
     public static LocaleText Blanked(int count) => "Feedback.Log.Blanked".AsLocale("{0} things blanked", count);
