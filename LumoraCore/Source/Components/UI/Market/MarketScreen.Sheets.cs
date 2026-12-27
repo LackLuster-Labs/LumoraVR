@@ -36,6 +36,7 @@ public sealed partial class MarketScreen : ISheetHost
     private MarketStoreSetup? _setupPage;
     // what the first step or an edit steps back to
     private MarketSheet? _backTo;
+    private bool _itemFromMine;
     private LocaleText _backTitle;
     private LocaleText _backLine;
 
@@ -62,6 +63,7 @@ public sealed partial class MarketScreen : ISheetHost
         {
             _minePage = new MarketMinePage(this, _dashboard!, _sheetArea!);
             _minePage.NoStore = () => OpenSetup(_minePage);
+            _minePage.OpenListing = OpenOwnListing;
         }
         return _minePage;
     }
@@ -184,6 +186,14 @@ public sealed partial class MarketScreen : ISheetHost
         var page = TheMine();
         ShowSheet(page, MineTitle, LocaleText.Empty);
         page.Open(part);
+    }
+
+    // a row of My store opens your own page of it, Back comes back here
+    private void OpenOwnListing(MarketDetail listing)
+    {
+        Feed.Know(listing);
+        OpenItem(listing);
+        _itemFromMine = true;
     }
 
     // Edit store on your own store page

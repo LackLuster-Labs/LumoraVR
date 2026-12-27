@@ -12,10 +12,15 @@ public static class MarketKinds
     public const string Avatar = "avatar";
     public const string Accessory = "accessory";
     public const string Object = "object";
+    public const string Shader = "shader";
+    public const string Material = "material";
+    public const string Tool = "tool";
+    public const string Script = "script";
+    public const string Audio = "audio";
 
-    public static readonly IReadOnlyList<string> All = new[] { Avatar, Accessory, Object };
+    public static readonly IReadOnlyList<string> All = new[] { Avatar, Accessory, Object, Shader, Material, Tool, Script, Audio };
 
-    public static bool IsKind(string? kind) => kind is Avatar or Accessory or Object;
+    public static bool IsKind(string? kind) => kind is Avatar or Accessory or Object or Shader or Material or Tool or Script or Audio;
 }
 
 public static class MarketSorts
@@ -24,6 +29,33 @@ public static class MarketSorts
     public const string Popular = "popular";
     public const string Updated = "updated";
     public const string Name = "name";
+}
+
+// stores go by new, popular (every get of every listing) or name
+public static class MarketStoreSorts
+{
+    public const string New = "new";
+    public const string Popular = "popular";
+    public const string Name = "name";
+}
+
+// a submission to staff. shoppers only ever see what was last approved
+public static class MarketReviewStates
+{
+    public const string Pending = "pending";
+    public const string Approved = "approved";
+    public const string Rejected = "rejected";
+    public const string Withdrawn = "withdrawn";
+}
+
+public static class MarketReviewReasons
+{
+    public const string Rules = "rules";
+    public const string Stolen = "stolen";
+    public const string MatureUnmarked = "mature_unmarked";
+    public const string Broken = "broken";
+    public const string Misleading = "misleading";
+    public const string Other = "other";
 }
 
 public static class MarketVisibility
@@ -69,6 +101,8 @@ public static class MarketErrors
     public const string TooMany = "too_many";
     public const string Quota = "quota";
     public const string NotUploaded = "not_uploaded";
+    // a withdraw when nothing waits for staff any more
+    public const string NotPending = "not_pending";
     // an inventory save over a Market-folder copy, the copy stays as it came
     public const string MarketCopy = "market-copy";
 }
@@ -133,8 +167,21 @@ public record MarketDetail : MarketCard
     [JsonPropertyName("hiddenReason")] public string? HiddenReason { get; init; }
     // version of the asking account's copy, null when it has none
     [JsonPropertyName("haveVersion")] public int? HaveVersion { get; init; }
+    // the newest submission, only ever sent to the listing's owner. the owner is shown what they sent while it waits
+    [JsonPropertyName("review")] public MarketReview? Review { get; init; }
 
     public bool NewerThanMine => HaveVersion is { } have && have < Version;
+}
+
+public record MarketReview
+{
+    [JsonPropertyName("state")] public string State { get; init; } = MarketReviewStates.Pending;
+    // reason and note only come with a refusal
+    [JsonPropertyName("note")] public string? Note { get; init; }
+    [JsonPropertyName("reason")] public string? Reason { get; init; }
+    [JsonPropertyName("submittedAt")] public DateTime SubmittedAt { get; init; }
+    // staff let a version through before, so shoppers see that one meanwhile
+    [JsonPropertyName("live")] public bool Live { get; init; }
 }
 
 public record MarketPage
@@ -175,6 +222,34 @@ public record MarketStore
     [JsonPropertyName("canEdit")] public bool CanEdit { get; init; }
     // only ever true to its owner and staff, anyone else gets no store
     [JsonPropertyName("suspended")] public bool Suspended { get; init; }
+}
+
+// a store as the stores list shows it. only active stores with something live and listed come back
+public record MarketStoreCard
+{
+    [JsonPropertyName("id")] public string Id { get; init; } = "";
+    [JsonPropertyName("handle")] public string Handle { get; init; } = "";
+    [JsonPropertyName("name")] public string Name { get; init; } = "";
+    [JsonPropertyName("pictureHash")] public string? PictureHash { get; init; }
+    [JsonPropertyName("listed")] public int Listed { get; init; }
+    [JsonPropertyName("gets")] public long Gets { get; init; }
+    [JsonPropertyName("created")] public DateTime Created { get; init; }
+}
+
+public record MarketStorePage
+{
+    [JsonPropertyName("rows")] public List<MarketStoreCard> Rows { get; init; } = new();
+    [JsonPropertyName("total")] public long Total { get; init; }
+    [JsonPropertyName("page")] public int Page { get; init; } = 1;
+    [JsonPropertyName("pageSize")] public int PageSize { get; init; } = MarketLimits.PageSize;
+}
+
+// text matches handles and names
+public record MarketStoreSearch
+{
+    public string? Text { get; init; }
+    public string Sort { get; init; } = MarketStoreSorts.Popular;
+    public int Page { get; init; } = 1;
 }
 
 public record MarketStoreDraft

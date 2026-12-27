@@ -21,8 +21,23 @@ internal static class MarketLocale
     public static readonly LocaleText Avatar = "Market.Kind.Avatar".AsLocale("Avatar");
     public static readonly LocaleText Accessory = "Market.Kind.Accessory".AsLocale("Accessory");
     public static readonly LocaleText Object = "Market.Kind.Object".AsLocale("Object");
+    public static readonly LocaleText Shaders = "Market.Kind.Shaders".AsLocale("Shaders");
+    public static readonly LocaleText Materials = "Market.Kind.Materials".AsLocale("Materials");
+    public static readonly LocaleText Tools = "Market.Kind.Tools".AsLocale("Tools");
+    public static readonly LocaleText Scripts = "Market.Kind.Scripts".AsLocale("Scripts");
+    public static readonly LocaleText Audio = "Market.Kind.Audio".AsLocale("Audio");
+    public static readonly LocaleText ShadersLine = "Market.Kind.Shaders.Line".AsLocale("Material orbs, each with a shader of its own");
+    public static readonly LocaleText MaterialsLine = "Market.Kind.Materials.Line".AsLocale("Material orbs to paint your things with");
+    public static readonly LocaleText ToolsLine = "Market.Kind.Tools.Line".AsLocale("Things to equip and use");
+    public static readonly LocaleText ScriptsLine = "Market.Kind.Scripts.Line".AsLocale("Packed Loom graphs that make things happen");
+    public static readonly LocaleText AudioLine = "Market.Kind.Audio.Line".AsLocale("Sounds and music on audio orbs");
+    public static readonly LocaleText Shader = "Market.Kind.Shader".AsLocale("Shader");
+    public static readonly LocaleText Material = "Market.Kind.Material".AsLocale("Material");
+    public static readonly LocaleText Tool = "Market.Kind.Tool".AsLocale("Tool");
+    public static readonly LocaleText Script = "Market.Kind.Script".AsLocale("Script");
+    public static LocaleText AudioOne => Audio;
 
-    public static readonly LocaleText Search = "Market.Search".AsLocale("Search the Market");
+    public static readonly LocaleText SearchAt = "Market.Search.At".AsLocale("Search the Market, @ for stores");
     public static readonly LocaleText Featured = "Market.Shelf.Featured".AsLocale("Featured");
     public static readonly LocaleText New = "Market.Shelf.New".AsLocale("New");
     public static readonly LocaleText Popular = "Market.Shelf.Popular".AsLocale("Popular");
@@ -44,6 +59,22 @@ internal static class MarketLocale
     public static readonly LocaleText EmptyAvatars = "Market.Empty.Avatars".AsLocale("No avatars here yet. Make one and publish it from your inventory, yours could be the first.");
     public static readonly LocaleText EmptyAccessories = "Market.Empty.Accessories".AsLocale("No accessories here yet. Publish one from your inventory and be the first.");
     public static readonly LocaleText EmptyObjects = "Market.Empty.Objects".AsLocale("No objects here yet. Publish one from your inventory and be the first.");
+    public static readonly LocaleText EmptyShaders = "Market.Empty.Shaders".AsLocale("No shaders here yet. Publish one from your inventory and be the first.");
+    public static readonly LocaleText EmptyMaterials = "Market.Empty.Materials".AsLocale("No materials here yet. Publish one from your inventory and be the first.");
+    public static readonly LocaleText EmptyTools = "Market.Empty.Tools".AsLocale("No tools here yet. Publish one from your inventory and be the first.");
+    public static readonly LocaleText EmptyScripts = "Market.Empty.Scripts".AsLocale("No scripts here yet. Publish one from your inventory and be the first.");
+    public static readonly LocaleText EmptyAudio = "Market.Empty.Audio".AsLocale("No audio here yet. Publish some from your inventory and be the first.");
+
+    public static readonly LocaleText Stores = "Market.Stores".AsLocale("Stores");
+    public static readonly LocaleText StoresLine = "Market.Stores.Line".AsLocale("Everyone who has something up on the Market");
+    public static readonly LocaleText StoresSearch = "Market.Stores.Search".AsLocale("Search stores");
+    public static readonly LocaleText StoresNewest = "Market.Stores.Sort.New".AsLocale("Newest");
+    public static readonly LocaleText StoresPopular = "Market.Stores.Sort.Popular".AsLocale("Popular");
+    public static readonly LocaleText StoresName = "Market.Stores.Sort.Name".AsLocale("A to Z");
+    public static readonly LocaleText StoresFound = "Market.Stores.Found.Line".AsLocale("Looked through store names and handles");
+    public static LocaleText StoresNone(string text) => "Market.Stores.None".AsLocale("No store matches \"{0}\".", text);
+    public static readonly LocaleText StoresEmpty = "Market.Stores.Empty".AsLocale("No store has anything up yet.");
+    public static LocaleText StoreGets(long count, string shown) => "Market.Stores.Gets".AsLocale("{1} {0, plural, one {get} other {gets}}", count, shown);
 
     public static readonly LocaleText MyStore = "Market.MyStore".AsLocale("My store");
     public static readonly LocaleText Free = "Market.Free".AsLocale("Free");
@@ -77,6 +108,31 @@ internal static class MarketLocale
     public static readonly LocaleText StoreAll = "Market.Store.All".AsLocale("All");
     public static readonly LocaleText StoreEmpty = "Market.Store.Empty".AsLocale("Nothing is listed here yet.");
     public static readonly LocaleText StoreYours = "Market.Store.Yours".AsLocale("Your store, as everyone sees it");
+    public static readonly LocaleText StoreSearch = "Market.Store.Search".AsLocale("Search this store");
+    public static LocaleText StoreNoResults(string text) => "Market.Store.NoResults".AsLocale("Nothing in this store matches \"{0}\".", text);
+
+    public static readonly LocaleText ReviewWaiting = "Market.Review.Waiting".AsLocale("Waiting for review");
+    public static readonly LocaleText ReviewLive = "Market.Review.Live".AsLocale("Live");
+    public static readonly LocaleText ReviewChanges = "Market.Review.Changes".AsLocale("Live, changes waiting");
+    public static readonly LocaleText ReviewRejected = "Market.Review.Rejected".AsLocale("Not approved");
+    public static readonly LocaleText ReviewWithdrawn = "Market.Review.Withdrawn".AsLocale("Withdrawn");
+    public static LocaleText ReviewWaitingLine(string ago) => "Market.Review.Waiting.Line".AsLocale("Sent {0}. It goes up once a moderator has looked at it.", ago);
+    public static LocaleText ReviewChangesLine(string ago) => "Market.Review.Changes.Line".AsLocale("Changes sent {0}. Everyone sees what's up now until a moderator has looked at them.", ago);
+    public static LocaleText ReviewWithdrawnLine(string ago) => "Market.Review.Withdrawn.Line".AsLocale("You took it back {0}. Nobody sees it until it's sent again.", ago);
+    public static readonly LocaleText ReviewChangesRejected = "Market.Review.Changes.Rejected".AsLocale("Changes not approved");
+    public static LocaleText ReviewChangesWhy(string why) => "Market.Review.Changes.Why".AsLocale("Changes not approved. {0}", why);
+    public static readonly LocaleText ReviewKept = "Market.Review.Changes.Kept".AsLocale("Everyone still sees what was up before.");
+    public static LocaleText ReviewNote(string note) => "Market.Review.Note".AsLocale("From the moderator: {0}", note);
+    public static readonly LocaleText ReasonRules = "Market.Review.Reason.Rules".AsLocale("It breaks the Market rules.");
+    public static readonly LocaleText ReasonStolen = "Market.Review.Reason.Stolen".AsLocale("It isn't yours to share.");
+    public static readonly LocaleText ReasonMature = "Market.Review.Reason.Mature".AsLocale("It's mature but isn't marked Mature.");
+    public static readonly LocaleText ReasonBroken = "Market.Review.Reason.Broken".AsLocale("It doesn't work or won't load.");
+    public static readonly LocaleText ReasonMisleading = "Market.Review.Reason.Misleading".AsLocale("The picture or words don't match it.");
+    public static readonly LocaleText ReasonOther = "Market.Review.Reason.Other".AsLocale("Something else, nothing more was said.");
+    public static readonly LocaleText Withdraw = "Market.Review.Withdraw".AsLocale("Withdraw");
+    public static LocaleText Withdrawn(string name) => "Market.Review.DidWithdraw".AsLocale("\"{0}\" is taken back from review.", name);
+    public static readonly LocaleText ReviewWaitingCard = "Market.Review.Waiting.Card".AsLocale("It goes up once a moderator has looked at it. Until then only you can open this page.");
+    public static readonly LocaleText ReviewChangesCard = "Market.Review.Changes.Card".AsLocale("Your changes go up once a moderator has looked at them. Until then everyone sees what's up now.");
 
     public static readonly LocaleText CoinsLine = "Market.Coins.Line".AsLocale("Your balance and everything that changed it");
     public static readonly LocaleText Balance = "Market.Coins.Balance".AsLocale("Your balance");

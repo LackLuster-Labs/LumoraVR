@@ -95,6 +95,10 @@ public sealed partial class LumoraClient
     public Task<ApiResponse<JsonElement>> DeleteMarketListing(string listingId)
         => MarketCall<JsonElement>(HttpMethod.Delete, ListingRoute(listingId));
 
+    // takes back the pending submission, what was live stays live. 409 not_pending when nothing waits
+    public Task<ApiResponse<MarketDetail>> WithdrawMarketListing(string listingId)
+        => MarketCall<MarketDetail>(HttpMethod.Post, $"{ListingRoute(listingId)}/withdraw");
+
     // GETTING
 
     // free only, a repeat gives the same licence and a fresh copy of the current version
@@ -128,12 +132,24 @@ public sealed partial class LumoraClient
     public Task<ApiResponse<MarketStore>> GetMarketStore(string idOrHandle)
         => MarketCall<MarketStore>(HttpMethod.Get, $"{MarketRoot}/stores/{Uri.EscapeDataString(idOrHandle)}");
 
-    public Task<ApiResponse<MarketPage>> GetMarketStoreListings(string storeId, string? kind = null, string sort = MarketSorts.New, int page = 1)
+    // text searches inside that one store, the same matching as the market search
+    public Task<ApiResponse<MarketPage>> GetMarketStoreListings(string storeId, string? kind = null, string sort = MarketSorts.New, int page = 1, string? text = null)
     {
         var query = $"sort={Uri.EscapeDataString(sort)}&page={System.Math.Max(1, page)}";
         if (!string.IsNullOrWhiteSpace(kind))
             query += $"&kind={Uri.EscapeDataString(kind)}";
+        if (!string.IsNullOrWhiteSpace(text))
+            query += $"&text={Uri.EscapeDataString(text.Trim())}";
         return MarketCall<MarketPage>(HttpMethod.Get, $"{MarketRoot}/stores/{Uri.EscapeDataString(storeId)}/listings?{query}");
+    }
+
+    // active stores with at least one live listed listing
+    public Task<ApiResponse<MarketStorePage>> SearchMarketStores(MarketStoreSearch search)
+    {
+        var query = $"sort={Uri.EscapeDataString(search.Sort)}&page={System.Math.Max(1, search.Page)}";
+        if (!string.IsNullOrWhiteSpace(search.Text))
+            query += $"&text={Uri.EscapeDataString(search.Text.Trim())}";
+        return MarketCall<MarketStorePage>(HttpMethod.Get, $"{MarketRoot}/stores?{query}");
     }
 
     // 404 no_store when the account has none, or its store is suspended

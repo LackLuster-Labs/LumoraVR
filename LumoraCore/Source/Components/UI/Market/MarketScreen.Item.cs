@@ -39,6 +39,13 @@ public sealed partial class MarketScreen
     private BigAction? _try;
     private BigAction? _inventory;
     private BigAction? _report;
+    private BigAction? _withdraw;
+    private Slot? _reviewCard;
+    private RoundedPanel? _reviewPlate;
+    private Image? _reviewGlyph;
+    private Text? _reviewTitle;
+    private Text? _reviewText;
+    private MarketReviewLook.Stage _stage;
     private Slot? _lockCard;
     private Image? _lockGlyph;
     private Text? _lockText;
@@ -108,6 +115,25 @@ public sealed partial class MarketScreen
         _inventory = new BigAction(dash, Part(body, "Inventory"), "inventory", MarketLocale.OpenInventory, ActionColour.Of(ActionColour.Inventory), BigAction.Look.Plain,
             () => QuickActions.Inventory(_dashboard), centred: true);
         _report = new BigAction(dash, Part(body, "Report"), "alert", ReportLocale.Report, ActionColour.Of(ActionColour.Report), BigAction.Look.Plain, PressReport, centred: true);
+        _withdraw = new BigAction(dash, Part(body, "Withdraw"), "undo", MarketLocale.Withdraw, MarketLook.Hue, BigAction.Look.Plain, PressWithdraw, centred: true);
+
+        // the owner's own page while staff have something of it to look at
+        _reviewCard = Part(body, "Review");
+        _reviewCard.AttachComponent<DrawBatchRoot>();
+        _reviewPlate = SettingsUI.Panel(_reviewCard, BigPaint.Card, BigPaint.CardRim, DashTheme.RadiusCard);
+        _reviewGlyph = SettingsUI.Child(_reviewCard, "Glyph", new float2(0f, 1f), new float2(0f, 1f), new float2(CardPad, -(CardPad + 17f)), new float2(CardPad + 17f, -CardPad))
+            .AttachComponent<Image>();
+        _reviewGlyph.PreserveAspect.Value = true;
+        _reviewGlyph.HitTarget.Value = false;
+        _reviewTitle = SettingsUI.Label(_reviewCard, "Title", SemiboldFont, 14f, DashTheme.Text, TextHorizontalAlignment.Left,
+            new float2(0f, 1f), new float2(1f, 1f), new float2(CardPad + 17f + 10f, -(CardPad + 18f)), new float2(-CardPad, -(CardPad - 1f)));
+        _reviewTitle.HitTarget.Value = false;
+        _reviewText = SettingsUI.Label(_reviewCard, "Text", BodyFont, 13f, DashTheme.TextDim, TextHorizontalAlignment.Left,
+            float2.Zero, float2.One, new float2(CardPad + 17f + 10f, CardPad - 3f), new float2(-CardPad, -(CardPad + 22f)));
+        _reviewText.WordWrap.Value = true;
+        _reviewText.Ellipsis.Value = false;
+        _reviewText.VerticalAlignment.Value = TextVerticalAlignment.Top;
+        _reviewText.HitTarget.Value = false;
 
         _lockCard = Part(body, "Lock");
         _lockCard.AttachComponent<DrawBatchRoot>();
@@ -177,7 +203,8 @@ public sealed partial class MarketScreen
     private void DrawItem(MarketFeed feed, MarketDetail? detail, MarketFeed.State state)
     {
         var card = _item!;
-        _itemHead!.Set(card.Name, QuickWorldLocale.By(card.Store.Name).Resolve() + "  ·  " + MarketLook.One(card.Kind).Resolve(), back: true, search: false);
+        _itemHead!.Set(card.Name, QuickWorldLocale.By(card.Store.Name).Resolve() + "  " + MarketLook.Handle(card.Store.Handle) + "  ·  " + MarketLook.One(card.Kind).Resolve(),
+            back: true, search: false);
         _spin!.Bind(feed.Picture(MarketFeed.SpinKey(card.Id)), card.SpinFrames > 0 ? card.SpinFrames : 36, card.Kind);
         ListingStyle.SetText(_storeName!, card.Store.Name);
         ListingStyle.SetText(_storeHandle!, "@" + card.Store.Handle);
@@ -196,7 +223,11 @@ public sealed partial class MarketScreen
         int version = detail?.Version ?? 0;
         int have = detail?.HaveVersion ?? 0;
         bool stale = owned && version > 0 && have > 0 && have < version;
-        ListingStyle.SetActive(_go!.Slot, !paid);
+        _stage = detail is { CanEdit: true } own ? MarketReviewLook.Of(own) : MarketReviewLook.Stage.Live;
+        // nothing to get until staff let a first version through
+        bool up = _stage is MarketReviewLook.Stage.Live or MarketReviewLook.Stage.Changes or MarketReviewLook.Stage.ChangesRejected;
+        DrawReview(detail);
+        ListingStyle.SetActive(_go!.Slot, !paid && up);
         ListingStyle.SetActive(_try!.Slot, paid && detail?.TrialDays is > 0);
         if (paid)
         {
@@ -214,7 +245,10 @@ public sealed partial class MarketScreen
         else
             _go.Set(MarketLocale.Get.Resolve(), MarketLocale.GetNote.Resolve(), available: state != MarketFeed.State.Gone);
         _go.SetIcon(!owned || stale ? "save" : card.Kind == MarketKinds.Avatar ? "avatar" : "plus");
-        ListingStyle.SetActive(_inventory!.Slot, owned && card.Kind == MarketKinds.Avatar);
+        bool withdraw = detail is { CanEdit: true } && MarketReviewLook.Pending(detail);
+        ListingStyle.SetActive(_withdraw!.Slot, withdraw);
+        _withdraw.SetAvailable(!getting);
+        ListingStyle.SetActive(_inventory!.Slot, owned && card.Kind == MarketKinds.Avatar && !withdraw);
 
         _lockGlyph!.Texture.Target = _dashboard!.IconProvider(card.Locked ? "lock" : "key");
         SettingsUI.SetTint(_lockGlyph, card.Locked ? MarketLook.Hue : DashTheme.TextDim);
@@ -241,6 +275,41 @@ public sealed partial class MarketScreen
         if (state == MarketFeed.State.Gone)
             Say(MarketLocale.Gone.Resolve(), warn: true);
         _laidFor = default;
+    }
+
+    private void DrawReview(MarketDetail? detail)
+    {
+        bool shown = _stage != MarketReviewLook.Stage.Live && detail != null;
+        ListingStyle.SetActive(_reviewCard!, shown);
+        if (!shown)
+            return;
+        bool refused = _stage is MarketReviewLook.Stage.Rejected or MarketReviewLook.Stage.ChangesRejected;
+        var (word, ink) = _stage switch
+        {
+            MarketReviewLook.Stage.Rejected => (MarketLocale.ReviewRejected.Resolve(), DashTheme.Negative),
+            MarketReviewLook.Stage.ChangesRejected => (MarketLocale.ReviewChangesRejected.Resolve(), DashTheme.Negative),
+            _ => MarketReviewLook.Chip(_stage),
+        };
+        _reviewGlyph!.Texture.Target = _dashboard!.IconProvider(refused ? "alert" : "shield");
+        SettingsUI.SetTint(_reviewGlyph, ink);
+        SettingsUI.SetPaint(_reviewPlate!, BigPaint.Card, BigPaint.SoftRim(ink));
+        ListingStyle.SetText(_reviewTitle!, word);
+        ListingStyle.SetText(_reviewText!, _stage switch
+        {
+            MarketReviewLook.Stage.Waiting => MarketLocale.ReviewWaitingCard.Resolve(),
+            MarketReviewLook.Stage.Changes => MarketLocale.ReviewChangesCard.Resolve(),
+            MarketReviewLook.Stage.Rejected => MarketReviewLook.Why(detail!.Review),
+            MarketReviewLook.Stage.ChangesRejected => MarketReviewLook.Why(detail!.Review) + " " + MarketLocale.ReviewKept.Resolve(),
+            _ => MarketReviewLook.Line(detail!),
+        });
+    }
+
+    private void PressWithdraw()
+    {
+        if (_item == null)
+            return;
+        string name = _item.Name;
+        Feed.Withdraw(_item.Id, error => Say(error == null ? MarketLocale.Withdrawn(name).Resolve() : Market.MarketWords.Problem(error, null), warn: error != null));
     }
 
     private void SearchTag(int index)
@@ -290,13 +359,29 @@ public sealed partial class MarketScreen
         {
             SettingsUI.Place(_price!.Slot, x, y, column, 28f);
             y += 36f;
-            SettingsUI.Place(_go!.Slot, x, y, column, BigGoButton.Height);
-            y += BigGoButton.Height + 12f;
+            if (_go!.Slot.ActiveSelf.Value)
+            {
+                SettingsUI.Place(_go.Slot, x, y, column, BigGoButton.Height);
+                y += BigGoButton.Height + 12f;
+            }
+        }
+
+        if (_reviewCard!.ActiveSelf.Value)
+        {
+            int reviewLines = BigAction.LinesFor(_reviewText!.Content.Value, 13f, column - CardPad * 2f - 27f);
+            float reviewTall = CardPad * 2f + 22f + reviewLines * 18f - 2f;
+            SettingsUI.Place(_reviewCard, x, y, column, reviewTall);
+            y += reviewTall + 12f;
         }
 
         bool owned = _item.Owned && !paid && _item.Kind == MarketKinds.Avatar;
         float half = (column - 10f) * 0.5f;
-        if (owned)
+        if (_withdraw!.Slot.ActiveSelf.Value)
+        {
+            SettingsUI.Place(_withdraw.Slot, x, y, half, BigAction.Height);
+            SettingsUI.Place(_report!.Slot, x + half + 10f, y, half, BigAction.Height);
+        }
+        else if (owned)
         {
             SettingsUI.Place(_inventory!.Slot, x, y, half, BigAction.Height);
             SettingsUI.Place(_report!.Slot, x + half + 10f, y, half, BigAction.Height);

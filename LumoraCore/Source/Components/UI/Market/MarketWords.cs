@@ -29,13 +29,15 @@ internal static class MarketWords
     private static readonly LocaleText Removed = "Market.Publish.Problem.Removed".AsLocale("That listing has been removed.");
     private static readonly LocaleText MatureLocked = "Market.Publish.Problem.MatureLocked".AsLocale("A tag on it marks it as mature, so Mature stays on.");
     private static readonly LocaleText PaidOff = "Market.Publish.Problem.PaidOff".AsLocale("Paid items aren't open yet.");
+    private static readonly LocaleText NotPending = "Market.Publish.Problem.NotPending".AsLocale("Nothing of it waits for a moderator any more.");
     private static readonly LocaleText Failed = "Market.Publish.Problem.Failed".AsLocale("That didn't work. Nothing changed. Try again in a moment.");
 
     public static LocaleText Kind(string kind) => kind switch
     {
+        MarketKinds.Avatar => KindAvatar,
         MarketKinds.Accessory => KindAccessory,
         MarketKinds.Object => KindObject,
-        _ => KindAvatar,
+        _ => MarketLook.One(kind),
     };
 
     public static string Problem(string? code, string? message) => code switch
@@ -50,6 +52,7 @@ internal static class MarketWords
         MarketErrors.Removed => Removed.Resolve(),
         MarketErrors.MatureLocked => MatureLocked.Resolve(),
         MarketErrors.PaidOff => PaidOff.Resolve(),
+        MarketErrors.NotPending => NotPending.Resolve(),
         "signed_out" => MarketCoreLocale.SignIn.Resolve(),
         null => Unreachable.Resolve(),
         _ => Failed.Resolve(),

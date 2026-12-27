@@ -29,7 +29,6 @@ internal sealed class MarketMinePage : MarketSheet
     private static readonly LocaleText TabDetails = "Market.Mine.Tab.Details".AsLocale("Store details");
     private static readonly LocaleText Loading = "Market.Mine.Loading".AsLocale("Reading your store…");
     private static readonly LocaleText Empty = "Market.Mine.Empty".AsLocale("Nothing on your store yet. Pick an avatar or object in your inventory and press Publish to Market.");
-    private static readonly LocaleText StateListed = "Market.Mine.State.Listed".AsLocale("Listed");
     private static readonly LocaleText StateUnlisted = "Market.Mine.State.Unlisted".AsLocale("Unlisted");
     private static readonly LocaleText StatePrivate = "Market.Mine.State.Private".AsLocale("Private");
     private static readonly LocaleText StateHidden = "Market.Mine.State.Hidden".AsLocale("Hidden by staff");
@@ -41,7 +40,7 @@ internal sealed class MarketMinePage : MarketSheet
     private static readonly LocaleText Update = "Market.Mine.Update".AsLocale("Update");
     private static readonly LocaleText Unlist = "Market.Mine.Unlist".AsLocale("Unlist");
     private static readonly LocaleText ListAgain = "Market.Mine.List".AsLocale("List");
-    private static readonly LocaleText UpdateHow = "Market.Mine.UpdateHow".AsLocale("Open the newer save of \"{0}\" in your inventory and press Publish to Market. It goes up as version {1}.");
+    private static readonly LocaleText UpdateHow = "Market.Mine.UpdateHow.Review".AsLocale("Open the newer save of \"{0}\" in your inventory and press Publish to Market. It goes to a moderator as version {1}.");
     private static readonly LocaleText Summary = "Market.Mine.Summary".AsLocale("{0, plural, one {# listed} other {# listed}} · {1, plural, one {# get} other {# gets}} in all");
     private static readonly LocaleText DidUnlist = "Market.Mine.DidUnlist".AsLocale("\"{0}\" is off the lists. Links to it still work.");
     private static readonly LocaleText DidList = "Market.Mine.DidList".AsLocale("\"{0}\" is listed again.");
@@ -91,6 +90,7 @@ internal sealed class MarketMinePage : MarketSheet
     private static readonly LocaleText Saved = "Market.Mine.Saved".AsLocale("Store saved.");
 
     public Action? NoStore;
+    public Action<MarketDetail>? OpenListing;
 
     private readonly BigAction _create;
     private readonly BigAction _save;
@@ -180,7 +180,8 @@ internal sealed class MarketMinePage : MarketSheet
         if (!_read)
             Say(Loading, DashTheme.TextDim);
         else if (_part == Part.Listings)
-            Say(F(Summary, _listings.Count(l => l.Visibility == MarketVisibility.Listed && !l.Hidden), _listings.Sum(l => l.Gets)), DashTheme.TextMuted);
+            Say(F(Summary, _listings.Count(l => l.Visibility == MarketVisibility.Listed && !l.Hidden && MarketReviewLook.Of(l) is not (MarketReviewLook.Stage.Waiting or MarketReviewLook.Stage.Rejected or MarketReviewLook.Stage.Withdrawn)),
+                _listings.Sum(l => l.Gets)), DashTheme.TextMuted);
         else if (!_busy)
             Hush();
         RelayFoot();
@@ -237,15 +238,21 @@ internal sealed class MarketMinePage : MarketSheet
         }
         foreach (var listing in _listings)
         {
-            var (chip, ink) = StateOf(listing);
+            var stage = MarketReviewLook.Of(listing);
+            var (chip, ink) = listing.Hidden ? (StateHidden.Resolve(), DashTheme.Negative) : MarketReviewLook.Chip(stage);
+            var (also, alsoInk) = StateOf(listing);
             string protection = !listing.Locked ? OpenFact.Resolve() : listing.PartsAllowed ? LockedPartsFact.Resolve() : LockedFact.Resolve();
             string facts = F(Facts, MarketWords.Kind(listing.Kind).Resolve(), listing.Version, listing.Gets, MarketWords.Ago(listing.VersionAt ?? listing.Updated))
                 + " · " + protection;
+            var row = listing;
             var line = new MarketLine("l." + listing.Id, listing.Name, facts)
             {
-                Picture = listing.PictureHash ?? string.Empty, Icon = listing.Kind == MarketKinds.Avatar ? "avatar" : "package", Chip = chip, ChipInk = ink,
+                Picture = listing.PictureHash ?? string.Empty, Icon = MarketLook.IconOf(listing.Kind), Chip = chip, ChipInk = ink, Also = also, AlsoInk = alsoInk,
+                Note = MarketReviewLook.Line(listing), NoteInk = MarketReviewLook.LineInk(stage), Open = () => OpenListing?.Invoke(row),
             };
-            var row = listing;
+            // first so it sits left of the rest, the other buttons keep one column each down the list
+            if (MarketReviewLook.Pending(listing))
+                line.Buttons.Add((MarketLocale.Withdraw, "undo", () => Withdraw(row)));
             line.Buttons.Add((Edit, "pencil", () => Window.OpenEdit(row)));
             line.Buttons.Add((Update, "refresh", () => Say(F(UpdateHow, row.Name, row.Version + 1), DashTheme.TextDim)));
             bool listed = listing.Visibility == MarketVisibility.Listed;
@@ -258,16 +265,38 @@ internal sealed class MarketMinePage : MarketSheet
         }
     }
 
-    private static (string Word, color Ink) StateOf(MarketDetail listing)
+    // who can find it, only when that isn't everyone. listed is what live already says
+    private static (string Word, color Ink) StateOf(MarketDetail listing) => listing.Visibility switch
     {
-        if (listing.Hidden)
-            return (StateHidden.Resolve(), DashTheme.Negative);
-        return listing.Visibility switch
+        MarketVisibility.Unlisted => (StateUnlisted.Resolve(), DashTheme.Warning),
+        MarketVisibility.Private => (StatePrivate.Resolve(), DashTheme.TextDim),
+        _ => (string.Empty, DashTheme.TextDim),
+    };
+
+    private void Withdraw(MarketDetail listing)
+    {
+        var client = Engine.Current?.CDNClient;
+        if (_busy || client == null)
+            return;
+        _busy = true;
+        int ticket = _ticket;
+        Screen.StartTask(async () =>
         {
-            MarketVisibility.Unlisted => (StateUnlisted.Resolve(), DashTheme.Warning),
-            MarketVisibility.Private => (StatePrivate.Resolve(), DashTheme.TextDim),
-            _ => (StateListed.Resolve(), DashTheme.Positive),
-        };
+            var done = await client.WithdrawMarketListing(listing.Id);
+            await WorldContext.ToWorld();
+            _busy = false;
+            if (ticket != _ticket)
+                return;
+            if (done.Failed)
+            {
+                Say(MarketWords.Problem(done.Error, done.Message), DashTheme.Warning);
+                return;
+            }
+            if (done.Data != null && _listings.FindIndex(l => l.Id == listing.Id) is var at and >= 0)
+                _listings[at] = done.Data;
+            Apply();
+            Say(MarketLocale.Withdrawn(listing.Name), DashTheme.Positive);
+        });
     }
 
     private void SetListed(MarketDetail listing, bool listed)

@@ -53,7 +53,7 @@ public sealed partial class MarketScreen
     {
         _browseView = SettingsUI.Fill(content, "Browse");
         var head = SettingsUI.Child(_browseView, "Head", new float2(0f, 1f), new float2(1f, 1f), new float2(Side, -(PadTop + 40f)), new float2(-Side, -PadTop));
-        _head = new BigTitleRow(dash, head, () => Back(), MarketLocale.Search, Typed, SearchNow);
+        _head = new BigTitleRow(dash, head, () => Back(), MarketLocale.SearchAt, Typed, SearchNow);
         _coins = _head.AddTool("coin", LocaleText.Plain("0"), MarketLook.Coin, OpenCoins, MarketLook.Coin);
 
         _shelfPane = new BigPane(SettingsUI.Fill(_browseView, "Body", Side, 0f, Side, PadTop + 40f + Gap), DashWindow.GripSize);
@@ -67,10 +67,13 @@ public sealed partial class MarketScreen
         _more = new BigAction(dash, SettingsUI.Child(_listHost, "More", new float2(0.5f, 1f), new float2(0.5f, 1f), float2.Zero, float2.Zero),
             "chevron-down", MarketLocale.ShowMore, MarketLook.Hue, BigAction.Look.Plain, () =>
             {
-                if (_list != null)
+                if (_storesFound != null && StoresShown)
+                    Feed.Further(_storesFound);
+                else if (_list != null)
                     Feed.Further(_list);
             }, centred: true);
         _listHost.ActiveSelf.Value = false;
+        BuildStores(dash);
 
         _note = new BigEmpty(dash, SettingsUI.Fill(_browseView, "Note", Side, 0f, Side, PadTop + 40f + Gap), MarketLook.Hue);
     }
@@ -108,15 +111,24 @@ public sealed partial class MarketScreen
         if (trimmed == _searchText)
             return;
         _searchText = trimmed;
-        _list = Searching ? Feed.Found(_kind, _searchText) : null;
-        _listFrom = null;
+        _openOnLand = null;
         _shelfPane?.ToTop();
+        // the stores page searches stores whatever is typed, anywhere else an @ in front does
+        if (_view == View.Stores)
+        {
+            _drawn = -1;
+            return;
+        }
+        _listFrom = null;
+        _list = Searching && !AtSearch ? Feed.Found(_kind, _searchText) : null;
         Enter(Searching ? View.List : View.Shelves);
     }
 
     private void SearchNow()
     {
-        if (Searching)
+        if (StoresShown)
+            OpenExactStore();
+        else if (Searching)
             _list = Feed.Found(_kind, _searchText);
         _drawn = -1;
     }
@@ -137,6 +149,7 @@ public sealed partial class MarketScreen
         _head.Layout(width);
         float top = PadTop + _head.Height + Gap;
         SettingsUI.SetOffsets(SettingsUI.Rect(_head.Slot), new float2(Side, -(PadTop + _head.Height)), new float2(-Side, -PadTop));
+        top = LaySorts(top, width);
         SettingsUI.SetOffsets(SettingsUI.Rect(_shelfPane!.Slot), new float2(Side, 0f), new float2(-Side, -top));
         SettingsUI.SetOffsets(SettingsUI.Rect(_note!.Slot), new float2(Side, 0f), new float2(-Side, -top));
         DrawBrowse(Feed, MathF.Max(40f, height - top));
@@ -150,6 +163,7 @@ public sealed partial class MarketScreen
         foreach (var shelf in _shelves)
             shelf.Grid.Refresh();
         _listGrid?.Refresh();
+        _storeResults?.Refresh();
     }
 
     private void PaintCoins()
@@ -157,7 +171,7 @@ public sealed partial class MarketScreen
         if (_coins == null || _head == null)
             return;
         // the big menu has the chip in its own header already
-        ListingStyle.SetActive(_coins.Slot, MarketCoins.Offered && !InMenu && _view is View.Shelves or View.List);
+        ListingStyle.SetActive(_coins.Slot, MarketCoins.Offered && !InMenu && _view is View.Shelves or View.List or View.Stores);
         string amount = MarketCoins.Shown;
         if (_coins.Word != amount)
         {
@@ -173,7 +187,9 @@ public sealed partial class MarketScreen
         if (_head == null || _shelfPane == null || _browseWidth <= 1f)
             return;
         float before = _head.Height;
-        if (_view == View.List && _list != null)
+        if (StoresShown)
+            DrawStores(feed);
+        else if (_view == View.List && _list != null)
             DrawList(feed, _list);
         else
             DrawShelves(feed);
@@ -189,6 +205,7 @@ public sealed partial class MarketScreen
     {
         _head!.Set(MarketLook.Many(_kind).Resolve(), MarketLook.LineOf(_kind).Resolve(), back: false);
         PaintCoins();
+        ShowStoreParts(false);
         ListingStyle.SetActive(_shelvesHost!, true);
         ListingStyle.SetActive(_listHost!, false);
         int ready = 0, loading = 0, offline = 0, signedOut = 0;
@@ -264,6 +281,7 @@ public sealed partial class MarketScreen
         else
             _head!.Set(MarketLocale.Results(_searchText).Resolve(), MarketLocale.ResultsLine.Resolve(), back: false);
         PaintCoins();
+        ShowStoreParts(false);
         ListingStyle.SetActive(_shelvesHost!, false);
         ListingStyle.SetActive(_listHost!, true);
         bool any = list.State == MarketFeed.State.Ready && list.Cards.Count > 0;

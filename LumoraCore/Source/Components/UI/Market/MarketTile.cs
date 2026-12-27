@@ -163,7 +163,8 @@ internal sealed class MarketTile
         Card = card;
         _feed = feed;
         ListingStyle.SetText(_name, card.Name);
-        ListingStyle.SetText(_line, _wide ? QuickWorldLocale.By(card.Store.Name).Resolve() : card.Store.Name);
+        // the handle is what the search box takes after an @, so cards teach it
+        ListingStyle.SetText(_line, _wide ? QuickWorldLocale.By(card.Store.Name).Resolve() + "  " + MarketLook.Handle(card.Store.Handle) : MarketLook.Handle(card.Store.Handle));
         if (_wide)
             ListingStyle.SetText(_tags, string.Join("  ·  ", card.Tags));
         string icon = MarketLook.IconOf(card.Kind);

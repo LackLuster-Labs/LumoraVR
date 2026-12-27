@@ -17,6 +17,14 @@ internal sealed class MarketLine : ListingItem
     public string Icon = "market";
     public string Chip = string.Empty;
     public color ChipInk = DashTheme.TextDim;
+    // a second chip after the first, empty for none
+    public string Also = string.Empty;
+    public color AlsoInk = DashTheme.TextDim;
+    // a line under the facts in its own colour, empty for none
+    public string Note = string.Empty;
+    public color NoteInk = DashTheme.TextDim;
+    // a press on the picture and words, null leaves them still
+    public Action? Open;
     public readonly List<(LocaleText Word, string Icon, Action Press)> Buttons = new();
     // by button index, what it says in its other state. it takes the wider of the two so the buttons left of it keep
     // one column down the list whichever it says

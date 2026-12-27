@@ -16,12 +16,21 @@ internal static class MarketLook
     // coins are a value and not an action, so a gold apart from the twelve
     public static readonly color Coin = ActionColour.Shade(0.86f, 0.15f, 88f);
 
-    public static readonly string[] Kinds = { MarketKinds.Avatar, MarketKinds.Accessory, MarketKinds.Object };
+    public static readonly string[] Kinds =
+    {
+        MarketKinds.Avatar, MarketKinds.Accessory, MarketKinds.Object, MarketKinds.Shader,
+        MarketKinds.Material, MarketKinds.Tool, MarketKinds.Script, MarketKinds.Audio,
+    };
 
     public static string IconOf(string? kind) => kind switch
     {
         MarketKinds.Accessory => "accessory",
         MarketKinds.Object => "package",
+        MarketKinds.Shader => "laser",
+        MarketKinds.Material => "material",
+        MarketKinds.Tool => "wrench",
+        MarketKinds.Script => "prompt",
+        MarketKinds.Audio => "volume",
         _ => "avatar",
     };
 
@@ -29,6 +38,11 @@ internal static class MarketLook
     {
         MarketKinds.Accessory => MarketLocale.Accessories,
         MarketKinds.Object => MarketLocale.Objects,
+        MarketKinds.Shader => MarketLocale.Shaders,
+        MarketKinds.Material => MarketLocale.Materials,
+        MarketKinds.Tool => MarketLocale.Tools,
+        MarketKinds.Script => MarketLocale.Scripts,
+        MarketKinds.Audio => MarketLocale.Audio,
         _ => MarketLocale.Avatars,
     };
 
@@ -36,6 +50,11 @@ internal static class MarketLook
     {
         MarketKinds.Accessory => MarketLocale.Accessory,
         MarketKinds.Object => MarketLocale.Object,
+        MarketKinds.Shader => MarketLocale.Shader,
+        MarketKinds.Material => MarketLocale.Material,
+        MarketKinds.Tool => MarketLocale.Tool,
+        MarketKinds.Script => MarketLocale.Script,
+        MarketKinds.Audio => MarketLocale.AudioOne,
         _ => MarketLocale.Avatar,
     };
 
@@ -43,6 +62,11 @@ internal static class MarketLook
     {
         MarketKinds.Accessory => MarketLocale.AccessoriesLine,
         MarketKinds.Object => MarketLocale.ObjectsLine,
+        MarketKinds.Shader => MarketLocale.ShadersLine,
+        MarketKinds.Material => MarketLocale.MaterialsLine,
+        MarketKinds.Tool => MarketLocale.ToolsLine,
+        MarketKinds.Script => MarketLocale.ScriptsLine,
+        MarketKinds.Audio => MarketLocale.AudioLine,
         _ => MarketLocale.AvatarsLine,
     };
 
@@ -50,12 +74,19 @@ internal static class MarketLook
     {
         MarketKinds.Accessory => MarketLocale.EmptyAccessories,
         MarketKinds.Object => MarketLocale.EmptyObjects,
+        MarketKinds.Shader => MarketLocale.EmptyShaders,
+        MarketKinds.Material => MarketLocale.EmptyMaterials,
+        MarketKinds.Tool => MarketLocale.EmptyTools,
+        MarketKinds.Script => MarketLocale.EmptyScripts,
+        MarketKinds.Audio => MarketLocale.EmptyAudio,
         _ => MarketLocale.EmptyAvatars,
     };
 
     public static LocaleText LockLine(MarketCard card) => !card.Locked ? MarketLocale.OpenLock
         : card.Kind != MarketKinds.Avatar ? MarketLocale.LockedThing
         : card.PartsAllowed ? MarketLocale.LockedParts : MarketLocale.LockedWear;
+
+    public static string Handle(string handle) => "@" + handle;
 
     public static string Amount(long amount) => amount.ToString("N0", PlayerCulture.Current);
 

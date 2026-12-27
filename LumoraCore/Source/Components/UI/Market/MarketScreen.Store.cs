@@ -40,8 +40,10 @@ public sealed partial class MarketScreen
     private MarketGrid? _storeGrid;
     private BigEmpty? _storeNote;
     private Slot? _storeNoteHost;
+    private BigTitleRow? _storeSearch;
     private string? _storeId;
     private string? _storeKind;
+    private string _storeText = string.Empty;
 
     private void BuildStore(Dashboard dash, Slot content)
     {
@@ -94,6 +96,8 @@ public sealed partial class MarketScreen
                     OpenStoreReport(_storeId);
             }, centred: true);
 
+        _storeSearch = new BigTitleRow(dash, Part(body, "Search"), () => Back(), MarketLocale.StoreSearch, StoreTyped, () => _drawn = -1);
+        _storeSearch.Set(string.Empty, string.Empty, back: false);
         _storeKindsHost = Part(body, "Kinds");
         AddStoreKind(dash, null, MarketLocale.StoreAll);
         foreach (var kind in MarketLook.Kinds)
@@ -121,11 +125,22 @@ public sealed partial class MarketScreen
         if (_storeId != idOrHandle)
         {
             _storeKind = null;
+            _storeText = string.Empty;
+            _storeSearch?.Clear();
             _storePane?.ToTop();
         }
         _storeId = idOrHandle;
         Feed.Store(idOrHandle, out _);
         Enter(View.Store);
+    }
+
+    private void StoreTyped(string text)
+    {
+        string trimmed = text.Trim();
+        if (trimmed == _storeText)
+            return;
+        _storeText = trimmed;
+        _drawn = -1;
     }
 
     private void PollStore(MarketFeed feed, bool changed)
@@ -162,7 +177,7 @@ public sealed partial class MarketScreen
         ListingStyle.SetText(_storeTitle!, store?.Name ?? string.Empty);
         string since = store == null ? string.Empty : store.Created.ToLocalTime().ToString("MMMM yyyy", PlayerCulture.Current);
         ListingStyle.SetText(_storeLine!, store == null ? string.Empty
-            : "@" + store.Handle + "   ·   " + MarketLocale.StoreListed(store.Listed).Resolve() + "   ·   " + MarketLocale.StoreSince(since).Resolve());
+            : MarketLook.Handle(store.Handle) + "   ·   " + MarketLocale.StoreListed(store.Listed).Resolve() + "   ·   " + MarketLocale.StoreSince(since).Resolve());
         ListingStyle.SetText(_storeAbout!, store?.About ?? string.Empty);
         bool mine = store?.CanEdit == true;
         ListingStyle.SetActive(_storeEdit!.Slot, mine);
@@ -172,7 +187,7 @@ public sealed partial class MarketScreen
         for (int i = 0; i < _storeKinds.Count; i++)
             _storeKinds[i].Pick((i == 0 ? null : MarketLook.Kinds[i - 1]) == _storeKind);
         if (store != null)
-            DrawStoreGrid(feed, feed.OfStore(store.Id, _storeKind));
+            DrawStoreGrid(feed, feed.OfStore(store.Id, _storeKind, _storeText));
         else
         {
             ListingStyle.SetActive(_storeGrid!.Slot, false);
@@ -206,7 +221,10 @@ public sealed partial class MarketScreen
                     _storeNote!.Say(MarketLocale.Offline, "alert", MarketLocale.Again, () => Feed.Again(list));
                     break;
                 default:
-                    _storeNote!.Say(MarketLocale.StoreEmpty, _storeKind == null ? "market" : MarketLook.IconOf(_storeKind));
+                    if (_storeText.Length > 0)
+                        _storeNote!.Say(MarketLocale.StoreNoResults(_storeText), "inspect");
+                    else
+                        _storeNote!.Say(MarketLocale.StoreEmpty, _storeKind == null ? "market" : MarketLook.IconOf(_storeKind));
                     break;
             }
         }
@@ -245,8 +263,25 @@ public sealed partial class MarketScreen
         SettingsUI.Place(_storeAbout.Slot, 0f, y, width, aboutLines * 19f + 4f);
         y += aboutLines * 19f + (aboutLines > 0 ? 18f : 4f);
 
-        float chips = PickChip.Flow(_storeKinds, 0f, 0f, width);
-        SettingsUI.Place(_storeKindsHost!, 0f, y, width, chips);
+        // the search sits at the end of the kind chips, a narrow page puts it on a line of its own above them. the row
+        // keeps its search box at the bottom and an empty title over it, so it is placed by that box
+        _storeSearch!.Layout(width);
+        float box = BigTitleRow.SearchWidth;
+        bool beside = width >= box + 320f;
+        float drop = _storeSearch.Height - 32f;
+        if (!beside)
+        {
+            SettingsUI.Place(_storeSearch.Slot, 0f, y - drop, width, _storeSearch.Height);
+            y += 32f + 10f;
+        }
+        float chipsRoom = beside ? width - box - 16f : width;
+        float chips = PickChip.Flow(_storeKinds, 0f, 0f, chipsRoom);
+        SettingsUI.Place(_storeKindsHost!, 0f, y, chipsRoom, chips);
+        if (beside)
+        {
+            SettingsUI.Place(_storeSearch.Slot, 0f, y - 2f - drop, width, _storeSearch.Height);
+            chips = MathF.Max(chips, 30f);
+        }
         y += chips + 16f;
 
         if (_storeGrid!.Slot.ActiveSelf.Value && _storeList != null)

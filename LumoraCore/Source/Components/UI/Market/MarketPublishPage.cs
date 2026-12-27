@@ -35,6 +35,11 @@ internal sealed class MarketPublishPage : MarketSheet
     private static readonly LocaleText KindAvatarLine = "Market.Publish.Kind.Avatar.Line".AsLocale("Someone to be. People wear it.");
     private static readonly LocaleText KindAccessoryLine = "Market.Publish.Kind.Accessory.Line".AsLocale("Goes on an avatar, like a hat, wings or a tail.");
     private static readonly LocaleText KindObjectLine = "Market.Publish.Kind.Object.Line".AsLocale("A thing to put in a world.");
+    private static readonly LocaleText KindShaderLine = "Market.Publish.Kind.Shader.Line".AsLocale("A material orb with a shader of its own.");
+    private static readonly LocaleText KindMaterialLine = "Market.Publish.Kind.Material.Line".AsLocale("A material orb to paint things with.");
+    private static readonly LocaleText KindToolLine = "Market.Publish.Kind.Tool.Line".AsLocale("Something to equip and use.");
+    private static readonly LocaleText KindScriptLine = "Market.Publish.Kind.Script.Line".AsLocale("A packed Loom graph that does something.");
+    private static readonly LocaleText KindAudioLine = "Market.Publish.Kind.Audio.Line".AsLocale("A sound or a song on an audio orb.");
     private static readonly LocaleText LockLocked = "Market.Publish.Lock.Locked".AsLocale("Locked");
     private static readonly LocaleText LockLockedLine = "Market.Publish.Lock.Locked.Line".AsLocale("People can wear it and save it. Nobody can export it or take its parts out.");
     private static readonly LocaleText LockOpen = "Market.Publish.Lock.Open".AsLocale("Open");
@@ -58,13 +63,14 @@ internal sealed class MarketPublishPage : MarketSheet
     private static readonly LocaleText Publish = "Market.Publish.Button".AsLocale("Publish");
     private static readonly LocaleText SaveDetails = "Market.Publish.SaveDetails".AsLocale("Save details");
     private static readonly LocaleText Saved = "Market.Publish.Saved".AsLocale("Details saved.");
+    private static readonly LocaleText SavedReview = "Market.Publish.Saved.Review".AsLocale("Sent for review. Everyone sees the old details until a moderator has looked.");
     private static readonly LocaleText EditNote = "Market.Publish.EditNote".AsLocale("Protection and the item itself change with a new version: press Update on My store.");
     private static readonly LocaleText Facts = "Market.Publish.Facts".AsLocale("Version {0} · {1} · {2, plural, one {# get} other {# gets}}");
     private static readonly LocaleText Checking = "Market.Publish.Checking".AsLocale("Checking it's all yours…");
-    private static readonly LocaleText ReadyNote = "Market.Publish.Ready".AsLocale("It goes up as soon as you press Publish. You can change everything but the item itself later.");
+    private static readonly LocaleText ReadyNote = "Market.Publish.Ready.Review".AsLocale("A moderator looks at it before it goes up. You can change everything but the item itself later.");
     private static readonly LocaleText NeedsRights = "Market.Publish.NeedsRights".AsLocale("Tick the rights box to publish.");
     private static readonly LocaleText Sending = "Market.Publish.Sending".AsLocale("Sending it up…");
-    private static readonly LocaleText Done = "Market.Publish.Done".AsLocale("Published. It's on your store now.");
+    private static readonly LocaleText Done = "Market.Publish.Done.Review".AsLocale("Sent for review. It goes up once a moderator has looked at it.");
     private static readonly LocaleText SignedOut = "Market.Publish.SignedOut".AsLocale("Sign in to publish to the Market.");
     private static readonly LocaleText NotVerified = "Market.Publish.NotVerified".AsLocale("Verify your email first. Publishing needs a verified account, the link went to {0}.");
     private static readonly LocaleText NoStore = "Market.Publish.NoStore".AsLocale("You need a store first. It's where everything you publish lives, and it takes a minute.");
@@ -98,6 +104,10 @@ internal sealed class MarketPublishPage : MarketSheet
     private string _description = string.Empty;
     private string _freeTag = string.Empty;
     private string _kind = MarketKinds.Avatar;
+    private bool _kindPicked;
+    // an avatar only goes up as an avatar and anything else never does, the service holds the item to that
+    private bool _avatarItem;
+    private bool _done;
     private string _lock = MarketLock.Locked;
     private bool _parts = true;
     private bool _mature;
@@ -139,7 +149,9 @@ internal sealed class MarketPublishPage : MarketSheet
         _itemName = _name = from?.Name ?? held.Name.Value ?? string.Empty;
         _itemPicture = from?.ThumbnailHash;
         _facts = from is { } entry ? Lumora.Core.Inventory.FormatBytes(entry.SizeBytes) : string.Empty;
-        _kind = held.GetComponent<Lumora.Core.Components.Avatar.AvatarForm>() != null ? MarketKinds.Avatar : MarketKinds.Object;
+        _avatarItem = held.GetComponent<Lumora.Core.Components.Avatar.AvatarForm>() != null;
+        _kind = _avatarItem ? MarketKinds.Avatar : MarketKinds.Object;
+        GuessKind();
         ReadGate();
         JudgeHeld();
         TakeTurntable();
@@ -154,6 +166,7 @@ internal sealed class MarketPublishPage : MarketSheet
         _itemName = _name = listing.Name;
         _description = listing.Description;
         _kind = listing.Kind;
+        _avatarItem = listing.Kind == MarketKinds.Avatar;
         _lock = listing.Locked ? MarketLock.Locked : MarketLock.Open;
         _parts = listing.PartsAllowed;
         _mature = listing.Mature;
@@ -177,6 +190,7 @@ internal sealed class MarketPublishPage : MarketSheet
         _itemPicture = null;
         _itemName = _name = _description = _freeTag = _facts = _refusal = string.Empty;
         _kind = MarketKinds.Avatar;
+        _kindPicked = _done = _avatarItem = false;
         _lock = MarketLock.Locked;
         _parts = true;
         _mature = _rights = _busy = false;
@@ -231,6 +245,30 @@ internal sealed class MarketPublishPage : MarketSheet
         _refusal = why;
     }
 
+    // what the thing looks like it is, read on its own world. a kind picked by hand meanwhile stays
+    private void GuessKind()
+    {
+        var held = _held;
+        var world = held?.World;
+        var ui = Screen.World;
+        if (held == null || world == null || world.IsDestroyed || ui == null)
+            return;
+        int ticket = _ticket;
+        world.RunSynchronously(() =>
+        {
+            string kind = MarketKindGuess.Of(held);
+            ui.RunSynchronously(() =>
+            {
+                if (ticket != _ticket)
+                    return;
+                _avatarItem = kind == MarketKinds.Avatar;
+                if (!_kindPicked || _avatarItem)
+                    _kind = kind;
+                Rebuild();
+            });
+        });
+    }
+
     // sign in, email and store come from ReadGate, this is the part only the thing's own world can answer
     private void JudgeHeld()
     {
@@ -283,8 +321,11 @@ internal sealed class MarketPublishPage : MarketSheet
     {
         _publish.Set(_listing != null ? SaveDetails : Publish, _listing != null ? "save" : "market");
         bool turning = _filming;
-        _publish.SetAvailable(_gate == Gate.Ready && !_busy && !turning && !_judging);
-        if (_gate == Gate.Ready && !_busy && _listing != null)
+        _publish.SetAvailable(_gate == Gate.Ready && !_busy && !turning && !_judging && !_done);
+        // the notice at the top says it once it's sent, the foot stays quiet
+        if (_done)
+            Hush();
+        else if (_gate == Gate.Ready && !_busy && _listing != null)
             Hush();
         else if (_gate == Gate.Ready && turning)
             Say(TurntableWait, DashTheme.TextDim);
@@ -301,7 +342,7 @@ internal sealed class MarketPublishPage : MarketSheet
     private QuickWorldEntry Picture() => new()
     {
         Key = "market-publish", Name = string.IsNullOrWhiteSpace(_name) ? _itemName : _name, PictureHash = _picture ?? _listing?.PictureHash ?? _itemPicture,
-        Icon = _kind == MarketKinds.Avatar ? "avatar" : "package",
+        Icon = MarketLook.IconOf(_kind),
     };
 
     private string KindWord(string kind) => MarketWords.Kind(kind).Resolve();
@@ -330,15 +371,11 @@ internal sealed class MarketPublishPage : MarketSheet
         {
             Read = () => _description, Write = text => _description = text ?? string.Empty, Placeholder = DescriptionHint, MaxLength = 2048, Tall = 76f,
         });
+        // the kind is set for good once it's up
         Rows.AddRoot(new SheetTiles("kind")
         {
-            Options = new[]
-            {
-                (MarketKinds.Avatar, KindWord(MarketKinds.Avatar), KindAvatarLine.Resolve(), "avatar"),
-                (MarketKinds.Accessory, KindWord(MarketKinds.Accessory), KindAccessoryLine.Resolve(), "accessory"),
-                (MarketKinds.Object, KindWord(MarketKinds.Object), KindObjectLine.Resolve(), "package"),
-            },
-            Read = () => _kind, Write = kind => Pick(() => _kind = kind),
+            Options = KindTiles(), Read = () => _kind, Interactable = _listing == null && !_avatarItem,
+            Write = kind => { if (_listing == null) Pick(() => { _kind = kind; _kindPicked = true; }); },
         });
         var tags = _tags.Select(tag => (tag, "#" + tag, string.Empty)).ToList();
         if (tags.Count > 0)
@@ -388,8 +425,30 @@ internal sealed class MarketPublishPage : MarketSheet
             Rows.AddRoot(new ListingToggle("rights", Rights) { Read = () => _rights, Write = value => { _rights = value; Apply(); }, DetailText = RightsHint });
     }
 
+    private (string Id, string Name, string Line, string Icon)[] KindTiles()
+    {
+        if (_avatarItem)
+            return new[] { (MarketKinds.Avatar, KindWord(MarketKinds.Avatar), KindAvatarLine.Resolve(), MarketLook.IconOf(MarketKinds.Avatar)) };
+        return new[]
+        {
+            (MarketKinds.Accessory, KindWord(MarketKinds.Accessory), KindAccessoryLine.Resolve(), MarketLook.IconOf(MarketKinds.Accessory)),
+            (MarketKinds.Object, KindWord(MarketKinds.Object), KindObjectLine.Resolve(), MarketLook.IconOf(MarketKinds.Object)),
+            (MarketKinds.Shader, KindWord(MarketKinds.Shader), KindShaderLine.Resolve(), MarketLook.IconOf(MarketKinds.Shader)),
+            (MarketKinds.Material, KindWord(MarketKinds.Material), KindMaterialLine.Resolve(), MarketLook.IconOf(MarketKinds.Material)),
+            (MarketKinds.Tool, KindWord(MarketKinds.Tool), KindToolLine.Resolve(), MarketLook.IconOf(MarketKinds.Tool)),
+            (MarketKinds.Script, KindWord(MarketKinds.Script), KindScriptLine.Resolve(), MarketLook.IconOf(MarketKinds.Script)),
+            (MarketKinds.Audio, KindWord(MarketKinds.Audio), KindAudioLine.Resolve(), MarketLook.IconOf(MarketKinds.Audio)),
+        };
+    }
+
     private MarketNotice? Notice()
     {
+        if (_done)
+        {
+            var sent = new MarketNotice("done", Done) { Icon = "shield", Ink = Hue };
+            sent.Buttons.Add((MarketLocale.MyStore, "market", () => Window.OpenMine()));
+            return sent;
+        }
         switch (_gate)
         {
             case Gate.SignedOut:
@@ -485,6 +544,10 @@ internal sealed class MarketPublishPage : MarketSheet
         {
             Name = string.IsNullOrWhiteSpace(_name) ? listing.Name : _name.Trim(), Description = _description.Trim(), Tags = _tags.ToList(), Mature = _mature,
         };
+        // what shoppers read waits for staff, who can find it is the creator's own call. marking it mature only hides it
+        // from more people, so that one goes up at once
+        bool reviewed = edit.Name != listing.Name || edit.Description != listing.Description.Trim() || !edit.Tags!.SequenceEqual(listing.Tags)
+            || listing.Mature && !_mature;
         bool moved = _visibility != listing.Visibility;
         string wanted = _visibility;
         Screen.StartTask(async () =>
@@ -504,7 +567,7 @@ internal sealed class MarketPublishPage : MarketSheet
             }
             _listing = edited.Data;
             Apply();
-            Say(Saved, DashTheme.Positive);
+            Say(reviewed ? SavedReview : Saved, DashTheme.Positive);
             Published?.Invoke(edited.Data);
         });
     }
@@ -568,8 +631,9 @@ internal sealed class MarketPublishPage : MarketSheet
                 Say(report.Words, DashTheme.Warning);
                 return;
             }
+            _done = true;
+            View.ResetToTop();
             Apply();
-            Say(Done, DashTheme.Positive);
             if (report.Listing is { } listing)
                 Published?.Invoke(listing);
         });

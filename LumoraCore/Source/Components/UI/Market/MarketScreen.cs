@@ -22,7 +22,8 @@ public sealed partial class MarketScreen : WidgetScreen
     private const float PollEvery = 0.25f;
     private const double SaidSeconds = 5.0;
     private const float SaidHeight = 34f;
-    private const int CoinsRow = 3;
+    private const int StoresRow = 8;
+    private const int CoinsRow = 9;
 
     private enum View
     {
@@ -31,6 +32,7 @@ public sealed partial class MarketScreen : WidgetScreen
         Item,
         Store,
         Coins,
+        Stores,
     }
 
     private MarketFeed? _feed;
@@ -63,6 +65,7 @@ public sealed partial class MarketScreen : WidgetScreen
         _side = new BigSideList(dash, root, MarketLook.Hue, PickRow);
         for (int i = 0; i < MarketLook.Kinds.Length; i++)
             _side.Add(i, MarketLook.IconOf(MarketLook.Kinds[i]), MarketLook.Many(MarketLook.Kinds[i]));
+        _side.Add(StoresRow, "market", MarketLocale.Stores);
         _side.Add(CoinsRow, "coin", MarketLocale.CoinName);
         _side.AddButton("market", MarketLocale.MyStore, MarketLook.Hue, () => OpenMine(), loud: true);
         _content = _side.Content;
@@ -115,6 +118,11 @@ public sealed partial class MarketScreen : WidgetScreen
             OpenCoins();
             return;
         }
+        if (row == StoresRow)
+        {
+            OpenStores();
+            return;
+        }
         string kind = MarketLook.Kinds[System.Math.Clamp(row, 0, MarketLook.Kinds.Length - 1)];
         bool same = kind == _kind && _view == View.Shelves && !Searching;
         _kind = kind;
@@ -143,6 +151,7 @@ public sealed partial class MarketScreen : WidgetScreen
     private void Enter(View view)
     {
         PutSheetsAway();
+        _itemFromMine = false;
         _view = view;
         ShowView();
     }
@@ -152,11 +161,11 @@ public sealed partial class MarketScreen : WidgetScreen
     {
         var view = _view;
         bool page = !SheetUp;
-        ListingStyle.SetActive(_browseView!, page && view is View.Shelves or View.List);
+        ListingStyle.SetActive(_browseView!, page && view is View.Shelves or View.List or View.Stores);
         ListingStyle.SetActive(_itemView!, page && view == View.Item);
         ListingStyle.SetActive(_storeView!, page && view == View.Store);
         ListingStyle.SetActive(_coinsView!, page && view == View.Coins);
-        _side?.Select(!page || view == View.Store ? -1 : view == View.Coins ? CoinsRow
+        _side?.Select(!page ? -1 : view == View.Coins ? CoinsRow : view is View.Stores or View.Store || view == View.List && AtSearch ? StoresRow
             : Array.IndexOf(MarketLook.Kinds, view == View.Item && _item != null ? _item.Kind : _kind));
         _drawn = -1;
         _laidFor = default;
@@ -168,6 +177,12 @@ public sealed partial class MarketScreen : WidgetScreen
     {
         if (SheetUp)
             return CloseSheet();
+        if (_view == View.Item && _itemFromMine)
+        {
+            _itemFromMine = false;
+            OpenMine();
+            return true;
+        }
         switch (_view)
         {
             case View.Item:
