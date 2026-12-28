@@ -463,6 +463,8 @@ public record InventoryItemInfo
     // a Market-folder copy, the listing and version it came from. the service keeps it as it came
     [JsonPropertyName("marketListing")] public string? MarketListing { get; init; }
     [JsonPropertyName("marketVersion")] public int? MarketVersion { get; init; }
+    // root marked 18+. false from an older service
+    [JsonPropertyName("mature")] public bool Mature { get; init; }
 }
 
 public record InventoryDeleteMark

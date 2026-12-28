@@ -798,6 +798,9 @@ public class World : IPermissionWorldFacts
 	// 18+ if the published world is mature or the host marked the session. GetComponent on the root, attaches nothing
 	public bool SessionMature => PublishedWorldMature || RootSlot?.GetComponent<WorldSettings>()?.Mature.Value == true;
 
+	// covers from before the file loads until the host's 18+ pick lands in WorldSettings
+	internal bool LoadsAsMature { get; set; }
+
 	public string? ListingWorldId => PublishedWorldId ?? (string.IsNullOrEmpty(_savedItemId) ? null : "L-" + _savedItemId);
 
 	// minted locally, never on the wire, so no host can claim another sessions. see AccessWorld
@@ -830,6 +833,7 @@ public class World : IPermissionWorldFacts
 
 		// reserve ids for every referenced member before serializing or a plain ref only resolves on load if its target was written first
 		control.TrackReferencedAssets();
+		LeftOutParts.Name(this, control);
 		control.ReserveSubtreeIdentities(RootSlot);
 		var kept = new List<Component>();
 		var carried = new List<Slot>();
@@ -841,6 +845,7 @@ public class World : IPermissionWorldFacts
 
 		// tree first so type versions are collected before they're stored
 		var rootNode = RootSlot.Save(control);
+		LeftOutParts.PutBack(this, rootNode, control);
 
 		DataTreeList? carriedNode = null;
 		if (carried.Count > 0)
@@ -898,6 +903,7 @@ public class World : IPermissionWorldFacts
 		using var configEdit = WorldConfigEdit.Enter();
 		var translator = new ReferenceTranslator();
 		var control = new LoadControl(this, translator);
+		var leftOut = LeftOutParts.Take(this, dictionary);
 
 		try
 		{
@@ -923,6 +929,25 @@ public class World : IPermissionWorldFacts
 			// always resolve deferred refs and report leftovers, even after a throw, or a partial load leaves dangling waiters
 			// the throw still reaches WorldStorage.LoadFromFile so it can fall back to the template
 			control.FinishLoad();
+			SettleLeftOut(leftOut, dictionary, control);
+		}
+	}
+
+	// runs on a half loaded world too, parts whose parents made it in are kept
+	private void SettleLeftOut(List<(string Parent, DataTreeNode Part)>? leftOut, DataTreeDictionary dictionary, LoadControl control)
+	{
+		if (leftOut == null)
+			return;
+		try
+		{
+			int parts = LeftOutParts.Settle(this, leftOut, dictionary, control);
+			LumoraLogger.Log($"18+: {parts} part(s) left out of '{Name}', this session isn't 18+");
+			if (parts > 0)
+				MatureContent.TellLeftOutOnArrival(this, parts);
+		}
+		catch (Exception ex)
+		{
+			LumoraLogger.Error($"18+: keeping the parts left out of '{Name}' failed, a save of this world would lose them: {ex}");
 		}
 	}
 
@@ -975,6 +1000,7 @@ public class World : IPermissionWorldFacts
 	{
 		var control = new LoadControl(this, new ReferenceTranslator());
 		var later = new Queue<(Slot Slot, DataTreeNode Node)>();
+		var leftOut = LeftOutParts.Take(this, dictionary);
 		bool started = false;
 		BeginStagedWork(() =>
 		{
@@ -1016,6 +1042,7 @@ public class World : IPermissionWorldFacts
 			}
 			// done whole or not, refs resolve and leftovers get reported either way, same as LoadWorld
 			control.FinishLoad();
+			SettleLeftOut(leftOut, dictionary, control);
 			whenDone?.Invoke(whole);
 			return true;
 		}, () => later.Count);

@@ -195,7 +195,8 @@ public sealed class CoreWorldBackend : IWorldBackend
 
     private static (World?, string?) OpenFile(Lumora.Core.Management.WorldManager manager, string path, string name, WorldHostChoices choices)
     {
-        var world = manager.OpenSavedWorld(path, name, access: choices.Access, loaded: w => choices.Apply(w, name), focus: false, fixedPort: choices.Port);
+        var world = manager.OpenSavedWorld(path, name, access: choices.Access, loaded: w => choices.Apply(w, name), focus: false, fixedPort: choices.Port,
+            mature: choices.Mature);
         return world == null ? (null, $"couldn't open {path}") : (world, null);
     }
 

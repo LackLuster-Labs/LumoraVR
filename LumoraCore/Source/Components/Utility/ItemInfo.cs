@@ -7,6 +7,7 @@ using Lumora.Core.Networking.Sync;
 namespace Lumora.Core.Components;
 
 // on a sealed thing only the seal's owner can edit or remove this, ItemInfoRule enforces it
+// keep every field before Mature a plain Sync, MatureBatch finds Mature in a raw batch by a fixed id count -xlinka
 [ComponentCategory("Utility")]
 [SingleInstancePerSlot]
 public sealed class ItemInfo : Component
@@ -33,6 +34,7 @@ public sealed class ItemInfo : Component
     {
         base.OnAwake();
         _madeIn = World?.Time.UpdateIndex ?? ulong.MaxValue;
+        Networking.Sync.MatureBatch.Confirm(this);
         // a drive could switch a mark off for everyone looking without touching what's saved
         Enabled.MarkNonDrivable();
         Mature.MarkNonDrivable();

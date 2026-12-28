@@ -47,6 +47,8 @@ public sealed class InventoryRow
     // service version this save was made over, null for a new item. a newer one there means another machine saved it
     // meanwhile and this save goes in beside it instead of over it
     public long? BaseVersion;
+    // root marked 18+, read off the saved tree. null for worlds and rows saved before the flag
+    public bool? Mature;
 
     // Held = an edit has it and the queue leaves it alone till done. Gone = deleted while something still held it
     // neither is persisted
@@ -63,6 +65,7 @@ public sealed class InventoryRow
         IsWorld ? Mode ?? string.Empty : Kind, KeyOf(LocalUri), ThumbnailUri == null ? null : KeyOf(ThumbnailUri), Folder, null)
     {
         OwnerId = Owner,
+        Mature = Mature == true,
     };
 
     // null is the account's own inventory on either side
@@ -104,6 +107,8 @@ public sealed class InventoryRow
             fields["cloud"] = CloudHash;
         if (BaseVersion is long based)
             fields["base"] = based.ToString(CultureInfo.InvariantCulture);
+        if (Mature is bool mature)
+            fields["mature"] = mature ? "1" : "0";
         return fields;
     }
 
@@ -136,6 +141,7 @@ public sealed class InventoryRow
             OutOfSpace = Text("full") == "1",
             Sent = Text("sent") == "1",
             BaseVersion = long.TryParse(Text("base"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var based) && based > 0 ? based : null,
+            Mature = Maybe("mature") switch { "1" => true, "0" => false, _ => null },
         };
         return string.IsNullOrEmpty(row.Id) || string.IsNullOrEmpty(row.LocalUri) || string.IsNullOrEmpty(row.Account) ? null : row;
     }

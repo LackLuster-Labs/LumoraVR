@@ -126,6 +126,10 @@ public class ReplicatedSlotCollection : ReplicatedObjectCollection<Slot>
             if (added.Count == 0 || permissions == null)
                 return MessageValidity.Valid;
 
+            // a subtree can't be cut here, so the whole message goes and nobody else gets any of it
+            if (!MatureContent.Allows(World, ask: false) && MatureBatch.Brings(World, syncMessage, added))
+                return MessageValidity.Conflict;
+
             bool spawns = permissions.AllowsDomain(sender, DataModelPermissionDomain.Spawn);
             var landings = new Dictionary<RefID, Slot?>();
             foreach (var id in added)

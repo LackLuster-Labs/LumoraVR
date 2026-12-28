@@ -64,7 +64,7 @@ public static class PublishedWorlds
             {
                 choices?.Apply(w, ownName);
                 Settle(w, info);
-            }, focus: focus, fixedPort: choices?.Port);
+            }, focus: focus, fixedPort: choices?.Port, mature: info.Mature || choices?.Mature == true);
             world?.SetPublishedWorld(info.Id, hosting.Data!.Ticket, info.Mature);
             opened.TrySetResult(new Opened(world, world == null ? "open-failed" : null, null));
         });
@@ -84,6 +84,9 @@ public static class PublishedWorlds
             if (Enum.TryParse<WorldMode>(info.ModeLock, ignoreCase: true, out var mode))
                 settings.Mode.Value = mode;
             settings.PublishedFrom.Value = info.Id;
+            // so guests see 18+ on the session switch without looking up the published record
+            if (info.Mature)
+                settings.Mature.Value = true;
         }
     }
 

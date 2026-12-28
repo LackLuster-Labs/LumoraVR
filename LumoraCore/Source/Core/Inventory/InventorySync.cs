@@ -418,6 +418,7 @@ public static class InventorySync
                 SavedUtc = DateTime.UtcNow,
                 State = InventoryRowState.Pending,
                 BaseVersion = baseVersion is > 0 ? baseVersion : null,
+                Mature = string.Equals(kind, Inventory.WorldKind, StringComparison.OrdinalIgnoreCase) ? null : MatureTree.Marked(tree.TryGetNode("Object")),
             };
             if (!await db.PutRowAsync(Table, row.Id, row.ToFields()).ConfigureAwait(false))
             {
@@ -984,7 +985,7 @@ public static class InventorySync
             based = row.BaseVersion;
         }
         var answer = await service.PutItemAsync(row.Id, row.Name, row.Kind, row.Folder, hash, thumbnail, size, row.Mode, entries,
-            row.Owner, CancellationToken.None, based).ConfigureAwait(false);
+            row.Owner, CancellationToken.None, based, row.Mature).ConfigureAwait(false);
         // a service without picture support keeps it as an object
         if (answer.Status == HttpStatusCode.BadRequest && answer.Error == "bad-kind" && row.Kind == Inventory.ImageKind)
         {
@@ -992,7 +993,7 @@ public static class InventorySync
                 row.Kind = Inventory.ObjectKind;
             Bump();
             answer = await service.PutItemAsync(row.Id, row.Name, row.Kind, row.Folder, hash, thumbnail, size, row.Mode, entries,
-                row.Owner, CancellationToken.None, based).ConfigureAwait(false);
+                row.Owner, CancellationToken.None, based, row.Mature).ConfigureAwait(false);
         }
         if (answer.Error == AccountEmail.NotVerifiedCode)
             return answer;
@@ -1011,7 +1012,7 @@ public static class InventorySync
             }
             Bump();
             return await service.PutItemAsync(row.Id, row.Name, row.Kind, Inventory.Root, hash, thumbnail, size, row.Mode, entries,
-                null, CancellationToken.None, based).ConfigureAwait(false);
+                null, CancellationToken.None, based, row.Mature).ConfigureAwait(false);
         }
         if (answer.Status != HttpStatusCode.NotFound || (answer.Error != null && answer.Error != "folder") || row.Folder == Inventory.Root)
             return answer;
@@ -1020,7 +1021,7 @@ public static class InventorySync
             row.Folder = Inventory.Root;
         Bump();
         return await service.PutItemAsync(row.Id, row.Name, row.Kind, Inventory.Root, hash, thumbnail, size, row.Mode, entries,
-            row.Owner, CancellationToken.None, based).ConfigureAwait(false);
+            row.Owner, CancellationToken.None, based, row.Mature).ConfigureAwait(false);
     }
 
     // open worlds saved as this item now stand on the version this machine just wrote, so the next save from one goes

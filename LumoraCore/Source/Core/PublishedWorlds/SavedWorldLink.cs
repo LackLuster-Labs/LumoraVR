@@ -67,7 +67,7 @@ public static class SavedWorldLink
             {
                 choices?.Apply(w, entryFound.Name);
                 PublishedWorlds.FollowSave(w, entryFound.Id);
-            }, focus: focus, fixedPort: choices?.Port);
+            }, focus: focus, fixedPort: choices?.Port, mature: choices?.Mature == true);
             // only an item this account may change gets saved over and named by Publish. a look only one, like the
             // librarys to a player, hosts as theirs and a save makes their own copy, same as Open in the inventory
             if (world != null && access.CanChange())

@@ -2856,7 +2856,12 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             throw new InvalidOperationException("Cannot LoadObject onto a destroyed slot.");
         if (World == null)
             throw new InvalidOperationException("Cannot LoadObject onto a slot that isn't in a world.");
+        node = MatureContent.ForLoad(World, node) ?? throw new InvalidOperationException(ItemInfoLocale.MatureRefused.Resolve());
+        LoadObjectChecked(node, assetsRoot, refTranslator);
+    }
 
+    private void LoadObjectChecked(DataTreeDictionary node, Slot? assetsRoot = null, ReferenceTranslator? refTranslator = null)
+    {
         refTranslator ??= new ReferenceTranslator();
         var control = new LoadControl(World, refTranslator);
 
@@ -2907,10 +2912,16 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         if (IsDestroyed)
             throw new InvalidOperationException("Cannot LoadObject onto a destroyed slot.");
         var world = World ?? throw new InvalidOperationException("Cannot LoadObject onto a slot that isn't in a world.");
+        if (MatureContent.ForLoad(world, node) is not { } checkedNode)
+        {
+            whenDone?.Invoke(null);
+            return;
+        }
+        node = checkedNode;
         if (world.State != World.WorldState.Running || CountSavedSlots(node) < DeferredSpawnSlotThreshold)
         {
             using (scope?.Invoke())
-                LoadObject(node);
+                LoadObjectChecked(node);
             whenStarted?.Invoke(this);
             whenDone?.Invoke(this);
             return;
@@ -3106,6 +3117,9 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     // above what spawn-inline callers rely on, below a real prop -xlinka
     public const int DeferredSpawnSlotThreshold = 96;
+
+    // MatureBatch relies on this sitting a fixed id count past the slot's own
+    internal RefID ComponentsID => componentCollection.ReferenceID;
 
     // object node plus every descendant in its Children lists. walks the parsed tree only, builds nothing
     public static int CountSavedSlots(DataTreeDictionary node)
@@ -3847,6 +3861,9 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
             return null!;
         if (RefusedStacking(newParent))
             return null!;
+        if (!MatureContent.MayCopy(this, newParent.World))
+            return null!;
+        var leftOut = MatureContent.CutsCopies(newParent.World) ? new List<Slot>() : null;
 
         DemandCopyScope(newParent.World);
         // read before the first clone turns up, working the groups out mid copy would see half made nodes
@@ -3856,9 +3873,11 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         var componentPairs = new List<(Component source, Component target)>();
         var deferredRefs = new List<(ISyncRef cloneRef, ISyncRef sourceRef)>();
 
-        var clone = DuplicateStructure(newParent, elementMap, slotPairs, componentPairs);
+        var clone = DuplicateStructure(newParent, elementMap, slotPairs, componentPairs, leftOut);
         if (clone == null)
             return null!;
+        if (leftOut is { Count: > 0 })
+            MatureContent.TellLeftOut(newParent.World, leftOut.Count);
         HashSet<RefID>? cut = null;
         var along = outside is { } found ? DuplicateOutside(found, newParent, elementMap, slotPairs, componentPairs, ref cut) : null;
 
@@ -4017,7 +4036,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
         Slot newParent,
         Dictionary<RefID, RefID> elementMap,
         List<(Slot source, Slot clone)> slotPairs,
-        List<(Component source, Component target)> componentPairs)
+        List<(Component source, Component target)> componentPairs,
+        List<Slot>? leftOut = null)
     {
         if (ActiveUserRoot != null && ActiveUserRoot.Slot == this)
             return null;
@@ -4041,7 +4061,12 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
         foreach (var child in _children)
         {
-            child.DuplicateStructure(clone, elementMap, slotPairs, componentPairs);
+            if (leftOut != null && MatureContent.Marked(child))
+            {
+                leftOut.Add(child);
+                continue;
+            }
+            child.DuplicateStructure(clone, elementMap, slotPairs, componentPairs, leftOut);
         }
 
         return clone;

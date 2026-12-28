@@ -538,9 +538,10 @@ public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
     // upsert under the client-chosen id so a resend after a lost response changes nothing
     // gone folder 404 Error "folder", foreign id 409 "id-taken", too big 413 "quota", view-only folder 403
     // "read-only", item saved from another machine since baseVersion 409 "version-conflict" -xlinka
+    // mature null keeps what the service has, a world never sends it
     public async Task<ApiResponse<InventoryItemInfo>> UpsertInventoryItem(string itemId, string fileHash, string name, string kind,
         string? folderId, string? thumbnailHash, long fileBytes, string? worldMode, IReadOnlyList<AssetManifestEntry> manifest,
-        CancellationToken ct = default, string? ownerId = null, long? baseVersion = null)
+        CancellationToken ct = default, string? ownerId = null, long? baseVersion = null, bool? mature = null)
     {
         var id = await OwnerOrSelfAsync(ownerId);
         if (id.Failed || id.Data == null)
@@ -556,6 +557,7 @@ public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
             WorldMode = worldMode,
             Manifest = manifest,
             BaseVersion = baseVersion,
+            Mature = mature,
         };
         var answer = await SendAsync<JsonElement>(_api, HttpMethod.Put,
             $"{InventoryOf(id.Data)}/items/{Uri.EscapeDataString(itemId)}",

@@ -16,4 +16,12 @@ public static class ItemInfoLocale
     public static readonly LocaleText LicenceText = "ItemInfo.LicenceText".AsLocale("Licence wording or link");
 
     public static readonly LocaleText SealedRefusal = "ItemInfo.Refused.Sealed".AsLocale("only whoever protected it can change or remove its Item Info");
+
+    public static readonly LocaleText MatureNoticeTitle = "ItemInfo.Mature.Notice".AsLocale("Marked 18+");
+    public static readonly LocaleText MatureRefused = "ItemInfo.Mature.Refused".AsLocale("That's marked 18+ and this session isn't, so it wasn't loaded.");
+    public static readonly LocaleText MatureAvatar = "ItemInfo.Mature.Avatar".AsLocale("Your avatar is marked 18+ and this session isn't, so you're in the default avatar here.");
+
+    public static LocaleText MatureLeftOut(int parts) => parts == 1
+        ? "ItemInfo.Mature.LeftOutOne".AsLocale("A part marked 18+ was left out because this session isn't 18+.")
+        : "ItemInfo.Mature.LeftOut".AsLocale("{0} parts marked 18+ were left out because this session isn't 18+.", parts);
 }

@@ -72,7 +72,7 @@ public sealed record WorldHostTarget(string Name, WorldMode Mode)
         userspace.RunSynchronously(() =>
         {
             var world = manager.OpenSavedWorld(FilePath, choices.SessionName ?? Name, access: choices.Access, loaded: w => choices.Apply(w, Name),
-                fixedPort: choices.Port);
+                fixedPort: choices.Port, mature: choices.Mature);
             opened.TrySetResult(world == null ? PublishedWorldWords.Failed.Resolve() : null);
         });
         return opened.Task;

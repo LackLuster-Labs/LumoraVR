@@ -161,6 +161,11 @@ public static class AvatarWear
             tell(new Report(Step.Refused, InventoryScreenLocale.NoWorldManager));
             return;
         }
+        if (entry.Mature && !MatureContent.Allows(world))
+        {
+            tell(new Report(Step.Refused, ItemInfoLocale.MatureRefused));
+            return;
+        }
         var run = new Run(ui, world, entry, tell);
         run.Tell(Step.Fetching, InventoryScreenLocale.Fetching(entry.Name));
         run.Readout = ModelImportIndicator.Show(world, null, SpawnLocale.PuttingOn, entry.Name);
@@ -273,6 +278,12 @@ public static class AvatarWear
             if (world.IsDestroyed || manager.IsDestroyed)
             {
                 run.RefuseLater(InventoryScreenLocale.CouldNotLoad(entry.Name));
+                return;
+            }
+            // older records don't carry the 18+ flag, so the fetched tree is checked too
+            if (MatureContent.RefusesWhole(world, tree, avatar: true))
+            {
+                run.RefuseLater(ItemInfoLocale.MatureRefused);
                 return;
             }
             // equip isnt spawn, where props are refused the avatar still loads straight onto the user

@@ -42,7 +42,7 @@ public interface IInventoryService
     // baseVersion = the version the save started from, a newer one there refuses it with 409 version-conflict
     Task<ApiResponse> PutItemAsync(string itemId, string name, string kind, string folderId, string fileHash, string? thumbnailHash,
         long fileBytes, string? worldMode, IReadOnlyList<AssetManifestEntry> manifest, string? ownerId, CancellationToken ct,
-        long? baseVersion = null);
+        long? baseVersion = null, bool? mature = null);
 
     Task<ApiResponse> DeleteItemAsync(string itemId);
 }
@@ -98,9 +98,9 @@ public sealed class LumoraInventoryService : IInventoryService
 
     public async Task<ApiResponse> PutItemAsync(string itemId, string name, string kind, string folderId, string fileHash, string? thumbnailHash,
         long fileBytes, string? worldMode, IReadOnlyList<AssetManifestEntry> manifest, string? ownerId, CancellationToken ct,
-        long? baseVersion = null)
+        long? baseVersion = null, bool? mature = null)
         => await _client.UpsertInventoryItem(itemId, fileHash, name, kind, folderId, thumbnailHash, fileBytes, worldMode, manifest, ct, ownerId,
-            baseVersion).ConfigureAwait(false);
+            baseVersion, mature).ConfigureAwait(false);
 
     public Task<ApiResponse> DeleteItemAsync(string itemId) => _client.DeleteInventoryItem(itemId);
 

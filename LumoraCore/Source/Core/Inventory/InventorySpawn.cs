@@ -61,6 +61,11 @@ public static class InventorySpawn
             tell(new Report(Step.Refused, refused.IsEmpty ? InventoryScreenLocale.NoWorldManager : refused));
             return;
         }
+        if (entry.Mature && !MatureContent.Allows(world))
+        {
+            tell(new Report(Step.Refused, ItemInfoLocale.MatureRefused));
+            return;
+        }
         tell(new Report(Step.Fetching, InventoryScreenLocale.Fetching(entry.Name)));
         object? readout = ModelImportIndicator.Show(world, null, SpawnLocale.Spawning, entry.Name);
         ModelImportIndicator.Report(new ImportProgress(ImportStage.Fetching, 0.1f), readout);
@@ -159,6 +164,12 @@ public static class InventorySpawn
             }
             world.RunSynchronously(() =>
             {
+                // older records don't carry the 18+ flag, so the fetched tree is checked too
+                if (!world.IsDestroyed && MatureContent.RefusesWhole(world, tree))
+                {
+                    Refuse(ItemInfoLocale.MatureRefused);
+                    return;
+                }
                 var loading = !world.IsDestroyed
                     ? Inventory.LoadItemStaged(world, tree, entry.Name, started => started.GlobalPosition = InFront(world), loaded =>
                     {

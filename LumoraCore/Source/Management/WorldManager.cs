@@ -403,8 +403,9 @@ public class WorldManager : IDisposable
         }
     }
 
+    // mature = host it 18+, held in LoadsAsMature since the pick only reaches WorldSettings after the load
     public World OpenSavedWorld(string path, string worldName = null!, bool fromCloudRecord = false,
-        World.WorldAccessLevel? access = null, Action<World>? loaded = null, bool focus = true, ushort? fixedPort = null)
+        World.WorldAccessLevel? access = null, Action<World>? loaded = null, bool focus = true, ushort? fixedPort = null, bool mature = false)
     {
         if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path))
             return null!;
@@ -416,19 +417,24 @@ public class WorldManager : IDisposable
         var world = StartSessionDeferred(name, port, LocalHostName, "", SessionVisibility.Private,
             16,
             () => Persistence.WorldStorage.ReadTree(path),
-            (w, tree) => Persistence.WorldStorage.IntegrateTreeStaged(w, tree, path, ok =>
+            (w, tree) =>
             {
-                if (ok && !fromCloudRecord)
-                    Security.ItemSeals.DropForeignOnLoad(w.RootSlot);
-                if (string.IsNullOrEmpty(w.Configuration?.HostGroupId.Value))
-                    SeedAccessLevel(w, level);
-                else
-                    SavedGroupHosting.Resume(w, level);
-                if (ok)
-                    loaded?.Invoke(w);
-                // a world saved 18+ is 18+ from before it runs
-                w.Session?.RefreshWorldClaim();
-            }));
+                w.LoadsAsMature = mature;
+                Persistence.WorldStorage.IntegrateTreeStaged(w, tree, path, ok =>
+                {
+                    if (ok && !fromCloudRecord)
+                        Security.ItemSeals.DropForeignOnLoad(w.RootSlot);
+                    if (string.IsNullOrEmpty(w.Configuration?.HostGroupId.Value))
+                        SeedAccessLevel(w, level);
+                    else
+                        SavedGroupHosting.Resume(w, level);
+                    if (ok)
+                        loaded?.Invoke(w);
+                    // copies a saved 18+ switch into the session metadata
+                    w.Session?.RefreshWorldClaim();
+                    w.LoadsAsMature = false;
+                });
+            });
         if (world != null && focus)
             SwitchToWorld(world);
         return world!;

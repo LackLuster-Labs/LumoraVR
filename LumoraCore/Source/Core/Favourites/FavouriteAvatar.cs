@@ -106,6 +106,12 @@ public static class FavouriteAvatar
                 Wearing.Remove(world);
                 return;
             }
+            if (MatureContent.RefusesWhole(world, fetched.Tree, avatar: true))
+            {
+                Wearing.Remove(world);
+                FavouriteNotice.Show(world, null, FavouriteSpawn.BuiltIn(FavouriteKind.Avatar), ItemInfoLocale.MatureAvatar.Resolve());
+                return;
+            }
             string name = fetched.Item.Name;
             // the world stays marked till the load lands, a second request mid-load would load a second copy -xlinka
             Action<Slot?> wear = loaded =>
