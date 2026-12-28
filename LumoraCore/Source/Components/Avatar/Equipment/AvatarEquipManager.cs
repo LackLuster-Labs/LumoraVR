@@ -7,6 +7,7 @@ using System.Threading;
 using Lumora.Core;
 using Lumora.Core.Assets;
 using Lumora.Core.Input;
+using Lumora.Core.Localization;
 using Lumora.Core.Components.Interaction;
 using Lumora.Core.Logging;
 using Lumora.Core.Math;
@@ -887,24 +888,43 @@ public class AvatarEquipManager : UserRootPart
         => ReferenceEquals(avatar.ActiveUserRoot, UserRoot.Target) && avatar.GetComponentInParents<Interaction.Grabber>() == null
             && !(CurrentAvatar.Target is { } worn && (ReferenceEquals(avatar, worn) || avatar.IsDescendantOf(worn)));
 
+    // why the last EquipAvatar on this machine failed, local only. empty when it went on or a seal refused, the seal shows its own
+    public LocaleText Refusal { get; private set; }
+
+    private bool Refuse(in LocaleText why)
+    {
+        Refusal = why;
+        return false;
+    }
+
     // replaceCurrent destroys the worn avatar instead of leaving it standing, inventory equips replace or every swap
     // leaves a body behind
     // putting on one already standing in the world leaves the old one there -xlinka
     public bool EquipAvatar(Slot avatarSlot, bool replaceCurrent = false, bool byHand = false)
+    {
+        Refusal = default;
+        bool on = PutOn(avatarSlot, replaceCurrent, byHand);
+        // a click that does nothing leaves the person guessing
+        if (!on && byHand && !Refusal.IsEmpty && ReferenceEquals(UserRoot.Target?.ActiveUser ?? World?.LocalUser, World?.LocalUser))
+            ToolNotice.Say(World, AvatarWearLocale.WouldNotGoOn.Resolve(), Refusal.Resolve());
+        return on;
+    }
+
+    private bool PutOn(Slot avatarSlot, bool replaceCurrent, bool byHand)
     {
         if (avatarSlot == null || avatarSlot.IsDestroyed)
             return false;
         if (EquipBlock.Blocks(avatarSlot))
         {
             Logger.Log($"AvatarEquipManager: '{avatarSlot.SlotName.Value}' not equipped: it carries an equip block");
-            return false;
+            return Refuse(AvatarWearLocale.WhyBlocked);
         }
 
         ResolveUserRoot();
         if (UserRoot.Target == null)
         {
             Logger.Warn("AvatarEquipManager: Cannot equip avatar without a UserRoot");
-            return false;
+            return Refuse(AvatarWearLocale.NoBody);
         }
 
         // sealed avatar, non-owners refused here on the wearers machine before anything gets touched
@@ -945,13 +965,13 @@ public class AvatarEquipManager : UserRootPart
         if (EquippedAvatar == avatarSlot)
             return true;
         if (avatarSlot.ActiveUserRoot != null && !IsLooseOnOwnRoot(avatarSlot))
-            return false;
+            return Refuse(AvatarWearLocale.WhyTaken);
         // without the swap right only the worlds own avatars go on, anything brought in stays off -xlinka
         if (!avatarSlot.ReferenceID.IsAuthorityID && ReferenceEquals(wearer, World?.LocalUser)
             && World?.DataModelPermissions?.AllowsFeature(wearer, DataModelPermissionFeature.SwapAvatar) == false)
         {
             Logger.Log($"AvatarEquipManager: '{avatarSlot.SlotName.Value}' not equipped: this role can't swap avatars here");
-            return false;
+            return Refuse(AvatarWearLocale.WorldDecides);
         }
 
         // read before the copy, a copy stands under the user where no seal over the original reaches
@@ -963,7 +983,7 @@ public class AvatarEquipManager : UserRootPart
             using (ItemSeals.Wearing())
                 copy = WearableCopyOf(avatarSlot);
             if (copy == null)
-                return false;
+                return Refuse(AvatarWearLocale.WhyNoCopy);
             avatarSlot = copy;
         }
 
@@ -1004,7 +1024,7 @@ public class AvatarEquipManager : UserRootPart
                 if (!quadrupedIk.SetupFromAvatar(UserRoot.Target, equipTracking: false))
                 {
                     Logger.Warn("AvatarEquipManager: quadruped IK setup failed");
-                    return false;
+                    return Refuse(quadrupedIk.Rig.Target is { } legs && !IK.QuadrupedIKSolver.HasSpine(legs) ? AvatarWearLocale.WhySpine : AvatarWearLocale.WhyFourLegs);
                 }
             }
             else if (rig != null)
@@ -1015,7 +1035,7 @@ public class AvatarEquipManager : UserRootPart
                 if (!avatarIk.SetupFromAvatar(UserRoot.Target, equipTracking: false))
                 {
                     Logger.Warn("AvatarEquipManager: Avatar IK setup failed");
-                    return false;
+                    return Refuse(AvatarWearLocale.WhyBody);
                 }
                 if (byHand)
                     avatarIk.NoteWornByHand();
@@ -1023,7 +1043,7 @@ public class AvatarEquipManager : UserRootPart
             else
             {
                 Logger.Warn("AvatarEquipManager: avatar has no usable rig");
-                return false;
+                return Refuse(AvatarWearLocale.WhyNoRig);
             }
 
             // an Animator left on the rig by an older import pins every bone to its clip frame, sod that, the IK owns them
@@ -1059,6 +1079,8 @@ public class AvatarEquipManager : UserRootPart
         var replaced = replaceCurrent ? EquippedAvatar ?? CurrentAvatar.Target : null;
         UnequipCurrentAvatar();
         bool equipped = Equip(avatarSlot, isManualEquip: true);
+        if (!equipped)
+            Refusal = AvatarWearLocale.WhyNoParts;
         // only after the new one is on so a failed equip leaves the old one standing
         // an in-place worn avatar this user cant delete, another users, stays where unequipped -xlinka
         if (equipped && replaced != null && !replaced.IsDestroyed && !ReferenceEquals(replaced, avatarSlot)

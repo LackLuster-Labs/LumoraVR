@@ -1634,11 +1634,13 @@ public sealed class AvatarStudio : Component
             return;
 
         // four legs picked but not all four found, stop here or it comes out as a person standing on two of them
-        if (QuadrupedMode.Value && World != null && ResolveQuadRig(avatar, rig) is { IsQuadruped: false })
+        // hips and chest with no chain between them would create fine and then never go on, so stop them here too
+        if (QuadrupedMode.Value && World != null && ResolveQuadRig(avatar, rig) is { } quadMap
+            && (!quadMap.IsQuadruped || !QuadrupedIKSolver.HasSpine(quadMap)))
         {
             string animalName = avatar.SlotName.Value ?? "Model";
             RigReport.Spawn(World, animalName, BoneReport(avatar, rig), Slot.GlobalPosition);
-            LumoraLogger.Warn($"AvatarStudio: '{animalName}' has no four whole legs; create refused, report put up");
+            LumoraLogger.Warn($"AvatarStudio: '{animalName}' {(quadMap.IsQuadruped ? "has no chain from its hips to its chest" : "has no four whole legs")}; create refused, report put up");
             return;
         }
 

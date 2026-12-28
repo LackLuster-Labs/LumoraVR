@@ -206,13 +206,14 @@ public static class AvatarWear
 
         public void TellLater(Step step, LocaleText words) => Ui.RunSynchronously(() => _tell(new Report(step, words)));
 
-        public void Refuse(in LocaleText why)
+        // card = a shorter line for the spawn card, empty = the same words
+        public void Refuse(in LocaleText why, in LocaleText card = default)
         {
             Tell(Step.Refused, why);
-            ModelImportIndicator.Fail(why, Readout);
+            ModelImportIndicator.Fail(card.IsEmpty ? why : card, Readout);
         }
 
-        public void RefuseLater(LocaleText why) => Ui.RunSynchronously(() => Refuse(why));
+        public void RefuseLater(LocaleText why, LocaleText card = default) => Ui.RunSynchronously(() => Refuse(why, card));
 
         // the real error only goes to the log, the screen gets the plain sentence in failed
         public void Then<T>(Task<T> task, LocaleText failed, Action<T> then)
@@ -299,16 +300,27 @@ public static class AvatarWear
                     if (Equip(manager, loaded, run))
                         return;
                     InspectorUndo.Record(world, SlotExistenceUndoBatch.Created(world, new[] { loaded }, UndoLocale.SpawnItem));
-                    ModelImportIndicator.Follow(run.Readout, loaded, SpawnLocale.WouldNotEquip, SpawnLocale.Spawned);
-                    run.TellLater(Step.Standing, Why(InventoryScreenLocale.WouldNotEquip(entry.Name)));
+                    var why = manager.Refusal;
+                    if (why.IsEmpty)
+                    {
+                        ModelImportIndicator.Follow(run.Readout, loaded, SpawnLocale.WouldNotEquip, SpawnLocale.Spawned);
+                        run.TellLater(Step.Standing, Why(InventoryScreenLocale.WouldNotEquip(entry.Name)));
+                        return;
+                    }
+                    ModelImportIndicator.Follow(run.Readout, loaded, why, SpawnLocale.WouldNotEquip);
+                    run.TellLater(Step.Standing, AvatarWearLocale.StandingWhy(entry.Name, why));
                 })
                 : manager.LoadToWear(tree, entry.Name, loaded =>
                 {
                     if (loaded != null && Equip(manager, loaded, run))
                         return;
+                    var why = loaded != null ? manager.Refusal : default;
                     if (loaded != null && !loaded.IsDestroyed)
                         loaded.Destroy();
-                    run.RefuseLater(Why(InventoryScreenLocale.WouldNotGoOn(entry.Name)));
+                    if (why.IsEmpty)
+                        run.RefuseLater(Why(InventoryScreenLocale.WouldNotGoOn(entry.Name)));
+                    else
+                        run.RefuseLater(AvatarWearLocale.RefusedWhy(entry.Name, why), why);
                 });
             if (loading == null)
                 run.RefuseLater(InventoryScreenLocale.CouldNotLoad(entry.Name));

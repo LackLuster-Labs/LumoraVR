@@ -217,6 +217,8 @@ public sealed class QuadrupedIKSolver
     // rig is built arse backwards
     private int _spineRootIndex;
     private Slot? _bodyRoot;
+    // the bone the pelvis targets are for. _spine[0] except on hips hung off a body bone beside the chest
+    private Slot? _pelvisEnd;
     private readonly List<Slot> _neck = new();
     private float3[] _spineJoints = Array.Empty<float3>();
     private float[] _spineLengths = Array.Empty<float>();
@@ -253,6 +255,7 @@ public sealed class QuadrupedIKSolver
         // setup, never in a per-frame path
         var pelvis = rig.TryGetBone(QuadNode.Pelvis);
         var chest = rig.TryGetBone(QuadNode.Chest);
+        Slot? hipsOffSpine = null;
         if (IsAncestorOf(pelvis, chest))
             AddHierarchyPath(pelvis!, chest!, _spine);
         else if (IsAncestorOf(chest, pelvis))
@@ -260,8 +263,16 @@ public sealed class QuadrupedIKSolver
             AddHierarchyPath(chest!, pelvis!, _spine);
             _spine.Reverse();
         }
+        // hips and chest side by side off one body bone. the spine runs body bone to chest and the hips ride on the
+        // body bone, still aimed by the pelvis targets. no chain = no spine = the avatar refuses to go on -xlinka
+        else if (SharedBodyBone(rig, pelvis, chest) is { } body)
+        {
+            AddHierarchyPath(body, chest!, _spine);
+            hipsOffSpine = pelvis;
+        }
+        _pelvisEnd = hipsOffSpine ?? (_spine.Count > 0 ? _spine[0] : null);
 
-        var spineRoot = _spine.Count > 0 ? (IsAncestorOf(pelvis, chest) ? pelvis : chest) : null;
+        var spineRoot = _spine.Count > 0 ? (IsAncestorOf(_spine[0], _spine[^1]) ? _spine[0] : _spine[^1]) : null;
         var head = rig.TryGetBone(QuadNode.Head);
         _bodyRoot = spineRoot;
         if (spineRoot != null && head != null && !head.IsDestroyed)
@@ -412,6 +423,29 @@ public sealed class QuadrupedIKSolver
         return chain;
     }
 
+    // the nearest bone under the avatar root that carries both, null when they only meet at the root or above it
+    private static Slot? SharedBodyBone(QuadrupedRig rig, Slot? pelvis, Slot? chest)
+    {
+        if (pelvis == null || chest == null || pelvis == chest || pelvis.IsDestroyed || chest.IsDestroyed
+            || !IsAncestorOf(rig.Slot, pelvis))
+            return null;
+        for (var at = pelvis.Parent; at != null && at != rig.Slot; at = at.Parent)
+        {
+            if (!rig.LeavesOut(at) && IsAncestorOf(at, chest))
+                return at;
+        }
+        return null;
+    }
+
+    // false = the hips and chest share no chain the spine can be solved along, the setup refuses the rig
+    public static bool HasSpine(QuadrupedRig? rig)
+    {
+        var pelvis = rig?.TryGetBone(QuadNode.Pelvis);
+        var chest = rig?.TryGetBone(QuadNode.Chest);
+        return rig != null && pelvis != null && chest != null
+               && (IsAncestorOf(pelvis, chest) || IsAncestorOf(chest, pelvis) || SharedBodyBone(rig, pelvis, chest) != null);
+    }
+
     private static bool IsAncestorOf(Slot? ancestor, Slot? descendant)
     {
         if (ancestor == null || descendant == null)
@@ -540,7 +574,7 @@ public sealed class QuadrupedIKSolver
 
         if (_spine.Count >= 2)
         {
-            RestPelvisPosition = _spine[0].GlobalPosition;
+            RestPelvisPosition = (_pelvisEnd ?? _spine[0]).GlobalPosition;
             RestChestPosition = _spine[^1].GlobalPosition;
             RestPelvisHeight = RestPelvisPosition.y;
             RestChestHeight = RestChestPosition.y;
@@ -1062,8 +1096,9 @@ public sealed class QuadrupedIKSolver
             BeginFrame();
         _frameBegun = false;
 
-        float3 pelvisTarget = _spine[0].GlobalPosition + LocomotionOffset;
+        float3 pelvisTarget = (_pelvisEnd ?? _spine[0]).GlobalPosition + LocomotionOffset;
         float3 chestTarget = _spine[^1].GlobalPosition + LocomotionOffset;
+        float3 spineStart;
         if (chassis.Valid)
         {
             pelvisTarget = chassis.PelvisPosition + LocomotionOffset;
@@ -1080,14 +1115,17 @@ public sealed class QuadrupedIKSolver
                 chestTarget = LimitCrouchHeight(crouchedChest, true, paws, pelvisTarget);
             }
 
+            spineStart = SpineStart(pelvisTarget, chestTarget);
             // move the common body ancestor so separate head and spine branches stay together
             bool pelvisIsRoot = _spineRootIndex == 0;
             var bodyRoot = _bodyRoot ?? _spine[_spineRootIndex];
-            float3 shift = (pelvisIsRoot ? pelvisTarget : chestTarget) - _spine[_spineRootIndex].GlobalPosition;
+            float3 shift = (pelvisIsRoot ? spineStart : chestTarget) - _spine[_spineRootIndex].GlobalPosition;
             WriteGlobalPosition(bodyRoot, bodyRoot.GlobalPosition + shift);
         }
+        else
+            spineStart = SpineStart(pelvisTarget, chestTarget);
 
-        SolveSpineBeam(pelvisTarget, chestTarget, chassis);
+        SolveSpineBeam(spineStart, chestTarget, chassis);
 
         if (head.Valid && _neck.Count > 0)
         {
@@ -1104,9 +1142,10 @@ public sealed class QuadrupedIKSolver
     // paw lift doesnt lift or tilt the body
     private float3 LimitCrouchHeight(float3 anchor, bool front, LimbTarget[] paws, float3 otherEnd)
     {
-        var bodyBone = front ? _spine[^1] : _spine[0];
+        var pelvisEnd = _pelvisEnd ?? _spine[0];
+        var bodyBone = front ? _spine[^1] : pelvisEnd;
         // bones are still at rest in here
-        float3 restBack = _spine[^1].GlobalPosition - _spine[0].GlobalPosition;
+        float3 restBack = _spine[^1].GlobalPosition - pelvisEnd.GlobalPosition;
         for (int i = 0; i < QuadLimb.Count; i++)
         {
             ref var limb = ref _limbs[i];
@@ -1149,6 +1188,18 @@ public sealed class QuadrupedIKSolver
             anchor.y = MathF.Max(anchor.y, support.y + height - offset.y);
         }
         return anchor;
+    }
+
+    // hips riding on a body bone ahead of them seesaw up as the back pitches nose down, so the body bone goes where
+    // the whole back turned as one puts the hips on the pelvis target. aim the body bone at it and the rear stands
+    // 2 cm tall and the hind paws skate on every bloody walk -xlinka
+    private float3 SpineStart(float3 pelvisTarget, float3 chestTarget)
+    {
+        var hips = _pelvisEnd;
+        if (hips == null || hips == _spine[0])
+            return pelvisTarget;
+        floatQ turn = FabrikSolver.FromToRotation(_spine[^1].GlobalPosition - hips.GlobalPosition, chestTarget - pelvisTarget, float3.Up);
+        return pelvisTarget + turn * (_spine[0].GlobalPosition - hips.GlobalPosition);
     }
 
     private int SpineIndex(int index) => _spineRootIndex == 0 ? index : _spine.Count - 1 - index;

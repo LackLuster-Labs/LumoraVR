@@ -40,7 +40,8 @@ public static class RigReport
     public static string DescribeFourLegs(QuadrupedRig rig, SkeletonBuilder? skeleton, string modelName)
     {
         var text = new StringBuilder();
-        text.AppendLine(rig.IsQuadruped
+        bool joined = IK.QuadrupedIKSolver.HasSpine(rig);
+        text.AppendLine(rig.IsQuadruped && joined
             ? "Avatar.RigReport.FourLegs".AsLocale("{0} reads as an animal on four legs.", modelName).Resolve()
             : "Avatar.RigReport.NotFourLegs".AsLocale("{0} does not read as four legs yet. Anything missing is marked below.", modelName).Resolve());
         text.AppendLine();
@@ -92,6 +93,11 @@ public static class RigReport
             Line(legs[i], chain, true);
         }
         Line("Avatar.RigReport.Part.Tail".AsLocale("Tail"), Bones(QuadNode.Tail0, QuadNode.Tail7), false);
+        if (rig.IsQuadruped && !joined)
+        {
+            text.AppendLine();
+            text.AppendLine("Avatar.RigReport.NoBack".AsLocale("The hips and the chest have to share one chain of bones: one carrying the other, or both hanging off one body bone.").Resolve());
+        }
 
         AddLeftOut(text, skeleton, null, rig);
         text.AppendLine();
