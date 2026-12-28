@@ -174,6 +174,19 @@ public struct color : IEquatable<color>
 
     public readonly color WithAlpha(float alpha) => new color(r, g, b, alpha);
 
+    /// <summary> Create a copy with the RGB multiplied by the 'value' while leaving the Alpha as is. </summary>
+    public readonly color WithValue(float value)
+    {
+
+        // Clamp multiplied RGB values into 0 - 1 range
+        var nr = MathF.Min(MathF.Max(r * value, 0.0f), 1.0f);
+        var ng = MathF.Min(MathF.Max(g * value, 0.0f), 1.0f);
+        var nb = MathF.Min(MathF.Max(b * value, 0.0f), 1.0f);
+
+        return new color(nr, ng, nb, a);
+    }
+
+
     public readonly color ConvertProfile(ColorProfile from, ColorProfile to)
     {
         if (from == to)

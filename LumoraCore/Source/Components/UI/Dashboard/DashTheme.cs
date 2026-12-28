@@ -2,6 +2,7 @@
 // Licensed under the LumoraVR Source Available License. See LICENSE in the project root.
 
 using System;
+using Lumora.Core.Audio;
 using Lumora.Core.Math;
 
 namespace Lumora.Core.Components.UI;
@@ -88,6 +89,50 @@ public static class DashTheme
     public static readonly color ModeBuilder = S(0.298f, 0.620f, 0.980f, 1f);
     public static readonly color ModeSocial = S(0.298f, 0.800f, 0.549f, 1f);
     public static readonly color ModeEvent = S(0.800f, 0.451f, 0.950f, 1f);
+
+
+
+    // The colors used for voice modes
+    public static readonly color VoiceMute = S(0.9490f, 0.4274f, 0.4274f); // Red
+    public static readonly color VoiceWhisper = S(0.6431f, 0.4275f, 0.9490f); // Purple
+    public static readonly color VoiceNormal = S(0.4275f, 0.9490f, 0.4353f); // Green
+    public static readonly color VoiceShout = S(0.9490f, 0.7922f, 0.4275f); // Yellow-Gold
+    public static readonly color VoiceBroadcast = S(0.4275f, 0.8706f, 0.9490f); // Cyan-Teal
+
+    // The icons used for voice modes
+    public static readonly string VoiceMuteIcon = "mute";
+    public static readonly string VoiceWhisperIcon = "whisper";
+    public static readonly string VoiceNormalIcon = "mic";
+    public static readonly string VoiceShoutIcon = "shout";
+    public static readonly string VoiceBroadcastIcon = "broadcast";
+
+    public static color GetVoiceModeColor(VoiceMode mode, color? fallback = null)
+    {
+        switch (mode)
+        {
+            case VoiceMode.Mute: return VoiceMute;
+            case VoiceMode.Whisper: return VoiceWhisper;
+            case VoiceMode.Normal: return VoiceNormal;
+            case VoiceMode.Shout: return VoiceShout;
+            case VoiceMode.Broadcast: return VoiceBroadcast;
+            default: return fallback ?? color.White;
+        }
+    }
+
+    public static string GetVoiceModeIcon(VoiceMode mode, string? fallback = null)
+    {
+        switch (mode)
+        {
+            case VoiceMode.Mute: return VoiceMuteIcon;
+            case VoiceMode.Whisper: return VoiceWhisperIcon;
+            case VoiceMode.Normal: return VoiceNormalIcon;
+            case VoiceMode.Shout: return VoiceShoutIcon;
+            case VoiceMode.Broadcast: return VoiceBroadcastIcon;
+            default: return fallback ?? string.Empty;
+        }
+    }
+
+
 
     // glyph ink at rest, an action colour pulled toward the text colour so a dark blue or red glyph still reads on
     // glass. the colours themselves live in ActionColour
