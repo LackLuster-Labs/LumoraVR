@@ -58,6 +58,14 @@ public static class GroupsLocale
     public static readonly LocaleText Create = "Groups.Create".AsLocale("Create");
     public static readonly LocaleText Cancel = "Groups.Cancel".AsLocale("Cancel");
     public static readonly LocaleText NameEmpty = "Groups.Create.Empty".AsLocale("A group needs a name.");
+    public static LocaleText CreateNeedsTier(string tier) => "Groups.Create.NeedsTier".AsLocale(
+        "You can't make a group yet. Groups come with the {0} supporter tier and above.", tier);
+    public static readonly LocaleText CreateNotAllowed = "Groups.Create.NotAllowed".AsLocale("This account can't make groups.");
+    public static LocaleText CreateAtLimit(int limit) => limit == 1
+        ? "Groups.Create.AtLimit.One".AsLocale("This account can own one group and already does.")
+        : "Groups.Create.AtLimit".AsLocale("This account can own {0} groups and already does.", limit);
+    public static LocaleText CreateMoreWithTier(string tier) => "Groups.Create.MoreWithTier".AsLocale(
+        "The {0} supporter tier and above can own more.", tier);
 
     public static readonly LocaleText SectionAbout = "Groups.Section.About".AsLocale("About");
     public static readonly LocaleText SectionDetails = "Groups.Section.Details".AsLocale("Details");

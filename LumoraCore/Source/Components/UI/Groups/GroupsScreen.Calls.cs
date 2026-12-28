@@ -42,6 +42,7 @@ public sealed partial class GroupsScreen
     private string _createVisibility = "Public";
     private bool _createMature;
     private string? _createError;
+    private GroupAllowanceInfo? _allowance;
 
     private string _editName = string.Empty;
     private string _editTag = string.Empty;
@@ -832,12 +833,60 @@ public sealed partial class GroupsScreen
         _createName = string.Empty;
         _createMature = false;
         _createError = null;
+        _allowance = null;
         _narrowPane = true;
         _body?.ResetToTop();
         _listDirty = true;
         _paneDirty = true;
         _headerDirty = true;
         ApplyPaneVisibility();
+        LoadAllowance();
+    }
+
+    // asked on every open, a tier change or a deleted group moves it. no answer (older service, offline) lets the press
+    // go out as before -xlinka
+    private async void LoadAllowance()
+    {
+        var client = Client;
+        if (client == null || !client.IsAuthenticated)
+            return;
+
+        var world = World;
+        try
+        {
+            var result = await client.GetGroupAllowance();
+            OnUi(world, () =>
+            {
+                if (!result.Success || result.Data == null)
+                    return;
+                _allowance = result.Data;
+                string? block = CreateBlock();
+                if (_pane != PaneView.Create || block == null)
+                    return;
+                _createError = block;
+                _paneDirty = true;
+            });
+        }
+        catch (Exception)
+        {
+            // same as no answer
+        }
+    }
+
+    private string? CreateBlock()
+    {
+        var allowance = _allowance;
+        if (allowance == null)
+            return null;
+
+        string? tier = string.IsNullOrWhiteSpace(allowance.UnlockTier) ? null : allowance.UnlockTier;
+        if (!allowance.Allowed)
+            return (tier == null ? GroupsLocale.CreateNotAllowed : GroupsLocale.CreateNeedsTier(tier)).Resolve();
+        if (allowance.Owned < allowance.MaxGroups)
+            return null;
+
+        string reached = GroupsLocale.CreateAtLimit(allowance.MaxGroups).Resolve();
+        return tier == null ? reached : reached + " " + GroupsLocale.CreateMoreWithTier(tier).Resolve();
     }
 
     private void CancelCreate()
@@ -858,6 +907,14 @@ public sealed partial class GroupsScreen
 
     private async void ConfirmCreate()
     {
+        string? block = CreateBlock();
+        if (block != null)
+        {
+            _createError = block;
+            _paneDirty = true;
+            return;
+        }
+
         string name = _createName.Trim();
         if (name.Length == 0)
         {

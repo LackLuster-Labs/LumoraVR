@@ -950,6 +950,10 @@ public sealed partial class LumoraClient : IDisposable, IProtectionRoutes
     public Task<ApiResponse<GroupStorageInfo>> GetGroupStorage()
         => GetAsync<GroupStorageInfo>($"{ServiceConfig.Current.ApiBase}/api/groups/storage");
 
+    // 404 from an older service
+    public Task<ApiResponse<GroupAllowanceInfo>> GetGroupAllowance()
+        => GetAsync<GroupAllowanceInfo>($"{ServiceConfig.Current.ApiBase}/api/groups/allowance");
+
     // owner only, null puts the group back on an even share
     // 409 if the pins exceed the pool, the share drops below what members hold, or the pool is locked and this raises it
     public Task<ApiResponse> SetGroupPool(string groupId, long? bytes)
