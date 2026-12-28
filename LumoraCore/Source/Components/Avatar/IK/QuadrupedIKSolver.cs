@@ -1004,20 +1004,65 @@ public sealed class QuadrupedIKSolver
                 hasReference, reference, limb.BestJoints, out _,
                 iterations: System.Math.Max(LimbIterations, 1), tolerance: MathF.Max(LimbTolerance, 1e-6f),
                 stallNudgeRadians: StallNudgeRadians);
-            float3 at = root;
-            for (int i = 0; i < n - 1; i++)
-            {
-                float3 d = joints[i + 1] - joints[i];
-                float len = d.Length;
-                if (len > 1e-8f)
-                    at += d / len * limb.ChainLengths[i];
-            }
-            if (float3.Distance(at, goal) <= tolerance)
+            if (float3.Distance(WalkedEnd(joints, limb.ChainLengths, root), goal) <= tolerance)
                 hi = mid;
             else
                 lo = mid;
         }
         return hi;
+    }
+
+    // where the paw lands with every segment at its real length along the solved joint directions
+    private static float3 WalkedEnd(float3[] joints, float[] lengths, float3 root)
+    {
+        float3 at = root;
+        for (int i = 0; i < joints.Length - 1; i++)
+        {
+            float3 d = joints[i + 1] - joints[i];
+            float len = d.Length;
+            if (len > 1e-8f)
+                at += d / len * lengths[i];
+        }
+        return at;
+    }
+
+    private float3[] _heldFold = Array.Empty<float3>();
+
+    // only runs on a stalled leg left longer than its goal, so a few extra solves on a crouch edge and none otherwise
+    private void HoldNearestFold(ref LimbChain limb, float3 root, float3 goal, float3 normal, bool hasReference,
+        float3 reference)
+    {
+        var joints = limb.Joints;
+        int n = joints.Length;
+        float3 reach = goal - root;
+        float dist = reach.Length;
+        float tolerance = MathF.Max(limb.ChainLength * 0.004f, 1e-4f);
+        float span = float3.Distance(WalkedEnd(joints, limb.ChainLengths, root), root);
+        if (dist < 1e-6f || span <= dist + tolerance)
+            return;
+        if (_heldFold.Length < n)
+            _heldFold = new float3[n];
+        Array.Copy(joints, _heldFold, n);
+        float3 direction = reach / dist;
+        float lo = dist, hi = span;
+        for (int iter = 0; iter < 6; iter++)
+        {
+            float mid = (lo + hi) * 0.5f;
+            float3 at = root + direction * mid;
+            SeedLimbPose(ref limb, root, at, normal);
+            FabrikSolver.SolveHingeChain(joints, limb.ChainLengths, at, normal, limb.Hinges,
+                hasReference, reference, limb.BestJoints, out _,
+                iterations: System.Math.Max(LimbIterations, 1), tolerance: MathF.Max(LimbTolerance, 1e-6f),
+                stallNudgeRadians: StallNudgeRadians);
+            if (float3.Distance(WalkedEnd(joints, limb.ChainLengths, root), at) <= tolerance)
+            {
+                hi = mid;
+                Array.Copy(joints, _heldFold, n);
+            }
+            else
+                lo = mid;
+        }
+        Array.Copy(_heldFold, joints, n);
     }
 
     private static float PlanLength(ref LimbChain limb)
@@ -1551,7 +1596,11 @@ public sealed class QuadrupedIKSolver
 
         // 3-arg overload, otherwise a paw swinging past its own root flips the plane at the antiparallel crossing
         // and a trot does swing that bloody far
-        floatQ swing = FabrikSolver.FromToRotation(limb.ChainRestRootToEnd, toGoal, limb.RestPlaneNormal);
+        // a girdle leg's plane turns with the bone carrying the girdle, the shoulder hinge is measured off that girdle.
+        // kept in the rest frame a body turned 3 degrees off the avatar folds one foreleg 1.5 cm short -xlinka
+        floatQ carried = start > 0 ? CarriedTurn(limb.Bones[0]) : floatQ.Identity;
+        floatQ swing = FabrikSolver.FromToRotation(
+            carried * limb.ChainRestRootToEnd, toGoal, carried * limb.RestPlaneNormal) * carried;
         float3 planeNormal = swing * limb.RestPlaneNormal;
 
         // pooled, no fresh float3[n] per limb per frame
@@ -1606,6 +1655,11 @@ public sealed class QuadrupedIKSolver
             hasRootReference, rootReference, limb.BestJoints, out limb.LastStats,
             iterations: System.Math.Max(LimbIterations, 1), tolerance: MathF.Max(LimbTolerance, 1e-6f),
             stallNudgeRadians: StallNudgeRadians);
+
+        // a goal a few mm inside the shortest fold stalls over a centimetre off and misses the end pin, the paw sinks
+        // that far into the floor. back out along the reach to the nearest span MeasureMinSpan would pass -xlinka
+        if (!limb.LastStats.EndPinned && !limb.LastReachClamped)
+            HoldNearestFold(ref limb, root, goal, planeNormal, hasRootReference, rootReference);
 
         // bones are written as rotations, the rendered chain is root + segments at exact length not the solved joints
         // one rigid rotation about the root keeps hinge angles and leaves only radial error -xlinka
@@ -1701,6 +1755,17 @@ public sealed class QuadrupedIKSolver
 
         solvedDir = upper.GlobalPosition - limb.Bones[limb.ChainStart - 1].GlobalPosition;
         return upper.GlobalPosition;
+    }
+
+    // turn since rest of the nearest solved bone above, bones in between that nothing writes ride along with it
+    private floatQ CarriedTurn(Slot bone)
+    {
+        for (var at = bone.Parent; at != null; at = at.Parent)
+        {
+            if (_restRot.TryGetValue(at, out var rest))
+                return (at.GlobalRotation * rest.Inverse).Normalized;
+        }
+        return floatQ.Identity;
     }
 
     private static float3 RecoverPlaneNormal(float3[] joints, float3 root, float3 goalDir, float3 fallback)
