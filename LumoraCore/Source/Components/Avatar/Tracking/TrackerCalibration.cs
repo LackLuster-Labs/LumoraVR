@@ -1628,15 +1628,37 @@ public sealed class TrackerCalibration : Component
     // a cm under what the height setting steps in, the same height
     private const float HeightStep = 0.01f;
 
+    // m over the playspace floor a foot puck sits standing, strapped on the shoe or the ankle
+    private const float FootPuckLowest = -0.02f;
+    private const float FootPuckHighest = 0.2f;
+    // m apart in height, both feet flat
+    private const float FeetLevel = 0.05f;
+    // headset forward more than about 20 deg off level, a look down drops the eyes
+    private const float LevelHead = 0.34f;
+
     // the person holds still and straight for the T-pose, so the headset here is their real eye height. the avatar is
     // sized from the height setting and calibration puts its eyes on the headset, so a setting taller than the person
     // sinks the feet through the floor and the floor pin folds the knees, shorter stretches the legs. a stance read
     // the way the height measure reads one sets it, the trackers refit to the new size by themselves once this closes
     // - xlinka
-    private static void TakeHeightFromStance(InputInterface input)
+    // only over the real floor tho. a playspace moved by a tool, a floor set up wrong or a seat with the space lifted
+    // reads the headset tens of cm off, that stuck to the height for good and every session after with no pucks
+    // crouched or floated by it. foot pucks stand on the real floor so they show whether the playspace floor is it,
+    // without them the setting stays as it was - xlinka
+    private void TakeHeightFromStance(InputInterface input)
     {
         if (!HeightMeasure.CanOffer(input) || input.HeadDevice is not { IsTracked: true } head)
             return;
+        if (MathF.Abs(head.Forward.Y) > LevelHead)
+        {
+            LumoraLogger.Log("TrackerCalibration: height left as it is, the head wasn't level at the click");
+            return;
+        }
+        if (!FeetOnFloor(out string why))
+        {
+            LumoraLogger.Log($"TrackerCalibration: height left as it is, {why}");
+            return;
+        }
         float eyes = head.Position.Y;
         if (!float.IsFinite(eyes) || eyes < HeightMeasure.LowestStandingEyes || eyes > HeightMeasure.HighestEyes)
             return;
@@ -1646,6 +1668,35 @@ public sealed class TrackerCalibration : Component
             return;
         EngineSettings.UserHeight = metres;
         LumoraLogger.Log($"TrackerCalibration: height {before:F2} m -> {metres:F2} m from the T-pose stance (eyes {eyes:F2} m)");
+    }
+
+    // raw heights, the same playspace the headset reads in
+    private bool FeetOnFloor(out string why)
+    {
+        float left = float.NaN, right = float.NaN;
+        for (int i = 0; i < _pairs.Count; i++)
+        {
+            var joint = _joints[_pairs[i].Joint];
+            var sample = _samples[_pairs[i].Tracker];
+            if (joint.StandIn || !sample.Tracking)
+                continue;
+            if (joint.Node == BodyNode.LeftFoot)
+                left = sample.Tracker.RawPosition.y;
+            else if (joint.Node == BodyNode.RightFoot)
+                right = sample.Tracker.RawPosition.y;
+        }
+        if (!float.IsFinite(left) || !float.IsFinite(right))
+        {
+            why = "no foot pucks to show the floor";
+            return false;
+        }
+        if (MathF.Min(left, right) < FootPuckLowest || MathF.Max(left, right) > FootPuckHighest || MathF.Abs(left - right) > FeetLevel)
+        {
+            why = $"the foot pucks sit {left:F2} and {right:F2} m over the playspace floor, that floor isn't the real one";
+            return false;
+        }
+        why = string.Empty;
+        return true;
     }
 
     // tracker-local bone pose in user-root units with elbow/knee bend facing instead of bone rotation

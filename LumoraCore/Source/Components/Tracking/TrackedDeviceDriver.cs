@@ -3,6 +3,7 @@
 
 using Lumora.Core;
 using Lumora.Core.Input;
+using Lumora.Core.Input.Worn;
 using Lumora.Core.Math;
 using Lumora.Core.Components.Avatar;
 using LumoraLogger = Lumora.Core.Logging.Logger;
@@ -290,8 +291,11 @@ public class TrackedDeviceDriver : UserRootPart, IInputUpdateReceiver
         {
             tracking = device.IsTracking;
             isActive = device.IsDeviceActive;
+            bool posed = tracking;
+            if (LetGo && device is ITracker tracker)
+                tracking = BodyTrackerLive(tracker, ref posed);
 
-            if (tracking)
+            if (posed)
             {
                 pos = device.RawPosition;
                 rot = device.RawRotation;
@@ -396,6 +400,34 @@ public class TrackedDeviceDriver : UserRootPart, IInputUpdateReceiver
 
     public void AfterInputUpdate()
     {
+    }
+
+    // a body puck the runtime only predicts, a pose but no fix, drives on for a second then lets go. held longer that
+    // pose is just where the puck last was and the body stood on it for good. one that drops out for a few frames keeps
+    // its last pose, no snapping off it and back. points worked out on the body have no fix to lose - xlinka
+    // LUMORA_TRACKER_LETGO=0 at launch puts back a puck that drives for as long as the runtime lists a pose - xlinka
+    private static readonly bool LetGo = System.Environment.GetEnvironmentVariable("LUMORA_TRACKER_LETGO") != "0";
+    private const double PredictedFor = 1.0;  // s
+    private const double DroppedFor = 0.25;   // s
+    private double _fixAt = double.NegativeInfinity;
+    private double _liveAt = double.NegativeInfinity;
+
+    private bool BodyTrackerLive(ITracker tracker, ref bool posed)
+    {
+        double now = World.Time.TotalTime;
+        if (posed)
+        {
+            if (tracker is not TrackerDevice { TrackingConfidence: < 1f } || TrackerFamilies.SendsBodyPoints(TrackerFamilies.Of(tracker.UniqueID)))
+                _fixAt = now;
+            if (now - _fixAt <= PredictedFor)
+            {
+                _liveAt = now;
+                return true;
+            }
+            posed = false;
+            _liveAt = double.NegativeInfinity;
+        }
+        return now - _liveAt <= DroppedFor;
     }
 
     private bool ShouldShowReferenceModel(ITrackedDevice device, bool isTracking)
