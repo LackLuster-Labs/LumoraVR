@@ -157,6 +157,8 @@ public sealed partial class PeopleScreen
             _chatLoad = LoadState.Idle;
             _chatHasOlder = false;
             _composeInput?.Cancel();
+            // chat-to-chat never passes LeaveChat, so drop the reply here or it tags along to the next person which is bad. - vix
+            SetReply(null);
         }
         _pane = PaneView.Person;
         _personId = userId;
@@ -285,8 +287,17 @@ public sealed partial class PeopleScreen
             PeopleShow.Set(_compose, compose);
             SettingsUI.SetOffsets(SettingsUI.Rect(_compose), float2.Zero, new float2(0f, _composeTall));
         }
-        SettingsUI.SetOffsets(SettingsUI.Rect(_bodyArea),
-            new float2(0f, compose ? _composeTall + 8f : 0f), new float2(0f, -_headerHeight));
+        bool replying = compose && _replyId.Length > 0;
+        // reply goes above compose box with a 4 px gap - vix
+        if (_replyBar != null)
+        {
+            PeopleShow.Set(_replyBar, replying);
+            SettingsUI.SetOffsets(SettingsUI.Rect(_replyBar), new float2(0f, _composeTall + 4f),
+                new float2(0f, _composeTall + 4f + PeopleMetrics.ReplyBarHeight));
+        }
+        // this fixes messages being pushed underneath/behind the reply bar. - vix
+        float below = !compose ? 0f : _composeTall + 8f + (replying ? PeopleMetrics.ReplyBarHeight + 4f : 0f);
+        SettingsUI.SetOffsets(SettingsUI.Rect(_bodyArea), new float2(0f, below), new float2(0f, -_headerHeight));
         MarkDirty();
     }
 
@@ -398,6 +409,8 @@ public sealed partial class PeopleScreen
             case PeopleMessageItem typed:
                 if (index == 1)
                     OpenMessageMenu(typed.Message);
+                else if (index == 2)
+                    ToggleReply(typed.Message);
                 else if (typed.Failed)
                     Retry(typed.Message.Id);
                 break;
