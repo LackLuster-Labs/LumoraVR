@@ -44,7 +44,7 @@ public sealed class QuadrupedIKSolver
         public FabrikSolver.HingeLimit[] PlanLimits;
         public float PlanFold;
         public bool HasFoldPlan;
-        // shortest root-to-paw span the hinges really allow toward each of MinSpanAngles off the rest reach, the
+        // shortest root-to-paw span the hinges really allow toward each of SpanAngles off the rest reach, the
         // girdle hinge included, and the chain length they were measured at. empty = not measured
         public float[] MinSpans;
         public float MinSpanLength;
@@ -907,10 +907,11 @@ public sealed class QuadrupedIKSolver
         if (!MinSpansStale(ref limb))
             return;
         limb.MinSpanLength = PlanLength(ref limb);
-        if (limb.MinSpans == null || limb.MinSpans.Length != MinSpanAngles.Length)
-            limb.MinSpans = new float[MinSpanAngles.Length];
-        for (int k = 0; k < MinSpanAngles.Length; k++)
-            limb.MinSpans[k] = limb.MinSpanLength > 1e-5f ? MeasureMinSpan(ref limb, MinSpanAngles[k]) : 0f;
+        var angles = SpanAngles(ref limb);
+        if (limb.MinSpans == null || limb.MinSpans.Length != angles.Length)
+            limb.MinSpans = new float[angles.Length];
+        for (int k = 0; k < angles.Length; k++)
+            limb.MinSpans[k] = limb.MinSpanLength > 1e-5f ? MeasureMinSpan(ref limb, angles[k]) : 0f;
         limb.MinSpanShape ??= new float[count];
         limb.MinSpanLimits ??= new FabrikSolver.HingeLimit[count];
         float sum = MathF.Max(limb.MinSpanLength, 1e-6f);
@@ -947,6 +948,15 @@ public sealed class QuadrupedIKSolver
     // radians off the rest reach, in the leg's plane, a paw planted behind folds differently from one under the root
     private static readonly float[] MinSpanAngles = { -0.8f, -0.4f, 0f, 0.4f, 0.8f };
 
+    // a leg with no blade folds the same every way and five angles cover it. a blade limits the shoulder hinge and
+    // the shortest span bends between those five, so legs on a blade get the finer table -xlinka
+    private static readonly float[] BladeSpanAngles =
+    {
+        -0.8f, -0.7f, -0.6f, -0.5f, -0.4f, -0.3f, -0.2f, -0.1f, 0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f,
+    };
+
+    private static float[] SpanAngles(ref LimbChain limb) => limb.ChainStart > 0 ? BladeSpanAngles : MinSpanAngles;
+
     // the min span toward a paw offset from the root, read off the table, at the live chain length
     private float MinSpanToward(ref LimbChain limb, float3 rootToPaw)
     {
@@ -959,17 +969,20 @@ public sealed class QuadrupedIKSolver
         float angle = rest.LengthSquared > 1e-10f && toward.LengthSquared > 1e-10f
             ? FabrikSolver.SignedAngle(rest.Normalized, toward.Normalized, normal)
             : 0f;
+        var angles = SpanAngles(ref limb);
+        if (spans.Length != angles.Length)
+            return 0f;
         float span;
-        if (angle <= MinSpanAngles[0])
+        if (angle <= angles[0])
             span = spans[0];
-        else if (angle >= MinSpanAngles[^1])
+        else if (angle >= angles[^1])
             span = spans[^1];
         else
         {
             int k = 0;
-            while (k < MinSpanAngles.Length - 2 && angle > MinSpanAngles[k + 1])
+            while (k < angles.Length - 2 && angle > angles[k + 1])
                 k++;
-            float t = (angle - MinSpanAngles[k]) / (MinSpanAngles[k + 1] - MinSpanAngles[k]);
+            float t = (angle - angles[k]) / (angles[k + 1] - angles[k]);
             span = spans[k] + (spans[k + 1] - spans[k]) * t;
         }
         return span * limb.ChainLength / limb.MinSpanLength;
@@ -1207,6 +1220,9 @@ public sealed class QuadrupedIKSolver
             float lifted = 1f - System.Math.Clamp(target.StepLift, 0f, 1f);
             floatQ tilt = floatQ.Identity;
             float height = 0f;
+            int start = limb.ChainStart;
+            float3 blade = start > 0 ? limb.RestOffsets[start] - limb.RestOffsets[start - 1] : float3.Zero;
+            float3 bladeShift = float3.Zero;
             // the shortest span leans with where the paw is and with the back, the hinges tilt with it. a chest held over
             // a sunk pelvis folds the forelegs less than a level back does, read level a crouched deer put its front
             // hooves 2 cm into the floor. a few goes settle the height and the tilt that gives -xlinka
@@ -1223,12 +1239,31 @@ public sealed class QuadrupedIKSolver
                 horizontal *= lifted;
                 if (k == 0)
                     height = MathF.Sqrt(MathF.Max(planned * planned - horizontal.LengthSquared, 0f));
-                float minimum = MathF.Max(planned, MinSpanToward(ref limb, tilt.Inverse * (horizontal * -1f - float3.Up * height)));
+                float minimum;
+                floatQ bladeTurn = floatQ.Identity;
+                if (start > 0)
+                {
+                    // the blade swings toward the paw before the leg folds and takes the shoulder hinge and the
+                    // leg root with it, read off the blade at rest the fold comes out short and the hoof sinks -xlinka
+                    float3 toPaw = horizontal * -1f - float3.Up * height;
+                    float3 bladeToPaw = toPaw + tilt * blade + bladeShift;
+                    bladeTurn = floatQ.AxisAngleRad(limb.RestPlaneNormal, BladeSwing(ref limb, bladeToPaw));
+                    minimum = MathF.Max(planned, MinSpanToward(ref limb, tilt.Inverse * (bladeTurn.Inverse * toPaw)));
+                }
+                else
+                    minimum = MathF.Max(planned,
+                        MinSpanToward(ref limb, tilt.Inverse * (horizontal * -1f - float3.Up * height)));
                 height = MathF.Sqrt(MathF.Max(minimum * minimum - horizontal.LengthSquared, 0f));
                 float3 at = anchor;
                 at.y = MathF.Max(anchor.y, support.y + height - offset.y);
                 tilt = FabrikSolver.FromToRotation(restBack, front ? at - otherEnd : otherEnd - at);
                 offset = tilt * restOffset;
+                if (start > 0)
+                {
+                    float3 tiltedBlade = tilt * blade;
+                    bladeShift = bladeTurn * tiltedBlade - tiltedBlade;
+                    offset += bladeShift;
+                }
             }
             anchor.y = MathF.Max(anchor.y, support.y + height - offset.y);
         }
@@ -1730,31 +1765,39 @@ public sealed class QuadrupedIKSolver
             return upper.GlobalPosition;
 
         float3 nrm = limb.RestPlaneNormal;
-        float3 restReach = limb.RestRootToEnd - nrm * float3.Dot(limb.RestRootToEnd, nrm);
-        float3 toGoal = goal - scapPos;
-        toGoal -= nrm * float3.Dot(toGoal, nrm);
-        if (restReach.LengthSquared > 1e-10f && toGoal.LengthSquared > 1e-10f)
+        float angle = BladeSwing(ref limb, goal - scapPos);
+        limb.LastScapulaSwing = angle;
+        if (MathF.Abs(angle) > 1e-5f)
         {
-            float swingAngle = FabrikSolver.SignedAngle(restReach.Normalized, toGoal.Normalized, nrm);
-            float angle = System.Math.Clamp(swingAngle * ScapulaWeight, -MaxScapulaSwing, MaxScapulaSwing);
-            limb.LastScapulaSwing = angle;
-            if (MathF.Abs(angle) > 1e-5f)
+            float alongNormal = float3.Dot(solvedDir, nrm);
+            float3 inPlane = solvedDir - nrm * alongNormal;
+            float inPlaneLen = inPlane.Length;
+            if (inPlaneLen > 1e-6f)
             {
-                float alongNormal = float3.Dot(solvedDir, nrm);
-                float3 inPlane = solvedDir - nrm * alongNormal;
-                float inPlaneLen = inPlane.Length;
-                if (inPlaneLen > 1e-6f)
-                {
-                    float3 rotated = FabrikSolver.RotateInPlane(inPlane / inPlaneLen, nrm, angle) * inPlaneLen
-                                     + nrm * alongNormal;
-                    WriteGlobalRotation(scapula, FabrikSolver.FromToRotation(solvedDir, rotated) * scapula.GlobalRotation);
-                    solvedDir = rotated.Normalized;
-                }
+                float3 rotated = FabrikSolver.RotateInPlane(inPlane / inPlaneLen, nrm, angle) * inPlaneLen
+                                 + nrm * alongNormal;
+                WriteGlobalRotation(scapula, FabrikSolver.FromToRotation(solvedDir, rotated) * scapula.GlobalRotation);
+                solvedDir = rotated.Normalized;
             }
         }
 
         solvedDir = upper.GlobalPosition - limb.Bones[limb.ChainStart - 1].GlobalPosition;
         return upper.GlobalPosition;
+    }
+
+    // radians the blade swings in the leg plane toward a paw at this offset, the leg solve and the crouch limit both use it
+    private float BladeSwing(ref LimbChain limb, float3 bladeToPaw)
+    {
+        float3 nrm = limb.RestPlaneNormal;
+        float3 restReach = limb.RestRootToEnd - nrm * float3.Dot(limb.RestRootToEnd, nrm);
+        float3 toGoal = bladeToPaw;
+        toGoal -= nrm * float3.Dot(toGoal, nrm);
+        if (restReach.LengthSquared > 1e-10f && toGoal.LengthSquared > 1e-10f)
+        {
+            float swingAngle = FabrikSolver.SignedAngle(restReach.Normalized, toGoal.Normalized, nrm);
+            return System.Math.Clamp(swingAngle * ScapulaWeight, -MaxScapulaSwing, MaxScapulaSwing);
+        }
+        return 0f;
     }
 
     // turn since rest of the nearest solved bone above, bones in between that nothing writes ride along with it
