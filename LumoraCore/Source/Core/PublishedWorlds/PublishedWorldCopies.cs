@@ -91,7 +91,7 @@ public static class PublishedWorldCopies
             var slot = walk.Pop();
             if (slot.IsLocalElement)
                 continue;
-            if (slot.ReferenceID.IsAuthorityID)
+            if (slot.ReferenceID.IsAuthorityID && !Photos.PhotoPrint.PrintedHere(slot))
                 return true;
             foreach (var child in slot.Children)
                 walk.Push(child);

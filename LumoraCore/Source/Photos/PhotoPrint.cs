@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Lumora.Core.Assets;
 using Lumora.Core.Components;
@@ -59,6 +60,8 @@ public static class PhotoPrint
                 break;
         }
         Describe(slot, world, facts);
+        if (!aside)
+            MarkPrinted(slot);
 
         if (EngineSettings.PhotosToInventory && Inventory.IsSignedIn)
         {
@@ -180,6 +183,21 @@ public static class PhotoPrint
                 details.People.Add(user.UserName.Value!);
         }
         slot.Name.Value = $"Photo in {world.Name}";
+    }
+
+    // the host makes things in the world's own byte, its photos too, so a world that won't be copied reads them as part
+    // of itself. what this machine printed stays the photographer's own, anything put in it later still gets judged
+    // -xlinka
+    private static readonly ConditionalWeakTable<Slot, object> Printed = new();
+    private static readonly object PrintMark = new();
+
+    internal static bool PrintedHere(Slot slot) => Printed.TryGetValue(slot, out _);
+
+    internal static void MarkPrinted(Slot slot)
+    {
+        Printed.AddOrUpdate(slot, PrintMark);
+        foreach (var child in slot.Children)
+            MarkPrinted(child);
     }
 
     // saves to the Photos inventory folder, the picture as its card
