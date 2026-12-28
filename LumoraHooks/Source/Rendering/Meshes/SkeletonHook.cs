@@ -87,6 +87,9 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
         if (_skeleton == null || !GodotObject.IsInstanceValid(_skeleton))
             return;
 
+        if (_leftOut.Count > 0 && LeftOutBoneBack())
+            Owner.BoneHierarchyChanged = true;
+
         // rebuild on a hierarchy change or when bones exist but the godot skeleton has none yet, late init
         bool needsRebuild = Owner.BoneHierarchyChanged ||
             (Owner.IsBuilt.Value && Owner.BoneCount > 0 && _builtBones == 0);
@@ -217,7 +220,7 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
         var slotToBoneIdx = new Dictionary<Lumora.Core.Slot, int>();
         for (int i = 0; i < Owner.BoneCount; i++)
         {
-            var s = Owner.BoneSlots[i];
+            var s = BuildSlot(i);
             if (s != null) slotToBoneIdx[s] = i;
         }
         var addOrder = new List<int>(Owner.BoneCount);
@@ -225,7 +228,7 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
         void AddParentFirst(int i)
         {
             if (i < 0 || !ordered.Add(i)) return;
-            var s = Owner.BoneSlots[i];
+            var s = BuildSlot(i);
             if (s != null && parentMap.TryGetValue(s, out var ps) && slotToBoneIdx.TryGetValue(ps, out int pIdx))
                 AddParentFirst(pIdx);
             addOrder.Add(i);
@@ -242,22 +245,30 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
         for (int i = 0; i < Owner.BoneCount; i++)
         {
             string name = Owner.BoneNames[i];
-            if (Owner.BoneSlots[i] != null && GodotBoneName(name) == name)
+            if (BuildSlot(i) != null && GodotBoneName(name) == name)
                 keptNames.Add(name);
         }
         int renamed = 0;
         string firstRenamed = string.Empty;
         var made = new int[Owner.BoneCount];
         System.Array.Fill(made, -1);
+        _leftOut.Clear();
         foreach (int i in addOrder)
         {
             string boneName = Owner.BoneNames[i];
-            var boneSlot = Owner.BoneSlots[i];
+            var boneSlot = BuildSlot(i);
 
             if (boneSlot == null)
             {
-                if (slotless++ == 0)
-                    firstSlotless = boneName;
+                if (i < Owner.BoneSlots.Count && Owner.BoneSlots.GetReference(i).Value.IsNull)
+                {
+                    if (slotless++ == 0)
+                        firstSlotless = boneName;
+                }
+                else
+                {
+                    _leftOut.Add(i);
+                }
                 continue;
             }
 
@@ -334,6 +345,11 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
             LumoraLogger.Debug($"SkeletonHook: '{Owner.Slot?.SlotName.Value}' built without {slotless} of {Owner.BoneCount} bones that have no slot (first '{firstSlotless}')");
         if (renamed > 0)
             LumoraLogger.Debug($"SkeletonHook: '{Owner.Slot?.SlotName.Value}' gave {renamed} of {Owner.BoneCount} bones a skeleton name Godot accepts (first {firstRenamed}); the datamodel keeps its own");
+        if (_leftOut.Count > 0 && !_toldLeftOut)
+        {
+            _toldLeftOut = true;
+            LumoraLogger.Warn($"SkeletonHook: '{Owner.Slot?.SlotName.Value}' built without {_leftOut.Count} of {Owner.BoneCount} bones it can't place here, they come in when they turn up ({DescribeBones()})");
+        }
         // slot local rests miss non-bone ancestors like FBX up axis nodes, so Skeleton3D gets offset by the root bones
         // parent relative to the model root and rests and binds stay as they are - xlinka
         _rootBoneSlot = rootBoneSlot;
@@ -347,23 +363,88 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
         Owner.NotifySkeletonReady();
     }
 
+    // a bone whose slot never arrived, was removed or hangs off a missing parent counts as empty. once that count holds
+    // still the rig builds without it and takes it in when it turns up. waiting for every bone left a body undrawn for
+    // everyone but its wearer, who kept the skeleton built before the loss -xlinka
+    private static readonly bool LeavesOutLostBones = System.Environment.GetEnvironmentVariable("LUMORA_LOST_BONES") != "0";
+
+    private readonly List<int> _leftOut = new List<int>();
+    private bool _toldLeftOut;
+
     private bool BoneDataReady()
     {
         // names, references and targets arrive separately so keep the rig till every assigned bone resolves
-        if (Owner.BoneSlots.Count < Owner.BoneCount)
+        if (Owner.BoneSlots.Count < Owner.BoneCount && !LeavesOutLostBones)
             return false;
         int unset = 0;
         for (int i = 0; i < Owner.BoneCount; i++)
         {
-            var reference = Owner.BoneSlots.GetReference(i);
-            if (!reference.Value.IsNull && reference.Target == null)
-                return false;
-            if (reference.Value.IsNull)
+            if (i < Owner.BoneSlots.Count && Owner.BoneSlots.GetReference(i).Value.IsNull)
                 unset++;
-            if (reference.Target is { } bone && (bone.IsParentUnknown || bone.HasPendingParent))
-                return false;
+            else if (BuildSlot(i) == null)
+            {
+                if (!LeavesOutLostBones)
+                    return false;
+                unset++;
+            }
         }
         return unset == 0 || !StillArriving(unset);
+    }
+
+    // null for an empty entry, a missing or removed slot, or one under a parent that never arrived
+    private Lumora.Core.Slot? BuildSlot(int index)
+    {
+        if (index >= Owner.BoneSlots.Count)
+            return null;
+        var bone = Owner.BoneSlots[index];
+        return bone == null || bone.IsParentUnknown || bone.HasPendingParent ? null : bone;
+    }
+
+    private bool LeftOutBoneBack()
+    {
+        foreach (int index in _leftOut)
+        {
+            if (BuildSlot(index) != null)
+                return true;
+        }
+        return false;
+    }
+
+    // the rig's bone counts on this machine, for the unbound renderer warning
+    internal string DescribeBones()
+    {
+        int count = Owner.BoneCount, entries = Owner.BoneSlots.Count, empty = 0, absent = 0, removed = 0, adrift = 0;
+        string? first = null;
+        for (int i = 0; i < count; i++)
+        {
+            if (i >= entries)
+            {
+                absent++;
+                first ??= Owner.BoneNames[i];
+                continue;
+            }
+            var reference = Owner.BoneSlots.GetReference(i);
+            if (reference.Value.IsNull)
+            {
+                empty++;
+                continue;
+            }
+            if (reference.Target is not { } bone)
+            {
+                if (reference.RawTarget is { IsDestroyed: true })
+                    removed++;
+                else
+                    absent++;
+                first ??= Owner.BoneNames[i];
+            }
+            else if (bone.IsParentUnknown || bone.HasPendingParent)
+            {
+                adrift++;
+                first ??= Owner.BoneNames[i];
+            }
+        }
+        return $"{(Owner.IsBuilt.Value ? "built" : "not built")}, {count} bones listed, {entries} slot entries, {empty} empty, "
+            + $"{absent} on slots not here, {removed} on removed slots, {adrift} off parents not here, first '{first ?? "none"}'";
     }
 
     // bone list arrives before its refs fill, so wait on empty entries while the list keeps filling
@@ -867,7 +948,7 @@ public partial class SkeletonHook : ComponentHook<SkeletonBuilder>
         var parentMap = new Dictionary<Lumora.Core.Slot, Lumora.Core.Slot>();
         for (int i = 0; i < Owner.BoneCount; i++)
         {
-            if (Owner.BoneSlots[i] is { } bone && Owner.GetRestParent(i) is { } parent)
+            if (BuildSlot(i) is { } bone && Owner.GetRestParent(i) is { IsParentUnknown: false, HasPendingParent: false } parent)
                 parentMap[bone] = parent;
         }
         return parentMap;

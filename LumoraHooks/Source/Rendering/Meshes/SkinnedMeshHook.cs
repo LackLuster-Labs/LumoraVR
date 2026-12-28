@@ -932,8 +932,9 @@ public partial class SkinnedMeshHook : ComponentHook<SkinnedMeshRenderer>, ILodR
             ? "is drawn unskinned in its bind pose from its own slot"
             : "is not drawn till one binds";
         string mesh = Owner.MeshAsset.Asset is { } asset ? $"its mesh has {asset.BoneCount} bones" : "its mesh carries bone weights";
+        string rig = _skeletonHook is { } skeletonHook ? $"; its rig {skeletonHook.DescribeBones()}" : string.Empty;
         LumoraLogger.Warn($"SkinnedMeshHook: '{Owner.Slot?.SlotName.Value}' {why} for {TellUnboundAfterMs / 1000} s and {drawn} "
-            + $"({mesh}; skeleton ref {SkeletonRefText()}, {Owner.Bones.Count} bone slots, first '{first?.SlotName.Value ?? "none"}', {Owner.BoneNames.Count} bone names)");
+            + $"({mesh}; skeleton ref {SkeletonRefText()}, {Owner.Bones.Count} bone slots, first '{first?.SlotName.Value ?? "none"}', {Owner.BoneNames.Count} bone names{rig})");
     }
 
     private string SkeletonRefText()
