@@ -1754,7 +1754,11 @@ public sealed class HandTool : Tool
     {
         _primaryHeldOff = true;
         _pressTakenByHeld = true;
-        if (!TryDropProxyOnUI(laser, pastLoad: true) && !_cardTurnedDown)
+        if (TryDropProxyOnUI(laser, pastLoad: true) || _cardTurnedDown)
+            return;
+        if (IsHoldingObjectsWithLaser && CarriesCrookedAction(laser))
+            ProcessAlignPress(laser, toggles: false);
+        else
             HeldSlotInspector.Open(this, heldSlot);
     }
 
@@ -1762,8 +1766,45 @@ public sealed class HandTool : Tool
     // keep refused cards held instead of replacing the panel showing the refusal - xlinka
     private void PressCarry(InteractionBeam laser)
     {
-        if (!TryDropProxyOnUI(laser, pastLoad: true) && !_cardTurnedDown && !TryActivateHeldObject())
+        if (TryDropProxyOnUI(laser, pastLoad: true) || _cardTurnedDown)
+            return;
+        if (CarriesCrookedAction(laser))
+            ProcessAlignPress(laser, toggles: false);
+        else if (!TryActivateHeldObject())
             ProcessAlignPress(laser);
+    }
+
+    // a crooked load with its own press comes upright on the press and the next one uses it, or a card that opens on
+    // every press can never be lined up. the camera keeps the hand for its shutter so it never gets here, tilting it
+    // is how it aims -xlinka
+    private bool CarriesCrookedAction(InteractionBeam laser)
+    {
+        if (_grabber == null)
+            return false;
+        // the holder rode the hand since the late pass levelled it, level it again or the wrist's wobble reads as tilt
+        if (_grabber.HolderSlot is { IsRemoved: false } holder)
+            UpdateHolderRotation(laser, holder);
+        float3 rootUp = FindUserRootSlot()?.Up ?? float3.Up;
+        bool vr = Engine.Current?.InputInterface?.IsVRActive == true;
+        foreach (var grabbable in _grabber.GrabbedObjects)
+        {
+            if (grabbable is not Component { IsDestroyed: false, Slot: { IsRemoved: false } slot } component || !HasHeldAction(slot))
+                continue;
+            var placed = HeldPlace(component);
+            if (!_straightener.Keeps(placed) && LaserCarry.Tilt(placed, rootUp, ownUp: !vr && IsPanel(placed)) > LaserCarry.StraightTolerance)
+                return true;
+        }
+        return false;
+    }
+
+    private static bool HasHeldAction(Slot slot)
+    {
+        foreach (var activatable in slot.GetComponentsImplementing<IHeldActivatable>())
+        {
+            if (activatable is not Component c || (c.Enabled.Value && !c.IsDestroyed))
+                return true;
+        }
+        return false;
     }
 
     // armed = next world press samples and stops, no tool, held object or canvas under the pointer (see uiPress)
@@ -2904,10 +2945,10 @@ public sealed class HandTool : Tool
 
     // one press straightens. a second inside the window toggles upright/free and straightens again, so a load
     // switched to free still comes out level -xlinka
-    private void ProcessAlignPress(InteractionBeam laser)
+    private void ProcessAlignPress(InteractionBeam laser, bool toggles = true)
     {
         double now = World?.TotalTime ?? 0.0;
-        if (now - _lastAlignPress < LaserCarry.DoublePressWindow)
+        if (toggles && now - _lastAlignPress < LaserCarry.DoublePressWindow)
         {
             _straightener.Clear();
             RotationMode.Value = RotationMode.Value == BeamRotationMode.AxisY
@@ -2950,7 +2991,7 @@ public sealed class HandTool : Tool
 
     private bool TryAlignUiSlot(InteractionBeam laser, Slot slot, float3 rootUp)
     {
-        if (slot.GetComponent<Helio.UI.Canvas>() == null && slot.GetComponent<Helio.UI.RectTransform>() == null)
+        if (!IsPanel(slot))
         {
             return false;
         }
@@ -2962,8 +3003,12 @@ public sealed class HandTool : Tool
         }
 
         slot.GlobalRotation = facing;
+        _straightener.Settled(slot);
         return true;
     }
+
+    private static bool IsPanel(Slot slot)
+        => slot.GetComponent<Helio.UI.Canvas>() != null || slot.GetComponent<Helio.UI.RectTransform>() != null;
 
     private void PreserveHeldGlobalTransforms(Action action)
     {
@@ -3040,11 +3085,14 @@ public sealed class HandTool : Tool
         {
             if (grabbable is Component component && component.Slot != null && !component.Slot.IsRemoved)
             {
-                slots.Add(component is Grabbable { HeldWithPhysics.Value: true } item ? item.PlaceIn(_grabber) : component.Slot);
+                slots.Add(HeldPlace(component));
             }
         }
         return slots;
     }
+
+    private Slot HeldPlace(Component held)
+        => held is Grabbable { HeldWithPhysics.Value: true } item && _grabber != null ? item.PlaceIn(_grabber) : held.Slot;
 
     private static IGrabbable? FindBestGrabbable(Grabber grabber, IInteractionTarget? target, Slot? hitSlot)
     {

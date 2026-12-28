@@ -3,7 +3,8 @@
 
 namespace Lumora.Core.Components.Interaction;
 
-// primary while carrying comes here before the hand tool's align gesture, so a reference card can open its target, not align
+// primary while carrying comes here before the hand tool's align so a reference card opens its target. carried crooked
+// on the beam that press straightens it first and the next one comes here
 public interface IHeldActivatable
 {
     // true when handled
