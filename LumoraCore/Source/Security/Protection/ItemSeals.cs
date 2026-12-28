@@ -550,7 +550,8 @@ public static partial class ItemSeals
     // grab, no save of something else that points into it. only the owner takes it apart -xlinka
 
     // a seal over slot that refuses account, from above plus slot itself when rootToo, from below too when around
-    private static AvatarProtection? SealOver(Slot slot, string? account, bool rootToo, bool around)
+    // carried = the slot holds its own copy of the seal, so it isn't kept, it goes out protected
+    private static AvatarProtection? SealOver(Slot slot, string? account, bool rootToo, bool around, bool carried = false)
     {
         if (slot == null || slot.IsDestroyed || slot.World == null || CountIn(slot.World) == 0)
             return null;
@@ -558,7 +559,7 @@ public static partial class ItemSeals
         Dictionary<AvatarProtection, bool>? memo = null;
         foreach (var seal in seals)
         {
-            if ((!rootToo && ReferenceEquals(seal.Slot, slot)) || !Covers(seal, slot, around))
+            if ((!rootToo && ReferenceEquals(seal.Slot, slot)) || !Covers(seal, slot, around) || (carried && CarriesCopyOf(seal, slot)))
                 continue;
             if ((seal.State == SealState.Broken || !seal.IsOwnedBy(account)) && !IsIntruder(seal, seals, memo ??= new()))
                 return seal;
@@ -568,7 +569,24 @@ public static partial class ItemSeals
 
     // slot is part of another user's protected object, not the whole of it
     public static bool KeepsPart(Slot? slot, string? account)
-        => slot?.World != null && HasProtectionInParents(slot) && SealOver(slot, account, rootToo: false, around: false) != null;
+        => slot?.World != null && HasProtectionInParents(slot) && SealOver(slot, account, rootToo: false, around: false, carried: true) != null;
+
+    public static bool SameSeal(AvatarProtection a, AvatarProtection b)
+        => string.Equals(a.Owner, b.Owner, StringComparison.Ordinal)
+           && string.Equals(a.ItemId.Value, b.ItemId.Value, StringComparison.Ordinal)
+           && string.Equals(a.Signature.Value, b.Signature.Value, StringComparison.Ordinal);
+
+    // a copy a dispenser under this seal made for someone else's hand, with its own copy of the seal. a protected thing
+    // in its own right then, not a part -xlinka
+    private static bool CarriesCopyOf(AvatarProtection seal, Slot slot)
+    {
+        if (!Lumora.Warden.PermissionEngine.OwnContent || seal.State == SealState.Broken
+            || slot.GetComponent<AvatarProtection>() is not { IsDestroyed: false, IsSigned: true } own || ReferenceEquals(own, seal)
+            || !SameSeal(own, seal))
+            return false;
+        var mark = OwnParts.Component<GrabSpawnMark>(slot, m => ReferenceEquals(m.Instance.Target, slot));
+        return mark?.Source.Target?.Slot is { IsDestroyed: false } dispenser && Covers(seal, dispenser, below: false);
+    }
 
     // placed is a part of a protected thing account doesn't own, and newParent is outside it. engine work passes
     public static bool RefusesTakingOut(Slot placed, Slot newParent, string? account, out AvatarProtection? blocking)
@@ -584,7 +602,7 @@ public static partial class ItemSeals
                 continue;
             if ((seal.State != SealState.Broken && seal.IsOwnedBy(account)) || IsIntruder(seal, seals, memo ??= new()))
                 continue;
-            if (HolderTakesSealed(seal, placed, account))
+            if (HolderTakesSealed(seal, placed, account) || CarriesCopyOf(seal, placed))
                 continue;
             blocking = seal;
             return true;

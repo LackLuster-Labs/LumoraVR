@@ -48,13 +48,22 @@ public sealed class WornPressRelay : Component
     public readonly Sync<float3> Point;
     public readonly Sync<float3> Tip;
 
+    public readonly Sync<string> Text;
+
+    // the dropped thing, for a drop
+    public readonly SyncRef<Slot> Other;
+
     private int _counter;
     private int _lastSignal;
     private Slot? _lastTarget;
     private int _lastPhase = -1;
     private double _lastSent = double.NegativeInfinity;
     private double _bornAt;
-    private readonly Queue<(Slot Target, int Signal, float3 Point, float3 Tip)> _waiting = new();
+    private readonly List<(Slot Target, int Signal, float3 Point, float3 Tip, string? Text, Slot? Other)> _waiting = new();
+
+    // wearer's machine only, what this presser's beam is on. an exit always gets past the cap or a dropped one leaves a
+    // hover running here forever
+    private readonly HashSet<Slot> _hovered = new();
 
     public WornPressRelay()
     {
@@ -62,6 +71,8 @@ public sealed class WornPressRelay : Component
         Signal = new Sync<int>(this, 0);
         Point = new Sync<float3>(this, float3.Zero);
         Tip = new Sync<float3>(this, float3.Zero);
+        Text = new Sync<string>(this, string.Empty);
+        Other = new SyncRef<Slot>(this);
     }
 
     public override void OnStart()
@@ -85,9 +96,21 @@ public sealed class WornPressRelay : Component
             return slot.AttachComponent<WornPressRelay>();
     }
 
-    internal void Publish(Slot target, int phase, float3 point, float3 tip, Chirality hand, TouchProbeKind kind)
+    internal void Publish(Slot target, int phase, float3 point, float3 tip, Chirality hand, TouchProbeKind kind,
+        string? text = null, Slot? other = null)
     {
         double now = World?.Time.TotalTime ?? 0.0;
+        int bits = (phase & 15) | (((int)hand & 3) << 4) | (((int)kind & 3) << 6);
+        // typing faster than the queue drains keeps one change waiting with the newest text
+        if (phase == WornPress.Heard + (int)Lumora.Core.Scripting.ScriptSourceKind.EditChange)
+        {
+            int waiting = _waiting.FindIndex(w => ReferenceEquals(w.Target, target) && w.Signal == bits);
+            if (waiting >= 0)
+            {
+                _waiting[waiting] = (target, bits, point, tip, text, other);
+                return;
+            }
+        }
         // several graphs on one touch send it once, a held touch at most every StaySeconds
         if (ReferenceEquals(target, _lastTarget) && phase == _lastPhase
             && (now == _lastSent || (phase == WornPress.Stay && now - _lastSent < StaySeconds)))
@@ -97,14 +120,15 @@ public sealed class WornPressRelay : Component
         _lastSent = now;
         // one a frame goes out, so a press and its release in the same frame both arrive
         if (_waiting.Count < MostWaiting)
-            _waiting.Enqueue((target, (phase & 3) | (((int)hand & 3) << 2) | (((int)kind & 3) << 4), point, tip));
+            _waiting.Add((target, bits, point, tip, text, other));
     }
 
     private void SendWaiting()
     {
         if (_waiting.Count == 0 || (World?.Time.TotalTime ?? 0.0) - _bornAt < FreshSeconds)
             return;
-        var (target, bits, point, tip) = _waiting.Dequeue();
+        var (target, bits, point, tip, text, other) = _waiting[0];
+        _waiting.RemoveAt(0);
         if (target.IsDestroyed)
             return;
         if (!ReferenceEquals(Target.Target, target))
@@ -113,6 +137,10 @@ public sealed class WornPressRelay : Component
             Point.Value = point;
         if (Tip.Value != tip)
             Tip.Value = tip;
+        if (text != null && Text.Value != text)
+            Text.Value = text;
+        if (other != null && !ReferenceEquals(Other.Target, other))
+            Other.Target = other;
         _counter = (_counter + 1) & CounterMask;
         Signal.Value = bits | (_counter << CounterShift);
     }
@@ -136,16 +164,30 @@ public sealed class WornPressRelay : Component
         var target = Target.Target;
         if (world == null || local == null || target == null || target.IsDestroyed || Slot?.IsUnderLocalUser != false)
             return;
-        // the wearer's machine alone, for what they made under their own root
-        if (!ReferenceEquals(target.ActiveUser, local) || !local.HoldsByte(target.ReferenceID.GetUserByte()))
+        int phase = signal & 15;
+        var hand = (Chirality)((signal >> 4) & 3);
+        var kind = (TouchProbeKind)((signal >> 6) & 3);
+        // wearer's machine only, for what the wearer made and wears. a tool the wearer made is in the presser's hand by then
+        // so the tool's own check wants that hand to be the presser's
+        if (!local.HoldsByte(target.ReferenceID.GetUserByte()) || (!WornPress.IsHeardTool(phase) && !ReferenceEquals(target.ActiveUser, local)))
             return;
         var presser = TouchUserFilterExtensions.ResolveOwner(this);
-        if (presser == null || presser.IsDestroyed || ReferenceEquals(presser, local) || !TakeSlot(world, presser))
+        if (presser == null || presser.IsDestroyed || ReferenceEquals(presser, local))
+            return;
+        bool leaving = phase == WornPress.Heard + (int)Lumora.Core.Scripting.ScriptSourceKind.HoverExit && _hovered.Remove(target);
+        if (!leaving && !TakeSlot(world, presser))
             return;
 
-        int phase = signal & 3;
-        var hand = (Chirality)((signal >> 2) & 3);
-        var kind = (TouchProbeKind)((signal >> 4) & 3);
+        if (phase is >= WornPress.Heard and <= WornPress.HeardLast)
+        {
+            if (!Lumora.Warden.PermissionEngine.OwnContent)
+                return;
+            var heard = (Lumora.Core.Scripting.ScriptSourceKind)(phase - WornPress.Heard);
+            if (heard == Lumora.Core.Scripting.ScriptSourceKind.HoverEnter)
+                _hovered.Add(target);
+            world.ScriptsIfAny?.Groups.HeardWorn(target, heard, presser, Point.Value, Text.Value, Other.Target);
+            return;
+        }
         if (phase == WornPress.Submit && Tip.Value.x >= 1f)
         {
             foreach (var taker in target.GetComponentsImplementing<IWornPressTaker>())

@@ -263,6 +263,18 @@ public sealed class ScriptNodeGroups
             group.Runtime?.HearWornTouch(control, response, contact);
     }
 
+    // another user's beam, typing, drop or tool press on a thing the local user made, relayed here the same way
+    internal void HeardWorn(Slot source, ScriptSourceKind kind, User presser, in float3 point, string? text, Slot? other)
+    {
+        Flush();
+        var local = source.World?.LocalUser;
+        foreach (var group in _groups)
+        {
+            if (group.Runtime is { CanRun: true } runtime && ReferenceEquals(ScriptEventRules.WearerOf(group), local))
+                runtime.Sources.HeardWorn(presser, source, kind, point, text, other);
+        }
+    }
+
     public static void AllBoards(World? world, List<NodeBoard> into)
     {
         into.Clear();

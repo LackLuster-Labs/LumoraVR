@@ -33,9 +33,19 @@ internal sealed class AvatarEditProtectionRule : IDataModelPermissionRule
             reached = ((IPermissionWorldFacts)_world).FindTarget(id.RawValue) ?? reached;
         var slot = ObjectBoundary.SlotOf(reached as IWorldElement);
         bool below = reached is Slot && (request.Action & (PermissionAction.Destroy | PermissionAction.CollectionRemove)) != 0;
+        // world graphs set values on what the wearer wears, on the wearer's machine, so game worlds can colour and hide bits
+        // of people. judged as the wearer's own change, nothing structural or copied out, every other machine still refuses -xlinka
+        if (input == null && WorldSetsValue(in request, actor) && slot?.ActiveUserRoot?.ActiveUser is { } wearer
+            && ReferenceEquals(wearer, _world.LocalUser))
+            input = wearer;
         return ItemSeals.JudgeEdit(slot, actor, input, below, out reason) == SealVerdict.Refused
             ? DataModelPermissionResult.Deny : DataModelPermissionResult.Abstain;
     }
+
+    private static bool WorldSetsValue(in DataModelPermissionRequest request, IPermissionActor actor)
+        => PermissionEngine.OwnContent && !request.IsNetwork && actor.IsWorldContent && (!actor.IsPersonMade || actor.Maker is { IsHost: true })
+           && request.Member is not { IsSlotPlacement: true } && request.Target is not { IsSlotPlacement: true }
+           && (request.Action & ~PermissionAction.Replicate & ~(PermissionAction.Write | PermissionAction.ReferenceWrite | PermissionAction.CollectionSet)) == 0;
 
     private static bool IsSimulation(in DataModelPermissionRequest request, IPermissionActor actor)
     {

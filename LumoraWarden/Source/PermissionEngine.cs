@@ -1899,6 +1899,9 @@ public sealed class PermissionEngine
         if (!ReferenceEquals(holder, actor) && !ReferenceEquals(surface.Placer, actor) && !surface.AllowsGrabBy(actor))
             return false;
 
+        if (kind == GrabWriteKind.Transform && !surface.AllowsCarryBy(actor))
+            return false;
+
         if (kind == GrabWriteKind.HolderRef)
         {
             if (ReferenceEquals(holder, actor))

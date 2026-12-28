@@ -147,6 +147,9 @@ public interface IPermissionGrabSurface
     // authored grab restrictions, also checked against the sender on the authority
     bool AllowsGrabBy(IPermissionActor actor) => AllowsGrab;
 
+    // false = this actor may hold it but the grab moves nothing, so pose and parent writes from them aren't grab traffic
+    bool AllowsCarryBy(IPermissionActor actor) => true;
+
     bool AllowsSteal { get; }
 
     // on the authority its always the pre-batch holder, validation runs before any batch record decodes

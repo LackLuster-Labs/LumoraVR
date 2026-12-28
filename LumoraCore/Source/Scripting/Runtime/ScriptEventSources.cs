@@ -269,10 +269,55 @@ internal sealed class ScriptEventSources
         }
     }
 
+    // set while a relayed event is heard so its runs go in as relayed
+    private bool _relayed;
+
+    // someone else's own graph hearing what the local user did to that person's own thing, only that person's machine
+    // can change it so it goes there like a press. a tool they made is in the local user's hand by then -xlinka
+    private bool SendsToWearer(User? user, Slot source, ScriptSourceKind kind)
+    {
+        if (!Lumora.Warden.PermissionEngine.OwnContent || _relayed || user == null || !ReferenceEquals(user, source.World?.LocalUser)
+            || ScriptEventRules.WearerOf(_runtime.Group) is not { } wearer || ReferenceEquals(wearer, user))
+            return false;
+        if (kind is ScriptSourceKind.ToolPrimaryDown or ScriptSourceKind.ToolPrimaryUp or ScriptSourceKind.ToolSecondaryDown
+            or ScriptSourceKind.ToolSecondaryUp)
+            return wearer.HoldsByte(source.ReferenceID.GetUserByte());
+        return ReferenceEquals(WornPress.WearerOf(source), wearer);
+    }
+
+    // another user's doing on the local user's own thing, sent from the doer's machine, same checks as a local one
+    internal void HeardWorn(User presser, Slot source, ScriptSourceKind kind, float3 point, string? text, Slot? other)
+    {
+        if (!_heard.ContainsKey(source))
+            return;
+        if (text != null && source.GetComponent<TextInput>() is { } field && field.MaxLength.Value is > 0 and var most && text.Length > most)
+            text = text[..most];
+        _relayed = true;
+        try
+        {
+            Heard(presser, source, kind, point, text, other);
+        }
+        finally
+        {
+            _relayed = false;
+        }
+    }
+
+    private void Fire<T>(string node, T payload) where T : struct
+    {
+        bool relayed = _relayed;
+        _runtime.Enqueue(runner => relayed ? runner.RaiseWorn(node, payload) : runner.Raise(node, payload));
+    }
+
     private void Heard(User? user, Slot source, ScriptSourceKind kind, float3 point)
     {
         if (!_heard.TryGetValue(source, out var entries))
             return;
+        if (SendsToWearer(user, source, kind))
+        {
+            WornPress.SendHeard(source, kind, point, null, null);
+            return;
+        }
         if (kind == ScriptSourceKind.Click
             && source.World?.DataModelPermissions?.AllowsDomain(user, DataModelPermissionDomain.Touch) == false)
             return;
@@ -283,11 +328,11 @@ internal sealed class ScriptEventSources
             var node = entry.NodeId;
             var type = entry.PayloadType;
             if (kind == ScriptSourceKind.HoverEnter && type == typeof(HoverStarted))
-                _runtime.Enqueue(runner => runner.Raise(node, new HoverStarted(user)));
+                Fire(node, new HoverStarted(user));
             else if (kind == ScriptSourceKind.HoverExit && type == typeof(HoverEnded))
-                _runtime.Enqueue(runner => runner.Raise(node, new HoverEnded(user)));
+                Fire(node, new HoverEnded(user));
             else if (kind == ScriptSourceKind.Click && type == typeof(BeamClicked))
-                _runtime.Enqueue(runner => runner.Raise(node, new BeamClicked(user, point)));
+                Fire(node, new BeamClicked(user, point));
         }
     }
 
@@ -300,6 +345,11 @@ internal sealed class ScriptEventSources
         }
         if (!_heard.TryGetValue(source, out var entries))
             return;
+        if (SendsToWearer(user, source, kind))
+        {
+            WornPress.SendHeard(source, kind, point, text, other);
+            return;
+        }
         var permissions = source.World?.DataModelPermissions;
         bool typing = kind is ScriptSourceKind.EditStart or ScriptSourceKind.EditChange or ScriptSourceKind.EditEnd or ScriptSourceKind.EditSubmit;
         bool pressing = kind is ScriptSourceKind.ToolPrimaryDown or ScriptSourceKind.ToolPrimaryUp
@@ -335,27 +385,28 @@ internal sealed class ScriptEventSources
             var node = entry.NodeId;
             var type = entry.PayloadType;
             if (kind == ScriptSourceKind.EditStart && type == typeof(EditStarted))
-                _runtime.Enqueue(runner => runner.Raise(node, new EditStarted(user)));
+                Fire(node, new EditStarted(user));
             else if (kind == ScriptSourceKind.EditChange && type == typeof(TextEdited) && edit != null)
             {
                 var heard = edit;
+                bool relayed = _relayed;
                 _runtime.Enqueue(runner =>
                 {
                     if (_editWaiting.TryGetValue(source, out var waiting) && ReferenceEquals(waiting, heard))
                         _editWaiting.Remove(source);
-                    return runner.Raise(node, new TextEdited(user, heard.Text));
+                    return relayed ? runner.RaiseWorn(node, new TextEdited(user, heard.Text)) : runner.Raise(node, new TextEdited(user, heard.Text));
                 });
             }
             else if (kind == ScriptSourceKind.EditEnd && type == typeof(EditEnded))
-                _runtime.Enqueue(runner => runner.Raise(node, new EditEnded(user, said)));
+                Fire(node, new EditEnded(user, said));
             else if (kind == ScriptSourceKind.EditSubmit && type == typeof(TextSubmitted))
-                _runtime.Enqueue(runner => runner.Raise(node, new TextSubmitted(user, said)));
+                Fire(node, new TextSubmitted(user, said));
             else if (kind == ScriptSourceKind.Received && type == typeof(DropReceived))
-                _runtime.Enqueue(runner => runner.Raise(node, new DropReceived(other, user)));
+                Fire(node, new DropReceived(other, user));
             else if (kind is ScriptSourceKind.ToolPrimaryDown or ScriptSourceKind.ToolSecondaryDown && type == typeof(ToolPressed))
-                _runtime.Enqueue(runner => runner.Raise(node, new ToolPressed(user, secondary)));
+                Fire(node, new ToolPressed(user, secondary));
             else if (kind is ScriptSourceKind.ToolPrimaryUp or ScriptSourceKind.ToolSecondaryUp && type == typeof(ToolReleased))
-                _runtime.Enqueue(runner => runner.Raise(node, new ToolReleased(user, secondary)));
+                Fire(node, new ToolReleased(user, secondary));
         }
     }
 
@@ -554,7 +605,11 @@ internal sealed class ScriptEventSources
                 else if (began < frame)
                 {
                     var who = user;
-                    Raise(entries, typeof(HoverStaying), node => runner => runner.Raise(node, new HoverStaying(who)));
+                    // only a relayed hover tracks anyone but the local user
+                    if (ReferenceEquals(who, _runtime.Group.World?.LocalUser))
+                        Raise(entries, typeof(HoverStaying), node => runner => runner.Raise(node, new HoverStaying(who)));
+                    else
+                        Raise(entries, typeof(HoverStaying), node => runner => runner.RaiseWorn(node, new HoverStaying(who)));
                 }
             }
             foreach (var gone in _goneScratch)

@@ -154,7 +154,12 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
             return false;
         if (BlockWhenWorn.Value && slot.ActiveUserRoot != null)
             return false;
-        if (!PassesUserGates(user) || OnAnotherPerson(user) || DriveHolds(slot))
+        if (!PassesUserGates(user) || DriveHolds(slot))
+            return false;
+        // held in place it never leaves the person, so the yes and KeepsPart have nothing to guard
+        if (HoldsInPlaceFor(user))
+            return CanCarryAvatar(slot, user);
+        if (OnAnotherPerson(user))
             return false;
         return !ItemSeals.KeepsPart(slot, ItemSeals.AccountOf(user)) && CanCarryAvatar(slot, user);
     }
@@ -204,6 +209,172 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         return false;
     }
 
+    // held in place: someone else's grab on a part a person brought onto themselves never takes it off them. every machine
+    // moves it after the hand itself and puts it back on let go, only the holder goes on the wire. taking pose writes off
+    // the wire would let a modified game park it anywhere for good -xlinka
+    private Grabber? _heldInPlace;
+    private Slot? _keptUnder;
+    private float3 _restPosition;
+    private floatQ _restRotation = floatQ.Identity;
+    private bool _gripSet;
+    private float3 _gripAt;
+    private floatQ _gripTurn = floatQ.Identity;
+
+    // the person it's on if they made it, null when it's in a hand, an equipped tool or the body root itself
+    private User? WornBy()
+    {
+        if (Slot is not { IsDestroyed: false } slot || slot.ActiveUserRoot is not { } root || root.Slot is not { } body
+            || root.ActiveUser is not { IsDestroyed: false } person || ReferenceEquals(slot, body)
+            || !person.HoldsByte(ReferenceID.GetUserByte()) || !person.HoldsByte(slot.ReferenceID.GetUserByte()))
+            return null;
+        for (var at = slot; at != null && !ReferenceEquals(at, body); at = at.Parent)
+        {
+            if (Interaction.Grabber.IsHolderSlot(at) || at.GetComponent<HandTool>() != null || at.GetComponent<ToolItem>() is { IsEquipped: true })
+                return null;
+        }
+        return person;
+    }
+
+    // someone other than its person, not taking a copy the person's own dispenser made for them, with no yes or kept out
+    // by the protection
+    private bool HoldsInPlaceFor(User? claimant)
+    {
+        if (!PermissionEngine.OwnContent || claimant == null || WornBy() is not { } person || ReferenceEquals(person, claimant)
+            || AskedOf(person, claimant))
+            return false;
+        return !Networking.Session.SessionEditConsent.Allows(person, claimant) || ItemSeals.KeepsPart(Slot, ItemSeals.AccountOf(claimant));
+    }
+
+    // read off synced state so every machine agrees
+    internal bool HeldInPlace => PermissionEngine.OwnContent && GrabberRef.Target is { } hand && !HeldWithPhysics.Value
+        && WornBy() is { } person && !ReferenceEquals(person, hand.OwningUser);
+
+    bool IPermissionGrabSurface.AllowsCarryBy(IPermissionActor actor) => actor is not User user || !HoldsInPlaceFor(user);
+
+    private IGrabbable HoldInPlace(Grabber grabber, Slot slot, bool suppressEvents)
+    {
+        var prior = GrabberRef.Target;
+        _grabbingHere = true;
+        try
+        {
+            using (World?.DataModelPermissions?.EnterSystemBypass())
+            {
+                GrabberRef.Target = grabber;
+                if (!ReferenceEquals(GrabberRef.Target, grabber))
+                    return this;
+                // if its person takes it off this hand, letting go puts it back here
+                if (prior == null)
+                    LastParentRef.Target = slot.Parent!;
+                if (!PlacedBy.Value.IsNull)
+                    PlacedBy.Target = null!;
+            }
+        }
+        finally
+        {
+            _grabbingHere = false;
+        }
+        HolderChanged(grabber, localGrab: true);
+        _placings = 0;
+        _releasedBy = null;
+        _moveUndo = null;
+        if (!suppressEvents)
+            OnLocalGrabbed?.Invoke(this);
+        return this;
+    }
+
+    private void FollowHolder(Grabber? holder)
+    {
+        if (holder != null && HeldInPlace && Slot is { } slot)
+        {
+            if (_heldInPlace == null)
+            {
+                _keptUnder = slot.Parent;
+                _restPosition = slot.LocalPosition.Value;
+                _restRotation = slot.LocalRotation.Value;
+            }
+            else
+                _heldInPlace.LetGoInPlace(this);
+            _heldInPlace = holder;
+            _gripSet = false;
+            holder.HoldInPlace(this);
+            return;
+        }
+        LeaveInPlace(putBack: true);
+    }
+
+    // one frame of the hold, after the hand moved. false once it's over
+    internal bool FollowHand(Grabber hand)
+    {
+        if (!ReferenceEquals(_heldInPlace, hand))
+            return false;
+        if (!ReferenceEquals(GrabberRef.Target, hand) || !HeldInPlace || Slot is not { IsDestroyed: false } slot
+            || slot.Parent is not { } parent || !ReferenceEquals(parent, _keptUnder))
+        {
+            LeaveInPlace(putBack: false);
+            return false;
+        }
+        if (hand.HeldAt is not { IsRemoved: false } holder)
+            return true;
+        if (!_gripSet)
+        {
+            _gripAt = holder.GlobalPointToLocal(slot.GlobalPosition);
+            _gripTurn = holder.GlobalRotationToLocal(slot.GlobalRotation);
+            _gripSet = true;
+        }
+        var at = holder.LocalPointToGlobal(_gripAt);
+        var turn = (holder.GlobalRotation * _gripTurn).Normalized;
+        // the holder's machine lets go past the part's reach, nobody walks off with it
+        if (ReferenceEquals(hand.OwningUser, World?.LocalUser))
+        {
+            float limit = PhysicsGrab.Limit(this, hand.Slot?.ActiveUserRoot?.GlobalScale ?? 1f, hand.BeamLength);
+            if (limit > 0f && float3.Distance(at, parent.LocalPointToGlobal(_restPosition)) > limit)
+            {
+                hand.Release(this);
+                return false;
+            }
+        }
+        var local = parent.GlobalPointToLocal(at);
+        var localTurn = parent.GlobalRotationToLocal(turn);
+        if (!float.IsFinite(local.x) || !float.IsFinite(local.y) || !float.IsFinite(local.z) || !float.IsFinite(localTurn.w))
+            return true;
+        using (World?.DataModelPermissions?.EnterSystemBypass())
+        {
+            slot.LocalPosition.SetValueSilently(local);
+            slot.LocalRotation.SetValueSilently(localTurn);
+        }
+        return true;
+    }
+
+    private void LeaveInPlace(bool putBack)
+    {
+        var hand = _heldInPlace;
+        if (hand == null)
+            return;
+        _heldInPlace = null;
+        hand.LetGoInPlace(this);
+        if (!putBack || Slot is not { IsDestroyed: false } slot || !ReferenceEquals(slot.Parent, _keptUnder))
+            return;
+        var position = _restPosition;
+        var rotation = _restRotation;
+        using (World?.DataModelPermissions?.EnterSystemBypass())
+        {
+            slot.LocalPosition.SetValueSilently(position);
+            slot.LocalRotation.SetValueSilently(rotation);
+        }
+        // the wearer's machine writes it for real so anyone who joined mid hold, and got the hold's pose, lands here too
+        if (ReferenceEquals(WornBy(), World?.LocalUser))
+        {
+            var under = _keptUnder;
+            RunInUpdates(1, () =>
+            {
+                if (IsDestroyed || IsGrabbed || Slot is not { IsDestroyed: false } back || !ReferenceEquals(back.Parent, under))
+                    return;
+                back.LocalPosition.ForceSet(position);
+                back.LocalRotation.ForceSet(rotation);
+            });
+        }
+    }
+
     // driven transform belongs to whatever drives it, a grab fights the driver every frame and it snaps the fuck
     // back. a hooked drive takes the write itself, scale only counts on what can be resized
     private bool DriveHolds(Slot slot)
@@ -235,8 +406,8 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
     // a carried object moves its whole slot, parent position rotation and scale
     bool ISlotGrabSurface.MovesSlotMember(Slot slot, IPermissionTarget member) => ReferenceEquals(slot, Slot);
 
-    bool IGrabbable.Scalable => Scalable.Value;
-    bool IGrabbable.Droppable => Droppable.Value;
+    bool IGrabbable.Scalable => Scalable.Value && !HeldInPlace;
+    bool IGrabbable.Droppable => Droppable.Value && !HeldInPlace;
     bool IGrabbable.HandGrabOnly => HandGrabOnly.Value;
     int IGrabbable.GrabPriority => IsGrabbed && HeldGrabPriority.Value is int held ? held : GrabPriority.Value;
     bool IGrabbable.CanBeStolen => AllowSnatch.Value;
@@ -290,6 +461,8 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
             OnLocalGrabbed?.Invoke(this);
             RunInUpdates(1, () => HoldByPhysics(holder));
         }
+        else if (holder != null)
+            FollowHolder(holder);
         TellBody();
         if (Slot is { } slot)
         {
@@ -306,6 +479,7 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         PlacedBy.OnTargetChange -= OnPlacerChanged;
         GrabberRef.OnTargetChange -= OnHolderChanged;
         HeldWithPhysics.OnChanged -= OnPhysicsHoldChanged;
+        LeaveInPlace(putBack: false);
         _pulls.Clear();
         TellBody();
         base.OnDestroy();
@@ -396,6 +570,9 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
             return this;
         }
 
+        if (HoldsInPlaceFor(grabber.OwningUser ?? World?.LocalUser))
+            return HoldInPlace(grabber, slot, suppressEvents);
+
         var prior = GrabberRef.Target;
         var parent = slot.Parent;
         var moveUndo = prior == null ? GrabMoveUndo.Begin(this, grabber) : null;
@@ -468,6 +645,22 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         // replays the last bloody one -xlinka
         if (!_momentumStaged) WriteReleaseMomentum(float3.Zero, float3.Zero);
         _momentumStaged = false;
+
+        // never left its person, the holder change puts it back on every machine
+        if (HeldInPlace)
+        {
+            using (World?.DataModelPermissions?.EnterSystemBypass())
+            {
+                GrabberRef.Target = null!;
+                LastParentRef.Target = null!;
+            }
+            EndPull(grabber);
+            _lastKnownHolder = null;
+            _releasedBy = null;
+            _placings = 0;
+            if (!suppressEvents) OnLocalReleased?.Invoke(this);
+            return;
+        }
 
         var restoreParent = ReturnToParent.Value ? LastParentRef.Target : null;
         if (Slot is { IsDestroyed: false } slot && World is { } world)
@@ -575,6 +768,19 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
 
         WriteReleaseMomentum(float3.Zero, float3.Zero);
         _momentumStaged = false;
+        // held in place it never left its person, and the parent it names came off the leaver's wire so don't trust it
+        if (HeldInPlace)
+        {
+            using (world.DataModelPermissions?.EnterSystemBypass())
+            {
+                GrabberRef.Target = null!;
+                LastParentRef.Target = null!;
+            }
+            _lastKnownHolder = null;
+            _releasedBy = null;
+            _placings = 0;
+            return;
+        }
         var restoreParent = ReturnToParent.Value ? LastParentRef.Target : null;
         if (restoreParent == null || restoreParent.IsDestroyed || ReferenceEquals(restoreParent, slot) || restoreParent.IsDescendantOf(slot)
             || ReferenceEquals(restoreParent, leaving) || restoreParent.IsDescendantOf(leaving) || ReleaseReturnGuard.Blocks(restoreParent))
@@ -631,6 +837,7 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
             OnLocalGrabbed?.Invoke(this);
             RunInUpdates(1, () => HoldByPhysics(newHolder));
         }
+        FollowHolder(newHolder);
     }
 
     private void FinishRelease()
@@ -712,7 +919,7 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
 
     internal void StageReleaseMomentum(float3 linear, float3 angular)
     {
-        if (!KeepMomentum.Value)
+        if (!KeepMomentum.Value || HeldInPlace)
         {
             linear = float3.Zero;
             angular = float3.Zero;

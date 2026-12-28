@@ -173,6 +173,8 @@ public class Slot : ContainerWorker<Component>, IImplementable<IHook<Slot>>, ICh
 
     bool IPermissionGrabSurface.AllowsGrabBy(IPermissionActor actor) => GrabSurface?.AllowsGrabBy(actor) ?? false;
 
+    bool IPermissionGrabSurface.AllowsCarryBy(IPermissionActor actor) => GrabSurface?.AllowsCarryBy(actor) ?? true;
+
     bool IPermissionGrabSurface.AllowsSteal => GrabSurface?.AllowsSteal ?? false;
 
     IPermissionActor? IPermissionGrabSurface.CurrentHolder => GrabSurface?.CurrentHolder;
