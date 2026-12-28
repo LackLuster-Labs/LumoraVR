@@ -51,6 +51,11 @@ public static class ComponentLabels
         ["SpringPlayerColliders"] = "DynamicBonePlayerColliders",
     };
 
+    private static readonly Dictionary<string, Localization.LocaleText> Worded = new(StringComparer.Ordinal)
+    {
+        ["ItemInfo"] = ItemInfoLocale.Name,
+    };
+
     // extra words for search only
     private static readonly Dictionary<string, string> AlsoKnownAs = new(StringComparer.Ordinal)
     {
@@ -60,7 +65,11 @@ public static class ComponentLabels
     };
 
     public static string Of(Type type)
-        => type != null && Labels.TryGetValue(type.Name, out var label) ? label : ComponentLibrary.DisplayName(type!);
+    {
+        if (type != null && Worded.TryGetValue(type.Name, out var words))
+            return words.Resolve();
+        return type != null && Labels.TryGetValue(type.Name, out var label) ? label : ComponentLibrary.DisplayName(type!);
+    }
 
     // case, spaces and underscores dont count, so pbs metallic finds PBS_Metallic
     public static bool Matches(Type type, string query)

@@ -1062,6 +1062,7 @@ public class World : IPermissionWorldFacts
 		_dataModelPermissions.AddRule(new UserPartProtectionRule());
 		_dataModelPermissions.AddRule(new AvatarEditProtectionRule(this));
 		_dataModelPermissions.AddRule(new PackageMarkRule());
+		_dataModelPermissions.AddRule(new ItemInfoRule(this));
 		_dataModelPermissions.AddRule(new SimulatedBodyRule(this));
 		Audio = new Audio.WorldAudioManager(this);
 
