@@ -15,6 +15,9 @@ internal static class PeopleChatPaint
     public static readonly color Mine = Mix(DashTheme.Surface, DashTheme.Accent, 0.3f);
     public static readonly color MineHover = Mix(DashTheme.Surface, DashTheme.Accent, 0.4f);
     public static readonly color Theirs = DashTheme.Surface;
+    // darkens whichever bubble it sits in - vix
+    public static readonly color QuoteFill = new color(0f, 0f, 0f, 0.22f);
+    public static readonly color QuoteBar = new color(0f, 0f, 0f, 0.55f);
     // one of ours the service turned back. an edge not a fill so it reads as a note on the message
     public static readonly color FailedEdge = DashTheme.Warning.WithAlpha(0.55f);
 
@@ -34,6 +37,7 @@ internal sealed class PeopleMessageMore
 {
     public const float Size = 28f;
     private const float Gap = 4f;
+    public const float Step = Size + Gap * 2f; // space buttons apart that they do not overlap - vix
     private const float Glyph = 16f;
 
     public readonly Button Button;
@@ -53,9 +57,9 @@ internal sealed class PeopleMessageMore
     }
 
     // owner is the message's own button, whose hover brings this up
-    public static PeopleMessageMore Build(Slot row, IAssetProvider<TextureAsset>? icon, Button owner)
+    public static PeopleMessageMore Build(Slot row, IAssetProvider<TextureAsset>? icon, Button owner, string name = "More")
     {
-        var slot = SettingsUI.Child(row, "More", new float2(0f, 1f), new float2(0f, 1f), new float2(0f, -Size), new float2(Size, 0f));
+        var slot = SettingsUI.Child(row, name, new float2(0f, 1f), new float2(0f, 1f), new float2(0f, -Size), new float2(Size, 0f));
         var plate = SettingsUI.Panel(slot, color.Transparent, color.Transparent, Size * 0.5f);
         var button = slot.AttachComponent<Button>();
         button.HitOutset.Value = Gap;
@@ -76,6 +80,13 @@ internal sealed class PeopleMessageMore
         button.Pressed += _ => more.Set(ref more._pressed, true);
         button.Released += _ => more.Set(ref more._pressed, false);
         return more;
+    }
+
+    // hovering the other button keeps this one visible too, so both stay up while you move between them - vix
+    public void ShowWith(Button other)
+    {
+        other.HoverEntered += _ => Set(ref _ownerHovered, true);
+        other.HoverExited += _ => Set(ref _ownerHovered, false);
     }
 
     public void Place(bool mine, float inset, float blockWidth, float top, string tip)
@@ -164,12 +175,15 @@ internal sealed class PeopleMessageTemplate : ListingRowTemplate
     private readonly SettingsFonts _fonts;
     private readonly PeopleRelay _relay;
     private readonly IAssetProvider<TextureAsset>? _moreIcon;
+    private readonly IAssetProvider<TextureAsset>? _replyIcon;
 
-    public PeopleMessageTemplate(SettingsFonts fonts, PeopleRelay relay, IAssetProvider<TextureAsset>? moreIcon)
+    public PeopleMessageTemplate(SettingsFonts fonts, PeopleRelay relay, IAssetProvider<TextureAsset>? moreIcon,
+        IAssetProvider<TextureAsset>? replyIcon)
     {
         _fonts = fonts;
         _relay = relay;
         _moreIcon = moreIcon;
+        _replyIcon = replyIcon;
     }
 
     public override float Height => 40f;
@@ -189,6 +203,20 @@ internal sealed class PeopleMessageTemplate : ListingRowTemplate
         text.Ellipsis.Value = false;
         text.RichText.Value = false;
         text.VerticalAlignment.Value = TextVerticalAlignment.Top;
+        // add a quote box, darkened panel with a bar on the left and the quote text after it - vix
+        float quoteTop = PeopleMetrics.BubblePadY;
+        var quoteBox = SettingsUI.Child(bubble, "Quote", new float2(0f, 1f), float2.One,
+            new float2(PeopleMetrics.BubblePadX - 4f, -(quoteTop + PeopleMetrics.ReplyQuoteHeight)),
+            new float2(-(PeopleMetrics.BubblePadX - 4f), -quoteTop));
+        SettingsUI.Panel(quoteBox, PeopleChatPaint.QuoteFill, color.Transparent, DashTheme.RadiusControl);
+        var bar = SettingsUI.Child(quoteBox, "Bar", float2.Zero, new float2(0f, 1f), float2.Zero, new float2(3f, 0f));
+        SettingsUI.Panel(bar, PeopleChatPaint.QuoteBar, color.Transparent, 1.5f);
+        var quote = SettingsUI.Label(quoteBox, "Text", _fonts.Body, DashTheme.FontSmall, DashTheme.TextDim,
+            TextHorizontalAlignment.Left, float2.Zero, float2.One, new float2(7f, 0f), new float2(-8f, 0f));
+        quote.WordWrap.Value = false;
+        quote.Ellipsis.Value = true;
+        quote.RichText.Value = false;
+        quoteBox.ActiveSelf.Value = false;
         var meta = SettingsUI.Label(bubble, "Meta", _fonts.Body, DashTheme.FontLabel - 0.5f, DashTheme.TextMuted,
             TextHorizontalAlignment.Right, float2.Zero, new float2(1f, 0f),
             new float2(PeopleMetrics.BubblePadX, PeopleMetrics.BubblePadY - 2f),
@@ -197,12 +225,28 @@ internal sealed class PeopleMessageTemplate : ListingRowTemplate
         var button = bubble.AttachComponent<Button>();
         button.ActOnRelease.Value = true;
         var more = PeopleMessageMore.Build(row, _moreIcon, button);
-        var messageRow = new MessageRow { Bubble = SettingsUI.Rect(bubble), Panel = panel, Text = text, Meta = meta, Button = button, More = more };
+        var reply = PeopleMessageMore.Build(row, _replyIcon, button, "Reply");
+        more.ShowWith(reply.Button);
+        reply.ShowWith(more.Button);
+        var messageRow = new MessageRow
+        {
+            Bubble = SettingsUI.Rect(bubble),
+            Panel = panel,
+            Text = text,
+            TextRect = SettingsUI.Rect(text.Slot),
+            QuoteBox = quoteBox,
+            Quote = quote,
+            Meta = meta,
+            Button = button,
+            More = more,
+            Reply = reply,
+        };
         button.HoverEntered += _ => messageRow.SetHovered(true);
         button.HoverExited += _ => messageRow.SetHovered(false);
         _relay.Register(button, messageRow, 0);
         _relay.RegisterHold(button, messageRow);
         _relay.Register(more.Button, messageRow, 1);
+        _relay.Register(reply.Button, messageRow, 2);
         return messageRow;
     }
 
@@ -211,9 +255,13 @@ internal sealed class PeopleMessageTemplate : ListingRowTemplate
         public required RectTransform Bubble;
         public required RoundedPanel Panel;
         public required Text Text;
+        public required RectTransform TextRect;
+        public required Slot QuoteBox;
+        public required Text Quote;
         public required Text Meta;
         public required Button Button;
         public required PeopleMessageMore More;
+        public required PeopleMessageMore Reply;
 
         private bool _mine;
         private bool _failed;
@@ -235,8 +283,17 @@ internal sealed class PeopleMessageTemplate : ListingRowTemplate
                 SettingsUI.SetAnchors(Bubble, float2.Zero, new float2(0f, 1f));
                 SettingsUI.SetOffsets(Bubble, new float2(Inset, 0f), new float2(Inset + message.BubbleWidth, 0f));
             }
-            More.Place(message.Mine, Inset, message.BubbleWidth, MoreTop, PeopleLocale.ChatMore.Resolve());
+            // Sort reply first, since it's more likely to be used than delete button? - vix
+            Reply.Place(message.Mine, Inset, message.BubbleWidth, MoreTop, PeopleLocale.ChatReply.Resolve());
+            More.Place(message.Mine, Inset, message.BubbleWidth + PeopleMessageMore.Step, MoreTop, PeopleLocale.ChatMore.Resolve());
             Paint();
+            bool quoted = message.Quote.Length > 0;
+            PeopleShow.Set(QuoteBox, quoted);
+            if (quoted)
+                ListingStyle.SetText(Quote, message.Quote);
+            float top = PeopleMetrics.BubblePadY + (quoted ? PeopleMetrics.ReplyQuoteHeight + PeopleMetrics.ReplyQuoteGap : 0f);
+            SettingsUI.SetOffsets(TextRect, new float2(PeopleMetrics.BubblePadX, PeopleMetrics.BubblePadY + PeopleMetrics.BubbleMetaHeight),
+                new float2(-PeopleMetrics.BubblePadX, -top));
             ListingStyle.SetText(Text, message.Text);
             ListingStyle.SetText(Meta, message.Meta);
             ListingStyle.SetTextColor(Meta, PeopleChatPaint.MetaTint(message.Mine, message.Sending, _failed));
@@ -246,6 +303,7 @@ internal sealed class PeopleMessageTemplate : ListingRowTemplate
         {
             _hovered = false;
             More.Reset();
+            Reply.Reset();
         }
 
         public void SetHovered(bool value)

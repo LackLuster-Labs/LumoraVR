@@ -157,6 +157,9 @@ public static class PeopleLocale
     public static readonly LocaleText ChatRetry = "People.Chat.Retry".AsLocale("Retry");
     public static readonly LocaleText ChatTyping = "People.Chat.Typing".AsLocale("Typing…");
     public static readonly LocaleText ChatMore = "People.Chat.More".AsLocale("Delete…");
+    public static readonly LocaleText ChatReply = "People.Chat.Reply".AsLocale("Reply");
+    public static readonly LocaleText ChatReplyCancel = "People.Chat.Reply.Cancel".AsLocale("Cancel reply");
+    public static LocaleText ChatReplyingTo(string quote) => "People.Chat.ReplyingTo".AsLocale("Replying to {0}", quote);
     public static readonly LocaleText ChatDeleteTitle = "People.Chat.Delete.Title".AsLocale("Delete this message?");
     public static readonly LocaleText ChatRemoveTitle = "People.Chat.Remove.Title".AsLocale("Remove this message?");
     public static readonly LocaleText ChatDeleteForMe = "People.Chat.Delete.ForMe".AsLocale("Delete for me");

@@ -376,7 +376,7 @@ public sealed partial class PeopleScreen : WidgetScreen
         templates.MapKind(KindLink, new PeopleLinkTemplate(_fonts, _relay!));
         templates.MapKind(KindDay, new PeopleDayTemplate(_fonts));
         var deleteIcon = _dashboard?.IconProvider("trash");
-        templates.MapKind(KindMessage, new PeopleMessageTemplate(_fonts, _relay!, deleteIcon));
+        templates.MapKind(KindMessage, new PeopleMessageTemplate(_fonts, _relay!, deleteIcon, _dashboard?.IconProvider("undo")));
         var typing = new PeopleTypingTemplate();
         _typingDots.Add(typing);
         templates.MapKind(KindTyping, typing);
