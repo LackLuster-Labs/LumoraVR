@@ -496,8 +496,14 @@ public class Grabber : Component
         SampleHeldMotion();
         UpdateScaleReference();
         UpdatePhysicsHolds();
-        if (World?.IsAuthority == true && DispenseCount.Value != _dispenseSeen)
-            ServeDispense();
+        // the authority serves the world's dispensers, a wearer's machine the ones they wear
+        if (DispenseCount.Value != _dispenseSeen)
+        {
+            if (World?.IsAuthority == true || DispenseFrom.Target is { IsDestroyed: false } asked && asked.ServesHere(this))
+                ServeDispense();
+            else
+                _dispenseSeen = DispenseCount.Value;
+        }
     }
 
     // same grip requesting twice, touch grab then laser, sends one request
@@ -525,6 +531,18 @@ public class Grabber : Component
             return;
         _lastServed = now;
         spawner.DispenseFor(this);
+    }
+
+    // the copy a wearer's machine made for this hand off the wearer's own dispenser, taken here like a plain grab
+    internal bool TakeDispensed(GrabSpawnerBase spawner, Grabbable copy)
+    {
+        double now = World?.Time.TotalTime ?? 0d;
+        if (!_awaitingDispense || now - _requestedAt > DispenseWait || !ReferenceEquals(DispenseFrom.Target, spawner))
+            return false;
+        bool letGo = _dispenseLetGo;
+        _awaitingDispense = false;
+        _dispenseLetGo = false;
+        return !letGo && TryGrab(copy);
     }
 
     internal bool Adopt(IGrabbable grabbable)

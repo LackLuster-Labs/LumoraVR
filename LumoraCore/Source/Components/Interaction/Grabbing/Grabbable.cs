@@ -182,7 +182,26 @@ public sealed class Grabbable : Component, IGrabbable, ISlotGrabSurface, IGrabHo
         if (GrabberRef.Target != null || claimant == null)
             return false;
         var person = Slot?.ActiveUserRoot?.ActiveUser;
-        return person is { IsDestroyed: false } && !ReferenceEquals(person, claimant) && !Networking.Session.SessionEditConsent.Allows(person, claimant);
+        return person is { IsDestroyed: false } && !ReferenceEquals(person, claimant) && !Networking.Session.SessionEditConsent.Allows(person, claimant)
+            && !AskedOf(person, claimant);
+    }
+
+    // a copy the wearer's own dispenser made, taken by a hand of the claimant's that asked that dispenser for one. a
+    // dispenser on the wearer's body is the wearer's yes to that grab. read off synced state so the host judges it the
+    // same -xlinka
+    private bool AskedOf(User person, User claimant)
+    {
+        if (!PermissionEngine.OwnContent || Slot is not { } slot || slot.GetComponent<GrabSpawnMark>() is not { } mark
+            || mark.Source.Target is not { IsDestroyed: false } spawner || !person.HoldsByte(slot.ReferenceID.GetUserByte())
+            || !person.HoldsByte(mark.ReferenceID.GetUserByte()) || !ReferenceEquals(WornPress.WearerOf(spawner), person)
+            || claimant.Root?.Slot is not { IsDestroyed: false } root)
+            return false;
+        foreach (var hand in root.GetComponentsInChildren<Grabber>())
+        {
+            if (ReferenceEquals(hand.DispenseFrom.Target, spawner))
+                return true;
+        }
+        return false;
     }
 
     // driven transform belongs to whatever drives it, a grab fights the driver every frame and it snaps the fuck

@@ -28,7 +28,16 @@ internal static class ScriptWrites
             return;
         }
         if (Member(field) is { } element)
-            Check(ctx, element);
+        {
+            if (!ReferenceEquals(element.World, ctx.World))
+                throw new UnauthorizedAccessException("scripts write only their own world");
+            if (Refusal(element, ctx) is { } why)
+            {
+                if (ReferenceEquals(why, LeftToWearer))
+                    return;
+                throw new UnauthorizedAccessException(why);
+            }
+        }
         else if (!ReferenceEquals(field.World, ctx.World))
             throw new UnauthorizedAccessException("scripts write only their own world");
         field.Value = value;
@@ -73,7 +82,23 @@ internal static class ScriptWrites
         => field != null && !field.IsDestroyed && world != null && ReferenceEquals(field.World, world)
             && field is not ConflictingSyncElement { IsHostOnly: true } && Member(field) is not { IsLocalElement: true };
 
-    private static string? Refusal(SyncElement element, bool quiet = false)
+    // a marker compared by identity, never shown. the write is left to the wearer's machine, see Leaves
+    private static readonly string LeftToWearer = new("left to the wearer's machine".AsSpan());
+
+    // the wearer's own graph changing the wearer's own things from a flow every machine runs, on someone else's machine.
+    // the wearer's makes the same write so here it counts as done and the flow carries on like it does there. a flow
+    // this machine's person set off by hand is that person's and still gets refused -xlinka
+    private static bool Leaves(ScriptContext ctx, SyncElement element)
+    {
+        if (!Lumora.Warden.PermissionEngine.OwnContent || ctx.MachineUser is not { } here || ReferenceEquals(ctx.Cause, here)
+            || ScriptEventRules.WearerOf(ctx.Group) is not { } wearer || ReferenceEquals(wearer, here)
+            || !ReferenceEquals(ObjectBoundary.SlotOf(element)?.ActiveUser, wearer))
+            return false;
+        return !element.IsWriteAllowedQuietly();
+    }
+
+    // leaveTo is the writing flow's context. a write only the wearer's machine can make comes back as LeftToWearer
+    private static string? Refusal(SyncElement element, ScriptContext? leaveTo = null, bool quiet = false)
     {
         if (element.IsLocalElement)
             return element.IsHeldAgainstWrites ? "the member is driven by something else" : null;
@@ -89,6 +114,8 @@ internal static class ScriptWrites
             return "scripts cannot write a member that is still loading";
         if (element.IsHeldAgainstWrites)
             return "the member is driven by something else";
+        if (leaveTo != null && Leaves(leaveTo, element))
+            return LeftToWearer;
         if (quiet ? !element.IsWriteAllowedQuietly() : !element.IsWriteAllowed())
             return $"the permission gate refused the write to {ScriptReads.Named(element)}";
         return null;
@@ -109,9 +136,10 @@ internal static class ScriptWrites
             ctx.TurnDown("scripts write only their own world");
             return;
         }
-        if (Refusal(element) is { } why)
+        if (Refusal(element, ctx) is { } why)
         {
-            ctx.TurnDown(why);
+            if (!ReferenceEquals(why, LeftToWearer))
+                ctx.TurnDown(why);
             return;
         }
         field.Value = value;
@@ -137,7 +165,14 @@ internal static class ScriptWrites
             ctx.Fail(reference == null ? "no reference" : reference is SyncElement ? "the reference is gone" : "scripts cannot write that reference");
             return;
         }
-        Check(ctx, element);
+        if (!ReferenceEquals(element.World, ctx.World))
+            throw new UnauthorizedAccessException("scripts write only their own world");
+        if (Refusal(element, ctx) is { } why)
+        {
+            if (ReferenceEquals(why, LeftToWearer))
+                return;
+            throw new UnauthorizedAccessException(why);
+        }
         if (HasOwnRules(reference))
             throw new UnauthorizedAccessException("scripts do not move a drive, a hook, an action or a reference with rules of its own");
         if (target == null)

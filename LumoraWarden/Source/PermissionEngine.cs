@@ -195,6 +195,9 @@ public sealed class PermissionEngine
     // distinct denials already logged so a per frame denial doesnt spam thousands of identical bloody lines -xlinka
     private readonly HashSet<string> _loggedDenials = new();
 
+    // LUMORA_OWN_CONTENT=0 handles a persons own graphs and parts on other machines as before -xlinka
+    public static readonly bool OwnContent = Environment.GetEnvironmentVariable("LUMORA_OWN_CONTENT") != "0";
+
     // THE HOST'S CONFIG, RESOLVED
     // never read from the data model at request time, ApplyPolicy rebuilds these from a snapshot -xlinka
     private readonly Dictionary<PermissionRole, DomainCaps> _compiledCaps = new();
@@ -1720,7 +1723,7 @@ public sealed class PermissionEngine
                 : kind;
         }
 
-        if (LogDeniedMutations)
+        if (LogDeniedMutations && !(OwnContent && IsOwnCodeElsewhere(in request, actor)))
         {
             var actorName = actor?.DisplayName ?? "none";
             var target = request.Target?.HierarchyPath ?? request.Parent?.HierarchyPath ?? "(unknown)";
@@ -2015,6 +2018,36 @@ public sealed class PermissionEngine
                 rootLevel = slot != null && ReferenceEquals(slot, person.RootElement);
                 return person;
             }
+            node = node.OwnershipParent;
+        }
+        return null;
+    }
+
+    // a graph or a parts own pass on a person changing that same person, on a machine that isnt theirs. theirs runs the
+    // same code and makes the change, so the refusal here is by design and logs nothing
+    private bool IsOwnCodeElsewhere(in PermissionRequest request, IPermissionActor? actor)
+    {
+        if (request.IsNetwork || (request.Action & PermissionAction.Mutation) == 0)
+            return false;
+        IPermissionTarget? code;
+        if (actor is { IsWorldContent: true })
+            code = actor.ScriptHome;
+        else if (request.Actor == null && s_currentActor == null && s_controlInUse == null && s_controlPresser == null
+                 && ReferenceEquals(s_ownUpkeepEngine, this))
+            code = s_ownUpkeep;
+        else
+            return false;
+        var world = request.World ?? _world;
+        return code != null && PersonReached(in request, world, out _, out _) is { } person && person.Id != world.LocalActor?.Id
+            && PersonAt(code)?.Id == person.Id;
+    }
+
+    private static IPermissionActor? PersonAt(IPermissionTarget? node)
+    {
+        for (int depth = 0; node != null && depth < 8; depth++)
+        {
+            if (node.StructuralOwner is { } person)
+                return person;
             node = node.OwnershipParent;
         }
         return null;

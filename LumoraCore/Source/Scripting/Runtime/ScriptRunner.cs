@@ -90,6 +90,15 @@ public sealed class ScriptRunner
         // grabs and tool changes arrive on every machine, a user's own input runs on their machine
         if (Instance.IsActed(nodeId))
         {
+            // someone else's grab or tool change heard by the wearer's own graph runs on the wearer's machine like a relayed
+            // press, since only its writes to them land. the wearer's own grabs take the normal path below
+            if (PermissionEngine.OwnContent && SeenEverywhere<T>() && ScriptEventRules.WearerOf(Context.Group) is { } wearer
+                && Context.Cause is { } cause && !ReferenceEquals(cause, wearer))
+            {
+                if (!ReferenceEquals(wearer, Context.MachineUser))
+                    return new ScriptCallResult(ScriptCallStatus.NoSuchEvent, nodeId, "the wearer's machine runs it", 0);
+                return Instance.Raise(nodeId, payload);
+            }
             if (!ReferenceEquals(Context.Cause, Context.MachineUser))
                 return new ScriptCallResult(ScriptCallStatus.NoSuchEvent, nodeId, "someone else did it", 0);
             if (Instance.IsChosen(nodeId))
@@ -97,6 +106,10 @@ public sealed class ScriptRunner
         }
         return Instance.Raise(nodeId, payload);
     }
+
+    private static bool SeenEverywhere<T>() where T : struct
+        => typeof(T) == typeof(GrabStarted) || typeof(T) == typeof(GrabEnded) || typeof(T) == typeof(ToolEquipped)
+           || typeof(T) == typeof(ToolUnequipped);
 
     // another user's press on something the wearer made and wears, relayed to the wearer's machine
     // runs here even though another user pressed it, so it never counts as the wearer's own choice

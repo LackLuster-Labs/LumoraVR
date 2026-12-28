@@ -69,8 +69,9 @@ public class GrabSpawner : GrabSpawnerBase, IGrabbable, ICustomInspectorUI
         if (!CanGrab(grabber) || holdSlot == null || holdSlot.IsDestroyed)
             return this;
 
-        // the authority makes it and hands it to this hand a moment later, nothing held yet
-        if (AsksWorld)
+        // the authority, or the wearer's machine for a dispenser they wear, makes it and hands it to this hand a moment
+        // later, nothing held yet
+        if (AsksWorld || AsksWearer)
         {
             grabber.RequestDispense(this);
             if (!suppressEvents)
@@ -96,9 +97,11 @@ public class GrabSpawner : GrabSpawnerBase, IGrabbable, ICustomInspectorUI
 
     // authority side of Grabber.DispenseFrom, copy made as the world and placed in that hand like its own grab
     // the hands holder comes from its own machine, the authority never makes one under another users hand
+    // for a dispenser they wear the wearer's machine makes it as theirs, and the hand that asked takes it itself
     internal void DispenseFor(Grabber grabber)
     {
-        if (!MakesAsWorld || grabber == null || grabber.IsDestroyed || !CanGrab(grabber))
+        bool asWorld = MakesAsWorld;
+        if (!(asWorld || MakesForWearer) || grabber == null || grabber.IsDestroyed || !CanGrab(grabber))
             return;
         var holder = grabber.Slot?.FindChild("Holder");
         if (holder == null || holder.IsDestroyed)
@@ -108,9 +111,14 @@ public class GrabSpawner : GrabSpawnerBase, IGrabbable, ICustomInspectorUI
         float3 position = pose?.GlobalPosition ?? float3.Zero;
         floatQ rotation = pose?.GlobalRotation ?? floatQ.Identity;
         var spawned = Spawn(in position, in rotation, overridePose: atHand);
+        if (spawned == null || !asWorld)
+            return;
         using (World?.DataModelPermissions?.EnterAuthoredContentScope(this))
-            spawned?.Grab(grabber, holder, suppressEvents: true);
+            spawned.Grab(grabber, holder, suppressEvents: true);
     }
+
+    // the wearer's machine, serving a hand of someone else's that asked this dispenser for a copy
+    internal bool ServesHere(Grabber grabber) => MakesForWearer && !ReferenceEquals(grabber.OwningUser, World?.LocalUser);
 
     public void Release(Grabber grabber, bool suppressEvents = false)
     {
